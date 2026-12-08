@@ -159,6 +159,12 @@ func setSessionCreateActivityFields(sessionCreate *ent.SessionCreate, data domai
 	if !data.LastAcknowledged.IsZero() {
 		sessionCreate.SetLastAcknowledged(data.LastAcknowledged)
 	}
+	if data.PiSession.SessionID != "" {
+		sessionCreate.SetPiSessionID(data.PiSession.SessionID)
+	}
+	if !data.PiSession.LastAttached.IsZero() {
+		sessionCreate.SetPiLastAttached(data.PiSession.LastAttached)
+	}
 	if data.MCPServerURL != "" {
 		sessionCreate.SetMcpServerURL(data.MCPServerURL)
 	}
@@ -194,6 +200,12 @@ func setSessionCreateGitHubFields(sessionCreate *ent.SessionCreate, data domain.
 	}
 	if data.GitHubHost != "" {
 		sessionCreate.SetGithubHost(data.GitHubHost)
+	}
+	if data.GitHubSourceRef != "" {
+		sessionCreate.SetGithubSourceRef(data.GitHubSourceRef)
+	}
+	if data.ClonedRepoPath != "" {
+		sessionCreate.SetClonedRepoPath(data.ClonedRepoPath)
 	}
 	if data.ArchivedAt != nil {
 		sessionCreate.SetArchivedAt(*data.ArchivedAt)

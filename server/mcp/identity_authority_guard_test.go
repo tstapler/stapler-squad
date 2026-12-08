@@ -16,14 +16,17 @@ import (
 // identityAuthoritySites are the only production places that may mint a verified identity, install
 // the middleware that does, or build the gate that trusts it (ADR-007). Adding one needs review.
 var identityAuthoritySites = map[string]int{
-	"server/mcp/mcpkit/identity_context.go WithVerifiedSessionUUID":  1,
+	"server/mcp/mcpkit/identity_context.go WithVerifiedSessionUUID": 1,
+	// The context key's two uses: the setter's WithValue and the reader's Value.
+	"server/mcp/mcpkit/identity_context.go verifiedSessionUUIDKey":   2,
 	"server/mcp_proofs_wiring.go NewIdentityMiddleware":              1,
 	"server/mcp/tool_modules.go CallerIdentityGate":                  1,
 	"server/mcp/backlogtools/tools_backlog_pr.go CallerIdentityGate": 1,
 }
 
-// identityAuthorityUses counts, in one file, references to the two functions and constructions of
-// the gate (literal, new() or zero-value declaration). Declarations themselves are not counted.
+// identityAuthorityUses counts, in one file, references to the two functions and the verified-identity
+// context key, and constructions of the gate (literal, new() or zero-value declaration).
+// Declarations themselves are not counted.
 func identityAuthorityUses(f *ast.File) map[string]int {
 	out := map[string]int{}
 	declared := map[*ast.Ident]bool{}
@@ -45,8 +48,10 @@ func identityAuthorityUses(f *ast.File) map[string]int {
 		switch x := n.(type) {
 		case *ast.FuncDecl:
 			declared[x.Name] = true
+		case *ast.TypeSpec:
+			declared[x.Name] = true
 		case *ast.Ident:
-			if !declared[x] && (x.Name == "WithVerifiedSessionUUID" || x.Name == "NewIdentityMiddleware") {
+			if !declared[x] && (x.Name == "WithVerifiedSessionUUID" || x.Name == "NewIdentityMiddleware" || x.Name == "verifiedSessionUUIDKey") {
 				out[x.Name]++
 			}
 		case *ast.CompositeLit:
@@ -108,11 +113,14 @@ func f() {
 	_ = new(CallerIdentityGate)
 	var g mcpkit.CallerIdentityGate
 	_ = g
+	_ = context.WithValue(ctx, verifiedSessionUUIDKey{}, "id")
 }
+type verifiedSessionUUIDKey struct{}
 `
 	f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, parser.SkipObjectResolution)
 	require.NoError(t, err)
 
-	require.Equal(t, map[string]int{"WithVerifiedSessionUUID": 1, "NewIdentityMiddleware": 1, "CallerIdentityGate": 3},
+	require.Equal(t, map[string]int{"WithVerifiedSessionUUID": 1, "NewIdentityMiddleware": 1, "CallerIdentityGate": 3,
+		"verifiedSessionUUIDKey": 1},
 		identityAuthorityUses(f))
 }

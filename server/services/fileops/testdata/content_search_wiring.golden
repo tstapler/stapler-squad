@@ -342,7 +342,6 @@ resource_exhausted: too many range reads are running [session.v1.RangeBusyDetail
 == search files ".go" ignored=false
   src/a.go
 == search files ".t" ignored=false
-  .a.txt.ssq-tmp-abc
   huge.txt
   src/emoji.txt
   src/long.txt
@@ -367,7 +366,6 @@ resource_exhausted: too many range reads are running [session.v1.RangeBusyDetail
 == search files ".go" ignored=true
   src/a.go
 == search files ".t" ignored=true
-  .a.txt.ssq-tmp-abc
   huge.txt
   ignored/x.txt
   src/emoji.txt

@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// The web client mirrors this table in safeNextPath.test.ts (Task 1.2.1b).
+// web-app/src/lib/auth/__tests__/safeNextPath.test.ts is a hand-mirror of this table; keep both in step.
 func TestSafeNextPath_ShouldReturnRoot_When_VectorIsLoopInjectionOrOverlong(t *testing.T) {
 	t.Parallel()
 	vectors := []string{
@@ -45,6 +45,8 @@ func TestSafeNextPath_ShouldReturnRoot_When_VectorIsLoopInjectionOrOverlong(t *t
 		"/%6cogin?q=%zz",
 		"/%2fauth?%2",
 		"/%zz",
+		"/a#%",
+		"/a?%zz#%",
 	}
 	for _, v := range vectors {
 		assert.Equal(t, "/", safeNextPath(v), "vector %q", v)
@@ -53,7 +55,7 @@ func TestSafeNextPath_ShouldReturnRoot_When_VectorIsLoopInjectionOrOverlong(t *t
 
 func TestSafeNextPath_ShouldPreservePath_When_SessionsAbcWithQuery(t *testing.T) {
 	t.Parallel()
-	for _, ok := range []string{"/sessions/abc?tab=diff", "/backlog?item=1", "/", "/Login", "/authx", "/search?q=100%"} {
+	for _, ok := range []string{"/sessions/abc?tab=diff", "/backlog?item=1", "/", "/Login", "/authx", "/search?q=100%", "/%ff"} {
 		assert.Equal(t, ok, safeNextPath(ok), ok)
 	}
 }

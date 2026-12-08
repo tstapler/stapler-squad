@@ -458,14 +458,15 @@ export const approvalCwd = style({
   fontSize: "0.75rem",
 });
 
+// Outline Approve/Deny use the *Text tokens: the success and error fill colors fall below AA as text.
 export const approveButton = style({
   padding: "0.25rem 0.625rem",
   fontSize: "0.78rem",
   fontWeight: 600,
-  border: `1px solid ${vars.color.success}`,
+  border: `1px solid ${vars.color.successText}`,
   borderRadius: "4px",
   background: "transparent",
-  color: vars.color.success,
+  color: vars.color.successText,
   cursor: "pointer",
   transition: "background-color 0.15s, color 0.15s, opacity 0.15s",
   selectors: {
@@ -490,10 +491,10 @@ export const denyButton = style({
   padding: "0.25rem 0.625rem",
   fontSize: "0.78rem",
   fontWeight: 600,
-  border: `1px solid ${vars.color.error}`,
+  border: `1px solid ${vars.color.errorText}`,
   borderRadius: "4px",
   background: "transparent",
-  color: vars.color.error,
+  color: vars.color.errorText,
   cursor: "pointer",
   transition: "background-color 0.15s, color 0.15s, opacity 0.15s",
   selectors: {

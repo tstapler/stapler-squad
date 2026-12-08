@@ -25,6 +25,7 @@ export function DiffViewer({ session }: DiffViewerProps) {
   return (
     <DiffPane
       autoFocus
+      sessionKey={session?.id}
       header={
         pr ? (
           <div className={diffHeader}>
@@ -43,6 +44,7 @@ export function DiffViewer({ session }: DiffViewerProps) {
       loading={loading && !rawDiff}
       onRefresh={refreshDiff}
       contextLines={diffContextLines}
+      contentContextLines={rawDiff?.contextLines}
       onContextLinesChange={setDiffContextLines}
     />
   );

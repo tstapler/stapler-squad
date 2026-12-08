@@ -274,6 +274,28 @@ func payloadRepoHost(payload map[string]interface{}, enterpriseHosts []string) s
 	return ref.Host
 }
 
+// eventRepoRef is the repo a delivery is about, on the host repository.html_url
+// names (github.com when absent). A malformed full_name yields the zero ref,
+// which matches no tracked PR.
+func eventRepoRef(payload map[string]interface{}, fullName string) github.RepoRef {
+	repoObj, _ := payload["repository"].(map[string]interface{})
+	htmlURL, _ := repoObj["html_url"].(string)
+	host := ""
+	if htmlURL != "" {
+		u, err := url.Parse(htmlURL)
+		if err != nil || u.Host == "" {
+			return github.RepoRef{}
+		}
+		host = u.Host
+	}
+	owner, name, _ := strings.Cut(fullName, "/")
+	ref, err := github.NewRepoRefWithHost(owner, name, host)
+	if err != nil {
+		return github.RepoRef{}
+	}
+	return ref
+}
+
 // payloadPullRequestNumbers reads a check_run/workflow_run object's pull_requests
 // array of PR numbers. GitHub documents this as empty for a fork PR (the check run
 // can't be associated with a PR from a different repo) — an empty result is not an
@@ -611,6 +633,10 @@ func (h *GitHubWebhookHandler) handlePRFixEvent(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// From here on the delivery is verified, so rows are keyed on the signed body.
+	headerID := deliveryID
+	deliveryID = bodyDeliveryKey(body)
+
 	// CI-budget-exceeded marker filter (Task 4.2.1d/h): only reachable once the
 	// delivery is verified, mirroring the self-actor filter's placement below — an
 	// unauthenticated request can never trigger a GitHub API lookup. Skipped entirely
@@ -659,18 +685,14 @@ func (h *GitHubWebhookHandler) handlePRFixEvent(w http.ResponseWriter, r *http.R
 	}
 
 	// Delivery-level dedup (AC0) — see ExistsByDeliveryID's doc comment for why this
-	// can't reuse claimTriggerFireEvent's unique-index claim. A lookup failure fails
-	// open rather than blocking a legitimate delivery.
-	if deliveryID != "" && h.fireEvents != nil {
-		duplicate, dupErr := h.fireEvents.ExistsByDeliveryID(ctx, deliveryID)
-		if dupErr != nil {
-			log.Warn("[GitHubWebhookHandler] delivery-dedup check failed, proceeding without dedup", "delivery_id", deliveryID, "err", dupErr)
-		} else if duplicate {
-			log.Info("[GitHubWebhookHandler] duplicate delivery, skipping reprocessing", "delivery_id", deliveryID, "event_type", eventType)
-			w.WriteHeader(http.StatusOK)
-			return
-		}
+	// can't reuse claimTriggerFireEvent's unique-index claim.
+	release, fresh := h.claimDelivery(ctx, deliveryID)
+	if !fresh {
+		log.Info("[GitHubWebhookHandler] duplicate delivery, skipping reprocessing", "delivery_id", headerID, "dedup_key", deliveryID, "event_type", eventType)
+		w.WriteHeader(http.StatusOK)
+		return
 	}
+	defer release()
 
 	if h.prFixRouter == nil {
 		persistTriggerFireEvent(ctx, h.fireEvents, session.TriggerFireEventInput{
@@ -680,8 +702,9 @@ func (h *GitHubWebhookHandler) handlePRFixEvent(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	repo := eventRepoRef(payload, fullName)
 	for _, prNumber := range prNumbers {
-		matched, err := h.prFixRouter.TriggerPRFixForEvent(ctx, fullName, prNumber)
+		matched, err := h.prFixRouter.TriggerPRFixForEvent(ctx, repo, prNumber)
 		outcome := "no_match"
 		errMsg := ""
 		switch {

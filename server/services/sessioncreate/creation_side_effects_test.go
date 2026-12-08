@@ -73,7 +73,7 @@ type failingStore struct {
 }
 
 func (s *failingStore) AddInstance(inst *instance.Instance) error {
-	s.added, s.running = inst, inst.TmuxSessionExists()
+	s.added, s.running = inst, inst.Terminal().TmuxSessionExists()
 	return errors.New("save refused")
 }
 
@@ -101,7 +101,7 @@ func TestSpawners_ShouldDestroyTheStartedSession_When_SavingFails(t *testing.T) 
 		require.NotNil(t, store.added, name)
 		t.Cleanup(func() { _ = store.added.Destroy() })
 		require.True(t, store.running, "%s: the session must have been started for this test to mean anything", name)
-		assert.False(t, store.added.TmuxSessionExists(), "%s: the tmux session must not outlive the failed save", name)
+		assert.False(t, store.added.Terminal().TmuxSessionExists(), "%s: the tmux session must not outlive the failed save", name)
 	}
 }
 

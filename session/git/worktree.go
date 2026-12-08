@@ -60,6 +60,10 @@ const IsDirtyCleanCacheTTL = native.CleanCacheTTL
 // in logs at a sane rate while still recovering quickly once the worktree is fixed.
 const IsDirtyErrorCacheTTL = 60 * time.Second
 
+// IsDirtyErrorCacheMaxTTL caps the exponential backoff applied to consecutive status
+// failures (60s, 2m, 4m, ... up to 30m).
+const IsDirtyErrorCacheMaxTTL = 30 * time.Minute
+
 // dirtyCacheState is the immutable snapshot stored in GitWorktree.isDirtyCache.
 // atomic.Value replaces the previous sync.RWMutex + two fields; readers do a
 // lock-free Load() on the hot per-tick path.
@@ -67,6 +71,8 @@ type dirtyCacheState struct {
 	dirty bool
 	time  time.Time
 	err   error
+	// failures counts consecutive status failures; drives the exponential error TTL.
+	failures int
 }
 
 // GitWorktree manages git worktree operations for a session
@@ -97,6 +103,9 @@ type GitWorktree struct {
 	// refBackend overrides the process-wide backend for git operations; nil means gitprovider.Backend().
 	refBackend backend.Backend
 
+	// ghRepo, when set, is the --repo value for `gh pr` and `gh run` calls.
+	ghRepo string
+
 	// retrySleep overrides the backoff sleep in the Ground-Truth Re-Query loops;
 	// nil means time.Sleep. Tests inject it to run the race winner at a loop
 	// boundary instead of on a wall-clock timer.
@@ -110,6 +119,10 @@ type GitWorktree struct {
 	// real git worktree on disk for every case.
 	dirtyChecker func(worktreePath string) (bool, error)
 
+	// settingsAsideRoot overrides where uncommittable settings are saved; empty means
+	// under the config directory.
+	settingsAsideRoot string
+
 	// worktreePruner drops git worktree admin entries whose directories are gone.
 	// Defaults to nativeWorktreePrune; tests override it to observe calls.
 	worktreePruner func(repoPath string) error
@@ -120,6 +133,10 @@ type GitWorktree struct {
 	// isDirtySF coalesces concurrent dirty-checks on the same worktree so only
 	// one in-process status check runs at a time.
 	isDirtySF singleflight.Group //nolint:exhaustruct
+
+	// lastLoggedStatusErr is the last status-failure message ShouldLogStatusError
+	// reported, so a persistent failure is logged once per state change.
+	lastLoggedStatusErr atomic.Pointer[string]
 
 	// gitignoreFS caches the filesystem reads go-git's Worktree.Status() issues
 	// while re-walking gitignore patterns on every call — see worktreeIsDirty and
@@ -416,14 +433,10 @@ func (g *GitWorktree) sleepBeforeRetry() {
 	time.Sleep(worktreeAddRetryDelay)
 }
 
-// dirtyCheckerFunc returns g.dirtyChecker, defaulting to worktreeIsDirtyFast (mtime/hash
-// short-circuit, no go-git Worktree.Status() tree-diff — see its doc comment) backed by
-// g.gitignoreFS when unset.
+// dirtyCheckerFunc returns g.dirtyChecker, defaulting to hasCommittableChanges.
 func (g *GitWorktree) dirtyCheckerFunc() func(string) (bool, error) {
 	if g.dirtyChecker == nil {
-		return func(path string) (bool, error) {
-			return worktreeIsDirtyFast(path, &g.gitignoreFS, &g.headTreeCache)
-		}
+		return g.hasCommittableChanges
 	}
 	return g.dirtyChecker
 }

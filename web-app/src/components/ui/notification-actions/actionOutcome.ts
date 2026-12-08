@@ -8,6 +8,8 @@ import {
   decided,
   handledByRule,
   moreWaiting,
+  notSentCopy,
+  notSentReason,
 } from "@/lib/copy/notificationCopy";
 
 export interface OutcomeContext {
@@ -91,7 +93,7 @@ export function outcomeView(res: InvokeNotificationActionResponse, ctx: OutcomeC
       return {
         settled: false,
         retry: "direct",
-        text: res.detail === "human_active" ? COPY.notSentHumanActive : COPY.notSent,
+        text: notSentCopy(notSentReason(res.detail)),
         announce: ANNOUNCE.notDelivered,
       };
     case ActionOutcome.SEND_INDETERMINATE:

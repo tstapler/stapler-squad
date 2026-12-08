@@ -50,6 +50,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -78,7 +79,7 @@ type ServerDependencies struct {
 	Storage           *session.Storage
 	Instances         []*instance.Instance
 	EventBus          *events.EventBus
-	StatusManager     *instance.InstanceStatusManager
+	StatusManager     *statusmgr.InstanceStatusManager
 	ReviewQueue       *queuepkg.ReviewQueue
 	ReviewQueuePoller *session.ReviewQueuePoller
 	PRStatusPoller    *prpoller.PRStatusPoller
@@ -347,15 +348,19 @@ func syncOrphanedApprovalsToQueue(
 		return
 	}
 
-	// Build a lookup map for instances by title
-	instMap := make(map[string]*instance.Instance, len(instances))
+	// Approvals are stored by session UUID (Title only as a fallback).
+	instMap := make(map[string]*instance.Instance, 2*len(instances))
 	for _, inst := range instances {
-		instMap[inst.Title] = inst
+		snap := inst.Snapshot()
+		instMap[snap.Title] = inst
+		if snap.UUID != "" {
+			instMap[snap.UUID] = inst
+		}
 	}
 
 	added := 0
 	for _, approval := range orphaned {
-		if !approval.Orphaned {
+		if !approval.Orphaned || acknowledgedOrphan(approval, instMap[approval.SessionID]) {
 			continue
 		}
 
@@ -387,6 +392,7 @@ func syncOrphanedApprovalsToQueue(
 		// Enrich with instance data if available
 		if inst, ok := instMap[approval.SessionID]; ok {
 			snap := inst.Snapshot()
+			item.SessionID, item.SessionName = snap.Title, snap.Title // the queue is keyed by Title
 			item.Program = inst.Program
 			item.Branch = inst.Branch
 			item.Path = snap.Path
@@ -408,6 +414,15 @@ func syncOrphanedApprovalsToQueue(
 	if added > 0 {
 		log.Info("[ApprovalSync] synced orphaned approvals", "count", added)
 	}
+}
+
+// acknowledgedOrphan applies the poller's eligibility rule; inst is nil for an unknown session.
+func acknowledgedOrphan(approval *approvalkit.PendingApproval, inst *instance.Instance) bool {
+	if inst == nil {
+		return false
+	}
+	meta := domain.ApprovalMetadata{Orphaned: approval.Orphaned, CreatedAt: approval.CreatedAt}
+	return meta.AcknowledgedOrphan(inst.Snapshot().LastAcknowledged)
 }
 
 // ---------------------------------------------------------------------------
@@ -540,7 +555,9 @@ func BuildCoreDeps() (*CoreDeps, error) {
 // ServiceDeps holds Phase 2 dependencies: management components that depend on CoreDeps.
 type ServiceDeps struct {
 	*CoreDeps
-	StatusManager     *instance.InstanceStatusManager
+	// BootStepHook, nil in production, is told each boot-init step as it starts (tests assert the order).
+	BootStepHook      func(step string)
+	StatusManager     *statusmgr.InstanceStatusManager
 	ReviewQueuePoller *session.ReviewQueuePoller
 	PRStatusPoller    *prpoller.PRStatusPoller
 	Registry          *registry.Registry
@@ -560,7 +577,7 @@ func BuildServiceDeps(core *CoreDeps) (*ServiceDeps, error) {
 		return nil, fmt.Errorf("BuildServiceDeps: CoreDeps has nil fields")
 	}
 
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	reviewQueuePoller := session.NewReviewQueuePoller(
 		core.ReviewQueue, statusManager, core.Storage,
 	)
@@ -996,11 +1013,11 @@ type registryInstanceChecker interface {
 func newSessionLivenessChecker(findLive func(sessionUUID string) *instance.Instance, registry registryInstanceChecker) func(sessionUUID string) bool {
 	return func(sessionUUID string) bool {
 		if live := findLive(sessionUUID); live != nil {
-			return live.TmuxSessionExists()
+			return live.Terminal().TmuxSessionExists()
 		}
 		alive := false
 		_ = registry.WithInstance(context.Background(), sessionUUID, func(li *instance.LiveInstance) error {
-			alive = li.TmuxSessionExists()
+			alive = li.Terminal().TmuxSessionExists()
 			return nil
 		})
 		return alive

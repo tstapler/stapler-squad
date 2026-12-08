@@ -41,6 +41,12 @@ func (f *fakeAckStore) ListGuidanceByDelivery(context.Context, domain.DeliveryRo
 	return f.sent, nil
 }
 
+func (f *fakeAckStore) allMoves() []ackMove {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ackMove(nil), f.moves...)
+}
+
 func (f *fakeAckStore) states() []domain.DeliveryState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -211,6 +217,33 @@ func TestAckDetector_ShouldResumeTrackingSentRows_WhenRestored(t *testing.T) {
 	e.det.Receipt(context.Background(), "s1", AskUserQuestionTool)
 
 	assert.Equal(t, []domain.DeliveryState{domain.DeliveryStateAcknowledged}, e.store.states())
+}
+
+// A restart ends every attempt that was typing; its row must not read "Sending..." forever.
+func TestAckDetector_ShouldFailDeliveriesInterruptedByARestart(t *testing.T) {
+	e := newAckEnv(t)
+	e.store.sent = []*domain.GuidanceRequestData{{
+		ID: e.rowID, AskerSessionUUID: "s1", DeliveryRoute: domain.DeliveryRouteLiveKeystroke, DeliveryState: domain.DeliveryStatePending,
+	}}
+
+	FailInterruptedDeliveries(context.Background(), e.store)
+
+	assert.Equal(t, []ackMove{{e.rowID, domain.DeliveryRouteLiveKeystroke, domain.DeliveryStateFailed}}, e.store.allMoves())
+}
+
+// The sweep is a boot step: a detector that is re-wired while attempts are live
+// must not fail their rows.
+func TestAckDetector_ShouldNotFailPendingRows_WhenItStarts(t *testing.T) {
+	e := newAckEnv(t)
+	e.store.sent = []*domain.GuidanceRequestData{{
+		ID: e.rowID, AskerSessionUUID: "s1", DeliveryRoute: domain.DeliveryRouteLiveKeystroke, DeliveryState: domain.DeliveryStatePending,
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	e.det.Run(ctx)
+
+	assert.Empty(t, e.store.allMoves())
 }
 
 // ackCards records where the question's notification cards were moved.

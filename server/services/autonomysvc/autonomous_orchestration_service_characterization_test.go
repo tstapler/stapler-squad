@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // charFixture is one backlog-linked autonomous session with a subscribed event channel.
@@ -48,11 +49,11 @@ func newUnlinkedCharFixtureWithStatus(t *testing.T, title string, status domain.
 	svc := newTestService(storage, bus)
 	svc.SetLifecycleContext(ctx)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test",
 		Status: status, Program: "claude", AutonomousMode: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ import (
 //
 // The guard lives at the top of TryExtractConversationUUID:
 //
-//	if i.claudeSession != nil && i.claudeSession.ConversationUUID != "" { return }
+//	if i.HasClaudeSession() { return }
 //
 // Because this returns before any tmux interaction, the test requires no live
 // tmux session and will not reach NewHistoryFileDetectorWithRealInspector.
@@ -26,21 +27,16 @@ func TestTryExtractConversationUUID_SkipsWhenAlreadyHasID(t *testing.T) {
 	t.Parallel()
 	const existingID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
 
-	inst := &Instance{
-		Title: "test-skip-existing-id",
-		claudeExtension: claudeExtension{
-			claudeSession: &domain.ClaudeSessionData{
-				ConversationUUID: existingID,
-			},
-		},
-		// tmuxManager.session is nil — DoesSessionExist() would return false,
-		// but the guard fires before we ever reach the tmux check.
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{Title: "test-skip-existing-id"})
+		built.SetClaudeSession(&domain.ClaudeSessionData{ConversationUUID: existingID})
+		return built
+	}()
 
 	inst.TryExtractConversationUUID()
 
-	require.NotNil(t, inst.claudeSession)
-	assert.Equal(t, existingID, inst.claudeSession.ConversationUUID,
+	require.NotNil(t, inst.GetClaudeSession())
+	assert.Equal(t, existingID, inst.GetClaudeSession().ConversationUUID,
 		"SessionID must not be overwritten when it is already populated")
 }
 
@@ -52,17 +48,17 @@ func TestTryExtractConversationUUID_SkipsWhenAlreadyHasID(t *testing.T) {
 // so the function logs a debug message and returns early.
 func TestTryExtractConversationUUID_SkipsWhenTmuxNotRunning(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title: "test-no-tmux",
 		// claudeSession is nil — we have no ID yet.
-		// tmuxManager.session is nil — DoesSessionExist() returns false.
-	}
+		// tmuxManager.session is nil — DoesSessionExist() returns false.,
+	})
 
 	// Must not panic.
 	inst.TryExtractConversationUUID()
 
 	// claudeSession must remain nil because we bailed out before setting it.
-	assert.Nil(t, inst.claudeSession,
+	assert.Nil(t, inst.GetClaudeSession(),
 		"claudeSession must remain nil when tmux is not running")
 }
 
@@ -75,21 +71,19 @@ func TestTryExtractConversationUUID_SkipsWhenTmuxNotRunning(t *testing.T) {
 // requires BOTH non-nil claudeSession AND non-empty SessionID.
 func TestTryExtractConversationUUID_EmptySessionIDTriesTmux(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
-		Title: "test-empty-session-id",
-		claudeExtension: claudeExtension{
-			claudeSession: &domain.ClaudeSessionData{
-				ConversationUUID: "", // Explicitly empty — guard should NOT fire.
-			},
-		},
-		// tmuxManager.session is nil — DoesSessionExist() returns false.
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{Title: "test-empty-session-id"})
+		built.SetClaudeSession(&domain.ClaudeSessionData{
+			ConversationUUID: "", // Explicitly empty — guard should NOT fire.
+		})
+		return built
+	}()
 
 	inst.TryExtractConversationUUID()
 
 	// SessionID must still be empty because tmux was not running.
-	require.NotNil(t, inst.claudeSession)
-	assert.Equal(t, "", inst.claudeSession.ConversationUUID,
+	require.NotNil(t, inst.GetClaudeSession())
+	assert.Equal(t, "", inst.GetClaudeSession().ConversationUUID,
 		"SessionID must remain empty when tmux is not running")
 }
 
@@ -97,7 +91,7 @@ func TestTryExtractConversationUUID_EmptySessionIDTriesTmux(t *testing.T) {
 // guard condition at the SwitchWorkspace call site (line 133 and line 172 of
 // instance_workspace.go).  Both call sites share the same shape:
 //
-//	if i.claudeSession == nil || i.claudeSession.ConversationUUID == "" {
+//	if !i.HasClaudeSession() {
 //	    i.TryExtractConversationUUID()
 //	}
 //
@@ -107,23 +101,20 @@ func TestSwitchWorkspace_GuardPreventsExtractionWhenIDPopulated(t *testing.T) {
 	t.Parallel()
 	const preexistingID = "550e8400-e29b-41d4-a716-446655440000"
 
-	inst := &Instance{
-		Title: "test-guard-at-call-site",
-		claudeExtension: claudeExtension{
-			claudeSession: &domain.ClaudeSessionData{
-				ConversationUUID: preexistingID,
-			},
-		},
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{Title: "test-guard-at-call-site"})
+		built.SetClaudeSession(&domain.ClaudeSessionData{ConversationUUID: preexistingID})
+		return built
+	}()
 
 	// Simulate the guard condition used at both call sites in SwitchWorkspace.
-	if inst.claudeSession == nil || inst.claudeSession.ConversationUUID == "" {
+	if !inst.HasClaudeSession() {
 		inst.TryExtractConversationUUID()
 	}
 
 	// The guard prevented the call — ID is unchanged.
-	require.NotNil(t, inst.claudeSession)
-	assert.Equal(t, preexistingID, inst.claudeSession.ConversationUUID,
+	require.NotNil(t, inst.GetClaudeSession())
+	assert.Equal(t, preexistingID, inst.GetClaudeSession().ConversationUUID,
 		"SessionID must be unchanged when SwitchWorkspace guard fires")
 }
 
@@ -134,16 +125,16 @@ func TestSwitchWorkspace_GuardPreventsExtractionWhenIDPopulated(t *testing.T) {
 // was not blocked by the guard.
 func TestSwitchWorkspace_GuardAllowsExtractionWhenIDMissing(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title: "test-guard-allows-call",
-		// claudeSession (via embedded claudeExtension) defaults to nil,
-		// triggering the guard condition.
-	}
+		// claudeSession defaults to nil,
+		// triggering the guard condition.,
+	})
 
 	// TryExtractConversationUUID is reachable when guard condition fires.
 	// No tmux means it returns early without panic.
 	var extractionAttempted bool
-	if inst.claudeSession == nil || inst.claudeSession.ConversationUUID == "" {
+	if !inst.HasClaudeSession() {
 		extractionAttempted = true
 		inst.TryExtractConversationUUID()
 	}
@@ -173,19 +164,20 @@ func TestTryExtractConversationUUID_PathFallbackRepopulatesAfterClear(t *testing
 	jsonlPath := filepath.Join(projectDir, conversationUUID+".jsonl")
 	require.NoError(t, os.WriteFile(jsonlPath, []byte(`{"type":"user"}`+"\n"), 0o644))
 
-	inst := &Instance{
-		Title:           "test-path-fallback-repopulate",
-		Path:            projectPath,
-		historyDetector: claudeproc.NewHistoryFileDetectorWithHomeDir(nil, tempHome),
-		// Simulates the state right after a cold restore clears the old ID —
-		// no live tmux pane, so the fast path is skipped and DetectByPath runs.
-		claudeExtension: claudeExtension{claudeSession: &domain.ClaudeSessionData{ConversationUUID: ""}},
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title: "test-path-fallback-repopulate",
+			Path:  projectPath,
+		})
+		built.historyDetector = claudeproc.NewHistoryFileDetectorWithHomeDir(nil, tempHome)
+		built.SetClaudeSession(&domain.ClaudeSessionData{ConversationUUID: ""})
+		return built
+	}()
 
 	inst.TryExtractConversationUUID()
 
-	require.NotNil(t, inst.claudeSession)
-	assert.Equal(t, conversationUUID, inst.claudeSession.ConversationUUID,
+	require.NotNil(t, inst.GetClaudeSession())
+	assert.Equal(t, conversationUUID, inst.GetClaudeSession().ConversationUUID,
 		"ConversationUUID must be repopulated from the jsonl file discovered via path fallback")
 	assert.Equal(t, jsonlPath, inst.HistoryFilePath,
 		"HistoryFilePath must point at the discovered jsonl file")

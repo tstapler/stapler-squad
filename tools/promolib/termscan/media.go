@@ -125,8 +125,15 @@ type MediaOptions struct {
 	// MinConfidence is the Tesseract word confidence a hit needs to block
 	// (zero means DefaultOCRMinConfidence).
 	MinConfidence float64
-	// OCRAllow lists shots with confirmed OCR false positives (Path is the shot name).
+	// OCRAllow lists shots with confirmed OCR false positives (Path is the media name
+	// without extension; it covers every format and video frame of that name).
 	OCRAllow []AllowEntry
+	// MinWords, when positive, makes the scan fail unless the OCR files together
+	// recognised at least that many words: an OCR step that reads nothing finds nothing.
+	MinWords int
+	// MinWordsPerSource, when positive, is the same floor for each image or video
+	// (all its frames together), so one unreadable file cannot hide behind the others.
+	MinWordsPerSource int
 }
 
 // MediaResult is the outcome of a media-text scan.
@@ -137,6 +144,8 @@ type MediaResult struct {
 	Warnings []string
 	// Stale lists OCR allow-list entries whose shot was scanned but produced no hit.
 	Stale []AllowEntry
+	// Words and Images count the recognised words and the OCR files they came from.
+	Words, Images int
 }
 
 // Clean reports whether nothing should fail the job.
@@ -181,14 +190,43 @@ func ScanMediaText(src Source, opts MediaOptions) (MediaResult, error) {
 	for _, f := range dom.Findings {
 		res.Findings = append(res.Findings, f.String())
 	}
-	if err := scanOCR(src, minConf, opts.OCRAllow, &res); err != nil {
+	if err := scanOCR(src, minConf, opts, &res); err != nil {
 		return res, err
+	}
+	if opts.MinWords > 0 && res.Words < opts.MinWords {
+		res.Findings = append(res.Findings, fmt.Sprintf("OCR recognised %d words in %d images, want at least %d: the OCR step may not be reading anything", res.Words, res.Images, opts.MinWords))
 	}
 	return res, nil
 }
 
+// ocrNames reads an OCR file name, "[<dir>__]<name>[--<ext>[--frame-NNN]].tsv": source
+// identifies the image or video it came from, shot is the allow-list key "<name>".
+func ocrNames(file string) (shot, source string) {
+	source = strings.TrimSuffix(path.Base(file), TSVExt)
+	source, _, _ = strings.Cut(source, "--frame-")
+	shot, _, _ = strings.Cut(source, "--")
+	if i := strings.LastIndex(shot, "__"); i >= 0 {
+		shot = shot[i+2:]
+	}
+	return shot, source
+}
+
+// shortSources names every source that recognised fewer than min words.
+func shortSources(words map[string]int, min int) []string {
+	var out []string
+	for source, n := range words {
+		if n < min {
+			out = append(out, fmt.Sprintf("%s: OCR recognised %d words, want at least %d: this file may not have been read", source, n, min))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // scanOCR classifies every *.tsv shot in src into res.
-func scanOCR(src Source, minConf float64, allow []AllowEntry, res *MediaResult) error {
+func scanOCR(src Source, minConf float64, opts MediaOptions, res *MediaResult) error {
+	allow := opts.OCRAllow
+	sourceWords := map[string]int{}
 	files, err := src.Files()
 	if err != nil {
 		return err
@@ -204,7 +242,7 @@ func scanOCR(src Source, minConf float64, allow []AllowEntry, res *MediaResult) 
 		if !isTSV(f) {
 			continue
 		}
-		shot := strings.TrimSuffix(path.Base(f), TSVExt)
+		shot, source := ocrNames(f)
 		scanned[shot] = true
 		data, err := src.Read(f)
 		if err != nil {
@@ -214,6 +252,9 @@ func scanOCR(src Source, minConf float64, allow []AllowEntry, res *MediaResult) 
 		if err != nil {
 			return fmt.Errorf("%s: %w", f, err)
 		}
+		res.Images++
+		res.Words += len(words)
+		sourceWords[source] += len(words)
 		for _, h := range FindOCRHits(shot, words) {
 			hitShots[shot] = true
 			switch {
@@ -229,6 +270,9 @@ func scanOCR(src Source, minConf float64, allow []AllowEntry, res *MediaResult) 
 		if scanned[a.Path] && !hitShots[a.Path] {
 			res.Stale = append(res.Stale, a)
 		}
+	}
+	if opts.MinWordsPerSource > 0 {
+		res.Findings = append(res.Findings, shortSources(sourceWords, opts.MinWordsPerSource)...)
 	}
 	return nil
 }

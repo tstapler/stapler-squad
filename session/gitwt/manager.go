@@ -22,7 +22,7 @@ import (
 // and diff operations.
 //
 // worktree/diffStats are guarded by mu, not by Instance.stateMutex: setup
-// (setupFirstTimeWorktree, called from startLocked) and read-side
+// (Provision's result, applied by Instance.setupFirstTimeWorktree from startLocked) and read-side
 // callers (e.g. GetEffectiveRootDir) don't consistently hold stateMutex, so
 // Manager protects its own fields directly.
 type Manager struct {
@@ -32,6 +32,9 @@ type Manager struct {
 	diffStatsAt     time.Time // last UpdateDiffStats completion; see DiffStatsFresh
 	dirBaseSHA      string
 	hasCommitsAhead bool
+
+	// computeDiff replaces ComputeDiffIfReady in tests so a failing git diff can be simulated.
+	computeDiff func() (*git.DiffStats, bool)
 
 	// lastRequestedAt is the last time either GetSessionDiff or GetVCSStatus
 	// actually asked for this worktree's state (hit or miss) -- see
@@ -399,6 +402,24 @@ func (gm *Manager) CommitChanges(commitMsg string) error {
 		return fmt.Errorf("git worktree not initialized")
 	}
 	return wt.CommitChanges(commitMsg)
+}
+
+// CommitForRemoval commits the worktree and fails if removing it would still lose content.
+func (gm *Manager) CommitForRemoval(commitMsg string) error {
+	wt := gm.GetWorktree()
+	if wt == nil {
+		return fmt.Errorf("git worktree not initialized")
+	}
+	return wt.CommitForRemoval(commitMsg)
+}
+
+// CheckSubmoduleGitDirs fails if removing the worktree would delete an unpushed submodule commit.
+func (gm *Manager) CheckSubmoduleGitDirs() error {
+	wt := gm.GetWorktree()
+	if wt == nil {
+		return fmt.Errorf("git worktree not initialized")
+	}
+	return wt.CheckSubmoduleGitDirs()
 }
 
 // PushChanges commits and pushes the worktree branch.

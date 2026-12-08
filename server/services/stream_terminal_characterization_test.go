@@ -10,6 +10,7 @@ package services
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,7 +33,9 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 const charWait = 10 * time.Second
@@ -40,7 +43,7 @@ const charWait = 10 * time.Second
 // charPM is a pane backend whose output is the read end of a pipe. Methods not
 // listed here are unused by the stream paths and panic through the nil embed.
 type charPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 
 	mu         sync.Mutex
 	pty        *os.File
@@ -141,7 +144,7 @@ func newCharEnv(t *testing.T, withPoller bool) *charEnv {
 	e.svc = NewSessionService(e.storage, e.bus)
 	t.Cleanup(func() { e.svc.Shutdown() })
 	if withPoller {
-		e.poller = session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+		e.poller = session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 		e.svc.SetReviewQueuePoller(e.poller)
 	}
 
@@ -165,7 +168,17 @@ func newCharEnv(t *testing.T, withPoller bool) *charEnv {
 func pollablePipe(t *testing.T) (r, w *os.File) {
 	t.Helper()
 	var fds [2]int
-	require.NoError(t, syscall.Pipe(fds[:]))
+	// Close-on-exec: a child forked by a parallel test must not inherit the write
+	// end, or closing it would not deliver EOF until that child exits. Pipe2 is
+	// not available on darwin, so use the portable ForkLock pattern.
+	syscall.ForkLock.RLock()
+	err := syscall.Pipe(fds[:])
+	if err == nil {
+		syscall.CloseOnExec(fds[0])
+		syscall.CloseOnExec(fds[1])
+	}
+	syscall.ForkLock.RUnlock()
+	require.NoError(t, err)
 	require.NoError(t, syscall.SetNonblock(fds[0], true))
 	return os.NewFile(uintptr(fds[0]), "pane-out"), os.NewFile(uintptr(fds[1]), "pane-in")
 }
@@ -209,7 +222,11 @@ func (e *charEnv) open(t *testing.T, sessionID string) *charStream {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &charStream{t: t, frames: make(chan *sessionv1.TerminalData, 64), errs: make(chan error, 1)}
 	s.stream = e.client.StreamTerminal(ctx)
-	require.NoError(t, s.stream.Send(&sessionv1.TerminalData{SessionId: sessionID}))
+	// A refused attach can close the stream before this write lands; connect then reports io.EOF
+	// from Send and the real status comes from Receive, which the loop below captures.
+	if err := s.stream.Send(&sessionv1.TerminalData{SessionId: sessionID}); err != nil {
+		require.ErrorIs(t, err, io.EOF)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -461,10 +478,8 @@ func TestStreamTerminalChar_ShouldIgnoreCurrentPaneAndErrorFrames_When_Received(
 	assert.Empty(t, p.pm.resizes())
 }
 
-// A pane EOF does not end the stream. A client half-close does, and today as
-// CodeInternal: connect reports it as "unknown: EOF", which the handler's
-// EOF strings do not match.
-func TestStreamTerminalChar_ShouldOutlivePaneEOFAndEndInternal_When_ClientHalfCloses(t *testing.T) {
+// A pane EOF ends the stream cleanly, and so does a client half-close; neither is CodeInternal.
+func TestStreamTerminalChar_ShouldEndCleanly_When_PaneEOFs(t *testing.T) {
 	t.Parallel()
 	e := newCharEnv(t, true)
 	p := newCharPane(t)
@@ -475,19 +490,52 @@ func TestStreamTerminalChar_ShouldOutlivePaneEOFAndEndInternal_When_ClientHalfCl
 	p.emit(t, "bye")
 	assert.Equal(t, "bye", s.nextOutput(id, 3))
 	require.NoError(t, p.out.Close())
-	s.send(inputFrame(id, "still-writable"))
+	require.NoError(t, e.exit.wait(t), "a pane EOF must end the stream")
+	assert.False(t, p.inst.HasTerminalViewers())
+}
+
+// A pane that closes because its session was hibernated ends with a status a client
+// can tell from a transient drop, so it does not reconnect and wake the session.
+func TestStreamTerminalChar_ShouldEndFailedPrecondition_When_PaneClosesOnHibernatedSession(t *testing.T) {
+	t.Parallel()
+	e := newCharEnv(t, true)
+	p := newCharPane(t)
+	e.poller.AddInstance(p.inst)
+
+	id := p.inst.Title
+	s := e.open(t, id)
+	p.emit(t, "x")
+	assert.Equal(t, "x", s.nextOutput(id, 1))
+	instance.SetStatusForTest(t, p.inst, domain.Hibernated, nil)
+	require.NoError(t, p.out.Close())
+	err := e.exit.wait(t)
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+}
+
+// A half-close only ends the client's sends: output produced afterwards (such as the
+// echo of its own input) still arrives, and the stream ends when the pane does.
+func TestStreamTerminalChar_ShouldKeepStreamingOutput_When_ClientHalfCloses(t *testing.T) {
+	t.Parallel()
+	e := newCharEnv(t, true)
+	p := newCharPane(t)
+	e.poller.AddInstance(p.inst)
+
+	id := p.inst.Title
+	s := e.open(t, id)
+	s.send(inputFrame(id, "go"))
 	require.Eventually(t, func() bool { return len(p.pm.writes()) == 1 }, charWait, 10*time.Millisecond)
+	require.NoError(t, s.stream.CloseRequest())
+
 	select {
 	case err := <-e.exit.ch:
-		t.Fatalf("handler returned on pane EOF: %v", err)
-	case <-time.After(750 * time.Millisecond):
+		t.Fatalf("handler returned on client half-close: %v", err)
+	case <-time.After(500 * time.Millisecond):
 	}
-	assert.True(t, p.inst.HasTerminalViewers())
+	p.emit(t, "echo")
+	assert.Equal(t, "echo", s.nextOutput(id, 4), "output after the half-close must still arrive")
 
-	require.NoError(t, s.stream.CloseRequest())
-	err := e.exit.wait(t)
-	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
-	assert.ErrorContains(t, err, "stream receive error: unknown: EOF")
+	require.NoError(t, p.out.Close())
+	require.NoError(t, e.exit.wait(t), "the stream ends cleanly on pane EOF")
 	assert.False(t, p.inst.HasTerminalViewers())
 }
 
@@ -564,8 +612,8 @@ func TestStreamTerminalChar_ShouldRejectTheFirstMessage_When_ItNamesNoSession(t 
 	require.NoError(t, empty.Send(nil))
 	require.NoError(t, empty.CloseRequest())
 	err = e.exit.wait(t)
-	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
-	assert.ErrorContains(t, err, "failed to receive initial message")
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	assert.ErrorContains(t, err, "closed before the initial message")
 }
 
 func TestStreamTerminalChar_ShouldWaitForStart_When_ActiveButNotStarted(t *testing.T) {
@@ -629,4 +677,14 @@ func TestStreamTerminalChar_ShouldPreferThePollerInstance_When_StorageHasTheSame
 	s := e.open(t, id)
 	p.emit(t, "live")
 	assert.Equal(t, "live", s.nextOutput(id, 4))
+}
+
+func TestPollablePipe_ShouldNotLeakDescriptorsToChildren(t *testing.T) {
+	t.Parallel()
+	r, w := pollablePipe(t)
+	for _, f := range []*os.File{r, w} {
+		flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_GETFD, 0)
+		require.Zero(t, errno)
+		assert.NotZero(t, flags&syscall.FD_CLOEXEC, "%s must be close-on-exec", f.Name())
+	}
 }

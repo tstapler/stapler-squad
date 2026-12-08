@@ -181,7 +181,11 @@ func (sh *ClaudeSessionHistory) reload(ctx context.Context) error {
 		return fmt.Errorf("error reading history file: %w", err)
 	}
 
+	conversations := conversationFiles(filepath.Join(filepath.Dir(sh.historyPath), "projects"))
 	for _, sessionID := range sessionOrder {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		agg := sessionMap[sessionID]
 		name := cleanDisplayName(agg.firstDisplay)
 		if name == "" {
@@ -198,6 +202,7 @@ func (sh *ClaudeSessionHistory) reload(ctx context.Context) error {
 			CreatedAt:    time.UnixMilli(agg.firstTs),
 			UpdatedAt:    time.UnixMilli(agg.lastTs),
 			MessageCount: agg.msgCount,
+			Model:        conversationModel(conversations[sessionID]),
 		})
 	}
 
@@ -348,7 +353,7 @@ var conversationScanBufPool = sync.Pool{
 // loop) can abort an in-flight walk instead of blocking until it finishes on
 // its own — under -count=20 stress, concurrent walks over a large
 // ~/.claude/projects/ tree could otherwise hold a driver goroutine past
-// StopSessionDriver's stop signal long enough to blow the test binary's
+// Driver().Stop's stop signal long enough to blow the test binary's
 // global timeout.
 func findConversationFilePath(ctx context.Context, projectsDir, sessionID string) (string, error) {
 	if projectsDir == "" {

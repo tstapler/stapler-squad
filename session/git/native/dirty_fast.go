@@ -108,13 +108,9 @@ func CachedHeadTreeHashes(repo *git.Repository, cache *HeadTreeHashCache) (map[s
 
 // StagedDirty reports whether the index differs from HEAD -- a staged
 // addition, modification, deletion, or an unresolved merge conflict stage.
-// O(index size) hash comparisons, zero file I/O. headHashes == nil (unborn HEAD)
-// is treated as "nothing to compare against yet", matching
-// session/unfinished.GoGitVCSReader.hasUncommittedGoGitPhase's identical rule.
+// O(index size) hash comparisons, zero file I/O. On an unborn HEAD (nil headHashes)
+// every index entry is a staged addition, as in git: such content is in no commit.
 func StagedDirty(idx *index.Index, headHashes map[string]plumbing.Hash) bool {
-	if headHashes == nil {
-		return false
-	}
 	indexNames := make(map[string]struct{}, len(idx.Entries))
 	for _, e := range idx.Entries {
 		if e.Stage != 0 {
@@ -135,16 +131,19 @@ func StagedDirty(idx *index.Index, headHashes map[string]plumbing.Hash) bool {
 
 // worktreeUnstagedDirty reports whether any tracked file's on-disk size or full-precision
 // mtime differs from its index record. O(index size) stat calls, no file reads/hashing.
-func worktreeUnstagedDirty(worktreePath string, idx *index.Index) (bool, error) {
+func worktreeUnstagedDirty(worktreePath string, idx *index.Index, excused func(string) bool) (bool, error) {
 	for _, e := range idx.Entries {
 		info, statErr := os.Lstat(filepath.Join(worktreePath, e.Name))
 		if statErr != nil {
 			if os.IsNotExist(statErr) {
+				if excused(e.Name) {
+					continue
+				}
 				return true, nil // tracked file deleted from the worktree
 			}
 			return false, fmt.Errorf("stat %s: %w", e.Name, statErr)
 		}
-		if info.Size() != int64(e.Size) || !info.ModTime().Equal(e.ModifiedAt) {
+		if (info.Size() != int64(e.Size) || !info.ModTime().Equal(e.ModifiedAt)) && !excused(e.Name) {
 			return true, nil
 		}
 	}
@@ -154,11 +153,11 @@ func worktreeUnstagedDirty(worktreePath string, idx *index.Index) (bool, error) 
 // worktreeHasUntrackedFiles reports whether any file under worktreePath is absent from
 // indexed and not matched by matcher (gitignored). matcher == nil disables gitignore
 // filtering. Mirrors session/unfinished.hasUntrackedFilesRec.
-func worktreeHasUntrackedFiles(worktreePath string, indexed map[string]struct{}, matcher gitignore.Matcher) (bool, error) {
-	return worktreeHasUntrackedFilesRec(worktreePath, worktreePath, indexed, matcher)
+func worktreeHasUntrackedFiles(worktreePath string, indexed map[string]struct{}, matcher gitignore.Matcher, excused func(string) bool) (bool, error) {
+	return worktreeHasUntrackedFilesRec(worktreePath, worktreePath, indexed, matcher, excused)
 }
 
-func worktreeHasUntrackedFilesRec(root, dir string, indexed map[string]struct{}, matcher gitignore.Matcher) (bool, error) {
+func worktreeHasUntrackedFilesRec(root, dir string, indexed map[string]struct{}, matcher gitignore.Matcher, excused func(string) bool) (bool, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false, fmt.Errorf("read dir %s: %w", dir, err)
@@ -178,7 +177,7 @@ func worktreeHasUntrackedFilesRec(root, dir string, indexed map[string]struct{},
 			continue // gitignored — for a dir this skips the whole subtree
 		}
 		if de.IsDir() {
-			has, err := worktreeHasUntrackedFilesRec(root, full, indexed, matcher)
+			has, err := worktreeHasUntrackedFilesRec(root, full, indexed, matcher, excused)
 			if err != nil {
 				return false, err // already wrapped with path context at the failing os.ReadDir call
 			}
@@ -187,7 +186,7 @@ func worktreeHasUntrackedFilesRec(root, dir string, indexed map[string]struct{},
 			}
 			continue
 		}
-		if _, ok := indexed[rel]; !ok {
+		if _, ok := indexed[rel]; !ok && !excused(rel) {
 			return true, nil
 		}
 	}
@@ -212,6 +211,13 @@ func worktreeHasUntrackedFilesRec(root, dir string, indexed map[string]struct{},
 // (may be nil) memoizes the HEAD tree hash walk itself — see
 // HeadTreeHashCache's doc comment.
 func IsDirtyFast(path string, cache *GitignoreFSCache, headCache *HeadTreeHashCache) (bool, error) {
+	return IsDirtyFastExcept(path, cache, headCache, func(string) bool { return false })
+}
+
+// IsDirtyFastExcept is IsDirtyFast, not counting an unstaged or untracked path for which
+// excused returns true. excused is asked only about paths that differ; staged changes
+// always count.
+func IsDirtyFastExcept(path string, cache *GitignoreFSCache, headCache *HeadTreeHashCache, excused func(rel string) bool) (bool, error) {
 	repo, err := OpenRepo(path)
 	if err != nil {
 		return false, fmt.Errorf("failed to open git repo at %s: %w", path, err)
@@ -236,7 +242,7 @@ func IsDirtyFast(path string, cache *GitignoreFSCache, headCache *HeadTreeHashCa
 		return true, nil
 	}
 
-	unstagedDirty, err := worktreeUnstagedDirty(path, idx)
+	unstagedDirty, err := worktreeUnstagedDirty(path, idx, excused)
 	if err != nil {
 		return false, fmt.Errorf("check unstaged changes at %s: %w", path, err)
 	}
@@ -248,7 +254,7 @@ func IsDirtyFast(path string, cache *GitignoreFSCache, headCache *HeadTreeHashCa
 	for _, e := range idx.Entries {
 		indexed[e.Name] = struct{}{}
 	}
-	return worktreeHasUntrackedFiles(path, indexed, worktreeUntrackedMatcher(path, cache))
+	return worktreeHasUntrackedFiles(path, indexed, worktreeUntrackedMatcher(path, cache), excused)
 }
 
 // worktreeUntrackedMatcher builds the gitignore matcher worktreeHasUntrackedFiles uses

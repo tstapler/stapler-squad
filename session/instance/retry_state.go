@@ -1,151 +1,22 @@
 package instance
 
-// retry_state.go implements the configurable multi-attempt crash/stall retry
-// policy (session-retry-backoff): RetryState tracks the automated retry
-// lifecycle on an Instance, backoffDelay computes exponential-backoff-with-jitter
-// delays, and evaluateSessionRetry is the pure decision function mirroring
-// backlog_remediation.go's evaluateRemediation shape. restartForRetry is the
-// single retryInFlight-guarded choke point every restart path (automated
-// backoff-expiry, restart-grace, manual RetryNow) goes through.
+// retry_state.go is the Instance side of the configurable crash/stall retry policy
+// (session-retry-backoff): the RetryState writers and the terminal transitions. The policy,
+// backoff and decision are in session/retrypolicy. restartForRetry (session/driver) is the
+// single retryInFlight-guarded choke point every restart path goes through.
 
 import (
 	"errors"
 	"fmt"
-	"math/rand"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
-
-// RetryPolicy is the resolved, already-defaulted retry policy — the output of
-// resolveRetryPolicy. Distinct from config.RetryPolicyConfig (the raw,
-// nilable-field config-package shape): this is the one conversion point from
-// config's nil-means-unset representation to the domain layer, so
-// evaluateSessionRetry depends only on this plain type.
-type RetryPolicy struct {
-	Enabled      bool
-	MaxAttempts  int
-	RetryOn      []string
-	InitialDelay time.Duration
-	MaxDelay     time.Duration
-	// InteractiveStallTimeout is the quiet period after which an interactive
-	// session is flagged for attention (never restarted). Zero means the driver
-	// default (see interactiveStallBudget).
-	InteractiveStallTimeout time.Duration
-}
-
-// resolveRetryPolicy merges a per-session override onto the global policy,
-// field by field: a field set on override wins; an unset override field
-// inherits the resolved global value (post-...OrDefault()), never a bare
-// per-field zero-value default. This is what stops a per-session override
-// that only sets MaxAttempts from silently widening a narrowed global RetryOn
-// back to the all-three fallback.
-func ResolveRetryPolicy(global config.RetryPolicyConfig, override *config.RetryPolicyConfig) RetryPolicy {
-	resolved := RetryPolicy{
-		Enabled:      global.EnabledOrDefault(),
-		MaxAttempts:  global.MaxAttemptsOrDefault(),
-		RetryOn:      global.RetryOnOrDefault(),
-		InitialDelay: time.Duration(global.InitialDelaySeconds) * time.Second,
-		MaxDelay:     time.Duration(global.MaxDelaySecondsOrDefault()) * time.Second,
-
-		InteractiveStallTimeout: global.InteractiveStallTimeoutOrDefault(),
-	}
-	if override == nil {
-		return resolved
-	}
-	if override.Enabled != nil {
-		resolved.Enabled = *override.Enabled
-	}
-	if override.MaxAttempts > 0 {
-		resolved.MaxAttempts = override.MaxAttempts
-	}
-	if len(override.RetryOn) > 0 {
-		// FilteredRetryOn (not RetryOnOrDefault) so an override where every
-		// entry is an unknown/typo'd reason falls back to the already-resolved
-		// global value above, rather than RetryOnOrDefault's own empty-result
-		// fallback silently widening a deliberately narrow override to all
-		// three reasons.
-		if filtered := override.FilteredRetryOn(); len(filtered) > 0 {
-			resolved.RetryOn = filtered
-		}
-	}
-	if override.InitialDelaySeconds > 0 {
-		resolved.InitialDelay = time.Duration(override.InitialDelaySeconds) * time.Second
-	}
-	if override.MaxDelaySeconds > 0 {
-		resolved.MaxDelay = time.Duration(override.MaxDelaySeconds) * time.Second
-	}
-	if override.InteractiveStallMinutes > 0 {
-		resolved.InteractiveStallTimeout = override.InteractiveStallTimeoutOrDefault()
-	}
-	return resolved
-}
-
-// defaultJitterFraction is the +/- bound applied to every computed backoff
-// delay in production, preventing a shared-cause failure (network blip,
-// service restart) from producing a synchronized restart storm across
-// multiple sessions failing at the same instant.
-const DefaultJitterFraction = 0.1
-
-// minAttemptZeroFloor is a small fixed floor applied whenever the computed
-// base delay would otherwise be exactly zero — the default policy keeps
-// InitialDelaySeconds at 0 for AC7 backward-compat, and 0*2^0 is still 0, so
-// without this floor a shared-cause failure hitting several sessions at the
-// same poll tick would restart them all in perfect lockstep even with jitter
-// enabled (jitter scales the base delay; jitter of zero is still zero).
-const minAttemptZeroFloor = 2 * time.Second
-
-// backoffDelay returns min(initial*2^attempt, max) +/- jitterFraction, never
-// negative, never exceeding max*(1+jitterFraction). Guards against
-// 1<<attempt overflow for large attempt counts by capping directly at max.
-func BackoffDelay(attempt int, initial, max time.Duration, jitterFraction float64) time.Duration {
-	if max <= 0 {
-		max = 300 * time.Second
-	}
-	var base time.Duration
-	switch {
-	case attempt < 0:
-		base = initial
-	case attempt >= 63:
-		// 1<<attempt would overflow int64 (or land on an ambiguous shift-by-width
-		// result) long before this — any policy reaching attempt 63 wants the cap.
-		base = max
-	default:
-		multiplier := int64(1) << uint(attempt)
-		if initial > 0 && multiplier > 0 && initial > max/time.Duration(multiplier) {
-			// initial*multiplier would exceed (or overflow toward) max — cap
-			// directly instead of computing the intermediate product.
-			base = max
-		} else {
-			base = initial * time.Duration(multiplier)
-		}
-	}
-	if base <= 0 {
-		base = minAttemptZeroFloor
-	}
-	if base > max {
-		base = max
-	}
-	if jitterFraction <= 0 {
-		return base
-	}
-	jitterRange := float64(base) * jitterFraction
-	jittered := float64(base) + (rand.Float64()*2-1)*jitterRange
-	if jittered < 0 {
-		jittered = 0
-	}
-	upperBound := float64(max) * (1 + jitterFraction)
-	if jittered > upperBound {
-		jittered = upperBound
-	}
-	return time.Duration(jittered)
-}
 
 // classifyFailureReason returns "tmux_exited" when the tmux session itself is
 // gone (pane loss, OOM-killed tmux server, laptop sleep) or "crashed" for a
@@ -157,57 +28,6 @@ func ClassifyFailureReason(inst *Instance) string {
 		return "tmux_exited"
 	}
 	return "crashed"
-}
-
-// restartGraceWindow bounds how long after this process's boot a tmux_exited
-// failure is treated as restart-grace (a routine `make install-service`
-// deploy killing every tmux session at once) rather than a genuine crash that
-// consumes an attempt.
-const restartGraceWindow = 60 * time.Second
-
-// retryDecision is evaluateSessionRetry's outcome for a single failure
-// occurrence.
-type retryDecision int
-
-const (
-	// retryDecisionScheduled: eligible; the caller should set NextRetryAt and
-	// append a RetryAttemptRecord without restarting yet.
-	RetryDecisionScheduled retryDecision = iota
-	// retryDecisionNotEligible: reason is not in policy.RetryOn (or the policy
-	// is disabled) — skip straight to PermanentlyFailed, no wait.
-	retryDecisionNotEligible
-	// retryDecisionExhausted: attempt count already at (or beyond) the cap —
-	// transition to PermanentlyFailed.
-	retryDecisionExhausted
-	// retryDecisionRestartGrace: eligible, reason is tmux_exited, and this
-	// process booted within restartGraceWindow — restart immediately without
-	// consuming an attempt.
-	RetryDecisionRestartGrace
-)
-
-// evaluateSessionRetry decides whether a failure with the given reason should
-// be scheduled for automated retry, given the current RetryState and resolved
-// RetryPolicy. Pure and side-effect-free — no I/O, no mutation — mirroring
-// backlog_remediation.go's evaluateRemediation shape.
-//
-// bootTime is passed explicitly (rather than read from the serverStartTime
-// package var directly) so tests can simulate "server booted recently"
-// without process-level tricks — matches evaluateRemediation's own bootTime
-// param.
-func EvaluateSessionRetry(rs domain.RetryState, policy RetryPolicy, reason string, now, bootTime time.Time) retryDecision {
-	if !policy.Enabled {
-		return retryDecisionNotEligible
-	}
-	if !slices.Contains(policy.RetryOn, reason) {
-		return retryDecisionNotEligible
-	}
-	if reason == "tmux_exited" && now.Sub(bootTime) < restartGraceWindow {
-		return RetryDecisionRestartGrace
-	}
-	if rs.RetryAttempt >= rs.RetryMaxAttempts {
-		return retryDecisionExhausted
-	}
-	return RetryDecisionScheduled
 }
 
 // ErrRetryInFlight is returned by restartForRetry (and propagated by
@@ -222,59 +42,9 @@ var ErrRetryInFlight = errors.New("a retry is already in progress for this sessi
 // on the same goroutine (handleDriverFailure takes inst.mu.Lock() internally;
 // a deferred RUnlock held past that call would self-deadlock).
 func (i *Instance) retryExhausted() bool {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	return i.RetryMaxAttempts > 0 && i.RetryAttempt >= i.RetryMaxAttempts
-}
-
-// SetRetryProgress applies update to the retry state under the instance lock and
-// republishes the snapshot, so Snapshot().Retry never lags a driver write.
-func (i *Instance) SetRetryProgress(update func(rs *domain.RetryState)) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	update(&i.RetryState)
-	i.snapshot.Store(BuildSnapshot(i))
-}
-
-// RetrySnapshot returns a race-free copy of RetryState for wire-boundary
-// conversion (server/adapters.InstanceToProto) and read-only UI consumers,
-// mirroring how GitHubPRState and its siblings are read directly rather than
-// through the InstanceSnapshot atomic pointer.
-func (i *Instance) RetrySnapshot() domain.RetryState {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
-	rs := i.RetryState
-	rs.RetryHistory = append([]domain.RetryAttemptRecord(nil), i.RetryHistory...)
-	return rs
-}
-
-// RetryPendingElapsed reports whether a retry is currently pending
-// (NextRetryAt non-zero) and, if so, whether it has already elapsed as of
-// now. Locked separately from any caller-side re-evaluation so the driver
-// poll loop's gate can check this without racing a concurrent RetryNow()
-// call mutating RetryState from another goroutine.
-func (i *Instance) RetryPendingElapsed(now time.Time) (pending, elapsed bool) {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
-	if i.NextRetryAt.IsZero() {
-		return false, false
-	}
-	return true, !now.Before(i.NextRetryAt)
-}
-
-// ClearNextRetryAt clears a pending retry timestamp, called after a
-// successful automated restart consumes it.
-func (i *Instance) ClearNextRetryAt() {
-	i.SetRetryProgress(func(rs *domain.RetryState) { rs.NextRetryAt = time.Time{} })
-}
-
-// LastRetryFailureReason returns the most recently recorded failure reason,
-// used to build the continuation prompt at the moment a scheduled retry's
-// backoff delay elapses.
-func (i *Instance) LastRetryFailureReason() string {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
-	return i.LastFailureReason
 }
 
 // TryBeginRetry claims the single retry-in-flight slot for restartForRetry
@@ -321,8 +91,8 @@ func (i *Instance) IsRetryPending() bool {
 	if i.retryInFlight.Load() {
 		return true
 	}
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	return !i.NextRetryAt.IsZero()
 }
 
@@ -344,7 +114,11 @@ func (i *Instance) IsRetryPending() bool {
 // restartForRetry actually takes (Start()'s Creating→Active transition, or
 // Restart()'s own handling), mirroring the automated entry points exactly.
 func (i *Instance) RetryNow(allowedPath string) error {
-	policy := ResolveRetryPolicy(config.LoadConfig().RetryPolicy, i.retryPolicyOverride)
+	if i.IsDeleted() {
+		return ErrSessionDeleted
+	}
+	i.reopenForRevival()
+	policy := retrypolicy.ResolveRetryPolicy(config.LoadConfig().RetryPolicy, i.retryPolicyOverride)
 
 	i.SetRetryProgress(func(rs *domain.RetryState) {
 		rs.ResetEpisode()
@@ -369,30 +143,10 @@ func (i *Instance) RetryPolicyOverride() *config.RetryPolicyConfig {
 // already-PermanentlyFailed session never re-fires either. Only RetryNow()
 // re-arms the one-shot by transitioning back to Active.
 func MarkSessionPermanentlyFailed(inst *Instance, reason string) {
-	inst.mu.Lock()
-	alreadyFailed := inst.Status == domain.PermanentlyFailed
-	var snap *domain.InstanceSnapshot
-	if !alreadyFailed {
-		inst.loadStatus(domain.PermanentlyFailed)
-		// Publish the transition to inst.snapshot (the atomic pointer
-		// GetEffectiveStatus()/Snapshot() actually read) — this write, unlike
-		// transitionToLocked's, doesn't route through the state machine (there
-		// is no PermanentlyFailed entry in transitionIndex), so nothing else
-		// republishes it. Without this, GetEffectiveStatus() kept returning
-		// the instance's pre-failure status (e.g. Active) until some unrelated
-		// mutator happened to rebuild the snapshot, which broke both the UI's
-		// status display and restartForRetry's branch decision for a manual
-		// RetryNow() on this instance.
-		snap = BuildSnapshot(inst)
-	}
-	attempt := inst.RetryAttempt
-	maxAttempts := inst.RetryMaxAttempts
-	inst.mu.Unlock()
-
+	alreadyFailed, attempt, maxAttempts := record.MarkPermanentlyFailed(&inst.rec)
 	if alreadyFailed {
 		return
 	}
-	inst.snapshot.Store(snap)
 
 	log.Warn("SessionDriver: session exhausted retry budget; marking permanently failed",
 		"session", inst.Title, "reason", reason, "attempts", attempt, "max_attempts", maxAttempts,
@@ -407,31 +161,6 @@ func MarkSessionPermanentlyFailed(inst *Instance, reason string) {
 			true, true, // urgent, important — automatic recovery gave up; a genuine dead end
 		)
 	}
-}
-
-// buildRetryContinuationPrompt builds the continuation prompt for an
-// automated or manual retry: the existing JSONL-derived (or
-// InitialPrompt-fallback) continuation text, prefixed with "Previous attempt
-// failed due to {reason}." (AC3) plus a one-line worktree-integrity hint —
-// not a detection mechanism, just surfacing the possibility to whoever reads
-// the resumed session (research/pitfalls.md §4).
-func BuildRetryContinuationPrompt(inst *Instance, reason string) string {
-	base := BuildContinuationPrompt(inst)
-	if base == "Your previous session exited unexpectedly. Please continue from where you left off." &&
-		inst.InitialPrompt != "" {
-		if sanitized := CleanDriverPromptText(inst.InitialPrompt); sanitized != "" {
-			base = sanitized
-		}
-	}
-	if reason == "" {
-		return base
-	}
-	attempt := inst.Snapshot().Retry.RetryAttempt
-	prefix := fmt.Sprintf(
-		"Previous attempt failed due to %s. (This is retry attempt %d; if this failure looks identical to the last one, the worktree itself may be the problem.) ",
-		reason, attempt,
-	)
-	return prefix + base
 }
 
 // markSessionNeedsAttention adds the instance to its ReviewQueue (if any)
@@ -460,55 +189,21 @@ func MarkSessionNeedsAttention(inst *Instance, reason string) {
 	})
 }
 
-// cleanDriverPromptText drops NUL bytes (tmux drops them unpredictably) and
-// surrounding whitespace. Empty means "fall back to driverInitialPrompt".
-func CleanDriverPromptText(s string) string {
-	return strings.TrimSpace(strings.ReplaceAll(s, "\x00", ""))
+// BuildRetryContinuationPrompt builds the continuation prompt for an automated or manual
+// retry of inst; see retrypolicy.BuildRetryContinuationPrompt.
+func BuildRetryContinuationPrompt(inst *Instance, reason string) string {
+	return retrypolicy.BuildRetryContinuationPrompt(promptSource{inst}, reason)
 }
 
-// buildContinuationPrompt reads the last N messages from the session's JSONL
-// conversation log and produces a brief prompt summarizing the last assistant
-// turn. Falls back to a generic prompt if the log is unavailable.
+// BuildContinuationPrompt summarizes the last assistant turn of inst's conversation log.
 func BuildContinuationPrompt(inst *Instance) string {
-	histPath := inst.Snapshot().HistoryFilePath
-	if histPath == "" {
-		return "Your previous session exited unexpectedly. Please continue from where you left off."
-	}
-
-	msgs, err := claudeproc.ReadLastNMessagesFromFile(histPath, driverContinuationMaxMessages)
-	if err != nil || len(msgs) == 0 {
-		log.Warn("SessionDriver: could not read conversation history for continuation prompt",
-			"session", inst.Title, "path", histPath, "err", err,
-		)
-		return "Your previous session exited unexpectedly. Please continue from where you left off."
-	}
-
-	// Find the last assistant message.
-	// BLOCK-3 fix: ClaudeConversationMessage has a Role field (not Type).
-	// Content is already a plain string after extractMsgContent processing — no
-	// extractMsgText helper needed or available.
-	var lastAssistant string
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == "assistant" {
-			lastAssistant = msgs[i].Content
-			break
-		}
-	}
-
-	if lastAssistant == "" {
-		return "Your previous session exited unexpectedly. Please continue from where you left off."
-	}
-
-	if len(lastAssistant) > DriverContinuationMaxChars {
-		lastAssistant = lastAssistant[:DriverContinuationMaxChars] + "..."
-	}
-
-	return "Your session restarted after an unexpected exit. Your last message was:\n---\n" +
-		lastAssistant + "\n---\nPlease continue from where you left off. " +
-		"Do not re-introduce yourself or repeat completed work."
+	return retrypolicy.BuildContinuationPrompt(promptSource{inst})
 }
 
-// Continuation prompt constants.
-const driverContinuationMaxMessages = 10
+// promptSource feeds retrypolicy the same fields, snapshot or live, as before.
+type promptSource struct{ i *Instance }
 
-const DriverContinuationMaxChars = 500
+func (p promptSource) Title() string           { return p.i.Snapshot().Title }
+func (p promptSource) HistoryFilePath() string { return p.i.Snapshot().HistoryFilePath }
+func (p promptSource) InitialPrompt() string   { return p.i.InitialPrompt }
+func (p promptSource) RetryAttempt() int       { return p.i.Snapshot().Retry.RetryAttempt }

@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -122,7 +123,7 @@ func TestCapacityMonitorGolden(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			ch, _ := bus.Subscribe(ctx)
 			rec := &goldenRecorder{}
-			inst := &instance.Instance{Title: "golden", UUID: "uuid-golden", Program: program, Status: domain.Active}
+			inst := instance.NewWithData(fields.Data{Title: "golden", UUID: "uuid-golden", Program: program, Status: domain.Active})
 			inst.SetClaudeConversationUUID("conv-golden")
 			turns := []tokens.TurnStats{{Input: 150_000, Timestamp: start}}
 			for i := 0; i < sc.turns; i++ {

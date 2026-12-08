@@ -1,4 +1,4 @@
-// Story 4.3.1 integration test: proves the 11 Troubleshooting CuratedDocs are
+// Story 4.3.1 integration test: proves the Guides and Troubleshooting CuratedDocs are
 // reachable in the real built dist/ output -- not just listed in
 // astro.config.mjs (tests/unit/sidebar-config.test.ts checks the config
 // alone; a config entry pointing at a slug Astro can't route to would still
@@ -20,18 +20,18 @@ describe('built site reachability', () => {
 
 	it('sidebarConfig_should_RenderAllCuratedDocsReachable_When_SiteBuilt', async () => {
 		const configSource = await readFile(ASTRO_CONFIG_PATH, 'utf8');
-		const troubleshootingSlugs = extractSidebarGroupSlugs(configSource, 'Troubleshooting');
-		expect(troubleshootingSlugs).toHaveLength(11);
+		const curatedSlugs = ['Guides', 'Troubleshooting'].flatMap((group) => extractSidebarGroupSlugs(configSource, group));
+		expect(curatedSlugs).toHaveLength(15);
 
 		// Every sidebar slug has a real built page...
-		for (const slug of troubleshootingSlugs) {
+		for (const slug of curatedSlugs) {
 			await expect(access(join(REAL_DIST_DIR, slug, 'index.html'))).resolves.toBeUndefined();
 		}
 
-		// ...and the sidebar nav rendered on any one help/ page links to all 11,
+		// ...and the sidebar nav rendered on any one help/ page links to all of them,
 		// so a visitor reaches every page without navigating back to docs home.
 		const gettingStartedHtml = await readFile(join(REAL_DIST_DIR, 'help', 'getting-started', 'index.html'), 'utf8');
-		for (const slug of troubleshootingSlugs) {
+		for (const slug of curatedSlugs) {
 			expect(gettingStartedHtml).toContain(`/stapler-squad/${slug}/`);
 		}
 	}, 30_000);

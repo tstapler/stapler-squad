@@ -8,16 +8,17 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 const ciConclusionFailure = "failure"
 
 func multiPRInstance(t *testing.T, sessionID, scalarConclusion string, prs ...domain.PRView) *instance.Instance {
 	t.Helper()
-	return &instance.Instance{
+	return instance.NewWithData(fields.Data{
 		Title: sessionID, UUID: sessionID, PRs: prs, HasPRLinks: true,
 		GitHubPRNumber: 12, GitHubCheckConclusion: scalarConclusion,
-	}
+	})
 }
 
 func prViewFor(t *testing.T, number int, state domain.PRState, conclusion string) domain.PRView {

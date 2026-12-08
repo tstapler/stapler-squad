@@ -19,11 +19,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gitignore "github.com/go-git/go-git/v5/plumbing/format/gitignore"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/fsops"
 	"github.com/tstapler/stapler-squad/server/services/fsops/fsopstest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // fakeWorkspaceProvider implements WorkspaceProvider for tests.
@@ -57,7 +59,7 @@ func (t *testFileService) findInstance(id string) (*instance.Instance, error) {
 	if id != "test-session" {
 		return nil, connect.NewError(connect.CodeNotFound, nil)
 	}
-	return &instance.Instance{Title: "test-session", Path: t.testRoot}, nil
+	return instance.NewWithData(fields.Data{Title: "test-session", Path: t.testRoot}), nil
 }
 
 // listFilesTest is a testable version of ListFiles that uses the overridden findInstance.
@@ -932,6 +934,27 @@ func TestServeFileRaw_SVG(t *testing.T) {
 	// SVG must have CSP sandbox to prevent XSS via embedded scripts.
 	if csp := resp.Header.Get("Content-Security-Policy"); csp != "sandbox" {
 		t.Errorf("expected Content-Security-Policy: sandbox for SVG, got %q", csp)
+	}
+}
+
+func TestServeFileRaw_ShouldSetDocumentHeadersByType(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cases := map[string]string{
+		"page.html": "<p>hi</p>", "page.htm": "<p>hi</p>", "noext": "<!DOCTYPE html><p>hi</p>",
+		"page.xhtml": "<html xmlns='http://www.w3.org/1999/xhtml'/>", "data.xml": "<a/>", "image.svg": "<svg/>",
+	}
+	for name, content := range cases {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(content), 0o600))
+	}
+	svc := NewFileService(&fakeWorkspaceProvider{existingDir: root})
+	for name := range cases {
+		resp := serveFileRawRequest(t, svc, name, "")
+		require.NoError(t, resp.Body.Close())
+		csp := resp.Header.Get("Content-Security-Policy")
+		assert.Truef(t, strings.HasPrefix(csp, "sandbox"), "%s: Content-Security-Policy = %q", name, csp)
+		assert.NotContainsf(t, csp, "allow-same-origin", "%s", name)
+		assert.Equalf(t, "nosniff", resp.Header.Get("X-Content-Type-Options"), "%s", name)
 	}
 }
 

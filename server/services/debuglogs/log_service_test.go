@@ -16,7 +16,9 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // --------------------------------------------------------------------------
@@ -31,7 +33,7 @@ func setupServiceWithPollerFixture() (*Service, *session.ReviewQueuePoller) {
 	svc := setupService()
 
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
@@ -96,13 +98,13 @@ func TestGetLogs_WithUUID_MatchingInstance(t *testing.T) {
 
 	const testUUID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 	poller.SetInstances([]*instance.Instance{
-		{
+		instance.NewWithData(fields.Data{
 			UUID:    testUUID,
 			Title:   "my-resolved-session",
 			Path:    "/tmp/test",
 			Status:  domain.Active,
 			Program: "claude",
-		},
+		}),
 	})
 
 	// The log file for "my-resolved-session" does not exist → empty response.
@@ -140,12 +142,12 @@ func TestGetLogs_WithTitle_FindsLogByTitle(t *testing.T) {
 	svc, poller := setupServiceWithPollerFixture()
 
 	poller.SetInstances([]*instance.Instance{
-		{
+		instance.NewWithData(fields.Data{
 			Title:   "title-session",
 			Path:    "/tmp/test",
 			Status:  domain.Active,
 			Program: "claude",
-		},
+		}),
 	})
 
 	resp, err := svc.GetLogs(context.Background(), connect.NewRequest(&sessionv1.GetLogsRequest{

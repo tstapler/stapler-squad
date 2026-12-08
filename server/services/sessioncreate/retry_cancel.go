@@ -7,10 +7,12 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // CancelSessionCreation cancels an in-progress (Status == Creating) session
@@ -69,19 +71,21 @@ func (h *Handler) CancelSessionCreation(
 		cancelFunc()
 	}
 
+	inst.MarkDeleted() // cancel removes the record; Retry below reuses it, so only this path marks
 	if err := CleanupPartialCreation(inst, false); err != nil {
 		log.Warn("CancelSessionCreation: failed to clean up partial creation resources", "session", req.Msg.Id, "err", err)
 	}
 
 	h.d.RemoveFromAllPollers(inst.Title)
 	if err := h.d.Store.DeleteInstance(inst.Title); err != nil {
+		inst.ClearDeleted() // the row stays, so the record must stay reopenable
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
 	}
 
 	// Release this instance's actor from the SessionService-wide
 	// *registry.Registry -- see DeleteSession's identical comment (Epic 6.2's
 	// goleak hammer test) for why this is required: without it, a cancelled
-	// creation leaks its runActor goroutine exactly like a deleted session
+	// creation leaks its actor goroutine exactly like a deleted session
 	// did. CleanupPartialCreation above already ran synchronously (unlike
 	// DeleteSession's backgrounded version), so it's safe to release here
 	// immediately. No-op if h.d.Registry() has no entry for this ID.
@@ -99,8 +103,8 @@ func (h *Handler) CancelSessionCreation(
 
 // RetrySessionCreation retries a Failed session creation in place (Epic 3.3,
 // Story 3.3.1): TryStartRetry is the single validate-Failed + bump-epoch +
-// reset-to-Creating operation, atomic inside one actor command (session/
-// instance_actor_setters.go). If it reports started == false, the instance
+// reset-to-Creating operation, atomic inside one actor command (session/instance/
+// internal/record/status.go). If it reports started == false, the instance
 // was no longer Failed by the time its command ran in the mailbox (a
 // concurrent retry beat this one, or the instance finished/changed status
 // on its own) -- this handler returns FailedPrecondition immediately,
@@ -137,6 +141,13 @@ func (h *Handler) RetrySessionCreation(
 			fmt.Errorf("session %s is not in Failed status (current status=%s)", req.Msg.Id, status))
 	}
 
+	// The retried pipeline's and the sweeper's terminal writes are fenced on the
+	// stored epoch, so it has to be durable before either can run.
+	if err := h.persistCreationEpoch(ctx, inst, newEpoch); err != nil {
+		inst.TryForceStatusIfEpoch(newEpoch, domain.Failed, "StartupError")
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start retry: %w", err))
+	}
+
 	// Nil-safe: a post-restart instance's pipeline goroutine (and its
 	// context.CancelFunc) is process-local and never persisted (ADR-002's
 	// Consequences), so a nil CancelFunc here means there is no live
@@ -152,35 +163,53 @@ func (h *Handler) RetrySessionCreation(
 
 	h.d.Bus.Publish(events.NewSessionUpdatedEvent(inst, []string{"status", "creation_progress"}))
 
-	instanceTitle := inst.Title
-	instanceRootDir := inst.GetEffectiveRootDir()
+	params := PipelineParams{
+		Instance: inst,
+		Epoch:    newEpoch,
+		Title:    inst.Title,
+		RootDir:  inst.GetEffectiveRootDir(),
+	}
+	h.deferUnresolvedClone(&params)
 
 	// Re-spawn the Background Resolution Pipeline against the same instance
 	// ID/storage row with the new fencing epoch, tracked via trackCleanup
 	// exactly like CreateSession's own goroutine dispatch above so Shutdown
 	// (and tests) block until it finishes.
-	//
-	// Known limitation: unlike CreateSession's synchronous prefix, this
-	// handler has no request message to re-derive deferredGitHubURL/
-	// deferredGitHubSourceURL/deferredEnterpriseHosts from -- those are not
-	// persisted on the instance (Story 3.3.1 is scoped to the RPC handler
-	// around TryStartRetry, not the pipeline's deferred-GitHub-URL plumbing).
-	// A retry therefore always re-runs as a non-deferred-GitHub-URL pipeline;
-	// retrying a session that originally failed during GitHub URL resolution
-	// itself (FailureReason == GitHubResolutionError, before any
-	// GitHubResolution was ever recorded on the instance) is a known gap, not
-	// covered by this story's tests.
-	h.d.Track(func() {
-		h.RunResolutionPipeline(ctx, PipelineParams{
-			Instance: inst,
-			Epoch:    newEpoch,
-			Title:    instanceTitle,
-			RootDir:  instanceRootDir,
-		})
-	})
+	h.d.Track(func() { h.RunResolutionPipeline(ctx, params) })
 
 	return connect.NewResponse(&sessionv1.RetrySessionCreationResponse{
 		Success: true,
 		Message: fmt.Sprintf("session creation '%s' retrying", req.Msg.Id),
 	}), nil
+}
+
+// deferUnresolvedClone makes a retry resolve the instance's GitHub URL again when
+// no clone was ever recorded; its Path is still a placeholder built from that URL.
+func (h *Handler) deferUnresolvedClone(p *PipelineParams) {
+	gh := p.Instance.GitHub()
+	if gh.SourceRef == "" || gh.ClonedRepoPath != "" {
+		return
+	}
+	p.DeferredGitHubURL = true
+	p.DeferredGitHubSourceURL = gh.SourceRef
+	p.DeferredEnterpriseHosts = h.EnterpriseHosts(config.LoadConfig())
+}
+
+// persistCreationEpoch detaches from ctx's cancellation: a caller that goes away
+// must not leave the in-memory epoch ahead of the stored one.
+func (h *Handler) persistCreationEpoch(ctx context.Context, inst *instance.Instance, epoch uint64) error {
+	storage := h.d.ConcreteStorage()
+	if storage == nil {
+		return nil // no durable row to fence
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), staleCreationWriteTimeout)
+	defer cancel()
+	applied, err := storage.AdvanceCreationEpoch(writeCtx, inst.GetStableID(), epoch)
+	if err != nil {
+		return fmt.Errorf("persist creation epoch: %w", err)
+	}
+	if !applied {
+		return fmt.Errorf("no stored row took creation epoch %d of session %s", epoch, inst.GetStableID())
+	}
+	return nil
 }

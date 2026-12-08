@@ -35,9 +35,12 @@ import (
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/importer"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/prpoller"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/scrollback"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -80,7 +83,7 @@ func newNarrowServerDeps(t *testing.T) *server.ServerDependencies {
 	errorRegistry := errorregistry.NewErrorRegistry(storage.GetEntClient(), true)
 	sessionService.SetErrorRegistry(errorRegistry)
 
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	reviewQueue := sessionService.GetReviewQueueInstance()
 	reviewQueuePoller := session.NewReviewQueuePoller(reviewQueue, statusManager, storage)
 	reviewQueuePoller.SetApprovalProvider(domain.ApprovalMetadataProvider(sessionService.GetApprovalStore()))
@@ -179,7 +182,7 @@ func TestWatchSessions_should_DeliverMultipleEventsOverNativeHTTP2Stream_When_Ca
 	prevProofs := approvals.DefaultMcpProofs()
 	t.Cleanup(func() {
 		approvals.SetDefaultMcpProofs(prevProofs)
-		instance.SetMCPProofProvider(nil)
+		launch.SetMCPProofProvider(nil)
 	})
 	// wireDepsIntoServer unconditionally calls SessionService.SetLifecycleContext,
 	// which starts CapacityMonitor's real Anthropic/Gemini QueryLimits polling
@@ -343,7 +346,7 @@ func TestWatchSessions_should_DeliverMultipleEventsOverNativeHTTP2Stream_When_Ca
 	// (deferred, above) only signals it to stop -- without waiting on
 	// streamDone too, the goroutine could still be running (and writing to
 	// recvCh/streamErrCh) after the test function exits, which is a leak
-	// `go test` won't otherwise catch. Mirrors backlog_service_events_test.go's
+	// `go test` won't otherwise catch. Mirrors backlogsvc/reads/events_test.go's
 	// requireCleanReturn and server_integration_test.go:172-179's join-with-
 	// bounded-timeout pattern.
 	defer func() {
@@ -375,16 +378,16 @@ func TestWatchSessions_should_DeliverMultipleEventsOverNativeHTTP2Stream_When_Ca
 		}
 	}
 
-	inst1 := &instance.Instance{
+	inst1 := instance.NewWithData(fields.Data{
 		ID: "watch-native-stream-inst-1", Title: "watch-native-stream-inst-1",
 		Path: t.TempDir(), Status: domain.Active, Program: "claude",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
-	inst2 := &instance.Instance{
+	})
+	inst2 := instance.NewWithData(fields.Data{
 		ID: "watch-native-stream-inst-2", Title: "watch-native-stream-inst-2",
 		Path: t.TempDir(), Status: domain.Active, Program: "claude",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 
 	// EventBus.Publish is best-effort fan-out to already-registered
 	// subscribers only, and there's an inherent race between WatchSessions

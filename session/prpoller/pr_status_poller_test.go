@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/github"
@@ -48,10 +49,10 @@ func (f *fakeGHClient) GetPRInfoConditional(_ context.Context, _ github.RepoRef,
 // when neither priority nor conclusion changed.
 func TestApplyPRUpdate_FiresOnUpdated_WhenCheckConclusionChangesWithoutPriorityChange(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "ci-conclusion-test"}
+	inst := instance.NewWithData(fields.Data{Title: "ci-conclusion-test"})
 	// Seed a "blocking" priority with a "pending" CI conclusion so a later "failure"
 	// conclusion crosses no priority boundary (both are priority "blocking").
-	inst.UpdatePRStatus(instance.PRStatusUpdate{State: "open", Priority: "blocking", CheckConclusion: "pending"})
+	inst.UpdatePRStatus(domain.PRStatusUpdate{State: "open", Priority: "blocking", CheckConclusion: "pending"})
 
 	poller := NewPRStatusPoller(nil)
 	fired := 0
@@ -90,7 +91,7 @@ func TestApplyPRUpdate_FiresOnUpdated_WhenCheckConclusionChangesWithoutPriorityC
 // its Mergeable string through PRStatusUpdate onto the Instance unchanged.
 func TestApplyPRUpdate_should_ThreadChecksReviewsMergeable_When_PRInfoPopulated(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "checks-reviews-mergeable-test"}
+	inst := instance.NewWithData(fields.Data{Title: "checks-reviews-mergeable-test"})
 	poller := NewPRStatusPoller(nil)
 
 	checks := []domain.GitHubCheckItem{
@@ -152,13 +153,13 @@ func TestCheckAllSessions_SkipsPausedHibernatedStoppedInstances(t *testing.T) {
 	poller.authState.Store(pollerAuthResult{ok: true, checkedAt: time.Now()})
 
 	makeInst := func(title string, status domain.Status) *instance.Instance {
-		return &instance.Instance{
+		return instance.NewWithData(fields.Data{
 			Title:          title,
 			Status:         status,
 			GitHubOwner:    "tstapler",
 			GitHubRepo:     "stapler-squad",
 			GitHubPRNumber: 1,
-		}
+		})
 	}
 
 	skipped := make([]*instance.Instance, 0, 4)
@@ -534,7 +535,7 @@ func (b *blockingGHClient) GetPRInfoConditional(context.Context, github.RepoRef,
 func TestPollerMutex_ShouldBeFreeDuringInFlightPoll(t *testing.T) {
 	t.Parallel()
 	client := &blockingGHClient{entered: make(chan struct{}, 1), release: make(chan struct{})}
-	inst := &instance.Instance{Title: "mutex-free", Status: domain.Active, GitHubOwner: "acme", GitHubRepo: "app", GitHubPRNumber: 11}
+	inst := instance.NewWithData(fields.Data{Title: "mutex-free", Status: domain.Active, GitHubOwner: "acme", GitHubRepo: "app", GitHubPRNumber: 11})
 	poller := newLegacyTestPoller(client, inst)
 
 	done := make(chan struct{})

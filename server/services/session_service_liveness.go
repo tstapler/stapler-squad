@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/detection"
@@ -242,7 +243,7 @@ func (s *SessionService) findConfirmedLiveInstance(sessionUUID string) *instance
 	if err != nil {
 		return nil
 	}
-	if !shadow.IsLiveOrStoredSessionLive() {
+	if !shadow.Terminal().IsLiveOrStoredSessionLive() {
 		return nil
 	}
 	log.Warn("findConfirmedLiveInstance: session missing from live poller map but tmux/process truth check confirms it is still alive", "uuid", sessionUUID)
@@ -304,10 +305,10 @@ func (s *SessionService) OtherLiveSessionInsideWorktree(excludeUUID, worktreePat
 	}
 	for _, inst := range s.ReviewQueuePoller.GetInstances() {
 		// Not IsLiveOrStoredSessionLive: a pane-less view has no cwd to compare, so its probe is a wasted RPC.
-		if inst == nil || inst.UUID == excludeUUID || !inst.IsBackendProcessAlive() {
+		if inst == nil || inst.UUID == excludeUUID || !inst.Terminal().IsBackendProcessAlive() {
 			continue
 		}
-		cwd, cwdErr := inst.GetCurrentWorkingDirectory()
+		cwd, cwdErr := inst.Terminal().GetCurrentWorkingDirectory()
 		if cwdErr != nil || cwd == "" {
 			continue
 		}
@@ -353,13 +354,13 @@ func (s *SessionService) ConversationOwnedByOtherLiveSession(q conversationOwner
 	}
 	for _, inst := range s.ReviewQueuePoller.GetInstances() {
 		// Not IsLiveOrStoredSessionLive: the cwd check below needs a live pane, which a pane-less view lacks.
-		if inst == nil || inst.UUID == q.selfUUID || !inst.IsBackendProcessAlive() {
+		if inst == nil || inst.UUID == q.selfUUID || !inst.Terminal().IsBackendProcessAlive() {
 			continue
 		}
 		if inst.GetClaudeConversationUUID() != q.conversationUUID {
 			continue
 		}
-		cwd, cwdErr := inst.GetCurrentWorkingDirectory()
+		cwd, cwdErr := inst.Terminal().GetCurrentWorkingDirectory()
 		if cwdErr != nil || cwd == "" {
 			continue
 		}
@@ -480,11 +481,6 @@ func (s *SessionService) KillTmuxPaneOnly(ctx context.Context, sessionUUID strin
 // readSessionOwnerUUID is a seam so tests don't need a live tmux server.
 var readSessionOwnerUUID = tmux.ReadSessionOwnerUUID
 
-// ErrTmuxKillRefused is returned by KillTmuxSessionByTitle when the pane's
-// owner couldn't be verified as one of the allowed UUIDs. Callers that treat
-// a refused kill as non-fatal can check it with errors.Is.
-var ErrTmuxKillRefused = errors.New("tmux kill refused: pane owner not verified")
-
 // isTmuxSessionAbsentText reports whether tmux output/error text means the
 // session (or its server) no longer exists.
 func isTmuxSessionAbsentText(text string) bool {
@@ -505,7 +501,7 @@ func isTmuxSessionAbsentText(text string) bool {
 //
 // The kill only proceeds if the pane's STAPLER_SESSION_UUID is in
 // allowedOwnerUUIDs; a name match alone can hit an unrelated Instance's pane
-// (ce71ad1a). Otherwise it returns ErrTmuxKillRefused.
+// (ce71ad1a). Otherwise it returns sessionports.ErrTmuxKillRefused.
 func (s *SessionService) KillTmuxSessionByTitle(ctx context.Context, title string, allowedOwnerUUIDs ...string) error {
 	return killTmuxSessionByTitle(ctx, title, false, allowedOwnerUUIDs)
 }
@@ -519,7 +515,7 @@ func killTmuxSessionByTitle(ctx context.Context, title string, allowUnmarked boo
 	name := stapleSquadTmuxName(title)
 
 	if !tmuxSessionKillAllowed(ctx, name, allowedOwnerUUIDs, allowUnmarked) {
-		return fmt.Errorf("%w: %q", ErrTmuxKillRefused, name)
+		return fmt.Errorf("%w: %q", sessionports.ErrTmuxKillRefused, name)
 	}
 
 	killCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

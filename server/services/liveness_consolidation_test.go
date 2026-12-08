@@ -14,11 +14,13 @@ import (
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -97,7 +99,7 @@ func newProbeInstance(t *testing.T, title, paneCWD, liveSessionName string) *ins
 func TestFindConfirmedLiveInstance_MapHit_ReturnsWithoutStorageFallback(t *testing.T) {
 	t.Parallel()
 
-	inst := &instance.Instance{Title: "map-hit", UUID: "uuid-map-hit", Path: "/tmp/test", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "map-hit", UUID: "uuid-map-hit", Path: "/tmp/test", Status: domain.Active})
 	poller := svctest.NewEmptyPoller()
 	poller.SetInstances([]*instance.Instance{inst})
 
@@ -132,7 +134,7 @@ func TestFindConfirmedLiveInstance_MapMiss_ShadowConfirmsDead_ReturnsNil(t *test
 
 	storage := svctest.CreateTestStorage(t)
 	const uuid = "uuid-shadow-dead"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:  "shadow-dead-" + t.Name(),
 		UUID:   uuid,
 		Path:   t.TempDir(),
@@ -145,7 +147,7 @@ func TestFindConfirmedLiveInstance_MapMiss_ShadowConfirmsDead_ReturnsNil(t *test
 		Program:    "claude",
 		CreatedAt:  time.Now(),
 		UpdatedAt:  time.Now(),
-	}))
+	})))
 
 	svc := &SessionService{storage: storage, concStorage: storage, ReviewQueuePoller: svctest.NewEmptyPoller()}
 
@@ -170,7 +172,7 @@ func TestFindConfirmedLiveInstance_MapMiss_ShadowConfirmsAlive_ReturnsInstance(t
 
 	storage := svctest.CreateTestStorage(t)
 	const uuid = "uuid-shadow-alive"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:            title,
 		UUID:             uuid,
 		Path:             t.TempDir(),
@@ -180,7 +182,7 @@ func TestFindConfirmedLiveInstance_MapMiss_ShadowConfirmsAlive_ReturnsInstance(t
 		Program:          "claude",
 		CreatedAt:        time.Now(),
 		UpdatedAt:        time.Now(),
-	}))
+	})))
 
 	// Poller is empty: the live map says "dead", the OS says "alive".
 	svc := &SessionService{storage: storage, concStorage: storage, ReviewQueuePoller: svctest.NewEmptyPoller()}

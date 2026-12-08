@@ -154,6 +154,14 @@ linters:
             - "**/pkg/threatscan/*.go"
           allow:
             - $gostd
+        # pkg/credfiles is the shared credential-location list used by config and the file services; stdlib only,
+        # so config can import it without reaching into server/.
+        isolate_credfiles_stdlib_only:
+          list-mode: strict
+          files:
+            - "**/pkg/credfiles/*.go"
+          allow:
+            - $gostd
         # session/migrations is ent-bound startup-migration infrastructure: session hands it behaviour
         # through Hooks/Env, so it never imports session, github or server (TestNonTestFiles_*, boundaries.txt).
         isolate_migrations:
@@ -249,6 +257,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent
             - github.com/tstapler/stapler-squad/session/ent/sessiongoal
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/sessiongoal$
             - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/session/tmux
         # session/unfinished/internal/linediff counts line diffs and memoizes them; it never imports session/unfinished.
@@ -343,6 +352,277 @@ linters:
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/procinfo$
+        # session/proccontract is the contract between Instance and the process backends; it never
+        # imports session, session/instance, session/procbackend or server.
+        isolate_proccontract:
+          list-mode: strict
+          files:
+            - "**/session/proccontract/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - go.opentelemetry.io/otel/attribute$
+            - go.opentelemetry.io/otel/metric$
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/internal/qos$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/git/backend$
+            - github.com/tstapler/stapler-squad/session/launchcmd$
+            - github.com/tstapler/stapler-squad/session/sshtransport$
+            - github.com/tstapler/stapler-squad/session/tmux$
+            - github.com/tstapler/stapler-squad/telemetry$
+        # session/shells runs a session's custom shells behind its Host port; it never imports
+        # session, session/instance or server.
+        isolate_shells:
+          list-mode: strict
+          files:
+            - "**/session/shells/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/google/uuid$
+            - github.com/linkdata/deadlock$
+            - github.com/puzpuzpuz/xsync/v4$
+            - github.com/tstapler/stapler-squad/executor$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/tmux$
+        # session/sessiongoal holds a session's goal and task tree and its cached copy; it never imports
+        # session, session/instance or server.
+        isolate_sessiongoal:
+          list-mode: strict
+          files:
+            - "**/session/sessiongoal/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/ptyio$
+        # session/display drives a session's VNC and CDP managers behind its Host port; it never imports
+        # session, session/instance or server.
+        isolate_display:
+          list-mode: strict
+          files:
+            - "**/session/display/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/cdp$
+            - github.com/tstapler/stapler-squad/session/vnc$
+        # session/retrypolicy is the value side of crash/stall retry; it never imports session,
+        # session/instance or server.
+        isolate_retrypolicy:
+          list-mode: strict
+          files:
+            - "**/session/retrypolicy/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/claudeproc$
+            - github.com/tstapler/stapler-squad/session/domain$
+        # session/driverrun owns the session-driver slot behind its Host port; it never imports session,
+        # session/instance or server.
+        isolate_driverrun:
+          list-mode: strict
+          files:
+            - "**/session/driverrun/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/internal/syncutil$
+            - github.com/tstapler/stapler-squad/log$
+        # session/restartguard is the crash-loop breaker; it never imports session, session/instance or
+        # server.
+        isolate_restartguard:
+          list-mode: strict
+          files:
+            - "**/session/restartguard/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/linkdata/deadlock$
+            - github.com/tstapler/stapler-squad/log$
+        # session/statusmgr derives each session's status from its claude controller or pi source; it never
+        # imports session, session/instance or server.
+        isolate_statusmgr:
+          list-mode: strict
+          files:
+            - "**/session/statusmgr/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/puzpuzpuz/xsync/v4$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/claudectl$
+            - github.com/tstapler/stapler-squad/session/detection$
+            - github.com/tstapler/stapler-squad/session/domain$
+        # session/pisession owns a session's pi data and status subprocess behind its Host port; it never
+        # imports session, session/instance or server.
+        isolate_pisession:
+          list-mode: strict
+          files:
+            - "**/session/pisession/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - go.opentelemetry.io/otel/attribute$
+            - go.opentelemetry.io/otel/metric$
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/executor/safeexec$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/detection$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/programkind$
+            - github.com/tstapler/stapler-squad/session/statusmgr$
+            - github.com/tstapler/stapler-squad/telemetry$
+        # session/launch builds a session's launch command from an Input value; it never imports
+        # session, session/instance or server.
+        isolate_launch:
+          list-mode: strict
+          files:
+            - "**/session/launch/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/pkg/localtoken$
+            - github.com/tstapler/stapler-squad/session/launchcmd$
+            - github.com/tstapler/stapler-squad/session/programkind$
+            - github.com/tstapler/stapler-squad/session/writelease$
+        # session/pane is one session's terminal surface over a Host port; it never imports session,
+        # session/instance or server.
+        isolate_pane:
+          list-mode: strict
+          files:
+            - "**/session/pane/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/creack/pty$
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/internal/qos$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/detection$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/proccontract$
+            - github.com/tstapler/stapler-squad/session/sshtransport$
+            - github.com/tstapler/stapler-squad/session/streamhub$
+            - github.com/tstapler/stapler-squad/session/tmux$
+            - github.com/tstapler/stapler-squad/session/tymux$
+            - github.com/tstapler/stapler-squad/session/writelease$
+        # session/scrollfwd forwards a viewer's scroll gesture into the session's own CLI over a Host
+        # port; it never imports session, session/instance or server.
+        isolate_scrollfwd:
+          list-mode: strict
+          files:
+            - "**/session/scrollfwd/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - go.opentelemetry.io/otel/attribute$
+            - go.opentelemetry.io/otel/metric$
+            - github.com/tstapler/stapler-squad/executor/safeexec$
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/detection$
+            - github.com/tstapler/stapler-squad/session/programkind$
+            - github.com/tstapler/stapler-squad/session/streamhub$
+            - github.com/tstapler/stapler-squad/telemetry$
+        # session/prset is a session's PR surface (rules, poller metrics, GitHub actions, persisting the set
+        # and its mirror) over a Host port; it never imports session, session/instance or server.
+        isolate_prset:
+          list-mode: strict
+          files:
+            - "**/session/prset/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - go.opentelemetry.io/otel/attribute$
+            - go.opentelemetry.io/otel/metric$
+            - github.com/tstapler/stapler-squad/github$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/repopath$
+            - github.com/tstapler/stapler-squad/telemetry$
+        # session/instance/fields is the exported data block of a session (fields.Data); it holds values
+        # only and never imports session, session/instance or server.
+        isolate_fields:
+          list-mode: strict
+          files:
+            - "**/session/instance/fields/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/domain$
+        # session/instance/internal/record is a session's private core (lock, snapshot, status mirror,
+        # started flag), the actor mailbox and BuildSnapshot next to its exported data block; it imports only
+        # domain and fields, never session, session/instance, github or server.
+        isolate_record:
+          list-mode: strict
+          files:
+            - "**/session/instance/internal/record/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/instance/fields$
+        # session/tagging is a session's tag vocabulary, tag list and the rules for applying classifier and
+        # LLM results to it; it holds no lock and never imports session, session/instance or server.
+        isolate_tagging:
+          list-mode: strict
+          files:
+            - "**/session/tagging/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/pkg/classifier$
+        # session/workspacequery answers read-only VCS and path questions about a repository path it is
+        # handed; it never imports session, session/instance or server.
+        isolate_workspacequery:
+          list-mode: strict
+          files:
+            - "**/session/workspacequery/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/vcs$
+        # session/historyregistry resolves a program to its history adapter; stdlib only, below session/instance.
+        isolate_historyregistry:
+          list-mode: strict
+          files:
+            - "**/session/historyregistry/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+        # session/gitwt is a session's git worktree manager, change watchers and first-time worktree
+        # provisioning; it never imports session, session/instance or server.
+        isolate_gitwt:
+          list-mode: strict
+          files:
+            - "**/session/gitwt/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/fsnotify/fsnotify$
+            - github.com/linkdata/deadlock$
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/internal/dirwatch$
+            - github.com/tstapler/stapler-squad/internal/fsevents$
+            - github.com/tstapler/stapler-squad/internal/treewatch$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/git$
+            - github.com/tstapler/stapler-squad/session/git/backend$
+            - github.com/tstapler/stapler-squad/session/gitprovider$
+            - github.com/tstapler/stapler-squad/session/repopath$
+            - github.com/tstapler/stapler-squad/session/tmux$
         # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
         # worktree enricher); it never imports session, session/instance or server.
         isolate_repopath:
@@ -353,6 +633,7 @@ linters:
           allow:
             - $gostd
             - github.com/go-git/go-git/v5/plumbing$
+            - github.com/kevinburke/ssh_config$
             - go.opentelemetry.io/otel/attribute$
             - go.opentelemetry.io/otel/metric$
             - golang.org/x/sync/singleflight$
@@ -376,7 +657,7 @@ linters:
             - $gostd
             - github.com/creack/pty
             - golang.org/x/crypto/ssh
-            - golang.org/x/sync/singleflight
+            - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/tmux$
         # session/shellstore is a persistence leaf embedded by session.EntRepository: it never
         # imports session, github or server.
@@ -504,7 +785,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent/session
             - github.com/tstapler/stapler-squad/session/ent/sessionpr
             - github.com/tstapler/stapler-squad/session/ent/sessionprtombstone
-            - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/prset$
             - github.com/tstapler/stapler-squad/session/repopath$
         # session/backlogstore persists backlog item sources, sync events and (as E10 proceeds) backlog items; it is
         # embedded by session.EntRepository and never imports session, github or server.
@@ -592,7 +873,7 @@ linters:
             - github.com/tstapler/stapler-squad/log
             - github.com/tstapler/stapler-squad/telemetry
             - github.com/tstapler/stapler-squad/session/domain
-            - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/proccontract
             - github.com/tstapler/stapler-squad/session/procinfo
             - github.com/tstapler/stapler-squad/session/slowops
             - github.com/tstapler/stapler-squad/session/tmux
@@ -664,6 +945,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/headless
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/launch$
             - github.com/tstapler/stapler-squad/session/panereply
             - github.com/tstapler/stapler-squad/session/prpoller
             - github.com/tstapler/stapler-squad/session/queue
@@ -862,6 +1144,7 @@ linters:
             - github.com/tstapler/stapler-squad/session$
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/tagging$
             - github.com/tstapler/stapler-squad/session/tagpoller
         # server/services/rules owns the auto-approval rules and analytics; it never imports the
         # services hub (the hub builds it).
@@ -876,6 +1159,7 @@ linters:
             - github.com/google/uuid
             - google.golang.org/protobuf/types/known/timestamppb
             - gopkg.in/yaml.v3
+            - github.com/tstapler/stapler-squad/config$
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/pkg/classifier
@@ -908,6 +1192,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/headless
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/prset$
             - github.com/tstapler/stapler-squad/session/steertext
             - github.com/tstapler/stapler-squad/session/unfinished$
         # server/services/autonomysvc runs autonomous drivers, stall recovery and the lease-wedge warning; it never
@@ -1058,6 +1343,97 @@ linters:
             - github.com/tstapler/stapler-squad/session/pipelinemode$
             - github.com/tstapler/stapler-squad/session/stagecfg$
             - github.com/tstapler/stapler-squad/session/workflowengine$
+        # backlogsvc/reads holds the read and watch handlers BacklogService embeds; it never imports backlogsvc.
+        isolate_reads:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/reads/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - connectrpc.com/connect
+            - github.com/google/uuid
+            - google.golang.org/protobuf/types/known/timestamppb
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/github$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/server/events$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto$
+            - github.com/tstapler/stapler-squad/server/services/internal/streammetrics$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/backlog/pipeline$
+            - github.com/tstapler/stapler-squad/session/backlog/stuck$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/ent$
+            - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/tokens$
+        # backlogsvc/steer holds the PR-fix, verdict-steer and ship handlers BacklogService embeds; it never imports backlogsvc.
+        isolate_steer:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/steer/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - connectrpc.com/connect
+            - github.com/google/uuid
+            - google.golang.org/protobuf/types/known/timestamppb
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/github$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/pkg/events$
+            - github.com/tstapler/stapler-squad/server/services/access$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto$
+            - github.com/tstapler/stapler-squad/server/services/itemsessions$
+            - github.com/tstapler/stapler-squad/server/services/notify$
+            - github.com/tstapler/stapler-squad/server/services/prs$
+            - github.com/tstapler/stapler-squad/server/services/sessionports$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/ent$
+            - github.com/tstapler/stapler-squad/session/git$
+            - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/prset$
+            - github.com/tstapler/stapler-squad/session/markerstore$
+        # backlogsvc/triage holds the headless triage, re-review, chat and intent handlers BacklogService embeds; it never imports backlogsvc or the services hub.
+        isolate_triage:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/triage/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - connectrpc.com/connect
+            - github.com/google/uuid
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/pkg/events$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto$
+            - github.com/tstapler/stapler-squad/server/services/itemsessions$
+            - github.com/tstapler/stapler-squad/server/services/notify$
+            - github.com/tstapler/stapler-squad/server/services/secretscan$
+            - github.com/tstapler/stapler-squad/server/services/sessionports$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/autonomous$
+            - github.com/tstapler/stapler-squad/session/backlog$
+            - github.com/tstapler/stapler-squad/session/backlog/liveness$
+            - github.com/tstapler/stapler-squad/session/backlog/pipeline$
+            - github.com/tstapler/stapler-squad/session/backlogaux$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/ent$
+            - github.com/tstapler/stapler-squad/session/git$
+            - github.com/tstapler/stapler-squad/session/headless$
+            - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/pipelinemode$
+            - github.com/tstapler/stapler-squad/session/repopath$
+            - github.com/tstapler/stapler-squad/session/scrollback$
+            - github.com/tstapler/stapler-squad/session/stagecfg$
         # sessionports holds the session-control ports; it never imports the services hub.
         isolate_sessionports:
           list-mode: strict
@@ -1081,7 +1457,6 @@ linters:
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/server/adapters
             - github.com/tstapler/stapler-squad/server/events
-            - github.com/tstapler/stapler-squad/server/services/approvalkit
             - github.com/tstapler/stapler-squad/server/services/internal/streammetrics
             - github.com/tstapler/stapler-squad/session$
             - github.com/tstapler/stapler-squad/session/detection
@@ -1252,7 +1627,7 @@ linters:
             - github.com/tstapler/stapler-squad/executor/safeexec$
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
             - github.com/tstapler/stapler-squad/log$
-            - github.com/tstapler/stapler-squad/server/services/notify$
+            - github.com/tstapler/stapler-squad/server/middleware$
         # server/services/diagnosesvc serves the DiagnosticService RPCs of Diagnose & Nudge; it never imports the services hub.
         isolate_diagnosesvc:
           list-mode: strict
@@ -1365,8 +1740,10 @@ linters:
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/instance$
             - github.com/tstapler/stapler-squad/session/writelease$
+            - github.com/tstapler/stapler-squad/session/ptyio$
             - github.com/tstapler/stapler-squad/session/markerstore$
             - github.com/tstapler/stapler-squad/session/sshremote$
+            - github.com/tstapler/stapler-squad/session/statusmgr$
             - github.com/tstapler/stapler-squad/session/tmux$
         # server/services/sessioncreate creates, retries, cancels and spawns sessions; the hub passes Deps. It never imports the
         # services hub.
@@ -1410,6 +1787,8 @@ linters:
             - github.com/tstapler/stapler-squad/session/headless$
             - github.com/tstapler/stapler-squad/session/importer$
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/launch$
+            - github.com/tstapler/stapler-squad/session/proccontract$
             - github.com/tstapler/stapler-squad/session/programkind$
             - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/session/namegen$
@@ -1419,6 +1798,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/summaries$
             - github.com/tstapler/stapler-squad/session/tagpoller$
             - github.com/tstapler/stapler-squad/session/sshtransport$
+            - github.com/tstapler/stapler-squad/session/statusmgr$
             - github.com/tstapler/stapler-squad/session/tmux$
             - github.com/tstapler/stapler-squad/telemetry$
         # server/services/workspacerpc serves the VCS and workspace RPCs; it never imports the services hub.
@@ -1439,6 +1819,7 @@ linters:
             - github.com/tstapler/stapler-squad/server/events$
             - github.com/tstapler/stapler-squad/server/services/access$
             - github.com/tstapler/stapler-squad/server/services/fileops$
+            - github.com/tstapler/stapler-squad/server/services/fsops$
             - github.com/tstapler/stapler-squad/server/services/vcsstatus$
             - github.com/tstapler/stapler-squad/session$
             - github.com/tstapler/stapler-squad/session/domain$
@@ -1569,6 +1950,8 @@ linters:
             - github.com/tstapler/stapler-squad/session/git
             - github.com/tstapler/stapler-squad/session/hostclaim
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/launch$
+            - github.com/tstapler/stapler-squad/session/sessiongoal$
             - github.com/tstapler/stapler-squad/session/writelease
             - github.com/tstapler/stapler-squad/session/itemlink
             - github.com/tstapler/stapler-squad/session/nudgeoutcomes
@@ -1602,6 +1985,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain/backlogdto$
             - github.com/tstapler/stapler-squad/session/instance$
             - github.com/tstapler/stapler-squad/session/itemlink$
+            - github.com/tstapler/stapler-squad/session/launch$
           deny:
             - pkg: github.com/tstapler/stapler-squad/server/services
               desc: "the composition root supplies services through ports"
@@ -1789,14 +2173,13 @@ linters:
             - "!**/server/services/workflowrpc/workflow_golden_test.go"
             - "!**/server/services/workflowrpc/workflow_service_test.go"
             - "!**/server/services/workflowrpc/workflow_service.go"
-            - "!**/server/services/backlogsvc/backlog_service_query.go"
+            - "!**/server/services/backlogsvc/reads/query.go"
             - "!**/server/services/backlogsvc/backlog_service_lifecycle.go"
             - "!**/server/services/backlogsvc/backlog_service_triage.go"
-            - "!**/server/services/backlogsvc/backlog_service_headless_run.go"
-            # TriggerTriage's ent.IsNotFound check moved here from
-            # backlog_service_triage.go above (2026-09-12 hotspot split) — same
-            # pre-existing usage, not newly introduced.
-            - "!**/server/services/backlogsvc/backlog_service_trigger_triage.go"
+            # TriggerReReview's and TriggerTriage's ent.IsNotFound checks moved to
+            # the triage leaf — same pre-existing usage, not newly introduced.
+            - "!**/server/services/backlogsvc/triage/headless_run.go"
+            - "!**/server/services/backlogsvc/triage/trigger_triage.go"
             - "!**/server/services/session_service.go"
             # Newly surfaced (2026-08-23) by fixing the files: glob bug above — this rule was
             # silently matching 0 files in server/services/ before the fix, so these pre-existing
@@ -1805,8 +2188,8 @@ linters:
             # already grandfathered above; not newly introduced.
             - "!**/server/services/backlogsvc/backlogproto/pipeline_mode.go"
             - "!**/server/services/backlogsvc/backlogproto/pipeline_mode_test.go"
-            - "!**/server/services/backlogsvc/backlog_service_ship.go"
-            - "!**/server/services/backlogsvc/backlog_service_ship_status.go"
+            - "!**/server/services/backlogsvc/steer/ship.go"
+            - "!**/server/services/backlogsvc/steer/ship_status.go"
             - "!**/server/services/summaryrpc/session_summary_service_test.go"
             - "!**/server/services/backlogsvc/backlog_service_sync.go"
             - "!**/server/services/webhooktrigger/github_webhook_handler.go"
@@ -1854,7 +2237,8 @@ linters:
           msg: "use exec.CommandContext with context.WithTimeout; raw exec.Command can hang indefinitely"
         - pattern: 'log\.(InfoLog|WarningLog|ErrorLog|DebugLog)\.Printf'
           msg: "use slog.InfoContext(ctx, ...) in new code; legacy log.XxxLog.Printf is being migrated"
-        - pattern: '^LoadInstances$'
+        # analyze-types is off, so the pattern sees source text: a selector call reads `storage.LoadInstances`.
+        - pattern: '(^|\.)LoadInstances$'
           msg: "LoadInstances() re-hydrates all sessions from disk and spawns PTY/tmux subprocesses — use FindLiveInstance fast path instead (see PerfFix-1)"
         - pattern: 'ent\.IsNotFound'
           msg: "use errors.Is(err, session.ErrNotFound) in server/services — wrap ent errors at the storage layer"
@@ -2057,9 +2441,21 @@ linters:
       # server/services/backlogsvc/backlog_service*.go still calls ent.IsNotFound directly —
       # excluded until the storage-interface cleanup refactor (P6). The glob covers
       # the base file AND all split files created in Phase 3 (P1):
-      # backlog_service_query.go, backlog_service_lifecycle.go, backlog_service_triage.go
+      # backlog_service_lifecycle.go, backlog_service_triage.go
       # removed-in: refactor/storage-interface-cleanup (P6)
       - path: "server/services/backlogsvc/backlog_service.*\\.go"
+        linters: [forbidigo]
+        text: "ent\\.IsNotFound"
+      # The query RPCs moved out of backlog_service_*.go with the same ent.IsNotFound checks.
+      - path: "server/services/backlogsvc/reads/query\\.go"
+        linters: [forbidigo]
+        text: "ent\\.IsNotFound"
+      # TriggerTriage and TriggerReReview moved out of backlog_service_*.go with the same ent.IsNotFound checks.
+      - path: "server/services/backlogsvc/triage/(headless_run|trigger_triage)\\.go"
+        linters: [forbidigo]
+        text: "ent\\.IsNotFound"
+      # The ship RPCs moved out of backlog_service_*.go with the same ent.IsNotFound checks.
+      - path: "server/services/backlogsvc/steer/ship.*\\.go"
         linters: [forbidigo]
         text: "ent\\.IsNotFound"
       # session/ is the legitimate ent-wrapping layer; allowed to reference ent.IsNotFound

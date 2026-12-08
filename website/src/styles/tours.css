@@ -107,8 +107,14 @@ html {
 .tour-steps > li {
 	margin-bottom: 2rem;
 }
-.tour-step-text {
+.tour-steps .tour-step-text {
+	margin: 0;
+	/* A heading only for the table of contents; it reads as body text. */
+	font-family: var(--sl-font);
+	letter-spacing: normal;
+	font-size: var(--sl-text-base);
 	font-weight: 600;
+	line-height: var(--sl-line-height);
 }
 .tour-step-why {
 	color: var(--sl-color-gray-2);
@@ -134,8 +140,8 @@ html {
 	max-width: 390px;
 }
 /* Block-level, so the inline line box adds no gap under the image (blocked media must not change the box). */
-.tour-shot-phone .tour-shot-link {
-	display: flex;
+.tour-shot .tour-shot-link {
+	display: block;
 }
 
 .tour-try {

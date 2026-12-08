@@ -40,7 +40,7 @@ func mapAppendActivityNoteCreateError(err error, itemID string) error {
 // Before publishing, this does a cheap, read-only, field-scoped query for
 // the item's Status and RepoPath and populates them on the published
 // snapshot. This exists solely so backlogItemMatchesFilters
-// (server/services/backlog_service_events.go) doesn't silently drop this
+// (server/services/backlogsvc/reads/events.go) doesn't silently drop this
 // event for WatchBacklogItems callers with a non-empty status/category
 // filter — see Blocker 2 in implementation/adversarial-review.md. It is a
 // read, not a read-modify-write, so it introduces no new concurrency hazard.

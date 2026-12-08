@@ -20,11 +20,12 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 func makeTestInstance(title string) *instance.Instance {
-	return &instance.Instance{Title: title, Status: domain.Active}
+	return instance.NewWithData(fields.Data{Title: title, Status: domain.Active})
 }
 
 // newTestGitWorktree builds a GitWorktree value without touching the filesystem or running git.

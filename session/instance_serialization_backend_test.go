@@ -5,11 +5,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
@@ -65,10 +68,10 @@ func TestFromInstanceData_TymuxBackend_SetsBaselineCommand(t *testing.T) {
 func TestWireTmuxSession_DeliversLaunchCommandToTymuxBackend(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
 	fake := &procbackendtest.FakeTymuxManagerForSetCommand{}
-	inst := &instance.Instance{Title: "wire-tymux", Path: t.TempDir(), Program: "claude", Backend: domain.BackendTymux}
+	inst := instance.NewWithData(fields.Data{Title: "wire-tymux", Path: t.TempDir(), Program: "claude", Backend: domain.BackendTymux})
 	inst.SetProcessManagerForTest(procbackend.NewTymuxBackend(fake))
 
-	inst.WireTmuxSessionForTest(instance.ShellLaunch("claude --resume abc"))
+	inst.WireTmuxSessionForTest(proccontract.ShellLaunch("claude --resume abc"))
 
 	assert.Equal(t, "claude --resume abc", fake.GotCommand)
 }
@@ -76,10 +79,10 @@ func TestWireTmuxSession_DeliversLaunchCommandToTymuxBackend(t *testing.T) {
 func TestWireTmuxSession_InstallsTmuxSessionOnTmuxBackend(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
 	mgr := &procbackend.TmuxProcessManager{}
-	inst := &instance.Instance{Title: "wire-tmux", Path: t.TempDir(), Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "wire-tmux", Path: t.TempDir(), Program: "claude"})
 	inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mgr))
 
-	inst.WireTmuxSessionForTest(instance.ShellLaunch("claude"))
+	inst.WireTmuxSessionForTest(proccontract.ShellLaunch("claude"))
 
 	assert.NotNil(t, mgr.Session())
 }

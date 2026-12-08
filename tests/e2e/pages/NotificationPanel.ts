@@ -37,6 +37,20 @@ export const HIDDEN_GATE_FLAG = 'hidden_session_gate';
 /** Title of the hidden review session seeded before the test server boots (tests/e2e/seed-hidden). */
 export const SEEDED_HIDDEN_SESSION = 'e2e-hidden-review';
 
+/**
+ * Call before navigating, in specs that are not about notifications. Sessions left by earlier specs on the same
+ * server raise their own alerts (questions, failed creations): a toast takes the clicks meant for what is under
+ * it, and a system banner arriving mid-test resizes the terminal, which resets an in-flight scrollback request.
+ */
+export async function isolateFromServerAlerts(page: Page): Promise<void> {
+  await page.routeWebSocket(/\/Watch(Sessions|ReviewQueue)$/, () => {});
+  // A polled review queue raises its own toast for any session on the server that is waiting on a question.
+  await page.route('**/session.v1.SessionService/GetReviewQueue', (route) => route.fulfill({ json: { reviewQueue: {} } }));
+  await page.route('**/session.v1.SessionService/GetNotificationHistory', (route) =>
+    route.fulfill({ json: { notifications: [], totalCount: 0, unreadCount: 0, hasMore: false } }),
+  );
+}
+
 /** Live-sets a feature flag through the same RPC Settings > Features calls. */
 export async function setFeatureFlag(
   request: APIRequestContext,

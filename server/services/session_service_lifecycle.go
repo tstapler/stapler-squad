@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
@@ -195,9 +196,11 @@ func (s *SessionService) DeleteSession(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list instances: %w", err))
 	}
 	sessionTitle, tmuxTitle := "", ""
+	var storedData domain.InstanceData
 	sessionUUID := req.Msg.Id // fallback: use the supplied ID if UUID not found
 	for _, d := range dataSlice {
 		if d.Title == req.Msg.Id || d.UUID == req.Msg.Id {
+			storedData = d
 			sessionTitle, tmuxTitle = d.Title, d.TmuxNameTitle()
 			if d.UUID != "" {
 				sessionUUID = d.UUID
@@ -256,6 +259,12 @@ func (s *SessionService) DeleteSession(
 		}
 	}
 
+	// Before anything else can race it: a stale revival between Destroy and the row delete would
+	// leave a live session that nothing destroys again.
+	if liveInst != nil {
+		liveInst.MarkDeleted()
+	}
+
 	// Remove from all pollers BEFORE deleting from storage. This is atomic from the
 	// poller's perspective and closes the race window where external discovery could
 	// re-add the session between storage deletion and the old LoadInstances() reload.
@@ -282,7 +291,7 @@ func (s *SessionService) DeleteSession(
 			// missing entirely): Registry.Register (called from
 			// CreateManagedInstance for every CreateSession) has no
 			// corresponding release anywhere on the delete path, so every
-			// deleted session otherwise leaked its runActor goroutine for the
+			// deleted session otherwise leaked its record actor goroutine for the
 			// life of the process. ForceRelease is a no-op if the registry
 			// has no entry for this ID (nil s.registry, or a session that
 			// predates registry wiring), and runs after cleanupPartialCreation
@@ -319,8 +328,16 @@ func (s *SessionService) DeleteSession(
 		log.Warn("cancelled pending approvals for deleted session", "session", req.Msg.Id, "count", len(cancelled))
 	}
 
+	// Stop the shells while the session's row still exists: persisted shells are found through
+	// it, and a session re-created under this title afterwards must not lose its own. The wait is
+	// short so a slow shell cannot hold the RPC; the stop continues in the background.
+	s.stopShellsBeforeDelete(liveInst, storedData)
+
 	// Delete from storage using Title (the storage key), not the client-supplied ID which may be a UUID.
 	if err := s.storage.DeleteInstance(sessionTitle); err != nil {
+		if liveInst != nil {
+			liveInst.ClearDeleted() // the row stays, so the record must stay reopenable
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
 	}
 
@@ -399,9 +416,13 @@ func (s *SessionService) RestartSession(
 	// Restart the instance, migrating backends first if BackendOverride names
 	// a different one — see RestartSessionRequest.backend_override's doc
 	// comment and session.Instance.Restart's migrating branch.
+	// An explicit user action, so no archived guard here (none existed before; an archived
+	// session is simply not reopened by ReopenAfterKill below).
+	undoReopen := instance.ReopenAfterKill() // a record an earlier Kill kept
 	if err := instance.Restart(req.Msg.PreserveOutput, domain.ProcessManagerBackend(req.Msg.GetBackendOverride())); err != nil {
+		undoReopen()
 		log.Error("[RestartSession] failed to restart session", "session", instance.Title, "err", err)
-		if errors.Is(err, instancepkg.ErrUnrecognizedBackend) {
+		if errors.Is(err, proccontract.ErrUnrecognizedBackend) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restart session: %w", err))
@@ -578,12 +599,7 @@ func (s *SessionService) RunOneShot(
 		if ref, parseErr := repopath.ParseGitHubURL(prURL); parseErr == nil && ref.PRNumber > 0 {
 			prNumber = ref.PRNumber
 		}
-		inst.SetGitHubPR(prURL, prNumber)
-		if err := s.storage.SaveInstances(s.allInstances()); err != nil {
-			log.Warn("RunOneShot: failed to persist PR URL", "session", inst.Title, "err", err)
-		} else {
-			s.eventBus.Publish(events.NewSessionUpdatedEvent(inst, []string{"github_pr_url", "github_pr_number"}))
-		}
+		s.recordOutputPR(ctx, inst, workDir, prURL, prNumber)
 
 		// This RunOneShot call may have been the Review Queue's manual "Create
 		// PR" button for a backlog-linked session — that flow creates the PR
@@ -605,6 +621,21 @@ func (s *SessionService) RunOneShot(
 		PrUrl:                  prURL,
 		BranchDivergedFromBase: branchDiverged,
 	}), nil
+}
+
+// recordOutputPR saves a PR URL read from one-shot output on the session, when
+// the session's repo and branch allow it.
+func (s *SessionService) recordOutputPR(ctx context.Context, inst *instancepkg.Instance, workDir, prURL string, prNumber int) {
+	if !s.backlogLifecycleListener.AcceptsOutputPR(ctx, workDir, inst.CurrentBranch(), prURL) {
+		log.Warn("RunOneShot: PR URL not recorded, can't be tied to this session", "session", inst.Title, "pr_url", prURL)
+		return
+	}
+	inst.SetGitHubPR(prURL, prNumber)
+	if err := s.storage.SaveInstances(s.allInstances()); err != nil {
+		log.Warn("RunOneShot: failed to persist PR URL", "session", inst.Title, "err", err)
+		return
+	}
+	s.eventBus.Publish(events.NewSessionUpdatedEvent(inst, []string{"github_pr_url", "github_pr_number"}))
 }
 
 // RunOneShotForSession runs a one-shot prompt against a session's worktree without
@@ -715,7 +746,7 @@ func (s *SessionService) setPinned(sessionID string, pinned bool) error {
 		return connect.NewError(connect.CodeNotFound, fmt.Errorf("session not found: %s", sessionID))
 	}
 	if err := inst.SetPinned(pinned); err != nil {
-		if errors.Is(err, instancepkg.ErrCannotPinArchivedSession) {
+		if errors.Is(err, domain.ErrCannotPinArchivedSession) {
 			return connect.NewError(connect.CodeFailedPrecondition, err)
 		}
 		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update pin: %w", err))

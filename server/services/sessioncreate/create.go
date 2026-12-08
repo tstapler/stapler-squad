@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudehistory"
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/repopath"
 
@@ -78,6 +80,35 @@ func (h *Handler) resolveRestartSource(req *sessionv1.CreateSessionRequest, exis
 	}
 	return "", connect.NewError(connect.CodeNotFound,
 		fmt.Errorf("restart source session %q not found", req.RestartFromSessionId))
+}
+
+// sanitizeGitHubSource drops the query and fragment of a recognized GitHub URL
+// before it is stored or logged. A reference that names a branch keeps its "#",
+// which is legal in a branch name.
+func sanitizeGitHubSource(input string, enterpriseHosts []string) string {
+	out, _, _ := strings.Cut(strings.TrimSpace(input), "?")
+	if ref, err := repopath.ParseGitHubURLWithHosts(out, enterpriseHosts); err == nil && ref.Branch != "" {
+		return out
+	}
+	out, _, _ = strings.Cut(out, "#")
+	return out
+}
+
+var errUnusableWebAddress = errors.New("path is a web address that cannot be used: give a repository URL without sign-in details, or a local path")
+
+// checkWebAddressPath accepts an http(s) path only when it is a recognized
+// repository URL; the patterns require the host right after the scheme, so one
+// with userinfo never is. The error never repeats the input.
+func (h *Handler) checkWebAddressPath(path string) error {
+	trimmed := strings.TrimSpace(path)
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "http:") && !strings.HasPrefix(lower, "https:") {
+		return nil
+	}
+	if repopath.IsGitHubURLWithHosts(trimmed, h.EnterpriseHosts(config.LoadConfig())) {
+		return nil
+	}
+	return connect.NewError(connect.CodeInvalidArgument, errUnusableWebAddress)
 }
 
 // requiresExplicitPath reports whether msg.Path being empty is a validation
@@ -209,6 +240,13 @@ func (h *Handler) CreateSession(
 	if requiresExplicitPath(req.Msg) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("path is required"))
 	}
+	// Before anything can log or store the path.
+	if err := h.checkWebAddressPath(req.Msg.Path); err != nil {
+		return nil, err
+	}
+	if err := instancepkg.RejectReservedCreation(ctx, req.Msg.Tags, req.Msg.WorkflowId); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
 	// Diagnostic-only: log the wire-level request shape so a future isolation-bug
 	// report doesn't need a fresh repro to see what the server actually received
@@ -291,8 +329,6 @@ func (h *Handler) CreateSession(
 		resolvedPath = restartSourcePath
 	}
 	branch := req.Msg.Branch
-	var gitHubRef *repopath.GitHubRef
-	var clonedRepoPath string
 
 	// Union statically-configured hosts with hosts from dynamically-added
 	// accounts (gh CLI import, device auth) — mirrors ListGitHubAccounts'
@@ -312,8 +348,12 @@ func (h *Handler) CreateSession(
 	// once the clone completes, before Start() runs. Epic 2.2 will fold this
 	// into the full named Background Resolution Pipeline.
 	deferredGitHubURL := repopath.IsGitHubURLWithHosts(req.Msg.Path, enterpriseHosts)
+	// deferredGitHubSourceURL is stored on the instance, so a retry can resolve it again.
+	var deferredGitHubSourceURL string
 	if deferredGitHubURL {
-		log.Info("[CreateSession] detected GitHub URL, deferring resolution to background", "path", req.Msg.Path)
+		deferredGitHubSourceURL = sanitizeGitHubSource(req.Msg.Path, enterpriseHosts)
+		resolvedPath = deferredGitHubSourceURL
+		log.Info("[CreateSession] detected GitHub URL, deferring resolution to background", "path", deferredGitHubSourceURL)
 	}
 
 	// One-off session: generate a fresh directory and override resolvedPath.
@@ -407,13 +447,13 @@ func (h *Handler) CreateSession(
 	// On success, sessionType/existingWorktreeOverride are remapped to
 	// SessionTypeExistingWorktree pointing at the worktree/directory just
 	// resolved for NewWorktree/ExistingWorktree specifically -- see
-	// setupFirstTimeWorktree's doc comment (session/instance_worktree.go) for
+	// gitwt.Provision's doc comment (session/gitwt/provision.go) for
 	// why that's the shape the later async Start() goroutine needs for those
 	// two: it only attaches to the already-created worktree/tmux session, it
 	// never tries to create them again (Setup() is skipped entirely for
 	// SessionTypeExistingWorktree). Directory and NewProject are deliberately
 	// NOT remapped -- both persist no worktree at all (see
-	// instance_worktree.go's setupFirstTimeWorktree default/NewProject
+	// gitwt.Provision's directory/new_project
 	// cases), so remapping either to ExistingWorktree would make
 	// setupFirstTimeWorktree persist a synthetic worktree row with a
 	// placeholder "unknown" branch for a path that isn't meaningfully a
@@ -475,27 +515,15 @@ func (h *Handler) CreateSession(
 		// req.Msg.Title — since that's what TymuxSessionOverrides/StreamHubSessionOverrides are
 		// keyed by (see config.Config.TymuxSessionOverrides's doc comment and
 		// tmuxSessionNameForStreamPath's identical derivation in connectrpc_websocket.go).
-		Backend: instancepkg.ResolveSessionBackendForTitle(cfg, req.Msg.Title, domain.ProcessManagerBackend(req.Msg.GetBackendOverride())),
+		Backend: proccontract.ResolveSessionBackendForTitle(cfg, req.Msg.Title, domain.ProcessManagerBackend(req.Msg.GetBackendOverride())),
 		// Tags is a direct passthrough of req.Msg.Tags (Task 2.3.1c) -- set once, synchronously,
 		// at construction time, like Title/Path. This exists so MCP's create_session/
 		// create_session_for_pr can apply "source:mcp"/PR-derived tags before the async
 		// pipeline dispatches, instead of only after AwaitCreationTerminal succeeds -- a
 		// pipeline resolution that outlasts the caller's await timeout would otherwise
 		// silently never get its tags applied (see server/mcp/tools_lifecycle.go).
-		Tags: req.Msg.Tags,
-	}
-
-	// Add GitHub metadata if this was a GitHub URL
-	if gitHubRef != nil {
-		instanceOpts.GitHubOwner = gitHubRef.Owner
-		instanceOpts.GitHubRepo = gitHubRef.Repo
-		instanceOpts.GitHubHost = gitHubRef.Host
-		instanceOpts.GitHubSourceRef = req.Msg.Path
-		instanceOpts.ClonedRepoPath = clonedRepoPath
-		if gitHubRef.PRNumber > 0 {
-			instanceOpts.GitHubPRNumber = gitHubRef.PRNumber
-			instanceOpts.GitHubPRURL = gitHubRef.PRURL()
-		}
+		Tags:            req.Msg.Tags,
+		GitHubSourceRef: deferredGitHubSourceURL,
 	}
 
 	// Construct and persist the instance (Creating status) via the shared
@@ -555,12 +583,6 @@ func (h *Handler) CreateSession(
 	// Capture refs needed inside the goroutine (avoid capturing req.Msg which may be GC'd).
 	instanceTitle := instance.Title
 	instanceRootDir := instance.GetEffectiveRootDir()
-	// deferredGitHubSourceURL/deferredEnterpriseHosts feed the deferred GitHub
-	// resolution below (Epic 2.1) -- captured here rather than read from
-	// req.Msg inside the goroutine, same GC rationale as instanceTitle above.
-	deferredGitHubSourceURL := req.Msg.Path
-	deferredEnterpriseHosts := enterpriseHosts
-
 	// Pre-compute the Creating-state proto for the RPC response so the return
 	// statement below does not race with the goroutine's SetCreationProgress calls.
 	creatingProto := adapters.InstanceToProto(instance, h.d.WorkflowNames())
@@ -586,7 +608,7 @@ func (h *Handler) CreateSession(
 			RootDir:                 instanceRootDir,
 			DeferredGitHubURL:       deferredGitHubURL,
 			DeferredGitHubSourceURL: deferredGitHubSourceURL,
-			DeferredEnterpriseHosts: deferredEnterpriseHosts,
+			DeferredEnterpriseHosts: enterpriseHosts,
 		})
 	})
 

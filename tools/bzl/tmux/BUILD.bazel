@@ -1,4 +1,5 @@
 load("@rules_foreign_cc//foreign_cc:defs.bzl", "configure_make")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # Task 0.7a: tmux 3.8 from the release tarball (ships `configure`), libevent and ncurses from BCR.
@@ -7,19 +8,43 @@ configure_make(
     configure_options = [
         "--disable-utf8proc",
         "--disable-static",
-    ],
-    env = {
-        "LIBEVENT_CORE_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
-        "LIBEVENT_CORE_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -Wl,-Bstatic -levent_core -Wl,-Bdynamic",
-        "LIBTINFOW_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
-        "LIBTINFOW_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -Wl,-Bstatic -lncurses -Wl,-Bdynamic",
-    },
+    ] + select({
+        "@platforms//os:macos": ["--enable-jemalloc"],
+        "//conditions:default": [],
+    }),
+    env = select({
+        # Apple's ld has no -Bstatic (only .a files are staged anyway), and the SDK's <ncurses.h> clashes with the
+        # BCR ncurses headers, so macOS links the system curses.
+        "@platforms//os:macos": {
+            "JEMALLOC_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
+            "JEMALLOC_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -ljemalloc",
+            "LIBEVENT_CORE_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
+            "LIBEVENT_CORE_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -levent_core",
+            "LIBTINFO_CFLAGS": "-D_DARWIN_C_SOURCE",
+            "LIBTINFO_LIBS": "-lncurses",
+            "LIBTINFOW_CFLAGS": "-D_DARWIN_C_SOURCE",
+            "LIBTINFOW_LIBS": "-lncurses",
+        },
+        "//conditions:default": {
+            "LIBEVENT_CORE_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
+            "LIBEVENT_CORE_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -Wl,-Bstatic -levent_core -Wl,-Bdynamic",
+            "LIBTINFOW_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
+            "LIBTINFOW_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -Wl,-Bstatic -lncurses -Wl,-Bdynamic",
+        },
+    }),
     lib_source = "@tmux_src//:all_srcs",
     out_binaries = ["tmux"],
-    deps = [
-        "@libevent//:event_core",
-        "@ncurses",
-    ],
+    deps = ["@libevent//:event_core"] + select({
+        "@platforms//os:macos": ["@jemalloc"],
+        "//conditions:default": ["@ncurses"],
+    }),
+)
+
+# jemalloc lists its symbols with the C++ toolchain's nm, which the macOS toolchain leaves empty (see .bazelrc).
+sh_binary(
+    name = "macos_nm",
+    srcs = ["macos_nm.sh"],
+    visibility = ["//visibility:public"],
 )
 
 filegroup(
@@ -51,4 +76,7 @@ sh_test(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
-exports_files(["PIN"])
+exports_files([
+    "PIN",
+    "rules_foreign_cc-reproducible-log.patch",
+])

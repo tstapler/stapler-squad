@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/server/services/sessionretention"
@@ -17,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // These tests drive the real SessionService.DeleteSession (tmux/worktree/DB cleanup) through
@@ -27,14 +29,14 @@ import (
 // ArchivedAt timestamp, applying any additional field mutations via opts.
 func addArchivedInstance(t *testing.T, fix *forkTestFixture, title string, archivedAt time.Time, opts ...func(*instance.Instance)) {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test",
 		Status:    domain.Stopped,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	inst.ArchivedAt = &archivedAt
 	for _, opt := range opts {
 		opt(inst)
@@ -61,14 +63,14 @@ func hasStoredTitle(t *testing.T, fix *forkTestFixture, title string) bool {
 // calls Destroy() -> CleanupWorktree() instead of just killing tmux by name.
 func addArchivedInstanceLive(t *testing.T, fix *forkTestFixture, title string, archivedAt time.Time, opts ...func(*instance.Instance)) {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test",
 		Status:    domain.Stopped,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	inst.ArchivedAt = &archivedAt
 	for _, opt := range opts {
 		opt(inst)

@@ -1,0 +1,44 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "driverrun",
+    srcs = ["driverrun.go"],
+    importpath = "github.com/tstapler/stapler-squad/session/driverrun",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/syncutil",
+        "//log",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":driverrun",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "driverrun_test",
+    srcs = [
+        "driverrun_test.go",
+        "main_test.go",
+    ],
+    embed = [":driverrun"],
+    deps = [
+        "//session/internal/sessiontest",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_uber_go_goleak//:goleak",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

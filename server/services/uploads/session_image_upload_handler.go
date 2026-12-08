@@ -1,14 +1,19 @@
 package uploads
 
 import (
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session"
@@ -64,10 +69,10 @@ func sanitizeFilename(name string) string {
 		ext := filepath.Ext(name)
 		prefixLen := 100 - len(ext)
 		if prefixLen > 0 {
-			name = name[:prefixLen] + ext
+			name = truncateUTF8(name, prefixLen) + ext
 		} else {
 			// Extension itself is too long — truncate the whole thing.
-			name = name[:100]
+			name = truncateUTF8(name, 100)
 		}
 	}
 	if name == "" || name == "." || name == ".." {
@@ -76,9 +81,68 @@ func sanitizeFilename(name string) string {
 	return name
 }
 
+// truncateUTF8 cuts s to at most n bytes without splitting a rune; a split rune is invalid
+// UTF-8 that macOS filesystems reject at create time.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// uploadsDirIn returns where <workspace>/uploads really is, relative to workspace
+// (which must have symlinks resolved). A link may point anywhere inside it; one
+// that leads out or nowhere is an error.
+func uploadsDirIn(workspace string) (string, error) {
+	path := filepath.Join(workspace, "uploads")
+	target, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, lerr := os.Lstat(path); errors.Is(lerr, os.ErrNotExist) {
+			return "uploads", nil
+		}
+		return "", err
+	}
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(workspace, target)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", errors.New("uploads is outside the session directory")
+	}
+	// A directory of its own: not the session directory itself, nor repository internals.
+	if rel == "." || slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), func(c string) bool { return strings.EqualFold(c, ".git") }) {
+		return "", errors.New("uploads must be a directory of its own")
+	}
+	return rel, nil
+}
+
+// createUpload makes a new file "<dir>/<millis>-<random>-name" under root.
+func createUpload(root *os.Root, dir, name string) (*os.File, string, error) {
+	var lastErr error
+	for range 100 {
+		n, err := rand.Int(rand.Reader, big.NewInt(1<<32))
+		if err != nil {
+			return nil, "", err
+		}
+		rel := filepath.Join(dir, fmt.Sprintf("%d-%s-%s", time.Now().UnixMilli(), n, name))
+		f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, sessionUploadFileMode)
+		if err == nil {
+			return f, rel, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", err
+		}
+		lastErr = err
+	}
+	return nil, "", lastErr
+}
+
 // +http: POST /api/v1/upload-image upload:file
 // HandleUpload processes a multipart/form-data POST with fields "session_id" and "file",
-// saves the file to <session_path>/uploads/ and returns the absolute path as JSON.
+// saves the file to <session directory>/uploads/ and returns the absolute path as JSON.
 // Any file type is accepted (not limited to images); the per-file size cap is 10 MB.
 func (h *SessionImageUploadHandler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -109,6 +173,11 @@ func (h *SessionImageUploadHandler) HandleUpload(w http.ResponseWriter, r *http.
 		return
 	}
 	defer file.Close()
+	// MaxBytesReader leaves room for multipart framing, so the file is checked on its own.
+	if header.Size > sessionUploadMaxBytes {
+		http.Error(w, "file too large (max 10 MB)", http.StatusRequestEntityTooLarge)
+		return
+	}
 
 	// Read first 512 bytes to detect empty uploads, then seek back so the full
 	// file (including the first 512 bytes) is written to disk.
@@ -153,43 +222,52 @@ func (h *SessionImageUploadHandler) HandleUpload(w http.ResponseWriter, r *http.
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
-	if inst.Path == "" {
+	// The session's own directory: its worktree, never the main checkout behind it.
+	workspace := inst.Workspace().ActiveDir
+	if workspace == "" {
 		http.Error(w, "session has no working directory", http.StatusUnprocessableEntity)
 		return
 	}
 
-	// Verify the session's working directory exists on disk before attempting
-	// to create the uploads/ subdirectory — paused sessions may have had their
-	// worktree removed.
-	if _, statErr := os.Stat(inst.Path); statErr != nil {
+	// Paused sessions may have had their worktree removed.
+	realWorkspace, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
 		http.Error(w, "session working directory is not accessible", http.StatusUnprocessableEntity)
 		return
 	}
-
-	uploadsDir := filepath.Join(inst.Path, "uploads")
-	if err := os.MkdirAll(uploadsDir, sessionUploadDirMode); err != nil {
+	root, err := os.OpenRoot(realWorkspace)
+	if err != nil {
+		log.Error("[SessionImageUpload] OpenRoot failed", "dir", workspace, "err", err)
+		http.Error(w, "session working directory is not accessible", http.StatusUnprocessableEntity)
+		return
+	}
+	defer func() { _ = root.Close() }()
+	uploadsDir := filepath.Join(workspace, "uploads")
+	relDir, err := uploadsDirIn(realWorkspace)
+	if err != nil {
+		log.Warn("[SessionImageUpload] uploads directory not usable", "dir", uploadsDir, "err", err)
+		http.Error(w, "uploads directory is not usable", http.StatusUnprocessableEntity)
+		return
+	}
+	if err := root.MkdirAll(relDir, sessionUploadDirMode); err != nil {
 		log.Error("[SessionImageUpload] MkdirAll failed", "dir", uploadsDir, "err", err)
 		http.Error(w, "failed to create uploads directory", http.StatusInternalServerError)
 		return
 	}
 
-	safeName := sanitizeFilename(header.Filename)
-	ts := time.Now().UnixMilli()
-	pattern := fmt.Sprintf("%d-*-%s", ts, safeName)
-
-	f, err := os.CreateTemp(uploadsDir, pattern)
+	f, relPath, err := createUpload(root, relDir, sanitizeFilename(header.Filename))
 	if err != nil {
-		log.Error("[SessionImageUpload] CreateTemp failed", "dir", uploadsDir, "err", err)
+		log.Error("[SessionImageUpload] create failed", "dir", uploadsDir, "err", err)
 		http.Error(w, "failed to save file", http.StatusInternalServerError)
 		return
 	}
-	savedPath := f.Name()
+	savedPath := filepath.Join(uploadsDir, filepath.Base(relPath))
 
 	// Deferred cleanup on write error — avoids partial files on disk.
 	var writeErr error
 	defer func() {
 		if writeErr != nil {
-			_ = os.Remove(savedPath)
+			_ = root.Remove(relPath)
 		}
 	}()
 
@@ -200,10 +278,6 @@ func (h *SessionImageUploadHandler) HandleUpload(w http.ResponseWriter, r *http.
 		return
 	}
 	_ = f.Close()
-
-	if err := os.Chmod(savedPath, sessionUploadFileMode); err != nil {
-		log.Error("[SessionImageUpload] chmod failed (non-fatal)", "err", err)
-	}
 
 	log.Info("[SessionImageUpload] saved file", "session", sessionID, "path", savedPath)
 

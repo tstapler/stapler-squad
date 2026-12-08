@@ -27,7 +27,7 @@ func fixture() []string {
 
 func TestPartition_should_AssignEveryPackageExactlyOnce(t *testing.T) {
 	t.Parallel()
-	got, err := partition(fixture())
+	got, err := partition(mainPlan.shards, fixture())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,16 +52,18 @@ func TestPartition_should_AssignEveryPackageExactlyOnce(t *testing.T) {
 func TestPartition_should_Fail_When_APatternMatchesNothing(t *testing.T) {
 	t.Parallel()
 	without := slices.DeleteFunc(fixture(), func(p string) bool { return p == module+"session/mux" })
-	if _, err := partition(without); err == nil || !strings.Contains(err.Error(), `"session/mux" matches no package`) {
+	if _, err := partition(mainPlan.shards, without); err == nil || !strings.Contains(err.Error(), `"session/mux" matches no package`) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestRun_should_RejectAnUnknownShard(t *testing.T) {
 	t.Parallel()
-	list := func() ([]string, error) { return fixture(), nil }
-	if code := run([]string{"nope"}, list, io.Discard, io.Discard); code != 2 {
-		t.Fatalf("exit = %d, want 2", code)
+	list := func([]string) ([]string, error) { return fixture(), nil }
+	for _, args := range [][]string{{"nope"}, {"-pr", "tmux"}, {}, {"-bogus", "rest"}} {
+		if code := run(args, list, strings.NewReader(""), io.Discard, io.Discard); code != 2 {
+			t.Errorf("%v: exit = %d, want 2", args, code)
+		}
 	}
 }
 
@@ -78,7 +80,7 @@ func TestMainCI_should_RunEveryShardExactlyOnce(t *testing.T) {
 	}
 	got := invokedShards(string(yml))
 	var want []string
-	for _, s := range shards {
+	for _, s := range mainPlan.shards {
 		want = append(want, s.name)
 	}
 	slices.Sort(got)

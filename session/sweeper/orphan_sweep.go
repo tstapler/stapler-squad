@@ -78,7 +78,7 @@ func ReconcileOrphanedTmuxSessions(instances []*instance.Instance, minAge time.D
 func controlModeSessionsOn(instances []*instance.Instance, socket string) []*tmux.TmuxSession {
 	var out []*tmux.TmuxSession
 	for _, inst := range instances {
-		if ts := inst.GetTmuxSession(); ts != nil && ts.ServerSocket() == socket {
+		if ts := inst.Terminal().GetTmuxSession(); ts != nil && ts.ServerSocket() == socket {
 			out = append(out, ts)
 		}
 	}
@@ -214,10 +214,10 @@ func collectKnownSessions(instances []*instance.Instance) knownSessions {
 		if name := inst.GetTmuxSessionName(); name != "" {
 			k.names[name] = struct{}{}
 		}
-		// Shells are independent sibling tmux sessions (see instance_shells.go) with
+		// Shells are independent sibling tmux sessions (see session/shells) with
 		// no Instance-level identity of their own — without this, every shell is
 		// unconditionally treated as an orphan and killed on the next sweep/restart.
-		for _, shell := range inst.ListShellsInMemory() {
+		for _, shell := range inst.Shells().ListShellsInMemory() {
 			if shell.TmuxSessionName != "" {
 				k.names[shell.TmuxSessionName] = struct{}{}
 			}

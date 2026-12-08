@@ -147,7 +147,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
           const len = logsLengthRef.current;
           if (len === 0) break;
           const cur = selectedRowIndexRef.current;
-          const next = cur === null ? 0 : Math.min(cur + 1, len - 1);
+          const next = cur === null ? len - 1 : Math.min(cur + 1, len - 1);
           setSelectedRowIndex(next);
           virtuosoRef.current?.scrollToIndex({ index: next, behavior: "smooth" });
           break;
@@ -158,7 +158,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
           const len = logsLengthRef.current;
           if (len === 0) break;
           const cur = selectedRowIndexRef.current;
-          const prev = cur === null ? 0 : Math.max(cur - 1, 0);
+          const prev = cur === null ? len - 1 : Math.max(cur - 1, 0);
           setSelectedRowIndex(prev);
           virtuosoRef.current?.scrollToIndex({ index: prev, behavior: "smooth" });
           break;

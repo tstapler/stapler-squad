@@ -9,12 +9,15 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
 
@@ -44,13 +47,13 @@ func makeGoalHandlers(t *testing.T, store session.InstanceStore) (*goalHandlers,
 
 // makeTestInstance creates a minimal managed Instance for use in tests.
 func makeTestInstance(title, uuid string) *instance.Instance {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   title,
 		UUID:    uuid,
 		Path:    "/tmp/test",
 		Status:  domain.Paused,
 		Program: "claude",
-	}
+	})
 	return inst
 }
 
@@ -195,7 +198,7 @@ func TestGetSessionGoalMCP_returnsGoalForNamedSession(t *testing.T) {
 	h := &goalHandlers{storage: storage, store: store, eventBus: events.NewEventBus(5)}
 
 	// Pre-set a goal.
-	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "get goal test", instance.GoalStatusWorking, nil, "", "")
+	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "get goal test", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -209,10 +212,10 @@ func TestGetSessionGoalMCP_returnsGoalForNamedSession(t *testing.T) {
 	tc, ok := result.Content[0].(mcpgo.TextContent)
 	require.True(t, ok, "expected TextContent in result")
 
-	var goalData instance.SessionGoalData
+	var goalData sessiongoal.SessionGoalData
 	require.NoError(t, json.Unmarshal([]byte(tc.Text), &goalData), "result should be valid SessionGoalData JSON")
 	assert.Equal(t, "get goal test", goalData.Goal)
-	assert.Equal(t, instance.GoalStatusWorking, goalData.Status)
+	assert.Equal(t, sessiongoal.GoalStatusWorking, goalData.Status)
 	assert.Equal(t, sessionUUID, goalData.SessionUUID)
 }
 
@@ -244,10 +247,10 @@ func TestUpdateSessionTaskMCP_updatesStatusAndPublishesEvent(t *testing.T) {
 	h := &goalHandlers{storage: storage, store: store, eventBus: bus}
 
 	// Pre-set a goal with tasks.
-	tasks := []instance.TaskNode{
-		{ID: "task-a", Title: "Task A", Status: instance.TaskStatusPending},
+	tasks := []sessiongoal.TaskNode{
+		{ID: "task-a", Title: "Task A", Status: sessiongoal.TaskStatusPending},
 	}
-	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "task update goal", instance.GoalStatusWorking, tasks, "", "")
+	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "task update goal", sessiongoal.GoalStatusWorking, tasks, "", "")
 	require.NoError(t, err)
 
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
@@ -266,7 +269,7 @@ func TestUpdateSessionTaskMCP_updatesStatusAndPublishesEvent(t *testing.T) {
 	// Verify updated in DB.
 	loaded, err := storage.GetSessionGoal(context.Background(), sessionUUID)
 	require.NoError(t, err)
-	assert.Equal(t, instance.TaskStatusDone, loaded.Tasks[0].Status)
+	assert.Equal(t, sessiongoal.TaskStatusDone, loaded.Tasks[0].Status)
 
 	// Verify event published.
 	select {
@@ -289,7 +292,7 @@ func TestUpdateSessionTaskMCP_callerUUIDMismatchReturnsError(t *testing.T) {
 	h := &goalHandlers{storage: storage, store: store, eventBus: events.NewEventBus(5)}
 
 	// Goal belongs to sessionUUID.
-	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "mismatch goal", instance.GoalStatusIdle, nil, "", "")
+	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "mismatch goal", sessiongoal.GoalStatusIdle, nil, "", "")
 	require.NoError(t, err)
 
 	// Call with differentUUID as caller.
@@ -315,7 +318,7 @@ func TestUpdateSessionTaskMCP_missingTaskIDReturnsError(t *testing.T) {
 	storage := newTestGoalStorage(t)
 	h := &goalHandlers{storage: storage, store: store, eventBus: events.NewEventBus(5)}
 
-	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "a goal", instance.GoalStatusIdle, nil, "", "")
+	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "a goal", sessiongoal.GoalStatusIdle, nil, "", "")
 	require.NoError(t, err)
 
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)

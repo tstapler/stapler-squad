@@ -129,3 +129,33 @@ func TestScanMediaText_OCRAllowlist(t *testing.T) {
 	assert.Equal(t, "shot-b", res.Stale[0].Path)
 	assert.False(t, res.Clean())
 }
+
+func TestScanMediaTextKeysTheAllowListByMediaNameAndFloorsEachSource(t *testing.T) {
+	t.Parallel()
+	tsv := func(words ...string) []byte {
+		out := tsvHeader
+		for i, w := range words {
+			out += tsvRow(i, 96, w)
+		}
+		return []byte(out)
+	}
+	term := strings.Fields(termscan.BannedTermSet()[0].Text)[0]
+	for _, candidate := range termscan.BannedTermSet() {
+		if !strings.ContainsAny(candidate.Text, " -_") {
+			term = candidate.Text
+			break
+		}
+	}
+	src := termscan.MemSource{
+		"shots__06-rules--webp.tsv":        tsv(term, "a", "b"),
+		"clips__tour--webm--frame-001.tsv": tsv(term),
+		"clips__tour--webm--frame-002.tsv": tsv("b", "c"),
+		"shots__blank-shot--webp.tsv":      tsv("a"),
+	}
+	allow := []termscan.AllowEntry{{Path: "06-rules", Reason: "misread"}, {Path: "tour", Reason: "misread"}}
+	res, err := termscan.ScanMediaText(src, termscan.MediaOptions{OCRAllow: allow, MinWordsPerSource: 3})
+	require.NoError(t, err)
+	assert.Empty(t, res.Stale)
+	require.Len(t, res.Findings, 1, res.Findings)
+	assert.Contains(t, res.Findings[0], "shots__blank-shot--webp: OCR recognised 1 words")
+}

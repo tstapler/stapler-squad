@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/credkit"
 	"github.com/tstapler/stapler-squad/server/services/errorregistry"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/fsops"
 	"github.com/tstapler/stapler-squad/server/services/julesrpc"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/server/services/reviewqueuerpc"
@@ -36,6 +37,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/sweeper"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
@@ -142,6 +144,12 @@ func (s *SessionService) killTestTmuxServer() {
 // that ordering.
 func (s *SessionService) waitForPendingCleanup() {
 	s.deleteCleanupWG.Wait()
+}
+
+// SetBrowsePolicy bounds the host paths the path pickers reach; call before serving.
+func (s *SessionService) SetBrowsePolicy(policy fsops.BrowsePolicy) {
+	s.pathCompletionSvc.SetBrowsePolicy(policy)
+	s.workspaceSvc.SetBrowsePolicy(policy)
 }
 
 // SetErrorRegistry wires the ErrorRegistry so the service can expose ListErrors and
@@ -424,6 +432,31 @@ func (s *SessionService) StartAutonomousDriverForInstance(inst *instance.Instanc
 	s.AutonomousSvc.StartAutonomousDriverForInstance(inst)
 }
 
+// SetReadoptionGate wires the quota admission check for boot re-adoption.
+func (s *SessionService) SetReadoptionGate(fn func() (bool, string)) {
+	s.AutonomousSvc.SetReadoptionGate(fn)
+}
+
+// readoptGateWait is how long one wait for the quota gate lasts before it is reported.
+const readoptGateWait = 30 * time.Second
+
+// ReadoptAutonomousDrivers runs the boot re-adoption pass over every poller-tracked
+// instance (see AutonomousOrchestrationService.ReadoptDriversWithRetry). Call once, as the
+// last boot-init step, with the boot-init context: cancelling it ends the wait for the quota
+// gate and the delayed retry. It will not re-adopt without the quota gate, so wiring that
+// runs after the boot goroutine started cannot be bypassed; it keeps waiting and says so
+// every 30s until the gate is wired or ctx ends.
+func (s *SessionService) ReadoptAutonomousDrivers(ctx context.Context) {
+	for !s.AutonomousSvc.WaitReadoptionGate(ctx, readoptGateWait) {
+		if ctx.Err() != nil {
+			return
+		}
+		log.Error("[Readoption] waiting: the quota gate is not wired yet; autonomous sessions keep their mode and are not re-adopted until it is")
+	}
+	res := s.AutonomousSvc.ReadoptDriversWithRetry(ctx, s.allInstances())
+	log.Info("[Readoption] boot pass finished", "adopted", res.Adopted, "cleared", res.Cleared, "skipped", res.Skipped)
+}
+
 // StartAutonomousDriverWithTimeout is like StartAutonomousDriverForInstance but
 // uses a configurable startup timeout. Delegates to the autonomous orchestration service.
 func (s *SessionService) StartAutonomousDriverWithTimeout(inst *instance.Instance, startupTimeout time.Duration) {
@@ -485,7 +518,7 @@ func (s *SessionService) SetMemoryCacheReader(r sweeper.MemoryCacheReader) {
 // SetStatusManager wires the InstanceStatusManager so that instances loaded via
 // loadInstancesWithWiring (e.g., fallback path in ListSessions) receive status tracking.
 // Must be called during server startup.
-func (s *SessionService) SetStatusManager(mgr *instance.InstanceStatusManager) {
+func (s *SessionService) SetStatusManager(mgr *statusmgr.InstanceStatusManager) {
 	s.statusManager = mgr
 }
 

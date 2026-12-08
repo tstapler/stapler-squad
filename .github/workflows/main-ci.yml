@@ -3,7 +3,7 @@ name: Main CI
 # Push-to-main / manual-only checks, split out of build.yml so a pull_request run never lists them
 # as SKIPPED checks (each skipped job still counts as a check). Contents: the full-suite coverage
 # gate (test-tmux + test-rest -> test), and the 5-platform cross-compile matrix (benchmarks run in benchmark.yml).
-# PRs are gated by build.yml's test-affected + go-guards + web-checks instead.
+# PRs are gated by build.yml's test-shard/test-affected + go-guards + web-checks instead.
 # Nothing here is a required status check: main has no branch protection (verified via
 # `gh api repos/tstapler/stapler-squad/branches/main`: protected=false, no required_status_checks).
 
@@ -60,9 +60,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: prepare
     timeout-minutes: 20
-    # Main-only: PRs are gated by test-affected (fast, narrow signal) instead
+    # Main-only: PRs are gated by test-shard (fast, narrow signal) instead
     # of this full ./session/./session/mux/./session/tmux sweep. See
-    # test-affected's own comment for why the full run can't be narrowed
+    # test-shard's own comment for why the full run can't be narrowed
     # there -- it can here, because "PR verification" no longer needs it at
     # all now that the global coverage gate below is also main-only.
     env:
@@ -265,9 +265,9 @@ jobs:
   # test: merges test-tmux/test-rest's coverage profiles and runs the global
   # coverage gate. Main-only (push-to-main/workflow_dispatch): PRs are no
   # longer gated on the full suite or a global coverage percentage at all --
-  # test-affected (fast, narrow signal) is the PR-time Go test gate instead,
-  # with its own incremental/affected-packages-only coverage report (see that
-  # job). The registry/RPC-coverage/E2E-coverage checks that used to live here
+  # test-shard (fast, narrow signal) is the PR-time Go test gate instead,
+  # and test-affected reports an incremental/affected-packages-only coverage
+  # (see that job). The registry/RPC-coverage/E2E-coverage checks that used to live here
   # too, and don't depend on test-tmux/test-rest's profiles at all, moved to
   # test-affected so PRs still get them without waiting on the full suite.
   # Does NOT gate the build matrix — binaries are published regardless of test
@@ -346,7 +346,7 @@ jobs:
       # Legs are independent platforms; one failing must not hide the others (asserted by web-app/scripts/__tests__/workflow-paths.test.mjs).
       fail-fast: false
       # Full cross-compile matrix, push-to-main only: PRs get one native build from the go-guards,
-      # test-affected and goreleaser-check jobs, and a cross-compile break lands here within one push.
+      # test-shard and goreleaser-check jobs, and a cross-compile break lands here within one push.
       matrix:
         include:
           - { goos: linux, goarch: amd64 }

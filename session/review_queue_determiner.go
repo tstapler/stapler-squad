@@ -9,6 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // waitingForAgentStuckThreshold bounds how long the no-controller path trusts
@@ -50,6 +51,9 @@ type DetectionResult struct {
 	// CleanWorktree is true when the worktree was inspected and found clean.
 	// checkSession uses this to remove a queued UncommittedChanges entry immediately.
 	CleanWorktree bool
+	// NewEpisode marks a result that differs in kind from the queued item (a new or
+	// finished hook approval), which the re-add limits must let through.
+	NewEpisode bool
 }
 
 // IsHighPriority returns true when the result warrants bypassing grace-period suppression.
@@ -63,7 +67,7 @@ type StatusDeterminer interface {
 	Determine(
 		inst *instance.Instance,
 		content string,
-		statusInfo instance.InstanceStatusInfo,
+		statusInfo statusmgr.InstanceStatusInfo,
 		detector detection.TerminalDetector,
 		opts DeterminerOptions,
 	) DetectionResult
@@ -109,7 +113,7 @@ func (d *DefaultStatusDeterminer) applyWorktreeCheck(inst *instance.Instance, sh
 	}
 	isDirty, err := worktree.IsDirty()
 	if err != nil {
-		log.Warn("failed to check git status", "session", inst.Snapshot().Title, "err", err)
+		worktree.LogStatusErrorOnce(inst.Snapshot().Title, err)
 		return shouldAdd, priority, "", "", false
 	}
 	if isDirty {
@@ -158,7 +162,7 @@ func (d *DefaultStatusDeterminer) checkUncommitted(inst *instance.Instance, v *v
 func (d *DefaultStatusDeterminer) Determine(
 	inst *instance.Instance,
 	content string,
-	statusInfo instance.InstanceStatusInfo,
+	statusInfo statusmgr.InstanceStatusInfo,
 	detector detection.TerminalDetector,
 	opts DeterminerOptions,
 ) DetectionResult {
@@ -212,7 +216,7 @@ func (d *DefaultStatusDeterminer) Determine(
 
 // determineFromController handles sessions with an active controller. It reports true when
 // the session should be removed from the queue.
-func (d *DefaultStatusDeterminer) determineFromController(inst *instance.Instance, statusInfo instance.InstanceStatusInfo, opts DeterminerOptions, v *verdict) (remove bool) {
+func (d *DefaultStatusDeterminer) determineFromController(inst *instance.Instance, statusInfo statusmgr.InstanceStatusInfo, opts DeterminerOptions, v *verdict) (remove bool) {
 	// Status-based conditions (approval, input required, error) take priority over idle
 	// state: they are explicit user prompts, even if terminal activity looks "active".
 	// PendingApprovals counts alongside StatusNeedsApproval because the controller may

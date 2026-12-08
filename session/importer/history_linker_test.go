@@ -9,11 +9,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/artifacts"
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestHistoryLinker_SetHistoryInfo_UpdatesInstance(t *testing.T) {
@@ -58,7 +60,7 @@ func TestHistoryLinker_AlreadyLinked_NoUpdate(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(projectDir, newUUID+".jsonl"), []byte("{}"), 0644))
 
 	// Instance already linked to originalUUID.
-	inst := &instance.Instance{Title: "linked-session", Path: sessionPath, Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "linked-session", Path: sessionPath, Status: domain.Active})
 	inst.SetHistoryInfo(originalUUID, "/some/path.jsonl")
 	require.True(t, inst.HasClaudeSession())
 
@@ -96,7 +98,7 @@ func TestHistoryLinker_CorrelateSession_Force_UpdatesUUIDAfterClear(t *testing.T
 	require.NoError(t, os.Chtimes(oldPath, past, past))
 
 	// Instance was linked to the old UUID (e.g., from before /clear).
-	inst := &instance.Instance{Title: "cleared-session", Path: sessionPath, Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "cleared-session", Path: sessionPath, Status: domain.Active})
 	inst.SetHistoryInfo(oldUUID, filepath.Join(projectDir, oldUUID+".jsonl"))
 	require.True(t, inst.HasClaudeSession())
 
@@ -305,11 +307,11 @@ func TestHistoryLinker_CorrelateSession_UsesWorktreePath_NotBasePath(t *testing.
 
 	// Build an instance whose Path is the base repo but whose gitManager worktree
 	// points at the worktree path — exactly what a worktree session looks like.
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "feature-session",
 		Path:   repoPath,
 		Status: domain.Active,
-	}
+	})
 	inst.GitManager().SetWorktree(newTestGitWorktree(repoPath, worktreePath))
 
 	linker := NewHistoryLinker(detector, nil)
@@ -352,7 +354,7 @@ func TestHistoryLinker_CorrelateSession_PausedSession_PreservesUUID(t *testing.T
 	require.NoError(t, os.Chtimes(originalPath, past, past))
 
 	// The paused session already has the correct UUID stored.
-	inst := &instance.Instance{Title: "wiki-session", Path: sessionPath, Status: domain.Paused}
+	inst := instance.NewWithData(fields.Data{Title: "wiki-session", Path: sessionPath, Status: domain.Paused})
 	inst.SetHistoryInfo(originalUUID, originalPath)
 	require.True(t, inst.HasClaudeSession())
 
@@ -389,7 +391,7 @@ func TestHistoryLinker_CorrelateSession_HibernatedSession_PreservesUUID(t *testi
 	past := time.Now().Add(-1 * time.Second)
 	require.NoError(t, os.Chtimes(originalPath, past, past))
 
-	inst := &instance.Instance{Title: "hibernated-session", Path: sessionPath, Status: domain.Hibernated}
+	inst := instance.NewWithData(fields.Data{Title: "hibernated-session", Path: sessionPath, Status: domain.Hibernated})
 	inst.SetHistoryInfo(originalUUID, originalPath)
 	require.True(t, inst.HasClaudeSession())
 
@@ -425,7 +427,7 @@ func TestHistoryLinker_CorrelateSession_StoppedSession_PreservesUUID(t *testing.
 	past := time.Now().Add(-1 * time.Second)
 	require.NoError(t, os.Chtimes(originalPath, past, past))
 
-	inst := &instance.Instance{Title: "stopped-session", Path: sessionPath, Status: domain.Stopped}
+	inst := instance.NewWithData(fields.Data{Title: "stopped-session", Path: sessionPath, Status: domain.Stopped})
 	inst.SetHistoryInfo(originalUUID, originalPath)
 	require.True(t, inst.HasClaudeSession())
 
@@ -451,11 +453,11 @@ func TestHistoryLinker_CorrelateSession_FallsBackToBasePath_WhenNoWorktree(t *te
 	require.NoError(t, os.MkdirAll(sessionDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(sessionDir, sessionUUID+".jsonl"), []byte("{}"), 0644))
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "plain-session",
 		Path:   sessionPath,
 		Status: domain.Active,
-	}
+	})
 	// No worktree set — gitManager.HasWorktree() returns false.
 
 	linker := NewHistoryLinker(detector, nil)
@@ -473,7 +475,7 @@ func TestHistoryLinker_ShouldEnqueueFileAndScan_WhenSetHistoryInfoAfterFileExist
 	toolResult := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"created ` + prURL + `"}]}}` + "\n"
 	path := f.write(t, claimOwnStart, toolResult, time.Second)
 
-	fresh := &instance.Instance{Title: "late-link", Path: "/repo/late", Status: domain.Active}
+	fresh := instance.NewWithData(fields.Data{Title: "late-link", Path: "/repo/late", Status: domain.Active})
 	linker.SetInstances([]*instance.Instance{fresh})
 
 	stored := make(chan string, 4)

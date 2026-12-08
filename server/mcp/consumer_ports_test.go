@@ -11,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 type fakeTerminalScrollback struct {
@@ -38,7 +39,7 @@ func (f *fakeTerminalScrollback) LastEntrySequence(sessionID string, limit int) 
 func TestNewCore_should_ReadTerminalOutputFromInjectedScrollback(t *testing.T) {
 	t.Parallel()
 	fake := &fakeTerminalScrollback{seq: 3, data: []byte("FROM_FAKE_PORT\n")}
-	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: "s1"}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: "s1"})}}
 	s := NewCore(store, nil, fake, nil, nil, nil, nil, nil, nil)
 
 	res, err := s.GetTool("read_session_output").Handler(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "s1"}))
@@ -52,7 +53,7 @@ func TestCollectCommandOutput_should_ReportLastSequenceFromScrollbackPort(t *tes
 	fake := &fakeTerminalScrollback{seq: 1, data: []byte("done\n"), lastSeq: 42}
 	th := &terminalHandlers{scrollback: fake, writeLim: newTokenBucket(10, 10)}
 
-	res := th.collectCommandOutput("s1", &instance.Instance{Title: "s1"}, 5, 50)
+	res := th.collectCommandOutput("s1", instance.NewWithData(fields.Data{Title: "s1"}), 5, 50)
 
 	got := mcptest.ParseResult(t, res)
 	assert.EqualValues(t, 42, got["last_sequence"])

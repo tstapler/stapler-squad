@@ -9,12 +9,15 @@ import (
 	connect "connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // addHibernatedThenForceActive persists inst with Status=Hibernated (whose reload path
@@ -34,14 +37,14 @@ import (
 func addHibernatedThenForceActive(t *testing.T, fix *forkTestFixture, title, path string) *instance.Instance {
 	t.Helper()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      path,
 		Status:    domain.Hibernated,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
 
 	loaded, err := fix.storage.LoadInstances()
@@ -118,14 +121,14 @@ func TestUpdateSession_ProgramUpdate_StoppedSession_NoRestart(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "stopped-program-session",
 		Path:      "/tmp/test",
 		Status:    domain.Stopped,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
 	loaded, err := fix.storage.LoadInstances()
 	require.NoError(t, err)
@@ -168,14 +171,14 @@ func TestUpdateSession_ProgramUpdate_EmptyString_ResolvesDefault(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "default-resolve-session",
 		Path:      "/tmp/test",
 		Status:    domain.Stopped,
 		Program:   "aider",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
 	loaded, err := fix.storage.LoadInstances()
 	require.NoError(t, err)
@@ -345,7 +348,7 @@ func TestUpdateSessionProgram_PublishesPlainEvent_WhenControllerNotRegistered(t 
 	t.Parallel()
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
-	fix.svc.SetStatusManager(instance.NewInstanceStatusManager())
+	fix.svc.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
 	addPausedSession(t, fix, "no-controller-session")
 

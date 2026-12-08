@@ -1,9 +1,11 @@
 package session
 
 import (
-	"github.com/tstapler/stapler-squad/session/instance"
 	"testing"
 	"time"
+
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // ── Allocation enforcement ────────────────────────────────────────────────────
@@ -12,11 +14,11 @@ import (
 // fast path (ns != 0) allocates nothing. This is the hot path hit on every
 // review-queue poll tick for every active session.
 func TestGetTimeSinceLastMeaningfulOutput_ZeroAllocsHotPath(t *testing.T) {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "bench-session",
 		UUID:      "bench-uuid",
 		CreatedAt: time.Now().Add(-5 * time.Minute),
-	}
+	})
 	// Seed the atomic shadow so the hot path (ns != 0) is taken.
 	inst.StoreLastMeaningfulOutputNs(time.Now().Add(-1 * time.Second).UnixNano())
 
@@ -32,11 +34,11 @@ func TestGetTimeSinceLastMeaningfulOutput_ZeroAllocsHotPath(t *testing.T) {
 
 func BenchmarkGetTimeSinceLastMeaningfulOutput_HotPath(b *testing.B) {
 	b.ReportAllocs()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "bench-session",
 		UUID:      "bench-uuid",
 		CreatedAt: time.Now().Add(-5 * time.Minute),
-	}
+	})
 	inst.StoreLastMeaningfulOutputNs(time.Now().Add(-1 * time.Second).UnixNano())
 
 	b.ResetTimer()
@@ -49,11 +51,11 @@ func BenchmarkGetTimeSinceLastMeaningfulOutput_HotPath(b *testing.B) {
 // (locked) path for completeness, so regressions in the lock path are visible too.
 func BenchmarkGetTimeSinceLastMeaningfulOutput_ColdPath(b *testing.B) {
 	b.ReportAllocs()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "bench-session",
 		UUID:      "bench-uuid",
 		CreatedAt: time.Now().Add(-5 * time.Minute),
-	}
+	})
 	// Keep atomic at zero to always take the locked fallback path.
 
 	b.ResetTimer()

@@ -110,11 +110,16 @@ export function missingQuotes(domText: string, quotes: readonly string[]): strin
   return quotes.filter((q) => !domText.includes(q));
 }
 
-/** Writes body.innerText to <outDir>/dom-text/<name>.txt for termcheck -mode=media-text and the leak scan. */
-export async function dumpDomText(page: Page, outDir: string, name: string): Promise<string> {
-  const text = await page.evaluate(() => document.body.innerText);
+export const readDomText = (page: Page): Promise<string> => page.evaluate(() => document.body.innerText);
+
+/**
+ * Writes body.innerText, after any earlier screens, to <outDir>/dom-text/<name>.txt for
+ * termcheck -mode=media-text and the leak scan. Returns the current text only.
+ */
+export async function dumpDomText(page: Page, outDir: string, name: string, earlier: readonly string[] = []): Promise<string> {
+  const text = await readDomText(page);
   const dir = path.join(outDir, 'dom-text');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${name}.txt`), text);
+  fs.writeFileSync(path.join(dir, `${name}.txt`), [...earlier, text].join('\n'));
   return text;
 }

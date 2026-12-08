@@ -42,3 +42,15 @@ runs:
     result: fail
   - run_id: nightly-46346999008-1
     result: fail
+  - run_id: nightly-46802861080-1
+    result: pass
+  - run_id: nightly-47028081095-1
+    result: fail
+  - run_id: nightly-47258810452-1
+    result: pass
+  - run_id: nightly-47472824445-1
+    result: pass
+  - run_id: nightly-47602925800-1
+    result: fail
+  - run_id: nightly-47978264569-1
+    result: pass

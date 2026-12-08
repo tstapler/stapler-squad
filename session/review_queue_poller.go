@@ -20,20 +20,21 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 // StatusProvider is the interface ReviewQueuePoller uses to fetch session status.
 // Defined at the consumption point (the poller), not the production point.
 type StatusProvider interface {
-	GetStatus(inst *instance.Instance) instance.InstanceStatusInfo
+	GetStatus(inst statusmgr.StatusSubject) statusmgr.InstanceStatusInfo
 	GetController(instanceTitle string) (*claudectl.ClaudeController, bool)
 }
 
 // ContentProvider fetches terminal content for a session.
 // Defined at the consumption point so tests can inject fakes without tmux.
 type ContentProvider interface {
-	GetContent(inst *instance.Instance, statusInfo instance.InstanceStatusInfo, paneActivity map[string]time.Time) string
+	GetContent(inst *instance.Instance, statusInfo statusmgr.InstanceStatusInfo, paneActivity map[string]time.Time) string
 	EvictInstance(title string)
 }
 
@@ -109,6 +110,13 @@ func riskLevelRank(level string) int {
 func highestRiskApproval(approvals []domain.ApprovalMetadata) domain.ApprovalMetadata {
 	best := approvals[0]
 	for _, a := range approvals[1:] {
+		// A live approval beats any orphan, whatever its risk.
+		if a.Orphaned != best.Orphaned {
+			if best.Orphaned {
+				best = a
+			}
+			continue
+		}
 		if riskLevelRank(a.RiskLevel) > riskLevelRank(best.RiskLevel) {
 			best = a
 		}
@@ -126,6 +134,7 @@ type ReviewQueuePoller struct {
 	config           ReviewQueuePollerConfig
 	statusDetector   detection.TerminalDetector         // For detecting status in sessions without claudectl.ClaudeController
 	approvalProvider domain.ApprovalMetadataProvider    // Optional: enriches approval items with hook metadata
+	dismissedOrphans sync.Map                           // approval IDs of orphans the agent has moved past
 	contentProvider  ContentProvider                    // Fetches and caches terminal content
 	statusDeterminer StatusDeterminer                   // Evaluates whether session should be in queue
 	tmuxSocket       tmux.SocketQuerier                 // Tmux server-socket queries for reconcileSessions; fakeable in tests
@@ -556,7 +565,7 @@ func (rqp *ReviewQueuePoller) reconcileSessions() {
 						rqp.warnArchivedLivePaneOnce(inst, sessionName, serverSocket)
 						continue
 					}
-					if dead, _, _ := inst.PaneExitInfoIgnoringStatus(); dead {
+					if dead, _, _ := inst.Terminal().PaneExitInfoIgnoringStatus(); dead {
 						log.Info("reconcileSessions: stopped session's pane exists but wrapped program has exited, leaving Stopped", "session", inst.Title, "tmux", sessionName, "socket", serverSocket)
 						continue
 					}
@@ -639,7 +648,7 @@ func (rqp *ReviewQueuePoller) warnArchivedLivePaneOnce(inst *instance.Instance, 
 	}
 	// Probed after the de-dup: PaneExitInfoIgnoringStatus runs several tmux
 	// subprocesses, so it must not fire on every tick.
-	dead, _, _ := inst.PaneExitInfoIgnoringStatus()
+	dead, _, _ := inst.Terminal().PaneExitInfoIgnoringStatus()
 	log.Warn("reconcileSessions: archived session still has a live tmux pane object; not reviving",
 		"session", snap.Title, "tmux", sessionName, "socket", serverSocket,
 		"status", snap.Status, "pane_process_dead", dead,
@@ -723,7 +732,7 @@ func paneActivitySettled(activity, captureStart time.Time) bool {
 //
 // On error, the last cached content is returned so callers see empty string only
 // on the very first poll for a session.
-func (p *pollerContentProvider) GetContent(inst *instance.Instance, statusInfo instance.InstanceStatusInfo, paneActivity map[string]time.Time) string {
+func (p *pollerContentProvider) GetContent(inst *instance.Instance, statusInfo statusmgr.InstanceStatusInfo, paneActivity map[string]time.Time) string {
 	// Lock-free read: load the single bundled entry for this session.
 	entry, _ := p.cache.Load(inst.Title)
 
@@ -911,6 +920,9 @@ func (rqp *ReviewQueuePoller) evaluateSession(inst *instance.Instance, paneActiv
 	// Status determination: pure evaluation, no side effects.
 	// Handles controller-based and terminal-content detection, idle/staleness checks.
 	result := rqp.statusDeterminer.Determine(inst, content, statusInfo, rqp.statusDetector, opts)
+	if !rqp.applyHookApproval(snap, &result) {
+		return
+	}
 
 	if result.Action == DetectionActionRemove {
 		rqp.handleDetectedRemove(snap.Title, statusInfo)
@@ -952,7 +964,7 @@ func (rqp *ReviewQueuePoller) evaluateSession(inst *instance.Instance, paneActiv
 }
 
 // handleDetectedRemove applies a determiner Remove action.
-func (rqp *ReviewQueuePoller) handleDetectedRemove(title string, statusInfo instance.InstanceStatusInfo) {
+func (rqp *ReviewQueuePoller) handleDetectedRemove(title string, statusInfo statusmgr.InstanceStatusInfo) {
 	// Without a controller the raw terminal scanner can false-positive Active during a resize
 	// redraw, so keep prompt-reason items there; controller-active sessions are trusted.
 	if !statusInfo.IsControllerActive {
@@ -964,7 +976,7 @@ func (rqp *ReviewQueuePoller) handleDetectedRemove(title string, statusInfo inst
 }
 
 // addDetectedItem builds, enriches and enqueues the review item for an Add action.
-func (rqp *ReviewQueuePoller) addDetectedItem(inst *instance.Instance, snap *domain.InstanceSnapshot, result DetectionResult, statusInfo instance.InstanceStatusInfo) {
+func (rqp *ReviewQueuePoller) addDetectedItem(inst *instance.Instance, snap *domain.InstanceSnapshot, result DetectionResult, statusInfo statusmgr.InstanceStatusInfo) {
 	reason, priority, context := result.Reason, result.Priority, result.Context
 
 	detectedAt := time.Now()
@@ -1033,21 +1045,15 @@ func (rqp *ReviewQueuePoller) addDetectedItem(inst *instance.Instance, snap *dom
 }
 
 // enrichApprovalMetadata adds hook metadata from ApprovalStore (Story 3, Task 3.2).
-//
-// ApprovalHandler.resolveSessionID stores PendingApproval.SessionID as the session's stable
-// ID (UUID when present, Title only as a fallback), but ReviewItem is keyed by Title, so
-// look up by UUID first and fall back to Title for sessions without a UUID.
 func (rqp *ReviewQueuePoller) enrichApprovalMetadata(item *queue.ReviewItem, snap *domain.InstanceSnapshot) {
-	rqp.mu.RLock()
-	provider := rqp.approvalProvider
-	rqp.mu.RUnlock()
-	if item.Reason != queue.ReasonApprovalPending || provider == nil {
+	if item.Reason != queue.ReasonApprovalPending {
 		return
 	}
-	approvals := provider.GetApprovalMetadataBySession(snap.UUID)
-	if len(approvals) == 0 && snap.UUID != snap.Title {
-		approvals = provider.GetApprovalMetadataBySession(snap.Title)
+	// The set is replaced as a whole: an ID must never sit beside another approval's command.
+	for _, key := range approvalMetadataKeys {
+		delete(item.Metadata, key)
 	}
+	approvals := rqp.pendingHookApprovals(snap)
 	if len(approvals) == 0 {
 		return
 	}
@@ -1055,7 +1061,7 @@ func (rqp *ReviewQueuePoller) enrichApprovalMetadata(item *queue.ReviewItem, sna
 	if item.Metadata == nil {
 		item.Metadata = make(map[string]string)
 	}
-	item.Metadata["pending_approval_id"] = a.ApprovalID
+	item.Metadata[pendingApprovalIDKey] = a.ApprovalID
 	item.Metadata["tool_name"] = a.ToolName
 	setIfNonEmpty(item.Metadata, "tool_input_command", toolInputString(a.ToolInput, "command"))
 	setIfNonEmpty(item.Metadata, "tool_input_file", toolInputString(a.ToolInput, "file_path"))

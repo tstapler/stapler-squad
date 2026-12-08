@@ -28,7 +28,7 @@ const (
 	// it surfaces to the user/automation for an explicit resume (see ExitReason).
 	Crashed Status = 6
 	// PermanentlyFailed is a terminal state reached when the configurable retry
-	// policy's automated crash/stall recovery (session/retry_state.go) exhausts
+	// policy's automated crash/stall recovery (session/instance/retry_state.go) exhausts
 	// MaxAttempts, or a failure reason isn't in RetryOn at all. Unlike Stopped, it
 	// is not auto-revived by reconcileSessions even if tmux is alive — it's a
 	// deliberate terminal state pending human action via "Retry now"

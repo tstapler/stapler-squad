@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -207,7 +208,7 @@ func (th *terminalHandlers) readOutputBytes(sessionID string, inst *instance.Ins
 	}
 	capture := th.capturePane
 	if capture == nil {
-		capture = func(i *instance.Instance) (string, error) { return i.CapturePaneContentFinal() }
+		capture = func(i *instance.Instance) (string, error) { return i.Terminal().CapturePaneContentFinal() }
 	}
 	content, err := capture(inst)
 	if err != nil {
@@ -265,7 +266,7 @@ func (th *terminalHandlers) readSessionOutput(_ context.Context, req mcpgo.CallT
 		truncated = true
 	}
 
-	output := instance.RedactMCPProofs(strings.Join(toStringSlice(allLines), "\n"))
+	output := launch.RedactMCPProofs(strings.Join(toStringSlice(allLines), "\n"))
 	if truncated {
 		output = fmt.Sprintf("[... %d lines omitted. Call read_session_output with lines=200 to see earlier output ...]\n", totalLines-lines) + output
 	}
@@ -518,14 +519,14 @@ func (th *terminalHandlers) waitForOutput(_ context.Context, req mcpgo.CallToolR
 			matched := false
 			for _, lineBytes := range allLines {
 				if strings.Contains(strings.ToLower(string(lineBytes)), patternLower) {
-					matchedLine = instance.RedactMCPProofs(string(lineBytes))
+					matchedLine = launch.RedactMCPProofs(string(lineBytes))
 					matched = true
 					break
 				}
 			}
 
 			if matched {
-				output := instance.RedactMCPProofs(strings.Join(toStringSlice(displayLines), "\n"))
+				output := launch.RedactMCPProofs(strings.Join(toStringSlice(displayLines), "\n"))
 				if truncated {
 					output = "[... earlier output omitted ...]\n" + output
 				}
@@ -550,7 +551,7 @@ func (th *terminalHandlers) waitForOutput(_ context.Context, req mcpgo.CallToolR
 				displayLines = allLines[len(allLines)-50:]
 				truncated = true
 			}
-			output := instance.RedactMCPProofs(strings.Join(toStringSlice(displayLines), "\n"))
+			output := launch.RedactMCPProofs(strings.Join(toStringSlice(displayLines), "\n"))
 			return mcpkit.OkResult(WaitForOutputResult{
 				MCPResult: mcpkit.MCPResult{Success: true, Error: &mcpkit.MCPError{
 					Code:    "WAIT_TIMEOUT",

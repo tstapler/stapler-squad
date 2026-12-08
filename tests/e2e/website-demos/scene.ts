@@ -34,12 +34,20 @@ export interface ShotSpec {
   /** Landmark that proves the real page rendered (not a redirect target). */
   landmark: string;
   formFactor?: FormFactor;
+  /** Overrides the list's or scene's value; 'route' marks a still served from a route fixture. */
+  seeded?: Seeded;
   /** Extra selectors to mask (version and build stamps are always masked). */
   mask?: string[];
   annotations?: Annotation[];
   /** Brings the page to the state worth capturing (open a panel, filter a list). */
   prepare?: (page: Page) => Promise<void>;
+  /** Asserts the still shows what its card or step claims; runs after prepare. */
+  proves: (page: Page) => Promise<void>;
+  /** Undoes what prepare persisted on the shared server, whether or not the shot succeeded. */
+  cleanup?: Cleanup;
 }
+
+export type Cleanup = (baseURL: string) => Promise<void>;
 
 export interface ClipSpec {
   /** Clip file stem and tour id. */
@@ -58,6 +66,8 @@ export interface ClipSpec {
   /** How the data on screen was seeded; 'route' marks a route-fixture fallback. */
   seeded?: Seeded;
   shots?: ShotSpec[];
+  /** Runs after each clip attempt's context closes, so retries and later scenes start clean. */
+  cleanup?: Cleanup;
 }
 
 export type Scene = ClipSpec;

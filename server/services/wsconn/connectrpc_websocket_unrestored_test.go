@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
 
@@ -19,10 +20,10 @@ import (
 // not restored yet: no pane (HasSession false) while the daemon still holds the
 // record's stored session live.
 type unrestoredTymuxPM struct {
-	instance.ProcessManager // nil; any unlisted method must not be reached
-	restored                atomic.Int32
-	attached                atomic.Bool
-	exitCallbackSet         atomic.Int32
+	proccontract.ProcessManager // nil; any unlisted method must not be reached
+	restored                    atomic.Int32
+	attached                    atomic.Bool
+	exitCallbackSet             atomic.Int32
 }
 
 func (p *unrestoredTymuxPM) HasSession() bool            { return p.attached.Load() }
@@ -71,7 +72,7 @@ func TestStreamPaths_RetainedTymuxFirstPaintAndWriter(t *testing.T) {
 			inst := instance.NewStartedInstanceForTest(t, "paint", procbackend.NewTymuxBackend(retainedPaintManager{}))
 			inst.Status = status
 			inst.Backend = domain.BackendTymux
-			frame, ok := fullStateFrame(context.Background(), inst)
+			frame, ok := fullStateFrame(context.Background(), inst.Terminal())
 			require.True(t, ok)
 			require.Equal(t, "retained first paint", frame.data)
 			h := NewConnectRPCWebSocketHandler(nil, nil, nil)

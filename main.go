@@ -42,7 +42,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/ptydiscovery"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
@@ -193,7 +193,7 @@ var (
 			// for tymuxNeeded's startup-supervision decision below: whether
 			// tymuxd needs to be running *right now*, given the flag's value at
 			// this instant.
-			resolvedBackend := instance.ResolveSessionBackend(cfg, "", "")
+			resolvedBackend := proccontract.ResolveSessionBackend(cfg, "", "")
 
 			// Load discovery config
 			discoveryCfg := config.LoadDiscoveryConfig()
@@ -428,7 +428,7 @@ var (
 					}
 					tymux.MonitorDaemon(ctx, daemonCfg, func() bool {
 						current := config.LoadConfig()
-						if tymuxNeeded(current, instance.ResolveSessionBackend(current, "", "")) {
+						if tymuxNeeded(current, proccontract.ResolveSessionBackend(current, "", "")) {
 							return true
 						}
 						rows, err := coreDeps.Storage.ListInstanceData()
@@ -695,7 +695,7 @@ var (
 				return fmt.Errorf("failed to initialize storage: %w", err)
 			}
 
-			instances, err := storage.LoadInstances()
+			instances, err := storage.LoadInstances() //nolint:forbidigo // this CLI path acts on every stored instance
 			if err != nil {
 				return fmt.Errorf("failed to load instances: %w", err)
 			}
@@ -783,7 +783,7 @@ var (
 				return fmt.Errorf("failed to initialize storage: %w", err)
 			}
 
-			instances, err := storage.LoadInstances()
+			instances, err := storage.LoadInstances() //nolint:forbidigo // this CLI path acts on every stored instance
 			if err != nil {
 				return fmt.Errorf("failed to load instances: %w", err)
 			}
@@ -1482,6 +1482,7 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 	if err != nil {
 		return nil, fmt.Errorf("create webauthn handler: %w", err)
 	}
+	installProxyPasskeyOrigins(waHandler, srv)
 
 	setupMgr := serverauth.NewSetupManager()
 	inviteMgr := serverauth.NewInviteManager()
@@ -1712,7 +1713,7 @@ func startRemoteAccess(ctx context.Context, srv *server.Server, localAddr string
 	srv.SetHTTPSURL(origin)
 
 	// Bootstrap: if no passkeys registered, print setup + CA QR codes.
-	if !store.HasCredentials() {
+	if needsRemoteBootstrap(store, passkeyProxyOn.Load()) {
 		token, tokenErr := setupMgr.Init()
 		if tokenErr != nil {
 			log.Warn("Failed to generate setup token", "err", tokenErr)

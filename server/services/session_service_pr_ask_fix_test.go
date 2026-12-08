@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/prs"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 type staticPRTokens map[string]string
@@ -36,8 +37,10 @@ type askFixFixture struct {
 func newAskFixFixture(t *testing.T, status domain.Status, opts ...func(*instance.Instance)) *askFixFixture {
 	t.Helper()
 	fix := setupForkTestFixture(t)
-	inst := &instance.Instance{Title: "ask-fix", UUID: "uuid-ask-fix", Program: "claude", Status: status,
-		CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	inst := instance.NewWithData(fields.Data{
+		Title: "ask-fix", UUID: "uuid-ask-fix", Program: "claude", Status: status,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	})
 	// Options run before the first snapshot is published.
 	for _, opt := range opts {
 		opt(inst)

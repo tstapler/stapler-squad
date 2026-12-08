@@ -1,8 +1,10 @@
 package instance
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,7 +13,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/executor/safeexec"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/pisession"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -65,9 +72,9 @@ func TestStartController_DoesNotRaceWithDestroy(t *testing.T) {
 // backing tmux session or worktree.
 func newControllerRaceTestInstance(t *testing.T, title string) *Instance {
 	t.Helper()
-	inst := &Instance{Title: title}
-	inst.SetStatusManager(NewInstanceStatusManager())
-	inst.started.Store(true)
+	inst := NewWithData(fields.Data{Title: title})
+	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
+	inst.started().Store(true)
 	return inst
 }
 
@@ -91,17 +98,17 @@ func TestStartController_RefusesAfterDestroy(t *testing.T) {
 // TestStopController_StopsLivePiStatusSourceRegardlessOfProgramOrFlag is the
 // regression guard for Bug 2 (architecture + idiom review, BLOCKER): routing
 // in StopController/stopControllerLocked used to re-evaluate
-// piStatusSupported() -- IsPi(i.Program) && the live pi-support feature
+// pi support -- IsPi(i.Program) && the live pi-support feature
 // flag -- instead of checking whether a PiStatusSource was actually
 // registered. That meant a mid-flight flag disable (or, as exercised here, a
 // program value that no longer resolves via IsPi) could route to the
-// Claude-controller branch and skip stopPiStatusSource entirely, leaking the
+// Claude-controller branch and skip stopping the pi source entirely, leaking the
 // still-running PiStatusSource's subprocess/goroutines and breaking
-// SetPiSessionID's documented invariant that Restart's i.piSession access is
+// the pi session ID (a still-running source keeps writing it); the check is
 // safe because Stop() already joined the only writer goroutine.
 //
 // This test registers a real, running PiStatusSource directly on
-// i.piStatusSrc (bypassing StartController/piStatusSupported entirely, so
+// the pi state (bypassing StartController and its support check entirely, so
 // the test result cannot depend on the current value of IsPi(i.Program) or
 // the feature flag) and asserts StopController() still calls Stop() on it --
 // observed via the subprocess actually being killed and the reader/wait
@@ -109,21 +116,23 @@ func TestStartController_RefusesAfterDestroy(t *testing.T) {
 func TestStopController_StopsLivePiStatusSourceRegardlessOfProgramOrFlag(t *testing.T) {
 	t.Parallel()
 
-	inst := &Instance{Title: "stop-controller-live-pi-source-test", Program: "not-pi-and-flag-irrelevant"}
-	inst.SetStatusManager(NewInstanceStatusManager())
+	inst := NewWithData(fields.Data{Title: "stop-controller-live-pi-source-test", Program: "not-pi-and-flag-irrelevant"})
+	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
-	src := NewPiStatusSource(inst.Title, sleeperCmd())
+	src := pisession.NewPiStatusSource(inst.Title, func() *exec.Cmd {
+		return safeexec.CommandContext(context.Background(), "sleep", "100")
+	})
 	require.NoError(t, src.Start())
-	inst.piStatusSrc.Store(src)
+	inst.piState.SetSourceForTest(src)
 
-	// Sanity check: piStatusSupported() is false here (Program doesn't
+	// Sanity check: pi is unsupported here (Program doesn't
 	// resolve via IsPi), which is exactly the condition that used to make
-	// StopController skip stopPiStatusSource.
-	require.False(t, inst.piStatusSupported(), "test setup: piStatusSupported() must be false to exercise the Bug 2 routing gap")
+	// StopController skip stopping the pi source.
+	require.False(t, inst.piState.Supported(inst.Program), "test setup: pi must be unsupported to exercise the Bug 2 routing gap")
 
 	inst.StopController()
 
-	assert.Nil(t, inst.piStatusSrc.Load(), "StopController must clear the live PiStatusSource even when piStatusSupported() is false")
+	assert.False(t, inst.piState.Running(), "StopController must clear the live PiStatusSource even when pi is unsupported")
 
 	// src.Stop() is idempotent and blocks on p.wg.Wait(); calling it again
 	// here should return immediately (already stopped) rather than hang,
@@ -156,15 +165,15 @@ func writeFakePiBinary(t *testing.T) string {
 }
 
 // TestStartController_PiStatusSourceNoDoubleStart is the regression guard
-// for Blocker 2 (independent review pass on PR #685): startPiStatusSource's
-// check-then-act on i.piStatusSrc.Load() used to have no lock, so two
+// for Blocker 2 (independent review pass on PR #685): State.Start's
+// check-then-act on the status source used to have no lock, so two
 // concurrent StartController() calls on the same pi-backed instance could
-// both observe a nil piStatusSrc, both spawn a subprocess + reader/wait
+// both observe no source, both spawn a subprocess + reader/wait
 // goroutine pair via src.Start(), and have the loser's *PiStatusSource
 // silently discarded by the winner's Store() -- its subprocess and
 // goroutines never Stop()-ed, leaking for the life of the process.
 //
-// This proves the fix (piStatusStartMu held across the whole check-then-act
+// This proves the fix (pisession's start mutex held across the whole check-then-act
 // sequence) by actually counting real OS subprocesses spawned by a fake
 // "pi" binary that records its own PID on launch: with the fix in place,
 // racing two StartController() calls can only ever result in exactly one
@@ -188,10 +197,10 @@ func TestStartController_PiStatusSourceNoDoubleStart(t *testing.T) {
 			require.NoError(t, os.Setenv("PID_LOG_FILE", pidLogFile))
 			defer func() { _ = os.Unsetenv("PID_LOG_FILE") }()
 
-			inst := &Instance{Title: fmt.Sprintf("pi-start-race-%d", iter), Program: fakePi}
-			inst.SetStatusManager(NewInstanceStatusManager())
-			inst.started.Store(true)
-			require.True(t, inst.piStatusSupported(), "test setup: piStatusSupported() must be true to exercise the race")
+			inst := NewWithData(fields.Data{Title: fmt.Sprintf("pi-start-race-%d", iter), Program: fakePi})
+			inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
+			inst.started().Store(true)
+			require.True(t, inst.piState.Supported(inst.Program), "test setup: pi must be supported to exercise the race")
 
 			var wg sync.WaitGroup
 			wg.Add(2)
@@ -222,8 +231,8 @@ func TestStartController_PiStatusSourceNoDoubleStart(t *testing.T) {
 			// looks identical to the double-start bug this test guards
 			// against. See BUG-099 for the investigation that ruled out
 			// PR #697's commits (787a61165, a440ebce0, 292b086e2 -- none
-			// touch instance_controller.go/instance_pi_status.go/
-			// pi_status_source.go/this test file) as the cause.
+			// touch instance_controller.go/pisession/pi.go/
+			// pisession/status_source.go/this test file) as the cause.
 			var pidLines []string
 			pidsRecorded := func() bool {
 				data, readErr := os.ReadFile(pidLogFile)
@@ -239,7 +248,7 @@ func TestStartController_PiStatusSourceNoDoubleStart(t *testing.T) {
 			}
 
 			assert.Len(t, pidLines, 1, "exactly one real subprocess should have been spawned across both concurrent StartController() calls, got PIDs: %v", pidLines)
-			assert.NotNil(t, inst.piStatusSrc.Load(), "a PiStatusSource must be registered after StartController()")
+			assert.True(t, inst.piState.Running(), "a PiStatusSource must be registered after StartController()")
 
 			// Cleanup: stop the registered source, then forcibly kill any PID
 			// this iteration recorded (belt-and-suspenders in case the

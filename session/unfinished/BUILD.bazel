@@ -227,6 +227,7 @@ go_test(
         "//session/git/native",
         "//session/gitwiring",
         "//session/instance",
+        "//session/instance/fields",
         "//session/unfinished/gogitstore",
         "//session/unfinished/internal/commitwalk",
         "//session/unfinished/internal/linediff",

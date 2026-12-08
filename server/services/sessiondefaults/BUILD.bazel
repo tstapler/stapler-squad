@@ -29,6 +29,7 @@ alias(
 go_test(
     name = "sessiondefaults_test",
     srcs = [
+        "defaults_service_corrupt_config_test.go",
         "defaults_service_probe_test.go",
         "defaults_service_test.go",
         "launcher_presets_service_test.go",

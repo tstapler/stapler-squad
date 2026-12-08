@@ -12,14 +12,17 @@ import (
 	"strings"
 	"testing"
 
+	_ "modernc.org/sqlite" // Pure Go SQLite driver
+
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/historyregistry"
 	"github.com/tstapler/stapler-squad/session/instance"
-	_ "modernc.org/sqlite" // Pure Go SQLite driver
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // TestPortSessionHistory_UnresolvedAdapterPair_ReturnsSentinel verifies that a program pair
-// with no matching HistoryAdapter on either side returns the explicit ErrNoHistoryAdapter
+// with no matching HistoryAdapter on either side returns the explicit ErrNoAdapter
 // sentinel rather than a bare, unexplained nil — covering both a pair where neither side has a
 // canonical history format (opencode/bash) and gemini specifically (the real Gemini CLI, whose
 // history format is not the Antigravity storage AgyAdapter reads/writes, so it must resolve as
@@ -37,10 +40,10 @@ func TestPortSessionHistory_UnresolvedAdapterPair_ReturnsSentinel(t *testing.T) 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &instance.Instance{Title: "test-session"}
+			inst := instance.NewWithData(fields.Data{Title: "test-session"})
 			err := PortSessionHistory(context.Background(), tt.old, tt.new_, inst)
-			if !errors.Is(err, instance.ErrNoHistoryAdapter) {
-				t.Fatalf("PortSessionHistory(%q, %q) = %v, want ErrNoHistoryAdapter", tt.old, tt.new_, err)
+			if !errors.Is(err, historyregistry.ErrNoAdapter) {
+				t.Fatalf("PortSessionHistory(%q, %q) = %v, want ErrNoAdapter", tt.old, tt.new_, err)
 			}
 		})
 	}
@@ -137,10 +140,10 @@ func TestPortSessionHistory_ClaudeToAgy(t *testing.T) {
 	f.Close()
 
 	// Mock Instance
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title: "test-session",
 		Path:  workspace,
-	}).WithClaudeSessionForTest(&domain.ClaudeSessionData{
+	})).WithClaudeSessionForTest(&domain.ClaudeSessionData{
 		ConversationUUID: uuid,
 	})
 
@@ -293,10 +296,10 @@ func TestPortSessionHistory_ClaudeToOpencode(t *testing.T) {
 	}
 	f.Close()
 
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title: "test-opencode-port",
 		Path:  workspace,
-	}).WithClaudeSessionForTest(&domain.ClaudeSessionData{
+	})).WithClaudeSessionForTest(&domain.ClaudeSessionData{
 		ConversationUUID: uuid,
 	})
 
@@ -409,10 +412,10 @@ func TestPortSessionHistory_AgyToClaude(t *testing.T) {
 	tf.Close()
 
 	// Mock Instance
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: "test-session",
 		Path:  workspace,
-	}
+	})
 
 	// Run porting
 	ctx := context.Background()
@@ -507,10 +510,10 @@ func TestPortSessionHistory_LiveClaude(t *testing.T) {
 		t.Fatalf("failed to copy live log to temp: %v", err)
 	}
 
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title: "live-port-test",
 		Path:  instWorkspacePath,
-	}).WithClaudeSessionForTest(&domain.ClaudeSessionData{
+	})).WithClaudeSessionForTest(&domain.ClaudeSessionData{
 		ConversationUUID: liveSessionUUID,
 	})
 
@@ -612,10 +615,10 @@ func TestPortSessionHistory_LiveAgy(t *testing.T) {
 	}
 
 	workspace := "/home/tstapler/.stapler-squad/workspaces/d685c4b1a423cca3/worktrees/stapler-squad-transfer_18bc8392fbd12153"
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title: "live-port-test-agy",
 		Path:  workspace,
-	}).WithClaudeSessionForTest(&domain.ClaudeSessionData{
+	})).WithClaudeSessionForTest(&domain.ClaudeSessionData{
 		ConversationUUID: liveSessionUUID,
 	})
 
@@ -691,12 +694,12 @@ func TestPortClaudeToAgy_SchemaMatchesRealDB(t *testing.T) {
 	f.Close()
 
 	// Run the port.
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:           "schema-test-session",
 		Path:            workspace,
 		WorkingDir:      workspace,
 		HistoryFilePath: claudeLogPath,
-	}).WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: uuid})
+	})).WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: uuid})
 	if err := portClaudeToAgy(inst); err != nil {
 		t.Fatalf("portClaudeToAgy: %v", err)
 	}
@@ -794,12 +797,12 @@ func TestPortSessionHistory_WithInhibitionEngineRedaction(t *testing.T) {
 	f.Close()
 
 	ctx := context.Background()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:           "secret-test-session",
 		Path:            workspace,
 		WorkingDir:      workspace,
 		HistoryFilePath: claudeLogPath,
-	}).WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: uuid})
+	})).WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: uuid})
 
 	if err := PortSessionHistory(ctx, "claude", "agy", inst); err != nil {
 		t.Fatalf("PortSessionHistory failed: %v", err)

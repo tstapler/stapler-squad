@@ -3,8 +3,8 @@ package procbackendtest
 import (
 	"time"
 
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
 
@@ -77,7 +77,7 @@ func (f *FakeTymuxManagerForSetCommand) AppendEnv(env ...string) {
 
 func (f *FakeTymuxManagerForSetCommand) SetCommand(command launchcmd.LaunchCommand) {
 	f.GotLaunch = command
-	f.GotCommand = instance.ShellString(command)
+	f.GotCommand = proccontract.ShellString(command)
 }
 
 func (f *FakeTymuxManagerForSetCommand) SetSessionLabel(label string) {

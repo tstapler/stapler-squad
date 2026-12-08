@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // T-CR-05: PermanentlyFailed already has a bus producer (EventBusNotifier.Notify
@@ -73,7 +74,7 @@ func TestStartupWindow_ShouldCountZeroIndexMissesBeforeLoadInstances_WhenNoSessi
 	assert.EqualValues(t, 0, gate.Metrics().Value(deliverygate.CounterIndexMiss), "no lookups before any producer runs")
 	assert.EqualValues(t, 0, gate.Metrics().Total(deliverygate.CounterUnresolved))
 
-	hidden := &instance.Instance{Title: "restored-review", UUID: "restored-review-uuid", Hidden: true, Tags: []string{"backlog:review"}}
+	hidden := instance.NewWithData(fields.Data{Title: "restored-review", UUID: "restored-review-uuid", Hidden: true, Tags: []string{"backlog:review"}})
 	gate.SeedFromInstances([]*instance.Instance{hidden}) // what BuildRuntimeDeps does after LoadInstances
 
 	e.svc.onColdRestoreLostHistory(hidden)

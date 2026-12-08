@@ -5,11 +5,14 @@ import (
 	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
@@ -17,10 +20,11 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/ent"
+	entsession "github.com/tstapler/stapler-squad/session/ent/session"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
-	"google.golang.org/protobuf/proto"
 )
 
 // mockScheduler is a test double for WorkflowSchedulerInterface.
@@ -964,8 +968,8 @@ func TestArchiveWorkflowSessions_should_PublishSnapshotSoIsArchivedIsTrue_When_A
 
 	workflowID := uuid.New().String()
 
-	stopped := &instance.Instance{Title: "wf-archive-stopped", Status: domain.Stopped, WorkflowID: workflowID}
-	active := &instance.Instance{Title: "wf-archive-active", Status: domain.Active, WorkflowID: workflowID}
+	stopped := instance.NewWithData(fields.Data{Title: "wf-archive-stopped", Status: domain.Stopped, WorkflowID: workflowID})
+	active := instance.NewWithData(fields.Data{Title: "wf-archive-active", Status: domain.Active, WorkflowID: workflowID})
 
 	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), nil, nil)
 	poller.SetInstances([]*instance.Instance{stopped, active})
@@ -980,6 +984,36 @@ func TestArchiveWorkflowSessions_should_PublishSnapshotSoIsArchivedIsTrue_When_A
 		"IsArchived() must be true after ArchiveWorkflowSessions — a raw field write leaves the published snapshot stale")
 	assert.False(t, active.IsArchived(),
 		"control: an Active session is deliberately skipped by ArchiveWorkflowSessions")
+}
+
+// Same guard as the archive test above: the bulk DB archive alone leaves the live
+// instance un-archived, so every ADR-001 guard still treats it as revivable.
+func TestDeleteWorkflowFailedSessions_should_PublishSnapshotSoIsArchivedIsTrue_When_ArchivingInMemoryInstance(t *testing.T) {
+	t.Parallel()
+	svc := createTestWorkflowService(t)
+	ctx := context.Background()
+
+	workflowID := uuid.New().String()
+
+	failed := instance.NewWithData(fields.Data{Title: "wf-delete-failed", Status: domain.Stopped, WorkflowID: workflowID})
+	productive := instance.NewWithData(fields.Data{Title: "wf-delete-productive", Status: domain.Stopped, WorkflowID: workflowID})
+	productive.SetLastMeaningfulOutput(time.Now())
+	active := instance.NewWithData(fields.Data{Title: "wf-delete-active", Status: domain.Active, WorkflowID: workflowID})
+
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), nil, nil)
+	poller.SetInstances([]*instance.Instance{failed, productive, active})
+	svc.SetPoller(poller)
+
+	resp, err := svc.DeleteWorkflowFailedSessions(ctx, connect.NewRequest(&sessionv1.DeleteWorkflowFailedSessionsRequest{
+		WorkflowId: workflowID,
+	}))
+	require.NoError(t, err)
+	// These instances have no DB rows, so the in-memory archive stands on the live state alone.
+	assert.Equal(t, int32(0), resp.Msg.DeletedCount)
+
+	assert.True(t, failed.IsArchived(), "a Stopped session with no meaningful output must be archived in memory too")
+	assert.False(t, productive.IsArchived(), "control: a Stopped session with output is not a failed session")
+	assert.False(t, active.IsArchived(), "control: an Active session is never archived by this RPC")
 }
 
 func TestRunWorkflow_Attachments_ValidatedAndPassedToScheduler(t *testing.T) {
@@ -1013,4 +1047,56 @@ func TestRunWorkflow_Attachments_ValidatedAndPassedToScheduler(t *testing.T) {
 	resolved, err := filepath.EvalSymlinks(img)
 	require.NoError(t, err)
 	assert.Equal(t, []string{resolved}, mock.lastAttachments)
+}
+
+// seedWorkflowRow inserts a Stopped, never-productive session row for workflowID.
+func seedWorkflowRow(t *testing.T, svc *WorkflowService, title, workflowID string) {
+	t.Helper()
+	client := svc.storage.(*session.Storage).GetEntClient()
+	_, err := client.Session.Create().
+		SetTitle(title).SetPath("/tmp/x").SetProgram("claude").SetStatus(int(domain.Stopped)).
+		SetUUID(uuid.New().String()).SetWorkflowID(workflowID).Save(t.Context())
+	require.NoError(t, err)
+}
+
+func archivedInDB(t *testing.T, svc *WorkflowService, title string) bool {
+	t.Helper()
+	client := svc.storage.(*session.Storage).GetEntClient()
+	row, err := client.Session.Query().Where(entsession.Title(title)).Only(t.Context())
+	require.NoError(t, err)
+	return row.ArchivedAt != nil
+}
+
+// A DB row whose live instance is no longer eligible (revived after the row was written) must stay
+// unarchived, or the row is archived while the instance runs.
+func TestBulkArchiveRPCs_should_LeaveTheDBRowUnarchived_When_TheLiveInstanceIsNotEligible(t *testing.T) {
+	t.Parallel()
+	for _, rpc := range []string{"delete-failed", "archive"} {
+		t.Run(rpc, func(t *testing.T) {
+			t.Parallel()
+			svc := createTestWorkflowService(t)
+			wf := uuid.New().String()
+			seedWorkflowRow(t, svc, "wf-stopped", wf)
+			seedWorkflowRow(t, svc, "wf-revived", wf)
+			stopped := instance.NewWithData(fields.Data{Title: "wf-stopped", Status: domain.Stopped, WorkflowID: wf})
+			revived := instance.NewWithData(fields.Data{Title: "wf-revived", Status: domain.Active, WorkflowID: wf})
+			poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), nil, nil)
+			poller.SetInstances([]*instance.Instance{stopped, revived})
+			svc.SetPoller(poller)
+
+			if rpc == "archive" {
+				_, err := svc.ArchiveWorkflowSessions(t.Context(), connect.NewRequest(&sessionv1.ArchiveWorkflowSessionsRequest{WorkflowId: wf}))
+				require.NoError(t, err)
+			} else {
+				resp, err := svc.DeleteWorkflowFailedSessions(t.Context(), connect.NewRequest(&sessionv1.DeleteWorkflowFailedSessionsRequest{WorkflowId: wf}))
+				require.NoError(t, err)
+				assert.Equal(t, int32(1), resp.Msg.DeletedCount)
+			}
+
+			assert.True(t, archivedInDB(t, svc, "wf-stopped"))
+			assert.True(t, stopped.IsArchived())
+			assert.False(t, archivedInDB(t, svc, "wf-revived"), "its live instance is Active, so the row must not be archived")
+			assert.False(t, revived.IsArchived())
+		})
+	}
 }

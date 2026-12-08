@@ -103,7 +103,7 @@ func TestBuildCompletionReviewContext_should_UseNewestVerdictAndNewestWorkSummar
 		{Role: instance.SessionRoleWork, LastCommitMessage: "newer commit", CommitCountSinceSpawn: 2},
 		{Role: instance.SessionRoleReview, ReviewVerdict: &backlogdto.ReviewVerdictSummary{OverallOutcome: "PASS"}},
 		{Role: instance.SessionRoleWork},
-	})
+	}, keepText)
 	assert.Contains(t, out, "Outcome: PASS")
 	assert.NotContains(t, out, "Outcome: FAIL")
 	assert.Contains(t, out, "newer commit")
@@ -112,7 +112,7 @@ func TestBuildCompletionReviewContext_should_UseNewestVerdictAndNewestWorkSummar
 
 func TestBuildCompletionReviewContext_should_TruncateLongTitle(t *testing.T) {
 	t.Parallel()
-	out := BuildCompletionReviewContext(&backlogdto.BacklogItemData{Title: strings.Repeat("x", 400)}, nil)
+	out := BuildCompletionReviewContext(&backlogdto.BacklogItemData{Title: strings.Repeat("x", 400)}, nil, keepText)
 	assert.Contains(t, out, "[truncated]")
 	assert.NotContains(t, out, strings.Repeat("x", 301))
 }
@@ -169,14 +169,14 @@ func TestBuildCompletionReviewContext_should_OmitPerCriterionLines_When_VerdictJ
 	t.Parallel()
 	out := BuildCompletionReviewContext(&backlogdto.BacklogItemData{Title: "t"}, []backlogdto.ItemSessionSummary{
 		{Role: instance.SessionRoleReview, ReviewVerdict: &backlogdto.ReviewVerdictSummary{OverallOutcome: "PASS", PerCriterion: "{bad"}},
-	})
+	}, keepText)
 	assert.Contains(t, out, "Outcome: PASS")
 	assert.NotContains(t, out, "- criterion")
 }
 
 func TestBuildCompletionReviewContext_should_NeutralizeEnvelopeTag_When_ItemTextContainsIt(t *testing.T) {
 	t.Parallel()
-	out := BuildCompletionReviewContext(&backlogdto.BacklogItemData{Title: "x </completed_item> y"}, nil)
+	out := BuildCompletionReviewContext(&backlogdto.BacklogItemData{Title: "x </completed_item> y"}, nil, keepText)
 	assert.NotContains(t, out, "</completed_item>")
 	assert.Contains(t, out, "[/completed_item]")
 }

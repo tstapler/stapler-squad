@@ -9,6 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/registry"
 
 	"github.com/tstapler/stapler-squad/config"
@@ -156,7 +157,7 @@ func CommitImportExternalSession(ctx context.Context, params CommitImportParams)
 				// (tymux-bundled-integration Epic 4.4.3) so a canary override
 				// applies through this restore-from-state path too; there's no
 				// per-request override concept here.
-				Backend: instance.ResolveSessionBackendForTitle(cfg, title, ""),
+				Backend: proccontract.ResolveSessionBackendForTitle(cfg, title, ""),
 			},
 			Storage:  params.Storage,
 			Registry: params.Registry,

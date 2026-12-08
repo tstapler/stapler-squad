@@ -6,12 +6,14 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/config"
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/adapters"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // cleanupWiring is BacklogService's cleanup-gate state: the gate, the live-work probe
@@ -22,7 +24,7 @@ type cleanupWiring struct {
 
 	mu      sync.Mutex
 	gate    *session.PRCleanupGate
-	probe   instance.LiveWorkProbe
+	probe   prset.LiveWorkProbe
 	blocked *session.BlockedSet
 
 	// liveEnabled replaces the reader:backlog lookup in tests.
@@ -58,7 +60,7 @@ func (w *cleanupWiring) gateAndSet() (*session.PRCleanupGate, *session.BlockedSe
 }
 
 // ruleLProbe is the probe RULE L consults: nil unless the scope is on.
-func (w *cleanupWiring) ruleLProbe() instance.LiveWorkProbe {
+func (w *cleanupWiring) ruleLProbe() prset.LiveWorkProbe {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.scopeOn() {
@@ -76,7 +78,7 @@ func (w *cleanupWiring) remove(wt domain.GitWorktreeData) error {
 
 // SetLiveWorkProbe wires the live-work probe shared with the lifecycle listener and
 // rebuilds the gate around it.
-func (s *BacklogService) SetLiveWorkProbe(p instance.LiveWorkProbe) {
+func (s *BacklogService) SetLiveWorkProbe(p prset.LiveWorkProbe) {
 	s.cleanup.mu.Lock()
 	defer s.cleanup.mu.Unlock()
 	s.cleanup.probe = p
@@ -84,7 +86,7 @@ func (s *BacklogService) SetLiveWorkProbe(p instance.LiveWorkProbe) {
 }
 
 // LiveWorkProbe returns the probe the service and its gate share (nil when unwired).
-func (s *BacklogService) LiveWorkProbe() instance.LiveWorkProbe {
+func (s *BacklogService) LiveWorkProbe() prset.LiveWorkProbe {
 	s.cleanup.mu.Lock()
 	defer s.cleanup.mu.Unlock()
 	return s.cleanup.probe
@@ -133,4 +135,20 @@ func firstItemID(sessions []backlogdto.ItemSessionSummary) string {
 		}
 	}
 	return ""
+}
+
+// attachPRSet fills the item detail's pull_requests (the derived set) and pr_holds
+// (why cleanup is held). Detail responses only: list responses never carry holds (K11).
+// Off unless reader:backlog is on, so flag off the fields stay empty.
+func (s *BacklogService) attachPRSet(ctx context.Context, p *sessionv1.BacklogItem, item *backlogdto.BacklogItemData) {
+	if !s.cleanup.scopeOn() {
+		return
+	}
+	views, err := s.storage.ItemPRs(ctx, item.ID)
+	if err != nil {
+		log.WarningLog().Printf("[GetBacklogItem] item PR set unreadable for %s: %v", item.ID, err)
+		return
+	}
+	p.PullRequests = adapters.SessionPullRequests(views, "")
+	p.PrHolds = s.PRHolds(ctx, item, views)
 }

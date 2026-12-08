@@ -31,6 +31,7 @@ go_test(
     embed = [":pathcomplete"],
     deps = [
         "//proto/session/v1:sessionv1_go",
+        "//server/services/fsops",
         "//server/services/internal/svctest",
         "//session/git/backend",
         "@com_connectrpc_connect//:connect",

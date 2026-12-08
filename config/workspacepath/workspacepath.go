@@ -20,11 +20,17 @@ func IsTestMode() bool {
 	if os.Getenv("TEST_TMPDIR") != "" && os.Getenv("TEST_SRCDIR") != "" {
 		return true
 	}
-	for _, arg := range os.Args {
-		if strings.Contains(arg, ".test") ||
-			strings.Contains(arg, "-test.") ||
-			strings.HasSuffix(arg, ".test.exe") ||
-			strings.Contains(arg, "-bench") {
+	// Only the compiled Go test binary: its name ends in .test (.test.exe on Windows)
+	// and go test hands it -test.* flags. Looser substring matches let ordinary
+	// production arguments (a path or name containing ".test") flip a process into test mode.
+	if len(os.Args) > 0 {
+		name := filepath.Base(strings.ReplaceAll(os.Args[0], `\`, "/"))
+		if strings.HasSuffix(name, ".test") || strings.HasSuffix(name, ".test.exe") {
+			return true
+		}
+	}
+	for _, arg := range os.Args[1:] {
+		if strings.HasPrefix(arg, "-test.") {
 			return true
 		}
 	}
@@ -82,13 +88,23 @@ func PreferredWorkspaceDir(baseDir string) (string, bool) {
 		return "", false
 	}
 	prefDir := strings.TrimSpace(string(data))
-	if !filepath.IsAbs(prefDir) || !IsWithinStateDir(prefDir, baseDir) {
+	if !filepath.IsAbs(prefDir) {
 		return "", false
 	}
-	if _, statErr := os.Stat(prefDir); statErr != nil {
+	// Judged by where it really leads, now, so a link re-pointed since the switch
+	// does not move the workspace out of the state directory.
+	resolved, err := filepath.EvalSymlinks(prefDir)
+	if err != nil {
 		return "", false
 	}
-	return prefDir, true
+	realBase, err := filepath.EvalSymlinks(baseDir)
+	if err != nil || !IsWithinStateDir(resolved, realBase) {
+		return "", false
+	}
+	if info, statErr := os.Stat(resolved); statErr != nil || !info.IsDir() {
+		return "", false
+	}
+	return resolved, true
 }
 
 // IsWithinStateDir reports whether workDir is baseDir itself or a descendant

@@ -28,6 +28,7 @@ func safeNextVectors() []string {
 		"/sessions/abc?tab=diff", "/backlog?item=1", "/", "/Login", "/authx", "/search?q=100%",
 		"/a//b", "/a%20b", "/%E2%82%AC", "/a?next=/login", "/a?x=%2F%2Fevil", "/loginx", "/Auth/x",
 		"/a/%2e%2e/%2e%2e/login", "/%2e%2e/auth", "/a;b", "/a?x=\r\n", "/ ", "/a\u0085b",
+		"/a#%", "/a?%zz#%", "/%ff",
 	}
 }
 

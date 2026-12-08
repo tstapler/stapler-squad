@@ -3,8 +3,10 @@ package instance
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/stretchr/testify/assert"
@@ -26,14 +28,17 @@ func startedWorktreeInstance(t *testing.T, name string) *Instance {
 	require.NoError(t, wt.Setup())
 	t.Cleanup(func() { _ = wt.Cleanup() })
 
-	inst := &Instance{
-		Title:       name,
-		Status:      domain.Active,
-		IsWorktree:  true,
-		Permissions: domain.GetManagedPermissions(),
-		gitManager:  gitwt.Manager{Worktree: wt},
-	}
-	inst.started.Store(true)
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       name,
+			Status:      domain.Active,
+			IsWorktree:  true,
+			Permissions: domain.GetManagedPermissions(),
+		})
+		built.gitManager = gitwt.Manager{Worktree: wt}
+		return built
+	}()
+	inst.started().Store(true)
 	return inst
 }
 
@@ -69,16 +74,17 @@ func TestCheckWorktreeRemovable(t *testing.T) {
 
 	t.Run("worktree gone from disk is removable", func(t *testing.T) {
 		t.Parallel()
-		inst := &Instance{
-			IsWorktree: true,
-			gitManager: gitwt.Manager{Worktree: git.NewGitWorktreeFromStorage(t.TempDir(), filepath.Join(t.TempDir(), "gone"), "s", "b", "")},
-		}
+		inst := func() *Instance {
+			built := NewWithData(fields.Data{IsWorktree: true})
+			built.gitManager = gitwt.Manager{Worktree: git.NewGitWorktreeFromStorage(t.TempDir(), filepath.Join(t.TempDir(), "gone"), "s", "b", "")}
+			return built
+		}()
 		assert.NoError(t, inst.CheckWorktreeRemovable())
 	})
 
 	t.Run("session without a worktree is removable", func(t *testing.T) {
 		t.Parallel()
-		inst := &Instance{IsWorktree: true}
+		inst := NewWithData(fields.Data{IsWorktree: true})
 		assert.NoError(t, inst.CheckWorktreeRemovable())
 	})
 }
@@ -132,4 +138,39 @@ func TestCleanupAfterFailedStart_should_RemoveCleanWorktree_When_FirstTimeSetup(
 	require.NoError(t, inst.cleanupAfterFailedStart(true))
 
 	assert.NoDirExists(t, inst.GitManager().GetWorktreePath())
+}
+
+// unpushedSubmoduleGitDir plants, in inst's worktree admin dir, the git dir a removed
+// submodule leaves behind, holding a commit that is on no remote.
+func unpushedSubmoduleGitDir(t *testing.T, inst *Instance) string {
+	t.Helper()
+	redirect, err := os.ReadFile(filepath.Join(inst.GitManager().GetWorktreePath(), ".git"))
+	require.NoError(t, err)
+	adminDir := strings.TrimSpace(strings.TrimPrefix(string(redirect), "gitdir: "))
+	source := t.TempDir()
+	fixturetest.InitTestRepoForReviewQueue(t, source)
+	module := filepath.Join(adminDir, "modules", "lib")
+	require.NoError(t, os.MkdirAll(filepath.Dir(module), 0o750))
+	require.NoError(t, os.Rename(filepath.Join(source, ".git"), module))
+	return module
+}
+
+func TestRemoval_should_KeepCleanWorktree_When_RemovedSubmoduleHoldsUnpushedCommit(t *testing.T) {
+	t.Parallel()
+	for name, remove := range map[string]func(*Instance) error{
+		"destroy": (*Instance).Destroy,
+		"pause":   (*Instance).Pause,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := startedWorktreeInstance(t, "submodule-"+name)
+			inst.Permissions.CanPause = true
+			module := unpushedSubmoduleGitDir(t, inst)
+
+			err := remove(inst)
+
+			require.ErrorContains(t, err, "submodule git dir lib")
+			assert.DirExists(t, module)
+		})
+	}
 }

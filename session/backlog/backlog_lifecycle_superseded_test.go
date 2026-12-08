@@ -27,6 +27,7 @@ import (
 func supersededFixture(t *testing.T) (repoPath, mainSHA, featureSHA, branch string) {
 	t.Helper()
 	repoPath, mainSHA = setupBounceMainRepo(t)
+	addOrigin(t, repoPath, "tstapler/stapler-squad")
 	branch = "backlog/stapler-squad-fix-idle-reviewer-wedge"
 	runGitTestCmd(t, repoPath, "checkout", "-b", branch)
 	require.NoError(t, os.WriteFile(filepath.Join(repoPath, "fix.txt"), []byte("the real, reviewed, unmerged fix\n"), 0o644))
@@ -247,6 +248,7 @@ func TestReconcilePRPending_should_NotCloseUnmergedPRAsSuperseded_When_BaseCommi
 	ctx := context.Background()
 
 	repoPath, mainSHA := setupBounceMainRepo(t)
+	addOrigin(t, repoPath, "tstapler/stapler-squad")
 	branch := "backlog/stapler-squad-detector-plugins"
 	runGitTestCmd(t, repoPath, "checkout", "-b", branch)
 	// Deliberately no further commit: this worktree never advanced past its own

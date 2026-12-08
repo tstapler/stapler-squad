@@ -194,6 +194,14 @@ func setSessionTimeFields(sessionUpdate *ent.SessionUpdateOne, data domain.Insta
 	if data.LastPromptSignature != "" {
 		sessionUpdate.SetLastPromptSignature(data.LastPromptSignature)
 	}
+	// Set-only: a save from a build or an instance that holds no pi session must never wipe a
+	// stored one. A new ID (a paused restart chooses one) overwrites it.
+	if data.PiSession.SessionID != "" {
+		sessionUpdate.SetPiSessionID(data.PiSession.SessionID)
+	}
+	if !data.PiSession.LastAttached.IsZero() {
+		sessionUpdate.SetPiLastAttached(data.PiSession.LastAttached)
+	}
 	if data.MCPServerURL != "" {
 		sessionUpdate.SetMcpServerURL(data.MCPServerURL)
 	}
@@ -271,6 +279,12 @@ func setSessionLifecycleFields(sessionUpdate *ent.SessionUpdateOne, data domain.
 	}
 	if data.GitHubHost != "" {
 		sessionUpdate.SetGithubHost(data.GitHubHost)
+	}
+	if data.GitHubSourceRef != "" {
+		sessionUpdate.SetGithubSourceRef(data.GitHubSourceRef)
+	}
+	if data.ClonedRepoPath != "" {
+		sessionUpdate.SetClonedRepoPath(data.ClonedRepoPath)
 	}
 }
 

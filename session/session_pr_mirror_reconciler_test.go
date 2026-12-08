@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -107,7 +108,7 @@ func TestMirrorReconciler_ShouldEndWithMirrorEqualToActivePR_WhenAttachApplyAndR
 	defer cleanup()
 	prLoadFixture(t, storage, "racy", "u-race", "acme", "app", 0)
 	inst := loadByTitle(t, storage, "racy")
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 	rec := reconcilerFor(storage, []*instance.Instance{inst})
 	ctx := context.Background()
 
@@ -121,7 +122,7 @@ func TestMirrorReconciler_ShouldEndWithMirrorEqualToActivePR_WhenAttachApplyAndR
 		}()
 		go func() {
 			defer wg.Done()
-			inst.ApplyPRUpdate(ref, instance.PRStatusUpdate{State: "merged", Terminal: true})
+			inst.ApplyPRUpdate(ref, domain.PRStatusUpdate{State: "merged", Terminal: true})
 		}()
 		go func() { defer wg.Done(); rec.RunOnce(ctx) }()
 	}
@@ -133,7 +134,7 @@ func TestMirrorReconciler_ShouldEndWithMirrorEqualToActivePR_WhenAttachApplyAndR
 	assert.Equal(t, snap.GitHubPRNumber, row.GitHubPRNumber)
 	assert.Equal(t, snap.GitHubPRURL, row.GitHubPRURL)
 	assert.Equal(t, snap.GitHubPRStatusTerminal, row.GitHubPRStatusTerminal)
-	m, ok := instance.ProjectLegacyPRMirror(snap.PRs, inst.Snapshot().Branch)
+	m, ok := domain.ProjectLegacyPRMirror(snap.PRs, inst.Snapshot().Branch)
 	require.True(t, ok)
 	assert.Equal(t, m.Number, row.GitHubPRNumber)
 }

@@ -46,9 +46,9 @@ test.describe('Keyboard navigation — UX acceptance', () => {
 
 		const docs = new DocsPage(page);
 		await docs.goto('help/getting-started/');
-		// 14 stops: the collapsed Tours sidebar group sits ahead of Troubleshooting.
-		const docsFocus = await tabAndDescribeFocus(page, 14);
-		expect(docsFocus.length).toBe(14);
+		// 19 stops: the Guides and collapsed Tours sidebar groups sit ahead of Troubleshooting.
+		const docsFocus = await tabAndDescribeFocus(page, 19);
+		expect(docsFocus.length).toBe(19);
 		expect(docsFocus.some((f) => f.text.includes('Search'))).toBe(true);
 		expect(docsFocus.some((f) => f.text.includes('Getting started'))).toBe(true);
 		expect(docsFocus.some((f) => f.text.includes('Troubleshooting') || f.text.includes('Add a custom theme'))).toBe(

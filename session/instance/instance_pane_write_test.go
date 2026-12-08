@@ -7,12 +7,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 func TestInstanceHolder_ShouldBindLeasesToItsUUIDAndTitle_WhenBuiltWithoutAConstructor(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "port", UUID: "uuid-port"}
+	inst := NewWithData(fields.Data{Title: "port", UUID: "uuid-port"})
 	assert.Equal(t, "uuid-port", inst.LeaseSeedUUID())
 	assert.Equal(t, "port", inst.LeaseSessionTitle())
 	assert.Equal(t, "uuid-port", inst.LeaseOwnerUUID())
@@ -36,6 +37,6 @@ func TestVerifyPaneOwnershipBeforeWrite_ShouldRefuse_WhenTheInstanceIsNil(t *tes
 
 func TestVerifyPaneOwner_ShouldBeANoOp_WhenTheBackendIsNotTmux(t *testing.T) {
 	t.Parallel()
-	inst := (&Instance{UUID: "uuid-native"}).WithProcessManagerForTest(&noopProcessManager{})
+	inst := (NewWithData(fields.Data{UUID: "uuid-native"})).WithProcessManagerForTest(&noopProcessManager{})
 	require.NoError(t, inst.VerifyPaneOwner(context.Background()))
 }

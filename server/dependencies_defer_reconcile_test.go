@@ -8,6 +8,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestDeferToReconcile_should_BeTrueOnlyForStatusesWithNoActiveEdge(t *testing.T) {
@@ -36,9 +37,9 @@ func TestShouldBootStart(t *testing.T) {
 	now := time.Now()
 	started := instance.NewStartedInstanceForTest(t, "boot-started", nil)
 
-	assert.True(t, shouldBootStart(&instance.Instance{Status: domain.Active}), "unstarted active instance boots")
+	assert.True(t, shouldBootStart(instance.NewWithData(fields.Data{Status: domain.Active})), "unstarted active instance boots")
 	assert.False(t, shouldBootStart(nil))
 	assert.False(t, shouldBootStart(started), "a client's lazy restore may have started it during the boot stagger")
-	assert.False(t, shouldBootStart(&instance.Instance{Status: domain.Active, ArchivedAt: &now}), "archived is never auto-started")
-	assert.False(t, shouldBootStart(&instance.Instance{Status: domain.Failed}), "failed is left to reconcile")
+	assert.False(t, shouldBootStart(instance.NewWithData(fields.Data{Status: domain.Active, ArchivedAt: &now})), "archived is never auto-started")
+	assert.False(t, shouldBootStart(instance.NewWithData(fields.Data{Status: domain.Failed})), "failed is left to reconcile")
 }

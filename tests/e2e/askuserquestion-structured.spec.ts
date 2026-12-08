@@ -167,9 +167,13 @@ test.describe('question cards (desktop)', () => {
 
     await card.press(card.group(new RegExp(cache.replace('?', '\\?'))).getByRole('button', { name: 'Redis' }));
     // Submit stays activatable while incomplete (aria-disabled, not disabled) so it can name what is missing.
-    await card.press(card.submit, { force: true });
+    // A click can land on a row that is still re-rendering and be lost (CI saw Submit focused, nothing validated);
+    // submitting an incomplete form only validates, so pressing again until it reports is safe.
     const second = card.row.getByTestId('question-group-1');
-    await expect(second).toHaveAttribute('aria-invalid', 'true');
+    await expect(async () => {
+      await card.press(card.submit, { force: true });
+      await expect(second).toHaveAttribute('aria-invalid', 'true', { timeout: 1_500 });
+    }).toPass({ timeout: 15_000 });
     await expect(card.row.getByTestId('question-error-1')).toHaveText('Choose at least one option');
     expect(await second.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 

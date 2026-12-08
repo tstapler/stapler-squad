@@ -3,7 +3,9 @@ package ptydiscovery
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -83,7 +85,7 @@ func batchProcessStates(pids []int) map[int]PTYStatus {
 	cmd := safeexec.CommandContext(ctx, "ps", "-p", strings.Join(pidStrs, ","), "-o", "pid=,state=")
 	output, err := cmd.Output()
 	result := make(map[int]PTYStatus, len(pids))
-	if err == nil {
+	if psOutputUsable(ctx, err) {
 		for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
 			fields := strings.Fields(line)
 			if len(fields) < 2 {
@@ -103,6 +105,17 @@ func batchProcessStates(pids []int) map[int]PTYStatus {
 		}
 	}
 	return result
+}
+
+// psOutputUsable reports whether ps's stdout can be parsed. BSD ps (macOS) exits 1 when any
+// requested pid is gone, but still prints the rows for the live ones; a timeout or a failure
+// to start the command leaves nothing to parse.
+func psOutputUsable(ctx context.Context, err error) bool {
+	if err == nil {
+		return true
+	}
+	var exitErr *exec.ExitError
+	return ctx.Err() == nil && errors.As(err, &exitErr)
 }
 
 // parseProcessState maps a single-character ps state to PTYStatus.
@@ -140,7 +153,7 @@ func batchIsClaudeProcess(pids []int) map[int]bool {
 	defer cancel()
 	cmd := safeexec.CommandContext(ctx, "ps", "-p", strings.Join(pidStrs, ","), "-o", "pid=,command=")
 	output, err := cmd.Output()
-	if err != nil {
+	if !psOutputUsable(ctx, err) {
 		return nil
 	}
 	result := make(map[int]bool, len(pids))
@@ -250,9 +263,9 @@ type PTYDiscovery struct {
 	stopOnce      sync.Once
 	monitorWG     sync.WaitGroup // tracks monitorLoop, joined by Stop()
 	refreshRate   time.Duration
-	config        instance.PTYDiscoveryConfig // Discovery configuration
-	sessionLister tmux.SessionLister          // nil = use exec fallback
-	refreshing    atomic.Bool                 // true while a Refresh() from monitorLoop is in flight
+	config        PTYDiscoveryConfig // Discovery configuration
+	sessionLister tmux.SessionLister // nil = use exec fallback
+	refreshing    atomic.Bool        // true while a Refresh() from monitorLoop is in flight
 }
 
 // NewPTYDiscovery creates a new PTY discovery service with default configuration.
@@ -263,7 +276,7 @@ func NewPTYDiscovery(opts ...PTYDiscoveryOption) *PTYDiscovery {
 		sessionMap:  make(map[string]*instance.Instance),
 		stopCh:      make(chan struct{}),
 		refreshRate: 5 * time.Second,
-		config:      instance.DefaultPTYDiscoveryConfig(),
+		config:      DefaultPTYDiscoveryConfig(),
 	}
 	for _, opt := range opts {
 		opt(pd)
@@ -281,7 +294,7 @@ func NewPTYDiscovery(opts ...PTYDiscoveryOption) *PTYDiscovery {
 
 // NewPTYDiscoveryWithConfig creates a new PTY discovery service with custom configuration.
 // Optional PTYDiscoveryOption values are applied after initialization.
-func NewPTYDiscoveryWithConfig(config instance.PTYDiscoveryConfig, opts ...PTYDiscoveryOption) *PTYDiscovery {
+func NewPTYDiscoveryWithConfig(config PTYDiscoveryConfig, opts ...PTYDiscoveryOption) *PTYDiscovery {
 	pd := &PTYDiscovery{
 		connections: make([]*PTYConnection, 0),
 		sessionMap:  make(map[string]*instance.Instance),

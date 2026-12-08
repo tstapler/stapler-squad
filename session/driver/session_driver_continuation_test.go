@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
 
 // writeTestJSONL writes a JSONL conversation file to a temp path and returns that path.
@@ -47,7 +49,7 @@ func TestBuildContinuationPrompt_WithJSONL(t *testing.T) {
 	}
 
 	path := writeTestJSONL(t, turns)
-	inst := &instance.Instance{Title: "test-jsonl", HistoryFilePath: path}
+	inst := instance.NewWithData(fields.Data{Title: "test-jsonl", HistoryFilePath: path})
 
 	got := instance.BuildContinuationPrompt(inst)
 	if got == "" {
@@ -70,7 +72,7 @@ func TestBuildContinuationPrompt_TruncatesLongMessage(t *testing.T) {
 	}
 
 	path := writeTestJSONL(t, turns)
-	inst := &instance.Instance{Title: "test-truncate", HistoryFilePath: path}
+	inst := instance.NewWithData(fields.Data{Title: "test-truncate", HistoryFilePath: path})
 
 	got := instance.BuildContinuationPrompt(inst)
 	if !strings.Contains(got, "...") {
@@ -78,9 +80,9 @@ func TestBuildContinuationPrompt_TruncatesLongMessage(t *testing.T) {
 	}
 
 	// Find the truncated portion: it should start with 500 'x' chars followed by "..."
-	expected := strings.Repeat("x", instance.DriverContinuationMaxChars) + "..."
+	expected := strings.Repeat("x", retrypolicy.DriverContinuationMaxChars) + "..."
 	if !strings.Contains(got, expected) {
-		t.Errorf("expected prompt to contain %d 'x' chars followed by '...'; prompt was:\n%s", instance.DriverContinuationMaxChars, got)
+		t.Errorf("expected prompt to contain %d 'x' chars followed by '...'; prompt was:\n%s", retrypolicy.DriverContinuationMaxChars, got)
 	}
 }
 
@@ -93,7 +95,7 @@ func TestBuildContinuationPrompt_NoAssistantMessage(t *testing.T) {
 	}
 
 	path := writeTestJSONL(t, turns)
-	inst := &instance.Instance{Title: "test-no-assistant", HistoryFilePath: path}
+	inst := instance.NewWithData(fields.Data{Title: "test-no-assistant", HistoryFilePath: path})
 
 	got := instance.BuildContinuationPrompt(inst)
 	if got == "" {
@@ -108,7 +110,7 @@ func TestBuildContinuationPrompt_NoAssistantMessage(t *testing.T) {
 // TestBuildContinuationPrompt_ConcurrentWithSetHistoryInfo guards against a
 // data race: buildContinuationPrompt used to read inst.HistoryFilePath
 // directly with no lock, while SetHistoryInfo (the HistoryLinker's setter)
-// writes it under claudeSessionMu/i.mu. Unlike FindInstanceByHistoryPath
+// writes it under the conversation and instance locks. Unlike FindInstanceByHistoryPath
 // (session/artifact_lookup.go), which is documented as safe because it only
 // ever runs on the same goroutine that sets the field, buildContinuationPrompt
 // has no such guarantee — it can run concurrently with a live HistoryLinker

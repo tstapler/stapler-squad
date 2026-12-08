@@ -7,15 +7,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // panePIDCountingPM counts GetPanePID calls; the embedded nil ProcessManager
 // is never touched because correlateSession only reaches GetPanePID here.
 type panePIDCountingPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	calls *atomic.Int64
 }
 
@@ -29,7 +32,7 @@ func newLinkedInstances(t *testing.T, n int, calls *atomic.Int64) []*instance.In
 	insts := make([]*instance.Instance, 0, n)
 	for i := 0; i < n; i++ {
 		title := "linked-" + string(rune('a'+i%26)) + string(rune('a'+i/26))
-		inst := &instance.Instance{Title: title, Path: t.TempDir(), Status: domain.Active}
+		inst := instance.NewWithData(fields.Data{Title: title, Path: t.TempDir(), Status: domain.Active})
 		inst.SetProcessManagerForTest(panePIDCountingPM{calls: calls})
 		inst.SetHistoryInfo("uuid-"+title, "/projects/p/uuid-"+title+".jsonl")
 		insts = append(insts, inst)

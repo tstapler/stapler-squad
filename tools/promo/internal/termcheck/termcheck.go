@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/tstapler/stapler-squad/tools/promolib/gitbase"
 	"github.com/tstapler/stapler-squad/tools/promolib/termscan"
@@ -42,20 +43,24 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	dir := fs.String("dir", "", "directory to scan (dist and media-text modes)")
 	budgets := fs.String("budgets", BudgetsPath, "budgets file read for ocrMinConfidence (media-text mode; absent means the default)")
 	ocrAllow := fs.String("ocr-allowlist", OCRAllowlistPath, "OCR false-positive allow-list, shot-name:reason (media-text mode; absent means empty)")
+	minWords := fs.Int("min-words", 0, "media-text mode: fail unless OCR recognised at least this many words in total")
+	minPerSource := fs.Int("min-words-per-source", 0, "media-text mode: fail unless OCR recognised at least this many words in each image or video")
+	leakIgnore := fs.String("leak-ignore", "", "leak mode: comma-separated documented fake path prefixes removed before matching (tests/demo/scenario/leak_test.go)")
+	hosts := fs.String("capture-hosts", "", "leak mode: comma-separated host names that must not appear; this host's name is always added")
 	redact := fs.Bool("redact", false, "name only the file and line of a finding, never the term (CI logs are public)")
 	patterns := fs.String("patterns", "banned", "banned (trademark terms) or leak (paths, tokens, emails; needs -dir)")
 	if err := fs.Parse(args); err != nil {
 		return ExitError
 	}
 	if *patterns == "leak" {
-		return runLeak(*dir, stdout, stderr)
+		return runLeak(*dir, *redact, splitList(*leakIgnore), splitList(*hosts), stdout, stderr)
 	}
 	if *patterns != "banned" {
 		fmt.Fprintf(stderr, "termcheck: unknown -patterns %q (want banned or leak)\n", *patterns)
 		return ExitError
 	}
 	if *mode == "media-text" {
-		return runMediaText(*dir, *budgets, *ocrAllow, redactor(*redact), stdout, stderr)
+		return runMediaText(*dir, *budgets, *ocrAllow, wordFloors{*minWords, *minPerSource}, redactor(*redact), stdout, stderr)
 	}
 	res, err := run(*mode, *repo, *base, *allowPath, *dir)
 	if err != nil {
@@ -77,12 +82,15 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 var quotedTerm = regexp.MustCompile(`banned term "(?:[^"\\]|\\.)*"`)
 
-// redactor returns the identity, or a function that drops the quoted term from a diagnostic line.
+// redactor returns the identity, or a function that drops the quoted term from a diagnostic
+// line and any banned term in the file name it names.
 func redactor(on bool) func(string) string {
 	if !on {
 		return func(s string) string { return s }
 	}
-	return func(s string) string { return quotedTerm.ReplaceAllString(s, "banned term (redacted)") }
+	return func(s string) string {
+		return termscan.RedactTerms(quotedTerm.ReplaceAllString(s, "banned term (redacted)"))
+	}
 }
 
 func run(mode, repoDir, base, allowPath, dir string) (termscan.Result, error) {
@@ -133,17 +141,38 @@ func readAllowlist(r *gitbase.Repo, repoDir, base, allowPath string) ([]byte, er
 	return data, err
 }
 
-func runLeak(dir string, stdout, stderr io.Writer) int {
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func runLeak(dir string, redact bool, ignore, hosts []string, stdout, stderr io.Writer) int {
 	if dir == "" {
 		fmt.Fprintln(stderr, "termcheck: -dir is required for -patterns=leak")
 		return ExitError
 	}
-	found, err := termscan.ScanLeaks(termscan.DirSource{Dir: dir}, nil)
+	// The media is scanned on the machine that captured it, so its name must not be in it.
+	own, err := os.Hostname()
+	if err != nil {
+		fmt.Fprintln(stderr, "termcheck:", err)
+		return ExitError
+	}
+	found, err := termscan.ScanLeaks(termscan.DirSource{Dir: dir}, ignore, termscan.HostPatterns(append(hosts, own))...)
 	if err != nil {
 		fmt.Fprintln(stderr, "termcheck:", err)
 		return ExitError
 	}
 	for _, f := range found {
+		if redact {
+			// The match is the leaked text itself; CI logs are public.
+			fmt.Fprintln(stdout, termscan.RedactTerms(fmt.Sprintf("%s:%d: leak (%s)", f.Path, f.Line, f.Pattern)))
+			continue
+		}
 		fmt.Fprintln(stdout, f)
 	}
 	if len(found) > 0 {

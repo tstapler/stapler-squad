@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/testutil"
 )
 
@@ -22,7 +23,7 @@ func TestEventBusBasicSubscribePublish(t *testing.T) {
 	events, subID := bus.Subscribe(ctx)
 
 	// Create a test event
-	testEvent := NewSessionCreatedEvent(&instance.Instance{Title: "test-session"})
+	testEvent := NewSessionCreatedEvent(instance.NewWithData(fields.Data{Title: "test-session"}))
 
 	// Publish event
 	bus.Publish(testEvent)
@@ -322,7 +323,7 @@ func TestEventBusClose(t *testing.T) {
 
 // TestEventBusEventTypes tests all event type constructors.
 func TestEventBusEventTypes(t *testing.T) {
-	testSession := &instance.Instance{Title: "test"}
+	testSession := instance.NewWithData(fields.Data{Title: "test"})
 
 	tests := []struct {
 		name      string
@@ -365,7 +366,7 @@ func TestEventsSince(t *testing.T) {
 
 	// Publish 5 events.
 	for i := 0; i < 5; i++ {
-		bus.Publish(NewSessionCreatedEvent(&instance.Instance{Title: "s"}))
+		bus.Publish(NewSessionCreatedEvent(instance.NewWithData(fields.Data{Title: "s"})))
 	}
 
 	// Seq numbers are 1–5 (nextSeq starts at 0, Add(1) gives 1..5).
@@ -399,7 +400,7 @@ func TestEventsSince(t *testing.T) {
 			t.Error("should be nil")
 		}
 		// Publish one more and check Seq increments.
-		e := NewSessionCreatedEvent(&instance.Instance{Title: "s"})
+		e := NewSessionCreatedEvent(instance.NewWithData(fields.Data{Title: "s"}))
 		bus.Publish(e)
 		if e.Seq != 6 {
 			t.Errorf("expected seq 6, got %d", e.Seq)

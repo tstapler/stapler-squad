@@ -21,7 +21,7 @@ import { getCellDimensions } from "@/lib/terminal/cellDimensions";
 import type { SendResult } from "@/lib/terminal/mobileInput/types";
 import { useMobileInputChrome } from "./useMobileInputChrome";
 import * as poolStyles from "@/lib/terminal/TerminalPool.css";
-import { clearTerminalConnectionStatus, setTerminalConnectionStatus, setTerminalHardFailed } from "@/lib/terminal/terminalConnectionStatus";
+import { clearTerminalConnectionStatus, setTerminalConnectionStatus, setTerminalHardFailed, type TerminalConnectionStatus } from "@/lib/terminal/terminalConnectionStatus";
 import { InputDropBadge } from "./InputDropBadge";
 import { ConnectionCountIndicator } from "./ConnectionCountIndicator";
 import { useDropEpisodeCoalescer } from "./useDropEpisodeCoalescer";
@@ -176,6 +176,8 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // prior mount) skips the loading overlay entirely; only a genuinely cold
   // entry starts in the loading state. See PoolEntry.warmRef's doc comment.
   const [isLoadingInitialContent, setIsLoadingInitialContent] = useState(() => !warmRef.current);
+  // Stream dropped before first output: the placeholder must not spin while it reconnects.
+  const [droppedBeforeFirstOutput, setDroppedBeforeFirstOutput] = useState(false);
   const previousConnectionStateRef = useRef(false);
   const lastResizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const refreshCountRef = useRef(0);
@@ -521,6 +523,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     clearScrollLoadingState();
     setAppScrollbackState({ active: false, program: "" });
     setAtTopVisible(false);
+    setTooManyViewers(false);
     dismissBlockedToast();
     echoGuard.clear();
   }, [clearScrollLoadingState, dismissBlockedToast, echoGuard, scrollbackPager]);
@@ -558,7 +561,10 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     // Detect + clear on a full-pane replacement snapshot (ANSI_SNAPSHOT_PREFIX) — the
     // single spot this is handled; every write() call site (live output, the RESIZING
     // queue flush) benefits without needing its own check.
-    manager.setOnFullSnapshot(() => {
+    manager.setOnFullSnapshot((snapshot) => {
+      // The echo of our own scroll-forward can arrive as a snapshot; it replaces nothing.
+      const showingHistory = appScrollbackActiveRef.current || !hasMoreAppScrollbackRef.current;
+      if (showingHistory && echoGuard.isSelfEcho(snapshot)) return;
       resetScrollbackPaging();
       bumpConnectionEpoch();
       if (clearedAtRef.current !== null) {
@@ -611,12 +617,14 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
     streamManagerRef.current = manager;
     return manager;
-  }, [logTerminalMetrics, sessionId, track, resetScrollbackPaging, bumpConnectionEpoch, xtermRef, warmRef]);
+  }, [logTerminalMetrics, sessionId, track, resetScrollbackPaging, bumpConnectionEpoch, xtermRef, warmRef, echoGuard]);
 
   const handleAppScrollbackFrame = useCallback((frame: AppScrollbackFrame) => {
     // Task 1.4.5b — the pill never persists past outcome delivery.
     clearScrollLoadingState();
     scrollbackPager.release();
+    // An app-history answer means the server saw a single viewer again.
+    setTooManyViewers(false);
 
     if (frame.program) {
       lastKnownAppProgramRef.current = frame.program;
@@ -698,7 +706,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // is now allowed to proceed. Initial load calls writeInitialContent(); paged
   // loads (subsequent calls with metadata) call prependScrollbackBatch().
   const handleScrollbackReceived = useCallback(async (scrollback: string, metadata?: { hasMore: boolean; oldestSequence: number; newestSequence: number; totalLines: number; tooManyViewers?: boolean }) => {
-    // Inline notice only while the latest response carries the flag; any later response clears it.
+    // Inline notice only while the latest scroll response carries the flag.
     setTooManyViewers(metadata?.tooManyViewers === true);
     // Task 1.4.5b — the pill never persists past outcome delivery, for any
     // outcome including the unchanged tmux-native path.
@@ -892,7 +900,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   }, [bumpConnectionEpoch, handleHookReconnect]);
   const [isRetryingSession, setIsRetryingSession] = useState(false);
   // Feeds the keep-alive "Connecting <title>..." placeholder (components/window/ConnectingPlaceholder).
-  const connectionStatus = connectionAttempts >= 5 ? "failed" : isLoadingInitialContent ? "connecting" : "connected";
+  const connectionStatus: TerminalConnectionStatus = connectionAttempts >= 5
+    ? "failed"
+    : isLoadingInitialContent
+      ? (droppedBeforeFirstOutput ? "unknown" : "connecting")
+      : "connected";
   useEffect(() => {
     if (shellId || isExternal) return;
     setTerminalConnectionStatus(effectiveSessionId, connectionStatus, reconnectViaHook);
@@ -1276,6 +1288,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       console.log("[TerminalOutput] Connection established");
       setShowReconnectButton(false);
       setConnectionAttempts(0);
+      setDroppedBeforeFirstOutput(false);
 
       // On reconnect (not first connect), append a separator so the user can see where
       // the reconnection happened. showReconnectBanner being true means we disconnected.
@@ -1313,6 +1326,8 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       // New session: don't drop the spinner before first content arrives.
       if (isInitialScrollbackDoneRef.current) {
         setIsLoadingInitialContent(false);
+      } else {
+        setDroppedBeforeFirstOutput(true);
       }
     }
 

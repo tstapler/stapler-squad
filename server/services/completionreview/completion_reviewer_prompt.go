@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/tstapler/stapler-squad/server/services/secretscan"
+	"github.com/tstapler/stapler-squad/session/artifacts"
 	"github.com/tstapler/stapler-squad/session/backlogaux"
 )
 
@@ -20,6 +22,13 @@ func buildCompletionReviewUserPrompt(itemContext string) string {
 	return "Review this completed item and respond with only the JSON object described.\n\n" +
 		"<completed_item>\n" + itemContext + "\n</completed_item>\n\n" +
 		`Respond with only: {"learnings": "..."} (empty string if nothing is worth recording).`
+}
+
+// redactForReview masks secrets in item text before it leaves for the model.
+// secretscan goes first: it removes whole private-key blocks, which the
+// name/value patterns would otherwise split.
+func redactForReview(s string) string {
+	return artifacts.Redact(secretscan.RedactForModel(s))
 }
 
 // ParseReviewOutcome extracts the learnings from raw model output, tolerating markdown fences

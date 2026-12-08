@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/pisession"
 )
 
 type PiAdapter struct{}
@@ -32,7 +33,7 @@ func (a *PiAdapter) CanHandle(program string) bool {
 }
 
 func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]canonical.CanonicalTurn, error) {
-	sessionID := inst.PiSessionID()
+	sessionID := inst.Pi().SessionID()
 
 	if sessionID == "" {
 		sessionID = inst.GetClaudeConversationUUID()
@@ -41,19 +42,17 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]cano
 		return nil, fmt.Errorf("no pi session ID found")
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
+	piSessionPath, found := pisession.FindSessionFile(sessionID, inst.ActiveDir())
+	if !found {
+		return nil, fmt.Errorf("pi has no session file for session %s", sessionID)
 	}
-
-	piSessionPath := filepath.Join(home, ".pi", "sessions", sessionID+".jsonl")
 	file, err := os.Open(piSessionPath)
 	if err != nil {
 		return nil, fmt.Errorf("pi session file not found at %s: %w", piSessionPath, err)
 	}
 	defer file.Close()
 
-	reader := instance.NewPiEventReader(file)
+	reader := pisession.NewPiEventReader(file)
 	var turns []canonical.CanonicalTurn
 	turnIdx := 0
 
@@ -66,7 +65,7 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]cano
 			continue
 		}
 
-		if toolEv, ok := event.(instance.PiToolExecutionStartEvent); ok {
+		if toolEv, ok := event.(pisession.PiToolExecutionStartEvent); ok {
 			turn := canonical.CanonicalTurn{
 				Role: canonical.RoleAssistant,
 				Blocks: []canonical.CanonicalBlock{
@@ -77,7 +76,7 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]cano
 			}
 			turns = append(turns, turn)
 			turnIdx++
-		} else if resultEv, ok := event.(instance.PiToolExecutionEndEvent); ok {
+		} else if resultEv, ok := event.(pisession.PiToolExecutionEndEvent); ok {
 			var textParts []string
 			for _, c := range resultEv.Result.Content {
 				if c.Text != "" {
@@ -101,11 +100,11 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]cano
 }
 
 func (a *PiAdapter) Export(ctx context.Context, turns []canonical.CanonicalTurn, inst *instance.Instance) error {
-	sessionID := inst.PiSessionID()
+	sessionID := inst.Pi().SessionID()
 
 	if sessionID == "" {
 		sessionID = uuid.New().String()
-		inst.WithPiSession(func(d *domain.PiSessionData) { d.SessionID = sessionID })
+		inst.Pi().WithSession(func(d *domain.PiSessionData) { d.SessionID = sessionID })
 
 		inst.WithClaudeSession(func(d *domain.ClaudeSessionData) { d.ConversationUUID = sessionID })
 	}
@@ -127,7 +126,7 @@ func (a *PiAdapter) Export(ctx context.Context, turns []canonical.CanonicalTurn,
 	}
 	defer file.Close()
 
-	sessEv := instance.PiSessionEvent{
+	sessEv := pisession.PiSessionEvent{
 		Type:      "session",
 		Version:   3,
 		ID:        sessionID,
@@ -143,7 +142,7 @@ func (a *PiAdapter) Export(ctx context.Context, turns []canonical.CanonicalTurn,
 		for _, block := range turn.Blocks {
 			switch block.Kind {
 			case canonical.BlockKindToolUse:
-				ev := instance.PiToolExecutionStartEvent{
+				ev := pisession.PiToolExecutionStartEvent{
 					Type:       "tool_execution_start",
 					ToolCallID: block.ToolID,
 					ToolName:   block.ToolName,
@@ -154,13 +153,13 @@ func (a *PiAdapter) Export(ctx context.Context, turns []canonical.CanonicalTurn,
 					_, _ = file.Write([]byte("\n"))
 				}
 			case canonical.BlockKindToolResult:
-				ev := instance.PiToolExecutionEndEvent{
+				ev := pisession.PiToolExecutionEndEvent{
 					Type:       "tool_execution_end",
 					ToolCallID: block.ToolResultID,
 					ToolName:   block.ToolName,
 					IsError:    block.ToolResultIsError,
-					Result: instance.PiToolExecutionResult{
-						Content: []instance.PiToolExecutionResultContent{
+					Result: pisession.PiToolExecutionResult{
+						Content: []pisession.PiToolExecutionResultContent{
 							{Type: "text", Text: block.ToolResultContent},
 						},
 					},

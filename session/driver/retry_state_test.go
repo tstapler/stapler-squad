@@ -9,10 +9,13 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/queue"
@@ -48,7 +51,7 @@ func (m *fakeLivenessProcessManager) RestoreWithWorkDir(dir string) error {
 
 func TestClassifyFailureReason_should_ReturnTmuxExited_When_ProcessManagerNotAlive(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{Title: "t"}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
+	inst := (instance.NewWithData(fields.Data{Title: "t"})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
 	if got := instance.ClassifyFailureReason(inst); got != "tmux_exited" {
 		t.Errorf("classifyFailureReason = %q, want tmux_exited", got)
 	}
@@ -56,7 +59,7 @@ func TestClassifyFailureReason_should_ReturnTmuxExited_When_ProcessManagerNotAli
 
 func TestClassifyFailureReason_should_ReturnCrashed_When_ProcessManagerAlive(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{Title: "t"}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
+	inst := (instance.NewWithData(fields.Data{Title: "t"})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
 	if got := instance.ClassifyFailureReason(inst); got != "crashed" {
 		t.Errorf("classifyFailureReason = %q, want crashed", got)
 	}
@@ -64,10 +67,10 @@ func TestClassifyFailureReason_should_ReturnCrashed_When_ProcessManagerAlive(t *
 
 func TestRetryNow_should_ResetRetryStateAndTransitionToActive_When_CalledFromPermanentlyFailed(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Status: domain.PermanentlyFailed,
-	}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
+	})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
 	inst.RetryAttempt = 3
 	inst.RetryMaxAttempts = 3
 	inst.LastFailureReason = "crashed"
@@ -102,7 +105,7 @@ func TestRetryNow_should_ResetRetryStateAndTransitionToActive_When_CalledFromPer
 // restartForRetry, so restartForRetry's own GetEffectiveStatus() branch check
 // always saw Active and always took the Restart()-in-place path, never the
 // RecoverFromStopped()+Start() cold-recovery path meant for a
-// PermanentlyFailed/Stopped session with a dead pane (session/retry_state.go's
+// PermanentlyFailed/Stopped session with a dead pane (session/instance/retry_state.go's
 // restartForRetry). This test proves the correct branch is taken by relying on
 // a real, observable divergence between the two: Restart() immediately returns
 // ErrCannotRestart when i.started is false (as it is here, simulating a
@@ -112,10 +115,10 @@ func TestRetryNow_should_ResetRetryStateAndTransitionToActive_When_CalledFromPer
 // i.started's prior value.
 func TestRetryNow_should_TakeRecoverFromStoppedAndStartPath_When_CalledFromPermanentlyFailedWithDeadSession(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Status: domain.PermanentlyFailed,
-	}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
+	})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
 	inst.RetryAttempt = 3
 	inst.RetryMaxAttempts = 3
 	inst.LastFailureReason = "crashed"
@@ -152,10 +155,10 @@ func TestRetryNow_should_TakeRecoverFromStoppedAndStartPath_When_CalledFromPerma
 // same as PermanentlyFailed/Stopped.
 func TestRetryNow_should_TakeRecoverFromStoppedAndStartPath_When_CalledFromFailed(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Status: domain.Failed,
-	}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
+	})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
 	inst.LastFailureReason = "cold restore Start failed: executable file not found in $PATH"
 	// started is left at its zero value (false): if the bug regresses and
 	// Restart() is wrongly taken, Restart() bails out immediately with
@@ -200,11 +203,11 @@ func TestRestartForRetry_should_RecreateMissingWorktree_When_DirectoryWasDeleted
 		t.Fatalf("precondition failed: worktree directory still exists after RemoveAll: %v", statErr)
 	}
 
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Status: domain.PermanentlyFailed,
 		Path:   repoPath,
-	}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
+	})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
 	inst.GitManager().SetWorktree(wt)
 	inst.RetryAttempt = 3
 	inst.RetryMaxAttempts = 3
@@ -232,11 +235,11 @@ func TestRestartForRetry_should_FailFast_When_WorktreeRecreationFails(t *testing
 	worktreePath := filepath.Join(t.TempDir(), "nonexistent-worktree")
 	wt := fixturetest.NewTestGitWorktree(repoPath, worktreePath)
 
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Status: domain.PermanentlyFailed,
 		Path:   repoPath,
-	}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
+	})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
 	inst.GitManager().SetWorktree(wt)
 	inst.RetryAttempt = 3
 	inst.RetryMaxAttempts = 3
@@ -256,10 +259,10 @@ func TestRestartForRetry_should_FailFast_When_WorktreeRecreationFails(t *testing
 // only exercised the PermanentlyFailed (exhausted) starting state.
 func TestRetryNow_should_BypassPendingBackoffDelay_When_CalledMidBackoffWait(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Status: domain.Stopped,
-	}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
+	})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
 	inst.RetryAttempt = 1
 	inst.RetryMaxAttempts = 3
 	inst.LastFailureReason = "crashed"
@@ -279,10 +282,10 @@ func TestRetryNow_should_BypassPendingBackoffDelay_When_CalledMidBackoffWait(t *
 
 func TestRetryNow_should_ReturnErrRetryInFlight_When_RetryInFlightAlreadyClaimed(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Status: domain.PermanentlyFailed,
-	}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
+	})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
 	inst.SetRetryInFlightForTest(true) // simulate an in-flight restart
 
 	err := inst.RetryNow("/tmp")
@@ -307,14 +310,14 @@ func TestRetryNow_should_ReturnErrRetryInFlight_When_RetryInFlightAlreadyClaimed
 func TestRestartForRetry_should_PreventConcurrentRestart_When_TwoCallersRaceRetryInFlight(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Status: domain.Stopped,
-	}).WithProcessManagerForTest(&fakeLivenessProcessManager{
+	})).WithProcessManagerForTest(&fakeLivenessProcessManager{
 		alive:          true,
 		restoreRelease: release,
 	})
-	policy := instance.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"crashed"}}
+	policy := retrypolicy.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"crashed"}}
 
 	results := make(chan error, 2)
 	start := make(chan struct{})
@@ -350,11 +353,11 @@ func TestRestartForRetry_should_PreventConcurrentRestart_When_TwoCallersRaceRetr
 func newCrashLoopInstance() (*instance.Instance, *queue.ReviewQueue, *sessiontest.FakeNotifier) {
 	rq := queue.NewReviewQueue()
 	notifier := &sessiontest.FakeNotifier{}
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "crash-loop",
 		UUID:   "test-uuid-crash-loop",
 		Status: domain.Active,
-	}).WithReviewQueueForTest(rq)
+	})).WithReviewQueueForTest(rq)
 	inst.RetryMaxAttempts = 3
 	inst.SetNotifier(notifier)
 	return inst, rq, notifier
@@ -365,7 +368,7 @@ func newCrashLoopInstance() (*instance.Instance, *queue.ReviewQueue, *sessiontes
 // scheduled backoff delay falls within the jittered window and grew over the
 // previous attempt's delay. It returns the delay so the caller can feed it
 // back in as prevDelay for the next attempt.
-func assertCrashRetryScheduled(t *testing.T, inst *instance.Instance, attempt int, policy instance.RetryPolicy, prevDelay time.Duration) time.Duration {
+func assertCrashRetryScheduled(t *testing.T, inst *instance.Instance, attempt int, policy retrypolicy.RetryPolicy, prevDelay time.Duration) time.Duration {
 	t.Helper()
 	before := time.Now()
 	handleDriverFailure(inst, "/tmp", policy, "crashed", make(chan struct{}))
@@ -419,7 +422,7 @@ func TestSessionDriver_should_RetryThreeTimesWithIncreasingBackoffThenPermanentl
 	t.Parallel()
 	inst, rq, notifier := newCrashLoopInstance()
 
-	policy := instance.RetryPolicy{
+	policy := retrypolicy.RetryPolicy{
 		Enabled:      true,
 		MaxAttempts:  3,
 		RetryOn:      []string{"crashed"},
@@ -464,11 +467,11 @@ func TestRestart_should_RecoverAndActivate_When_PermanentlyFailedAndNotStarted(t
 	for _, status := range []domain.Status{domain.PermanentlyFailed, domain.Failed} {
 		t.Run(status.String(), func(t *testing.T) {
 			t.Parallel()
-			inst := (&instance.Instance{
+			inst := (instance.NewWithData(fields.Data{
 				Title:  "t",
 				Path:   "/tmp",
 				Status: status,
-			}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
+			})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
 
 			if err := inst.Restart(false, ""); err != nil {
 				t.Fatalf("Restart() err = %v, want nil", err)
@@ -490,7 +493,7 @@ func TestRestart_should_ReturnErrCannotRestart_When_NotStartedAndNotPermanentlyF
 	for _, status := range []domain.Status{domain.Stopped, domain.Active, domain.Paused} {
 		t.Run(status.String(), func(t *testing.T) {
 			t.Parallel()
-			inst := (&instance.Instance{Title: "t", Path: "/tmp", Status: status}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
+			inst := (instance.NewWithData(fields.Data{Title: "t", Path: "/tmp", Status: status})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: false})
 			if err := inst.Restart(false, ""); !errors.Is(err, instance.ErrCannotRestart) {
 				t.Fatalf("Restart() err = %v, want ErrCannotRestart", err)
 			}
@@ -509,11 +512,11 @@ func (m *failingStartProcessManager) Start(string) error { return errors.New("bo
 
 func TestRestart_should_RestoreTerminalStatus_When_StartFailsAfterRecover(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Path:   "/tmp",
 		Status: domain.PermanentlyFailed,
-	}).WithProcessManagerForTest(&failingStartProcessManager{})
+	})).WithProcessManagerForTest(&failingStartProcessManager{})
 	if err := inst.Restart(false, ""); err == nil {
 		t.Fatal("Restart() err = nil, want the Start failure")
 	}
@@ -525,20 +528,20 @@ func TestRestart_should_RestoreTerminalStatus_When_StartFailsAfterRecover(t *tes
 	}
 }
 
-// A continuation goroutine spawned by restartForRetry must clear driverRunning when it exits,
+// A continuation goroutine spawned by restartForRetry must clear the running flag when it exits,
 // else StartSessionDriver is a permanent no-op for the instance.
 func TestRestartForRetry_should_ClearDriverRunning_When_ContinuationExits(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Status: domain.PermanentlyFailed,
-	}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
+	})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
 	inst.RetryAttempt = 3
 	inst.RetryMaxAttempts = 3
 	require.NoError(t, inst.RetryNow("/tmp"))
 
-	instance.StopSessionDriver(inst)
-	instance.JoinSessionDriver(inst)
+	inst.Driver().Stop()
+	inst.Driver().Join()
 
 	require.False(t, SessionDriverRunningForTest(inst),
 		"driverRunning stays true after the retry continuation exited, blocking every later StartSessionDriver")
@@ -547,17 +550,17 @@ func TestRestartForRetry_should_ClearDriverRunning_When_ContinuationExits(t *tes
 // The in-loop handoff: a real driver fires its scheduled retry, hands off to a continuation and
 // exits; once the continuation exits too, a later StartSessionDriver must start a driver.
 func TestRunSessionDriver_should_AllowRestart_When_RetryContinuationExited(t *testing.T) {
-	inst := &instance.Instance{Title: "handoff", Status: domain.Stopped}
+	inst := instance.NewWithData(fields.Data{Title: "handoff", Status: domain.Stopped})
 	inst.NextRetryAt = time.Now().Add(-time.Minute)
 	inst.RetryAttempt = 1
-	// Mid-restart, mark the instance destroyed (without StopSessionDriver, which would set
-	// driverDestroyed): both the original driver and the continuation then exit at their next
+	// Mid-restart, mark the instance destroyed (without Driver().Stop, which would set
+	// the destroyed mark): both the original driver and the continuation then exit at their next
 	// tick gate, so Join below observes a fully quiescent instance without any sleeping.
 	inst.SetProcessManagerForTest(&fakeLivenessProcessManager{alive: true, onRestore: func() { inst.SetDestroyedForTest(true) }})
 	shrinkDriverTiming(t)
 
 	StartSessionDriver(inst, "/tmp")
-	instance.JoinSessionDriver(inst)
+	inst.Driver().Join()
 
 	require.False(t, inst.IsRetryPending(), "the driver never fired the scheduled retry; the handoff did not happen")
 	require.False(t, SessionDriverRunningForTest(inst), "driverRunning left set after every driver goroutine exited")
@@ -567,46 +570,46 @@ func TestRunSessionDriver_should_AllowRestart_When_RetryContinuationExited(t *te
 	SetSessionDriverStartHookForTest(func(*instance.Instance) { started.Add(1) })
 	t.Cleanup(func() { SetSessionDriverStartHookForTest(nil) })
 	StartSessionDriver(inst, "/tmp")
-	t.Cleanup(func() { instance.StopSessionDriver(inst); instance.JoinSessionDriver(inst) })
+	t.Cleanup(func() { inst.Driver().Stop(); inst.Driver().Join() })
 	require.Equal(t, int32(1), started.Load(), "a later StartSessionDriver was refused after the continuation exited")
 }
 
 // restartForRetry after Destroy must not spawn a continuation that nothing will stop.
 func TestRestartForRetry_should_NotSpawnContinuation_When_DriverDestroyed(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "t",
 		Status: domain.PermanentlyFailed,
-	}).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
-	instance.StopSessionDriver(inst) // what Destroy does
+	})).WithProcessManagerForTest(&fakeLivenessProcessManager{alive: true})
+	inst.Driver().Stop() // what Destroy does
 	require.NoError(t, inst.RetryNow("/tmp"))
 
 	require.False(t, SessionDriverRunningForTest(inst))
-	require.Zero(t, inst.DriverGoroutinesForTest())
-	instance.JoinSessionDriver(inst)
+	require.Zero(t, inst.Driver().Goroutines())
+	inst.Driver().Join()
 }
 
-// A driver that hands off to a continuation exits first; driverRunning must stay set until the
+// A driver that hands off to a continuation exits first; the running flag must stay set until the
 // continuation exits too, or a second driver could start alongside it.
 func TestDriverGoroutineExited_should_KeepDriverRunning_When_ContinuationStillRuns(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "t"}
-	_, err := inst.BeginDriverRun()
+	inst := instance.NewWithData(fields.Data{Title: "t"})
+	_, err := inst.Driver().Begin()
 	require.NoError(t, err)
 
-	_, ok := inst.RegisterDriverContinuation(nil) // restartForRetry spawns the continuation
+	_, ok := inst.Driver().RegisterContinuation(nil) // restartForRetry spawns the continuation
 	require.True(t, ok)
-	inst.FinishDriverGoroutine() // the original driver returns
+	inst.Driver().Finish() // the original driver returns
 	require.True(t, SessionDriverRunningForTest(inst), "cleared while the continuation still runs")
 
-	inst.FinishDriverGoroutine() // continuation returns
+	inst.Driver().Finish() // continuation returns
 	require.False(t, SessionDriverRunningForTest(inst))
 }
 
 // A real StartSessionDriver followed by a continuation must count both goroutines, so the first
-// one to exit cannot clear driverRunning under the other.
+// one to exit cannot clear the running flag under the other.
 func TestStartSessionDriver_should_CountInitialDriver_When_ContinuationRegistered(t *testing.T) {
-	inst := (&instance.Instance{Title: "count", Status: domain.Active}).WithProcessManagerForTest(&stuckDialogProcessManager{})
+	inst := (instance.NewWithData(fields.Data{Title: "count", Status: domain.Active})).WithProcessManagerForTest(&stuckDialogProcessManager{})
 	inst.MarkStarted()
 	shrinkDriverTiming(t)
 
@@ -614,16 +617,16 @@ func TestStartSessionDriver_should_CountInitialDriver_When_ContinuationRegistere
 	release := make(chan struct{})
 	t.Cleanup(func() {
 		close(release)
-		instance.StopSessionDriver(inst)
-		instance.JoinSessionDriver(inst)
+		inst.Driver().Stop()
+		inst.Driver().Join()
 	})
-	_, ok := inst.RegisterDriverContinuation(nil)
+	_, ok := inst.Driver().RegisterContinuation(nil)
 	require.True(t, ok)
 	go func() {
-		defer inst.FinishDriverGoroutine()
+		defer inst.Driver().Finish()
 		<-release
 	}()
 
-	got := inst.DriverGoroutinesForTest()
+	got := inst.Driver().Goroutines()
 	require.Equal(t, 2, got, "StartSessionDriver did not count its own goroutine")
 }

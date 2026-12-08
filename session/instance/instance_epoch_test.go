@@ -8,21 +8,23 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // TestBumpCreationEpoch_should_Increment_When_CalledTwice verifies Story 1.2.1:
-// bumpCreationEpoch increments exactly once per call (simulating cancel-then-retry).
+// BumpCreationEpoch increments exactly once per call (simulating cancel-then-retry).
 func TestBumpCreationEpoch_should_Increment_When_CalledTwice(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-bump-epoch", Status: domain.Creating}
+	inst := NewWithData(fields.Data{Title: "test-bump-epoch", Status: domain.Creating})
 
 	require.Equal(t, uint64(0), inst.CreationEpoch())
 
-	first := inst.bumpCreationEpoch()
+	first := inst.BumpCreationEpoch()
 	assert.Equal(t, uint64(1), first)
 
-	second := inst.bumpCreationEpoch()
+	second := inst.BumpCreationEpoch()
 	assert.Equal(t, uint64(2), second)
 
 	assert.Equal(t, uint64(2), inst.CreationEpoch())
@@ -32,10 +34,10 @@ func TestBumpCreationEpoch_should_Increment_When_CalledTwice(t *testing.T) {
 // 1.2.2's happy path: a caller presenting the current epoch wins the write.
 func TestTryForceStatusIfEpoch_should_ApplyWrite_When_EpochMatches(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-force-status-match", Status: domain.Creating}
-	inst.bumpCreationEpoch()
-	inst.bumpCreationEpoch()
-	inst.bumpCreationEpoch() // epoch == 3
+	inst := NewWithData(fields.Data{Title: "test-force-status-match", Status: domain.Creating})
+	inst.BumpCreationEpoch()
+	inst.BumpCreationEpoch()
+	inst.BumpCreationEpoch() // epoch == 3
 
 	applied := inst.TryForceStatusIfEpoch(3, domain.Active, "")
 
@@ -48,10 +50,10 @@ func TestTryForceStatusIfEpoch_should_ApplyWrite_When_EpochMatches(t *testing.T)
 // captured value by a cancel) no-ops and reports false.
 func TestTryForceStatusIfEpoch_should_ReturnFalse_When_EpochIsStale(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-force-status-stale", Status: domain.Creating}
-	inst.bumpCreationEpoch()
-	inst.bumpCreationEpoch()
-	inst.bumpCreationEpoch() // epoch == 3
+	inst := NewWithData(fields.Data{Title: "test-force-status-stale", Status: domain.Creating})
+	inst.BumpCreationEpoch()
+	inst.BumpCreationEpoch()
+	inst.BumpCreationEpoch() // epoch == 3
 
 	applied := inst.TryForceStatusIfEpoch(2, domain.Active, "")
 
@@ -65,7 +67,7 @@ func TestTryForceStatusIfEpoch_should_ReturnFalse_When_EpochIsStale(t *testing.T
 // produce exactly one true return.
 func TestTryForceStatusIfEpoch_should_ProduceExactlyOneWinner_When_CalledConcurrently(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-force-status-race", Status: domain.Creating}
+	inst := NewWithData(fields.Data{Title: "test-force-status-race", Status: domain.Creating})
 	li := NewLiveInstance(inst)
 	defer li.Stop()
 
@@ -93,7 +95,7 @@ func TestTryForceStatusIfEpoch_should_ProduceExactlyOneWinner_When_CalledConcurr
 // verifies Story 1.2.3's happy path.
 func TestTryStartRetry_should_BumpEpochAndResetToCreating_When_StatusIsFailed(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-retry-happy", Status: domain.Failed}
+	inst := NewWithData(fields.Data{Title: "test-retry-happy", Status: domain.Failed})
 	priorEpoch := inst.CreationEpoch()
 
 	before := time.Now()
@@ -111,7 +113,7 @@ func TestTryStartRetry_should_BumpEpochAndResetToCreating_When_StatusIsFailed(t 
 // Story 1.2.3's guard: retry only applies to a Failed instance.
 func TestTryStartRetry_should_ReturnNotStarted_When_StatusIsNotFailed(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-retry-not-failed", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "test-retry-not-failed", Status: domain.Active})
 
 	newEpoch, started := inst.TryStartRetry()
 
@@ -125,7 +127,7 @@ func TestTryStartRetry_should_ReturnNotStarted_When_StatusIsNotFailed(t *testing
 // Story 1.2.3's double-click-retry fencing guarantee under -race -count=50.
 func TestTryStartRetry_should_StartExactlyOnce_When_CalledConcurrently(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-retry-race", Status: domain.Failed}
+	inst := NewWithData(fields.Data{Title: "test-retry-race", Status: domain.Failed})
 	li := NewLiveInstance(inst)
 	defer li.Stop()
 

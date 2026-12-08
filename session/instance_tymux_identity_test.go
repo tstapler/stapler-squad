@@ -9,6 +9,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/tymux"
@@ -21,7 +22,7 @@ func TestTymuxSessionID_PersistedAndRestoredAcrossRenameAndRestart(t *testing.T)
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
 
 	live := &procbackendtest.FakeTymuxManagerForSetCommand{SessionID: "daemon-session-42"}
-	inst := &instance.Instance{Title: "before-rename", Path: t.TempDir(), Program: "claude", Status: domain.Paused, Backend: domain.BackendTymux}
+	inst := instance.NewWithData(fields.Data{Title: "before-rename", Path: t.TempDir(), Program: "claude", Status: domain.Paused, Backend: domain.BackendTymux})
 	inst.SetProcessManagerForTest(procbackend.NewTymuxBackend(live))
 	require.NoError(t, inst.Rename("after-rename"))
 
@@ -88,7 +89,7 @@ func TestEntRepository_ClearsTymuxSessionID(t *testing.T) {
 
 func TestToInstanceData_TmuxSwitchedInstanceDropsTymuxSessionID(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
-	inst := &instance.Instance{Title: "switched", Path: t.TempDir(), Program: "claude", Status: domain.Paused, Backend: domain.BackendTmux}
+	inst := instance.NewWithData(fields.Data{Title: "switched", Path: t.TempDir(), Program: "claude", Status: domain.Paused, Backend: domain.BackendTmux})
 	inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(&procbackend.TmuxProcessManager{}))
 	assert.Empty(t, inst.ToInstanceData().TymuxSessionID)
 }

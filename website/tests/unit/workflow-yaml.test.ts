@@ -135,8 +135,8 @@ test('OCR step runs before the upload and feeds the confidence rule', () => {
   const upload = steps.findIndex((step) => step.name === 'Upload shard media');
   assert.ok(ocr !== -1 && ocr < upload, 'OCR scan runs before the shard upload');
   assert.equal(steps[ocr]['continue-on-error'], undefined, 'OCR hits block, independent of freshnessEnforce');
-  assert.match(steps[ocr].run ?? '', /tesseract .* tsv/, 'TSV output carries word confidence');
-  assert.match(steps[ocr].run ?? '', /-redact -mode=media-text -dir "\$RUNNER_TEMP\/media-out\/ocr-text"/);
+  assert.match(steps[ocr].run ?? '', /ocr-scan-media\.sh "\$RUNNER_TEMP\/promo-plan\/termcheck" "\$RUNNER_TEMP\/media-out\/ocr-text" \d+ \\\n\s+"\$RUNNER_TEMP\/media-out\/shots" "\$RUNNER_TEMP\/media-out\/clips"/, 'shots and clip frames go through the shared OCR script');
+  assert.match(readFileSync(OCR_SCRIPT_PATH, UTF8), /tesseract .* tsv/, 'TSV output carries word confidence');
 });
 
 // Validation R16: notify covers every failure source and the flag-age reminder.
@@ -312,6 +312,8 @@ const DEPLOY_ONLY = [
   'Use last-known-good media (scheduled fallback)',
   'Warn when no clips were shipped',
   'Regenerate features.json with the clips',
+  'Install OCR tools',
+  'OCR the committed website media',
 ];
 const CI_ONLY_PREFIX = 'Smoke: ';
 
@@ -506,17 +508,20 @@ test('guardWorkflow_should_ReadEveryGateInputFromTheBaseBlob_When_PromoGuardsPar
  * literals, cancelled() and `needs.*` / `steps.*` references; anything else throws. A condition with no
  * status function gets GitHub's implicit success(), taken here as "no listed result failed or was skipped".
  */
-function evaluateCondition(condition: string, context: { needs?: object; steps?: object; cancelled?: boolean }): boolean {
+function evaluateCondition(
+  condition: string,
+  context: { needs?: object; steps?: object; github?: object; cancelled?: boolean; implicitSuccess?: boolean },
+): boolean {
   const body = condition.trim().replace(/^\$\{\{/, '').replace(/\}\}$/, '');
   const js = body
     .replace(/\b(needs|steps)\.([\w-]+)((?:\.[\w-]+)+)/g, (_m, root: string, id: string, rest: string) =>
       `${root}?.['${id}']${rest.split('.').slice(1).map((key) => `?.['${key}']`).join('')}`,
     );
-  assert.ok(/\b(cancelled|always|success|failure)\(\)/.test(js), `condition has no status function: ${condition}`);
-  const run = new Function('needs', 'steps', 'cancelled', `"use strict"; return Boolean(${js});`) as (
-    needs: object, steps: object, cancelled: () => boolean,
+  assert.ok(context.implicitSuccess || /\b(cancelled|always|success|failure)\(\)/.test(js), `condition has no status function: ${condition}`);
+  const run = new Function('needs', 'steps', 'github', 'cancelled', `"use strict"; return Boolean(${js});`) as (
+    needs: object, steps: object, github: object, cancelled: () => boolean,
   ) => boolean;
-  return run(context.needs ?? {}, context.steps ?? {}, () => context.cancelled ?? false);
+  return run(context.needs ?? {}, context.steps ?? {}, context.github ?? {}, () => context.cancelled ?? false);
 }
 
 type Results = { mode: string; decide: string; record: string; build: string; mediafresh: string; distcheck: string };
@@ -635,6 +640,7 @@ function runScanStep(name: string, files: string[], termcheck: string): number |
     }
     const script = runOf(stepNamed(loadDeploy().jobs.record, name));
     return spawnSync('bash', ['-e', '-c', script], {
+      cwd: repoRoot,
       env: { ...process.env, RUNNER_TEMP: root, PATH: `${path.join(root, 'bin')}:${process.env.PATH}` },
     }).status;
   } finally {
@@ -656,4 +662,202 @@ test('scanSteps_should_FailWhenTheScanFailsOrCannotRun', () => {
   assert.notEqual(runScanStep(dom, [...media, 'clips/b.mp4'], pass), 0, 'one clip without its DOM text');
   const transcript = [...media, 'clips/a.transcript.json'];
   assert.notEqual(runScanStep(dom, transcript, '! grep -rq transcript.json "$4"'), 0, 'the transcript is among the scanned files');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Gate lines that no other test pinned: each of these can be deleted or loosened without a red build.
+
+const OCR_SCRIPT_PATH = path.join(repoRoot, 'scripts/ocr-scan-media.sh');
+
+test('termcheckSteps_should_RedactTheTermsTheyScan', () => {
+  const doc = loadDeploy();
+  const scans = [
+    stepNamed(doc.jobs.build, 'Scan the built site before it is uploaded'),
+    stepNamed(doc.jobs['termcheck-dist'], 'Scan the built site for banned terms'),
+    stepNamed(doc.jobs.record, 'Scan DOM text for banned terms'),
+  ];
+  for (const scan of scans) {
+    const termchecks = runOf(scan).split('\n').filter((line) => line.includes('termcheck" -'));
+    assert.ok(termchecks.length > 0, `${scan.name} runs termcheck`);
+    for (const line of termchecks) assert.match(line, / -redact /, `${scan.name}: CI logs are public, ${line.trim()}`);
+  }
+});
+
+test('recordJob_should_RunTheLeakPatternsOverTheDomText', () => {
+  const dom = runOf(stepNamed(loadDeploy().jobs.record, 'Scan DOM text for banned terms'));
+  assert.match(dom, /termcheck" -redact -patterns=leak -leak-ignore \/Users\/dev\/ -dir "\$RUNNER_TEMP\/media-out\/dom-text"/);
+});
+
+test('scanSteps_should_NeverContinueOnError_And_ScanJobsShouldBlockDeploy', () => {
+  const doc = loadDeploy();
+  for (const name of ['termcheck-dist', 'mediafresh', 'build', 'record']) {
+    assert.equal(doc.jobs[name]['continue-on-error' as keyof Job], undefined, `${name} job must fail the run`);
+  }
+  const scans: Array<[string, string]> = [
+    ['termcheck-dist', 'Scan the built site for banned terms'],
+    ['mediafresh', 'Freshness and budgets (mediatool fresh)'],
+    ['build', 'Scan the built site before it is uploaded'],
+    ['build', 'OCR the committed website media'],
+  ];
+  for (const [job, step] of scans) {
+    assert.equal(stepNamed(doc.jobs[job], step)['continue-on-error'], undefined, `${job}: ${step}`);
+  }
+});
+
+test('shardUpload_should_CarryOnlyClipsShotsAndTheManifest', () => {
+  const upload = stepNamed(loadDeploy().jobs.record, 'Upload shard media');
+  const paths = String(upload.with?.path)
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  assert.deepEqual(
+    paths,
+    ['${{ runner.temp }}/media-out/clips', '${{ runner.temp }}/media-out/shots', '${{ runner.temp }}/media-out/manifest-${{ matrix.shard }}.json'],
+    'dom-text, ocr-text and the rest of media-out stay out of the artifact',
+  );
+});
+
+test('publishLkg_should_PublishOnlyFromMainAfterACleanFreshnessCheck', () => {
+  const condition = String(loadDeploy().jobs['publish-lkg'].if);
+  const publishes = (over: { ref?: string; mode?: string; record?: string; lkg?: string; clean?: string }) =>
+    evaluateCondition(condition, {
+      implicitSuccess: true,
+      github: { ref: over.ref ?? 'refs/heads/main' },
+      needs: {
+        decide: { outputs: { mode: over.mode ?? 'record' } },
+        record: { result: over.record ?? 'success' },
+        build: { outputs: { lkg_used: over.lkg ?? '' } },
+        mediafresh: { outputs: { clean: over.clean ?? 'true' } },
+      },
+    });
+  assert.equal(publishes({}), true);
+  assert.equal(publishes({ ref: 'refs/heads/some-branch' }), false, 'a branch run never publishes last-known-good');
+  assert.equal(publishes({ ref: 'refs/pull/1/merge' }), false);
+  assert.equal(publishes({ mode: 'reuse' }), false);
+  assert.equal(publishes({ record: 'failure' }), false);
+  assert.equal(publishes({ lkg: 'true' }), false, 'a fallback deploy is not a new known-good');
+  assert.equal(publishes({ clean: 'false' }), false);
+});
+
+test('buildJob_should_OcrEveryCommittedMediaFileUnderWebsitePublic', () => {
+  const step = stepNamed(loadDeploy().jobs.build, 'OCR the committed website media');
+  const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
+  const scanned = (run: string) => run.match(/ocr-scan-media\.sh .*? 50 (.+)$/m)?.[1].split(/\s+/) ?? [];
+  const ciStep = stepNamed(ci.jobs.checks, 'Smoke: OCR the committed website media');
+  assert.deepEqual(scanned(runOf(ciStep)), scanned(runOf(step)), 'the PR gate scans what deploy scans');
+
+  const media = /\.(png|webp|jpe?g|gif|webm|mp4)$/i;
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)],
+    );
+  // Icons carry no text; everything else committed there is published and must be read.
+  const icons = new Set(['apple-touch-icon.png', 'favicon-32.png']);
+  for (const file of walk(path.join(repoRoot, 'website/public')).filter((f) => media.test(f) && !icons.has(path.basename(f)))) {
+    const rel = path.relative(repoRoot, file);
+    assert.ok(
+      scanned(runOf(step)).some((root) => rel === root || rel.startsWith(`${root}/`)),
+      `${rel} is committed media that no OCR scan reads`,
+    );
+  }
+});
+
+/** Runs scripts/ocr-scan-media.sh against stub ffmpeg, tesseract and termcheck; returns the exit status and what tesseract was asked to read. */
+function runOcrScript(opts: { files: string[]; tesseract?: string }) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'ocr-script-'));
+  try {
+    const stub = (file: string, body: string) => {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    };
+    const read = path.join(root, 'tesseract-reads');
+    const termcheckArgs = path.join(root, 'termcheck-args');
+    stub(
+      path.join(root, 'bin/ffmpeg'),
+      'for a; do out=$a; done; case "$out" in *%03d*) : > "$(echo "$out" | sed "s/%03d/001/")"; : > "$(echo "$out" | sed "s/%03d/002/")";; *) : > "$out";; esac',
+    );
+    stub(path.join(root, 'bin/tesseract'), opts.tesseract ?? `echo "$2" >> "${read}"; : > "$2.tsv"`);
+    stub(path.join(root, 'bin/termcheck'), `echo "$@" >> "${termcheckArgs}"`);
+    const media = path.join(root, 'media');
+    for (const file of opts.files) {
+      mkdirSync(path.dirname(path.join(media, file)), { recursive: true });
+      writeFileSync(path.join(media, file), file);
+    }
+    const result = spawnSync('bash', [OCR_SCRIPT_PATH, path.join(root, 'bin/termcheck'), path.join(root, 'out'), '50', media], {
+      env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}` },
+      encoding: 'utf8',
+    });
+    return {
+      status: result.status,
+      stderr: result.stderr,
+      reads: existsSync(read) ? readFileSync(read, UTF8).trim().split('\n').map((line) => path.basename(line)) : [],
+      termcheckArgs: existsSync(termcheckArgs) ? readFileSync(termcheckArgs, UTF8).trim() : '',
+    };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('ocrScript_should_ReadPngAndWebpStillsAndEveryClipFrame', () => {
+  const run = runOcrScript({ files: ['shots/a.webp', 'shots/b.png', 'clips/c.webm', 'clips/d.mp4'] });
+  assert.equal(run.status, 0, run.stderr);
+  // 2 stills, plus 2 stub frames for each of the 2 clips.
+  assert.equal(run.reads.length, 6, run.reads.join(','));
+  assert.ok(run.reads.includes('media__shots__b--png'), 'a .png still is read');
+  assert.ok(run.reads.includes('media__clips__c--webm--frame-001'), 'clip frames are read');
+  assert.match(run.termcheckArgs, /-redact -mode=media-text -min-words 50 -min-words-per-source 5 -dir /);
+  assert.match(run.termcheckArgs, /^-redact -patterns=leak -leak-ignore Users\/dev -dir \S+$/m, 'the leak patterns run over the OCR text');
+});
+
+test('ocrScript_should_FailWhenOcrProducesNoOutputOrThereIsNothingToRead', () => {
+  const none = runOcrScript({ files: ['shots/a.png'], tesseract: ':' });
+  assert.notEqual(none.status, 0);
+  assert.match(none.stderr, /OCR produced no output/);
+  assert.equal(none.termcheckArgs, '', 'termcheck must not run on an empty OCR directory');
+
+  const nothing = runOcrScript({ files: ['notes.txt'] });
+  assert.notEqual(nothing.status, 0, 'a directory with no image or video');
+  assert.match(nothing.stderr, /no images or videos/);
+
+  assert.notEqual(runOcrScript({ files: ['shots/a.png'], tesseract: 'exit 1' }).status, 0, 'a tesseract failure fails the scan');
+});
+
+test('ocrScans_should_RequireAtLeastFiftyRecognisedWords_Everywhere', () => {
+  const doc = loadDeploy();
+  const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
+  const runs = [
+    runOf(stepNamed(doc.jobs.record, 'OCR the shots and scan for banned terms')),
+    runOf(stepNamed(doc.jobs.build, 'OCR the committed website media')),
+    runOf(stepNamed(ci.jobs.checks, 'Smoke: OCR the committed website media')),
+  ];
+  for (const run of runs) {
+    const minWords = Number(run.replace(/\\\n/g, ' ').match(/ocr-scan-media\.sh\s+\S+\s+\S+\s+(\d+)\s/)?.[1]);
+    assert.ok(minWords >= 50, `min-words is ${minWords} in: ${run.trim().split('\n').pop()}`);
+  }
+});
+
+test('mediaWorkflows_should_ShareOneToolboxPin_And_NotAptInstallItsTools_When_YamlParsed', () => {
+  const deploy = loadDeploy();
+  const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
+  const toolbox = (steps: Step[]) => steps.filter((step) => step.uses?.startsWith('tstapler/bazel-toolbox/setup-tools@'));
+  const record = toolbox(deploy.jobs.record.steps);
+  const smoke = toolbox(ci.jobs.checks.steps);
+  assert.equal(record.length, 1);
+  assert.equal(smoke.length, 1);
+  // A PR smoke run must record with the same tools as the deploy.
+  assert.deepEqual(smoke[0].with, record[0].with);
+  const build = toolbox(deploy.jobs.build.steps);
+  const video = yaml.load(readFileSync(path.join(path.dirname(WEBSITE_CI_WORKFLOW_PATH), 'e2e-video.yml'), UTF8)) as Workflow;
+  const gifs = toolbox(Object.values(video.jobs).flatMap((job) => job.steps ?? []));
+  assert.equal(gifs.length, 1);
+  const all = [...record, ...smoke, ...build, ...gifs];
+  assert.equal(new Set(all.map((step) => step.uses)).size, 1, 'one toolbox commit across the media workflows');
+  assert.match(all[0].uses ?? '', /@[0-9a-f]{40}$/);
+  // Everything these jobs run must come from the toolbox pin, not the runner's package index.
+  for (const step of [...Object.values(deploy.jobs), ...Object.values(ci.jobs)].flatMap((job) => job.steps)) {
+    assert.doesNotMatch((step.run ?? '').replace(/\\\n/g, ' '), /\bapt(-get)?\b.*\binstall\b/, step.name);
+  }
+  const has = (steps: Step[], tool: string) => steps.some((step) => String(step.with?.tools).split(' ').includes(tool));
+  for (const tool of ['ffmpeg', 'ffprobe']) assert.ok(has(record, tool) && has(gifs, tool), tool);
+  assert.ok(has(build, 'ffmpeg'), 'the build job OCRs the committed videos');
 });

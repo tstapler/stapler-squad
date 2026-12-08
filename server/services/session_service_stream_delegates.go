@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/sessionstream"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // streamHandler is built per call.
@@ -36,12 +37,21 @@ func (s *SessionService) streamPorts() sessionstream.Ports {
 			}
 			return s.ReviewQueuePoller.GetInstances(), true
 		},
-		LoadWired:        s.loadInstancesWithWiring,
-		FindInstance:     s.findInstance,
-		ListInstanceData: func() ([]domain.InstanceData, error) { return s.storage.ListInstanceData() },
-		StatusManager:    func() *instance.InstanceStatusManager { return s.statusManager },
-		Federation:       func() *federation.FederatedSessions { return s.federation },
+		LoadWired:     s.loadInstancesWithWiring,
+		FindInstance:  s.findInstance,
+		ListStored:    s.listStoredWithWorktree,
+		StatusManager: func() *statusmgr.InstanceStatusManager { return s.statusManager },
+		Federation:    func() *federation.FederatedSessions { return s.federation },
 	}
+}
+
+// listStoredWithWorktree loads the worktree rows, which InstanceStore's own
+// ListInstanceData omits; a store without them lists what it has.
+func (s *SessionService) listStoredWithWorktree() ([]domain.InstanceData, error) {
+	if storage := s.GetStorage(); storage != nil {
+		return storage.ListInstanceDataWithWorktree()
+	}
+	return s.storage.ListInstanceData()
 }
 
 // StreamTerminal provides bidirectional terminal I/O for native Connect/gRPC clients.
