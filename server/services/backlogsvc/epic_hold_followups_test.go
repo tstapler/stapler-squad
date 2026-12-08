@@ -3,6 +3,7 @@ package backlogsvc
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -28,6 +30,9 @@ func TestHeldIntegrationCheck_should_OnlyPassTheReviewReopenGate(t *testing.T) {
 	assert.True(t, f.svc.remediationWouldBeHeld(ctx, checkID, domain.StuckReasonAutonomousStuck))
 	assert.True(t, f.svc.remediationWouldBeHeld(ctx, checkID, domain.StuckReasonPRNeedsFix))
 	assert.False(t, f.svc.remediationWouldBeHeld(ctx, checkID, domain.StuckReasonBouncing), "a failed check is handed off")
+
+	f.svc.epicItemsFlag = func() bool { return false }
+	assert.True(t, f.svc.remediationWouldBeHeld(ctx, checkID, domain.StuckReasonBouncing), "with epics off nothing hands the check off")
 }
 
 func TestDispatchHeld_should_ResolveHoldRows_When_TheHoldLifts(t *testing.T) {
@@ -48,38 +53,46 @@ func TestDispatchHeld_should_ResolveHoldRows_When_TheHoldLifts(t *testing.T) {
 	assert.NotContains(t, f.stuckReasons(t, b.ID), sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_EPIC_CAP)
 }
 
-// blockingCreator never finishes a spawn until its context ends or release is closed.
-type blockingCreator struct {
+// gatedCreator holds each spawn until release closes and, like the real session creator,
+// ignores its context.
+type gatedCreator struct {
+	SessionCreator
 	started chan struct{}
 	release chan struct{}
 	once    sync.Once
+	spawns  atomic.Int32
 }
 
-func (c *blockingCreator) block(ctx context.Context) (*instance.Instance, error) {
+func (c *gatedCreator) gate() {
+	c.spawns.Add(1)
 	c.once.Do(func() { close(c.started) })
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-c.release:
-		return nil, context.Canceled
-	}
+	<-c.release
 }
 
-func (c *blockingCreator) CreateDirectorySession(ctx context.Context, _ string, _ domain.SessionSpawnOptions) (*instance.Instance, error) {
-	return c.block(ctx)
+func (c *gatedCreator) CreateDirectorySession(ctx context.Context, path string, opts domain.SessionSpawnOptions) (*instance.Instance, error) {
+	c.gate()
+	return c.SessionCreator.CreateDirectorySession(ctx, path, opts)
 }
 
-func (c *blockingCreator) CreateWorktreeSession(ctx context.Context, _, _ string, _ domain.SessionSpawnOptions) (*instance.Instance, error) {
-	return c.block(ctx)
+func (c *gatedCreator) CreateWorktreeSession(ctx context.Context, repo, path string, opts domain.SessionSpawnOptions) (*instance.Instance, error) {
+	c.gate()
+	return c.SessionCreator.CreateWorktreeSession(ctx, repo, path, opts)
 }
 
-func TestShutdown_should_CancelAnEpicDispatch_And_RollItsClaimBack(t *testing.T) {
+func TestShutdown_should_LinkTheSpawnInFlight_And_StartNoOther_When_EpicDispatchIsCancelled(t *testing.T) {
 	t.Parallel()
 	f := newEpicDecompFixture(t)
-	child := f.child(t, "contract", epicplan.SubtypeContract, []string{"api"})
-	creator := &blockingCreator{started: make(chan struct{}), release: make(chan struct{})}
+	ctx := context.Background()
+	ids := make([]string, 0, 2)
+	for _, title := range []string{"first", "second"} {
+		item, err := f.svc.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: title, RepoPath: f.repo, SkipPlanning: true, Status: string(domain.BacklogStatusQueued)})
+		require.NoError(t, err)
+		ids = append(ids, item.ID)
+	}
+	creator := &gatedCreator{SessionCreator: f.creator, started: make(chan struct{}), release: make(chan struct{})}
 	f.svc.sessionCreator = creator
-	t.Cleanup(func() { close(creator.release) }) // runs before the fixture's Shutdown
+	open := sync.OnceFunc(func() { close(creator.release) })
+	t.Cleanup(open) // runs before the fixture's Shutdown
 
 	f.svc.dispatchEpicsSoon()
 	select {
@@ -92,11 +105,26 @@ func TestShutdown_should_CancelAnEpicDispatch_And_RollItsClaimBack(t *testing.T)
 		f.svc.Shutdown()
 		close(stopped)
 	}()
-
+	select {
+	case <-f.svc.shutdownCtx.Done():
+	case <-time.After(e2eWait):
+		t.Fatal("Shutdown did not cancel the service context")
+	}
+	open()
 	select {
 	case <-stopped:
 	case <-time.After(e2eWait):
-		t.Fatal("Shutdown waited for the dispatch instead of cancelling it")
+		t.Fatal("Shutdown did not return")
 	}
-	assert.Equal(t, "ready", f.status(t, child.ID), "a cancelled spawn must not strand the claim in in_progress")
+
+	assert.EqualValues(t, 1, creator.spawns.Load(), "no spawn starts after Shutdown")
+	statuses := make([]string, 0, len(ids))
+	for _, id := range ids {
+		status := f.status(t, id)
+		statuses = append(statuses, status)
+		sessions, err := f.svc.storage.ListItemSessions(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, status == "in_progress", len(sessions) == 1, "a started agent stays linked to its claimed item")
+	}
+	assert.ElementsMatch(t, []string{"in_progress", "queued"}, statuses)
 }
