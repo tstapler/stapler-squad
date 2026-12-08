@@ -5,8 +5,6 @@ import { generatePaneId, getAllLeaves } from "./paneUtils";
 export const NARROW_VIEWPORT_PX = 900;
 // 600 gives common laptop widths (1280, 1366) two detail columns.
 const TARGET_PANE_WIDTH_PX = 600;
-const MIN_LIST_WIDTH_PX = 240;
-const MIN_DETAIL_WIDTH_PX = 360;
 const MAX_COLUMNS = 3;
 
 /** Balanced binary chain over `nodes` along `direction`, giving each leaf equal space. */
@@ -26,19 +24,6 @@ function chain(nodes: PaneNode[], direction: "horizontal" | "vertical"): PaneNod
 function columnsFor(viewportWidth: number, detailCount: number): number {
   const fit = Math.floor(viewportWidth / TARGET_PANE_WIDTH_PX);
   return Math.max(1, Math.min(MAX_COLUMNS, fit, detailCount));
-}
-
-/** Whether every pane of `node` gets a usable width when the tree is `widthPx` wide. */
-export function layoutFits(node: PaneNode, widthPx: number): boolean {
-  if (node.type === "leaf") {
-    return widthPx >= (node.viewKind === "session-list" ? MIN_LIST_WIDTH_PX : MIN_DETAIL_WIDTH_PX);
-  }
-  // "vertical" is a vertical divider: the children sit side by side and share the width.
-  const sideBySide = node.direction === "vertical";
-  return (
-    layoutFits(node.first, sideBySide ? widthPx * node.ratio : widthPx) &&
-    layoutFits(node.second, sideBySide ? widthPx * (1 - node.ratio) : widthPx)
-  );
 }
 
 /**

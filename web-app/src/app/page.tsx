@@ -38,7 +38,6 @@ import {
 import { containsPaneId } from "@/lib/pane/paneUtils";
 import { WindowOverview } from "@/components/window/WindowOverview";
 import { WorkspaceSessionSwitcher } from "@/components/window/WorkspaceSessionSwitcher";
-import { useReflowOnWiden } from "@/lib/pane/useReflowOnWiden";
 import { workspaceDisplayName } from "@/lib/window/workspaceName";
 import { CockpitActionsProvider, type CockpitActions } from "@/lib/contexts/CockpitActionsContext";
 import { SessionViewModeProvider } from "@/lib/contexts/SessionViewModeContext";
@@ -250,7 +249,6 @@ function HomeContent() {
     () => dispatchPane(currentWindow.id, { type: "AUTO_LAYOUT", viewportWidth: window.innerWidth }),
     [dispatchPane, currentWindow.id]
   );
-  useReflowOnWiden(isNarrow, isWindowsRestored, currentWindow.paneState.root, autoLayoutCurrentWorkspace);
   // Focused from an effect, which runs after the switcher's focus trap has returned focus to its button.
   const [pickedPaneId, setPickedPaneId] = useState<string | null>(null);
   useEffect(() => {

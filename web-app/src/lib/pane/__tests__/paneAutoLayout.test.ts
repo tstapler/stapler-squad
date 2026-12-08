@@ -1,5 +1,5 @@
 import { paneReducer } from "../paneReducer";
-import { autoLayoutPaneState, layoutFits } from "../paneAutoLayout";
+import { autoLayoutPaneState } from "../paneAutoLayout";
 import { getAllLeaves } from "../paneUtils";
 import type { LeafPane, PaneNode, PaneState } from "../paneTypes";
 
@@ -52,13 +52,6 @@ describe("autoLayoutPaneState", () => {
   ])("puts the session list left of the detail grid at %ipx", (width, expected) => {
     const after = autoLayoutPaneState(wideState(), width);
     expect(shape(after.root)).toBe(expected);
-    expect(layoutFits(after.root, width)).toBe(true);
-  });
-
-  it("reports a layout that is too narrow for its panes", () => {
-    const wide = autoLayoutPaneState(wideState(), 2600).root;
-    expect(layoutFits(wide, 2600)).toBe(true);
-    expect(layoutFits(wide, 900)).toBe(false);
   });
 
   it("keeps focus, clears zoom, and repoints focus if the leaf is gone", () => {

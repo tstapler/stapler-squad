@@ -1,7 +1,7 @@
 // @feature window:switch
 /**
- * Workspace bar: the saved arrangement survives a narrow/wide round trip, "Auto layout to fit
- * current screen" re-flows without losing sessions, and the sessions switcher focuses its pick.
+ * Workspace bar: resizing never rewrites the saved arrangement, "Auto layout to fit current
+ * screen" re-flows without losing sessions, and the sessions switcher focuses its pick.
  */
 import { test, expect, type Page } from '@playwright/test';
 import { SessionClient } from './helpers/session-client';
@@ -67,16 +67,16 @@ const shape = (n: Node): string => {
 
 const autoLayoutButton = (page: Page) => page.getByTestId('workspace-auto-layout-button');
 
-test('saved arrangement survives a wide to narrow to wide round trip', async ({ page }) => {
+test('saved arrangement is unchanged after resizing narrow and back in steps', async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 });
   const root = await openWithLayout(page, 'vertical');
   await expect(autoLayoutButton(page)).toBeVisible();
 
-  await page.setViewportSize({ width: 700, height: 900 });
-  await expect(autoLayoutButton(page)).toHaveCount(0);
-
-  await page.setViewportSize({ width: 1500, height: 900 });
-  await expect(autoLayoutButton(page)).toBeVisible();
+  for (const width of [1200, 950, 880, 700, 390, 700, 880, 950, 1200, 1500]) {
+    await page.setViewportSize({ width, height: 900 });
+    // The button tracks the 900px breakpoint, so this waits for the app to have seen each step.
+    await expect(autoLayoutButton(page)).toHaveCount(width < 900 ? 0 : 1);
+  }
   // A focus change forces a save after the round trip, so the stored tree is current.
   await page.getByTestId('pane-leaf-pane-b').click();
   await expect.poll(async () => (await persisted(page)).focusedPaneId).toBe('pane-b');
