@@ -2,6 +2,7 @@ package autonomous
 
 import (
 	"context"
+	"errors"
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
@@ -21,6 +22,8 @@ const (
 const loopSteerText = "You appear to be repeating the same action or hitting the same error without making progress. " +
 	"Stop and try a different approach: re-read the failing output, form a new hypothesis, and change what you do next. " +
 	"If you are truly blocked, call report_blocked instead of retrying."
+
+var errNoConversationID = errors.New("session has no conversation id")
 
 // ToolUseSource returns the session's most recent tool calls, oldest first.
 type ToolUseSource func(ctx context.Context, n int) ([]claudeproc.ToolUseBlock, error)
@@ -44,6 +47,7 @@ type loopWindow struct {
 	fingerprints   []string
 	errors         []string
 	seenID         string
+	primed         bool // first read only records where history ends; old calls are not this run's loop
 	steerDelivered bool
 }
 
@@ -63,9 +67,9 @@ func (w *loopWindow) observe(blocks []claudeproc.ToolUseBlock) {
 			start = i + 1
 		}
 	}
-	for _, b := range blocks[start:] {
-		if b.Pending {
-			break // result not written yet; fold it in on a later read
+	for i, b := range blocks[start:] {
+		if b.Pending && i == len(blocks[start:])-1 {
+			break // newest call still running; fold it in once its result is written
 		}
 		w.fingerprints = appendCapped(w.fingerprints, driver.ActionFingerprint(b.Name, b.InputHash, b.ResultHash), loopFingerprintCap)
 		if b.IsError {
@@ -99,10 +103,21 @@ func (d *AutonomousDriver) readToolUses(ctx context.Context, n int) ([]claudepro
 	if d.toolUses != nil {
 		return d.toolUses(ctx, n)
 	}
-	path, err := claudehistory.FindConversationFilePath(ctx, d.inst.GetStableID())
+	id := d.inst.GetStableID()
+	if id == "" {
+		return nil, errNoConversationID // an empty ID would match any conversation file
+	}
+	if d.loopFilePath != "" {
+		if blocks, err := claudeproc.ReadLastNToolUseBlocks(d.loopFilePath, n); err == nil {
+			return blocks, nil
+		}
+		d.loopFilePath = ""
+	}
+	path, err := claudehistory.FindConversationFilePath(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	d.loopFilePath = path
 	return claudeproc.ReadLastNToolUseBlocks(path, n)
 }
 
@@ -126,12 +141,19 @@ const (
 // loopPark and the caller stops the run. Read or steer failures never stop the
 // driver: detection is best effort.
 func (d *AutonomousDriver) checkLoop(ctx context.Context, w *loopWindow) (loopVerdict, string) {
-	if d.inst.IsArchived() {
+	if d.inst.IsArchived() || ctx.Err() != nil {
 		return loopNone, ""
 	}
 	blocks, err := d.readToolUses(ctx, loopFingerprintCap)
 	if err != nil {
 		log.Debug("AutonomousDriver: loop detector could not read tool calls", "session", d.inst.Snapshot().Title, "err", err)
+		return loopNone, ""
+	}
+	if !w.primed {
+		w.primed = true
+		if n := len(blocks); n > 0 {
+			w.seenID = blocks[n-1].ID
+		}
 		return loopNone, ""
 	}
 	w.observe(blocks)
@@ -151,7 +173,9 @@ func (d *AutonomousDriver) checkLoop(ctx context.Context, w *loopWindow) (loopVe
 		log.Warn("AutonomousDriver: loop detected, steered", "session", d.inst.Snapshot().Title, "pattern", kind)
 		return loopSteered, kind
 	}
-	nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindLoop, nudgeoutcomes.NudgeOutcomeLeaseBusy, d.inst.UUID)
+	if ctx.Err() == nil {
+		nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindLoop, nudgeoutcomes.NudgeOutcomeLeaseBusy, d.inst.UUID)
+	}
 	return loopNone, ""
 }
 

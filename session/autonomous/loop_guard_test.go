@@ -102,10 +102,11 @@ func runLoopDriver(t *testing.T, thresholds config.LoopThresholds, src ToolUseSo
 
 // Integration: a session that keeps repeating is steered once, then parked.
 func TestAutonomousDriver_run_should_steerOnceThenPark_When_ToolCallsKeepRepeating(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	src := func(context.Context, int) ([]claudeproc.ToolUseBlock, error) {
 		calls++
-		return identicalBlocks(4 * calls), nil // 4 new identical calls between each check
+		return identicalBlocks(4 * (calls - 1)), nil // first read primes; then 4 new identical calls per check
 	}
 	outcome, sent := runLoopDriver(t, config.LoopThresholds{IdenticalAction: 4, IdenticalError: 3, PingPong: 6}, src)
 
@@ -125,10 +126,11 @@ func TestAutonomousDriver_run_should_steerOnceThenPark_When_ToolCallsKeepRepeati
 
 // A configured threshold lower than the default trips on fewer repeats.
 func TestAutonomousDriver_run_should_tripEarly_When_ConfiguredThresholdIsLower(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	src := func(context.Context, int) ([]claudeproc.ToolUseBlock, error) {
 		calls++
-		return identicalBlocks(2 * calls), nil
+		return identicalBlocks(2 * (calls - 1)), nil
 	}
 	outcome, sent := runLoopDriver(t, config.LoopThresholds{IdenticalAction: 2, IdenticalError: 2, PingPong: 4}, src)
 	if outcome.StopReason != domain.StopReasonLoopDetected || len(sent) == 0 {
@@ -158,5 +160,49 @@ func TestLoopWindow_should_waitForPendingAndResetErrorsOnSuccess(t *testing.T) {
 	e.observe([]claudeproc.ToolUseBlock{mk("1", true), mk("2", true), mk("3", false), mk("4", true)})
 	if len(e.errors) != 1 {
 		t.Fatalf("errors not reset by success: %d", len(e.errors))
+	}
+}
+
+func TestLoopWindow_tripped_should_reportEachPattern(t *testing.T) {
+	t.Parallel()
+	th := config.LoopThresholds{IdenticalAction: 4, IdenticalError: 3, PingPong: 6}
+	mk := func(id, in string, isErr bool) claudeproc.ToolUseBlock {
+		return claudeproc.ToolUseBlock{ID: id, Name: "Bash", InputHash: in, ResultHash: "r", IsError: isErr}
+	}
+	var errs loopWindow
+	errs.observe([]claudeproc.ToolUseBlock{mk("1", "a", true), mk("2", "a", true), mk("3", "a", true)})
+	if k, ok := errs.tripped(th); !ok || k != "identical_error" {
+		t.Errorf("errors: %q %v", k, ok)
+	}
+	var pp loopWindow
+	var bl []claudeproc.ToolUseBlock
+	for i := 0; i < 6; i++ {
+		bl = append(bl, mk(fmt.Sprintf("p%d", i), []string{"a", "b"}[i%2], false))
+	}
+	pp.observe(bl)
+	if k, ok := pp.tripped(th); !ok || k != "ping_pong" {
+		t.Errorf("ping-pong: %q %v", k, ok)
+	}
+}
+
+func TestLoopWindow_should_skipOrphanPendingBlock_When_LaterBlocksComplete(t *testing.T) {
+	t.Parallel()
+	var w loopWindow
+	bl := identicalBlocks(3)
+	bl[0].Pending = true // interrupted call that never got a result
+	w.observe(bl)
+	if len(w.fingerprints) != 3 || w.seenID != bl[2].ID {
+		t.Fatalf("orphan pending blocked detection: %d %q", len(w.fingerprints), w.seenID)
+	}
+}
+
+func TestAutonomousDriver_checkLoop_should_ignoreHistoryOnFirstRead(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewWithData(fields.Data{Title: "prime", UUID: "abcdefgh-0001"})
+	d := &AutonomousDriver{inst: inst}
+	WithToolUseSource(func(context.Context, int) ([]claudeproc.ToolUseBlock, error) { return identicalBlocks(10), nil })(d)
+	var w loopWindow
+	if v, _ := d.checkLoop(context.Background(), &w); v != loopNone {
+		t.Fatalf("pre-existing history tripped the detector: %v", v)
 	}
 }

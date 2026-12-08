@@ -131,6 +131,17 @@ func (s *BacklogService) heldByTransitionDenial(ctx context.Context, spawnPoint 
 	return true
 }
 
+// heldByRepeatedLoop is true while a repeated_action_loop row is open: the driver
+// parked the session on purpose, so stale-work and respawn sweeps must not
+// restart it into the same loop.
+func (s *BacklogService) heldByRepeatedLoop(ctx context.Context, item *backlogdto.BacklogItemData) bool {
+	if s.storage == nil {
+		return false
+	}
+	open, err := s.storage.HasOpenStuckReason(ctx, item.ID, domain.StuckReasonRepeatedLoop)
+	return err == nil && open
+}
+
 // transitionDenialHoldError returns session.ErrTransitionDeniedHold, naming the
 // denial, while itemID is held by an open denial; nil otherwise (including on
 // a read error: the action itself then decides, as before the denial existed).

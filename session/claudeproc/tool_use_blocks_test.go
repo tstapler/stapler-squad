@@ -68,3 +68,17 @@ func TestReadLastNToolUseBlocks_should_handleBigFileAndBounds(t *testing.T) {
 		t.Error("missing file must error")
 	}
 }
+
+func TestReadLastNToolUseBlocks_should_skipOversizeLineAndArrayResults(t *testing.T) {
+	t.Parallel()
+	huge := fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"text","text":%q}]}}`, strings.Repeat("z", maxLineBytes+10))
+	arr := `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":[{"type":"text","text":"hi "},{"type":"text","text":"there"}]}]}}`
+	p := writeJSONL(t, toolUseLine("a", "Read", `{}`), arr, "not json", huge, toolUseLine("b", "Bash", `{}`))
+	got, err := ReadLastNToolUseBlocks(p, 5)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("err=%v got=%+v", err, got)
+	}
+	if got[0].Result != "hi there" || !got[1].Pending {
+		t.Errorf("got %+v", got)
+	}
+}

@@ -163,6 +163,7 @@ type AutonomousDriver struct {
 	// zero/nil fall back to config defaults and the conversation file.
 	loopThresholds config.LoopThresholds
 	toolUses       ToolUseSource
+	loopFilePath   string // resolved conversation file, cached after the first walk
 }
 
 // previewPane returns the current pane content, preferring d.previewer when
@@ -445,7 +446,7 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 
 		switch verdict, pattern := d.checkLoop(ctx, &loops); verdict {
 		case loopPark:
-			d.finish(sessionName, domain.StopReasonLoopDetected, AutonomousDriverOutcome{
+			d.finish(sessionName, d.stopReasonFor(ctx, domain.StopReasonLoopDetected), AutonomousDriverOutcome{
 				Reason: "repeated " + pattern + " after changed-approach steer",
 				Turns:  turnCount + 1,
 			})

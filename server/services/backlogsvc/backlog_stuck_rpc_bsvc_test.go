@@ -671,6 +671,8 @@ var reasonsWithoutAutomatedRemediation = map[domain.StuckReason]bool{
 	domain.StuckReasonPlanNotApproved: true,
 	// StuckReasonOversizedScope: a deliberate park after a split; retrying triage would only re-split.
 	domain.StuckReasonOversizedScope: true,
+	// StuckReasonRepeatedLoop: a deliberate park; a respawn would resume the same loop.
+	domain.StuckReasonRepeatedLoop: true,
 	// StuckReasonRepeatedNoopDispatch: retrying is exactly the loop it detects;
 	// an operator must confirm/archive the duplicate or reset the item.
 	domain.StuckReasonRepeatedNoopDispatch: true,

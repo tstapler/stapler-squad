@@ -2094,7 +2094,7 @@ func (l *BacklogLifecycleListener) selfHealStuck(ctx context.Context, er *sessio
 			// transition that bypasses reconcileBouncingItems' explicit
 			// resolve-alongside-bouncing call sites above.
 			resolve = row.ItemStatus != domain.BacklogStatusInProgress && row.ItemStatus != domain.BacklogStatusReview
-		case domain.StuckReasonAutonomousStuck:
+		case domain.StuckReasonAutonomousStuck, domain.StuckReasonRepeatedLoop:
 			// Shares bouncing's two-status anchor, not a single {in_progress}
 			// one — see this function's doc comment for why review must stay
 			// IN the anchor (a turn-cap-stop can force in_progress->review

@@ -32,7 +32,7 @@ session/programkind files=1 loc=105 imports=1
 session/canonical files=1 loc=125 imports=0
 session/sessionevents files=1 loc=85 imports=2
 session/repopath files=6 loc=1462 imports=9
-session/claudeproc files=7 loc=1387 imports=3
+session/claudeproc files=7 loc=1395 imports=3
 session/proccontract files=5 loc=612 imports=9
 session/shells files=3 loc=1123 imports=4
 session/sessiongoal files=1 loc=183 imports=1
@@ -79,7 +79,7 @@ server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
 server/services/wsconn files=23 loc=9811 imports=33
-server/services/backlogsvc files=18 loc=8464 imports=51
+server/services/backlogsvc files=18 loc=8481 imports=51
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=5 loc=1016 imports=12
 server/services/backlogsvc/reads files=5 loc=1225 imports=15
@@ -105,7 +105,7 @@ server/services/approvalkit files=1 loc=469 imports=2
 session/driver files=7 loc=1862 imports=16
 session/external files=3 loc=1229 imports=10
 session/sweeper files=3 loc=892 imports=7
-session/autonomous files=10 loc=2415 imports=17
+session/autonomous files=10 loc=2440 imports=17
 session/diagnose files=2 loc=327 imports=2
 session/tagpoller files=1 loc=416 imports=6
 session/paneactivity files=1 loc=222 imports=3

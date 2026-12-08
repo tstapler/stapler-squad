@@ -14,6 +14,9 @@ import (
 const (
 	maxToolUseInputBytes = 512
 	maxToolResultBytes   = 512
+	// maxLineBytes drops a single JSONL line larger than this (e.g. an inlined
+	// base64 image) rather than buffering it whole.
+	maxLineBytes = 4 << 20
 )
 
 // ToolUseBlock is one tool call from a conversation file with its paired result.
@@ -117,6 +120,7 @@ func ReadLastNToolUseBlocks(path string, n int) ([]ToolUseBlock, error) {
 	const chunkSize = int64(64 * 1024)
 	pos := stat.Size()
 	var tail []byte
+	oversize := false // the line being accumulated leftwards already exceeded maxLineBytes
 	for pos > 0 && len(newestFirst) < n {
 		readLen := chunkSize
 		if pos < readLen {
@@ -133,19 +137,23 @@ func ReadLastNToolUseBlocks(path string, n int) ([]ToolUseBlock, error) {
 			idx := bytes.LastIndexByte(combined, '\n')
 			if idx < 0 {
 				tail = combined
+				if len(tail) > maxLineBytes {
+					tail, oversize = nil, true
+				}
 				combined = nil
 				break
 			}
-			if line := bytes.TrimSpace(combined[idx+1:]); len(line) > 0 {
+			if line := bytes.TrimSpace(combined[idx+1:]); len(line) > 0 && !oversize && len(line) <= maxLineBytes {
 				handle(line)
 			}
+			oversize = false
 			combined = combined[:idx]
 		}
 		if combined != nil {
 			tail = combined
 		}
 	}
-	if len(newestFirst) < n && len(bytes.TrimSpace(tail)) > 0 {
+	if len(newestFirst) < n && !oversize && len(bytes.TrimSpace(tail)) > 0 {
 		handle(bytes.TrimSpace(tail))
 	}
 

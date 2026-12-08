@@ -2039,6 +2039,9 @@ func (s *BacklogService) AutoRespawnAutonomousWork(ctx context.Context, itemID s
 	if s.heldByTransitionDenial(ctx, "AutoRespawnAutonomousWork", item) {
 		return nil
 	}
+	if s.heldByRepeatedLoop(ctx, item) {
+		return nil
+	}
 
 	sessions, sessErr := s.storage.ListItemSessions(ctx, item.ID)
 	if sessErr != nil {
@@ -2141,6 +2144,9 @@ func (s *BacklogService) RemediateStaleWorkSession(ctx context.Context, itemID s
 		return nil
 	}
 	if s.heldByTransitionDenial(ctx, "RemediateStaleWorkSession", item) {
+		return nil
+	}
+	if s.heldByRepeatedLoop(ctx, item) {
 		return nil
 	}
 
