@@ -115,8 +115,10 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
   }, [isReady, hasFrame, viewerKey]);
 
   const [retryError, setRetryError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const retryBrowser = useCallback(async () => {
     setRetryError(null);
+    setRetrying(true);
     try {
       const res = await fetch(buildRetryUrl(baseUrl, sessionId), { method: 'POST' });
       if (!res.ok) {
@@ -125,8 +127,13 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
       }
     } catch (err) {
       setRetryError(err instanceof Error ? err.message : 'Retry failed');
+    } finally {
+      setRetrying(false);
     }
   }, [baseUrl, sessionId]);
+  useEffect(() => {
+    setRetryError(null);
+  }, [status]);
 
   // Inspect mode state. The toggle is only usable while the stream is live (isReady).
   const [inspectMode, setInspectMode] = useState(false);
@@ -230,9 +237,11 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
             <span style={{ fontSize: '0.85em', opacity: 0.7 }}>
               Requires a running Chrome/Chromium instance with CDP enabled
             </span>
-            <button type="button" onClick={retryBrowser}>
-              Retry
-            </button>
+            {status === CDPStatus.CDP_STATUS_UNAVAILABLE && (
+              <button type="button" onClick={retryBrowser} disabled={retrying}>
+                {retrying ? 'Retrying…' : 'Retry'}
+              </button>
+            )}
             {retryError && <span role="alert">{retryError}</span>}
           </div>
         )}
