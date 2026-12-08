@@ -31,6 +31,18 @@ function makeWindow(id: string, name: string, sessionId: string | null): NamedWi
   };
 }
 
+function mustFind<T>(items: T[], pred: (item: T) => boolean): T {
+  const found = items.find(pred);
+  if (found === undefined) throw new Error("expected item not found");
+  return found;
+}
+
+function savedLayoutJson(spy: jest.SpyInstance): string {
+  const call = spy.mock.calls.find(([key]) => key === LS_KEY);
+  if (!call) throw new Error(`${LS_KEY} was never saved`);
+  return call[1] as string;
+}
+
 function seedLayout(revision: number, windows: NamedWindow[]) {
   localStorage.setItem(LS_KEY, JSON.stringify({ version: 2, revision, windows }));
 }
@@ -187,12 +199,12 @@ describe("useWindowManager", () => {
       rerender({ sessions: [{ id: "s1" }] });
     });
 
-    const bgWindow = result.current.windows.find((w) => w.id === "win-1")!;
+    const bgWindow = mustFind(result.current.windows, (w) => w.id === "win-1");
     const bgLeafAfter = (bgWindow.paneState.root as SplitPane).second as LeafPane;
     expect(bgLeafAfter.sessionId).toBeNull();
 
     // The currently-viewed window's valid session id is untouched.
-    const viewedWindow = result.current.windows.find((w) => w.id === "win-2")!;
+    const viewedWindow = mustFind(result.current.windows, (w) => w.id === "win-2");
     const viewedLeaf = (viewedWindow.paneState.root as SplitPane).second as LeafPane;
     expect(viewedLeaf.sessionId).toBe("s1");
   });
@@ -268,7 +280,7 @@ describe("useWindowManager", () => {
       });
 
       const saved = JSON.parse(
-        setItemSpy.mock.calls.find(([key]) => key === LS_KEY)![1] as string
+        savedLayoutJson(setItemSpy)
       );
       expect(saved.revision).toBe(7);
     } finally {
@@ -337,7 +349,7 @@ describe("useWindowManager", () => {
       });
 
       const saved = JSON.parse(
-        setItemSpy.mock.calls.find(([key]) => key === LS_KEY)![1] as string
+        savedLayoutJson(setItemSpy)
       );
       expect(saved.revision).toBe(5);
     } finally {

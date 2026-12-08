@@ -254,7 +254,7 @@ export function useWindowManager(sessions: SessionLike[] | null) {
       dispatch({ type: "CREATE_WINDOW", id, name: resolvedName });
       return id;
     },
-    [state.windows.length]
+    [state.windows]
   );
 
   const closeWindow = useCallback(

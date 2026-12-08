@@ -118,20 +118,25 @@ function useLongPress(onLongPress: (id: WindowId, name: string) => void) {
   return { onTouchStart, onTouchMove, onTouchEnd: clear };
 }
 
+/** Inline-rename state shared by every tab; only the tab being edited renders the editor. */
+interface WindowTabEditState {
+  isEditing: boolean;
+  draftName: string;
+  onDraftChange: (value: string) => void;
+  onCommit: (id: WindowId) => void;
+  onCancel: () => void;
+}
+
 interface WindowTabProps {
   window: NamedWindow;
   /** Unique display label (see uniqueWorkspaceLabels). */
   label: string;
   isActive: boolean;
-  isEditing: boolean;
-  draftName: string;
   showClose: boolean;
   onSwitch: (id: WindowId, trigger?: WindowSwitchTrigger) => void;
   onClose: (id: WindowId) => void;
   onBeginEdit: (id: WindowId, name: string) => void;
-  onDraftChange: (value: string) => void;
-  onCommit: (id: WindowId) => void;
-  onCancel: () => void;
+  edit: WindowTabEditState;
   longPress: ReturnType<typeof useLongPress>;
   tabRef: (id: WindowId, el: HTMLDivElement | null) => void;
 }
@@ -315,26 +320,22 @@ function WindowTab({
   window: w,
   label,
   isActive,
-  isEditing,
-  draftName,
   showClose,
   onSwitch,
   onClose,
   onBeginEdit,
-  onDraftChange,
-  onCommit,
-  onCancel,
+  edit,
   longPress,
   tabRef,
 }: WindowTabProps) {
-  if (isEditing) {
+  if (edit.isEditing) {
     return (
       <WindowTabEditor
         id={w.id}
-        draftName={draftName}
-        onDraftChange={onDraftChange}
-        onCommit={onCommit}
-        onCancel={onCancel}
+        draftName={edit.draftName}
+        onDraftChange={edit.onDraftChange}
+        onCommit={edit.onCommit}
+        onCancel={edit.onCancel}
       />
     );
   }
@@ -511,15 +512,17 @@ const WindowTabStripInner = forwardRef<
               window={w}
               label={labels[windows.indexOf(w)]}
               isActive={w.id === currentWindowId}
-              isEditing={editingId === w.id}
-              draftName={draftName}
               showClose={windows.length > 1}
               onSwitch={onSwitch}
               onClose={onClose}
               onBeginEdit={beginEdit}
-              onDraftChange={setDraftName}
-              onCommit={commitRename}
-              onCancel={cancelRename}
+              edit={{
+                isEditing: editingId === w.id,
+                draftName,
+                onDraftChange: setDraftName,
+                onCommit: commitRename,
+                onCancel: cancelRename,
+              }}
               longPress={longPress}
               tabRef={setTabRef}
             />
