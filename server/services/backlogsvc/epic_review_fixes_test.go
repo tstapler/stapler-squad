@@ -183,6 +183,39 @@ func TestHandleEpicEvent_should_Ignore_When_NotAnEpicChildDone(t *testing.T) {
 	assert.Equal(t, "ready", f.status(t, child.ID), "nothing was dispatched")
 }
 
+// An epic dispatch creates git worktrees after its caller has returned, so Shutdown must wait for it.
+func TestShutdown_should_WaitForBackgroundWork_And_RefuseMore(t *testing.T) {
+	t.Parallel()
+	svc := NewBacklogService(nil, nil, nil, nil, nil, nil)
+	started, release, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	open := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(open)
+	svc.goBackground(func() {
+		close(started)
+		<-release
+	})
+	<-started
+	go func() {
+		svc.Shutdown()
+		close(stopped)
+	}()
+
+	select {
+	case <-stopped:
+		t.Fatal("Shutdown returned while background work was running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	open()
+	select {
+	case <-stopped:
+	case <-time.After(e2eWait):
+		t.Fatal("Shutdown did not return")
+	}
+
+	svc.goBackground(func() { t.Error("background work started after Shutdown") })
+	svc.background.Wait()
+}
+
 func doneEvent(item *backlogdto.BacklogItemData, kind events.BacklogChangeKind, newStatus string) *events.Event {
 	return &events.Event{
 		Type:               events.EventBacklogItemChanged,

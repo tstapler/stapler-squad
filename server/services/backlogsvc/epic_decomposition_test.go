@@ -36,6 +36,7 @@ func newEpicDecompFixtureWith(t *testing.T, cap int32, budget int64) *epicDecomp
 	svc.epicItemsFlag = func() bool { return true }
 	repo := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repo)
+	t.Cleanup(svc.Shutdown) // runs before repo is removed
 	resp, err := svc.CreateBacklogItem(context.Background(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title: "big feature", RepoPath: repo, ItemType: epicplan.ItemTypeEpic, SkipTriage: true, EpicConcurrencyCap: cap, EpicBudgetTokens: budget,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{{Index: 0, Text: "e2e: make e2e", Status: "pending"}},

@@ -79,7 +79,7 @@ server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
 server/services/wsconn files=23 loc=9811 imports=33
-server/services/backlogsvc files=20 loc=9782 imports=53
+server/services/backlogsvc files=20 loc=9801 imports=53
 server/services/backlogsvc/epicflow files=4 loc=531 imports=7
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=5 loc=1036 imports=11

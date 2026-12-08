@@ -177,13 +177,13 @@ func (s *BacklogService) finalizeEpicPlan(ctx context.Context, epicID string, ve
 
 // dispatchEpicsSoon runs a dequeue sweep off the caller's path and deadline.
 func (s *BacklogService) dispatchEpicsSoon() {
-	go func() {
+	s.goBackground(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), epicDispatchTimeout)
 		defer cancel()
 		if err := s.DequeueNextQueuedItems(ctx); err != nil {
 			log.Warn("[Epic] dequeue after an epic change failed", "error", err)
 		}
-	}()
+	})
 }
 
 // respawnIfReplanned starts another planner when the epic was re-planned while this one was running:
@@ -246,7 +246,7 @@ func (s *BacklogService) handleEpicEvent(ctx context.Context, ev *events.Event) 
 		return
 	}
 	if p.Item.ItemType == epicplan.ItemTypeEpic && p.Item.Status == string(domain.BacklogStatusArchived) {
-		go s.safeEpicHandler(p.Item.ID, func() { s.onEpicArchived(ctx, p.Item.ID) })
+		s.goBackground(func() { s.safeEpicHandler(p.Item.ID, func() { s.onEpicArchived(ctx, p.Item.ID) }) })
 		return
 	}
 	if p.Item.ParentID == "" || p.Kind != events.BacklogChangeStatusTransition || p.NewStatus != string(domain.BacklogStatusDone) {
@@ -254,14 +254,16 @@ func (s *BacklogService) handleEpicEvent(ctx context.Context, ev *events.Event) 
 	}
 	child := p.Item
 	if child.IsIntegrationChild || len(child.Labels) > 0 {
-		go s.safeEpicHandler(child.ID, func() { s.OnEpicChildDone(ctx, child) })
+		s.goBackground(func() { s.safeEpicHandler(child.ID, func() { s.OnEpicChildDone(ctx, child) }) })
 		return
 	}
 	// A burst of done events needs one sweep, not one each.
 	if s.epicSweepQueued.CompareAndSwap(false, true) {
-		go s.safeEpicHandler(child.ID, func() {
-			s.epicSweepQueued.Store(false)
-			s.OnEpicChildDone(ctx, child)
+		s.goBackground(func() {
+			s.safeEpicHandler(child.ID, func() {
+				s.epicSweepQueued.Store(false)
+				s.OnEpicChildDone(ctx, child)
+			})
 		})
 	}
 }

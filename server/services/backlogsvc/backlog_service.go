@@ -203,6 +203,10 @@ type BacklogService struct {
 	modelFamilies map[string]string
 
 	shutdownCancel context.CancelFunc
+	// background tracks goroutines that can outlive their caller; Shutdown waits for them.
+	background   sync.WaitGroup
+	backgroundMu sync.Mutex
+	shuttingDown bool
 
 	// budgetWarnedItems tracks, per item ID, whether the work-stage soft
 	// budget warning (Story 4.2.3, ADR-003) has already fired for that item's
@@ -512,9 +516,22 @@ func (s *BacklogService) SetSyncFeatureEnabledCheck(check func() bool) {
 }
 
 // Shutdown cancels the service's background context, unblocking any goroutines
-// waiting on the triage semaphore.
+// waiting on the triage semaphore, and waits for goBackground's goroutines.
 func (s *BacklogService) Shutdown() {
+	s.backgroundMu.Lock()
+	s.shuttingDown = true
+	s.backgroundMu.Unlock()
 	s.shutdownCancel()
+	s.background.Wait()
+}
+
+// goBackground runs fn on a goroutine Shutdown waits for. After Shutdown it does nothing.
+func (s *BacklogService) goBackground(fn func()) {
+	s.backgroundMu.Lock()
+	defer s.backgroundMu.Unlock()
+	if !s.shuttingDown {
+		s.background.Go(fn)
+	}
 }
 
 // SetStaleWorkInspector wires the optional inspect-and-nudge step of RemediateStaleWorkSession.
