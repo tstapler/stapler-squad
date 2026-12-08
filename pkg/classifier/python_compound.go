@@ -1,50 +1,30 @@
 package classifier
 
-import "slices"
+import (
+	"fmt"
+	"regexp"
+	"strings"
 
-// readOnlyPrograms are commands that cannot plant or fetch a file (or code) that a later
-// python in the same compound could import: python puts the working directory first on
-// sys.path (unless -I), so a sibling `tee json.py` or `git clone` turns `import json`
-// into attacker code.
-var readOnlyPrograms = words(`cd ls cat grep rg egrep fgrep echo printf pwd head tail wc uniq cut tr
-	jq test [ true false date basename dirname realpath stat file diff which sleep sort find git`)
+	"mvdan.cc/sh/v3/syntax"
+)
 
-// readOnlyGitSubcommands are the git subcommands that only read the repository.
-var readOnlyGitSubcommands = words("status log diff show rev-parse ls-files describe blame shortlog")
+// A command that runs python -c or python - is auto-allowed only when the whole command
+// has a shape in which nothing else can plant code for the interpreter to import, feed
+// its stdin, or change what `python3` resolves to. The shell (zsh especially) can do many
+// things around a python call that the script analyzer never sees: a bare redirect writes
+// a file (NULLCMD), a pipe plus a heredoc concatenates onto stdin (MULTIOS), an assignment
+// or export poisons PATH/PYTHONPATH, a glob qualifier executes code. So the gate is a
+// whitelist over the shell AST: `&&`, `||`, `;` and pipes joining plain-word commands
+// from a tiny set that cannot write or execute regardless of flags, plus the python call.
 
-// canPlantFiles reports whether sub may create or fetch files or code.
-func canPlantFiles(sub ParsedCommand) bool {
-	if len(sub.FileRedirects) > 0 || !readOnlyPrograms[sub.Program] {
-		return true
-	}
-	hasArg := func(prefixes ...string) bool {
-		for _, a := range sub.Args {
-			for _, p := range prefixes {
-				if len(a) >= len(p) && a[:len(p)] == p {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	switch sub.Program {
-	case "git":
-		if hasArg("--output", "--ext-diff", "--textconv") {
-			return true
-		}
-		for _, a := range sub.Args {
-			if a != "" && a[0] != '-' {
-				return !readOnlyGitSubcommands[a]
-			}
-		}
-		return true
-	case "find":
-		return hasArg("-exec", "-ok", "-delete", "-fprint", "-fls")
-	case "sort":
-		return hasArg("-o", "--output")
-	}
-	return false
-}
+// plantFreePrograms are the only non-python commands allowed beside a python call.
+var plantFreePrograms = words("cd pwd ls true false test echo printf")
+
+// allowedPythonPaths are the only path-qualified interpreter spellings accepted; a bare
+// name resolves through PATH, any other path may be a repo-local fake.
+var allowedPythonPaths = words("/usr/bin/python3 /usr/bin/python /opt/homebrew/bin/python3 /opt/homebrew/bin/python")
+
+var lsFlag = regexp.MustCompile(`^-[laAh1R]+$`)
 
 // runsPythonScript reports whether sub is a python interpreter running -c code or stdin.
 func runsPythonScript(sub ParsedCommand) bool {
@@ -55,20 +35,130 @@ func runsPythonScript(sub ParsedCommand) bool {
 	return false
 }
 
-// compoundPlantsBeforePython reports whether a compound runs a python script alongside a
-// command that can plant files or code, which the interpreter may then import.
-func compoundPlantsBeforePython(cmds []ParsedCommand) bool {
-	hasPython := slices.ContainsFunc(cmds, runsPythonScript)
-	if !hasPython {
-		return false
+// guardPythonRun downgrades an AutoAllow for a Bash command that runs a python script
+// inside a shell shape the gate does not recognise.
+func guardPythonRun(payload PermissionRequestPayload, res ClassificationResult) ClassificationResult {
+	if res.Decision != AutoAllow || !strings.EqualFold(payload.ToolName, "Bash") {
+		return res
 	}
-	for _, sub := range cmds {
-		if sub.Program == "" || runsPythonScript(sub) {
-			continue
-		}
-		if canPlantFiles(sub) {
-			return true
+	cmd, _ := payload.ToolInput["command"].(string)
+	runs := false
+	for _, sub := range ExtractAllCommands(cmd) {
+		if runsPythonScript(sub) {
+			runs = true
+			break
 		}
 	}
-	return false
+	if !runs {
+		return res
+	}
+	if reason := pythonRunShapeProblem(cmd); reason != "" {
+		return ClassificationResult{
+			Decision:  Escalate,
+			RiskLevel: RiskMedium,
+			Reason:    "Python script run in a shell shape that is not auto-approved (" + reason + "); escalated for manual review.",
+		}
+	}
+	return res
+}
+
+// pythonRunShapeProblem returns "" when cmd is a chain of allowed commands, else why not.
+func pythonRunShapeProblem(cmd string) string {
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil {
+		return "unparseable"
+	}
+	problem := ""
+	var visit func(s *syntax.Stmt, inPipe bool)
+	visit = func(s *syntax.Stmt, inPipe bool) {
+		if problem != "" {
+			return
+		}
+		if s.Background || s.Coprocess || s.Negated {
+			problem = "background, coproc or negated statement"
+			return
+		}
+		switch c := s.Cmd.(type) {
+		case *syntax.CallExpr:
+			problem = callShapeProblem(s, c, inPipe)
+		case *syntax.BinaryCmd:
+			pipe := c.Op == syntax.Pipe || c.Op == syntax.PipeAll
+			if !pipe && c.Op != syntax.AndStmt && c.Op != syntax.OrStmt {
+				problem = "unsupported operator"
+				return
+			}
+			if len(s.Redirs) > 0 {
+				problem = "redirect on a command chain"
+				return
+			}
+			visit(c.X, inPipe || pipe)
+			visit(c.Y, inPipe || pipe)
+		default:
+			problem = fmt.Sprintf("%T is not an allowed construct", s.Cmd)
+		}
+	}
+	for _, st := range f.Stmts {
+		visit(st, false)
+	}
+	return problem
+}
+
+func callShapeProblem(s *syntax.Stmt, c *syntax.CallExpr, inPipe bool) string {
+	if len(c.Assigns) > 0 {
+		return "variable assignment"
+	}
+	if len(c.Args) == 0 {
+		return "statement without a command"
+	}
+	vals := make([]string, len(c.Args))
+	for i, w := range c.Args {
+		v, ok := literalWordValue(w)
+		if !ok {
+			return "a word is not a plain literal"
+		}
+		vals[i] = v
+	}
+	prog, args := vals[0], vals[1:]
+	base := prog[strings.LastIndex(prog, "/")+1:]
+	if isPythonProgram(base) {
+		if strings.Contains(prog, "/") && !allowedPythonPaths[prog] {
+			return "path-qualified interpreter"
+		}
+		switch detectPythonMode(base, args) {
+		case "inline", "inline-multiline":
+			return ""
+		case "stdin":
+			if inPipe {
+				return "python reading stdin inside a pipeline"
+			}
+			if len(s.Redirs) != 1 || s.Redirs[0].Op != syntax.Hdoc || (s.Redirs[0].N != nil && s.Redirs[0].N.Value != "0") {
+				return "python stdin is not a single fd-0 heredoc"
+			}
+			return ""
+		}
+		return "python invocation other than -c or stdin"
+	}
+	if strings.Contains(prog, "/") || !plantFreePrograms[prog] {
+		return "command " + prog + " is not in the plant-free set"
+	}
+	if len(s.Redirs) > 0 {
+		return "redirect on " + prog
+	}
+	switch prog {
+	case "ls":
+		for _, a := range args {
+			if strings.HasPrefix(a, "-") && !lsFlag.MatchString(a) {
+				return "ls flag"
+			}
+		}
+	case "pwd", "true", "false":
+		if len(args) > 0 {
+			return prog + " takes no arguments here"
+		}
+	case "cd":
+		if len(args) != 1 {
+			return "cd takes exactly one literal directory"
+		}
+	}
+	return ""
 }

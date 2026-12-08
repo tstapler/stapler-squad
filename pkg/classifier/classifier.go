@@ -488,7 +488,7 @@ const maxRecursionDepth = 5
 func (c *RuleBasedClassifier) Classify(payload PermissionRequestPayload, ctx ClassificationContext) ClassificationResult {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.classifyInternal(payload, ctx, 0)
+	return guardPythonRun(payload, c.classifyInternal(payload, ctx, 0))
 }
 
 // classifyInternal is the lock-free recursive implementation. depth tracks the current
@@ -659,14 +659,6 @@ func (c *RuleBasedClassifier) classifyCompound(payload PermissionRequestPayload,
 				RuleID:      result.RuleID,
 				RuleName:    result.RuleName,
 			}
-		}
-	}
-
-	if compoundPlantsBeforePython(cmds) {
-		return ClassificationResult{
-			Decision:  Escalate,
-			RiskLevel: RiskMedium,
-			Reason:    "Compound runs python alongside a command that can plant or fetch files (python imports from the working directory); escalated for manual review.",
 		}
 	}
 
