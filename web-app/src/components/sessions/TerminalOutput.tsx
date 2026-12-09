@@ -97,6 +97,8 @@ interface TerminalOutputProps {
 const READ_ONLY_HINT_INTERVAL_MS = 10_000;
 /** Height of the extra-keys toolbar row, for the mobile input chrome budget. */
 const MOBILE_TOOLBAR_PX = 44;
+/** Below this width a mouse-driven pane collapses the toolbar and hides the key row by default. */
+const NARROW_PANE_PX = 640;
 
 // Story 2.3 — coalescing window for InputDropBadge drop episodes (design/ux.md §2.2).
 const DROP_EPISODE_COALESCE_WINDOW_MS = 400;
@@ -309,27 +311,16 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
   // Mobile keyboard visibility — persisted in localStorage, scoped per session
   const keyboardStorageKey = `stapler-squad-mobile-keyboard-visible-${sessionId}`;
-  const [isKeyboardVisible, setIsKeyboardVisible] = useState(() => {
-    if (typeof window === 'undefined') return true;
+  // null = no explicit choice yet: the row then follows pane compactness (isKeyboardVisible below).
+  const [keyboardChoice, setKeyboardChoice] = useState<boolean | null>(() => {
+    if (typeof window === 'undefined') return null;
     try {
       const stored = localStorage.getItem(keyboardStorageKey);
-      return stored === null ? true : stored === 'true';
+      return stored === null ? null : stored === 'true';
     } catch {
-      return true;
+      return null;
     }
   });
-
-  const toggleMobileKeyboard = useCallback(() => {
-    setIsKeyboardVisible(prev => {
-      const next = !prev;
-      try {
-        localStorage.setItem(keyboardStorageKey, String(next));
-      } catch {
-        // localStorage full or disabled — continue without persistence
-      }
-      return next;
-    });
-  }, [keyboardStorageKey]);
 
   // Mobile detection — use shared ViewportProvider hook for consistency
   const { isMobile, hasFinePointer } = useViewport();
@@ -337,40 +328,55 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // User-overridable detection for a real mouse+keyboard attached to a phone/tablet —
   // see Settings > Appearance > Terminal Input Mode.
   const { inputModeOverride } = useInputModeOverride();
+  // Narrow split panes only: phones and touch devices are always this narrow and need the key row.
+  // Width 0 means "not measured yet".
+  const paneIsNarrow =
+    !isMobile && hasFinePointer && inputModeOverride !== 'touch' &&
+    containerSize.width > 0 && containerSize.width < NARROW_PANE_PX;
   const compactToolbar =
     inputModeOverride === 'desktop' ||
+    paneIsNarrow ||
     (inputModeOverride === 'auto' && isMobile && hasFinePointer);
 
-  // Toolbar collapsed/expanded state — persisted in localStorage; collapsed by default
-  const [toolbarExpanded, setToolbarExpanded] = useState(() => {
+  // The toolbar state the user last chose (stored; collapsed by default). A compact pane shows it
+  // collapsed without touching this value or storage, so widening the pane restores it.
+  const [toolbarChoice, setToolbarChoice] = useState(() => {
     if (typeof window === 'undefined') return false;
     try {
-      const s = localStorage.getItem('stapler-squad-toolbar-expanded');
-      return s === null ? false : s === 'true';
+      return localStorage.getItem('stapler-squad-toolbar-expanded') === 'true';
     } catch {
       return false;
     }
   });
+  // A toggle made while compact; dropped as soon as the pane's compactness changes.
+  const [compactToolbarOverride, setCompactToolbarOverride] = useState<boolean | null>(null);
+  useEffect(() => setCompactToolbarOverride(null), [compactToolbar]);
+  const toolbarExpanded = compactToolbarOverride ?? (compactToolbar ? false : toolbarChoice);
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
 
-  // The first time a mouse+physical keyboard is detected on this mobile session,
-  // collapse the toolbar and hide the on-screen keyboard row by default so they
-  // don't eat screen space — but only if the user hasn't already made an explicit
-  // choice for either. Runs once per session mount; manual toggles afterward are
-  // fully respected.
-  const appliedCompactDefaultsRef = useRef(false);
-  useEffect(() => {
-    if (!compactToolbar || appliedCompactDefaultsRef.current) return;
-    appliedCompactDefaultsRef.current = true;
-    setToolbarExpanded(false);
+  // Storage is written only by an explicit toggle, never by an automatic compact default.
+  const toggleToolbar = useCallback(() => {
+    const next = !toolbarExpanded;
+    setToolbarChoice(next);
+    setCompactToolbarOverride(compactToolbar ? next : null);
     try {
-      if (localStorage.getItem(keyboardStorageKey) === null) {
-        setIsKeyboardVisible(false);
-      }
+      localStorage.setItem('stapler-squad-toolbar-expanded', String(next));
     } catch {
-      // localStorage unavailable — leave the on-screen keyboard row visible
+      // localStorage unavailable — continue without persistence
     }
-  }, [compactToolbar, keyboardStorageKey]);
+  }, [toolbarExpanded, compactToolbar]);
+
+  // With no stored choice the key row follows pane compactness in both directions.
+  const isKeyboardVisible = keyboardChoice ?? !compactToolbar;
+  const toggleMobileKeyboard = useCallback(() => {
+    const next = !isKeyboardVisible;
+    setKeyboardChoice(next);
+    try {
+      localStorage.setItem(keyboardStorageKey, String(next));
+    } catch {
+      // localStorage full or disabled — continue without persistence
+    }
+  }, [isKeyboardVisible, keyboardStorageKey]);
 
   // Dev tools panel — persisted in localStorage; collapsed by default
   const [devGroupOpen, setDevGroupOpen] = useState(() => {
@@ -396,14 +402,6 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       setTimeout(() => devToggleRef.current?.focus(), 0);
     }
   };
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('stapler-squad-toolbar-expanded', String(toolbarExpanded));
-    } catch {
-      // localStorage unavailable — continue without persistence
-    }
-  }, [toolbarExpanded]);
 
   // Mouse tracking mode: "none" on mobile (enables xterm selection + touch scroll),
   // "any" on desktop (forwards mouse events to terminal app for vim/tmux mouse support).
@@ -2064,7 +2062,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
           {/* Toolbar toggle — always visible on mobile; hidden on desktop via CSS */}
           <button
             className={styles.toolbarToggle}
-            onClick={() => setToolbarExpanded(v => !v)}
+            onClick={toggleToolbar}
             aria-label="Toggle toolbar"
             aria-expanded={toolbarExpanded}
             data-testid="toolbar-toggle"

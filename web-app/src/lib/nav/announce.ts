@@ -15,9 +15,9 @@ export function subscribeAnnouncements(listener: Listener): () => void {
   };
 }
 
-/** `Window 2 of 3: api`, or `Window 2 of 3` when the window is unnamed. */
+/** `Workspace 2 of 3: api`, or `Workspace 2 of 3` when the workspace is unnamed. */
 export function formatWindowAnnouncement(position: number, total: number, name: string): string {
-  const base = `Window ${position} of ${total}`;
+  const base = `Workspace ${position} of ${total}`;
   const trimmed = name.trim();
   return trimmed ? `${base}: ${trimmed}` : base;
 }
