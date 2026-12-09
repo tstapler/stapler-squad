@@ -89,7 +89,7 @@ server/services/backlogsvc/triage files=10 loc=2656 imports=27
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
 server/services/sessionbundle files=4 loc=862 imports=9
-server/services/devtools files=4 loc=523 imports=4
+server/services/devtools files=4 loc=530 imports=4
 server/services/antigravityexport files=2 loc=400 imports=3
 server/services/backlogflow files=4 loc=748 imports=8
 server/services/webhooktrigger files=9 loc=1615 imports=11
