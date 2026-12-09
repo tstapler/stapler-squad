@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -78,22 +79,29 @@ func isExportError(err error) bool {
 			return true
 		}
 	}
-	var ne net.Error
-	if errors.As(err, &ne) {
+	// Only dial/DNS failures: net.Error also matches context.DeadlineExceeded and any *url.Error, which would swallow ForceFlush/shutdown timeouts.
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	if errors.As(err, &opErr) || errors.As(err, &dnsErr) {
 		return true
 	}
 	// gRPC status errors render as "rpc error: code = Unavailable desc = ..."; text match avoids a direct grpc dependency.
 	return strings.Contains(msg, "rpc error: code = Unavailable") || strings.Contains(msg, "rpc error: code = DeadlineExceeded")
 }
 
+// httpAuthStatus matches a standalone 401/403, not digits inside a port or IP such as 127.0.0.1:40123.
+var httpAuthStatus = regexp.MustCompile(`(^|[^\d.:])(401|403)([^\d.:]|$)`)
+
 // errorClass buckets an export error so distinct failure modes (auth vs unreachable) are limited separately.
 func errorClass(err error) string {
 	msg := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(msg, "401") || strings.Contains(msg, "403") ||
+	case httpAuthStatus.MatchString(msg) ||
 		strings.Contains(msg, "unauthorized") || strings.Contains(msg, "forbidden") ||
 		strings.Contains(msg, "unauthenticated") || strings.Contains(msg, "permissiondenied"):
 		return "auth"
+	case strings.Contains(msg, "x509") || strings.Contains(msg, "tls:") || strings.Contains(msg, "certificate"):
+		return "tls" // checked before "unreachable": gRPC reports TLS failures as Unavailable too
 	case strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such host") ||
 		strings.Contains(msg, "i/o timeout") || strings.Contains(msg, "unavailable") ||
 		strings.Contains(msg, "deadlineexceeded") || strings.Contains(msg, "deadline exceeded"):

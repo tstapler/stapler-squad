@@ -1,9 +1,11 @@
 package telemetry
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -146,6 +148,33 @@ func TestIsExportError_should_MatchTransportErrors_When_NoPrefix(t *testing.T) {
 	require.False(t, isExportError(errors.New("invalid span attribute")))
 }
 
+func TestIsExportError_should_NotSwallowTimeouts_When_NotDialFailure(t *testing.T) {
+	t.Parallel()
+	require.False(t, isExportError(context.DeadlineExceeded))
+	require.False(t, isExportError(fmt.Errorf("flush: %w", context.DeadlineExceeded)))
+	require.False(t, isExportError(&url.Error{Op: "Post", URL: "http://x", Err: errors.New("boom")}))
+	require.True(t, isExportError(&net.DNSError{Err: "no such host", Name: "x"}))
+}
+
+func TestErrorClass(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, msg, want string }{
+		{"http 401", "traces export: 401 Unauthorized", "auth"},
+		{"http 403 status", "traces export: failed to send: status 403", "auth"},
+		{"port containing 401 is not auth", "traces export: dial tcp 127.0.0.1:40123: connect: connection refused", "unreachable"},
+		{"ip containing 403 is not auth", "traces export: dial tcp 10.0.403.7:4317: i/o timeout", "unreachable"},
+		{"grpc unavailable", "failed to upload metrics: rpc error: code = Unavailable desc = connection refused", "unreachable"},
+		{"x509 under unavailable is tls", `failed to upload metrics: rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: tls: failed to verify certificate: x509: certificate signed by unknown authority"`, "tls"},
+		{"other", "traces export: collector rejected the batch", "other"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, errorClass(errors.New(tt.msg)))
+		})
+	}
+}
+
 func TestExportErrorHandler_should_NotHideDifferentClass_When_WithinWindow(t *testing.T) {
 	t.Parallel()
 	c, now := &logCapture{}, time.Unix(1000, 0)
@@ -162,6 +191,10 @@ func TestTelemetryUnrequested_should_BeRequested_When_ExporterNotNone(t *testing
 	t.Setenv("OTEL_TRACES_EXPORTER", "none")
 	t.Setenv("OTEL_METRICS_EXPORTER", "none")
 	require.True(t, telemetryUnrequested())
+	t.Setenv("OTEL_ENABLED", "false")
+	t.Setenv("DD_TRACE_ENABLED", "false")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	require.True(t, telemetryUnrequested(), "false flags and an empty endpoint are not a request")
 	t.Setenv("OTEL_METRICS_EXPORTER", "otlp")
 	require.False(t, telemetryUnrequested())
 }

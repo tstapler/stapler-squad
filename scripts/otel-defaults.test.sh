@@ -39,7 +39,15 @@ check "OTLP endpoint opts in"                    0 "OTEL_EXPORTER_OTLP_ENDPOINT=
 check "OTLP traces endpoint opts in"             0 "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://x"
 check "OTEL_*_EXPORTER opts in"                  0 "OTEL_LOGS_EXPORTER=otlp"
 check "CRLF and indent still detected"           0 "  OTEL_ENABLED=true"$'\r\n'
-check "exporter=none still counts as opt-in"      0 "OTEL_TRACES_EXPORTER=none"
+check "traces=none only: metrics still defaults"  1 "OTEL_TRACES_EXPORTER=none"
+check "both exporters none: nothing to default"   0 "OTEL_TRACES_EXPORTER=none"$'\n'"OTEL_METRICS_EXPORTER=none"
+check "exporter=otlp opts in"                     0 "OTEL_TRACES_EXPORTER=otlp"
+check "empty exporter is not opt-in"              1 "OTEL_TRACES_EXPORTER="
+check "OTEL_ENABLED=false is not opt-in"          2 "OTEL_ENABLED=false"
+check "DD_TRACE_ENABLED=false is not opt-in"      2 "DD_TRACE_ENABLED=false"
+check "empty OTLP endpoint is not opt-in"         2 "OTEL_EXPORTER_OTLP_ENDPOINT="
+check "quoted true opts in"                       0 "OTEL_ENABLED=\"true\""
+check "spaces around = still detected"            0 "OTEL_ENABLED = true"
 
 rm -f "$TMP_DIR/service.env"
 SERVICE_ENV_FILE="$TMP_DIR/service.env"
