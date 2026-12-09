@@ -96,6 +96,10 @@ type CredentialSource interface {
 // CredentialChain — priority fallback across multiple sources
 // ---------------------------------------------------------------------------
 
+// ErrNoCredential is wrapped by CredentialChain.Resolve when no source has a
+// credential, so callers can tell "not configured" from a transient failure.
+var ErrNoCredential = errors.New("no credential found")
+
 // CredentialChain tries each source in order, returning the first valid
 // credential. It is the central entry point used by ProviderLimitsClient
 // and all AI clients.
@@ -146,9 +150,11 @@ func (c *CredentialChain) SetJulesTokenSource(tokens JulesKeyringTokenSource) {
 // Returns an error only when no source produced a valid credential.
 func (c *CredentialChain) Resolve(ctx context.Context, provider string) (Credential, error) {
 	var tried []string
+	sourceFailed := false
 	for _, src := range c.sources {
 		cred, ok, err := src.Resolve(ctx, provider)
 		if err != nil {
+			sourceFailed = true
 			log.Warn("credential source error", "source", src.Name(), "provider", provider, "err", err)
 			tried = append(tried, src.Name()+"(err)")
 			continue
@@ -159,9 +165,13 @@ func (c *CredentialChain) Resolve(ctx context.Context, provider string) (Credent
 		}
 		tried = append(tried, src.Name())
 	}
+	if sourceFailed {
+		// A source error may be transient, so don't report "not configured".
+		return Credential{}, fmt.Errorf("no credential resolved for provider %q (tried: %s)", provider, strings.Join(tried, ", "))
+	}
 	return Credential{}, fmt.Errorf(
-		"no credential found for provider %q (tried: %s)",
-		provider, strings.Join(tried, ", "),
+		"%w for provider %q (tried: %s)",
+		ErrNoCredential, provider, strings.Join(tried, ", "),
 	)
 }
 

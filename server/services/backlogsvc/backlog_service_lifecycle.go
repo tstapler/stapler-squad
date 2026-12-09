@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
@@ -259,6 +260,17 @@ func (s *BacklogService) CreateBacklogItem(
 		Category:               category,
 		Notes:                  req.Msg.Notes,
 		CostBudgetThresholdUsd: req.Msg.CostBudgetThresholdUsd,
+		ItemType:               req.Msg.ItemType,
+		EpicConcurrencyCap:     int(req.Msg.EpicConcurrencyCap),
+		EpicBudgetTokens:       req.Msg.EpicBudgetTokens,
+	}
+	if data.ItemType != "" {
+		if err := refuseAgentSession(ctx, req.Header(), req.Peer().Addr, "create an epic"); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.NormalizeEpicItem(ctx, &data); err != nil {
+		return nil, connect.NewError(epicErrorCode(err), err)
 	}
 
 	created, err := s.storage.CreateBacklogItem(ctx, data)
@@ -704,6 +716,9 @@ func (s *BacklogService) DeleteBacklogItem(
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
 	}
 
+	if err := s.checkEpicDeletable(ctx, req.Msg.ItemId); err != nil {
+		return nil, err
+	}
 	if err := s.storage.DeleteBacklogItem(ctx, req.Msg.ItemId); err != nil {
 		if ent.IsNotFound(err) {
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("backlog item %q not found", req.Msg.ItemId))
@@ -734,6 +749,7 @@ func (s *BacklogService) AddBacklogItemDependency(
 	}
 	if err := s.storage.AddBacklogItemDependency(ctx, edge); err != nil {
 		if errors.Is(err, backlogdto.ErrDependencyCycle) {
+			s.escalateEpicDependencyCycle(ctx, edge)
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("dependency would create a cycle: %w", err))
 		}
 		if errors.Is(err, domain.ErrNotFound) {
@@ -993,6 +1009,13 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 
 	from := domain.BacklogStatus(item.Status)
 	to := domain.BacklogStatus(req.Msg.TargetStatus)
+	if triggeredBy == instance.TriggeredByAgent {
+		unlock, err := s.checkAgentEpicMove(ctx, item, to)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
+		defer unlock()
+	}
 	// Gather the guard inputs (review verdict, unshipped code, unresolved
 	// blockers) so TransitionGuard can evaluate its business rules. A PrURL alone
 	// is not proof the code shipped, so BuildGuardInput verifies the most recent
@@ -1140,6 +1163,9 @@ func (s *BacklogService) ApprovePlan(
 	if planErr := checkPlanArtifactsOnDisk(item); planErr != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, planErr)
 	}
+	if err := s.checkEpicApproval(ctx, req, item); err != nil {
+		return nil, err
+	}
 
 	now := time.Now()
 	approved := true
@@ -1154,6 +1180,9 @@ func (s *BacklogService) ApprovePlan(
 	updated, err := s.storage.UpdateBacklogItem(ctx, req.Msg.ItemId, update, nil)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to approve plan: %w", err))
+	}
+	if updated.ItemType == epicplan.ItemTypeEpic {
+		s.dispatchEpicsSoon()
 	}
 
 	return connect.NewResponse(&sessionv1.ApprovePlanResponse{
@@ -1518,7 +1547,7 @@ func (s *BacklogService) SubmitManualReview(
 	if createErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save manual review verdict: %w", createErr))
 	}
-	if endErr := s.storage.UpdateItemSessionEnded(ctx, is.ID, now); endErr != nil { //nolint:silenttransition bookkeeping timestamp only; the PASS/done transition below (which does notify on failure) is what actually gates forward progress here
+	if endErr := s.storage.UpdateItemSessionEndedWithReason(ctx, is.ID, now, domain.EndReasonClean); endErr != nil { //nolint:silenttransition bookkeeping timestamp only; the PASS/done transition below (which does notify on failure) is what actually gates forward progress here
 		log.WarningLog().Printf("[SubmitManualReview] UpdateItemSessionEnded: %v", endErr)
 	}
 

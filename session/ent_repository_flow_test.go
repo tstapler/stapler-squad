@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/dbobs"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/flow"
 	"github.com/tstapler/stapler-squad/session/flowstore"
@@ -164,6 +165,7 @@ func TestEntFlowReader_should_LabelReadsReaderPool_When_PlainSelectsOnly(t *test
 		"StuckIntervals":   func() error { _, err := r.StuckIntervals(ctx); return err },
 		"Items":            func() error { _, err := r.Items(ctx, ids); return err },
 		"OpenItemIDs":      func() error { _, err := r.OpenItemIDs(ctx); return err },
+		"Exits":            func() error { _, err := r.Exits(ctx, win); return err },
 	}
 	for name, call := range calls {
 		beforeR, beforeW := poolQueries("ent-read"), poolQueries("ent")
@@ -186,4 +188,37 @@ func poolQueries(name string) int64 {
 // newFlowReader builds a flowstore.Reader with the default workflow engine.
 func newFlowReader(c *ent.Client) *flowstore.Reader {
 	return flowstore.New(c, workflowengine.NewDefaultWorkflowEngine())
+}
+
+func TestEntFlowReader_should_ReturnEndedSessionsInWindowWithRoleAndReason_When_Exits(t *testing.T) {
+	t.Parallel()
+	repo := newFlowTestRepo(t)
+	c := repo.GetEntClient()
+	ctx := context.Background()
+	item := seedFlowItem(t, c, "exits")
+	now := time.Now().UTC()
+
+	add := func(role string, endedAt *time.Time, reason string) {
+		cr := c.ItemSession.Create().SetSessionUUID(uuid.NewString()).SetSessionRole(role).SetBacklogItemID(item).SetEndReason(reason)
+		if endedAt != nil {
+			cr.SetEndedAt(*endedAt)
+		}
+		_, err := cr.Save(ctx)
+		require.NoError(t, err)
+	}
+	in, old := now.Add(-time.Hour), now.Add(-72*time.Hour)
+	add(domain.SessionRoleWork, &in, "crash")
+	add(domain.SessionRoleReview, &in, "")
+	add(domain.SessionRoleWork, &old, "clean") // ended before the window
+	add(domain.SessionRoleWork, nil, "")       // still running
+
+	win, err := flow.NewFlowWindowBounds(now.Add(-24*time.Hour), now)
+	require.NoError(t, err)
+	got, err := newFlowReader(c).Exits(ctx, win)
+	require.NoError(t, err)
+
+	require.ElementsMatch(t, []flow.SessionExit{
+		{ItemID: flow.ItemID(item.String()), Role: domain.SessionRoleWork, EndReason: "crash"},
+		{ItemID: flow.ItemID(item.String()), Role: domain.SessionRoleReview, EndReason: ""},
+	}, got)
 }

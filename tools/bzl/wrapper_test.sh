@@ -153,7 +153,7 @@ for lockmode in flock mkdir; do
   for sig in KILL TERM; do
     extra_env=(); [ "$lockmode" = mkdir ] && extra_env=(BAZEL_WRAPPER_NO_FLOCK=1)
     # EXEC: $! must be the wrapper itself; macOS bash 3.2 would otherwise leave a subshell in between.
-    EXEC=exec wrun "k$lockmode$sig" BAZEL_WRAPPER_SLOTS=1 FAKE_MODE=sleep FAKE_SLEEP=20 ${extra_env[@]+"${extra_env[@]}"} -- version >/dev/null 2>&1 &
+    EXEC="exec" wrun "k$lockmode$sig" BAZEL_WRAPPER_SLOTS=1 FAKE_MODE=sleep FAKE_SLEEP=20 ${extra_env[@]+"${extra_env[@]}"} -- version >/dev/null 2>&1 &
     wp=$!
     sleep 1
     kill -"$sig" "$wp" 2>/dev/null

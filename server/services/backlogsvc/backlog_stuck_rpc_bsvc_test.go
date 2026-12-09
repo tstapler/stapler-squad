@@ -671,9 +671,19 @@ var reasonsWithoutAutomatedRemediation = map[domain.StuckReason]bool{
 	domain.StuckReasonPlanNotApproved: true,
 	// StuckReasonOversizedScope: a deliberate park after a split; retrying triage would only re-split.
 	domain.StuckReasonOversizedScope: true,
+	// StuckReasonPRLandedHeld: a fix session would merge the default branch into the held PR.
+	domain.StuckReasonPRLandedHeld: true,
+	// StuckReasonRepeatedLoop: a deliberate park; a respawn would resume the same loop.
+	domain.StuckReasonRepeatedLoop: true,
 	// StuckReasonRepeatedNoopDispatch: retrying is exactly the loop it detects;
 	// an operator must confirm/archive the duplicate or reset the item.
 	domain.StuckReasonRepeatedNoopDispatch: true,
+	// The three epic dispatch holds (blocked_by_epic_cap, blocked_by_file_overlap,
+	// blocked_by_epic_escalation) are by-design waits that the dispatcher clears itself once the
+	// cap frees, the overlapping sibling finishes or the owner answers: nothing to retry by hand.
+	domain.StuckReasonBlockedByEpicCap:        true,
+	domain.StuckReasonBlockedByFileOverlap:    true,
+	domain.StuckReasonBlockedByEpicEscalation: true,
 	// StuckReasonReworkBlockedStale: deliberately notify + durably mark +
 	// resolve-when-recovered only (plan.md Story 2.1.1) — no automated
 	// remediation action, per requirements.md's explicit out-of-scope item C

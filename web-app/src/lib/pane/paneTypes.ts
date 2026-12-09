@@ -52,5 +52,7 @@ export type PaneAction =
   | { type: "SET_PANE_VIEW"; paneId: PaneId; viewKind: PaneViewKind }
   | { type: "SWAP_PANES";    paneId: PaneId; targetPaneId: PaneId }
   | { type: "RESET_LAYOUT" }
+  /** Re-flows the existing panes for the viewport width; keeps every pane and its session. */
+  | { type: "AUTO_LAYOUT"; viewportWidth: number }
   | { type: "RESTORE_LAYOUT"; state: PaneState }
   | { type: "SPLIT_AND_ASSIGN_SESSION"; paneId: PaneId; sessionId: string; tab: SessionDetailTab; direction?: SplitDirection };

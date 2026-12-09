@@ -710,11 +710,8 @@ proto-lint: ensure-tools ## Lint protocol buffer files
 proto-build: ensure-tools ## Build/validate protocol buffer files
 	buf build proto
 
-# buf clones this ref with plain git; a blobless CI checkout must point it at a separate clone.
-PROTO_BREAKING_AGAINST ?= .git\#branch=origin/main,subdir=proto
-
-proto-breaking: ensure-tools ## Fail on breaking proto changes versus origin/main (needs a reachable origin/main)
-	buf breaking proto --against '$(PROTO_BREAKING_AGAINST)'
+proto-breaking: ensure-tools ## Fail on breaking proto changes since the merge base with origin/main (needs a reachable origin/main)
+	go run ./tools/ci/protobreaking
 
 proto-clean: ## Clean generated protocol buffer code
 	rm -rf gen/proto/go
