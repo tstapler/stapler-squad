@@ -38,10 +38,25 @@ func runsPythonScript(sub ParsedCommand) bool {
 // guardPythonRun downgrades an AutoAllow for a Bash command that runs a python script
 // inside a shell shape the gate does not recognise.
 func guardPythonRun(payload PermissionRequestPayload, res ClassificationResult) ClassificationResult {
-	if res.Decision != AutoAllow || !strings.EqualFold(payload.ToolName, "Bash") {
+	if !strings.EqualFold(payload.ToolName, "Bash") {
 		return res
 	}
 	cmd, _ := payload.ToolInput["command"].(string)
+	if res.Decision == Escalate {
+		return hintMissingIsolatedFlag(cmd, res)
+	}
+	if res.Decision != AutoAllow {
+		return res
+	}
+	// A command mvdan cannot parse is split by text, which drops arguments; a python call
+	// hidden in it would be judged per fragment without the shell gate. Fail closed.
+	if _, err := syntax.NewParser().Parse(strings.NewReader(cmd), ""); err != nil && mentionsPython(cmd) {
+		return ClassificationResult{
+			Decision:  Escalate,
+			RiskLevel: RiskMedium,
+			Reason:    "Unparseable command containing python; escalated for manual review.",
+		}
+	}
 	runs := false
 	for _, sub := range ExtractAllCommands(cmd) {
 		if runsPythonScript(sub) {
@@ -57,6 +72,27 @@ func guardPythonRun(payload PermissionRequestPayload, res ClassificationResult) 
 			Decision:  Escalate,
 			RiskLevel: RiskMedium,
 			Reason:    "Python script run in a shell shape that is not auto-approved (" + reason + "); escalated for manual review.",
+		}
+	}
+	return res
+}
+
+var pythonWordHidden = strings.NewReplacer(`'`, "", `"`, "", `\\`, "", "$", "", "{", "", "}", "", "`", "")
+
+// mentionsPython reports whether text may name a python interpreter, ignoring quoting
+// and expansion punctuation that could split or hide the word.
+func mentionsPython(cmd string) bool {
+	t := strings.ToLower(pythonWordHidden.Replace(cmd))
+	return strings.Contains(t, "python") || strings.Contains(t, "pypy")
+}
+
+// hintMissingIsolatedFlag tells the user why a script that passed the analyzer still
+// escalated when the only problem is a missing -I.
+func hintMissingIsolatedFlag(cmd string, res ClassificationResult) ClassificationResult {
+	for _, sub := range ExtractAllCommands(cmd) {
+		if runsPythonScript(sub) && !pythonCommandSafe(sub, true) && pythonCommandSafe(sub, false) {
+			res.Reason += " Python is not run in isolated mode: add -I (isolated mode) to auto-approve."
+			return res
 		}
 	}
 	return res

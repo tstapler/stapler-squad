@@ -13,7 +13,7 @@ func shellSingleQuote(s string) string {
 // pythonForms renders a script body as the two auto-allowable invocations.
 func pythonForms(body string) map[string]string {
 	return map[string]string{
-		"-c":    "python3 -c " + shellSingleQuote(body),
+		"-c":    "python3 -I -c " + shellSingleQuote(body),
 		"stdin": "python3 -I - <<'PYEOF'\n" + body + "\nPYEOF",
 	}
 }
@@ -287,10 +287,11 @@ func TestClassify_should_AutoAllowPython_When_SafeFlagsPrecedeLiteralScript(t *t
 	c := NewRuleBasedClassifier()
 	cmds := []string{
 		`python3 -I -c "import json; print(json.dumps(1))"`,
-		`python3 -c 'import json; print(json.dumps("it'\''s"))'`,
-		`python3 -c "import json; print(json.dumps(\"q\"))"`,
-		`python3 -c "import json; print(1)" 2>&1`,
-		`python3 -c "import json; print(1)" 2>/dev/null`,
+		`python3 -I -c 'import json; print(json.dumps("it'\''s"))'`,
+		`python3 -I -c "import json; print(json.dumps(\"q\"))"`,
+		`python3 -I -c "import json; print(1)" 2>&1`,
+		`python3 -I -c "import json; print(1)" 2>/dev/null`,
+		`python3 -I -u -c "import json; print(1)"`,
 	}
 	for _, cmd := range cmds {
 		t.Run(cmd, func(t *testing.T) {

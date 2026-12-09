@@ -113,7 +113,11 @@ func hasEncodingCookie(src string) bool {
 // pythonCommandIsSafe resolves the script a python invocation will run (the literal
 // -c argument, or the literal heredoc body for `python -`) and analyzes it. It requires
 // at least one import, as the rule always has, so bare builtin snippets still escalate.
-func pythonCommandIsSafe(pc ParsedCommand) bool {
+func pythonCommandIsSafe(pc ParsedCommand) bool { return pythonCommandSafe(pc, true) }
+
+// pythonCommandSafe is pythonCommandIsSafe with the -I requirement optional, so a caller
+// can tell "unsafe script" from "safe script missing -I" for the escalation hint.
+func pythonCommandSafe(pc ParsedCommand, requireI bool) bool {
 	if pc.HasEnvAssign || len(pc.FileRedirects) > 0 {
 		return false
 	}
@@ -121,13 +125,14 @@ func pythonCommandIsSafe(pc ParsedCommand) bool {
 	switch detectPythonMode(pc.Program, pc.Args) {
 	case "inline", "inline-multiline":
 		var ok bool
-		if src, ok = inlinePythonSource(pc); !ok {
+		if src, ok = inlinePythonSource(pc); !ok || (requireI && !inlineHasIsolatedFlag(pc)) {
 			return false
 		}
 	case "stdin":
-		// -I is required: isolated mode drops the script directory/cwd and PYTHON*
-		// variables from the import path, so a planted json.py or PYTHONPATH cannot run.
-		if !pythonStdinArgsSafe(pc.Args) || !slices.Contains(pc.Args, "-I") {
+		// -I is required (also for -c): isolated mode drops the script directory/cwd and
+		// PYTHON* variables from the import path, so a planted json.py or PYTHONPATH
+		// cannot run. Combined spellings such as -Iu are not accepted; use a separate -I.
+		if !pythonStdinArgsSafe(pc.Args) || (requireI && !slices.Contains(pc.Args, "-I")) {
 			return false
 		}
 		src = pc.Stdin
@@ -136,6 +141,20 @@ func pythonCommandIsSafe(pc ParsedCommand) bool {
 	}
 	res := analyzePython(src)
 	return res.safe && res.imports > 0
+}
+
+// inlineHasIsolatedFlag reports whether a standalone -I precedes -c (after -c it is an
+// argument of the script, not an interpreter flag).
+func inlineHasIsolatedFlag(pc ParsedCommand) bool {
+	for _, a := range pc.Args {
+		switch a {
+		case "-I":
+			return true
+		case "-c":
+			return false
+		}
+	}
+	return false
 }
 
 // inlinePythonSource returns the shell-resolved -c argument. Only the safe interpreter

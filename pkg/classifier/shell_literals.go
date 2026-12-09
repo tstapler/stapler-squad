@@ -1,6 +1,7 @@
 package classifier
 
 import (
+	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -134,11 +135,16 @@ func unescapeShellLit(v string, inDouble bool) string {
 // redirectTouchesFile reports whether a redirect opens a file other than /dev/null.
 func redirectTouchesFile(op syntax.RedirOperator, target string) bool {
 	switch op {
-	case syntax.DplOut, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+	case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
 		return false
+	case syntax.DplOut, syntax.DplIn:
+		// `>&2` and `<&-` duplicate or close a descriptor; `>&out.txt` writes a file.
+		return !fdDupTarget.MatchString(target)
 	}
 	return target != "/dev/null"
 }
+
+var fdDupTarget = regexp.MustCompile(`^([0-9]+-?|-)$`)
 
 // groupFileRedirects maps every command inside a redirected group (a subshell, brace
 // group, loop or conditional) to the file redirects of that group, since the shell

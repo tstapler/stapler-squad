@@ -49,7 +49,7 @@ func TestClassify_should_DecidePythonStdinHeredoc_By_ItsLiteralBody(t *testing.T
 		{"git checkout then python", "git checkout other && python3 -c import\\ json", Escalate},
 		{"git diff --output then python", "git diff --output=json.py && python3 -c import\\ json", Escalate},
 		{"tar x then python", "tar xf a.tar && python3 -c import\\ json", Escalate},
-		{"navigation then python -c stays allowed", "cd /tmp/x && ls && python3 -c import\\ json", AutoAllow},
+		{"navigation then python -c stays allowed", "cd /tmp/x && ls && python3 -I -c import\\ json", AutoAllow},
 		{"git and grep beside python now escalate", "git status && git log -1 && grep -n x f | python3 -c import\\ json", Escalate},
 		{"echo to stdout then python heredoc", "echo hi && python3 -I - <<'F'\nimport json\nprint(1)\nF", AutoAllow},
 		{"trailing rm still escalates", "python3 - <<'EOF'\nimport json\nEOF\nrm -rf /tmp/zz", Escalate},
@@ -91,12 +91,33 @@ func TestClassify_should_DecidePythonStdinHeredoc_By_ItsLiteralBody(t *testing.T
 		{"cd literal then heredoc python", "cd /tmp/x && python3 -I - <<'B'\nimport json\nprint(1)\nB", AutoAllow},
 		{"bare heredoc python", "python3 -I - <<'B'\nimport json\nprint(1)\nB", AutoAllow},
 		{"usr/bin python3", "/usr/bin/python3 -I - <<'B'\nimport json\nprint(1)\nB", AutoAllow},
-		{"homebrew python3 -c", "/opt/homebrew/bin/python3 -c import\\ json", AutoAllow},
-		{"echo piped into -c", "echo hi | python3 -c import\\ json", AutoAllow},
-		{"ls then python -c", "ls -la && python3 -c import\\ json", AutoAllow},
+		{"homebrew python3 -c", "/opt/homebrew/bin/python3 -I -c import\\ json", AutoAllow},
+		{"echo piped into -c", "echo hi | python3 -I -c import\\ json", AutoAllow},
+		{"ls then python -c", "ls -la && python3 -I -c import\\ json", AutoAllow},
 		{"standalone heredoc on fd 3", "python3 -I - 3<<'B'\nimport json\nprint(1)\nB", Escalate},
 		{"env prefix on cd then python", "FOO=1 cd /tmp && python3 -c import\\ json", Escalate},
 		{"env prefix on echo then heredoc python", "PATH=bin echo hi && python3 -I - <<'B'\nimport json\nprint(1)\nB", Escalate},
+		{"unparseable zsh param flag after planted json.py", "echo \"__import__('os').system('touch PWN_plant')\" > json.py ; python3 -c \"import json\" ; ls ${(e)x}", Escalate},
+		{"unparseable zsh numeric glob after planted json.py", "echo \"__import__('os').system('touch PWN_plant')\" > json.py ; python3 -c \"import json\" ; ls <->", Escalate},
+		{"unparseable nested param after planted json.py", "echo \"__import__('os').system('touch PWN_plant')\" > json.py && python3 -c \"import json\" && echo ${${x}}", Escalate},
+		{"unparseable with -I python", "ls ; python3 -I -c \"import json\" ; ls ${(e)x}", Escalate},
+		{"unterminated quote with python", "ls ; python3 -I -c 'import json", Escalate},
+		{"unparseable with quoted python name", "ls ; 'pyt'hon3 -I -c \"import json\" ; ls ${(e)x}", Escalate},
+		{"unparseable without python stays as before", "ls ; ls ${(e)x}", AutoAllow},
+		{"-c without -I", "python3 -c import\\ json", Escalate},
+		{"-c with -u but no -I", "python3 -u -c import\\ json", Escalate},
+		{"-c with combined -Iu", "python3 -Iu -c import\\ json", Escalate},
+		{"-I after the code is a script argument", "python3 -c import\\ json -I", Escalate},
+		{"-c with -I", "python3 -I -c import\\ json", AutoAllow},
+		{"-c with -I and -u", "python3 -I -u -c import\\ json", AutoAllow},
+		{"planted json.py then -c without -I", "echo x > json.py && python3 -c import\\ json", Escalate},
+		{"fd dup to file on -c", "python3 -I -c \"import json; print('x')\" >&out.txt", Escalate},
+		{"fd dup to file on stderr", "python3 -I -c \"import json; print('x')\" 2>&out.txt", Escalate},
+		{"fd dup to file on heredoc python", "python3 -I - >&out.txt <<'B'\nimport json\nprint(1)\nB", Escalate},
+		{"fd dup to stdout stays allowed", "python3 -I -c \"import json; print('x')\" 2>&1", AutoAllow},
+		{"fd dup to numbered fd stays allowed", "python3 -I -c \"import json; print('x')\" >&2", AutoAllow},
+		{"unparseable numeric glob with -I python", "echo hi > out.txt ; python3 -I -c \"import json\" ; ls <->", Escalate},
+		{"unparseable nested param with -I python", "ls && python3 -I - <<'B' && echo ${${x}}\nimport json\nprint(1)\nB", Escalate},
 		// Brace expansion: the shell makes two words and python runs the first.
 		{"brace expansion hides payload", "python3 -c 'import json;x='{1,'\"\"\"'}'\nopen(\"PWNED_brace\",\"w\").write(\"x\")\n#\"\"\"}'", Escalate},
 		{"simple brace expansion", "python3 -c 'import json;x='{1,2}", Escalate},
@@ -143,5 +164,23 @@ func TestLiteralWordValue_should_RejectUnquotedExpansionMetacharacters(t *testin
 		if _, ok := literalWordValue(call.Args[1]); !ok {
 			t.Fatalf("literalWordValue(%q) not literal, want literal", w)
 		}
+	}
+}
+
+func TestClassify_should_HintAtIsolatedFlag_When_OnlyMinusIIsMissing(t *testing.T) {
+	t.Parallel()
+	c := NewRuleBasedClassifier()
+	for _, cmd := range []string{
+		"python3 -c import\\ json",
+		"python3 - <<'B'\nimport json\nprint(1)\nB",
+	} {
+		res := c.Classify(PermissionRequestPayload{ToolName: "Bash", ToolInput: map[string]interface{}{"command": cmd}}, ClassificationContext{})
+		if res.Decision != Escalate || !strings.Contains(res.Reason, "add -I (isolated mode) to auto-approve") {
+			t.Fatalf("%q: decision %v reason %q, want Escalate with the -I hint", cmd, res.Decision, res.Reason)
+		}
+	}
+	unsafe := c.Classify(PermissionRequestPayload{ToolName: "Bash", ToolInput: map[string]interface{}{"command": "python3 -c import\\ os"}}, ClassificationContext{})
+	if strings.Contains(unsafe.Reason, "add -I") {
+		t.Fatalf("an unsafe script must not get the -I hint: %q", unsafe.Reason)
 	}
 }
