@@ -29,18 +29,18 @@ test.describe('multi-window cross-tab (REQ-10)', () => {
       localStorage.setItem('stapler-squad:onboarded', 'true');
     });
 
-    // Page 1: a fresh app load creates a single default window ("Window 1").
+    // Page 1: a fresh app load creates a single default window ("Workspace 1").
     await page.goto('/');
     const stripA = new WindowTabStripPage(page);
     await stripA.waitForLoaded();
-    await expect(stripA.getTab('Window 1')).toBeVisible();
+    await expect(stripA.getTab('Workspace 1')).toBeVisible();
     const idA = WindowTabStripPage.windowIdFromUrl(page.url());
     expect(idA).toBeTruthy();
 
     // Create a second window (win-B) — page.tsx wires "+" to switchToWindow(createWindow()).
     await stripA.createWindow();
     await expect(stripA.tabs).toHaveCount(2);
-    await expect(stripA.getActiveTab()).toHaveAttribute('title', 'Window 2');
+    await expect(stripA.getActiveTab()).toHaveAttribute('title', 'Workspace 2');
     const idB = WindowTabStripPage.windowIdFromUrl(page.url());
     expect(idB).toBeTruthy();
     expect(idB).not.toBe(idA);
@@ -58,16 +58,16 @@ test.describe('multi-window cross-tab (REQ-10)', () => {
     await stripB.waitForLoaded();
 
     // Given: page 1 shows win-B active (from creating it above), page 2 independently shows win-A active.
-    await expect(stripA.getActiveTab()).toHaveAttribute('title', 'Window 2');
-    await expect(stripB.getActiveTab()).toHaveAttribute('title', 'Window 1');
+    await expect(stripA.getActiveTab()).toHaveAttribute('title', 'Workspace 2');
+    await expect(stripB.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
 
     // When: page 1 switches to win-A via its own tab strip.
-    await stripA.switchToTab('Window 1');
-    await expect(stripA.getActiveTab()).toHaveAttribute('title', 'Window 1');
+    await stripA.switchToTab('Workspace 1');
+    await expect(stripA.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
 
     // Then: page 2 is unaffected — still independently on win-A, its URL param unchanged,
     // despite sharing localStorage with page 1's navigation.
-    await expect(stripB.getActiveTab()).toHaveAttribute('title', 'Window 1');
+    await expect(stripB.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
     expect(WindowTabStripPage.windowIdFromUrl(page2.url())).toBe(idA);
 
     await page2.close();
@@ -86,7 +86,7 @@ test.describe('multi-window cross-tab (REQ-10)', () => {
     await page.goto('/');
     const stripA = new WindowTabStripPage(page);
     await stripA.waitForLoaded();
-    await expect(stripA.getTab('Window 1')).toBeVisible();
+    await expect(stripA.getTab('Workspace 1')).toBeVisible();
     await stripA.createWindow();
     await expect(stripA.tabs).toHaveCount(2);
     await stripA.waitForPersistedWindowCount(2);
@@ -97,16 +97,16 @@ test.describe('multi-window cross-tab (REQ-10)', () => {
     await page2.goto('/');
     await stripB.waitForLoaded();
     await expect(stripB.tabs).toHaveCount(2);
-    await expect(stripB.getTab('Window 1')).toBeVisible();
+    await expect(stripB.getTab('Workspace 1')).toBeVisible();
 
-    // When: page 1 renames "Window 1" to "Renamed" in place.
-    await stripA.renameTab('Window 1', 'Renamed');
+    // When: page 1 renames "Workspace 1" to "Renamed" in place.
+    await stripA.renameTab('Workspace 1', 'Renamed');
     await expect(stripA.getTab('Renamed')).toBeVisible();
 
     // Then: page 2's tab strip live-updates the label via the storage event listener —
     // no page2.reload() anywhere in this test.
     await expect(stripB.getTab('Renamed')).toBeVisible();
-    await expect(stripB.getTab('Window 1')).toHaveCount(0);
+    await expect(stripB.getTab('Workspace 1')).toHaveCount(0);
 
     await page2.close();
   });
@@ -117,7 +117,7 @@ test.describe('multi-window cross-tab (REQ-10)', () => {
       localStorage.setItem('stapler-squad:onboarded', 'true');
     });
 
-    // Page 1: create Window 2 and build a non-trivial layout inside it (a
+    // Page 1: create Workspace 2 and build a non-trivial layout inside it (a
     // vertical split), so "identical window" means more than just the
     // default 2-leaf (session-list/session-detail) state every fresh window
     // starts in — see initialPaneState() in paneUtils.ts.
@@ -125,7 +125,7 @@ test.describe('multi-window cross-tab (REQ-10)', () => {
     const stripA = new WindowTabStripPage(page);
     await stripA.waitForLoaded();
     await stripA.createWindow();
-    await expect(stripA.getActiveTab()).toHaveAttribute('title', 'Window 2');
+    await expect(stripA.getActiveTab()).toHaveAttribute('title', 'Workspace 2');
     const windowId = WindowTabStripPage.windowIdFromUrl(page.url());
     expect(windowId).toBeTruthy();
 
@@ -149,7 +149,7 @@ test.describe('multi-window cross-tab (REQ-10)', () => {
     // (still on `?window=<windowId>`), and its pane tree is byte-for-byte the
     // same set of panes as page 1's — same splits, same pane identities.
     expect(WindowTabStripPage.windowIdFromUrl(page2.url())).toBe(windowId);
-    await expect(stripB.getActiveTab()).toHaveAttribute('title', 'Window 2');
+    await expect(stripB.getActiveTab()).toHaveAttribute('title', 'Workspace 2');
     await expect(stripB.paneLeaves).toHaveCount(3);
     expect(await stripB.getPaneLeafIds()).toEqual(paneIdsBefore);
 

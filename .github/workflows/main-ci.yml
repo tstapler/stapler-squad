@@ -71,7 +71,7 @@ jobs:
       GIT_COMMITTER_NAME: stapler-squad-ci
       GIT_COMMITTER_EMAIL: ci@stapler-squad.invalid
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
       - name: Runner utilization sampler
@@ -88,7 +88,7 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.prepare.outputs.artifact-name }}
 
@@ -147,7 +147,7 @@ jobs:
             echo "::error::CI-BUDGET-EXCEEDED: 'test-tmux' exceeded its 17m budget"; echo "CI-BUDGET-EXCEEDED: 'test-tmux' exceeded its 17m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
       - name: Upload tmux-group coverage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-tmux
           path: coverage.tmux.out
@@ -173,7 +173,7 @@ jobs:
       GIT_COMMITTER_NAME: stapler-squad-ci
       GIT_COMMITTER_EMAIL: ci@stapler-squad.invalid
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
       - name: Runner utilization sampler
@@ -192,7 +192,7 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.prepare.outputs.artifact-name }}
 
@@ -240,7 +240,7 @@ jobs:
             echo "::error::CI-BUDGET-EXCEEDED: 'test-rest' exceeded its 30m budget"; echo "CI-BUDGET-EXCEEDED: 'test-rest' exceeded its 30m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
       - name: Upload rest-group coverage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-rest
           path: coverage.rest.out
@@ -280,7 +280,7 @@ jobs:
     needs: [ prepare, test-tmux, test-rest ]
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
       - name: Runner utilization sampler
@@ -292,17 +292,17 @@ jobs:
           go-version-file: 'go.mod'
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.prepare.outputs.artifact-name }}
 
       - name: Download tmux-group coverage
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: coverage-tmux
 
       - name: Download rest-group coverage
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: coverage-rest
 
@@ -356,7 +356,7 @@ jobs:
           - { goos: windows, goarch: amd64 }
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
 
@@ -366,7 +366,7 @@ jobs:
           go-version-file: 'go.mod'
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.prepare.outputs.artifact-name }}
 
@@ -388,7 +388,7 @@ jobs:
           ./scripts/otel-auto-build.sh go build -v -ldflags "-X main.version=${VERSION}" -o build/${{ matrix.goos }}_${{ matrix.goarch }}/$BINARY_NAME .
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stapler-squad-${{ matrix.goos }}-${{ matrix.goarch }}
           path: build/${{ matrix.goos }}_${{ matrix.goarch }}/*

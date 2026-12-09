@@ -2,6 +2,7 @@ package capacity
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -44,7 +45,13 @@ type CapacityMonitor struct {
 	roleCache          map[string]string                 // session UUID -> backlog role (hits only)
 	handledOnce        map[string]bool                   // "<kind>:<session UUID>" one-shot guardrail actions
 	spendRateAlertedAt map[string]time.Time              // session UUID -> last spend-rate alert (cooldown)
+	notConfigured      map[string]time.Time              // provider -> next credential recheck time
+	resetGen           uint64                            // bumped by ResetNotConfigured; stale polls must not re-mark
 }
+
+// notConfiguredRecheckInterval is how long a provider with no credential is
+// left unpolled before the lookup is retried.
+const notConfiguredRecheckInterval = 10 * time.Minute
 
 // SessionRoleResolver returns the backlog session role ("triage", "work", ...)
 // of the session with the given UUID, or "" if it isn't backlog-linked.
@@ -124,6 +131,7 @@ func NewCapacityMonitor(p CapacityMonitorParams) *CapacityMonitor {
 		roleCache:          make(map[string]string),
 		handledOnce:        make(map[string]bool),
 		spendRateAlertedAt: make(map[string]time.Time),
+		notConfigured:      make(map[string]time.Time),
 		current:            make(map[string]credkit.ProviderLimits),
 		sessionLimits:      make(map[string]credkit.ProviderLimits),
 		lastWarningTime:    make(map[string]time.Time),
@@ -155,6 +163,25 @@ func (m *CapacityMonitor) ProviderLimits(provider string) (credkit.ProviderLimit
 	defer m.mu.RUnlock()
 	client, ok := m.clients[provider]
 	return m.current[provider], client, ok
+}
+
+// IsNotConfigured reports whether provider was last found to have no credential.
+func (m *CapacityMonitor) IsNotConfigured(provider string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	_, ok := m.notConfigured[provider]
+	return ok
+}
+
+// ResetNotConfigured makes the next poll retry the credential lookup for every
+// provider; call it when config or credentials change.
+func (m *CapacityMonitor) ResetNotConfigured() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resetGen++
+	for name := range m.notConfigured {
+		m.notConfigured[name] = time.Time{}
+	}
 }
 
 func (m *CapacityMonitor) RegisterClient(name string, client credkit.ProviderLimitsClient) {
@@ -197,6 +224,7 @@ func (m *CapacityMonitor) UpdateFromResponseHeaders(provider string, headers htt
 	cur := m.current[provider]
 	updated := client.UpdateFromResponseHeaders(headers, cur)
 	m.current[provider] = updated
+	delete(m.notConfigured, provider) // live response headers prove the credential works
 }
 
 func (m *CapacityMonitor) poll(ctx context.Context) {
@@ -210,7 +238,13 @@ func (m *CapacityMonitor) poll(ctx context.Context) {
 	for name, client := range clientsCopy {
 		m.mu.Lock()
 		cur := m.current[name]
+		retryAt, skipped := m.notConfigured[name]
+		gen := m.resetGen
 		m.mu.Unlock()
+
+		if skipped && m.now().Before(retryAt) {
+			continue
+		}
 
 		// Optimize Anthropic polling: don't make probe calls if we recently got response headers.
 		if name == "anthropic" && !cur.FetchedAt.IsZero() && time.Since(cur.FetchedAt) < time.Duration(m.config.PollIntervalSeconds)*time.Second {
@@ -218,6 +252,17 @@ func (m *CapacityMonitor) poll(ctx context.Context) {
 		}
 
 		limits, err := client.QueryLimits(ctx)
+		if errors.Is(err, credkit.ErrNoCredential) {
+			m.mu.Lock()
+			if m.resetGen == gen { // a config save mid-query means this answer may be stale
+				m.notConfigured[name] = m.now().Add(notConfiguredRecheckInterval)
+			}
+			m.mu.Unlock()
+			if !skipped {
+				log.Info("CapacityMonitor: provider not configured, skipping until a credential appears", "provider", name)
+			}
+			continue
+		}
 		if err != nil {
 			log.Warn("CapacityMonitor: failed to poll limits", "provider", name, "err", err)
 			continue
@@ -225,7 +270,11 @@ func (m *CapacityMonitor) poll(ctx context.Context) {
 
 		m.mu.Lock()
 		m.current[name] = limits
+		delete(m.notConfigured, name)
 		m.mu.Unlock()
+		if skipped {
+			log.Info("CapacityMonitor: provider credential found", "provider", name)
+		}
 	}
 
 	m.evaluate(ctx)

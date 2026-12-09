@@ -21,6 +21,10 @@ const (
 	// detector and the health checker, which restart a session without a driver stop.
 	StopReasonStaleWork StopReason = "stale_work"
 	StopReasonDeadPane  StopReason = "dead_pane"
+	// StopReasonLoopDetected: the driver tripped the stuck-loop detector a second
+	// time after its changed-approach steer and parked itself. Not a stall to
+	// recover: the orchestration service records StuckReasonRepeatedLoop instead.
+	StopReasonLoopDetected StopReason = "loop_detected"
 )
 
 // AllStopReasons lists every defined StopReason (not the empty legacy value).
@@ -39,6 +43,7 @@ var AllStopReasons = []StopReason{
 	StopReasonPanic,
 	StopReasonStaleWork,
 	StopReasonDeadPane,
+	StopReasonLoopDetected,
 }
 
 // OutcomeClass is the three-way split callers branch on, instead of a bare
@@ -228,6 +233,8 @@ func DecideStallAction(in StallDecisionInput) StallAction {
 	case in.Archived: // row 2
 		return StallActionNone
 	case in.RetryPending: // row 3
+		return StallActionNone
+	case in.Reason == StopReasonLoopDetected: // parked on purpose; respawning would resume the loop
 		return StallActionNone
 	case in.Reason == StopReasonMaxTurns || in.Reason == StopReasonPanic: // row 4
 		return StallActionRespawn

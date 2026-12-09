@@ -54,6 +54,7 @@ var pinnedCallers = map[string]callerRow{
 	"server/services/sessionstream:TerminalService.WriteToSession":                  {kind: kindUI, acquires: true, reason: "UI raw input; refused for a hidden target (Story 5.2); also its own acquirer"},
 	"session/detection/ratelimit:Manager.sendRecoveryInput":                         {kind: kindReceiverViaWrapper, reason: "the lease is taken by the claudectl accessor wrapper (via Instance.WriteRateLimitRecovery) that implements SessionAccessor, so this call is lease-held by construction"},
 	"session/writelease:AssertLeaseFree":                                            {kind: kindAcquirer, reason: "test helper in a non-test file: takes and releases the lease to assert none leaked"},
+	"session/autonomous:AutonomousDriver.steerLoop":                                 {kind: kindAcquirer, reason: "automated writer: one lease for the once-per-session loop-detection steer prompt, fixed text"},
 	"session/autonomous:AutonomousDriver.run":                                       {kind: kindAcquirer, reason: "automated writer: takes the lease once per turn"},
 	"session/instance:Instance.AcquireTerminalWriteLease":                           {kind: kindAcquirer, reason: "delegator to writelease.Slot.Acquire; the bounded-wait way to mint a session lease"},
 	"session/instance:Instance.TryTerminalWriteLease":                               {kind: kindAcquirer, reason: "delegator to writelease.Slot.Try; the no-wait way to mint a session lease"},
