@@ -10,6 +10,7 @@ go_library(
         "history_detector.go",
         "history_fork.go",
         "stale_resume_detector.go",
+        "tool_use_blocks.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/session/claudeproc",
     visibility = ["//visibility:public"],
@@ -36,6 +37,7 @@ go_test(
         "history_fork_test.go",
         "main_test.go",
         "stale_resume_detector_test.go",
+        "tool_use_blocks_test.go",
     ],
     embed = [":claudeproc"],
     deps = [

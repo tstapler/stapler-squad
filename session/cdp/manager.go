@@ -134,8 +134,11 @@ type cdpStreamManager struct {
 	managerCtx context.Context
 	cancelCtx  context.CancelFunc
 
-	// loopRunning is true while runLoop's goroutine is alive; guards Retry.
-	loopRunning atomic.Bool
+	// loopAlive/loopGen (guarded by mu) track the live runLoop goroutine. Give-up
+	// sets Unavailable and clears loopAlive in one critical section, so Retry
+	// seeing Unavailable implies no loop is running.
+	loopAlive bool
+	loopGen   uint64
 	// wait overrides the Chrome-detect timings; zero fields use defaults (tests only).
 	wait chromeWaitTiming
 
@@ -166,6 +169,47 @@ func (m *cdpStreamManager) setState(s CDPState) {
 				cb(s)
 			}
 		}()
+	}
+}
+
+// closeConn closes and forgets the active CDP connection, if any.
+func (m *cdpStreamManager) closeConn() {
+	m.cdpConnMu.Lock()
+	defer m.cdpConnMu.Unlock()
+	if m.cdpConn != nil {
+		_ = m.cdpConn.Close()
+		m.cdpConn = nil
+	}
+}
+
+// clearConn forgets conn only if it is still the active one, so a superseded
+// loop exiting late cannot null its successor's connection.
+func (m *cdpStreamManager) clearConn(conn *websocket.Conn) {
+	m.cdpConnMu.Lock()
+	defer m.cdpConnMu.Unlock()
+	if m.cdpConn == conn {
+		m.cdpConn = nil
+	}
+}
+
+// registerConn publishes conn as the active connection unless ctx was already
+// cancelled; checked under cdpConnMu so a superseded loop cannot install a
+// connection after Start/Stop closed the previous one.
+func (m *cdpStreamManager) registerConn(ctx context.Context, conn *websocket.Conn) bool {
+	m.cdpConnMu.Lock()
+	defer m.cdpConnMu.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
+	m.cdpConn = conn
+	return true
+}
+
+// setStateIfLive is setState unless ctx is cancelled, so a loop that lost the
+// race with Stop cannot overwrite Stop's Unavailable state. Must hold m.mu.
+func (m *cdpStreamManager) setStateIfLive(ctx context.Context, s CDPState) {
+	if ctx.Err() == nil {
+		m.setState(s)
 	}
 }
 
@@ -273,45 +317,50 @@ func (m *cdpStreamManager) Start(ctx context.Context) error {
 
 	managerCtx, cancel := context.WithCancel(ctx)
 	m.mu.Lock()
+	if m.cancelCtx != nil {
+		m.cancelCtx() // a second Start must not leak or run alongside the first loop
+		m.closeConn()
+	}
 	m.managerCtx = managerCtx
 	m.cancelCtx = cancel
 	m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
-	m.mu.Unlock()
-
 	m.launchLoop(managerCtx, port)
+	m.mu.Unlock()
 	return nil
 }
 
-// launchLoop starts runLoop unless one is already alive.
-func (m *cdpStreamManager) launchLoop(ctx context.Context, port int) bool {
-	if !m.loopRunning.CompareAndSwap(false, true) {
-		return false
-	}
+// launchLoop starts a runLoop goroutine for ctx, superseding any older one
+// (whose ctx is already cancelled). Must be called with m.mu held.
+func (m *cdpStreamManager) launchLoop(ctx context.Context, port int) {
+	m.loopGen++
+	gen := m.loopGen
+	m.loopAlive = true
 	go func() {
-		defer m.loopRunning.Store(false)
+		defer func() {
+			m.mu.Lock()
+			if m.loopGen == gen {
+				m.loopAlive = false
+			}
+			m.mu.Unlock()
+		}()
 		m.runLoop(ctx, port)
 	}()
-	return true
 }
 
-// Retry restarts Chrome detection after a give-up. No-op if the loop is alive
-// or the manager was never started / has been stopped.
+// Retry restarts Chrome detection after a give-up (state Unavailable). It is a
+// no-op in any other state, and errors if the manager was never started or was stopped.
 func (m *cdpStreamManager) Retry() error {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	ctx, port := m.managerCtx, m.state.Port
 	if ctx == nil || ctx.Err() != nil || port == 0 {
-		m.mu.Unlock()
 		return fmt.Errorf("cdp: not started")
 	}
-	if m.state.Status != CDPStatusUnavailable {
-		m.mu.Unlock()
+	if m.state.Status != CDPStatusUnavailable || m.loopAlive {
 		return nil
 	}
 	m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
-	m.mu.Unlock()
-	if !m.launchLoop(ctx, port) {
-		return nil
-	}
+	m.launchLoop(ctx, port)
 	log.Info("cdp: manual retry requested", "port", port, "session", m.cfg.SessionID)
 	return nil
 }
@@ -331,12 +380,7 @@ func (m *cdpStreamManager) Stop() {
 	}
 
 	// Close CDP WebSocket if open.
-	m.cdpConnMu.Lock()
-	if m.cdpConn != nil {
-		_ = m.cdpConn.Close()
-		m.cdpConn = nil
-	}
-	m.cdpConnMu.Unlock()
+	m.closeConn()
 
 	// Remove wrapper scripts directory.
 	if wrapperDir != "" {
@@ -414,13 +458,16 @@ func (m *cdpStreamManager) runLoop(ctx context.Context, port int) {
 				log.Warn("cdp: Chrome not detected, giving up; browser view unavailable until retried",
 					"port", port, "attempts", failures, "session", m.cfg.SessionID)
 				m.mu.Lock()
-				m.setState(CDPState{Status: CDPStatusUnavailable, Port: port})
+				if ctx.Err() == nil {
+					m.setState(CDPState{Status: CDPStatusUnavailable, Port: port})
+					m.loopAlive = false
+				}
 				m.mu.Unlock()
 				return
 			}
 			m.mu.Lock()
 			firstMiss := m.state.Status != CDPStatusNoBrowser
-			m.setState(CDPState{Status: CDPStatusNoBrowser, Port: port})
+			m.setStateIfLive(ctx, CDPState{Status: CDPStatusNoBrowser, Port: port})
 			m.mu.Unlock()
 			if firstMiss {
 				log.Warn("cdp: Chrome not detected within timeout, will keep retrying with backoff",
@@ -447,7 +494,7 @@ func (m *cdpStreamManager) runLoop(ctx context.Context, port int) {
 				"session", m.cfg.SessionID,
 			)
 			m.mu.Lock()
-			m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
+			m.setStateIfLive(ctx, CDPState{Status: CDPStatusWaiting, Port: port})
 			m.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -458,11 +505,9 @@ func (m *cdpStreamManager) runLoop(ctx context.Context, port int) {
 		}
 
 		err = m.runScreencast(ctx, pageURL, port)
-		if ctx.Err() == nil {
-			m.mu.Lock()
-			m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
-			m.mu.Unlock()
-		}
+		m.mu.Lock()
+		m.setStateIfLive(ctx, CDPState{Status: CDPStatusWaiting, Port: port})
+		m.mu.Unlock()
 		if err != nil {
 			select {
 			case <-ctx.Done():
@@ -575,23 +620,17 @@ func (m *cdpStreamManager) runScreencast(ctx context.Context, wsURL string, port
 	}
 	defer conn.Close()
 
-	m.cdpConnMu.Lock()
-	m.cdpConn = conn
-	m.cdpConnMu.Unlock()
-	defer func() {
-		m.cdpConnMu.Lock()
-		if m.cdpConn == conn {
-			m.cdpConn = nil
-		}
-		m.cdpConnMu.Unlock()
-	}()
+	if !m.registerConn(ctx, conn) {
+		return ctx.Err()
+	}
+	defer m.clearConn(conn)
 
 	// Not Streaming until a frame arrives; a reconnect must not keep a stale Streaming or frame.
 	m.frameMu.Lock()
 	m.latestFrame = nil
 	m.frameMu.Unlock()
 	m.mu.Lock()
-	m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
+	m.setStateIfLive(ctx, CDPState{Status: CDPStatusWaiting, Port: port})
 	m.mu.Unlock()
 
 	// Enable Page domain.
@@ -667,7 +706,7 @@ func (m *cdpStreamManager) readLoop(ctx context.Context, conn *websocket.Conn) e
 
 		switch msg.Method {
 		case "Page.screencastFrame":
-			m.handleScreencastFrame(conn, msg.Params)
+			m.handleScreencastFrame(ctx, conn, msg.Params)
 		default:
 			// Ignore other events.
 		}
@@ -681,7 +720,7 @@ type screencastFrameParams struct {
 }
 
 // handleScreencastFrame decodes a screencast frame and stores it.
-func (m *cdpStreamManager) handleScreencastFrame(conn *websocket.Conn, params json.RawMessage) {
+func (m *cdpStreamManager) handleScreencastFrame(ctx context.Context, conn *websocket.Conn, params json.RawMessage) {
 	var fp screencastFrameParams
 	if err := json.Unmarshal(params, &fp); err != nil {
 		log.Debug("cdp: failed to parse screencastFrame params", "err", err)
@@ -702,7 +741,7 @@ func (m *cdpStreamManager) handleScreencastFrame(conn *websocket.Conn, params js
 	// Streaming means frames are actually flowing, not just that Chrome answered.
 	m.mu.Lock()
 	if m.state.Status != CDPStatusStreaming {
-		m.setState(CDPState{Status: CDPStatusStreaming, Port: m.state.Port})
+		m.setStateIfLive(ctx, CDPState{Status: CDPStatusStreaming, Port: m.state.Port})
 	}
 	m.mu.Unlock()
 

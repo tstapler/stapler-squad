@@ -470,6 +470,21 @@ func (n stopAfterNudge) NudgeStalledSession(ctx context.Context, inst *instance.
 	return err
 }
 
+// A driver that parked itself on a repeated-action loop leaves a notified
+// repeated_action_loop row, and neither nudges nor respawns (either would resume the loop).
+func TestStallRecovery_LoopDetectedParksWithRepeatedLoopRowAndNoRecovery(t *testing.T) {
+	f := newStallNudgeFixture(t, "loop-park", domain.BacklogStatusInProgress, true, true)
+
+	f.complete(stallIn(domain.ObservedIdlePrompt, domain.StopReasonLoopDetected))
+
+	row := f.openStuckRow(t)
+	assert.Equal(t, domain.StuckReasonRepeatedLoop, row.Reason)
+	assert.NotNil(t, row.NotifiedAt, "the owner notification dedup is set when the session is parked")
+	assert.Zero(t, f.nudger.callCount(), "a parked loop must not be nudged")
+	f.requireNoRespawn(t)
+	assert.Zero(t, f.restarts)
+}
+
 // Stuck-row write failures fail open to the respawn body; a moved-on item status skips recovery.
 func TestStallRecovery_MarkStuckFailureFailsOpenToRespawn(t *testing.T) {
 	f := newStallNudgeFixture(t, "markstuck-fails", domain.BacklogStatusInProgress, true, true)
