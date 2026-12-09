@@ -86,6 +86,22 @@ describe("WorkspaceSessionSwitcher", () => {
     expect(onPick).toHaveBeenCalledWith("p1");
   });
 
+  it("ignores Safari's committing Enter (keyCode 229, isComposing false)", () => {
+    const { onPick } = setup();
+    const input = screen.getByLabelText("Search sessions in this workspace");
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it("exposes the search input as a combobox controlling the listbox", () => {
+    setup();
+    const input = screen.getByRole("combobox", { name: "Search sessions in this workspace" });
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    expect(input).toHaveAttribute("aria-autocomplete", "list");
+    fireEvent.change(input, { target: { value: "zzz" } });
+    expect(input).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("scrolls the highlighted option into view when the arrow keys move it", () => {
     const scroll = jest.fn();
     Element.prototype.scrollIntoView = scroll;

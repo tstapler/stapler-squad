@@ -357,18 +357,16 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // A compact pane's toggle stays local to that pane: it must not rewrite the shared setting wide panes read.
   const toggleToolbar = useCallback(() => {
     const next = !toolbarExpanded;
-    if (compactToolbar) {
-      setCompactToolbarOverride(next);
-      return;
-    }
+    setCompactToolbarOverride(compactToolbar ? next : null);
+    // Only narrow-pane compactness is local; a desktop-mode override still persists the choice.
+    if (paneIsNarrow) return;
     setToolbarChoice(next);
-    setCompactToolbarOverride(null);
     try {
       localStorage.setItem('stapler-squad-toolbar-expanded', String(next));
     } catch {
       // localStorage unavailable — continue without persistence
     }
-  }, [toolbarExpanded, compactToolbar]);
+  }, [toolbarExpanded, compactToolbar, paneIsNarrow]);
 
   // With no stored choice the key row follows pane compactness in both directions.
   const isKeyboardVisible = keyboardChoice ?? !compactToolbar;

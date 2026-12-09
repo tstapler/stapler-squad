@@ -59,7 +59,8 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
   }, [active, baseId, visible.length]);
 
   const onSearchKeyDown = (e: React.KeyboardEvent) => {
-    if (visible.length === 0 || e.nativeEvent.isComposing) return;
+    // Safari fires the committing Enter after compositionend with isComposing false and keyCode 229.
+    if (visible.length === 0 || e.nativeEvent.isComposing || e.keyCode === 229) return;
     const move = (to: number) => { e.preventDefault(); setActiveIndex(to); };
     if (e.key === "ArrowDown") move((active + 1) % visible.length);
     else if (e.key === "ArrowUp") move((active - 1 + visible.length) % visible.length);
@@ -81,6 +82,9 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
         <div className={sheetHeader}>
           <input
             type="search"
+            role="combobox"
+            aria-expanded={visible.length > 0}
+            aria-autocomplete="list"
             className={sheetSearch}
             placeholder="Search sessions in this workspace"
             aria-label="Search sessions in this workspace"

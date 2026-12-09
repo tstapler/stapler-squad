@@ -345,6 +345,15 @@ describe("compact chrome in a narrow pane", () => {
     });
   });
 
+  it("still persists a toggle made under the desktop input-mode override", async () => {
+    await renderWith(800, {}, "desktop");
+    expect(toolbar()).toBeNull();
+    localStorage.removeItem(TOOLBAR_KEY);
+    fireEvent.click(screen.getByTestId("toolbar-toggle"));
+    expect(toolbar()).toBeInTheDocument();
+    expect(localStorage.getItem(TOOLBAR_KEY)).toBe("true");
+  });
+
   it("persists the toolbar choice when the user toggles it", async () => {
     await renderWith(800, {});
     fireEvent.click(screen.getByTestId("toolbar-toggle"));
