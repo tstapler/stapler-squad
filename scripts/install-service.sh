@@ -155,7 +155,7 @@ _service_env_emit_systemd() {
 # sets itself so the dict never holds a duplicate key (launchd's pick is undefined).
 otel_default_plist_xml() {
     for k in OTEL_TRACES_EXPORTER OTEL_METRICS_EXPORTER; do
-        if [ -f "$SERVICE_ENV_FILE" ] && grep -Eq "^[[:space:]]*$k[[:space:]]*=" "$SERVICE_ENV_FILE"; then
+        if [ -f "$SERVICE_ENV_FILE" ] && grep -Eq "^[[:space:]]*${k}[[:space:]]*=" "$SERVICE_ENV_FILE"; then
             continue
         fi
         printf '\n        <key>%s</key>\n        <string>none</string>' "$k"
