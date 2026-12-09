@@ -7,6 +7,23 @@ import (
 	"testing"
 )
 
+func TestIsTmuxExecutableName(t *testing.T) {
+	t.Parallel()
+	cases := map[string]bool{
+		"tmux":              true,
+		"tmux-bfeccb0d8d7a": true,
+		"tmuxd":             false,
+		"tymuxd":            false,
+		"bash":              false,
+		"":                  false,
+	}
+	for name, want := range cases {
+		if got := isTmuxExecutableName(name); got != want {
+			t.Errorf("isTmuxExecutableName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestTmuxSocketFilePath_EmptySocket_UsesDefaultName(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", "")
 	path, err := tmuxSocketFilePath("")
