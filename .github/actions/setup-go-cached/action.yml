@@ -32,7 +32,7 @@ runs:
   using: composite
   steps:
     - name: Set up Go
-      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: ${{ inputs.go-version-file }}
         cache: false
@@ -68,7 +68,7 @@ runs:
     # (actions/runner#2030), which is why nothing was ever saved through cache-main-writes here.
     - name: Restore Go caches
       id: restore
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.cache-path }}
         key: ${{ steps.paths.outputs.cache-key }}
