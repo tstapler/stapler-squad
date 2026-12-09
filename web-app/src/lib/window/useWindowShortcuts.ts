@@ -87,7 +87,7 @@ function registerFollowup(refs: LeaderRefs, id: string, key: string, action: () 
   refs.followupCleanups.current.push(
     registry.register(id, {
       key,
-      label: `Window leader: ${key}`,
+      label: `Workspace leader: ${key}`,
       context: "global",
       hidden: true,
       action: () => {
@@ -215,17 +215,17 @@ export function useWindowShortcuts(
     const defs: Array<[string, string, string[], () => void]> = [
       ...DIGIT_KEYS.map((key, i): [string, string, string[], () => void] => [
         `window.seq.${key}`,
-        `Switch to window ${key}`,
+        `Switch to workspace ${key}`,
         ["w", key],
         () => switchToOneIndexed(refs, i + 1),
       ]),
-      ["window.seq.next", "Next window", ["w", "n"], () => cycle(refs, 1)],
-      ["window.seq.prev", "Previous window", ["w", "p"], () => cycle(refs, -1)],
-      ["window.seq.overview", "Window overview", ["w", "o"], () => refs.onOverviewRequest.current()],
-      ["window.seq.rename", "Rename window", ["w", ","], () => refs.onRenameRequest.current(refs.currentWindowId.current)],
+      ["window.seq.next", "Next workspace", ["w", "n"], () => cycle(refs, 1)],
+      ["window.seq.prev", "Previous workspace", ["w", "p"], () => cycle(refs, -1)],
+      ["window.seq.overview", "Workspace overview", ["w", "o"], () => refs.onOverviewRequest.current()],
+      ["window.seq.rename", "Rename workspace", ["w", ","], () => refs.onRenameRequest.current(refs.currentWindowId.current)],
     ];
     const cleanups = defs.map(([id, label, sequence, action]) =>
-      registry.register(id, { label, context: "global", sequence, group: "Windows", action })
+      registry.register(id, { label, context: "global", sequence, group: "Workspaces", action })
     );
     return () => cleanups.forEach((c) => c());
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -235,7 +235,7 @@ export function useWindowShortcuts(
     key: "w",
     code: "KeyW",
     modifiers: { alt: true },
-    label: "Window leader key",
+    label: "Workspace leader key",
     context: "global",
     action: handleArmLeader,
   });

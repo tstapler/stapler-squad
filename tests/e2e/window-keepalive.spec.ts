@@ -30,8 +30,8 @@ async function seedTwoWindows(page: Page): Promise<WindowTabStripPage> {
   await strip.waitForLoaded();
   await strip.createWindow();
   await expect(strip.tabs).toHaveCount(2);
-  await strip.switchToTab('Window 1');
-  await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 1');
+  await strip.switchToTab('Workspace 1');
+  await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
   return strip;
 }
 
@@ -107,7 +107,7 @@ test.describe('window keep-alive: connecting overlay on a phone', () => {
       revision: 0,
       windows: [{
         id: 'w1',
-        name: 'Window 1',
+        name: 'Workspace 1',
         paneState: {
           root: split('s1', leaf('list', null, 'session-list'), split('s2', leaf('a', ids[0]), leaf('b', ids[1]))),
           focusedPaneId: 'list',
@@ -115,7 +115,7 @@ test.describe('window keep-alive: connecting overlay on a phone', () => {
         },
       }, {
         id: 'w2',
-        name: 'Window 2',
+        name: 'Workspace 2',
         paneState: { root: leaf('other', null, 'session-list'), focusedPaneId: 'other', zoomedPaneId: null },
       }],
     };
@@ -125,9 +125,9 @@ test.describe('window keep-alive: connecting overlay on a phone', () => {
 
     const strip = new WindowTabStripPage(page);
     await strip.waitForLoaded();
-    await strip.switchToTab('Window 2');
+    await strip.switchToTab('Workspace 2');
     await expect(page.getByTestId('pane-leaf-other')).toBeVisible();
-    await strip.switchToTab('Window 1');
+    await strip.switchToTab('Workspace 1');
     // Two retained panels prove keep-alive, and so the overlay, is active before asserting it is empty.
     await expect(page.getByTestId('window-panel')).toHaveCount(2);
     await expect(page.getByTestId('pane-leaf-list')).toBeVisible();

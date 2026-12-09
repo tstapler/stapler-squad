@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { mobileDebug } from '@/lib/terminal/mobileDebug';
 
 interface ViewportContextValue {
@@ -54,7 +54,7 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         document.documentElement.style.setProperty('--keyboard-height', `${kb}px`);
         document.documentElement.style.setProperty('--viewport-height', `${vv.height}px`);
         // Small threshold avoids false positives from browser chrome/rounding jitter.
-        setViewport(prev => ({ ...prev, isVirtualKeyboardOpen: kb > 100 }));
+        setViewport(prev => (prev.isVirtualKeyboardOpen === kb > 100 ? prev : { ...prev, isVirtualKeyboardOpen: kb > 100 }));
       });
     };
 
@@ -79,7 +79,7 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     // mobile browsers even once a mouse is attached.
     const mq = window.matchMedia('(any-hover: hover) and (any-pointer: fine)');
     const update = () => {
-      setViewport(prev => ({ ...prev, hasFinePointer: mq.matches }));
+      setViewport(prev => (prev.hasFinePointer === mq.matches ? prev : { ...prev, hasFinePointer: mq.matches }));
     };
     mq.addEventListener('change', update);
     update();
@@ -90,17 +90,45 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     // Track breakpoint state for responsive rendering
     const update = () => {
       const w = window.innerWidth;
-      setViewport(prev => ({
-        ...prev,
+      const next = {
         isMobile: w < 600,
         isFoldable: w >= 600 && w < 900,
         isInnerScreen: w >= 900,
         isLandscape: w < 900 && w > window.innerHeight,
-      }));
+      };
+      // Focus/visibility fire often; keep the same object when nothing changed so consumers don't re-render.
+      setViewport(prev => (
+        prev.isMobile === next.isMobile && prev.isFoldable === next.isFoldable &&
+        prev.isInnerScreen === next.isInnerScreen && prev.isLandscape === next.isLandscape
+          ? prev
+          : { ...prev, ...next }
+      ));
     };
     update();
+    // `resize` alone can be missed when the window moves between monitors (devicePixelRatio
+    // change, or a background tab that never got the event), leaving JS breakpoints stale
+    // while CSS media queries have already flipped. Re-measure on the media-query flips too.
+    const widthQueries = [window.matchMedia('(max-width: 599px)'), window.matchMedia('(max-width: 899px)')];
+    // A resolution query only fires once for the DPR it was built with, so re-subscribe with the new one.
+    let dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    const onDprChange = () => {
+      update();
+      dprQuery.removeEventListener?.('change', onDprChange);
+      dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      dprQuery.addEventListener?.('change', onDprChange);
+    };
     window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
+    window.addEventListener('focus', update);
+    document.addEventListener('visibilitychange', update);
+    widthQueries.forEach(q => q.addEventListener?.('change', update));
+    dprQuery.addEventListener?.('change', onDprChange);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('focus', update);
+      document.removeEventListener('visibilitychange', update);
+      widthQueries.forEach(q => q.removeEventListener?.('change', update));
+      dprQuery.removeEventListener?.('change', onDprChange);
+    };
   }, []);
 
   return (

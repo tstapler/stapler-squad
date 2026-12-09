@@ -38,6 +38,8 @@ import {
 } from "@/lib/window/useWindowFocusMemory";
 import { containsPaneId } from "@/lib/pane/paneUtils";
 import { WindowOverview } from "@/components/window/WindowOverview";
+import { WorkspaceSessionSwitcher } from "@/components/window/WorkspaceSessionSwitcher";
+import { workspaceDisplayName } from "@/lib/window/workspaceName";
 import { CockpitActionsProvider, type CockpitActions } from "@/lib/contexts/CockpitActionsContext";
 import { SessionViewModeProvider } from "@/lib/contexts/SessionViewModeContext";
 import { useSessionViewMode } from "@/lib/hooks/useSessionViewMode";
@@ -222,7 +224,7 @@ function HomeContent() {
   const handleWindowRenameRequest = useCallback(
     (id: WindowId) => {
       const target = windows.find((w) => w.id === id);
-      if (target) windowTabStripRef.current?.beginEdit(id, target.name);
+      if (target) windowTabStripRef.current?.beginEdit(id, workspaceDisplayName(target.name));
     },
     [windows]
   );
@@ -247,6 +249,28 @@ function HomeContent() {
   );
   const { isMobile, isFoldable } = useViewport();
   const isNarrow = isMobile || isFoldable;
+  const [workspaceSessionsOpen, setWorkspaceSessionsOpen] = useState(false);
+  const autoLayoutCurrentWorkspace = useCallback(
+    () => dispatchPane(currentWindow.id, { type: "AUTO_LAYOUT", viewportWidth: window.innerWidth }),
+    [dispatchPane, currentWindow.id]
+  );
+  // Focused from an effect, which runs after the switcher's focus trap has returned focus to its button.
+  const [pickedPaneId, setPickedPaneId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pickedPaneId) return;
+    focusWindowContent(windowPanelRef.current, pickedPaneId);
+    setPickedPaneId(null);
+  }, [pickedPaneId]);
+  const focusWorkspacePane = useCallback(
+    (paneId: string) => {
+      dispatchPane(currentWindow.id, { type: "ZOOM_PANE", paneId: null });
+      dispatchPane(currentWindow.id, { type: "FOCUS_PANE", paneId });
+      setWorkspaceSessionsOpen(false);
+      // Focusing a terminal on a touch device pops the soft keyboard (design/ux.md S3).
+      if (!window.matchMedia?.("(pointer: coarse)").matches) setPickedPaneId(paneId);
+    },
+    [dispatchPane, currentWindow.id]
+  );
   // Only mounted panes ever publish a connection status; waiting on the rest never ends.
   const connectingSessionsFor = useCallback(
     ({ root, focusedPaneId }: NamedWindow["paneState"]) =>
@@ -261,7 +285,7 @@ function HomeContent() {
     key: "o",
     code: "KeyO",
     modifiers: { alt: true },
-    label: "Window overview",
+    label: "Workspace overview",
     context: "global",
     action: toggleWindowOverview,
   });
@@ -754,7 +778,18 @@ function HomeContent() {
             getWindows={getWindows}
             getSessionTitle={getSessionTitle}
             onOpenOverview={() => setWindowOverviewOpen(true)}
+            onAutoLayout={isNarrow ? undefined : autoLayoutCurrentWorkspace}
+            onOpenSessions={() => setWorkspaceSessionsOpen(true)}
           />
+          {workspaceSessionsOpen && (
+            <WorkspaceSessionSwitcher
+              leaves={getAllLeaves(currentWindow.paneState.root)}
+              focusedPaneId={currentWindow.paneState.focusedPaneId}
+              sessions={paneSessions}
+              onPick={focusWorkspacePane}
+              onClose={() => setWorkspaceSessionsOpen(false)}
+            />
+          )}
           {windowOverviewOpen && (
             <WindowOverview
               windows={windows}
