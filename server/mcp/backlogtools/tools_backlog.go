@@ -987,6 +987,14 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 	sortBy, _ := args["sort_by"].(string)
 	includeTerminal, _ := args["include_terminal"].(bool)
 	includeArchived, _ := args["include_archived"].(bool)
+	parentID, _ := args["parent_id"].(string)
+	if parentID != "" {
+		if err := mcpkit.ValidateUUID(parentID); err != nil {
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "parent_id: "+err.Error(), ""), nil
+		}
+		// An epic's readback must show finished children too.
+		includeTerminal, includeArchived = true, true
+	}
 
 	limit := 10
 	if lf, ok := args["limit"].(float64); ok && lf > 0 {
@@ -1010,6 +1018,7 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 		SortBy:          sortBy,
 		IncludeTerminal: includeTerminal,
 		IncludeArchived: includeArchived,
+		ParentId:        parentID,
 	}))
 	if err != nil {
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("failed to list backlog items: %v", err), ""), nil
@@ -1030,6 +1039,11 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 			Status:    item.Status,
 			Priority:  int(item.Priority),
 			CreatedAt: createdAt,
+
+			ItemType:    item.ItemType,
+			ItemSubtype: item.ItemSubtype,
+			ParentID:    item.ParentId,
+			NeedsSplit:  item.NeedsSplit,
 		}
 	}
 
@@ -1877,6 +1891,11 @@ func (h *backlogHandlers) resumeWork(ctx context.Context, req mcpgo.CallToolRequ
 	if domain.BacklogStatus(item.Status) != domain.BacklogStatusReady {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("item is at status %q — resume_work only allowed from ready", item.Status), ""), nil
 	}
+	unlockStart, errRes := h.lockEpicChildStart(ctx, item)
+	if errRes != nil {
+		return errRes, nil
+	}
+	defer unlockStart()
 
 	precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusReady), Note: "resume_work"}
 	if _, transErr := h.storage.GatedTransition(ctx, backlogdto.TransitionRequest{
@@ -2354,7 +2373,7 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 	if bad != nil {
 		return bad, nil
 	}
-	created, err := h.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
+	data := backlogdto.BacklogItemData{
 		Title:              title,
 		Description:        description,
 		AcceptanceCriteria: acJSON,
@@ -2364,10 +2383,15 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 		BaseBranch:         baseBranch,
 		Category:           category,
 		Notes:              notes,
-	})
-	if err != nil {
-		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create backlog item: %v", err), ""), nil
 	}
+	if errRes := readEpicCreateArgs(args, &data); errRes != nil {
+		return errRes, nil
+	}
+	created, outsideTriage, errRes := h.storeCreatedItem(ctx, data)
+	if errRes != nil {
+		return errRes, nil
+	}
+	skipTriage = skipTriage || outsideTriage
 
 	log.InfoLog().Printf("[mcp:create_backlog_item] session=%s item=%s title=%q", callerUUID, created.ID, created.Title)
 	var depNote, depFailures string
@@ -2630,6 +2654,10 @@ func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToo
 		), ""), nil
 	}
 
+	if errRes := refuseDuplicateOfEpicWork(item); errRes != nil {
+		return errRes, nil
+	}
+
 	// Refuse while any other live session still has an open link; fail closed on a
 	// lookup error. The caller's own links are collected to end after archive.
 	itemSessions, lsErr := h.itemSessionsFor(ctx, itemID)
@@ -2683,7 +2711,7 @@ func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToo
 	// must not fail the call.
 	now := time.Now()
 	for _, is := range ownOpenLinks {
-		if endErr := h.storage.UpdateItemSessionEnded(ctx, is.ID, now); endErr != nil { //nolint:silenttransition best-effort bookkeeping; the item is already archived and the caller is told so
+		if endErr := h.storage.UpdateItemSessionEndedWithReason(ctx, is.ID, now, domain.EndReasonClean); endErr != nil { //nolint:silenttransition best-effort bookkeeping; the item is already archived and the caller is told so
 			log.WarningLog().Printf("[mcp:report_duplicate] failed to end own link session=%s item=%s: %v", callerUUID, itemID, endErr)
 		}
 	}
@@ -3037,6 +3065,9 @@ func registerBacklogTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 			mcpgo.WithBoolean("include_archived",
 				mcpgo.Description("Include 'archived' items in the default (no explicit status filter) result set"),
 			),
+			mcpgo.WithString("parent_id",
+				mcpgo.Description("UUID of an epic: list only that epic's children (done and archived included), with their item_subtype and needs_split"),
+			),
 			mcpgo.WithNumber("limit",
 				mcpgo.Description("Max items per page (default 10, max 50)"),
 				mcpgo.DefaultNumber(10),
@@ -3256,6 +3287,20 @@ func registerBacklogTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 			),
 			mcpgo.WithBoolean("skip_triage",
 				mcpgo.Description("Skip auto-triage on creation (default false: an item with a repo_path is triaged automatically, same as the web UI's \"New Idea\" form). Set true to leave the item in idea status untouched, e.g. when filing several related items you intend to triage together later."),
+			),
+			mcpgo.WithString("parent_id",
+				mcpgo.Description("Epic planner only: UUID of the epic this child belongs to. The child waits until the plan is validated and the owner approves it; triage is skipped."),
+			),
+			mcpgo.WithString("item_subtype",
+				mcpgo.Description("Epic child only: contract (shared types/interfaces, runs first), tracer_bullet (thinnest end-to-end path, runs first) or slice (everything else, must depend on every contract child)."),
+				mcpgo.Enum("contract", "tracer_bullet", "slice"),
+			),
+			mcpgo.WithArray("file_boundaries",
+				mcpgo.Description("Epic child only: repo-relative files or directories this child may touch. Children with overlapping boundaries never run at the same time."),
+				mcpgo.Items(map[string]any{"type": "string"}),
+			),
+			mcpgo.WithString("discovered_from_item_id",
+				mcpgo.Description("Set by an epic child's session when it discovers work outside its own scope (omit parent_id): the item is recorded outside the epic and the epic is re-planned."),
 			),
 		),
 		h.createBacklogItem,

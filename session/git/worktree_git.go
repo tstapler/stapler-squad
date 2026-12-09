@@ -165,7 +165,7 @@ func (g *GitWorktree) PushChanges(commitMessage string, open bool) error {
 	}
 
 	// Check if there are any changes to commit
-	isDirty, err := g.IsDirty()
+	isDirty, err := g.isDirtyForUserAction()
 	if err != nil {
 		return fmt.Errorf("failed to check for changes: %w", err)
 	}
@@ -212,7 +212,7 @@ func (g *GitWorktree) PushChanges(commitMessage string, open bool) error {
 // CommitChanges commits changes locally without pushing to remote
 func (g *GitWorktree) CommitChanges(commitMessage string) error {
 	// Check if there are any changes to commit
-	isDirty, err := g.IsDirty()
+	isDirty, err := g.isDirtyForUserAction()
 	if err != nil {
 		return fmt.Errorf("failed to check for changes: %w", err)
 	}
@@ -416,11 +416,60 @@ func (g *GitWorktree) IsDirty() (bool, error) {
 func isDirtyCacheTTL(state dirtyCacheState) time.Duration {
 	switch {
 	case state.err != nil:
-		return IsDirtyErrorCacheTTL
+		return dirtyErrorBackoff(state.failures)
 	case state.dirty:
 		return IsDirtyCacheTTL
 	default:
 		return IsDirtyCleanCacheTTL
+	}
+}
+
+// isDirtyForUserAction is IsDirty, except a cached failure is dropped first so an
+// explicit commit/push retries immediately instead of waiting out the backoff.
+func (g *GitWorktree) isDirtyForUserAction() (bool, error) {
+	if g.GitStatusUnavailable() {
+		g.InvalidateDirtyCache()
+	}
+	return g.IsDirty()
+}
+
+// dirtyErrorBackoff returns IsDirtyErrorCacheTTL doubled per consecutive failure
+// beyond the first, capped at IsDirtyErrorCacheMaxTTL.
+func dirtyErrorBackoff(failures int) time.Duration {
+	ttl := IsDirtyErrorCacheTTL
+	for i := 1; i < failures && ttl < IsDirtyErrorCacheMaxTTL; i++ {
+		ttl *= 2
+	}
+	return min(ttl, IsDirtyErrorCacheMaxTTL)
+}
+
+// GitStatusUnavailable reports whether the last git-status check failed (e.g. the
+// worktree's gitdir no longer exists), so callers can show a degraded state.
+func (g *GitWorktree) GitStatusUnavailable() bool {
+	v := g.isDirtyCache.Load()
+	if v == nil {
+		return false
+	}
+	return v.(dirtyCacheState).err != nil
+}
+
+// ShouldLogStatusError reports whether err differs from the last status failure
+// already reported, so a persistent failure is logged once instead of every poll.
+// A successful check clears the memory, so a later failure is logged again.
+func (g *GitWorktree) ShouldLogStatusError(err error) bool {
+	msg := err.Error()
+	if prev := g.lastLoggedStatusErr.Load(); prev != nil && *prev == msg {
+		return false
+	}
+	g.lastLoggedStatusErr.Store(&msg)
+	return true
+}
+
+// LogStatusErrorOnce warns about a status failure once per distinct error (see
+// ShouldLogStatusError); repeated polls of the same failure stay silent.
+func (g *GitWorktree) LogStatusErrorOnce(session string, err error) {
+	if g.ShouldLogStatusError(err) {
+		log.Warn("git status unavailable; backing off", "session", session, "err", err)
 	}
 }
 
@@ -430,7 +479,7 @@ func isDirtyCacheTTL(state dirtyCacheState) time.Duration {
 // while it is actively generating output.
 func (g *GitWorktree) IsDirtyWithHint(claudeActive bool) (bool, error) {
 	// Fast path: lock-free atomic load; TTL varies by cached state (dirty/clean/error).
-	// dirty → IsDirtyCacheTTL (30s); clean → IsDirtyCleanCacheTTL (5min); error → IsDirtyErrorCacheTTL (60s).
+	// dirty → IsDirtyCacheTTL (30s); clean → IsDirtyCleanCacheTTL (5min); error → exponential backoff from IsDirtyErrorCacheTTL (60s) up to IsDirtyErrorCacheMaxTTL.
 	if v := g.isDirtyCache.Load(); v != nil {
 		state := v.(dirtyCacheState)
 		if claudeActive || (!state.time.IsZero() && time.Since(state.time) < isDirtyCacheTTL(state)) {
@@ -451,20 +500,31 @@ func (g *GitWorktree) IsDirtyWithHint(claudeActive bool) (bool, error) {
 		dirty bool
 		err   error
 	}
+	// The cache write lives inside the singleflight so callers sharing one result
+	// count a single failure (not one per caller) toward the backoff.
 	v, _, _ := g.isDirtySF.Do(g.worktreePath, func() (interface{}, error) {
 		dirty, subErr := g.dirtyCheckerFunc()(g.worktreePath)
-		return dirtyResult{dirty, subErr}, nil
+		prev, _ := g.isDirtyCache.Load().(dirtyCacheState)
+		if subErr != nil {
+			// A stale/missing path (e.g. a gitdir that was under /tmp) will not come
+			// back on its own, so back off instead of re-checking every poller tick.
+			wrapped := fmt.Errorf("failed to check worktree status: %w", subErr)
+			failures := 1
+			if prev.err != nil {
+				failures = prev.failures + 1
+			}
+			g.isDirtyCache.Store(dirtyCacheState{time: time.Now(), err: wrapped, failures: failures})
+			return dirtyResult{dirty, wrapped}, nil
+		}
+		if prev.err != nil || g.lastLoggedStatusErr.Load() != nil {
+			log.Info("git status available again", "worktree", g.worktreePath)
+		}
+		g.lastLoggedStatusErr.Store(nil)
+		return dirtyResult{dirty, nil}, nil
 	})
 	res := v.(dirtyResult)
 	if res.err != nil {
-		// Cache the failure with a backoff TTL (isDirtyCacheTTL routes err!=nil to
-		// IsDirtyErrorCacheTTL) so a worktree with a stale/missing path — e.g. left
-		// behind by a rework/reopen cycle — doesn't get re-checked on every poller
-		// tick (previously: a fresh subprocess spawn roughly every few seconds,
-		// indefinitely, for a directory that will never come back on its own).
-		wrapped := fmt.Errorf("failed to check worktree status: %w", res.err)
-		g.isDirtyCache.Store(dirtyCacheState{time: time.Now(), err: wrapped})
-		return false, wrapped
+		return false, res.err
 	}
 	dirty := res.dirty
 

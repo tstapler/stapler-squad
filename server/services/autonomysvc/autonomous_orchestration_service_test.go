@@ -784,8 +784,12 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_ReviewStuck_E
 	require.NoError(t, err)
 	require.Nil(t, is.EndedAt, "precondition: the review ItemSession is still active (autonomous driver never ended it)")
 
-	outcome := autonomous.AutonomousDriverOutcome{Done: false, Reason: "no DONE signal", Turns: 20, Stuck: true}
+	outcome := autonomous.AutonomousDriverOutcome{Done: false, Reason: "no DONE signal", Turns: 20, Stuck: true, StopReason: domain.StopReasonMaxTurns}
 	svc.OnAutonomousDriverComplete(title, outcome)
+
+	ended, err := storage.GetItemSessionBySessionUUID(ctx, inst.UUID)
+	require.NoError(t, err)
+	assert.Equal(t, domain.EndReasonTurnCap, ended.EndReason)
 
 	// The autonomous_stuck row must survive — the item is genuinely still stuck.
 	open, err := storage.FindOpenStuckStates(ctx)

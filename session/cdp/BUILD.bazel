@@ -27,6 +27,7 @@ alias(
 go_test(
     name = "cdp_test",
     srcs = [
+        "bounded_wait_test.go",
         "deps_check_test.go",
         "inspect_test.go",
         "manager_test.go",
@@ -35,6 +36,7 @@ go_test(
     ],
     embed = [":cdp"],
     deps = [
+        "//log",
         "@com_github_gorilla_websocket//:websocket",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

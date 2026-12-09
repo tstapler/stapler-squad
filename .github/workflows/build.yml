@@ -1298,8 +1298,8 @@ jobs:
           go test -race -c -o tmux.test ./session/tmux
 
       # tmux under CPU contention needs the widened create-timeout headroom (repeated runs spawn
-      # real tmux servers). `timeout` exit 124 means "ran clean for the whole 90s budget" and is a
-      # pass; any other nonzero exit is a real failure from stress.
+      # real tmux servers). -failfast makes stress exit on the first failing run, so `timeout` exit 124
+      # means "ran clean for the whole 90s budget"; without it stress never exits and nothing fails.
       - name: PTY-triple race regression (parallel amplification via go-stress)
         if: ${{ !cancelled() && steps.tmux.conclusion == 'success' }}
         env:
@@ -1309,15 +1309,15 @@ jobs:
           # Outer 14m soft budget wraps both inner 90s-per-binary stress runs: a backstop for the
           # whole step running away, not a second per-command timeout duplicating the inner ones.
           run_pty_race_regression() {
-            TMUX_BIN="$(pwd)/bin/tmux" timeout 90s stress ./server.test \
+            TMUX_BIN="$(pwd)/bin/tmux" timeout 90s stress -failfast ./server.test \
               -test.run='TestServer_should_WriteUnchangedHookURL_When_StartedOnExplicitPort|TestSessionService_CreateThenImmediateDelete_NoDataRace' \
-              || [ $? -eq 124 ]
-            TMUX_BIN="$(pwd)/bin/tmux" timeout 90s stress ./tmux.test \
+              || [ $? -eq 124 ] || return 1
+            TMUX_BIN="$(pwd)/bin/tmux" timeout 90s stress -failfast ./tmux.test \
               -test.run='TestGetPTY_ClosePTYAndAttachCmd_ConcurrentAccessIsSerialized|TestDetach_ConcurrentWithGetPTY_NoDeadlock|TestDetachSafely_ConcurrentWithGetPTY_NoDeadlock' \
-              || [ $? -eq 124 ]
+              || [ $? -eq 124 ] || return 1
           }
           export -f run_pty_race_regression
-          timeout 14m bash -c run_pty_race_regression || { echo "::error::CI-BUDGET-EXCEEDED: 'pty-race-regression' exceeded its 14m budget"; echo "CI-BUDGET-EXCEEDED: 'pty-race-regression' exceeded its 14m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          timeout 14m bash -c run_pty_race_regression || { rc=$?; [ "$rc" -eq 124 ] || exit "$rc"; echo "::error::CI-BUDGET-EXCEEDED: 'pty-race-regression' exceeded its 14m budget"; echo "CI-BUDGET-EXCEEDED: 'pty-race-regression' exceeded its 14m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
       - name: Runner utilization report
         if: always()
