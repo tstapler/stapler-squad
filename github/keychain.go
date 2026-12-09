@@ -1,8 +1,11 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"sync"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 
@@ -38,6 +41,11 @@ func keyringGet(service, key string) (string, error) {
 	if err == nil {
 		return v, nil
 	}
+	if errors.Is(err, keyring.ErrNotFound) {
+		// The keyring is reachable and says the key is absent; a file entry
+		// would be stale (keyringSet removes it after a successful keyring write).
+		return v, err
+	}
 	if fv, ferr := fileStoreGet(service, key); ferr == nil {
 		return fv, nil
 	}
@@ -62,8 +70,12 @@ func keyringSet(service, key, value string) error {
 func keyringDelete(service, key string) error {
 	keychainMu.Lock()
 	defer keychainMu.Unlock()
-	fileStoreDelete(service, key)
-	return keyring.Delete(service, key)
+	removedFromFile := fileStoreDelete(service, key)
+	err := keyring.Delete(service, key)
+	if errors.Is(err, keyring.ErrNotFound) || (err != nil && removedFromFile) {
+		return nil // file-only entry (headless host) or already absent
+	}
+	return err
 }
 
 // AccountRef identifies one connected GitHub account by username and host.
@@ -92,7 +104,14 @@ func accountKey(ref AccountRef) string {
 // first account of any host, then the legacy single-account slot, only when
 // no github.com account is configured.
 func GetKeychainToken() string {
-	if tok := GetKeychainTokenForHost(defaultHost); tok != "" {
+	return resolveDelegatedToken(defaultHost, rawKeychainToken())
+}
+
+// rawKeychainToken is GetKeychainToken without marker resolution; it may
+// return GHCLIToken. Only code that sends requests through ghHTTPClient
+// (whose transport understands the marker) may use it.
+func rawKeychainToken() string {
+	if tok := rawKeychainTokenForHost(defaultHost); tok != "" {
 		return tok
 	}
 	for _, ref := range ListKeychainAccounts() {
@@ -148,6 +167,32 @@ func ListKeychainAccounts() []AccountRef {
 // can't call GetKeychainTokenForAccount directly. Falls back to the legacy
 // single-account slot for github.com when no named account matches.
 func GetKeychainTokenForHost(host string) string {
+	return resolveDelegatedToken(host, rawKeychainTokenForHost(host))
+}
+
+// resolveDelegatedToken replaces the gh-CLI delegation marker with a real
+// token from `gh auth token`, or "" when gh cannot provide one. The marker is
+// not a credential and must never reach clone URLs, plugin configs or any
+// request that bypasses ghHTTPClient.
+func resolveDelegatedToken(host, tok string) string {
+	if tok != GHCLIToken {
+		return tok
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	real, err := ghAuthTokenFn(ctx, host)
+	if err != nil || real == "" || real == GHCLIToken {
+		return ""
+	}
+	return real
+}
+
+// ghAuthTokenFn is overridable in tests.
+var ghAuthTokenFn = GetCLIToken
+
+// rawKeychainTokenForHost is GetKeychainTokenForHost without marker
+// resolution; see rawKeychainToken.
+func rawKeychainTokenForHost(host string) string {
 	normalized := domain.NormalizeHost(host)
 	for _, ref := range ListKeychainAccounts() {
 		if domain.NormalizeHost(ref.Host) == normalized {

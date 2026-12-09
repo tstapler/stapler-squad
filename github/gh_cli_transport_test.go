@@ -19,7 +19,7 @@ func TestGHCLIRoundTripper_should_RunGHAPI_When_DelegatedToken(t *testing.T) {
 	t.Parallel()
 	var gotArgs []string
 	next := &recordingRT{}
-	rt := &ghCLIRoundTripper{next: next, run: func(_ context.Context, args []string, _ []byte) ([]byte, error) {
+	rt := &ghCLIRoundTripper{next: next, allowHost: func(string) bool { return true }, run: func(_ context.Context, args []string, _ []byte) ([]byte, error) {
 		gotArgs = args
 		return []byte("HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"login\":\"octocat\"}"), nil
 	}}
@@ -43,7 +43,7 @@ func TestGHCLIRoundTripper_should_RunGHAPI_When_DelegatedToken(t *testing.T) {
 
 func TestGHCLIRoundTripper_should_ReturnErrorStatusResponse_When_GHExitsNonZero(t *testing.T) {
 	t.Parallel()
-	rt := &ghCLIRoundTripper{next: &recordingRT{}, run: func(context.Context, []string, []byte) ([]byte, error) {
+	rt := &ghCLIRoundTripper{next: &recordingRT{}, allowHost: func(string) bool { return true }, run: func(context.Context, []string, []byte) ([]byte, error) {
 		return []byte("HTTP/2.0 404 Not Found\r\n\r\n{}"), io.ErrUnexpectedEOF
 	}}
 	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/a/b", nil)
@@ -74,5 +74,31 @@ func TestGHAPIArgs_should_MapGraphQLAndGitHubCom(t *testing.T) {
 	r2, _ := http.NewRequest(http.MethodPost, "https://api.github.com/graphql", nil)
 	if got := strings.Join(ghAPIArgs(r2, false), " "); !strings.Contains(got, "--hostname github.com") || !strings.HasSuffix(got, "-- graphql") {
 		t.Fatalf("github.com graphql args = %q", got)
+	}
+}
+
+func TestGHCLIRoundTripper_should_RefuseUnknownHost_When_DelegatedToken(t *testing.T) {
+	t.Parallel()
+	ran := false
+	rt := &ghCLIRoundTripper{next: &recordingRT{}, allowHost: func(h string) bool { return h == "api.github.com" },
+		run: func(context.Context, []string, []byte) ([]byte, error) { ran = true; return nil, nil }}
+	req, _ := http.NewRequest(http.MethodGet, "https://evil.example.com/user", nil)
+	req.Header.Set("Authorization", ghCLIBearer)
+	if _, err := rt.RoundTrip(req); err == nil || ran {
+		t.Fatalf("err=%v ran=%v, want refusal without running gh", err, ran)
+	}
+}
+
+func TestKnownGHHost_should_RejectMalformedAndUnknown(t *testing.T) {
+	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	for _, h := range []string{"", "-oops", "a b", "evil.example.com", "x/y"} {
+		if knownGHHost(h) {
+			t.Errorf("knownGHHost(%q) = true", h)
+		}
+	}
+	if !knownGHHost("api.github.com") || !knownGHHost("github.com") {
+		t.Error("github.com hosts must be allowed")
 	}
 }

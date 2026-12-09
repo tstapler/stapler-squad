@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
+	"github.com/tstapler/stapler-squad/session/domain"
 )
 
 // GHCLIToken is the keychain value for an account imported from the gh CLI.
@@ -27,11 +28,50 @@ type ghCLIRoundTripper struct {
 	next http.RoundTripper
 	// run executes gh and returns its stdout; overridable in tests.
 	run func(ctx context.Context, args []string, stdin []byte) ([]byte, error)
+	// allowHost gates which hosts gh may be pointed at; nil uses knownGHHost.
+	allowHost func(host string) bool
+}
+
+// knownGHHost reports whether host is github.com, a configured keychain
+// account host, or a host the gh CLI itself is logged in to. It keeps a
+// request-controlled URL from steering `gh api --hostname` at an arbitrary
+// server (gh would send its credential there).
+func knownGHHost(host string) bool {
+	if host == "" || strings.HasPrefix(host, "-") || strings.ContainsAny(host, " \t\r\n/@") {
+		return false
+	}
+	h := domain.NormalizeHost(host)
+	if domain.IsGitHubCom(h) || h == "api.github.com" {
+		return true
+	}
+	for _, ref := range ListKeychainAccounts() {
+		if domain.NormalizeHost(ref.Host) == h {
+			return true
+		}
+	}
+	if cli, err := ListCLIHosts(); err == nil {
+		for _, c := range cli {
+			if domain.NormalizeHost(c.Host) == h {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (t *ghCLIRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Header.Get("Authorization") != ghCLIBearer {
 		return t.next.RoundTrip(req)
+	}
+	allow := t.allowHost
+	if allow == nil {
+		allow = knownGHHost
+	}
+	if !allow(req.URL.Host) {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, fmt.Errorf("gh api: refusing unknown host %q", req.URL.Host)
 	}
 	var body []byte
 	if req.Body != nil {
