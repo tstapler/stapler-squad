@@ -9,6 +9,10 @@ import (
 	"context"
 	"github.com/tstapler/stapler-squad/log"
 	"net"
+	"net/http"
+	"net/http/httptest"
+
+	"github.com/gorilla/websocket"
 	"testing"
 	"time"
 )
@@ -186,5 +190,82 @@ func TestSetStateIfLive_CancelledCtxKeepsState(t *testing.T) {
 	m.mu.Unlock()
 	if got := m.State(); got.Status != CDPStatusUnavailable || got.Port != 0 {
 		t.Fatalf("state overwritten after cancel: %v", got)
+	}
+}
+
+func dialEcho(t *testing.T) *websocket.Conn {
+	t.Helper()
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		for {
+			if _, _, err := c.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func TestHandleScreencastFrame_CancelledCtxDoesNotOverwriteStopState(t *testing.T) {
+	t.Parallel()
+	m := &cdpStreamManager{state: CDPState{Status: CDPStatusUnavailable}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m.handleScreencastFrame(ctx, dialEcho(t), []byte(`{"data":"","sessionId":1}`))
+	if got := m.State(); got.Status != CDPStatusUnavailable || got.Port != 0 {
+		t.Fatalf("stale frame overwrote state: %v", got)
+	}
+}
+
+func TestRegisterConn_CancelledCtxRefused(t *testing.T) {
+	t.Parallel()
+	m := &cdpStreamManager{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if m.registerConn(ctx, dialEcho(t)) || m.cdpConn != nil {
+		t.Fatal("superseded loop installed a connection")
+	}
+}
+
+func TestClearConn_DoesNotNullSuccessorConn(t *testing.T) {
+	t.Parallel()
+	m := &cdpStreamManager{}
+	oldConn, newConn := dialEcho(t), dialEcho(t)
+	m.cdpConn = newConn
+	m.clearConn(oldConn)
+	if m.cdpConn != newConn {
+		t.Fatal("old loop's exit cleared the new loop's connection")
+	}
+}
+
+func TestStart_SecondStartClosesOldConn(t *testing.T) {
+	t.Parallel()
+	port := freePort(t)
+	m := &cdpStreamManager{cfg: CDPConfig{SessionID: "t"}, state: CDPState{Status: CDPStatusWaiting, Port: port}, wait: fastWait()}
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Stop)
+	m.cdpConnMu.Lock()
+	m.cdpConn = dialEcho(t)
+	m.cdpConnMu.Unlock()
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	m.cdpConnMu.Lock()
+	defer m.cdpConnMu.Unlock()
+	if m.cdpConn != nil {
+		t.Fatal("old connection survived second Start")
 	}
 }
