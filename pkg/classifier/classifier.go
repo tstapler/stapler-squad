@@ -89,6 +89,9 @@ type PermissionRequestPayload struct {
 	// heredocStdin carries a sub-command's literal heredoc body across the re-parse of
 	// its Raw string, which drops the body. Never serialized.
 	heredocStdin string
+	// origSub is the sub-command as parsed from the original command, before Raw's
+	// quote-stripped re-parse; python rules judge it too. Never serialized.
+	origSub *ParsedCommand
 }
 
 // ClassificationContext provides local-environment context to the classifier.
@@ -616,6 +619,7 @@ func (c *RuleBasedClassifier) classifyOneSubCmd(sub ParsedCommand, payload Permi
 	}
 	subPayload := payloadWithCommand(payload, sub.Raw)
 	subPayload.heredocStdin = sub.Stdin
+	subPayload.origSub = &sub
 	return c.classifySingle(subPayload, ctx)
 }
 
@@ -796,6 +800,9 @@ func (c *RuleBasedClassifier) matchesRule(rule Rule, payload PermissionRequestPa
 			first.Stdin = payload.heredocStdin
 		}
 		if !rule.Criteria.Matches(first) {
+			return false
+		}
+		if rule.Criteria.SafePythonImportsOnly && payload.origSub != nil && !pythonCommandIsSafe(*payload.origSub) {
 			return false
 		}
 	}

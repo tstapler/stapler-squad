@@ -17,8 +17,10 @@ import (
 // whitelist over the shell AST: `&&`, `||`, `;` and pipes joining plain-word commands
 // from a tiny set that cannot write or execute regardless of flags, plus the python call.
 
-// plantFreePrograms are the only non-python commands allowed beside a python call.
-var plantFreePrograms = words("cd pwd ls true false test echo printf")
+// plantFreePrograms are the only non-python commands allowed beside a python call. printf
+// and test are excluded: in bash `printf -v 'a[$(cmd)]'` and `test -v 'a[$(cmd)]'` evaluate
+// the subscript, and printf -v assigns variables such as PATH.
+var plantFreePrograms = words("cd pwd ls true false echo")
 
 // allowedPythonPaths are the only path-qualified interpreter spellings accepted; a bare
 // name resolves through PATH, any other path may be a repo-local fake.
@@ -59,9 +61,18 @@ func guardPythonRun(payload PermissionRequestPayload, res ClassificationResult) 
 	}
 	runs := false
 	for _, sub := range ExtractAllCommands(cmd) {
-		if runsPythonScript(sub) {
-			runs = true
-			break
+		if !runsPythonScript(sub) {
+			continue
+		}
+		runs = true
+		// Compound sub-commands are classified from a quote-stripped re-parse (Raw); judge
+		// the script the shell really passes, from the original parse, before trusting that.
+		if !pythonCommandIsSafe(sub) {
+			return ClassificationResult{
+				Decision:  Escalate,
+				RiskLevel: RiskMedium,
+				Reason:    "Python script in a compound command did not pass the allowlist as the shell passes it; escalated for manual review.",
+			}
 		}
 	}
 	if !runs {
