@@ -263,7 +263,7 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
     <div className={styles.container} data-context="terminal" data-renderer="ghostty">
       <div ref={containerRef} className={styles.terminal} />
       {layer.layerActive && <div ref={layer.layerContainerRef} data-mobile-input-host />}
-      <GhosttyCopyPasteUi terminal={terminalReady ? terminalRef.current : null} actions={clipboard} toast={toast} showToast={showCopyToast} />
+      <GhosttyCopyPasteUi terminal={terminalReady ? terminalRef.current : null} actions={clipboard} toast={toast} showToast={showCopyToast} active={windowActive} />
       {linkMenu && (
         <TerminalLinkMenu
           x={linkMenu.x}

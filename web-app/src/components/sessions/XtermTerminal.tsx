@@ -26,6 +26,8 @@ import "@xterm/xterm/css/xterm.css";
 import * as styles from "./XtermTerminal.css";
 import { TerminalContextMenu } from "./TerminalContextMenu";
 import { TerminalLinkMenu } from "./TerminalLinkMenu";
+import { TerminalSelectionPopover } from "./TerminalSelectionPopover";
+import { usePopoverOwner } from "@/lib/terminal/selectionPopoverStore";
 import { loadTerminalConfig, darkTerminalTheme, lightTerminalTheme, type TerminalConfig } from "@/lib/config/terminalConfig";
 import { dimensionsEqual, type ResizeDimensions } from "@/lib/terminal/types";
 import { safeFit, safeProposeDimensions } from "@/lib/terminal/safeFit";
@@ -325,6 +327,10 @@ export const XtermTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProps>
 }, ref) => {
   const windowActiveRef = useRef(windowActive);
   windowActiveRef.current = windowActive;
+  const popoverOwner = usePopoverOwner();
+  useEffect(() => {
+    if (!windowActive) popoverOwner.hide();
+  }, [windowActive, popoverOwner]);
   // Set when a fit was skipped while hidden; consumed by the activation refit below.
   const fitDeferredRef = useRef(false);
   // Re-render on Settings > Appearance changes so the font/cursor effects below pick them up.
@@ -363,7 +369,6 @@ export const XtermTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProps>
   const requestFitRef = useRef<(opts: RequestFitOptions) => void>(() => {});
 
   // Refs for floating Copy button and toast — avoid React re-renders on 60fps selection changes
-  const copyButtonRef = useRef<HTMLButtonElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
   // Draggable selection handles for mobile — DOM-mutated at 60fps alongside the copy button
   const startHandleRef = useRef<HTMLDivElement>(null);
@@ -475,14 +480,11 @@ export const XtermTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProps>
     clipboard.copyAll();
   }, [clipboard]);
 
-  // Floating Copy button pointer-down handler — synchronous user gesture path (iOS safe)
-  const handleCopyButtonPointerDown = useCallback((e: React.PointerEvent) => {
-    if (copyButtonRef.current) {
-      copyButtonRef.current.style.display = 'none';
-    }
+  // Popover Copy: runs the shared clipboard contract; the popover hides itself afterwards.
+  const handlePopoverCopy = useCallback(() => {
     clipboard.copySelection();
-    e.preventDefault();
   }, [clipboard]);
+  const handlePopoverCopyResult = useCallback((ok: boolean) => showToast(ok ? 'copied' : 'failed'), [showToast]);
 
   // Context menu action handlers
   const handleMenuCopy = useCallback(() => {
@@ -848,23 +850,22 @@ export const XtermTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProps>
         onDataRef.current?.(data);
       });
 
-      // Show floating Copy button on selection change via direct DOM mutation (no setState).
-      // onSelectionChange fires at up to 60fps during mouse drag — setState here would cause
-      // a re-render storm. Direct ref mutation costs ~0.01ms vs ~3ms for React reconcile.
+      // The selection popover is its own subscriber (selectionPopoverStore), so drag-select never re-renders this component.
       // (isTouchPrimary computed above, near the WebLinksAddon setup)
 
       const selectionDisposable = terminal.onSelectionChange(() => {
-        const btn = copyButtonRef.current;
-        if (!btn) return;
         const text = terminal.getSelection();
-        if (text && text.length > 0) {
+        if (text && text.length > 0 && windowActiveRef.current) {
           const pos = terminal.getSelectionPosition();
           if (pos && terminal.element) {
             const rect = terminal.element.getBoundingClientRect();
             const { cellH, cellW } = getCellDimensions(terminal);
-            btn.style.left = `${rect.left + pos.end.x * cellW}px`;
-            btn.style.top = `${rect.top + pos.end.y * cellH - 40}px`;
-            btn.style.display = 'block';
+            popoverOwner.show({
+              text,
+              scope: terminal.element,
+              left: rect.left + pos.end.x * cellW,
+              top: Math.max(4, rect.top + pos.end.y * cellH - 40),
+            });
 
             // Draggable selection handles — mobile only
             if (isTouchPrimary) {
@@ -883,7 +884,7 @@ export const XtermTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProps>
             }
           }
         } else {
-          btn.style.display = 'none';
+          popoverOwner.hide();
           startHandleRef.current && (startHandleRef.current.style.display = 'none');
           endHandleRef.current && (endHandleRef.current.style.display = 'none');
         }
@@ -1691,21 +1692,11 @@ export const XtermTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProps>
       >
         📋 Copy all
       </button>
-      {/* Floating Copy button and toast — always in DOM (hidden by default) so no
-          mount/unmount during selection drag. Position set via ref DOM mutation.
-          onPointerDown used (not onClick) because iOS Safari only allows clipboard
-          writes inside synchronous user gesture handlers. */}
+      {/* Selection popover (Copy / link actions) and toast. The popover renders only while this
+          terminal owns the global claim, so a hidden or pooled pane never leaves one behind. */}
       {typeof document !== 'undefined' && createPortal(
         <>
-          <button
-            ref={copyButtonRef}
-            aria-label="Copy selected text"
-            className={styles.floatingCopyButton}
-            style={{ display: 'none' }}
-            onPointerDown={handleCopyButtonPointerDown}
-          >
-            Copy
-          </button>
+          <TerminalSelectionPopover owner={popoverOwner} onCopySelection={handlePopoverCopy} onCopyResult={handlePopoverCopyResult} />
           <div
             ref={toastRef}
             className={styles.copiedToast}
