@@ -49,7 +49,7 @@ describe("WorkspaceSessionSwitcher", () => {
     expect(onPick).toHaveBeenCalledWith("p1");
   });
 
-  it("ArrowDown/ArrowUp/Home/End move aria-activedescendant and Enter opens it", () => {
+  it("ArrowDown/ArrowUp move aria-activedescendant and Enter opens it", () => {
     const { onPick } = setup();
     const input = screen.getByLabelText("Search sessions in this workspace");
     const options = screen.getAllByTestId("workspace-session-option");
@@ -63,11 +63,50 @@ describe("WorkspaceSessionSwitcher", () => {
     expect(input).toHaveAttribute("aria-activedescendant", options[0].id);
     fireEvent.keyDown(input, { key: "ArrowUp" }); // wraps back
     expect(input).toHaveAttribute("aria-activedescendant", options[1].id);
-    fireEvent.keyDown(input, { key: "Home" });
-    expect(input).toHaveAttribute("aria-activedescendant", options[0].id);
-    fireEvent.keyDown(input, { key: "End" });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onPick).toHaveBeenCalledWith("p2");
+  });
+
+  it("leaves Home/End to the text caret", () => {
+    setup();
+    const input = screen.getByLabelText("Search sessions in this workspace");
+    const options = screen.getAllByTestId("workspace-session-option");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(fireEvent.keyDown(input, { key: "Home" })).toBe(true); // not preventDefault-ed
+    expect(fireEvent.keyDown(input, { key: "End" })).toBe(true);
+    expect(input).toHaveAttribute("aria-activedescendant", options[1].id);
+  });
+
+  it("ignores Enter while an IME composition is active", () => {
+    const { onPick } = setup();
+    const input = screen.getByLabelText("Search sessions in this workspace");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(onPick).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onPick).toHaveBeenCalledWith("p1");
+  });
+
+  it("scrolls the highlighted option into view when the arrow keys move it", () => {
+    const scroll = jest.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      setup();
+      const input = screen.getByLabelText("Search sessions in this workspace");
+      const options = screen.getAllByTestId("workspace-session-option");
+      scroll.mockClear();
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      expect(scroll.mock.contexts.at(-1)).toBe(options[1]);
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it("names the current pane for screen readers, separately from the highlighted row", () => {
+    setup();
+    const [first, second] = screen.getAllByTestId("workspace-session-option");
+    expect(first).toHaveTextContent("current pane");
+    expect(second).not.toHaveTextContent("current pane");
+    expect(second).toHaveAttribute("aria-selected", "false");
   });
 
   it("announces the keyboard behavior via aria-describedby", () => {

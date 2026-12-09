@@ -1,11 +1,12 @@
 "use client";
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Session } from "@/gen/session/v1/types_pb";
 import type { LeafPane, PaneId } from "@/lib/pane/paneTypes";
 import { titleFirstLine } from "@/lib/pane/paneUtils";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
 import { useTrayDismissal } from "@/lib/hooks/useTrayDismissal";
+import { visuallyHidden } from "@/styles/a11y.css";
 import {
   sheetBackdrop, sheet, sheetHeader, sheetSearch, sheetClose, sheetList, sheetItem, sheetRow, sheetRowTitle, sheetRowMeta, sheetEmpty,
 } from "@/styles/pane/mobilePaneTabStrip.css";
@@ -52,13 +53,17 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
   const active = Math.min(activeIndex, Math.max(visible.length - 1, 0));
   const optionId = (i: number) => `${baseId}-opt-${i}`;
 
+  useEffect(() => {
+    // Optional call: jsdom has no scrollIntoView.
+    document.getElementById(`${baseId}-opt-${active}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [active, baseId, visible.length]);
+
   const onSearchKeyDown = (e: React.KeyboardEvent) => {
-    if (visible.length === 0) return;
+    if (visible.length === 0 || e.nativeEvent.isComposing) return;
     const move = (to: number) => { e.preventDefault(); setActiveIndex(to); };
     if (e.key === "ArrowDown") move((active + 1) % visible.length);
     else if (e.key === "ArrowUp") move((active - 1 + visible.length) % visible.length);
-    else if (e.key === "Home") move(0);
-    else if (e.key === "End") move(visible.length - 1);
+    // Home/End stay with the text caret in the search input.
     else if (e.key === "Enter") {
       // Otherwise the same Enter lands in the terminal that receives focus.
       e.preventDefault();
@@ -93,7 +98,7 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
           </button>
         </div>
         <div id={`${baseId}-hint`} className={sheetEmpty}>
-          Arrow keys to move, Enter to open the highlighted session, Esc to close
+          Up and Down arrow keys to move, Enter to open the highlighted session, Esc to close
         </div>
         {visible.length === 0 ? (
           <div className={sheetEmpty}>
@@ -117,6 +122,7 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
                   {/* analytics-exempt */}
                   <span className={sheetRowTitle}>{e.title}</span>
                   {e.meta && <span className={sheetRowMeta}>{e.meta}</span>}
+                  {e.paneId === focusedPaneId && <span className={visuallyHidden}>, current pane</span>}
                 </div>
               </li>
             ))}

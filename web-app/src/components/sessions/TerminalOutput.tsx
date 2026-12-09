@@ -354,11 +354,15 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   const toolbarExpanded = compactToolbarOverride ?? (compactToolbar ? false : toolbarChoice);
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
 
-  // Storage is written only by an explicit toggle, never by an automatic compact default.
+  // A compact pane's toggle stays local to that pane: it must not rewrite the shared setting wide panes read.
   const toggleToolbar = useCallback(() => {
     const next = !toolbarExpanded;
+    if (compactToolbar) {
+      setCompactToolbarOverride(next);
+      return;
+    }
     setToolbarChoice(next);
-    setCompactToolbarOverride(compactToolbar ? next : null);
+    setCompactToolbarOverride(null);
     try {
       localStorage.setItem('stapler-squad-toolbar-expanded', String(next));
     } catch {
