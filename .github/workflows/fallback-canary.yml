@@ -86,22 +86,12 @@ jobs:
           git config --global user.name "ci"
           git config --global user.email "ci@example.invalid"
 
-      # `make ready` runs proto-breaking, and buf's plain `git clone` of this blobless checkout cannot
-      # lazy-fetch main's blobs (see lint.yml), so it compares against a separate shallow clone of main.
-      - name: Clone main for buf breaking
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: git clone --quiet --depth=1 --branch main "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "$RUNNER_TEMP/main-proto"
-
       # make writes to a regular file, not a pipe: Bun/Node children can set a shared pipe non-blocking and make then
       # dies with "write error: stdout" (seen after a fully green make ready). citime follows the file and writes a
       # per-target and per-package timing table to the job summary (advisory); tail echoes the log live.
       # `shell: bash` gives -e/pipefail semantics; rc is carried explicitly.
       - name: make ready
         shell: bash
-        env:
-          PROTO_BREAKING_AGAINST: '${{ runner.temp }}/main-proto/.git#subdir=proto'
         run: |
           go build -o "$RUNNER_TEMP/citime" ./tools/ci/citime
           log="$RUNNER_TEMP/make-ready.log"; done="$log.done"

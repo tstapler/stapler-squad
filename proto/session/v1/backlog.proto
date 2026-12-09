@@ -2380,6 +2380,10 @@ enum StuckReason {
   STUCK_REASON_BLOCKED_BY_FILE_OVERLAP = 28;
   // STUCK_REASON_BLOCKED_BY_EPIC_ESCALATION: see domain.StuckReasonBlockedByEpicEscalation.
   STUCK_REASON_BLOCKED_BY_EPIC_ESCALATION = 29;
+  // STUCK_REASON_PR_LANDED_HELD: see domain.StuckReasonPRLandedHeld — the item's
+  // commit is on the default branch but its PR targets another branch or could
+  // not be looked up; no automated action applies.
+  STUCK_REASON_PR_LANDED_HELD = 30;
 }
 
 // StuckBacklogItem is a single open (unresolved, un-snoozed) BacklogStuckState

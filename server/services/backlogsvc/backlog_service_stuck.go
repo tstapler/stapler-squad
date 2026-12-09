@@ -327,14 +327,19 @@ func (s *BacklogService) remediationActionByReason(reason domain.StuckReason) fu
 	}
 }
 
-// The gates find DispatchHeld by type assertion, so a renamed method would silently stop holding.
-var _ backlog.DispatchHolder = (*BacklogService)(nil)
+// The gates find these by type assertion, so a renamed method would silently stop holding.
+var (
+	_ backlog.DispatchHolder     = (*BacklogService)(nil)
+	_ backlog.ReviewReopenHolder = (*BacklogService)(nil)
+)
 
 // remediationWouldBeHeld reports that reason's action would start work an epic is holding. A PR
 // fix steered into a live session starts nothing.
 func (s *BacklogService) remediationWouldBeHeld(ctx context.Context, itemID string, reason domain.StuckReason) bool {
 	switch reason {
-	case domain.StuckReasonBouncing, domain.StuckReasonAutonomousStuck, domain.StuckReasonStaleWork:
+	case domain.StuckReasonBouncing:
+		return s.ReviewReopenHeld(ctx, itemID)
+	case domain.StuckReasonAutonomousStuck, domain.StuckReasonStaleWork:
 		return s.DispatchHeld(ctx, itemID)
 	case domain.StuckReasonPRPendingNoPR, domain.StuckReasonPRNeedsFix:
 		active, err := s.HasActiveWorkSession(ctx, itemID)

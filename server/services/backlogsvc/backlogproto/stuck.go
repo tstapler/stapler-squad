@@ -74,6 +74,8 @@ func ToProtoStuckReason(reason domain.StuckReason) sessionv1.StuckReason {
 		return sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_FILE_OVERLAP
 	case domain.StuckReasonBlockedByEpicEscalation:
 		return sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_EPIC_ESCALATION
+	case domain.StuckReasonPRLandedHeld:
+		return sessionv1.StuckReason_STUCK_REASON_PR_LANDED_HELD
 	default:
 		return sessionv1.StuckReason_STUCK_REASON_UNSPECIFIED
 	}
