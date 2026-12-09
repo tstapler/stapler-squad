@@ -23,7 +23,7 @@ Full findings, commands, and raw output: [`spike-verdicts.md`](../../project_pla
 
 `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL`, and `DD_TRACE_ENABLED` are **runtime** variables — set them when *launching* `stapler-squad`, never when building it. `make build` / `scripts/otel-auto-build.sh` neither set nor can set them: that process exits before the binary ever runs, and the binary is a separate process that inherits nothing from the build shell (ADR-004).
 
-**Tracing on** — the bare "auto-export" default does **not** reach a local collector; the endpoint and protocol must be set explicitly (Spike D):
+**Tracing on** (under `make install-service`, also put `OTEL_TRACES_EXPORTER=otlp` and `OTEL_METRICS_EXPORTER=otlp` in `service.env`; the unit defaults both to `none`) — the bare "auto-export" default does **not** reach a local collector; the endpoint and protocol must be set explicitly (Spike D):
 
 ```bash
 OTEL_ENABLED=true \
@@ -31,13 +31,17 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 OTEL_EXPORTER_OTLP_PROTOCOL=gr
 PORT=62871 STAPLER_SQUAD_INSTANCE=claude-otel-manual ./stapler-squad --tmux-keep-server
 ```
 
-**Tracing off** — leave `OTEL_ENABLED`/`DD_TRACE_ENABLED` unset (Spike D.2's Exporter Toggle remedy was N/A — no Injected Bootstrap leak was observed, so no additional `OTEL_TRACES_EXPORTER=none`/`OTEL_METRICS_EXPORTER=none` is needed):
+**Tracing off** — leave `OTEL_ENABLED`/`DD_TRACE_ENABLED` unset. The Injected Bootstrap still tries to export when no collector listens, so to silence it fully also set `OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none` (`make install-service` sets both in the service unit; override them in `~/.stapler-squad/service.env` to turn export on):
 
 ```bash
-PORT=62871 STAPLER_SQUAD_INSTANCE=claude-otel-manual ./stapler-squad --tmux-keep-server
+OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none PORT=62871 STAPLER_SQUAD_INSTANCE=claude-otel-manual ./stapler-squad --tmux-keep-server
 ```
 
-This is the identical variable set `scripts/otel-auto-smoke.sh --suppression` uses, so this doc and the smoke test cannot drift out of sync.
+`scripts/otel-auto-smoke.sh --suppression` runs with these variables unset; `make otel-auto-smoke-no-collector` checks that a run with no collector logs no `connection refused` (if a collector listens on :4317/:4318 it re-runs itself in an empty network namespace via `unshare -rn`, and fails if that is unavailable).
+
+**Port 4318 is `http://`, not `https://`.** The OTLP/HTTP exporter (`otlptracehttp`) uses `https` unless told otherwise (`getScheme` in `client.go`), so the Injected Bootstrap's default is `https://localhost:4318`, which fails against a plain-HTTP collector. Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` (or use gRPC on :4317 as above).
+
+**Export error handler.** `telemetry/error_handler.go` installs a global OTel error handler at package init. With no telemetry variable set (`OTEL_ENABLED`, `DD_TRACE_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`) it drops OTLP export errors silently. With any of them set it logs one warning per 60 seconds, including how many were suppressed; other OTel errors are always logged.
 
 ## Operational consequences of the Spike Verdicts
 
@@ -45,7 +49,7 @@ This is the identical variable set `scripts/otel-auto-smoke.sh --suppression` us
 |---|---|
 | `-tags embed_tmux` support | Supported — Spike A's Story 1.2.2 passed; `make build-embedded` and `make build-embedded-tymux` weave too. See [Spike A](../../project_plans/go-auto-instrumentation/implementation/spike-verdicts.md#spike-a--build-flag-passthrough-toolexec-injection). |
 | Instrumentation Scope discriminator | Woven Spans' scope always starts with `go.opentelemetry.io/otelc/instrumentation/` (e.g. `.../database/sql`, `.../net/http`). Manual Spans carry their own library's scope (`connectrpc.com/otelconnect`, `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp`) — never `stapler-squad` directly; that scope is reserved for spans created via `telemetry.StartSpan`. This supersedes the plan's Domain Glossary, which assumed Manual Spans carry scope `stapler-squad`. See [Spike C](../../project_plans/go-auto-instrumentation/implementation/spike-verdicts.md#spike-c--coexistence-with-otelhttp--otelconnect). |
-| Exporter Toggle pairing with `OTEL_ENABLED` | Not required. Spike D's suppression run passed with `OTEL_ENABLED`/`DD_TRACE_ENABLED` simply left unset — no leaked spans, so `OTEL_TRACES_EXPORTER=none`/`OTEL_METRICS_EXPORTER=none` are not needed. See [Spike D](../../project_plans/go-auto-instrumentation/implementation/spike-verdicts.md#spike-d--otel_enabledfalse-suppression). |
+| Exporter Toggle pairing with `OTEL_ENABLED` | Not required to avoid leaked spans: Spike D's suppression run passed with `OTEL_ENABLED`/`DD_TRACE_ENABLED` left unset. The Injected Bootstrap still attempts export, though, so set `OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none` to stop it entirely (see Run Recipe); without them the export errors are only dropped by the error handler. See [Spike D](../../project_plans/go-auto-instrumentation/implementation/spike-verdicts.md#spike-d--otel_enabledfalse-suppression). |
 | `pitfalls.md` #736-class SQLite log noise | Absent — `invalid DSN` and `parsing DDL` were not observed in the binary's log or the collector output during Spike B. See [Spike B](../../project_plans/go-auto-instrumentation/implementation/spike-verdicts.md#spike-b--cgo-and-sqlite-weaving-the-gono-go-gate). |
 
 ## Subprocess instrumentation hook (`instrumentation/otelc/safeexec`)

@@ -151,6 +151,17 @@ _service_env_emit_systemd() {
     printf 'Environment="%s=%s"\n' "$1" "$esc_value"
 }
 
+# Default OTEL exporter suppression for the plist, skipping any key service.env
+# sets itself so the dict never holds a duplicate key (launchd's pick is undefined).
+otel_default_plist_xml() {
+    for k in OTEL_TRACES_EXPORTER OTEL_METRICS_EXPORTER; do
+        if [ -f "$SERVICE_ENV_FILE" ] && grep -Eq "^[[:space:]]*${k}[[:space:]]*=" "$SERVICE_ENV_FILE"; then
+            continue
+        fi
+        printf '\n        <key>%s</key>\n        <string>none</string>' "$k"
+    done
+}
+
 # Prints XML <key>/<string> pairs (one per SERVICE_ENV_FILE line) for splicing
 # into the launchd plist's EnvironmentVariables dict. No-op if the file is
 # absent. Logs each key it applies so a durable override is never silent.
@@ -371,6 +382,9 @@ StandardOutput=append:$log_dir/service.log
 StandardError=append:$log_dir/service.log
 Environment="HOME=$HOME"
 Environment="PATH=$service_path"
+# Suppress the otelc Injected Bootstrap exporter; override in service.env to enable it.
+Environment="OTEL_TRACES_EXPORTER=none"
+Environment="OTEL_METRICS_EXPORTER=none"
 $(service_env_systemd_lines)
 
 [Install]
@@ -742,7 +756,8 @@ install_macos() {
         <key>HOME</key>
         <string>$HOME</string>
         <key>PATH</key>
-        <string>$plist_path</string>$(service_env_plist_xml)
+        <string>$plist_path</string>
+$(otel_default_plist_xml)$(service_env_plist_xml)
     </dict>
 
     <key>StandardOutPath</key>
