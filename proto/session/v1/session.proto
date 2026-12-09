@@ -4843,6 +4843,8 @@ message ProviderLimitsProto {
   bool available = 14;
   string last_error_code = 15;
   google.protobuf.Timestamp fetched_at = 16;
+  // True when the provider has no credential; UI shows "not configured".
+  bool not_configured = 17;
 }
 
 message GetProviderLimitsResponse {

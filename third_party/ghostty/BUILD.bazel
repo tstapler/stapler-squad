@@ -1,6 +1,16 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":ghostty_wasm.bzl", "ghostty_zig")
 
 package(default_visibility = ["//visibility:public"])
+
+exports_files(["zig_action.sh"])
+
+sh_test(
+    name = "zig_action_test",
+    size = "small",
+    srcs = ["zig_action_test.sh"],
+    data = ["zig_action.sh"],
+)
 
 config_setting(
     name = "macos_arm64",

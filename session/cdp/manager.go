@@ -59,6 +59,10 @@ type CDPStreamManager interface {
 	// The message should be a JSON object with "method" and "params" fields.
 	DispatchInput(msg []byte) error
 
+	// Retry restarts Chrome detection after the manager gave up and went
+	// Unavailable. It is a no-op while the loop is running or before Start.
+	Retry() error
+
 	// SetStateChangeCallback registers a callback that is invoked (in a goroutine)
 	// each time the CDP state changes. Replaces any previously registered callback.
 	SetStateChangeCallback(func(CDPState))
@@ -130,6 +134,14 @@ type cdpStreamManager struct {
 	managerCtx context.Context
 	cancelCtx  context.CancelFunc
 
+	// loopAlive/loopGen (guarded by mu) track the live runLoop goroutine. Give-up
+	// sets Unavailable and clears loopAlive in one critical section, so Retry
+	// seeing Unavailable implies no loop is running.
+	loopAlive bool
+	loopGen   uint64
+	// wait overrides the Chrome-detect timings; zero fields use defaults (tests only).
+	wait chromeWaitTiming
+
 	// allocateOnce guards Allocate() so concurrent callers get the same result.
 	allocateOnce sync.Once
 	allocateErr  error
@@ -157,6 +169,47 @@ func (m *cdpStreamManager) setState(s CDPState) {
 				cb(s)
 			}
 		}()
+	}
+}
+
+// closeConn closes and forgets the active CDP connection, if any.
+func (m *cdpStreamManager) closeConn() {
+	m.cdpConnMu.Lock()
+	defer m.cdpConnMu.Unlock()
+	if m.cdpConn != nil {
+		_ = m.cdpConn.Close()
+		m.cdpConn = nil
+	}
+}
+
+// clearConn forgets conn only if it is still the active one, so a superseded
+// loop exiting late cannot null its successor's connection.
+func (m *cdpStreamManager) clearConn(conn *websocket.Conn) {
+	m.cdpConnMu.Lock()
+	defer m.cdpConnMu.Unlock()
+	if m.cdpConn == conn {
+		m.cdpConn = nil
+	}
+}
+
+// registerConn publishes conn as the active connection unless ctx was already
+// cancelled; checked under cdpConnMu so a superseded loop cannot install a
+// connection after Start/Stop closed the previous one.
+func (m *cdpStreamManager) registerConn(ctx context.Context, conn *websocket.Conn) bool {
+	m.cdpConnMu.Lock()
+	defer m.cdpConnMu.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
+	m.cdpConn = conn
+	return true
+}
+
+// setStateIfLive is setState unless ctx is cancelled, so a loop that lost the
+// race with Stop cannot overwrite Stop's Unavailable state. Must hold m.mu.
+func (m *cdpStreamManager) setStateIfLive(ctx context.Context, s CDPState) {
+	if ctx.Err() == nil {
+		m.setState(s)
 	}
 }
 
@@ -264,12 +317,51 @@ func (m *cdpStreamManager) Start(ctx context.Context) error {
 
 	managerCtx, cancel := context.WithCancel(ctx)
 	m.mu.Lock()
+	if m.cancelCtx != nil {
+		m.cancelCtx() // a second Start must not leak or run alongside the first loop
+		m.closeConn()
+	}
 	m.managerCtx = managerCtx
 	m.cancelCtx = cancel
 	m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
+	m.launchLoop(managerCtx, port)
 	m.mu.Unlock()
+	return nil
+}
 
-	go m.runLoop(managerCtx, port)
+// launchLoop starts a runLoop goroutine for ctx, superseding any older one
+// (whose ctx is already cancelled). Must be called with m.mu held.
+func (m *cdpStreamManager) launchLoop(ctx context.Context, port int) {
+	m.loopGen++
+	gen := m.loopGen
+	m.loopAlive = true
+	go func() {
+		defer func() {
+			m.mu.Lock()
+			if m.loopGen == gen {
+				m.loopAlive = false
+			}
+			m.mu.Unlock()
+		}()
+		m.runLoop(ctx, port)
+	}()
+}
+
+// Retry restarts Chrome detection after a give-up (state Unavailable). It is a
+// no-op in any other state, and errors if the manager was never started or was stopped.
+func (m *cdpStreamManager) Retry() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ctx, port := m.managerCtx, m.state.Port
+	if ctx == nil || ctx.Err() != nil || port == 0 {
+		return fmt.Errorf("cdp: not started")
+	}
+	if m.state.Status != CDPStatusUnavailable || m.loopAlive {
+		return nil
+	}
+	m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
+	m.launchLoop(ctx, port)
+	log.Info("cdp: manual retry requested", "port", port, "session", m.cfg.SessionID)
 	return nil
 }
 
@@ -288,12 +380,7 @@ func (m *cdpStreamManager) Stop() {
 	}
 
 	// Close CDP WebSocket if open.
-	m.cdpConnMu.Lock()
-	if m.cdpConn != nil {
-		_ = m.cdpConn.Close()
-		m.cdpConn = nil
-	}
-	m.cdpConnMu.Unlock()
+	m.closeConn()
 
 	// Remove wrapper scripts directory.
 	if wrapperDir != "" {
@@ -352,13 +439,13 @@ func (m *cdpStreamManager) DispatchInput(msg []byte) error {
 // runLoop polls for Chrome, connects via CDP WebSocket, subscribes to screencast
 // frames, and handles reconnection on disconnect. It exits when ctx is cancelled.
 func (m *cdpStreamManager) runLoop(ctx context.Context, port int) {
-	const pollTimeout = 15 * time.Second
-	const pollInterval = 500 * time.Millisecond
+	t := m.wait.withDefaults()
 	const chromeRetryDelay = 5 * time.Second
 
+	failures := 0
 	for {
 		// Poll until Chrome appears or context is cancelled.
-		_, err := m.pollForChrome(ctx, port, pollTimeout, pollInterval)
+		_, err := m.pollForChrome(ctx, port, t.pollTimeout, t.pollInterval)
 		if err != nil {
 			// Context cancelled or timeout.
 			select {
@@ -366,23 +453,35 @@ func (m *cdpStreamManager) runLoop(ctx context.Context, port int) {
 				return
 			default:
 			}
-			log.Warn("cdp: Chrome not detected within timeout, re-entering wait",
-				"port", port,
-				"session", m.cfg.SessionID,
-			)
-			// Update state to NoBrowser and wait before retrying.
+			failures++
+			if failures >= t.maxAttempts {
+				log.Warn("cdp: Chrome not detected, giving up; browser view unavailable until retried",
+					"port", port, "attempts", failures, "session", m.cfg.SessionID)
+				m.mu.Lock()
+				if ctx.Err() == nil {
+					m.setState(CDPState{Status: CDPStatusUnavailable, Port: port})
+					m.loopAlive = false
+				}
+				m.mu.Unlock()
+				return
+			}
 			m.mu.Lock()
-			m.setState(CDPState{Status: CDPStatusNoBrowser, Port: port})
+			firstMiss := m.state.Status != CDPStatusNoBrowser
+			m.setStateIfLive(ctx, CDPState{Status: CDPStatusNoBrowser, Port: port})
 			m.mu.Unlock()
+			if firstMiss {
+				log.Warn("cdp: Chrome not detected within timeout, will keep retrying with backoff",
+					"port", port, "max_attempts", t.maxAttempts, "session", m.cfg.SessionID)
+			}
 
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(chromeRetryDelay):
-				// Retry polling.
+			case <-time.After(t.backoff(failures)):
 			}
 			continue
 		}
+		failures = 0
 
 		// Page.* and Input.* are not served on the browser-level endpoint from
 		// /json/version, so stream from a page target's own WebSocket.
@@ -395,7 +494,7 @@ func (m *cdpStreamManager) runLoop(ctx context.Context, port int) {
 				"session", m.cfg.SessionID,
 			)
 			m.mu.Lock()
-			m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
+			m.setStateIfLive(ctx, CDPState{Status: CDPStatusWaiting, Port: port})
 			m.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -406,11 +505,9 @@ func (m *cdpStreamManager) runLoop(ctx context.Context, port int) {
 		}
 
 		err = m.runScreencast(ctx, pageURL, port)
-		if ctx.Err() == nil {
-			m.mu.Lock()
-			m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
-			m.mu.Unlock()
-		}
+		m.mu.Lock()
+		m.setStateIfLive(ctx, CDPState{Status: CDPStatusWaiting, Port: port})
+		m.mu.Unlock()
 		if err != nil {
 			select {
 			case <-ctx.Done():
@@ -430,6 +527,41 @@ func (m *cdpStreamManager) runLoop(ctx context.Context, port int) {
 			// Brief pause before reconnect attempt.
 		}
 	}
+}
+
+// chromeWaitTiming bounds the Chrome-detect loop: maxAttempts polls of
+// pollTimeout each, with exponential backoff (backoffBase doubling, capped at backoffMax).
+type chromeWaitTiming struct {
+	pollTimeout, pollInterval, backoffBase, backoffMax time.Duration
+	maxAttempts                                        int
+}
+
+func (t chromeWaitTiming) withDefaults() chromeWaitTiming {
+	if t.pollTimeout == 0 {
+		t.pollTimeout = 15 * time.Second
+	}
+	if t.pollInterval == 0 {
+		t.pollInterval = 500 * time.Millisecond
+	}
+	if t.backoffBase == 0 {
+		t.backoffBase = 5 * time.Second
+	}
+	if t.backoffMax == 0 {
+		t.backoffMax = 60 * time.Second
+	}
+	if t.maxAttempts == 0 {
+		t.maxAttempts = 6
+	}
+	return t
+}
+
+// backoff returns the delay after the n-th (1-based) consecutive miss.
+func (t chromeWaitTiming) backoff(n int) time.Duration {
+	d := t.backoffBase
+	for i := 1; i < n && d < t.backoffMax; i++ {
+		d *= 2
+	}
+	return min(d, t.backoffMax)
 }
 
 // versionResponse is the JSON response from Chrome's /json/version endpoint.
@@ -488,23 +620,17 @@ func (m *cdpStreamManager) runScreencast(ctx context.Context, wsURL string, port
 	}
 	defer conn.Close()
 
-	m.cdpConnMu.Lock()
-	m.cdpConn = conn
-	m.cdpConnMu.Unlock()
-	defer func() {
-		m.cdpConnMu.Lock()
-		if m.cdpConn == conn {
-			m.cdpConn = nil
-		}
-		m.cdpConnMu.Unlock()
-	}()
+	if !m.registerConn(ctx, conn) {
+		return ctx.Err()
+	}
+	defer m.clearConn(conn)
 
 	// Not Streaming until a frame arrives; a reconnect must not keep a stale Streaming or frame.
 	m.frameMu.Lock()
 	m.latestFrame = nil
 	m.frameMu.Unlock()
 	m.mu.Lock()
-	m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
+	m.setStateIfLive(ctx, CDPState{Status: CDPStatusWaiting, Port: port})
 	m.mu.Unlock()
 
 	// Enable Page domain.
@@ -580,7 +706,7 @@ func (m *cdpStreamManager) readLoop(ctx context.Context, conn *websocket.Conn) e
 
 		switch msg.Method {
 		case "Page.screencastFrame":
-			m.handleScreencastFrame(conn, msg.Params)
+			m.handleScreencastFrame(ctx, conn, msg.Params)
 		default:
 			// Ignore other events.
 		}
@@ -594,7 +720,7 @@ type screencastFrameParams struct {
 }
 
 // handleScreencastFrame decodes a screencast frame and stores it.
-func (m *cdpStreamManager) handleScreencastFrame(conn *websocket.Conn, params json.RawMessage) {
+func (m *cdpStreamManager) handleScreencastFrame(ctx context.Context, conn *websocket.Conn, params json.RawMessage) {
 	var fp screencastFrameParams
 	if err := json.Unmarshal(params, &fp); err != nil {
 		log.Debug("cdp: failed to parse screencastFrame params", "err", err)
@@ -615,7 +741,7 @@ func (m *cdpStreamManager) handleScreencastFrame(conn *websocket.Conn, params js
 	// Streaming means frames are actually flowing, not just that Chrome answered.
 	m.mu.Lock()
 	if m.state.Status != CDPStatusStreaming {
-		m.setState(CDPState{Status: CDPStatusStreaming, Port: m.state.Port})
+		m.setStateIfLive(ctx, CDPState{Status: CDPStatusStreaming, Port: m.state.Port})
 	}
 	m.mu.Unlock()
 
@@ -728,6 +854,7 @@ func (n *noopCDPManager) Port() int                               { return 0 }
 func (n *noopCDPManager) WrapperDir() string                      { return "" }
 func (n *noopCDPManager) LatestFrame() []byte                     { return nil }
 func (n *noopCDPManager) DispatchInput(_ []byte) error            { return nil }
+func (n *noopCDPManager) Retry() error                            { return nil }
 func (n *noopCDPManager) SetStateChangeCallback(_ func(CDPState)) {}
 
 // ReconcileOrphans on the noop manager still performs filesystem cleanup so

@@ -16,6 +16,7 @@ import { getPrimaryCardAction } from "@/lib/backlog/itemActions";
 import { BlockerChip } from "./BlockerChip";
 import { DependencyChip } from "./DependencyChip";
 import { DuplicatePendingBadge } from "./DuplicatePendingBadge";
+import { EpicBadge } from "./EpicBadge";
 import { IntegrationCheckBadge } from "./IntegrationCheckBadge";
 import { ClaimChip } from "./ClaimChip";
 import { TriageLoadingIndicator } from "./TriageLoadingIndicator";
@@ -228,6 +229,7 @@ export const BacklogItemCard = memo(function BacklogItemCard({
         <span className={styles.statusLabel} data-testid="backlog-item-card-status">
           {getStatusLabel(item.status)}
         </span>
+        {item.itemType === "epic" && <EpicBadge />}
         {item.isIntegrationChild && <IntegrationCheckBadge />}
         {item.duplicatePending && <DuplicatePendingBadge duplicateRef={item.duplicateRef ?? ""} />}
       </div>

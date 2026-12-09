@@ -46,6 +46,19 @@ func TestNativeProcessManager_ImplementsProcessManager(t *testing.T) {
 	t.Log("NativeProcessManager implements ProcessManager (verified at compile time)")
 }
 
+// A program that exits 0 must not be reported as a crash.
+func TestReportNativeExit_should_TellCleanFromCrash_When_WaitReturns(t *testing.T) {
+	t.Parallel()
+	for program, want := range map[string]string{"true": domain.EndReasonClean, "false": domain.EndReasonCrash} {
+		waitErr := safeexec.CommandContext(context.Background(), program).Run()
+		var reason string
+
+		reportNativeExit(func(r string) { reason = r }, waitErr)
+
+		assert.Equal(t, want, domain.ClassifyLifecycleExitReason(reason), "raw reason %q", reason)
+	}
+}
+
 // T-UNIT-10: GetSessionIdentifier returns the stable session name from construction.
 func TestNativeProcessManager_GetSessionIdentifier_IsStable(t *testing.T) {
 	t.Parallel()

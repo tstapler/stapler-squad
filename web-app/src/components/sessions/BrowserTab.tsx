@@ -4,6 +4,7 @@ import { createClient } from '@connectrpc/connect';
 import { create } from '@bufbuild/protobuf';
 import { SessionService, WriteToSessionRequestSchema } from '@/gen/session/v1/session_pb';
 import { getConnectTransport } from '@/lib/api/transport';
+import { useAnalytics } from '@/lib/analytics';
 import * as styles from './BrowserTab.css';
 import CDPViewer from './CDPViewer';
 import { type CDPState, CDPStatus } from '@/gen/session/v1/types_pb';
@@ -29,6 +30,11 @@ export interface InspectResult {
 /** REST URL for the inspect endpoint; baseUrl ends in /api (see BrowserTab props). */
 export function buildInspectUrl(baseUrl: string, sessionId: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/sessions/${sessionId}/inspect-element`;
+}
+
+/** REST URL for the retry endpoint; baseUrl ends in /api. */
+export function buildRetryUrl(baseUrl: string, sessionId: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}/sessions/${sessionId}/cdp-retry`;
 }
 
 // Page content is untrusted: a CR would submit the line and ESC could inject
@@ -75,6 +81,7 @@ export function buildWsUrl(baseUrl: string, sessionId: string): string {
 const NO_FRAME_TIMEOUT_MS = 10_000;
 
 export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserTabProps) {
+  const { track } = useAnalytics();
   const status = cdpState?.status ?? CDPStatus.CDP_STATUS_UNSPECIFIED;
   const isUnavailable = status === CDPStatus.CDP_STATUS_UNAVAILABLE || status === CDPStatus.CDP_STATUS_UNSPECIFIED;
   const isReady = status === CDPStatus.CDP_STATUS_STREAMING;
@@ -108,6 +115,28 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
     const timer = setTimeout(() => setFrameTimedOut(true), NO_FRAME_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [isReady, hasFrame, viewerKey]);
+
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const retryBrowser = useCallback(async () => {
+    track({ name: 'browser_retry', category: 'user_action', component: 'BrowserTab' });
+    setRetryError(null);
+    setRetrying(true);
+    try {
+      const res = await fetch(buildRetryUrl(baseUrl, sessionId), { method: 'POST' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error ?? `Retry failed (${res.status})`);
+      }
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : 'Retry failed');
+    } finally {
+      setRetrying(false);
+    }
+  }, [baseUrl, sessionId, track]);
+  useEffect(() => {
+    setRetryError(null);
+  }, [status]);
 
   // Inspect mode state. The toggle is only usable while the stream is live (isReady).
   const [inspectMode, setInspectMode] = useState(false);
@@ -166,6 +195,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
 
   async function handleSendToAgent() {
     if (!inspectResult) return;
+    track({ name: 'browser_send_to_agent', category: 'user_action', component: 'BrowserTab' });
     try {
       const client = createClient(SessionService, getConnectTransport());
       await client.writeToSession(create(WriteToSessionRequestSchema, {
@@ -197,6 +227,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
           title={isReady ? 'Pick an element to send to the agent (Esc to exit)' : 'Inspect is available once the browser stream is live'}
           onClick={() => (inspectMode ? closeInspector() : setInspectMode(true))}
         >
+          {/* analytics-exempt */}
           Inspect
         </button>
         {inspecting && <span role="status">Inspecting…</span>}
@@ -211,6 +242,13 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
             <span style={{ fontSize: '0.85em', opacity: 0.7 }}>
               Requires a running Chrome/Chromium instance with CDP enabled
             </span>
+            {status === CDPStatus.CDP_STATUS_UNAVAILABLE && (
+              <button type="button" onClick={retryBrowser} disabled={retrying}>
+                {/* analytics-exempt */}
+                {retrying ? 'Retrying…' : 'Retry'}
+              </button>
+            )}
+            {retryError && <span role="alert">{retryError}</span>}
           </div>
         )}
 
@@ -245,6 +283,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
               <div className={styles.reconnectingBanner}>
                 <span>Reconnecting…</span>
                 <button className={styles.reconnectButton} onClick={handleReconnect}>
+                  {/* analytics-exempt */}
                   Reconnect
                 </button>
               </div>
@@ -276,7 +315,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
           <div className={styles.resultPanel} data-testid="inspect-result-panel" role="dialog" aria-label="Inspected element">
             <div className={styles.resultHeader}>
               <strong>Element at ({inspectResult.x}, {inspectResult.y})</strong>
-              <button type="button" className={styles.inspectButton} onClick={closeInspector}>✕ Close</button>
+              <button type="button" className={styles.inspectButton} onClick={closeInspector}>{/* analytics-exempt */}✕ Close</button>
             </div>
             {inspectResult.data.notFound ? (
               <span>No element found at this position.</span>

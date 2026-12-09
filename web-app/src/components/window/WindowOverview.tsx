@@ -45,7 +45,7 @@ export function WindowOverview({
         className={styles.overlayPanel}
         role="dialog"
         aria-modal="true"
-        aria-label="Window overview"
+        aria-label="Workspace overview"
         tabIndex={-1}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -60,7 +60,7 @@ export function WindowOverview({
           }
         }}
       >
-        <div className={styles.overlayHint}>Click a window or press 1–9 to switch · Esc to close</div>
+        <div className={styles.overlayHint}>Click a workspace or press 1–9 to switch · Esc to close</div>
         <div className={styles.overlayGrid}>
           {windows.map((w, i) => (
             <WindowPreviewCard

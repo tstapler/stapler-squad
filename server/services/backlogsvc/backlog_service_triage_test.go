@@ -6281,6 +6281,7 @@ func TestCancelTriage_should_EndRunningSessionAndReportCancelled_When_TriageIsAc
 	require.Len(t, sessions, 1)
 	assert.Equal(t, is.ID, sessions[0].ID)
 	assert.NotNil(t, sessions[0].EndedAt, "CancelTriage must mark the triage session ended")
+	assert.Equal(t, domain.EndReasonKilled, sessions[0].EndReason)
 }
 
 // TestCancelTriage_should_ReportNotCancelled_When_NoTriageSessionRunning covers the
