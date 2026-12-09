@@ -46,6 +46,7 @@ go_test(
         "escalation_test.go",
         "permission_request_source_test.go",
         "python_allowlist_test.go",
+        "python_wrapper_test.go",
         "tagging_test.go",
     ],
     embed = [":classifier"],

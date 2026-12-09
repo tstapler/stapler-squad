@@ -61,6 +61,16 @@ func guardPythonRun(payload PermissionRequestPayload, res ClassificationResult) 
 	}
 	runs := false
 	for _, sub := range ExtractAllCommands(cmd) {
+		// A wrapper (timeout, env, nice, xargs, sudo, command, nohup, rtk, ...) is classified
+		// through a quote-stripped inner string that no python check sees, so python behind
+		// one is never auto-allowed. Nested wrappers keep the python word in the outer args.
+		if ExtractInnerCommand(sub.Program, sub.Args) != "" && mentionsPython(strings.Join(sub.Args, " ")) {
+			return ClassificationResult{
+				Decision:  Escalate,
+				RiskLevel: RiskMedium,
+				Reason:    "Python run behind a wrapper command (" + sub.Program + ") is not auto-approved; escalated for manual review.",
+			}
+		}
 		if !runsPythonScript(sub) {
 			continue
 		}
