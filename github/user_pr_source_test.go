@@ -90,7 +90,8 @@ func TestExternalUserPRSource_should_RunCommandFromConfigFile(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"[{\\\"Number\\\":5,\\\"Title\\\":\\\"$STAPLER_SQUAD_PR_LOGIN\\\"}]\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := `{"ext.example":{"command":["` + script + `"]}}`
+	t.Setenv("SSQ_TEST_SRC_DIR", dir)
+	cfg := `{"ext.example":{"command":["$SSQ_TEST_SRC_DIR/src.sh"]}}`
 	cfgDir, _ := configDirForTest()
 	if err := os.WriteFile(filepath.Join(cfgDir, userPRSourcesFileName), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
