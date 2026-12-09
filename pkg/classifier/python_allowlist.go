@@ -648,10 +648,6 @@ func (c *pyChecker) call(n *ast.Call) bool {
 			return c.fail("namespace= makes argparse setattr onto a caller-supplied object")
 		}
 	}
-	if attr, ok := n.Func.(*ast.Attribute); ok && (attr.Attr == "parse_args" || attr.Attr == "parse_known_args") &&
-		(len(n.Args) > 1 || n.Starargs != nil || n.Kwargs != nil) {
-		return c.fail("%s may take only the argument list (a second positional is namespace)", string(attr.Attr))
-	}
 	return true
 }
 
@@ -670,6 +666,10 @@ func (c *pyChecker) approveCallAttr(attr *ast.Attribute, n *ast.Call) {
 	case "format":
 		str, ok := attr.Value.(*ast.Str)
 		c.approved[attr] = ok && safeFormatLiteral(string(str.S))
+	case "parse_args", "parse_known_args":
+		// A second positional is argparse's namespace, which it setattrs onto. Admitting only
+		// the call form also stops `f = p.parse_args; f(argv, sys.stdout)`.
+		c.approved[attr] = noStar && len(n.Args) <= 1
 	}
 }
 
@@ -728,9 +728,9 @@ func (c *pyChecker) attribute(n *ast.Attribute) bool {
 		return false
 	}
 	switch attr {
-	case "replace", "copy", "format":
+	case "replace", "copy", "format", "parse_args", "parse_known_args":
 		if !c.approved[n] {
-			return c.fail(".%s is only allowed in its string/list form", attr)
+			return c.fail(".%s is only allowed in its safe call form", attr)
 		}
 		return true
 	}

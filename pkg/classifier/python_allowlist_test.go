@@ -160,6 +160,9 @@ var pythonBypassCorpus = []struct{ name, body string }{
 	{"argparse namespace keyword", "import argparse\np = argparse.ArgumentParser()\np.parse_args([], namespace=p)"},
 	{"argparse parse_known_args namespace keyword", "import argparse\np = argparse.ArgumentParser()\np.parse_known_args([], namespace=p)"},
 	{"argparse positional namespace", "import argparse\np = argparse.ArgumentParser()\np.parse_args([], p)"},
+	{"argparse parse_args aliased then given a namespace", "import argparse\nimport sys\np = argparse.ArgumentParser()\np.add_argument('--write')\nf = p.parse_args\nf(['--write', 'x'], sys.stdout)"},
+	{"argparse parse_known_args aliased then given a namespace", "import argparse\nimport sys\np = argparse.ArgumentParser()\nf = p.parse_known_args\nf([], sys.stdout)"},
+	{"argparse parse_args passed to map with a namespace", "import argparse\nimport sys\np = argparse.ArgumentParser()\nlist(map(p.parse_args, [[]], [sys.stdout]))"},
 	{"argparse starargs namespace", "import argparse\np = argparse.ArgumentParser()\np.parse_args(*[[], p])"},
 	{"namespace keyword on any call", "print(1, namespace=2)"},
 	{"format template with \\N{FULL STOP}", "print('{0\\N{FULL STOP}__class__}'.format(1))"},
@@ -255,6 +258,13 @@ func TestAnalyzePythonBody_should_FailClosed_When_SourceCannotBeTrusted(t *testi
 		{"f-string unsupported by parser", "import json\nprint(f'{json}')"},
 		{"async def unsupported", "import json\nasync def f(): pass"},
 		{"walrus unsupported", "import json\nif (n := 1): pass"},
+		// Syntax newer than gpython's grammar that CPython 3.14 runs: the parser must keep
+		// rejecting it (a gpython upgrade that accepts it needs matching checker support).
+		{"t-string template", "import json\nprint(t'{open(\"x\", \"w\")}')"},
+		{"raw t-string template", "import json\nprint(rt'{1}')"},
+		{"type alias statement", "import json\ntype X = int"},
+		{"match statement", "import json\nmatch 1:\n    case 1:\n        pass"},
+		{"unparenthesized except (PEP 758)", "import json\ntry:\n    pass\nexcept ValueError, KeyError:\n    pass"},
 		{"oversized", "import json\n" + strings.Repeat("x = 1\n", 20000)},
 		{"deep nesting", "import json\nx = " + strings.Repeat("[", 300) + strings.Repeat("]", 300)},
 		{"non-ASCII identifier", "import json\nna\u00efve = 1\nprint(na\u00efve)"},
