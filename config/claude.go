@@ -65,6 +65,9 @@ type ClaudeConfigManager struct {
 	credsOnce sync.Once
 	// locker replaces the package lock in tests.
 	locker readWriteLocker
+	// resolved is called once a link is resolved and confined, before the identity of what
+	// it leads to is taken (tests).
+	resolved func()
 }
 
 // claudeConfigMu is package-wide because a manager is built per request.
