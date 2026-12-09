@@ -93,6 +93,8 @@ func TestKnownGHHost_should_RejectMalformedAndUnknown(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	resetKnownHostCache()
+	t.Cleanup(resetKnownHostCache)
 	for _, h := range []string{"", "-oops", "a b", "evil.example.com", "x/y"} {
 		if knownGHHost(h) {
 			t.Errorf("knownGHHost(%q) = true", h)

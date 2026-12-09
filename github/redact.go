@@ -7,7 +7,7 @@ import (
 )
 
 // tokenPattern matches credentials that can appear in an upstream error body.
-var tokenPattern = regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/=-]+|token\s+gh[pousr]_[A-Za-z0-9]+|gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+`)
+var tokenPattern = regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/=-]+|token\s+gh[pousr]_[A-Za-z0-9]+|gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|basic\s+[A-Za-z0-9+/=]{8,}|x-access-token:[^@\s]+@`)
 
 // redactedSnippet returns body with credentials masked and whitespace
 // collapsed, capped to maxBytes without splitting a UTF-8 rune. Redaction runs

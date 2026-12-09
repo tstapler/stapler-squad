@@ -216,6 +216,7 @@ type UserPRCache struct {
 	widenedUnsupported sync.Map
 	// graphQLBrokenUntil: host -> time.Time until which REST is used instead of GraphQL.
 	graphQLBrokenUntil sync.Map
+	graphQLFailures    sync.Map // host -> consecutive 5xx count
 	restDetails        restDetailCache
 	done               chan struct{} // closed when loop() returns; nil until Start
 
@@ -855,8 +856,8 @@ func collectAllTokens() []AccountToken {
 		}
 	}
 	for _, at := range GetAllKeychainTokens() {
-		if !seen[at.Token] {
-			seen[at.Token] = true
+		if k := tokenDedupKey(at.Host, at.Username, at.Token); !seen[k] {
+			seen[k] = true
 			tokens = append(tokens, at)
 		}
 	}
@@ -1189,8 +1190,11 @@ func (c *UserPRCache) fetchUserPRsForToken(host, login, token string) ([]UserPR,
 	prs, err := c.fetchUserPRsGraphQL(host, login, token)
 	if err != nil && isGraphQLServerError(err) {
 		log.Warn("UserPRCache: GraphQL unavailable, falling back to REST", "host", host, "err", err)
-		c.markGraphQLBroken(host)
+		c.markGraphQLFailure(host)
 		return c.fetchUserPRsREST(host, login, token)
+	}
+	if err == nil {
+		c.markGraphQLHealthy(host)
 	}
 	return prs, err
 }

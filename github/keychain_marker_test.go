@@ -49,14 +49,53 @@ func TestGetKeychainToken_should_NeverReturnMarker_When_GHCannotProvideToken(t *
 	}
 }
 
-func TestKeyringGet_should_NotResurrectStaleFileEntry_When_KeyringSaysNotFound(t *testing.T) {
+func TestKeyringGet_should_PreferFresherFileEntry_When_KeyringHoldsOldValue(t *testing.T) {
 	keyring.MockInit()
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
-	if err := fileStoreSet("svc", "k", "stale"); err != nil {
+	if err := keyring.Set("svc", "k", "old"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := keyringGet("svc", "k"); !errors.Is(err, keyring.ErrNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
+	if err := fileStoreSet("svc", "k", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := keyringGet("svc", "k"); got != "new" {
+		t.Fatalf("got %q, want fresher file value", got)
+	}
+	if err := keyringSet("svc", "k", "newest"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := keyringGet("svc", "k"); got != "newest" {
+		t.Fatalf("got %q, want keyring value after successful set cleared the file", got)
+	}
+}
+
+func TestKeyringSet_should_NotWritePlaintext_When_KeyringFailsForOtherReason(t *testing.T) {
+	keyring.MockInitWithError(errors.New("keychain is locked"))
+	t.Cleanup(keyring.MockInit)
+	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
+	if err := keyringSet("svc", "k", "secret"); err == nil {
+		t.Fatal("want error, got silent success")
+	}
+	if _, err := fileStoreGet("svc", "k"); err == nil {
+		t.Fatal("secret was written to the plaintext file")
+	}
+}
+
+func TestGetAllKeychainTokens_should_KeepEveryDelegatedAccount(t *testing.T) {
+	keyring.MockInit()
+	for _, u := range []string{"alice", "bob"} {
+		if err := SetKeychainTokenForAccount("ghe.example.com", u, GHCLIToken); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := SetKeychainTokenForAccount("github.com", "carol", GHCLIToken); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(GetAllKeychainTokens()); got != 3 {
+		t.Fatalf("GetAllKeychainTokens = %d accounts, want 3", got)
+	}
+	if got := len(collectAllTokens()); got != 3 {
+		t.Fatalf("collectAllTokens = %d accounts, want 3", got)
 	}
 }
 

@@ -99,6 +99,7 @@ go_test(
         "remote_url_test.go",
         "repo_settings_test.go",
         "repos_pr_test.go",
+        "review_round2_test.go",
         "telemetry_transport_test.go",
         "test_hermetic_test.go",
         "url_parser_alloc_test.go",

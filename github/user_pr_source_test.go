@@ -48,7 +48,7 @@ func TestFetchUserPRs_should_FallBackToREST_When_GraphQLReturns5xx(t *testing.T)
 	defer SetGhBaseURLForTest(srv.URL + "/")()
 	c := newRESTTestCache()
 
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
 		prs, err := c.fetchUserPRsForToken("github.com", "octocat", "tok")
 		if err != nil || len(prs) != 1 {
 			t.Fatalf("call %d: prs=%v err=%v", i, prs, err)
@@ -59,8 +59,8 @@ func TestFetchUserPRs_should_FallBackToREST_When_GraphQLReturns5xx(t *testing.T)
 			t.Fatalf("unexpected PR mapping: %+v", p)
 		}
 	}
-	if *graphQLCalls != 1 {
-		t.Fatalf("graphql calls = %d, want 1 (second poll must skip the broken endpoint)", *graphQLCalls)
+	if *graphQLCalls != graphQLFailuresToPin {
+		t.Fatalf("graphql calls = %d, want %d (pinned to REST after consecutive failures)", *graphQLCalls, graphQLFailuresToPin)
 	}
 }
 

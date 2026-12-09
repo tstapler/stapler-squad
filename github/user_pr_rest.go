@@ -18,10 +18,13 @@ import (
 // availability: no review/check rollup, so DetailsLoaded stays false.
 
 const (
-	restSearchPerPage   = 50
-	restDetailLookups   = 20
-	graphQLFailureTTL   = 30 * time.Minute
-	restDetailCacheSize = 500
+	restSearchPerPage    = 100
+	restSearchMaxPages   = 5
+	restDetailTTL        = 10 * time.Minute
+	graphQLFailuresToPin = 2
+	restDetailLookups    = 20
+	graphQLFailureTTL    = 30 * time.Minute
+	restDetailCacheSize  = 500
 )
 
 type restSearchItem struct {
@@ -58,23 +61,34 @@ type restPullDetail struct {
 // restDetailCache avoids refetching /pulls/N when a PR has not changed.
 type restDetailCache struct {
 	mu sync.Mutex
-	m  map[string]restPullDetail
+	m  map[string]restDetailEntry
+}
+
+type restDetailEntry struct {
+	d  restPullDetail
+	at time.Time
 }
 
 func (c *restDetailCache) get(key string) (restPullDetail, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	d, ok := c.m[key]
-	return d, ok
+	e, ok := c.m[key]
+	if !ok || time.Since(e.at) > restDetailTTL {
+		return restPullDetail{}, false
+	}
+	return e.d, true
 }
 
 func (c *restDetailCache) put(key string, d restPullDetail) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.m == nil || len(c.m) >= restDetailCacheSize {
-		c.m = make(map[string]restPullDetail)
+	if d.Mergeable == nil {
+		return // GitHub is still computing mergeability; do not pin "unknown"
 	}
-	c.m[key] = d
+	if c.m == nil || len(c.m) >= restDetailCacheSize {
+		c.m = make(map[string]restDetailEntry)
+	}
+	c.m[key] = restDetailEntry{d: d, at: time.Now()}
 }
 
 func (c *UserPRCache) restGetJSON(host, token, path string, out any) error {
@@ -87,6 +101,14 @@ func (c *UserPRCache) restGetJSON(host, token, path string, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if isGHRateLimited(resp) {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return errAccountRateLimited
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return errAccountUnauthorized
+	}
 	if resp.StatusCode != http.StatusOK {
 		return classifyGHResponse(resp, "", true)
 	}
@@ -103,22 +125,37 @@ func (c *UserPRCache) fetchUserPRsREST(host, login, token string) ([]UserPR, err
 	if login == "" {
 		return nil, errNoLoginForREST
 	}
-	q := url.Values{}
-	q.Set("q", "is:pr is:open author:"+login)
-	q.Set("sort", "updated")
-	q.Set("order", "desc")
-	q.Set("per_page", fmt.Sprint(restSearchPerPage))
-	var search struct {
-		Items []restSearchItem `json:"items"`
-	}
-	if err := c.restGetJSON(host, token, "search/issues?"+q.Encode(), &search); err != nil {
-		return nil, fmt.Errorf("REST PR search: %w", err)
+	var items []restSearchItem
+	for page := 1; page <= restSearchMaxPages; page++ {
+		q := url.Values{}
+		q.Set("q", "is:pr is:open author:"+login)
+		q.Set("sort", "updated")
+		q.Set("order", "desc")
+		q.Set("per_page", fmt.Sprint(restSearchPerPage))
+		q.Set("page", fmt.Sprint(page))
+		var search struct {
+			Items []restSearchItem `json:"items"`
+		}
+		if err := c.restGetJSON(host, token, "search/issues?"+q.Encode(), &search); err != nil {
+			return nil, fmt.Errorf("REST PR search: %w", err)
+		}
+		items = append(items, search.Items...)
+		if len(search.Items) < restSearchPerPage {
+			break
+		}
+		if page == restSearchMaxPages {
+			log.Warn("UserPRCache: REST PR list truncated", "host", host, "login", login, "max", len(items))
+		}
 	}
 
-	prs := make([]UserPR, 0, len(search.Items))
-	for i, it := range search.Items {
-		ownerRepo := strings.TrimPrefix(it.RepositoryURL[strings.Index(it.RepositoryURL, "/repos/")+len("/repos/"):], "/")
+	prs := make([]UserPR, 0, len(items))
+	for i, it := range items {
+		_, ownerRepo, found := strings.Cut(it.RepositoryURL, "/repos/")
 		owner, repo, _ := strings.Cut(ownerRepo, "/")
+		if !found || owner == "" || repo == "" {
+			log.Warn("UserPRCache: REST item without usable repository_url, skipping", "host", host, "pr", it.HTMLURL)
+			continue
+		}
 		pr := UserPR{
 			Owner: owner, Repo: repo, Number: it.Number, Title: it.Title, URL: it.HTMLURL,
 			State: strings.ToLower(it.State), IsDraft: it.Draft, UpdatedAt: parseGitHubTime(it.UpdatedAt),
@@ -160,11 +197,22 @@ func invertMergeable(m *bool) *bool {
 	return &conflict
 }
 
-// graphQLBroken records hosts whose GraphQL endpoint returned a 5xx, so the
-// next polls go straight to REST until the TTL lapses.
-func (c *UserPRCache) markGraphQLBroken(host string) {
-	c.graphQLBrokenUntil.Store(host, time.Now().Add(graphQLFailureTTL))
+// markGraphQLFailure counts consecutive 5xx answers per host and pins the host
+// to REST for graphQLFailureTTL only once graphQLFailuresToPin have happened in
+// a row, so one transient 5xx does not demote the host for half an hour.
+func (c *UserPRCache) markGraphQLFailure(host string) {
+	n := 1
+	if v, ok := c.graphQLFailures.Load(host); ok {
+		n = v.(int) + 1
+	}
+	c.graphQLFailures.Store(host, n)
+	if n >= graphQLFailuresToPin {
+		c.graphQLBrokenUntil.Store(host, time.Now().Add(graphQLFailureTTL))
+		c.graphQLFailures.Delete(host)
+	}
 }
+
+func (c *UserPRCache) markGraphQLHealthy(host string) { c.graphQLFailures.Delete(host) }
 
 func (c *UserPRCache) graphQLIsBroken(host string) bool {
 	v, ok := c.graphQLBrokenUntil.Load(host)

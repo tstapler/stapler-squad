@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
@@ -44,19 +45,42 @@ func knownGHHost(host string) bool {
 	if domain.IsGitHubCom(h) || h == "api.github.com" {
 		return true
 	}
+	return knownHostSet()[h]
+}
+
+const knownHostTTL = 30 * time.Second
+
+var knownHosts struct {
+	mu  sync.Mutex
+	at  time.Time
+	set map[string]bool
+}
+
+// knownHostSet caches keychain and gh-CLI hosts so the per-request check does
+// not hit the keychain every time.
+func knownHostSet() map[string]bool {
+	knownHosts.mu.Lock()
+	defer knownHosts.mu.Unlock()
+	if knownHosts.set != nil && time.Since(knownHosts.at) < knownHostTTL {
+		return knownHosts.set
+	}
+	set := map[string]bool{}
 	for _, ref := range ListKeychainAccounts() {
-		if domain.NormalizeHost(ref.Host) == h {
-			return true
-		}
+		set[domain.NormalizeHost(ref.Host)] = true
 	}
 	if cli, err := ListCLIHosts(); err == nil {
 		for _, c := range cli {
-			if domain.NormalizeHost(c.Host) == h {
-				return true
-			}
+			set[domain.NormalizeHost(c.Host)] = true
 		}
 	}
-	return false
+	knownHosts.set, knownHosts.at = set, time.Now()
+	return set
+}
+
+func resetKnownHostCache() {
+	knownHosts.mu.Lock()
+	knownHosts.set = nil
+	knownHosts.mu.Unlock()
 }
 
 func (t *ghCLIRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -81,6 +105,10 @@ func (t *ghCLIRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 			return nil, fmt.Errorf("gh api: read request body: %w", err)
 		}
 		body = b
+	}
+	if strings.ContainsAny(req.URL.Path+req.URL.RawQuery, "{}") {
+		// gh api expands {owner}/{repo}/{branch} from the local git checkout.
+		return nil, fmt.Errorf("gh api: refusing placeholder in path %q", req.URL.Path)
 	}
 	args := ghAPIArgs(req, len(body) > 0)
 
@@ -107,7 +135,7 @@ func (t *ghCLIRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 // the request URL and are passed as argv entries, never through a shell.
 func ghAPIArgs(req *http.Request, hasBody bool) []string {
 	host := req.URL.Host
-	path := strings.TrimPrefix(req.URL.Path, "/")
+	path := strings.TrimPrefix(req.URL.EscapedPath(), "/")
 	switch {
 	case host == "api.github.com":
 		host = "github.com"

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -82,19 +81,47 @@ func externalUserPRSourceFor(host string) (UserPRSource, bool) {
 	return nil, false
 }
 
+const execSourceMaxStdout = 8 << 20
+
+// cappedBuffer keeps at most max bytes and records whether it dropped any.
+type cappedBuffer struct {
+	bytes.Buffer
+	max       int
+	truncated bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if room := b.max - b.Len(); len(p) > room {
+		if room > 0 {
+			b.Buffer.Write(p[:room])
+		}
+		b.truncated = true
+		return len(p), nil
+	}
+	return b.Buffer.Write(p)
+}
+
 type execUserPRSource struct{ command []string }
 
 func (e execUserPRSource) FetchUserPRs(ctx context.Context, host, login string) ([]UserPR, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	cmd := safeexec.CommandContext(ctx, e.command[0], e.command[1:]...)
-	cmd.Env = append(os.Environ(), "STAPLER_SQUAD_PR_HOST="+host, "STAPLER_SQUAD_PR_LOGIN="+login)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("PR source %q: %w: %s", e.command[0], err, strings.TrimSpace(stderr.String()))
+	// Minimal environment: never inherit GH_TOKEN/GITHUB_TOKEN or other secrets.
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"),
+		"STAPLER_SQUAD_PR_HOST=" + host, "STAPLER_SQUAD_PR_LOGIN=" + login,
 	}
+	var stdout, stderr cappedBuffer
+	stdout.max, stderr.max = execSourceMaxStdout, 4096
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("PR source %q: %w: %s", e.command[0], err, redactedSnippet(stderr.Bytes(), 300))
+	}
+	if stdout.truncated {
+		return nil, fmt.Errorf("PR source %q: output exceeds %d bytes", e.command[0], execSourceMaxStdout)
+	}
+	out := stdout.Bytes()
 	var prs []UserPR
 	if err := json.Unmarshal(out, &prs); err != nil {
 		return nil, fmt.Errorf("PR source %q: decode output: %w", e.command[0], err)
