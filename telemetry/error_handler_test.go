@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -83,6 +84,33 @@ func TestTelemetryUnrequested(t *testing.T) { //nolint:paralleltest // mutates e
 		require.False(t, telemetryUnrequested(), k)
 		t.Setenv(k, "")
 	}
+}
+
+func TestExportErrorHandler_should_LogExactlyOnce_When_CalledConcurrently(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	logged := 0
+	now := time.Unix(1000, 0)
+	h := &exportErrorHandler{
+		window: 60 * time.Second,
+		now:    func() time.Time { return now },
+		warn: func(string, ...any) {
+			mu.Lock()
+			logged++
+			mu.Unlock()
+		},
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			h.Handle(errRefused)
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, 1, logged)
+	require.Equal(t, 49, h.suppressed)
 }
 
 func TestExportErrorHandler_should_IgnoreNil(t *testing.T) {

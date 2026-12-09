@@ -328,6 +328,7 @@ run_no_collector_mode() {
     # (loopback only, nothing listening) so the check still means "no collector".
     if [ -z "${OTEL_SMOKE_IN_NETNS:-}" ] && command -v ip >/dev/null 2>&1 && unshare -rn true 2>/dev/null; then
       echo "collector present on host; re-running in an empty network namespace"
+      # shellcheck disable=SC2016 # $0 and $@ must expand in the inner sh, not here
       exec env OTEL_SMOKE_IN_NETNS=1 unshare -rn sh -c 'ip link set lo up && exec "$0" "$@"' "$0" "$@"
     fi
     echo "✗ an OTLP collector is listening on :4317/:4318 and no network namespace is available" >&2
