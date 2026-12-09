@@ -63,6 +63,7 @@ go_test(
         "claude_write_test.go",
         "config_alias_test.go",
         "config_categories_test.go",
+        "config_saved_observer_test.go",
         "config_test.go",
         "defaults_test.go",
         "encryption_test.go",

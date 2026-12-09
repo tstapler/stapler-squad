@@ -34,6 +34,9 @@ var FailureEndReasons = map[string]struct{}{
 	"jules_timed_out":        {},
 	"jules_session_missing":  {},
 	"jules_failed":           {},
+	"crash":                  {},
+	"turn_cap":               {},
+	"idle_timeout":           {},
 }
 
 // nonFailureEndReasons are the known end_reason values that are not failures.
@@ -42,6 +45,9 @@ var FailureEndReasons = map[string]struct{}{
 var NonFailureEndReasons = map[string]struct{}{
 	"":                          {},
 	"shutdown":                  {}, // our own restart
+	"clean":                     {},
+	"killed":                    {},
+	"unknown":                   {},
 	"jules_completed":           {},
 	"jules_completed_no_pr":     {},
 	"cost_budget_exceeded":      {}, // CapacityMonitor guardrail via stopGuardrailSession

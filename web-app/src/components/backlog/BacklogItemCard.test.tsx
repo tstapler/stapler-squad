@@ -1078,3 +1078,15 @@ describe("BacklogItemCard — Integration Check badge", () => {
     expect(screen.queryByTestId("integration-check-badge")).not.toBeInTheDocument();
   });
 });
+
+describe("BacklogItemCard — Epic badge", () => {
+  it("shows the Epic badge for an epic", () => {
+    render(<BacklogItemCard item={makeItem({ itemType: "epic" })} onAction={jest.fn()} onClick={jest.fn()} />);
+    expect(screen.getByTestId("epic-badge")).toHaveTextContent("Epic");
+  });
+
+  it("omits the Epic badge for an ordinary item and for an epic child", () => {
+    render(<BacklogItemCard item={makeItem({ itemSubtype: "slice", parentId: "e" })} onAction={jest.fn()} onClick={jest.fn()} />);
+    expect(screen.queryByTestId("epic-badge")).not.toBeInTheDocument();
+  });
+});

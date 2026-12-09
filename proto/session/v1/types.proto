@@ -907,6 +907,9 @@ message GitWorktree {
 
   // Base commit SHA when worktree was created.
   string base_commit_sha = 5;
+
+  // True when the last git-status check failed (e.g. the worktree's gitdir is gone).
+  bool git_status_unavailable = 6;
 }
 
 // ClaudeSession contains Claude Code session persistence information.

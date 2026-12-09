@@ -45,6 +45,18 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestGitTransports_should_BeStubbed_When_RemoteIsGitHub(t *testing.T) {
+	t.Parallel()
+	endpoint, err := transport.NewEndpoint("https://github.com/tstapler/stapler-squad.git")
+	require.NoError(t, err)
+	transportClient, err := client.NewClient(endpoint)
+	require.NoError(t, err)
+
+	_, err = transportClient.NewUploadPackSession(endpoint, nil)
+
+	assert.ErrorIs(t, err, errTestsAreOffline)
+}
+
 func TestGitHubOriginIsNeverFetchedOverTheNetwork(t *testing.T) {
 	t.Parallel()
 	repoPath, mainSHA := setupBounceMainRepo(t)
