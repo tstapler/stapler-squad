@@ -103,7 +103,8 @@ func uploadsDirIn(workspace string) (string, error) {
 		if _, lerr := os.Lstat(path); errors.Is(lerr, os.ErrNotExist) {
 			return "uploads", nil
 		}
-		return "", err
+		// A concurrent upload created it between the two calls; resolve it again.
+		target, err = filepath.EvalSymlinks(path)
 	}
 	if err != nil {
 		return "", err

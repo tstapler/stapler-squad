@@ -299,10 +299,9 @@ func (s *ClaudeOAuthCredentialSource) Resolve(_ context.Context, provider string
 
 	expiresAt := time.UnixMilli(creds.ClaudeAiOAuth.ExpiresAt)
 	if creds.ClaudeAiOAuth.ExpiresAt > 0 && time.Now().After(expiresAt) {
-		// Token is expired. The user needs to restart Claude Code or re-login.
-		// We don't fail — we just signal "not available" so the chain continues.
-		log.Debug("claude oauth: access token expired", "expired_at", expiresAt)
-		return Credential{}, false, nil
+		// Expired is a transient, present-but-unusable state (Claude Code refreshes it),
+		// so report an error: Resolve must not call it "not configured" and stop polling.
+		return Credential{}, false, fmt.Errorf("claude oauth: access token expired at %s", expiresAt.Format(time.RFC3339))
 	}
 
 	return Credential{
