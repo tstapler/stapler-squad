@@ -190,7 +190,10 @@ func resultText(raw json.RawMessage) string {
 		return s
 	}
 	var parts []struct {
-		Text string `json:"text"`
+		Text   string `json:"text"`
+		Source struct {
+			Data string `json:"data"`
+		} `json:"source"`
 	}
 	if json.Unmarshal(raw, &parts) != nil {
 		return string(raw)
@@ -198,6 +201,10 @@ func resultText(raw json.RawMessage) string {
 	var out bytes.Buffer
 	for _, p := range parts {
 		out.WriteString(p.Text)
+		if p.Source.Data != "" {
+			// Image-only results would otherwise all flatten to "" and fingerprint alike.
+			out.WriteString("[image:" + hashText(p.Source.Data) + "]")
+		}
 	}
 	return out.String()
 }

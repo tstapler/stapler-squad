@@ -90,3 +90,25 @@ func TestTruncate_should_KeepValidUTF8_When_CutInsideRune(t *testing.T) {
 		t.Fatalf("truncate = %q, want %q", got, "a")
 	}
 }
+
+func TestReadLastNToolUseBlocks_should_hashImageResultsApart_When_OnlyImagesDiffer(t *testing.T) {
+	t.Parallel()
+	imgResult := func(id, data string) string {
+		return fmt.Sprintf(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":%q}}]}]}}`, id, data)
+	}
+	p := writeJSONL(t,
+		toolUseLine("a", "screenshot", `{}`), imgResult("a", "AAAA"),
+		toolUseLine("b", "screenshot", `{}`), imgResult("b", "BBBB"),
+		toolUseLine("c", "screenshot", `{}`), imgResult("c", "AAAA"),
+	)
+	got, err := ReadLastNToolUseBlocks(p, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].ResultHash == got[1].ResultHash {
+		t.Error("different images must hash differently")
+	}
+	if got[0].ResultHash != got[2].ResultHash {
+		t.Error("identical images must hash the same")
+	}
+}

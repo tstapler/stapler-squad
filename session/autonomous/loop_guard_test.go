@@ -206,3 +206,58 @@ func TestAutonomousDriver_checkLoop_should_ignoreHistoryOnFirstRead(t *testing.T
 		t.Fatalf("pre-existing history tripped the detector: %v", v)
 	}
 }
+
+func pollBlocks(n int, name, input string) []claudeproc.ToolUseBlock {
+	out := make([]claudeproc.ToolUseBlock, n)
+	for i := range out {
+		out[i] = claudeproc.ToolUseBlock{ID: fmt.Sprintf("p%03d", i), Name: name, InputJSON: input, Result: "pending", InputHash: "i", ResultHash: "r"}
+	}
+	return out
+}
+
+func TestLoopWindow_should_notTrip_When_AgentPollsWithWaitTools(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ name, input string }{
+		{"Bash", `{"command":"sleep 60 && gh pr checks 1990"}`},
+		{"mcp__stapler-squad__wait_for_output", `{}`},
+		{"mcp__stapler-squad__wait_for_backlog_event", `{}`},
+		{"ScheduleWakeup", `{}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var w loopWindow
+			w.observe(pollBlocks(12, tc.name, tc.input))
+			if kind, ok := w.tripped(config.LoopThresholds{IdenticalAction: 4, IdenticalError: 3, PingPong: 6}); ok {
+				t.Fatalf("polling tripped as %s", kind)
+			}
+		})
+	}
+}
+
+func TestLoopWindow_should_stillTrip_When_NonSleepBashRepeats(t *testing.T) {
+	t.Parallel()
+	var w loopWindow
+	w.observe(pollBlocks(4, "Bash", `{"command":"gh pr checks 1990"}`))
+	if _, ok := w.tripped(config.LoopThresholds{IdenticalAction: 4, IdenticalError: 3, PingPong: 6}); !ok {
+		t.Fatal("true loop must still trip")
+	}
+}
+
+func TestLoopWindow_should_resetSteerDelivered_When_AgentMakesSustainedProgress(t *testing.T) {
+	t.Parallel()
+	var w loopWindow
+	w.steerDelivered = true
+	blocks := make([]claudeproc.ToolUseBlock, loopHealthyActions)
+	for i := range blocks {
+		blocks[i] = claudeproc.ToolUseBlock{ID: fmt.Sprintf("h%03d", i), Name: "Edit", InputHash: fmt.Sprint("i", i), ResultHash: "r"}
+	}
+	w.observe(blocks[:loopHealthyActions-1])
+	if !w.steerDelivered {
+		t.Fatal("steerDelivered cleared too early")
+	}
+	w.observe(blocks)
+	if w.steerDelivered {
+		t.Fatal("steerDelivered should clear after sustained distinct actions")
+	}
+}

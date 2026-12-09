@@ -3,6 +3,8 @@ package autonomous
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strings"
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
@@ -16,6 +18,8 @@ import (
 const (
 	loopFingerprintCap = 20
 	loopErrorCap       = 10
+	// loopHealthyActions is how many consecutive distinct actions re-arm the steer.
+	loopHealthyActions = 10
 )
 
 // loopSteerText is typed once into a looping session before the driver parks it.
@@ -44,11 +48,13 @@ func WithToolUseSource(src ToolUseSource) DriverOption {
 // error strings. seenID is the newest tool_use already folded in, so re-reading
 // the conversation file never double-counts a call.
 type loopWindow struct {
-	fingerprints   []string
-	errors         []string
-	seenID         string
-	primed         bool // first read only records where history ends; old calls are not this run's loop
-	steerDelivered bool
+	fingerprints    []string
+	errors          []string
+	seenID          string
+	primed          bool // first read only records where history ends; old calls are not this run's loop
+	steerDelivered  bool
+	lastFingerprint string
+	healthyRun      int
 }
 
 func appendCapped(s []string, v string, limit int) []string {
@@ -71,14 +77,50 @@ func (w *loopWindow) observe(blocks []claudeproc.ToolUseBlock) {
 		if b.Pending && i == len(blocks[start:])-1 {
 			break // newest call still running; fold it in once its result is written
 		}
-		w.fingerprints = appendCapped(w.fingerprints, driver.ActionFingerprint(b.Name, b.InputHash, b.ResultHash), loopFingerprintCap)
+		w.seenID = b.ID
+		if isWaitCall(b) {
+			continue // polling repeats identical calls while waiting on something external
+		}
+		fp := driver.ActionFingerprint(b.Name, b.InputHash, b.ResultHash)
+		w.noteProgress(fp)
+		w.fingerprints = appendCapped(w.fingerprints, fp, loopFingerprintCap)
 		if b.IsError {
 			w.errors = appendCapped(w.errors, b.Name+"\x00"+b.InputHash+"\x00"+b.ResultHash, loopErrorCap)
 		} else {
 			w.errors = nil // errors must be consecutive to count as a loop
 		}
-		w.seenID = b.ID
 	}
+}
+
+// noteProgress clears steerDelivered after loopHealthyActions consecutive
+// actions that each differ from the one before, so a later, unrelated loop gets
+// its own steer instead of an immediate park.
+func (w *loopWindow) noteProgress(fp string) {
+	if w.steerDelivered {
+		if fp != w.lastFingerprint {
+			w.healthyRun++
+		} else {
+			w.healthyRun = 0
+		}
+		if w.healthyRun >= loopHealthyActions {
+			w.steerDelivered, w.healthyRun = false, 0
+		}
+	}
+	w.lastFingerprint = fp
+}
+
+var sleepCommand = regexp.MustCompile(`\bsleep\b`)
+
+// isWaitCall reports whether b is a deliberate wait or poll: its identical
+// repetition is expected and says nothing about progress.
+func isWaitCall(b claudeproc.ToolUseBlock) bool {
+	switch {
+	case b.Name == "Bash":
+		return sleepCommand.MatchString(b.InputJSON)
+	case b.Name == "ScheduleWakeup":
+		return true
+	}
+	return strings.HasSuffix(b.Name, "wait_for_output") || strings.HasSuffix(b.Name, "wait_for_backlog_event")
 }
 
 // reset forgets the window after a steer so the agent gets a fresh chance to
@@ -170,7 +212,7 @@ func (d *AutonomousDriver) checkLoop(ctx context.Context, w *loopWindow) (loopVe
 		return loopNone, ""
 	}
 	if w.steerDelivered {
-		nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindLoop, nudgeoutcomes.NudgeOutcomeFailed, d.inst.UUID)
+		// Parking is deliberate, not a failed nudge: no outcome is recorded.
 		log.Warn("AutonomousDriver: loop persisted after steer, parking", "session", d.inst.Snapshot().Title, "pattern", kind)
 		return loopPark, kind
 	}
