@@ -39,6 +39,9 @@ function publish(next: Snapshot) {
 }
 
 export function claimPopover(owner: object, anchor: PopoverAnchor) {
+  const cur = snapshot.anchor;
+  // Drag-select fires this at ~60 Hz; an unchanged anchor must not re-render every popover subscriber.
+  if (snapshot.owner === owner && cur && cur.text === anchor.text && cur.left === anchor.left && cur.top === anchor.top && cur.scope === anchor.scope) return;
   publish({ owner, anchor });
 }
 

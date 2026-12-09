@@ -49,7 +49,10 @@ export function TerminalSelectionPopover({ owner, onCopySelection, onCopyResult 
       type="button"
       aria-label={label}
       className={styles.floatingCopyButton}
-      onPointerDown={(e) => (e.preventDefault(), run(action))}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        if (!(e.button > 0)) run(action); // ignore right/middle clicks
+      }}
       onClick={() => run(action)}
     >
       {/* analytics-exempt */}
