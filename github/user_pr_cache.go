@@ -214,6 +214,9 @@ type UserPRCache struct {
 	// widenedUnsupported records hosts that rejected the widened query, so
 	// later polls skip the doomed first attempt. Keyed by normalized host.
 	widenedUnsupported sync.Map
+	// graphQLBrokenUntil: host -> time.Time until which REST is used instead of GraphQL.
+	graphQLBrokenUntil sync.Map
+	restDetails        restDetailCache
 	done               chan struct{} // closed when loop() returns; nil until Start
 
 	// annMu serializes every snapshot store (fetch and Annotate) and guards the
@@ -1177,6 +1180,26 @@ func (c *UserPRCache) runUserPRQuery(host, token, query string) (*graphQLRespons
 // legacy-query retry when the host rejects the widened query (cached per host).
 func (c *UserPRCache) fetchUserPRsForToken(host, login, token string) ([]UserPR, error) {
 	host = domain.NormalizeHost(host)
+	if src, ok := userPRSourceFor(host); ok {
+		return src.FetchUserPRs(c.ctx, host, login)
+	}
+	if c.graphQLIsBroken(host) {
+		return c.fetchUserPRsREST(host, login, token)
+	}
+	prs, err := c.fetchUserPRsGraphQL(host, login, token)
+	if err != nil && isGraphQLServerError(err) {
+		log.Warn("UserPRCache: GraphQL unavailable, falling back to REST", "host", host, "err", err)
+		c.markGraphQLBroken(host)
+		return c.fetchUserPRsREST(host, login, token)
+	}
+	return prs, err
+}
+
+func isGraphQLServerError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "GraphQL API returned status 5")
+}
+
+func (c *UserPRCache) fetchUserPRsGraphQL(host, login, token string) ([]UserPR, error) {
 	query := userPRGraphQLQuery
 	if c.config.DegradedDetails {
 		query = userPRGraphQLQueryDegraded
