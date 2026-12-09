@@ -172,6 +172,14 @@ func (m *cdpStreamManager) setState(s CDPState) {
 	}
 }
 
+// setStateIfLive is setState unless ctx is cancelled, so a loop that lost the
+// race with Stop cannot overwrite Stop's Unavailable state. Must hold m.mu.
+func (m *cdpStreamManager) setStateIfLive(ctx context.Context, s CDPState) {
+	if ctx.Err() == nil {
+		m.setState(s)
+	}
+}
+
 // State returns a snapshot of the current CDP state.
 func (m *cdpStreamManager) State() CDPState {
 	m.mu.RLock()
@@ -276,6 +284,9 @@ func (m *cdpStreamManager) Start(ctx context.Context) error {
 
 	managerCtx, cancel := context.WithCancel(ctx)
 	m.mu.Lock()
+	if m.cancelCtx != nil {
+		m.cancelCtx() // a second Start must not leak or run alongside the first loop
+	}
 	m.managerCtx = managerCtx
 	m.cancelCtx = cancel
 	m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
@@ -427,7 +438,7 @@ func (m *cdpStreamManager) runLoop(ctx context.Context, port int) {
 			}
 			m.mu.Lock()
 			firstMiss := m.state.Status != CDPStatusNoBrowser
-			m.setState(CDPState{Status: CDPStatusNoBrowser, Port: port})
+			m.setStateIfLive(ctx, CDPState{Status: CDPStatusNoBrowser, Port: port})
 			m.mu.Unlock()
 			if firstMiss {
 				log.Warn("cdp: Chrome not detected within timeout, will keep retrying with backoff",
@@ -454,7 +465,7 @@ func (m *cdpStreamManager) runLoop(ctx context.Context, port int) {
 				"session", m.cfg.SessionID,
 			)
 			m.mu.Lock()
-			m.setState(CDPState{Status: CDPStatusWaiting, Port: port})
+			m.setStateIfLive(ctx, CDPState{Status: CDPStatusWaiting, Port: port})
 			m.mu.Unlock()
 			select {
 			case <-ctx.Done():

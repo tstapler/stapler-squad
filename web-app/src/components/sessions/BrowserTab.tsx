@@ -4,6 +4,7 @@ import { createClient } from '@connectrpc/connect';
 import { create } from '@bufbuild/protobuf';
 import { SessionService, WriteToSessionRequestSchema } from '@/gen/session/v1/session_pb';
 import { getConnectTransport } from '@/lib/api/transport';
+import { useAnalytics } from '@/lib/analytics';
 import * as styles from './BrowserTab.css';
 import CDPViewer from './CDPViewer';
 import { type CDPState, CDPStatus } from '@/gen/session/v1/types_pb';
@@ -80,6 +81,7 @@ export function buildWsUrl(baseUrl: string, sessionId: string): string {
 const NO_FRAME_TIMEOUT_MS = 10_000;
 
 export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserTabProps) {
+  const { track } = useAnalytics();
   const status = cdpState?.status ?? CDPStatus.CDP_STATUS_UNSPECIFIED;
   const isUnavailable = status === CDPStatus.CDP_STATUS_UNAVAILABLE || status === CDPStatus.CDP_STATUS_UNSPECIFIED;
   const isReady = status === CDPStatus.CDP_STATUS_STREAMING;
@@ -117,6 +119,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const retryBrowser = useCallback(async () => {
+    track({ name: 'browser_retry', category: 'user_action', component: 'BrowserTab' });
     setRetryError(null);
     setRetrying(true);
     try {
@@ -130,7 +133,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
     } finally {
       setRetrying(false);
     }
-  }, [baseUrl, sessionId]);
+  }, [baseUrl, sessionId, track]);
   useEffect(() => {
     setRetryError(null);
   }, [status]);
@@ -192,6 +195,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
 
   async function handleSendToAgent() {
     if (!inspectResult) return;
+    track({ name: 'browser_send_to_agent', category: 'user_action', component: 'BrowserTab' });
     try {
       const client = createClient(SessionService, getConnectTransport());
       await client.writeToSession(create(WriteToSessionRequestSchema, {
@@ -331,7 +335,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
                     ))}
                   </tbody>
                 </table>
-                <button type="button" className={styles.inspectButton} onClick={handleSendToAgent}>{/* analytics-exempt */}Send to Agent</button>
+                <button type="button" className={styles.inspectButton} onClick={handleSendToAgent}>Send to Agent</button>
               </>
             )}
           </div>

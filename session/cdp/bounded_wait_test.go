@@ -150,16 +150,41 @@ func TestRetry_ImmediatelyAfterGiveUp_AlwaysRestartsLoop(t *testing.T) {
 	m.launchLoop(ctx, port)
 	m.mu.Unlock()
 	for i := 0; i < 50; i++ {
-		deadline := time.After(5 * time.Second)
-		for m.State().Status != CDPStatusUnavailable {
-			select {
-			case <-deadline:
-				t.Fatalf("cycle %d: stuck in %v", i, m.State().Status)
-			default:
-			}
-		}
+		waitStatus(t, m, CDPStatusUnavailable)
 		if err := m.Retry(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestStart_SecondStartCancelsFirstLoop(t *testing.T) {
+	t.Parallel()
+	port := freePort(t)
+	m := &cdpStreamManager{cfg: CDPConfig{SessionID: "t"}, state: CDPState{Status: CDPStatusWaiting, Port: port}, wait: fastWait()}
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.RLock()
+	first := m.managerCtx
+	m.mu.RUnlock()
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Stop)
+	if first.Err() == nil {
+		t.Fatal("first Start's context still live after second Start")
+	}
+}
+
+func TestSetStateIfLive_CancelledCtxKeepsState(t *testing.T) {
+	t.Parallel()
+	m := &cdpStreamManager{state: CDPState{Status: CDPStatusUnavailable}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m.mu.Lock()
+	m.setStateIfLive(ctx, CDPState{Status: CDPStatusNoBrowser, Port: 1})
+	m.mu.Unlock()
+	if got := m.State(); got.Status != CDPStatusUnavailable || got.Port != 0 {
+		t.Fatalf("state overwritten after cancel: %v", got)
 	}
 }
