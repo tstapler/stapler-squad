@@ -39,15 +39,15 @@ describe("announce", () => {
     });
     act(() => announce(formatWindowAnnouncement(2, 3, "api")));
     await flush(150);
-    expect(region().textContent).toBe("Window 2 of 3: api");
-    expect(seen.filter((text) => text === "Window 2 of 3: api")).toHaveLength(1);
+    expect(region().textContent).toBe("Workspace 2 of 3: api");
+    expect(seen.filter((text) => text === "Workspace 2 of 3: api")).toHaveLength(1);
     expect(document.querySelectorAll("[aria-live]")).toHaveLength(1);
     expect(document.querySelectorAll("[role=status]")).toHaveLength(1);
   });
 
   it("formatWindowAnnouncement_should_OmitName_When_NameEmpty", () => {
-    expect(formatWindowAnnouncement(2, 3, "")).toBe("Window 2 of 3");
-    expect(formatWindowAnnouncement(2, 3, "  ")).toBe("Window 2 of 3");
+    expect(formatWindowAnnouncement(2, 3, "")).toBe("Workspace 2 of 3");
+    expect(formatWindowAnnouncement(2, 3, "  ")).toBe("Workspace 2 of 3");
   });
 
   it("announce_should_ReAnnounce_When_IdenticalMessageSentTwice", async () => {
@@ -58,21 +58,21 @@ describe("announce", () => {
       characterData: true,
       subtree: true,
     });
-    act(() => announce("Window 2 of 3: api"));
+    act(() => announce("Workspace 2 of 3: api"));
     await flush(150);
     await flush(1500);
-    act(() => announce("Window 2 of 3: api"));
+    act(() => announce("Workspace 2 of 3: api"));
     expect(region().textContent).toBe("");
     await flush(150);
-    expect(region().textContent).toBe("Window 2 of 3: api");
-    expect(seen.filter((text) => text === "Window 2 of 3: api")).toHaveLength(2);
+    expect(region().textContent).toBe("Workspace 2 of 3: api");
+    expect(seen.filter((text) => text === "Workspace 2 of 3: api")).toHaveLength(2);
   });
 
   it("announce_should_LetPathnameAnnouncementWin_When_SameTickConflict", async () => {
     const region = setup();
     act(() => {
       navigateTo("/history");
-      announce("Window 2 of 3: api");
+      announce("Workspace 2 of 3: api");
     });
     await flush(150);
     expect(region().textContent).toBe("Home - Stapler Squad");

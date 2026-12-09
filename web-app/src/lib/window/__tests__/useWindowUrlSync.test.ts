@@ -151,7 +151,7 @@ describe("useWindowUrlSync pending switch", () => {
     act(() => commitUrl(rerender, "w2"));
     expect(result.current.highlightedWindowId).toBe("w2");
     expect(announce).toHaveBeenCalledTimes(1);
-    expect(announce).toHaveBeenCalledWith("Window 2 of 3: api");
+    expect(announce).toHaveBeenCalledWith("Workspace 2 of 3: api");
     act(() => void jest.advanceTimersByTime(5000));
     expect(announce).toHaveBeenCalledTimes(1);
   });
@@ -160,7 +160,7 @@ describe("useWindowUrlSync pending switch", () => {
     const { result, rerender } = setup();
     act(() => result.current.switchToWindow("w3"));
     act(() => commitUrl(rerender, "w3"));
-    expect(announce).toHaveBeenCalledWith("Window 3 of 3");
+    expect(announce).toHaveBeenCalledWith("Workspace 3 of 3");
   });
 
   it("switchToWindow_should_BeNoop_When_TargetAlreadyActive", () => {
@@ -179,7 +179,7 @@ describe("useWindowUrlSync pending switch", () => {
     expect(result.current.highlightedWindowId).toBe("w3");
     act(() => commitUrl(rerender, "w3"));
     expect(announce).toHaveBeenCalledTimes(1);
-    expect(announce).toHaveBeenCalledWith("Window 3 of 3");
+    expect(announce).toHaveBeenCalledWith("Workspace 3 of 3");
   });
 
   it("pendingWindow_should_RevertAndAnnounceNothing_When_TargetClosedConcurrently", () => {
