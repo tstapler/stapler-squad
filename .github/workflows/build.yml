@@ -480,7 +480,7 @@ jobs:
       - name: Runner utilization sampler
         uses: ./.github/actions/runner-utilization
 
-      - uses: tstapler/gha-actions/mem-sampler@b365b0a976467f8e22798bb60162bd1de27f6be6 # v0.1.2
+      - uses: tstapler/gha-actions/mem-sampler@81d97c8c6a909a3e12f64d0043644cb76c3cfb84 # v0.2.0
 
       - name: Download binary
         uses: actions/download-artifact@v8
@@ -831,7 +831,7 @@ jobs:
         uses: ./.github/actions/setup-fidelity-oracle
 
       # Per-process RSS in the job log (the -race runs of heavy packages are the memory/time risk).
-      - uses: tstapler/gha-actions/mem-sampler@b365b0a976467f8e22798bb60162bd1de27f6be6 # v0.1.2
+      - uses: tstapler/gha-actions/mem-sampler@81d97c8c6a909a3e12f64d0043644cb76c3cfb84 # v0.2.0
 
       - name: Run affected-package tests
         env:
@@ -920,7 +920,7 @@ jobs:
 
       - name: Report CI memory
         if: always()
-        uses: tstapler/gha-actions/mem-sampler/report@b365b0a976467f8e22798bb60162bd1de27f6be6 # v0.1.2
+        uses: tstapler/gha-actions/mem-sampler/report@81d97c8c6a909a3e12f64d0043644cb76c3cfb84 # v0.2.0
         with:
           metrics: ci-mem-head/metrics.json
           title: CI memory (Go test shard ${{ matrix.shard }})
@@ -931,7 +931,7 @@ jobs:
       # binaries only, via -exec) gives slowest packages/tests and per-package GC pressure instead.
       - name: Go test diagnostics
         if: always()
-        uses: tstapler/gha-actions/go-diagnostics-upload@b365b0a976467f8e22798bb60162bd1de27f6be6 # v0.1.2
+        uses: tstapler/gha-actions/go-diagnostics-upload@81d97c8c6a909a3e12f64d0043644cb76c3cfb84 # v0.2.0
         with:
           json-file: ${{ runner.temp }}/go-test.json
           junit-file: ${{ runner.temp }}/go-junit.xml
