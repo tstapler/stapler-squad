@@ -53,7 +53,7 @@ const userPRSourcesFileName = "user-pr-sources.json"
 //
 //	{"ghe.example.com": {"command": ["/path/to/prog", "--flag"]}}
 //
-// The program receives STAPLER_SQUAD_PR_HOST and STAPLER_SQUAD_PR_LOGIN in its
+// Arguments may reference environment variables ($HOME/...). The program receives STAPLER_SQUAD_PR_HOST and STAPLER_SQUAD_PR_LOGIN in its
 // environment and prints a JSON array of UserPR objects on stdout. It never
 // receives a GitHub token.
 type externalSourceConfig struct {
@@ -75,7 +75,11 @@ func externalUserPRSourceFor(host string) (UserPRSource, bool) {
 	}
 	for h, c := range cfg {
 		if domain.NormalizeHost(h) == host && len(c.Command) > 0 {
-			return execUserPRSource{command: c.Command}, true
+			cmd := make([]string, len(c.Command))
+			for i, a := range c.Command {
+				cmd[i] = os.ExpandEnv(a) // lets a shared file say $HOME/bin/prog
+			}
+			return execUserPRSource{command: cmd}, true
 		}
 	}
 	return nil, false
