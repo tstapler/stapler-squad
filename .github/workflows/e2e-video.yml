@@ -51,7 +51,7 @@ jobs:
       # supplied below, so the `fetch-depth: 0` full-history clone this job
       # used to do (this repo's .git pack is ~16GB, see build.yml's
       # detect-changes job) was pure waste.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Detect feature-marked file changes
         id: detect
@@ -96,7 +96,7 @@ jobs:
     if: needs.detect-feature-changes.outputs.record_features == 'true'
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
         uses: ./.github/actions/setup-go-cached
@@ -104,7 +104,7 @@ jobs:
           go-version-file: 'go.mod'
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.prepare.outputs.artifact-name }}
 
@@ -112,7 +112,7 @@ jobs:
         run: go build -o stapler-squad .
 
       - name: Upload binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-video-binary
           path: stapler-squad
@@ -130,7 +130,7 @@ jobs:
         shard: [1, 2]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
         uses: ./.github/actions/setup-go-cached
@@ -141,17 +141,17 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.prepare.outputs.artifact-name }}
 
       - name: Download binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: e2e-video-binary
 
@@ -348,7 +348,7 @@ jobs:
     steps:
       - name: Post PR comment with artifact links
         continue-on-error: true # advisory comment; never fail the job if posting is denied
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             // Inlined rather than require('./tools/ci-gates/video-anomaly.js'):

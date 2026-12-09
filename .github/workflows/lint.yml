@@ -76,7 +76,7 @@ jobs:
       # main's current tip independently of base.sha) — see web-lint's identical comment
       # for the full failure mode this avoids (PR #1144's gofmt diff below has the same bug
       # shape as web-lint's file-scoped ESLint diff).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
@@ -101,7 +101,7 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 
@@ -120,17 +120,24 @@ jobs:
       # separate runner and a separate check.
       # No separate fetch: this job's fetch-depth: 0 checkout already has origin/main, and a
       # `git fetch --depth=1` here would truncate it and break the complexity gate's merge-base.
-      # buf 1.41.0 is already on PATH from prepare-stub above. Compare against a separate shallow
-      # clone of main, not '.git#branch=origin/main': this job's checkout is blobless, and buf's
-      # internal `git clone file://.git` cannot lazy-fetch main's proto blobs from the promisor remote.
-      - name: buf breaking against origin/main
+      # Compares with the PR's merge base (push: the previous tip), not main's tip, so a branch that is
+      # only behind a proto addition passes. buf 1.41.0 is on PATH from prepare-stub above.
+      # PUSH_BEFORE is push-only: a pull_request `synchronize` event also has `before` (the old PR head).
+      - name: buf breaking against the merge base
         if: ${{ !cancelled() }}
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
+          PUSH_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
-          git clone --quiet --depth=1 --branch main "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" /tmp/main-proto
-          buf breaking proto --against '/tmp/main-proto/.git#subdir=proto'
+          # This workflow comes from the PR's merge ref but the checkout is its head, so a branch
+          # that predates the tool runs main's copy (stdlib only).
+          if [ ! -d tools/ci/protobreaking ]; then
+            git show origin/main:tools/ci/protobreaking/main.go > "$RUNNER_TEMP/protobreaking.go"
+            go run "$RUNNER_TEMP/protobreaking.go" -before="$PUSH_BEFORE"
+            exit
+          fi
+          go run ./tools/ci/protobreaking -before="$PUSH_BEFORE"
+          # The shard jobs have no buf, so its end-to-end test only runs (not skips) here.
+          go test -count=1 ./tools/ci/protobreaking
 
       # ubuntu-latest ships shellcheck; `make lint-shell` is the single source of truth for which
       # scripts are checked (also runnable locally).
@@ -186,7 +193,7 @@ jobs:
         if: ${{ !cancelled() }}
         id: golangci-lint
         timeout-minutes: 16
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.11.4
           args: --timeout=14m --max-issues-per-linter=0 --max-same-issues=0
@@ -228,7 +235,7 @@ jobs:
       # timeout, not a finding.
       - name: golangci-lint (complexity/size/duplication gate — new code only)
         if: ${{ !cancelled() }}
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.11.4
           args: --timeout=10m --max-issues-per-linter=0 --max-same-issues=0 --enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main

@@ -75,6 +75,8 @@ type ProcessRunner struct {
 	allowedTools    string // optional --allowedTools value; empty = not passed
 	permissionMode  string // optional --permission-mode value; empty = not passed
 	disallowedTools string // optional --disallowedTools value; empty = not passed
+	// mcpConfig, when set, is the call's only MCP configuration — see WithMCPConfig.
+	mcpConfig string
 	// noTools strips every built-in tool, MCP server, and skill from the call — see WithNoTools.
 	noTools bool
 	// interpreter, when non-empty, is exec'd instead of claudeBin, with claudeBin
@@ -105,6 +107,14 @@ func (r *ProcessRunner) WithToolAccess(allowedTools, permissionMode, disallowedT
 	return &cp
 }
 
+// WithMCPConfig returns a copy of this ProcessRunner whose calls load MCP servers from config
+// only (a file path or inline JSON).
+func (r *ProcessRunner) WithMCPConfig(config string) *ProcessRunner {
+	cp := *r
+	cp.mcpConfig = config
+	return &cp
+}
+
 // WithNoTools returns a copy of this ProcessRunner whose calls can only emit text: all
 // built-in tools are disabled (--tools ""), only MCP servers named by --mcp-config are
 // loaded (none are passed, --strict-mcp-config), and skills are off. Unlike
@@ -124,6 +134,9 @@ func (r *ProcessRunner) toolAccessArgs() []string {
 		return []string{"--tools", "", "--strict-mcp-config", "--disable-slash-commands"}
 	}
 	var extra []string
+	if r.mcpConfig != "" {
+		extra = append(extra, "--mcp-config", r.mcpConfig, "--strict-mcp-config")
+	}
 	if r.allowedTools != "" {
 		extra = append(extra, "--allowedTools", r.allowedTools)
 	}

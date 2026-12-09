@@ -910,74 +910,122 @@ row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The sessi
 instance mode=false outcome="stuck" stop="dead_pane" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 event session.notification session="golden-163-uuid" fields=[] id="autonomous-complete-golden-163-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-163': The session's terminal process exited. The session's state could not be read. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+=== reason/loop_detected/idle_prompt
+item status=in_progress ended=false
+row reason=repeated_action_loop notified=true attempts=0 nudges=0 context="The session kept repeating the same action even after being told to change approach, so it was parked. The session was waiting at its prompt. Open the session to review what was accomplished and give the next instruction. | stop_reason=loop_detected state=idle_prompt action=none turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
+instance mode=false outcome="stuck" stop="loop_detected" nudges=0 restarts=0
+event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
+event session.notification session="golden-164-uuid" fields=[] id="autonomous-complete-golden-164-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-164': The session kept repeating the same action even after being told to change approach, so it was parked. The session was waiting at its prompt. Open the session to review what was accomplished and give the next instruction." meta=[item_id=<item> session_scoped=true]
+=== reason/loop_detected/needs_approval
+item status=in_progress ended=false
+row reason=repeated_action_loop notified=true attempts=0 nudges=0 context="The session kept repeating the same action even after being told to change approach, so it was parked. The session was waiting for an approval. Open the session to review what was accomplished and give the next instruction. | stop_reason=loop_detected state=needs_approval action=none turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
+instance mode=false outcome="stuck" stop="loop_detected" nudges=0 restarts=0
+event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
+event session.notification session="golden-165-uuid" fields=[] id="autonomous-complete-golden-165-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-165': The session kept repeating the same action even after being told to change approach, so it was parked. The session was waiting for an approval. Open the session to review what was accomplished and give the next instruction." meta=[item_id=<item> session_scoped=true]
+=== reason/loop_detected/idle
+item status=in_progress ended=false
+row reason=repeated_action_loop notified=true attempts=0 nudges=0 context="The session kept repeating the same action even after being told to change approach, so it was parked. The session was sitting at a shell prompt. Open the session to review what was accomplished and give the next instruction. | stop_reason=loop_detected state=idle action=none turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
+instance mode=false outcome="stuck" stop="loop_detected" nudges=0 restarts=0
+event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
+event session.notification session="golden-166-uuid" fields=[] id="autonomous-complete-golden-166-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-166': The session kept repeating the same action even after being told to change approach, so it was parked. The session was sitting at a shell prompt. Open the session to review what was accomplished and give the next instruction." meta=[item_id=<item> session_scoped=true]
+=== reason/loop_detected/working
+item status=in_progress ended=false
+row reason=repeated_action_loop notified=true attempts=0 nudges=0 context="The session kept repeating the same action even after being told to change approach, so it was parked. The session was still working. Open the session to review what was accomplished and give the next instruction. | stop_reason=loop_detected state=working action=none turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
+instance mode=false outcome="stuck" stop="loop_detected" nudges=0 restarts=0
+event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
+event session.notification session="golden-167-uuid" fields=[] id="autonomous-complete-golden-167-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-167': The session kept repeating the same action even after being told to change approach, so it was parked. The session was still working. Open the session to review what was accomplished and give the next instruction." meta=[item_id=<item> session_scoped=true]
+=== reason/loop_detected/error
+item status=in_progress ended=false
+row reason=repeated_action_loop notified=true attempts=0 nudges=0 context="The session kept repeating the same action even after being told to change approach, so it was parked. The session was showing an error. Open the session to review what was accomplished and give the next instruction. | stop_reason=loop_detected state=error action=none turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
+instance mode=false outcome="stuck" stop="loop_detected" nudges=0 restarts=0
+event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
+event session.notification session="golden-168-uuid" fields=[] id="autonomous-complete-golden-168-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-168': The session kept repeating the same action even after being told to change approach, so it was parked. The session was showing an error. Open the session to review what was accomplished and give the next instruction." meta=[item_id=<item> session_scoped=true]
+=== reason/loop_detected/exited
+item status=in_progress ended=false
+row reason=repeated_action_loop notified=true attempts=0 nudges=0 context="The session kept repeating the same action even after being told to change approach, so it was parked. The session had exited. Open the session to review what was accomplished and give the next instruction. | stop_reason=loop_detected state=exited action=none turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
+instance mode=false outcome="stuck" stop="loop_detected" nudges=0 restarts=0
+event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
+event session.notification session="golden-169-uuid" fields=[] id="autonomous-complete-golden-169-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-169': The session kept repeating the same action even after being told to change approach, so it was parked. The session had exited. Open the session to review what was accomplished and give the next instruction." meta=[item_id=<item> session_scoped=true]
+=== reason/loop_detected/crashed
+item status=in_progress ended=false
+row reason=repeated_action_loop notified=true attempts=0 nudges=0 context="The session kept repeating the same action even after being told to change approach, so it was parked. The session had crashed. Open the session to review what was accomplished and give the next instruction. | stop_reason=loop_detected state=crashed action=none turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
+instance mode=false outcome="stuck" stop="loop_detected" nudges=0 restarts=0
+event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
+event session.notification session="golden-170-uuid" fields=[] id="autonomous-complete-golden-170-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-170': The session kept repeating the same action even after being told to change approach, so it was parked. The session had crashed. Open the session to review what was accomplished and give the next instruction." meta=[item_id=<item> session_scoped=true]
+=== reason/loop_detected/unknown
+item status=in_progress ended=false
+row reason=repeated_action_loop notified=true attempts=0 nudges=0 context="The session kept repeating the same action even after being told to change approach, so it was parked. The session's state could not be read. Open the session to review what was accomplished and give the next instruction. | stop_reason=loop_detected state=unknown action=none turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
+instance mode=false outcome="stuck" stop="loop_detected" nudges=0 restarts=0
+event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
+event session.notification session="golden-171-uuid" fields=[] id="autonomous-complete-golden-171-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-171': The session kept repeating the same action even after being told to change approach, so it was parked. The session's state could not be read. Open the session to review what was accomplished and give the next instruction." meta=[item_id=<item> session_scoped=true]
 === reason//idle_prompt
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=true attempts=0 nudges=1 context="The autonomous run stopped without recording a reason. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=unspecified state=idle_prompt action=nudged nudge=1/2 turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=line one ⏎ line two"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-164-uuid" fields=[] id="autonomous-nudged-golden-164-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-164': The autonomous run stopped without recording a reason. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-172-uuid" fields=[] id="autonomous-nudged-golden-172-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-172': The autonomous run stopped without recording a reason. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === reason//needs_approval
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run stopped without recording a reason. The session was waiting for an approval. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=unspecified state=needs_approval action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
 instance mode=false outcome="stuck" stop="" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-165-uuid" fields=[] id="autonomous-complete-golden-165-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-165': The autonomous run stopped without recording a reason. The session was waiting for an approval. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-173-uuid" fields=[] id="autonomous-complete-golden-173-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-173': The autonomous run stopped without recording a reason. The session was waiting for an approval. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === reason//idle
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run stopped without recording a reason. The session was sitting at a shell prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=unspecified state=idle action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
 instance mode=false outcome="stuck" stop="" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-166-uuid" fields=[] id="autonomous-complete-golden-166-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-166': The autonomous run stopped without recording a reason. The session was sitting at a shell prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-174-uuid" fields=[] id="autonomous-complete-golden-174-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-174': The autonomous run stopped without recording a reason. The session was sitting at a shell prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === reason//working
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run stopped without recording a reason. The session was still working. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=unspecified state=working action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
 instance mode=false outcome="stuck" stop="" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-167-uuid" fields=[] id="autonomous-complete-golden-167-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-167': The autonomous run stopped without recording a reason. The session was still working. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-175-uuid" fields=[] id="autonomous-complete-golden-175-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-175': The autonomous run stopped without recording a reason. The session was still working. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === reason//error
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run stopped without recording a reason. The session was showing an error. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=unspecified state=error action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
 instance mode=false outcome="stuck" stop="" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-168-uuid" fields=[] id="autonomous-complete-golden-168-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-168': The autonomous run stopped without recording a reason. The session was showing an error. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-176-uuid" fields=[] id="autonomous-complete-golden-176-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-176': The autonomous run stopped without recording a reason. The session was showing an error. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === reason//exited
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run stopped without recording a reason. The session had exited. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=unspecified state=exited action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
 instance mode=false outcome="stuck" stop="" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-169-uuid" fields=[] id="autonomous-complete-golden-169-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-169': The autonomous run stopped without recording a reason. The session had exited. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-177-uuid" fields=[] id="autonomous-complete-golden-177-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-177': The autonomous run stopped without recording a reason. The session had exited. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === reason//crashed
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run stopped without recording a reason. The session had crashed. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=unspecified state=crashed action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
 instance mode=false outcome="stuck" stop="" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-170-uuid" fields=[] id="autonomous-complete-golden-170-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-170': The autonomous run stopped without recording a reason. The session had crashed. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-178-uuid" fields=[] id="autonomous-complete-golden-178-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-178': The autonomous run stopped without recording a reason. The session had crashed. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === reason//unknown
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run stopped without recording a reason. The session's state could not be read. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=unspecified state=unknown action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=line one ⏎ line two"
 instance mode=false outcome="stuck" stop="" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-171-uuid" fields=[] id="autonomous-complete-golden-171-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-171': The autonomous run stopped without recording a reason. The session's state could not be read. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-179-uuid" fields=[] id="autonomous-complete-golden-179-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-179': The autonomous run stopped without recording a reason. The session's state could not be read. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/nudgeerr/nil
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=true attempts=0 nudges=1 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=orchestrator_error state=idle_prompt action=nudged nudge=1/2 turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=>"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-172-uuid" fields=[] id="autonomous-nudged-golden-172-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-172': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-180-uuid" fields=[] id="autonomous-nudged-golden-180-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-180': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === complete/nudgeerr/uncertain
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=true attempts=0 nudges=0 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt may or may not have reached the session, so nothing was restarted. Open the session and check it. | stop_reason=orchestrator_error state=idle_prompt action=none nudge=0/2 turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=uncertain tail=>"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=1 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-173-uuid" fields=[] id="autonomous-complete-golden-173-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-173': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt may or may not have reached the session, so nothing was restarted. Open the session and check it." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-181-uuid" fields=[] id="autonomous-complete-golden-181-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-181': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt may or may not have reached the session, so nothing was restarted. Open the session and check it." meta=[item_id=<item> session_scoped=true]
 === complete/nudgeerr/canceled
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=true attempts=0 nudges=0 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. Open the session to review what was accomplished and give the next instruction. | stop_reason=orchestrator_error state=idle_prompt action=none nudge=0/2 turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=ctx_cancelled tail=>"
@@ -1003,7 +1051,7 @@ row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The auton
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=1 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-177-uuid" fields=[] id="autonomous-complete-golden-177-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-177': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt could not be sent (no automatic prompt was available for this item (limit reached or one was sent recently)), so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-185-uuid" fields=[] id="autonomous-complete-golden-185-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-185': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt could not be sent (no automatic prompt was available for this item (limit reached or one was sent recently)), so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/nudgeerr/notidle
 respawned
 item status=in_progress ended=true
@@ -1011,7 +1059,7 @@ row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The auton
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=1 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-178-uuid" fields=[] id="autonomous-complete-golden-178-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-178': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt could not be sent (the session was busy again), so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-186-uuid" fields=[] id="autonomous-complete-golden-186-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-186': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt could not be sent (the session was busy again), so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/nudgeerr/leasebusy
 respawned
 item status=in_progress ended=true
@@ -1019,7 +1067,7 @@ row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The auton
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=1 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-179-uuid" fields=[] id="autonomous-complete-golden-179-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-179': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt could not be sent (another process was using the session), so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-187-uuid" fields=[] id="autonomous-complete-golden-187-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-187': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt could not be sent (another process was using the session), so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/nudgeerr/slot
 respawned
 item status=in_progress ended=true
@@ -1027,7 +1075,7 @@ row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The auton
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=1 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-180-uuid" fields=[] id="autonomous-complete-golden-180-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-180': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt could not be sent (no automatic prompt was available for this item (limit reached or one was sent recently)), so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-188-uuid" fields=[] id="autonomous-complete-golden-188-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-188': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt could not be sent (no automatic prompt was available for this item (limit reached or one was sent recently)), so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/nudgeerr/other
 respawned
 item status=in_progress ended=true
@@ -1035,93 +1083,93 @@ row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The auton
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=1 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-181-uuid" fields=[] id="autonomous-complete-golden-181-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-181': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt could not be sent (the session's terminal was not the one this run expected), so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-189-uuid" fields=[] id="autonomous-complete-golden-189-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-189': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt could not be sent (the session's terminal was not the one this run expected), so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/flags/false-false
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=idle_prompt action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=disabled tail=>"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-182-uuid" fields=[] id="autonomous-complete-golden-182-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-182': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-190-uuid" fields=[] id="autonomous-complete-golden-190-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-190': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/flags/false-true
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=idle_prompt action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=disabled tail=>"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-183-uuid" fields=[] id="autonomous-complete-golden-183-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-183': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-191-uuid" fields=[] id="autonomous-complete-golden-191-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-191': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/flags/true-false
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=idle_prompt action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=disabled tail=>"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-184-uuid" fields=[] id="autonomous-complete-golden-184-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-184': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-192-uuid" fields=[] id="autonomous-complete-golden-192-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-192': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/flags/true-true
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=true attempts=0 nudges=1 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=orchestrator_error state=idle_prompt action=nudged nudge=1/2 turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=>"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-185-uuid" fields=[] id="autonomous-nudged-golden-185-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-185': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-193-uuid" fields=[] id="autonomous-nudged-golden-193-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-193': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === complete/state/idle_prompt
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=true attempts=0 nudges=1 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=orchestrator_error state=idle_prompt action=nudged nudge=1/2 turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=tail"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-186-uuid" fields=[] id="autonomous-nudged-golden-186-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-186': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-194-uuid" fields=[] id="autonomous-nudged-golden-194-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-194': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === complete/state/needs_approval
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session was waiting for an approval. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=needs_approval action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=tail"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-187-uuid" fields=[] id="autonomous-complete-golden-187-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-187': The autonomous run hit an internal error and stopped. The session was waiting for an approval. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-195-uuid" fields=[] id="autonomous-complete-golden-195-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-195': The autonomous run hit an internal error and stopped. The session was waiting for an approval. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/state/idle
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session was sitting at a shell prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=idle action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=tail"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-188-uuid" fields=[] id="autonomous-complete-golden-188-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-188': The autonomous run hit an internal error and stopped. The session was sitting at a shell prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-196-uuid" fields=[] id="autonomous-complete-golden-196-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-196': The autonomous run hit an internal error and stopped. The session was sitting at a shell prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/state/working
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session was still working. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=working action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=tail"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-189-uuid" fields=[] id="autonomous-complete-golden-189-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-189': The autonomous run hit an internal error and stopped. The session was still working. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-197-uuid" fields=[] id="autonomous-complete-golden-197-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-197': The autonomous run hit an internal error and stopped. The session was still working. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/state/error
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session was showing an error. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=error action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=tail"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-190-uuid" fields=[] id="autonomous-complete-golden-190-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-190': The autonomous run hit an internal error and stopped. The session was showing an error. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-198-uuid" fields=[] id="autonomous-complete-golden-198-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-198': The autonomous run hit an internal error and stopped. The session was showing an error. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/state/exited
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session had exited. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=exited action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=tail"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-191-uuid" fields=[] id="autonomous-complete-golden-191-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-191': The autonomous run hit an internal error and stopped. The session had exited. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-199-uuid" fields=[] id="autonomous-complete-golden-199-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-199': The autonomous run hit an internal error and stopped. The session had exited. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/state/crashed
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session had crashed. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=crashed action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=tail"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-192-uuid" fields=[] id="autonomous-complete-golden-192-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-192': The autonomous run hit an internal error and stopped. The session had crashed. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-200-uuid" fields=[] id="autonomous-complete-golden-200-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-200': The autonomous run hit an internal error and stopped. The session had crashed. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/state/unknown
 respawned
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session's state could not be read. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=unknown action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=tail"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-193-uuid" fields=[] id="autonomous-complete-golden-193-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-193': The autonomous run hit an internal error and stopped. The session's state could not be read. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-201-uuid" fields=[] id="autonomous-complete-golden-201-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-201': The autonomous run hit an internal error and stopped. The session's state could not be read. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/variant/archived
 item status=in_progress ended=false
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
-event session.notification session="golden-194-uuid" fields=[] id="autonomous-complete-golden-194-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-194': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. Nothing was restarted because the session is archived. You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-202-uuid" fields=[] id="autonomous-complete-golden-202-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-202': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. Nothing was restarted because the session is archived. You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 === complete/variant/autonomyoff
 item status=in_progress ended=false
@@ -1134,14 +1182,14 @@ item status=in_progress ended=false
 row reason=autonomous_stuck notified=true attempts=0 nudges=1 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=orchestrator_error state=idle_prompt action=nudged nudge=1/2 turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=>"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-196-uuid" fields=[] id="autonomous-nudged-golden-196-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-196': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-204-uuid" fields=[] id="autonomous-nudged-golden-204-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-204': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === complete/variant/movedon
 respawned
 item status=review ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=idle_prompt action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=>"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-197-uuid" fields=[] id="autonomous-complete-golden-197-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-197': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-205-uuid" fields=[] id="autonomous-complete-golden-205-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-205': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/variant/nofinder
 item status=in_progress ended=false
 instance mode=true outcome="" stop="" nudges=0 restarts=0
@@ -1150,11 +1198,11 @@ item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=0 nudges=0 context="The autonomous run hit an internal error and stopped. The session was still working. Open the session to review what was accomplished and give the next instruction. | stop_reason=orchestrator_error state=working action=none turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=busy"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-199-uuid" fields=[] id="autonomous-complete-golden-199-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-199': The autonomous run hit an internal error and stopped. The session was still working. Open the session to review what was accomplished and give the next instruction." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-207-uuid" fields=[] id="autonomous-complete-golden-207-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-207': The autonomous run hit an internal error and stopped. The session was still working. Open the session to review what was accomplished and give the next instruction." meta=[item_id=<item> session_scoped=true]
 === complete/variant/nostorage
 item status=in_progress ended=false
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
-event session.notification session="golden-200-uuid" fields=[] id="autonomous-complete-golden-200-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-200': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. Open the session to review what was accomplished and give the next instruction." meta=[session_scoped=true]
+event session.notification session="golden-208-uuid" fields=[] id="autonomous-complete-golden-208-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-208': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. Open the session to review what was accomplished and give the next instruction." meta=[session_scoped=true]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 === complete/variant/paused
 item status=in_progress ended=false
@@ -1168,8 +1216,8 @@ item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=0 context="The autonomous run hit an internal error and stopped. The session was still working. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=working action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=busy"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=0 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-202-uuid" fields=[] id="autonomous-complete-golden-202-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-202': The autonomous run hit an internal error and stopped. The session was still working. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
-event session.notification session="<item>" fields=[] id="stuck-autonomous-respawn-failed-<item>" type=8 prio=1 title="Automated retry failed" msg="golden-202 item — an automated turn-budget respawn attempt failed (spawn refused). It will retry automatically per the standard backoff schedule." meta=[auto_remediating=true item_id=<item>]
+event session.notification session="golden-210-uuid" fields=[] id="autonomous-complete-golden-210-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-210': The autonomous run hit an internal error and stopped. The session was still working. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="<item>" fields=[] id="stuck-autonomous-respawn-failed-<item>" type=8 prio=1 title="Automated retry failed" msg="golden-210 item — an automated turn-budget respawn attempt failed (spawn refused). It will retry automatically per the standard backoff schedule." meta=[auto_remediating=true item_id=<item>]
 === complete/variant/restartfail
 respawned
 item status=in_progress ended=true
@@ -1177,34 +1225,34 @@ row reason=autonomous_stuck notified=true attempts=1 nudges=1 context="The auton
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=1 restarts=1
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-203-uuid" fields=[] id="autonomous-complete-golden-203-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-203': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt was sent, but the autonomous run could not be re-attached, so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-211-uuid" fields=[] id="autonomous-complete-golden-211-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-211': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A prompt was sent, but the autonomous run could not be re-attached, so a fresh session is being started instead. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === complete/variant/secrettail
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=true attempts=0 nudges=1 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=orchestrator_error state=idle_prompt action=nudged nudge=1/2 turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=[tail withheld: secret pattern detected]"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-204-uuid" fields=[] id="autonomous-nudged-golden-204-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-204': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-212-uuid" fields=[] id="autonomous-nudged-golden-212-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-212': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === complete/variant/stopduring
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=true attempts=0 nudges=1 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=orchestrator_error state=idle_prompt action=nudged nudge=1/2 turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=>"
 instance mode=false outcome="" stop="cancelled_external" nudges=1 restarts=0
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-205-uuid" fields=[] id="autonomous-nudged-golden-205-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-205': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-213-uuid" fields=[] id="autonomous-nudged-golden-213-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-213': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === complete/variant/twice
 item status=in_progress ended=true
 row reason=autonomous_stuck notified=true attempts=1 nudges=1 context="The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=orchestrator_error state=idle_prompt action=respawned turns=20 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=>"
 instance mode=false outcome="stuck" stop="orchestrator_error" nudges=1 restarts=1
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-206-uuid" fields=[] id="autonomous-nudged-golden-206-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-206': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-214-uuid" fields=[] id="autonomous-nudged-golden-214-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-214': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 event session.updated session="" fields=[autonomous_mode autonomous_outcome] id="" type=0 prio=0 title="" msg="" meta=[]
-event session.notification session="golden-206-uuid" fields=[] id="autonomous-complete-golden-206-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-206': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-214-uuid" fields=[] id="autonomous-complete-golden-214-uuid" type=9 prio=3 title="Autonomous fix stuck" msg="Session 'golden-214': The autonomous run hit an internal error and stopped. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows." meta=[item_id=<item> session_scoped=true]
 === stale/nudgeerr/nil
 disposition=1
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=false attempts=0 nudges=1 context="The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=stale_work state=idle_prompt action=nudged nudge=1/2 turns=0 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=>"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
-event session.notification session="golden-207-uuid" fields=[] id="autonomous-nudged-golden-207-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-207': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-215-uuid" fields=[] id="autonomous-nudged-golden-215-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-215': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === stale/nudgeerr/uncertain
 disposition=2
 item status=in_progress ended=false
@@ -1270,13 +1318,13 @@ disposition=1
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=false attempts=0 nudges=1 context="The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=stale_work state=idle_prompt action=nudged nudge=1/2 turns=0 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=>"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
-event session.notification session="golden-220-uuid" fields=[] id="autonomous-nudged-golden-220-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-220': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-228-uuid" fields=[] id="autonomous-nudged-golden-228-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-228': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === stale/state/idle_prompt
 disposition=1
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=false attempts=0 nudges=1 context="The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=stale_work state=idle_prompt action=nudged nudge=1/2 turns=0 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=tail"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
-event session.notification session="golden-221-uuid" fields=[] id="autonomous-nudged-golden-221-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-221': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-229-uuid" fields=[] id="autonomous-nudged-golden-229-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-229': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === stale/state/needs_approval
 disposition=0
 item status=in_progress ended=false
@@ -1327,7 +1375,7 @@ disposition=1
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=false attempts=0 nudges=1 context="The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=stale_work state=idle_prompt action=nudged nudge=1/2 turns=0 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=>"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
-event session.notification session="golden-231-uuid" fields=[] id="autonomous-nudged-golden-231-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-231': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-239-uuid" fields=[] id="autonomous-nudged-golden-239-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-239': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === stale/variant/movedon
 disposition=0
 item status=review ended=false
@@ -1366,20 +1414,20 @@ disposition=1
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=false attempts=0 nudges=1 context="The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=stale_work state=idle_prompt action=nudged nudge=1/2 turns=0 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=[tail withheld: secret pattern detected]"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
-event session.notification session="golden-239-uuid" fields=[] id="autonomous-nudged-golden-239-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-239': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-247-uuid" fields=[] id="autonomous-nudged-golden-247-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-247': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === stale/variant/stopduring
 disposition=1
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=false attempts=0 nudges=1 context="The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything. | stop_reason=stale_work state=idle_prompt action=nudged nudge=1/2 turns=0 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=success tail=>"
 instance mode=true outcome="" stop="" nudges=1 restarts=0
-event session.notification session="golden-240-uuid" fields=[] id="autonomous-nudged-golden-240-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-240': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-248-uuid" fields=[] id="autonomous-nudged-golden-248-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-248': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === stale/variant/twice
 disposition=1
 disposition=0
 item status=in_progress ended=false
 row reason=autonomous_stuck notified=false attempts=0 nudges=1 context="The session made no progress for a long time. The session was waiting at its prompt. A fresh session is being started automatically. You only need to act if a \"needs manual attention\" notification follows. | stop_reason=stale_work state=idle_prompt action=respawned turns=0 resupervise=0/3 last_activity=2026-10-13T12:03:10Z nudge_outcome=n/a tail=>"
 instance mode=true outcome="" stop="" nudges=1 restarts=1
-event session.notification session="golden-241-uuid" fields=[] id="autonomous-nudged-golden-241-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-241': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
+event session.notification session="golden-249-uuid" fields=[] id="autonomous-nudged-golden-249-uuid" type=10 prio=1 title="Autonomous session nudged" msg="Session 'golden-249': The session made no progress for a long time. The session was waiting at its prompt. It was prompted to continue automatically (nudge 1 of 2). You do not need to do anything." meta=[item_id=<item> session_scoped=true]
 === readoption/false
 item status=in_progress ended=false
 instance mode=false outcome="stuck" stop="cancelled_shutdown" nudges=0 restarts=0

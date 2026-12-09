@@ -166,6 +166,17 @@ func TestConfigSurfaceProof_Should_IncludeAllSixAttentionFlags_When_Run(t *testi
 	}
 }
 
+// epic_items_enabled is written through the feature-flag RPC and read back through the fresh-config
+// read BacklogService gates epic creation, planning and dispatch on; it is off until set.
+func TestConfigSurfaceProof_EpicItems_ChangesReader(t *testing.T) {
+	set := bkfFlagWriter(t)
+	require.False(t, config.LoadConfig().GetFeatureFlag(featureflags.EpicItemsFlagName), "default off")
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.EpicItemsFlagName, setting.(bool))
+		return config.LoadConfig().GetFeatureFlag(featureflags.EpicItemsFlagName)
+	}, false, true)
+}
+
 // The flag is written through FeatureFlagService.UpdateFeatureFlag and read back through the same
 // fresh-config read BacklogService.OnEpicPlanningComplete gates on (backlogsvc's own tests cover the
 // gate; its package cannot be imported here without a cycle).
