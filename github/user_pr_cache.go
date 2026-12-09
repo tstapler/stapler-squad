@@ -1162,8 +1162,9 @@ func (c *UserPRCache) runUserPRQuery(host, token, query string) (*graphQLRespons
 		return nil, errAccountUnauthorized
 	}
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		return nil, fmt.Errorf("GraphQL API returned status %d", resp.StatusCode)
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return nil, fmt.Errorf("GraphQL API returned status %d (query %d bytes): %s",
+			resp.StatusCode, len(body), strings.Join(strings.Fields(string(snippet)), " "))
 	}
 	var gqlResp graphQLResponse
 	if err := json.NewDecoder(resp.Body).Decode(&gqlResp); err != nil {
