@@ -106,7 +106,7 @@ server/services/approvalkit files=1 loc=469 imports=2
 session/driver files=7 loc=1862 imports=16
 session/external files=3 loc=1229 imports=10
 session/sweeper files=3 loc=892 imports=7
-session/autonomous files=10 loc=2500 imports=17
+session/autonomous files=10 loc=2520 imports=17
 session/diagnose files=2 loc=327 imports=2
 session/tagpoller files=1 loc=416 imports=6
 session/paneactivity files=1 loc=222 imports=3

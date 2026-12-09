@@ -261,3 +261,43 @@ func TestLoopWindow_should_resetSteerDelivered_When_AgentMakesSustainedProgress(
 		t.Fatal("steerDelivered should clear after sustained distinct actions")
 	}
 }
+
+func TestLoopWindow_should_keepSteerDelivered_When_PingPongAfterSteer(t *testing.T) {
+	t.Parallel()
+	w := loopWindow{steerDelivered: true}
+	blocks := make([]claudeproc.ToolUseBlock, 2*loopHealthyActions)
+	for i := range blocks {
+		blocks[i] = claudeproc.ToolUseBlock{ID: fmt.Sprintf("a%03d", i), Name: "Bash", InputHash: fmt.Sprint("i", i%2), ResultHash: "r"}
+	}
+	w.observe(blocks)
+	if !w.steerDelivered {
+		t.Fatal("A,B ping-pong must not re-arm the steer")
+	}
+}
+
+func TestLoopWindow_should_trip_When_SleepPrefixedCommandKeepsFailing(t *testing.T) {
+	t.Parallel()
+	blocks := pollBlocks(4, "Bash", `{"command":"sleep 1; curl -f http://down"}`)
+	for i := range blocks {
+		blocks[i].IsError = true
+	}
+	var w loopWindow
+	w.observe(blocks)
+	if _, ok := w.tripped(config.LoopThresholds{IdenticalAction: 4, IdenticalError: 3, PingPong: 6}); !ok {
+		t.Fatal("failing sleep-prefixed command must still trip")
+	}
+}
+
+func TestLoopWindow_should_notExempt_When_SleepOnlyInPathOrDescription(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{
+		`{"command":"ls /tmp/sleep/"}`,
+		`{"command":"make test","description":"sleep 5 then retry"}`,
+	} {
+		var w loopWindow
+		w.observe(pollBlocks(4, "Bash", input))
+		if _, ok := w.tripped(config.LoopThresholds{IdenticalAction: 4, IdenticalError: 3, PingPong: 6}); !ok {
+			t.Fatalf("%s must not be exempt", input)
+		}
+	}
+}

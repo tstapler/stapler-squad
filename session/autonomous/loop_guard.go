@@ -20,6 +20,8 @@ const (
 	loopErrorCap       = 10
 	// loopHealthyActions is how many consecutive distinct actions re-arm the steer.
 	loopHealthyActions = 10
+	// loopHealthyDistinct is how many different actions among them count as progress.
+	loopHealthyDistinct = 5
 )
 
 // loopSteerText is typed once into a looping session before the driver parks it.
@@ -48,13 +50,12 @@ func WithToolUseSource(src ToolUseSource) DriverOption {
 // error strings. seenID is the newest tool_use already folded in, so re-reading
 // the conversation file never double-counts a call.
 type loopWindow struct {
-	fingerprints    []string
-	errors          []string
-	seenID          string
-	primed          bool // first read only records where history ends; old calls are not this run's loop
-	steerDelivered  bool
-	lastFingerprint string
-	healthyRun      int
+	fingerprints   []string
+	errors         []string
+	seenID         string
+	primed         bool // first read only records where history ends; old calls are not this run's loop
+	steerDelivered bool
+	sinceSteer     []string // fingerprints folded in since the steer, capped at loopHealthyActions
 }
 
 func appendCapped(s []string, v string, limit int) []string {
@@ -92,28 +93,36 @@ func (w *loopWindow) observe(blocks []claudeproc.ToolUseBlock) {
 	}
 }
 
-// noteProgress clears steerDelivered after loopHealthyActions consecutive
-// actions that each differ from the one before, so a later, unrelated loop gets
-// its own steer instead of an immediate park.
+// noteProgress clears steerDelivered once the last loopHealthyActions actions
+// since the steer hold at least loopHealthyDistinct different fingerprints, so
+// an A,B,A,B ping-pong never re-arms but real progress does.
 func (w *loopWindow) noteProgress(fp string) {
-	if w.steerDelivered {
-		if fp != w.lastFingerprint {
-			w.healthyRun++
-		} else {
-			w.healthyRun = 0
-		}
-		if w.healthyRun >= loopHealthyActions {
-			w.steerDelivered, w.healthyRun = false, 0
-		}
+	if !w.steerDelivered {
+		return
 	}
-	w.lastFingerprint = fp
+	w.sinceSteer = appendCapped(w.sinceSteer, fp, loopHealthyActions)
+	if len(w.sinceSteer) < loopHealthyActions {
+		return
+	}
+	distinct := map[string]struct{}{}
+	for _, f := range w.sinceSteer {
+		distinct[f] = struct{}{}
+	}
+	if len(distinct) >= loopHealthyDistinct {
+		w.steerDelivered, w.sinceSteer = false, nil
+	}
 }
 
-var sleepCommand = regexp.MustCompile(`\bsleep\b`)
+// sleepCommand matches a Bash command that starts with `sleep N`, not a path or
+// description that merely contains the word.
+var sleepCommand = regexp.MustCompile(`"command"\s*:\s*"\s*sleep\s+[0-9]`)
 
 // isWaitCall reports whether b is a deliberate wait or poll: its identical
 // repetition is expected and says nothing about progress.
 func isWaitCall(b claudeproc.ToolUseBlock) bool {
+	if b.IsError {
+		return false // a failing poll is a real loop signal
+	}
 	switch b.Name {
 	case "Bash":
 		return sleepCommand.MatchString(b.InputJSON)
@@ -126,7 +135,7 @@ func isWaitCall(b claudeproc.ToolUseBlock) bool {
 // reset forgets the window after a steer so the agent gets a fresh chance to
 // change course; seenID is kept so old calls are not re-read.
 func (w *loopWindow) reset() {
-	w.fingerprints, w.errors = nil, nil
+	w.fingerprints, w.errors, w.sinceSteer = nil, nil, nil
 }
 
 func (w *loopWindow) tripped(t config.LoopThresholds) (string, bool) {
