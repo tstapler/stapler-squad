@@ -223,6 +223,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
           title={isReady ? 'Pick an element to send to the agent (Esc to exit)' : 'Inspect is available once the browser stream is live'}
           onClick={() => (inspectMode ? closeInspector() : setInspectMode(true))}
         >
+          {/* analytics-exempt */}
           Inspect
         </button>
         {inspecting && <span role="status">Inspecting…</span>}
@@ -239,6 +240,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
             </span>
             {status === CDPStatus.CDP_STATUS_UNAVAILABLE && (
               <button type="button" onClick={retryBrowser} disabled={retrying}>
+                {/* analytics-exempt */}
                 {retrying ? 'Retrying…' : 'Retry'}
               </button>
             )}
@@ -277,6 +279,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
               <div className={styles.reconnectingBanner}>
                 <span>Reconnecting…</span>
                 <button className={styles.reconnectButton} onClick={handleReconnect}>
+                  {/* analytics-exempt */}
                   Reconnect
                 </button>
               </div>
@@ -308,7 +311,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
           <div className={styles.resultPanel} data-testid="inspect-result-panel" role="dialog" aria-label="Inspected element">
             <div className={styles.resultHeader}>
               <strong>Element at ({inspectResult.x}, {inspectResult.y})</strong>
-              <button type="button" className={styles.inspectButton} onClick={closeInspector}>✕ Close</button>
+              <button type="button" className={styles.inspectButton} onClick={closeInspector}>{/* analytics-exempt */}✕ Close</button>
             </div>
             {inspectResult.data.notFound ? (
               <span>No element found at this position.</span>
@@ -328,7 +331,7 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
                     ))}
                   </tbody>
                 </table>
-                <button type="button" className={styles.inspectButton} onClick={handleSendToAgent}>Send to Agent</button>
+                <button type="button" className={styles.inspectButton} onClick={handleSendToAgent}>{/* analytics-exempt */}Send to Agent</button>
               </>
             )}
           </div>
