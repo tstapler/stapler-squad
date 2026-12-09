@@ -262,9 +262,9 @@ Review weekly or after major workflow changes:
 | `pkg/classifier/command_parser.go` | Bash AST parser, `ExtractAllCommands`, Python import extractor |
 | `server/services/rules_service.go` | RPC handlers + proto mapping |
 | `server/services/analytics_store.go` | JSONL analytics storage + aggregation |
-| `server/services/approval_handler.go` | HTTP hook handler + secret scanner (domain checker present but not wired in `server/server.go`) |
+| `server/services/approval_handler.go` | HTTP hook handler + secret scanner (domain checker off unless `STAPLER_SQUAD_DOMAIN_AGE_CHECK=1`) |
 | `server/services/secretscan/secret_scanner.go` | Regex patterns for plaintext secret detection |
-| `server/services/domainage/domain_checker.go` | RDAP-based new-domain escalation (not wired in production; re-enable via `SetDomainChecker` in `server/server.go`) |
+| `server/services/domainage/domain_checker.go` | RDAP-based new-domain escalation (not wired in production; off unless `STAPLER_SQUAD_DOMAIN_AGE_CHECK=1`) |
 | `proto/session/v1/types.proto` | Proto definitions (run `make proto-gen` after changes) |
 | `web-app/src/components/sessions/ApprovalAnalyticsPanel.tsx` | Analytics UI |
 | `web-app/src/components/sessions/ApprovalRulesPanel.tsx` | Rules management UI |

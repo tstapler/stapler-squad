@@ -185,27 +185,27 @@ isAuditSensitive("server")=true
 isAuditSensitive("")=false
 isAuditSensitive("x/server/auth")=false
 # tymux rollout
-get[initial] rehearsal=<unset> 2a00
-get[daemon direction 1] rehearsal=<unset> 2a160801108080401a05312e302e302205312e312e302801
-get[daemon direction 2] rehearsal=<unset> 2a160801108080401a05312e302e302205312e312e302802
-get[daemon direction 3] rehearsal=<unset> 2a160801108080401a05312e302e302205312e312e302803
-get[daemon direction 99] rehearsal=<unset> 2a140801108080401a05312e302e302205312e312e30
-get[pid overflow] rehearsal=<unset> 2a0b1080808080f8ffffffff01
-setGlobal[true] rehearsal=<unset> 2001
-setGlobal[false] rehearsal=<unset> 2000
-get[after global false] rehearsal=<unset> 20002a00
-setGlobal[clear] rehearsal=<unset> 
-setSession[b true] rehearsal=<unset> 1a050a01621001
-setSession[a false] rehearsal=<unset> 1a030a01611a050a01621001
-setSession[c true] rehearsal=<unset> 1a030a01611a050a016210011a050a01631001
-setSession[b clear] rehearsal=<unset> 1a030a01611a050a01631001
-setSession[missing clear] rehearsal=<unset> 1a030a01611a050a01631001
-setSession[empty name] rehearsal=<unset> 1a0210011a030a01611a050a01631001
-setSession[empty name clear] rehearsal=<unset> 1a030a01611a050a01631001
-get[after sessions] rehearsal=<unset> 1a030a01611a050a016310012a00
-rehearsal rehearsal=<set> 1a030a01611a050a01631001
-get[after rehearsal] rehearsal=<set> 1a030a01611a050a016310012a00
-replace[allow=false err=<nil>] -> rehearsal=<set> 1a030a01611a050a016310012a14080110071a05322e302e302205322e302e302801 gotAllow=false
+get[initial] rehearsal=<unset> 2a003001
+get[daemon direction 1] rehearsal=<unset> 2a160801108080401a05312e302e302205312e312e3028013001
+get[daemon direction 2] rehearsal=<unset> 2a160801108080401a05312e302e302205312e312e3028023001
+get[daemon direction 3] rehearsal=<unset> 2a160801108080401a05312e302e302205312e312e3028033001
+get[daemon direction 99] rehearsal=<unset> 2a140801108080401a05312e302e302205312e312e303001
+get[pid overflow] rehearsal=<unset> 2a0b1080808080f8ffffffff013001
+setGlobal[true] rehearsal=<unset> 20013001
+setGlobal[false] rehearsal=<unset> 20003001
+get[after global false] rehearsal=<unset> 20002a003001
+setGlobal[clear] rehearsal=<unset> 3001
+setSession[b true] rehearsal=<unset> 1a050a016210013001
+setSession[a false] rehearsal=<unset> 1a030a01611a050a016210013001
+setSession[c true] rehearsal=<unset> 1a030a01611a050a016210011a050a016310013001
+setSession[b clear] rehearsal=<unset> 1a030a01611a050a016310013001
+setSession[missing clear] rehearsal=<unset> 1a030a01611a050a016310013001
+setSession[empty name] rehearsal=<unset> 1a0210011a030a01611a050a016310013001
+setSession[empty name clear] rehearsal=<unset> 1a030a01611a050a016310013001
+get[after sessions] rehearsal=<unset> 1a030a01611a050a016310012a003001
+rehearsal rehearsal=<set> 1a030a01611a050a016310013001
+get[after rehearsal] rehearsal=<set> 1a030a01611a050a016310012a003001
+replace[allow=false err=<nil>] -> rehearsal=<set> 1a030a01611a050a016310012a14080110071a05322e302e302205322e302e3028013001 gotAllow=false
 replace[allow=false err=plain] -> code=internal msg="internal: plain" gotAllow=false
 replace[allow=false err=tymux: replacing the daemon would interrupt live sessions] -> code=failed_precondition msg="failed_precondition: tymux: replacing the daemon would interrupt live sessions" gotAllow=false
 replace[allow=false err=tymux: daemon refused the graceful handoff] -> code=failed_precondition msg="failed_precondition: tymux: daemon refused the graceful handoff" gotAllow=false
@@ -213,7 +213,7 @@ replace[allow=false err=tymux: graceful handoff is not available in this build] 
 replace[allow=false err=tymux: graceful handoff could not be verified] -> code=aborted msg="aborted: tymux: graceful handoff could not be verified" gotAllow=false
 replace[allow=false err=wrapped: tymux: daemon refused the graceful handoff] -> code=failed_precondition msg="failed_precondition: wrapped: tymux: daemon refused the graceful handoff" gotAllow=false
 replace[allow=false err=wrapped: tymux: graceful handoff could not be verified] -> code=aborted msg="aborted: wrapped: tymux: graceful handoff could not be verified" gotAllow=false
-replace[allow=true err=<nil>] -> rehearsal=<set> 1a030a01611a050a016310012a14080110071a05322e302e302205322e302e302801 gotAllow=true
+replace[allow=true err=<nil>] -> rehearsal=<set> 1a030a01611a050a016310012a14080110071a05322e302e302205322e302e3028013001 gotAllow=true
 replace[allow=true err=plain] -> code=internal msg="internal: plain" gotAllow=true
 replace[allow=true err=tymux: replacing the daemon would interrupt live sessions] -> code=failed_precondition msg="failed_precondition: tymux: replacing the daemon would interrupt live sessions" gotAllow=true
 replace[allow=true err=tymux: daemon refused the graceful handoff] -> code=failed_precondition msg="failed_precondition: tymux: daemon refused the graceful handoff" gotAllow=true
@@ -221,11 +221,11 @@ replace[allow=true err=tymux: graceful handoff is not available in this build] -
 replace[allow=true err=tymux: graceful handoff could not be verified] -> code=aborted msg="aborted: tymux: graceful handoff could not be verified" gotAllow=true
 replace[allow=true err=wrapped: tymux: daemon refused the graceful handoff] -> code=failed_precondition msg="failed_precondition: wrapped: tymux: daemon refused the graceful handoff" gotAllow=true
 replace[allow=true err=wrapped: tymux: graceful handoff could not be verified] -> code=aborted msg="aborted: wrapped: tymux: graceful handoff could not be verified" gotAllow=true
-setSession[a clear] rehearsal=<set> 1a050a01631001
-setSession[c clear] rehearsal=<set> 
-http get json -> 200 content-type=application/json body={"rollbackRehearsalCompletedAt":"<ts>","daemon":{}}
-http set global json -> 200 content-type=application/json body={"rollbackRehearsalCompletedAt":"<ts>","globalOverride":true}
-http set global clear json -> 200 content-type=application/json body={"rollbackRehearsalCompletedAt":"<ts>"}
+setSession[a clear] rehearsal=<set> 1a050a016310013001
+setSession[c clear] rehearsal=<set> 3001
+http get json -> 200 content-type=application/json body={"rollbackRehearsalCompletedAt":"<ts>","daemon":{},"binaryAvailable":true}
+http set global json -> 200 content-type=application/json body={"rollbackRehearsalCompletedAt":"<ts>","globalOverride":true,"binaryAvailable":true}
+http set global clear json -> 200 content-type=application/json body={"rollbackRehearsalCompletedAt":"<ts>","binaryAvailable":true}
 http replace refused json -> 400 content-type=application/json body={"code":"failed_precondition","message":"tymux: replacing the daemon would interrupt live sessions"}
 http bad body json -> 400 content-type=application/json body={"code":"invalid_argument","message":"<unmarshal error>"}
 http GET not allowed -> 405 headers[Allow=POST] body=""

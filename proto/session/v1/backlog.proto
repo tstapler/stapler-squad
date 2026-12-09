@@ -370,6 +370,29 @@ message BacklogItem {
   bool is_integration_child = 50;
   // integration_child_id is set on an epic to its integration child's ID ("" = none).
   string integration_child_id = 51;
+  // item_type is "" for a plain task or "epic" for a parent a planner decomposes into children.
+  string item_type = 52;
+  // item_subtype is an epic child's role: contract, tracer_bullet, slice or integration.
+  string item_subtype = 53;
+  // parent_id is an epic child's epic ("" = none).
+  string parent_id = 54;
+  // discovered_from_item_id is the child whose session discovered this item's work.
+  string discovered_from_item_id = 55;
+  // file_boundaries are the repo-relative paths an epic child may touch (advisory, drives the
+  // dispatcher's file-overlap check).
+  repeated string file_boundaries = 56;
+  // plan_version is an epic's plan revision, starting at 1 (detail responses and summaries).
+  int32 plan_version = 57;
+  // plan_log is an epic's append-only JSON re-plan log: [{version, reason, changed_children, timestamp}].
+  string plan_log = 58;
+  // needs_split marks an epic child that failed review repeatedly and triggered a re-plan.
+  bool needs_split = 59;
+  // epic_concurrency_cap is an epic's in-progress child cap; 0 = default (3).
+  int32 epic_concurrency_cap = 60;
+  // epic_budget_tokens is an epic's token budget; 0 = unlimited.
+  int64 epic_budget_tokens = 61;
+  // token_budget_used is the tokens an epic's children have consumed.
+  int64 token_budget_used = 62;
 }
 
 // DependencyInfo is a lightweight reference to the other end of a dependency
@@ -580,6 +603,12 @@ message CreateBacklogItemRequest {
   bool override_claim = 18;
   // override_reason is audit-logged; at least 5 non-space characters when override_claim is set.
   string override_reason = 19;
+  // item_type "epic" routes the item through the epic_planner pipeline stage instead of normal triage.
+  string item_type = 20;
+  // epic_concurrency_cap bounds an epic's in-progress children (0 = default 3, max 5).
+  int32 epic_concurrency_cap = 21;
+  // epic_budget_tokens is an epic's token budget (0 = unlimited).
+  int64 epic_budget_tokens = 22;
 }
 
 message CreateBacklogItemResponse {
@@ -747,6 +776,8 @@ message ListBacklogItemsRequest {
   // source_plugin_filter restricts results to items whose source plugin id is
   // in this list. Empty means no restriction.
   repeated string source_plugin_filter = 6;
+  // parent_id restricts results to the children of that epic.
+  string parent_id = 7;
 }
 
 message ListBacklogItemsResponse {
@@ -2343,6 +2374,16 @@ enum StuckReason {
   // STUCK_REASON_OVERSIZED_SCOPE: see domain.StuckReasonOversizedScope — triage split
   // the item into sibling items because its estimated scope exceeded the diff budget.
   STUCK_REASON_OVERSIZED_SCOPE = 26;
+  // STUCK_REASON_BLOCKED_BY_EPIC_CAP: see domain.StuckReasonBlockedByEpicCap.
+  STUCK_REASON_BLOCKED_BY_EPIC_CAP = 27;
+  // STUCK_REASON_BLOCKED_BY_FILE_OVERLAP: see domain.StuckReasonBlockedByFileOverlap.
+  STUCK_REASON_BLOCKED_BY_FILE_OVERLAP = 28;
+  // STUCK_REASON_BLOCKED_BY_EPIC_ESCALATION: see domain.StuckReasonBlockedByEpicEscalation.
+  STUCK_REASON_BLOCKED_BY_EPIC_ESCALATION = 29;
+  // STUCK_REASON_PR_LANDED_HELD: see domain.StuckReasonPRLandedHeld — the item's
+  // commit is on the default branch but its PR targets another branch or could
+  // not be looked up; no automated action applies.
+  STUCK_REASON_PR_LANDED_HELD = 30;
 }
 
 // StuckBacklogItem is a single open (unresolved, un-snoozed) BacklogStuckState

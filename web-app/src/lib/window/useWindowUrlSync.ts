@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "@/lib/nav";
 import { announce, formatWindowAnnouncement } from "@/lib/nav/announce";
+import { workspaceDisplayName } from "./workspaceName";
 import { markWindowSwitchEnd, markWindowSwitchStart } from "@/lib/perf/perfMarks";
 import { getLastFocusedWindowId, setLastFocusedWindowId } from "./windowPersistence";
 import type { WindowSwitchTrigger } from "./useWindowFocusMemory";
@@ -110,7 +111,7 @@ export function useWindowUrlSync(
     if (pendingWindowId === null || pendingWindowId !== currentWindowId || !pendingExists) return;
     const list = windowsRef.current;
     const index = list.findIndex((w) => w.id === pendingWindowId);
-    announce(formatWindowAnnouncement(index + 1, list.length, list[index].name));
+    announce(formatWindowAnnouncement(index + 1, list.length, workspaceDisplayName(list[index].name)));
     setPendingWindowId(null);
     onCommitRef.current?.(pendingWindowId, pendingTrigger.current);
   }, [pendingWindowId, currentWindowId, pendingExists]);

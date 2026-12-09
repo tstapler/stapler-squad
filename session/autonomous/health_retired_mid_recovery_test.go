@@ -112,6 +112,7 @@ func (f *retireFixture) paneExists(t *testing.T) bool {
 func (f *retireFixture) assertNoRecoveredPane(t *testing.T, want *domain.InstanceData) {
 	t.Helper()
 	assert.False(t, f.paneExists(t), "a retired session must not be left with a live pane")
+	assert.NotEqual(t, domain.Active, f.live.GetLifecycleStatus(), "the running instance must not come back")
 	got, err := f.storage.FindInstanceDataByID(f.live.UUID)
 	require.NoError(t, err)
 	assert.Equal(t, want.Status, got.Status)

@@ -21,6 +21,7 @@ import {
   wouldExceedMaxDepth,
   swapPanes,
 } from "./paneUtils";
+import { autoLayoutPaneState } from "./paneAutoLayout";
 
 function clampRatio(ratio: number): number {
   return Math.max(MIN_RATIO, Math.min(MAX_RATIO, ratio));
@@ -198,6 +199,10 @@ export function paneReducer(state: PaneState, action: PaneAction): PaneState {
 
     case "RESET_LAYOUT": {
       return initialPaneState();
+    }
+
+    case "AUTO_LAYOUT": {
+      return autoLayoutPaneState(state, action.viewportWidth);
     }
 
     case "RESTORE_LAYOUT": {

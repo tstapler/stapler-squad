@@ -37,6 +37,7 @@ import { SessionPullRequestsSection } from "./SessionPullRequestsSection";
 import { NotePanel } from "./NotePanel";
 import { WorkspacePeersPanel } from "./WorkspacePeersPanel";
 import { HandoffSummarySection } from "./HandoffSummarySection";
+import { ProviderCapacityBadge } from "./ProviderCapacityBadge";
 import { GuidanceRequestPanel } from "@/components/guidance/GuidanceRequestPanel";
 import { useShells } from "@/lib/hooks/useShells";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
@@ -1564,6 +1565,12 @@ export function SessionDetailView({
               {/* Git worktree */}
               {session.gitWorktree && (
                 <>
+                  {session.gitWorktree.gitStatusUnavailable && (
+                    <div className={styles.infoItem} data-testid="git-status-unavailable">
+                      <span className={styles.infoLabel}>Git status:</span>
+                      <span className={styles.infoValue} title="The worktree's git directory is missing or unreadable; git status is retried with backoff.">⚠ unavailable (worktree broken)</span>
+                    </div>
+                  )}
                   {session.gitWorktree.repoPath && (
                     <div className={styles.infoItem}>
                       <span className={styles.infoLabel}>Repo Path:</span>
@@ -1736,6 +1743,7 @@ export function SessionDetailView({
             {/* Restart-handoff summary record (Story 3.3.1) — always rendered,
                 explicit empty state when no HandoffSummary row exists yet. */}
             <HandoffSummarySection sessionId={session.id} />
+            <ProviderCapacityBadge sessionId={session.id} />
           </div>
         )}
         {activeTab === "artifacts" && (

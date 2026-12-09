@@ -337,6 +337,20 @@ const (
 	// structured caller/from/to/denied_reason (FormatTransitionDeniedContext);
 	// the same caller clears it on its next successful claim.
 	StuckReasonTransitionDenied StuckReason = "transition_denied"
+	// StuckReasonBlockedByEpicCap: an epic child is held because its epic already has
+	// epic_concurrency_cap children in progress. Cleared when the child is dispatched.
+	StuckReasonBlockedByEpicCap StuckReason = "blocked_by_epic_cap"
+	// StuckReasonBlockedByFileOverlap: an epic child is held because its file_boundaries overlap
+	// an in-flight sibling's. Cleared when the child is dispatched.
+	StuckReasonBlockedByFileOverlap StuckReason = "blocked_by_file_overlap"
+	// StuckReasonBlockedByEpicEscalation: an epic child is held because its epic has an open
+	// escalation GuidanceRequest; dispatch resumes once the owner answers.
+	StuckReasonBlockedByEpicEscalation StuckReason = "blocked_by_epic_escalation"
+	// StuckReasonPRLandedHeld: a pr_pending item's commit is already on the
+	// default branch, but its PR targets another branch or could not be looked
+	// up. A fix session would merge the default branch into the PR, so this
+	// reason deliberately has no retry or reset action.
+	StuckReasonPRLandedHeld StuckReason = "pr_landed_held"
 )
 
 // AllStuckReasons lists every valid StuckReason constant.
@@ -368,6 +382,10 @@ var AllStuckReasons = []StuckReason{
 	StuckReasonVerdictUndelivered,
 	StuckReasonTransitionDenied,
 	StuckReasonOversizedScope,
+	StuckReasonBlockedByEpicCap,
+	StuckReasonBlockedByFileOverlap,
+	StuckReasonBlockedByEpicEscalation,
+	StuckReasonPRLandedHeld,
 }
 
 // IsValid reports whether r is a known stuck reason value.
@@ -381,7 +399,8 @@ func (r StuckReason) IsValid() bool {
 		StuckReasonMultipleReasons, StuckReasonBounceCapExhausted, StuckReasonSteerFailed,
 		StuckReasonGateTimeout, StuckReasonBlockedByClaim, StuckReasonWorktreeInconsistent, StuckReasonRepeatedNoopDispatch,
 		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied,
-		StuckReasonOversizedScope:
+		StuckReasonOversizedScope, StuckReasonPRLandedHeld,
+		StuckReasonBlockedByEpicCap, StuckReasonBlockedByFileOverlap, StuckReasonBlockedByEpicEscalation:
 		return true
 	}
 	return false

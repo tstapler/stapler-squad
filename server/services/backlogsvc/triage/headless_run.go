@@ -138,7 +138,7 @@ func (h *TriageHandlers) endItemSessionForCallError(ctx context.Context, itemSes
 	if errType == backlog.TriageEndReasonOther {
 		err = h.storage.UpdateItemSessionEndedWithDetail(ctx, itemSessionID, time.Now(), errType, truncateErrorDetail(callErr, maxErrorDetailRunes))
 	} else {
-		err = h.storage.UpdateItemSessionEndedWithReason(ctx, itemSessionID, time.Now(), errType)
+		err = h.storage.UpdateItemSessionEndedWithReason(ctx, itemSessionID, time.Now(), errType) //nolint:silenttransition best-effort close; the orphaned-triage sweep surfaces a row left open here
 	}
 	if err != nil {
 		log.Warn("failed to record headless call failure on item session", "itemSession", itemSessionID, "errType", errType, "error", err)
@@ -567,7 +567,7 @@ Do not modify the code. Only write the review verdict.
 		if createErr != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save headless re-review verdict: %w", createErr))
 		}
-		if endErr := h.storage.UpdateItemSessionEnded(cleanupCtx, is.ID, time.Now()); endErr != nil { //nolint:silenttransition bookkeeping timestamp only; the PASS/done transition a few lines below (which does notify on failure) is what actually gates forward progress here
+		if endErr := h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, is.ID, time.Now(), domain.EndReasonClean); endErr != nil { //nolint:silenttransition bookkeeping timestamp only; the PASS/done transition a few lines below (which does notify on failure) is what actually gates forward progress here
 			log.Warn("[TriggerReReview] UpdateItemSessionEnded failed", "error", endErr)
 		}
 

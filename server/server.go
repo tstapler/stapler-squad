@@ -626,6 +626,10 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	srv.mux.HandleFunc("POST /api/sessions/{id}/inspect-element", inspectElement.ServeHTTP)
 	log.Info("Registered element inspect handler at POST /api/sessions/{id}/inspect-element")
 
+	cdpRetry := devtools.NewCDPRetryHandler(deps.ReviewQueuePoller)
+	srv.mux.HandleFunc("POST /api/sessions/{id}/cdp-retry", cdpRetry.ServeHTTP)
+	log.Info("Registered CDP retry handler at POST /api/sessions/{id}/cdp-retry")
+
 	// Register general ConnectRPC handler (unary calls)
 	sessionOpts := append(
 		ConnectOptions(deps.ErrorRegistry),
@@ -1075,9 +1079,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Wire the classifier and analytics store for auto-approve/deny before manual review
 	approvalHandler.SetClassifier(deps.SessionService.GetClassifier())
 	approvalHandler.SetAnalyticsStore(deps.SessionService.ClassificationRecorder())
-	// The domain-age checker is deliberately not wired: it escalated every command
-	// whose hosts it could not parse (heredocs, gh, pgrep loops). A nil checker
-	// disables both the approval-handler and PreToolUse paths.
+	wireDomainChecker(approvalHandler, srv.hookIPC, deps.SessionService) // off unless STAPLER_SQUAD_DOMAIN_AGE_CHECK is set
 	// Wire the shared Slack notifier (Epic 1.3, Story 1.3.2) — the same instance
 	// deps.SlackNotifier constructed and wired into ReactiveQueueMgr, so
 	// GetDeliveryStatus() reflects sends from both trigger points.
@@ -1291,7 +1293,8 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	}
 	mcpHTTPHandler := servermcp.NewHTTPHandler(deps.Storage, mcpSessionRPC(deps.SessionService), deps.ScrollbackManager, deps.Storage, deps.EventBus, deps.BacklogEnabledCheck, autoReopener, backlogRPC, mcpLiveCheck, mcpCoreOptions(deps)...)
 	// Wrap with middleware that injects session UUID from X-Stapler-Session-UUID header.
-	mcpWithUUID := newMCPIdentityMiddleware(mcpHTTPHandler, deps.SessionService)
+	plannerLive := wireEpicPlannerIdentity(deps.BacklogService, func() string { return "http://" + srv.GetAddr() + "/mcp" })
+	mcpWithUUID := newMCPIdentityMiddleware(mcpHTTPHandler, deps.SessionService, plannerLive)
 	srv.mux.Handle("/mcp", mcpWithUUID)
 	srv.mux.Handle("/mcp/", mcpWithUUID)
 	deps.SessionService.SetMCPServerURL(func() string { return "http://" + srv.GetAddr() + "/mcp" })
@@ -1418,6 +1421,10 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 
 		progressSyncDone := startProgressSyncSubscriber(serverCtx, deps.EventBus, githubProgressCommentsGate(deps.SessionService), deps.BacklogService.Registry(), deps.BacklogService.SyncLoopForForwardSync(), deps.Storage)
 		srv.backgroundTasksWG.Go(func() { <-progressSyncDone })
+
+		// Epic decomposition: re-evaluate an epic's siblings the moment one child reaches done.
+		epicDone := deps.BacklogService.StartEpicSubscriber(serverCtx, deps.EventBus)
+		srv.backgroundTasksWG.Go(func() { <-epicDone })
 
 		// Completion reviewer (rollout flag backlog:completion-reviewer, default off): reads the
 		// flag per event, so it is live-togglable from Settings > Feature Flags.
@@ -2415,7 +2422,7 @@ func stopStuckInstance(insts []*instance.Instance, title, workflowID string, sta
 		if t := inst.LastMeaningfulOutputTime(); t.After(staleBefore) {
 			return workflows.ErrSessionStillActive
 		}
-		if err := inst.KillSession(); err != nil {
+		if err := inst.KillSessionAs(domain.ExitReasonIdleStop); err != nil {
 			return err
 		}
 		inst.SetArchivedAtIfNilAndStop(time.Now()) // also flips in-memory Status so a later save cannot write Active over the Stopped row

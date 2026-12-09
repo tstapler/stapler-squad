@@ -45,6 +45,7 @@ go_test(
     data = glob(["testdata/**"]),
     embed = [":adminmisc"],
     deps = [
+        "//config",
         "//executor",
         "//log",
         "//proto/session/v1:sessionv1_go",
