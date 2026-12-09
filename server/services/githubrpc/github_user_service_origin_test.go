@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -16,10 +17,10 @@ import (
 	gh "github.com/tstapler/stapler-squad/github"
 )
 
-type stubWire struct{ reached int }
+type stubWire struct{ reached atomic.Int32 }
 
 func (s *stubWire) RoundTrip(*http.Request) (*http.Response, error) {
-	s.reached++
+	s.reached.Add(1)
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -58,7 +59,7 @@ func TestAddGitHubAccountWithToken_should_TagInteractive_When_CoreQuotaBelowHead
 	_, err := svc.AddGitHubAccountWithToken(context.Background(),
 		connect.NewRequest(&sessionv1.AddGitHubAccountWithTokenRequest{Token: "ghp_test"}))
 	require.NoError(t, err, "background-tagged validation would be shed by admission control")
-	assert.Positive(t, wire.reached)
+	assert.Positive(t, wire.reached.Load())
 }
 
 func TestAddGitHubAccountFromCLI_should_TagInteractive_When_CoreQuotaBelowHeadroom(t *testing.T) {
@@ -68,5 +69,5 @@ func TestAddGitHubAccountFromCLI_should_TagInteractive_When_CoreQuotaBelowHeadro
 	_, err := svc.AddGitHubAccountFromCLI(context.Background(),
 		connect.NewRequest(&sessionv1.AddGitHubAccountFromCLIRequest{Host: "github.com"}))
 	require.NoError(t, err, "background-tagged validation would be shed by admission control")
-	assert.Positive(t, wire.reached)
+	assert.Positive(t, wire.reached.Load())
 }
