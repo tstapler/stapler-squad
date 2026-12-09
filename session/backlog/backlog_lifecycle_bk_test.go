@@ -673,6 +673,8 @@ type fakePRPendingChecker struct {
 	closedPR     int
 	closeComment string
 	closeErr     error
+	// onClose, if set, runs inside ClosePR — a write landing mid-close.
+	onClose func()
 
 	// onIsPRMerged, if set, runs synchronously inside IsPRMerged before it
 	// returns — lets a test simulate a concurrent status write landing exactly
@@ -700,6 +702,9 @@ func (f *fakePRPendingChecker) ClosePR(ctx context.Context, prNumber int, commen
 	f.closeCalled = true
 	f.closedPR = prNumber
 	f.closeComment = comment
+	if f.onClose != nil {
+		f.onClose()
+	}
 	return f.closeErr
 }
 
@@ -3995,6 +4000,33 @@ func TestAutoReopenWithBackoffGate_should_SpendNoAttempt_When_DispatchIsHeld(t *
 	row, ok := backlogdto.FindOpenStuckStateFor(open, item.ID, domain.StuckReasonBouncing)
 	require.True(t, ok)
 	assert.Zero(t, row.RemediationAttempts)
+}
+
+// handOffReopener holds every dispatch but lets the review reopen through, as a failed epic
+// integration check does.
+type handOffReopener struct{ *blktest.FakeAutoReopenSpawner }
+
+func (handOffReopener) DispatchHeld(context.Context, string) bool     { return true }
+func (handOffReopener) ReviewReopenHeld(context.Context, string) bool { return false }
+
+func TestAutoReopenWithBackoffGate_should_Reopen_When_OnlyOtherDispatchIsHeld(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "check", Status: string(domain.BacklogStatusReview)})
+	require.NoError(t, err)
+	listener := NewBacklogLifecycleListener(storage)
+	reopener := blktest.NewFakeAutoReopenSpawner()
+	listener.SetAutoReopener(handOffReopener{reopener})
+
+	listener.autoReopenWithBackoffGate(ctx, item.ID, item.Title, domain.BacklogStatusReview)
+
+	select {
+	case <-reopener.Called:
+	case <-time.After(wait.ScaleTimeout(30 * time.Second)):
+		t.Fatal("the review reopen gate must not apply the dispatch hold")
+	}
 }
 
 // TestAutoReopenWithBackoffGate_should_PassActualItemStatus_When_MarkingBounceCapExhausted

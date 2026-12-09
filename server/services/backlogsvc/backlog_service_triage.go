@@ -810,7 +810,13 @@ func (s *BacklogService) claimUnlessEpicHeld(ctx context.Context, item backlogdt
 // claimAndSpawnCandidate claims item (CAS to in_progress via transitionWithGuard)
 // and spawns its work session, rolling back to the pre-claim status if the spawn
 // fails. It reports whether a session was spawned. Callers hold dequeueMu.
-func (s *BacklogService) claimAndSpawnCandidate(ctx context.Context, item backlogdto.BacklogItemData, hasUnresolvedBlockers bool) bool {
+func (s *BacklogService) claimAndSpawnCandidate(sweepCtx context.Context, item backlogdto.BacklogItemData, hasUnresolvedBlockers bool) bool {
+	if sweepCtx.Err() != nil {
+		return false
+	}
+	// The session creator ignores cancellation, so a started claim runs to the end: failing the
+	// writes after it would leave a live agent unlinked. No deadline for the same reason.
+	ctx := context.WithoutCancel(sweepCtx)
 	fromStatus := domain.BacklogStatus(item.Status)
 	claimed, claimErr := s.TransitionWithGuard(ctx, &item,
 		domain.BacklogStatusInProgress,
@@ -837,7 +843,8 @@ func (s *BacklogService) claimAndSpawnCandidate(ctx context.Context, item backlo
 			// session and no visible error anywhere.
 			s.notifySpawnAndRollbackFailed(ctx, item.ID, item.Title, spawnErr, rbErr)
 		} else {
-			s.recordDequeueSpawnFailure(ctx, item, fromStatus, spawnErr)
+			// sweepCtx: a failure during shutdown spends no retry attempt.
+			s.recordDequeueSpawnFailure(sweepCtx, item, fromStatus, spawnErr)
 		}
 		return false
 	}
@@ -1248,7 +1255,7 @@ func (s *BacklogService) publishOpenPRWarning(itemID string, warnings []string) 
 // prPendingScopedStuckReasons are the stuck reasons that only describe a pr_pending item.
 var prPendingScopedStuckReasons = []domain.StuckReason{
 	domain.StuckReasonReworkCap, domain.StuckReasonPRReadyUnmerged, domain.StuckReasonPushFailed,
-	domain.StuckReasonPRNeedsFix, domain.StuckReasonPRPendingNoPR, domain.StuckReasonMergedPRUnverified,
+	domain.StuckReasonPRNeedsFix, domain.StuckReasonPRPendingNoPR, domain.StuckReasonMergedPRUnverified, domain.StuckReasonPRLandedHeld,
 	domain.StuckReasonMultipleReasons, domain.StuckReasonSteerFailed, domain.StuckReasonRespawnBlockedActive,
 }
 
@@ -2309,6 +2316,13 @@ func (s *BacklogService) autoReopenForPRFix(ctx context.Context, itemID string, 
 	}
 	if s.heldByTransitionDenial(ctx, "AutoReopenForPRFix", item) {
 		return nil
+	}
+	// Covers every caller, "Retry now" included: a fix session merges main into
+	// the PR's branch, which a landed-work hold exists to prevent.
+	if hold, held, holdErr := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonPRLandedHeld); holdErr != nil {
+		return fmt.Errorf("check landed-work hold: %w", holdErr)
+	} else if held {
+		return fmt.Errorf("item %s is held, so no fix session starts: %s", itemID, hold.Context)
 	}
 
 	// Reuse the same iteration cap as the review rework cycle.

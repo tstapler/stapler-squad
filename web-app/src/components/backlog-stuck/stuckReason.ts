@@ -43,6 +43,7 @@ export const STUCK_REASON_LABELS: Record<StuckReason, string> = {
   [StuckReason.BLOCKED_BY_EPIC_CAP]: "Waiting on epic concurrency cap",
   [StuckReason.BLOCKED_BY_FILE_OVERLAP]: "Waiting on a sibling touching the same files",
   [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: "Epic paused for an owner decision",
+  [StuckReason.PR_LANDED_HELD]: "Work landed, PR held",
 };
 
 /** Decorative icon glyph for every StuckReason (never the sole signal — text label always accompanies it). */
@@ -77,6 +78,7 @@ export const STUCK_REASON_ICONS: Record<StuckReason, string> = {
   [StuckReason.BLOCKED_BY_EPIC_CAP]: "🟠",
   [StuckReason.BLOCKED_BY_FILE_OVERLAP]: "🟠",
   [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: "🟠",
+  [StuckReason.PR_LANDED_HELD]: "⛔",
 };
 
 /** vanilla-extract class per StuckReason (design/ux.md Surface 7 chip legend). */
@@ -111,6 +113,7 @@ export const STUCK_REASON_CLASS: Record<StuckReason, string> = {
   [StuckReason.BLOCKED_BY_EPIC_CAP]: styles.chipBlockedByDependency,
   [StuckReason.BLOCKED_BY_FILE_OVERLAP]: styles.chipBlockedByDependency,
   [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: styles.chipBlockedByDependency,
+  [StuckReason.PR_LANDED_HELD]: styles.chipPrPendingNoPR,
 };
 
 /**
@@ -150,6 +153,8 @@ export const STUCK_REASON_PRIORITY: Record<StuckReason, number> = {
   [StuckReason.PR_PENDING_NO_PR]: 6,
   // Same dead-end shape as PR_PENDING_NO_PR: needs a manual mark-done.
   [StuckReason.MERGED_PR_UNVERIFIED]: 6.5,
+  // Also a dead end: only the owner can merge, close or mark done.
+  [StuckReason.PR_LANDED_HELD]: 6.7,
   [StuckReason.REWORK_BLOCKED_STALE]: 7,
   [StuckReason.PR_NEEDS_FIX]: 8,
   // The work session still has the verdict via its own polling fallback, so
