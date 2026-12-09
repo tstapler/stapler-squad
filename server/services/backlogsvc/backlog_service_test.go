@@ -5362,3 +5362,26 @@ func TestUpdateItemSource_ReturnsErrorForUnknownSourceId(t *testing.T) {
 }
 
 // ─── resolveHeadlessCaller (Story 2.3.1) ───────────────────────────────────
+
+func TestRemediateStaleWorkSession_should_notRestart_When_ParkedOnRepeatedLoop(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	creator := &mockSessionCreator{}
+	svc := NewBacklogService(storage, creator, nil, nil, nil, nil)
+	stopper := &svctest.MockSessionStopper{LiveUUIDs: map[string]bool{"looping-uuid": true}}
+	svc.SetSessionStopper(stopper)
+
+	repoPath := t.TempDir()
+	svctest.InitGitRepoWithCommit(t, repoPath)
+	itemID := createReadyItemForSpawn(t, svc, repoPath, "item parked on a loop")
+	_, err := storage.CreateItemSession(t.Context(), backlogdto.ItemSessionData{ItemID: itemID, SessionUUID: "looping-uuid", SessionRole: instance.SessionRoleWork})
+	require.NoError(t, err)
+	_, err = storage.RawTransitionBacklogItemStatus(t.Context(), itemID, domain.BacklogStatusInProgress, nil, instance.TriggeredBySystem)
+	require.NoError(t, err)
+	_, err = storage.MarkStuck(t.Context(), itemID, domain.StuckReasonRepeatedLoop, domain.BacklogStatusInProgress, "loop")
+	require.NoError(t, err)
+
+	require.NoError(t, svc.RemediateStaleWorkSession(t.Context(), itemID))
+	assert.Empty(t, stopper.KilledPaneUUIDs, "a parked looping session must not be killed")
+	assert.Empty(t, creator.calls, "no replacement session may be spawned")
+}

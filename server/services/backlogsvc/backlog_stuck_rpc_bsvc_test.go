@@ -673,6 +673,8 @@ var reasonsWithoutAutomatedRemediation = map[domain.StuckReason]bool{
 	domain.StuckReasonOversizedScope: true,
 	// StuckReasonPRLandedHeld: a fix session would merge the default branch into the held PR.
 	domain.StuckReasonPRLandedHeld: true,
+	// StuckReasonRepeatedLoop: a deliberate park; a respawn would resume the same loop.
+	domain.StuckReasonRepeatedLoop: true,
 	// StuckReasonRepeatedNoopDispatch: retrying is exactly the loop it detects;
 	// an operator must confirm/archive the duplicate or reset the item.
 	domain.StuckReasonRepeatedNoopDispatch: true,

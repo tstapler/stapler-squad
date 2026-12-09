@@ -2384,6 +2384,9 @@ enum StuckReason {
   // commit is on the default branch but its PR targets another branch or could
   // not be looked up; no automated action applies.
   STUCK_REASON_PR_LANDED_HELD = 30;
+  // STUCK_REASON_REPEATED_LOOP: see domain.StuckReasonRepeatedLoop — the autonomous
+  // driver steered a session that kept repeating the same action, then parked it.
+  STUCK_REASON_REPEATED_LOOP = 31;
 }
 
 // StuckBacklogItem is a single open (unresolved, un-snoozed) BacklogStuckState

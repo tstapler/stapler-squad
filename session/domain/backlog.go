@@ -351,6 +351,12 @@ const (
 	// up. A fix session would merge the default branch into the PR, so this
 	// reason deliberately has no retry or reset action.
 	StuckReasonPRLandedHeld StuckReason = "pr_landed_held"
+	// StuckReasonRepeatedLoop: the autonomous driver saw the session repeat the
+	// same tool call, the same error, or an A/B ping-pong past the configured
+	// thresholds (session/driver/loop_detector.go), steered it once with a
+	// changed-approach prompt, and it tripped again. The driver stops itself
+	// (StopReasonLoopDetected) and the orchestration service writes this row.
+	StuckReasonRepeatedLoop StuckReason = "repeated_action_loop"
 )
 
 // AllStuckReasons lists every valid StuckReason constant.
@@ -386,6 +392,7 @@ var AllStuckReasons = []StuckReason{
 	StuckReasonBlockedByFileOverlap,
 	StuckReasonBlockedByEpicEscalation,
 	StuckReasonPRLandedHeld,
+	StuckReasonRepeatedLoop,
 }
 
 // IsValid reports whether r is a known stuck reason value.
@@ -400,7 +407,8 @@ func (r StuckReason) IsValid() bool {
 		StuckReasonGateTimeout, StuckReasonBlockedByClaim, StuckReasonWorktreeInconsistent, StuckReasonRepeatedNoopDispatch,
 		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied,
 		StuckReasonOversizedScope, StuckReasonPRLandedHeld,
-		StuckReasonBlockedByEpicCap, StuckReasonBlockedByFileOverlap, StuckReasonBlockedByEpicEscalation:
+		StuckReasonBlockedByEpicCap, StuckReasonBlockedByFileOverlap, StuckReasonBlockedByEpicEscalation,
+		StuckReasonRepeatedLoop:
 		return true
 	}
 	return false
