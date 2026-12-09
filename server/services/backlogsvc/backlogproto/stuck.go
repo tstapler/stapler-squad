@@ -76,6 +76,8 @@ func ToProtoStuckReason(reason domain.StuckReason) sessionv1.StuckReason {
 		return sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_EPIC_ESCALATION
 	case domain.StuckReasonPRLandedHeld:
 		return sessionv1.StuckReason_STUCK_REASON_PR_LANDED_HELD
+	case domain.StuckReasonRepeatedLoop:
+		return sessionv1.StuckReason_STUCK_REASON_REPEATED_LOOP
 	default:
 		return sessionv1.StuckReason_STUCK_REASON_UNSPECIFIED
 	}
