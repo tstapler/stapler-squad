@@ -339,9 +339,9 @@ run_no_collector_mode() {
   sleep $((BATCH_WAIT * 2))
   stop_app
   tmux -L ssq-otel-smoke-nc kill-server >/dev/null 2>&1 || true
-  if grep -qiE "connection refused|traces export|metrics export" /tmp/otel-auto-smoke-app.log; then
+  if grep -qiE "connection refused|traces export|metrics export|failed to upload" /tmp/otel-auto-smoke-app.log; then
     echo "✗ OTLP export errors logged with no collector:" >&2
-    grep -iE "connection refused|traces export|metrics export" /tmp/otel-auto-smoke-app.log | head -5 >&2
+    grep -iE "connection refused|traces export|metrics export|failed to upload" /tmp/otel-auto-smoke-app.log | head -5 >&2
     exit 1
   fi
   echo "✅ otel-auto-smoke --no-collector: no connection-refused output for $BINARY"
