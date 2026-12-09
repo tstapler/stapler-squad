@@ -23,7 +23,7 @@ Full findings, commands, and raw output: [`spike-verdicts.md`](../../project_pla
 
 `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL`, and `DD_TRACE_ENABLED` are **runtime** variables — set them when *launching* `stapler-squad`, never when building it. `make build` / `scripts/otel-auto-build.sh` neither set nor can set them: that process exits before the binary ever runs, and the binary is a separate process that inherits nothing from the build shell (ADR-004).
 
-**Tracing on** (under `make install-service`, also put `OTEL_TRACES_EXPORTER=otlp` and `OTEL_METRICS_EXPORTER=otlp` in `service.env`; the unit defaults both to `none`) — the bare "auto-export" default does **not** reach a local collector; the endpoint and protocol must be set explicitly (Spike D):
+**Tracing on** (under `make install-service`, the unit defaults `OTEL_TRACES_EXPORTER`/`OTEL_METRICS_EXPORTER` to `none` only when `~/.stapler-squad/service.env` sets none of `OTEL_ENABLED`, `DD_TRACE_ENABLED`, an `OTEL_EXPORTER_OTLP*_ENDPOINT` or an `OTEL_*_EXPORTER`; setting any of them keeps export on, and the installer logs which choice it made) — the bare "auto-export" default does **not** reach a local collector; the endpoint and protocol must be set explicitly (Spike D):
 
 ```bash
 OTEL_ENABLED=true \
@@ -31,7 +31,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 OTEL_EXPORTER_OTLP_PROTOCOL=gr
 PORT=62871 STAPLER_SQUAD_INSTANCE=claude-otel-manual ./stapler-squad --tmux-keep-server
 ```
 
-**Tracing off** — leave `OTEL_ENABLED`/`DD_TRACE_ENABLED` unset. The Injected Bootstrap still tries to export when no collector listens, so to silence it fully also set `OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none` (`make install-service` sets both in the service unit; override them in `~/.stapler-squad/service.env` to turn export on):
+**Tracing off** — leave `OTEL_ENABLED`/`DD_TRACE_ENABLED` unset. The Injected Bootstrap still tries to export when no collector listens, so to silence it fully also set `OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none` (`make install-service` sets both in the service unit unless `service.env` asks for export, see above):
 
 ```bash
 OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none PORT=62871 STAPLER_SQUAD_INSTANCE=claude-otel-manual ./stapler-squad --tmux-keep-server
@@ -41,7 +41,7 @@ OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none PORT=62871 STAPLER_SQUAD_IN
 
 **Port 4318 is `http://`, not `https://`.** The OTLP/HTTP exporter (`otlptracehttp`) uses `https` unless told otherwise (`getScheme` in `client.go`), so the Injected Bootstrap's default is `https://localhost:4318`, which fails against a plain-HTTP collector. Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` (or use gRPC on :4317 as above).
 
-**Export error handler.** `telemetry/error_handler.go` installs a global OTel error handler at package init. With no telemetry variable set (`OTEL_ENABLED`, `DD_TRACE_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`) it drops OTLP export errors silently. With any of them set it logs one warning per 60 seconds, including how many were suppressed; other OTel errors are always logged.
+**Export error handler.** `telemetry/error_handler.go` installs a global OTel error handler at package init. With no telemetry variable set (`OTEL_ENABLED`, `DD_TRACE_ENABLED`, an OTLP endpoint or a non-`none` `OTEL_*_EXPORTER`) it drops OTLP export errors silently. With any of them set it logs one warning per 60 seconds per error class (auth, unreachable, other), including how many were suppressed; other OTel errors are always logged.
 
 ## Operational consequences of the Spike Verdicts
 
