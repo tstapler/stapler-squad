@@ -155,25 +155,34 @@ func callShapeProblem(s *syntax.Stmt, c *syntax.CallExpr, inPipe bool) string {
 		vals[i] = v
 	}
 	prog, args := vals[0], vals[1:]
-	base := prog[strings.LastIndex(prog, "/")+1:]
-	if isPythonProgram(base) {
-		if strings.Contains(prog, "/") && !allowedPythonPaths[prog] {
-			return "path-qualified interpreter"
-		}
-		switch detectPythonMode(base, args) {
-		case "inline", "inline-multiline":
-			return ""
-		case "stdin":
-			if inPipe {
-				return "python reading stdin inside a pipeline"
-			}
-			if len(s.Redirs) != 1 || s.Redirs[0].Op != syntax.Hdoc || (s.Redirs[0].N != nil && s.Redirs[0].N.Value != "0") {
-				return "python stdin is not a single fd-0 heredoc"
-			}
-			return ""
-		}
-		return "python invocation other than -c or stdin"
+	if base := prog[strings.LastIndex(prog, "/")+1:]; isPythonProgram(base) {
+		return pythonCallProblem(s, prog, base, args, inPipe)
 	}
+	return plantFreeProblem(s, prog, args)
+}
+
+// pythonCallProblem judges a python interpreter call: -c, or - with one fd-0 heredoc.
+func pythonCallProblem(s *syntax.Stmt, prog, base string, args []string, inPipe bool) string {
+	if strings.Contains(prog, "/") && !allowedPythonPaths[prog] {
+		return "path-qualified interpreter"
+	}
+	switch detectPythonMode(base, args) {
+	case "inline", "inline-multiline":
+		return ""
+	case "stdin":
+		if inPipe {
+			return "python reading stdin inside a pipeline"
+		}
+		if len(s.Redirs) != 1 || s.Redirs[0].Op != syntax.Hdoc || (s.Redirs[0].N != nil && s.Redirs[0].N.Value != "0") {
+			return "python stdin is not a single fd-0 heredoc"
+		}
+		return ""
+	}
+	return "python invocation other than -c or stdin"
+}
+
+// plantFreeProblem judges a non-python command: only the plant-free set, no redirects.
+func plantFreeProblem(s *syntax.Stmt, prog string, args []string) string {
 	if strings.Contains(prog, "/") || !plantFreePrograms[prog] {
 		return "command " + prog + " is not in the plant-free set"
 	}
