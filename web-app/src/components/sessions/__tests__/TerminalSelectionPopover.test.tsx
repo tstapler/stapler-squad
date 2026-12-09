@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Terminal as GhosttyWebTerminal } from "ghostty-web";
 import { GhosttyCopyPasteUi } from "../GhosttyCopyPasteUi";
 import type { ClipboardActions } from "@/lib/terminal/terminalClipboard";
@@ -56,7 +56,12 @@ function pane(t: Term | null, actions = makeActions(), active = true) {
 }
 const popovers = () => screen.queryAllByTestId("terminal-selection-popover");
 
+const originalSize = { w: window.innerWidth, h: window.innerHeight };
 beforeEach(() => resetPopoverStoreForTests());
+afterEach(() => {
+  window.innerWidth = originalSize.w;
+  window.innerHeight = originalSize.h;
+});
 
 describe("terminal selection popover lifecycle", () => {
   it("is a single popover even when five pooled terminals each hold a selection", () => {
@@ -98,7 +103,13 @@ describe("terminal selection popover lifecycle", () => {
 
   it.each([
     ["scroll", () => fireEvent.scroll(document)],
-    ["resize", () => fireEvent(window, new Event("resize"))],
+    [
+      "width-changing resize",
+      () => {
+        window.innerWidth += 100;
+        fireEvent(window, new Event("resize"));
+      },
+    ],
     ["window blur", () => fireEvent(window, new Event("blur"))],
   ])("goes away on %s", (_name, trigger) => {
     const t = makeTerminal();
@@ -186,14 +197,14 @@ describe("terminal selection popover actions", () => {
     const t = makeTerminal();
     const actions = makeActions();
     render(pane(t, actions));
-    act(() => t.select("docs at (https://example.com/a?b=1)."));
+    act(() => t.select("https://example.com/a?b=1."));
     const open = jest.spyOn(window, "open").mockReturnValue(null);
 
-    fireEvent.pointerDown(screen.getByLabelText("Open link"));
+    fireEvent.click(screen.getByLabelText("Open link"));
     expect(open).toHaveBeenCalledWith("https://example.com/a?b=1", "_blank", "noopener,noreferrer");
     expect(popovers()).toHaveLength(0);
 
-    act(() => t.select("docs at (https://example.com/a?b=1)."));
+    act(() => t.select("https://example.com/a?b=1."));
     await act(async () => void fireEvent.pointerDown(screen.getByLabelText("Copy link")));
     expect(copyToClipboard).toHaveBeenCalledWith("https://example.com/a?b=1");
     expect(popovers()).toHaveLength(0);
@@ -203,6 +214,71 @@ describe("terminal selection popover actions", () => {
     expect(actions.copySelection).toHaveBeenCalledTimes(1);
     expect(popovers()).toHaveLength(0);
     open.mockRestore();
+  });
+
+  it("does not run Open link on pointerdown (touch), only on click", () => {
+    const t = makeTerminal();
+    render(pane(t));
+    act(() => t.select("https://example.com/a"));
+    const open = jest.spyOn(window, "open").mockReturnValue(null);
+    fireEvent.pointerDown(screen.getByLabelText("Open link"), { pointerType: "touch" });
+    expect(open).not.toHaveBeenCalled();
+    expect(popovers()).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText("Open link"));
+    expect(open).toHaveBeenCalledTimes(1);
+    open.mockRestore();
+  });
+
+  it("does not double-fire Copy when a pointer click follows pointerdown", () => {
+    const t = makeTerminal();
+    const actions = makeActions();
+    render(pane(t, actions));
+    act(() => t.select("words"));
+    const copy = screen.getByLabelText("Copy selected text");
+    fireEvent.pointerDown(copy);
+    fireEvent.click(copy, { detail: 1 });
+    expect(actions.copySelection).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no link for a hard-wrapped URL or a URL inside prose", () => {
+    const t = makeTerminal();
+    render(pane(t));
+    act(() => t.select("https://example.com/long-\npath"));
+    expect(screen.queryByLabelText("Open link")).toBeNull();
+    act(() => t.select("docs at https://example.com/a"));
+    expect(screen.queryByLabelText("Open link")).toBeNull();
+  });
+
+  it("survives a height-only resize (URL bar, soft keyboard) on mobile", () => {
+    const t = makeTerminal();
+    render(pane(t));
+    act(() => t.select("hello"));
+    act(() => {
+      window.innerHeight -= 300;
+      fireEvent(window, new Event("resize"));
+    });
+    expect(popovers()).toHaveLength(1);
+  });
+
+  it("F6 focuses the toolbar, arrows move within it, Escape returns focus to the terminal", () => {
+    const t = makeTerminal();
+    render(pane(t));
+    const input = document.body.appendChild(document.createElement("textarea"));
+    input.focus();
+    act(() => t.select("https://example.com/a"));
+    fireEvent.keyDown(document, { key: "F6" });
+    const [open, copyLink, copy] = within(screen.getByRole("toolbar")).getAllByRole("button");
+    expect(document.activeElement).toBe(open);
+    fireEvent.keyDown(open, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(copyLink);
+    fireEvent.keyDown(copyLink, { key: "End" });
+    expect(document.activeElement).toBe(copy);
+    fireEvent.keyDown(copy, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(open);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(popovers()).toHaveLength(0);
+    expect(document.activeElement).toBe(input);
+    input.remove();
   });
 
   it("never offers link actions for javascript: URLs", () => {

@@ -4,7 +4,8 @@
  * Every pooled terminal stays mounted while hidden, so per-terminal popover state leaked one
  * floating button per terminal. Here at most one terminal owns the popover: `claim` by another
  * owner replaces it, and one set of document listeners (installed only while a popover is up)
- * dismisses it on Escape, an outside pointerdown, scroll, resize and window blur.
+ * dismisses it on Escape, an outside pointerdown, scroll, width-changing resize and window blur.
+ * F6 moves keyboard focus into the toolbar.
  */
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
@@ -27,8 +28,30 @@ const EMPTY: Snapshot = { owner: null, anchor: null };
 let snapshot: Snapshot = EMPTY;
 const subscribers = new Set<() => void>();
 let detach: (() => void) | null = null;
+let returnFocusTo: HTMLElement | null = null;
+
+function popoverEl(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[${POPOVER_ATTR}]`);
+}
+
+/** Keyboard entry point (F6): moves focus into the toolbar, remembering where to put it back. */
+function focusPopover(): boolean {
+  const el = popoverEl();
+  const first = el?.querySelector<HTMLElement>("button");
+  if (!el || !first) return false;
+  if (!el.contains(document.activeElement)) returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  first.focus();
+  return true;
+}
+
+function restoreFocus() {
+  const target = returnFocusTo;
+  returnFocusTo = null;
+  if (target && target.isConnected && popoverEl()?.contains(document.activeElement)) target.focus();
+}
 
 function publish(next: Snapshot) {
+  if (!next.owner) restoreFocus();
   snapshot = next;
   if (next.owner && !detach) detach = attachDismissListeners();
   if (!next.owner && detach) {
@@ -56,7 +79,10 @@ export function dismissPopover() {
 
 function attachDismissListeners(): () => void {
   const insidePopover = (t: EventTarget | null) => t instanceof Element && t.closest(`[${POPOVER_ATTR}]`) !== null;
-  const onKeyDown = (e: KeyboardEvent) => e.key === "Escape" && dismissPopover();
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") dismissPopover();
+    else if (e.key === "F6" && focusPopover()) e.preventDefault();
+  };
   const onPointerDown = (e: Event) => insidePopover(e.target) || dismissPopover();
   const movesAnchor = (t: EventTarget | null) => {
     const scope = snapshot.anchor?.scope;
@@ -65,20 +91,27 @@ function attachDismissListeners(): () => void {
   };
   const onScroll = (e: Event) => insidePopover(e.target) || !movesAnchor(e.target) || dismissPopover();
   const onHide = () => dismissPopover();
+  // Mobile fires height-only resizes for URL-bar collapse and the soft keyboard, right after a long-press selection.
+  let lastWidth = window.innerWidth;
+  const onResize = () => {
+    if (window.innerWidth === lastWidth) return;
+    lastWidth = window.innerWidth;
+    dismissPopover();
+  };
   const onVisibility = () => document.visibilityState === "hidden" && dismissPopover();
 
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("pointerdown", onPointerDown, true);
   document.addEventListener("scroll", onScroll, true);
   document.addEventListener("visibilitychange", onVisibility);
-  window.addEventListener("resize", onHide);
+  window.addEventListener("resize", onResize);
   window.addEventListener("blur", onHide);
   return () => {
     document.removeEventListener("keydown", onKeyDown, true);
     document.removeEventListener("pointerdown", onPointerDown, true);
     document.removeEventListener("scroll", onScroll, true);
     document.removeEventListener("visibilitychange", onVisibility);
-    window.removeEventListener("resize", onHide);
+    window.removeEventListener("resize", onResize);
     window.removeEventListener("blur", onHide);
   };
 }

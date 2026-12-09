@@ -1,4 +1,4 @@
-import { extractHttpUrls, parseSafeHttpUrl } from "../selectionLinks";
+import { extractHttpUrls, parseSafeHttpUrl, wholeSelectionUrl } from "../selectionLinks";
 
 describe("extractHttpUrls", () => {
   it.each([
@@ -32,5 +32,20 @@ describe("parseSafeHttpUrl", () => {
     for (const bad of ["javascript:alert(1)", "data:text/html,x", "file:///x", "ftp://x.test", "not a url", ""]) {
       expect(parseSafeHttpUrl(bad)).toBeNull();
     }
+  });
+});
+
+describe("wholeSelectionUrl", () => {
+  it.each([
+    ["https://example.com/a", "https://example.com/a"],
+    ["  https://example.com/a\n", "https://example.com/a"],
+    ["https://example.com/a.", "https://example.com/a"],
+    ["see https://example.com/a", null],
+    ["https://example.com/very/long-\npath/continues", null],
+    ["https://example.com/a https://example.com/b", null],
+    ["javascript:alert(1)", null],
+    ["plain", null],
+  ])("%j -> %j", (input, expected) => {
+    expect(wholeSelectionUrl(input)).toBe(expected);
   });
 });

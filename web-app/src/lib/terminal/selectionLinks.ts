@@ -42,3 +42,15 @@ export function extractHttpUrls(text: string): string[] {
   }
   return [...found];
 }
+
+/**
+ * The URL when the whole selection is one URL (trailing sentence punctuation tolerated), else null.
+ * A selection that merely contains a URL, or a hard-wrapped URL (the wrap leaves whitespace inside),
+ * gets no link: the first whitespace-delimited chunk would be truncated and open the wrong page.
+ */
+export function wholeSelectionUrl(text: string): string | null {
+  const trimmed = text.trim();
+  if (/\s/.test(trimmed)) return null;
+  const url = extractHttpUrls(trimmed)[0];
+  return url && trimmed.startsWith(url) ? url : null;
+}
