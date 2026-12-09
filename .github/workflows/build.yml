@@ -165,7 +165,7 @@ jobs:
     # always() for the same reason as `prepare` above (detect-changes is skipped off pull_request).
     if: always() && (github.event_name != 'pull_request' || needs.detect-changes.outputs.relevant == 'true')
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
       - name: Runner utilization sampler
@@ -181,20 +181,20 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
       # See .github/actions/prepare/action.yml's "Cache buf binary" step for why this caches the
       # whole tool-cache "buf" dir rather than a specific .../<version>/<arch> subpath.
       - name: Cache buf binary
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.tool_cache }}/buf
           key: buf-1.41.0-${{ runner.os }}-${{ runner.arch }}
 
       - name: Set up buf
-        uses: bufbuild/buf-action@8c6a16e16f12ba20b6470afa9c2ba9b5ba8c97c3 # v1.5.0
+        uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           version: '1.41.0'
           setup_only: 'true'
@@ -265,7 +265,7 @@ jobs:
 
       - name: Upload build stats
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: web-build-bun-stats
           path: |
@@ -329,7 +329,7 @@ jobs:
       changed-specs: ${{ steps.shards.outputs.changed-specs }}
       skip-baseline: ${{ steps.shards.outputs.skip-baseline }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             tests/e2e/bun.lock
@@ -382,7 +382,7 @@ jobs:
     # mode none = no change in this PR can affect e2e (select-specs.ts): skip the build, the shards and the gate (skipped = green).
     if: always() && (github.event_name != 'pull_request' || (needs.detect-changes.outputs.relevant == 'true' && needs.e2e-env.outputs.mode != 'none'))
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
       - name: Runner utilization sampler
@@ -397,25 +397,25 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
       - name: Cache buf binary
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.tool_cache }}/buf
           key: buf-1.41.0-${{ runner.os }}-${{ runner.arch }}
 
       - name: Set up buf
-        uses: bufbuild/buf-action@8c6a16e16f12ba20b6470afa9c2ba9b5ba8c97c3 # v1.5.0
+        uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           version: '1.41.0'
           setup_only: 'true'
 
       # The artifact carries proto/ent code (and a stub UI on PRs); the next step builds the real UI.
       - name: Download generated files (proto/ent)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.prepare.outputs.artifact-name }}
 
@@ -443,7 +443,7 @@ jobs:
           go build -o e2e-sshd ./tests/e2e/sshd
 
       - name: Upload binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-binary-bun
           path: |
@@ -476,14 +476,14 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.e2e-env.outputs.shards) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Runner utilization sampler
         uses: ./.github/actions/runner-utilization
 
       - uses: tstapler/gha-actions/mem-sampler@b365b0a976467f8e22798bb60162bd1de27f6be6 # v0.1.2
 
       - name: Download binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: e2e-binary-bun
 
@@ -561,7 +561,7 @@ jobs:
 
       - name: Upload blob report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-bun-blob-${{ matrix.shard }}
           path: tests/e2e/blob-report
@@ -604,7 +604,7 @@ jobs:
           echo "::error::e2e-env produced no playwright-version (see the e2e-env job); the Playwright image tag cannot be built"
           exit 1
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Ensure unzip, tmux and git
         timeout-minutes: 10
@@ -625,7 +625,7 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
@@ -634,7 +634,7 @@ jobs:
 
       - name: Download shard blob reports
         if: needs.e2e-bun-shard.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: e2e-bun-blob-*
           path: tests/e2e/all-blobs
@@ -659,7 +659,7 @@ jobs:
 
       - name: Upload Playwright JSON report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-bun-report
           path: tests/e2e/playwright-report/report.json
@@ -678,7 +678,7 @@ jobs:
 
       - name: Upload shard timings
         if: always() && hashFiles('tests/e2e/shard-timings.new.json') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-shard-timings
           path: tests/e2e/shard-timings.new.json
@@ -700,7 +700,7 @@ jobs:
 
       - name: Download binary
         if: steps.select.outputs.status == 'rerun'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: e2e-binary-bun
 
@@ -739,7 +739,7 @@ jobs:
 
       - name: Upload confirmation results
         if: always() && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-bun-confirmation
           path: |
@@ -789,7 +789,7 @@ jobs:
       GIT_COMMITTER_NAME: stapler-squad-ci
       GIT_COMMITTER_EMAIL: ci@stapler-squad.invalid
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
           # Full history so the base SHA below resolves -- same reason lint.yml's
@@ -818,7 +818,7 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.prepare.outputs.artifact-name }}
 
@@ -940,7 +940,7 @@ jobs:
 
       - name: Upload shard coverage profile
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-affected-${{ matrix.shard }}
           path: coverage.${{ matrix.shard }}.out
@@ -975,7 +975,7 @@ jobs:
       GIT_COMMITTER_NAME: stapler-squad-ci
       GIT_COMMITTER_EMAIL: ci@stapler-squad.invalid
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
           # Full history: the new-RPC check below diffs against origin/main.
@@ -992,12 +992,12 @@ jobs:
           go-version-file: 'go.mod'
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.prepare.outputs.artifact-name }}
 
       - name: Download shard coverage profiles
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: coverage-affected-*
           path: coverage-parts
@@ -1047,7 +1047,7 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js (for coverage report)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
@@ -1107,7 +1107,7 @@ jobs:
       # One trend row per main push; the weekly notify job reads the last 8 (Task 4.1.4b).
       - name: Upload docs-coverage trend
         if: ${{ github.event_name == 'push' && hashFiles('docs-coverage-trend.json') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: docs-coverage-trend
           path: docs-coverage-trend.json
@@ -1145,7 +1145,7 @@ jobs:
       - name: Post feature coverage PR comment
         if: github.event_name == 'pull_request'
         continue-on-error: true
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           COVERAGE_SUMMARY: ${{ steps.coverage.outputs.summary }}
           COVERAGE_PCT: ${{ steps.coverage.outputs.pct }}
@@ -1241,7 +1241,7 @@ jobs:
     needs: prepare
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
       - name: Runner utilization sampler
@@ -1258,7 +1258,7 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.prepare.outputs.artifact-name }}
 
