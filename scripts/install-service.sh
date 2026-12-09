@@ -153,14 +153,8 @@ _service_env_emit_systemd() {
 
 # Default OTEL exporter suppression for the plist, skipping any key service.env
 # sets itself so the dict never holds a duplicate key (launchd's pick is undefined).
-otel_default_plist_xml() {
-    for k in OTEL_TRACES_EXPORTER OTEL_METRICS_EXPORTER; do
-        if [ -f "$SERVICE_ENV_FILE" ] && grep -Eq "^[[:space:]]*${k}[[:space:]]*=" "$SERVICE_ENV_FILE"; then
-            continue
-        fi
-        printf '\n        <key>%s</key>\n        <string>none</string>' "$k"
-    done
-}
+# shellcheck source=scripts/lib/otel_defaults.sh
+. "$(dirname "$0")/lib/otel_defaults.sh"
 
 # Prints XML <key>/<string> pairs (one per SERVICE_ENV_FILE line) for splicing
 # into the launchd plist's EnvironmentVariables dict. No-op if the file is
@@ -308,6 +302,7 @@ install_linux() {
     # backlog triage no-ops with only a log warning (see server/dependencies.go).
     # Deduplicated (see dedup_path) so repeated installs don't compound PATH growth.
     service_path=$(dedup_path "$PATH:$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    log_info "$(otel_default_message)"
 
     # Cgroup memory bound: this service's cgroup covers the Go binary AND every
     # process it forks (tmux server + all spawned Claude agent sessions), since
@@ -382,9 +377,7 @@ StandardOutput=append:$log_dir/service.log
 StandardError=append:$log_dir/service.log
 Environment="HOME=$HOME"
 Environment="PATH=$service_path"
-# Suppress the otelc Injected Bootstrap exporter; override in service.env to enable it.
-Environment="OTEL_TRACES_EXPORTER=none"
-Environment="OTEL_METRICS_EXPORTER=none"
+$(otel_default_systemd_lines)
 $(service_env_systemd_lines)
 
 [Install]
@@ -707,6 +700,7 @@ install_macos() {
     # and claude are found even if not already on the shell PATH.
     # Deduplicated (see dedup_path) so repeated installs don't compound PATH growth.
     plist_path=$(dedup_path "$PATH:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin")
+    log_info "$(otel_default_message)"
 
     # Build XML <string> entries for any extra flags (e.g. --profile --profile-port 6060).
     # We rely on the EnvironmentVariables PATH key above, so no shell wrapper is needed.
