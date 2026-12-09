@@ -77,7 +77,7 @@ func guardPythonRun(payload PermissionRequestPayload, res ClassificationResult) 
 	return res
 }
 
-var pythonWordHidden = strings.NewReplacer(`'`, "", `"`, "", `\\`, "", "$", "", "{", "", "}", "", "`", "")
+var pythonWordHidden = strings.NewReplacer(`'`, "", `"`, "", "\\", "", "$", "", "{", "", "}", "", "`", "")
 
 // mentionsPython reports whether text may name a python interpreter, ignoring quoting
 // and expansion punctuation that could split or hide the word.

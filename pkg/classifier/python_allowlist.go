@@ -84,6 +84,11 @@ func normalizePythonSource(src string) (string, string) {
 		return "", "python source is not valid UTF-8"
 	}
 	src = strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n")
+	// CPython decodes \N{NAME} in str literals and gpython does not, so a literal the
+	// analyzer judges (a .format template) could mean something else at run time.
+	if strings.Contains(src, `\N`) {
+		return "", "python source contains a \\N named-character escape"
+	}
 	if hasEncodingCookie(src) {
 		return "", "python source declares a PEP 263 encoding cookie"
 	}
@@ -682,6 +687,9 @@ func (c *pyChecker) isStrReceiver(e ast.Expr) bool {
 // items (`{0.__class__}`, `{x[0]}`) and any literal brace escapes, whose handling inside
 // nested format specs is subtle.
 func safeFormatLiteral(s string) bool {
+	if strings.Contains(s, `\`) {
+		return false
+	}
 	if strings.Contains(s, "{{") || strings.Contains(s, "}}") {
 		return false
 	}
