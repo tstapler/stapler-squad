@@ -114,10 +114,10 @@ var sleepCommand = regexp.MustCompile(`\bsleep\b`)
 // isWaitCall reports whether b is a deliberate wait or poll: its identical
 // repetition is expected and says nothing about progress.
 func isWaitCall(b claudeproc.ToolUseBlock) bool {
-	switch {
-	case b.Name == "Bash":
+	switch b.Name {
+	case "Bash":
 		return sleepCommand.MatchString(b.InputJSON)
-	case b.Name == "ScheduleWakeup":
+	case "ScheduleWakeup":
 		return true
 	}
 	return strings.HasSuffix(b.Name, "wait_for_output") || strings.HasSuffix(b.Name, "wait_for_backlog_event")
