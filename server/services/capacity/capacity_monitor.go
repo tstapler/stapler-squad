@@ -46,6 +46,7 @@ type CapacityMonitor struct {
 	handledOnce        map[string]bool                   // "<kind>:<session UUID>" one-shot guardrail actions
 	spendRateAlertedAt map[string]time.Time              // session UUID -> last spend-rate alert (cooldown)
 	notConfigured      map[string]time.Time              // provider -> next credential recheck time
+	lastPollErr        map[string]string                 // provider -> last poll error text, so a persistent failure warns once
 	resetGen           uint64                            // bumped by ResetNotConfigured; stale polls must not re-mark
 }
 
@@ -132,6 +133,7 @@ func NewCapacityMonitor(p CapacityMonitorParams) *CapacityMonitor {
 		handledOnce:        make(map[string]bool),
 		spendRateAlertedAt: make(map[string]time.Time),
 		notConfigured:      make(map[string]time.Time),
+		lastPollErr:        make(map[string]string),
 		current:            make(map[string]credkit.ProviderLimits),
 		sessionLimits:      make(map[string]credkit.ProviderLimits),
 		lastWarningTime:    make(map[string]time.Time),
@@ -264,13 +266,14 @@ func (m *CapacityMonitor) poll(ctx context.Context) {
 			continue
 		}
 		if err != nil {
-			log.Warn("CapacityMonitor: failed to poll limits", "provider", name, "err", err)
+			m.logPollError(name, err)
 			continue
 		}
 
 		m.mu.Lock()
 		m.current[name] = limits
 		delete(m.notConfigured, name)
+		delete(m.lastPollErr, name)
 		m.mu.Unlock()
 		if skipped {
 			log.Info("CapacityMonitor: provider credential found", "provider", name)
@@ -278,6 +281,19 @@ func (m *CapacityMonitor) poll(ctx context.Context) {
 	}
 
 	m.evaluate(ctx)
+}
+
+// logPollError warns on a new or changed poll error and logs repeats at Debug.
+func (m *CapacityMonitor) logPollError(name string, err error) {
+	m.mu.Lock()
+	repeat := m.lastPollErr[name] == err.Error()
+	m.lastPollErr[name] = err.Error()
+	m.mu.Unlock()
+	if repeat {
+		log.Debug("CapacityMonitor: failed to poll limits (unchanged)", "provider", name, "err", err)
+		return
+	}
+	log.Warn("CapacityMonitor: failed to poll limits", "provider", name, "err", err)
 }
 
 func (m *CapacityMonitor) evaluate(ctx context.Context) {

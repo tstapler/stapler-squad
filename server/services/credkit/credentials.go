@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tstapler/stapler-squad/config"
@@ -100,11 +101,18 @@ type CredentialSource interface {
 // credential, so callers can tell "not configured" from a transient failure.
 var ErrNoCredential = errors.New("no credential found")
 
+// ErrCredentialExpired is wrapped when a source holds an expired credential.
+// It is transient (Claude Code refreshes it), so it is not ErrNoCredential.
+var ErrCredentialExpired = errors.New("credential expired")
+
 // CredentialChain tries each source in order, returning the first valid
 // credential. It is the central entry point used by ProviderLimitsClient
 // and all AI clients.
 type CredentialChain struct {
 	sources []CredentialSource
+	// lastSourceErr holds each source's last error text so an unchanged,
+	// persistent failure logs at Warn once and then at Debug.
+	lastSourceErr sync.Map // "provider|source" -> string
 }
 
 // NewDefaultChain returns a chain with the standard priority order:
@@ -150,16 +158,18 @@ func (c *CredentialChain) SetJulesTokenSource(tokens JulesKeyringTokenSource) {
 // Returns an error only when no source produced a valid credential.
 func (c *CredentialChain) Resolve(ctx context.Context, provider string) (Credential, error) {
 	var tried []string
-	sourceFailed := false
+	sourceFailed, expired := false, false
 	for _, src := range c.sources {
 		cred, ok, err := src.Resolve(ctx, provider)
 		if err != nil {
 			sourceFailed = true
-			log.Warn("credential source error", "source", src.Name(), "provider", provider, "err", err)
+			expired = expired || errors.Is(err, ErrCredentialExpired)
+			c.logSourceError(src, provider, err)
 			tried = append(tried, src.Name()+"(err)")
 			continue
 		}
 		if ok && cred.IsValid() {
+			c.lastSourceErr.Delete(provider + "|" + src.Name())
 			log.Debug("resolved credential", "provider", provider, "source", cred.Source)
 			return cred, nil
 		}
@@ -167,12 +177,24 @@ func (c *CredentialChain) Resolve(ctx context.Context, provider string) (Credent
 	}
 	if sourceFailed {
 		// A source error may be transient, so don't report "not configured".
+		if expired {
+			return Credential{}, fmt.Errorf("%w: no credential resolved for provider %q (tried: %s)", ErrCredentialExpired, provider, strings.Join(tried, ", "))
+		}
 		return Credential{}, fmt.Errorf("no credential resolved for provider %q (tried: %s)", provider, strings.Join(tried, ", "))
 	}
 	return Credential{}, fmt.Errorf(
 		"%w for provider %q (tried: %s)",
 		ErrNoCredential, provider, strings.Join(tried, ", "),
 	)
+}
+
+func (c *CredentialChain) logSourceError(src CredentialSource, provider string, err error) {
+	prev, seen := c.lastSourceErr.Swap(provider+"|"+src.Name(), err.Error())
+	if seen && prev == err.Error() {
+		log.Debug("credential source error (unchanged)", "source", src.Name(), "provider", provider, "err", err)
+		return
+	}
+	log.Warn("credential source error", "source", src.Name(), "provider", provider, "err", err)
 }
 
 // ---------------------------------------------------------------------------
@@ -301,7 +323,7 @@ func (s *ClaudeOAuthCredentialSource) Resolve(_ context.Context, provider string
 	if creds.ClaudeAiOAuth.ExpiresAt > 0 && time.Now().After(expiresAt) {
 		// Expired is a transient, present-but-unusable state (Claude Code refreshes it),
 		// so report an error: Resolve must not call it "not configured" and stop polling.
-		return Credential{}, false, fmt.Errorf("claude oauth: access token expired at %s", expiresAt.Format(time.RFC3339))
+		return Credential{}, false, fmt.Errorf("claude oauth: access token expired at %s: %w", expiresAt.Format(time.RFC3339), ErrCredentialExpired)
 	}
 
 	return Credential{
