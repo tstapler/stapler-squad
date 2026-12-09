@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/tstapler/stapler-squad/config"
@@ -115,17 +116,27 @@ func (w *loopWindow) noteProgress(fp string) {
 
 // sleepCommand matches a Bash command that starts with `sleep N`, not a path or
 // description that merely contains the word.
-var sleepCommand = regexp.MustCompile(`"command"\s*:\s*"\s*sleep\s+[0-9]`)
+var sleepCommand = regexp.MustCompile(`"command"\s*:\s*"\s*sleep\s+([0-9]+)`)
+
+// minWaitSeconds separates a deliberate wait from a retry backoff: a failing
+// `sleep 60 && gh pr checks` is a poll, a failing `sleep 1; curl` is a loop.
+const minWaitSeconds = 10
 
 // isWaitCall reports whether b is a deliberate wait or poll: its identical
 // repetition is expected and says nothing about progress.
 func isWaitCall(b claudeproc.ToolUseBlock) bool {
+	if b.Name == "Bash" {
+		m := sleepCommand.FindStringSubmatch(b.InputJSON)
+		if m == nil {
+			return false
+		}
+		n, err := strconv.Atoi(m[1])
+		return err == nil && (!b.IsError || n >= minWaitSeconds)
+	}
 	if b.IsError {
 		return false // a failing poll is a real loop signal
 	}
 	switch b.Name {
-	case "Bash":
-		return sleepCommand.MatchString(b.InputJSON)
 	case "ScheduleWakeup":
 		return true
 	}

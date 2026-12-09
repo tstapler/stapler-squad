@@ -275,6 +275,34 @@ func TestLoopWindow_should_keepSteerDelivered_When_PingPongAfterSteer(t *testing
 	}
 }
 
+func TestLoopWindow_should_notTrip_When_LongSleepPollKeepsFailing(t *testing.T) {
+	t.Parallel()
+	blocks := pollBlocks(6, "Bash", `{"command":"sleep 60 && gh pr checks 1990"}`)
+	for i := range blocks {
+		blocks[i].IsError = true // gh exits 8 while checks are pending
+	}
+	var w loopWindow
+	w.observe(blocks)
+	if kind, ok := w.tripped(config.LoopThresholds{IdenticalAction: 4, IdenticalError: 3, PingPong: 6}); ok {
+		t.Fatalf("failing long-sleep poll tripped as %s", kind)
+	}
+}
+
+func TestLoopWindow_should_rearmOnlyAtFiveDistinct_When_TenActionsSinceSteer(t *testing.T) {
+	t.Parallel()
+	for distinct, wantDelivered := range map[int]bool{4: true, 5: false} {
+		w := loopWindow{steerDelivered: true}
+		blocks := make([]claudeproc.ToolUseBlock, loopHealthyActions)
+		for i := range blocks {
+			blocks[i] = claudeproc.ToolUseBlock{ID: fmt.Sprintf("d%03d", i), Name: "Bash", InputHash: fmt.Sprint("i", i%distinct), ResultHash: "r"}
+		}
+		w.observe(blocks)
+		if w.steerDelivered != wantDelivered {
+			t.Errorf("%d distinct: steerDelivered = %v, want %v", distinct, w.steerDelivered, wantDelivered)
+		}
+	}
+}
+
 func TestLoopWindow_should_trip_When_SleepPrefixedCommandKeepsFailing(t *testing.T) {
 	t.Parallel()
 	blocks := pollBlocks(4, "Bash", `{"command":"sleep 1; curl -f http://down"}`)
