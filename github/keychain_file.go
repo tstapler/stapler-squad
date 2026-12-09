@@ -56,10 +56,16 @@ func writeKeychainFile(m map[string]string) error {
 		return err
 	}
 	tmp := path + ".tmp"
+	_ = os.Remove(tmp) // WriteFile does not tighten the mode of an existing file
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	// Rename keeps the temp file's 0600, but a pre-existing tmp could have
+	// looser bits; enforce explicitly.
+	return os.Chmod(path, 0o600)
 }
 
 func fileKey(service, key string) string { return service + "/" + key }
@@ -85,13 +91,15 @@ func fileStoreSet(service, key, value string) error {
 	return writeKeychainFile(m)
 }
 
-func fileStoreDelete(service, key string) {
+// fileStoreDelete reports whether an entry was present and removed.
+func fileStoreDelete(service, key string) bool {
 	m, err := readKeychainFile()
 	if err != nil {
-		return
+		return false
 	}
 	if _, ok := m[fileKey(service, key)]; ok {
 		delete(m, fileKey(service, key))
-		_ = writeKeychainFile(m)
+		return writeKeychainFile(m) == nil
 	}
+	return false
 }

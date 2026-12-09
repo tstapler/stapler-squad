@@ -252,7 +252,7 @@ func getGHToken(_ context.Context) string {
 		}
 	}
 	tokVal, _, _ := ghTokenSF.Do("keychain-token", func() (any, error) {
-		return GetKeychainToken(), nil
+		return rawKeychainToken(), nil
 	})
 	tok := tokVal.(string)
 	if tok != "" {
@@ -287,7 +287,7 @@ func getGHTokenForAccount(ctx context.Context, account AccountRef) string {
 	if account.Username != "" {
 		return GetKeychainTokenForAccount(account.Host, account.Username)
 	}
-	return GetKeychainTokenForHost(account.Host)
+	return rawKeychainTokenForHost(account.Host)
 }
 
 // newGHRequestForHostWithToken creates a GET request to host's REST API
