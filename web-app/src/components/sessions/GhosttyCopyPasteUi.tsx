@@ -6,6 +6,8 @@ import type { Terminal as GhosttyWebTerminal } from "ghostty-web";
 import { disableGhosttyAutoCopy, notifyGhosttySelectionCleared } from "@/lib/terminal/ghosttyConfirmCopy";
 import type { ClipboardActions } from "@/lib/terminal/terminalClipboard";
 import { TerminalContextMenu } from "./TerminalContextMenu";
+import { usePopoverOwner } from "@/lib/terminal/selectionPopoverStore";
+import { TerminalSelectionPopover } from "./TerminalSelectionPopover";
 import * as styles from "./XtermTerminal.css";
 
 const TOAST_MS = 1500;
@@ -32,12 +34,20 @@ interface Props {
   actions: ClipboardActions;
   toast: CopyToast;
   showToast: (status: boolean | "paste-blocked") => void;
+  /** False while the pane is hidden (keep-alive): its selection must not float a popover over another pane. */
+  active?: boolean;
 }
 
-/** Floating Copy button, right-click/long-press menu and "Copy all", matching what XtermTerminal offers. */
-export function GhosttyCopyPasteUi({ terminal, actions, toast, showToast }: Props) {
-  const [button, setButton] = useState<{ left: number; top: number } | null>(null);
+/** Selection popover (Copy, plus link actions), right-click/long-press menu and "Copy all", matching what XtermTerminal offers. */
+export function GhosttyCopyPasteUi({ terminal, actions, toast, showToast, active = true }: Props) {
+  const popover = usePopoverOwner();
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!active) popover.hide();
+  }, [active, popover]);
 
   useEffect(() => {
     if (!terminal) return;
@@ -45,13 +55,14 @@ export function GhosttyCopyPasteUi({ terminal, actions, toast, showToast }: Prop
     notifyGhosttySelectionCleared(terminal);
 
     const syncButton = () => {
-      const pos = terminal.getSelection() ? terminal.getSelectionPosition() : undefined;
+      const text = terminal.getSelection();
+      const pos = text ? terminal.getSelectionPosition() : undefined;
       const canvas = terminal.element?.querySelector("canvas");
-      if (!pos || !canvas) return setButton(null);
+      if (!pos || !canvas || !activeRef.current) return popover.hide();
       const rect = canvas.getBoundingClientRect();
       const left = rect.left + ((pos.end.x + 1) / terminal.cols) * rect.width;
       const top = rect.top + (pos.end.y / terminal.rows) * rect.height - BUTTON_RISE_PX;
-      setButton({ left, top: Math.max(4, top) });
+      popover.show({ text, left, top: Math.max(4, top), scope: terminal.element });
     };
     const onContextMenu = (e: MouseEvent) => {
       e.preventDefault();
@@ -65,14 +76,14 @@ export function GhosttyCopyPasteUi({ terminal, actions, toast, showToast }: Prop
     terminal.element?.addEventListener("contextmenu", onContextMenu, true);
     return () => {
       selection.dispose();
-      setButton(null);
+      popover.hide();
       terminal.element?.removeEventListener("contextmenu", onContextMenu, true);
     };
-  }, [terminal, actions]);
+  }, [terminal, actions, popover]);
 
   const copySelection = () => {
     actions.copySelection();
-    setButton(null);
+    popover.hide();
   };
 
   return (
@@ -83,16 +94,7 @@ export function GhosttyCopyPasteUi({ terminal, actions, toast, showToast }: Prop
       {typeof document !== "undefined" &&
         createPortal(
           <>
-            {button && (
-              <button
-                aria-label="Copy selected text"
-                className={styles.floatingCopyButton}
-                style={{ left: button.left, top: button.top }}
-                onPointerDown={(e) => (e.preventDefault(), copySelection())}
-              >
-                Copy
-              </button>
-            )}
+            <TerminalSelectionPopover owner={popover} onCopySelection={copySelection} onCopyResult={showToast} />
             {toast && (
               <div className={`${styles.copiedToast} ${styles.copiedToastVisible}`} aria-live="polite">
                 {TOAST_TEXT[toast]}
