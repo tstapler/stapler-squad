@@ -641,7 +641,7 @@ func RecordTerminalReviewVerdict(storage *session.Storage, itemID string, acSnap
 	if err != nil {
 		return backlogdto.ItemSessionSummary{}, err
 	}
-	if updateErr := storage.UpdateItemSessionEnded(cleanupCtx, is.ID, time.Now()); updateErr != nil { //nolint:silenttransition bookkeeping timestamp only; the caller proceeds regardless (returns is, nil below either way), matching the convention of the other review-session-end bookkeeping call sites
+	if updateErr := storage.UpdateItemSessionEndedWithReason(cleanupCtx, is.ID, time.Now(), domain.EndReasonClean); updateErr != nil { //nolint:silenttransition bookkeeping timestamp only; the caller proceeds regardless (returns is, nil below either way), matching the convention of the other review-session-end bookkeeping call sites
 		log.WarningLog().Printf("[headless] RecordTerminalReviewVerdict UpdateItemSessionEnded item=%s session=%s: %v", itemID, is.ID, updateErr)
 	}
 	return is, nil
