@@ -266,7 +266,10 @@ describe("terminal selection popover actions", () => {
     const input = document.body.appendChild(document.createElement("textarea"));
     input.focus();
     act(() => t.select("https://example.com/a"));
-    fireEvent.keyDown(document, { key: "F6" });
+    const terminalKeys = jest.fn();
+    input.addEventListener("keydown", terminalKeys);
+    fireEvent.keyDown(input, { key: "F6" });
+    expect(terminalKeys).not.toHaveBeenCalled();
     const [open, copyLink, copy] = within(screen.getByRole("toolbar")).getAllByRole("button");
     expect(document.activeElement).toBe(open);
     fireEvent.keyDown(open, { key: "ArrowRight" });

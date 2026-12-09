@@ -81,7 +81,12 @@ function attachDismissListeners(): () => void {
   const insidePopover = (t: EventTarget | null) => t instanceof Element && t.closest(`[${POPOVER_ATTR}]`) !== null;
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") dismissPopover();
-    else if (e.key === "F6" && focusPopover()) e.preventDefault();
+    else if (e.key === "F6" && focusPopover()) {
+      // Stop the terminal's own key handler too, or the PTY (htop, mc) also receives F6.
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    }
   };
   const onPointerDown = (e: Event) => insidePopover(e.target) || dismissPopover();
   const movesAnchor = (t: EventTarget | null) => {

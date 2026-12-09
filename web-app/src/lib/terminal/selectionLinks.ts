@@ -43,13 +43,23 @@ export function extractHttpUrls(text: string): string[] {
   return [...found];
 }
 
+const WRAPPERS: Record<string, string> = { '"': '"', "'": "'", "`": "`", "(": ")", "[": "]", "<": ">", "{": "}" };
+
+/** Strips one matching leading/trailing wrapper pair, e.g. `<https://x>` or `("https://x").`. */
+function unwrapPair(text: string): string {
+  const closer = WRAPPERS[text[0]];
+  if (!closer) return text;
+  const body = text.replace(/[.,;:!?]+$/, "");
+  return body.length > 2 && body.endsWith(closer) ? body.slice(1, -1) : text;
+}
+
 /**
  * The URL when the whole selection is one URL (trailing sentence punctuation tolerated), else null.
  * A selection that merely contains a URL, or a hard-wrapped URL (the wrap leaves whitespace inside),
  * gets no link: the first whitespace-delimited chunk would be truncated and open the wrong page.
  */
 export function wholeSelectionUrl(text: string): string | null {
-  const trimmed = text.trim();
+  const trimmed = unwrapPair(text.trim());
   if (/\s/.test(trimmed)) return null;
   const url = extractHttpUrls(trimmed)[0];
   return url && trimmed.startsWith(url) ? url : null;
