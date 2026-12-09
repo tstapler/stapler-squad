@@ -17,7 +17,7 @@ import (
 	gh "github.com/tstapler/stapler-squad/github"
 )
 
-type stubWire struct{ reached atomic.Int32 }
+type stubWire struct{ reached atomic.Int64 }
 
 func (s *stubWire) RoundTrip(*http.Request) (*http.Response, error) {
 	s.reached.Add(1)

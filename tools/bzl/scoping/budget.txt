@@ -100,8 +100,8 @@ server/services/federation files=6 loc=955 imports=6
 session/domain/backlogdto files=16 loc=1573 imports=2
 server/services/featureflags files=4 loc=211 imports=2
 server/services/secretscan files=5 loc=177 imports=0
-server/services/credkit files=3 loc=613 imports=4
-server/services/anthropicwire files=6 loc=824 imports=7
+server/services/credkit files=3 loc=616 imports=4
+server/services/anthropicwire files=6 loc=828 imports=7
 server/services/approvalkit files=1 loc=469 imports=2
 session/driver files=7 loc=1862 imports=16
 session/external files=3 loc=1229 imports=10
