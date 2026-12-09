@@ -846,27 +846,18 @@ test('mediaWorkflows_should_ShareOneToolboxPin_And_NotAptInstallItsTools_When_Ya
   assert.equal(smoke.length, 1);
   // A PR smoke run must record with the same tools as the deploy.
   assert.deepEqual(smoke[0].with, record[0].with);
-  const all = [...record, ...smoke, ...toolbox(deploy.jobs.build.steps)];
-  assert.equal(new Set(all.map((step) => step.uses)).size, 1, 'one toolbox commit across the website workflows');
+  const build = toolbox(deploy.jobs.build.steps);
+  const video = yaml.load(readFileSync(path.join(path.dirname(WEBSITE_CI_WORKFLOW_PATH), 'e2e-video.yml'), UTF8)) as Workflow;
+  const gifs = toolbox(Object.values(video.jobs).flatMap((job) => job.steps ?? []));
+  assert.equal(gifs.length, 1);
+  const all = [...record, ...smoke, ...build, ...gifs];
+  assert.equal(new Set(all.map((step) => step.uses)).size, 1, 'one toolbox commit across the media workflows');
   assert.match(all[0].uses ?? '', /@[0-9a-f]{40}$/);
-  for (const step of [...deploy.jobs.record.steps, ...deploy.jobs.build.steps, ...ci.jobs.checks.steps]) {
-    const commands = (step.run ?? '').replace(/\\\n/g, ' ');
-    assert.doesNotMatch(commands, /\bapt(-get)?\b.*\binstall\b.*\b(tesseract-ocr|librsvg2-bin|webp|tmux|jq)\b/, step.name);
+  // Everything these jobs run must come from the toolbox pin, not the runner's package index.
+  for (const step of [...Object.values(deploy.jobs), ...Object.values(ci.jobs)].flatMap((job) => job.steps)) {
+    assert.doesNotMatch((step.run ?? '').replace(/\\\n/g, ' '), /\bapt(-get)?\b.*\binstall\b/, step.name);
   }
-});
-
-// A runner image's package index goes stale, and apt then 404s on a superseded .deb.
-test('websiteWorkflows_should_RefreshThePackageIndexBeforeEveryAptInstall_When_YamlParsed', () => {
-  const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
-  let installs = 0;
-  for (const [id, job] of [...Object.entries(loadDeploy().jobs), ...Object.entries(ci.jobs)]) {
-    for (const step of job.steps) {
-      const run = step.run ?? '';
-      const install = run.search(/\bapt(-get)?\b[^\n]*\binstall\b/);
-      if (install === -1) continue;
-      installs++;
-      assert.match(run.slice(0, install), /\bapt(-get)?\b[^\n]*\bupdate\b/, `${id}: ${step.name}`);
-    }
-  }
-  assert.equal(installs, 3);
+  const has = (steps: Step[], tool: string) => steps.some((step) => String(step.with?.tools).split(' ').includes(tool));
+  for (const tool of ['ffmpeg', 'ffprobe']) assert.ok(has(record, tool) && has(gifs, tool), tool);
+  assert.ok(has(build, 'ffmpeg'), 'the build job OCRs the committed videos');
 });

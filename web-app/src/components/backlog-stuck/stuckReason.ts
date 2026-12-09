@@ -40,6 +40,10 @@ export const STUCK_REASON_LABELS: Record<StuckReason, string> = {
   [StuckReason.VERDICT_UNDELIVERED]: "Review verdict not delivered to session",
   [StuckReason.TRANSITION_DENIED]: "Automatic transition denied",
   [StuckReason.OVERSIZED_SCOPE]: "Split into smaller items",
+  [StuckReason.BLOCKED_BY_EPIC_CAP]: "Waiting on epic concurrency cap",
+  [StuckReason.BLOCKED_BY_FILE_OVERLAP]: "Waiting on a sibling touching the same files",
+  [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: "Epic paused for an owner decision",
+  [StuckReason.PR_LANDED_HELD]: "Work landed, PR held",
   [StuckReason.REPEATED_LOOP]: "Session stuck repeating itself",
 };
 
@@ -72,6 +76,10 @@ export const STUCK_REASON_ICONS: Record<StuckReason, string> = {
   [StuckReason.VERDICT_UNDELIVERED]: "🟡",
   [StuckReason.TRANSITION_DENIED]: "⛔",
   [StuckReason.OVERSIZED_SCOPE]: "✂️",
+  [StuckReason.BLOCKED_BY_EPIC_CAP]: "🟠",
+  [StuckReason.BLOCKED_BY_FILE_OVERLAP]: "🟠",
+  [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: "🟠",
+  [StuckReason.PR_LANDED_HELD]: "⛔",
   [StuckReason.REPEATED_LOOP]: "🔁",
 };
 
@@ -104,6 +112,10 @@ export const STUCK_REASON_CLASS: Record<StuckReason, string> = {
   [StuckReason.VERDICT_UNDELIVERED]: styles.chipAbandonedReview,
   [StuckReason.TRANSITION_DENIED]: styles.chipPrPendingNoPR,
   [StuckReason.OVERSIZED_SCOPE]: styles.chipPrPendingNoPR,
+  [StuckReason.BLOCKED_BY_EPIC_CAP]: styles.chipBlockedByDependency,
+  [StuckReason.BLOCKED_BY_FILE_OVERLAP]: styles.chipBlockedByDependency,
+  [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: styles.chipBlockedByDependency,
+  [StuckReason.PR_LANDED_HELD]: styles.chipPrPendingNoPR,
   [StuckReason.REPEATED_LOOP]: styles.chipAbandonedReview,
 };
 
@@ -144,6 +156,8 @@ export const STUCK_REASON_PRIORITY: Record<StuckReason, number> = {
   [StuckReason.PR_PENDING_NO_PR]: 6,
   // Same dead-end shape as PR_PENDING_NO_PR: needs a manual mark-done.
   [StuckReason.MERGED_PR_UNVERIFIED]: 6.5,
+  // Also a dead end: only the owner can merge, close or mark done.
+  [StuckReason.PR_LANDED_HELD]: 6.7,
   [StuckReason.REWORK_BLOCKED_STALE]: 7,
   [StuckReason.PR_NEEDS_FIX]: 8,
   // The work session still has the verdict via its own polling fallback, so
@@ -161,6 +175,11 @@ export const STUCK_REASON_PRIORITY: Record<StuckReason, number> = {
   [StuckReason.ORPHANED_TRIAGE]: 12,
   [StuckReason.AUTONOMOUS_STUCK]: 13,
   [StuckReason.BLOCKED_BY_DEPENDENCY]: 14,
+  // By-design epic dispatch holds, like BLOCKED_BY_DEPENDENCY: they clear on their own, except the
+  // escalation, which waits for the owner and so sorts ahead of the two automatic ones.
+  [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: 13.8,
+  [StuckReason.BLOCKED_BY_EPIC_CAP]: 14.2,
+  [StuckReason.BLOCKED_BY_FILE_OVERLAP]: 14.3,
   // Sorts just after BLOCKED_BY_DEPENDENCY: both are by-design dequeue skips.
   [StuckReason.BLOCKED_BY_CLAIM]: 14.5,
   [StuckReason.PLAN_NOT_APPROVED]: 15,

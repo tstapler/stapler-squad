@@ -114,7 +114,7 @@ var builtInFunnelStatuses = []domain.BacklogStatus{
 func DrillKeyPatterns() []string {
 	return []string{
 		"funnel.stage.<status>", "funnel.advanced.<status>", "funnel.back_edge.<from>.<to>",
-		"review.class.<class>", "review.class.<class>.non_pass", "stuck.<reason>",
+		"review.class.<class>", "review.class.<class>.non_pass", "stuck.<reason>", "session.end_reason.<role>.<reason>",
 		"<series key>@<week start RFC3339> (tiles.merged, rework.*, review.verdicts)",
 	}
 }
@@ -128,7 +128,7 @@ func IsKnownDrillKey(key DrillKey) bool {
 	if isBucketDrillKey(key) {
 		return true
 	}
-	for _, p := range []string{"funnel.stage.", "funnel.advanced.", "funnel.back_edge.", "review.class.", "stuck."} {
+	for _, p := range []string{"funnel.stage.", "funnel.advanced.", "funnel.back_edge.", "review.class.", "stuck.", DrillExitPrefix} {
 		if rest, ok := strings.CutPrefix(string(key), p); ok && rest != "" {
 			return true
 		}

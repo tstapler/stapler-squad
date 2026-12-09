@@ -31,6 +31,11 @@ export function buildInspectUrl(baseUrl: string, sessionId: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/sessions/${sessionId}/inspect-element`;
 }
 
+/** REST URL for the retry endpoint; baseUrl ends in /api. */
+export function buildRetryUrl(baseUrl: string, sessionId: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}/sessions/${sessionId}/cdp-retry`;
+}
+
 // Page content is untrusted: a CR would submit the line and ESC could inject
 // terminal escape sequences, so control characters never reach the PTY.
 // eslint-disable-next-line no-control-regex
@@ -108,6 +113,20 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
     const timer = setTimeout(() => setFrameTimedOut(true), NO_FRAME_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [isReady, hasFrame, viewerKey]);
+
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const retryBrowser = useCallback(async () => {
+    setRetryError(null);
+    try {
+      const res = await fetch(buildRetryUrl(baseUrl, sessionId), { method: 'POST' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error ?? `Retry failed (${res.status})`);
+      }
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : 'Retry failed');
+    }
+  }, [baseUrl, sessionId]);
 
   // Inspect mode state. The toggle is only usable while the stream is live (isReady).
   const [inspectMode, setInspectMode] = useState(false);
@@ -211,6 +230,10 @@ export function BrowserTab({ sessionId, baseUrl, isVisible, cdpState }: BrowserT
             <span style={{ fontSize: '0.85em', opacity: 0.7 }}>
               Requires a running Chrome/Chromium instance with CDP enabled
             </span>
+            <button type="button" onClick={retryBrowser}>
+              Retry
+            </button>
+            {retryError && <span role="alert">{retryError}</span>}
           </div>
         )}
 
