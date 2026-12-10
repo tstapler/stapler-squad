@@ -47,6 +47,9 @@ async function showOnlyUrl(term: TerminalPage) {
   await expect.poll(async () => (await term.paneText()).trim()).toBe(`(${URL_IN_PANE}).`);
 }
 
+/** The clipboard outlives a test within one worker's browser, so a copy assertion must start from empty. */
+const clearClipboard = (page: Page) => page.evaluate(() => navigator.clipboard.writeText(''));
+
 /**
  * Drags from the bottom-right of the grid up to its top-left, selecting every visible row like a user would.
  * It starts at the bottom so the pointerdown misses the connection toolbar that overlays the grid's top edge.
@@ -54,8 +57,10 @@ async function showOnlyUrl(term: TerminalPage) {
 async function selectVisibleText(page: Page, term: TerminalPage, renderer: RendererKind) {
   if (renderer === 'xterm') {
     // A bare drag does not select in xterm under the harness; the context menu's Select All is the user-visible equivalent.
-    await term.surface().click({ button: 'right', position: { x: 40, y: 40 } });
-    await page.getByRole('menuitem', { name: 'Select All' }).click();
+    const selectAll = page.getByRole('menuitem', { name: 'Select All' });
+    // A retried attempt can find the menu still open, where it would intercept the right-click.
+    if (!(await selectAll.isVisible())) await term.surface().click({ button: 'right', position: { x: 40, y: 40 } });
+    await selectAll.click();
     return;
   }
   const box = await term.surface().locator('canvas, .xterm-screen').first().boundingBox();
@@ -97,6 +102,7 @@ for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
       await expect(popover.getByRole('button', { name: 'Copy link' })).toBeVisible();
       await expect(popover.getByRole('button', { name: 'Copy selected text' })).toBeVisible();
 
+      await clearClipboard(page);
       await popover.getByRole('button', { name: 'Copy link' }).click();
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(URL_IN_PANE);
       await expect(popover).toHaveCount(0);
@@ -124,22 +130,22 @@ for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
       const line = `plain words only ${URL_IN_PANE}`;
       // The blank lines keep the text off the top row, which ghostty's drag can miss.
       await term.sendLine(`clear; printf '\\n\\n\\n\\n'; echo ${line}`);
-      await expect.poll(() => term.paneText()).toContain(line);
+      // A whole-line match: the typed command also contains `line`.
+      await expect.poll(async () => (await term.paneText()).split('\n')).toContain(line);
       const popover = page.getByTestId('terminal-selection-popover');
       const copy = popover.getByRole('button', { name: 'Copy selected text' });
 
       // Retried: the browser terminal can still be drawing what the tmux pane already shows.
       await expect(async () => {
         await selectVisibleText(page, term, renderer);
+        await expect(copy).toBeVisible({ timeout: 1_000 });
+        await expect(popover.getByRole('button', { name: 'Open link' })).toHaveCount(0, { timeout: 1_000 });
+        await expect(popover.getByRole('button', { name: 'Copy link' })).toHaveCount(0, { timeout: 1_000 });
+        await clearClipboard(page);
         await copy.click({ timeout: 1_000 });
         expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(line);
       }).toPass({ timeout: 20_000 });
       await expect(popover).toHaveCount(0);
-
-      await selectVisibleText(page, term, renderer);
-      await expect(copy).toBeVisible();
-      await expect(popover.getByRole('button', { name: 'Open link' })).toHaveCount(0);
-      await expect(popover.getByRole('button', { name: 'Copy link' })).toHaveCount(0);
     });
   });
 }
