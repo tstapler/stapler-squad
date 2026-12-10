@@ -115,6 +115,42 @@ func classifyHeadlessCallError(err error, elapsed, budget time.Duration) string 
 	}
 }
 
+// ErrReviewCapabilityMissing is wrapped by every error TriggerReReview returns when a
+// required review capability is absent; the end_reason on the audit ItemSession names which.
+var ErrReviewCapabilityMissing = errors.New("review capability missing")
+
+// failReviewSpawn refuses a review whose required capability is missing: it records an
+// ended review ItemSession carrying endReason and detail (no verdict, so nothing reads as
+// UNVERIFIABLE judgment), notifies the operator, and returns a FailedPrecondition error
+// wrapping ErrReviewCapabilityMissing.
+func (h *TriageHandlers) failReviewSpawn(ctx context.Context, item *backlogdto.BacklogItemData, acSnapshot domain.AcCriteriaJSON, endReason, detail string) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	is, err := h.storage.CreateItemSession(cleanupCtx, backlogdto.ItemSessionData{
+		ItemID:      item.ID,
+		SessionUUID: domain.HeadlessReReviewUUIDPrefix + uuid.New().String(),
+		SessionRole: instance.SessionRoleReview,
+		AcSnapshot:  acSnapshot,
+	})
+	if err != nil {
+		log.Warn("[TriggerReReview] failed to record audit ItemSession for refused review", "item", item.ID, "endReason", endReason, "error", err)
+	} else if endErr := h.storage.UpdateItemSessionEndedWithDetail(cleanupCtx, is.ID, time.Now(), endReason, detail); endErr != nil {
+		log.Warn("[TriggerReReview] failed to end audit ItemSession for refused review", "item", item.ID, "endReason", endReason, "error", endErr)
+	}
+	log.Error("[TriggerReReview] review spawn refused: required capability missing", "item", item.ID, "endReason", endReason, "detail", detail)
+	if bus := h.eventBus(); bus != nil {
+		bus.Publish(events.NewNotificationEvent(
+			item.ID, "", uuid.New().String(),
+			int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR),
+			notify.DerivePriority(true, true),
+			"Review could not start — required capability missing",
+			fmt.Sprintf("%s — %s: %s", item.Title, endReason, detail),
+			map[string]string{"item_id": item.ID},
+		))
+	}
+	return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%w (%s): %s", ErrReviewCapabilityMissing, endReason, detail))
+}
+
 // maxErrorDetailRunes bounds ItemSession.error_detail.
 const maxErrorDetailRunes = 500
 
@@ -338,26 +374,8 @@ Do not modify the code. Only write the review verdict.
 		// the confirmed live incident this guards against. Same failure class
 		// ReviewGateRunner.Run (session/review_gate.go) blocks on an unrecoverable diff.
 		if workSessionDiff == "" && !codebaseWorkDirExists {
-			blockedSummary := fmt.Sprintf("Review blocked: no diff could be computed and the codebase-read fallback directory (%s) does not exist on disk. The recorded worktree may have been cleaned up without its DB row being updated — this needs investigation, not rework.", codebaseWorkDir)
-			is, createErr := pipeline.RecordDegradedReviewVerdict(h.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, blockedSummary)
-			if createErr != nil {
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save headless re-review blocked verdict: %w", createErr))
-			}
-			log.Error("[TriggerReReview] codebase-read work dir does not exist — review blocked, UNVERIFIABLE verdict recorded", "dir", codebaseWorkDir, "item", item.ID, "session", is.ID)
-			if bus := h.eventBus(); bus != nil {
-				// itemID as sessionID — see comment in notifyReworkCapHit above.
-				bus.Publish(events.NewNotificationEvent(
-					item.ID, "", uuid.New().String(),
-					int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR),
-					notify.DerivePriority(true, true), // urgent, important — needs investigation, not rework
-					"Review blocked — codebase directory missing",
-					fmt.Sprintf("%s — no diff could be computed and the fallback review directory is gone. Needs investigation.", item.Title),
-					map[string]string{"item_id": item.ID},
-				))
-			}
-			return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-				ItemSession: backlogproto.ItemSessionToProto(is, h.buildCostLookup()),
-			}), nil
+			return nil, h.failReviewSpawn(ctx, item, domain.AcCriteriaJSON(acSnapshotJSON), backlog.ReviewEndReasonCodebaseDirMissing,
+				fmt.Sprintf("no diff could be computed and the codebase-read fallback directory (%s) does not exist on disk; the recorded worktree may have been cleaned up without its DB row being updated", codebaseWorkDir))
 		}
 
 		// Additional context (prior review attempts, full notes history, item goal/status
@@ -440,16 +458,8 @@ Do not modify the code. Only write the review verdict.
 		// evidence, so skip the real call entirely and record UNVERIFIABLE directly —
 		// mirrors the codebase-read-timeout branch's shape below.
 		if reviewPath == "codebase-read" && !h.capabilityCheck.Ensure(ctx, h.headlessPool) {
-			reviewPath = "codebase-read-degraded"
-			capSummary := "Review UNVERIFIABLE: codebase-read capability self-check failed — this process's claude CLI/config does not appear to grant WorkDir+AllowedTools+PermissionMode read access, so no real codebase-read call was attempted."
-			is, createErr := pipeline.RecordDegradedReviewVerdict(h.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, capSummary)
-			if createErr != nil {
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save headless re-review capability-self-check verdict: %w", createErr))
-			}
-			log.Warn("[TriggerReReview] headless re-review complete", "item", item.ID, "outcome", domain.ReviewVerdictUnverifiable, "path", reviewPath, "duration_ms", time.Since(callStart).Milliseconds())
-			return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-				ItemSession: backlogproto.ItemSessionToProto(is, h.buildCostLookup()),
-			}), nil
+			return nil, h.failReviewSpawn(ctx, item, domain.AcCriteriaJSON(acSnapshotJSON), backlog.ReviewEndReasonCapabilitySelfCheckFailed,
+				"codebase-read capability self-check failed: this process's claude CLI/config does not grant WorkDir+AllowedTools+PermissionMode read access")
 		}
 
 		reviewCtx, reviewCancel := context.WithTimeout(ctx, callTimeout)

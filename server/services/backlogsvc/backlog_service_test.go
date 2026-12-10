@@ -23,8 +23,10 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/triage"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -3656,13 +3658,11 @@ func TestTriggerReReview_CodebaseReadFabricatedToolReadsPath_DowngradesPassToUnv
 	assert.Equal(t, domain.ReviewVerdictUnverifiable, outcome, "a PASS citing a fabricated tool_reads path must be downgraded")
 }
 
-// TestTriggerReReview_CapabilitySelfCheckFails_RecordsUnverifiableWithoutAttemptingCodebaseReadCall
-// verifies that when the codebase-read capability self-check has already failed,
-// TriggerReReview records an UNVERIFIABLE verdict directly and never attempts the real
-// AllowedTools/PermissionMode-bearing codebase-read call — shares
-// headless.CodebaseReadCapabilitySelfCheck's contract with ReviewGateRunner (Story
-// 2.2.6c: a failure discovered via either call site short-circuits the other).
-func TestTriggerReReview_CapabilitySelfCheckFails_RecordsUnverifiableWithoutAttemptingCodebaseReadCall(t *testing.T) {
+// TestTriggerReReview_CapabilitySelfCheckFails_FailsSpawnLoudlyWithoutAttemptingCodebaseReadCall
+// verifies that when the codebase-read capability self-check has failed, TriggerReReview
+// refuses the spawn with a named error and an ItemSession end_reason, records no verdict
+// (so nothing reads as UNVERIFIABLE judgment), and never attempts the real call.
+func TestTriggerReReview_CapabilitySelfCheckFails_FailsSpawnLoudlyWithoutAttemptingCodebaseReadCall(t *testing.T) {
 	t.Parallel()
 	storage := svctest.CreateTestStorage(t)
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
@@ -3675,15 +3675,33 @@ func TestTriggerReReview_CapabilitySelfCheckFails_RecordsUnverifiableWithoutAtte
 	svc.SetHeadlessPool(pool)
 	svc.SetCapabilityCheck(headless.NewFailedCapabilitySelfCheckForTesting())
 
-	resp, err := svc.TriggerReReview(t.Context(), connect.NewRequest(&sessionv1.TriggerReReviewRequest{ItemId: itemID}))
-	require.NoError(t, err, "a failed capability self-check must not surface as an RPC error — it must be recorded as an UNVERIFIABLE verdict")
-	require.NotNil(t, resp.Msg.ItemSession)
-
+	_, err := svc.TriggerReReview(t.Context(), connect.NewRequest(&sessionv1.TriggerReReviewRequest{ItemId: itemID}))
+	requireReviewSpawnRefused(t, storage, itemID, err, backlog.ReviewEndReasonCapabilitySelfCheckFailed)
 	assert.Equal(t, 0, pool.callCount(), "no real codebase-read call should have been attempted once the capability self-check has failed")
+}
 
-	outcome, err := storage.GetMostRecentReviewVerdictForItem(t.Context(), itemID)
-	require.NoError(t, err)
-	assert.Equal(t, domain.ReviewVerdictUnverifiable, outcome, "a failed capability self-check must degrade the re-review to UNVERIFIABLE")
+// requireReviewSpawnRefused asserts err is TriggerReReview's loud missing-capability
+// refusal: named error, FailedPrecondition, no verdict recorded, and exactly one review
+// ItemSession ended with wantReason.
+func requireReviewSpawnRefused(t *testing.T, storage *session.Storage, itemID string, err error, wantReason string) {
+	t.Helper()
+	require.Error(t, err)
+	assert.ErrorIs(t, err, triage.ErrReviewCapabilityMissing)
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	outcome, verdictErr := storage.GetMostRecentReviewVerdictForItem(t.Context(), itemID)
+	require.NoError(t, verdictErr)
+	assert.Empty(t, outcome, "a refused spawn must not record any verdict, UNVERIFIABLE included")
+
+	sessions, listErr := storage.ListItemSessions(t.Context(), itemID)
+	require.NoError(t, listErr)
+	var reasons []string
+	for _, is := range sessions {
+		if is.Role == string(instance.SessionRoleReview) {
+			reasons = append(reasons, is.EndReason)
+		}
+	}
+	assert.Equal(t, []string{wantReason}, reasons)
 }
 
 // TestResolveACSnapshot_MergesLiveNoteIntoStaleWorkSessionSnapshot verifies that
