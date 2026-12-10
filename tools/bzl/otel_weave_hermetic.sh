@@ -102,6 +102,8 @@ for f in "${ents[@]}"; do
 done
 apply_overlay "$src"
 chmod -R u+w "$src"
+# Taken before matched.json gets this exec root's absolute paths; seeds the build ID below.
+src_sum=$(cd "$src" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 cksum | cksum)
 
 mkdir -p "$work/mc"
 tar -xf "$modcache" -C "$work/mc"
@@ -145,6 +147,8 @@ if [ "$goos" = darwin ] && [ "${CGO_ENABLED:-1}" != 0 ] && [ -f "$src/macos/Info
   export CGO_LDFLAGS="-sectcreate __TEXT __info_plist $src/macos/Info.plist"
 fi
 taglist=$(IFS=,; echo "${tags[*]:-}")
-buildargs=(-buildvcs=false -tags "${taglist:+$taglist,}otelcauto")
-[ -n "$ldflags" ] && buildargs+=(-ldflags "$ldflags")
-"$go_bin" build "${buildargs[@]}" -o "$out" .
+tags_arg="${taglist:+$taglist,}otelcauto"
+# otelc's tool ID hashes matched.json's absolute paths, so cmd/go's build ID differs per exec root wherever /tmp is
+# not hermetic (CI's processwrapper-sandbox). Set it from the inputs; not empty, or macOS loses LC_UUID.
+build_id=$(printf '%s\n' "$src_sum" "$target" "$tags_arg" "$ldflags" "$("$go_bin" env GOVERSION)" | cksum | tr ' ' -)
+"$go_bin" build -buildvcs=false -tags "$tags_arg" -ldflags "$ldflags -buildid=ssq-$build_id" -o "$out" .
