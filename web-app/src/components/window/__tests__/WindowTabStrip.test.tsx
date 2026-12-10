@@ -1,6 +1,6 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { WindowTabStrip } from "../WindowTabStrip";
+import { render, screen, fireEvent, act } from "@testing-library/react";
+import { WindowTabStrip, type WindowTabStripHandle } from "../WindowTabStrip";
 import type { NamedWindow } from "@/lib/window/windowTypes";
 import { initialPaneState } from "@/lib/pane/paneReducer";
 
@@ -24,7 +24,7 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Reviewing PR #42"), makeWindow("win-2", "Debugging session y")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-2" {...makeHandlers()} />);
 
-    expect(screen.getByRole("tablist", { name: "Window switcher" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Workspace switcher" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Reviewing PR #42" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("tab", { name: "Debugging session y" })).toHaveAttribute("aria-selected", "true");
   });
@@ -51,8 +51,71 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Alpha")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "New window" }));
+    fireEvent.click(screen.getByRole("button", { name: "New workspace" }));
     expect(handlers.onCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("fires onAutoLayout and onOpenSessions from the workspace bar buttons", () => {
+    const onAutoLayout = jest.fn();
+    const onOpenSessions = jest.fn();
+    const windows = [makeWindow("win-1", "Alpha")];
+    render(
+      <WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} onAutoLayout={onAutoLayout} onOpenSessions={onOpenSessions} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Auto layout to fit current screen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sessions in this workspace" }));
+    expect(onAutoLayout).toHaveBeenCalledTimes(1);
+    expect(onOpenSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("labels the close button with the same display name as the tab", () => {
+    const windows = [makeWindow("win-1", "Window 1"), makeWindow("win-2", "Window 2")];
+    render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} />);
+    expect(screen.getByRole("button", { name: "Close Workspace 1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Close Window/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps tab labels unique when a renamed workspace collides with a legacy default", () => {
+    const windows = [makeWindow("win-1", "Workspace 2"), makeWindow("win-2", "Window 2")];
+    render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} />);
+    expect(screen.getByRole("tab", { name: "Workspace 2" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Workspace 2 (2)" })).toBeInTheDocument();
+  });
+
+  it("does not rename a legacy 'Window 1' when Enter is pressed without typing", () => {
+    const handlers = makeHandlers();
+    render(<WindowTabStrip windows={[makeWindow("win-1", "Window 1")]} currentWindowId="win-1" {...handlers} />);
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "Workspace 1" }));
+    fireEvent.keyDown(screen.getByDisplayValue("Workspace 1"), { key: "Enter" });
+    expect(handlers.onRename).not.toHaveBeenCalled();
+  });
+
+  it("the imperative beginEdit (',' shortcut) seeds the same display name from a raw stored name", () => {
+    const ref = React.createRef<WindowTabStripHandle>();
+    render(<WindowTabStrip ref={ref} windows={[makeWindow("win-1", "Window 1")]} currentWindowId="win-1" {...makeHandlers()} />);
+    act(() => ref.current?.beginEdit("win-1", "Window 1"));
+    expect(screen.getByDisplayValue("Workspace 1")).toBeInTheDocument();
+  });
+
+  it("adds and removes the auto layout button when the screen crosses narrow/wide", () => {
+    const windows = [makeWindow("win-1", "Alpha")];
+    const handlers = makeHandlers();
+    const strip = (onAutoLayout?: () => void) => (
+      <WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} onAutoLayout={onAutoLayout} />
+    );
+    const button = () => screen.queryByRole("button", { name: "Auto layout to fit current screen" });
+    const { rerender } = render(strip(jest.fn()));
+    rerender(strip(undefined));
+    expect(button()).not.toBeInTheDocument();
+    rerender(strip(jest.fn()));
+    expect(button()).toBeInTheDocument();
+  });
+
+  it("names a legacy default window's close button after the displayed workspace name", () => {
+    const windows = [makeWindow("win-1", "Window 1"), makeWindow("win-2", "Window 2")];
+    render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} />);
+
+    expect(screen.getByRole("button", { name: "Close Workspace 2" })).toBeInTheDocument();
   });
 
   it("does not render a close button when only one window exists", () => {
@@ -146,8 +209,8 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.doubleClick(screen.getByRole("tab", { name: "Window 1" }));
-    const input = screen.getByDisplayValue("Window 1");
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "Workspace 1" }));
+    const input = screen.getByDisplayValue("Workspace 1");
     fireEvent.change(input, { target: { value: "  Reviewing PR #42  " } });
     fireEvent.blur(input);
 
@@ -160,13 +223,13 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.doubleClick(screen.getByRole("tab", { name: "Window 1" }));
-    const input = screen.getByDisplayValue("Window 1");
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "Workspace 1" }));
+    const input = screen.getByDisplayValue("Workspace 1");
     fireEvent.change(input, { target: { value: "   " } });
     fireEvent.blur(input);
 
     expect(handlers.onRename).not.toHaveBeenCalled();
-    expect(screen.getByRole("tab", { name: "Window 1" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Workspace 1" })).toBeInTheDocument();
   });
 
   it("Escape cancels the edit without committing", () => {
@@ -174,13 +237,13 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.doubleClick(screen.getByRole("tab", { name: "Window 1" }));
-    const input = screen.getByDisplayValue("Window 1");
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "Workspace 1" }));
+    const input = screen.getByDisplayValue("Workspace 1");
     fireEvent.change(input, { target: { value: "Something else" } });
     fireEvent.keyDown(input, { key: "Escape" });
 
     expect(handlers.onRename).not.toHaveBeenCalled();
-    expect(screen.getByRole("tab", { name: "Window 1" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Workspace 1" })).toBeInTheDocument();
   });
 
   it("Enter commits immediately", () => {
@@ -188,8 +251,8 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.doubleClick(screen.getByRole("tab", { name: "Window 1" }));
-    const input = screen.getByDisplayValue("Window 1");
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "Workspace 1" }));
+    const input = screen.getByDisplayValue("Workspace 1");
     fireEvent.change(input, { target: { value: "New Name" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
@@ -205,8 +268,8 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Window 1" }), { key: "F2" });
-    expect(screen.getByDisplayValue("Window 1")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Workspace 1" }), { key: "F2" });
+    expect(screen.getByDisplayValue("Workspace 1")).toBeInTheDocument();
   });
 
   it("truncates long names via title attribute", () => {

@@ -58,6 +58,8 @@ function withPool(children: React.ReactNode) {
 import { useTerminalStream } from "@/lib/hooks/useTerminalStream";
 // eslint-disable-next-line import/first
 import { mobileDebug } from "@/lib/terminal/mobileDebug";
+// eslint-disable-next-line import/first
+import { mockContainerSize, mockViewport } from "./terminalOutputTestMocks";
 
 const PGUP = "\x1b[5~";
 const PGDN = "\x1b[6~";
@@ -78,6 +80,8 @@ async function renderTerminal(readOnly = false, announce?: jest.Mock) {
   // The pooled xterm handle attaches after the first commit; a later render applies disableStdin.
   view.rerender(ui());
   await act(async () => {});
+  // Re-render after a test changes the mocked pane width.
+  return { reflow: async () => { view.rerender(ui()); await act(async () => {}); } };
 }
 
 const tap = (name: string) => fireEvent.pointerDown(screen.getByRole("button", { name }));
@@ -246,5 +250,115 @@ describe("TerminalOutput readOnly (hidden session)", () => {
     expect(writeText).toHaveBeenCalledWith("selected text");
     expect(screen.queryByRole("button", { name: "Paste from clipboard" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Attach images from gallery/ })).toBeNull();
+  });
+});
+
+describe("compact chrome in a narrow pane", () => {
+  const TOOLBAR_KEY = "stapler-squad-toolbar-expanded";
+  const keyRow = () => screen.queryByRole("button", { name: "Escape" });
+  const toolbar = () => screen.queryByTestId("toolbar-actions");
+
+  afterEach(() => {
+    Object.assign(mockViewport, { isMobile: false, hasFinePointer: false });
+    mockContainerSize.width = 800;
+  });
+
+  async function renderWith(width: number, viewport: Partial<typeof mockViewport>, mode?: string) {
+    localStorage.setItem(TOOLBAR_KEY, "true");
+    if (mode) localStorage.setItem("stapler-squad:input-mode-override", mode);
+    mockContainerSize.width = width;
+    Object.assign(mockViewport, viewport);
+    await renderTerminal();
+  }
+
+  it.each([
+    ["a phone", 390, { isMobile: true }, undefined],
+    ["a phone forced to touch mode", 390, { isMobile: true, hasFinePointer: true }, "touch"],
+    ["a touch tablet's split pane", 500, {}, undefined],
+    ["a mouse-driven pane forced to touch mode", 500, { hasFinePointer: true }, "touch"],
+    ["a wide mouse-driven pane", 800, { hasFinePointer: true }, undefined],
+  ])("keeps the key row and toolbar on %s", async (_name, width, viewport, mode) => {
+    await renderWith(width, viewport, mode);
+    expect(keyRow()).toBeInTheDocument();
+    expect(toolbar()).toBeInTheDocument();
+  });
+
+  it("collapses a narrow mouse-driven pane without overwriting the saved toolbar choice", async () => {
+    await renderWith(500, { hasFinePointer: true });
+    expect(keyRow()).toBeNull();
+    expect(toolbar()).toBeNull();
+    expect(localStorage.getItem(TOOLBAR_KEY)).toBe("true");
+  });
+
+  describe("defaults follow pane width until the user chooses", () => {
+    const KEY_STORAGE = "stapler-squad-mobile-keyboard-visible-s1";
+    const mouse = { hasFinePointer: true };
+
+    it("hides the key row when narrow and shows it again when widened, writing nothing to storage", async () => {
+      localStorage.clear();
+      mockContainerSize.width = 500;
+      Object.assign(mockViewport, mouse);
+      const view = await renderTerminal();
+      expect(keyRow()).toBeNull();
+
+      mockContainerSize.width = 1200;
+      await view?.reflow();
+      expect(keyRow()).toBeInTheDocument();
+
+      mockContainerSize.width = 500;
+      await view?.reflow();
+      expect(keyRow()).toBeNull();
+      expect(localStorage.getItem(KEY_STORAGE)).toBeNull();
+      expect(localStorage.getItem(TOOLBAR_KEY)).toBeNull();
+    });
+
+    it.each([
+      ["shown", "true", 500, true],
+      ["hidden", "false", 1200, false],
+    ])("never overrides an explicit %s choice, narrow or wide", async (_name, stored, startWidth, expectVisible) => {
+      localStorage.setItem(KEY_STORAGE, stored);
+      mockContainerSize.width = startWidth;
+      Object.assign(mockViewport, mouse);
+      const view = await renderTerminal();
+      expect(!!keyRow()).toBe(expectVisible);
+
+      mockContainerSize.width = startWidth === 500 ? 1200 : 500;
+      await view?.reflow();
+      expect(!!keyRow()).toBe(expectVisible);
+      expect(localStorage.getItem(KEY_STORAGE)).toBe(stored);
+    });
+
+    it("lets the user expand the toolbar inside a narrow pane without rewriting the shared setting", async () => {
+      localStorage.clear();
+      mockContainerSize.width = 500;
+      Object.assign(mockViewport, mouse);
+      const view = await renderTerminal();
+      expect(toolbar()).toBeNull();
+
+      fireEvent.click(screen.getByTestId("toolbar-toggle"));
+      expect(toolbar()).toBeInTheDocument();
+
+      mockContainerSize.width = 1200;
+      await view?.reflow();
+      expect(toolbar()).toBeNull(); // the narrow-pane toggle was local; wide still follows the saved default
+      expect(localStorage.getItem(TOOLBAR_KEY)).toBeNull();
+    });
+  });
+
+  it("still persists a toggle made under the desktop input-mode override", async () => {
+    await renderWith(800, {}, "desktop");
+    expect(toolbar()).toBeNull();
+    localStorage.removeItem(TOOLBAR_KEY);
+    fireEvent.click(screen.getByTestId("toolbar-toggle"));
+    expect(toolbar()).toBeInTheDocument();
+    expect(localStorage.getItem(TOOLBAR_KEY)).toBe("true");
+  });
+
+  it("persists the toolbar choice when the user toggles it", async () => {
+    await renderWith(800, {});
+    fireEvent.click(screen.getByTestId("toolbar-toggle"));
+    expect(localStorage.getItem(TOOLBAR_KEY)).toBe("false");
+    fireEvent.click(screen.getByTestId("toolbar-toggle"));
+    expect(localStorage.getItem(TOOLBAR_KEY)).toBe("true");
   });
 });

@@ -49,6 +49,7 @@ const GROUP_ORDER: StuckReason[] = [
   StuckReason.VERDICT_UNDELIVERED,
   StuckReason.TRANSITION_DENIED,
   StuckReason.OVERSIZED_SCOPE,
+  StuckReason.REPEATED_LOOP,
   StuckReason.PR_PENDING_NO_PR,
   StuckReason.REWORK_BLOCKED_STALE,
   StuckReason.PR_NEEDS_FIX,

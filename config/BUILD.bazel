@@ -57,6 +57,7 @@ go_test(
     srcs = [
         "background_models_test.go",
         "backlog_circuit_breaker_test.go",
+        "claude_confine_race_test.go",
         "claude_confine_test.go",
         "claude_editable_test.go",
         "claude_links_test.go",

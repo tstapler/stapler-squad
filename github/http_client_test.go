@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -672,5 +674,76 @@ func TestSetGHHTTPBaseTransportForTest_should_ObserveTaggedOriginThroughRealLaye
 
 	if gotOrigin != OriginWebhookReconcile {
 		t.Fatalf("spy observed origin %q, want %q", gotOrigin, OriginWebhookReconcile)
+	}
+}
+
+// A user-initiated device-flow login must reach GitHub even when background
+// traffic has drained the core bucket below the headroom threshold.
+func TestStoreTokenForDiscoveredUser_should_DispatchUserCall_When_BackgroundHeadroomExhausted(t *testing.T) {
+	resetRateLimiterForTest(t)
+	setAdmissionFlagForTest(t, true)
+
+	var userCalls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Resource", "core")
+		w.Header().Set("X-RateLimit-Remaining", "400")
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		if strings.HasSuffix(r.URL.Path, "/user") {
+			userCalls++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"login":"octocat"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	defer SetGhBaseURLForTest(server.URL + "/")()
+
+	resp, err := doGHRequestWithOrigin(t, server.URL+"/seed", OriginPRStatusPoller)
+	if err != nil {
+		t.Fatalf("seed call error = %v", err)
+	}
+	resp.Body.Close()
+
+	_ = StoreTokenForDiscoveredUser(context.Background(), "", "tok")
+	if userCalls != 1 {
+		t.Fatalf("/user calls = %d, want 1 (shed by background headroom gate)", userCalls)
+	}
+}
+
+func TestClassifyGHResponse_should_NotCallGatewayHTMLBlockARateLimit_When403WithRetryAfter(t *testing.T) {
+	t.Parallel()
+	resp := func(ct string) *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusForbidden,
+			Header:     http.Header{"Retry-After": {"5"}, "Content-Type": {ct}, "Server": {"Varnish"}},
+			Body:       io.NopCloser(strings.NewReader("<html></html>")),
+		}
+	}
+	if errors.Is(classifyGHResponse(resp("text/html; charset=utf-8"), "", false), ErrRateLimited) {
+		t.Fatal("gateway HTML 403 classified as rate limit")
+	}
+	if !errors.Is(classifyGHResponse(resp("application/json"), "", false), ErrRateLimited) {
+		t.Fatal("JSON 403 with Retry-After must stay a secondary rate limit")
+	}
+}
+
+func TestRateLimitTransport_should_NotSkipRequest_When_OtherHostIsLimited(t *testing.T) {
+	resetRateLimiterForTest(t)
+	hit := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	DefaultRateLimiter.setLimitedUntilForHost("api.github.com", time.Now().Add(time.Minute))
+
+	resp, err := doGHRequestWithOrigin(t, server.URL, OriginInteractive)
+	if err != nil {
+		t.Fatalf("request to an unaffected host failed: %v", err)
+	}
+	resp.Body.Close()
+	if !hit {
+		t.Fatal("request never reached the server")
 	}
 }

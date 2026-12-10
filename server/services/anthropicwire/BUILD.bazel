@@ -36,6 +36,7 @@ go_test(
         "anthropic_backend_url_test.go",
         "anthropic_client_test.go",
         "cli_ai_client_test.go",
+        "limits_expired_test.go",
         "wire_test.go",
     ],
     embed = [":anthropicwire"],

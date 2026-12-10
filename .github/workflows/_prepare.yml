@@ -34,7 +34,7 @@ jobs:
     name: Generate & Build Web UI
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
       - name: Runner utilization sampler
@@ -55,7 +55,7 @@ jobs:
         uses: ./.github/actions/prepare-stub
 
       - name: Upload generated files
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: generated-files
           path: |

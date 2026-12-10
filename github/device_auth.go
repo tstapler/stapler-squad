@@ -63,6 +63,7 @@ func clientID(host, override string) string {
 // client ID to use; pass "" for github.com to use the default/env-configured one.
 // The returned DeviceAuthStart.DeviceCode must be passed to PollDeviceAuth.
 func StartDeviceAuth(ctx context.Context, host, clientIDOverride string) (*DeviceAuthStart, error) {
+	ctx = WithGitHubCallOrigin(ctx, OriginInteractive)
 	body := url.Values{}
 	body.Set("client_id", clientID(host, clientIDOverride))
 	body.Set("scope", deviceAuthScopes)
@@ -120,6 +121,7 @@ func StartDeviceAuth(ctx context.Context, host, clientIDOverride string) (*Devic
 //   - Returns ("", ErrDeviceFlowExpired) if the device code has expired.
 //   - Returns ("", err) for any other error.
 func PollDeviceAuth(ctx context.Context, host, clientIDOverride, deviceCode string) (string, error) {
+	ctx = WithGitHubCallOrigin(ctx, OriginInteractive)
 	body := url.Values{}
 	body.Set("client_id", clientID(host, clientIDOverride))
 	body.Set("device_code", deviceCode)
@@ -169,7 +171,7 @@ func PollDeviceAuth(ctx context.Context, host, clientIDOverride, deviceCode stri
 // stores it under the per-account keychain slot. Falls back to the legacy
 // slot (github.com only) if the login cannot be determined.
 func StoreTokenForDiscoveredUser(ctx context.Context, host, token string) error {
-	login, err := GetCurrentUserLoginWithToken(ctx, host, token)
+	login, err := GetCurrentUserLoginWithToken(WithGitHubCallOrigin(ctx, OriginInteractive), host, token)
 	if err == nil && login != "" {
 		return SetKeychainTokenForAccount(host, login, token)
 	}

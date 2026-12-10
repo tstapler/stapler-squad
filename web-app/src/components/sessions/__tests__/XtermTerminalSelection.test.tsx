@@ -4,7 +4,7 @@
  */
 
 import React from "react";
-import { render, act, fireEvent, waitFor } from "@testing-library/react";
+import { render, act, fireEvent, waitFor, screen } from "@testing-library/react";
 
 // ---------------------------------------------------------------------------
 // Extended harness interface
@@ -281,22 +281,18 @@ describe("Re-render prevention", () => {
     // No additional renders caused by selection changes
     expect(renderCount).toBe(countAfterMount);
 
-    // Floating button in document.body must be visible via DOM mutation
-    const copyBtn = document.body.querySelector(
-      '[aria-label="Copy selected text"]'
-    ) as HTMLButtonElement;
-    expect(copyBtn).not.toBeNull();
-    expect(copyBtn.style.display).toBe("block");
+    // The popover subscribes to the store itself, so it shows without re-rendering the terminal
+    expect(document.body.querySelector('[aria-label="Copy selected text"]')).not.toBeNull();
 
-    // Empty selection hides button via DOM mutation
+    // Empty selection removes the popover
     act(() => {
       harness.triggerSelectionChange("");
     });
-    expect(copyBtn.style.display).toBe("none");
+    expect(document.body.querySelector('[aria-label="Copy selected text"]')).toBeNull();
     expect(renderCount).toBe(countAfterMount);
   });
 
-  it("floatingButton_should_mutateDOM_NOT_callSetState", () => {
+  it("floatingButton_should_anchorAtSelectionEnd_When_selectionChanges", () => {
     const harness = getHarness();
     render(<XtermTerminal />);
 
@@ -304,13 +300,9 @@ describe("Re-render prevention", () => {
       harness.triggerSelectionChange("some text");
     });
 
-    const copyBtn = document.body.querySelector(
-      '[aria-label="Copy selected text"]'
-    ) as HTMLButtonElement;
-    expect(copyBtn).not.toBeNull();
-    expect(copyBtn.style.display).toBe("block");
-    expect(copyBtn.style.left).toBeTruthy();
-    expect(copyBtn.style.top).toBeTruthy();
+    const popover = screen.getByTestId("terminal-selection-popover");
+    expect(popover.style.left).toBeTruthy();
+    expect(popover.style.top).toBeTruthy();
   });
 });
 
@@ -326,12 +318,9 @@ describe("Copy button DOM mutation", () => {
       harness.triggerSelectionChange("clipboard test");
     });
 
-    const btn = document.body.querySelector(
-      '[aria-label="Copy selected text"]'
-    ) as HTMLButtonElement;
-    expect(btn.style.display).toBe("block");
-    expect(btn.style.left).toBeTruthy();
-    expect(btn.style.top).toBeTruthy();
+    const popover = screen.getByTestId("terminal-selection-popover");
+    expect(popover.style.left).toBeTruthy();
+    expect(popover.style.top).toBeTruthy();
   });
 });
 
@@ -351,12 +340,10 @@ describe("Copy button clipboard", () => {
     const btn = document.body.querySelector(
       '[aria-label="Copy selected text"]'
     ) as HTMLButtonElement;
-    expect(btn.style.display).toBe("block");
-
     fireEvent.pointerDown(btn);
 
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("clipboard test");
-    await waitFor(() => expect(btn.style.display).toBe("none"));
+    await waitFor(() => expect(document.body.querySelector('[aria-label="Copy selected text"]')).toBeNull());
   });
 
   it("copyButton_should_fallbackToExecCommand_When_clipboardAPIFails", async () => {
@@ -650,12 +637,11 @@ describe("Integration: selection copy round trip", () => {
     const btn = document.body.querySelector(
       '[aria-label="Copy selected text"]'
     ) as HTMLButtonElement;
-    expect(btn.style.display).toBe("block");
 
     // Copy via button
     fireEvent.pointerDown(btn);
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("line one\nline two");
-    await waitFor(() => expect(btn.style.display).toBe("none"));
+    await waitFor(() => expect(document.body.querySelector('[aria-label="Copy selected text"]')).toBeNull());
 
     // Still no re-renders
     expect(renderCount).toBe(countBefore);
