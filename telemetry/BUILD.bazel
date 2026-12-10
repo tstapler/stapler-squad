@@ -8,6 +8,7 @@ go_library(
         "cgroup_linux.go",
         "cgroup_other.go",
         "counter.go",
+        "error_handler.go",
         "goruntime.go",
         "latency_views.go",
         "runtime_contention.go",
@@ -43,6 +44,7 @@ go_test(
     srcs = [
         "attributes_test.go",
         "cgroup_linux_test.go",
+        "error_handler_test.go",
         "goruntime_test.go",
         "latency_views_test.go",
         "runtime_contention_test.go",

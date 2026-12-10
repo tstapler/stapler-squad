@@ -102,7 +102,7 @@ func TestClaudeOAuthCredentialSource_ValidToken(t *testing.T) {
 	assert.Contains(t, cred.Source, ".credentials.json")
 }
 
-func TestClaudeOAuthCredentialSource_ExpiredToken_ReturnsFalse(t *testing.T) {
+func TestClaudeOAuthCredentialSource_ExpiredToken_ReturnsError(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	claudeDir := filepath.Join(home, ".claude")
@@ -120,8 +120,9 @@ func TestClaudeOAuthCredentialSource_ExpiredToken_ReturnsFalse(t *testing.T) {
 
 	src := &ClaudeOAuthCredentialSource{HomeDirOverride: home}
 	_, ok, err := src.Resolve(context.Background(), "anthropic")
-	require.NoError(t, err)
-	assert.False(t, ok, "expired token should return false, not an error")
+	require.Error(t, err, "expired token is transient, so it must not read as not-configured")
+	assert.False(t, ok)
+	assert.NotErrorIs(t, err, ErrNoCredential)
 }
 
 func TestClaudeOAuthCredentialSource_MissingFile_ReturnsFalse(t *testing.T) {

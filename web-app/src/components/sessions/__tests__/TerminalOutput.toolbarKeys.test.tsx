@@ -328,7 +328,7 @@ describe("compact chrome in a narrow pane", () => {
       expect(localStorage.getItem(KEY_STORAGE)).toBe(stored);
     });
 
-    it("lets the user expand the toolbar inside a narrow pane, and drops that when the pane widens", async () => {
+    it("lets the user expand the toolbar inside a narrow pane without rewriting the shared setting", async () => {
       localStorage.clear();
       mockContainerSize.width = 500;
       Object.assign(mockViewport, mouse);
@@ -340,8 +340,18 @@ describe("compact chrome in a narrow pane", () => {
 
       mockContainerSize.width = 1200;
       await view?.reflow();
-      expect(toolbar()).toBeInTheDocument(); // the toggle persisted "expanded", so wide follows it
+      expect(toolbar()).toBeNull(); // the narrow-pane toggle was local; wide still follows the saved default
+      expect(localStorage.getItem(TOOLBAR_KEY)).toBeNull();
     });
+  });
+
+  it("still persists a toggle made under the desktop input-mode override", async () => {
+    await renderWith(800, {}, "desktop");
+    expect(toolbar()).toBeNull();
+    localStorage.removeItem(TOOLBAR_KEY);
+    fireEvent.click(screen.getByTestId("toolbar-toggle"));
+    expect(toolbar()).toBeInTheDocument();
+    expect(localStorage.getItem(TOOLBAR_KEY)).toBe("true");
   });
 
   it("persists the toolbar choice when the user toggles it", async () => {
