@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"strconv"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -229,7 +228,7 @@ func TestProbeDaemonWithTCP_RecordsWhatEachTransportReported(t *testing.T) {
 	require.Equal(t, daemonProbeNotListening, result)
 	require.True(t, probed)
 	require.Equal(t, ProbeSummary{TCP: "not_listening", Unix: probeNotProbed}, lastProbeFor(cfg.Addr))
-	require.Equal(t, ProbeSummary{TCP: probeUnknown, Unix: probeUnknown}, lastProbeFor("http://127.0.0.1:"+strconv.Itoa(1)))
+	require.Equal(t, ProbeSummary{TCP: probeUnknown, Unix: probeUnknown}, lastProbeFor("http://never-probed.invalid:1"))
 }
 
 // Every (tcp dial accepted, unix dial accepted) combination that reaches the "live listener but no
