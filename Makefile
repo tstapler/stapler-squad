@@ -205,7 +205,7 @@ e2e-lighthouse: ## Run Lighthouse CI performance audit
 
 # Build targets
 ifneq ($(BUILD_SYSTEM),bazel)
-build: build-embedded-tymux ## Build the Go application with tmux + tymuxd embedded (Bazel: bazel build //:stapler-squad, copied to ./stapler-squad; otel-instrumented under both). Use `make stapler-squad` for the plain, un-embedded binary.
+build: gen-gate build-embedded-tymux ## Build the Go application with tmux + tymuxd embedded (Bazel: bazel build //:stapler-squad, copied to ./stapler-squad; otel-instrumented under both). Use `make stapler-squad` for the plain, un-embedded binary.
 	@echo "[build-system=make] make build-embedded-tymux"
 endif
 

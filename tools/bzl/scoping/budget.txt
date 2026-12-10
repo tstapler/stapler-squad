@@ -6,7 +6,7 @@ session/instance files=49 loc=9321 imports=53
 session/instance/internal/record files=9 loc=1845 imports=2
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=3 loc=1369 imports=2
-session/tmux files=32 loc=9098 imports=8
+session/tmux files=32 loc=9112 imports=8
 session/procbackend files=9 loc=2229 imports=10
 session/historyadapters files=9 loc=1815 imports=9
 session/webhookstore files=4 loc=583 imports=5
