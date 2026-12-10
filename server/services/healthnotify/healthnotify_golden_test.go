@@ -27,6 +27,10 @@ var updateGolden = flag.Bool("update-golden", false, "rewrite testdata/golden.tx
 
 var logTime = regexp.MustCompile(`time=\S+ `)
 
+// staleSeconds matches the seconds of a stale message's idle age, which is measured against
+// the real clock and rounds up once the script has run for 500ms.
+var staleSeconds = regexp.MustCompile(`(no output for [0-9hm]*m)[0-9]{1,2}s\.`)
+
 type goldenRecorder struct {
 	t   *testing.T
 	ch  <-chan *events.Event
@@ -45,8 +49,9 @@ func (r *goldenRecorder) step(name string) {
 			if _, err := uuid.Parse(id); err == nil {
 				id = "<uuid>"
 			}
+			message := staleSeconds.ReplaceAllString(ev.NotificationMessage, "${1}0s.")
 			b, err := json.Marshal([]any{ev.Type, ev.SessionID, ev.Context, id, ev.NotificationType,
-				ev.NotificationPriority, ev.NotificationTitle, ev.NotificationMessage, ev.NotificationMetadata})
+				ev.NotificationPriority, ev.NotificationTitle, message, ev.NotificationMetadata})
 			require.NoError(r.t, err)
 			r.out.Write(append(b, '\n'))
 		default:
