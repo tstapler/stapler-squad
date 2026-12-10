@@ -193,16 +193,12 @@ describe('EscapeSequenceParser', () => {
   });
 
   describe('Performance and Robustness', () => {
-    test('handles large chunks efficiently', () => {
-      const largeText = 'x'.repeat(10000);
-      const chunk = `Text ${largeText} More`;
+    // Asserts the bounded tail scan itself; a wall-clock budget flaked on loaded runners.
+    test('only scans the tail of large chunks for a partial sequence', () => {
+      const chunk = `Text \x1b]0;${'x'.repeat(10000)}`;
 
-      const start = performance.now();
-      const result = parser.processChunk(chunk);
-      const duration = performance.now() - start;
-
-      expect(result).toBe(chunk);
-      expect(duration).toBeLessThan(10); // Should process in < 10ms
+      expect(parser.processChunk(chunk)).toBe(chunk);
+      expect(parser.getBuffered()).toBe('');
     });
 
     test('handles chunk boundary at escape start', () => {
