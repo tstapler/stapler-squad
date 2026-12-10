@@ -150,5 +150,6 @@ taglist=$(IFS=,; echo "${tags[*]:-}")
 tags_arg="${taglist:+$taglist,}otelcauto"
 # otelc's tool ID hashes matched.json's absolute paths, so cmd/go's build ID differs per exec root wherever /tmp is
 # not hermetic (CI's processwrapper-sandbox). Set it from the inputs; not empty, or macOS loses LC_UUID.
-build_id=$(printf '%s\n' "$src_sum" "$target" "$tags_arg" "$ldflags" "$("$go_bin" env GOVERSION)" | cksum | tr ' ' -)
+cc_version=$($("$go_bin" env CC) --version 2>/dev/null || true)
+build_id=$(printf '%s\n' "$src_sum" "$(cksum <"$(abs "$0")")" "$target" "$tags_arg" "$ldflags" "$("$go_bin" env GOVERSION)" "$cc_version" | cksum | tr ' ' -)
 "$go_bin" build -buildvcs=false -tags "$tags_arg" -ldflags "$ldflags -buildid=ssq-$build_id" -o "$out" .

@@ -194,10 +194,14 @@ describe('EscapeSequenceParser', () => {
 
   describe('Performance and Robustness', () => {
     // Asserts the bounded tail scan itself; a wall-clock budget flaked on loaded runners.
-    test('only scans the tail of large chunks for a partial sequence', () => {
-      const chunk = `Text \x1b]0;${'x'.repeat(10000)}`;
+    test('only scans the last 256 chars of a large chunk for a partial sequence', () => {
+      const atLimit = `\x1b]0;${'x'.repeat(252)}`;
+      expect(parser.processChunk(`Text ${atLimit}`)).toBe('Text ');
+      expect(parser.getBuffered()).toBe(atLimit);
 
-      expect(parser.processChunk(chunk)).toBe(chunk);
+      parser.reset();
+      const overLimit = `Text \x1b]0;${'x'.repeat(253)}`;
+      expect(parser.processChunk(overLimit)).toBe(overLimit);
       expect(parser.getBuffered()).toBe('');
     });
 
