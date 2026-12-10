@@ -101,7 +101,7 @@ test('workspace sessions switcher focuses the picked terminal', async ({ page })
 
   await page.getByTestId('workspace-sessions-button').click();
   const dialog = page.getByRole('dialog', { name: 'Workspace sessions' });
-  await dialog.getByRole('searchbox', { name: 'Search sessions in this workspace' }).fill(titles[1]);
+  await dialog.getByRole('combobox', { name: 'Search sessions in this workspace' }).fill(titles[1]);
   await page.keyboard.press('Enter');
 
   await expect(dialog).toBeHidden();
@@ -115,7 +115,7 @@ test('workspace sessions switcher filters to an empty state and closes', async (
   const dialog = page.getByRole('dialog', { name: 'Workspace sessions' });
   await expect(dialog).toBeVisible();
 
-  await dialog.getByRole('searchbox', { name: 'Search sessions in this workspace' }).fill('no-such-session-xyz');
+  await dialog.getByRole('combobox', { name: 'Search sessions in this workspace' }).fill('no-such-session-xyz');
   await expect(dialog.getByText(/No sessions match/)).toBeVisible();
 
   await page.keyboard.press('Escape');

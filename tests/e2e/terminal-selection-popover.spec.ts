@@ -37,11 +37,14 @@ async function openShell(page: Page, term: TerminalPage, id: string) {
   await expect.poll(() => term.promptLine()).toBe('$');
 }
 
-async function echoUrl(term: TerminalPage) {
-  // The blank lines scroll the shell's startup banner (which carries its own URL) out of view.
-  await term.sendLine(`for i in $(seq 70); do echo; done; echo "see (${URL_IN_PANE})."`);
-  await expect.poll(() => term.paneText()).toContain(`see (${URL_IN_PANE}).`);
-  await expect.poll(() => term.promptLine()).toBe('$');
+/**
+ * Leaves the wrapped URL as the only text in the terminal, so selecting everything selects one whole URL
+ * (the only selection that is offered a link). The alternate screen has no scrollback or prompt, and
+ * `sleep` keeps the shell from printing the next prompt. Row 5, because ghostty's drag can miss the top row.
+ */
+async function showOnlyUrl(term: TerminalPage) {
+  await term.sendLine(`printf '\\033[?1049h\\033[2J\\033[5;1H%s' '(${URL_IN_PANE}).'; sleep 600`);
+  await expect.poll(async () => (await term.paneText()).trim()).toBe(`(${URL_IN_PANE}).`);
 }
 
 /**
@@ -82,12 +85,15 @@ for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
     test('a URL selection offers Open link, Copy link and Copy, copies the clean URL, and leaves one popover that Escape and an outside click remove', async ({ page }) => {
       const term = new TerminalPage(page, ctx.title);
       await openShell(page, term, ctx.id);
-      await echoUrl(term);
+      await showOnlyUrl(term);
       const popover = page.getByTestId('terminal-selection-popover');
 
-      await selectVisibleText(page, term, renderer);
+      // Retried: the browser terminal can still be drawing what the tmux pane already shows.
+      await expect(async () => {
+        await selectVisibleText(page, term, renderer);
+        await expect(popover.getByRole('button', { name: 'Open link' })).toBeVisible({ timeout: 1_000 });
+      }).toPass({ timeout: 20_000 });
       await expect(popover).toHaveCount(1);
-      await expect(popover.getByRole('button', { name: 'Open link' })).toBeVisible();
       await expect(popover.getByRole('button', { name: 'Copy link' })).toBeVisible();
       await expect(popover.getByRole('button', { name: 'Copy selected text' })).toBeVisible();
 
@@ -112,22 +118,28 @@ for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
       await expect(popover).toHaveCount(0);
     });
 
-    test('Copy copies the raw selection', async ({ page }) => {
+    test('a selection that only contains a URL offers Copy alone, which copies the raw selection', async ({ page }) => {
       const term = new TerminalPage(page, ctx.title);
       await openShell(page, term, ctx.id);
-      await term.sendLine('clear; echo plain words only');
-      await expect.poll(() => term.paneText()).toContain('plain words only');
+      const line = `plain words only ${URL_IN_PANE}`;
+      // The blank lines keep the text off the top row, which ghostty's drag can miss.
+      await term.sendLine(`clear; printf '\\n\\n\\n\\n'; echo ${line}`);
+      await expect.poll(() => term.paneText()).toContain(line);
       const popover = page.getByTestId('terminal-selection-popover');
+      const copy = popover.getByRole('button', { name: 'Copy selected text' });
+
+      // Retried: the browser terminal can still be drawing what the tmux pane already shows.
+      await expect(async () => {
+        await selectVisibleText(page, term, renderer);
+        await copy.click({ timeout: 1_000 });
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(line);
+      }).toPass({ timeout: 20_000 });
+      await expect(popover).toHaveCount(0);
 
       await selectVisibleText(page, term, renderer);
-      await expect(popover).toHaveCount(1);
-      await popover.getByRole('button', { name: 'Copy selected text' }).click();
-      // Ghostty's bottom-up drag picks up only the trailing rows here, so it can only assert that something was copied.
-      const expected = renderer === 'xterm' ? 'plain words only' : /\S/;
-      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toEqual(
-        typeof expected === 'string' ? expect.stringContaining(expected) : expect.stringMatching(expected),
-      );
-      await expect(popover).toHaveCount(0);
+      await expect(copy).toBeVisible();
+      await expect(popover.getByRole('button', { name: 'Open link' })).toHaveCount(0);
+      await expect(popover.getByRole('button', { name: 'Copy link' })).toHaveCount(0);
     });
   });
 }
