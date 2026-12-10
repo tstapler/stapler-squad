@@ -120,13 +120,15 @@ git clone https://github.com/tstapler/stapler-squad.git
 cd stapler-squad
 
 # 3. Build (compiles proto code, the web UI, and Go binary)
-make build
+make stapler-squad
 
 # 4. Install to ~/.local/bin
 cp stapler-squad ~/.local/bin/ssq
 ```
 
-> `node` and `buf` are required to compile the web UI and protobuf definitions. `make build` will install them automatically via Homebrew if they are missing.
+> `node` and `buf` are required to compile the web UI and protobuf definitions. `make` installs them automatically via Homebrew if they are missing.
+>
+> `make build` additionally embeds tmux and tymuxd in the binary. It needs a C compiler, `automake`, `pkg-config`, `bison`, and the libevent and ncurses headers (Ubuntu: `sudo apt-get install build-essential automake bison pkg-config libevent-dev libncurses-dev`).
 
 ### Prerequisites
 
@@ -328,7 +330,7 @@ brew install tmux gh    # go, buf, and node are installed automatically by the M
 git clone https://github.com/tstapler/stapler-squad.git
 cd stapler-squad
 
-make build        # compiles proto code, the web UI, and the Go binary
+make build        # proto, web UI and Go binary with tmux + tymuxd embedded (see build dependencies above)
 make dev-setup     # install analysis/lint tools (nilaway, staticcheck, golangci-lint, gosec)
 make quick-check   # build + test + lint
 ./stapler-squad    # run it

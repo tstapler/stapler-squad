@@ -260,8 +260,9 @@ build_from_source() {
     ensure git clone --depth=1 "https://github.com/${GITHUB_REPO}.git" "$tmp_dir/stapler-squad"
 
     echo "Building from source (this will install node and buf via Homebrew if missing)..."
-    # make build handles proto generation, Next.js web UI build, and Go compilation.
-    (cd "$tmp_dir/stapler-squad" && ensure make build)
+    # Handles proto generation, web UI build, and Go compilation. Not `make build`,
+    # which also compiles tmux and needs autotools + libevent/ncurses headers.
+    (cd "$tmp_dir/stapler-squad" && ensure make stapler-squad)
 
     # Also build ssq-mux
     echo "Building ssq-mux..."
