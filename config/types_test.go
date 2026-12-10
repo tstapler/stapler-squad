@@ -272,3 +272,14 @@ func TestCapacityConfig_SpendRateJSONKeys(t *testing.T) {
 		t.Errorf("got %+v", cfg.Capacity)
 	}
 }
+
+func TestLoopThresholdsOrDefault(t *testing.T) {
+	t.Parallel()
+	if got := (RetryPolicyConfig{}).LoopThresholdsOrDefault(); got != (LoopThresholds{IdenticalAction: 4, IdenticalError: 3, PingPong: 6}) {
+		t.Errorf("defaults = %+v", got)
+	}
+	got := RetryPolicyConfig{LoopIdenticalActionThreshold: 2, LoopPingPongThreshold: 8}.LoopThresholdsOrDefault()
+	if got != (LoopThresholds{IdenticalAction: 2, IdenticalError: 3, PingPong: 8}) {
+		t.Errorf("partial override = %+v", got)
+	}
+}

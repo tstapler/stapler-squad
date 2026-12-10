@@ -97,13 +97,20 @@ func truncateUTF8(s string, n int) string {
 // (which must have symlinks resolved). A link may point anywhere inside it; one
 // that leads out or nowhere is an error.
 func uploadsDirIn(workspace string) (string, error) {
+	return uploadsDirWith(workspace, filepath.EvalSymlinks)
+}
+
+// uploadsDirWith is uploadsDirIn with the symlink resolver injected, so a test can
+// simulate the concurrent-create race deterministically.
+func uploadsDirWith(workspace string, evalSymlinks func(string) (string, error)) (string, error) {
 	path := filepath.Join(workspace, "uploads")
-	target, err := filepath.EvalSymlinks(path)
+	target, err := evalSymlinks(path)
 	if errors.Is(err, os.ErrNotExist) {
 		if _, lerr := os.Lstat(path); errors.Is(lerr, os.ErrNotExist) {
 			return "uploads", nil
 		}
-		return "", err
+		// A concurrent upload created it between the two calls; resolve it again.
+		target, err = evalSymlinks(path)
 	}
 	if err != nil {
 		return "", err

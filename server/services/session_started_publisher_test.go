@@ -71,6 +71,23 @@ func TestSessionStartedPublisher_should_PublishNothing_When_TransitionFailedOrAr
 	require.Zero(t, drainEvents(ch))
 }
 
+// An automatic hibernation has no RPC, so its exit event is what tells clients.
+func TestSessionExitedPublisher_should_PublishStatus_When_Hibernated(t *testing.T) {
+	t.Parallel()
+	svc := newPublisherServiceWithBus(t)
+	inst := newStartedInstanceWithStatus(t, domain.Hibernated)
+	ch, _ := svc.GetEventBus().Subscribe(context.Background())
+
+	(&sessionExitedPublisher{svc: svc, inst: inst}).OnLifecycleEvent(domain.EventExited, domain.ExitReasonHibernated)
+
+	select {
+	case ev := <-ch:
+		require.Equal(t, events.EventSessionUpdated, ev.Type)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no session-updated event published for hibernation")
+	}
+}
+
 func TestSessionStartedPublisher_should_PublishViaLifecycleListener_When_InstanceStarts(t *testing.T) {
 	t.Parallel()
 	svc := newPublisherServiceWithBus(t)

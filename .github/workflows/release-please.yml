@@ -49,7 +49,7 @@ jobs:
 
     steps:
       - name: Check out the tag release-please just created
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
           fetch-depth: 0
@@ -76,7 +76,7 @@ jobs:
         run: go install go.opentelemetry.io/otelc/tool/cmd/otelc@v1.0.1
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
+        uses: goreleaser/goreleaser-action@v7
         with:
           version: latest
           args: release --clean --parallelism 1
@@ -101,7 +101,7 @@ jobs:
 
       - name: Check out main to read the formula GoReleaser just committed
         if: steps.tap-gate.outputs.enabled == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: main
           path: released-main
@@ -110,7 +110,7 @@ jobs:
       - name: Publish the formula to the central Homebrew tap
         if: steps.tap-gate.outputs.enabled == 'true'
         continue-on-error: true
-        uses: tstapler/gha-actions/publish-homebrew-formula@dcc4013f1e0c983a6926d22b1cb9acf3aba9a489 # gha-actions main, includes publish-homebrew-formula (#2)
+        uses: tstapler/gha-actions/publish-homebrew-formula@81d97c8c6a909a3e12f64d0043644cb76c3cfb84 # v0.2.0
         with:
           client-id: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
           private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}

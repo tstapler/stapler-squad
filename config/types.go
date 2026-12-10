@@ -258,6 +258,47 @@ type RetryPolicyConfig struct {
 	// mark the session PermanentlyFailed; operator-facing alerts come from the
 	// review queue's stale badge and StaleSessionNotifier. Default: 30.
 	InteractiveStallMinutes int `json:"interactive_stall_minutes,omitempty"`
+	// LoopIdenticalActionThreshold, LoopIdenticalErrorThreshold and
+	// LoopPingPongThreshold tune the autonomous driver's stuck-loop detector:
+	// consecutive identical tool calls, consecutive identical errors, and
+	// alternating A/B tool calls. Zero (unset) means the default (4/3/6).
+	LoopIdenticalActionThreshold int `json:"loop_identical_action_threshold,omitempty"`
+	LoopIdenticalErrorThreshold  int `json:"loop_identical_error_threshold,omitempty"`
+	LoopPingPongThreshold        int `json:"loop_ping_pong_threshold,omitempty"`
+}
+
+// Loop-detector defaults, following OpenHands' StuckDetector.
+const (
+	defaultLoopIdenticalActionThreshold = 4
+	defaultLoopIdenticalErrorThreshold  = 3
+	defaultLoopPingPongThreshold        = 6
+)
+
+// LoopThresholds are the effective stuck-loop detector thresholds.
+type LoopThresholds struct {
+	IdenticalAction int
+	IdenticalError  int
+	PingPong        int
+}
+
+// LoopThresholdsOrDefault returns the configured thresholds, substituting the
+// default for any field that is unset (<=0).
+func (c RetryPolicyConfig) LoopThresholdsOrDefault() LoopThresholds {
+	t := LoopThresholds{
+		IdenticalAction: c.LoopIdenticalActionThreshold,
+		IdenticalError:  c.LoopIdenticalErrorThreshold,
+		PingPong:        c.LoopPingPongThreshold,
+	}
+	if t.IdenticalAction <= 0 {
+		t.IdenticalAction = defaultLoopIdenticalActionThreshold
+	}
+	if t.IdenticalError <= 0 {
+		t.IdenticalError = defaultLoopIdenticalErrorThreshold
+	}
+	if t.PingPong <= 0 {
+		t.PingPong = defaultLoopPingPongThreshold
+	}
+	return t
 }
 
 // InteractiveStallTimeoutOrDefault returns InteractiveStallMinutes as a

@@ -373,7 +373,7 @@ func (h *Handler) StartCreationAutonomousDriver(inst *instance.Instance, title s
 		if concreteStorage := h.d.ConcreteStorage(); concreteStorage != nil {
 			costOpt = autonomous.WithCostSink(session.CostSinkForSessionUUID(concreteStorage, inst.UUID))
 		}
-		d := autonomous.NewAutonomousDriver(inst, h.d.DriverClient(), inst.Prompt, config.LoadConfig().AutonomousMaxTurnsOrDefault(), costOpt)
+		d := autonomous.NewAutonomousDriver(inst, h.d.DriverClient(), inst.Prompt, config.LoadConfig().AutonomousMaxTurnsOrDefault(), autonomous.WithLoopDetection(config.LoadConfig().RetryPolicy.LoopThresholdsOrDefault()), costOpt)
 		d.RegisterCompletionCallback(h.d.Autonomy().OnAutonomousDriverComplete)
 		if driverErr := d.Start(h.d.Autonomy().DriverContext()); driverErr != nil {
 			log.Warn("[session pipeline] failed to start autonomous driver", "session", title, "err", driverErr)

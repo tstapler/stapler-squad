@@ -33,6 +33,7 @@ on:
       - 'scripts/ocr-scan-media.sh'
       - '.github/workflows/deploy-website.yml'
       - '.github/workflows/website-ci.yml'
+      - '.github/workflows/e2e-video.yml'
       - '.github/actions/setup-bun/**'
 
 concurrency:
@@ -47,13 +48,13 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # ratchet:actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
 
       - name: Set up Bun
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # ratchet:actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # ratchet:actions/setup-node@v7.2.0
         with:
           node-version: '22'
 
@@ -89,7 +90,7 @@ jobs:
 
       # The prepare action pins Node 20, but Astro needs >=22.22.0 for the site build below.
       - name: "Smoke: restore Node.js 22 for the site build"
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # ratchet:actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # ratchet:actions/setup-node@v7.2.0
         with:
           node-version: '22'
 
@@ -107,15 +108,12 @@ jobs:
           cd tests/e2e
           bun install --frozen-lockfile
           npx playwright install chromium --with-deps
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
 
-      # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner. ffmpeg stays
-      # on apt: conda-forge's x86 libvpx has no SIMD, which made VP9 encoding about 4x slower.
+      # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner.
       - name: "Smoke: install media tools"
-        uses: tstapler/bazel-toolbox/setup-tools@daeee1abd92a9c584b34cfe68d380307b15898cf # bazel-toolbox#2
+        uses: tstapler/bazel-toolbox/setup-tools@0905150cbcd101d35ecd9dd63b7e6d015d71d7aa # bazel-toolbox#4
         with:
-          tools: rsvg-convert cwebp jq tmux tesseract
+          tools: ffmpeg ffprobe rsvg-convert cwebp jq tmux tesseract
 
       - name: "Smoke: video post-processing tests"
         env:

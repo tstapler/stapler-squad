@@ -136,6 +136,7 @@ go_test(
         "capture_pane_session_guard_test.go",
         "circuit_breaker_test.go",
         "client_activity_test.go",
+        "close_exit_callback_test.go",
         "command_runner_test.go",
         "control_mode_decode_test.go",
         "control_mode_dispatch_test.go",
@@ -193,6 +194,7 @@ go_test(
         "@io_opentelemetry_go_otel//attribute",
         "@io_opentelemetry_go_otel_sdk_metric//:metric",
         "@io_opentelemetry_go_otel_sdk_metric//metricdata",
+        "@io_opentelemetry_go_otel_trace//:trace",
         "@org_uber_go_goleak//:goleak",
     ] + select({
         "@rules_go//go/platform:aix": [

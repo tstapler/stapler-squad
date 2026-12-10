@@ -10,10 +10,13 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/flow"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -383,6 +386,31 @@ func TestBacklogFlowService_should_ServeEmptySummary_When_BuiltFromStorage(t *te
 	assert.Equal(t, "empty", got.Tiles.Meta.Status)
 	assert.Equal(t, "skipped", got.Funnel.Meta.Status)
 	assert.EqualValues(t, 0, got.Tiles.Merged.Value)
+}
+
+func TestBacklogFlowService_should_ServeExitRows_When_BuiltFromStorage(t *testing.T) {
+	t.Parallel()
+	repo, err := session.NewEntRepository(session.WithDatabasePath(":memory:"))
+	require.NoError(t, err)
+	storage, err := session.NewStorageWithRepository(repo)
+	require.NoError(t, err)
+	defer storage.Close()
+	ctx := context.Background()
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "exits", AcceptanceCriteria: `[]`, Priority: 1, Status: string(domain.BacklogStatusIdea)})
+	require.NoError(t, err)
+	for range 2 {
+		is, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: uuid.NewString(), SessionRole: "work"})
+		require.NoError(t, err)
+		require.NoError(t, storage.UpdateItemSessionEndedWithReason(ctx, is.ID, time.Now().Add(-time.Minute), domain.EndReasonCrash))
+	}
+
+	got, err := callSummary(t, NewFlowServiceFromStorage(storage), &sessionv1.GetFlowSummaryRequest{WindowDays: 7, Sections: []string{"exits"}})
+
+	require.NoError(t, err)
+	require.Len(t, got.Exits.Rows, 1)
+	assert.EqualValues(t, 2, got.Exits.Rows[0].Count)
+	assert.EqualValues(t, 1, got.Exits.Rows[0].ItemCount)
+	assert.Equal(t, domain.EndReasonCrash, got.Exits.Rows[0].EndReason)
 }
 
 // Every code the real aggregator emits for a bounded window must be explained;

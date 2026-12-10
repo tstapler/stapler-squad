@@ -1032,6 +1032,7 @@ func TestSubmitManualReview_PassNoUnshippedCode_TransitionsToDone(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, string(domain.BacklogStatusDone), resp.Msg.Item.Status,
 		"PASS manual review with nothing to ship should still auto-transition to done")
+	assert.Equal(t, []string{domain.EndReasonClean}, endReasons(t, svc.storage, itemID, string(instance.SessionRoleReview)))
 }
 
 // TestSubmitManualReview_PassWithUnshippedCode_StaysInReviewForShipPR is the

@@ -30,7 +30,7 @@ runs:
       # The binary links the runner's libtinfo/libevent; one built on another image fails to load.
       run: echo "os=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
     - name: Cache pinned tmux binary
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       id: tmux-cache
       with:
         path: bin/tmux

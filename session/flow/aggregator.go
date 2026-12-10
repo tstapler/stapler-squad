@@ -95,7 +95,7 @@ func NewAggregator(src Sources, clock Clock, opts ...AggregatorOption) *Aggregat
 // allSections lists the section names in response order.
 var allSections = []SectionName{
 	SectionTiles, SectionFunnel, SectionCauses, SectionReview, SectionPR,
-	SectionStuck, SectionAnomalies, SectionTrends, SectionNotes,
+	SectionStuck, SectionAnomalies, SectionTrends, SectionNotes, SectionExits,
 }
 
 // AllSections returns every valid section name in response order.

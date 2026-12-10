@@ -154,7 +154,7 @@ jobs:
       # go-git tree diff need. The repo's .git is ~16GB; never fetch full history here.
       - name: Checkout (merge ref, depth 2)
         if: ${{ steps.scope.outputs.relevant == 'true' }}
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # ratchet:actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
         with:
           fetch-depth: 2
 

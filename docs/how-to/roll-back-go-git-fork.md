@@ -24,7 +24,7 @@ A fork tag misbehaves (build break, test failure, or a runtime regression traced
 
 > **Note:** from `v5.19.3-ssq.7` the fork overwrites loose ref files without truncating them first. Rolling
 > back below it lets a reader catch a ref mid-write as `reference not found`, and
-> `TestNativeRefWrite_BareSetReference_NeverTearsAgainstRealGit` in `session/git/native` fails; that is the
+> `TestNativeRefWrite_BareSetReference_NeverShowsAShortRef` in `session/git/native` fails; that is the
 > expected signal. Never adopt `v5.19.3-ssq.6`: ref listings under it can omit refs being written.
 
 ## Steps

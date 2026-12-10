@@ -49,7 +49,7 @@ func TestBacklogIntegration_IT002_InProgressToReviewViaSessionExit(t *testing.T)
 	// 3. Call onSessionExited — the status transition and EndedAt bookkeeping
 	// happen synchronously before onSessionExited spawns any goroutine (see
 	// its doc comment), so no wait is needed before reading them back.
-	listener.onSessionExited(sessionUUID)
+	listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 
 	// 4. Reload item, assert status == "review"
 	fetchedItem, err := storage.GetBacklogItem(ctx, createdItem.ID)
@@ -96,7 +96,7 @@ func TestBacklogIntegration_IT003_SkipReviewGateTransitionsToDone(t *testing.T) 
 
 	// 3. Create listener and call onSessionExited — synchronous, see IT-002.
 	listener := NewBacklogLifecycleListener(storage)
-	listener.onSessionExited(sessionUUID)
+	listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 
 	// 4. Verify item transitions to done (not review)
 	fetchedItem, err := storage.GetBacklogItem(ctx, createdItem.ID)
@@ -199,7 +199,7 @@ func TestBacklogIntegration_IT006_ReviewSessionExitDoesNotTransition(t *testing.
 
 	// 3. Call onSessionExited — synchronous, see IT-002.
 	listener := NewBacklogLifecycleListener(storage)
-	listener.onSessionExited(sessionUUID)
+	listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 
 	// 4. Verify item status did NOT change (still "review")
 	fetchedItem, err := storage.GetBacklogItem(ctx, createdItem.ID)

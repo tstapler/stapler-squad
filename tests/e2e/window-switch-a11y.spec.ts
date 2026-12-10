@@ -16,9 +16,9 @@ async function seedThreeWindows(page: Page): Promise<WindowTabStripPage> {
   await strip.createWindow();
   await strip.createWindow();
   await expect(strip.tabs).toHaveCount(3);
-  await strip.renameTab('Window 2', 'api');
-  await strip.switchToTab('Window 1');
-  await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 1');
+  await strip.renameTab('Workspace 2', 'api');
+  await strip.switchToTab('Workspace 1');
+  await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
   return strip;
 }
 
@@ -51,17 +51,17 @@ test.describe('window switch: highlight, focus, announcement, tabpanel', () => {
 
   test('switch_should_ReachTargetInOneClick_And_TwoKeysForLeader_When_ClickedOrKeyed', async ({ page }) => {
     const strip = await seedThreeWindows(page);
-    await strip.switchToTab('Window 3');
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 3');
+    await strip.switchToTab('Workspace 3');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 3');
     await page.keyboard.press('Alt+w');
     await page.keyboard.press('1');
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 1');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
   });
 
   test('activeTab_should_ExposeAriaSelectedAndNoAriaCurrent_When_WindowSelected', async ({ page }) => {
     await seedThreeWindows(page);
     // Scoped to the window switcher: the notification tray has its own tablist with its own selected tab.
-    await expect(page.getByRole('tablist', { name: 'Window switcher' }).locator('[role="tab"][aria-selected="true"]')).toHaveCount(1);
+    await expect(page.getByRole('tablist', { name: 'Workspace switcher' }).locator('[role="tab"][aria-selected="true"]')).toHaveCount(1);
     await expect(page.locator('[role="tablist"] [aria-current]')).toHaveCount(0);
   });
 
@@ -79,29 +79,29 @@ test.describe('window switch: highlight, focus, announcement, tabpanel', () => {
     const strip = await seedThreeWindows(page);
     const region = page.getByTestId('route-announcer');
     await strip.switchToTab('api');
-    await expect(region).toHaveText('Window 2 of 3: api');
+    await expect(region).toHaveText('Workspace 2 of 3: api');
     await expect(page.getByTestId('route-announcer')).toHaveCount(1);
-    await strip.switchToTab('Window 1');
+    await strip.switchToTab('Workspace 1');
     await strip.switchToTab('api');
-    await expect(region).toHaveText('Window 2 of 3: api');
+    await expect(region).toHaveText('Workspace 2 of 3: api');
   });
 
   test('tablistKeys_should_KeepFocusOnTargetTab_When_ArrowHomeEndEnterOrSpacePressed', async ({ page }) => {
     const strip = await seedThreeWindows(page);
-    await strip.getTab('Window 1').focus();
+    await strip.getTab('Workspace 1').focus();
     await page.keyboard.press('ArrowRight');
     expect(await activeElementIsTab(page, 'api')).toBe(true);
     await page.keyboard.press('End');
-    expect(await activeElementIsTab(page, 'Window 3')).toBe(true);
+    expect(await activeElementIsTab(page, 'Workspace 3')).toBe(true);
     await page.keyboard.press('Home');
-    expect(await activeElementIsTab(page, 'Window 1')).toBe(true);
+    expect(await activeElementIsTab(page, 'Workspace 1')).toBe(true);
     await strip.getTab('api').focus();
     await page.keyboard.press('Enter');
     await expect(strip.getActiveTab()).toHaveAttribute('title', 'api');
     expect(await activeElementIsTab(page, 'api')).toBe(true);
     await page.keyboard.press('Space');
     expect(await activeElementIsTab(page, 'api')).toBe(true);
-    // Roving tabindex: Tab leaves the tablist (first to the strip's New window button, then on into the panel).
+    // Roving tabindex: Tab leaves the tablist (first to the strip's New workspace button, then on into the panel).
     for (let i = 0; i < 4 && !(await activeElementInsidePanel(page)); i++) await page.keyboard.press('Tab');
     expect(await activeElementInsidePanel(page)).toBe(true);
   });
@@ -112,7 +112,7 @@ test.describe('window switch: highlight, focus, announcement, tabpanel', () => {
     await expect.poll(() => activeElementInsidePanel(page)).toBe(true);
     await page.keyboard.press('Alt+w');
     await page.keyboard.press('3');
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 3');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 3');
     await expect.poll(() => activeElementInsidePanel(page)).toBe(true);
   });
 
@@ -139,28 +139,28 @@ test.describe('window switch: highlight, focus, announcement, tabpanel', () => {
     }
     await page.keyboard.press('Alt+w');
     await page.keyboard.press('3');
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 3');
-    await expect(strip.getTab('Window 3')).toHaveAttribute('aria-selected', 'true');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 3');
+    await expect(strip.getTab('Workspace 3')).toHaveAttribute('aria-selected', 'true');
     if (hasAnnouncer) {
-      await expect.poll(() => page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken)).toContain('Window 3 of 3: Window 3');
+      await expect.poll(() => page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken)).toContain('Workspace 3 of 3: Workspace 3');
     }
 
     // Step 3: focus lands inside the tabpanel, so typing reaches that window's content, not the tab strip.
     await expect.poll(() => activeElementInsidePanel(page)).toBe(true);
     await page.keyboard.type('ls');
-    expect(await activeElementIsTab(page, 'Window 3')).toBe(false);
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 3');
+    expect(await activeElementIsTab(page, 'Workspace 3')).toBe(false);
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 3');
   });
 
   test('leaderKey_should_Disarm_When_4sIdleBeforeDigit', async ({ page }) => {
     // Installed before navigation so the leader timer runs on the fake clock; time still flows until fastForward.
     await page.clock.install();
     const strip = await seedThreeWindows(page);
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 1');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
     await page.keyboard.press('Alt+w');
     await page.clock.fastForward(4000);
     await page.keyboard.press('2');
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 1');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
     // Control: the same sequence without idle does switch, so the disarm assertion above is not vacuous.
     await page.keyboard.press('Alt+w');
     await page.keyboard.press('2');
@@ -175,7 +175,7 @@ test.describe('window switch: highlight, focus, announcement, tabpanel', () => {
       const result = await page.evaluate(() => {
         // The switch's own elements only (page-wide spinners and badges animate regardless). Under `reduce`
         // globals.css clamps durations to 0.01ms rather than 0, so count only animations longer than 1ms.
-        const els = [...document.querySelectorAll('[role="tablist"][aria-label="Window switcher"] [role="tab"], [role="tabpanel"]')];
+        const els = [...document.querySelectorAll('[role="tablist"][aria-label="Workspace switcher"] [role="tab"], [role="tabpanel"]')];
         const durations = els.map((el) => getComputedStyle(el).transitionDuration);
         const animations = els.flatMap((el) => el.getAnimations()).filter((a) => Number(a.effect?.getComputedTiming().duration ?? 0) > 1).length;
         return { animations, durations };
@@ -191,9 +191,9 @@ test.describe('window switch on a coarse pointer', () => {
 
   test('touchSwitch_should_NotFocusTerminalAndMeet44pxTargets_When_TapOnCoarsePointer', async ({ page }) => {
     const strip = await seedThreeWindows(page);
-    await strip.getTab('Window 3').tap();
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 3');
-    expect(await activeElementIsTab(page, 'Window 3')).toBe(true);
+    await strip.getTab('Workspace 3').tap();
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 3');
+    expect(await activeElementIsTab(page, 'Workspace 3')).toBe(true);
     await expect(page.locator('.xterm-helper-textarea:focus')).toHaveCount(0);
     for (const tab of await strip.tabs.all()) {
       const box = await tab.boundingBox();

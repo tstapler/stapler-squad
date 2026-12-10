@@ -176,6 +176,11 @@ var bypassInventory = []bypassSite{
 	gated("session/jules/session_poller.go", "JulesSessionPoller.failJulesSession", 1, "GatedTransition as jules_fail_session"),
 	gated("session/jules/session_poller.go", "JulesSessionPoller.applyCompletedState", 3, "GatedTransition twice and GatedSetPRAndTransition as jules_apply_completed"),
 	gated("session/backlog_sync.go", "SyncLoop.transitionBackward", 1, "GatedTransition as sync_loop_backward"),
+
+	gated("server/services/backlogsvc/epicflow/transitions.go", "Flow.Promote", 1, "GatedTransition as epic_plan_validated"),
+	gated("server/services/backlogsvc/epicflow/transitions.go", "Flow.advanceClose", 1, "GatedTransition as epic_close"),
+	gated("server/services/backlogsvc/epicflow/transitions.go", "Flow.RerunIntegrationAfterFix", 1, "GatedTransition as epic_integration_rerun"),
+	gated("server/services/backlogsvc/epicflow/transitions.go", "Flow.retireIntegration", 1, "GatedArchive as epic_integration_superseded"),
 }
 
 // walkModuleFuncs calls visit for each function declaration with a body in the
@@ -559,7 +564,9 @@ var createInventory = []createSite{
 	{"session/storage.go", "Storage.CreateBacklogItem", 1, classCreateForwarder, "forwards the caller's item to the repository"},
 	{"session/storage.go", "Storage.CreateBacklogItemForDebug", 1, classCreateForwarder, "forwards the debug caller's item; counted as debug_create"},
 
-	{"server/mcp/backlogtools/tools_backlog.go", "backlogHandlers.createBacklogItem", 1, classCreate, idleCreateReason},
+	{"server/mcp/backlogtools/tools_backlog_epic.go", "backlogHandlers.storeCreatedItem", 1, classCreateForwarder, "forwards createBacklogItem's data, whose literal sets BacklogStatusIdea"},
+	{"server/services/backlogsvc/epic_decomposition.go", "BacklogService.CreateEpicChild", 1, classCreateForwarder, "forwards the caller's item after assigning BacklogStatusIdea"},
+	{"server/services/backlogsvc/epic_decomposition.go", "BacklogService.ProposeDiscoveredWork", 1, classCreateForwarder, "forwards the caller's item after assigning BacklogStatusIdea"},
 	{"server/mcp/tools_diagnose_actions.go", "diagnoseHandlers.reportHarnessGap", 1, classCreate, idleCreateReason},
 	{"server/mcp/backlogtools/tools_backlog.go", "backlogHandlers.importGitHubIssue", 1, classCreate, idleCreateReason},
 	{"server/mcp/backlogtools/tools_backlog_import_tracker.go", "backlogHandlers.importTrackerIssue", 1, classCreate, idleCreateReason},

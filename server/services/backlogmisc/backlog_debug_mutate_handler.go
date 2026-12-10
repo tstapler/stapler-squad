@@ -61,6 +61,12 @@ type mutateCreateRequest struct {
 	Priority    int      `json:"priority"`
 	RepoPath    string   `json:"repoPath"`
 	AcCriteria  []string `json:"acCriteria"`
+	// Epic decomposition fields, stored as given (no planner validation: this endpoint seeds state).
+	ItemType       string   `json:"itemType"`
+	ItemSubtype    string   `json:"itemSubtype"`
+	ParentID       string   `json:"parentId"`
+	FileBoundaries []string `json:"fileBoundaries"`
+	EpicCap        int      `json:"epicConcurrencyCap"`
 }
 
 type mutateCreateResponse struct {
@@ -122,6 +128,12 @@ func (h *BacklogDebugMutateHandler) handleCreate(w http.ResponseWriter, r *http.
 		Priority:           priority,
 		RepoPath:           req.RepoPath,
 		AcceptanceCriteria: acJSON,
+		ItemType:           req.ItemType,
+		ItemSubtype:        req.ItemSubtype,
+		ParentID:           req.ParentID,
+		FileBoundaries:     req.FileBoundaries,
+		EpicConcurrencyCap: req.EpicCap,
+		PlanVersion:        1,
 	})
 	if err != nil {
 		log.Error("backlog debug mutate: create item failed", "err", err)

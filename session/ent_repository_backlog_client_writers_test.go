@@ -362,8 +362,9 @@ func TestClientWriters_ItemSessionFieldWriters_should_PersistEachColumn(t *testi
 	require.NoError(t, repo.UpdateItemSessionEnded(ctx, id, end2))
 	row, err = repo.Client.ItemSession.Get(ctx, uid)
 	require.NoError(t, err)
-	assert.True(t, end2.Equal(*row.EndedAt))
-	assert.Equal(t, "", row.EndReason, "UpdateItemSessionEnded writes an empty reason")
+	assert.True(t, end.Equal(*row.EndedAt), "a later plain write keeps the first ended_at")
+	assert.Equal(t, "other", row.EndReason, "a later plain write never replaces a specific reason")
+	assert.NotEqual(t, end2, *row.EndedAt)
 
 	require.NoError(t, repo.UpdateItemSessionFailureCapture(ctx, id, "/var/capture/x.txt"))
 	require.NoError(t, repo.UpdateItemSessionConversationUUID(ctx, id, "conv-123"))

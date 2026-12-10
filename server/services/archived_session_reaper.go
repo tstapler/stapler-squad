@@ -7,6 +7,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -35,7 +36,7 @@ func (s *SessionService) releaseArchivedProcesses(ctx context.Context, inst *ins
 			log.Warn("archive: failed to stop shell", "session", inst.Snapshot().Title, "shell", shell.ID, "err", err)
 		}
 	}
-	if err := inst.KillSession(); err != nil {
+	if err := inst.KillSessionAs(domain.ExitReasonPaneKilled); err != nil {
 		log.Warn("archive: failed to kill terminal session", "session", inst.Snapshot().Title, "err", err)
 	}
 }

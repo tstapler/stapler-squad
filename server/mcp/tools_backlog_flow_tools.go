@@ -73,7 +73,7 @@ func getFlowSummaryTool() mcpgo.Tool {
 		sections = append(sections, string(s))
 	}
 	opts := append([]mcpgo.ToolOption{
-		mcpgo.WithDescription("Start here for backlog flow health: one sectioned summary (tiles, funnel, causes, review, pr, stuck, anomalies, trends, notes) answering how fast work merges, how often it bounces and why. " +
+		mcpgo.WithDescription("Start here for backlog flow health: one sectioned summary (tiles, funnel, causes, review, pr, stuck, anomalies, trends, notes, exits) answering how fast work merges, how often it bounces and why. " +
 			"Every number carries a drill_key; pass it to list_flow_drilldown to see the items behind it. Use compare_flow_windows for before/after, and list_flow_deadlock_candidates or list_flow_thrash_episodes for offenders. " +
 			"as_of is the cache age (the stdio MCP process keeps its own cache). Top-N lists default to 10, max 50, and carry total_count/returned_count/has_more/truncated so a clamped list is never mistaken for the whole set. " +
 			`Example: {"window_days":30,"sections":["tiles","review"],"compact":true}`)},

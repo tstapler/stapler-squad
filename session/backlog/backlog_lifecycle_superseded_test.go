@@ -206,6 +206,7 @@ func TestReconcilePRPending_should_StillCloseSupersededPR_When_SessionsRealTipIs
 	// as verified rather than failing closed.
 	stubMatchingPRByNumberFinder(listener, branch)
 
+	listener.refreshWorkSessionGitActivity(ctx) // first in every production sweep
 	listener.ReconcilePRPending(ctx, storage.Repo)
 
 	assert.True(t, checker.closeCalled,

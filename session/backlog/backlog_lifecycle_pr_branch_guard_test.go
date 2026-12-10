@@ -85,7 +85,7 @@ func newUntrackedWorkSessionWithBranchName(t *testing.T, storage *session.Storag
 // Story 6's new guard confirms the match instead of failing closed.
 func stubMatchingPRByNumberFinder(listener *BacklogLifecycleListener, headBranch string) {
 	listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
-		return &github.PRInfo{HeadRef: headBranch}, nil
+		return &github.PRInfo{HeadRef: headBranch, BaseRef: "main"}, nil
 	})
 }
 
@@ -205,7 +205,7 @@ func TestCloseIfSupersededByMain_should_NotClosePR_When_HeadBranchMismatchDetect
 	listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
 		// Mismatched: report_pr_created's override_reason path would attach
 		// a PR whose real head branch differs from the item's tracked one.
-		return &github.PRInfo{HeadRef: "some-other-branch"}, nil
+		return &github.PRInfo{HeadRef: "some-other-branch", BaseRef: "main"}, nil
 	})
 	checker := &fakePRPendingChecker{status: &git.PRStatus{IsClosed: true}}
 

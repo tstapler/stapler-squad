@@ -21,6 +21,7 @@ func TestStopReason_Class_CoversEveryValue(t *testing.T) {
 		StopReasonPanic:              OutcomeClassStall,
 		StopReasonStaleWork:          OutcomeClassStall,
 		StopReasonDeadPane:           OutcomeClassStall,
+		StopReasonLoopDetected:       OutcomeClassStall,
 		StopReason(""):               OutcomeClassStall,
 	}
 
@@ -70,7 +71,7 @@ func TestStopReason_AllValuesListed_ExhaustiveSwitch(t *testing.T) {
 		StopReasonOrchestratorError: true, StopReasonSubmitFailed: true, StopReasonLeaseTimeout: true,
 		StopReasonRateLimitExhausted: true, StopReasonCancelledExternal: true,
 		StopReasonCancelledShutdown: true, StopReasonPanic: true,
-		StopReasonStaleWork: true, StopReasonDeadPane: true,
+		StopReasonStaleWork: true, StopReasonDeadPane: true, StopReasonLoopDetected: true,
 	}
 	if len(AllStopReasons) != len(expected) {
 		t.Fatalf("AllStopReasons has %d entries, hand-listed set has %d", len(AllStopReasons), len(expected))
@@ -266,7 +267,7 @@ func expectedAction(in StallDecisionInput) StallAction {
 	stall := in.Reason.Class() == OutcomeClassStall
 	budgetExempt := in.Reason == StopReasonMaxTurns || in.Reason == StopReasonPanic
 	switch {
-	case !stall || in.Archived || in.RetryPending:
+	case !stall || in.Archived || in.RetryPending || in.Reason == StopReasonLoopDetected: // loop_detected is parked, never recovered
 		return StallActionNone
 	case !budgetExempt && in.ItemInWorkStatus && in.State == ObservedIdlePrompt && in.NudgeEnabled && in.NudgeAllowed:
 		return StallActionNudge
@@ -309,7 +310,7 @@ func TestDecideStallAction_ExhaustiveInvariants(t *testing.T) {
 				if reason.Class() != OutcomeClassStall && got != StallActionNone {
 					t.Fatalf("non-stall reason produced %q: %+v", got, in)
 				}
-				if reason.Class() == OutcomeClassStall && !in.Archived && !in.RetryPending && got == StallActionNone {
+				if reason.Class() == OutcomeClassStall && reason != StopReasonLoopDetected && !in.Archived && !in.RetryPending && got == StallActionNone {
 					t.Fatalf("recoverable stall produced none: %+v", in)
 				}
 				if (reason == StopReasonMaxTurns || reason == StopReasonPanic) &&

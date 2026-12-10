@@ -73,6 +73,7 @@ var Analyzer = &analysis.Analyzer{
 // the inventory test (Story 1.5.9a) fails on any call to one.
 var targetMethods = map[string]bool{
 	"UpdateItemSessionEnded":           true,
+	"UpdateItemSessionEndedWithReason": true,
 	"RawTransitionBacklogItemStatus":   true,
 	"RawArchiveBacklogItem":            true,
 	"RawUnarchiveBacklogItem":          true,

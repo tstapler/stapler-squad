@@ -86,6 +86,9 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 			}
 		}
 		if active == nil {
+			if l.flagStoppedWork(ctx, er, &item, sessions) {
+				stillStale[item.ID] = true
+			}
 			continue
 		}
 		lastProgress := active.CreatedAt
@@ -188,6 +191,62 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 	}
 }
 
+// stoppedWorkGrace covers remediation's window between ending a session and respawning.
+const stoppedWorkGrace = 5 * time.Minute
+
+// workWasStopped reports whether nothing is open and the newest work session was killed.
+func workWasStopped(sessions []backlogdto.ItemSessionSummary, now time.Time) bool {
+	var newest *backlogdto.ItemSessionSummary
+	for i := range sessions {
+		if sessions[i].EndedAt == nil {
+			return false
+		}
+		if sessions[i].Role == instance.SessionRoleWork && (newest == nil || sessions[i].CreatedAt.After(newest.CreatedAt)) {
+			newest = &sessions[i]
+		}
+	}
+	return newest != nil && newest.EndReason == domain.EndReasonKilled && now.Sub(*newest.EndedAt) > stoppedWorkGrace
+}
+
+// flagStoppedWork surfaces an in_progress item whose work was stopped, once. It never
+// respawns: the stop was deliberate. It reports whether an open row must be kept.
+func (l *BacklogLifecycleListener) flagStoppedWork(ctx context.Context, er *session.EntRepository, item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) bool {
+	if !workWasStopped(sessions, time.Now()) {
+		return false
+	}
+	// A re-claim moves the item to in_progress before its new session row exists.
+	claimed, ok, err := er.GetMostRecentStatusEventAt(ctx, item.ID, domain.BacklogStatusInProgress)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] flagStoppedWork status event item=%s: %v", item.ID, err)
+		return true // unknown: keep an open row so the next tick does not notify again
+	}
+	if ok && time.Since(claimed) <= stoppedWorkGrace {
+		return false
+	}
+	applied, err := er.MarkStuck(ctx, item.ID, domain.StuckReasonStaleWork, domain.BacklogStatusInProgress,
+		"work session was stopped; nothing is working on this item")
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] flagStoppedWork MarkStuck item=%s: %v", item.ID, err)
+	}
+	if !applied {
+		return true
+	}
+	// MarkStuckNotified reports true only for the call that set notified_at.
+	first, err := er.MarkStuckNotified(ctx, item.ID, domain.StuckReasonStaleWork)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] flagStoppedWork MarkStuckNotified item=%s: %v", item.ID, err)
+	}
+	if first {
+		l.notify(item.ID,
+			"Work session was stopped",
+			fmt.Sprintf("%s — its work session was stopped and the item is still in progress. Start it again or move it.", item.Title),
+			8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
+			false, true, // important: the item holds an in-progress slot until someone acts
+		)
+	}
+	return true
+}
+
 // reconcileReworkBlockedStaleResolution is the resolve-only counterpart to
 // notifyIfActiveWorkSessionStale (server/services/backlog_service_triage.go),
 // which marks StuckReasonReworkBlockedStale but has no periodic tick of its
@@ -267,6 +326,30 @@ func (l *BacklogLifecycleListener) reconcileBlockedByDependencyResolution(ctx co
 	}
 }
 
+// DispatchHolder is optionally implemented by a remediator that can tell that an item may not be
+// started now (an epic hold). The gates then spend no remediation attempt on it.
+type DispatchHolder interface {
+	DispatchHeld(ctx context.Context, itemID string) bool
+}
+
+func dispatchHeld(ctx context.Context, remediator any, itemID string) bool {
+	holder, ok := remediator.(DispatchHolder)
+	return ok && holder.DispatchHeld(ctx, itemID)
+}
+
+// ReviewReopenHolder is the review-reopen gate's variant of DispatchHolder: some held items
+// (a failed epic integration check) must still reach the reopener.
+type ReviewReopenHolder interface {
+	ReviewReopenHeld(ctx context.Context, itemID string) bool
+}
+
+func reviewReopenHeld(ctx context.Context, reopener any, itemID string) bool {
+	if holder, ok := reopener.(ReviewReopenHolder); ok {
+		return holder.ReviewReopenHeld(ctx, itemID)
+	}
+	return dispatchHeld(ctx, reopener, itemID)
+}
+
 // remediateStaleWorkWithBackoffGate dispatches StaleWorkRemediator.
 // RemediateStaleWorkSession through the shared remediation backoff gate
 // (Storage.RemediationDue, session/backlog_remediation.go) — the
@@ -291,7 +374,7 @@ func (l *BacklogLifecycleListener) reconcileBlockedByDependencyResolution(ctx co
 // gating this call.
 func (l *BacklogLifecycleListener) remediateStaleWorkWithBackoffGate(ctx context.Context, itemID, itemTitle string) {
 	remediator := l.getStaleWorkRemediator()
-	if remediator == nil {
+	if remediator == nil || dispatchHeld(ctx, remediator, itemID) {
 		return
 	}
 

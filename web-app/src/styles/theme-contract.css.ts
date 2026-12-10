@@ -245,5 +245,7 @@ export const zIndex = {
   // so notifications are hidden behind modals rather than covering form actions.
   toast: 1080,
   floatingTerminalUI: 1085,
+  terminalSelectionHandle: 1090,
+  terminalMagnifier: 1091,
   tooltip: 1100,
 } as const;

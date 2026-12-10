@@ -69,3 +69,18 @@ func TestResolveClientForSocket_TestMode_SkipsOSLookup(t *testing.T) {
 		t.Errorf("ResolveClientForSocket() under test mode = %q, want Binary() = %q", got, Binary())
 	}
 }
+
+func TestIsTmuxExecutableName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"tmux":              true,
+		"tmux-bfeccb0d8d7a": true,
+		"tmuxd":             false,
+		"ssq-mux":           false,
+		"zsh":               false,
+		"":                  false,
+	} {
+		if got := isTmuxExecutableName(name); got != want {
+			t.Errorf("isTmuxExecutableName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

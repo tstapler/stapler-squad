@@ -111,6 +111,11 @@ func (a *AutonomousOrchestrationService) SetReviewGateTrigger(t ReviewGateTrigge
 	a.reviewGateTrigger = t
 }
 
+// dispatchHolder is optionally implemented by the respawner (see backlog.DispatchHolder).
+type dispatchHolder interface {
+	DispatchHeld(ctx context.Context, itemID string) bool
+}
+
 // SetAutonomousStuckRespawner wires the respawner (typically BacklogService) used to
 // retry a turn-cap-stopped autonomous work session instead of forcing it to review.
 func (a *AutonomousOrchestrationService) SetAutonomousStuckRespawner(r AutonomousStuckRespawner) {
@@ -300,7 +305,7 @@ func (a *AutonomousOrchestrationService) StartAutonomousDriverForInstance(inst *
 		log.Warn("[AutonomousOrchestrationService] StartAutonomousDriverForInstance: pool is nil", "session", inst.Title)
 		return
 	}
-	driver := autonomous.NewAutonomousDriver(inst, a.pool, inst.Prompt, config.LoadConfig().AutonomousMaxTurnsOrDefault(), a.withCostSink(inst))
+	driver := autonomous.NewAutonomousDriver(inst, a.pool, inst.Prompt, config.LoadConfig().AutonomousMaxTurnsOrDefault(), autonomous.WithLoopDetection(config.LoadConfig().RetryPolicy.LoopThresholdsOrDefault()), a.withCostSink(inst))
 	driver.RegisterCompletionCallback(a.OnAutonomousDriverComplete)
 	driver.RegisterTurnCallback(a.buildTurnCallback(inst))
 	if err := driver.Start(a.DriverContext()); err != nil {
@@ -328,7 +333,7 @@ func (a *AutonomousOrchestrationService) startDriver(inst *instance.Instance, st
 	if a.pool == nil {
 		return errors.New("headless pool unavailable")
 	}
-	driver := autonomous.NewAutonomousDriver(inst, a.pool, inst.Prompt, config.LoadConfig().AutonomousMaxTurnsOrDefault(), autonomous.WithStartupTimeout(startupTimeout), a.withCostSink(inst))
+	driver := autonomous.NewAutonomousDriver(inst, a.pool, inst.Prompt, config.LoadConfig().AutonomousMaxTurnsOrDefault(), autonomous.WithLoopDetection(config.LoadConfig().RetryPolicy.LoopThresholdsOrDefault()), autonomous.WithStartupTimeout(startupTimeout), a.withCostSink(inst))
 	driver.RegisterCompletionCallback(a.OnAutonomousDriverComplete)
 	driver.RegisterTurnCallback(a.buildTurnCallback(inst))
 	if err := driver.Start(a.DriverContext()); err != nil {
@@ -450,10 +455,10 @@ func (a *AutonomousOrchestrationService) OnAutonomousDriverComplete(instanceName
 					rec.ItemID, rec.Role = item.ID, is.Role
 					// The work role marks inside handleWorkStall, once its plan is known.
 					if outcome.Class() == domain.OutcomeClassStall && is.Role != instance.SessionRoleWork {
-						if _, markErr := concreteStorage.MarkStuck(ctx, item.ID, domain.StuckReasonAutonomousStuck,
+						if _, markErr := concreteStorage.MarkStuck(ctx, item.ID, stallStuckReason(outcome),
 							domain.BacklogStatus(item.Status), formatStopDetail(rec)); markErr != nil {
 							log.Warn("[AutonomousDriver] onAutonomousDriverComplete: MarkStuck(autonomous_stuck) failed", "item", item.ID, "err", markErr)
-						} else if _, notifyErr := concreteStorage.MarkStuckNotified(ctx, item.ID, domain.StuckReasonAutonomousStuck); notifyErr != nil {
+						} else if _, notifyErr := concreteStorage.MarkStuckNotified(ctx, item.ID, stallStuckReason(outcome)); notifyErr != nil {
 							log.Warn("[AutonomousDriver] onAutonomousDriverComplete: MarkStuckNotified(autonomous_stuck) failed", "item", item.ID, "err", notifyErr)
 						}
 					}
@@ -587,7 +592,7 @@ func (a *AutonomousOrchestrationService) OnAutonomousDriverComplete(instanceName
 							// this ItemSession row so the item becomes visible to that existing,
 							// already-correct machinery on the very next ReconcileStuck tick
 							// (~60s) — bookkeeping only, no new actor, no session spawn.
-							if endErr := concreteStorage.UpdateItemSessionEnded(ctx, is.ID, time.Now()); endErr != nil {
+							if endErr := concreteStorage.UpdateItemSessionEndedWithReason(ctx, is.ID, time.Now(), domain.EndReasonForStop(outcome.NormalizedStopReason(), outcome.Snapshot)); endErr != nil {
 								log.Warn("[AutonomousDriver] onAutonomousDriverComplete: UpdateItemSessionEnded(review, stuck) failed", "item", item.ID, "itemSession", is.ID, "err", endErr)
 								// This bookkeeping write is the exact mechanism BUG-048's
 								// fix added to make a stuck review session visible to
@@ -701,6 +706,9 @@ func (a *AutonomousOrchestrationService) handleWorkStall(ctx, recoveryCtx contex
 		a.stopObservedAsPlain(inst, outcome, true)
 		return stallResult{Action: domain.StallActionNone, Notify: notifyOverride{Suppress: true}}
 	}
+	if rec.reason() == domain.StopReasonLoopDetected {
+		return a.parkLoopingSession(ctx, concreteStorage, item, rec, applyStop)
+	}
 	plan, wouldNudge, noneWhy := a.planStall(ctx, concreteStorage, inst, item, *rec)
 	if plan == domain.StallActionResupervise {
 		plan = domain.StallActionRespawn // re-supervision is not wired; never chosen today
@@ -803,9 +811,14 @@ func (a *AutonomousOrchestrationService) respawnStalledWork(ctx context.Context,
 	log.Info("[AutonomousDriver] work session hit turn cap without DONE; leaving in_progress instead of forcing review", "item", item.ID, "reason", outcome.Reason)
 	// A stopped driver leaves the pane live; end the ItemSession now so the respawn's
 	// liveness check does not self-block on it (BUG-048).
-	if endErr := concreteStorage.UpdateItemSessionEnded(ctx, is.ID, time.Now()); endErr != nil { //nolint:silenttransition // AutoRespawnAutonomousWork -> tombstoneOrphanWorkSessions/findActiveWorkSession blocks respawn with notifyRespawnBlockedByActiveSession
+	endReason := domain.EndReasonForStop(outcome.NormalizedStopReason(), outcome.Snapshot)
+	if endErr := concreteStorage.UpdateItemSessionEndedWithReason(ctx, is.ID, time.Now(), endReason); endErr != nil { //nolint:silenttransition // AutoRespawnAutonomousWork -> tombstoneOrphanWorkSessions/findActiveWorkSession blocks respawn with notifyRespawnBlockedByActiveSession
 		log.Warn("[AutonomousDriver] onAutonomousDriverComplete: UpdateItemSessionEnded(work, stuck) failed", "item", item.ID, "itemSession", is.ID, "err", endErr)
 		a.notifyStuckBookkeepingFailed(item.ID, item.Title, is.ID, stuckSessionRoleWork, endErr)
+	}
+	// A held item gets no respawn, so it spends no remediation attempt either.
+	if holder, ok := a.autonomousStuckRespawner.(dispatchHolder); ok && holder.DispatchHeld(ctx, item.ID) {
+		return false
 	}
 	if a.autonomousStuckRespawner != nil {
 		respawner := a.autonomousStuckRespawner

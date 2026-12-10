@@ -158,6 +158,7 @@ func (s *ReadHandlers) ListBacklogItems(
 		ExcludeDone:     !req.Msg.IncludeTerminal,
 		ExcludeArchived: !req.Msg.IncludeArchived,
 		SourcePluginIDs: req.Msg.SourcePluginFilter,
+		ParentID:        req.Msg.ParentId,
 	}
 	if len(req.Msg.Status) > 0 {
 		filter.Statuses = req.Msg.Status

@@ -118,6 +118,7 @@ const (
 	fileSessLifePR   = "session/backlog/backlog_lifecycle_pr.go"
 	fileSessSync     = "session/backlog_sync.go"
 	fileJulesPoller  = "session/jules/session_poller.go"
+	fileEpicFlow     = "server/services/backlogsvc/epicflow/transitions.go"
 )
 
 // Registered caller names. Typed constants keep the gate's callers and the
@@ -170,6 +171,11 @@ const (
 	CallerResolveToPRPending      TransitionCaller = "lifecycle_resolve_to_pr_pending"
 	CallerJulesFailSession        TransitionCaller = "jules_fail_session"
 	CallerJulesApplyCompleted     TransitionCaller = "jules_apply_completed"
+
+	CallerEpicPlanValidated         TransitionCaller = "epic_plan_validated"
+	CallerEpicClose                 TransitionCaller = "epic_close"
+	CallerEpicIntegrationRerun      TransitionCaller = "epic_integration_rerun"
+	CallerEpicIntegrationSuperseded TransitionCaller = "epic_integration_superseded"
 )
 
 func edge(from, to BacklogStatus) SystemEdge { return SystemEdge{From: from, To: to} }
@@ -294,6 +300,16 @@ var transitionCallers = []TransitionCallerSpec{
 	specUnchecked(CallerResolveToPRPending, []SystemEdge{edge(stReview, stPrPend)}, site(fileSessLifePR, "BacklogLifecycleListener.resolveToPRPending", 1)),
 	specUnchecked(CallerJulesFailSession, []SystemEdge{edge(stInProg, stReady)}, site(fileJulesPoller, "JulesSessionPoller.failJulesSession", 1)),
 	withSurface(specUnchecked(CallerJulesApplyCompleted, []SystemEdge{edge(stInProg, stReview), edge(stReview, stPrPend)}, site(fileJulesPoller, "JulesSessionPoller.applyCompletedState", 3)), SurfaceReviewFlow),
+
+	// Epic lifecycle (package epicflow). epic_close walks a verified epic to done; the store's
+	// epic done gate decides whether it is verified.
+	// No built-in guard, like triage_complete: criteria are required when a child is created.
+	specSys(CallerEpicPlanValidated, LegacyEngine, GuardsNone, []SystemEdge{edge(stIdea, stReady)}, site(fileEpicFlow, "Flow.Promote", 1)),
+	withSurface(specSys(CallerEpicClose, LegacyEngine, GuardsBuiltIn,
+		[]SystemEdge{edge(stReady, stInProg), edge(stInProg, stReview), edge(stReview, stDone)},
+		site(fileEpicFlow, "Flow.advanceClose", 1)), SurfaceNotifies),
+	specSys(CallerEpicIntegrationRerun, LegacyEngine, GuardsBuiltIn, []SystemEdge{edge(stReview, stReady)}, site(fileEpicFlow, "Flow.RerunIntegrationAfterFix", 1)),
+	specUnchecked(CallerEpicIntegrationSuperseded, archiveFromAny, site(fileEpicFlow, "Flow.retireIntegration", 1)),
 }
 
 // exemptTransitionSites are the 3 rollbacks and 2 debug writes (ADR-007 D1).

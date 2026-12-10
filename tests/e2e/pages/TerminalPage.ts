@@ -85,6 +85,14 @@ export class TerminalPage {
     await run('tmux', [...args, 'send-keys', '-t', await this.paneTarget(), "PS1='$ '; clear", 'Enter']);
   }
 
+  /** Types a line into the session's shell, as if the user had typed it. */
+  async sendLine(text: string): Promise<void> {
+    const socket = tmuxSocket();
+    const args = socket ? ['-L', socket] : [];
+    await run('tmux', [...args, 'send-keys', '-t', await this.paneTarget(), '-l', text]);
+    await run('tmux', [...args, 'send-keys', '-t', await this.paneTarget(), 'Enter']);
+  }
+
   /** Current text of the session's pane (trailing blank lines trimmed). */
   async paneText(): Promise<string> {
     const socket = tmuxSocket();

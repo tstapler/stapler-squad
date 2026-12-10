@@ -27,6 +27,8 @@ go_test(
     srcs = [
         "credential_edge_test.go",
         "credential_sources_test.go",
+        "credentials_expired_test.go",
+        "credentials_noconfig_test.go",
         "credentials_test.go",
     ],
     embed = [":credkit"],

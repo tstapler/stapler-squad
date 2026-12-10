@@ -29,6 +29,8 @@ var pollingReferences = map[string]int{
 	"server/services/questionkit/boundary_test.go":                2,
 	"server/services/questionkit/parity_shim_test.go":             1,
 	"server/services/notification_quality_metrics_test.go":        11,
+	"session/autonomous/loop_guard.go":                            1, // exempts the tool from loop fingerprints: waiting is not a loop
+	"session/autonomous/loop_guard_test.go":                       1,
 	"session/backlog/pipeline/post_review_prompt_test.go":         1,
 	"session/domain/backlog.go":                                   1,
 	"session/pipelinemode/prompt_sections.go":                     1, // the one shared ban, used by every work prompt

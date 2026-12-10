@@ -118,6 +118,7 @@ func TestForceResetItem_should_StopSessionsAndMoveToInProgress_When_PRPending(t 
 
 	assert.Equal(t, string(domain.BacklogStatusInProgress), updated.Status)
 	assert.Len(t, stopper.StoppedUUIDs, 1)
+	assert.Contains(t, endReasons(t, storage, itemID, string(instance.SessionRoleWork)), domain.EndReasonKilled)
 	open, err := storage.FindOpenStuckStates(t.Context())
 	require.NoError(t, err)
 	type key struct {

@@ -345,7 +345,9 @@ func (r *ReviewGateRunner) Run(
 	// exists for — is unaffected: isDup is false and the FAIL below still fires
 	// exactly as before.
 	_, isDup := parseDuplicateRef(is.VerificationNotes)
-	if committedDiffEmpty && !isDup {
+	// An epic's integration check commits nothing when it passes: a reviewer verifies it instead.
+	isEpicCheck := item.IsIntegrationChild && item.ParentID != ""
+	if committedDiffEmpty && !isDup && !isEpicCheck {
 		summary := "Review blocked: no committed changes were found for this session. " +
 			"There is nothing to review — the work session ended without shipping any commits."
 		emptyDiffIS, createErr := pipeline.RecordTerminalReviewVerdict(r.storage, item.ID, is.AcSnapshot, "empty-diff-"+uuid.New().String(), domain.ReviewVerdictFail, summary)

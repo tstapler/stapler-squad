@@ -86,5 +86,9 @@ const HiddenSessionReadonlyGuardsFlagName = "hidden_session_readonly_guards"
 
 const HiddenSessionReplyFlagName = "hidden_session_reply"
 
+// EpicItemsFlagName gates epic items: creating them, running their planner and dispatching their
+// children.
+const EpicItemsFlagName = "epic_items_enabled"
+
 // EpicIntegrationChildFlagName gates auto-creation of an epic's integration child.
 const EpicIntegrationChildFlagName = "epic_integration_child_enabled"

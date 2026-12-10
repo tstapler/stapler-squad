@@ -76,4 +76,6 @@ type Sources struct {
 	// Markers is optional; nil means capture-dependent PR-fix metrics report
 	// "not yet recording" exactly as before markers existed.
 	Markers MarkerSource
+	// Exits is optional; nil leaves the exits section empty.
+	Exits ExitSource
 }

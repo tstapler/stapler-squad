@@ -6,6 +6,7 @@ import (
 	"connectrpc.com/connect"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 )
 
@@ -32,6 +33,15 @@ type BacklogRPC interface {
 	CreateEpicIntegrationChild(context.Context, *connect.Request[sessionv1.CreateEpicIntegrationChildRequest]) (*connect.Response[sessionv1.CreateEpicIntegrationChildResponse], error)
 	TriggerTriage(context.Context, *connect.Request[sessionv1.TriggerTriageRequest]) (*connect.Response[sessionv1.TriggerTriageResponse], error)
 	TransitionBacklogItemStatus(context.Context, *connect.Request[sessionv1.TransitionBacklogItemStatusRequest]) (*connect.Response[sessionv1.TransitionBacklogItemStatusResponse], error)
+	// Epic decomposition: CreateEpicChild stores a child for the epic's planner,
+	// ProposeDiscoveredWork records work a child found and re-plans its epic, and
+	// OnChildCriteriaAmbiguous routes a child's clarification question to its epic.
+	CreateEpicChild(ctx context.Context, data backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error)
+	ProposeDiscoveredWork(ctx context.Context, data backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error)
+	OnChildCriteriaAmbiguous(ctx context.Context, child *backlogdto.BacklogItemData, questionID, detail string)
+	// LockEpicChildStart is the epic hold a tool applies, and keeps locked, while it moves a
+	// child to in_progress.
+	LockEpicChildStart(ctx context.Context, item *backlogdto.BacklogItemData) (unlock func(), err error)
 }
 
 // ReviewCompletionSignaler allows the MCP handler to stop an AutonomousDriver

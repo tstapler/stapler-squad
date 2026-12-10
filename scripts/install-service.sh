@@ -151,6 +151,11 @@ _service_env_emit_systemd() {
     printf 'Environment="%s=%s"\n' "$1" "$esc_value"
 }
 
+# Default OTEL exporter suppression for the plist, skipping any key service.env
+# sets itself so the dict never holds a duplicate key (launchd's pick is undefined).
+# shellcheck source=scripts/lib/otel_defaults.sh
+. "$(dirname "$0")/lib/otel_defaults.sh"
+
 # Prints XML <key>/<string> pairs (one per SERVICE_ENV_FILE line) for splicing
 # into the launchd plist's EnvironmentVariables dict. No-op if the file is
 # absent. Logs each key it applies so a durable override is never silent.
@@ -297,6 +302,7 @@ install_linux() {
     # backlog triage no-ops with only a log warning (see server/dependencies.go).
     # Deduplicated (see dedup_path) so repeated installs don't compound PATH growth.
     service_path=$(dedup_path "$PATH:$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+    log_info "$(otel_default_message)"
 
     # Cgroup memory bound: this service's cgroup covers the Go binary AND every
     # process it forks (tmux server + all spawned Claude agent sessions), since
@@ -371,6 +377,7 @@ StandardOutput=append:$log_dir/service.log
 StandardError=append:$log_dir/service.log
 Environment="HOME=$HOME"
 Environment="PATH=$service_path"
+$(otel_default_systemd_lines)
 $(service_env_systemd_lines)
 
 [Install]
@@ -693,6 +700,7 @@ install_macos() {
     # and claude are found even if not already on the shell PATH.
     # Deduplicated (see dedup_path) so repeated installs don't compound PATH growth.
     plist_path=$(dedup_path "$PATH:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin")
+    log_info "$(otel_default_message)"
 
     # Build XML <string> entries for any extra flags (e.g. --profile --profile-port 6060).
     # We rely on the EnvironmentVariables PATH key above, so no shell wrapper is needed.
@@ -742,7 +750,8 @@ install_macos() {
         <key>HOME</key>
         <string>$HOME</string>
         <key>PATH</key>
-        <string>$plist_path</string>$(service_env_plist_xml)
+        <string>$plist_path</string>
+$(otel_default_plist_xml)$(service_env_plist_xml)
     </dict>
 
     <key>StandardOutPath</key>

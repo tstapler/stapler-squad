@@ -4871,6 +4871,7 @@ func TestReportDuplicate_StatusRoleOtherSessionsMatrix(t *testing.T) {
 						link, err := storage.GetItemSessionBySessionAndItem(ctx, callerUUID, item.ID)
 						require.NoError(t, err)
 						assert.NotNil(t, link.EndedAt, "caller's own link must be ended by the closure")
+						assert.Equal(t, domain.EndReasonClean, link.EndReason)
 					}
 
 					// AC 4: retry is a no-op, no second status event.

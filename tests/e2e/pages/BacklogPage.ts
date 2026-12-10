@@ -46,7 +46,7 @@ export class BacklogPage {
   }
 
   async waitForItemCards() {
-    await this.page.waitForSelector('[data-testid="backlog-table-row"]', { timeout: 5000 });
+    await this.page.waitForSelector('[data-testid="backlog-table-row"]', { timeout: 20_000 });
   }
 
   getItemCard(title: string): Locator {

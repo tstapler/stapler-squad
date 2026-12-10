@@ -327,6 +327,28 @@ func (s *BacklogService) remediationActionByReason(reason domain.StuckReason) fu
 	}
 }
 
+// The gates find these by type assertion, so a renamed method would silently stop holding.
+var (
+	_ backlog.DispatchHolder     = (*BacklogService)(nil)
+	_ backlog.ReviewReopenHolder = (*BacklogService)(nil)
+)
+
+// remediationWouldBeHeld reports that reason's action would start work an epic is holding. A PR
+// fix steered into a live session starts nothing.
+func (s *BacklogService) remediationWouldBeHeld(ctx context.Context, itemID string, reason domain.StuckReason) bool {
+	switch reason {
+	case domain.StuckReasonBouncing:
+		return s.ReviewReopenHeld(ctx, itemID)
+	case domain.StuckReasonAutonomousStuck, domain.StuckReasonStaleWork:
+		return s.DispatchHeld(ctx, itemID)
+	case domain.StuckReasonPRPendingNoPR, domain.StuckReasonPRNeedsFix:
+		active, err := s.HasActiveWorkSession(ctx, itemID)
+		return (err != nil || active == nil) && s.DispatchHeld(ctx, itemID)
+	default:
+		return false
+	}
+}
+
 // SetPRVerifier wires the PR ownership check retryPRFix uses.
 func (s *BacklogService) SetPRVerifier(l *backlog.BacklogLifecycleListener) { s.prVerifier = l }
 
@@ -383,6 +405,9 @@ func (s *BacklogService) TriggerRemediationNow(
 	// Checked before the attempt is recorded, so a held item spends none.
 	if holdErr := s.transitionDenialHoldError(ctx, req.Msg.ItemId); holdErr != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, holdErr)
+	}
+	if s.remediationWouldBeHeld(ctx, req.Msg.ItemId, reason) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("the item's epic is holding it; see its epic stuck reason"))
 	}
 
 	justParked, err := s.storage.RecordManualRemediationAttempt(ctx, req.Msg.ItemId, reason)

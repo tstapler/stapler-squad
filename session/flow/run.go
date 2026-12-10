@@ -96,6 +96,7 @@ type run struct {
 	dwell  loaded[DwellResult]
 	stuck  loaded[[]StuckInterval]
 	vdata  loaded[*verdictData]
+	exits  loaded[[]SessionExit]
 
 	captured loaded[time.Time]
 	markers  loaded[[]Marker]
@@ -326,6 +327,7 @@ func (r *run) buildSections(sel map[SectionName]bool) *FlowSummary {
 	runSection(r, sel, SectionAnomalies, &s.Anomalies, func(x *AnomaliesSection) *SectionMeta { return &x.Meta }, r.anomalies)
 	runSection(r, sel, SectionTrends, &s.Trends, func(x *TrendsSection) *SectionMeta { return &x.Meta }, r.trends)
 	runSection(r, sel, SectionNotes, &s.Notes, func(x *NotesSection) *SectionMeta { return &x.Meta }, r.notes)
+	runSection(r, sel, SectionExits, &s.Exits, func(x *ExitsSection) *SectionMeta { return &x.Meta }, r.exitsSection)
 	return s
 }
 

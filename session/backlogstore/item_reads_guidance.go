@@ -77,6 +77,7 @@ func (b *Backlog) ListBacklogItems(ctx context.Context, filter backlogdto.Backlo
 	}
 
 	q = applySourcePluginFilter(q, filter.SourcePluginIDs)
+	q = applyParentFilter(q, filter.ParentID)
 	if len(filter.Priorities) > 0 {
 		q = q.Where(backlogitem.PriorityIn(filter.Priorities...))
 	}
@@ -166,6 +167,7 @@ func (b *Backlog) ListBacklogItemSummaries(ctx context.Context, filter backlogdt
 		q = q.Where(backlogitem.StatusNotIn(excluded...))
 	}
 	q = applySourcePluginFilter(q, filter.SourcePluginIDs)
+	q = applyParentFilter(q, filter.ParentID)
 	if len(filter.Priorities) > 0 {
 		q = q.Where(backlogitem.PriorityIn(filter.Priorities...))
 	}
@@ -231,6 +233,11 @@ func (b *Backlog) ListBacklogItemSummaries(ctx context.Context, filter backlogdt
 			PlanRejectionReason: item.PlanRejectionReason,
 			IsIntegrationChild:  item.IsIntegrationChild,
 			IntegrationChildID:  uuidPtrString(item.IntegrationChildID),
+			ItemType:            item.ItemType,
+			ItemSubtype:         item.ItemSubtype,
+			ParentID:            uuidPtrString(item.ParentID),
+			PlanVersion:         item.PlanVersion,
+			NeedsSplit:          item.NeedsSplit,
 		}
 		idIndex[item.ID.String()] = i
 		parsedUUIDs = append(parsedUUIDs, item.ID)

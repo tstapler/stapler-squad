@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -48,6 +49,9 @@ func (c *AnthropicLimitsClient) QueryLimits(ctx context.Context) (credkit.Provid
 		c.mu.Lock()
 		c.cached.Available = false
 		c.cached.LastErrorCode = "no_credentials"
+		if errors.Is(err, credkit.ErrCredentialExpired) {
+			c.cached.LastErrorCode = "credential_expired"
+		}
 		c.cached.FetchedAt = time.Now()
 		res := c.cached
 		c.mu.Unlock()

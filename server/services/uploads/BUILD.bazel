@@ -37,6 +37,7 @@ go_test(
         "upload_targets_test.go",
         "upload_uploads_dir_test.go",
         "uploads_branches_test.go",
+        "uploads_dir_race_test.go",
         "uploads_hardening_test.go",
     ],
     data = glob(["testdata/**"]),

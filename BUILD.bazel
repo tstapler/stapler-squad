@@ -64,6 +64,7 @@ exports_files([
     "go.mod",
     "CHANGELOG.md",
     ".gitignore",
+    "Makefile",
 ])
 
 go_library(

@@ -30,6 +30,9 @@ export interface PullRequestSectionProps {
 
 /** PR status line derived from open stuck reasons; falls back to the neutral "waiting for merge". */
 export function prStatusLabel(stuckReasons: readonly StuckReason[] = []): string {
+  if (stuckReasons.includes(StuckReason.PR_LANDED_HELD)) {
+    return "held (work already landed; see the stuck item for why)";
+  }
   if (stuckReasons.includes(StuckReason.PR_NEEDS_FIX)) {
     return "needs fixes (failing checks, conflicts or review feedback)";
   }

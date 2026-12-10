@@ -376,7 +376,7 @@ func (s *JulesDispatchService) recordAPIFailure(err error) {
 // record the failure is logged, not propagated — the caller already has a
 // createErr to return.
 func (s *JulesDispatchService) endFailedReservation(ctx context.Context, itemSessionID, itemID string, createErr error) {
-	if endErr := s.storage.UpdateItemSessionEndedWithReason(ctx, itemSessionID, time.Now(), "dispatch_failed"); endErr != nil {
+	if endErr := s.storage.UpdateItemSessionEndedWithReason(ctx, itemSessionID, time.Now(), "dispatch_failed"); endErr != nil { //nolint:silenttransition the progress note below surfaces the failed dispatch
 		log.WarningLog().Printf("[JulesDispatchService] failed to end orphaned reservation item_session=%s: %v", itemSessionID, endErr)
 	}
 	note := fmt.Sprintf("Jules dispatch failed: %v", createErr)

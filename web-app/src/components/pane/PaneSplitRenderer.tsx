@@ -354,6 +354,22 @@ function PaneLeafComponent({ pane, state, dispatch, sessions, isMobile, hasSplit
   const sessionBacklogEntry = session ? backlogIndex.get(session.id) : undefined;
 
   const handleFocus = () => dispatch({ type: "FOCUS_PANE", paneId: pane.id });
+
+  // A pooled terminal lives in a React portal owned by TerminalPool, so a click inside it bubbles
+  // through the pool's React ancestors and never reaches the leaf's onClick. The DOM node is still
+  // inside the leaf, so a native listener catches it.
+  const leafRef = useRef<HTMLDivElement>(null);
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
+  useEffect(() => {
+    const el = leafRef.current;
+    if (!el) return;
+    const focusOnPointerDown = () => {
+      if (!isFocusedRef.current) dispatch({ type: "FOCUS_PANE", paneId: pane.id });
+    };
+    el.addEventListener("pointerdown", focusOnPointerDown);
+    return () => el.removeEventListener("pointerdown", focusOnPointerDown);
+  }, [dispatch, pane.id]);
   const handleClose = () => dispatch({ type: "CLOSE_PANE", paneId: pane.id });
   const handleZoom = () => dispatch({ type: "ZOOM_PANE", paneId: pane.id });
   const handleTabChange = (tab: SessionDetailTab) =>
@@ -394,6 +410,7 @@ function PaneLeafComponent({ pane, state, dispatch, sessions, isMobile, hasSplit
 
   return (
     <div
+      ref={leafRef}
       className={`${leafContainer({ focused: isFocused && hasSplits })}${isZoomed ? ` ${leafZoomed}` : ""}`}
       data-focused={isFocused ? "true" : "false"}
       data-testid={`pane-leaf-${pane.id}`}
@@ -529,6 +546,15 @@ export function PaneSplitRenderer({ state, dispatch, sessions, windowActive = tr
           eating scarce header space. */}
       {hasMultiplePanes && !isNarrow && (
         <div className={resetLayoutBar}>
+          <button
+            data-testid="auto-layout-btn"
+            className={resetLayoutButton}
+            onClick={() => dispatch({ type: "AUTO_LAYOUT", viewportWidth: window.innerWidth })}
+            title="Re-arrange panes to fit this screen (keeps all sessions)"
+          >
+            {/* analytics-exempt */}
+            Auto layout
+          </button>
           <button
             data-testid="reset-layout-btn"
             className={resetLayoutButton}

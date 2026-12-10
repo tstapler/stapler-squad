@@ -49,6 +49,7 @@ const GROUP_ORDER: StuckReason[] = [
   StuckReason.VERDICT_UNDELIVERED,
   StuckReason.TRANSITION_DENIED,
   StuckReason.OVERSIZED_SCOPE,
+  StuckReason.REPEATED_LOOP,
   StuckReason.PR_PENDING_NO_PR,
   StuckReason.REWORK_BLOCKED_STALE,
   StuckReason.PR_NEEDS_FIX,
@@ -56,9 +57,13 @@ const GROUP_ORDER: StuckReason[] = [
   StuckReason.LIKELY_FLAKY,
   StuckReason.BLOCKED_BY_DEPENDENCY,
   StuckReason.BLOCKED_BY_CLAIM,
+  StuckReason.BLOCKED_BY_EPIC_ESCALATION,
+  StuckReason.BLOCKED_BY_EPIC_CAP,
+  StuckReason.BLOCKED_BY_FILE_OVERLAP,
   StuckReason.WORKTREE_INCONSISTENT,
   StuckReason.REPEATED_NOOP_DISPATCH,
   StuckReason.MERGED_PR_UNVERIFIED,
+  StuckReason.PR_LANDED_HELD,
 ];
 
 function firstDetectedMs(item: StuckBacklogItem): number {

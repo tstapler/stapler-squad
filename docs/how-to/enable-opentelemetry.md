@@ -15,6 +15,8 @@ OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317 OTEL_ENABLED=true ./stapler-squad
 OTEL_SERVICE_ENVIRONMENT=production OTEL_SERVICE_VERSION=1.0.0 OTEL_ENABLED=true ./stapler-squad
 ```
 
+Port 4318 is plain-HTTP OTLP: always write it as `http://localhost:4318`, never `https://`. If no collector is reachable, export errors are dropped (telemetry not requested) or logged at most once per 60 seconds (telemetry enabled). To fully suppress the compile-time Injected Bootstrap, set `OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none`. Details: [enable-otel-auto-instrumentation.md](enable-otel-auto-instrumentation.md).
+
 ## Datadog Agent Configuration (for OTLP ingestion)
 
 ```yaml

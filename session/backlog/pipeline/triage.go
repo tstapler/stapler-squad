@@ -57,6 +57,12 @@ type HeadlessTriageResult struct {
 // maxHeadlessTriageTasks caps the task list to keep the checklist scannable.
 const maxHeadlessTriageTasks = 12
 
+// BuildEpicPlannerPrompt is the triage prompt of an epic, chosen by item type rather than by
+// pipeline mode.
+func BuildEpicPlannerPrompt(item *backlogdto.BacklogItemData) string {
+	return renderTemplate(pipelinemode.EpicPlannerTriagePromptTemplate, itemPlaceholders(item))
+}
+
 // BuildHeadlessTriagePrompt constructs the JSON-output triage prompt for a backlog item.
 // artifactAbsPath is the absolute path where the LLM should write planning files.
 func BuildHeadlessTriagePrompt(item *backlogdto.BacklogItemData, artifactAbsPath string) string {

@@ -45,18 +45,18 @@ test.describe('multi-window UX acceptance', () => {
     await page.goto('/');
     const strip = new WindowTabStripPage(page);
     await strip.waitForLoaded();
-    await expect(strip.getTab('Window 1')).toBeVisible();
+    await expect(strip.getTab('Workspace 1')).toBeVisible();
 
     await strip.createWindow();
 
     // New tab is active immediately (page.tsx wires "+" to switchToWindow(createWindow())).
     await expect(strip.tabs).toHaveCount(2);
     const activeTab = strip.getActiveTab();
-    await expect(activeTab).toHaveAttribute('title', 'Window 2');
+    await expect(activeTab).toHaveAttribute('title', 'Workspace 2');
     await expect(activeTab).toHaveAttribute('aria-selected', 'true');
 
     // The new window's pane content is a fresh, single session-list leaf —
-    // not a copy of Window 1's layout.
+    // not a copy of Workspace 1's layout.
     await expect(page.getByTestId('session-list-scroll')).toBeVisible();
 
     // Zero dialogs render as part of window creation.
@@ -68,7 +68,7 @@ test.describe('multi-window UX acceptance', () => {
     const strip = new WindowTabStripPage(page);
     await strip.waitForLoaded();
 
-    // Create windows up to 9 (Window 1 already exists from the fresh load).
+    // Create windows up to 9 (Workspace 1 already exists from the fresh load).
     for (let i = 2; i <= 9; i++) {
       await strip.createWindow();
     }
@@ -80,8 +80,8 @@ test.describe('multi-window UX acceptance', () => {
 
     const thirdTab = strip.getTabByIndex(2);
     await expect(thirdTab).toHaveAttribute('aria-selected', 'true');
-    await expect(thirdTab).toHaveAttribute('title', 'Window 3');
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 3');
+    await expect(thirdTab).toHaveAttribute('title', 'Workspace 3');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 3');
 
     // Its pane content is visible — the switch actually rendered the target window.
     await expect(page.getByTestId('session-list-scroll')).toBeVisible();
@@ -91,13 +91,13 @@ test.describe('multi-window UX acceptance', () => {
     await page.goto('/');
     const strip = new WindowTabStripPage(page);
     await strip.waitForLoaded();
-    await expect(strip.getTab('Window 1')).toBeVisible();
+    await expect(strip.getTab('Workspace 1')).toBeVisible();
 
-    await strip.renameTab('Window 1', 'Research');
+    await strip.renameTab('Workspace 1', 'Research');
 
     // Accessible name/text updates immediately — no confirm dialog anywhere.
     await expect(strip.getTab('Research')).toBeVisible();
-    await expect(strip.getTab('Window 1')).toHaveCount(0);
+    await expect(strip.getTab('Workspace 1')).toHaveCount(0);
     await expect(nonWindowDialogs(page)).toHaveCount(0);
   });
 
@@ -112,7 +112,7 @@ test.describe('multi-window UX acceptance', () => {
     // WindowTabStripPage's header comment) — close it via the tab's own
     // Delete-key handler (WindowTabButton's onKeyDown) instead of a button
     // that doesn't exist yet for a lone window.
-    await strip.getTab('Window 1').focus();
+    await strip.getTab('Workspace 1').focus();
     await page.keyboard.press('Delete');
 
     await expect(nonWindowDialogs(page)).toHaveCount(0);
@@ -134,27 +134,27 @@ test.describe('multi-window UX acceptance', () => {
     await page.goto('/');
     const strip = new WindowTabStripPage(page);
     await strip.waitForLoaded();
-    await expect(strip.getTab('Window 1')).toBeVisible();
+    await expect(strip.getTab('Workspace 1')).toBeVisible();
     await strip.createWindow();
     await expect(strip.tabs).toHaveCount(2);
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 2');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 2');
 
-    // Enter rename mode on "Window 2", clear the field, and blur — no Enter.
-    await strip.getTab('Window 2').dblclick();
+    // Enter rename mode on "Workspace 2", clear the field, and blur — no Enter.
+    await strip.getTab('Workspace 2').dblclick();
     const input = strip.tabList.getByRole('textbox');
     await expect(input).toBeVisible();
     await input.fill('');
     await input.blur();
 
     // Original name persists; no error/alert renders.
-    await expect(strip.getTab('Window 2')).toBeVisible();
+    await expect(strip.getTab('Workspace 2')).toBeVisible();
     await expect(nonToastAlerts(page)).toHaveCount(0);
     await expect(nonWindowDialogs(page)).toHaveCount(0);
 
-    // Renaming "Window 2" to the exact name of "Window 1" is allowed silently.
-    await strip.renameTab('Window 2', 'Window 1');
+    // Renaming "Workspace 2" to the exact name of "Workspace 1" is allowed silently.
+    await strip.renameTab('Workspace 2', 'Workspace 1');
     await expect(strip.tabs).toHaveCount(2);
-    await expect(strip.tabs.filter({ hasText: 'Window 1' })).toHaveCount(2);
+    await expect(strip.tabs.filter({ hasText: 'Workspace 1' })).toHaveCount(2);
     await expect(nonToastAlerts(page)).toHaveCount(0);
     await expect(nonWindowDialogs(page)).toHaveCount(0);
   });
@@ -173,27 +173,27 @@ test.describe('multi-window UX acceptance', () => {
     // would first land on layout.tsx's "Skip to main content" link (and any
     // other page chrome ahead of the strip in DOM order), which isn't what
     // this test is about.
-    await strip.getTab('Window 3').focus();
-    await expect(strip.getTab('Window 3')).toHaveAttribute('tabindex', '0');
+    await strip.getTab('Workspace 3').focus();
+    await expect(strip.getTab('Workspace 3')).toHaveAttribute('tabindex', '0');
     const zeroTabIndexTabs = strip.tabList.locator('[role="tab"][tabindex="0"]');
     await expect(zeroTabIndexTabs).toHaveCount(1);
 
     // ArrowRight moves focus to the next tab and activates it immediately (no extra Enter/click).
     await page.keyboard.press('ArrowRight');
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 1');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
     await expect(strip.tabList.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
 
     // Home jumps to and activates the first tab.
     await page.keyboard.press('Home');
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 1');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
 
     // End jumps to and activates the last tab.
     await page.keyboard.press('End');
-    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Window 3');
+    await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 3');
 
-    // Tabbing again leaves the strip and lands on the "+" (New window) button.
+    // Tabbing again leaves the strip and lands on the "+" (New workspace) button.
     await page.keyboard.press('Tab');
-    await expect(page.getByRole('button', { name: 'New window' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'New workspace' })).toBeFocused();
   });
 
   test('onboarding hint appears once when second window is created and never reappears after dismissal', async ({

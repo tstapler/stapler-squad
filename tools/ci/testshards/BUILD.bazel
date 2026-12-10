@@ -21,12 +21,14 @@ go_test(
     name = "testshards_test",
     srcs = [
         "affected_base_test.go",
+        "budget_marker_test.go",
         "checkout_test.go",
         "pr_shards_test.go",
         "testshards_test.go",
         "workflow_test.go",
     ],
     data = [
+        "//:Makefile",
         "//.github:workflows",
         "//.github:workflows/main-ci.yml",
         "//:go.mod",

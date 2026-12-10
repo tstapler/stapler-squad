@@ -61,6 +61,8 @@ func drillReason(key DrillKey) string {
 		return "verdict class " + strings.TrimPrefix(k, "review.class.")
 	case strings.HasPrefix(k, "stuck."):
 		return "stuck: " + strings.TrimPrefix(k, "stuck.")
+	case strings.HasPrefix(k, DrillExitPrefix):
+		return "session ended: " + strings.TrimPrefix(k, DrillExitPrefix)
 	}
 	return k
 }
@@ -73,6 +75,7 @@ const (
 	familyFunnel
 	familyReview
 	familyStuck
+	familyExits
 	familyUnknown
 )
 
@@ -85,6 +88,8 @@ func familyOf(key DrillKey) drillFamily {
 		return familyReview
 	case strings.HasPrefix(k, "stuck."):
 		return familyStuck
+	case strings.HasPrefix(k, DrillExitPrefix):
+		return familyExits
 	case strings.HasPrefix(k, "rework."), strings.HasPrefix(k, "thrash."), strings.HasPrefix(k, "fpy."),
 		strings.HasPrefix(k, "tiles."), strings.HasPrefix(k, "pr."):
 		return familyEvents
@@ -166,7 +171,7 @@ func (r *run) drillSets(fam drillFamily) (DrillSets, map[drillFamily]error) {
 	}
 	failed := map[drillFamily]error{}
 	builders := map[drillFamily]func(DrillSets) error{
-		familyEvents: r.eventDrill, familyFunnel: r.funnelDrill, familyReview: r.reviewDrill, familyStuck: r.stuckDrill,
+		familyEvents: r.eventDrill, familyFunnel: r.funnelDrill, familyReview: r.reviewDrill, familyStuck: r.stuckDrill, familyExits: r.exitDrill,
 	}
 	for f, build := range builders {
 		if fam != familyUnknown && f != fam {

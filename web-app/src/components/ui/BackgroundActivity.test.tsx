@@ -395,7 +395,7 @@ describe("BackgroundActivity", () => {
     expect(screen.getAllByTestId("background-row")).toHaveLength(120);
     fireEvent.click(screen.getByRole("button", { name: "Show all (480)" }));
     expect(screen.getAllByTestId("background-row")).toHaveLength(500);
-  });
+  }, 30_000); // asserts row counts, not speed; the 5s default only trips when the full suite saturates the CPUs
 
   it("BackgroundActivity_should_toggleDetailsOnRowTextClick_And_neverNavigate", () => {
     const { props } = setup([exceptionRow()]);

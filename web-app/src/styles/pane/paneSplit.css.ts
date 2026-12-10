@@ -122,6 +122,7 @@ export const sessionListScroll = style({
 export const resetLayoutBar = style({
   display: "flex",
   justifyContent: "flex-end",
+  gap: vars.space["1"],
   padding: `2px ${vars.space["1"]}`,
   flexShrink: 0,
   background: "transparent",

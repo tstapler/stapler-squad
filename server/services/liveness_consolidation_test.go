@@ -193,6 +193,13 @@ func TestFindConfirmedLiveInstance_MapMiss_ShadowConfirmsAlive_ReturnsInstance(t
 	assert.True(t, svc.IsSessionLive(uuid), "IsSessionLive must route through the same confirmed-liveness check")
 }
 
+// paneExitRecorder collects exit reasons; KillTmuxPaneOnly fires them synchronously.
+type paneExitRecorder struct{ reasons []string }
+
+func (r *paneExitRecorder) OnLifecycleEvent(_ domain.LifecycleEvent, reason string) {
+	r.reasons = append(r.reasons, reason)
+}
+
 // TestKillTmuxPaneOnly_DeregistersFromPollerOnSuccess is the regression test
 // for a real bug found in code review: findConfirmedLiveInstance's fast path
 // (FindLiveInstance's poller-map hit) trusts poller registration
@@ -231,8 +238,13 @@ func TestKillTmuxPaneOnly_DeregistersFromPollerOnSuccess(t *testing.T) {
 	svc := &SessionService{ReviewQueuePoller: poller}
 
 	require.True(t, svc.IsSessionLive(uuid), "precondition: instance is genuinely alive in tmux and registered in the poller")
+	exits := &paneExitRecorder{}
+	inst.RegisterLifecycleListener(exits)
 
 	require.NoError(t, svc.KillTmuxPaneOnly(context.Background(), uuid))
+
+	assert.Equal(t, []string{domain.ExitReasonPaneKilled}, exits.reasons, "listeners must hear the deliberate kill, and only that")
+	assert.Equal(t, domain.Stopped, inst.GetLifecycleStatus())
 
 	assert.False(t, svc.IsSessionLive(uuid),
 		"after a successful kill, the poller-registered instance must no longer report live — otherwise every later confirmed-liveness check (spawnSessionAfterGates' 8b2) keeps seeing a genuinely-dead session as live forever")

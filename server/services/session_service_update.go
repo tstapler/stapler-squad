@@ -111,6 +111,7 @@ func (s *SessionService) applyStatusTransition(msg *sessionv1.UpdateSessionReque
 		if err := stop(); err != nil {
 			return false, classifyStopErr(err, "stop")
 		}
+		s.recordUserStop(instance.UUID)
 		return true, nil
 	case targetStatus == domain.Paused && instance.Status != domain.Paused:
 		if err := s.RefuseIfWorktreeSharedWithOtherLiveSession(instance); err != nil {

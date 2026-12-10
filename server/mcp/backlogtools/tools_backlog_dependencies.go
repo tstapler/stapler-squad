@@ -57,9 +57,11 @@ func requireUUIDArg(args map[string]any, name string) (string, *mcpgo.CallToolRe
 
 // dependencyOp describes one edge-mutating tool so add/remove share a handler.
 type dependencyOp struct {
-	tool  string
-	verb  string
-	apply func(backlogdto.BacklogItemDependencyEdge) error
+	tool string
+	verb string
+	// refuse, when set, denies the edge change before it is applied.
+	refuse func(backlogdto.BacklogItemDependencyEdge) *mcpgo.CallToolResult
+	apply  func(backlogdto.BacklogItemDependencyEdge) error
 }
 
 func (h *backlogHandlers) addBacklogItemDependency(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -80,6 +82,9 @@ func (h *backlogHandlers) removeBacklogItemDependency(ctx context.Context, req m
 	return h.mutateDependency(ctx, req, dependencyOp{
 		tool: "remove_backlog_item_dependency",
 		verb: "Removed (or already absent)",
+		refuse: func(e backlogdto.BacklogItemDependencyEdge) *mcpgo.CallToolResult {
+			return h.refuseUnblocking(ctx, e.BlockedID)
+		},
 		apply: func(e backlogdto.BacklogItemDependencyEdge) error {
 			_, err := h.backlogSvc.RemoveBacklogItemDependency(ctx, connect.NewRequest(&sessionv1.RemoveBacklogItemDependencyRequest{
 				BlockerItemId: e.BlockerID,
@@ -106,7 +111,13 @@ func (h *backlogHandlers) mutateDependency(_ context.Context, req mcpgo.CallTool
 	if bad != nil {
 		return bad, nil
 	}
-	if err := op.apply(backlogdto.BacklogItemDependencyEdge{BlockerID: blocker, BlockedID: blocked}); err != nil {
+	edge := backlogdto.BacklogItemDependencyEdge{BlockerID: blocker, BlockedID: blocked}
+	if op.refuse != nil {
+		if errRes := op.refuse(edge); errRes != nil {
+			return errRes, nil
+		}
+	}
+	if err := op.apply(edge); err != nil {
 		return connectErrResult(op.tool, err), nil
 	}
 	return mcpgo.NewToolResultText(fmt.Sprintf("%s dependency: %s is blocked by %s.", op.verb, blocked, blocker)), nil
@@ -127,6 +138,9 @@ func (h *backlogHandlers) createEpicIntegrationChild(ctx context.Context, req mc
 	epicID, bad := requireUUIDArg(args, "epic_item_id")
 	if bad != nil {
 		return bad, nil
+	}
+	if errRes := h.requireEpicPlannerIfEpic(ctx, epicID); errRes != nil {
+		return errRes, nil
 	}
 	raw, _ := args["sibling_item_ids"].([]any)
 	siblings := make([]string, 0, len(raw))
@@ -171,6 +185,10 @@ func (h *backlogHandlers) triggerTriage(ctx context.Context, req mcpgo.CallToolR
 	itemID, bad := requireUUIDArg(args, "item_id")
 	if bad != nil {
 		return bad, nil
+	}
+	// The platform re-plans an epic on its own triggers; asking for one is the owner's call.
+	if errRes := h.refuseOnEpic(ctx, itemID, mcpkit.ErrResult(mcpkit.ErrPermissionDenied, "agents cannot re-plan an epic", "The owner can run its triage in the web UI.")); errRes != nil {
+		return errRes, nil
 	}
 	feedback, _ := args["feedback"].(string)
 	if _, err := h.backlogSvc.TriggerTriage(ctx, connect.NewRequest(&sessionv1.TriggerTriageRequest{

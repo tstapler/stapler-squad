@@ -123,7 +123,7 @@ describe("AccessibleView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(screen.getAllByTestId("accessible-view-line")).toHaveLength(500);
     expect(screen.getByTestId("accessible-view-label").textContent).toBe("Lines 501-1000 of 20000");
-  });
+  }, 30_000); // asserts DOM bounds, not speed; the default 5s timeout only trips when the full suite saturates the CPUs
 });
 
 describe("AccessibleView over a windowed buffer", () => {

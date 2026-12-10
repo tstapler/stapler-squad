@@ -5,16 +5,23 @@ package devtools
 
 import (
 	"net/http"
+
+	"github.com/tstapler/stapler-squad/session/cdp"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // CDPRetryHandler serves manual retry requests for Browser Passthrough (CDP).
 type CDPRetryHandler struct {
-	finder InstanceFinder
+	finder    InstanceFinder
+	managerOf func(*instance.Instance) cdp.CDPStreamManager
 }
 
 // NewCDPRetryHandler creates a handler backed by the given InstanceFinder.
 func NewCDPRetryHandler(finder InstanceFinder) *CDPRetryHandler {
-	return &CDPRetryHandler{finder: finder}
+	return &CDPRetryHandler{
+		finder:    finder,
+		managerOf: func(i *instance.Instance) cdp.CDPStreamManager { return i.Display().CDPManager() },
+	}
 }
 
 // +http: POST /api/sessions/{id}/cdp-retry browser:cdp-retry
@@ -24,7 +31,7 @@ func (h *CDPRetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "session not found")
 		return
 	}
-	m := inst.Display().CDPManager()
+	m := h.managerOf(inst)
 	if m == nil || m.Port() == 0 {
 		writeJSONError(w, http.StatusServiceUnavailable, "CDP not running for this session")
 		return

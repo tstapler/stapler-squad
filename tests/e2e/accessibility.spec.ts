@@ -1244,14 +1244,14 @@ test.describe('Accessibility — multi-window (WCAG 2.1 AA)', () => {
 
     // Narrow below the isMobile threshold (600px) so MobilePaneTabStrip
     // (a "Switch pane" button that opens a pane list sheet) mounts alongside
-    // WindowTabStrip's always-rendered "Window switcher".
+    // WindowTabStrip's always-rendered "Workspace switcher".
     await page.setViewportSize({ width: 390, height: 844 });
 
-    const windowTablist = page.getByRole('tablist', { name: 'Window switcher' });
+    const windowTablist = page.getByRole('tablist', { name: 'Workspace switcher' });
     const paneSwitcher = page.getByRole('button', { name: /^Switch pane/ });
     await expect(windowTablist).toBeVisible();
     await expect(paneSwitcher).toBeVisible();
-    expect(await windowTablist.getAttribute('aria-label')).toBe('Window switcher');
+    expect(await windowTablist.getAttribute('aria-label')).toBe('Workspace switcher');
 
     const results = await new AxeBuilder({ page })
       .exclude('pre, [class*="terminal"], [class*="Terminal"]')
@@ -1291,10 +1291,10 @@ test.describe('Accessibility — multi-window (WCAG 2.1 AA)', () => {
     await page.goto(BASE_URL, { waitUntil: 'load' });
     const strip = new WindowTabStripPage(page);
     await strip.waitForLoaded();
-    await strip.createWindow(); // Window 2 becomes active; Window 1 stays inactive
+    await strip.createWindow(); // Workspace 2 becomes active; Workspace 1 stays inactive
 
     const activeTab = strip.getActiveTab();
-    const inactiveTab = strip.getTab('Window 1');
+    const inactiveTab = strip.getTab('Workspace 1');
     await expect(activeTab).toHaveAttribute('aria-selected', 'true');
     await expect(inactiveTab).toHaveAttribute('aria-selected', 'false');
 
@@ -1318,7 +1318,7 @@ test.describe('Accessibility — multi-window (WCAG 2.1 AA)', () => {
     // Both states are rendered simultaneously in the strip (one active tab,
     // one inactive), so a single scoped scan covers active + inactive contrast.
     const results = await new AxeBuilder({ page })
-      .include('[role="tablist"][aria-label="Window switcher"]')
+      .include('[role="tablist"][aria-label="Workspace switcher"]')
       .withRules(['color-contrast'])
       .analyze();
     expect(results.violations).toHaveLength(0);
@@ -1332,7 +1332,7 @@ test.describe('Accessibility — multi-window (WCAG 2.1 AA)', () => {
     await strip.createWindow(); // 3 windows: "×" close buttons render for every tab
 
     // page.accessibility was removed in Playwright 1.5x; ariaSnapshot() yields
-    // YAML lines like `- tab "Window 1"` / `- button "Close Window 1"`.
+    // YAML lines like `- tab "Workspace 1"` / `- button "Close Workspace 1"`.
     const yaml = await strip.tabList.ariaSnapshot();
     const names = [...yaml.matchAll(/^\s*- (?:tab|button|textbox) "((?:[^"\\]|\\.)*)"/gm)].map((m) => m[1]);
 

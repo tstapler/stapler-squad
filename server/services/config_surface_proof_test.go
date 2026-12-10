@@ -187,6 +187,10 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_UpdateTransitionGate_KindConfigAndOrder_ChangeHandlerAnswer",
 		entrypoint: "BacklogService.UpdateTransitionGate",
 	},
+	"flag:epic_items_enabled": {
+		testName:   "TestConfigSurfaceProof_EpicItems_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
 	"flag:epic_integration_child_enabled": {
 		testName:   "TestConfigSurfaceProof_EpicIntegrationChild_ChangesReader",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",

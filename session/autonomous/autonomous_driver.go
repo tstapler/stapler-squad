@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/claudectl"
 	"github.com/tstapler/stapler-squad/session/detection"
@@ -158,6 +159,11 @@ type AutonomousDriver struct {
 	captureTimeout   time.Duration
 	turnLeaseWait    time.Duration
 	rateLimitWaitMax time.Duration
+	// loopThresholds and toolUses configure the stuck-loop detector (loop_guard.go);
+	// zero/nil fall back to config defaults and the conversation file.
+	loopThresholds config.LoopThresholds
+	toolUses       ToolUseSource
+	loopFilePath   string // resolved conversation file, cached after the first walk
 }
 
 // previewPane returns the current pane content, preferring d.previewer when
@@ -424,6 +430,7 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 	// constructs a fresh *AutonomousDriver per Start(), so no cross-restart
 	// persistence is needed and a local avoids any d.mu entanglement.
 	var lastSentNudge lastNudge
+	var loops loopWindow
 
 	for turnCount := 0; turnCount < d.maxTurns; turnCount++ {
 		if ctx.Err() != nil {
@@ -435,6 +442,20 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 		if err := d.waitForRateLimitClear(ctx); err != nil {
 			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, domain.StopReasonRateLimitExhausted), Reason: err.Error(), Turns: turnCount + 1}
 			break
+		}
+
+		switch verdict, pattern := d.checkLoop(ctx, &loops); verdict {
+		case loopPark:
+			d.finish(sessionName, d.stopReasonFor(ctx, domain.StopReasonLoopDetected), AutonomousDriverOutcome{
+				Reason: "repeated " + pattern + " after changed-approach steer",
+				Turns:  turnCount + 1,
+			})
+			return
+		case loopSteered:
+			turnCtx, turnCancel := context.WithTimeout(ctx, 5*time.Minute)
+			waitForIdle(turnCtx, statusCh, d.controller, d.idleSettleWindow, d.idleSettlePollInterval)
+			turnCancel()
+			continue
 		}
 
 		tail, _ := d.previewPane()

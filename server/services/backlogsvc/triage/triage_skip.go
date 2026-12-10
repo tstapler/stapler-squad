@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 )
 
 const triageGateNoteAuthor = "Triage gate"
@@ -74,6 +75,9 @@ func itemTriageInputHash(item *backlogdto.BacklogItemData) string {
 // NewItemTriageSkipReason returns why a freshly created item needs no triage call ("" = run):
 // it already carries acceptance criteria or an approved plan.
 func NewItemTriageSkipReason(item *backlogdto.BacklogItemData) string {
+	if item.ItemType == epicplan.ItemTypeEpic {
+		return "" // an epic always runs its planner, whatever criteria it already carries
+	}
 	if criteria, _ := item.AcceptanceCriteria.Parse(); len(criteria) > 0 {
 		return "item already has acceptance criteria"
 	}
@@ -86,6 +90,9 @@ func NewItemTriageSkipReason(item *backlogdto.BacklogItemData) string {
 // UnchangedRetriageSkipReason returns why re-triaging is pointless ("" = run): the last
 // completed triage result was produced from input identical to the item's current content.
 func UnchangedRetriageSkipReason(item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) string {
+	if item.ItemType == epicplan.ItemTypeEpic && item.PlanValidatedVersion != item.PlanVersion {
+		return "" // a re-plan changes nothing in the item's text but still needs its planner run
+	}
 	prior, ok := findPriorTriageResult(sessions)
 	if !ok || prior.InputHash == "" || prior.InputHash != itemTriageInputHash(item) {
 		return ""

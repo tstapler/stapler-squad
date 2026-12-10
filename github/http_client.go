@@ -50,7 +50,7 @@ const githubPriorityAdmissionFlagName = "github:priority-admission-control"
 // into ghHTTPClient's Transport literal, so SetGHHTTPBaseTransportForTest can
 // swap it for a test-supplied http.RoundTripper while the telemetry and
 // rate-limit layers above it keep running unchanged.
-var ghInnerTransport = &rateLimitTransport{next: defaultBaseTransport()}
+var ghInnerTransport = &rateLimitTransport{next: &ghCLIRoundTripper{next: defaultBaseTransport()}}
 
 var ghHTTPClient = &http.Client{
 	Timeout: 30 * time.Second,
@@ -85,7 +85,7 @@ func (t *rateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// token was rate limited. A caller retrying (e.g. report_duplicate's
 	// GitHub verification, manually re-invoked by an agent) just re-drew an
 	// identical 403 every time instead of getting an actionable resume time.
-	if limited, until := DefaultRateLimiter.IsLimited(); limited {
+	if limited, until := DefaultRateLimiter.IsLimitedFor(req.URL.Host, ResourceForRequest(req)); limited {
 		return nil, fmt.Errorf("github: rate limited until %s, skipping request to avoid another guaranteed failure", until.Format(time.RFC3339))
 	}
 
@@ -252,7 +252,7 @@ func getGHToken(_ context.Context) string {
 		}
 	}
 	tokVal, _, _ := ghTokenSF.Do("keychain-token", func() (any, error) {
-		return GetKeychainToken(), nil
+		return rawKeychainToken(), nil
 	})
 	tok := tokVal.(string)
 	if tok != "" {
@@ -287,7 +287,7 @@ func getGHTokenForAccount(ctx context.Context, account AccountRef) string {
 	if account.Username != "" {
 		return GetKeychainTokenForAccount(account.Host, account.Username)
 	}
-	return GetKeychainTokenForHost(account.Host)
+	return rawKeychainTokenForHost(account.Host)
 }
 
 // newGHRequestForHostWithToken creates a GET request to host's REST API
@@ -434,18 +434,24 @@ func classifyGHResponse(resp *http.Response, notFoundMsg string, sentinels bool)
 	case http.StatusUnauthorized:
 		body, _ := io.ReadAll(resp.Body)
 		if sentinels {
-			return fmt.Errorf("%w: unauthorized (401): %s", ErrGitHubAccessDenied, strings.TrimSpace(string(body)))
+			return fmt.Errorf("%w: unauthorized (401): %s", ErrGitHubAccessDenied, redactedSnippet(body, 300))
 		}
-		return fmt.Errorf("GitHub API: unauthorized (401): %s", strings.TrimSpace(string(body)))
+		return fmt.Errorf("GitHub API: unauthorized (401): %s", redactedSnippet(body, 300))
 	case http.StatusNotFound:
 		if notFoundMsg != "" {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			return fmt.Errorf("%w: %s", ErrGitHubRefNotFound, notFoundMsg)
 		}
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("GitHub API: unexpected status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("GitHub API: unexpected status %d: %s", resp.StatusCode, redactedSnippet(body, 300))
 	case http.StatusForbidden:
 		if resp.Header.Get("Retry-After") != "" {
+			// A gateway (e.g. Varnish) in front of GHES also sends Retry-After on a
+			// 403 HTML block page; that is not GitHub's secondary rate limit.
+			if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				return fmt.Errorf("GitHub API: blocked by gateway (403, %s) — token likely missing or invalid", resp.Header.Get("Server"))
+			}
 			_, _ = io.Copy(io.Discard, resp.Body)
 			return rateLimitResponse("GitHub API: secondary rate limit (403)")
 		}
@@ -455,14 +461,14 @@ func classifyGHResponse(resp *http.Response, notFoundMsg string, sentinels bool)
 		}
 		body, _ := io.ReadAll(resp.Body)
 		if sentinels {
-			return fmt.Errorf("%w: forbidden (403): %s", ErrGitHubAccessDenied, strings.TrimSpace(string(body)))
+			return fmt.Errorf("%w: forbidden (403): %s", ErrGitHubAccessDenied, redactedSnippet(body, 300))
 		}
-		return fmt.Errorf("GitHub API: forbidden (403): %s", strings.TrimSpace(string(body)))
+		return fmt.Errorf("GitHub API: forbidden (403): %s", redactedSnippet(body, 300))
 	case http.StatusTooManyRequests:
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return rateLimitResponse("GitHub API: rate limited (429)")
 	default:
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("GitHub API: unexpected status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("GitHub API: unexpected status %d: %s", resp.StatusCode, redactedSnippet(body, 300))
 	}
 }

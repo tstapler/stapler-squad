@@ -1388,6 +1388,21 @@ func (s *Storage) ListStuckStatesForItem(ctx context.Context, itemID string) ([]
 	return s.Repo.ListStuckStatesForItem(ctx, itemID)
 }
 
+// UnresolvedStuckState returns itemID's unresolved row for reason, snoozed ones
+// included, unlike FindOpenStuckStates.
+func (s *Storage) UnresolvedStuckState(ctx context.Context, itemID string, reason domain.StuckReason) (backlogdto.StuckStateHistoryData, bool, error) {
+	rows, err := s.Repo.ListStuckStatesForItem(ctx, itemID)
+	if err != nil {
+		return backlogdto.StuckStateHistoryData{}, false, err
+	}
+	for _, row := range rows {
+		if row.Reason == reason && row.ResolvedAt == nil {
+			return row, true, nil
+		}
+	}
+	return backlogdto.StuckStateHistoryData{}, false, nil
+}
+
 // HasOpenStuckReason reports whether itemID has an open (unresolved,
 // un-snoozed) stuck row for reason.
 func (s *Storage) HasOpenStuckReason(ctx context.Context, itemID string, reason domain.StuckReason) (bool, error) {
@@ -1629,6 +1644,12 @@ func (s *Storage) UpdateItemSessionVerificationNotes(ctx context.Context, id str
 // UpdateItemSessionStarted records the start time for an ItemSession.
 func (s *Storage) UpdateItemSessionStarted(ctx context.Context, id string, startedAt time.Time) error {
 	return s.Repo.UpdateItemSessionStarted(ctx, id, startedAt)
+}
+
+// ReopenItemSessionAfterRelaunch clears an ItemSession's exit record after its
+// process was relaunched. See the EntRepository method.
+func (s *Storage) ReopenItemSessionAfterRelaunch(ctx context.Context, id string, relaunchedAt time.Time) error {
+	return s.Repo.ReopenItemSessionAfterRelaunch(ctx, id, relaunchedAt)
 }
 
 // SetItemSessionBaseCommit records the pre-work base commit SHA on an ItemSession.

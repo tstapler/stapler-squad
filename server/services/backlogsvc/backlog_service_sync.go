@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
@@ -58,6 +59,10 @@ func (s *BacklogService) AttachSessionToItem(
 		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get backlog item: %w", err))
 	}
+	if item.ItemType == epicplan.ItemTypeEpic {
+		return nil, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("item %s is an epic: no session can be attached to it", item.ID))
+	}
 
 	if item.Status != string(domain.BacklogStatusIdea) &&
 		item.Status != string(domain.BacklogStatusReady) &&
@@ -66,6 +71,13 @@ func (s *BacklogService) AttachSessionToItem(
 			fmt.Errorf("item must be in %q, %q, or %q status to attach a session, got %q",
 				domain.BacklogStatusIdea, domain.BacklogStatusReady, domain.BacklogStatusInProgress, item.Status))
 	}
+	// Attaching starts work on the item, so an epic child meets the same holds as a spawn, under
+	// the spawn lock until its status is written.
+	unlockStart, holdErr := s.LockEpicChildStart(ctx, item)
+	if holdErr != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, holdErr)
+	}
+	defer unlockStart()
 
 	// 3. Reject attaching a session whose working directory is the item's own
 	// shared repo checkout rather than a dedicated worktree/directory. Unlike

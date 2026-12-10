@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 )
 
 // GuidanceRequestResult is the JSON shape returned by
@@ -173,6 +175,12 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 	if errRes := h.applyGuidanceRequestScopeFields(ctx, args, callerUUID, &in); errRes != nil {
 		return errRes, nil
 	}
+	if in.ItemID != nil && isEscalationText(questionText, payload) {
+		reserved := mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("question_text must not start with %q", epicplan.EscalationPrefix), "That prefix is reserved for the platform's own escalations on an epic.")
+		if errRes := h.refuseOnEpic(ctx, in.ItemID.String(), reserved); errRes != nil {
+			return errRes, nil
+		}
+	}
 
 	var data *domain.GuidanceRequestData
 	if payload.IsZero() {
@@ -187,7 +195,30 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 		}
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create guidance request: %v", err), ""), nil
 	}
+	if ambiguous, _ := args["criteria_ambiguity"].(bool); ambiguous {
+		h.routeEpicChildQuestion(ctx, data)
+	}
 	return mcpkit.OkResult(guidanceRequestToResult(data)), nil
+}
+
+func isEscalationText(questionText string, payload domain.QuestionPayload) bool {
+	if questionText == "" && !payload.IsZero() {
+		questionText = payload.Questions()[0].Text
+	}
+	return strings.HasPrefix(strings.TrimSpace(questionText), strings.TrimSpace(epicplan.EscalationPrefix))
+}
+
+// routeEpicChildQuestion tells the epic that an epic child's session cannot tell what "done"
+// means: the first such question re-plans the epic, a further one escalates to the owner.
+func (h *backlogHandlers) routeEpicChildQuestion(ctx context.Context, data *domain.GuidanceRequestData) {
+	if h.backlogSvc == nil || h.storage == nil || data == nil || data.ItemID == nil {
+		return
+	}
+	item, err := h.storage.GetBacklogItem(ctx, data.ItemID.String())
+	if err != nil || item.ParentID == "" {
+		return
+	}
+	h.backlogSvc.OnChildCriteriaAmbiguous(ctx, item, data.ID, data.QuestionText)
 }
 
 // createStructuredGuidanceRequest stores in with its validated payload through
@@ -262,6 +293,9 @@ func registerGuidanceTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 			mcpgo.WithArray("options",
 				mcpgo.Description("Choice strings; only meaningful when question_type=multiple-choice."),
 				mcpgo.Items(map[string]any{"type": "string"}),
+			),
+			mcpgo.WithBoolean("criteria_ambiguity",
+				mcpgo.Description("Epic child only: set true when you cannot tell what \"done\" means from the item's acceptance criteria. The epic is re-planned once, then the owner is asked."),
 			),
 		),
 		h.createGuidanceRequest,

@@ -414,6 +414,7 @@ go_test(
         "//session/domain/backlogdto:go_sources",
         "//session/driver:go_sources",
         "//session/driverrun:go_sources",
+        "//session/epicplan:go_sources",
         "//session/external:go_sources",
         "//session/flow:go_sources",
         "//session/flowstore:go_sources",

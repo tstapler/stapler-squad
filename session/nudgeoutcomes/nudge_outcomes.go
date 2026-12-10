@@ -33,6 +33,9 @@ const (
 	NudgeKindStall NudgeKind = "stall"
 	// NudgeKindDiagnose is the diagnose_nudge_session MCP tool.
 	NudgeKindDiagnose NudgeKind = "diagnose"
+	// NudgeKindLoop is the stuck-loop detector's changed-approach steer and its
+	// park step.
+	NudgeKindLoop NudgeKind = "loop"
 )
 
 // NudgeOutcomeLabel is the bounded outcome vocabulary of the counter.

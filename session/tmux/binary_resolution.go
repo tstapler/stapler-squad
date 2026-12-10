@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/shirou/gopsutil/v4/process"
@@ -120,10 +121,19 @@ func findServerBinaryForSocket(socket string) (string, bool) {
 		return "", false
 	}
 	exePath, err := proc.Exe()
-	if err != nil || filepath.Base(exePath) != "tmux" {
+	if err != nil || !isTmuxExecutableName(filepath.Base(exePath)) {
 		return "", false
 	}
 	return exePath, true
+}
+
+// isTmuxExecutableName reports whether an executable's basename is a tmux
+// binary: plain "tmux", or the content-addressed "tmux-<hash>" that
+// extractBinary writes (binary_extract.go). Matching only "tmux" made every
+// server this process started from an embedded build unresolvable, so a
+// --tmux-keep-server server from an older embed was never matched.
+func isTmuxExecutableName(base string) bool {
+	return base == "tmux" || strings.HasPrefix(base, "tmux-")
 }
 
 // tmuxSocketFilePath reproduces tmux's own default socket-path convention
