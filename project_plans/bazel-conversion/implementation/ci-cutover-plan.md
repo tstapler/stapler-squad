@@ -307,6 +307,7 @@ Verify:
 Checks before/after: Code 22 -> 12 by the counter method (bazel, pr-guards, autofix, gates, e2e, goreleaser, ghostty-wasm, css-differential, website-ci, bazel-cache-proxy-trial x3). build.yml's 9 PR jobs and ux-analysis drop out. Typical Go PR 5 (+goreleaser on go.mod); web-only PR 4; docs-only PR 2 (bazel, pr-guards). Overall 31 -> 12 worst case, 5 typical, 2 docs-only (from 5).
 
 Prerequisites:
+- Done: the `e2e` job fails on any test that still fails after retries and the baseline skip (`assert-e2e-report.mjs --fail-on-unexpected`), so the Axe spec can fail it. Before it blocks, check its flake rate over the advisory runs.
 - S4b, S6, S7, S8a merged. S8b green (or the owner explicitly accepts a red nightly).
 - S8a dry-run evidence for both modes is attached. If the dry run shows the host-install Playwright renders differ, the docker variant is in place.
 - Owner confirms the coverage trade: a mode-all PR runs targeted specs plus a rotating fifth (about 20% of 206 specs / 21,200 spec-seconds) instead of 100%, and regressions in the other four fifths are found on the next global-input PR, main push or nightly.

@@ -8,11 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services"
 )
@@ -49,7 +49,9 @@ func TestMCPHandshakeSubprocess(t *testing.T) {
 	binaryPath := t.TempDir() + "/stapler-squad-test"
 	// -s -w drops symbol/DWARF tables: linking the ~175MB default binary dominates this
 	// test (~20s of its ~23s); the handshake needs neither, and stripping cuts the build to ~6s.
-	build := exec.Command("go", "build", "-ldflags=-s -w", "-o", binaryPath, ".")
+	buildCtx, buildCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer buildCancel()
+	build := safeexec.CommandContext(buildCtx, "go", "build", "-ldflags=-s -w", "-o", binaryPath, ".")
 	build.Dir = "../.."
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build failed: %v\n%s", err, out)
@@ -69,7 +71,7 @@ func TestMCPHandshakeSubprocess(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, binaryPath, "--mcp")
+	cmd := safeexec.CommandContext(ctx, binaryPath, "--mcp")
 	cmd.Env = append(os.Environ(), fmt.Sprintf("STAPLER_SQUAD_TEST_DIR=%s", testDir))
 	stdin, _ := cmd.StdinPipe()
 	stdout, _ := cmd.StdoutPipe()
