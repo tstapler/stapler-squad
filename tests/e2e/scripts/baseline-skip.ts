@@ -22,15 +22,20 @@ export interface BaselineMeta {
   capturedAt?: string;
 }
 
+/** Specs declaring `test.describe.configure({ mode: "serial" })`: a failed test makes Playwright skip the rest. */
+export const SERIAL_SPECS: ReadonlySet<string> = new Set(["remote-workspaces.spec.ts"]);
+
 /**
- * Rows the PR run skips: class "fail", minus spec files in `keep` (the PR's own changed specs). A "skipped" row in a
- * spec that also has a "fail" row for the same project is a serial follower (the baseline skipped it because its
- * predecessor failed), so it goes too: run alone it would fail for lack of its predecessor's setup.
+ * Rows the PR run skips: class "fail", minus spec files in `keep` (the PR's own changed specs). In a serial spec the
+ * baseline records the followers of a failing test as "skipped"; run alone they would fail for lack of their
+ * predecessor's setup, so they go too.
  */
 export function failRows(rows: BaselineRow[], keep: ReadonlySet<string> = new Set()): BaselineRow[] {
   const failing = new Set(rows.filter((r) => r.class === "fail").map((r) => `${r.project}|${r.spec}`));
   return rows.filter(
-    (r) => !keep.has(r.spec) && (r.class === "fail" || (r.class === "skipped" && failing.has(`${r.project}|${r.spec}`))),
+    (r) =>
+      !keep.has(r.spec) &&
+      (r.class === "fail" || (r.class === "skipped" && SERIAL_SPECS.has(r.spec) && failing.has(`${r.project}|${r.spec}`))),
   );
 }
 
