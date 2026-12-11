@@ -237,7 +237,7 @@ var fixtureDAG = gitoracle.Fixture{Name: "random-dag", Build: func(g gitoracle.G
 			}
 		}
 		date := fmt.Sprintf("2020-01-%02dT%02d:00:00Z", 1+rng.Intn(27), rng.Intn(24))
-		cmd := exec.Command("git", args...)
+		cmd := exec.Command("git", args...) //nolint:norawexec test helper runs real git to completion; no long-running child to reap
 		cmd.Dir = root
 		cmd.Env = append(gitoracle.Env(g.Home), "GIT_COMMITTER_DATE="+date, "GIT_AUTHOR_DATE="+date)
 		out, err := cmd.Output()

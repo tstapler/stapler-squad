@@ -26,7 +26,7 @@ func cleanEnv(home string, extra ...string) []string {
 // gitRun runs real git in dir with env and returns stdout, stderr and the exit error.
 func gitRun(t testing.TB, dir string, env []string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", args...) //nolint:norawexec test helper runs real git to completion; no long-running child to reap
 	cmd.Dir, cmd.Env = dir, env
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se

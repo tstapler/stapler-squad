@@ -156,7 +156,7 @@ jobs:
     name: bazel (non-blocking)
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 120  # room for the advisory coverage steps; set from measured p95 in S4b
+    timeout-minutes: 180  # above the sum of the step budgets; room for the advisory coverage steps; set from measured p95 in S4b
     permissions:
       contents: read
       pull-requests: read  # the scope step lists the PR's files
@@ -278,7 +278,7 @@ jobs:
           bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" | tee affected.txt
           echo "affected selection: $(grep -c '^//' affected.txt || true) target(s), see affected.txt"
 
-      # Cutover S4a: Bazel equivalents of coverage that only the legacy jobs have. Advisory while measured
+      # Cutover S4a: Bazel-job equivalents of coverage that only the legacy jobs have. Advisory while measured
       # (outcomes are summarised below); S4b makes each one blocking or drops it.
       - name: Options for the advisory steps
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
@@ -289,20 +289,46 @@ jobs:
           test --test_env=HOME=$RUNNER_TEMP/home --sandbox_writable_path=$RUNNER_TEMP/home --test_env=GO_TEST_WRAP_TESTV=1
           EOF
 
-      - name: Tagged guard suites (advisory)
-        id: guards
-        env:
-          BAZEL_HUMAN: '1'  # tools/bazel otherwise treats CI as an agent and detaches after 600s
+      # Some tests call the go tool on the module, which the Bazel sandbox does not have, so they run natively
+      # against Bazel-generated code (the web UI embed only needs to exist).
+      - name: Generate code for the native tests (advisory)
+        id: gen
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true
-        timeout-minutes: 22
+        timeout-minutes: 10
+        run: |
+          bazel run //:sync-gen
+          mkdir -p server/web/dist
+          [ -f server/web/dist/index.html ] || echo stub > server/web/dist/index.html
+
+      - name: Delivery guards (advisory)
+        id: guards
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 12
         shell: bash
         run: |
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
-          timeout --signal=INT --kill-after=1m 20m bash -eo pipefail -c '
-          make test-delivery-guards test-oracle BUILD_SYSTEM=bazel' || rc=$?
-          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: tagged guard suites exceeded 20m"
+          timeout --signal=INT --kill-after=1m 10m bash -eo pipefail -c '
+          make test-delivery-guards-run
+          ' || rc=$?
+          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: delivery guards exceeded 10m"
+          exit "$rc"
+
+      - name: Git oracle (advisory)
+        id: oracle
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 14
+        shell: bash
+        run: |
+          rc=0
+          # shellcheck disable=SC2016  # the quoted script expands in the inner bash
+          timeout --signal=INT --kill-after=1m 12m bash -eo pipefail -c '
+          make test-oracle BUILD_SYSTEM=bazel
+          ' || rc=$?
+          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: git oracle exceeded 12m"
           exit "$rc"
 
       - name: Race on affected targets (advisory)
@@ -310,17 +336,23 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.scope.outputs.code == 'true' }}
         continue-on-error: true
         timeout-minutes: 27
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
           timeout --signal=INT --kill-after=1m 25m bash -eo pipefail -c '
-          mapfile -t sel < <(grep "^//" affected.txt || true)
+          bazel build //tools/ci/affected-targets
+          bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" > affected-race.txt
+          mapfile -t sel < <(grep "^//" affected-race.txt || true)
           [ "${#sel[@]}" -gt 0 ] || { echo "nothing affected"; exit 0; }
+          echo "racing ${#sel[@]} target(s)"
           rc=0
           bazel test --config=race --build_tests_only --keep_going --test_arg=-test.short "${sel[@]}" || rc=$?
-          [ "$rc" -eq 4 ] && { echo "no test targets in the selection"; exit 0; }
-          exit "$rc"' || rc=$?
+          [ "$rc" -ne 4 ] || { echo "no test targets in the selection"; rc=0; }
+          exit "$rc"
+          ' || rc=$?
           [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: affected race exceeded 25m"
           exit "$rc"
 
@@ -328,15 +360,20 @@ jobs:
         id: mcp
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true
-        timeout-minutes: 22
+        timeout-minutes: 27
         shell: bash
         run: |
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
-          timeout --signal=INT --kill-after=1m 20m bash -eo pipefail -c '
-          bazel test --config=integration --config=race --test_output=summary //server/mcp/...
-          bazel test --config=integration //server/services/...' || rc=$?
-          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: MCP integration exceeded 20m"
+          timeout --signal=INT --kill-after=1m 25m bash -eo pipefail -c '
+          rc=0
+          bazel test --config=integration --config=race --test_arg=-test.skip=TestMCPHandshakeSubprocess //server/mcp/... || rc=1
+          go test -tags integration -count=1 -v -run "^TestMCPHandshakeSubprocess$" ./server/mcp | tee mcp-handshake.log || rc=1
+          grep -q -- "--- PASS: TestMCPHandshakeSubprocess" mcp-handshake.log || rc=1
+          bazel test --config=integration //server/services/... || rc=1
+          exit "$rc"
+          ' || rc=$?
+          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: MCP integration exceeded 25m"
           exit "$rc"
 
       - name: Scanner tests (advisory)
@@ -349,7 +386,8 @@ jobs:
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
           timeout --signal=INT --kill-after=1m 5m bash -eo pipefail -c '
-          cd tools/scanner && go test ./...' || rc=$?
+          cd tools/scanner && go test ./...
+          ' || rc=$?
           [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: scanner tests exceeded 5m"
           exit "$rc"
 
@@ -365,7 +403,8 @@ jobs:
           timeout --signal=INT --kill-after=1m 10m bash -eo pipefail -c '
           bazel build //:stapler-squad
           HOME="$RUNNER_TEMP/home" bazel-bin/stapler-squad version
-          HOME="$RUNNER_TEMP/home" bazel-bin/stapler-squad list' || rc=$?
+          HOME="$RUNNER_TEMP/home" bazel-bin/stapler-squad list
+          ' || rc=$?
           [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: release smoke exceeded 10m"
           exit "$rc"
 
@@ -373,12 +412,13 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         env:
           GUARDS: ${{ steps.guards.outcome }}
+          ORACLE: ${{ steps.oracle.outcome }}
           RACE: ${{ steps.race.outcome }}
           MCP: ${{ steps.mcp.outcome }}
           SCANNER: ${{ steps.scanner.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
-          echo "advisory: guards=$GUARDS race=$RACE mcp=$MCP scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "advisory: guards=$GUARDS oracle=$ORACLE race=$RACE mcp=$MCP scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # A hint for whoever reads a red run; deliberately no automatic retry, which would hide real failures.
       - name: Failure signature
