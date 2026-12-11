@@ -18,6 +18,8 @@ on:
       - 'Formula/**'
       - 'tools/bzl/checkformula/**'
       - '.github/workflows/goreleaser-check.yml'
+      - 'scripts/goreleaser-go-tool.sh'
+      - 'scripts/otel-auto-build.sh'
       - '**.go'
       - 'go.mod'
       - 'go.sum'
@@ -28,6 +30,8 @@ on:
       - 'Formula/**'
       - 'tools/bzl/checkformula/**'
       - '.github/workflows/goreleaser-check.yml'
+      - 'scripts/goreleaser-go-tool.sh'
+      - 'scripts/otel-auto-build.sh'
       - '**.go'
       - 'go.mod'
       - 'go.sum'
@@ -155,7 +159,22 @@ jobs:
       # Task 3.7c: the Homebrew formula is goreleaser-owned (ADR-005). Render it
       # from a snapshot release and assert its asset names, URLs and sha256
       # values equal the release assets of that same snapshot.
+      # The dry run builds every OS/arch serially (~23 min), so a PR runs it only when it touches the release
+      # config; every push to main still runs it. A failed file listing runs it too.
+      - name: Does this change need the formula dry run?
+        id: formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          run=true
+          if [ -n "$PR" ] && files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)'); then
+            grep -qE '^(\.goreleaser\.yaml|Formula/|tools/bzl/checkformula/|\.github/workflows/goreleaser-check\.yml|scripts/goreleaser-go-tool\.sh|scripts/otel-auto-build\.sh)' <<<"$files" || run=false
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
       - name: "Formula dry run: render snapshot formula and check it against the release assets"
+        if: steps.formula.outputs.run == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
