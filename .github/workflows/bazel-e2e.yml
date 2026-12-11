@@ -253,13 +253,13 @@ jobs:
           fi
           [ "$rc" -eq 0 ] || ls blob-report/*.zip > /dev/null
 
-      - name: Fail if no tests ran or setup failed
+      - name: Fail if a test failed, none ran or setup failed
         if: steps.plan.outputs.mode != 'none'
         run: |
           if [ -f tests/e2e/shard-pass1-empty ]; then echo "no selected specs in the parallel pass"
-          else node tests/e2e/scripts/assert-e2e-report.mjs tests/e2e/shard-report.json --label "e2e"; fi
+          else node tests/e2e/scripts/assert-e2e-report.mjs tests/e2e/shard-report.json --label "e2e" --fail-on-unexpected; fi
           if [ -f tests/e2e/shard-stress-skipped ]; then echo "stress pass not selected"; exit 0; fi
-          node tests/e2e/scripts/assert-e2e-report.mjs tests/e2e/shard-report-stress.json --label "e2e (stress pass)"
+          node tests/e2e/scripts/assert-e2e-report.mjs tests/e2e/shard-report-stress.json --label "e2e (stress pass)" --fail-on-unexpected
 
       - name: Upload reports
         if: ${{ always() && steps.plan.outputs.mode != 'none' }}
