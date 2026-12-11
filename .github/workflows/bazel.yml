@@ -161,7 +161,7 @@ jobs:
       contents: read
       pull-requests: read  # the scope step lists the PR's files
     steps:
-      # A PR touching only prose skips the build but still reports this check. Fails towards building: any
+      # A PR touching only planning docs, the website or root *.md skips the build but still reports this check. Fails towards building: any
       # listing error, more than 3000 files (the API truncates), a push or a dispatch all mean "code".
       - name: Does this change need a build?
         id: scope
@@ -175,9 +175,8 @@ jobs:
             code=false
             while IFS= read -r f; do
               case "$f" in
-                docs/registry/*) code=true ;;  # read by tests
                 CHANGELOG.md) code=true ;;     # embedded in the binary
-                docs/*|project_plans/*|website/*) ;;
+                project_plans/*|website/*) ;;  # in .bazelignore; docs/ is not skipped because tests read it
                 */*) code=true ;;
                 *.md) ;;
                 *) code=true ;;
@@ -233,13 +232,13 @@ jobs:
         run: |
           # The CI-BUDGET-EXCEEDED prefix is read by ciBudgetExceededMarker (webhooktrigger/github_webhook_pr_fix.go).
           rc=0
-          timeout --signal=INT 62m bazel test --config=ci --lockfile_mode=error --remote_upload_local_results=false \
+          timeout --signal=INT --kill-after=2m 60m bazel test --config=ci --lockfile_mode=error --remote_upload_local_results=false \
             --keep_going --build_event_json_file=bep.json --profile=profile.gz \
             --test_env=HOME="$RUNNER_TEMP/home" --sandbox_writable_path="$RUNNER_TEMP/home" \
             --test_env=GO_TEST_WRAP_TESTV=1 //... 2>&1 | tee "$RUNNER_TEMP/bazel-test.log" || rc=$?
           if [ "$rc" -eq 124 ]; then
-            echo "::error::CI-BUDGET-EXCEEDED: bazel build-and-test exceeded 62m"
-            echo "CI-BUDGET-EXCEEDED: bazel build-and-test exceeded 62m" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::CI-BUDGET-EXCEEDED: bazel build-and-test exceeded 60m"
+            echo "CI-BUDGET-EXCEEDED: bazel build-and-test exceeded 60m" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$rc"
 
@@ -279,7 +278,6 @@ jobs:
           bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" | tee affected.txt
           echo "affected selection: $(grep -c '^//' affected.txt || true) target(s), see affected.txt"
 
-      # Driver metrics and the cache-credential counter from the BEP (Task 7.1a); a ::warning shows on auth failures.
       # A hint for whoever reads a red run; deliberately no automatic retry, which would hide real failures.
       - name: Failure signature
         if: ${{ (failure() || cancelled()) && steps.scope.outputs.code == 'true' }}
@@ -290,6 +288,7 @@ jobs:
             echo "bazel-real: read the first failing target in the test step" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # Driver metrics and the cache-credential counter from the BEP (Task 7.1a); a ::warning shows on auth failures.
       - name: Build metrics (bazel-trend)
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
         run: |
