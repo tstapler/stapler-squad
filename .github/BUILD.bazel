@@ -24,6 +24,7 @@ filegroup(
     name = "workflows",
     srcs = glob(["workflows/*.yml"]),
     visibility = [
+        "//tools/bzl/wfcachecheck:__pkg__",
         "//tools/ci/legacy-ci:__pkg__",
         "//tools/ci/testshards:__pkg__",
     ],

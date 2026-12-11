@@ -1,10 +1,8 @@
-name: Bazel e2e (selective, shadow)
+name: Bazel e2e
 
-# PROVISIONAL shadow of the full Playwright suite in build.yml (ADR-009, Tasks 12.4c/12.5b). Every job is
-# non-blocking until Task 12.6a (blocked on the Story 7.6 soak and e2e_escapes = 0). It never writes the Bazel
-# cache: Story 7.4's write credential does not exist yet; when it does, only the `main` job may hold it
-# (tools/bzl/check-workflow-cache-writes enforces that). Not run end to end from a workstation; see
-# docs/reference/bazel-slow-suites.md for what stays unverified. Action pins are SHAs.
+# One advisory Playwright job against the Bazel-built binary (ci-cutover-plan.md, S8a). The full suite in
+# build.yml stays authoritative. It never writes the Bazel cache (tools/bzl/wfcachecheck enforces that).
+# Path-filtered: a docs-only PR gets no `e2e` status. Action pins are SHAs.
 on:
   pull_request:
     branches: [ main ]
@@ -15,92 +13,48 @@ on:
       - 'proto/**'
       - 'web-app/**'
       - 'tests/e2e/**'
-      - 'tools/bzl/e2e*/**'
+      - 'Makefile'
+      - 'install.sh'
+      - '.bun-version'
+      - '.gitmodules'
+      - 'third_party/**'
+      - 'CHANGELOG.md'
+      - 'server/middleware/testdata/**'
+      - 'scripts/e2e-*.ts'
+      - '.github/actions/**'
+      - '.github/workflows/_prepare.yml'
+      - '.github/workflows/build.yml'
       - '.github/workflows/bazel-e2e.yml'
-  push:
-    branches: [ main ]
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'PR whose changed files drive the spec selection (empty: select as for an unknown change)'
+        required: false
+        type: string
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
-  group: bazel-e2e-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
-env:
-  E2E_SHARDS: 5
+  group: bazel-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Maps the diff onto the observed-dependency manifest (tests/e2e/slice-manifest.json) and splits the selected
-  # targets over the runners by recorded duration. `main` and workflow_dispatch select every target.
-  plan:
-    name: plan (affected e2e targets)
-    runs-on: ubuntu-latest
+  e2e:
+    name: e2e
+    # Not ubuntu-latest: the pinned Playwright has no chromium build for ubuntu-26.04 (see ux-analysis.yml).
+    runs-on: ubuntu-24.04
     continue-on-error: true
-    timeout-minutes: 15
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      selected: ${{ steps.plan.outputs.selected }}
-      total: ${{ steps.plan.outputs.total }}
-      playwright-version: ${{ steps.pw.outputs.version }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          submodules: true
           filter: blob:none  # history without ~16GB of old blobs
 
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: 'go.mod'
-
-      - name: Read pinned Playwright version
-        id: pw
-        run: |
-          v=$(grep -oE '"@playwright/test@[0-9]+\.[0-9]+\.[0-9]+"' tests/e2e/bun.lock | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
-          [ -n "$v" ] || { echo "::error::could not read @playwright/test version from tests/e2e/bun.lock" >&2; exit 1; }
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-
-      # Deleted files stay in the list: the manifest is keyed by path, so a deletion selects the specs that
-      # observed the file, which is the base-side query of ADR-009 without a second checkout.
-      - name: Select targets and plan shards
-        id: plan
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          # The manifest comes from the Epic 12 capture (Task 12.1a); until it is committed this shadow has nothing to select.
-          if [ ! -f tests/e2e/slice-manifest.json ]; then
-            echo "::warning::tests/e2e/slice-manifest.json is absent (Task 12.1a capture not run); skipping the shadow e2e shards"
-            { echo 'matrix={"include":[]}'; echo "selected=0"; echo "total=0"; } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          go build -o "$RUNNER_TEMP/e2eslice" ./tools/bzl/e2eslice
-          if [ "$EVENT" = pull_request ]; then
-            git diff --name-only "$BASE_SHA"...HEAD > changed.txt
-          else
-            echo tests/e2e/helpers/wait.ts > changed.txt   # a global input: select everything
-          fi
-          "$RUNNER_TEMP/e2eslice" select -closure none < changed.txt > selected.txt
-          grep -v '^__ALL__$' selected.txt > targets.txt || true
-          "$RUNNER_TEMP/e2eslice" plan-shards -shards "$E2E_SHARDS" -durations tests/e2e/durations.json < targets.txt > matrix.json
-          {
-            echo "matrix=$(jq -c . matrix.json)"
-            echo "selected=$(wc -l < targets.txt)"
-            echo "total=$("$RUNNER_TEMP/e2eslice" list-groups | wc -l)"
-          } >> "$GITHUB_OUTPUT"
-          cat selected.txt
-
-  # One build of the server (the out-of-band binary of ADR-009 decision 2), shared by every shard.
-  bin:
-    name: bin (server binary and seed tools)
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    needs: plan
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -111,109 +65,191 @@ jobs:
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
-          disk-cache: bazel-e2e  # not github.workflow: its comma is an invalid cache-key character
+          disk-cache: bazel-e2e  # not github.workflow, which bazel.yml's cache key already uses
           repository-cache: true
 
-      - name: Build the binary
+      - name: Read pinned Playwright version
+        id: pw
         run: |
-          # Stamping embeds the git revision that the revision guard below checks.
-          bazel build --config=ci --stamp --workspace_status_command=tools/bzl/workspace_status.sh --lockfile_mode=error --remote_upload_local_results=false //:stapler-squad
-          mkdir -p out
-          cp -L bazel-bin/stapler-squad_/stapler-squad out/stapler-squad 2>/dev/null || cp -L "$(bazel cquery --config=ci --output=files //:stapler-squad)" out/stapler-squad
+          v=$(grep -oE '"@playwright/test@[0-9]+\.[0-9]+\.[0-9]+"' tests/e2e/bun.lock | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          [ -n "$v" ] || { echo "::error::could not read @playwright/test version from tests/e2e/bun.lock" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
 
-      # The seed tools are plain `go build`s: they need the gitignored proto and ent output that Bazel does not use.
-      - name: Generate protos and ent for the seed tools
+      # What the diff targets (select-specs.ts) plus a fifth of the suite picked by PR number, so successive PRs
+      # cover different specs. A listing or selector failure selects as for an unknown change.
+      - name: Select specs
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          PLAYWRIGHT_VERSION: ${{ steps.pw.outputs.version }}
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP"
+          git ls-files 'tests/e2e/*.spec.ts' 'tests/e2e/**/*.spec.ts' | sed 's#^tests/e2e/##' > "$tmp/specs.txt"
+          [ -s "$tmp/specs.txt" ] || { echo "::error::no spec files found under tests/e2e"; exit 1; }
+
+          : > "$tmp/changed.txt"
+          case "$PR_NUMBER" in
+            ''|*[!0-9]*)
+              echo "::warning::no PR number: selecting as for an unknown change, rotation fifth 1"
+              k=1 ;;
+            *)
+              k=$(( PR_NUMBER % 5 + 1 ))
+              # The API truncates at 3000 files, so a list that long counts as a failed listing.
+              if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > "$tmp/changed.txt" \
+                  || [ "$(wc -l < "$tmp/changed.txt")" -ge 3000 ]; then
+                echo "::warning::could not list the PR's files; selecting as for an unknown change"
+                : > "$tmp/changed.txt"
+              fi ;;
+          esac
+
+          if ! bun tests/e2e/scripts/select-specs.ts --specs "$tmp/specs.txt" --changed-file "$tmp/changed.txt" > "$tmp/selection.json"; then
+            echo "::warning::select-specs failed; falling open to mode all"
+            echo '{"mode":"all","specs":[],"reasons":[]}' > "$tmp/selection.json"
+          fi
+          mode=$(jq -er .mode "$tmp/selection.json")
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          jq -r '.reasons[]' "$tmp/selection.json"
+          if [ "$mode" = none ]; then
+            echo "**e2e: mode none**, no change can affect e2e; nothing was run." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          (cd tests/e2e && bun scripts/shard-assign.ts assign --raw --shard "$k" --total 5 < "$tmp/specs.txt") > "$tmp/rotation.txt"
+          bun tests/e2e/scripts/plan-pr-e2e.ts --specs "$tmp/specs.txt" --selection "$tmp/selection.json" \
+            --changed-file "$tmp/changed.txt" --rotation "$tmp/rotation.txt" > "$tmp/plan.json"
+          count=$(jq -er '.specs | length' "$tmp/plan.json")
+          [ "$count" -gt 0 ] || { echo "::error::mode $mode selected no specs"; exit 1; }
+          { echo "specs<<E2E_SPECS_EOF"; jq -r '.specs[]' "$tmp/plan.json"; echo "E2E_SPECS_EOF"; } >> "$GITHUB_OUTPUT"
+          echo "**e2e: mode $mode**, rotation fifth $k/5, $count specs, estimated $(jq .estimatedSeconds "$tmp/plan.json")s on 3 workers," \
+            "$(jq .trimmed "$tmp/plan.json") rotation specs trimmed (Playwright $PLAYWRIGHT_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Not /usr/local/lib/android: a Bazel repository rule fails if the SDK ANDROID_HOME names is gone.
+      - name: Free disk
+        if: steps.plan.outputs.mode != 'none'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      # Before prepare-stub: Bazel builds from a clean checkout, with no generated code in the tree.
+      # Stamping embeds the git revision that the revision guard below checks. dist_staged is named so
+      # the embedded web tree is on disk for the next step.
+      - name: Build the binary
+        if: steps.plan.outputs.mode != 'none'
+        run: |
+          for i in 1 2; do
+            bazel build --config=ci --stamp --workspace_status_command=tools/bzl/workspace_status.sh --lockfile_mode=error \
+              --remote_upload_local_results=false //:stapler-squad //server/web:dist_staged && break
+            [ "$i" = 1 ] || exit 1
+            echo "retrying once"
+          done
+          mkdir -p out
+          cp -L bazel-bin/stapler-squad out/stapler-squad
+
+      - name: Verify the real web UI was embedded (not a stub)
+        if: steps.plan.outputs.mode != 'none'
+        run: |
+          index=bazel-bin/server/web/dist/index.html
+          if [ ! -s "$index" ] || grep -q '<body></body>' "$index"; then
+            echo "::error::$index is missing or a stub: the Bazel build did not embed the web UI"
+            exit 1
+          fi
+
+      # Frees the output base for the test run, and keeps the server from mutating the disk cache while the
+      # post step archives it.
+      - name: Stop Bazel and free its output base
+        if: steps.plan.outputs.mode != 'none'
+        run: |
+          bazel clean --expunge
+          df -h /
+
+      # The seed tools and SSH server are plain `go build`s: they need the gitignored proto and ent output.
+      - name: Generate protos and ent for the helper tools
+        if: steps.plan.outputs.mode != 'none'
         uses: ./.github/actions/prepare-stub
 
-      - name: Build the seed tools
+      - name: Build the seed tools and test SSH server
+        if: steps.plan.outputs.mode != 'none'
         run: |
           go build -o out/seed-demo ./tests/demo/seed
           go build -o out/seed-hidden ./tests/e2e/seed-hidden
+          go build -o out/e2e-sshd ./tests/e2e/sshd
 
       - name: Revision guard (binary must come from HEAD)
+        if: steps.plan.outputs.mode != 'none'
         run: |
           go build -o "$RUNNER_TEMP/e2eguard" ./tools/bzl/e2eguard
           "$RUNNER_TEMP/e2eguard" out/stapler-squad
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bazel-e2e-bin
-          path: out/
-          if-no-files-found: error
-          retention-days: 1
+      - name: Install tmux, git and unzip
+        if: steps.plan.outputs.mode != 'none'
+        timeout-minutes: 10
+        run: |
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=60)
+          for i in 1 2; do
+            sudo apt-get "${apt_opts[@]}" update -qq && sudo apt-get "${apt_opts[@]}" install -y -qq --no-install-recommends tmux git unzip && break
+            [ "$i" = 1 ] || exit 1
+            echo "retrying once"
+          done
+          tmux -V
 
-  shard:
-    name: shard ${{ matrix.shard }}
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    needs: [plan, bin]
-    if: needs.plan.outputs.selected != '0'
-    timeout-minutes: 50
-    container:
-      image: mcr.microsoft.com/playwright:v${{ needs.plan.outputs.playwright-version }}-noble
-      options: --init --ipc=host
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install test dependencies and Chromium
+        if: steps.plan.outputs.mode != 'none'
+        timeout-minutes: 15
+        working-directory: tests/e2e
+        run: |
+          for i in 1 2; do
+            bun install --frozen-lockfile && break
+            [ "$i" = 1 ] || exit 1
+            echo "retrying once"
+          done
+          for i in 1 2; do
+            bunx playwright install --with-deps chromium && break
+            [ "$i" = 1 ] || exit 1
+            echo "retrying once"
+          done
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: bazel-e2e-bin
-          path: out
-
-      - name: Make binaries executable
-        run: chmod +x out/stapler-squad out/seed-demo out/seed-hidden
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: 'go.mod'
-
-      - name: Set up Bun
-        uses: ./.github/actions/setup-bun
-
-      - name: Install test dependencies
-        run: cd tests/e2e && bun install --frozen-lockfile
-
-      # The verdict is the comparator over the Playwright JSON report (e2erun), not Playwright's exit code.
-      # Targets run directly through the runner here; the Bazel-cached form (`bazel test --config=e2e`) needs
-      # the generated tests/e2e/BUILD.bazel and arrives with the manifest (Task 12.2a).
-      - name: Run the shard's targets
+      # Raw test failures are report-only, as on the build.yml PR shards: only a blown budget or a run that
+      # produced no blob report fails here; the next step fails a run that executed nothing.
+      - name: Run the selected specs
+        if: steps.plan.outputs.mode != 'none'
         env:
-          TARGETS: ${{ toJSON(matrix.targets) }}
           TEST_SERVER_BINARY: ${{ github.workspace }}/out/stapler-squad
           TEST_SEED_DEMO: ${{ github.workspace }}/out/seed-demo
           TEST_SEED_HIDDEN: ${{ github.workspace }}/out/seed-hidden
-          E2E_REPO_ROOT: ${{ github.workspace }}
+          TEST_SSHD_BINARY: ${{ github.workspace }}/out/e2e-sshd
+          E2E_WORKERS: '3'
+          E2E_SPEC_SELECTION: ${{ steps.plan.outputs.specs }}
         run: |
-          go build -o "$RUNNER_TEMP/e2erun" ./tools/bzl/e2erun
-          go build -o "$RUNNER_TEMP/e2eslice" ./tools/bzl/e2eslice
+          # An empty selection would make run-ci-shard.sh run the full suite.
+          [ -n "$E2E_SPEC_SELECTION" ] || { echo "::error::empty spec selection"; exit 1; }
+          cd tests/e2e
           rc=0
-          for t in $(echo "$TARGETS" | jq -r '.[]' | sed 's|^//tests/e2e:||'); do
-            specs=$("$RUNNER_TEMP/e2eslice" specs-of -group "$t" | sed 's/^/-spec=/')
-            # shellcheck disable=SC2086
-            "$RUNNER_TEMP/e2erun" -target "$t" $specs || rc=1
-          done
-          exit $rc
+          timeout 40m bash scripts/run-ci-shard.sh 1 1 || rc=$?
+          if [ "$rc" -eq 124 ]; then
+            echo "::error::CI-BUDGET-EXCEEDED: e2e exceeded 40m"
+            echo "CI-BUDGET-EXCEEDED: e2e exceeded 40m" >> "$GITHUB_STEP_SUMMARY"
+            exit "$rc"
+          fi
+          [ "$rc" -eq 0 ] || ls blob-report/*.zip > /dev/null
 
-  report:
-    name: report (selected vs total)
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    needs: [plan, shard]
-    if: always() && github.event_name == 'pull_request'
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - name: Comment selected / total
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SELECTED: ${{ needs.plan.outputs.selected }}
-          TOTAL: ${{ needs.plan.outputs.total }}
-          SHARD_RESULT: ${{ needs.shard.result }}
+      - name: Fail if no tests ran or setup failed
+        if: steps.plan.outputs.mode != 'none'
         run: |
-          body="Selective e2e (shadow, non-blocking): ${SELECTED} of ${TOTAL} targets selected; shard jobs: ${SHARD_RESULT}. The full suite in build.yml stays authoritative."
-          gh pr comment "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --body "$body" || echo "::warning::no comment (fork PR or missing permission)"
+          if [ -f tests/e2e/shard-pass1-empty ]; then echo "no selected specs in the parallel pass"
+          else node tests/e2e/scripts/assert-e2e-report.mjs tests/e2e/shard-report.json --label "e2e"; fi
+          if [ -f tests/e2e/shard-stress-skipped ]; then echo "stress pass not selected"; exit 0; fi
+          node tests/e2e/scripts/assert-e2e-report.mjs tests/e2e/shard-report-stress.json --label "e2e (stress pass)"
+
+      - name: Upload reports
+        if: ${{ always() && steps.plan.outputs.mode != 'none' }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-reports
+          path: |
+            tests/e2e/blob-report
+            tests/e2e/shard-report*.json
+          if-no-files-found: warn
+          retention-days: 7

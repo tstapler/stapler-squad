@@ -40,7 +40,7 @@ describe("select-specs", () => {
   });
 
   test("SS7: the CI pipeline and build inputs select all", () => {
-    for (const f of [".github/workflows/build.yml", ".github/actions/setup-bun/action.yml", "go.mod", "proto/session/v1/session.proto", "session/streamhub/hub.go", "web-app/bun.lock"]) {
+    for (const f of [".github/workflows/build.yml", ".github/workflows/_prepare.yml", ".github/workflows/bazel-e2e.yml", ".github/actions/setup-bun/action.yml", "go.mod", "proto/session/v1/session.proto", "session/streamhub/hub.go", "web-app/bun.lock"]) {
       expect(select([f], specs).mode).toBe("all");
     }
   });
