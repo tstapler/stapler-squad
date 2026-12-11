@@ -448,6 +448,7 @@ jobs:
       # Driver metrics and the cache-credential counter from the BEP (Task 7.1a); a ::warning shows on auth failures.
       - name: Build metrics (bazel-trend)
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         run: |
           [ -f bep.json ] || { echo "no bep.json, skipping trend"; exit 0; }
           bazel build --config=ci //tools/ci/bazel-trend
@@ -456,6 +457,7 @@ jobs:
 
       - name: Upload BEP
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -469,6 +471,7 @@ jobs:
       # Bazel truncates test output past --experimental_ui_max_stdouterr_bytes, so keep the jest shards' own logs.
       - name: Collect jest shard evidence
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         run: |
           testlogs="$(bazel info bazel-testlogs --config=ci 2>/dev/null)" || exit 0
           src="$testlogs/web-app/jest"
@@ -479,6 +482,7 @@ jobs:
 
       - name: Upload jest shard evidence
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bazel-jest-evidence
@@ -488,6 +492,7 @@ jobs:
 
       - name: Upload profile
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
