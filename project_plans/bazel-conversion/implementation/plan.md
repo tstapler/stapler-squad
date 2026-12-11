@@ -1012,7 +1012,7 @@ Serialising shared files: `Makefile` (8.x, 2.4b, 3.6a, 5.2a, 9.1a), `.bazelrc` (
 **As the** owner, **I want** a Bazel job on every PR that cannot block merges, **so that** the soak accumulates evidence.
 **Acceptance Criteria**:
 - Job runs and cannot block.
-  - *Given* a PR touching `session/health.go`, *When* CI runs, *Then* a `bazel (non-blocking)` check appears, uses `bazel-contrib/setup-bazel` with disk and repository cache, and its failure leaves the PR mergeable (`continue-on-error: true`, not a required check).
+  - *Given* a PR touching `session/health.go`, *When* CI runs, *Then* a `bazel` check appears, uses `bazel-contrib/setup-bazel` with disk and repository cache, and its failure leaves the PR mergeable (`continue-on-error: true`, not a required check).
 - Artifacts uploaded.
   - *Given* a finished run, *When* its artifacts are listed, *Then* `bep.json` and `profile.gz` exist.
 **Files**: `.github/workflows/bazel.yml`

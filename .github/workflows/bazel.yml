@@ -150,17 +150,20 @@ jobs:
         if: ${{ !cancelled() }}
         run: go run ./tools/bzl/scoping services-cap
 
-  # Soak job: continue-on-error keeps a failure from blocking the PR, and it is not a required check.
+  # Blocking by convention (S3 of project_plans/bazel-conversion/implementation/ci-cutover-plan.md): main has no branch
+  # protection, so merge on green. `gh variable set BAZEL_ADVISORY --body true` makes it advisory again (re-run the PR).
   # Holds no write credential, so BEP and the profile are safe to upload (Task 1.3b).
   bazel:
-    name: bazel (non-blocking)
+    name: bazel
     runs-on: ubuntu-latest
-    continue-on-error: true
+    continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
     timeout-minutes: 180  # above the sum of the step budgets; room for the advisory coverage steps; set from measured p95 in S4b
     permissions:
       contents: read
       pull-requests: read  # the scope step lists the PR's files
     steps:
+      - name: CI mode
+        run: echo "::notice title=CI mode::BAZEL_ADVISORY=${{ vars.BAZEL_ADVISORY || 'unset (blocking)' }}"
       # A PR touching only planning docs, the website or root *.md skips the build but still reports this check. Fails towards building: any
       # listing error, more than 3000 files (the API truncates), a push or a dispatch all mean "code".
       - name: Does this change need a build?
