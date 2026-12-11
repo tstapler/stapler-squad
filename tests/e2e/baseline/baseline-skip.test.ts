@@ -12,6 +12,17 @@ const rows: BaselineRow[] = [
 const hit = (re: string, s: string) => new RegExp(re, "i").test(s);
 
 describe("baseline-skip", () => {
+  test("BS0: a skipped serial follower of a failing test in the same spec and project is skipped too", () => {
+    const r: BaselineRow[] = [
+      { spec: "s.spec.ts", project: "chromium", title: "first", class: "fail" },
+      { spec: "s.spec.ts", project: "chromium", title: "second", class: "skipped" },
+      { spec: "s.spec.ts", project: "chromium-dom", title: "second", class: "skipped" }, // no failing sibling there
+      { spec: "t.spec.ts", project: "chromium", title: "cond", class: "skipped" },
+    ];
+    expect(failRows(r).map((x) => x.title)).toEqual(["first", "second"]);
+    expect(failRows(r, new Set(["s.spec.ts"]))).toEqual([]);
+  });
+
   test("BS1: only class fail rows are skipped", () => {
     expect(failRows(rows).map((r) => r.title)).toEqual(["Suite > does (x) [y]", "plain.title"]);
   });

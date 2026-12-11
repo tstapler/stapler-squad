@@ -22,9 +22,16 @@ export interface BaselineMeta {
   capturedAt?: string;
 }
 
-/** Rows the PR run skips: class "fail", minus spec files in `keep` (the PR's own changed specs). */
+/**
+ * Rows the PR run skips: class "fail", minus spec files in `keep` (the PR's own changed specs). A "skipped" row in a
+ * spec that also has a "fail" row for the same project is a serial follower (the baseline skipped it because its
+ * predecessor failed), so it goes too: run alone it would fail for lack of its predecessor's setup.
+ */
 export function failRows(rows: BaselineRow[], keep: ReadonlySet<string> = new Set()): BaselineRow[] {
-  return rows.filter((r) => r.class === "fail" && !keep.has(r.spec));
+  const failing = new Set(rows.filter((r) => r.class === "fail").map((r) => `${r.project}|${r.spec}`));
+  return rows.filter(
+    (r) => !keep.has(r.spec) && (r.class === "fail" || (r.class === "skipped" && failing.has(`${r.project}|${r.spec}`))),
+  );
 }
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
