@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.11.1](https://github.com/tstapler/stapler-squad/compare/v2.11.0...v2.11.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **build:** cover the script and C compiler in the build ID; pin the 256-char scan limit ([7184707](https://github.com/tstapler/stapler-squad/commit/7184707e5839c862f4e1a73fc8f4ea6441eb5a15))
+* **build:** make the otel-woven binary's build ID independent of the exec root ([e64171e](https://github.com/tstapler/stapler-squad/commit/e64171e4c7fd4b2f30dc504d4a0e91a328436e78))
+* **build:** make the woven binary deterministic and remove two nightly flakes ([ff5561e](https://github.com/tstapler/stapler-squad/commit/ff5561ec41946c3b575d0c2d9f7264ef7e4a6228))
+* **build:** run gen-gate first in make build ([1b7de55](https://github.com/tstapler/stapler-squad/commit/1b7de550fea4e41c562d31d848fa2639692f2ee3))
+* **e2e:** close stale-clipboard and unverified-selection holes in the popover spec ([23e391f](https://github.com/tstapler/stapler-squad/commit/23e391f15078893766dec8944a94e1b20acee06e))
+* **e2e:** match whole-URL popover links and the switcher's combobox role ([749bfcf](https://github.com/tstapler/stapler-squad/commit/749bfcfeb45c0ab8163ded61177d8c69c931c4fb))
+* **git:** never give two worktrees the same path suffix ([cf2ab59](https://github.com/tstapler/stapler-squad/commit/cf2ab59307956a10264d838e46d6bc63ad6738b8))
+* **tmux:** match client to embedded tmux-&lt;hash&gt; server; embed tmux+tymuxd in make build ([cac2552](https://github.com/tstapler/stapler-squad/commit/cac2552701fad3ac7d29dd8b48ae24eb108132db))
+* **tmux:** match hashed tmux-&lt;hash&gt; server binaries in ResolveClientForSocket ([8c9dec0](https://github.com/tstapler/stapler-squad/commit/8c9dec0787244c95ef9b615c68eb63bb787f93c3))
+
 ## [2.11.0](https://github.com/tstapler/stapler-squad/compare/v2.10.0...v2.11.0) (2026-12-09)
 
 
