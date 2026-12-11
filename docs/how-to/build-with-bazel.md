@@ -129,3 +129,14 @@ Two levers undo the cutover without reverting commits (`project_plans/bazel-conv
 - **Bazel back to advisory** (once the `bazel` job is blocking): `gh variable set BAZEL_ADVISORY --body true --repo tstapler/stapler-squad`; `gh variable delete BAZEL_ADVISORY --repo tstapler/stapler-squad` makes it blocking again.
 
 A re-run can reuse the original run's context, so after changing either, push a new commit or dispatch the workflow.
+
+## D-PROTECT-MERGE
+
+`main` has no branch protection and no ruleset. A "blocking" check therefore means a job without `continue-on-error`,
+plus this merge convention:
+
+- Merge only when `gh pr checks <n> --repo tstapler/stapler-squad` shows no failing, pending or cancelled check.
+  Skipped is accepted, but a pull request touching e2e paths must show `e2e` present and passing.
+- Merge with `gh pr merge <n> --repo tstapler/stapler-squad --merge`.
+- The owner approves bot pull requests stuck in `action_required` (release-please) first.
+- If a ruleset is added later, never require a path-filtered check: it gives no status when skipped.
