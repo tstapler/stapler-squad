@@ -307,6 +307,7 @@ Verify:
 Checks before/after: Code 22 -> 12 by the counter method (bazel, pr-guards, autofix, gates, e2e, goreleaser, ghostty-wasm, css-differential, website-ci, bazel-cache-proxy-trial x3). build.yml's 9 PR jobs and ux-analysis drop out. Typical Go PR 5 (+goreleaser on go.mod); web-only PR 4; docs-only PR 2 (bazel, pr-guards). Overall 31 -> 12 worst case, 5 typical, 2 docs-only (from 5).
 
 Prerequisites:
+- The `e2e` job must fail on test failures before it blocks. As built in S8a it mirrors the legacy PR shards: any test failure is tolerated if a report exists, so a broken UI (and the Axe spec) would pass. Add a verdict step (baseline comparator, or fail on `unexpected > 0` after the baseline skip) first, or the WCAG gate is lost when ux-analysis leaves PRs.
 - S4b, S6, S7, S8a merged. S8b green (or the owner explicitly accepts a red nightly).
 - S8a dry-run evidence for both modes is attached. If the dry run shows the host-install Playwright renders differ, the docker variant is in place.
 - Owner confirms the coverage trade: a mode-all PR runs targeted specs plus a rotating fifth (about 20% of 206 specs / 21,200 spec-seconds) instead of 100%, and regressions in the other four fifths are found on the next global-input PR, main push or nightly.

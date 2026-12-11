@@ -34,7 +34,7 @@ export const NONE_RULES: { re: RegExp; why: string }[] = [
   { re: /^tools\/(ci|lint)\//, why: "CI/lint tooling (not part of the binary)" },
   { re: /^tests\/e2e\/baseline\//, why: "baseline data / its Jest tests (the comparator is main-only)" },
   { re: /^tests\/e2e\/shard-timings\.json$/, why: "shard timing plan (only changes how a full run is split)" },
-  { re: /^\.github\/workflows\/(?!build\.yml$|_prepare\.yml$)/, why: "another workflow (build.yml/_prepare.yml are shared surfaces)" },
+  { re: /^\.github\/workflows\/(?!(build|_prepare|bazel-e2e)\.yml$)/, why: "another workflow (build.yml/_prepare.yml/bazel-e2e.yml are shared surfaces)" },
 ];
 
 /** Shared surfaces: a match here forces "all" even when other files in the diff match a subset rule. */
@@ -49,7 +49,7 @@ export const ALL_RULES: { re: RegExp; why: string }[] = [
   { re: /^session\/(streamhub|tymux)\//, why: "terminal streaming path" },
   { re: /^tests\/e2e\/(helpers|pages|scripts|fixtures)\//, why: "shared e2e helpers" },
   { re: /^tests\/e2e\/(playwright[^/]*|global-(setup|teardown)|package\.json|bun\.lock|tsconfig[^/]*)$/, why: "e2e harness" },
-  { re: /^\.github\/(workflows\/(build|_prepare)\.yml$|actions\/)/, why: "CI pipeline that builds/runs e2e" },
+  { re: /^\.github\/(workflows\/(build|_prepare|bazel-e2e)\.yml$|actions\/)/, why: "CI pipeline that builds/runs e2e" },
   { re: /^(go\.(mod|sum)|Makefile|install\.sh|main\.go|\.bun-version|\.gitmodules)$/, why: "build inputs" },
   { re: /^(web-app\/(build|patches|scripts)\/|web-app\/(package\.json|bun\.lock|bunfig\.toml|index\.html)$)/, why: "web build inputs" },
   { re: /^third_party\//, why: "vendored dependency" },

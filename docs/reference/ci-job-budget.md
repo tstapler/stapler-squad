@@ -55,6 +55,10 @@ Within a shard, spec files are assigned by recorded duration (`tests/e2e/shard-t
 
 On a PR, `e2e-env` runs `tests/e2e/scripts/select-specs.ts` over the PR's changed files and picks `all`, `subset` or `none`. The reasons per file are in the `e2e environment` job summary. `none` skips `e2e binary`, every shard and the `e2e (Bun build)` gate (a skipped check, same as an irrelevant PR today); `subset` shrinks the shard matrix and passes the spec list to `run-ci-shard.sh` via `E2E_SPEC_SELECTION`. A file no rule recognizes, or any shared surface (terminal/streamhub/proto/e2e harness/CI/build inputs), selects `all`. Main pushes and `workflow_dispatch` always run the full suite. The rules and their unit tests are in `select-specs.ts` and `tests/e2e/baseline/select-specs.test.ts`; replay them against recent PRs with `cd tests/e2e && bun scripts/replay-selection.ts --prs 60`. The check count is unchanged (no job added).
 
+### The advisory `e2e` job (`bazel-e2e.yml`)
+
+One `continue-on-error` job that runs Playwright against the Bazel-built binary (cutover stage S8a); the `build.yml` shards stay authoritative. It runs what `select-specs.ts` targets, plus the smoke specs, a fifth of the suite chosen by PR number, and `accessibility.spec.ts` when the UI changed (`tests/e2e/scripts/plan-pr-e2e.ts`). The workflow is path-filtered, so a docs-only PR gets no `e2e` status at all. That is deliberate: do not make it a required check.
+
 ## Checkout
 
 A checkout with `fetch-depth: 0` must also set `filter: blob:none`: historical blobs are about 16 GB, commits and trees about 35 MB, and missing blobs are fetched on demand. `tools/ci/testshards` fails a workflow that omits it; the release workflows and `bazel-parity.yml` (its fresh-clone row clones the checkout) are exempt.

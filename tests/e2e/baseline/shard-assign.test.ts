@@ -1,4 +1,4 @@
-import { assignShards, fileFilter, planDrift, shardLoads, timingsFromReport } from "../scripts/shard-assign";
+import { assignShards, fileFilter, planDrift, shardLines, shardLoads, timingsFromReport } from "../scripts/shard-assign";
 
 const timings = { specSeconds: { "big.spec.ts": 900, "mid-a.spec.ts": 300, "mid-b.spec.ts": 300, "small-a.spec.ts": 100, "small-b.spec.ts": 100, "tiny.spec.ts": 10 } };
 const files = Object.keys(timings.specSeconds);
@@ -28,6 +28,11 @@ describe("shard-assign", () => {
     expect(re.test("/w/stapler-squad/tests/e2e/files.spec.ts")).toBe(true);
     expect(re.test("/w/stapler-squad/tests/e2e/profiles.spec.ts")).toBe(false);
     expect(re.test("/w/stapler-squad/tests/e2e/sub/files.spec.ts")).toBe(false);
+  });
+
+  test("SA8: --raw prints spec paths unchanged; the default prints anchored filters", () => {
+    expect(shardLines(["terminal-stress/a.spec.ts"], true)).toEqual(["terminal-stress/a.spec.ts"]);
+    expect(shardLines(["a.spec.ts"], false)).toEqual([fileFilter("a.spec.ts")]);
   });
 
   test("SA6: timings sum every attempt of every project, so retry-heavy specs weigh more", () => {
