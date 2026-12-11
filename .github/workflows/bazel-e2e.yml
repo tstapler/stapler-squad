@@ -25,6 +25,10 @@ on:
       - '.github/workflows/_prepare.yml'
       - '.github/workflows/build.yml'
       - '.github/workflows/bazel-e2e.yml'
+      - 'MODULE.bazel'
+      - 'MODULE.bazel.lock'
+      - '.bazelrc'
+      - 'tools/bzl/**'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -122,6 +126,14 @@ jobs:
           count=$(jq -er '.specs | length' "$tmp/plan.json")
           [ "$count" -gt 0 ] || { echo "::error::mode $mode selected no specs"; exit 1; }
           { echo "specs<<E2E_SPECS_EOF"; jq -r '.specs[]' "$tmp/plan.json"; echo "E2E_SPECS_EOF"; } >> "$GITHUB_OUTPUT"
+          # As the legacy PR shards do: skip tests the baseline records as failing, except in specs the PR
+          # touches. Only with a complete file list; otherwise run everything.
+          if [ -s "$tmp/changed.txt" ]; then
+            echo "skip-baseline=1" >> "$GITHUB_OUTPUT"
+            { echo "keep<<E2E_KEEP_EOF"
+              sed -n 's#^tests/e2e/\(.*\.spec\.ts\)$#\1#p' "$tmp/changed.txt" | { grep -E '^[A-Za-z0-9._/-]+$' || true; }
+              echo "E2E_KEEP_EOF"; } >> "$GITHUB_OUTPUT"
+          fi
           echo "**e2e: mode $mode**, rotation fifth $k/5, $count specs, estimated $(jq .estimatedSeconds "$tmp/plan.json")s on 3 workers," \
             "$(jq .trimmed "$tmp/plan.json") rotation specs trimmed (Playwright $PLAYWRIGHT_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -221,6 +233,8 @@ jobs:
           TEST_SSHD_BINARY: ${{ github.workspace }}/out/e2e-sshd
           E2E_WORKERS: '3'
           E2E_SPEC_SELECTION: ${{ steps.plan.outputs.specs }}
+          E2E_SKIP_BASELINE_FAIL: ${{ steps.plan.outputs.skip-baseline }}
+          E2E_KEEP_SPECS: ${{ steps.plan.outputs.keep }}
         run: |
           # An empty selection would make run-ci-shard.sh run the full suite.
           [ -n "$E2E_SPEC_SELECTION" ] || { echo "::error::empty spec selection"; exit 1; }
