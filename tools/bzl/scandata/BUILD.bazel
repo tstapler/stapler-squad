@@ -286,6 +286,7 @@ filegroup(
         "//tools/ci/citime:go_sources",
         "//tools/ci/compare-affected:go_sources",
         "//tools/ci/guardpaths:go_sources",
+        "//tools/ci/legacy-ci:go_sources",
         "//tools/ci/protobreaking:go_sources",
         "//tools/ci/testshards:go_sources",
         "//tools/docscoverage/cmd/docscoverage:go_sources",

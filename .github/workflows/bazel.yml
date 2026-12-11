@@ -1,6 +1,6 @@
 name: Bazel
 
-# PROVISIONAL (Story 0.14 gate not yet released). `bazel` is the non-blocking soak job;
+# `bazel` is being cut over to the blocking signal (ci-cutover-plan.md, S2/S3);
 # `bazel-guards` has no continue-on-error. Action pins are SHAs (version in the trailing comment).
 on:
   push:
@@ -11,6 +11,11 @@ on:
 
 permissions:
   contents: read
+
+# A newer push to a PR cancels the older run; runs on main are never cancelled or replaced.
+concurrency:
+  group: bazel-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Separate from any build job so a guard failure is never masked by that job's non-blocking
@@ -151,20 +156,50 @@ jobs:
     name: bazel (non-blocking)
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 60
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      pull-requests: read  # the scope step lists the PR's files
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A PR touching only planning docs, the website or root *.md skips the build but still reports this check. Fails towards building: any
+      # listing error, more than 3000 files (the API truncates), a push or a dispatch all mean "code".
+      - name: Does this change need a build?
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
+        run: |
+          code=true
+          if [ -n "$PR" ] && [ "${CHANGED:-0}" -le 3000 ] && files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
+            code=false
+            while IFS= read -r f; do
+              case "$f" in
+                CHANGELOG.md) code=true ;;     # embedded in the binary
+                project_plans/*|website/*) ;;  # in .bazelignore; docs/ is not skipped because tests read it
+                */*) code=true ;;
+                *.md) ;;
+                *) code=true ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+      - if: steps.scope.outputs.code == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           # Blobless: history without ~16GB of old blobs, which can outlast the job timeout.
           filter: blob:none
 
       - name: Set up Go
+        if: steps.scope.outputs.code == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
 
       - name: Set up Bazel
+        if: steps.scope.outputs.code == 'true'
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
@@ -174,12 +209,14 @@ jobs:
       # Gate logic lives in tools/ci/bazel-gates (offline-testable); each failure prints its remedy command.
       # Run the built binary, not `bazel run`: the gazelle gate itself calls bazel and would wait on the server lock.
       - name: Freshness gates (gazelle, mod tidy)
+        if: steps.scope.outputs.code == 'true'
         run: |
           bazel build --config=ci //tools/ci/bazel-gates
           bazel-bin/tools/ci/bazel-gates/bazel-gates_/bazel-gates gazelle mod-tidy
 
       # Isolated HOME with a git identity: tests that commit must not read the runner's HOME.
       - name: Test HOME fixture
+        if: steps.scope.outputs.code == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           printf '[user]\n\tname = Bazel Test\n\temail = test@example.invalid\n' > "$RUNNER_TEMP/home/.gitconfig"
@@ -190,16 +227,25 @@ jobs:
       # waiting for the woven-binary actions (OtelWeaveHermetic: three actions of 218-355s, 218s on the critical path), and the test BEP/profile now
       # cover tests too. docs/explanation/bazel-parallelism.md has the profile numbers.
       - name: Build and test the full graph
+        if: steps.scope.outputs.code == 'true'
+        shell: bash  # pipefail, so tee does not swallow a failure
         run: |
-          bazel test --config=ci --lockfile_mode=error --remote_upload_local_results=false \
+          # The CI-BUDGET-EXCEEDED prefix is read by ciBudgetExceededMarker (webhooktrigger/github_webhook_pr_fix.go).
+          rc=0
+          timeout --signal=INT --kill-after=2m 60m bazel test --config=ci --lockfile_mode=error --remote_upload_local_results=false \
             --keep_going --build_event_json_file=bep.json --profile=profile.gz \
             --test_env=HOME="$RUNNER_TEMP/home" --sandbox_writable_path="$RUNNER_TEMP/home" \
-            --test_env=GO_TEST_WRAP_TESTV=1 //...
+            --test_env=GO_TEST_WRAP_TESTV=1 //... 2>&1 | tee "$RUNNER_TEMP/bazel-test.log" || rc=$?
+          if [ "$rc" -eq 124 ]; then
+            echo "::error::CI-BUDGET-EXCEEDED: bazel build-and-test exceeded 60m"
+            echo "CI-BUDGET-EXCEEDED: bazel build-and-test exceeded 60m" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
       # Windows is cross-compile only (ADR-005). The cross targets are `manual` (tools/bzl/windows/BUILD.bazel)
       # because building them nogo-validates the whole closure per arch; so they build only off pull requests.
       - name: Cross-compile Windows
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.scope.outputs.code == 'true'
         run: |
           bazel build --config=ci --lockfile_mode=error --remote_upload_local_results=false \
             //tools/bzl/windows:stapler-squad_windows_amd64 //tools/bzl/windows:stapler-squad_windows_arm64 \
@@ -211,18 +257,20 @@ jobs:
 
       # The windows-only canary must be reported incompatible, not failed (Task 6.1b); analysis only, so it runs on PRs too.
       - name: Platform target check
+        if: steps.scope.outputs.code == 'true'
         run: bash tools/bzl/check-platform-targets.sh
 
       # The woven build runs from a committed otelc overlay; this fails when go.mod, go.sum, the otelc version or the
       # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6).
       - name: Otel overlay drift check
+        if: steps.scope.outputs.code == 'true'
         run: |
           go_sdk="$(bazel info output_base)/external/rules_go++go_sdk+main___download_0_linux_amd64/bin/go"
           GO="$go_sdk" CHECK=1 bash tools/bzl/otel_overlay/gen.sh
 
       # Informational until Story 7.6: what the graph-derived AffectedSet would select for this PR (Story 7.3).
       - name: Affected targets (informational)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -230,9 +278,19 @@ jobs:
           bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" | tee affected.txt
           echo "affected selection: $(grep -c '^//' affected.txt || true) target(s), see affected.txt"
 
+      # A hint for whoever reads a red run; deliberately no automatic retry, which would hide real failures.
+      - name: Failure signature
+        if: ${{ (failure() || cancelled()) && steps.scope.outputs.code == 'true' }}
+        run: |
+          if grep -qE 'received a shutdown signal|^Terminated|Temporary failure in name resolution|Unexpected token <' "$RUNNER_TEMP/bazel-test.log" 2>/dev/null; then
+            echo "infra-suspect: rerun with: gh run rerun $GITHUB_RUN_ID --failed" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "bazel-real: read the first failing target in the test step" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       # Driver metrics and the cache-credential counter from the BEP (Task 7.1a); a ::warning shows on auth failures.
       - name: Build metrics (bazel-trend)
-        if: always()
+        if: ${{ always() && steps.scope.outputs.code == 'true' }}
         run: |
           [ -f bep.json ] || { echo "no bep.json, skipping trend"; exit 0; }
           bazel build --config=ci //tools/ci/bazel-trend
@@ -240,7 +298,8 @@ jobs:
             -append bazel-trend.jsonl bep.json | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload BEP
-        if: always()
+        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bazel-bep
@@ -252,7 +311,7 @@ jobs:
 
       # Bazel truncates test output past --experimental_ui_max_stdouterr_bytes, so keep the jest shards' own logs.
       - name: Collect jest shard evidence
-        if: always()
+        if: ${{ always() && steps.scope.outputs.code == 'true' }}
         run: |
           testlogs="$(bazel info bazel-testlogs --config=ci 2>/dev/null)" || exit 0
           src="$testlogs/web-app/jest"
@@ -262,7 +321,7 @@ jobs:
             | xargs -0 -r cp --parents -t "$GITHUB_WORKSPACE/jest-evidence")
 
       - name: Upload jest shard evidence
-        if: always()
+        if: ${{ always() && steps.scope.outputs.code == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bazel-jest-evidence
@@ -271,7 +330,8 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload profile
-        if: always()
+        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bazel-profile
@@ -282,7 +342,7 @@ jobs:
       # mid-tar (tar exit 1), and on main, which also cross-compiles Windows, the output base leaves no room
       # for the archive (tar exit 2, ENOSPC). `clean --expunge` drops the output base and stops the server.
       - name: Free disk and stop Bazel before the cache save
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         run: |
           df -h /
           bazel clean --expunge
