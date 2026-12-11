@@ -72,6 +72,17 @@ async function selectVisibleText(page: Page, term: TerminalPage, renderer: Rende
   await page.mouse.up();
 }
 
+/**
+ * Selects the visible text until the popover shows `button`. A single drag is not reliable on a loaded
+ * runner: ghostty can drop the pointer events or clear the selection on a redraw, so the drag is retried.
+ */
+async function selectUrl(page: Page, term: TerminalPage, renderer: RendererKind, button = 'Open link') {
+  await expect(async () => {
+    await selectVisibleText(page, term, renderer);
+    await expect(page.getByTestId('terminal-selection-popover').getByRole('button', { name: button })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+}
+
 for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
   test.describe(`terminal selection popover (${renderer})`, () => {
     let ctx: Awaited<ReturnType<typeof newSession>>;
@@ -94,10 +105,7 @@ for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
       const popover = page.getByTestId('terminal-selection-popover');
 
       // Retried: the browser terminal can still be drawing what the tmux pane already shows.
-      await expect(async () => {
-        await selectVisibleText(page, term, renderer);
-        await expect(popover.getByRole('button', { name: 'Open link' })).toBeVisible({ timeout: 1_000 });
-      }).toPass({ timeout: 20_000 });
+      await selectUrl(page, term, renderer);
       await expect(popover).toHaveCount(1);
       await expect(popover.getByRole('button', { name: 'Copy link' })).toBeVisible();
       await expect(popover.getByRole('button', { name: 'Copy selected text' })).toBeVisible();
@@ -107,18 +115,19 @@ for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(URL_IN_PANE);
       await expect(popover).toHaveCount(0);
 
-      await selectVisibleText(page, term, renderer);
+      await selectUrl(page, term, renderer);
       await popover.getByRole('button', { name: 'Open link' }).click();
       const opened = await page.evaluate(() => (window as unknown as { __opened: unknown[][] }).__opened);
       expect(opened).toEqual([[`${URL_IN_PANE}`, '_blank', 'noopener,noreferrer']]);
       await expect(popover).toHaveCount(0);
 
-      await selectVisibleText(page, term, renderer);
+      await selectUrl(page, term, renderer);
       await expect(popover).toHaveCount(1);
       await page.keyboard.press('Escape');
       await expect(popover).toHaveCount(0);
 
-      await selectVisibleText(page, term, renderer);
+      // Escape reaches the shell and echoes "^[", so this selection is no longer a bare URL: no Open link.
+      await selectUrl(page, term, renderer, 'Copy selected text');
       await expect(popover).toHaveCount(1);
       await page.mouse.click(2, 2);
       await expect(popover).toHaveCount(0);
