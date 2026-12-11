@@ -29,6 +29,9 @@ on:
       - 'MODULE.bazel.lock'
       - '.bazelrc'
       - 'tools/bzl/**'
+      - '**/BUILD.bazel'
+      - 'tools/bazel'
+      - 'instrumentation/**'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -56,6 +59,8 @@ jobs:
         with:
           submodules: true
           filter: blob:none  # history without ~16GB of old blobs
+          # A dispatch with pr_number must test the same code its spec selection comes from.
+          ref: ${{ inputs.pr_number && format('refs/pull/{0}/merge', inputs.pr_number) || '' }}
 
       - name: Set up Bun
         uses: ./.github/actions/setup-bun

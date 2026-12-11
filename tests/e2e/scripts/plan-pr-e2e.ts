@@ -12,7 +12,8 @@ export const AXE_SPEC = "accessibility.spec.ts";
 /** The Axe-relevant subset of ux-analysis.yml's pull_request paths. */
 export const AXE_PATHS = /^(web-app\/(src|build)\/|web-app\/bun\.lock$|server\/web\/|server\/middleware\/static\.go$|Makefile$)/;
 export const WORKERS = 3;
-export const MAX_ESTIMATED_S = 35 * 60;
+/** Kept under run-ci-shard.sh's first-pass limit (2040 s), with room for serial specs the estimate divides by WORKERS. */
+export const MAX_ESTIMATED_S = 30 * 60;
 
 export interface Plan {
   specs: string[];
