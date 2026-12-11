@@ -74,8 +74,9 @@ jobs:
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
-          disk-cache: bazel-e2e  # not github.workflow, which bazel.yml's cache key already uses
+          disk-cache: Bazel  # restores what the Bazel workflow saves on main (same name, same BUILD-file hash)
           repository-cache: true
+          cache-save: false  # restore only: this job never runs on main
 
       - name: Read pinned Playwright version
         id: pw

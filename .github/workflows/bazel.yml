@@ -205,6 +205,8 @@ jobs:
           bazelisk-cache: true
           disk-cache: ${{ github.workflow }}
           repository-cache: true
+          # Only main saves: a PR-scoped 6 GB save evicts main's cache from the 10 GB repo quota, so every PR ran cold.
+          cache-save: ${{ github.ref == 'refs/heads/main' }}
 
       # Gate logic lives in tools/ci/bazel-gates (offline-testable); each failure prints its remedy command.
       # Run the built binary, not `bazel run`: the gazelle gate itself calls bazel and would wait on the server lock.
