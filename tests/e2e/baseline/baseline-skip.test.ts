@@ -22,7 +22,7 @@ describe("baseline-skip", () => {
       { spec: "t.spec.ts", project: "chromium", title: "broken", class: "fail" }, // not serial: its skipped sibling keeps running
     ];
     expect(failRows(r).map((x) => x.title)).toEqual(["first", "second", "broken"]);
-    expect(failRows(r, new Set(["s.spec.ts"]))).toEqual([]);
+    expect(failRows(r, new Set(["s.spec.ts"])).map((x) => x.title)).toEqual(["broken"]);
   });
 
   test("BS1: only class fail rows are skipped", () => {
