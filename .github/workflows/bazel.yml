@@ -345,7 +345,8 @@ jobs:
           timeout --signal=INT --kill-after=1m 25m bash -eo pipefail -c '
           bazel build //tools/ci/affected-targets
           bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" > affected-race.txt
-          mapfile -t sel < <(grep "^//" affected-race.txt || true)
+          # Web targets have nothing to race, and rerunning jest would overwrite the main run logs.
+          mapfile -t sel < <(grep "^//" affected-race.txt | grep -v "^//web-app" || true)
           [ "${#sel[@]}" -gt 0 ] || { echo "nothing affected"; exit 0; }
           echo "racing ${#sel[@]} target(s)"
           rc=0
@@ -411,6 +412,7 @@ jobs:
       - name: Advisory results
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         env:
+          GEN: ${{ steps.gen.outcome }}
           GUARDS: ${{ steps.guards.outcome }}
           ORACLE: ${{ steps.oracle.outcome }}
           RACE: ${{ steps.race.outcome }}
@@ -418,7 +420,7 @@ jobs:
           SCANNER: ${{ steps.scanner.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
-          echo "advisory: guards=$GUARDS oracle=$ORACLE race=$RACE mcp=$MCP scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "advisory: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE mcp=$MCP scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # A hint for whoever reads a red run; deliberately no automatic retry, which would hide real failures.
       - name: Failure signature
