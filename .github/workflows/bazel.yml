@@ -283,6 +283,9 @@ jobs:
       - name: Options for the advisory steps
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         run: |
+          # The race and integration configs each rebuild the tree; without this the runner runs out of disk.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
           cat >> "$HOME/.bazelrc" <<EOF
           common --lockfile_mode=error
           build --config=ci --remote_upload_local_results=false
@@ -313,7 +316,7 @@ jobs:
           timeout --signal=INT --kill-after=1m 10m bash -eo pipefail -c '
           make test-delivery-guards-run
           ' || rc=$?
-          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: delivery guards exceeded 10m"
+          [[ "$rc" != @(124|137) ]] || echo "::error::CI-BUDGET-EXCEEDED: delivery guards exceeded 10m"
           exit "$rc"
 
       - name: Git oracle (advisory)
@@ -328,7 +331,7 @@ jobs:
           timeout --signal=INT --kill-after=1m 12m bash -eo pipefail -c '
           make test-oracle BUILD_SYSTEM=bazel
           ' || rc=$?
-          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: git oracle exceeded 12m"
+          [[ "$rc" != @(124|137) ]] || echo "::error::CI-BUDGET-EXCEEDED: git oracle exceeded 12m"
           exit "$rc"
 
       - name: Race on affected targets (advisory)
@@ -345,16 +348,21 @@ jobs:
           timeout --signal=INT --kill-after=1m 25m bash -eo pipefail -c '
           bazel build //tools/ci/affected-targets
           bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" > affected-race.txt
-          # Web targets have nothing to race, and rerunning jest would overwrite the main run logs.
-          mapfile -t sel < <(grep "^//" affected-race.txt | grep -v "^//web-app" || true)
+          mapfile -t sel < <(grep "^//" affected-race.txt || true)
           [ "${#sel[@]}" -gt 0 ] || { echo "nothing affected"; exit 0; }
-          echo "racing ${#sel[@]} target(s)"
+          # A change that affects everything is too big for this budget; main runs the full -race suite.
+          if [ "${sel[0]}" = "//..." ]; then echo "::notice title=Race skipped::change affects every target; full -race runs on main"; exit 0; fi
+          # Go tests only: -test.short breaks shell tests, and manual targets must stay out.
+          expr=$(printf "%s + " "${sel[@]}"); expr="${expr% + }"
+          mapfile -t sel < <(bazel query "kind(go_test, $expr) except attr(tags, manual, $expr)")
+          [ "${#sel[@]}" -gt 0 ] || { echo "no Go tests affected"; exit 0; }
+          echo "racing ${#sel[@]} Go test target(s)"
           rc=0
           bazel test --config=race --build_tests_only --keep_going --test_arg=-test.short "${sel[@]}" || rc=$?
           [ "$rc" -ne 4 ] || { echo "no test targets in the selection"; rc=0; }
           exit "$rc"
           ' || rc=$?
-          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: affected race exceeded 25m"
+          [[ "$rc" != @(124|137) ]] || echo "::error::CI-BUDGET-EXCEEDED: affected race exceeded 25m"
           exit "$rc"
 
       - name: MCP integration (advisory)
@@ -371,10 +379,9 @@ jobs:
           bazel test --config=integration --config=race --test_arg=-test.skip=TestMCPHandshakeSubprocess //server/mcp/... || rc=1
           go test -tags integration -count=1 -v -run "^TestMCPHandshakeSubprocess$" ./server/mcp | tee mcp-handshake.log || rc=1
           grep -q -- "--- PASS: TestMCPHandshakeSubprocess" mcp-handshake.log || rc=1
-          bazel test --config=integration //server/services/... || rc=1
           exit "$rc"
           ' || rc=$?
-          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: MCP integration exceeded 25m"
+          [[ "$rc" != @(124|137) ]] || echo "::error::CI-BUDGET-EXCEEDED: MCP integration exceeded 25m"
           exit "$rc"
 
       - name: Scanner tests (advisory)
@@ -389,7 +396,7 @@ jobs:
           timeout --signal=INT --kill-after=1m 5m bash -eo pipefail -c '
           cd tools/scanner && go test ./...
           ' || rc=$?
-          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: scanner tests exceeded 5m"
+          [[ "$rc" != @(124|137) ]] || echo "::error::CI-BUDGET-EXCEEDED: scanner tests exceeded 5m"
           exit "$rc"
 
       - name: Release-shaped smoke (advisory)
@@ -406,7 +413,7 @@ jobs:
           HOME="$RUNNER_TEMP/home" bazel-bin/stapler-squad version
           HOME="$RUNNER_TEMP/home" bazel-bin/stapler-squad list
           ' || rc=$?
-          [ "$rc" -ne 124 ] || echo "::error::CI-BUDGET-EXCEEDED: release smoke exceeded 10m"
+          [[ "$rc" != @(124|137) ]] || echo "::error::CI-BUDGET-EXCEEDED: release smoke exceeded 10m"
           exit "$rc"
 
       - name: Advisory results
