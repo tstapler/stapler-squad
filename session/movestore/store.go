@@ -158,6 +158,19 @@ func (m *Moves) PutOwnership(ctx context.Context, rec movespec.OwnershipRecord) 
 	return nil
 }
 
+// ListOwnershipByState returns the session UUIDs whose fence row is in state.
+func (m *Moves) ListOwnershipByState(ctx context.Context, state movespec.OwnershipState) ([]movespec.SessionUUID, error) {
+	ids, err := m.client.SessionOwnership.Query().Where(sessionownership.State(string(state))).IDs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list ownership in state %s: %w", state, err)
+	}
+	out := make([]movespec.SessionUUID, len(ids))
+	for i, id := range ids {
+		out[i] = movespec.SessionUUID(id)
+	}
+	return out, nil
+}
+
 // MoveHold reports whether retention must keep the session and why.
 func (m *Moves) MoveHold(ctx context.Context, sessionUUID string) (reason string, held bool, err error) {
 	row, err := m.client.SessionOwnership.Get(ctx, sessionUUID)

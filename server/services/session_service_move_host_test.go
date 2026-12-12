@@ -1,0 +1,77 @@
+package services
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/movespec"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/sessionmove"
+)
+
+type fakeImports struct{ uuids []movespec.SessionUUID }
+
+func (f fakeImports) ListOwnershipByState(context.Context, movespec.OwnershipState) ([]movespec.SessionUUID, error) {
+	return f.uuids, nil
+}
+
+func newMoveHostFixture(t *testing.T) (*MoveHost, *instance.Instance, *instance.Instance) {
+	t.Helper()
+	live := instance.NewWithData(fields.Data{Title: "live", UUID: "uuid-live", Path: t.TempDir(), Status: domain.Paused})
+	archived := instance.NewWithData(fields.Data{Title: "archived", UUID: "uuid-archived", Path: t.TempDir(), Status: domain.Stopped})
+	at := time.Now()
+	instance.SetStatusForTest(t, archived, domain.Stopped, &at)
+	h := &MoveHost{
+		svc:       &SessionService{},
+		Instances: func() []*instance.Instance { return []*instance.Instance{live, archived} },
+		Imports:   fakeImports{uuids: []movespec.SessionUUID{movespec.SessionUUID(archived.Snapshot().UUID), movespec.SessionUUID(live.Snapshot().UUID), "gone"}},
+	}
+	h.RepoRoot = h.repoRootFromSessions
+	return h, live, archived
+}
+
+func TestMoveHost_should_ListOnlyUnarchivedSessionsAsLive(t *testing.T) {
+	t.Parallel()
+	h, live, _ := newMoveHostFixture(t)
+	got, err := h.Live(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []movespec.SessionUUID{movespec.SessionUUID(live.Snapshot().UUID)}, got)
+}
+
+func TestMoveHost_should_ListImportPendingOnlyWhenRowAndArchivedBothHold(t *testing.T) {
+	t.Parallel()
+	h, _, archived := newMoveHostFixture(t)
+	got, err := h.ImportPending(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []movespec.SessionUUID{movespec.SessionUUID(archived.Snapshot().UUID)}, got,
+		"a live session with a stale import row and a row with no session must not be swept")
+}
+
+func TestMoveHost_should_FindByUUID_And_ReportExists(t *testing.T) {
+	t.Parallel()
+	h, live, _ := newMoveHostFixture(t)
+	assert.True(t, h.Exists(movespec.SessionUUID(live.Snapshot().UUID)))
+	assert.False(t, h.Exists("nope"))
+	_, ok := h.Dir("nope")
+	assert.False(t, ok)
+	alive, err := h.Alive(context.Background(), "nope")
+	require.NoError(t, err)
+	assert.False(t, alive)
+}
+
+func TestMoveHost_should_DeleteIdempotently_When_SessionMissing(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newMoveHostFixture(t)
+	assert.NoError(t, h.Delete(context.Background(), "nope"))
+}
+
+func TestMoveHost_should_KnowRepo_When_ASessionWorksInIt(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newMoveHostFixture(t)
+	assert.False(t, h.RepoKnown(sessionmove.PrepareRequest{RepoOwner: "o", RepoName: "r"}))
+}

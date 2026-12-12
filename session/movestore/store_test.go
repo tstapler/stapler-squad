@@ -57,6 +57,22 @@ func seedOwnership(t *testing.T, s *Moves, epoch movespec.Epoch) {
 	}))
 }
 
+func TestListOwnershipByState_should_ReturnOnlyMatchingRows(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	seedOwnership(t, s, 1)
+	other := movespec.OwnershipRecord{SessionUUID: "other-session", OwnerHostID: testSource, Epoch: 2, State: movespec.OwnershipImportPending, UpdatedAt: t0}
+	require.NoError(t, s.PutOwnership(ctx, other))
+
+	got, err := s.ListOwnershipByState(ctx, movespec.OwnershipImportPending)
+	require.NoError(t, err)
+	assert.Equal(t, []movespec.SessionUUID{"other-session"}, got)
+	none, err := s.ListOwnershipByState(ctx, movespec.OwnershipMoved)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}
+
 func TestCreateMove_should_ReturnErrMoveInProgress_When_SessionHasNonTerminalMove(t *testing.T) {
 	t.Parallel()
 	s, _ := newStore(t, &recordingArchive{})
