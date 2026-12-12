@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "hostclaim",
     srcs = [
+        "advertisement_pin.go",
         "body_verifier.go",
         "claim_gossiper.go",
         "claim_index.go",
@@ -43,6 +44,7 @@ alias(
 go_test(
     name = "hostclaim_test",
     srcs = [
+        "advertisement_pin_test.go",
         "body_verifier_test.go",
         "claim_gossiper_test.go",
         "claim_index_test.go",

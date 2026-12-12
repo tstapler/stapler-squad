@@ -373,6 +373,17 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/domain/movespec$
             - github.com/tstapler/stapler-squad/session/ent
+        # session/peertrust is the operator's approval store for enrolled peers; it reaches hostclaim for
+        # the TrustGate contract and host id type only, never session, server or github.
+        isolate_peertrust:
+          list-mode: strict
+          files:
+            - "**/session/peertrust/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/gofrs/flock
+            - github.com/tstapler/stapler-squad/session/hostclaim$
         isolate_canonical:
           list-mode: strict
           files:

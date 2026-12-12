@@ -54,7 +54,7 @@ session/summaries files=8 loc=1539 imports=14
 session/migrations files=9 loc=572 imports=5
 session/cmdexec files=4 loc=1418 imports=4
 session/gitwt files=6 loc=1217 imports=11
-session/hostclaim files=19 loc=2558 imports=4
+session/hostclaim files=20 loc=2607 imports=4
 session/ptyio files=6 loc=1254 imports=4
 session/unfinished files=44 loc=9039 imports=16
 session/unfinished/internal/linediff files=6 loc=522 imports=0
@@ -201,3 +201,4 @@ server/mcp/mcpkit files=9 loc=813 imports=10
 server/mcp/backlogtools files=11 loc=5705 imports=17
 server/mcp/internal/mcptest files=2 loc=548 imports=7
 session/movestore files=7 loc=478 imports=7
+session/peertrust files=5 loc=472 imports=2
