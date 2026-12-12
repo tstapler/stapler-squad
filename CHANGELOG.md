@@ -1,5 +1,32 @@
 # Changelog
 
+## [2.12.0](https://github.com/tstapler/stapler-squad/compare/v2.11.1...v2.12.0) (2026-12-12)
+
+
+### Features
+
+* **remote:** add the command-transport kernel, remote spec types and policy gate ([f14be12](https://github.com/tstapler/stapler-squad/commit/f14be123ff60047f1c81cf82a9395c15247773f6))
+* **remote:** command-transport kernel, remote spec types and policy gate ([3dca343](https://github.com/tstapler/stapler-squad/commit/3dca343233127a97466c93fc480f4e86cf6a4d86))
+
+
+### Bug Fixes
+
+* **ci:** fail the Bazel e2e job when a test fails ([9c06a9d](https://github.com/tstapler/stapler-squad/commit/9c06a9dc09775ff807a0bfda736c3f2b210a4c57))
+* **ci:** fail the Bazel e2e job when a test fails ([cfd30c8](https://github.com/tstapler/stapler-squad/commit/cfd30c89371d28c8fa546ac7c764f52321cd57ec))
+* **ci:** keep the advisory steps inside the runner's disk and time budget ([e229d58](https://github.com/tstapler/stapler-squad/commit/e229d5801e72861656d84bda51831f03b687b417))
+* **ci:** keep the Android SDK on the runner and use the budget-check form the guard test expects ([b0c1a6e](https://github.com/tstapler/stapler-squad/commit/b0c1a6e2e20af7321eff2b6999bb7c06918dec1d))
+* **ci:** keep the e2e trim cap under the runner's limit, widen triggers, and record the S9 verdict gap ([e77296f](https://github.com/tstapler/stapler-squad/commit/e77296f88249e38cdbac96d8234194bd545fbfc7))
+* **ci:** make the advisory Bazel steps runnable and non-vacuous ([4728f48](https://github.com/tstapler/stapler-squad/commit/4728f487a355de92820f943131ea643ba8275472))
+* **ci:** save the Bazel disk cache only on main so PR runs start warm ([1318991](https://github.com/tstapler/stapler-squad/commit/13189913720cb3096f984396f8013d8221be337b))
+* **ci:** save the Bazel disk cache only on main so PR runs start warm ([4d6e797](https://github.com/tstapler/stapler-squad/commit/4d6e79770a65e5278d8769af6170a08594133a15))
+* **e2e:** limit the serial-follower skip to specs that run serially ([78e6a45](https://github.com/tstapler/stapler-squad/commit/78e6a453f39e354345d5b6f392960932f7e13aa0))
+* **e2e:** retry every drag-select in the terminal popover spec ([f9696a2](https://github.com/tstapler/stapler-squad/commit/f9696a26c63b1a7795436b69c44a273be0041f73))
+* **e2e:** skip serial followers of baseline-fail tests on PR runs ([a000a3a](https://github.com/tstapler/stapler-squad/commit/a000a3a97b5c0d276f9f3c916db0f10440f62b39))
+* **e2e:** skip serial followers of baseline-fail tests on PR runs ([e56e96a](https://github.com/tstapler/stapler-squad/commit/e56e96a8b19a94f72007cd7c2a719a3b0b91d12f))
+* **remote:** keep the kernel slice green on its own: scandata entries and exempt config-surface rows for the new flags ([82f04d6](https://github.com/tstapler/stapler-squad/commit/82f04d65c086e499fbd8b0d8af8fb840bef2ffa4))
+* **triage:** continue once after "Waiting for agents" output and cap parse_error respawns ([1eaf4dc](https://github.com/tstapler/stapler-squad/commit/1eaf4dc9ce7d7873bdc9e3046a45764757e62be8))
+* **triage:** one inline continuation after 'Waiting...' output, parse_error retry cap, no-subagent prompt ([37358e9](https://github.com/tstapler/stapler-squad/commit/37358e9ea1c4a8e304e0fa306ef32303f15b5413))
+
 ## [2.11.1](https://github.com/tstapler/stapler-squad/compare/v2.11.0...v2.11.1) (2026-12-10)
 
 
