@@ -271,6 +271,8 @@ type PushRequest struct {
 	// CreateOnly makes a Dest push fail unless Dest is absent on the remote, atomically
 	// (`--force-with-lease=<Dest>:`), so a ref is never moved by this call.
 	CreateOnly bool
+	// Delete removes the remote ref Dest (`git push <remote> :<Dest>`); Source must be empty.
+	Delete bool
 }
 
 // PullRequest. Zero Remote/Branch pull git's configured upstream.

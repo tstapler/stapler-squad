@@ -53,6 +53,21 @@ func FetchRef(ctx context.Context, be backend.Backend, loc backend.RepoLocation,
 	return nil
 }
 
+// DeleteRemoteRef removes a remote ref. An absent ref is a success, so cleanup can be retried.
+func DeleteRemoteRef(ctx context.Context, be backend.Backend, loc backend.RepoLocation, remote backend.RemoteName, ref backend.RefName) error {
+	existing, err := ListRemoteRef(ctx, be, loc, remote, ref)
+	if err != nil {
+		return fmt.Errorf("git: check remote ref before delete: %w", err)
+	}
+	if len(existing) == 0 {
+		return nil
+	}
+	if err := be.Push(ctx, loc, backend.PushRequest{Remote: remote, Dest: ref, Delete: true}); err != nil {
+		return fmt.Errorf("git: delete remote ref %s: %w", ref, err)
+	}
+	return nil
+}
+
 // ListRemoteRef lists the remote refs matching pattern (a full ref name or glob),
 // equal to `git ls-remote <remote> <pattern>`.
 func ListRemoteRef(ctx context.Context, be backend.Backend, loc backend.RepoLocation, remote backend.RemoteName, pattern backend.RefName) ([]backend.RemoteRef, error) {

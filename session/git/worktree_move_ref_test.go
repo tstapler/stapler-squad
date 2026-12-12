@@ -108,6 +108,17 @@ func TestBackendPush_should_RejectUnsafeArguments(t *testing.T) {
 	}
 }
 
+func TestDeleteRemoteRef_should_RemoveRefAndBeIdempotent(t *testing.T) {
+	t.Parallel()
+	r := newMoveRig(t)
+	ctx := context.Background()
+	require.NoError(t, PushRef(ctx, r.be, r.loc, "origin", moveRef, r.tipA))
+	require.NoError(t, DeleteRemoteRef(ctx, r.be, r.loc, "origin", moveRef))
+	require.Empty(t, r.remoteRef(t, string(moveRef)))
+	require.NoError(t, DeleteRemoteRef(ctx, r.be, r.loc, "origin", moveRef))
+	require.ErrorIs(t, r.be.Push(ctx, r.loc, backend.PushRequest{Remote: "origin", Dest: moveRef, Delete: true, Source: r.tipA}), backend.ErrInvalidArgument)
+}
+
 func TestListRemoteRef_should_MatchGitLsRemote_When_ThreeRefsExist(t *testing.T) {
 	t.Parallel()
 	r := newMoveRig(t)

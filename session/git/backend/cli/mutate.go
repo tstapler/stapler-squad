@@ -301,7 +301,7 @@ func (b *Backend) Pull(ctx context.Context, loc backend.RepoLocation, req backen
 }
 
 func (b *Backend) Push(ctx context.Context, loc backend.RepoLocation, req backend.PushRequest) error {
-	if req.Dest != "" || req.Source != "" {
+	if req.Dest != "" || req.Source != "" || req.Delete {
 		return b.pushRef(ctx, loc, req)
 	}
 	args := []string{"push"}
@@ -321,10 +321,20 @@ func (b *Backend) Push(ctx context.Context, loc backend.RepoLocation, req backen
 
 // pushRef is a push of one commit to an explicit remote ref, optionally create-only.
 func (b *Backend) pushRef(ctx context.Context, loc backend.RepoLocation, req backend.PushRequest) error {
-	if req.Remote == "" || req.Source == "" || req.Dest == "" || req.Branch != "" || req.SetUpstream {
-		return fmt.Errorf("%w: ref push needs remote, source and dest only", backend.ErrInvalidArgument)
+	if req.Remote == "" || req.Dest == "" || req.Branch != "" || req.SetUpstream || (req.Source == "") != req.Delete {
+		return fmt.Errorf("%w: ref push needs remote, dest and exactly one of source or delete", backend.ErrInvalidArgument)
 	}
 	if err := optArg("remote", string(req.Remote)); err != nil {
+		return err
+	}
+	if req.Delete {
+		if err := refspecArg("dest", string(req.Dest)); err != nil {
+			return err
+		}
+		if req.CreateOnly || req.Force {
+			return fmt.Errorf("%w: delete cannot combine with create-only or force", backend.ErrInvalidArgument)
+		}
+		_, err := b.git(ctx, loc, backend.OpPush, "push", string(req.Remote), ":"+string(req.Dest))
 		return err
 	}
 	if !validCommitSHA(string(req.Source)) {
