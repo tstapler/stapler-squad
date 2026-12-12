@@ -257,7 +257,14 @@ func (b *Backend) Fetch(ctx context.Context, loc backend.RepoLocation, req backe
 		if err := refspecArg("branch", string(req.Branch)); err != nil {
 			return err
 		}
-		args = append(args, "--", string(req.Branch))
+		target := string(req.Branch)
+		if req.Dest != "" {
+			if err := refspecArg("dest", string(req.Dest)); err != nil {
+				return err
+			}
+			target += ":" + string(req.Dest)
+		}
+		args = append(args, "--", target)
 	}
 	_, err := b.git(ctx, loc, backend.OpFetch, args...)
 	return err
@@ -294,6 +301,9 @@ func (b *Backend) Pull(ctx context.Context, loc backend.RepoLocation, req backen
 }
 
 func (b *Backend) Push(ctx context.Context, loc backend.RepoLocation, req backend.PushRequest) error {
+	if req.Dest != "" || req.Source != "" {
+		return b.pushRef(ctx, loc, req)
+	}
 	args := []string{"push"}
 	if req.Force {
 		args = append(args, "--force")
@@ -307,6 +317,46 @@ func (b *Backend) Push(ctx context.Context, loc backend.RepoLocation, req backen
 	}
 	_, err = b.git(ctx, loc, backend.OpPush, args...)
 	return err
+}
+
+// pushRef is a push of one commit to an explicit remote ref, optionally create-only.
+func (b *Backend) pushRef(ctx context.Context, loc backend.RepoLocation, req backend.PushRequest) error {
+	if req.Remote == "" || req.Source == "" || req.Dest == "" || req.Branch != "" || req.SetUpstream {
+		return fmt.Errorf("%w: ref push needs remote, source and dest only", backend.ErrInvalidArgument)
+	}
+	if err := optArg("remote", string(req.Remote)); err != nil {
+		return err
+	}
+	if !validCommitSHA(string(req.Source)) {
+		return fmt.Errorf("%w: source %q is not a commit sha", backend.ErrInvalidArgument, req.Source)
+	}
+	if err := refspecArg("dest", string(req.Dest)); err != nil {
+		return err
+	}
+	args := []string{"push"}
+	switch {
+	case req.CreateOnly && req.Force:
+		return fmt.Errorf("%w: create-only and force conflict", backend.ErrInvalidArgument)
+	case req.CreateOnly:
+		args = append(args, "--force-with-lease="+string(req.Dest)+":")
+	case req.Force:
+		args = append(args, "--force")
+	}
+	args = append(args, string(req.Remote), string(req.Source)+":"+string(req.Dest))
+	_, err := b.git(ctx, loc, backend.OpPush, args...)
+	return err
+}
+
+func validCommitSHA(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // Clone runs outside any repository, so it executes in the runner's default directory and

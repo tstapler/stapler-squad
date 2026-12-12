@@ -253,6 +253,9 @@ type FetchRequest struct {
 	Branch BranchName
 	All    bool
 	Prune  bool
+	// Dest, with Branch, fetches the remote ref Branch into the local ref Dest
+	// (`git fetch <remote> <Branch>:<Dest>`, never forced).
+	Dest RefName
 }
 
 // PushRequest. Zero Remote/Branch push git's configured upstream.
@@ -261,6 +264,13 @@ type PushRequest struct {
 	Branch      BranchName
 	SetUpstream bool
 	Force       bool
+	// Dest, with Source, pushes the commit Source to the remote ref Dest
+	// (`git push <remote> <Source>:<Dest>`) instead of a same-named branch.
+	Source CommitSHA
+	Dest   RefName
+	// CreateOnly makes a Dest push fail unless Dest is absent on the remote, atomically
+	// (`--force-with-lease=<Dest>:`), so a ref is never moved by this call.
+	CreateOnly bool
 }
 
 // PullRequest. Zero Remote/Branch pull git's configured upstream.
