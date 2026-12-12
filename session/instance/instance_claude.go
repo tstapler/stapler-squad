@@ -32,6 +32,10 @@ func (i *Instance) recoverFromStaleResume() {
 		return
 	}
 
+	if mc := i.moveStart.Load(); mc != nil {
+		i.applyMoveFallback(mc)
+	}
+
 	log.Info("stale --resume uuid detected, clearing and restarting fresh", "session", i.Title)
 	log.ForSession(i.Title).Info("stale --resume uuid detected, clearing conversation state and restarting fresh")
 

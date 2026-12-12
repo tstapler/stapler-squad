@@ -118,6 +118,9 @@ type Instance struct {
 	// production inspector is used. Set in tests to inject a fake home dir.
 	historyDetector *claudeproc.HistoryFileDetector
 
+	// moveStart is set on an instance that arrived through a session move; see MoveStartContext.
+	moveStart atomic.Pointer[MoveStartContext]
+
 	// initialPromptRepo persists InitialPromptSentAt. Injected by Storage after
 	// instance creation/loading, same as the shell repository; nil disables persistence.
 	initialPromptRepo InitialPromptRepository
