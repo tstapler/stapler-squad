@@ -5,6 +5,7 @@ go_library(
     name = "movespec",
     srcs = [
         "errors.go",
+        "fallback.go",
         "grant.go",
         "ids.go",
         "phase.go",

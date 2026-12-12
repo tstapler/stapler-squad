@@ -254,3 +254,5 @@ pkg/credfiles !server
 session/domain/movespec !server
 session/movebundle !server
 session/movebundle !github
+session/movetranscript !server
+session/movetranscript !github

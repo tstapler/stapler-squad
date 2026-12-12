@@ -343,6 +343,14 @@ linters:
             - github.com/klauspost/compress/zstd
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/domain/movespec$
+        # session/movetranscript snapshots and places Claude transcripts; the target computes every path.
+        isolate_movetranscript:
+          list-mode: strict
+          files:
+            - "**/session/movetranscript/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
         isolate_canonical:
           list-mode: strict
           files:
