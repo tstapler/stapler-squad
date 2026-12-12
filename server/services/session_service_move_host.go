@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/claudehistory"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
@@ -225,6 +227,51 @@ func (h *MoveHost) Busy(uuid movespec.SessionUUID) (bool, []string) {
 		busy = sm.GetStatus(inst).ClaudeStatus == detection.StatusProcessing
 	}
 	return busy, ids
+}
+
+// moveLookup is the slice of the move store MoveDir reads.
+type moveLookup interface {
+	GetMove(ctx context.Context, id movespec.MoveID) (movespec.MoveRecord, error)
+}
+
+// MoveDir returns the directory a move's ref was published from; cleanup may run after a restart.
+func (h *MoveHost) MoveDir(ctx context.Context, moves moveLookup, id movespec.MoveID) (string, bool) {
+	rec, err := moves.GetMove(ctx, id)
+	if err != nil {
+		return "", false
+	}
+	return h.Dir(rec.SessionUUID)
+}
+
+// TargetPaths returns the target's clone and the worktree path a fetch creates, derived from the
+// session UUID so a retried import lands in the same place.
+func (h *MoveHost) TargetPaths(req sessionmove.FetchRequest) (repoDir, worktree string, err error) {
+	repoDir, ok := h.RepoRoot(sessionmove.PrepareRequest{RepoOwner: req.RepoOwner, RepoName: req.RepoName})
+	if !ok {
+		return "", "", fmt.Errorf("repository %s/%s is not available on this host", req.RepoOwner, req.RepoName)
+	}
+	short := string(req.SessionUUID)
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	return repoDir, filepath.Join(h.WorktreeRoot, "move-"+short), nil
+}
+
+// TranscriptPath returns the session's Claude conversation file, or "" when it has none.
+func (h *MoveHost) TranscriptPath(ctx context.Context, uuid movespec.SessionUUID) string {
+	inst, ok := h.Find(string(uuid))
+	if !ok {
+		return ""
+	}
+	conv := inst.GetClaudeSession()
+	if conv == nil || conv.ConversationUUID == "" {
+		return ""
+	}
+	path, err := claudehistory.FindConversationFilePath(ctx, conv.ConversationUUID)
+	if err != nil {
+		return ""
+	}
+	return path
 }
 
 // Dir returns the session's active directory.

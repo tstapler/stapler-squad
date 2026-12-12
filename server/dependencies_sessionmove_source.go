@@ -20,6 +20,7 @@ type moveLiveInstance interface {
 	Snapshot() *domain.InstanceSnapshot
 	ArchiveWithStop(t time.Time) error
 	SetArchivedAt(t *time.Time)
+	GetClaudeSession() *domain.ClaudeSessionData
 }
 
 // moveQuiescer owns the parts that touch the pane and git: interrupt, commit, tip, and a
@@ -58,7 +59,7 @@ func (s liveMoveSource) Snapshot(_ context.Context, uuid movespec.SessionUUID) (
 	snap := in.Snapshot()
 	busy, approvals := s.Q.Busy(uuid)
 	return sessionmove.SessionInfo{
-		Projection:       projectionOf(snap),
+		Projection:       projectionOf(in, snap),
 		Archived:         snap.ArchivedAt != nil,
 		Busy:             busy,
 		PendingApprovals: approvals,
@@ -120,7 +121,7 @@ func (s liveMoveSource) RestoreOwned(ctx context.Context, uuid movespec.SessionU
 }
 
 // projectionOf maps a snapshot to the data-only bundle projection; host-local fields are omitted.
-func projectionOf(snap *domain.InstanceSnapshot) movespec.InstanceProjection {
+func projectionOf(in moveLiveInstance, snap *domain.InstanceSnapshot) movespec.InstanceProjection {
 	p := movespec.InstanceProjection{
 		SessionUUID: movespec.SessionUUID(snap.UUID),
 		Title:       snap.Title, Branch: snap.Branch, Category: snap.Category, Note: snap.Note,
@@ -128,6 +129,9 @@ func projectionOf(snap *domain.InstanceSnapshot) movespec.InstanceProjection {
 		SessionType: string(snap.SessionType), ProgramKind: programKindOf(snap.Program),
 		GitHubOwner: snap.GitHub.GitHubOwner, GitHubRepo: snap.GitHub.GitHubRepo, GitHubHost: snap.GitHub.GitHubHost,
 		IsExpanded: snap.IsExpanded, CreatedAt: snap.CreatedAt,
+	}
+	if conv := in.GetClaudeSession(); conv != nil {
+		p.ClaudeConversationID = conv.ConversationUUID
 	}
 	if snap.GitHub.GitHubPRURL != "" {
 		p.PullRequestURLs = []string{snap.GitHub.GitHubPRURL}

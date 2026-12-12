@@ -116,6 +116,7 @@ go_library(
         "//session",
         "//session/autonomous",
         "//session/backlog",
+        "//session/claudehistory",
         "//session/detection",
         "//session/domain",
         "//session/domain/backlogdto",

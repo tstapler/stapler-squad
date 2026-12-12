@@ -18,6 +18,7 @@ type fakeMoveInstance struct {
 	archived  []time.Time
 	cleared   int
 	archiveEr error
+	conv      *domain.ClaudeSessionData
 }
 
 func (f *fakeMoveInstance) Snapshot() *domain.InstanceSnapshot { s := f.snap; return &s }
@@ -29,6 +30,7 @@ func (f *fakeMoveInstance) ArchiveWithStop(t time.Time) error {
 	f.snap.ArchivedAt = &t
 	return nil
 }
+func (f *fakeMoveInstance) GetClaudeSession() *domain.ClaudeSessionData { return f.conv }
 func (f *fakeMoveInstance) SetArchivedAt(t *time.Time) {
 	if t == nil {
 		f.cleared++
@@ -84,12 +86,14 @@ func TestLiveMoveSource_should_ProjectSnapshot_When_SessionLive(t *testing.T) {
 	q.busy, q.approvals = true, []string{"ap1"}
 	inst.snap.GitHub.GitHubOwner = "o"
 	inst.snap.GitHub.GitHubPRURL = "https://x/pr/1"
+	inst.conv = &domain.ClaudeSessionData{ConversationUUID: "conv-1"}
 
 	info, err := src.Snapshot(context.Background(), "u1")
 	require.NoError(t, err)
 	assert.Equal(t, movespec.ProgramClaude, info.Projection.ProgramKind)
 	assert.Equal(t, "new_worktree", info.Projection.SessionType)
 	assert.Equal(t, []string{"https://x/pr/1"}, info.Projection.PullRequestURLs)
+	assert.Equal(t, "conv-1", info.Projection.ClaudeConversationID)
 	assert.True(t, info.Busy)
 	assert.Equal(t, []string{"ap1"}, info.PendingApprovals)
 	assert.Equal(t, "o", info.RepoOwner)
