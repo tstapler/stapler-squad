@@ -361,6 +361,7 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - github.com/creack/pty$
             - go.opentelemetry.io/otel/attribute$
             - go.opentelemetry.io/otel/metric$
             - github.com/tstapler/stapler-squad/config$
@@ -369,7 +370,6 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/git/backend$
             - github.com/tstapler/stapler-squad/session/launchcmd$
-            - github.com/tstapler/stapler-squad/session/sshtransport$
             - github.com/tstapler/stapler-squad/session/tmux$
             - github.com/tstapler/stapler-squad/telemetry$
         # session/shells runs a session's custom shells behind its Host port; it never imports
@@ -510,7 +510,6 @@ linters:
             - github.com/tstapler/stapler-squad/session/detection$
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/proccontract$
-            - github.com/tstapler/stapler-squad/session/sshtransport$
             - github.com/tstapler/stapler-squad/session/streamhub$
             - github.com/tstapler/stapler-squad/session/tmux$
             - github.com/tstapler/stapler-squad/session/tymux$
@@ -659,6 +658,40 @@ linters:
             - golang.org/x/crypto/ssh
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/tmux$
+        # session/sshremote consumes the transport through its own ports (ports.go) and imports sshtransport only for the
+        # ErrUnknownHostKey/HostKeyFingerprint re-exports in known_hosts.go.
+        isolate_sshremote:
+          list-mode: strict
+          files:
+            - "**/session/sshremote/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/zalando/go-keyring
+            - golang.org/x/crypto/ssh
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/sshtransport$
+            - github.com/tstapler/stapler-squad/session/tmux$
+        # session/domain/remotespec holds the stdlib-only remote kind, argv grammar and probe types that config
+        # and cmdtransport both import; it imports nothing from this repository.
+        isolate_remotespec:
+          list-mode: strict
+          files:
+            - "**/session/domain/remotespec/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+        # session/cmdtransport starts operator wrapper processes: it never imports sshtransport, sshremote, session or server.
+        isolate_cmdtransport:
+          list-mode: strict
+          files:
+            - "**/session/cmdtransport/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/executor/safeexec$
+            - github.com/tstapler/stapler-squad/session/domain/remotespec$
         # session/shellstore is a persistence leaf embedded by session.EntRepository: it never
         # imports session, github or server.
         isolate_shellstore:
@@ -1762,6 +1795,26 @@ linters:
             - github.com/tstapler/stapler-squad/session/sshremote$
             - github.com/tstapler/stapler-squad/session/statusmgr$
             - github.com/tstapler/stapler-squad/session/tmux$
+        # server/services/remoteregistry owns the remote Transport, Factory and cached Registry (drain lifecycle) and the built-in
+        # ssh factory; it never imports the remote handler, the services hub, session or server.
+        isolate_remoteregistry:
+          list-mode: strict
+          files:
+            - "**/services/remoteregistry/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/creack/pty
+            - golang.org/x/crypto/ssh
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/cmdtransport$
+            - github.com/tstapler/stapler-squad/session/domain/remotespec$
+            - github.com/tstapler/stapler-squad/session/sshremote$
+            - github.com/tstapler/stapler-squad/session/sshtransport$
+            - github.com/tstapler/stapler-squad/session/tmux$
+            - github.com/tstapler/stapler-squad/telemetry$
+            - go.opentelemetry.io/otel/attribute$
         # server/services/sessioncreate creates, retries, cancels and spawns sessions; the hub passes Deps. It never imports the
         # services hub.
         isolate_sessioncreate:
@@ -1777,7 +1830,6 @@ linters:
             - go.opentelemetry.io/otel/attribute
             - go.opentelemetry.io/otel/codes
             - go.opentelemetry.io/otel/metric
-            - golang.org/x/crypto/ssh
             - google.golang.org/protobuf/proto
             - github.com/tstapler/stapler-squad/config$
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
@@ -1788,7 +1840,7 @@ linters:
             - github.com/tstapler/stapler-squad/server/services/approvals$
             - github.com/tstapler/stapler-squad/server/services/autonomysvc$
             - github.com/tstapler/stapler-squad/server/services/internal/streammetrics$
-            - github.com/tstapler/stapler-squad/server/services/remote$
+            - github.com/tstapler/stapler-squad/server/services/remoteregistry$
             - github.com/tstapler/stapler-squad/session$
             - github.com/tstapler/stapler-squad/session/autonomous$
             - github.com/tstapler/stapler-squad/session/backlog$
@@ -1814,7 +1866,6 @@ linters:
             - github.com/tstapler/stapler-squad/session/sshremote$
             - github.com/tstapler/stapler-squad/session/summaries$
             - github.com/tstapler/stapler-squad/session/tagpoller$
-            - github.com/tstapler/stapler-squad/session/sshtransport$
             - github.com/tstapler/stapler-squad/session/statusmgr$
             - github.com/tstapler/stapler-squad/session/tmux$
             - github.com/tstapler/stapler-squad/telemetry$

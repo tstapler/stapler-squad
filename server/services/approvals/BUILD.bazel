@@ -81,6 +81,7 @@ go_test(
         "domain_check_round3_test.go",
         "helpers_test.go",
         "hook_classifier_test.go",
+        "hook_command_nosocat_test.go",
         "hook_context_cache_test.go",
         "hook_deduper_test.go",
         "hook_injector_post_tool_matcher_test.go",

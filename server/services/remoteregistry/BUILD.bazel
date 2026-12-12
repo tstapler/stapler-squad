@@ -1,0 +1,81 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "remoteregistry",
+    srcs = [
+        "dial.go",
+        "errors.go",
+        "factory_ssh.go",
+        "factory_stdio.go",
+        "identity_agent.go",
+        "metrics.go",
+        "probe_stdio.go",
+        "registry.go",
+        "startup_warn.go",
+        "transport.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/server/services/remoteregistry",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//config",
+        "//log",
+        "//session/cmdtransport",
+        "//session/domain/remotespec",
+        "//session/sshremote",
+        "//session/sshtransport",
+        "//session/tmux",
+        "//telemetry",
+        "@com_github_creack_pty//:pty",
+        "@io_opentelemetry_go_otel//attribute",
+        "@org_golang_x_crypto//ssh",
+        "@org_golang_x_crypto//ssh/agent",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":remoteregistry",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "remoteregistry_test",
+    srcs = [
+        "dial_test.go",
+        "factory_stdio_test.go",
+        "flag_kill_switch_test.go",
+        "identity_file_test.go",
+        "kind_test.go",
+        "observability_test.go",
+        "presenter_test.go",
+        "registry_test.go",
+        "stdio_helper_test.go",
+    ],
+    embed = [":remoteregistry"],
+    deps = [
+        "//config",
+        "//executor/safeexec",
+        "//log",
+        "//server/services/internal/svctest",
+        "//session/domain/remotespec",
+        "//session/sshremote",
+        "//session/sshtransport",
+        "//session/tmux",
+        "@com_github_creack_pty//:pty",
+        "@com_github_gliderlabs_ssh//:ssh",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@com_github_zalando_go_keyring//:go-keyring",
+        "@org_golang_x_crypto//ssh",
+        "@org_golang_x_crypto//ssh/agent",
+        "@org_uber_go_goleak//:goleak",
+    ],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = ["//tools/bzl/scandata:__pkg__"],
+)

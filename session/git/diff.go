@@ -85,6 +85,9 @@ func (g *GitWorktree) Diff() *DiffStats {
 // lines around each hunk; 0 means the default, negative means the whole file
 // (every line is context).
 func (g *GitWorktree) DiffWithContextLines(contextLines int) *DiffStats {
+	if g.IsRemote() {
+		return g.remoteDiff()
+	}
 	switch {
 	case contextLines == 0:
 		contextLines = fdiff.DefaultContextLines

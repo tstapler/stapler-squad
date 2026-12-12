@@ -241,7 +241,7 @@ func TestApprovalHandler_SatisfiesRelayHandlerEndToEnd(t *testing.T) {
 	var _ sshremote.PermissionRequestHandler = handler
 
 	basePath := testutil.ShortTempSocketDir(t)
-	relay, err := sshremote.NewRemoteApprovalRelay(pool, handler, sshremote.RemoteApprovalRelayTarget{
+	relay, err := sshremote.NewRemoteApprovalRelay(sshtransport.NewSSHAdapter(pool, nil, target.Name), handler, sshremote.RemoteApprovalRelayTarget{
 		RemoteName:      target.Name,
 		BasePath:        basePath,
 		StableSessionID: "e2e-stable-session-id",
@@ -360,7 +360,7 @@ func TestRemoteApprovalHookCommand_RealShellDeliversToRelay(t *testing.T) {
 	handler.SetClassifier(autoAllowClassifier{})
 
 	basePath := testutil.ShortTempSocketDir(t)
-	relay, err := sshremote.NewRemoteApprovalRelay(pool, handler, sshremote.RemoteApprovalRelayTarget{
+	relay, err := sshremote.NewRemoteApprovalRelay(sshtransport.NewSSHAdapter(pool, nil, target.Name), handler, sshremote.RemoteApprovalRelayTarget{
 		RemoteName:      target.Name,
 		BasePath:        basePath,
 		StableSessionID: "hook-command-e2e-session",
@@ -442,7 +442,7 @@ func TestRemoteApprovalHookCommand_SurvivesSlowHumanDecision(t *testing.T) {
 	handler.SetClassifier(delayingClassifier{delay: 2 * time.Second})
 
 	basePath := testutil.ShortTempSocketDir(t)
-	relay, err := sshremote.NewRemoteApprovalRelay(pool, handler, sshremote.RemoteApprovalRelayTarget{
+	relay, err := sshremote.NewRemoteApprovalRelay(sshtransport.NewSSHAdapter(pool, nil, target.Name), handler, sshremote.RemoteApprovalRelayTarget{
 		RemoteName:      target.Name,
 		BasePath:        basePath,
 		StableSessionID: "hook-command-timing-session",

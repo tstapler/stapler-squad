@@ -1,6 +1,7 @@
 package autonomous
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/linkdata/deadlock"
@@ -9,7 +10,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tmux"
-	"os"
 	"strings"
 	"time"
 )
@@ -17,6 +17,7 @@ import (
 // SessionHealthChecker manages session health validation and recovery
 type SessionHealthChecker struct {
 	storage    *session.Storage
+	ctx        context.Context    // bounds remote probes; nil means Background (see WithContext)
 	tmuxSocket tmux.SocketQuerier // Tmux server-socket queries for CheckAllSessions; fakeable in tests
 
 	// failureCounts tracks consecutive health-check failures per session title.
@@ -54,6 +55,11 @@ type HealthCheckerOption func(*SessionHealthChecker)
 // WithDeadPaneRecorder installs the dead-pane snapshot sink.
 func WithDeadPaneRecorder(r DeadPaneRecorder) HealthCheckerOption {
 	return func(h *SessionHealthChecker) { h.deadPaneRecorder = r }
+}
+
+// WithContext bounds the checker's remote probes by ctx, so shutdown cancels an in-flight probe.
+func WithContext(ctx context.Context) HealthCheckerOption {
+	return func(h *SessionHealthChecker) { h.ctx = ctx }
 }
 
 // failureThreshold is the number of consecutive failed health checks before
@@ -429,7 +435,11 @@ func (h *SessionHealthChecker) checkSingleSession(instance *instance.Instance, p
 // checkTmuxHealth classifies instance's tmux backend as missing, dead-paned, or
 // healthy, and drives the matching recovery. Only called for started sessions.
 func (h *SessionHealthChecker) checkTmuxHealth(instance *instance.Instance, paneStatus map[string]tmux.PaneDeadStatus, result *HealthCheckResult) {
-	if !instance.Terminal().TmuxAlive() {
+	switch h.tmuxLiveness(instance) {
+	case livenessUnreachable:
+		result.Actions = append(result.Actions, "Remote host unreachable: session state unknown, no recovery attempted")
+		return
+	case livenessMissing:
 		h.recoverMissingSession(instance, result)
 		return
 	}
@@ -446,6 +456,51 @@ func (h *SessionHealthChecker) checkTmuxHealth(instance *instance.Instance, pane
 		return
 	}
 	h.handleDeadPane(instance, paneExitCode, paneExitSignal, result)
+}
+
+type tmuxLiveness int
+
+const (
+	livenessAlive tmuxLiveness = iota
+	livenessMissing
+	livenessUnreachable
+)
+
+// tmuxLiveness asks about instance's tmux session once. A remote session takes a single probe,
+// so an unreachable host (which says nothing about the session and must not read as "missing")
+// and a host that answered "no such session" come from the same round trip.
+func (h *SessionHealthChecker) tmuxLiveness(inst *instance.Instance) tmuxLiveness {
+	if inst.IsRemote() {
+		if sess := inst.Terminal().GetTmuxSession(); sess != nil {
+			ctx, cancel := context.WithTimeout(h.baseContext(), tmux.ExistenceCheckTimeout)
+			defer cancel()
+			exists, err := sess.ProbeRemoteSession(ctx)
+			switch {
+			case errors.Is(err, tmux.ErrRemoteUnreachable):
+				return livenessUnreachable
+			case err == nil && !exists:
+				return livenessMissing
+			case err == nil:
+				return livenessAlive
+			default:
+				// Not ErrRemoteUnreachable but still no answer: unknown state, never a local tmux fallback.
+				log.Debug("remote tmux probe failed, treating host as unreachable", "session", inst.Title, "err", err)
+				return livenessUnreachable
+			}
+		}
+	}
+	if !inst.Terminal().TmuxAlive() {
+		return livenessMissing
+	}
+	return livenessAlive
+}
+
+// baseContext is the checker's lifetime context; Background when none was set.
+func (h *SessionHealthChecker) baseContext() context.Context {
+	if h.ctx != nil {
+		return h.ctx
+	}
+	return context.Background()
 }
 
 // recordStartFailure records a failed recovery Start() on result, and gives up
@@ -710,11 +765,17 @@ func checkWorktreeHealth(instance *instance.Instance, result *HealthCheckResult)
 	if worktreePath == "" {
 		return
 	}
-	if _, err := os.Stat(worktreePath); os.IsNotExist(err) {
+	// DirExists asks the remote host for a remote worktree; a local stat would call every remote
+	// worktree gone. An unreachable host is unknown, not missing.
+	exists, err := instance.GitManager().GetWorktree().DirExists()
+	switch {
+	case err != nil:
+		result.Actions = append(result.Actions, fmt.Sprintf("Worktree check inconclusive: %v", err))
+	case !exists:
 		result.IsHealthy = false
 		result.Issues = append(result.Issues, fmt.Sprintf("Worktree path doesn't exist: %s", worktreePath))
 		result.Actions = append(result.Actions, "Consider pausing this session or recreating worktree")
-	} else {
+	default:
 		result.Actions = append(result.Actions, "Worktree path exists")
 	}
 }

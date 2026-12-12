@@ -2,12 +2,15 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
 	"github.com/tstapler/stapler-squad/session/claudectl"
 	"github.com/tstapler/stapler-squad/session/claudectl/claudectltest"
 	"github.com/tstapler/stapler-squad/session/detection"
@@ -16,8 +19,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -1662,5 +1667,43 @@ func TestShouldSkipSession_Should_LogOncePerSessionAndIncrementSkipCounter_When_
 	}
 	if !reflect.DeepEqual(lines, want) {
 		t.Errorf("log lines = %q, want %q", lines, want)
+	}
+}
+
+type remoteNopRunner struct{}
+
+func (remoteNopRunner) Run(context.Context, string, string, ...string) ([]byte, error) {
+	return nil, nil
+}
+
+func (remoteNopRunner) Start(context.Context, string, string, ...string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+	return nil, nil, nil, errors.New("not used")
+}
+
+func (remoteNopRunner) IsRemote() bool { return true }
+
+type remoteNopPty struct{}
+
+func (remoteNopPty) StartPty(context.Context, *pty.Winsize, string, string, ...string) (tmux.PtySession, error) {
+	return nil, errors.New("not used")
+}
+
+func TestReviewQueuePoller_ReconcileSessions_RemoteInstance_NeverQueriedOrFlipped(t *testing.T) {
+	t.Parallel()
+	poller := newSimpleTestPoller()
+	querier := newFakeTmuxSocketQuerier()
+	poller.tmuxSocket = querier
+
+	remoteInst := makeSocketTestInstance("remote-session", "session-remote", "remote-only-socket", domain.Active)
+	remoteInst.ExecutionTarget = proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "dev-1"}, remoteNopRunner{}, remoteNopPty{})
+	poller.SetInstances([]*instance.Instance{remoteInst})
+
+	poller.reconcileSessions()
+
+	if remoteInst.Status != domain.Active {
+		t.Errorf("remote instance: got status %v, want Active (its tmux is on the remote host, not polled here)", remoteInst.Status)
+	}
+	if sockets := querier.socketsQueried(); len(sockets) != 0 {
+		t.Errorf("expected reconcileSessions to never query this machine's tmux for a remote instance, got %v", sockets)
 	}
 }

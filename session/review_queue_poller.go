@@ -484,6 +484,11 @@ func (rqp *ReviewQueuePoller) reconcileSessions() {
 		if inst.Snapshot().Backend.SkipsPollBasedLiveness() {
 			continue
 		}
+		// A remote session's tmux lives on the remote host; this machine's server never lists it,
+		// so polling here would flip every remote session to Stopped within seconds of creation.
+		if inst.IsRemote() {
+			continue
+		}
 		instances = append(instances, inst)
 	}
 	rqp.mu.RUnlock()

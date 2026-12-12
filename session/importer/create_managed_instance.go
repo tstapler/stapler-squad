@@ -132,7 +132,9 @@ func CreateManagedInstance(ctx context.Context, params CreateManagedInstancePara
 	// nonexistent path in the first place (BUG discovered 2026-09-05:
 	// "steam-controls" session; that flow now correctly routes through
 	// SessionTypeNewProject instead, which does support bootstrapping).
-	if !params.DeferredPathResolution && (opts.SessionType == domain.SessionTypeDirectory || opts.SessionType == domain.SessionTypeNewWorktree) {
+	// A remote target's path is the remote host's to answer: this stat reads the local disk.
+	remoteTarget := opts.ExecutionTarget != nil && opts.ExecutionTarget.IsRemote()
+	if !params.DeferredPathResolution && !remoteTarget && (opts.SessionType == domain.SessionTypeDirectory || opts.SessionType == domain.SessionTypeNewWorktree) {
 		if _, statErr := os.Stat(opts.Path); os.IsNotExist(statErr) {
 			if opts.SessionType == domain.SessionTypeNewWorktree || !params.CreateIfMissing {
 				if opts.ResumeId != "" {

@@ -980,6 +980,7 @@ func init() {
 	rootCmd.AddCommand(commands.NewSteerCmd())
 	rootCmd.AddCommand(commands.NewGetDiffCmd())
 	rootCmd.AddCommand(commands.EnsurePortsFreeCmd)
+	rootCmd.AddCommand(commands.NewRemoteCmd())
 }
 
 // tymuxNeeded reports whether tymuxd supervision should run for this process

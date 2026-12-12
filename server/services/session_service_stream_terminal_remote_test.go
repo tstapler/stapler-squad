@@ -354,7 +354,7 @@ func TestStreamTerminal_RemoteSession_RecoversAfterConnectionKilledMidStream(t *
 	// *ssh.Client this session's SSHRunner/pool entry holds, without tearing
 	// down the test server itself (a later reconnect must succeed against
 	// the SAME still-running remote tmux session).
-	pool := fix.svc.sshClientPool()
+	pool := fix.svc.RemoteRegistry().SSHPool()
 	deadClient, ok := pool.Peek("test-remote")
 	require.True(t, ok, "the remote's SSH connection must be pooled at this point")
 	require.NoError(t, deadClient.Close())

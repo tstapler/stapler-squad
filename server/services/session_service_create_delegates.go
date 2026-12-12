@@ -45,14 +45,12 @@ func (s *SessionService) createDeps() sessioncreate.Deps {
 		ConcreteStorage: s.GetStorage,
 		ConcStorage:     func() *session.Storage { return s.concStorage },
 
-		Registry:      func() *registry.Registry { return s.registry },
-		Poller:        func() *session.ReviewQueuePoller { return s.ReviewQueuePoller },
-		TagPoller:     func() *tagpoller.SessionTagClassificationPoller { return s.sessionTagPoller },
-		StatusManager: func() *statusmgr.InstanceStatusManager { return s.statusManager },
-		UserPRCache:   func() *githubpkg.UserPRCache { return s.userPRCache },
-		RemoteStores: func() (*sshremote.KeyStore, *sshremote.KnownHostsStore) {
-			return s.remoteKeyStore, s.remoteKnownHosts
-		},
+		Registry:          func() *registry.Registry { return s.registry },
+		Poller:            func() *session.ReviewQueuePoller { return s.ReviewQueuePoller },
+		TagPoller:         func() *tagpoller.SessionTagClassificationPoller { return s.sessionTagPoller },
+		StatusManager:     func() *statusmgr.InstanceStatusManager { return s.statusManager },
+		UserPRCache:       func() *githubpkg.UserPRCache { return s.userPRCache },
+		RemoteStores:      s.remoteStores,
 		PermissionHandler: func() sshremote.PermissionRequestHandler { return s.permissionRequestHandler },
 		BacklogListener:   func() *backlog.BacklogLifecycleListener { return s.backlogLifecycleListener },
 		SummaryGenerator:  func() *summaries.SessionSummaryGenerator { return s.sessionSummaryGenerator },
@@ -61,7 +59,7 @@ func (s *SessionService) createDeps() sessioncreate.Deps {
 
 		DriverClient:      func() autonomous.HeadlessPoolClient { return s.autonomousDriverClient() },
 		Autonomy:          func() *autonomysvc.AutonomousOrchestrationService { return s.AutonomousSvc },
-		SSHClientPool:     s.sshClientPool,
+		Remotes:           s.RemoteRegistry,
 		GitBackend:        s.gitBackendOrDefault,
 		GitHubResolver:    func() sessioncreate.GitHubResolver { return s.githubResolver },
 		ResolutionTimeout: func() time.Duration { return s.creationResolutionTimeout },

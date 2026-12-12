@@ -22,6 +22,8 @@ server/services/backlogsvc/workflowcfg !server/web
 session/importer !server
 session/procbackend !server
 session/sshtransport !server
+session/cmdtransport !server
+session/domain/remotespec !server
 server/services/wsconn !server/web
 server/services/backlogflow !server/web
 server/services/webhooktrigger !server/web
@@ -38,6 +40,7 @@ server/services/flagsvc !server/web
 server/services/approvalkit !server/web
 server/services/auditkit !server/web
 server/services/remote !server/web
+server/services/remoteregistry !server/web
 server/services/uploads !server/web
 server/services/summaryrpc !server/web
 server/services/claudesettings !server/web

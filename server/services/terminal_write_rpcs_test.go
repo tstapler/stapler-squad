@@ -108,7 +108,7 @@ var notTerminalWriteRPCs = map[string][]string{
 	},
 	"RemoteService": {
 		"CreateRemote", "DeleteRemote", "GenerateRemoteIdentity", "ListRemotes", "TestRemoteConnection",
-		"TrustRemoteHostKey",
+		"TrustRemoteHostKey", "UpdateRemote",
 	},
 	"SessionService": {
 		"AcknowledgeError", "AcknowledgeSession", "ArchiveSession", "ArchiveWorkflowSessions",

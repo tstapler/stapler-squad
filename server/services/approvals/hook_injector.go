@@ -209,7 +209,7 @@ func WithRemoteHookTarget(target RemoteHookTarget) InjectHookOption {
 // remoteApprovalWriteTool is the executable the remote-aware PermissionRequest hook shells out
 // to, writing/reading the raw JSON payload directly on RemoteApprovalRelay's Unix socket with no
 // protocol framing (curl's --unix-socket still speaks HTTP framing, which the relay's raw
-// json.Decoder can't parse). Requires socat installed on the remote host.
+// json.Decoder can't parse). Prefers socat; the hook falls back to an nc that supports -U (see remoteApprovalHookCommand).
 //
 // UNIX-LISTEN, not UNIX-CONNECT: RemoteApprovalRelay.dial (session/sshremote/approval_relay.go)
 // makes the remote sshd connect() to this socket (direct-streamlocal@openssh.com), so the hook
@@ -246,9 +246,15 @@ const remoteApprovalHookAttemptTimeoutSeconds = 270 // 4.5 min: covers the 4-min
 // timed-out wait, not merely a non-zero exit).
 func remoteApprovalHookCommand(target RemoteHookTarget) string {
 	socatAddr := posixShellQuoteRemote(fmt.Sprintf("UNIX-LISTEN:%s,unlink-early,mode=0600", target.SocketPath))
+	// Fallback when socat is absent: OpenBSD/macOS nc listens on the same unix socket. The umask
+	// makes the socket owner-only (0600), the rm clears a stale socket socat's unlink-early would.
+	ncScript := posixShellQuoteRemote(`umask 077; rm -f "$1"; exec nc -l -U "$1"`)
+	sockArg := posixShellQuoteRemote(target.SocketPath)
 	return fmt.Sprintf(
-		`req=$(cat); i=0; while [ $i -lt %d ]; do out=$(printf '{"token":"%s","request":%%s}' "$req" | timeout %d %s -t %d - %s); [ -n "$out" ] && { printf '%%s' "$out"; break; }; i=$((i+1)); sleep 1; done`,
-		remoteApprovalHookMaxAttempts, target.BearerToken, remoteApprovalHookAttemptTimeoutSeconds+15, remoteApprovalWriteTool, remoteApprovalHookAttemptTimeoutSeconds, socatAddr,
+		`req=$(cat); msg=$(printf '{"token":"%s","request":%%s}' "$req"); i=0; while [ $i -lt %d ]; do if command -v %s >/dev/null 2>&1; then out=$(printf '%%s' "$msg" | timeout %d %s -t %d - %s); else out=$(printf '%%s' "$msg" | timeout %d sh -c %s _ %s); fi; [ -n "$out" ] && { printf '%%s' "$out"; break; }; i=$((i+1)); sleep 1; done`,
+		target.BearerToken, remoteApprovalHookMaxAttempts,
+		remoteApprovalWriteTool, remoteApprovalHookAttemptTimeoutSeconds+15, remoteApprovalWriteTool, remoteApprovalHookAttemptTimeoutSeconds, socatAddr,
+		remoteApprovalHookAttemptTimeoutSeconds+15, ncScript, sockArg,
 	)
 }
 

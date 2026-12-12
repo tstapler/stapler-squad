@@ -111,7 +111,7 @@ func newTestRemoteService(t *testing.T, cfg *config.Config) (*RemoteService, *ss
 	require.NoError(t, err)
 	keyStore := sshremote.NewKeyStore()
 
-	svc := NewRemoteService(knownHosts, keyStore, func() *config.Config { return cfg })
+	svc := NewRemoteService(knownHosts, keyStore, func() *config.Config { return cfg }, WithRegistry(NewWiring(nil, keyStore, knownHosts).Registry))
 	return svc, knownHosts, keyStore
 }
 

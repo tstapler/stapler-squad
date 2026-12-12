@@ -7,6 +7,7 @@ package services
 // prefix.
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -24,8 +25,10 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
 	"github.com/tstapler/stapler-squad/server/services/updatecheck"
 	"github.com/tstapler/stapler-squad/session/display"
+	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 	"github.com/tstapler/stapler-squad/session/gitwt"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
 	"github.com/tstapler/stapler-squad/session/unfinished"
@@ -169,4 +172,24 @@ func TestConfigSurfaceProof_DriverPaneActivityGate_ChangesDriverGateSetting(t *t
 		set(paneactivity.FeatureFlagDriverPaneActivityGate, setting.(bool))
 		return paneactivity.DriverPaneActivityGateSetting()
 	}, false, true)
+}
+
+// The ssh remote-kind flags are ConfigOnly: UpdateFeatureFlag refuses them, so the proof writes
+// config.json directly and observes the production registry the SessionService builds.
+func TestConfigSurfaceProof_SSHRemoteKindFlags_ChangeRegistryKindGate(t *testing.T) {
+	svctest.WithIsolatedStateDir(t)
+	reg := (&SessionService{}).RemoteRegistry()
+	for kind, flag := range map[remotespec.RemoteKind]string{
+		remotespec.KindCommand:   featureflags.SSHCommandRemotesFlagName,
+		remotespec.KindSSHConfig: featureflags.SSHConfigRemotesFlagName,
+	} {
+		svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+			require.NoError(t, config.UpdateConfig(func(c *config.Config) error {
+				c.ApplyFeatureFlag(flag, setting.(bool))
+				return nil
+			}))
+			_, err := reg.TransportForKind(kind, &config.RemoteConfig{Name: "p"})
+			return errors.Is(err, remoteregistry.ErrKindDisabled)
+		}, false, true)
+	}
 }

@@ -980,17 +980,26 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 				log.Warn("cold start: tmux dead, no conversation UUID, starting fresh", "session", i.Title, "path", startPath)
 			}
 			reviveOutcome = domain.ReviveOutcomeForColdRestore(hadUUIDBeforeRecovery, hasClaudeSession, record.EverHadHistory(&i.rec))
-			i.Display().StartVNCDisplay(context.Background())
-			i.Display().AllocateCDPPort()
-			i.applyLaunchEnv()
 			relaunchedAt = time.Now()
-			if err := i.pm().Start(startPath); err != nil {
-				setupErr = fmt.Errorf("cold restore Start failed for '%s': %w", i.Title, err)
-				return setupErr
-			}
-			_ = i.pm().RestoreWithWorkDir(startPath)
-			if _, ptyErr := i.pm().GetPTY(); ptyErr != nil {
-				logPTYUnavailableIfUnexpected("cold-restored session: pty attach failed, controller and sendkeys unavailable", i.Title, ptyErr)
+			if i.executionTarget().IsRemote() {
+				// pm().Start validates startPath on this machine and has no local fallback for a
+				// remote session; recreate it on its own host (and no local display or PTY).
+				if err := i.ensureRemoteSession(startPath); err != nil {
+					setupErr = fmt.Errorf("cold restore of remote session '%s': %w", i.Title, err)
+					return setupErr
+				}
+			} else {
+				i.Display().StartVNCDisplay(context.Background())
+				i.Display().AllocateCDPPort()
+				i.applyLaunchEnv()
+				if err := i.pm().Start(startPath); err != nil {
+					setupErr = fmt.Errorf("cold restore Start failed for '%s': %w", i.Title, err)
+					return setupErr
+				}
+				_ = i.pm().RestoreWithWorkDir(startPath)
+				if _, ptyErr := i.pm().GetPTY(); ptyErr != nil {
+					logPTYUnavailableIfUnexpected("cold-restored session: pty attach failed, controller and sendkeys unavailable", i.Title, ptyErr)
+				}
 			}
 			record.ForgetResumeConversation(&i.rec)
 			// Re-detect immediately from the freshly-started process's open files rather
@@ -1094,12 +1103,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			// i.pm().Start(startPath) would in any case fail: it validates startPath
 			// via a local os.Stat, and startPath here is a path on the remote host.
 			// Re-confirm the remote session is still up (idempotent) instead.
-			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.wiredManager())
-			if !ok {
-				setupErr = fmt.Errorf("remote execution target requires a tmux-backed process manager")
-				return setupErr
-			}
-			if ensureErr := ensurer.EnsureRemoteSession(context.Background(), startPath); ensureErr != nil {
+			if ensureErr := i.ensureRemoteSession(startPath); ensureErr != nil {
 				setupErr = fmt.Errorf("remote tmux session unavailable: %w", ensureErr)
 				return setupErr
 			}
@@ -1195,10 +1199,23 @@ func (i *Instance) CheckWorktreeRemovable() error {
 	return nil
 }
 
+// ensureRemoteSession re-confirms (creating it if the host says it is absent) the remote tmux
+// session at path through the backend's remote runner, idempotently.
+func (i *Instance) ensureRemoteSession(path string) error {
+	ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.wiredManager())
+	if !ok {
+		return errors.New("remote execution target requires a tmux-backed process manager")
+	}
+	return ensurer.EnsureRemoteSession(context.Background(), path)
+}
+
 // checkSubmodulesOnDisk is CheckSubmoduleGitDirs for a worktree that may be gone from disk.
 func (i *Instance) checkSubmodulesOnDisk() error {
-	if _, err := os.Stat(i.gitManager.GetWorktreePath()); errors.Is(err, os.ErrNotExist) {
-		return nil
+	// A remote worktree is checked (and its absence found) on its own host, not on this disk.
+	if !i.IsRemote() {
+		if _, err := os.Stat(i.gitManager.GetWorktreePath()); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 	}
 	return i.gitManager.CheckSubmoduleGitDirs()
 }
@@ -1214,6 +1231,18 @@ func (i *Instance) checkSubmodulesOnDisk() error {
 // tolerates. The chain keeps running in its goroutine after the timeout
 // fires — this bounds the wait, not the work.
 const destroyChainTimeout = 5 * time.Second
+
+// remoteDestroyChainTimeout is the wait for a remote session: the chain runs its git steps (dirty
+// check, commit, worktree removal) over SSH, each bounded by session/git's 30s remote op timeout.
+const remoteDestroyChainTimeout = 90 * time.Second
+
+// destroyChainTimeoutFor is how long Destroy waits for the cleanup chain of a session on target.
+func destroyChainTimeoutFor(target proccontract.ExecutionTarget) time.Duration {
+	if target.IsRemote() {
+		return remoteDestroyChainTimeout
+	}
+	return destroyChainTimeout
+}
 
 // Destroy tears down the tmux session and removes the worktree, unless the worktree holds
 // uncommitted changes (or its state can't be determined): then the worktree is kept and
@@ -1359,7 +1388,8 @@ func (i *Instance) destroy(force bool) error {
 	i.joinPiSaves()
 
 	if !i.started().Load() {
-		// If instance was never started, only shells can be left to stop
+		// If instance was never started, only shells and a relay attached before start can be left to stop
+		i.stopRemoteApprovalRelay()
 		i.StopShells()
 		return nil
 	}
@@ -1368,11 +1398,12 @@ func (i *Instance) destroy(force bool) error {
 	go func() {
 		done <- i.destroyChain(force)
 	}()
+	timeout := destroyChainTimeoutFor(i.executionTarget())
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(destroyChainTimeout):
-		return fmt.Errorf("timed out after %s waiting for session %q cleanup chain (stopVNC/stopCDP/KillSession/CleanupWorktree) to finish (still running in background)", destroyChainTimeout, i.Title)
+	case <-time.After(timeout):
+		return fmt.Errorf("timed out after %s waiting for session %q cleanup chain (stopVNC/stopCDP/KillSession/CleanupWorktree) to finish (still running in background)", timeout, i.Title)
 	}
 }
 
@@ -1448,10 +1479,12 @@ func (i *Instance) worktreeNeedsCommit() (bool, error) {
 // worktreeDirtyOnDisk reports whether the attached worktree directory holds uncommitted
 // changes, bypassing IsDirty's TTL cache. Requires gitManager.HasWorktree().
 func (i *Instance) worktreeDirtyOnDisk() (bool, error) {
-	if _, err := os.Stat(i.gitManager.GetWorktreePath()); errors.Is(err, os.ErrNotExist) {
-		return false, nil // nothing on disk to lose
-	} else if err != nil {
+	// DirExists asks the remote host for a remote worktree: a local stat would call it "gone" and
+	// let the teardown delete uncommitted remote work.
+	if exists, err := i.gitManager.GetWorktree().DirExists(); err != nil {
 		return false, fmt.Errorf("%w: %w", ErrDirtyStateUnknown, err)
+	} else if !exists {
+		return false, nil // nothing on disk to lose
 	}
 	dirty, err := i.gitManager.IsDirtyUncached()
 	if err != nil {

@@ -89,6 +89,10 @@ func withKnownHostsPath(path string) KnownHostsStoreOption {
 	return func(s *KnownHostsStore) { s.path = path }
 }
 
+// WithKnownHostsPath is withKnownHostsPath for tests in other packages that need a parallel-safe
+// store on a temp file instead of the process-wide config directory.
+func WithKnownHostsPath(path string) KnownHostsStoreOption { return withKnownHostsPath(path) }
+
 // NewKnownHostsStore constructs a KnownHostsStore backed by
 // "<config dir>/ssh_known_hosts", where config dir is resolved via
 // config.GetConfigDir() -- the same test-mode / named-instance /
@@ -288,6 +292,51 @@ func (s *KnownHostsStore) IsHostTrusted(host string) (bool, error) {
 // (an old, now-revoked key would otherwise keep verifying successfully
 // forever).
 func (s *KnownHostsStore) Trust(host string, key ssh.PublicKey) error {
+	return s.trust(host, key, "")
+}
+
+// bindingTag prefixes the comment that records which identity a trusted key vouched for.
+const bindingTag = "ssq-binding="
+
+// TrustBound is Trust plus a binding (a digest of what the remote connects to), stored with the key
+// so EnforceBinding can tell later that the remote's identity changed.
+func (s *KnownHostsStore) TrustBound(host string, key ssh.PublicKey, binding string) error {
+	return s.trust(host, key, binding)
+}
+
+// EnforceBinding keeps host's trusted key only if it was recorded for binding; a key recorded for
+// another binding, or with none, is forgotten. It reports whether a key for binding remains.
+func (s *KnownHostsStore) EnforceBinding(host, binding string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	storageKey := knownhosts.Normalize(host)
+	existing, err := s.readLinesLocked()
+	if err != nil {
+		return false, fmt.Errorf("sshremote: read known_hosts: %w", err)
+	}
+	kept := make([]string, 0, len(existing))
+	found, bound := false, false
+	for _, line := range existing {
+		if !lineMatchesHost(line, storageKey) {
+			kept = append(kept, line)
+			continue
+		}
+		found = true
+		if strings.HasSuffix(strings.TrimSpace(line), " "+bindingTag+binding) {
+			bound = true
+			kept = append(kept, line)
+		}
+	}
+	if found && !bound {
+		if err := s.writeLinesLocked(kept); err != nil {
+			return false, fmt.Errorf("sshremote: write known_hosts: %w", err)
+		}
+	}
+	return bound, nil
+}
+
+func (s *KnownHostsStore) trust(host string, key ssh.PublicKey, binding string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -304,8 +353,39 @@ func (s *KnownHostsStore) Trust(host string, key ssh.PublicKey) error {
 			kept = append(kept, line)
 		}
 	}
-	kept = append(kept, knownhosts.Line([]string{host}, key))
+	line := knownhosts.Line([]string{host}, key)
+	if binding != "" {
+		line += " " + bindingTag + binding
+	}
+	kept = append(kept, line)
 
+	if err := s.writeLinesLocked(kept); err != nil {
+		return fmt.Errorf("sshremote: write known_hosts: %w", err)
+	}
+	return nil
+}
+
+// Forget removes every trusted key for host, so the next lookup reports it unknown. It is a no-op
+// for a host with no entry. Used when a remote's target or command changes: the old key no longer
+// vouches for what the remote now connects to.
+func (s *KnownHostsStore) Forget(host string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	storageKey := knownhosts.Normalize(host)
+	existing, err := s.readLinesLocked()
+	if err != nil {
+		return fmt.Errorf("sshremote: read known_hosts: %w", err)
+	}
+	kept := make([]string, 0, len(existing))
+	for _, line := range existing {
+		if !lineMatchesHost(line, storageKey) {
+			kept = append(kept, line)
+		}
+	}
+	if len(kept) == len(existing) {
+		return nil
+	}
 	if err := s.writeLinesLocked(kept); err != nil {
 		return fmt.Errorf("sshremote: write known_hosts: %w", err)
 	}

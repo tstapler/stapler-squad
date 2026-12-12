@@ -66,6 +66,8 @@ func Measure(root string, pkgs []string) (map[string]Budget, error) {
 	}
 	cmd := exec.Command("go", args...) //nolint:norawexec short-lived offline CLI; Run waits for exit
 	cmd.Dir = root
+	// Caps are measured on CI's platform; go list otherwise follows the host's GOOS/GOARCH build tags.
+	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=1")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
