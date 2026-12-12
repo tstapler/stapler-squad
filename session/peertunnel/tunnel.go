@@ -74,7 +74,8 @@ func (c *conn) SetWriteDeadline(time.Time) error { return nil }
 // ExecStarter runs argv with its stdin and stdout wired to the returned stream. Closing the
 // stream closes stdin, then waits for the process (killed when ctx ends).
 func ExecStarter(ctx context.Context, argv []string) (io.ReadWriteCloser, error) {
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) // #nosec G204 -- argv is operator-supplied tunnel command
+	// Long-lived tunnel: cmdStream.Close kills and waits, so no zombie remains.
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:norawexec // #nosec G204 -- argv is the operator's tunnel command
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

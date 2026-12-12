@@ -37,7 +37,7 @@ func (r workSSHRunner) tunnelArgv(argv []string) []string {
 
 func (r workSSHRunner) Run(ctx context.Context, argv []string, stdin io.Reader) (string, error) {
 	full := r.tunnelArgv(argv)
-	cmd := exec.CommandContext(ctx, full[0], full[1:]...) // #nosec G204 -- fixed `work ssh` prefix, argv built by this command
+	cmd := exec.CommandContext(ctx, full[0], full[1:]...) //nolint:norawexec // #nosec G204 -- fixed `work ssh` prefix; cmd.Run reaps the child
 	cmd.Stdin = stdin
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

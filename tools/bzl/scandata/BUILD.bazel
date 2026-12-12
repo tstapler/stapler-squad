@@ -345,6 +345,7 @@ filegroup(
         "//session:__pkg__",
         "//session/markerstore:__pkg__",
         "//session:__pkg__",
+        "//session/markerstore:__pkg__",
         "//tools/ci/guardpaths:__pkg__",
     ],
 )

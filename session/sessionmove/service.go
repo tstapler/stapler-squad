@@ -36,6 +36,8 @@ type Service struct {
 	GrantTTL   time.Duration
 	Now        func() time.Time
 	Entropy    io.Reader
+	// Observe, when set, is told every phase change (side "source" or "target"); err is the store result.
+	Observe func(side, phase string, err error)
 }
 
 func (s *Service) now() time.Time {
@@ -103,12 +105,22 @@ func (s *Service) recordOnce(ctx context.Context, id movespec.MoveID, step strin
 	return stored.Body, nil
 }
 
+// observe reports one phase change to Observe (the session_move_phase_total counter and log
+// line at the composition root). It carries the side and phase only, never ids or content.
+func (s *Service) observe(side, phase string, err error) {
+	if s.Observe != nil {
+		s.Observe(side, phase, err)
+	}
+}
+
 func (s *Service) advanceSource(ctx context.Context, rec movespec.MoveRecord, ev movespec.Event) (movespec.MoveRecord, error) {
 	next, err := movespec.Apply(rec.SourcePhase(), ev)
 	if err != nil {
 		return rec, err
 	}
-	return s.Store.AdvanceMove(ctx, rec.ID, rec.Phase, string(next))
+	out, err := s.Store.AdvanceMove(ctx, rec.ID, rec.Phase, string(next))
+	s.observe("source", string(next), err)
+	return out, err
 }
 
 func (s *Service) advanceTarget(ctx context.Context, rec movespec.MoveRecord, ev movespec.TargetEvent) (movespec.MoveRecord, error) {
@@ -116,7 +128,9 @@ func (s *Service) advanceTarget(ctx context.Context, rec movespec.MoveRecord, ev
 	if err != nil {
 		return rec, err
 	}
-	return s.Store.AdvanceMove(ctx, rec.ID, rec.Phase, string(next))
+	out, err := s.Store.AdvanceMove(ctx, rec.ID, rec.Phase, string(next))
+	s.observe("target", string(next), err)
+	return out, err
 }
 
 func isCode(err error, code string) bool {

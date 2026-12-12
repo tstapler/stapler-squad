@@ -36,6 +36,7 @@ go_test(
     srcs = [
         "harness_test.go",
         "move_e2e_test.go",
+        "observe_test.go",
         "reconcile_test.go",
         "target_negative_test.go",
         "util_test.go",

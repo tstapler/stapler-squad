@@ -24,6 +24,7 @@ go_library(
         "dependencies_session_io.go",
         "dependencies_sessionmove_boot.go",
         "dependencies_sessionmove_code.go",
+        "dependencies_sessionmove_observe.go",
         "dependencies_sessionmove_quiesce.go",
         "dependencies_sessionmove_routes.go",
         "dependencies_sessionmove_source.go",
