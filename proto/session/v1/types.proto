@@ -304,11 +304,10 @@ message Session {
   // Name of the configured remote (session.v1.RemoteConfigProto.name, see
   // remote.proto) this session's ExecutionTarget is running on. Empty for a
   // local session. Derived live from the in-memory session.Instance.
-  // ExecutionTarget at read time (ssh-remote-workspaces Epic 6.2's
-  // SessionCard host badge) -- NOT persisted, so it reverts to empty across
-  // a server restart until the session is next resumed (ExecutionTarget
-  // itself is `json:"-"`, matching every other execution-target-derived
-  // read in this codebase; see session/execution_target.go).
+  // ExecutionTarget at read time (SessionCard host badge). The name is
+  // persisted with the session (InstanceData.RemoteName) and the target is
+  // re-resolved through the remote registry on load, so it survives a server
+  // restart; the transport itself (ExecutionTarget is `json:"-"`) is never saved.
   string remote_name = 76;
 
   // Cached signal for whether the branch has commits ahead of its base — used to

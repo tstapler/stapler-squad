@@ -19,7 +19,6 @@ go_library(
         "//session/detection",
         "//session/domain",
         "//session/proccontract",
-        "//session/sshtransport",
         "//session/streamhub",
         "//session/tmux",
         "//session/tymux",

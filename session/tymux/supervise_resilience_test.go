@@ -21,6 +21,9 @@ import (
 
 // These tests shrink package-level timeouts and stub seams, so none run in parallel.
 
+// shrinkProbeTimeouts is only for tests that wait for a probe timeout to expire (a listener that never
+// answers). A test that expects an answer must keep the production ceiling: with 50ms, a loaded CPU
+// delays a real reply past it and the probe reports busy instead of the reply's verdict.
 func shrinkProbeTimeouts(t *testing.T) {
 	t.Helper()
 	origProbe, origDial := daemonProbeTimeout, daemonProbeDialTimeout
@@ -80,12 +83,12 @@ func grpcOKServer(t *testing.T, ln net.Listener) {
 }
 
 func TestProbeDaemon_ClassifiesListeners(t *testing.T) {
-	shrinkProbeTimeouts(t)
 
 	t.Run("nothing listening", func(t *testing.T) {
 		require.Equal(t, daemonProbeNotListening, probeDaemon(context.Background(), DaemonConfig{Addr: closedAddr(t)}))
 	})
 	t.Run("accepts but never answers is busy, not down", func(t *testing.T) {
+		shrinkProbeTimeouts(t)
 		cfg := DaemonConfig{Addr: silentListener(t)}
 		require.Equal(t, daemonProbeBusy, probeDaemon(context.Background(), cfg))
 		require.True(t, checkDaemonHealthy(context.Background(), cfg), "a busy daemon must not be reported unhealthy")
@@ -129,6 +132,7 @@ func TestProbeDaemon_ClassifiesListeners(t *testing.T) {
 		require.Equal(t, daemonProbeUnhealthy, probeDaemon(context.Background(), cfg))
 	})
 	t.Run("silent unix socket is busy even when TCP answers", func(t *testing.T) {
+		shrinkProbeTimeouts(t)
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		grpcOKServer(t, ln)
@@ -179,7 +183,6 @@ func silentUnixSocket(t *testing.T) string {
 // TCP dead, Unix socket alive: degraded but usable, so the daemon is reused: no error, no stop, no spawn.
 func TestEnsureDaemonRunning_TCPDeadUnixUp_ReusesDaemon(t *testing.T) {
 	withFastRetryBounds(t, 2, time.Millisecond, 2*time.Millisecond)
-	shrinkProbeTimeouts(t)
 	stop, spawn := neverCalled(t)
 	defer stubStopTymuxd(stop)()
 	defer stubStartDaemonAttempt(spawn)()

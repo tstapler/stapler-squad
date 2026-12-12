@@ -8,11 +8,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/user"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,6 +27,32 @@ import (
 	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
+
+// remoteTransportResolver is the process-wide lookup a restored remote session resolves its
+// transport through. The server installs it once the remote registry exists; a record loaded
+// earlier resolves on its first command, because the lazy target reads this on every call.
+var remoteTransportResolver atomic.Pointer[proccontract.RemoteTransportResolver] //nolint:gochecknoglobals
+
+// SetRemoteTransportResolver installs the lookup restored remote sessions use to reach their host.
+func SetRemoteTransportResolver(r proccontract.RemoteTransportResolver) {
+	remoteTransportResolver.Store(&r)
+}
+
+func resolveRemoteTransport(name string) (proccontract.RemoteTransport, error) {
+	r := remoteTransportResolver.Load()
+	if r == nil || *r == nil {
+		return nil, proccontract.ErrRemoteResolverNotWired
+	}
+	return (*r)(name)
+}
+
+// remoteNameOf is the saved remote name behind target, empty for a local target.
+func remoteNameOf(target proccontract.ExecutionTarget) string {
+	if remote, ok := target.(proccontract.RemoteExecutionTarget); ok {
+		return remote.Target().Name
+	}
+	return ""
+}
 
 // loggedMissingWorktree suppresses repeat "worktree directory missing"
 // warnings for a session whose on-disk status is never persisted back as
@@ -202,6 +228,7 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 		// Workflow linkage and archive state
 		WorkflowID: snap.WorkflowID,
 		ArchivedAt: snap.ArchivedAt,
+		RemoteName: remoteNameOf(i.executionTarget()),
 	}
 
 	// Only include worktree data if gitWorktree is initialized
@@ -321,7 +348,13 @@ func pauseIfWorktreeMissing(instance *Instance) {
 	// No mutex is needed here because the instance is not yet shared.
 	if !instance.Paused() && !instance.Hibernated() && instance.gitManager.HasWorktree() {
 		worktreePath := instance.gitManager.GetWorktreePath()
-		if _, err := os.Stat(worktreePath); os.IsNotExist(err) {
+		// A remote worktree is left to the async health check: asking its host here would block the
+		// load on a round trip of up to 30s per session.
+		wt := instance.gitManager.GetWorktree()
+		if wt.IsRemote() {
+			return
+		}
+		if exists, err := wt.DirExists(); err == nil && !exists {
 			// Worktree has been deleted — use transitionTo so the state machine is respected.
 			_, alreadyLogged := loggedMissingWorktree.LoadOrStore(instance.Title, struct{}{})
 			level := worktreeMissingLevel(alreadyLogged)
@@ -403,12 +436,17 @@ func restoreStoppedInstance(instance *Instance, deferStart bool) {
 // restoreWorktreeAndDiffStats restores git worktree and diff stats via the manager
 // (they cannot be set through the Instance struct literal).
 func restoreWorktreeAndDiffStats(instance *Instance, data domain.InstanceData) {
+	var opts []git.GitWorktreeOption
+	if target := instance.executionTarget(); target.IsRemote() {
+		opts = append(opts, git.WithCommandRunner(target.Runner()))
+	}
 	instance.gitManager.SetWorktree(git.NewGitWorktreeFromStorage(
 		data.Worktree.RepoPath,
 		data.Worktree.WorktreePath,
 		data.Worktree.SessionName,
 		data.Worktree.BranchName,
 		data.Worktree.BaseCommitSHA,
+		opts...,
 	))
 	instance.gitManager.SetDiffStats(&git.DiffStats{
 		Added:   data.DiffStats.Added,
@@ -423,6 +461,12 @@ func restoreWorktreeAndDiffStats(instance *Instance, data domain.InstanceData) {
 // the synchronous Start() call, leaving Instance.Started() false so the async
 // Step 6 loop in BuildRuntimeDeps picks it up off the startup critical path.
 func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, error) {
+	return instanceFromDataWith(data, deferStart, resolveRemoteTransport)
+}
+
+// instanceFromDataWith is instanceFromData with the remote transport lookup injected, so tests
+// run in parallel without touching the process-wide resolver.
+func instanceFromDataWith(data domain.InstanceData, deferStart bool, resolve proccontract.RemoteTransportResolver) (*Instance, error) {
 	migratedPath := migrateCorruptedPath(data)
 	tags := migrateCategoryToTags(data)
 
@@ -519,6 +563,12 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		return built
 	}()
 
+	// Before anything builds a runner: a remote record reloaded without its target would run its
+	// liveness, restore and cleanup on this machine.
+	if data.RemoteName != "" {
+		instance.ExecutionTarget = proccontract.NewLazyRemoteExecutionTarget(data.RemoteName, resolve)
+	}
+
 	// MIGRATION: Assign UUID to existing sessions that pre-date UUID assignment
 	if instance.UUID == "" {
 		instance.UUID = uuid.New().String()
@@ -569,12 +619,9 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 	// The open()-based probe can block on an unreadable (e.g. TCC-protected) path, so
 	// with a WorktreeEnricher registered this only reads its in-memory cache and
 	// queues a background probe; see ADR-038.
-	if instance.GitHubOwner == "" || instance.GitHubRepo == "" {
+	if (instance.GitHubOwner == "" || instance.GitHubRepo == "") && !instance.executionTarget().IsRemote() {
 		instance.populateWorktreeInfoOnLoad()
 	}
-
-	// Initialize session-specific logging
-	_ = log.GetSessionLoggers
 
 	pauseIfWorktreeMissing(instance)
 

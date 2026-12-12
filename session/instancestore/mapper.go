@@ -87,6 +87,7 @@ func sessionToInstanceData(sess *ent.Session) *domain.InstanceData {
 	data.LastPromptSignature = sess.LastPromptSignature
 	data.PauseReason = sess.PauseReason
 	data.ExitReason = sess.ExitReason
+	data.RemoteName = sess.RemoteName
 	data.WorkflowID = sess.WorkflowID
 	data.ArchivedAt = sess.ArchivedAt
 	data.CreationEpoch = sess.CreationEpoch

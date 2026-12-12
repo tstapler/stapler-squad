@@ -9,12 +9,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"golang.org/x/crypto/ssh"
 
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
-	"github.com/tstapler/stapler-squad/server/services/remote"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/git/backend"
@@ -22,7 +21,6 @@ import (
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/sshremote"
-	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -132,22 +130,22 @@ func (h *Handler) setupRemoteSessionTarget(
 	resolvedPath string,
 	branch string,
 	program string,
-) (executionTarget proccontract.ExecutionTarget, existingWorktreeOverride string, remoteCreationWarning string, outSessionType domain.SessionType, outBranch string, err error) {
+) (executionTarget proccontract.ExecutionTarget, existingWorktreeOverride string, remoteCreationWarning string, outSessionType domain.SessionType, outBranch string, createdRemoteTmux bool, err error) {
 	executionTarget = proccontract.LocalTarget{}
 	existingWorktreeOverride = msg.ExistingWorktree
 	if !remoteRequested {
-		return executionTarget, existingWorktreeOverride, "", sessionType, branch, nil
+		return executionTarget, existingWorktreeOverride, "", sessionType, branch, false, nil
 	}
 
 	switch sessionType {
 	case domain.SessionTypeNewWorktree, domain.SessionTypeExistingWorktree, domain.SessionTypeDirectory, domain.SessionTypeNewProject:
 		// supported, handled below
 	default:
-		return nil, "", "", "", "", connect.NewError(connect.CodeInvalidArgument,
+		return nil, "", "", "", "", false, connect.NewError(connect.CodeInvalidArgument,
 			fmt.Errorf("remote sessions do not support session_type=%q (supported: new_worktree, existing_worktree, directory, new_project)", sessionType))
 	}
 	if sessionType == domain.SessionTypeExistingWorktree && msg.ExistingWorktree == "" {
-		return nil, "", "", "", "", connect.NewError(connect.CodeInvalidArgument,
+		return nil, "", "", "", "", false, connect.NewError(connect.CodeInvalidArgument,
 			errors.New("existing_worktree path is required for remote session_type=existing_worktree"))
 	}
 	if sessionType == domain.SessionTypeNewProject && resolvedPath == "" {
@@ -157,30 +155,32 @@ func (h *Handler) setupRemoteSessionTarget(
 		// alias-driven fallback for WHERE on the remote host to init, so this must
 		// be resolvable synchronously, right here, or rejected with a clear error
 		// rather than remote-initializing an empty/nonsense path.
-		return nil, "", "", "", "", connect.NewError(connect.CodeInvalidArgument,
+		return nil, "", "", "", "", false, connect.NewError(connect.CodeInvalidArgument,
 			errors.New("path is required for remote session_type=new_project"))
 	}
 	keyStore, knownHosts := h.d.RemoteStores()
 	if keyStore == nil || knownHosts == nil {
-		return nil, "", "", "", "", connect.NewError(connect.CodeFailedPrecondition,
+		return nil, "", "", "", "", false, connect.NewError(connect.CodeFailedPrecondition,
 			errors.New("remote session support is not configured on this server"))
 	}
 
-	dialAddr := remote.RemoteAddr(resolvedRemote.Host)
-	dialID, idErr := remote.ResolveDialIdentity(ctx, keyStore, knownHosts, resolvedRemote.IdentityRef, dialAddr)
-	if idErr != nil {
-		return nil, "", "", "", "", connect.NewError(connect.CodeUnavailable,
-			fmt.Errorf("failed to read the SSH identity for remote %q: %w", resolvedRemote.Name, idErr))
+	// The saved config carries the kind and command; rebuilding it from RemoteTarget would
+	// route a stdio remote to the ssh factory.
+	remoteCfg := config.RemoteConfig{
+		Name: resolvedRemote.Name, Host: resolvedRemote.Host, User: resolvedRemote.User,
+		BasePath: resolvedRemote.BasePath, IdentityRef: resolvedRemote.IdentityRef,
 	}
-	target := sshtransport.SSHTarget{Name: resolvedRemote.Name, Addr: dialAddr, Fingerprint: dialID.Fingerprint}
-	clientConfig := ssh.ClientConfig{
-		User:            resolvedRemote.User,
-		Auth:            dialID.Auth,
-		HostKeyCallback: knownHosts.HostKeyCallback(),
+	if saved, ok := cfg.RemoteByName(resolvedRemote.Name); ok {
+		remoteCfg = *saved
 	}
-	runner := sshtransport.NewSSHRunner(target, clientConfig, sshtransport.WithSSHClientPool(h.d.SSHClientPool()))
-	if dialErr := runner.Dial(ctx); dialErr != nil {
-		return nil, "", "", "", "", connect.NewError(connect.CodeUnavailable,
+	transport, tErr := h.d.Remotes().TransportFor(&remoteCfg)
+	if tErr != nil {
+		return nil, "", "", "", "", false, connect.NewError(connect.CodeUnavailable,
+			fmt.Errorf("failed to prepare the transport for remote %q: %w", resolvedRemote.Name, tErr))
+	}
+	runner := transport.Runner()
+	if dialErr := transport.Dial(ctx); dialErr != nil {
+		return nil, "", "", "", "", false, connect.NewError(connect.CodeUnavailable,
 			fmt.Errorf("failed to connect to remote %q: %w", resolvedRemote.Name, dialErr))
 	}
 
@@ -203,7 +203,7 @@ func (h *Handler) setupRemoteSessionTarget(
 		remoteWorkingPath, worktreeOps, remoteWT, remoteCreationWarning, branch, newWTErr =
 			h.createRemoteNewWorktree(ctx, msg, cfg, resolvedRemote, runner, resolvedPath, branch)
 		if newWTErr != nil {
-			return nil, "", "", "", "", newWTErr
+			return nil, "", "", "", "", false, newWTErr
 		}
 		createdWorktree = true
 	case domain.SessionTypeExistingWorktree:
@@ -221,7 +221,7 @@ func (h *Handler) setupRemoteSessionTarget(
 		// to inspect or retry against -- an accepted, documented tradeoff, not
 		// an oversight.
 		if initErr := h.remoteWorktreeOps(runner, resolvedRemote.Name).InitializeProjectDirectory(ctx, remoteWorkingPath); initErr != nil {
-			return nil, "", "", "", "", connect.NewError(connect.CodeInternal,
+			return nil, "", "", "", "", false, connect.NewError(connect.CodeInternal,
 				fmt.Errorf("failed to initialize new project on remote %q: %w", resolvedRemote.Name, initErr))
 		}
 	}
@@ -247,28 +247,25 @@ func (h *Handler) setupRemoteSessionTarget(
 	// via TestCreateSession_RemoteTarget_CreatesRemoteWorktreeAndTmuxSession,
 	// which fails if the two calls target "test-isolated-<pid>" and
 	// "test_server_services_<pid>_<n>" respectively instead of the same socket.
-	var remoteSession *tmux.TmuxSession
-	if h.d.TmuxServerSocket != "" {
-		remoteSession = tmux.NewTmuxSessionWithServerSocket(msg.Title, program, "staplersquad_", h.d.TmuxServerSocket, tmux.WithRegistry(nil), tmux.WithCommandRunner(runner))
-	} else {
-		remoteSession = tmux.NewTmuxSessionWithPrefix(msg.Title, program, "staplersquad_", tmux.WithCommandRunner(runner))
-	}
-	if ensureErr := remoteSession.EnsureRemoteSession(ctx, remoteWorkingPath); ensureErr != nil {
+	remoteSession := h.newRemoteTmuxSession(msg.Title, program, runner)
+	createdTmux, ensureErr := ensureRemoteTmux(ctx, remoteSession, remoteWorkingPath)
+	if ensureErr != nil {
 		if !createdWorktree {
-			return nil, "", "", "", "", connect.NewError(connect.CodeInternal, fmt.Errorf(
+			return nil, "", "", "", "", false, connect.NewError(connect.CodeInternal, fmt.Errorf(
 				"failed to start remote tmux session on %q: %w", resolvedRemote.Name, ensureErr))
 		}
 		if cleanupErr := worktreeOps.RemoveWorktree(ctx, remoteWT); cleanupErr != nil {
-			return nil, "", "", "", "", connect.NewError(connect.CodeInternal, fmt.Errorf(
+			return nil, "", "", "", "", false, connect.NewError(connect.CodeInternal, fmt.Errorf(
 				"failed to start remote tmux session on %q (%v); best-effort cleanup of remote worktree %s ALSO failed (%v) -- this path may be orphaned on the remote host and require manual removal",
 				resolvedRemote.Name, ensureErr, remoteWorkingPath, cleanupErr))
 		}
-		return nil, "", "", "", "", connect.NewError(connect.CodeInternal, fmt.Errorf(
+		return nil, "", "", "", "", false, connect.NewError(connect.CodeInternal, fmt.Errorf(
 			"failed to start remote tmux session on %q: %w (remote worktree %s was cleaned up)",
 			resolvedRemote.Name, ensureErr, remoteWorkingPath))
 	}
 
-	executionTarget = proccontract.NewRemoteExecutionTarget(*resolvedRemote, runner)
+	executionTarget = proccontract.NewRemoteExecutionTarget(*resolvedRemote, runner, transport.Pty())
+	createdRemoteTmux = createdTmux
 	// Only NewWorktree/ExistingWorktree originated in a real git worktree on the
 	// remote host -- remap those to ExistingWorktree so setupFirstTimeWorktree
 	// attaches to remoteWorkingPath instead of re-running worktree creation
@@ -286,7 +283,44 @@ func (h *Handler) setupRemoteSessionTarget(
 	}
 	existingWorktreeOverride = remoteWorkingPath
 
-	return executionTarget, existingWorktreeOverride, remoteCreationWarning, sessionType, branch, nil
+	return executionTarget, existingWorktreeOverride, remoteCreationWarning, sessionType, branch, createdRemoteTmux, nil
+}
+
+// newRemoteTmuxSession is the tmux handle for title's session on the remote host behind runner,
+// built the same way for bring-up and for rollback so both name the same session.
+func (h *Handler) newRemoteTmuxSession(title, program string, runner tmux.CommandRunner) *tmux.TmuxSession {
+	if h.d.TmuxServerSocket != "" {
+		return tmux.NewTmuxSessionWithServerSocket(title, program, "staplersquad_", h.d.TmuxServerSocket, tmux.WithRegistry(nil), tmux.WithCommandRunner(runner))
+	}
+	return tmux.NewTmuxSessionWithPrefix(title, program, "staplersquad_", tmux.WithCommandRunner(runner))
+}
+
+// ensureRemoteTmux brings the remote tmux session up and reports whether this call created it.
+// EnsureRemoteSession reuses a session of the same name, and only one this request created may be
+// rolled back. The probe and the ensure are two round trips, so a session created in between is
+// counted as ours; that errs toward cleaning up.
+func ensureRemoteTmux(ctx context.Context, sess *tmux.TmuxSession, workPath string) (created bool, err error) {
+	existed, probeErr := sess.ProbeRemoteSession(ctx)
+	if probeErr != nil {
+		return false, probeErr
+	}
+	if err := sess.EnsureRemoteSession(ctx, workPath); err != nil {
+		return false, err
+	}
+	return !existed, nil
+}
+
+// rollbackRemoteTmux kills the remote tmux session setupRemoteSessionTarget brought up, for a
+// create that failed after that point and so has no instance to tear it down. Best effort: a
+// failure is logged, since the create is already failing for its own reason.
+func (h *Handler) rollbackRemoteTmux(target proccontract.ExecutionTarget, title, program string) {
+	remote, ok := target.(proccontract.RemoteExecutionTarget)
+	if !ok {
+		return
+	}
+	if err := h.newRemoteTmuxSession(title, program, remote.Runner()).Close(); err != nil {
+		log.Warn("failed create left a remote tmux session behind", "session", title, "remote", remote.Target().Name, "err", err)
+	}
 }
 
 // setupRemoteApprovalHooks wires a remote session's PermissionRequest hook
@@ -311,7 +345,11 @@ func (h *Handler) setupRemoteApprovalHooks(instance *instancepkg.Instance, rootD
 		return fmt.Errorf("instance.IsRemote() true but ExecutionTarget is %T, not session.RemoteExecutionTarget", instance.GetExecutionTarget())
 	}
 
-	relay, err := sshremote.NewRemoteApprovalRelay(h.d.SSHClientPool(), h.d.PermissionHandler(), sshremote.RemoteApprovalRelayTarget{
+	transport, err := h.d.Remotes().Transport(remoteTarget.Target().Name)
+	if err != nil {
+		return fmt.Errorf("remote approval relay: %w", err)
+	}
+	relay, err := sshremote.NewRemoteApprovalRelay(transport.Approval(), h.d.PermissionHandler(), sshremote.RemoteApprovalRelayTarget{
 		RemoteName:      remoteTarget.Target().Name,
 		BasePath:        rootDir,
 		StableSessionID: instance.GetStableID(),

@@ -2,6 +2,7 @@ package approvals
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -28,24 +29,27 @@ func TestHandlePermissionRequest_should_ReadTheSessionType_When_ADomainCannotBeC
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, store := newTestHandler(5 * time.Second)
-			h.SetClassifier(&countingClassifier{decision: classifier.AutoAllow})
-			h.SetDomainChecker(failingDomainChecker())
-			h.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: tc.inst})
-			var queued <-chan struct{}
-			if tc.wantAsked {
-				queued = resolveWhenQueued(t, store)
-			}
+			// Fake clock: the handler timeout must not race the resolver goroutine on real time.
+			synctest.Test(t, func(t *testing.T) {
+				h, store := newTestHandler(5 * time.Second)
+				h.SetClassifier(&countingClassifier{decision: classifier.AutoAllow})
+				h.SetDomainChecker(failingDomainChecker())
+				h.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: tc.inst})
+				var queued <-chan struct{}
+				if tc.wantAsked {
+					queued = resolveWhenQueued(t, store)
+				}
 
-			rr := postPermissionRequestWithCommand(t, h, "s", "Bash", newDomainCmd)
+				rr := postPermissionRequestWithCommand(t, h, "s", "Bash", newDomainCmd)
 
-			if tc.wantAsked {
-				<-queued
-				assert.Equal(t, "test cleanup", decisionMessage(t, rr))
-				return
-			}
-			assert.Equal(t, "allow", decisionBehavior(t, rr))
-			assert.Empty(t, store.ListAll())
+				if tc.wantAsked {
+					<-queued
+					assert.Equal(t, "test cleanup", decisionMessage(t, rr))
+					return
+				}
+				assert.Equal(t, "allow", decisionBehavior(t, rr))
+				assert.Empty(t, store.ListAll())
+			})
 		})
 	}
 }

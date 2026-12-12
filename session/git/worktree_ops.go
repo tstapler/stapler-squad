@@ -465,13 +465,22 @@ func (g *GitWorktree) Cleanup() error {
 	if err := g.Remove(); err != nil {
 		return err
 	}
-	return g.Prune()
+	if err := g.Prune(); err != nil {
+		return err
+	}
+	if g.IsRemote() {
+		g.deleteRemoteBranchIfMerged()
+	}
+	return nil
 }
 
 // Remove removes the worktree but keeps the branch. Serialized per-repoPath like Setup —
 // it prunes and removes shared .git/worktrees/ administrative metadata, the same resource
 // Setup's branch-check + add dispatch touches.
 func (g *GitWorktree) Remove() error {
+	if g.IsRemote() {
+		return g.removeRemote()
+	}
 	return WithRepoWorktreeLock(g.repoPath, g.removeLocked)
 }
 
@@ -488,6 +497,9 @@ func (g *GitWorktree) removeLocked() error {
 // Prune removes all working tree administrative files and directories. Serialized
 // per-repoPath like Setup/Remove — it rewrites the same shared .git/worktrees/ metadata.
 func (g *GitWorktree) Prune() error {
+	if g.IsRemote() {
+		return g.pruneRemote()
+	}
 	ctx := withOperationAttrs(context.Background(), attribute.String("session_name", g.sessionName))
 	return withOperationSpan(ctx, "git.worktree.prune", func() (string, string, error) {
 		err := WithRepoWorktreeLock(g.repoPath, func() error { return nativeWorktreePrune(g.repoPath) })
