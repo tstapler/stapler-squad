@@ -100,13 +100,53 @@ func startFiles(roots, state []string, o Options) *Files {
 			f.sets = append(f.sets, &rootSet{path: d, info: info})
 		}
 	}
+	l := joinable()
 	go func() {
+		defer l.wg.Done()
 		if o.Gate != nil {
-			<-o.Gate
+			select {
+			case <-o.Gate:
+			case <-l.stop:
+			}
 		}
-		f.walkAll(len(roots))
+		f.walkAll(len(roots), l.stop)
 	}()
 	return f
+}
+
+// life groups the walks started since the last StopAll so that it can end and join them.
+type life struct {
+	stop chan struct{}
+	wg   sync.WaitGroup
+}
+
+var (
+	lifeMu  sync.Mutex                         //nolint:gochecknoglobals // guards current
+	current = &life{stop: make(chan struct{})} //nolint:gochecknoglobals // see StopAll
+)
+
+// joinable registers one more goroutine with the current life; the caller calls Done.
+func joinable() *life {
+	lifeMu.Lock()
+	defer lifeMu.Unlock()
+	current.wg.Add(1)
+	return current
+}
+
+// StopAll ends every walk in flight (their results are marked incomplete, so they refuse
+// rather than allow), waits for their goroutines, and forgets the cached walks. The package
+// stays usable: a later NewFiles starts afresh. Call it when the process component that
+// asked for the walks shuts down.
+func StopAll() {
+	lifeMu.Lock()
+	old := current
+	current = &life{stop: make(chan struct{})}
+	lifeMu.Unlock()
+	filesMu.Lock()
+	clear(filesCache)
+	filesMu.Unlock()
+	close(old.stop)
+	old.wg.Wait()
 }
 
 type cachedFiles struct {
@@ -161,7 +201,11 @@ func cachedFor(roots, state []string, o Options) *Files {
 	if c := filesCache[key]; c != nil && sameIdentity(c.sig, sig) {
 		if !c.refreshing && time.Since(c.startedAt) >= c.interval() && c.finished() {
 			c.refreshing = true
-			go c.refresh()
+			l := joinable()
+			go func() {
+				defer l.wg.Done()
+				c.refresh()
+			}()
 		}
 		return c.cur
 	}
@@ -350,9 +394,9 @@ func (f *Files) onTheirDevice(info os.FileInfo) bool {
 	return !ok || len(f.devices) == 0 || slices.Contains(f.devices, dev)
 }
 
-func (f *Files) walkAll(roots int) {
+func (f *Files) walkAll(roots int, stop <-chan struct{}) {
 	defer close(f.done)
-	w := walker{deadline: time.Now().Add(f.maxTime), budget: f.maxEntries}
+	w := walker{deadline: time.Now().Add(f.maxTime), budget: f.maxEntries, stop: stop}
 	for i, rs := range f.sets {
 		if rs.done.Load() {
 			continue // read by the walk this one was seeded from
@@ -377,6 +421,16 @@ type walker struct {
 	budget   int
 	exceeded bool
 	ids      *idSet
+	stop     <-chan struct{} // closed by StopAll; ends the walk as an exceeded one
+}
+
+func (w *walker) stopped() bool {
+	select {
+	case <-w.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 // walk adds the regular files below root (links are not followed) to the set, leaving
@@ -390,7 +444,7 @@ func (w *walker) walk(root string, skip []string) {
 		if err != nil {
 			continue
 		}
-		if w.budget -= len(entries); w.budget < 0 || time.Now().After(w.deadline) {
+		if w.budget -= len(entries); w.budget < 0 || time.Now().After(w.deadline) || w.stopped() {
 			w.exceeded = true
 			return
 		}

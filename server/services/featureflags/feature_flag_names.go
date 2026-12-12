@@ -92,3 +92,10 @@ const EpicItemsFlagName = "epic_items_enabled"
 
 // EpicIntegrationChildFlagName gates auto-creation of an epic's integration child.
 const EpicIntegrationChildFlagName = "epic_integration_child_enabled"
+
+// SSHCommandRemotesFlagName gates remotes of kind command and stdio. It is read from the config file only
+// (Spec.ConfigOnly), so no listener caller can turn it on.
+const SSHCommandRemotesFlagName = "ssh_command_remotes"
+
+// SSHConfigRemotesFlagName gates remotes of kind sshconfig. Config file only, like SSHCommandRemotesFlagName.
+const SSHConfigRemotesFlagName = "ssh_config_remotes"

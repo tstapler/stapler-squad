@@ -896,6 +896,21 @@ type RemoteConfig struct {
 	// stored in config.json. An empty value means no identity has been
 	// registered yet for this remote.
 	IdentityRef string `json:"identity_ref"`
+	// Kind selects how the connection is opened: "" or "ssh" (direct, the historical default),
+	// "stdio", "command" or "sshconfig". Existing configs without it load as ssh. Immutable once
+	// saved (RemoteService.UpdateRemote rejects a change).
+	Kind string `json:"kind,omitempty"`
+	// Command is the operator-supplied wrapper argv (kinds stdio and command), run with no shell.
+	Command []string `json:"command,omitempty"`
+	// Target is the workspace or host name substituted for {target} in Command.
+	Target string `json:"target,omitempty"`
+	// Alias is the ssh_config Host alias (kind sshconfig).
+	Alias string `json:"alias,omitempty"`
+	// EnvPassthrough names the environment variables copied into the wrapper's environment; never values.
+	EnvPassthrough []string `json:"env_passthrough,omitempty"`
+	// IdentityFile is an operator-named private key file (kinds stdio and sshconfig), offered after
+	// the SSH agent. It is read only from config.json, the trusted channel, and is on no proto message.
+	IdentityFile string `json:"identity_file,omitempty"`
 }
 
 // CapacityConfigOrDefault returns a CapacityConfig with standard defaults applied to zero fields.
