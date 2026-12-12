@@ -99,3 +99,10 @@ const SSHCommandRemotesFlagName = "ssh_command_remotes"
 
 // SSHConfigRemotesFlagName gates remotes of kind sshconfig. Config file only, like SSHCommandRemotesFlagName.
 const SSHConfigRemotesFlagName = "ssh_config_remotes"
+
+// SessionMoveFlagName gates moving a session to a paired peer. Config file only (Spec.ConfigOnly).
+const SessionMoveFlagName = "session_move"
+
+// PeerWriteChannelFlagName gates the signed peer write channel: pairing and move endpoints answer 404
+// while it is off. Config file only (Spec.ConfigOnly), so no listener caller can turn it on.
+const PeerWriteChannelFlagName = "peer_write_channel"

@@ -442,6 +442,14 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 	"flag:terminal:resync-visibility-scope": {
 		exempt: "client-only: no Go reader; the web client gates resync on it (web-app/src/components/sessions/useVisibilityResync.ts:107 and :273), and the server only persists and echoes the value through GetFeatureFlags",
 	},
+	"flag:peer_write_channel": {
+		testName:   "TestConfigSurfaceProof_MoveFlags_ChangeMoveServiceGate",
+		entrypoint: "sessionmove.Service.Enabled (config.json only; UpdateFeatureFlag refuses it)",
+	},
+	"flag:session_move": {
+		testName:   "TestConfigSurfaceProof_MoveFlags_ChangeMoveServiceGate",
+		entrypoint: "sessionmove.Service.Enabled (config.json only; UpdateFeatureFlag refuses it)",
+	},
 	"flag:ssh_command_remotes": {
 		testName:   "TestConfigSurfaceProof_SSHRemoteKindFlags_ChangeRegistryKindGate",
 		entrypoint: "SessionService.RemoteRegistry (config.json only; UpdateFeatureFlag refuses it)",

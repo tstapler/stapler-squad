@@ -10,6 +10,21 @@ import (
 	"github.com/tstapler/stapler-squad/session/ent/sessionmovestep"
 )
 
+// GetStep reads one recorded step without writing; found is false when it has not been recorded.
+func (m *Moves) GetStep(ctx context.Context, moveID movespec.MoveID, step string) (rec movespec.StepRecord, found bool, err error) {
+	row, qerr := m.client.SessionMoveStep.Query().
+		Where(sessionmovestep.MoveID(string(moveID)), sessionmovestep.Step(step)).
+		Only(ctx)
+	switch {
+	case qerr == nil:
+		return stepToRecord(row), true, nil
+	case ent.IsNotFound(qerr):
+		return movespec.StepRecord{}, false, nil
+	default:
+		return movespec.StepRecord{}, false, fmt.Errorf("read step %s/%s: %w", moveID, step, qerr)
+	}
+}
+
 // RecordStep stores rec unless (move id, step) is already recorded. A repeat with the
 // same request hash returns the stored record and replayed=true without writing; a
 // different hash returns movespec.ErrStepConflict.

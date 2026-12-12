@@ -263,5 +263,7 @@ session/movegit !server
 session/movegit !github
 session/movestore !server
 session/movestore !github
+session/sessionmove !server
+session/sessionmove !github
 session/peertrust !server
 session/peertrust !github

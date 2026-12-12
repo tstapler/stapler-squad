@@ -1,0 +1,61 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "sessionmove",
+    srcs = [
+        "http_client.go",
+        "http_server.go",
+        "ports.go",
+        "service.go",
+        "source.go",
+        "target.go",
+        "types.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/sessionmove",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//session/domain",
+        "//session/domain/movespec",
+        "//session/hostclaim",
+        "//session/movebundle",
+        "//session/movestore",
+        "//tools/bzl/ent",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":sessionmove",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "sessionmove_test",
+    srcs = [
+        "harness_test.go",
+        "move_e2e_test.go",
+        "target_negative_test.go",
+        "util_test.go",
+    ],
+    embed = [":sessionmove"],
+    deps = [
+        "//session/domain/movespec",
+        "//session/hostclaim",
+        "//session/internal/entdbtest",
+        "//session/movestore",
+        "//tools/bzl/ent",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

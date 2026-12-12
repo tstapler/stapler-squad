@@ -100,7 +100,7 @@ server/services/unfinishedwork files=1 loc=731 imports=12
 server/services/importsvc files=1 loc=455 imports=10
 server/services/federation files=6 loc=955 imports=6
 session/domain/backlogdto files=16 loc=1573 imports=2
-server/services/featureflags files=4 loc=221 imports=2
+server/services/featureflags files=5 loc=235 imports=2
 server/services/secretscan files=5 loc=177 imports=0
 server/services/credkit files=3 loc=616 imports=4
 server/services/anthropicwire files=6 loc=828 imports=7
@@ -132,7 +132,7 @@ server/services/access files=10 loc=1281 imports=8
 server/services/fsops/memfs files=1 loc=208 imports=1
 server/services/auditkit files=1 loc=468 imports=2
 server/services/questionkit files=13 loc=1855 imports=9
-server/services/flagsvc files=8 loc=1749 imports=15
+server/services/flagsvc files=9 loc=1812 imports=16
 server/services/remote files=9 loc=1626 imports=11
 server/services/remoteregistry files=11 loc=1768 imports=9
 server/services/uploads files=5 loc=809 imports=3
@@ -203,5 +203,6 @@ server/mcp files=37 loc=7653 imports=23
 server/mcp/mcpkit files=9 loc=813 imports=10
 server/mcp/backlogtools files=11 loc=5705 imports=17
 server/mcp/internal/mcptest files=2 loc=548 imports=7
-session/movestore files=7 loc=478 imports=7
+session/movestore files=7 loc=494 imports=7
+session/sessionmove files=8 loc=1726 imports=7
 session/peertrust files=6 loc=731 imports=2

@@ -31,6 +31,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 	"github.com/tstapler/stapler-squad/session/gitwt"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
+	"github.com/tstapler/stapler-squad/session/sessionmove"
 	"github.com/tstapler/stapler-squad/session/unfinished"
 )
 
@@ -192,4 +193,27 @@ func TestConfigSurfaceProof_SSHRemoteKindFlags_ChangeRegistryKindGate(t *testing
 			return errors.Is(err, remoteregistry.ErrKindDisabled)
 		}, false, true)
 	}
+}
+
+// The move flags are ConfigOnly: the proof writes config.json directly and observes the
+// production move service's gate (both flags must be on) through the live config reader.
+func TestConfigSurfaceProof_MoveFlags_ChangeMoveServiceGate(t *testing.T) {
+	svctest.WithIsolatedStateDir(t)
+	svc := &sessionmove.Service{Flags: flagsvc.MoveFlagReader{Config: config.LoadConfig}}
+	write := func(flag string, on bool) {
+		require.NoError(t, config.UpdateConfig(func(c *config.Config) error {
+			c.ApplyFeatureFlag(flag, on)
+			return nil
+		}))
+	}
+	write(featureflags.SessionMoveFlagName, true)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		write(featureflags.PeerWriteChannelFlagName, setting.(bool))
+		return svc.Enabled()
+	}, false, true)
+	write(featureflags.PeerWriteChannelFlagName, true)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		write(featureflags.SessionMoveFlagName, setting.(bool))
+		return svc.Enabled()
+	}, false, true)
 }

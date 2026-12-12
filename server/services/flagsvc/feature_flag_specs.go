@@ -316,6 +316,16 @@ var coreFlagSpecTable = []featureflags.Spec{
 		ConfigOnly:  true,
 	},
 	{
+		Name:        featureflags.SessionMoveFlagName,
+		Description: "Session move: allow moving a session to a paired peer host and receiving one from it. Needs peer_write_channel. Config file only: set it in config.json, it cannot be changed from the UI. Default: off.",
+		ConfigOnly:  true,
+	},
+	{
+		Name:        featureflags.PeerWriteChannelFlagName,
+		Description: "Peer write channel: serve the signed peer pairing and session-move endpoints. Off answers 404 for every peer. Config file only: set it in config.json, it cannot be changed from the UI. Default: off.",
+		ConfigOnly:  true,
+	},
+	{
 		Name:        FilesEditingFlagName,
 		Description: "Files editing: allow saving edits from the Files tab (WriteFile). Enforced server-side; hidden-session and archived-session guards still apply. Applies at once; global only. Default: off.",
 	},
