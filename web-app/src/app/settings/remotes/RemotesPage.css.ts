@@ -197,3 +197,11 @@ export const formOverlay = style({
   border: `1px solid ${vars.color.borderColor}`,
   borderRadius: vars.radii.sm,
 });
+
+export const kindBadge = style({
+  fontSize: vars.fontSize.xs,
+  color: vars.color.textMuted,
+  border: `1px solid ${vars.color.borderColor}`,
+  borderRadius: vars.radii.sm,
+  padding: `0 ${vars.space["1"]}`,
+});

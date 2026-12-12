@@ -51,6 +51,8 @@ export interface TestServerConfig {
    * `passkey_proxy_enabled` feature flag, so the server offers passkeys for `https://<host>`.
    */
   passkeyProxyHost?: string;
+  /** Feature flags merged into the seeded config.json's `feature_flags` (the UI cannot set config-file-only flags). */
+  featureFlags?: Record<string, boolean>;
   /** Prebuilt binary + seed tools shared by a pool; when unset start() prepares (and owns) its own. */
   assets?: SharedAssets;
   /** Port source for port 0; injectable so the lost-port retry can be exercised deterministically. */
@@ -141,6 +143,7 @@ export class TestServer {
       remotePort: config.remotePort ?? 0,
       requireLocalAuth: config.requireLocalAuth ?? false,
       passkeyProxyHost: config.passkeyProxyHost,
+      featureFlags: config.featureFlags,
       assets: config.assets,
       allocatePort: config.allocatePort,
     };
@@ -190,6 +193,7 @@ export class TestServer {
       await this.seedDemoData(assets);
       await this.seedHiddenSession(assets);
     }
+    await this.seedFeatureFlags();
 
     if (this.config.remoteAuth && this.config.remotePort === 0) {
       this.config.remotePort = await findFreePort();
@@ -305,6 +309,15 @@ export class TestServer {
   /** `Authorization: Bearer <token>` header file the server writes under its test dir (curl -H @file format). */
   getLocalTokenHeaderPath(): string {
     return path.join(this.config.testDir, 'auth', 'local-api-token.header');
+  }
+
+  private async seedFeatureFlags(): Promise<void> {
+    if (!this.config.featureFlags) return;
+    const file = path.join(this.config.testDir, 'config.json');
+    const existing = await fs.promises.readFile(file, 'utf8').then((raw) => JSON.parse(raw) as Record<string, unknown>, () => ({}));
+    const flags = { ...(existing.feature_flags as Record<string, boolean> | undefined), ...this.config.featureFlags };
+    await fs.promises.mkdir(this.config.testDir, { recursive: true });
+    await fs.promises.writeFile(file, JSON.stringify({ ...existing, feature_flags: flags }));
   }
 
   private async seedRequireLocalAuthConfig(): Promise<void> {

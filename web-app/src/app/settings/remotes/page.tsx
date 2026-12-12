@@ -11,6 +11,10 @@ import { ConnectError } from "@connectrpc/connect";
 import { useRemotesService, type RemoteConfigInfo } from "@/lib/hooks/useRemotesService";
 import { PageViewTracker } from "@/components/analytics/PageViewTracker";
 import { AddRemoteForm } from "@/components/settings/AddRemoteForm";
+import { HostKeyTrustDialog } from "@/components/settings/HostKeyTrustDialog";
+import type { RowStatus } from "@/components/settings/remoteRowStatus";
+import { RemoteRow, isCommandRemote } from "./RemoteRow";
+import { canUseCommandRemotes, useCommandRemoteGate } from "@/lib/hooks/useCommandRemoteGate";
 import * as styles from "./RemotesPage.css";
 
 function errorMessage(err: unknown): string {
@@ -25,7 +29,7 @@ function errorMessage(err: unknown): string {
  * Epic 6.1, Task 6.1.1a). Covers requirements.md AC1's UI half.
  */
 export default function RemotesPage() {
-  const { listRemotes, deleteRemote, testRemoteConnectionSaved } = useRemotesService();
+  const { listRemotes, deleteRemote, testRemoteConnectionSaved, trustRemoteHostKeySaved } = useRemotesService();
 
   const [remotes, setRemotes] = useState<RemoteConfigInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -34,6 +38,11 @@ export default function RemotesPage() {
 
   const [testingName, setTestingName] = useState<string | null>(null);
   const [testStatus, setTestStatus] = useState<Record<string, string>>({});
+  // Command-bearing rows keep a structured status (the server does not report one on list).
+  const [rowStatus, setRowStatus] = useState<Record<string, RowStatus>>({});
+  const [editing, setEditing] = useState<RemoteConfigInfo | null>(null);
+  const [trusting, setTrusting] = useState<{ name: string; target: string; fingerprint: string } | null>(null);
+  const [trustBusy, setTrustBusy] = useState(false);
 
   const [confirmDeleteName, setConfirmDeleteName] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -55,7 +64,12 @@ export default function RemotesPage() {
     refresh();
   }, [refresh]);
 
-  const handleSaved = useCallback((remote: RemoteConfigInfo) => {
+  const gate = useCommandRemoteGate(remotes.some(isCommandRemote));
+  const canTrust = canUseCommandRemotes(gate);
+
+  const handleSaved = useCallback((remote: RemoteConfigInfo, status?: RowStatus) => {
+    if (status) setRowStatus((prev) => ({ ...prev, [remote.name]: status }));
+    setEditing(null);
     setRemotes((prev) => {
       const idx = prev.findIndex((r) => r.name === remote.name);
       if (idx === -1) return [...prev, remote];
@@ -72,7 +86,17 @@ export default function RemotesPage() {
       setTestStatus((prev) => ({ ...prev, [name]: "" }));
       try {
         const result = await testRemoteConnectionSaved(name);
-        if (result.success) {
+        if (remotes.some((r) => r.name === name && isCommandRemote(r))) {
+          const failed = result.report?.steps.find((step) => step.outcome === "fail");
+          setRowStatus((prev) => ({
+            ...prev,
+            [name]: result.success
+              ? { state: "connected" }
+              : result.hostKeyUnknown
+                ? { state: "needs-trust", fingerprint: result.fingerprint }
+                : { state: "failed", message: result.errorMessage || (failed ? `${failed.id}: ${failed.cause}` : "Connection failed.") },
+          }));
+        } else if (result.success) {
           setTestStatus((prev) => ({ ...prev, [name]: "Connected" }));
         } else if (result.hostKeyUnknown) {
           setTestStatus((prev) => ({
@@ -83,13 +107,34 @@ export default function RemotesPage() {
           setTestStatus((prev) => ({ ...prev, [name]: result.errorMessage || "Connection failed." }));
         }
       } catch (err) {
-        setTestStatus((prev) => ({ ...prev, [name]: errorMessage(err) }));
+        if (remotes.some((r) => r.name === name && isCommandRemote(r))) {
+          setRowStatus((prev) => ({ ...prev, [name]: { state: "failed", message: errorMessage(err) } }));
+        } else {
+          setTestStatus((prev) => ({ ...prev, [name]: errorMessage(err) }));
+        }
       } finally {
         setTestingName(null);
       }
     },
-    [testRemoteConnectionSaved]
+    [testRemoteConnectionSaved, remotes]
   );
+
+  const handleTrust = useCallback(async () => {
+    if (!trusting) return;
+    setTrustBusy(true);
+    try {
+      const res = await trustRemoteHostKeySaved(trusting.name, trusting.fingerprint);
+      const name = trusting.name;
+      setTrusting(null);
+      if (res.success) await handleTest(name);
+      else setRowStatus((prev) => ({ ...prev, [name]: { state: "failed", message: res.errorMessage || "Trusting the host key failed." } }));
+    } catch (err) {
+      setTrusting(null);
+      setLoadError(errorMessage(err));
+    } finally {
+      setTrustBusy(false);
+    }
+  }, [trusting, trustRemoteHostKeySaved, handleTest]);
 
   const handleDeleteConfirm = useCallback(
     async (name: string) => {
@@ -131,10 +176,31 @@ export default function RemotesPage() {
           </div>
         )}
 
-        {formOpen && (
+        {(formOpen || editing) && (
           <div className={styles.formOverlay}>
-            <AddRemoteForm onSaved={handleSaved} onCancel={() => setFormOpen(false)} />
+            <AddRemoteForm
+              key={editing?.name ?? "new"}
+              editing={editing}
+              onSaved={handleSaved}
+              onCancel={() => {
+                setFormOpen(false);
+                setEditing(null);
+              }}
+            />
           </div>
+        )}
+
+        {trusting && (
+          <HostKeyTrustDialog
+            host={trusting.target}
+            port={0}
+            showPort={false}
+            fingerprint={trusting.fingerprint}
+            onTrust={() => {
+              if (!trustBusy) void handleTrust();
+            }}
+            onCancel={() => setTrusting(null)}
+          />
         )}
 
         <div className={styles.list}>
@@ -154,70 +220,29 @@ export default function RemotesPage() {
             )
           ) : (
             remotes.map((r) => (
-              <div className={styles.listItem} key={r.name} data-testid={`remote-row-${r.name}`}>
-                <div className={styles.listItemInfo}>
-                  <div className={styles.listItemNameRow}>
-                    <span className={styles.listItemName}>{r.name}</span>
-                    <span className={styles.listItemMeta}>
-                      {r.user}@{r.host}
-                      {r.port ? `:${r.port}` : ""}
-                    </span>
-                  </div>
-                  <span className={styles.listItemMeta}>{r.basePath}</span>
-                  {testStatus[r.name] && (
-                    <span
-                      className={styles.listItemStatus}
-                      role="status"
-                      aria-live="polite"
-                      data-testid={`remote-status-${r.name}`}
-                    >
-                      {testStatus[r.name]}
-                    </span>
-                  )}
-                </div>
-                <div className={styles.actionRow}>
-                  {confirmDeleteName === r.name ? (
-                    <>
-                      <span className={styles.confirmText}>Remove {r.name}?</span>
-                      <button
-                        className={styles.confirmDeleteBtn}
-                        onClick={() => handleDeleteConfirm(r.name)}
-                        disabled={deleting}
-                        data-testid={`remote-confirm-delete-${r.name}`}
-                      >
-                        {deleting ? "Removing…" : "Remove"}
-                      </button>
-                      <button
-                        className={styles.smallBtn}
-                        onClick={() => setConfirmDeleteName(null)}
-                        disabled={deleting}
-                        data-testid={`remote-cancel-delete-${r.name}`}
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        className={styles.smallBtn}
-                        onClick={() => handleTest(r.name)}
-                        disabled={testingName === r.name}
-                        data-testid={`remote-test-${r.name}`}
-                      >
-                        {testingName === r.name ? "Testing…" : "Test"}
-                      </button>
-                      <button
-                        className={styles.deleteBtn}
-                        onClick={() => setConfirmDeleteName(r.name)}
-                        aria-label={`Delete ${r.name}`}
-                        data-testid={`remote-delete-${r.name}`}
-                      >
-                        Delete
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
+              <RemoteRow
+                key={r.name}
+                remote={r}
+                flagOn={gate.flagOn}
+                authEnabled={gate.authEnabled}
+                canManageCommand={canTrust}
+                testStatus={testStatus[r.name]}
+                rowStatus={rowStatus[r.name]}
+                testing={testingName === r.name}
+                confirmingDelete={confirmDeleteName === r.name}
+                deleting={deleting}
+                onTest={() => handleTest(r.name)}
+                onEdit={() => setEditing(r)}
+                onTrust={() => {
+                  const st = rowStatus[r.name];
+                  if (st?.state === "needs-trust" && st.fingerprint) {
+                    setTrusting({ name: r.name, target: r.target, fingerprint: st.fingerprint });
+                  }
+                }}
+                onAskDelete={() => setConfirmDeleteName(r.name)}
+                onConfirmDelete={() => handleDeleteConfirm(r.name)}
+                onCancelDelete={() => setConfirmDeleteName(null)}
+              />
             ))
           )}
         </div>

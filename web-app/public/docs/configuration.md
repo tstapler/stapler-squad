@@ -68,3 +68,7 @@ The web server listens on `localhost:8543` by default. This is not configurable 
 ## Editing Configuration in the UI
 
 The **Settings → Config Files** tab provides a Monaco editor for `CLAUDE.md` and `settings.json`. Changes are saved immediately. For `config.json` itself, edit the file directly and restart the server.
+
+## Command Remotes
+
+A `stdio` remote reaches a host through a wrapper program that emits an SSH stream on stdin and stdout. Enable the `ssh_command_remotes` feature flag, add the remote under Settings, Remotes (or in `config.json`), then trust its host key with Test connection or `stapler-squad remote trust <name>`. Full steps are in the how-to guide, "Add a command remote".

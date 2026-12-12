@@ -52,7 +52,7 @@ export async function dismissTours(context: BrowserContext): Promise<void> {
 }
 
 /** Boots one token-mode server; the caller stops it in afterAll. */
-export async function startTokenModeServer(label: string, passkeyProxyHost?: string): Promise<TestServer> {
+export async function startTokenModeServer(label: string, passkeyProxyHost?: string, featureFlags?: Record<string, boolean>): Promise<TestServer> {
   const server = new TestServer({
     port: 0,
     testDir: `/tmp/stapler-squad-test-${label}-${process.pid}`,
@@ -60,6 +60,7 @@ export async function startTokenModeServer(label: string, passkeyProxyHost?: str
     liveSeedSessions: 0,
     requireLocalAuth: true,
     passkeyProxyHost,
+    featureFlags,
   });
   await server.start();
   return server;
