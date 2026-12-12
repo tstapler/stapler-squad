@@ -23,15 +23,14 @@ type pairFlags struct{ on bool }
 func (f *pairFlags) PeerWriteChannelEnabled() bool { return f.on }
 
 type pairFixture struct {
-	handler  http.Handler
-	target   hostclaim.HostIdentity
-	source   hostclaim.HostIdentity
-	trust    *peertrust.Store
-	offers   *peertrust.OfferStore
-	flags    *pairFlags
-	denied   []string
-	now      time.Time
-	targetID string
+	handler http.Handler
+	target  hostclaim.HostIdentity
+	source  hostclaim.HostIdentity
+	trust   *peertrust.Store
+	offers  *peertrust.OfferStore
+	flags   *pairFlags
+	denied  []string
+	now     time.Time
 }
 
 func seeded(t *testing.T, seed byte, id string) hostclaim.HostIdentity {
