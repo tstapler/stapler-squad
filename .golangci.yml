@@ -323,6 +323,26 @@ linters:
           allow:
             - $gostd
             - github.com/tstapler/stapler-squad/config$
+        # session/domain/movespec holds the move protocol's closed value types, grant and token; stdlib only
+        # so every move leaf can share it without a cycle (TestMovespec_should_ImportOnlyStandardLibrary).
+        isolate_movespec:
+          list-mode: strict
+          files:
+            - "**/session/domain/movespec/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+        # session/movebundle is the pure bundle container: no session, server, github, tmux or network.
+        isolate_movebundle:
+          list-mode: strict
+          files:
+            - "**/session/movebundle/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/klauspost/compress/zstd
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/movespec$
         isolate_canonical:
           list-mode: strict
           files:

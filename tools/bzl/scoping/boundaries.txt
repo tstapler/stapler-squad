@@ -251,3 +251,6 @@ server/mcp/mcpkit !server/web
 server/mcp/backlogtools !server/services
 server/mcp/backlogtools !server/web
 pkg/credfiles !server
+session/domain/movespec !server
+session/movebundle !server
+session/movebundle !github

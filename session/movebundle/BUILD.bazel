@@ -1,0 +1,53 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "movebundle",
+    srcs = [
+        "build.go",
+        "extract.go",
+        "format.go",
+        "hashing.go",
+        "projection_from_data.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/movebundle",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//session/domain",
+        "//session/domain/movespec",
+        "@com_github_klauspost_compress//zstd",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":movebundle",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "movebundle_test",
+    srcs = [
+        "bundle_test.go",
+        "corpus_test.go",
+        "fuzz_test.go",
+        "projection_from_data_test.go",
+    ],
+    embed = [":movebundle"],
+    deps = [
+        "//session/domain",
+        "//session/domain/movespec",
+        "@com_github_klauspost_compress//zstd",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)
