@@ -1,14 +1,15 @@
 package movespec
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/executor/safeexec"
 )
 
 const (
@@ -115,7 +116,7 @@ func TestCanonical_should_DifferWhenFieldBoundaryMoves(t *testing.T) {
 
 func TestMovespec_should_ImportOnlyStandardLibrary(t *testing.T) {
 	t.Parallel()
-	out, err := exec.Command("go", "list", "-deps", "github.com/tstapler/stapler-squad/session/domain/movespec").Output()
+	out, err := safeexec.CommandContext(context.Background(), "go", "list", "-deps", "github.com/tstapler/stapler-squad/session/domain/movespec").Output()
 	require.NoError(t, err)
 	const self = "github.com/tstapler/stapler-squad/session/domain/movespec"
 	for _, dep := range strings.Fields(string(out)) {

@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/git/backend/cli"
 	"github.com/tstapler/stapler-squad/session/git/internal/gittest"
@@ -51,7 +51,7 @@ func newMoveRig(t *testing.T) moveRig {
 
 func (r moveRig) remoteRef(t *testing.T, ref string) string {
 	t.Helper()
-	out, err := exec.Command("git", "-C", r.origin, "rev-parse", "--verify", "-q", ref).Output()
+	out, err := safeexec.CommandContext(context.Background(), "git", "-C", r.origin, "rev-parse", "--verify", "-q", ref).Output()
 	if err != nil {
 		return ""
 	}
@@ -133,7 +133,7 @@ func TestListRemoteRef_should_MatchGitLsRemote_When_ThreeRefsExist(t *testing.T)
 	got, err := ListRemoteRef(ctx, r.be, r.loc, "origin", MoveRefPrefix+"*")
 	require.NoError(t, err)
 	oracle := strings.Fields(gittest.RunGit(t, r.work, "ls-remote", "origin", MoveRefPrefix+"*"))
-	var want []string
+	want := make([]string, 0, 2*len(got))
 	for _, ref := range got {
 		want = append(want, string(ref.SHA), string(ref.Name))
 	}

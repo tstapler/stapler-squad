@@ -32,7 +32,10 @@ go_test(
         "transition_test.go",
     ],
     embed = [":movespec"],
-    deps = ["@com_github_stretchr_testify//require"],
+    deps = [
+        "//executor/safeexec",
+        "@com_github_stretchr_testify//require",
+    ],
 )
 
 # Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).

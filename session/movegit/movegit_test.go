@@ -3,12 +3,12 @@ package movegit
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/git/backend/cli"
@@ -44,7 +44,7 @@ type rig struct {
 
 func rawGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := safeexec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "git %v: %s", args, out)
@@ -81,7 +81,7 @@ func (r *rig) write(t *testing.T, name, body string) {
 
 func (r *rig) remoteRefs(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("git", "-C", r.origin, "for-each-ref", "refs/ssq/").Output()
+	out, err := safeexec.CommandContext(context.Background(), "git", "-C", r.origin, "for-each-ref", "refs/ssq/").Output()
 	require.NoError(t, err)
 	return strings.TrimSpace(string(out))
 }

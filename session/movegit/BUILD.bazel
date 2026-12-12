@@ -28,6 +28,7 @@ go_test(
     srcs = ["movegit_test.go"],
     embed = [":movegit"],
     deps = [
+        "//executor/safeexec",
         "//session/domain/movespec",
         "//session/git/backend",
         "//session/git/backend/cli",
