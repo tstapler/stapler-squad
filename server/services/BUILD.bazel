@@ -464,6 +464,7 @@ go_test(
         "//session/migrations:go_sources",
         "//session/movebundle:go_sources",
         "//session/movegit:go_sources",
+        "//session/movestore:go_sources",
         "//session/movetranscript:go_sources",
         "//session/mux:go_sources",
         "//session/mux:hooks.go",

@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "instancestore",
     srcs = [
+        "archive_tx.go",
         "artifacts.go",
         "create.go",
         "delete.go",
@@ -39,6 +40,7 @@ alias(
 go_test(
     name = "instancestore_test",
     srcs = [
+        "archive_tx_test.go",
         "commit_failure_test.go",
         "create_delete_test.go",
         "mapper_test.go",
