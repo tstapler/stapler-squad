@@ -443,10 +443,12 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		exempt: "client-only: no Go reader; the web client gates resync on it (web-app/src/components/sessions/useVisibilityResync.ts:107 and :273), and the server only persists and echoes the value through GetFeatureFlags",
 	},
 	"flag:ssh_command_remotes": {
-		exempt: "ConfigOnly and read only by the remote registry that lands in the next stack slice; the proof arrives with that reader",
+		testName:   "TestConfigSurfaceProof_SSHRemoteKindFlags_ChangeRegistryKindGate",
+		entrypoint: "SessionService.RemoteRegistry (config.json only; UpdateFeatureFlag refuses it)",
 	},
 	"flag:ssh_config_remotes": {
-		exempt: "ConfigOnly and read only by the remote registry that lands in the next stack slice; the proof arrives with that reader",
+		testName:   "TestConfigSurfaceProof_SSHRemoteKindFlags_ChangeRegistryKindGate",
+		entrypoint: "SessionService.RemoteRegistry (config.json only; UpdateFeatureFlag refuses it)",
 	},
 	"flag:terminal_write_lease": {
 		testName:   "TestConfigSurfaceProof_TerminalWriteLease_ChangesLeaseExclusivity",

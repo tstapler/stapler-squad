@@ -137,6 +137,9 @@ func (Session) Fields() []ent.Field {
 		field.String("exit_reason").
 			Optional().
 			Comment("Reason the session's pane crashed (status == Crashed), e.g. 'signal SIGKILL (exit code 137)'. Empty when the session has never crashed."),
+		field.String("remote_name").
+			Optional().
+			Comment("Saved remote (config.RemoteConfig.Name) hosting this session's tmux and worktree. Empty for a local session. Additive: absent on rows written before remote sessions persisted their target."),
 		field.String("workflow_id").
 			Optional().
 			Comment("UUID of the Workflow that spawned this session, if any."),

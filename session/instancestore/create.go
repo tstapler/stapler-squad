@@ -228,6 +228,9 @@ func setSessionCreateLifecycleFields(sessionCreate *ent.SessionCreate, data doma
 	if data.ExitReason != "" {
 		sessionCreate.SetExitReason(data.ExitReason)
 	}
+	if data.RemoteName != "" {
+		sessionCreate.SetRemoteName(data.RemoteName)
+	}
 	if !data.LastUserResponse.IsZero() {
 		sessionCreate.SetLastUserResponse(data.LastUserResponse)
 	}

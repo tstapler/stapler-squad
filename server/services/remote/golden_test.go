@@ -13,6 +13,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
 )
 
 // goldenPath holds the transcript recorded from origin/main (the handler in
@@ -52,7 +53,7 @@ func TestGolden_HandlerTranscript_MatchesOriginMain(t *testing.T) {
 	g := &goldenLog{}
 
 	for _, h := range []string{"example.com", "example.com:2222", "10.0.0.5", "[::1]:2200", "::1", ""} {
-		g.line("RemoteAddr", "%q -> %q", h, RemoteAddr(h))
+		g.line("RemoteAddr", "%q -> %q", h, remoteregistry.RemoteAddr(h))
 	}
 
 	addr, _ := startRemoteTestSSHServer(t)

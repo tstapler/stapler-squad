@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -63,16 +64,19 @@ func TestHandlePermissionRequest_should_AskAHuman_When_TheDomainLookupFails(t *t
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e := newAutonomousEnv(5*time.Second, classifier.AutoAllow)
-			e.h.SetDomainChecker(checker())
-			e.h.SetLiveInstanceFinder(interactiveFinder())
-			queued := resolveWhenQueued(t, e.store)
+			// Fake clock: the handler timeout must not race the resolver goroutine on real time.
+			synctest.Test(t, func(t *testing.T) {
+				e := newAutonomousEnv(5*time.Second, classifier.AutoAllow)
+				e.h.SetDomainChecker(checker())
+				e.h.SetLiveInstanceFinder(interactiveFinder())
+				queued := resolveWhenQueued(t, e.store)
 
-			rr := postPermissionRequestWithCommand(t, e.h, "s", "Bash", newDomainCmd)
+				rr := postPermissionRequestWithCommand(t, e.h, "s", "Bash", newDomainCmd)
 
-			<-queued
-			assert.Equal(t, "test cleanup", decisionMessage(t, rr), "the human decision is what the hook receives")
-			assert.Zero(t, e.llm.calls.Load())
+				<-queued
+				assert.Equal(t, "test cleanup", decisionMessage(t, rr), "the human decision is what the hook receives")
+				assert.Zero(t, e.llm.calls.Load())
+			})
 		})
 	}
 }

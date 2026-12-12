@@ -2,12 +2,11 @@ package remote
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"strconv"
+	"time"
 
 	"connectrpc.com/connect"
 	"golang.org/x/crypto/ssh"
@@ -16,33 +15,14 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
+	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 )
 
 // Compile-time check: RemoteService must implement the generated handler.
 var _ sessionv1connect.RemoteServiceHandler = (*RemoteService)(nil)
-
-// defaultRemotePort is the SSH port dialed when remote.Host doesn't already
-// specify one. config.RemoteConfig.Host is documented to normally carry no
-// port suffix (see its doc comment) -- production remotes always resolve to
-// this default -- but RemoteAddr still honors an explicit "host:port" value
-// if given, so this isn't a hard restriction, just the common case.
-const defaultRemotePort = "22"
-
-// RemoteAddr returns host as a dialable "host:port" address, defaulting to
-// defaultRemotePort when host doesn't already specify one. Mirrors
-// session/sshremote's normalizeHostPort helper (kept as a separate,
-// intentionally-duplicated few lines rather than an import: that helper is
-// unexported, and this package's callers -- ordinary config.RemoteConfig
-// values -- have a different default-behavior story worth documenting
-// separately, see defaultRemotePort above).
-func RemoteAddr(host string) string {
-	if _, _, err := net.SplitHostPort(host); err == nil {
-		return host
-	}
-	return net.JoinHostPort(host, defaultRemotePort)
-}
 
 // RemoteService implements the ConnectRPC RemoteServiceHandler: it drives
 // Epic 3.3's TOFU (trust-on-first-use) host-key confirmation flow for
@@ -53,19 +33,64 @@ type RemoteService struct {
 	knownHosts *sshremote.KnownHostsStore
 	keyStore   *sshremote.KeyStore
 	loadConfig func() *config.Config
-	// pool is the shared SSH pool; a deleted remote's pooled connection is
-	// closed so a later remote of the same name must re-verify its host key.
-	pool connectionEvictor
+	// registry owns the per-remote transports; Delete evicts the deleted remote's.
+	registry *remoteregistry.Registry
+	// savedProbe tests a saved command-bearing remote; cooldown rate limits those probes per remote.
+	savedProbe SavedProbe
+	cooldown   *probeCooldown
+	// onRemotesChanged runs after a remote is created, updated or deleted, so health probers follow.
+	onRemotesChanged func()
 }
 
-type connectionEvictor interface{ Remove(name string) error }
+// ServiceOption configures NewRemoteService.
+type ServiceOption func(*RemoteService)
+
+// WithRegistry shares the process's single Registry with the service. It is required.
+func WithRegistry(reg *remoteregistry.Registry) ServiceOption {
+	return func(s *RemoteService) { s.registry = reg }
+}
+
+// WithRemotesChanged sets a callback run after every successful create, update or delete.
+func WithRemotesChanged(f func()) ServiceOption {
+	return func(s *RemoteService) { s.onRemotesChanged = f }
+}
+
+func (s *RemoteService) remotesChanged() {
+	if s.onRemotesChanged != nil {
+		s.onRemotesChanged()
+	}
+}
 
 // NewRemoteService constructs a RemoteService. loadConfig is called fresh on
 // every RPC (mirroring the BacklogService feature-flag interceptor's
 // re-read-every-request pattern in server/server.go) so a remote added or
 // edited in Settings is visible immediately, without restarting the server.
-func NewRemoteService(knownHosts *sshremote.KnownHostsStore, keyStore *sshremote.KeyStore, loadConfig func() *config.Config) *RemoteService {
-	return &RemoteService{knownHosts: knownHosts, keyStore: keyStore, loadConfig: loadConfig, pool: sshtransport.DefaultSSHClientPool()}
+func NewRemoteService(knownHosts *sshremote.KnownHostsStore, keyStore *sshremote.KeyStore, loadConfig func() *config.Config, opts ...ServiceOption) *RemoteService {
+	s := &RemoteService{knownHosts: knownHosts, keyStore: keyStore, loadConfig: loadConfig}
+	for _, opt := range opts {
+		opt(s)
+	}
+	if s.cooldown == nil {
+		s.cooldown = newProbeCooldown(DefaultProbeCooldown, time.Now)
+	}
+	if s.registry == nil {
+		panic("remote.NewRemoteService: WithRegistry is required (the process builds one Registry; see NewWiring)")
+	}
+	if s.savedProbe == nil {
+		s.savedProbe = s.probeViaRegistry
+	}
+	return s
+}
+
+// evictRemote drops name's cached transport and its pooled SSH connection, so a later remote of
+// that name re-verifies its host key. The registry leaves the pooled connection alone on eviction.
+func (s *RemoteService) evictRemote(name, reason string) {
+	s.registry.Evict(name)
+	if pool := s.registry.SSHPool(); pool != nil {
+		if err := pool.Remove(name); err != nil {
+			log.Warn("close pooled ssh connection for "+reason+" remote", "remote", name, "err", err)
+		}
+	}
 }
 
 // +api: remote:test-connection
@@ -86,11 +111,14 @@ func (s *RemoteService) TestRemoteConnection(
 	ctx context.Context,
 	req *connect.Request[sessionv1.TestRemoteConnectionRequest],
 ) (*connect.Response[sessionv1.TestRemoteConnectionResponse], error) {
+	if saved, kind, gated := s.savedCommandBearing(req.Msg.RemoteName); gated && req.Msg.Draft == nil {
+		return s.testSavedCommandRemote(ctx, saved, kind)
+	}
 	target, err := s.resolveRemoteTarget(req.Msg.RemoteName, req.Msg.Draft)
 	if err != nil {
 		return nil, err
 	}
-
+	// A draft carries only host, user and port, so it is always an ssh remote (the dial below).
 	sshTarget := sshtransport.SSHTarget{Name: target.name, Addr: target.addr}
 	clientConfig := ssh.ClientConfig{
 		User:            target.user,
@@ -160,7 +188,7 @@ func (s *RemoteService) resolveRemoteTarget(remoteName string, draft *sessionv1.
 		return &resolvedRemoteTarget{
 			name:         remote.Name,
 			hostForTrust: remote.Host,
-			addr:         RemoteAddr(remote.Host),
+			addr:         remoteregistry.RemoteAddr(remote.Host),
 			user:         remote.User,
 			identityRef:  remote.IdentityRef,
 		}, nil
@@ -172,7 +200,7 @@ func (s *RemoteService) resolveRemoteTarget(remoteName string, draft *sessionv1.
 		return &resolvedRemoteTarget{
 			name:         draft.Name,
 			hostForTrust: hostForTrust,
-			addr:         RemoteAddr(hostForTrust),
+			addr:         remoteregistry.RemoteAddr(hostForTrust),
 			user:         draft.User,
 			identityRef:  draft.Name,
 		}, nil
@@ -204,6 +232,9 @@ func (s *RemoteService) TrustRemoteHostKey(
 ) (*connect.Response[sessionv1.TrustRemoteHostKeyResponse], error) {
 	if req.Msg.Fingerprint == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("fingerprint is required"))
+	}
+	if saved, kind, gated := s.savedCommandBearing(req.Msg.RemoteName); gated && req.Msg.Draft == nil {
+		return s.trustSavedCommandRemote(ctx, saved, kind, req.Msg.Fingerprint)
 	}
 	target, err := s.resolveRemoteTarget(req.Msg.RemoteName, req.Msg.Draft)
 	if err != nil {
@@ -267,9 +298,10 @@ func (s *RemoteService) ListRemotes(
 	req *connect.Request[sessionv1.ListRemotesRequest],
 ) (*connect.Response[sessionv1.ListRemotesResponse], error) {
 	cfg := s.loadConfig()
+	redact := s.redactCommands(ctx)
 	remotes := make([]*sessionv1.RemoteConfigProto, 0, len(cfg.Remotes))
 	for i := range cfg.Remotes {
-		remotes = append(remotes, remoteConfigToProto(&cfg.Remotes[i]))
+		remotes = append(remotes, remoteConfigToProto(&cfg.Remotes[i], redact))
 	}
 	return connect.NewResponse(&sessionv1.ListRemotesResponse{Remotes: remotes}), nil
 }
@@ -299,42 +331,45 @@ func (s *RemoteService) CreateRemote(
 	if name == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
 	}
-	if req.Msg.Host == "" || req.Msg.User == "" || req.Msg.BasePath == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("host, user, and base_path are required"))
+	kind, err := parseKind(req.Msg.Kind)
+	if err != nil {
+		return nil, err
+	}
+	caps, err := s.gate(ctx, kind)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireAcknowledgement(caps, req.Msg.AcknowledgeTrust); err != nil {
+		return nil, err
+	}
+	candidate := remoteFromCreateRequest(req.Msg)
+	if err := s.validateCandidate(&candidate); err != nil {
+		return nil, err
 	}
 
 	cfg := s.loadConfig()
 	if _, ok := cfg.RemoteByName(name); ok {
 		return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("a remote named %q is already configured", name))
 	}
-
-	hostForTrust := hostWithPort(req.Msg.Host, req.Msg.Port)
-	trusted, err := s.knownHosts.IsHostTrusted(hostForTrust)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("check host key trust for %q: %w", hostForTrust, err))
-	}
-	if !trusted {
-		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("host key for %q has not been verified yet -- call TestRemoteConnection and TrustRemoteHostKey first", hostForTrust))
+	if err := s.requireTrustedHost(&candidate); err != nil {
+		return nil, err
 	}
 
 	// The intended onboarding flow already generated an identity for name
 	// via GenerateRemoteIdentity (called from "Test connection"); generate
 	// one on demand here too so CreateRemote can never persist a
 	// RemoteConfig with a dangling IdentityRef.
-	_, _, lookupErr := s.keyStore.GetIdentity(ctx, name)
-	identityExisted := lookupErr == nil
-	if _, err := s.keyStore.GenerateOrDescribeIdentity(ctx, name); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("ensure identity for %q: %w", name, err))
+	// Kinds with no identity reference (command-bearing kinds) skip this.
+	identityExisted := true
+	if candidate.IdentityRef != "" {
+		_, _, lookupErr := s.keyStore.GetIdentity(ctx, name)
+		identityExisted = lookupErr == nil
+		if _, err := s.keyStore.GenerateOrDescribeIdentity(ctx, name); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("ensure identity for %q: %w", name, err))
+		}
 	}
 
-	remote := config.RemoteConfig{
-		Name:        name,
-		Host:        hostWithPort(req.Msg.Host, req.Msg.Port),
-		User:        req.Msg.User,
-		BasePath:    req.Msg.BasePath,
-		IdentityRef: name,
-	}
+	remote := candidate
 	cfg.Remotes = append(cfg.Remotes, remote)
 	if err := config.UpdateConfig(func(disk *config.Config) error {
 		if _, ok := disk.RemoteByName(name); ok {
@@ -356,7 +391,8 @@ func (s *RemoteService) CreateRemote(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
-	return connect.NewResponse(&sessionv1.CreateRemoteResponse{Remote: remoteConfigToProto(&remote)}), nil
+	s.remotesChanged()
+	return connect.NewResponse(&sessionv1.CreateRemoteResponse{Remote: remoteConfigToProto(&remote, s.redactCommands(ctx))}), nil
 }
 
 // +api: remote:delete
@@ -372,6 +408,14 @@ func (s *RemoteService) DeleteRemote(
 	name := req.Msg.Name
 	if name == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
+	}
+
+	// Deleting a command-bearing remote is fenced like editing one (not required by ADR-002, which
+	// lists create, update, test and trust) so an unauthenticated caller cannot remove it.
+	if _, _, gated := s.savedCommandBearing(name); gated {
+		if err := requireAuthenticatedCaller(ctx); err != nil {
+			return nil, err
+		}
 	}
 
 	cfg := s.loadConfig()
@@ -412,35 +456,19 @@ func (s *RemoteService) DeleteRemote(
 		}
 	}
 
-	if err := s.pool.Remove(name); err != nil {
-		log.Warn("close pooled ssh connection for deleted remote", "remote", name, "err", err)
-	}
+	s.evictRemote(name, "deleted")
+	s.cooldown.forget(name)
+	s.remotesChanged()
 	return connect.NewResponse(&sessionv1.DeleteRemoteResponse{}), nil
-}
-
-// remoteConfigToProto converts a config.RemoteConfig to its RPC transport
-// shape, splitting a non-default port back out of Host so the frontend never
-// has to parse a "host:port" string itself (see RemoteConfigProto's doc
-// comment).
-func remoteConfigToProto(remote *config.RemoteConfig) *sessionv1.RemoteConfigProto {
-	host, port := splitHostPort(remote.Host)
-	return &sessionv1.RemoteConfigProto{
-		Name:        remote.Name,
-		Host:        host,
-		User:        remote.User,
-		Port:        port,
-		BasePath:    remote.BasePath,
-		HasIdentity: remote.IdentityRef != "",
-	}
 }
 
 // hostWithPort folds a non-default port into a "host:port" string suitable
 // for storage as config.RemoteConfig.Host, matching that field's documented
 // shape (a bare host normally; an explicit "host:port" only for a
-// non-default port). port == 0 or port == defaultRemotePort's numeric value
+// non-default port). port == 0 or port == remoteregistry.DefaultRemotePort's numeric value
 // (22) yields host unchanged.
 func hostWithPort(host string, port int32) string {
-	if port == 0 || strconv.Itoa(int(port)) == defaultRemotePort {
+	if port == 0 || strconv.Itoa(int(port)) == remoteregistry.DefaultRemotePort {
 		return host
 	}
 	return net.JoinHostPort(host, strconv.Itoa(int(port)))
@@ -493,49 +521,6 @@ func ResolveIdentityAuthMethods(ctx context.Context, keyStore *sshremote.KeyStor
 		return nil
 	}
 	return []ssh.AuthMethod{ssh.PublicKeys(signer)}
-}
-
-// DialIdentity is what a dial needs from the keystore and known-hosts pin, resolved together
-// from one identity read so the auth methods and the pool fingerprint cannot disagree.
-type DialIdentity struct {
-	Auth []ssh.AuthMethod
-	// Fingerprint digests the identity (kind and bytes) and the trusted host-key pin for the
-	// address; a pooled SSH connection is reused only while it is unchanged.
-	Fingerprint string
-}
-
-// ResolveDialIdentity reads identityRef once. A missing identity is a stable answer (no
-// auth); any other keystore failure (a locked keychain, a timeout) is returned as an error,
-// never folded into the fingerprint, so a transient failure cannot look like a changed key
-// and retire a healthy pooled connection.
-func ResolveDialIdentity(ctx context.Context, keyStore *sshremote.KeyStore, knownHosts *sshremote.KnownHostsStore, identityRef, addr string) (DialIdentity, error) {
-	sum := sha256.New()
-	sum.Write([]byte(identityRef))
-	sum.Write([]byte{0})
-	var auth []ssh.AuthMethod
-	if identityRef != "" && keyStore != nil {
-		kind, value, err := keyStore.GetIdentity(ctx, identityRef)
-		switch {
-		case err == nil:
-			fmt.Fprint(sum, kind)
-			sum.Write([]byte{0})
-			sum.Write(value)
-			if kind == sshremote.IdentityKindPrivateKey {
-				if signer, perr := ssh.ParsePrivateKey(value); perr == nil {
-					auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
-				}
-			}
-		case errors.Is(err, sshremote.ErrIdentityNotFound):
-			sum.Write([]byte("none"))
-		default:
-			return DialIdentity{}, fmt.Errorf("read identity %q: %w", identityRef, err)
-		}
-	}
-	sum.Write([]byte{0})
-	if knownHosts != nil {
-		sum.Write([]byte(knownHosts.PinFingerprint(addr)))
-	}
-	return DialIdentity{Auth: auth, Fingerprint: hex.EncodeToString(sum.Sum(nil))}, nil
 }
 
 // hostKeyAwareErrorMessage renders err for TestRemoteConnectionResponse's
@@ -608,60 +593,92 @@ func probeHostKey(ctx context.Context, addr, user string) (ssh.PublicKey, error)
 	}
 }
 
-// BuildRemoteHealthProber constructs a sshremote.RemoteHealthProber for
-// remote, wiring its liveness-check sshtransport.SSHRunner the exact same way
-// TestRemoteConnection (above) and SessionService.CreateSession's
-// remote-target block (session_service.go) already build one: RemoteAddr
-// for the dialable address and ResolveIdentityAuthMethods for the stored
-// identity, reused rather than duplicated (both are exported for
-// SessionService).
+// HostTrustChecker answers whether a known-hosts identity has a key trusted for the remote's
+// current binding, forgetting a key recorded for another one. It must re-read the backing file on
+// every call; *sshremote.KnownHostsStore does.
+type HostTrustChecker interface {
+	EnforceBinding(host, binding string) (bool, error)
+}
+
+// BuildRemoteHealthProber constructs a sshremote.RemoteHealthProber for remote over its
+// registry transport, so the prober reuses the connection a session's runner and approval
+// relay for the same remote share instead of opening a dedicated one. The prober owns only
+// its own liveness view; stopping it never closes the shared transport. Exported for
+// server.go's startup wiring (Epic 6.4, Task 6.4.1c).
 //
-// pool MUST be the same SSHClientPool a session's own SSHRunner/
-// RemoteApprovalRelay for this remote shares (sshtransport.DefaultSSHClientPool()
-// in production) -- passing an isolated pool here would defeat
-// RemoteHealthProber's whole point of reusing the connection instead of
-// opening a dedicated one (see its doc comment). Exported for server.go's
-// startup wiring (Epic 6.4, Task 6.4.1c) -- the only caller outside this
-// package.
-func BuildRemoteHealthProber(
-	ctx context.Context,
-	remote *config.RemoteConfig,
-	pool *sshtransport.SSHClientPool,
-	knownHosts *sshremote.KnownHostsStore,
-	keyStore *sshremote.KeyStore,
-	publisher sshremote.HealthEventPublisher,
-) (*sshremote.RemoteHealthProber, error) {
-	// The prober outlives identity rotations, host-key re-pins and remote edits, so the
-	// remote record, identity and pin are read afresh at every dial. Built once, its
-	// fingerprint would differ from the one session creation computes and the two would
-	// retire each other's pool entry.
-	name := remote.Name
-	resolve := func(ctx context.Context) (sshtransport.SSHTarget, ssh.ClientConfig, error) {
-		current, ok := config.LoadConfig().RemoteByName(name)
-		if !ok {
-			return sshtransport.SSHTarget{}, ssh.ClientConfig{}, sshtransport.ErrDialTargetGone
-		}
-		addr := RemoteAddr(current.Host)
-		id, err := ResolveDialIdentity(ctx, keyStore, knownHosts, current.IdentityRef, addr)
-		if err != nil {
-			return sshtransport.SSHTarget{}, ssh.ClientConfig{}, err
-		}
-		return sshtransport.SSHTarget{Name: name, Addr: addr, Fingerprint: id.Fingerprint},
-			ssh.ClientConfig{User: current.User, Auth: id.Auth, HostKeyCallback: knownHosts.HostKeyCallback()}, nil
+// Cost control and the needs-trust gate follow the kind's capability row, never its name: a kind
+// that may start a wrapper gets the wrapper cost policy, and one that requires host-key trust gets
+// a gate that starts no wrapper until trust names the remote's identity. A kind that requires
+// trust with a nil trust store is refused rather than probed unguarded.
+func BuildRemoteHealthProber(reg *remoteregistry.Registry, remote *config.RemoteConfig, publisher sshremote.HealthEventPublisher, trust HostTrustChecker, opts ...ProberOption) (*sshremote.RemoteHealthProber, error) {
+	var po proberOptions
+	for _, o := range opts {
+		o(&po)
 	}
-	// A boot-time resolve that succeeds seeds the runner's last good target, so the prober
-	// keeps dialing through a keystore that is briefly unavailable. If it fails, the runner
-	// starts with only its name and the resolver supplies everything at the first dial that
-	// can resolve; until then probes fail (they never dial a half-built target).
-	runnerOpts := []sshtransport.SSHRunnerOption{sshtransport.WithSSHClientPool(pool)}
-	target, clientConfig, err := resolve(ctx)
+	kind := remoteregistry.KindOf(remote)
+	caps, err := reg.Capabilities(kind)
 	if err != nil {
-		log.Warn("remote health prober: boot-time resolve failed; probing starts once it succeeds", "remote", name, "err", err)
-		target, clientConfig = sshtransport.SSHTarget{Name: name}, ssh.ClientConfig{}
-		runnerOpts = append(runnerOpts, sshtransport.WithDialResolver(resolve))
-	} else {
-		runnerOpts = append(runnerOpts, sshtransport.WithSeededDialResolver(resolve, target, clientConfig))
+		return nil, err
 	}
-	runner := sshtransport.NewSSHRunner(target, clientConfig, runnerOpts...)
-	return sshremote.NewRemoteHealthProber(pool, runner, remote.Name, publisher)
+	var proberOpts []sshremote.RemoteHealthProberOption
+	// SpawnPerRemote (decided after resolution) is treated as spawning: the policy only slows probes.
+	if caps.SpawnsProcess != remotespec.SpawnNever {
+		proberOpts = append(proberOpts, sshremote.WithCostPolicy(sshremote.DefaultWrapperCostPolicy()))
+	}
+	if caps.RequiresHostKeyTrust {
+		if trust == nil {
+			return nil, fmt.Errorf("remote %q needs a host-key trust store to be probed", remote.Name)
+		}
+		proberOpts = append(proberOpts, sshremote.WithTrustCheck(trustCheckFor(kind, remote.Name, po.bindingSource(remote), trust)))
+	}
+	tr, err := reg.TransportFor(remote)
+	if err != nil {
+		return nil, err
+	}
+	return sshremote.NewRemoteHealthProber(tr.Liveness(), remote.Name, publisher, proberOpts...)
+}
+
+// ProberOption configures BuildRemoteHealthProber.
+type ProberOption func(*proberOptions)
+
+type proberOptions struct {
+	lookup func(name string) (config.RemoteConfig, bool)
+}
+
+// WithRemoteLookup makes the trust gate re-read the saved remote on every check, so an edit that
+// changes what the remote runs is judged against its current binding, never the one captured when
+// the prober was built. A remote that is no longer saved reads as untrusted.
+func WithRemoteLookup(lookup func(name string) (config.RemoteConfig, bool)) ProberOption {
+	return func(o *proberOptions) { o.lookup = lookup }
+}
+
+// bindingSource returns the binding the trust gate enforces: the saved remote's current one when a
+// lookup is set, else the one remote had when built.
+func (o proberOptions) bindingSource(remote *config.RemoteConfig) func() (string, bool) {
+	kind := remoteregistry.KindOf(remote)
+	if o.lookup == nil {
+		fixed := remotespec.IdentityBinding(kind, remote.Target, remote.Command)
+		return func() (string, bool) { return fixed, true }
+	}
+	name := remote.Name
+	return func() (string, bool) {
+		cur, ok := o.lookup(name)
+		if !ok {
+			return "", false
+		}
+		return remotespec.IdentityBinding(remoteregistry.KindOf(&cur), cur.Target, cur.Command), true
+	}
+}
+
+// trustCheckFor asks trust about the remote's known-hosts identity, re-reading the store each call.
+// binding reports the remote's current binding, or false once the remote is no longer saved.
+func trustCheckFor(kind remotespec.RemoteKind, name string, binding func() (string, bool), trust HostTrustChecker) func() (bool, error) {
+	identity := remotespec.HostKeyIdentity(kind, name)
+	return func() (bool, error) {
+		b, ok := binding()
+		if !ok {
+			return false, nil
+		}
+		return trust.EnforceBinding(identity, b)
+	}
 }

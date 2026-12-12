@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -893,26 +894,30 @@ func TestPool_FirstCall_IdleTimeout_KillsStalledCall(t *testing.T) {
 // times over — proving the timer resets per line rather than bounding the
 // call's overall duration (that remains ctx's job).
 func TestPool_FirstCall_ActivityResetsIdleTimer_SucceedsWhileLinesKeepArriving(t *testing.T) {
-	// Not t.Parallel(): mutates the package-level idleTimeout var.
-	origIdleTimeout := idleTimeout
-	idleTimeout = 30 * time.Millisecond
-	defer func() { idleTimeout = origIdleTimeout }()
+	// Fake clock: a 10ms line gap against a 30ms idle timeout is a 20ms real-time margin that CPU
+	// load erases; inside the bubble the gap and the timeout are exact.
+	synctest.Test(t, func(t *testing.T) {
+		// Not t.Parallel(): mutates the package-level idleTimeout var.
+		origIdleTimeout := idleTimeout
+		idleTimeout = 30 * time.Millisecond
+		defer func() { idleTimeout = origIdleTimeout }()
 
-	runner := &idlingLinesRunner{
-		lines: []string{
-			`{"type":"system","subtype":"init"}`,
-			`{"type":"assistant","message":"step 1"}`,
-			`{"type":"assistant","message":"step 2"}`,
-			`{"type":"assistant","message":"step 3"}`,
-			firstCallJSON("sess-idle", "done"),
-		},
-		gap: 10 * time.Millisecond, // under idleTimeout; 5 lines * 10ms > idleTimeout in total
-	}
-	pool := NewPoolWithRunner(PoolConfig{}, runner)
+		runner := &idlingLinesRunner{
+			lines: []string{
+				`{"type":"system","subtype":"init"}`,
+				`{"type":"assistant","message":"step 1"}`,
+				`{"type":"assistant","message":"step 2"}`,
+				`{"type":"assistant","message":"step 3"}`,
+				firstCallJSON("sess-idle", "done"),
+			},
+			gap: 10 * time.Millisecond, // under idleTimeout; 5 lines * 10ms > idleTimeout in total
+		}
+		pool := NewPoolWithRunner(PoolConfig{}, runner)
 
-	result, err := pool.CallBlocking(context.Background(), "f1", "sys", "prompt", CallOptions{}, DiscardCost)
-	require.NoError(t, err, "steady incremental activity under idleTimeout must not be killed")
-	assert.Equal(t, "done", result)
+		result, err := pool.CallBlocking(context.Background(), "f1", "sys", "prompt", CallOptions{}, DiscardCost)
+		require.NoError(t, err, "steady incremental activity under idleTimeout must not be killed")
+		assert.Equal(t, "done", result)
+	})
 }
 
 // TestPool_CtxCancel_DuringSemaphoreWait_DecrementsCallCount verifies that a

@@ -27,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/insights"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/server/services/quota"
+	remotesvc "github.com/tstapler/stapler-squad/server/services/remote"
 	"github.com/tstapler/stapler-squad/server/services/unfinishedwork"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/server/workflows"
@@ -73,9 +74,13 @@ const (
 type ServerDependencies struct {
 	// WakeMetrics is shared by the wake service's expiry sweep and the dispatcher
 	// so both feed one wake_trigger_total mirror; created on first use by sharedWakeMetrics.
-	WakeMetrics       *wakes.Metrics
-	wakeMetricsMu     sync.Mutex // guards lazy creation in sharedWakeMetrics
-	SessionService    *services.SessionService
+	WakeMetrics    *wakes.Metrics
+	wakeMetricsMu  sync.Mutex // guards lazy creation in sharedWakeMetrics
+	SessionService *services.SessionService
+	// RemoteWiring is the one remote registry and its identity and host-key stores, shared by
+	// session creation, restored sessions, RemoteService and the health probers. nil when the
+	// known-hosts store could not be opened; RemoteService is then not registered.
+	RemoteWiring      *remotesvc.Wiring
 	Storage           *session.Storage
 	Instances         []*instance.Instance
 	EventBus          *events.EventBus
@@ -238,6 +243,7 @@ type ServerDependencies struct {
 func (rt *RuntimeDeps) ToServerDeps() *ServerDependencies {
 	return &ServerDependencies{
 		SessionService:                 rt.SessionService,
+		RemoteWiring:                   rt.RemoteWiring,
 		Storage:                        rt.Storage,
 		Instances:                      rt.Instances,
 		EventBus:                       rt.EventBus,
@@ -564,6 +570,9 @@ type ServiceDeps struct {
 
 	// AttentionOptions is the one cached attention-flag source shared by the review-queue poller and the startup scanner.
 	AttentionOptions session.FlagOptionsSource
+
+	// RemoteWiring is built once here and installed on SessionService; see ServerDependencies.RemoteWiring.
+	RemoteWiring *remotesvc.Wiring
 }
 
 // BuildServiceDeps constructs Phase 2 dependencies using Phase 1 outputs.
@@ -587,6 +596,13 @@ func BuildServiceDeps(core *CoreDeps) (*ServiceDeps, error) {
 
 	reg := registry.NewRegistry(core.Storage, core.SessionService.WireInstanceCallbacks)
 	core.SessionService.SetRegistry(reg)
+
+	remoteWiring, wiringErr := remotesvc.OpenWiring(core.SessionService.RemoteSSHPool())
+	if wiringErr != nil {
+		log.Error("remote wiring unavailable: RemoteService, remote health probers and remote session creation are disabled, and restored remote sessions cannot reach their host", "err", wiringErr)
+	} else {
+		core.SessionService.SetRemoteWiring(remoteWiring)
+	}
 
 	w := warren.NewWire("ServiceDeps")
 	warren.Set(w, "ApprovalProvider", reviewQueuePoller.SetApprovalProvider, domain.ApprovalMetadataProvider(core.ApprovalStore))
@@ -614,6 +630,7 @@ func BuildServiceDeps(core *CoreDeps) (*ServiceDeps, error) {
 		PRStatusPoller:    prStatusPoller,
 		Registry:          reg,
 		AttentionOptions:  attentionOptions,
+		RemoteWiring:      remoteWiring,
 	}, nil
 }
 
@@ -829,6 +846,10 @@ func BuildRuntimeDeps(_ tmux.TmuxServerReady, svc *ServiceDeps, cfg *config.Conf
 	sessionService := svc.SessionService
 
 	wireTCCEnrichment(cfg, sessionService)
+
+	// Restored remote sessions find their transport through this; it must precede both the load
+	// and the Step 6 starts that run commands on the remote.
+	sessionService.InstallRemoteTargetResolver()
 
 	// Step 5: load instances from storage
 	instances, err := storage.LoadInstances()

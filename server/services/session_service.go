@@ -27,6 +27,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/pathcomplete"
 	"github.com/tstapler/stapler-squad/server/services/projectrpc"
 	"github.com/tstapler/stapler-squad/server/services/prs"
+	remotesvc "github.com/tstapler/stapler-squad/server/services/remote"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
 	"github.com/tstapler/stapler-squad/server/services/reviewqueuerpc"
 	"github.com/tstapler/stapler-squad/server/services/searchrpc"
 	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
@@ -467,16 +469,10 @@ type SessionService struct {
 	// service-wide test-hook rationale as testTmuxServerSocket above.
 	testSSHClientPool *sshtransport.SSHClientPool
 
-	// remoteKeyStore and remoteKnownHosts back CreateSession's remote-target
-	// mode-specific block (ssh-remote-workspaces Phase 4, Epic 4.2): resolving
-	// a remote's stored SSH identity and verifying its host key, mirroring
-	// RemoteService's own fields of the same purpose. nil until SetRemoteDeps
-	// is called (server.go wires the same *sshremote.KnownHostsStore/*sshremote.KeyStore
-	// instances RemoteService uses) -- CreateSession returns CodeFailedPrecondition
-	// for any request naming a remote when either is nil, rather than nil-pointer
-	// panicking.
-	remoteKeyStore   *sshremote.KeyStore
-	remoteKnownHosts *sshremote.KnownHostsStore
+	// remoteWiring is the process's one registry plus the identity and host-key stores behind it,
+	// built at the composition root and installed by SetRemoteWiring. CreateSession returns
+	// CodeFailedPrecondition for a request naming a remote while it is unset.
+	remoteWiring atomic.Pointer[remotesvc.Wiring]
 
 	// permissionRequestHandler backs setupRemoteApprovalHooks's per-remote-
 	// session *sshremote.RemoteApprovalRelay construction (ssh-remote-
@@ -1209,17 +1205,19 @@ func (s *SessionService) GetInstanceStore() session.InstanceStore {
 	return s.storage
 }
 
-// sshClientPool returns the SSHClientPool every remote-session SSHRunner/
-// RemoteApprovalRelay this service constructs must share -- s.testSSHClientPool
-// under test (see its doc comment), otherwise the process-wide production
-// default. Never construct a sshtransport.SSHRunner or sshremote.RemoteApprovalRelay
-// for a remote session by calling sshtransport.DefaultSSHClientPool() directly; use
-// this instead so tests stay isolated from each other and from production.
-func (s *SessionService) sshClientPool() *sshtransport.SSHClientPool {
-	if s.testSSHClientPool != nil {
-		return s.testSSHClientPool
+// RemoteRegistry returns the process's remote transport registry, the one SetRemoteWiring
+// installed. A service nothing installed one on (a bare test service) gets a registry with no
+// stores, over the service's SSH pool (the isolated test pool under test, else the process-wide
+// default), so every lookup still reaches a registry. Every remote session's runner, approval
+// relay and health prober reaches its remote through it.
+func (s *SessionService) RemoteRegistry() *remoteregistry.Registry {
+	if w := s.remoteWiring.Load(); w != nil {
+		return w.Registry
 	}
-	return sshtransport.DefaultSSHClientPool()
+	if s.remoteWiring.CompareAndSwap(nil, remotesvc.NewWiring(s.testSSHClientPool, nil, nil)) && s.testSSHClientPool == nil {
+		log.Warn("remote registry requested before SetRemoteWiring: using a placeholder with no identity or host-key stores")
+	}
+	return s.remoteWiring.Load().Registry
 }
 
 // maybeAutoMigrateToEnt checks whether state.json exists in the config directory and the

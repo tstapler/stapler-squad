@@ -47,7 +47,7 @@ type Capability struct {
 // filter, a sparse checkout, a split index or a submodule changes their result.
 var worktreeContentOps = func() map[OperationName]bool {
 	m := map[OperationName]bool{
-		OpAdd: true, OpCommit: true, OpIsDirty: true, OpStatus: true, OpListUntracked: true,
+		OpAdd: true, OpCommit: true, OpIsDirty: true, OpStatus: true, OpListUntracked: true, OpListSubmodules: true,
 		OpDiff: true, OpDiffNumstat: true,
 	}
 	for op := range worktreeFileWriters {

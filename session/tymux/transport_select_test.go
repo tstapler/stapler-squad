@@ -566,7 +566,6 @@ func TestEnsureDaemonRunning_NamedInstanceCustomAddr_TCPDeadSocketLive_NeverStop
 	require.NoError(t, err)
 	grpcOKServer(t, ln)
 	withFastRetryBounds(t, 2, time.Millisecond, 2*time.Millisecond)
-	shrinkProbeTimeouts(t)
 	stop, spawn := neverCalled(t)
 	defer stubStopTymuxd(stop)()
 	defer stubStartDaemonAttempt(spawn)()

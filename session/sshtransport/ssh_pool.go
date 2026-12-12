@@ -2,6 +2,7 @@ package sshtransport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -24,8 +25,17 @@ type SSHTarget struct {
 	// remote must use the same Name for pooling to actually share a
 	// connection.
 	Name string
-	// Addr is the "host:port" dialed over TCP.
+	// Addr is the "host:port" dialed over TCP. When Dial is set it is NOT dialed:
+	// it is only the host-key identity string passed as the address argument of
+	// ssh.NewClientConn (for example "[stdio.dev-1.invalid]:22"), which the
+	// known-hosts callback keys on (it ignores the net.Addr).
 	Addr string
+	// Dial, when non-nil, supplies the transport conn instead of a TCP dial to
+	// Addr. The returned conn is owned by the dial: it is closed on handshake
+	// failure or ctx expiry, and with the *ssh.Client otherwise. A func field
+	// makes SSHTarget non-comparable; the pool key cannot see the func itself,
+	// so a caller that swaps Dial for a fixed Name must also change Fingerprint.
+	Dial func(ctx context.Context) (net.Conn, error)
 	// Fingerprint is an opaque digest of everything else that decides whether an
 	// existing connection may be reused (the identity key and host-key pin). Callers
 	// that can change either for a fixed Name must set it; a change re-dials.
@@ -189,7 +199,11 @@ func (p *SSHClientPool) GetOrDial(ctx context.Context, target SSHTarget, config 
 }
 
 func dialKey(target SSHTarget, config *ssh.ClientConfig) string {
-	return target.Addr + "\x00" + config.User + "\x00" + target.Fingerprint
+	mode := "tcp"
+	if target.Dial != nil {
+		mode = "custom"
+	}
+	return target.Addr + "\x00" + config.User + "\x00" + target.Fingerprint + "\x00" + mode
 }
 
 // acquireMatching takes a reference on name's current entry when it was dialed for
@@ -270,7 +284,7 @@ func (p *SSHClientPool) joinDial(ctx context.Context, target SSHTarget, config *
 
 func (p *SSHClientPool) runDial(ctx context.Context, d *inflightDial, flightKey string, target SSHTarget, config *ssh.ClientConfig, key string) {
 	defer d.cancel()
-	client, err := dialSSHContext(ctx, target.Addr, config)
+	client, err := dialSSHContext(ctx, target, config)
 	if err == nil {
 		p.register(target.Name, key, client)
 	}
@@ -423,43 +437,28 @@ func (p *SSHClientPool) Peek(name string) (*ssh.Client, bool) {
 	return e.client, true
 }
 
-// dialSSHContext dials addr over TCP and performs the SSH handshake against
-// config, with the whole operation bounded by ctx -- golang.org/x/crypto/ssh
-// has no native context support (research/pitfalls.md §4), so ctx.Done() is
-// raced against the handshake in a goroutine, force-closing the raw TCP
-// connection on expiry to unblock it rather than leaking the goroutine
-// silently. This is safe to force-close on timeout because, at this point,
-// the connection has not yet been registered in the pool and is not shared
-// with any other caller.
-func dialSSHContext(ctx context.Context, addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("ssh: tcp dial %s: %w", addr, err)
+// dialSSHContext obtains the transport conn for target (TCP to Addr, or
+// target.Dial) and runs the SSH handshake over it via DialOverConn, with the
+// whole operation bounded by ctx.
+func dialSSHContext(ctx context.Context, target SSHTarget, config *ssh.ClientConfig) (*ssh.Client, error) {
+	addr := target.Addr
+	var conn net.Conn
+	var err error
+	if target.Dial != nil {
+		conn, err = target.Dial(ctx)
+		if err == nil && conn == nil {
+			err = errors.New("custom dial returned a nil conn")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("ssh: custom dial %s: %w", addr, err)
+		}
+	} else {
+		var d net.Dialer
+		conn, err = d.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return nil, fmt.Errorf("ssh: tcp dial %s: %w", addr, err)
+		}
 	}
 
-	type handshakeResult struct {
-		client *ssh.Client
-		err    error
-	}
-	resCh := make(chan handshakeResult, 1)
-	go func() {
-		sshConn, chans, reqs, hsErr := ssh.NewClientConn(conn, addr, config)
-		if hsErr != nil {
-			resCh <- handshakeResult{err: hsErr}
-			return
-		}
-		resCh <- handshakeResult{client: ssh.NewClient(sshConn, chans, reqs)}
-	}()
-
-	select {
-	case res := <-resCh:
-		if res.err != nil {
-			return nil, fmt.Errorf("ssh: handshake %s: %w", addr, res.err)
-		}
-		return res.client, nil
-	case <-ctx.Done():
-		_ = conn.Close() // force-close to unblock the handshake goroutine
-		return nil, fmt.Errorf("ssh: dial %s: %w", addr, ctx.Err())
-	}
+	return DialOverConn(ctx, conn, addr, config)
 }
