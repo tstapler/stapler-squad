@@ -79,6 +79,8 @@ type RegistryEntry struct {
 	PublicKey         ed25519.PublicKey `json:"public_key"`
 	AdvertisedAt      time.Time         `json:"advertised_at"`
 	LastSeenAt        time.Time         `json:"last_seen_at"`
+	// TLSPin is the SHA-256 of the peer's TLS leaf SPKI from its last verified pin signature.
+	TLSPin string `json:"tls_pin,omitempty"`
 }
 
 // AdvertisementRecord is the wire format a host broadcasts to advertise its
@@ -89,6 +91,10 @@ type AdvertisementRecord struct {
 	AdvertisedAt      time.Time         `json:"advertised_at"`
 	PublicKey         ed25519.PublicKey `json:"public_key"`
 	Signature         []byte            `json:"signature"`
+	// TLSPin and PinSignature are additive: a peer that predates them ignores both fields and
+	// verifies Signature, which still covers only the original fields.
+	TLSPin       string `json:"tls_pin,omitempty"`
+	PinSignature []byte `json:"pin_signature,omitempty"`
 }
 
 // signingPayload returns the canonical byte representation of the fields
@@ -250,6 +256,12 @@ func (r *HostRegistry) Advertise(record AdvertisementRecord) (isNew bool, accept
 		PublicKey:         record.PublicKey,
 		AdvertisedAt:      record.AdvertisedAt,
 		LastSeenAt:        now,
+		TLSPin:            existing.TLSPin,
+	}
+	if record.TLSPin != "" && record.VerifyPin() {
+		entry := r.entries[key]
+		entry.TLSPin = record.TLSPin
+		r.entries[key] = entry
 	}
 	if err := r.persistLocked(); err != nil {
 		return false, false, err

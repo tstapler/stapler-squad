@@ -1,0 +1,324 @@
+package movestore
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/movespec"
+	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/internal/entdbtest"
+)
+
+const (
+	testUUID   = "7f3c2a10-1111-4222-8333-944455556666"
+	testMove   = "01JEXAMPLEMOVE00000000000A"
+	testSource = "host_01JEXAMPLESRC"
+	testTarget = "host_01JEXAMPLETGT"
+)
+
+var t0 = time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+
+// recordingArchive stands in for instancestore.ArchiveSessionTx and records the call.
+type recordingArchive struct {
+	calls []string
+	err   error
+}
+
+func (r *recordingArchive) fn(_ context.Context, _ *ent.Tx, uuid string, _ time.Time) error {
+	r.calls = append(r.calls, uuid)
+	return r.err
+}
+
+func newStore(t *testing.T, archive *recordingArchive) (*Moves, *Failpoints) {
+	t.Helper()
+	fp := &Failpoints{}
+	s := New(entdbtest.NewClient(t), Ports{ArchiveSessionTx: archive.fn})
+	s.SetFailpoints(fp)
+	return s, fp
+}
+
+func sourceMove(id, uuid string, phase movespec.MovePhase) movespec.MoveRecord {
+	return movespec.MoveRecord{
+		ID: movespec.MoveID(id), SessionUUID: movespec.SessionUUID(uuid), Role: movespec.RoleSource,
+		PeerHostID: testTarget, Phase: string(phase), IntentAt: t0,
+	}
+}
+
+func seedOwnership(t *testing.T, s *Moves, epoch movespec.Epoch) {
+	t.Helper()
+	require.NoError(t, s.PutOwnership(context.Background(), movespec.OwnershipRecord{
+		SessionUUID: testUUID, OwnerHostID: testSource, Epoch: epoch, State: movespec.OwnershipOwned, UpdatedAt: t0,
+	}))
+}
+
+func TestCreateMove_should_ReturnErrMoveInProgress_When_SessionHasNonTerminalMove(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+
+	err := s.CreateMove(ctx, sourceMove("01JEXAMPLEMOVE00000000000B", testUUID, movespec.PhasePreparing))
+
+	require.ErrorIs(t, err, movespec.ErrMoveInProgress)
+}
+
+func TestCreateMove_should_Succeed_When_PriorMoveForSessionIsTerminal(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+	_, err := s.AdvanceMove(ctx, testMove, string(movespec.PhasePreparing), string(movespec.PhaseAborted))
+	require.NoError(t, err)
+
+	require.NoError(t, s.CreateMove(ctx, sourceMove("01JEXAMPLEMOVE00000000000B", testUUID, movespec.PhasePreparing)))
+}
+
+func TestCreateMove_should_AllowDifferentSessions_When_BothNonTerminal(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+
+	require.NoError(t, s.CreateMove(ctx, sourceMove("01JEXAMPLEMOVE00000000000B", "aaaaaaaa-1111-4222-8333-944455556666", movespec.PhasePreparing)))
+}
+
+func TestGetMove_should_WrapNotFound_When_MoveMissing(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+
+	_, err := s.GetMove(context.Background(), "01JEXAMPLEMISSING")
+
+	require.ErrorIs(t, err, domain.ErrNotFound)
+}
+
+func TestAdvanceMove_should_ReturnErrStalePhase_When_ExpectedPhaseDiffers(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+
+	_, err := s.AdvanceMove(ctx, testMove, string(movespec.PhaseQuiescing), string(movespec.PhaseTransferring))
+
+	require.ErrorIs(t, err, movespec.ErrStalePhase)
+	got, gerr := s.GetMove(ctx, testMove)
+	require.NoError(t, gerr)
+	assert.Equal(t, string(movespec.PhasePreparing), got.Phase)
+}
+
+func TestAdvanceMove_should_MarkTerminal_When_PhaseIsTerminalForRole(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	target := sourceMove(testMove, testUUID, movespec.PhasePreparing)
+	target.Role, target.Phase = movespec.RoleTarget, string(movespec.TargetImported)
+	require.NoError(t, s.CreateMove(ctx, target))
+
+	// ACTIVE is terminal for a target row but not for a source row.
+	got, err := s.AdvanceMove(ctx, testMove, string(movespec.TargetImported), string(movespec.TargetActive))
+
+	require.NoError(t, err)
+	assert.True(t, got.Terminal)
+}
+
+func TestAdvanceMove_should_LetExactlyOneCaller_When_ActivateAndAbortRace(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	target := sourceMove(testMove, testUUID, movespec.PhasePreparing)
+	target.Role, target.Phase = movespec.RoleTarget, string(movespec.TargetImported)
+	require.NoError(t, s.CreateMove(ctx, target))
+
+	_, errA := s.AdvanceMove(ctx, testMove, string(movespec.TargetImported), string(movespec.TargetActivating))
+	_, errB := s.AdvanceMove(ctx, testMove, string(movespec.TargetImported), string(movespec.TargetAborted))
+
+	require.NoError(t, errA)
+	require.ErrorIs(t, errB, movespec.ErrStalePhase)
+}
+
+func importedSourceMove(t *testing.T, s *Moves) {
+	t.Helper()
+	require.NoError(t, s.CreateMove(context.Background(), sourceMove(testMove, testUUID, movespec.PhaseImported)))
+}
+
+func fenceInput(epoch movespec.Epoch) FenceInput {
+	return FenceInput{MoveID: testMove, SessionUUID: testUUID, NewEpoch: epoch, TargetHostID: testTarget, At: t0.Add(time.Minute)}
+}
+
+func TestCommitFence_should_ReturnErrEpochNotMonotone_When_EpochNotGreater(t *testing.T) {
+	t.Parallel()
+	arch := &recordingArchive{}
+	s, _ := newStore(t, arch)
+	ctx := context.Background()
+	seedOwnership(t, s, 2)
+	importedSourceMove(t, s)
+
+	_, err := s.CommitFence(ctx, fenceInput(2))
+
+	require.ErrorIs(t, err, movespec.ErrEpochNotMonotone)
+	own, gerr := s.GetOwnership(ctx, testUUID)
+	require.NoError(t, gerr)
+	assert.Equal(t, movespec.OwnershipOwned, own.State)
+	assert.Equal(t, movespec.Epoch(2), own.Epoch)
+	assert.Empty(t, arch.calls)
+}
+
+func TestCommitFence_should_WriteAllFiveEffects_When_EpochGreater(t *testing.T) {
+	t.Parallel()
+	arch := &recordingArchive{}
+	s, _ := newStore(t, arch)
+	ctx := context.Background()
+	seedOwnership(t, s, 2)
+	importedSourceMove(t, s)
+
+	own, err := s.CommitFence(ctx, fenceInput(3))
+
+	require.NoError(t, err)
+	assert.Equal(t, movespec.Epoch(3), own.Epoch)
+	assert.Equal(t, movespec.HostID(testTarget), own.OwnerHostID)
+	assert.Equal(t, movespec.OwnershipFencedAwaitingActivation, own.State)
+	assert.Equal(t, movespec.HostID(testTarget), own.MovedToHostID)
+	require.NotNil(t, own.TombstoneAt)
+	assert.Equal(t, movespec.RetentionHoldMovedTombstone, own.RetentionHold)
+	mv, gerr := s.GetMove(ctx, testMove)
+	require.NoError(t, gerr)
+	assert.Equal(t, string(movespec.PhaseFenced), mv.Phase)
+	assert.Equal(t, movespec.Epoch(3), mv.Epoch)
+	assert.Equal(t, []string{testUUID}, arch.calls)
+}
+
+func TestCommitFence_should_RollBackAllWrites_When_AnyLaterWriteFails(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{FPFenceAfterOwnership, FPFenceAfterPhase, FPFenceBeforeArchive} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			arch := &recordingArchive{}
+			s, fp := newStore(t, arch)
+			ctx := context.Background()
+			seedOwnership(t, s, 2)
+			importedSourceMove(t, s)
+			fp.Set(name, errors.New("injected"))
+
+			_, err := s.CommitFence(ctx, fenceInput(3))
+
+			require.Error(t, err)
+			own, gerr := s.GetOwnership(ctx, testUUID)
+			require.NoError(t, gerr)
+			assert.Equal(t, movespec.OwnershipOwned, own.State, "ownership rolled back")
+			assert.Equal(t, movespec.Epoch(2), own.Epoch)
+			assert.Empty(t, own.RetentionHold)
+			mv, merr := s.GetMove(ctx, testMove)
+			require.NoError(t, merr)
+			assert.Equal(t, string(movespec.PhaseImported), mv.Phase, "phase rolled back")
+		})
+	}
+}
+
+func TestCommitFence_should_RollBackAllWrites_When_ArchiveWriteFails(t *testing.T) {
+	t.Parallel()
+	arch := &recordingArchive{err: errors.New("archive failed")}
+	s, _ := newStore(t, arch)
+	ctx := context.Background()
+	seedOwnership(t, s, 2)
+	importedSourceMove(t, s)
+
+	_, err := s.CommitFence(ctx, fenceInput(3))
+
+	require.ErrorContains(t, err, "archive failed")
+	own, gerr := s.GetOwnership(ctx, testUUID)
+	require.NoError(t, gerr)
+	assert.Equal(t, movespec.OwnershipOwned, own.State)
+}
+
+func TestCommitFence_should_RefuseFence_When_MoveNotImported(t *testing.T) {
+	t.Parallel()
+	arch := &recordingArchive{}
+	s, _ := newStore(t, arch)
+	ctx := context.Background()
+	seedOwnership(t, s, 2)
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhaseTransferring)))
+
+	_, err := s.CommitFence(ctx, fenceInput(3))
+
+	require.ErrorIs(t, err, movespec.ErrStalePhase)
+	assert.Empty(t, arch.calls)
+}
+
+func TestCommitFence_should_ReturnNotFound_When_OwnershipMissing(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	importedSourceMove(t, s)
+
+	_, err := s.CommitFence(context.Background(), fenceInput(3))
+
+	require.ErrorIs(t, err, domain.ErrNotFound)
+}
+
+func TestMoveHold_should_ReportMovedTombstone_When_Fenced(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	seedOwnership(t, s, 2)
+	importedSourceMove(t, s)
+	reason, held, err := s.MoveHold(ctx, testUUID)
+	require.NoError(t, err)
+	assert.False(t, held)
+	assert.Empty(t, reason)
+
+	_, err = s.CommitFence(ctx, fenceInput(3))
+	require.NoError(t, err)
+	reason, held, err = s.MoveHold(ctx, testUUID)
+
+	require.NoError(t, err)
+	assert.True(t, held)
+	assert.Equal(t, movespec.RetentionHoldMovedTombstone, reason)
+}
+
+func TestListNonTerminalMoves_should_ReturnOnlyNonTerminal(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+	require.NoError(t, s.CreateMove(ctx, sourceMove("01JEXAMPLEMOVE00000000000B", "aaaaaaaa-1111-4222-8333-944455556666", movespec.PhaseAborted)))
+
+	got, err := s.ListNonTerminalMoves(ctx)
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, movespec.MoveID(testMove), got[0].ID)
+}
+
+func TestMovedTo_should_NameTheTarget_When_FencedOrMoved(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	seedOwnership(t, s, 2)
+	importedSourceMove(t, s)
+	host, moved, err := s.MovedTo(ctx, testUUID)
+	require.NoError(t, err)
+	assert.False(t, moved, "an owned session has not moved")
+	assert.Empty(t, host)
+
+	_, err = s.CommitFence(ctx, fenceInput(3))
+	require.NoError(t, err)
+	host, moved, err = s.MovedTo(ctx, testUUID)
+
+	require.NoError(t, err)
+	assert.True(t, moved)
+	assert.Equal(t, movespec.HostID(testTarget), host)
+}
+
+func TestMovedTo_should_ReportNotMoved_When_NoOwnershipRow(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+
+	_, moved, err := s.MovedTo(context.Background(), testUUID)
+
+	require.NoError(t, err)
+	assert.False(t, moved)
+}

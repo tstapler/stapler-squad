@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/guidancestore"
 	"github.com/tstapler/stapler-squad/session/instancestore"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/movestore"
 	"github.com/tstapler/stapler-squad/session/projectstore"
 	"github.com/tstapler/stapler-squad/session/rulestore"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
@@ -39,7 +40,7 @@ const entSchemaCreateSlowAfter = 2 * time.Minute
 // EntRepository implements the Repository interface using Ent ORM as the storage backend.
 // It provides type-safe database operations with automatic schema migrations.
 type EntRepository struct {
-	// Store (webhooks), Repo (guidance requests) and Triggers (wake triggers), Markers (flow markers), PRStore (pull requests) and Backlog (item sources) methods are
+	// Moves (session moves), Store (webhooks), Repo (guidance requests) and Triggers (wake triggers), Markers (flow markers), PRStore (pull requests) and Backlog (item sources) methods are
 	// promoted; see initStores.
 	*webhookstore.Store
 	*guidancestore.Repo
@@ -53,6 +54,7 @@ type EntRepository struct {
 	*analyticsstore.Analytics
 	*instancestore.Instances
 	*credentialstore.Credentials
+	*movestore.Moves
 
 	Client *ent.Client
 	driver dialect.Driver // instrumented writer/reader driver behind client; nil for NewEntRepositoryFromClient
@@ -279,6 +281,7 @@ func (r *EntRepository) initStores() {
 	r.Analytics = analyticsstore.New(r.Client)
 	r.Credentials = credentialstore.New(r.Client)
 	r.Instances = instancestore.New(r.Client, instancestore.Ports{UpsertSessionPRSet: sessionpr.UpsertSessionPRSetTx, DeleteOwnerPRRows: sessionpr.DeleteOwnerPRRows})
+	r.Moves = movestore.New(r.Client, movestore.Ports{ArchiveSessionTx: instancestore.ArchiveSessionTx})
 	r.SetDriver(r.driver)
 	// Built before Backlog, which takes it as its guidance port; the callback resolves r.Backlog
 	// at call time, so it publishes through the Backlog built on the next line.

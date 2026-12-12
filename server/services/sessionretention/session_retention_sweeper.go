@@ -54,6 +54,8 @@ type SessionRetentionSweeper struct {
 	reverifyClosed func(ctx context.Context, ref domain.PRRef) (reopened bool, err error)
 	// reverify is the per-sweep GitHub budget and the unverifiable-PR tracker.
 	reverify closedPRReverifier
+	// moveHold withholds the delete of a moved-source tombstone; nil disables it.
+	moveHold MoveHold
 }
 
 // NewSessionRetentionSweeper constructs a sweeper. svc is used to perform the actual
@@ -135,6 +137,10 @@ func (s *SessionRetentionSweeper) sweep(ctx context.Context) {
 
 	for _, d := range dataSlice {
 		if d.ArchivedAt == nil || !d.ArchivedAt.Before(cutoff) {
+			continue
+		}
+
+		if s.moveHeld(d) {
 			continue
 		}
 
@@ -344,4 +350,17 @@ func (s *SessionRetentionSweeper) sessionSafeToDelete(ctx context.Context, d dom
 	}
 
 	return true, ""
+}
+
+// moveHeld reports whether a move hold keeps d, logging the reason.
+func (s *SessionRetentionSweeper) moveHeld(d domain.InstanceData) bool {
+	if s.moveHold == nil || d.UUID == "" {
+		return false
+	}
+	reason, held := s.moveHold.Held(d.UUID)
+	if held {
+		log.Debug("session retention sweeper: skipping session, held by a session move",
+			"session", d.Title, "reason", reason)
+	}
+	return held
 }

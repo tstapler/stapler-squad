@@ -10,18 +10,26 @@ go_library(
         "get_diff.go",
         "get_session.go",
         "list_sessions.go",
+        "peer.go",
+        "peer_add.go",
+        "peer_approve.go",
+        "peer_pair.go",
         "steer.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/cmd/commands",
     visibility = ["//visibility:public"],
     deps = [
+        "//config",
         "//pkg/portguard",
         "//proto/session/v1:sessionv1_go",
         "//proto/session/v1:sessionv1connect_go",
+        "//session/hostclaim",
+        "//session/peertrust",
         "@com_connectrpc_connect//:connect",
         "@com_github_spf13_cobra//:cobra",
         "@org_golang_google_protobuf//encoding/protojson",
         "@org_golang_google_protobuf//proto",
+        "@org_golang_x_term//:term",
     ],
 )
 
@@ -33,13 +41,20 @@ alias(
 
 go_test(
     name = "commands_test",
-    srcs = ["commands_test.go"],
+    srcs = [
+        "commands_test.go",
+        "peer_test.go",
+    ],
     embed = [":commands"],
     deps = [
         "//proto/session/v1:sessionv1_go",
         "//proto/session/v1:sessionv1connect_go",
+        "//server/auth",
+        "//session/peertrust",
         "@com_connectrpc_connect//:connect",
         "@com_github_spf13_cobra//:cobra",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
 

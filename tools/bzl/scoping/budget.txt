@@ -1,8 +1,8 @@
 # Per-package caps (ADR-010 Story 13.6): non-test files, non-test LOC, direct imports of other module packages.
 # A row is either the exact measured value or the initial value rounded up by 3% (`scoping budget --init <pkgs>`). A cap may only be lowered
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
-session files=48 loc=9658 imports=57
-session/instance files=49 loc=9321 imports=53
+session files=50 loc=9951 imports=60
+session/instance files=52 loc=9655 imports=56
 session/instance/internal/record files=9 loc=1845 imports=2
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=3 loc=1369 imports=2
@@ -20,7 +20,7 @@ session/shellstore files=2 loc=130 imports=5
 session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6
 session/analyticsstore files=1 loc=271 imports=5
-session/instancestore files=8 loc=1756 imports=11
+session/instancestore files=10 loc=1846 imports=12
 session/domain files=54 loc=6446 imports=0
 session/sessionpr files=6 loc=1900 imports=14
 session/backlogstore files=33 loc=6687 imports=21
@@ -54,7 +54,7 @@ session/summaries files=8 loc=1539 imports=14
 session/migrations files=9 loc=572 imports=5
 session/cmdexec files=4 loc=1418 imports=4
 session/gitwt files=6 loc=1217 imports=11
-session/hostclaim files=9 loc=1841 imports=3
+session/hostclaim files=20 loc=2607 imports=4
 session/ptyio files=6 loc=1254 imports=4
 session/unfinished files=44 loc=9039 imports=16
 session/unfinished/internal/linediff files=6 loc=522 imports=0
@@ -74,7 +74,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2028 imports=10
-server/services files=35 loc=9006 imports=106
+server/services files=38 loc=9315 imports=106
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
@@ -93,7 +93,7 @@ server/services/devtools files=4 loc=530 imports=4
 server/services/antigravityexport files=2 loc=400 imports=3
 server/services/backlogflow files=4 loc=748 imports=8
 server/services/webhooktrigger files=9 loc=1615 imports=11
-server/services/sessionretention files=4 loc=778 imports=8
+server/services/sessionretention files=6 loc=857 imports=9
 server/services/unfinishedwork files=1 loc=731 imports=12
 server/services/importsvc files=1 loc=455 imports=10
 server/services/federation files=6 loc=955 imports=6
@@ -192,7 +192,7 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=95 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=119 imports=3
-server files=57 loc=9214 imports=154
+server files=60 loc=9542 imports=160
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=1 loc=382 imports=2
@@ -200,3 +200,5 @@ server/mcp files=37 loc=7653 imports=23
 server/mcp/mcpkit files=9 loc=813 imports=10
 server/mcp/backlogtools files=11 loc=5705 imports=17
 server/mcp/internal/mcptest files=2 loc=548 imports=7
+session/movestore files=7 loc=478 imports=7
+session/peertrust files=6 loc=731 imports=2

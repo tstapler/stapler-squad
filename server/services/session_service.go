@@ -140,6 +140,8 @@ type SessionService struct {
 	guidanceAcks *guidance.GuidanceAckDetector
 	hookReply    atomic.Pointer[qareply.HookReplyResolver]
 	// dialogCanary and guidanceMirror are installed after construction (Story 3.3).
+	// moveTombstones refuses an unarchive of a moved source (session_service_move_guard.go).
+	moveTombstones atomic.Pointer[MoveTombstoneLookup]
 	dialogCanary   atomic.Pointer[questionkit.DialogMatchCanary]
 	guidanceMirror atomic.Pointer[questionkit.GuidanceHookMirror]
 	ackCancel      context.CancelFunc
