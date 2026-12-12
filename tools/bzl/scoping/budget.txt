@@ -74,7 +74,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2028 imports=10
-server/services files=35 loc=9006 imports=106
+server/services files=38 loc=9315 imports=106
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
@@ -93,7 +93,7 @@ server/services/devtools files=4 loc=530 imports=4
 server/services/antigravityexport files=2 loc=400 imports=3
 server/services/backlogflow files=4 loc=748 imports=8
 server/services/webhooktrigger files=9 loc=1615 imports=11
-server/services/sessionretention files=4 loc=778 imports=8
+server/services/sessionretention files=6 loc=857 imports=9
 server/services/unfinishedwork files=1 loc=731 imports=12
 server/services/importsvc files=1 loc=455 imports=10
 server/services/federation files=6 loc=955 imports=6
@@ -200,4 +200,4 @@ server/mcp files=37 loc=7653 imports=23
 server/mcp/mcpkit files=9 loc=813 imports=10
 server/mcp/backlogtools files=11 loc=5705 imports=17
 server/mcp/internal/mcptest files=2 loc=548 imports=7
-session/movestore files=7 loc=459 imports=7
+session/movestore files=7 loc=478 imports=7

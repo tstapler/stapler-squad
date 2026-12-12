@@ -292,3 +292,33 @@ func TestListNonTerminalMoves_should_ReturnOnlyNonTerminal(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, movespec.MoveID(testMove), got[0].ID)
 }
+
+func TestMovedTo_should_NameTheTarget_When_FencedOrMoved(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	seedOwnership(t, s, 2)
+	importedSourceMove(t, s)
+	host, moved, err := s.MovedTo(ctx, testUUID)
+	require.NoError(t, err)
+	assert.False(t, moved, "an owned session has not moved")
+	assert.Empty(t, host)
+
+	_, err = s.CommitFence(ctx, fenceInput(3))
+	require.NoError(t, err)
+	host, moved, err = s.MovedTo(ctx, testUUID)
+
+	require.NoError(t, err)
+	assert.True(t, moved)
+	assert.Equal(t, movespec.HostID(testTarget), host)
+}
+
+func TestMovedTo_should_ReportNotMoved_When_NoOwnershipRow(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+
+	_, moved, err := s.MovedTo(context.Background(), testUUID)
+
+	require.NoError(t, err)
+	assert.False(t, moved)
+}

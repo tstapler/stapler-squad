@@ -5,6 +5,7 @@ go_library(
     name = "sessionretention",
     srcs = [
         "session_retention_item_hold.go",
+        "session_retention_move_hold.go",
         "session_retention_pr.go",
         "session_retention_reverify.go",
         "session_retention_sweeper.go",
@@ -35,6 +36,7 @@ go_test(
     name = "sessionretention_test",
     srcs = [
         "fixture_test.go",
+        "session_retention_move_hold_test.go",
         "session_retention_sweeper_pr_test.go",
         "session_retention_sweeper_test.go",
     ],

@@ -170,6 +170,25 @@ func (m *Moves) MoveHold(ctx context.Context, sessionUUID string) (reason string
 	return row.RetentionHold, row.RetentionHold != "", nil
 }
 
+// MovedTo names the host a session was moved to, when its ownership says the session is
+// fenced for a move or already moved. A session with no ownership row has not moved.
+func (m *Moves) MovedTo(ctx context.Context, sessionUUID string) (movespec.HostID, bool, error) {
+	row, err := m.client.SessionOwnership.Get(ctx, sessionUUID)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("read ownership %s: %w", sessionUUID, err)
+	}
+	switch movespec.OwnershipState(row.State) {
+	case movespec.OwnershipFencedAwaitingActivation, movespec.OwnershipMoved:
+		return movespec.HostID(row.MovedToHostID), true, nil
+	case movespec.OwnershipOwned, movespec.OwnershipImportPending:
+		return "", false, nil
+	}
+	return "", false, nil
+}
+
 func (m *Moves) withTx(ctx context.Context, fn func(tx *ent.Tx) error) (err error) {
 	tx, err := m.client.Tx(ctx)
 	if err != nil {
