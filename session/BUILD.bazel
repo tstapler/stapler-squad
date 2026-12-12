@@ -447,6 +447,7 @@ go_test(
         "//session/memory/memorytest:go_sources",
         "//session/migrations:go_sources",
         "//session/movebundle:go_sources",
+        "//session/movegit:go_sources",
         "//session/movetranscript:go_sources",
         "//session/mux:go_sources",
         "//session/namegen:go_sources",

@@ -351,6 +351,16 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+        isolate_movegit:
+          list-mode: strict
+          files:
+            - "**/session/movegit/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/domain/movespec$
+            - github.com/tstapler/stapler-squad/session/git$
+            - github.com/tstapler/stapler-squad/session/git/backend$
         isolate_canonical:
           list-mode: strict
           files:

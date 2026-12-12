@@ -256,3 +256,5 @@ session/movebundle !server
 session/movebundle !github
 session/movetranscript !server
 session/movetranscript !github
+session/movegit !server
+session/movegit !github
