@@ -198,7 +198,7 @@ server/services/backgroundmodels files=1 loc=119 imports=3
 server files=57 loc=9501 imports=155
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
-server/tlscert files=1 loc=382 imports=2
+server/tlscert files=3 loc=423 imports=3
 server/mcp files=37 loc=7653 imports=23
 server/mcp/mcpkit files=9 loc=813 imports=10
 server/mcp/backlogtools files=11 loc=5705 imports=17

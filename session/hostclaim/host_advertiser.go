@@ -41,6 +41,20 @@ type HostAdvertiser struct {
 	addresses []string
 	client    *http.Client
 	interval  time.Duration
+	tlsPin    func() string
+}
+
+// SetTLSPin makes every later advertisement carry (and sign) this host's TLS leaf pin. A nil
+// source, or one returning "", keeps the record in the pin-less v1 shape. Call before Run.
+func (a *HostAdvertiser) SetTLSPin(source func() string) { a.tlsPin = source }
+
+func (a *HostAdvertiser) build(at time.Time) AdvertisementRecord {
+	if a.tlsPin != nil {
+		if pin := a.tlsPin(); pin != "" {
+			return BuildAdvertisementWithPin(a.identity, a.addresses, at, pin)
+		}
+	}
+	return BuildAdvertisement(a.identity, a.addresses, at)
 }
 
 // NewHostAdvertiser constructs a HostAdvertiser that broadcasts addresses as
@@ -89,7 +103,7 @@ func (a *HostAdvertiser) Run(ctx context.Context) {
 // presently known to the registry. Best-effort: an unreachable peer is
 // skipped rather than aborting the whole round.
 func (a *HostAdvertiser) BroadcastOnce(ctx context.Context) {
-	record := BuildAdvertisement(a.identity, a.addresses, time.Now())
+	record := a.build(time.Now())
 	for _, peer := range a.registry.Snapshot() {
 		for _, addr := range peer.AdvertisedAddress {
 			_ = a.SendAdvertisement(ctx, addr, record)

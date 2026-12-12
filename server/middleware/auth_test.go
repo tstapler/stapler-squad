@@ -61,6 +61,26 @@ func TestAuth_should_ExemptOnlyPreLoginAssetPaths_When_NoSession(t *testing.T) {
 	}
 }
 
+func TestAuth_should_ExemptExactlyThePeerPairAndMovePaths_When_PeerHasNoPasskeySession(t *testing.T) {
+	for _, path := range []string{
+		"/internal/peer-pair",
+		"/internal/session-move/prepare",
+		"/internal/session-move/upload",
+		"/internal/session-move/import",
+		"/internal/session-move/activate",
+		"/internal/session-move/abort",
+		"/internal/session-move/status",
+	} {
+		_, reached := serveThroughAuth(http.MethodPost, path)
+		assert.True(t, reached, "%s authenticates by v2 signature, not a passkey session", path)
+	}
+	// Exact entries only: a sibling or a trailing-segment path stays behind the passkey wall.
+	for _, path := range []string{"/internal/session-move/", "/internal/session-move/prepare/x", "/internal/session-move/delete", "/internal/peer-pair/x"} {
+		_, reached := serveThroughAuth(http.MethodPost, path)
+		assert.False(t, reached, "%s must stay protected", path)
+	}
+}
+
 func TestAuth_should_ExemptClaimGossipEndpoints_When_PeerHasNoPasskeySession(t *testing.T) {
 	code, reached := serveThroughAuth(http.MethodPost, hostclaim.ClaimAdvertisementEndpointPath)
 	assert.True(t, reached)

@@ -1550,8 +1550,19 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 
 	// Start session retention sweeper (deletes archived sessions past the retention
 	// window once they pass safety checks — see SessionRetentionSweeper doc comment).
+	var moveRepo *session.EntRepository
+	if deps.Storage != nil {
+		moveRepo = deps.Storage.Repository()
+	}
+	if moveRepo != nil && deps.SessionService != nil {
+		// A moved-source tombstone refuses unarchive/resume; with no ownership rows (the default) it is a no-op.
+		deps.SessionService.SetMoveTombstoneLookup(moveTombstoneAdapter{src: moveRepo})
+	}
 	if cfg.SessionRetention.EnabledOrDefault() {
 		retentionSweeper := sessionretention.NewSessionRetentionSweeper(deps.Storage, cfg, deps.SessionService)
+		if moveRepo != nil {
+			retentionSweeper.SetMoveHold(sessionretention.NewMoveHoldAdapter(moveRepo))
+		}
 		srv.goBackground(func() { retentionSweeper.Start(serverCtx) })
 		log.Info("Session retention sweeper started",
 			"retention_days", cfg.SessionRetention.RetentionDaysOrDefault())
