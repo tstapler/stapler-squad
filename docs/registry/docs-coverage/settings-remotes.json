@@ -1,4 +1,5 @@
 {
   "id": "settings-remotes",
-  "status": "grandfathered"
+  "help": "configuration#command-remotes",
+  "website": "help/add-a-command-remote"
 }

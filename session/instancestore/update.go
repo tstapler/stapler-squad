@@ -255,6 +255,11 @@ func setSessionLifecycleFields(sessionUpdate *ent.SessionUpdateOne, data domain.
 	} else {
 		sessionUpdate.ClearExitReason()
 	}
+	// Set-only: a session never moves from a remote back to local, and a record built without its
+	// target must not erase where the session lives.
+	if data.RemoteName != "" {
+		sessionUpdate.SetRemoteName(data.RemoteName)
+	}
 	sessionUpdate.SetOneShot(data.OneShot)
 	sessionUpdate.SetHidden(data.Hidden)
 	if data.WorkflowID != "" {

@@ -56,6 +56,28 @@ func (b *Backend) ListUntracked(ctx context.Context, loc backend.RepoLocation) (
 	return out, nil
 }
 
+// ListSubmodules lists the gitlink entries (mode 160000) of the index. Each `ls-files --stage -z`
+// record is "<mode> <sha> <stage>\t<path>".
+func (b *Backend) ListSubmodules(ctx context.Context, loc backend.RepoLocation) ([]backend.RepoPath, error) {
+	res, err := b.gitZ(ctx, loc, backend.OpListSubmodules, "ls-files", "--stage", "-z")
+	if err != nil {
+		return nil, err
+	}
+	if err := checkZ(res, backend.OpListSubmodules, true); err != nil {
+		return nil, err
+	}
+	var out []backend.RepoPath
+	for _, rec := range strings.Split(string(res.out), "\x00") {
+		if !strings.HasPrefix(rec, "160000 ") {
+			continue
+		}
+		if _, path, ok := strings.Cut(rec, "\t"); ok {
+			out = append(out, backend.RepoPath(path))
+		}
+	}
+	return out, nil
+}
+
 func diffArgs(spec backend.DiffSpec, extra ...string) ([]string, error) {
 	// Pinned against user config: no color escapes, external diff drivers or textconv filters.
 	args := append([]string{"diff", "--no-color", "--no-ext-diff", "--no-textconv"}, extra...)

@@ -116,6 +116,9 @@ func (g *GitWorktree) IsDirtyUncached() (bool, error) {
 
 // hasCommittableChanges is the default dirty check: injected hooks alone do not count.
 func (g *GitWorktree) hasCommittableChanges(path string) (bool, error) {
+	if g.IsRemote() {
+		return g.remoteIsDirty(path)
+	}
 	return native.IsDirtyFastExcept(path, &g.gitignoreFS, &g.headTreeCache, func(rel string) bool {
 		return differsOnlyByInjectedHooks(path, rel)
 	})

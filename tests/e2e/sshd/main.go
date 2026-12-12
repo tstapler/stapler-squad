@@ -56,6 +56,7 @@ import (
 
 func main() {
 	port := flag.Int("port", 0, "TCP port to listen on (0 = OS-assigned)")
+	allowNone := flag.Bool("allow-none-auth", false, "accept SSH none authentication (a command remote's wrapper offers no credentials)")
 	flag.Parse()
 
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
@@ -80,6 +81,11 @@ func main() {
 		PublicKeyHandler: func(gliderssh.Context, gliderssh.PublicKey) bool {
 			return true
 		},
+	}
+	if *allowNone {
+		srv.ServerConfigCallback = func(gliderssh.Context) *ssh.ServerConfig {
+			return &ssh.ServerConfig{NoClientAuth: true}
+		}
 	}
 	srv.AddHostKey(hostSigner)
 

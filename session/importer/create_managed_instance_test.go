@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"testing"
 
+	"github.com/creack/pty"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/tmux"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -90,6 +94,53 @@ func TestCreateManagedInstance_ReturnsErrPathNotExist_When_DirectoryMissingAndNo
 	require.Error(t, err)
 	assert.Nil(t, instance)
 	assert.True(t, errors.Is(err, ErrPathNotExist), "expected ErrPathNotExist, got %v", err)
+}
+
+type remoteStubRunner struct{}
+
+func (remoteStubRunner) Run(context.Context, string, string, ...string) ([]byte, error) {
+	return nil, errors.New("remoteStubRunner: not used")
+}
+
+func (remoteStubRunner) Start(context.Context, string, string, ...string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+	return nil, nil, nil, errors.New("remoteStubRunner: not used")
+}
+
+func (remoteStubRunner) IsRemote() bool { return true }
+
+type remoteStubPty struct{}
+
+func (remoteStubPty) StartPty(context.Context, *pty.Winsize, string, string, ...string) (tmux.PtySession, error) {
+	return nil, errors.New("remoteStubPty: not used")
+}
+
+// A remote session's path exists only on its host: the local stat that guards a local Directory or
+// NewWorktree session would reject every remote one ("path does not exist") after the remote tmux
+// session had already been created.
+func TestCreateManagedInstance_ShouldNotStatTheLocalDisk_When_TheTargetIsRemote(t *testing.T) {
+	t.Parallel()
+	remote := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "dev-1"}, remoteStubRunner{}, remoteStubPty{})
+	for name, sessionType := range map[string]domain.SessionType{"directory": domain.SessionTypeDirectory, "new_worktree": domain.SessionTypeNewWorktree} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+
+			inst, err := CreateManagedInstance(context.Background(), CreateManagedInstanceParams{
+				Options: CreateInstanceOptions{
+					Title:           "cmi-remote-" + name,
+					Path:            "/srv/only/on/the/remote/host",
+					Program:         "claude",
+					SessionType:     sessionType,
+					ExecutionTarget: remote,
+				},
+				Storage: storage,
+			})
+
+			require.NoError(t, err, "a remote path must not be checked against the local disk")
+			assert.True(t, inst.IsRemote())
+		})
+	}
 }
 
 // TestCreateManagedInstance_ReturnsErrPathNotExist_When_NewWorktreeMissing

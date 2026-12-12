@@ -113,7 +113,7 @@ var operationCohort = map[OperationName]Cohort{
 	OpMergeBase: CohortRefs, OpCountCommits: CohortRefs, OpLog: CohortRefs, OpGetConfig: CohortRefs,
 	OpListBranches: CohortRefs,
 
-	OpIsDirty: CohortDiffStatus, OpStatus: CohortDiffStatus, OpListUntracked: CohortDiffStatus,
+	OpIsDirty: CohortDiffStatus, OpStatus: CohortDiffStatus, OpListUntracked: CohortDiffStatus, OpListSubmodules: CohortDiffStatus,
 	OpDiff: CohortDiffStatus, OpDiffNumstat: CohortDiffStatus,
 
 	OpSetConfig: CohortLocalWrite, OpSetRemoteURL: CohortLocalWrite, OpCreateBranch: CohortLocalWrite,

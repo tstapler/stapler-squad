@@ -56,6 +56,13 @@ service RemoteService {
   // safe: an untrusted host still fails at actual dial time).
   rpc CreateRemote(CreateRemoteRequest) returns (CreateRemoteResponse) {}
 
+  // UpdateRemote replaces the editable fields of a saved remote (host, user, port,
+  // base_path, and the command-bearing fields of its kind). name selects the remote;
+  // kind is immutable: a request whose kind differs from the saved remote's (an empty
+  // kind means ssh) is rejected with InvalidArgument and the remote is left unchanged.
+  // Command-bearing kinds need an authenticated caller, like CreateRemote.
+  rpc UpdateRemote(UpdateRemoteRequest) returns (UpdateRemoteResponse) {}
+
   // DeleteRemote removes a remote's config.json entry (if present) and its
   // stored SSH identity (if present) -- at least one of the two existing is
   // enough for success. Serves two callers: the Remotes list's row-level
@@ -85,6 +92,34 @@ message RemoteConfigProto {
   // remote (RemoteConfig.IdentityRef != ""), without exposing any key
   // material.
   bool has_identity = 6;
+  // kind is "ssh", "stdio", "command" or "sshconfig".
+  string kind = 7;
+  // command is the wrapper argv. Empty for an unauthenticated caller (command_redacted is then true).
+  repeated string command = 8;
+  string target = 9;
+  string alias = 10;
+  // env_passthrough lists variable names only, never values.
+  repeated string env_passthrough = 11;
+  // resolved_binary is the absolute path command[0] resolves to; redacted with command.
+  string resolved_binary = 12;
+  // command_redacted is true when the caller was not authenticated and command was withheld.
+  bool command_redacted = 13;
+  // capabilities is the remotespec table row for kind.
+  RemoteCapabilities capabilities = 14;
+}
+
+// RemoteCapabilities mirrors the remotespec capability table row of a remote kind, so
+// the UI renders fields and actions from the row instead of switching on kind.
+message RemoteCapabilities {
+  bool requires_host_key_trust = 1;
+  bool command_bearing = 2;
+  // spawns_process is per remote for kind sshconfig (true only for an alias with a proxy command).
+  bool spawns_process = 3;
+  bool supports_draft_test = 4;
+  // flag_name is the feature flag gating the kind; empty means ungated.
+  string flag_name = 5;
+  bool path_conditional = 6;
+  repeated string allowed_fields = 7;
 }
 
 // RemoteConnectionState mirrors session/sshremote.RemoteConnectionState for
@@ -97,6 +132,9 @@ enum RemoteConnectionState {
   REMOTE_CONNECTION_STATE_CONNECTED = 1;
   REMOTE_CONNECTION_STATE_RECONNECTING = 2;
   REMOTE_CONNECTION_STATE_DISCONNECTED = 3;
+  // The remote's kind pins a host key and none is trusted (first use, or the remote's target or
+  // command changed). Not a failure: the owner re-trusts explicitly.
+  REMOTE_CONNECTION_STATE_NEEDS_TRUST = 4;
 }
 
 // DraftRemoteTarget supplies inline connection coordinates for a remote that
@@ -141,6 +179,31 @@ message TestRemoteConnectionResponse {
   // never as host_key_unknown=true), auth rejected, network unreachable, no
   // such remote configured, etc.
   string error_message = 4;
+  // report is the ordered per-step result of a saved command-bearing remote's probe (kind stdio),
+  // empty for a direct remote. Steps never carry stdout.
+  ProbeReportProto report = 5;
+}
+
+// ProbeStepProto is one check in a connection probe.
+message ProbeStepProto {
+  // id is the step name: wrapper_found, ssh_banner, host_key, ssh_auth, command_ran,
+  // stdout_clean, exit_roundtrip, shell_tools, base_path, tmux_git or approvals.
+  string id = 1;
+  // outcome is "pass", "fail", "warn" or "skipped".
+  string outcome = 2;
+  // cause explains a fail, warn or skipped outcome; empty on pass.
+  string cause = 3;
+}
+
+// ProbeReportProto is the structured Test connection result for a command-bearing remote.
+message ProbeReportProto {
+  repeated ProbeStepProto steps = 1;
+  // resolved_path is the absolute wrapper binary the probe ran.
+  string resolved_path = 2;
+  // argv_preview is the expanded command, one element per entry.
+  repeated string argv_preview = 3;
+  // stderr_tail is the bounded tail of the wrapper's stderr.
+  string stderr_tail = 4;
 }
 
 message TrustRemoteHostKeyRequest {
@@ -196,9 +259,42 @@ message CreateRemoteRequest {
   // port is 0 for the default (22).
   int32 port = 4;
   string base_path = 5;
+  // kind is "ssh" (or empty), "stdio", "command" or "sshconfig".
+  string kind = 6;
+  // command, target, alias and env_passthrough are accepted only for the kinds that take them and
+  // only from an authenticated caller (ADR-002 items 5 and 6).
+  repeated string command = 7;
+  string target = 8;
+  string alias = 9;
+  repeated string env_passthrough = 10;
+  // acknowledge_trust is a UX contract only: it must be true for every command-bearing kind and is
+  // never treated as authorization.
+  bool acknowledge_trust = 11;
 }
 
 message CreateRemoteResponse {
+  RemoteConfigProto remote = 1;
+}
+
+message UpdateRemoteRequest {
+  // name selects the saved remote and cannot be changed.
+  string name = 1;
+  string host = 2;
+  string user = 3;
+  // port is 0 for the default (22).
+  int32 port = 4;
+  string base_path = 5;
+  // kind must equal the saved remote's kind (empty means ssh); it is immutable.
+  string kind = 6;
+  repeated string command = 7;
+  string target = 8;
+  string alias = 9;
+  repeated string env_passthrough = 10;
+  // acknowledge_trust is a UX contract only, as on CreateRemoteRequest.
+  bool acknowledge_trust = 11;
+}
+
+message UpdateRemoteResponse {
   RemoteConfigProto remote = 1;
 }
 

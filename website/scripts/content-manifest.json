@@ -1,5 +1,10 @@
 [
   {
+    "source": "docs/how-to/add-a-command-remote.md",
+    "include": true,
+    "slug": "help/add-a-command-remote"
+  },
+  {
     "source": "docs/how-to/add-user-themes.md",
     "include": true,
     "slug": "help/add-user-themes"

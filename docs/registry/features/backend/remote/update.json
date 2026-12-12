@@ -1,0 +1,16 @@
+{
+  "id": "remote:update",
+  "type": "backend",
+  "service": "RemoteService",
+  "method": "UpdateRemote",
+  "protoFile": "proto/session/v1/remote.proto",
+  "markerFound": true,
+  "handlerFile": "server/services/remote/remote_kinds.go",
+  "tested": true,
+  "testIds": [
+    "TestUpdateRemote_should_ReturnInvalidArgumentAndLeaveRemoteUnchanged_When_KindChanged",
+    "TestUpdateRemote_should_PersistAndEvictTransport_When_AuthenticatedEditsSavedCommandRemote",
+    "TestUpdateRemote_should_ReturnUnauthenticated_When_SavedRemoteIsCommandAndRequestOmitsKind"
+  ],
+  "lastModified": "2026-12-10T08:17:29.792040843-08:00"
+}

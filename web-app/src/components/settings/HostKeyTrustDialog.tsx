@@ -9,6 +9,8 @@ export interface HostKeyTrustDialogProps {
   /** "host" or "host:port" as shown to the user (ux.md Surface 3). */
   host: string;
   port: number;
+  /** False for a remote with no network port (kind stdio), which shows only the workspace name. */
+  showPort?: boolean;
   fingerprint: string;
   onTrust: () => void;
   onCancel: () => void;
@@ -29,7 +31,7 @@ export interface HostKeyTrustDialogProps {
  * with backdrop-click-equals-Cancel per this dialog's own AC7 (a stronger
  * requirement than BackwardSyncConfirmDialog's, which doesn't need it).
  */
-export function HostKeyTrustDialog({ host, port, fingerprint, onTrust, onCancel }: HostKeyTrustDialogProps) {
+export function HostKeyTrustDialog({ host, port, showPort = true, fingerprint, onTrust, onCancel }: HostKeyTrustDialogProps) {
   const headingId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
@@ -61,7 +63,7 @@ export function HostKeyTrustDialog({ host, port, fingerprint, onTrust, onCancel 
         <dl className={styles.detailList}>
           <dt className={styles.detailTerm}>Host</dt>
           <dd className={styles.detailValue} data-testid="host-key-trust-host">
-            {host}:{port || 22}
+            {showPort ? `${host}:${port || 22}` : host}
           </dd>
           <dt className={styles.detailTerm}>Key type</dt>
           <dd className={styles.detailValue}>ED25519</dd>

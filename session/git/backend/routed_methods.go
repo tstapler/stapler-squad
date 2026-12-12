@@ -107,6 +107,12 @@ func (r *Router) ListUntracked(ctx context.Context, loc RepoLocation) ([]RepoPat
 	})
 }
 
+func (r *Router) ListSubmodules(ctx context.Context, loc RepoLocation) ([]RepoPath, error) {
+	return dispatch(r, ctx, loc, OpListSubmodules, readSpec[[]RepoPath]{clean: func(p []RepoPath) bool { return len(p) == 0 }}, func(ctx context.Context, b Backend) ([]RepoPath, error) {
+		return b.ListSubmodules(ctx, loc)
+	})
+}
+
 func (r *Router) Diff(ctx context.Context, loc RepoLocation, spec DiffSpec) (string, error) {
 	return dispatch(r, ctx, loc, OpDiff, readSpec[string]{}, func(ctx context.Context, b Backend) (string, error) {
 		return b.Diff(ctx, loc, spec)

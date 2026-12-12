@@ -15,6 +15,7 @@ import (
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/backlog"
@@ -25,7 +26,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
-	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
@@ -66,9 +66,10 @@ type Deps struct {
 	// PhaseHook observes each Creation Phase message; test seam.
 	PhaseHook func() func(msg string)
 
-	DriverClient      func() autonomous.HeadlessPoolClient
-	Autonomy          func() *autonomysvc.AutonomousOrchestrationService
-	SSHClientPool     func() *sshtransport.SSHClientPool
+	DriverClient func() autonomous.HeadlessPoolClient
+	Autonomy     func() *autonomysvc.AutonomousOrchestrationService
+	// Remotes is the host's single remote transport registry.
+	Remotes           func() *remoteregistry.Registry
 	GitBackend        func() backend.Backend
 	GitHubResolver    func() GitHubResolver
 	ResolutionTimeout func() time.Duration

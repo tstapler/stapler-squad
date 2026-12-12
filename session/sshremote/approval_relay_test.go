@@ -338,27 +338,27 @@ func hashSessionIDForTest(id string) string {
 }
 
 func TestNewRemoteApprovalRelay_ValidatesArgs(t *testing.T) {
-	pool := newTestPool(t)
+	dialer := sshtransport.NewSSHAdapter(newTestPool(t), nil, "r")
 	handler := newFakePermissionRequestHandler()
 
 	tests := []struct {
 		name            string
-		pool            *sshtransport.SSHClientPool
+		dialer          UnixDialer
 		handler         PermissionRequestHandler
 		remoteName      string
 		basePath        string
 		stableSessionID string
 	}{
-		{"nil pool", nil, handler, "r", "/base", "k"},
-		{"nil handler", pool, nil, "r", "/base", "k"},
-		{"empty remoteName", pool, handler, "", "/base", "k"},
-		{"empty basePath", pool, handler, "r", "", "k"},
-		{"empty stableSessionID", pool, handler, "r", "/base", ""},
+		{"nil dialer", nil, handler, "r", "/base", "k"},
+		{"nil handler", dialer, nil, "r", "/base", "k"},
+		{"empty remoteName", dialer, handler, "", "/base", "k"},
+		{"empty basePath", dialer, handler, "r", "", "k"},
+		{"empty stableSessionID", dialer, handler, "r", "/base", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			target := RemoteApprovalRelayTarget{RemoteName: tt.remoteName, BasePath: tt.basePath, StableSessionID: tt.stableSessionID, Title: "title"}
-			if _, err := NewRemoteApprovalRelay(tt.pool, tt.handler, target); err == nil {
+			if _, err := NewRemoteApprovalRelay(tt.dialer, tt.handler, target); err == nil {
 				t.Error("NewRemoteApprovalRelay() error = nil, want a validation error")
 			}
 		})
@@ -388,7 +388,7 @@ func TestRemoteApprovalRelay_DrivesRequestThroughHandler(t *testing.T) {
 	handler.handle = func([]byte, string, *http.Request) []byte { return wantResponse }
 
 	basePath := testutil.ShortTempSocketDir(t)
-	relay, err := NewRemoteApprovalRelay(pool, handler, RemoteApprovalRelayTarget{RemoteName: target.Name, BasePath: basePath, StableSessionID: "stable-session-1", Title: "Test Remote Session"}, withPollInterval(20*time.Millisecond))
+	relay, err := NewRemoteApprovalRelay(sshtransport.NewSSHAdapter(pool, nil, target.Name), handler, RemoteApprovalRelayTarget{RemoteName: target.Name, BasePath: basePath, StableSessionID: "stable-session-1", Title: "Test Remote Session"}, withPollInterval(20*time.Millisecond))
 	if err != nil {
 		t.Fatalf("NewRemoteApprovalRelay() error: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestRemoteApprovalRelay_RejectsWrongBearerToken(t *testing.T) {
 	handler := newFakePermissionRequestHandler()
 
 	basePath := testutil.ShortTempSocketDir(t)
-	relay, err := NewRemoteApprovalRelay(pool, handler, RemoteApprovalRelayTarget{RemoteName: target.Name, BasePath: basePath, StableSessionID: "session-key", Title: "Test"}, withPollInterval(20*time.Millisecond))
+	relay, err := NewRemoteApprovalRelay(sshtransport.NewSSHAdapter(pool, nil, target.Name), handler, RemoteApprovalRelayTarget{RemoteName: target.Name, BasePath: basePath, StableSessionID: "session-key", Title: "Test"}, withPollInterval(20*time.Millisecond))
 	if err != nil {
 		t.Fatalf("NewRemoteApprovalRelay() error: %v", err)
 	}
@@ -484,7 +484,7 @@ func TestRemoteApprovalRelay_RejectsExpiredBearerToken(t *testing.T) {
 
 	basePath := testutil.ShortTempSocketDir(t)
 	relay, err := NewRemoteApprovalRelay(
-		pool, handler,
+		sshtransport.NewSSHAdapter(pool, nil, target.Name), handler,
 		RemoteApprovalRelayTarget{RemoteName: target.Name, BasePath: basePath, StableSessionID: "session-key", Title: "Test"},
 		withPollInterval(20*time.Millisecond),
 		withBearerTokenTTL(10*time.Millisecond),
@@ -536,7 +536,7 @@ func TestRemoteApprovalRelay_DialTimeout_DoesNotWedgePollLoop(t *testing.T) {
 
 	basePath := testutil.ShortTempSocketDir(t)
 	relay, err := NewRemoteApprovalRelay(
-		pool, handler,
+		sshtransport.NewSSHAdapter(pool, nil, target.Name), handler,
 		RemoteApprovalRelayTarget{RemoteName: target.Name, BasePath: basePath, StableSessionID: "session-key", Title: "Test"},
 		withPollInterval(20*time.Millisecond),
 		withDialTimeout(100*time.Millisecond),
@@ -615,7 +615,7 @@ func TestRemoteApprovalRelay_ReopensChannelAfterReconnect(t *testing.T) {
 	handler := newFakePermissionRequestHandler()
 
 	basePath := testutil.ShortTempSocketDir(t)
-	relay, err := NewRemoteApprovalRelay(pool, handler, RemoteApprovalRelayTarget{RemoteName: target.Name, BasePath: basePath, StableSessionID: "session-key", Title: "Test"}, withPollInterval(20*time.Millisecond))
+	relay, err := NewRemoteApprovalRelay(sshtransport.NewSSHAdapter(pool, nil, target.Name), handler, RemoteApprovalRelayTarget{RemoteName: target.Name, BasePath: basePath, StableSessionID: "session-key", Title: "Test"}, withPollInterval(20*time.Millisecond))
 	if err != nil {
 		t.Fatalf("NewRemoteApprovalRelay() error: %v", err)
 	}
@@ -786,7 +786,7 @@ func TestRemoteApprovalRelay_RedeliversAfterDrop(t *testing.T) {
 		return wantResponse
 	}
 
-	relay, err := NewRemoteApprovalRelay(pool, handler, RemoteApprovalRelayTarget{RemoteName: "redeliver-remote", BasePath: "/base", StableSessionID: "redeliver-session", Title: "Test"})
+	relay, err := NewRemoteApprovalRelay(sshtransport.NewSSHAdapter(pool, nil, "redeliver-remote"), handler, RemoteApprovalRelayTarget{RemoteName: "redeliver-remote", BasePath: "/base", StableSessionID: "redeliver-session", Title: "Test"})
 	if err != nil {
 		t.Fatalf("NewRemoteApprovalRelay() error: %v", err)
 	}
@@ -862,7 +862,7 @@ func TestRemoteApprovalRelay_ExpiredBufferedDecisionIsNotRedelivered(t *testing.
 		return []byte(`{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`)
 	}
 
-	relay, err := NewRemoteApprovalRelay(pool, handler, RemoteApprovalRelayTarget{RemoteName: "expiry-remote", BasePath: "/base", StableSessionID: "expiry-session", Title: "Test"})
+	relay, err := NewRemoteApprovalRelay(sshtransport.NewSSHAdapter(pool, nil, "expiry-remote"), handler, RemoteApprovalRelayTarget{RemoteName: "expiry-remote", BasePath: "/base", StableSessionID: "expiry-session", Title: "Test"})
 	if err != nil {
 		t.Fatalf("NewRemoteApprovalRelay() error: %v", err)
 	}

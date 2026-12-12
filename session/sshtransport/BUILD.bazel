@@ -4,6 +4,8 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "sshtransport",
     srcs = [
+        "dial_over_conn.go",
+        "ssh_adapter.go",
         "ssh_pool.go",
         "ssh_runner.go",
         "ssh_runner_backoff.go",
@@ -28,10 +30,14 @@ alias(
 go_test(
     name = "sshtransport_test",
     srcs = [
+        "custom_dial_test.go",
         "default_pool_test.go",
+        "dial_over_conn_test.go",
         "remote_control_mode_test.go",
         "remote_session_test.go",
+        "ssh_adapter_test.go",
         "ssh_git_env_test.go",
+        "ssh_pool_characterization_test.go",
         "ssh_pool_test.go",
         "ssh_pty_factory_test.go",
         "ssh_runner_backoff_test.go",

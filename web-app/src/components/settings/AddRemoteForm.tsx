@@ -8,6 +8,19 @@ import {
   type GeneratedIdentityInfo,
 } from "@/lib/hooks/useRemotesService";
 import { HostKeyTrustDialog } from "./HostKeyTrustDialog";
+import {
+  EMPTY_COMMAND_FIELDS,
+  RemoteKindFields,
+  RemoteKindRadios,
+  type CommandFieldsState,
+  type DirectFieldsState,
+  type FormRemoteKind,
+} from "./RemoteKindFields";
+import { argvError, envNamesError, parseEnvNames, targetError } from "./remoteCommandValidation";
+import { ProbeResult, ProbeRunning } from "./ProbeResult";
+import { statusFromOutcome, type RowStatus } from "./remoteRowStatus";
+import { KIND_READ_ONLY_TEXT, useStdioRemoteFlow } from "./useStdioRemoteFlow";
+import { useCommandRemoteGate } from "@/lib/hooks/useCommandRemoteGate";
 import * as styles from "./AddRemoteForm.css";
 
 /** Extracts a human-readable message from a failed RPC call. */
@@ -18,8 +31,11 @@ function errorMessage(err: unknown): string {
 }
 
 export interface AddRemoteFormProps {
-  onSaved: (remote: RemoteConfigInfo) => void;
+  /** `status` is passed only for command-bearing remotes, which can be saved before they are verified. */
+  onSaved: (remote: RemoteConfigInfo, status?: RowStatus) => void;
   onCancel: () => void;
+  /** A saved command-bearing remote to edit. Its kind is read-only. */
+  editing?: RemoteConfigInfo | null;
 }
 
 /**
@@ -30,20 +46,38 @@ export interface AddRemoteFormProps {
  * (CreateRemote is never called) until either an immediately-successful
  * test or an explicit "Trust and connect" click.
  */
-export function AddRemoteForm({ onSaved, onCancel }: AddRemoteFormProps) {
+export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFormProps) {
   const {
     createRemote,
+    updateRemote,
     deleteRemote,
     generateRemoteIdentity,
     testRemoteConnectionDraft,
+    testRemoteConnectionSaved,
     trustRemoteHostKeyDraft,
+    trustRemoteHostKeySaved,
   } = useRemotesService();
 
-  const [name, setName] = useState("");
-  const [host, setHost] = useState("");
-  const [user, setUser] = useState("");
-  const [port, setPort] = useState("");
-  const [basePath, setBasePath] = useState("");
+  const gate = useCommandRemoteGate();
+  const stdio = useStdioRemoteFlow(
+    { createRemote, updateRemote, testRemoteConnectionSaved, trustRemoteHostKeySaved },
+    editing
+  );
+
+  const [kind, setKind] = useState<FormRemoteKind>(editing ? "stdio" : "ssh");
+  const [name, setName] = useState(editing?.name ?? "");
+  const [direct, setDirect] = useState<DirectFieldsState>({ host: "", user: "", port: "" });
+  const [command, setCommand] = useState<CommandFieldsState>(
+    editing
+      ? {
+          argv: editing.command.length > 0 ? [...editing.command] : [""],
+          target: editing.target,
+          envNames: editing.envPassthrough.join(", "),
+        }
+      : EMPTY_COMMAND_FIELDS
+  );
+  const [basePath, setBasePath] = useState(editing?.basePath ?? "");
+  const { host, user, port } = direct;
 
   const [identity, setIdentity] = useState<GeneratedIdentityInfo | null>(null);
   const [testing, setTesting] = useState(false);
@@ -65,7 +99,17 @@ export function AddRemoteForm({ onSaved, onCancel }: AddRemoteFormProps) {
   // (handleTrustCancel vs. handleTrust), not one effect and its own cleanup.
   const trustCancelledRef = useRef(false);
 
-  const canSubmit = Boolean(name.trim()) && Boolean(host.trim()) && Boolean(user.trim()) && Boolean(basePath.trim()) && !testing;
+  const stdioBusy = stdio.phase === "saving" || stdio.phase === "testing";
+  const kindBlocker =
+    kind === "stdio"
+      ? argvError(command.argv) ?? targetError(command.target) ?? envNamesError(command.envNames)
+      : !host.trim() || !user.trim()
+        ? "Enter a host and user to continue."
+        : null;
+  const submitBlocker = !name.trim()
+    ? "Enter a name to continue."
+    : kindBlocker ?? (basePath.trim() ? null : "Enter a base path to continue.");
+  const canSubmit = Boolean(name.trim()) && kindBlocker === null && Boolean(basePath.trim()) && !testing && !stdioBusy;
 
   // Once an identity has been generated, EVERY field locks (ux.md Surface 2:
   // "fields as above, now read-only until Cancel/retry") -- not just while
@@ -79,7 +123,9 @@ export function AddRemoteForm({ onSaved, onCancel }: AddRemoteFormProps) {
   // match what's actually in the remote's authorized_keys. Fields stay
   // locked until the user explicitly cancels the whole form (which deletes
   // the orphaned identity) -- there is no "unlock to edit, then retry" path.
-  const fieldsLocked = testing || Boolean(identity);
+  const fieldsLocked = testing || Boolean(identity) || stdioBusy || Boolean(stdio.saved);
+
+  const submitHint = !canSubmit && !stdio.saved && !stdioBusy && !testing ? submitBlocker : null;
 
   const portNumber = port.trim() === "" ? 0 : Number(port);
 
@@ -99,10 +145,36 @@ export function AddRemoteForm({ onSaved, onCancel }: AddRemoteFormProps) {
     onSaved(saved);
   }, [createRemote, name, host, user, portNumber, basePath, onSaved]);
 
+  const stdioInput = useCallback(
+    () => ({
+      name: name.trim(),
+      host: "",
+      user: "",
+      port: 0,
+      basePath: basePath.trim(),
+      kind: "stdio",
+      command: command.argv,
+      target: command.target.trim(),
+      envPassthrough: parseEnvNames(command.envNames),
+      acknowledgeTrust: true,
+    }),
+    [name, basePath, command]
+  );
+
+  const { saveWithoutTesting, saveAndTest, retest, saved: stdioSaved } = stdio;
+  const handleSaveWithoutTesting = useCallback(async () => {
+    const remote = await saveWithoutTesting(stdioInput());
+    if (remote) onSaved(remote, { state: "unverified" });
+  }, [saveWithoutTesting, stdioInput, onSaved]);
+
   const handleTestConnection = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
       if (!canSubmit) return;
+      if (kind === "stdio") {
+        await (stdioSaved ? retest() : saveAndTest(stdioInput()));
+        return;
+      }
       setError(null);
       setTesting(true);
       try {
@@ -126,7 +198,7 @@ export function AddRemoteForm({ onSaved, onCancel }: AddRemoteFormProps) {
         setTesting(false);
       }
     },
-    [canSubmit, identity, name, generateRemoteIdentity, testRemoteConnectionDraft, currentDraft, persistRemote]
+    [canSubmit, kind, stdioSaved, retest, saveAndTest, stdioInput, identity, name, generateRemoteIdentity, testRemoteConnectionDraft, currentDraft, persistRemote]
   );
 
   const handleTrust = useCallback(async () => {
@@ -189,13 +261,31 @@ export function AddRemoteForm({ onSaved, onCancel }: AddRemoteFormProps) {
     });
   }, [identity]);
 
+  let submitLabel = "Test connection";
+  if (kind === "stdio") {
+    if (stdio.phase === "saving") submitLabel = "Saving…";
+    else if (stdio.phase === "testing") submitLabel = "Testing…";
+    else if (stdio.saved) submitLabel = "Test again";
+    else submitLabel = editing ? "Save and test" : "Test and save";
+  } else if (testing) {
+    submitLabel = "Testing…";
+  }
+
   return (
     <>
       <form className={styles.form} onSubmit={handleTestConnection} data-testid="add-remote-form">
-        {error && (
+        {(error || stdio.error) && (
           <div className={styles.errorMessage} role="alert" data-testid="add-remote-error">
-            {error}
+            {error || stdio.error}
           </div>
+        )}
+
+        {editing ? (
+          <p className={styles.hint} data-testid="add-remote-kind-readonly">
+            <strong>SSH via command.</strong> {KIND_READ_ONLY_TEXT}
+          </p>
+        ) : (
+          <RemoteKindRadios kind={kind} onChange={setKind} gate={gate} disabled={fieldsLocked} />
         )}
 
         <div className={styles.fieldGroup}>
@@ -208,7 +298,7 @@ export function AddRemoteForm({ onSaved, onCancel }: AddRemoteFormProps) {
             className={styles.input}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            disabled={fieldsLocked}
+            disabled={fieldsLocked || Boolean(editing)}
             required
             aria-required="true"
             placeholder="prod-box"
@@ -216,58 +306,15 @@ export function AddRemoteForm({ onSaved, onCancel }: AddRemoteFormProps) {
           />
         </div>
 
-        <div className={styles.fieldGroup}>
-          <label className={styles.label} htmlFor="add-remote-host">
-            Host<span aria-hidden="true">*</span>
-          </label>
-          <input
-            id="add-remote-host"
-            type="text"
-            className={styles.input}
-            value={host}
-            onChange={(e) => setHost(e.target.value)}
-            disabled={fieldsLocked}
-            required
-            aria-required="true"
-            placeholder="prod.example.com"
-            data-testid="add-remote-host"
-          />
-        </div>
-
-        <div className={styles.fieldGroup}>
-          <label className={styles.label} htmlFor="add-remote-user">
-            User<span aria-hidden="true">*</span>
-          </label>
-          <input
-            id="add-remote-user"
-            type="text"
-            className={styles.input}
-            value={user}
-            onChange={(e) => setUser(e.target.value)}
-            disabled={fieldsLocked}
-            required
-            aria-required="true"
-            placeholder="tyler"
-            data-testid="add-remote-user"
-          />
-        </div>
-
-        <div className={styles.fieldGroup}>
-          <label className={styles.label} htmlFor="add-remote-port">
-            Port
-          </label>
-          <input
-            id="add-remote-port"
-            type="number"
-            inputMode="numeric"
-            className={styles.input}
-            value={port}
-            onChange={(e) => setPort(e.target.value)}
-            disabled={fieldsLocked}
-            placeholder="22"
-            data-testid="add-remote-port"
-          />
-        </div>
+        <RemoteKindFields
+          kind={kind}
+          name={name}
+          direct={direct}
+          onDirectChange={(patch) => setDirect((prev) => ({ ...prev, ...patch }))}
+          command={command}
+          onCommandChange={(patch) => setCommand((prev) => ({ ...prev, ...patch }))}
+          locked={fieldsLocked}
+        />
 
         <div className={styles.fieldGroup}>
           <label className={styles.label} htmlFor="add-remote-base-path">
@@ -287,7 +334,7 @@ export function AddRemoteForm({ onSaved, onCancel }: AddRemoteFormProps) {
           />
         </div>
 
-        {!identity && (
+        {!identity && kind === "ssh" && (
           <p className={styles.hint}>
             A new SSH keypair will be generated for this remote and stored in your OS keychain. You&apos;ll need to
             add the public key below to the remote&apos;s authorized_keys.
@@ -314,15 +361,74 @@ export function AddRemoteForm({ onSaved, onCancel }: AddRemoteFormProps) {
           </div>
         )}
 
+        {kind === "stdio" && stdio.phase === "testing" && <ProbeRunning onCancel={stdio.cancelTest} />}
+        {kind === "stdio" && stdio.phase === "done" && stdio.outcome && (
+          <ProbeResult
+            success={stdio.outcome.success}
+            report={stdio.outcome.result?.report}
+            errorMessage={stdio.outcome.errorMessage}
+            summary={
+              stdio.outcome.cancelled
+                ? "Test cancelled. The remote is saved but not yet verified."
+                : stdio.pendingFingerprint
+                  ? "This workspace's host key is not trusted yet."
+                  : undefined
+            }
+          />
+        )}
+
         <div className={styles.actionRow}>
-          <button type="button" className={styles.cancelBtn} onClick={handleFormCancel} data-testid="add-remote-cancel">
-            Cancel
+          <button
+            type="button"
+            className={styles.cancelBtn}
+            onClick={stdio.saved ? () => onSaved(stdio.saved as RemoteConfigInfo, statusFromOutcome(stdio.outcome)) : handleFormCancel}
+            disabled={stdioBusy}
+            data-testid="add-remote-cancel"
+          >
+            {stdio.saved ? (stdio.outcome?.success ? "Done" : "Close") : "Cancel"}
           </button>
-          <button type="submit" className={styles.submitBtn} disabled={!canSubmit} data-testid="add-remote-submit">
-            {testing ? "Testing…" : "Test connection"}
-          </button>
+          {kind === "stdio" && !stdio.saved && (
+            <button
+              type="button"
+              className={styles.cancelBtn}
+              onClick={() => void handleSaveWithoutTesting()}
+              disabled={!canSubmit}
+              data-testid="add-remote-save-untested"
+            >
+              Save without testing
+            </button>
+          )}
+          {!(stdio.saved && stdio.outcome?.success) && (
+            <button
+              type="submit"
+              className={styles.submitBtn}
+              disabled={!canSubmit && !(stdio.saved && !stdioBusy)}
+              aria-describedby={submitHint ? "add-remote-submit-hint" : undefined}
+              data-testid="add-remote-submit"
+            >
+              {submitLabel}
+            </button>
+          )}
         </div>
+        {submitHint && (
+          <p id="add-remote-submit-hint" className={styles.hint} data-testid="add-remote-submit-hint">
+            {submitHint}
+          </p>
+        )}
       </form>
+
+      {kind === "stdio" && stdio.pendingFingerprint && (
+        <HostKeyTrustDialog
+          host={command.target.trim()}
+          port={0}
+          showPort={false}
+          fingerprint={stdio.pendingFingerprint}
+          onTrust={() => {
+            if (!stdio.trustBusy) void stdio.trust();
+          }}
+          onCancel={stdio.dismissTrust}
+        />
+      )}
 
       {pendingFingerprint && (
         <HostKeyTrustDialog
