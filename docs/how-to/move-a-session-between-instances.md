@@ -1,16 +1,31 @@
 # Move a session between instances
 
-Status: engine and signed peer endpoints are built and tested; the production
-adapters that quiesce and import a live session are not wired yet, so the move
-routes are not registered in a running server. See "What is not wired".
+Status: the engine, the production adapters (quiesce, import, code transfer), the
+reconciler, the RPCs, the CLI and the settings panel are built and tested with
+fakes and in-process instances. None of it has run against two real hosts yet; see
+"Not verified live".
 
 ## Prerequisites
 
-- Both instances are paired as federation peers (`stapler-squad peer pair-offer`,
-  `peer pair`, `peer approve`; `peer list` shows the state).
-- The `session_move` feature flag is on in the config file on both hosts. It is
-  config-only and defaults off.
-- The `peer_write_channel` flag is on if the move needs the peer write channel.
+- Both instances are paired as federation peers. For a dev workspace use
+  [enrol-a-dev-workspace.md](enrol-a-dev-workspace.md); for two ordinary hosts run
+  `stapler-squad peer pair-offer` on one and `peer pair <host:port>` on the other.
+- Run `stapler-squad peer enable-moves` on both hosts (it sets the config-only
+  `session_move` and `peer_write_channel` flags, both default off) and restart.
+  `peer enable-moves --disable` turns them off again.
+- The target host already has a session working in the same repository (a repo is
+  "known" only that way today) and the session's agent program installed.
+
+## Start a move
+
+```bash
+ssq session-move check-session-move --session-uuid <uuid> --target-host-id <host-id>
+ssq session-move start-session-move --session-uuid <uuid> --target-host-id <host-id>
+ssq session-move list-session-moves
+ssq session-move cancel-session-move --move-id <id>
+```
+
+The same four actions are in Settings, Features, "Session moves".
 
 ## What the engine does
 
@@ -20,19 +35,20 @@ target walks PREPARED, RECEIVING, RECEIVED, IMPORTED, ACTIVATING, ACTIVE.
 Ownership changes in one durable transaction (`CommitFence`: ownership,
 tombstone, hold, phase, archive), so at most one host owns the session after a
 crash. Uploads are 4 MiB chunks with per-chunk sha256 and resume by offset.
-Every peer request and response is signed (peer-request v2).
+Every peer request and response is signed (peer-request v2). A reconciler runs
+every minute and never touches a session with a non-terminal move.
 
-## What is not wired
+## Not verified live
 
-- Real `SessionPort` and `CodePort` adapters (quiesce, resume after abort,
-  bundle export and import) and per-session MoveHold boot re-entry.
-- Registered move routes, protos and RPCs (Epic 10), UI and CLI to start a move
-  (Epic 12), observability (Epic 14).
-- A `workspace enroll` command that installs stapler-squad on a dev workspace
-  over `work ssh <ws> -- cmd` and runs pairing. Enrol by hand: install and start
-  the binary on the workspace, then run the peer CLI pairing steps above.
+- Process-touching steps (interrupt, stop, restart, liveness, git push/fetch,
+  Claude transcript placement) run only against fakes and hermetic tests.
+- The Claude transcript directory is derived from the worktree path (every
+  non-alphanumeric character becomes `-`); confirm it on a real host.
+- Target worktrees land in `<config dir>/worktrees/move-<id prefix>`.
+- Remaining observability gaps are listed in the project plan, Epic 14.
 
 ## Verify
 
-`go test -race -count=1 ./session/sessionmove/ ./session/movestore/` runs the
-two in-process instance move tests, including the negative cases.
+`go test -race -count=1 ./session/sessionmove/ ./session/movestore/ ./session/peertunnel/`
+runs the in-process two-instance move test (fake adapters behind the real routes,
+including the negative cases) and the tunnel tests.

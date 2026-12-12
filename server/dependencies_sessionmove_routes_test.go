@@ -111,3 +111,25 @@ func TestRegistryEndpointResolver_should_FailClosed_When_PeerHasNoPin(t *testing
 	_, err = r.resolve(context.Background(), "0123456789abcdef0123456789abcdef")
 	assert.Error(t, err)
 }
+
+func TestRegistryEndpointResolver_should_DialThroughRoute_When_HostWasPairedViaTunnel(t *testing.T) {
+	t.Parallel()
+	reg, err := hostclaim.NewHostRegistry(t.TempDir(), time.Hour)
+	require.NoError(t, err)
+	peer, err := hostclaim.LoadOrCreateHostIdentity(t.TempDir())
+	require.NoError(t, err)
+	_, accepted, err := reg.Advertise(hostclaim.BuildAdvertisementWithPin(peer, []string{"203.0.113.9:8444"}, time.Now(), strings.Repeat("a", 64)))
+	require.NoError(t, err)
+	require.True(t, accepted)
+	var asked string
+	r := registryEndpointResolver{Registry: reg, Route: func(id string) ([]string, bool) {
+		asked = id
+		return []string{"/nonexistent-tunnel-cmd"}, true
+	}}
+	ep, err := r.resolve(context.Background(), movespec.HostID(peer.ID.String()))
+	require.NoError(t, err)
+	_, err = ep.HTTP.Get(ep.BaseURL) //nolint:noctx,bodyclose // test
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "peertunnel", "the dial must go through the tunnel command, not TCP")
+	assert.Equal(t, peer.ID.String(), asked)
+}

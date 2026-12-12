@@ -461,6 +461,7 @@ go_test(
         "//session/paneactivity:go_sources",
         "//session/panereply:go_sources",
         "//session/peertrust:go_sources",
+        "//session/peertunnel:go_sources",
         "//session/pipelinemode:go_sources",
         "//session/pisession:go_sources",
         "//session/pricing:go_sources",

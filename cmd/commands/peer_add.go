@@ -30,7 +30,7 @@ func exchangeAdvertisements(ctx context.Context, env *peerEnv, addr string) (hos
 		return id, hostclaim.RegistryEntry{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := pairHTTPClient.Do(req)
+	resp, err := env.httpClient().Do(req)
 	if err != nil {
 		return id, hostclaim.RegistryEntry{}, fmt.Errorf("advertise to %s: %w", addr, err)
 	}

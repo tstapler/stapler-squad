@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/peertrust"
+	"github.com/tstapler/stapler-squad/session/peertunnel"
 )
 
 // peerListFooter labels fingerprints in `peer list` as display-only (ADR-001 display rule).
@@ -40,6 +42,32 @@ type peerEnv struct {
 	// ObservedPin returns the TLS leaf pin the peer at addr presents on the wire.
 	ObservedPin func(ctx context.Context, addr string) (string, error)
 	OnDenied    func(reason string)
+	// Dial replaces the TCP dial for pairing and advertisement traffic (the --via tunnel); nil
+	// means a direct connection.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// SetFlag persists a config flag; nil means the real config file.
+	SetFlag func(name string, value bool) error
+	// ViaArgv is the tunnel command set by useVia; a successful pairing stores it as the peer's route.
+	ViaArgv []string
+}
+
+// httpClient builds the pairing HTTP client over env.Dial. It skips certificate verification
+// because the pairing transcript binds the observed TLS pin.
+func (e *peerEnv) httpClient() *http.Client {
+	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} // #nosec G402 -- pin is bound into the MAC transcript
+	if e.Dial != nil {
+		tr.DialContext = e.Dial
+	}
+	return &http.Client{Timeout: 10 * time.Second, Transport: tr}
+}
+
+// useVia routes pairing traffic through a command (for example `work ssh <ws> -- stapler-squad peer-bridge`).
+func (e *peerEnv) useVia(argv []string) {
+	e.ViaArgv = argv
+	e.Dial = peertunnel.Dialer{Argv: argv}.DialContext
+	e.ObservedPin = func(ctx context.Context, addr string) (string, error) {
+		return observedPinVia(ctx, e.Dial, addr)
+	}
 }
 
 func defaultPeerEnv() *peerEnv {
@@ -99,13 +127,23 @@ func (e *peerEnv) identityAndRegistry() (hostclaim.HostIdentity, *hostclaim.Host
 // dialObservedPin returns the SPKI SHA-256 of the leaf certificate addr presents. TLS only
 // carries transport encryption here, so verification is skipped and the pin is the datum.
 func dialObservedPin(ctx context.Context, addr string) (string, error) {
-	d := tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}} // #nosec G402 -- the pin is what is being measured
-	conn, err := d.DialContext(ctx, "tcp", addr)
+	return observedPinVia(ctx, nil, addr)
+}
+
+func observedPinVia(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), addr string) (string, error) {
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	raw, err := dial(ctx, "tcp", addr)
 	if err != nil {
 		return "", fmt.Errorf("dial %s: %w", addr, err)
 	}
+	conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true}) // #nosec G402 -- the pin is what is being measured
 	defer func() { _ = conn.Close() }()
-	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
+	if err := conn.HandshakeContext(ctx); err != nil {
+		return "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	certs := conn.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
 		return "", errors.New("peer presented no certificate")
 	}
@@ -120,7 +158,15 @@ func NewPeerCmd() *cobra.Command { return newPeerCmd(defaultPeerEnv()) }
 func newPeerCmd(env *peerEnv) *cobra.Command {
 	cmd := &cobra.Command{Use: "peer", Short: "Manage trusted peer hosts (operator only)"}
 	cmd.AddCommand(newPeerPairOfferCmd(env), newPeerPairCmd(env), newPeerApproveCmd(env),
-		newPeerListCmd(env), newPeerRevokeCmd(env), newPeerAddCmd(env))
+		newPeerListCmd(env), newPeerRevokeCmd(env), newPeerAddCmd(env), newPeerEnableMovesCmd(env))
+	var via string
+	cmd.PersistentFlags().StringVar(&via, "via", "", "Reach the peer through this command's stdio (for example \"work ssh WS -- stapler-squad peer-bridge\")")
+	cmd.PersistentPreRunE = func(*cobra.Command, []string) error {
+		if via != "" {
+			env.useVia(strings.Fields(via))
+		}
+		return nil
+	}
 	return cmd
 }
 
@@ -218,13 +264,6 @@ func readLine(r io.Reader) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(line), nil
-}
-
-// pairHTTPClient skips certificate verification because the pairing transcript binds the
-// observed TLS pin; transport encryption is all the connection itself provides.
-var pairHTTPClient = &http.Client{
-	Timeout:   10 * time.Second,
-	Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, // #nosec G402 -- pin is bound into the MAC transcript
 }
 
 func randReader() io.Reader { return rand.Reader }

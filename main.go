@@ -984,6 +984,8 @@ func init() {
 	rootCmd.AddCommand(commands.EnsurePortsFreeCmd)
 	rootCmd.AddCommand(commands.NewRemoteCmd())
 	rootCmd.AddCommand(commands.NewPeerCmd())
+	rootCmd.AddCommand(commands.NewWorkspaceCmd())
+	rootCmd.AddCommand(commands.NewPeerBridgeCmd())
 }
 
 // tymuxNeeded reports whether tymuxd supervision should run for this process

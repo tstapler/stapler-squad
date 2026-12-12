@@ -207,6 +207,7 @@ go_library(
         "//session/movestore",
         "//session/nudgeoutcomes",
         "//session/peertrust",
+        "//session/peertunnel",
         "//session/pipelinemode",
         "//session/pisession",
         "//session/prmirror",

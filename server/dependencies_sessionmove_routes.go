@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/movestore"
 	"github.com/tstapler/stapler-squad/session/peertrust"
+	"github.com/tstapler/stapler-squad/session/peertunnel"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
 )
 
@@ -46,6 +47,8 @@ type registryEndpointResolver struct {
 	Registry *hostclaim.HostRegistry
 	// DialContext, when set, reaches the peer through a tunnel (the --via transport).
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Route returns the tunnel command a host was paired through; it overrides DialContext.
+	Route func(hostID string) ([]string, bool)
 }
 
 func (r registryEndpointResolver) resolve(_ context.Context, id movespec.HostID) (sessionmove.PeerEndpoint, error) {
@@ -60,9 +63,15 @@ func (r registryEndpointResolver) resolve(_ context.Context, id movespec.HostID)
 	if entry.TLSPin == "" {
 		return sessionmove.PeerEndpoint{}, errMovePeerPinMissing
 	}
+	dial := r.DialContext
+	if r.Route != nil {
+		if argv, ok := r.Route(string(id)); ok {
+			dial = peertunnel.Dialer{Argv: argv}.DialContext
+		}
+	}
 	tr := &http.Transport{
 		TLSClientConfig:     pinnedTLSConfig(entry.TLSPin),
-		DialContext:         r.DialContext,
+		DialContext:         dial,
 		TLSHandshakeTimeout: 10 * time.Second,
 	}
 	return sessionmove.PeerEndpoint{
@@ -104,6 +113,8 @@ type SessionMoveConfig struct {
 	Code      sessionmove.CodePort
 	// DialContext routes peer traffic through a tunnel; nil dials directly.
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Route returns the tunnel command a peer was paired through; nil means every peer is direct.
+	Route func(hostID string) ([]string, bool)
 	// Flags defaults to the live config reader. Tests inject a fake.
 	Flags interface {
 		sessionmove.FlagReader
@@ -138,7 +149,7 @@ func RegisterSessionMove(mux *http.ServeMux, c SessionMoveConfig) (*sessionmove.
 		Keys: sessionmove.RegistryKeys{Registry: c.Registry}, Flags: flags, StagingDir: staging, Now: now,
 		Peers: &sessionmove.HTTPClient{
 			Identity: c.Identity, Now: now,
-			Resolve: registryEndpointResolver{Registry: c.Registry, DialContext: c.DialContext}.resolve,
+			Resolve: registryEndpointResolver{Registry: c.Registry, DialContext: c.DialContext, Route: c.Route}.resolve,
 		},
 	}
 	sessionmove.RegisterRoutes(mux, sessionmove.HandlerDeps{

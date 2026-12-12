@@ -1,0 +1,188 @@
+package commands
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/tstapler/stapler-squad/session/peertunnel"
+)
+
+const (
+	remoteBinPath   = ".local/bin/stapler-squad"
+	remotePeerAddr  = "127.0.0.1:8444"
+	pairingCodeLead = "Pairing code: "
+)
+
+// remoteRunner runs argv on the workspace and returns its stdout. stdin is streamed to the
+// command; secrets travel only through stdin or stdout, never argv.
+type remoteRunner interface {
+	Run(ctx context.Context, argv []string, stdin io.Reader) (string, error)
+}
+
+// workSSHRunner reaches a workspace with `work ssh <ws> -- <argv...>`.
+type workSSHRunner struct{ Workspace string }
+
+func (r workSSHRunner) tunnelArgv(argv []string) []string {
+	return append([]string{"work", "ssh", r.Workspace, "--"}, argv...)
+}
+
+func (r workSSHRunner) Run(ctx context.Context, argv []string, stdin io.Reader) (string, error) {
+	full := r.tunnelArgv(argv)
+	cmd := exec.CommandContext(ctx, full[0], full[1:]...) // #nosec G204 -- fixed `work ssh` prefix, argv built by this command
+	cmd.Stdin = stdin
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return out.String(), fmt.Errorf("%s: %w: %s", strings.Join(argv[:min(len(argv), 3)], " "), err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}
+
+// enroller holds the seams of `workspace enroll` so a fake transport can drive it.
+type enroller struct {
+	Runner    remoteRunner
+	Env       *peerEnv
+	Binary    io.Reader // the stapler-squad binary built for the workspace's OS and arch
+	StartCmd  string
+	ViaArgv   []string // tunnel command for the local pair step
+	Out       io.Writer
+	SkipStart bool
+	Pair      func(ctx context.Context, code string) error // test seam; nil runs the real pairing
+}
+
+func (e *enroller) step(format string, a ...any) { fmt.Fprintf(e.Out, "[enroll] "+format+"\n", a...) }
+
+func (e *enroller) Enroll(ctx context.Context) error {
+	e.step("installing the binary at ~/%s", remoteBinPath)
+	install := "mkdir -p ~/.local/bin && cat > ~/" + remoteBinPath + ".new && chmod +x ~/" + remoteBinPath + ".new && mv ~/" + remoteBinPath + ".new ~/" + remoteBinPath
+	if _, err := e.Runner.Run(ctx, []string{"sh", "-c", install}, e.Binary); err != nil {
+		return fmt.Errorf("install binary: %w", err)
+	}
+	e.step("enabling session moves on the workspace")
+	if _, err := e.Runner.Run(ctx, []string{"~/" + remoteBinPath, "peer", "enable-moves"}, nil); err != nil {
+		return fmt.Errorf("enable moves on workspace: %w", err)
+	}
+	if !e.SkipStart {
+		e.step("starting stapler-squad on the workspace")
+		if _, err := e.Runner.Run(ctx, []string{"sh", "-c", e.StartCmd}, nil); err != nil {
+			return fmt.Errorf("start stapler-squad: %w", err)
+		}
+	}
+	e.step("minting a one-time pairing code on the workspace")
+	out, err := e.Runner.Run(ctx, []string{"~/" + remoteBinPath, "peer", "pair-offer"}, nil)
+	if err != nil {
+		return fmt.Errorf("mint pairing code: %w", err)
+	}
+	code, err := parsePairingCode(out)
+	if err != nil {
+		return err
+	}
+	e.step("pairing through the tunnel")
+	if err := e.pair(ctx, code); err != nil {
+		return fmt.Errorf("pair: %w", err)
+	}
+	e.step("enabling session moves on this host (restart stapler-squad here to apply)")
+	set := e.Env.SetFlag
+	if set == nil {
+		set = defaultSetFlag
+	}
+	for _, name := range moveFlags {
+		if err := set(name, true); err != nil {
+			return fmt.Errorf("set %s: %w", name, err)
+		}
+	}
+	e.step("done: both hosts trust each other; start a move with `ssq session-move start-session-move`")
+	return nil
+}
+
+func (e *enroller) pair(ctx context.Context, code string) error {
+	if e.Pair != nil {
+		return e.Pair(ctx, code)
+	}
+	e.Env.useVia(e.ViaArgv)
+	c := &cobra.Command{}
+	c.SetOut(e.Out)
+	c.SetContext(ctx)
+	return runPair(c, e.Env, remotePeerAddr, code)
+}
+
+func parsePairingCode(out string) (string, error) {
+	for _, line := range strings.Split(out, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), pairingCodeLead); ok && rest != "" {
+			return strings.TrimSpace(rest), nil
+		}
+	}
+	return "", errors.New("workspace did not print a pairing code")
+}
+
+func newWorkspaceCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "workspace", Short: "Dev workspace helpers"}
+	cmd.AddCommand(newWorkspaceEnrollCmd(defaultPeerEnv()))
+	return cmd
+}
+
+// NewWorkspaceCmd is the `workspace` command group (enrol a dev workspace as a federation peer).
+func NewWorkspaceCmd() *cobra.Command { return newWorkspaceCmd() }
+
+func newWorkspaceEnrollCmd(env *peerEnv) *cobra.Command {
+	var binary, startCmd string
+	var skipStart bool
+	cmd := &cobra.Command{
+		Use:   "enroll <workspace>",
+		Short: "Install stapler-squad on a dev workspace over `work ssh` and pair it as a move target",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if binary == "" {
+				return errors.New("--binary is required: a stapler-squad build for the workspace's OS and arch")
+			}
+			f, err := os.Open(binary) // #nosec G304 -- operator-supplied path
+			if err != nil {
+				return err
+			}
+			defer func() { _ = f.Close() }()
+			r := workSSHRunner{Workspace: args[0]}
+			e := &enroller{
+				Runner: r, Env: env, Binary: f, StartCmd: startCmd, SkipStart: skipStart,
+				ViaArgv: r.tunnelArgv([]string{"~/" + remoteBinPath, "peer-bridge", remotePeerAddr}),
+				Out:     cmd.OutOrStdout(),
+			}
+			return e.Enroll(cmd.Context())
+		},
+	}
+	cmd.Flags().StringVar(&binary, "binary", "", "Path to a stapler-squad binary built for the workspace")
+	cmd.Flags().StringVar(&startCmd, "start-cmd", "nohup ~/"+remoteBinPath+" --remote-access --remote-port 8444 --tmux-keep-server >~/stapler-squad.log 2>&1 &",
+		"Shell command that starts stapler-squad on the workspace")
+	cmd.Flags().BoolVar(&skipStart, "skip-start", false, "Do not start stapler-squad (it is already running)")
+	return cmd
+}
+
+// NewPeerBridgeCmd is the workspace half of the --via tunnel: it splices stdin and stdout onto
+// a local TCP port. It carries opaque TLS bytes and holds no credentials.
+func NewPeerBridgeCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "peer-bridge [host:port]",
+		Short:  "Splice stdin/stdout onto the local peer port (run by `peer --via` on the other host)",
+		Args:   cobra.MaximumNArgs(1),
+		Hidden: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target := remotePeerAddr
+			if len(args) == 1 {
+				target = args[0]
+			}
+			rw := struct {
+				io.Reader
+				io.Writer
+			}{cmd.InOrStdin(), cmd.OutOrStdout()}
+			return peertunnel.Bridge(cmd.Context(), rw, target, (&net.Dialer{}).DialContext)
+		},
+	}
+}

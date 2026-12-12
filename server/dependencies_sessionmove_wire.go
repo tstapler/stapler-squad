@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instancestore"
 	"github.com/tstapler/stapler-squad/session/movegit"
 	"github.com/tstapler/stapler-squad/session/movestore"
+	"github.com/tstapler/stapler-squad/session/peertunnel"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
 )
 
@@ -74,7 +75,7 @@ func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot)
 	}
 	svc, err := RegisterSessionMove(mux, SessionMoveConfig{
 		ConfigDir: b.ConfigDir, Identity: b.Identity, Registry: b.Registry, Moves: moves,
-		Session: newMoveSessionPort(source, target), Code: code, DialContext: b.DialContext,
+		Session: newMoveSessionPort(source, target), Code: code, DialContext: b.DialContext, Route: peertunnel.NewRoutes(b.ConfigDir).Lookup,
 	})
 	if err != nil {
 		return nil, err
