@@ -56,7 +56,7 @@ go_test(
         "trust_cli_test.go",
         "wiring_test.go",
     ],
-    data = glob(["testdata/**"]),
+    data = glob(["testdata/**"]) + ["//tools/bzl/scandata:module_go_sources"],
     embed = [":remote"],
     deps = [
         "//config",
