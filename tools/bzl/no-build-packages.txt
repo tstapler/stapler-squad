@@ -63,3 +63,4 @@ project_plans/go-git-fork-full-git-replacement/implementation/spikes/S6-src  # r
 project_plans/go-git-fork-full-git-replacement/implementation/spikes/S7-src/determ  # research/spike source under project_plans; not built by Bazel
 project_plans/go-git-fork-full-git-replacement/implementation/spikes/S7-src/longlived  # research/spike source under project_plans; not built by Bazel
 project_plans/go-git-fork-full-git-replacement/implementation/spikes/S7-src/stress  # research/spike source under project_plans; not built by Bazel
+project_plans/remote-command-transport/spike  # owner-run spike harness (//go:build ignore) under project_plans; not built by Bazel
