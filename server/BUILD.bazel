@@ -156,6 +156,7 @@ go_library(
         "//server/services/secretscan",
         "//server/services/sessionbundle",
         "//server/services/sessioncreate",
+        "//server/services/sessionmoverpc",
         "//server/services/sessionretention",
         "//server/services/sessionstream",
         "//server/services/summaryrpc",

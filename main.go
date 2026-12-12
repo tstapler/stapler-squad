@@ -42,8 +42,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
+	"github.com/tstapler/stapler-squad/session/movestore"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/ptydiscovery"
+	"github.com/tstapler/stapler-squad/session/sessionmove"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/telemetry"
@@ -1519,7 +1521,7 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 // project_plans/cross-host-claim-dedup/decisions/), and hands backlogSvc and
 // storage the claim checkers. backlogSvc may be nil. Failures disable gossip
 // with a warning rather than aborting remote access.
-func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, hostnames, lanIPs []string, remotePort int, storage *session.Storage, backlogSvc *backlogsvc.BacklogService, sessionSvc *services.SessionService, tlsPin func() string) {
+func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, hostnames, lanIPs []string, remotePort int, storage *session.Storage, backlogSvc *backlogsvc.BacklogService, sessionSvc *services.SessionService, tlsPin func() string, bindMove func(*sessionmove.Service, *movestore.Moves)) {
 	hostIdentity, err := hostclaim.LoadOrCreateHostIdentity(configDir)
 	if err != nil {
 		log.Warn("failed to load/create host identity, host advertisement disabled", "err", err)
@@ -1543,7 +1545,7 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 	if storage != nil && sessionSvc != nil {
 		// The routes answer 404 until the config-only session_move and peer_write_channel flags are on.
 		if _, err := server.WireSessionMove(ctx, mux, server.SessionMoveBoot{
-			ConfigDir: configDir, Identity: hostIdentity, Registry: hostRegistry, Storage: storage, Sessions: sessionSvc,
+			ConfigDir: configDir, Identity: hostIdentity, Registry: hostRegistry, Storage: storage, Sessions: sessionSvc, Bind: bindMove,
 		}); err != nil {
 			log.Warn("failed to wire session move", "err", err)
 		}
@@ -1737,7 +1739,7 @@ func startRemoteAccess(ctx context.Context, srv *server.Server, localAddr string
 		}
 		return pin
 	}
-	startHostGossip(ctx, srv.Mux(), configDir, hostnames, lanIPs, remotePort, storage, backlogSvc, sessionSvc, primaryLeafPin)
+	startHostGossip(ctx, srv.Mux(), configDir, hostnames, lanIPs, remotePort, storage, backlogSvc, sessionSvc, primaryLeafPin, srv.BindSessionMove)
 
 	// Start the remote HTTPS server with auth middleware applied.
 	if err := srv.StartRemote(ctx, remoteAddr, tlsCfg, middleware.Auth(sessions, middleware.WithSelfAuthenticatedPaths(srv.SelfAuthenticatedPath)), middleware.AuthRequires(sessions)); err != nil {

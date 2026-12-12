@@ -47,7 +47,9 @@ type Error struct {
 	Msg    string `json:"message,omitempty"`
 }
 
-func (e *Error) Error() string { return fmt.Sprintf("sessionmove: %s (%d): %s", e.Code, e.Status, e.Msg) }
+func (e *Error) Error() string {
+	return fmt.Sprintf("sessionmove: %s (%d): %s", e.Code, e.Status, e.Msg)
+}
 
 func newErr(status int, code, format string, a ...any) *Error {
 	return &Error{Status: status, Code: code, Msg: fmt.Sprintf(format, a...)}
@@ -61,6 +63,7 @@ var (
 	ErrPreflightFailed = errors.New("sessionmove: target preflight has blocking failures")
 	ErrTargetReachable = errors.New("sessionmove: target answered the status probe; finish the move instead of forcing a takeover")
 	ErrNotRollbackable = errors.New("sessionmove: move is not in a state that can be rolled back")
+	ErrSessionNotLive  = errors.New("sessionmove: session is not live on this host")
 	ErrPaneAlive       = errors.New("sessionmove: the session pane is still alive")
 	ErrBundleChanged   = errors.New("sessionmove: staged bundle is missing or changed since it was recorded")
 )

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,7 +12,7 @@ import (
 )
 
 // errMoveSessionNotLive is returned when the registry has no live instance for the UUID.
-var errMoveSessionNotLive = errors.New("sessionmove: session is not live on this host")
+var errMoveSessionNotLive = sessionmove.ErrSessionNotLive
 
 // moveLiveInstance is the slice of *instance.Instance the source side of a move uses.
 type moveLiveInstance interface {

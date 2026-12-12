@@ -26,7 +26,9 @@ const (
 // MaxChunkBytes caps one upload chunk; the client sends chunks of this size.
 const MaxChunkBytes = 4 << 20
 
-func (s *Service) stagingFor(id movespec.MoveID) string { return filepath.Join(s.StagingDir, "in-"+string(id)) }
+func (s *Service) stagingFor(id movespec.MoveID) string {
+	return filepath.Join(s.StagingDir, "in-"+string(id))
+}
 
 // loadTargetMove returns the target-role row for id, owned by the authenticated sender.
 func (s *Service) loadTargetMove(ctx context.Context, id movespec.MoveID, from movespec.HostID) (movespec.MoveRecord, error) {

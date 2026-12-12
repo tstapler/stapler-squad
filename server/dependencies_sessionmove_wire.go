@@ -36,6 +36,8 @@ type SessionMoveBoot struct {
 	// ClaudeProjectsDir is where Claude keeps conversations; defaults to ~/.claude/projects.
 	ClaudeProjectsDir string
 	DialContext       func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Bind receives the move service and store for the RPC handler; nil skips it.
+	Bind func(*sessionmove.Service, *movestore.Moves)
 }
 
 // WireSessionMove builds the adapters, registers the move routes (404 until both config-only
@@ -77,6 +79,9 @@ func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot)
 	if err != nil {
 		return nil, err
 	}
+	if b.Bind != nil {
+		b.Bind(svc, moves)
+	}
 	if svc.Enabled() {
 		if err := svc.Recover(ctx); err != nil {
 			log.Warn("session move recovery reported errors", "err", err)
@@ -84,6 +89,13 @@ func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot)
 	}
 	go runMoveReconciler(ctx, sessionmove.Reconciler{Svc: svc, Inv: host})
 	return svc, nil
+}
+
+// BindSessionMove attaches the move service to the SessionMoveService handler.
+func (s *Server) BindSessionMove(svc *sessionmove.Service, store *movestore.Moves) {
+	if s.moveRPC != nil {
+		s.moveRPC.Bind(svc, store)
+	}
 }
 
 func (b SessionMoveBoot) projectsDir() string {

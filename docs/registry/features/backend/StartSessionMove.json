@@ -1,0 +1,16 @@
+{
+  "id": "StartSessionMove",
+  "type": "backend",
+  "service": "SessionMoveService",
+  "method": "StartSessionMove",
+  "protoFile": "proto/session/v1/session_move.proto",
+  "markerFound": true,
+  "handlerFile": "server/services/sessionmoverpc/service.go",
+  "tested": true,
+  "testIds": [
+    "TestSessionMoveRPC_should_StartAndReportStatus_When_Enabled",
+    "TestSessionMoveRPC_should_StillReportTheMove_When_DrivingStoppedEarly",
+    "TestSessionMoveRPC_should_RefuseEverything_When_UnboundOrDisabled"
+  ],
+  "lastModified": "2026-12-12T10:55:11.112028436-08:00"
+}

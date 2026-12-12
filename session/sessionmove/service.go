@@ -26,7 +26,7 @@ type Service struct {
 	Store    Store
 	Session  SessionPort
 	Code     CodePort
-	Peers    PeerClient          // source side
+	Peers    PeerClient           // source side
 	Keys     movespec.KeyResolver // target side: resolves the grant signer
 	Flags    FlagReader
 
