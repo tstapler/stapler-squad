@@ -1,0 +1,110 @@
+package sessionmove
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/movespec"
+)
+
+// Finding kinds reported by Reconciler.Run.
+const (
+	FindingSelfFenced  = "self_fenced"
+	FindingOrphanSwept = "orphan_import_swept"
+	FindingMoveOverdue = "move_overdue"
+	FindingFault       = "reconcile_fault"
+)
+
+// Finding is one thing the reconciler did or saw. It carries ids only, never content.
+type Finding struct {
+	Kind    string
+	Session movespec.SessionUUID
+	MoveID  movespec.MoveID
+	Detail  string
+}
+
+// Inventory lists what runs on this host. Live is every session with a running or unarchived
+// local copy; ImportPending is every archived, unstarted session a move imported.
+type Inventory interface {
+	Live(ctx context.Context) ([]movespec.SessionUUID, error)
+	ImportPending(ctx context.Context) ([]movespec.SessionUUID, error)
+}
+
+// Reconciler is the orphan sweeper, the self-fence and the detective control in one pass. It
+// never touches a session that has a non-terminal move: the move engine owns that session.
+type Reconciler struct {
+	Svc *Service
+	Inv Inventory
+}
+
+// Run is safe to repeat. It returns what it fenced, swept or flagged; a per-session failure is
+// reported as a finding and does not stop the pass.
+func (r Reconciler) Run(ctx context.Context) ([]Finding, error) {
+	if !r.Svc.Enabled() {
+		return nil, nil
+	}
+	moves, err := r.Svc.Store.ListNonTerminalMoves(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list moves: %w", err)
+	}
+	busy := make(map[movespec.SessionUUID]bool, len(moves))
+	var out []Finding
+	now := r.Svc.now()
+	for _, m := range moves {
+		busy[m.SessionUUID] = true
+		if m.DeadlineAt != nil && now.After(*m.DeadlineAt) {
+			out = append(out, Finding{Kind: FindingMoveOverdue, Session: m.SessionUUID, MoveID: m.ID, Detail: m.Phase})
+		}
+	}
+	live, err := r.Inv.Live(ctx)
+	if err != nil {
+		return out, fmt.Errorf("list live sessions: %w", err)
+	}
+	for _, uuid := range live {
+		if busy[uuid] {
+			continue
+		}
+		out = append(out, r.selfFence(ctx, uuid)...)
+	}
+	pending, err := r.Inv.ImportPending(ctx)
+	if err != nil {
+		return out, fmt.Errorf("list imported sessions: %w", err)
+	}
+	for _, uuid := range pending {
+		if busy[uuid] {
+			continue
+		}
+		out = append(out, r.sweep(ctx, uuid)...)
+	}
+	return out, nil
+}
+
+// selfFence archives a live session whose durable ownership says another host runs it. A
+// session with no ownership row was never moved and is left alone.
+func (r Reconciler) selfFence(ctx context.Context, uuid movespec.SessionUUID) []Finding {
+	own, err := r.Svc.Store.GetOwnership(ctx, string(uuid))
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return []Finding{{Kind: FindingFault, Session: uuid, Detail: "read ownership: " + err.Error()}}
+	}
+	if own.State == movespec.OwnershipOwned && own.OwnerHostID == r.Svc.Self {
+		return nil
+	}
+	if err := r.Svc.Session.FenceLocal(ctx, uuid, r.Svc.now()); err != nil {
+		return []Finding{{Kind: FindingFault, Session: uuid, Detail: "fence: " + err.Error()}}
+	}
+	return []Finding{{Kind: FindingSelfFenced, Session: uuid, Detail: string(own.State)}}
+}
+
+// sweep deletes an imported session no move is working on. The ownership row stays: the epoch
+// fence must outlive the discarded import.
+func (r Reconciler) sweep(ctx context.Context, uuid movespec.SessionUUID) []Finding {
+	if err := r.Svc.Session.DeleteImported(ctx, uuid); err != nil {
+		return []Finding{{Kind: FindingFault, Session: uuid, Detail: "sweep: " + err.Error()}}
+	}
+	return []Finding{{Kind: FindingOrphanSwept, Session: uuid}}
+}
