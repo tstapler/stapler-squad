@@ -1950,10 +1950,8 @@ func (t *TmuxSession) Close() error {
 	// Our own kill: control mode ending with the session is not an exit to report.
 	t.intentionalStop.Store(true)
 
-	var errs []error
-
 	// Use centralized PTY + attach process cleanup
-	errs = append(errs, t.closePTYAndAttachCmd()...)
+	errs := t.closePTYAndAttachCmd()
 
 	errs = append(errs, t.killSessionIfPresent()...)
 

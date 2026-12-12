@@ -3,7 +3,9 @@ package remoteregistry
 import (
 	"bytes"
 	"log/slog"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,9 +58,27 @@ func TestRecordProbeCooldownRefusal_should_IncrementPerRemote(t *testing.T) {
 	assert.Equal(t, int64(0), MetricCount(MetricProbeCooldown, "stdio", "obs-other"))
 }
 
+// syncBuffer is a log sink the test can read while wrapper-reaper goroutines still write to it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // Not parallel: it swaps the process-wide slog default to capture lines.
 func TestCommandRemoteLogs_should_NeverContainSecretsOrTargets(t *testing.T) {
-	var buf bytes.Buffer
+	var buf syncBuffer
 	prev := log.SetSlogDefaultForTest(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { log.SetSlogDefaultForTest(prev) })
 	const secret = "s3cr3t-token-value"
@@ -79,7 +99,7 @@ func TestCommandRemoteLogs_should_NeverContainSecretsOrTargets(t *testing.T) {
 }
 
 func TestStdioProbeLog_should_NameFailedStepsOnly_When_ProbeFails(t *testing.T) {
-	var buf bytes.Buffer
+	var buf syncBuffer
 	prev := log.SetSlogDefaultForTest(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { log.SetSlogDefaultForTest(prev) })
 	h := newStdioHarness(t, startStdioSSHD(t, sshdOptions{}), "relay")
@@ -101,7 +121,7 @@ func TestStdioProbeLog_should_NameFailedStepsOnly_When_ProbeFails(t *testing.T) 
 
 // Not parallel: it swaps the process-wide slog default to capture lines.
 func TestStdioWrapper_should_LogStartAndExitWithoutSecrets_When_WrapperRuns(t *testing.T) {
-	var buf bytes.Buffer
+	var buf syncBuffer
 	prev := log.SetSlogDefaultForTest(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { log.SetSlogDefaultForTest(prev) })
 	h := newStdioHarness(t, startStdioSSHD(t, sshdOptions{}), "crash", "--token", "s3cr3t-argv-value")
@@ -115,7 +135,11 @@ func TestStdioWrapper_should_LogStartAndExitWithoutSecrets_When_WrapperRuns(t *t
 
 	_, err = tr.(Prober).Probe(ctxT(t), "/")
 	require.NoError(t, err)
-	<-exited
+	select {
+	case <-exited:
+	case <-time.After(30 * time.Second):
+		t.Fatal("wrapper never reported its exit")
+	}
 
 	out := buf.String()
 	assert.Contains(t, out, "remote wrapper started")
@@ -130,7 +154,7 @@ func TestStdioWrapper_should_LogStartAndExitWithoutSecrets_When_WrapperRuns(t *t
 }
 
 func TestWarnCommandRemotesFor_should_SkipKinds_When_NoFactoryIsRegistered(t *testing.T) {
-	var buf bytes.Buffer
+	var buf syncBuffer
 	prev := log.SetSlogDefaultForTest(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { log.SetSlogDefaultForTest(prev) })
 	cfg := &config.Config{Remotes: []config.RemoteConfig{{Name: "dev-1", Kind: "stdio", Command: []string{"/bin/wrapper"}}}}
