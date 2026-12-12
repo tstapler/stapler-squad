@@ -56,6 +56,9 @@ type BacklogLifecycleListener struct {
 	// escalate as one batch notification; see recordTriageParkAndMaybeEscalate.
 	triageParks parkBurstTracker
 
+	// parseErrorCapNotified dedupes the parse_error-cap notification per failing session ID.
+	parseErrorCapNotified sync.Map
+
 	// sessionCreatorMu guards sessionCreator for concurrent Set/get access, same
 	// pattern as autoReopener/notifier/prFixSpawner below. Needed because
 	// production wiring (server/dependencies.go) constructs this listener before
