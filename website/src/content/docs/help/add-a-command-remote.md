@@ -75,7 +75,26 @@ Choose the remote when creating a session. Worktree creation, tmux and the termi
 
 ## Recorded real run
 
-Not yet recorded. The owner's end-to-end run on a real workspace, including the wall time of session creation, is added here after Story 7.1.3.
+First run, 2026-12-10, against a running dev workspace through its cached wrapper binary: connection, trust, probe and remote session creation worked; streaming, close cleanup and approvals failed. The causes (the remote name was not persisted, the tmux, git, restore and cleanup paths only knew local paths, the approval hook required `socat`) were fixed.
+
+Re-run, 2026-12-11, on the fixed build against the same workspace (not restarted), on an isolated instance with `require_local_auth` on, the flag set in `config.json`, authentication `none`, and the remote added by editing `config.json`. The re-run found one more class of bug, which was fixed before the numbers below were taken: a new remote session went `ACTIVE` then `STOPPED` within seconds because the tmux reconcile, every `capture-pane` variant and the worktree health check still ran against this machine. All steps passed on the final build.
+
+| Step | Result |
+|---|---|
+| Test connection before trust | `wrapper_found` and `ssh_banner` pass; `host_key` fails and shows the fingerprint; the later steps are skipped (4.7 s) |
+| Trust, then Test connection | trusted by the fingerprint shown (RPC); all ten steps pass: `wrapper_found`, `ssh_banner`, `host_key`, `ssh_auth`, `command_ran`, `exit_roundtrip`, `tmux_git`, `base_path`, `shell_tools`, `approvals`; 8.6 s |
+| Create session | `CreateSession` returned `creating` in about 1.5 s; `ACTIVE` about 3 s after the call and stayed `ACTIVE` for a further 30 s of polling |
+| Remote worktree and tmux | the worktree, on a new branch, and the tmux session were created on the workspace under the base path |
+| Terminal stream | `StreamTerminal` over WebSocket streamed the remote prompt and echoed typed input (`echo RTMARK_$((6*7))_OK` printed `RTMARK_42_OK`) |
+| Approval round trip | with `socat` absent on the workspace the injected hook used its `nc -U` fallback: a rule allow (`echo ...`) returned `allow`, a rule deny (`git push --force`) returned `deny`, and a human decision (`terraform apply -auto-approve`) appeared in the pending list under the remote session and `ResolveApproval deny` reached the hook as `deny` with its message |
+| Restart of the local instance only | the session reloaded `ACTIVE` with its remote name, streamed again, stayed `ACTIVE` for 30 s, and the log shows no "tmux session missing", no "doesn't exist" and no local tmux session for it |
+| Close session | the call returned in 0.3 s; the remote worktree directory, the branch, the tmux session and a `sleep <marker>` started in the pane were all gone (read back over the wrapper) |
+| Orphan check (O) | a `sleep <marker>` started through an exec channel over the wrapper's stdio stream survived SIGTERM of the local wrapper (count 1 after 6 s and 26 s) and was removed by hand; session close kills the remote tmux session itself, which is what removed the pane's `sleep` (observed) |
+| Rollback | with the flag `false` and the instance restarted, the saved remote stayed listed, no wrapper process started, and Test connection returned `failed_precondition: ... ssh_command_remotes is off`; direct SSH remotes were not exercised (no direct host available) |
+
+Not measured: whether the host key survives a workspace restart (G4b), because the workspace was deliberately left running.
+
+Known gap: a remote session created without a `branch` (Directory mode) is refused with `path does not exist`, apparently because the instance-construction step stats the repository path on this machine (inferred from the error, not traced), and it leaves a tmux session on the remote host behind. Create remote sessions with a branch (a worktree session), or remove the leftover with `tmux kill-session`.
 
 ## Turn it off
 
