@@ -1540,6 +1540,14 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 	advertiser := hostclaim.NewHostAdvertiser(hostIdentity, hostRegistry, selfAddresses, hostclaim.DefaultHostAdvertisementInterval)
 	serverauth.RegisterHostAdvertisementRoute(mux, hostIdentity, hostRegistry, advertiser, selfAddresses)
 	wirePeerPairing(mux, advertiser, configDir, hostIdentity, hostRegistry, tlsPin)
+	if storage != nil && sessionSvc != nil {
+		// The routes answer 404 until the config-only session_move and peer_write_channel flags are on.
+		if _, err := server.WireSessionMove(ctx, mux, server.SessionMoveBoot{
+			ConfigDir: configDir, Identity: hostIdentity, Registry: hostRegistry, Storage: storage, Sessions: sessionSvc,
+		}); err != nil {
+			log.Warn("failed to wire session move", "err", err)
+		}
+	}
 	go advertiser.Run(ctx)
 	if enableFederationFlag {
 		startSessionFederation(ctx, mux, hostIdentity, hostRegistry, sessionSvc)
