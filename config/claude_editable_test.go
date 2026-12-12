@@ -134,7 +134,13 @@ func TestClaudeConfigManager_ShouldReadThroughLinksOnlyWhereItWritesThroughThem(
 			t.Fatal(err)
 		}
 	}
-	link("env.md", "/proc/self/environ")
+	// A dangling link reads as "not found", not "invalid", so the process-file target must exist:
+	// /proc/self/environ on Linux, a device file elsewhere (macOS has no /proc).
+	processFile := "/proc/self/environ"
+	if _, err := os.Stat(processFile); err != nil {
+		processFile = "/dev/null"
+	}
+	link("env.md", processFile)
 	link("passwd.md", "/etc/passwd")
 	link("state.md", write(filepath.Join(home, ".stapler-squad", "config.json")))
 	link("other.md", write(filepath.Join(home, "other.txt")))

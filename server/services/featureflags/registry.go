@@ -20,6 +20,9 @@ type Spec struct {
 	Default bool
 	// Scopes lists the per-scope overrides the flag accepts (nil: global only).
 	Scopes []string
+	// ConfigOnly marks a flag that is read from the config file alone: UpdateFeatureFlag refuses it, so no
+	// listener caller (UI, agent or script) can flip it.
+	ConfigOnly bool
 }
 
 // Registry is an immutable, ordered set of Specs. Safe for concurrent use.

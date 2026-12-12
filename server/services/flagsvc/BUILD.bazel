@@ -49,6 +49,7 @@ go_test(
     srcs = [
         "branches_test.go",
         "feature_flag_results_panels_test.go",
+        "feature_flag_specs_test.go",
         "feature_flags_attention_test.go",
         "feature_flags_matrix_test.go",
         "feature_flags_reader_injected_registry_test.go",

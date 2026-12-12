@@ -22,8 +22,12 @@ import (
 // Authentication is handled by the server middleware chain — local HTTP has
 // no auth, remote HTTPS requires WebAuthn.
 type LocalFileService struct {
-	policy fsops.BrowsePolicy
+	policy      fsops.BrowsePolicy
+	prewarmDone chan struct{}
 }
+
+// WaitPrewarm blocks until the start-up prewarm has returned, so a shutdown can join it.
+func (s *LocalFileService) WaitPrewarm() { <-s.prewarmDone }
 
 // NewLocalFileService creates a LocalFileService; the zero policy allows the home directory only.
 func NewLocalFileService(policy fsops.BrowsePolicy) *LocalFileService {
@@ -33,8 +37,12 @@ func NewLocalFileService(policy fsops.BrowsePolicy) *LocalFileService {
 // newLocalFileService starts prewarm in the background, so that the first request finds the
 // credential directories being read.
 func newLocalFileService(policy fsops.BrowsePolicy, prewarm func()) *LocalFileService {
-	go prewarm()
-	return &LocalFileService{policy: policy}
+	s := &LocalFileService{policy: policy, prewarmDone: make(chan struct{})}
+	go func() {
+		defer close(s.prewarmDone)
+		prewarm()
+	}()
+	return s
 }
 
 type localFileEntry struct {

@@ -431,6 +431,10 @@ func (f *FeatureFlagService) UpdateFeatureFlag(
 		return nil, connect.NewError(connect.CodeInvalidArgument,
 			fmt.Errorf("unknown feature flag %q: valid flags are %v", name, f.Registry().Names()))
 	}
+	if spec.ConfigOnly {
+		return nil, connect.NewError(connect.CodePermissionDenied,
+			fmt.Errorf("feature flag %q is read from the config file only: set it in config.json", name))
+	}
 	op, err := parseFlagOp(req.Msg, scopes, f.Registry())
 	if err != nil {
 		return nil, err
