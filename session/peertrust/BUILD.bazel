@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "fingerprint.go",
         "gate.go",
+        "pairing.go",
         "store.go",
         "types.go",
     ],
@@ -28,6 +29,7 @@ go_test(
     srcs = [
         "fingerprint_test.go",
         "gate_test.go",
+        "pairing_test.go",
         "store_test.go",
     ],
     embed = [":peertrust"],

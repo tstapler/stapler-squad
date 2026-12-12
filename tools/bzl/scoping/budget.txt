@@ -201,4 +201,4 @@ server/mcp/mcpkit files=9 loc=813 imports=10
 server/mcp/backlogtools files=11 loc=5705 imports=17
 server/mcp/internal/mcptest files=2 loc=548 imports=7
 session/movestore files=7 loc=478 imports=7
-session/peertrust files=5 loc=472 imports=2
+session/peertrust files=6 loc=731 imports=2
