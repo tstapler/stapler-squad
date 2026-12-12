@@ -11,6 +11,7 @@ go_library(
         "phase.go",
         "program_kind.go",
         "projection.go",
+        "records.go",
         "transition.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/session/domain/movespec",

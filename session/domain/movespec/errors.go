@@ -27,4 +27,9 @@ var (
 	ErrGrantNotYetValid = errors.New("movespec: grant not yet valid")
 	ErrNoToken          = errors.New("movespec: no activation token")
 	ErrUnknownSigner    = errors.New("movespec: unknown grant signer")
+
+	ErrMoveInProgress   = errors.New("movespec: a move is already in progress for this session")
+	ErrEpochNotMonotone = errors.New("movespec: epoch is not greater than the recorded epoch")
+	ErrStalePhase       = errors.New("movespec: move is not in the expected phase")
+	ErrStepConflict     = errors.New("movespec: step already recorded with a different request")
 )

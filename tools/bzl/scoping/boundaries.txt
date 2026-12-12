@@ -258,3 +258,5 @@ session/movetranscript !server
 session/movetranscript !github
 session/movegit !server
 session/movegit !github
+session/movestore !server
+session/movestore !github

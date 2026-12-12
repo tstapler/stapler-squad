@@ -361,6 +361,18 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain/movespec$
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/git/backend$
+        # session/movestore persists move state, the ownership fence and the step ledger; the hub
+        # archive write arrives through Ports, so it never imports instancestore, session or server.
+        isolate_movestore:
+          list-mode: strict
+          files:
+            - "**/session/movestore/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/movespec$
+            - github.com/tstapler/stapler-squad/session/ent
         isolate_canonical:
           list-mode: strict
           files:
