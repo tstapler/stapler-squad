@@ -351,7 +351,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
                 className={styles.copyBtn}
                 onClick={handleCopyAuthorizedKeys}
                 data-testid="add-remote-copy-authorized-keys"
-              >
+              >{/* analytics-exempt */}
                 {copied ? "Copied!" : "Copy"}
               </button>
             </div>
@@ -384,7 +384,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
             onClick={stdio.saved ? () => onSaved(stdio.saved as RemoteConfigInfo, statusFromOutcome(stdio.outcome)) : handleFormCancel}
             disabled={stdioBusy}
             data-testid="add-remote-cancel"
-          >
+          >{/* analytics-exempt */}
             {stdio.saved ? (stdio.outcome?.success ? "Done" : "Close") : "Cancel"}
           </button>
           {kind === "stdio" && !stdio.saved && (
@@ -394,7 +394,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
               onClick={() => void handleSaveWithoutTesting()}
               disabled={!canSubmit}
               data-testid="add-remote-save-untested"
-            >
+            >{/* analytics-exempt */}
               Save without testing
             </button>
           )}

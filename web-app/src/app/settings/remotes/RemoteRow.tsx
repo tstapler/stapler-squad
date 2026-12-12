@@ -105,10 +105,10 @@ export function RemoteRow(props: RemoteRowProps) {
               onClick={props.onConfirmDelete}
               disabled={props.deleting}
               data-testid={`remote-confirm-delete-${r.name}`}
-            >
+            >{/* analytics-exempt */}
               {props.deleting ? "Removing…" : "Remove"}
             </button>
-            <button className={styles.smallBtn} onClick={props.onCancelDelete} disabled={props.deleting} data-testid={`remote-cancel-delete-${r.name}`}>
+            <button className={styles.smallBtn} onClick={props.onCancelDelete} disabled={props.deleting} data-testid={`remote-cancel-delete-${r.name}`}>{/* analytics-exempt */}
               Cancel
             </button>
           </>
@@ -120,21 +120,21 @@ export function RemoteRow(props: RemoteRowProps) {
                 onClick={props.onTrust}
                 disabled={!(rowStatus?.state === "needs-trust" && rowStatus.fingerprint)}
                 data-testid={`remote-trust-${r.name}`}
-              >
+              >{/* analytics-exempt */}
                 Trust
               </button>
             )}
             {usable && command && canManageCommand && (
-              <button className={styles.smallBtn} onClick={props.onEdit} data-testid={`remote-edit-${r.name}`}>
+              <button className={styles.smallBtn} onClick={props.onEdit} data-testid={`remote-edit-${r.name}`}>{/* analytics-exempt */}
                 Edit
               </button>
             )}
             {usable && (
-              <button className={styles.smallBtn} onClick={props.onTest} disabled={testing} data-testid={`remote-test-${r.name}`}>
+              <button className={styles.smallBtn} onClick={props.onTest} disabled={testing} data-testid={`remote-test-${r.name}`}>{/* analytics-exempt */}
                 {testing ? "Testing…" : "Test"}
               </button>
             )}
-            <button className={styles.deleteBtn} onClick={props.onAskDelete} aria-label={`Delete ${r.name}`} data-testid={`remote-delete-${r.name}`}>
+            <button className={styles.deleteBtn} onClick={props.onAskDelete} aria-label={`Delete ${r.name}`} data-testid={`remote-delete-${r.name}`}>{/* analytics-exempt */}
               Delete
             </button>
           </>

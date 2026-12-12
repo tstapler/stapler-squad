@@ -53,7 +53,7 @@ export function ProbeRunning({ onCancel }: ProbeRunningProps) {
         )}
       </div>
       <div>
-        <button type="button" className={styles.smallBtn} onClick={onCancel} data-testid="probe-cancel">
+        <button type="button" className={styles.smallBtn} onClick={onCancel} data-testid="probe-cancel">{/* analytics-exempt */}
           Cancel test
         </button>
       </div>

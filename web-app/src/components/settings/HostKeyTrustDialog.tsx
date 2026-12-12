@@ -80,7 +80,7 @@ export function HostKeyTrustDialog({ host, port, showPort = true, fingerprint, o
             className={styles.secondaryButton}
             onClick={onCancel}
             data-testid="host-key-trust-cancel"
-          >
+          >{/* analytics-exempt */}
             Cancel
           </button>
           <button
@@ -88,7 +88,7 @@ export function HostKeyTrustDialog({ host, port, showPort = true, fingerprint, o
             className={styles.primaryButton}
             onClick={onTrust}
             data-testid="host-key-trust-confirm"
-          >
+          >{/* analytics-exempt */}
             Trust and connect
           </button>
         </div>

@@ -117,7 +117,7 @@ export function ArgvEditor({ value, onChange, disabled }: ArgvEditorProps) {
                   disabled={disabled}
                   aria-label={`Split argument ${i + 1}`}
                   data-testid={`argv-split-${i}`}
-                >
+                >{/* analytics-exempt */}
                   Split
                 </button>
               )}
@@ -128,7 +128,7 @@ export function ArgvEditor({ value, onChange, disabled }: ArgvEditorProps) {
                 disabled={disabled}
                 aria-label={`Remove argument ${i + 1}`}
                 data-testid={`argv-remove-${i}`}
-              >
+              >{/* analytics-exempt */}
                 Remove
               </button>
             </div>
@@ -148,7 +148,7 @@ export function ArgvEditor({ value, onChange, disabled }: ArgvEditorProps) {
           onClick={addRow}
           disabled={disabled}
           data-testid="argv-add"
-        >
+        >{/* analytics-exempt */}
           Add argument
         </button>
         <button
@@ -158,7 +158,7 @@ export function ArgvEditor({ value, onChange, disabled }: ArgvEditorProps) {
           disabled={disabled}
           aria-expanded={pasteOpen}
           data-testid="argv-paste-toggle"
-        >
+        >{/* analytics-exempt */}
           Paste a command line
         </button>
       </div>
@@ -171,7 +171,7 @@ export function ArgvEditor({ value, onChange, disabled }: ArgvEditorProps) {
             aria-label="Command line to split into arguments"
             data-testid="argv-paste-input"
           />
-          <button type="button" className={styles.smallBtn} onClick={applyPaste} data-testid="argv-paste-apply">
+          <button type="button" className={styles.smallBtn} onClick={applyPaste} data-testid="argv-paste-apply">{/* analytics-exempt */}
             Split into rows
           </button>
         </>

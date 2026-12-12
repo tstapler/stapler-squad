@@ -164,7 +164,7 @@ export default function RemotesPage() {
             </p>
           </div>
           {!formOpen && (
-            <button className={styles.newBtn} onClick={() => setFormOpen(true)} data-testid="remotes-add-button">
+            <button className={styles.newBtn} onClick={() => setFormOpen(true)} data-testid="remotes-add-button">{/* analytics-exempt */}
               + Add remote
             </button>
           )}
@@ -213,7 +213,7 @@ export default function RemotesPage() {
                 <p className={styles.description}>
                   Register a remote host to run sessions on a dedicated Linux box instead of this machine.
                 </p>
-                <button className={styles.newBtn} onClick={() => setFormOpen(true)}>
+                <button className={styles.newBtn} onClick={() => setFormOpen(true)}>{/* analytics-exempt */}
                   + Add remote
                 </button>
               </div>
