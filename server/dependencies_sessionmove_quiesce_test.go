@@ -1,0 +1,122 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/session/domain/movespec"
+	"github.com/tstapler/stapler-squad/session/movegit"
+	"github.com/tstapler/stapler-squad/session/sessionmove"
+)
+
+type fakePane struct {
+	calls      []string
+	alive      bool
+	stopErr    error
+	restartErr error
+}
+
+func (p *fakePane) Interrupt(context.Context, movespec.SessionUUID) error {
+	p.calls = append(p.calls, "interrupt")
+	return errors.New("ignored")
+}
+func (p *fakePane) Stop(context.Context, movespec.SessionUUID) error {
+	p.calls = append(p.calls, "stop")
+	return p.stopErr
+}
+func (p *fakePane) Restart(context.Context, movespec.SessionUUID) error {
+	p.calls = append(p.calls, "restart")
+	return p.restartErr
+}
+func (p *fakePane) Alive(context.Context, movespec.SessionUUID) (bool, error) {
+	p.calls = append(p.calls, "alive")
+	return p.alive, nil
+}
+func (p *fakePane) Busy(movespec.SessionUUID) (bool, []string) { return true, []string{"a"} }
+
+type fakeCommitter struct {
+	called  *[]string
+	in      movegit.CommitInput
+	res     movegit.CommitResult
+	err     error
+	invoked bool
+}
+
+func (c *fakeCommitter) CommitDirty(_ context.Context, in movegit.CommitInput) (movegit.CommitResult, error) {
+	c.invoked, c.in = true, in
+	if c.called != nil {
+		*c.called = append(*c.called, "commit")
+	}
+	return c.res, c.err
+}
+
+func newQuiescer(p *fakePane, c *fakeCommitter) liveMoveQuiescer {
+	return liveMoveQuiescer{
+		Pane: p, Committer: c,
+		Dir:          func(movespec.SessionUUID) (string, bool) { return "/wt", true },
+		Transcript:   func(movespec.SessionUUID) string { return "/t.jsonl" },
+		AllowSecrets: func(movespec.SessionUUID) bool { return false },
+	}
+}
+
+func TestLiveMoveQuiescer_should_StopVerifyThenCommit_When_Interrupting(t *testing.T) {
+	t.Parallel()
+	p, c := &fakePane{}, &fakeCommitter{res: movegit.CommitResult{Tip: "tip1", Committed: true}}
+	c.called = &p.calls
+	res, err := newQuiescer(p, c).Quiesce(context.Background(), "u", true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"interrupt", "stop", "alive", "commit"}, p.calls, "the commit must follow the dead-pane proof")
+	assert.Equal(t, sessionmove.QuiesceResult{TipSHA: "tip1", TranscriptPath: "/t.jsonl", PaneDeadVerified: true}, res)
+	assert.Equal(t, "/wt", c.in.Dir)
+}
+
+func TestLiveMoveQuiescer_should_SkipInterrupt_When_NotRequested(t *testing.T) {
+	t.Parallel()
+	p, c := &fakePane{}, &fakeCommitter{}
+	_, err := newQuiescer(p, c).Quiesce(context.Background(), "u", false)
+	require.NoError(t, err)
+	assert.NotContains(t, p.calls, "interrupt")
+}
+
+func TestLiveMoveQuiescer_should_NotCommit_When_PaneStillAlive(t *testing.T) {
+	t.Parallel()
+	p, c := &fakePane{alive: true}, &fakeCommitter{}
+	_, err := newQuiescer(p, c).Quiesce(context.Background(), "u", false)
+	assert.ErrorIs(t, err, sessionmove.ErrPaneAlive)
+	assert.False(t, c.invoked)
+}
+
+func TestLiveMoveQuiescer_should_NotCommit_When_StopFails(t *testing.T) {
+	t.Parallel()
+	p, c := &fakePane{stopErr: errors.New("x")}, &fakeCommitter{}
+	_, err := newQuiescer(p, c).Quiesce(context.Background(), "u", false)
+	assert.Error(t, err)
+	assert.False(t, c.invoked)
+}
+
+func TestLiveMoveQuiescer_should_SurfaceSecretRefusal_When_CommitBlocked(t *testing.T) {
+	t.Parallel()
+	p, c := &fakePane{}, &fakeCommitter{err: movegit.ErrSecretInCommitSet}
+	_, err := newQuiescer(p, c).Quiesce(context.Background(), "u", false)
+	assert.ErrorIs(t, err, movegit.ErrSecretInCommitSet)
+}
+
+func TestLiveMoveQuiescer_should_PassSecretOverride_When_Allowed(t *testing.T) {
+	t.Parallel()
+	p, c := &fakePane{}, &fakeCommitter{}
+	q := newQuiescer(p, c)
+	q.AllowSecrets = func(movespec.SessionUUID) bool { return true }
+	_, err := q.Quiesce(context.Background(), "u", false)
+	require.NoError(t, err)
+	assert.True(t, c.in.AllowSecrets)
+}
+
+func TestLiveMoveQuiescer_should_RestartPane_When_Resumed(t *testing.T) {
+	t.Parallel()
+	p := &fakePane{}
+	require.NoError(t, newQuiescer(p, &fakeCommitter{}).Resume(context.Background(), "u"))
+	assert.Equal(t, []string{"restart"}, p.calls)
+}
