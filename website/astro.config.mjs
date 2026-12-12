@@ -65,6 +65,7 @@ export default defineConfig({
 					// guides, which belong in the groups above, not here.
 					label: 'Troubleshooting',
 					items: [
+						{ slug: 'help/add-a-command-remote' },
 						{ slug: 'help/add-user-themes' },
 						{ slug: 'help/debug-with-logs' },
 						{ slug: 'help/dispatch-work-to-google-jules' },
