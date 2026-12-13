@@ -124,8 +124,8 @@ describe("e2e-confirm merge through the comparator", () => {
   });
 });
 
-// Why one failing Bun run of a baseline 'flaky' test does not block in CI: the confirmation rerun decides
-// (unless there are more than MAX_CONFIRM_TESTS candidates).
+// Where CI runs the confirmation rerun (main only, see build.yml), one failing Bun run of a baseline
+// 'flaky' test blocks only if the rerun does not clear it, or there are over MAX_CONFIRM_TESTS candidates.
 describe("e2e-confirm and baseline 'flaky' tests", () => {
   const failOnce = () => {
     const input = { baseline: { specs: [{ spec: FILE, project: "chromium", title: "t", class: "flaky" as const }] }, expectedDiff: { entries: [] }, nextReport: null };
