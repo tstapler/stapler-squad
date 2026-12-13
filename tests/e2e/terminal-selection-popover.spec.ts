@@ -51,8 +51,9 @@ async function showOnlyUrl(term: TerminalPage) {
 const clearClipboard = (page: Page) => page.evaluate(() => navigator.clipboard.writeText(''));
 
 /**
- * Drags from the bottom-right of the grid up to its top-left, selecting every visible row like a user would.
- * It starts at the bottom so the pointerdown misses the connection toolbar that overlays the grid's top edge.
+ * Drags from near the bottom-right of the grid up to its top-left, selecting every row with text like a user would.
+ * It starts low to miss the connection toolbar over the grid's top edge, but 48px above the bottom edge to
+ * miss the floating "Keyboard shortcuts (?)" button over its bottom-right corner; the rows below are empty.
  */
 async function selectVisibleText(page: Page, term: TerminalPage, renderer: RendererKind) {
   if (renderer === 'xterm') {
@@ -65,7 +66,7 @@ async function selectVisibleText(page: Page, term: TerminalPage, renderer: Rende
   }
   const box = await term.surface().locator('canvas, .xterm-screen').first().boundingBox();
   if (!box) throw new Error('terminal grid has no bounding box');
-  await page.mouse.move(box.x + box.width - 2, box.y + box.height - 2);
+  await page.mouse.move(box.x + box.width - 2, box.y + box.height - 48);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
   await page.mouse.move(box.x + 1, box.y + 1, { steps: 8 });
