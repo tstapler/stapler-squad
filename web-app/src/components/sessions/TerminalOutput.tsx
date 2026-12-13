@@ -368,8 +368,10 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     }
   }, [toolbarExpanded, compactToolbar, paneIsNarrow]);
 
-  // With no stored choice the key row follows pane compactness in both directions.
-  const isKeyboardVisible = keyboardChoice ?? !compactToolbar;
+  // With no stored choice the key row is for touch input: a mouse hides it (it is a soft-keyboard aid),
+  // the Touch override shows it, and a narrow or compact pane follows compactness in both directions.
+  const keyRowDefault = inputModeOverride === 'touch' || !(compactToolbar || hasFinePointer);
+  const isKeyboardVisible = keyboardChoice ?? keyRowDefault;
   const toggleMobileKeyboard = useCallback(() => {
     const next = !isKeyboardVisible;
     setKeyboardChoice(next);
