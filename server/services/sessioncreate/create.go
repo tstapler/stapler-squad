@@ -459,11 +459,20 @@ func (h *Handler) CreateSession(
 	// placeholder "unknown" branch for a path that isn't meaningfully a
 	// worktree -- the exact design smell pre-ship review flagged for
 	// Directory, which NewProject would otherwise reintroduce.
-	executionTarget, existingWorktreeOverride, remoteCreationWarning, sessionType, branch, err := h.setupRemoteSessionTarget(
+	executionTarget, existingWorktreeOverride, remoteCreationWarning, sessionType, branch, createdRemoteTmux, err := h.setupRemoteSessionTarget(
 		ctx, req.Msg, cfg, resolvedRemote, remoteRequested, sessionType, resolvedPath, branch, program)
 	if err != nil {
 		return nil, err
 	}
+	// A remote tmux session this request created has no instance to own it yet: if the create
+	// fails before the instance does, take it down rather than leave it on the host. A session
+	// that already existed is not ours to kill.
+	instanceOwnsRemote := false
+	defer func() {
+		if createdRemoteTmux && !instanceOwnsRemote {
+			h.rollbackRemoteTmux(executionTarget, req.Msg.Title, program)
+		}
+	}()
 
 	// Build instance options
 	instanceOpts := instancepkg.InstanceOptions{
@@ -556,6 +565,8 @@ func (h *Handler) CreateSession(
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
 	}
+
+	instanceOwnsRemote = true // its teardown (and the creation pipeline's failure path) owns the remote session now
 
 	// Index before the async start below so the first hook resolves.
 	h.d.IndexForDelivery(instance)

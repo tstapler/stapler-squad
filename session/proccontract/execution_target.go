@@ -9,7 +9,6 @@ package proccontract
 
 import (
 	"github.com/tstapler/stapler-squad/session/git/backend"
-	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -84,8 +83,8 @@ type RemoteTarget struct {
 	IdentityRef string
 }
 
-// RemoteExecutionTarget pairs a resolved RemoteTarget with the *sshtransport.SSHRunner
-// already dialed to it. Fields are unexported and only settable via
+// RemoteExecutionTarget pairs a resolved RemoteTarget with the tmux.CommandRunner and
+// tmux.RemotePtyFactory already dialed to it. Fields are unexported and only settable via
 // NewRemoteExecutionTarget so this value can never exist half-built (a
 // Target with no matching Runner, or vice versa) -- the single-step
 // atomicity architecture-review.md Blocker 1 calls for. This is a
@@ -97,28 +96,34 @@ type RemoteTarget struct {
 // this type exists to rule out.
 type RemoteExecutionTarget struct {
 	target RemoteTarget
-	runner *sshtransport.SSHRunner
+	runner tmux.CommandRunner
+	ptys   tmux.RemotePtyFactory
 }
 
 // NewRemoteExecutionTarget constructs a RemoteExecutionTarget from a resolved
-// target and its already-dialed runner in one atomic step. runner must not be
-// nil -- enforced here, not just documented, since a nil runner would let
+// target and its already-dialed runner and PTY factory in one atomic step.
+// runner and ptys must not be nil -- enforced here, not just documented, since a nil runner would let
 // IsRemote() report true while Runner() silently returns a nil
 // tmux.CommandRunner, exactly the half-built state this type exists to make
 // unrepresentable.
-func NewRemoteExecutionTarget(target RemoteTarget, runner *sshtransport.SSHRunner) RemoteExecutionTarget {
+func NewRemoteExecutionTarget(target RemoteTarget, runner tmux.CommandRunner, ptys tmux.RemotePtyFactory) RemoteExecutionTarget {
 	if runner == nil {
 		panic("session: NewRemoteExecutionTarget called with a nil runner")
 	}
-	return RemoteExecutionTarget{target: target, runner: runner}
+	if ptys == nil {
+		panic("session: NewRemoteExecutionTarget called with a nil PTY factory")
+	}
+	return RemoteExecutionTarget{target: target, runner: runner, ptys: ptys}
 }
 
 // IsRemote implements ExecutionTarget. Always true.
 func (t RemoteExecutionTarget) IsRemote() bool { return true }
 
-// Runner implements ExecutionTarget, returning the dialed *sshtransport.SSHRunner
-// (which itself implements tmux.CommandRunner).
+// Runner implements ExecutionTarget, returning the dialed runner.
 func (t RemoteExecutionTarget) Runner() tmux.CommandRunner { return t.runner }
+
+// PtyFactory returns the factory that opens raw PTY attaches over this target's transport.
+func (t RemoteExecutionTarget) PtyFactory() tmux.RemotePtyFactory { return t.ptys }
 
 // Target returns the resolved RemoteTarget this execution target was built
 // from (name/host/base path -- see RemoteTarget's doc comment).

@@ -106,3 +106,22 @@ func TestFormatMsgAndArgs_should_HandleEmptyAndFormatted(t *testing.T) {
 		t.Errorf("formatMsgAndArgs with format args = %q", got)
 	}
 }
+
+func TestPollWithin_should_CountEvaluationsNotTime_When_EachEvaluationIsSlow(t *testing.T) {
+	var calls int
+	ok, polls := pollWithin(func() bool {
+		calls++
+		time.Sleep(20 * time.Millisecond) //nolint:notimesleeptest the slow evaluation is the property under test; far past the 1ms tick: a time bound would have expired
+		return calls == 3
+	}, 5, time.Millisecond)
+	if !ok || polls != 3 {
+		t.Fatalf("got ok=%v polls=%d, want true after 3 polls", ok, polls)
+	}
+}
+
+func TestPollWithin_should_GiveUpAfterMaxPolls_When_ConditionNeverHolds(t *testing.T) {
+	ok, polls := pollWithin(func() bool { return false }, 4, time.Millisecond)
+	if ok || polls != 4 {
+		t.Fatalf("got ok=%v polls=%d, want false after exactly 4 polls", ok, polls)
+	}
+}

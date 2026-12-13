@@ -223,6 +223,11 @@ type InstanceData struct {
 	// Empty otherwise. Set by SessionHealthChecker (session/autonomous/health.go).
 	ExitReason string `json:"exit_reason,omitempty"`
 
+	// RemoteName is the saved remote this session's tmux and worktree live on. Empty for a local
+	// session. A restart rebuilds the ExecutionTarget from it; without it the record reloads as a
+	// local session and every liveness, restore and cleanup step runs on this machine.
+	RemoteName string `json:"remote_name,omitempty"`
+
 	// WorkflowID is the UUID of the Workflow that spawned this session.
 	// Empty for manually-created sessions.
 	WorkflowID string `json:"workflow_id,omitempty"`

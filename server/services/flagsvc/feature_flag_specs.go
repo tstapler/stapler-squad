@@ -306,6 +306,16 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Default:     config.WorkflowEngineEnforceSystemDefault,
 	},
 	{
+		Name:        featureflags.SSHCommandRemotesFlagName,
+		Description: "SSH command remotes: allow saved remotes of kind command and stdio, whose operator-supplied command runs on this host on every probe and session start. Off keeps saved remotes listed but refuses to connect through them. Config file only: set it in config.json, it cannot be changed from the UI. Default: off.",
+		ConfigOnly:  true,
+	},
+	{
+		Name:        featureflags.SSHConfigRemotesFlagName,
+		Description: "SSH config remotes: allow saved remotes of kind sshconfig, resolved through the local ssh client configuration (ssh -G). Off keeps saved remotes listed but refuses to connect through them. Config file only: set it in config.json, it cannot be changed from the UI. Default: off.",
+		ConfigOnly:  true,
+	},
+	{
 		Name:        FilesEditingFlagName,
 		Description: "Files editing: allow saving edits from the Files tab (WriteFile). Enforced server-side; hidden-session and archived-session guards still apply. Applies at once; global only. Default: off.",
 	},

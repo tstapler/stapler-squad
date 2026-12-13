@@ -25,11 +25,12 @@ export class TestSSHD {
     this.binPath = binPath || process.env.TEST_SSHD_BINARY || path.join(__dirname, '../.bin/e2e-sshd');
   }
 
-  async start(): Promise<void> {
+  /** allowNoneAuth: accept SSH "none" authentication, as a command remote's wrapper offers no credentials. */
+  async start(options: { allowNoneAuth?: boolean } = {}): Promise<void> {
     await this.ensureBinary();
     this.basePath = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ssq-e2e-sshd-basepath-'));
 
-    this.process = spawn(this.binPath, ['-port', '0'], {
+    this.process = spawn(this.binPath, ['-port', '0', ...(options.allowNoneAuth ? ['-allow-none-auth'] : [])], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 

@@ -155,6 +155,16 @@ func TestConvertEventToProto_RemoteHealthChanged(t *testing.T) {
 	}
 }
 
+// A remote that needs trust must reach the wire as its own state, not UNSPECIFIED (which the UI
+// renders as nothing at all).
+func TestRemoteConnectionStateToProto_should_MapNeedsTrust(t *testing.T) {
+	t.Parallel()
+	got := remoteConnectionStateToProto(sshremote.RemoteConnectionStateNeedsTrust)
+	if got != sessionv1.RemoteConnectionState_REMOTE_CONNECTION_STATE_NEEDS_TRUST {
+		t.Errorf("state = %v, want NEEDS_TRUST", got)
+	}
+}
+
 // TestConvertEventToProto_RemoteHealthChanged_NilPayload verifies a nil
 // RemoteHealthPayload doesn't panic and leaves the oneof unset rather than
 // sending a RemoteHealthChangedEvent with zero-value fields indistinguishable

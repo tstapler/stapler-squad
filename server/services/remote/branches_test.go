@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 )
@@ -29,20 +30,6 @@ func TestSplitHostPort_PortRangeEdges(t *testing.T) {
 	h, p = splitHostPort("h:65536")
 	require.Equal(t, "h:65536", h)
 	require.Zero(t, p)
-}
-
-func TestRemoteAddr(t *testing.T) {
-	t.Parallel()
-	cases := map[string]string{
-		"example.com":      "example.com:22",
-		"example.com:2222": "example.com:2222",
-		"10.0.0.5":         "10.0.0.5:22",
-		"[::1]:2200":       "[::1]:2200",
-		"::1":              "[::1]:22",
-	}
-	for in, want := range cases {
-		require.Equal(t, want, RemoteAddr(in), in)
-	}
 }
 
 func requireConnectCode(t *testing.T, err error, code connect.Code) {
@@ -141,9 +128,10 @@ func (noopPublisher) PublishRemoteHealthChanged(string, sshremote.RemoteConnecti
 func TestBuildRemoteHealthProber_BuildsProberForRemote(t *testing.T) {
 	_, knownHosts, keyStore := newTestRemoteService(t, &config.Config{})
 	keyring.MockInit()
-	prober, err := BuildRemoteHealthProber(context.Background(),
-		&config.RemoteConfig{Name: "r", Host: "127.0.0.1", User: "u", IdentityRef: "r"},
-		sshtransport.NewSSHClientPool(), knownHosts, keyStore, noopPublisher{})
+	reg := remoteregistry.NewRegistry(remoteregistry.WithSSHPool(sshtransport.NewSSHClientPool()))
+	require.NoError(t, remoteregistry.RegisterBuiltinFactories(reg, remoteregistry.BuiltinDeps{Stores: func() (*sshremote.KeyStore, *sshremote.KnownHostsStore) { return keyStore, knownHosts }}))
+	prober, err := BuildRemoteHealthProber(reg,
+		&config.RemoteConfig{Name: "r", Host: "127.0.0.1", User: "u", IdentityRef: "r"}, noopPublisher{}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, prober)
 }

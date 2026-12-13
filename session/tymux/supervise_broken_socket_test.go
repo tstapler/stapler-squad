@@ -64,7 +64,6 @@ func TestEnsureDaemonRunning_DeadDaemonWithBrokenSocketPath_Spawns(t *testing.T)
 	} {
 		t.Run(name, func(t *testing.T) {
 			withFastRetryBounds(t, 5, time.Millisecond, 4*time.Millisecond)
-			shrinkProbeTimeouts(t)
 			var spawned atomic.Bool
 			defer stubCheckDaemonHealthy(func(context.Context, DaemonConfig) bool { return spawned.Load() })()
 			defer stubStartDaemonAttempt(func(DaemonConfig) (*os.Process, error) { spawned.Store(true); return &os.Process{}, nil })()
@@ -82,7 +81,6 @@ func TestEnsureDaemonRunning_SocketPermissionDenied_StillVetoesSpawn(t *testing.
 	for name, errno := range map[string]syscall.Errno{"EACCES": syscall.EACCES, "EPERM": syscall.EPERM} {
 		t.Run(name, func(t *testing.T) {
 			withFastRetryBounds(t, 2, time.Millisecond, 2*time.Millisecond)
-			shrinkProbeTimeouts(t)
 			stubUnixDial(t, dialErr(errno))
 			defer stubCheckDaemonHealthy(func(context.Context, DaemonConfig) bool { return false })()
 			stop, spawn := neverCalled(t)

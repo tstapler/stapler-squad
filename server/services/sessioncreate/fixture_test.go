@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/backlog"
@@ -92,7 +93,6 @@ func newFixture(t *testing.T) *fixture {
 
 		DriverClient:      func() autonomous.HeadlessPoolClient { return nil },
 		Autonomy:          func() *autonomysvc.AutonomousOrchestrationService { return nil },
-		SSHClientPool:     sshtransport.NewSSHClientPool,
 		GitBackend:        func() backend.Backend { return nil },
 		GitHubResolver:    func() GitHubResolver { return repopath.ResolveGitHubInputCtxWithHosts },
 		ResolutionTimeout: func() time.Duration { return time.Minute },
@@ -108,6 +108,7 @@ func newFixture(t *testing.T) *fixture {
 		Instances:            func() []*instance.Instance { return nil },
 		RemoveFromAllPollers: func(string) {},
 	}
+	f.useRemotePool(t, sshtransport.NewSSHClientPool())
 	return f
 }
 
@@ -149,4 +150,15 @@ func (f *fixture) leftoverInstance(t *testing.T, title string) (*instance.Instan
 	closed := &atomic.Int32{}
 	inst.SetProcessManagerForTest(closingPM{closed: closed})
 	return inst, closed
+}
+
+// useRemotePool installs a registry whose ssh factory dials through pool and reads its stores
+// from f.deps.RemoteStores at Build time, so a test may replace them after the fixture is built.
+func (f *fixture) useRemotePool(t *testing.T, pool *sshtransport.SSHClientPool) {
+	reg := remoteregistry.NewRegistry(remoteregistry.WithSSHPool(pool))
+	err := remoteregistry.RegisterBuiltinFactories(reg, remoteregistry.BuiltinDeps{
+		Stores: func() (*sshremote.KeyStore, *sshremote.KnownHostsStore) { return f.deps.RemoteStores() },
+	})
+	require.NoError(t, err)
+	f.deps.Remotes = func() *remoteregistry.Registry { return reg }
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	pkganalytics "github.com/tstapler/stapler-squad/pkg/analytics"
 	"github.com/tstapler/stapler-squad/pkg/buildinfo"
+	"github.com/tstapler/stapler-squad/pkg/credfiles"
 	"github.com/tstapler/stapler-squad/profiling"
 	"github.com/tstapler/stapler-squad/server/actuator"
 	"github.com/tstapler/stapler-squad/server/adapters"
@@ -50,6 +51,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/piextension"
 	"github.com/tstapler/stapler-squad/server/services/quota"
 	"github.com/tstapler/stapler-squad/server/services/remote"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
 	"github.com/tstapler/stapler-squad/server/services/searchrpc"
 	"github.com/tstapler/stapler-squad/server/services/sessionbundle"
 	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
@@ -76,7 +78,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
 	"github.com/tstapler/stapler-squad/session/sshremote"
-	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/sweeper"
@@ -284,6 +285,18 @@ func liveSessionCount(deps *ServerDependencies) func() (int, bool) {
 	}
 }
 
+// remoteTransportsShutdownHook drains and closes every cached remote transport on graceful
+// shutdown, bounded by remoteregistry.DefaultCloseAllTimeout.
+func remoteTransportsShutdownHook(reg *remoteregistry.Registry) func() {
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), remoteregistry.DefaultCloseAllTimeout+time.Second)
+		defer cancel()
+		if err := reg.CloseAll(ctx); err != nil {
+			log.Warn("close remote transports", "err", err)
+		}
+	}
+}
+
 // wireDepsIntoServer wires pre-built ServerDependencies into srv: starts background
 // components, registers shutdown hooks, and mounts all ConnectRPC/HTTP handlers.
 // serverCtx (== connCtx from newServerBase) is cancelled by Shutdown() to signal
@@ -343,7 +356,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// checker was constructed only in tests and never actually started in
 	// production -- see session/autonomous/health.go.
 	if deps.Storage != nil {
-		healthChecker := autonomous.NewSessionHealthChecker(deps.Storage, autonomous.WithDeadPaneRecorder(deps.SessionService.DeadPaneRecorder()))
+		healthChecker := autonomous.NewSessionHealthChecker(deps.Storage, autonomous.WithDeadPaneRecorder(deps.SessionService.DeadPaneRecorder()), autonomous.WithContext(serverCtx))
 		srv.goBackground(func() {
 			healthChecker.ScheduledHealthCheck(sessionHealthCheckInterval, serverCtx.Done())
 		})
@@ -835,55 +848,28 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// simply won't be reachable until the next restart, matching the
 	// suspended-process-store/backlog-attachment-handler degradation pattern
 	// used elsewhere in this function.
-	if knownHosts, khErr := sshremote.NewKnownHostsStore(); khErr != nil {
-		log.Error("Failed to create known_hosts store, RemoteService disabled", "err", khErr)
+	if wiring := deps.RemoteWiring; wiring == nil {
+		log.Error("Remote wiring unavailable, RemoteService disabled")
 	} else {
-		keyStore := sshremote.NewKeyStore()
-		remoteSvc := remote.NewRemoteService(knownHosts, keyStore, config.LoadConfig)
+		remoteReg, knownHosts, keyStore := wiring.Registry, wiring.KnownHosts, wiring.KeyStore
+		remoteregistry.WarnCommandRemotesFor(remoteReg, config.LoadConfig())
+		// One RemoteHealthProber per saved remote. Each shares the registry transport a session's own
+		// runner and approval relay for that remote use, so it opens no connection of its own
+		// (BuildRemoteHealthProber's doc comment). The set follows Create/Update/Delete through
+		// WithRemotesChanged, so a remote added or edited in Settings is probed without a restart.
+		healthPublisher := healthEventPublisherFunc(func(remoteName string, state, previousState sshremote.RemoteConnectionState) {
+			deps.EventBus.Publish(events.NewRemoteHealthChangedEvent(remoteName, state, previousState))
+		})
+		probers := remote.NewProberSet(serverCtx, remoteReg, config.LoadConfig, healthPublisher, knownHosts)
+		probers.Sync()
+		srv.shutdownHooks = append(srv.shutdownHooks, probers.Stop)
+		remoteSvc := remote.NewRemoteService(knownHosts, keyStore, config.LoadConfig, remote.WithRegistry(remoteReg), remote.WithRemotesChanged(probers.Sync))
 		remotePath, remoteHandler := sessionv1connect.NewRemoteServiceHandler(remoteSvc, ConnectOptions(deps.ErrorRegistry)...)
 		remoteAPIPath := "/api" + remotePath
 		srv.RegisterConnectHandler(remoteAPIPath, http.StripPrefix("/api", remoteHandler))
 		log.Info("Registered RemoteService handler", "path", remoteAPIPath)
 
-		// Share the same identity/host-key stores with SessionService so
-		// CreateSession's remote-target mode-specific block (ssh-remote-workspaces
-		// Phase 4, Epic 4.2) can dial with the identity/trust decisions made via
-		// this RemoteService's TOFU flow, with no separate wiring step.
-		if deps.SessionService != nil {
-			deps.SessionService.SetRemoteDeps(keyStore, knownHosts)
-		}
-
-		// Start one RemoteHealthProber per configured remote (ssh-remote-workspaces
-		// Epic 6.4, Task 6.4.1c), closing the loop for Epic 6.2's connection
-		// indicator: each prober shares sshtransport.DefaultSSHClientPool() -- the SAME
-		// process-wide pool a session's own SSHRunner/RemoteApprovalRelay for
-		// that remote already uses -- so this never opens a dedicated connection
-		// of its own (BuildRemoteHealthProber's doc comment). healthPublisher is
-		// a single shared adapter (defined below) wrapping deps.EventBus.Publish,
-		// reused across every remote since HealthEventPublisher.
-		// PublishRemoteHealthChanged already takes remoteName per call, mirroring
-		// the one-callback-many-callers shape of tmux.RegisterForkPressureAlert/
-		// SetServerRecoveryCallback elsewhere in this function.
-		//
-		// Only remotes present in config AT SERVER START are wired here --
-		// dynamically starting/stopping a prober when a remote is added/removed
-		// later via the Settings UI (Phase 6 Epic 6.1, not yet built) is out of
-		// scope for this task and left as a follow-up for whoever builds that UI.
-		healthPublisher := healthEventPublisherFunc(func(remoteName string, state, previousState sshremote.RemoteConnectionState) {
-			deps.EventBus.Publish(events.NewRemoteHealthChangedEvent(remoteName, state, previousState))
-		})
-		remotesCfg := config.LoadConfig().Remotes
-		for i := range remotesCfg {
-			rc := &remotesCfg[i]
-			prober, proberErr := remote.BuildRemoteHealthProber(serverCtx, rc, sshtransport.DefaultSSHClientPool(), knownHosts, keyStore, healthPublisher)
-			if proberErr != nil {
-				log.Error("failed to build RemoteHealthProber, connection indicator will not update live for this remote", "remote", rc.Name, "err", proberErr)
-				continue
-			}
-			prober.Start(serverCtx)
-			srv.shutdownHooks = append(srv.shutdownHooks, prober.Stop)
-			log.Info("RemoteHealthProber started", "remote", rc.Name)
-		}
+		srv.shutdownHooks = append(srv.shutdownHooks, remoteTransportsShutdownHook(remoteReg))
 	}
 
 	// Register BacklogService handler.
@@ -1465,6 +1451,12 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	browsePolicy := newBrowsePolicy(cfg, liveInstances(deps))
 	deps.SessionService.SetBrowsePolicy(browsePolicy)
 	localFileSvc := searchrpc.NewLocalFileService(browsePolicy)
+	// The prewarm starts directory walks that nothing else ends; join them so none touches the
+	// state dir after Shutdown returns.
+	srv.joinAfterCancel(serverCtx, func() {
+		localFileSvc.WaitPrewarm()
+		credfiles.StopAll()
+	})
 	srv.mux.HandleFunc("/api/local/files/list", localFileSvc.ListLocalDirectory)
 	srv.mux.Handle("/api/local/serve/", http.StripPrefix("/api/local/serve", http.HandlerFunc(localFileSvc.ServeLocalFile)))
 	log.Info("Registered local file browser at /api/local/files/list and /api/local/serve/")

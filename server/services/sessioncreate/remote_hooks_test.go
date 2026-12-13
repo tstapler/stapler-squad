@@ -16,10 +16,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
+	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
+	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 type unusedPermissionHandler struct{}
@@ -53,7 +57,7 @@ func loopbackRemote(t *testing.T, handler gliderssh.Handler) (proccontract.Remot
 		ssh.ClientConfig{User: "u", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())},
 		sshtransport.WithSSHClientPool(pool))
 	require.NoError(t, runner.Dial(context.Background()))
-	return proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: t.Name()}, runner), pool
+	return proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: t.Name()}, runner, sshtransport.NewSSHPtyFactory(runner)), pool
 }
 
 func TestSetupRemoteApprovalHooks_ShouldStopTheRelay_When_HookInjectionFails(t *testing.T) {
@@ -64,7 +68,7 @@ func TestSetupRemoteApprovalHooks_ShouldStopTheRelay_When_HookInjectionFails(t *
 		_ = s.Exit(1)
 	})
 	f := newFixture(t)
-	f.deps.SSHClientPool = func() *sshtransport.SSHClientPool { return pool }
+	f.useLoopbackTransport(t, target, pool)
 	f.deps.PermissionHandler = func() sshremote.PermissionRequestHandler { return unusedPermissionHandler{} }
 	inst, err := instance.NewInstance(instance.InstanceOptions{Title: "relay-stop", Path: t.TempDir(), ExecutionTarget: target})
 	require.NoError(t, err)
@@ -74,4 +78,43 @@ func TestSetupRemoteApprovalHooks_ShouldStopTheRelay_When_HookInjectionFails(t *
 	require.ErrorContains(t, err, "inject remote hook config")
 	require.Equal(t, int32(1), duringInjection.Load(), "the relay must have been running while the hook was injected")
 	assert.Equal(t, 0, relayLoops(), "the relay must be stopped when injection fails")
+}
+
+// loopbackFactory serves the loopback target's runner and PTY factory as the ssh kind's
+// Transport, with approval dials over the pool the target's runner dialed through.
+type loopbackFactory struct {
+	target proccontract.RemoteExecutionTarget
+	pool   *sshtransport.SSHClientPool
+}
+
+func (loopbackFactory) Validate(*config.RemoteConfig) error { return nil }
+
+func (l loopbackFactory) Build(rc *config.RemoteConfig) (remoteregistry.Transport, error) {
+	return loopbackTransport{loopbackFactory: l, name: rc.Name}, nil
+}
+
+type loopbackTransport struct {
+	loopbackFactory
+	name string
+}
+
+func (l loopbackTransport) Runner() tmux.CommandRunner { return l.target.Runner() }
+func (l loopbackTransport) Pty() tmux.RemotePtyFactory { return l.target.PtyFactory() }
+func (loopbackTransport) Dial(context.Context) error   { return nil }
+func (loopbackTransport) Drain()                       {}
+func (loopbackTransport) Close() error                 { return nil }
+func (l loopbackTransport) Approval() sshremote.UnixDialer {
+	return sshtransport.NewSSHAdapter(l.pool, nil, l.name)
+}
+func (loopbackTransport) Liveness() sshremote.LivenessTransport {
+	panic("loopbackTransport: liveness is not used by these tests")
+}
+
+// useLoopbackTransport makes the registry hand out target's transport for its remote name.
+func (f *fixture) useLoopbackTransport(t *testing.T, target proccontract.RemoteExecutionTarget, pool *sshtransport.SSHClientPool) {
+	reg := remoteregistry.NewRegistry(remoteregistry.WithSSHPool(pool))
+	require.NoError(t, reg.Register(remotespec.KindSSH, loopbackFactory{target: target, pool: pool}))
+	_, err := reg.TransportFor(&config.RemoteConfig{Name: target.Target().Name})
+	require.NoError(t, err)
+	f.deps.Remotes = func() *remoteregistry.Registry { return reg }
 }

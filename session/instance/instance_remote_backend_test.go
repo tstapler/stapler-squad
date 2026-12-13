@@ -14,6 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tstapler/stapler-squad/session/git/backend"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 type attachRecorder struct {
@@ -38,7 +39,7 @@ func (r *attachRecorder) CurrentBranch(_ context.Context, loc backend.RepoLocati
 func attachRemoteWorktree(t *testing.T, rec *attachRecorder) (*Instance, proccontract.RemoteExecutionTarget) {
 	t.Helper()
 	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "box", Addr: "127.0.0.1:1"}, ssh.ClientConfig{})
-	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner)
+	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner, sshtransport.NewSSHPtyFactory(runner))
 	inst := func() *Instance {
 		built := NewWithData(fields.Data{
 			Title:            "remote-attach",
@@ -84,7 +85,7 @@ func TestSetupFirstTimeWorktree_RemoteAttach_DetachedHeadKeepsUnknownBranch(t *t
 func TestSetupFirstTimeWorktree_RemoteAttach_should_KeepTheWarningCreateSessionRecorded(t *testing.T) {
 	t.Parallel()
 	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "box", Addr: "127.0.0.1:1"}, ssh.ClientConfig{})
-	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner)
+	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner, sshtransport.NewSSHPtyFactory(runner))
 	inst := NewWithData(fields.Data{
 		Title:            "remote-warning",
 		Path:             "/srv/repo",
@@ -98,4 +99,20 @@ func TestSetupFirstTimeWorktree_RemoteAttach_should_KeepTheWarningCreateSessionR
 	require.NoError(t, inst.setupFirstTimeWorktree())
 
 	assert.Equal(t, "branched from main, not the ambient branch", inst.GetCreationWarning())
+}
+
+// A remote session has no local PTY (its terminal streams through the remote PTY factory), so the
+// local-PTY controller cannot start and must not be attempted: it logged a WARN "failed to start
+// controller ... PTY not initialized" on every fresh remote create.
+func TestStartController_should_SkipWithoutError_When_TheTargetIsRemote(t *testing.T) {
+	t.Parallel()
+	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "box", Addr: "127.0.0.1:1"}, ssh.ClientConfig{})
+	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner, sshtransport.NewSSHPtyFactory(runner))
+	inst := NewWithData(fields.Data{Title: "remote-no-controller"})
+	inst.ExecutionTarget = target
+	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
+	inst.started().Store(true)
+
+	require.NoError(t, inst.StartController())
+	assert.False(t, inst.controllerManager.HasController())
 }

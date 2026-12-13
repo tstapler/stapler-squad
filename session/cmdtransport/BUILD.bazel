@@ -1,0 +1,58 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "cmdtransport",
+    srcs = [
+        "conn.go",
+        "probe_common.go",
+        "process.go",
+        "resolve.go",
+        "stderrring.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/cmdtransport",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//executor/safeexec",
+        "//session/domain/remotespec",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":cmdtransport",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "cmdtransport_test",
+    srcs = [
+        "conn_test.go",
+        "helper_process_test.go",
+        "probe_common_test.go",
+        "process_test.go",
+        "resolve_test.go",
+        "spike_harness_test.go",
+        "stderrring_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":cmdtransport"],
+    deps = [
+        "//executor/safeexec",
+        "//session/domain/remotespec",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_x_crypto//ssh",
+        "@org_uber_go_goleak//:goleak",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

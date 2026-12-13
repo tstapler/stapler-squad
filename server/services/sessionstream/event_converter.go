@@ -24,6 +24,8 @@ func remoteConnectionStateToProto(s sshremote.RemoteConnectionState) sessionv1.R
 		return sessionv1.RemoteConnectionState_REMOTE_CONNECTION_STATE_RECONNECTING
 	case sshremote.RemoteConnectionStateDisconnected:
 		return sessionv1.RemoteConnectionState_REMOTE_CONNECTION_STATE_DISCONNECTED
+	case sshremote.RemoteConnectionStateNeedsTrust:
+		return sessionv1.RemoteConnectionState_REMOTE_CONNECTION_STATE_NEEDS_TRUST
 	default:
 		return sessionv1.RemoteConnectionState_REMOTE_CONNECTION_STATE_UNSPECIFIED
 	}

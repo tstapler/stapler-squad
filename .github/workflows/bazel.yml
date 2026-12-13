@@ -150,17 +150,20 @@ jobs:
         if: ${{ !cancelled() }}
         run: go run ./tools/bzl/scoping services-cap
 
-  # Soak job: continue-on-error keeps a failure from blocking the PR, and it is not a required check.
+  # Blocking by convention (S3 of project_plans/bazel-conversion/implementation/ci-cutover-plan.md): main has no branch
+  # protection, so merge on green. `gh variable set BAZEL_ADVISORY --body true` makes it advisory again (re-run the PR).
   # Holds no write credential, so BEP and the profile are safe to upload (Task 1.3b).
   bazel:
-    name: bazel (non-blocking)
+    name: bazel
     runs-on: ubuntu-latest
-    continue-on-error: true
+    continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
     timeout-minutes: 180  # above the sum of the step budgets; room for the advisory coverage steps; set from measured p95 in S4b
     permissions:
       contents: read
       pull-requests: read  # the scope step lists the PR's files
     steps:
+      - name: CI mode
+        run: echo "::notice title=CI mode::BAZEL_ADVISORY=${{ vars.BAZEL_ADVISORY || 'unset (blocking)' }}"
       # A PR touching only planning docs, the website or root *.md skips the build but still reports this check. Fails towards building: any
       # listing error, more than 3000 files (the API truncates), a push or a dispatch all mean "code".
       - name: Does this change need a build?
@@ -445,6 +448,7 @@ jobs:
       # Driver metrics and the cache-credential counter from the BEP (Task 7.1a); a ::warning shows on auth failures.
       - name: Build metrics (bazel-trend)
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         run: |
           [ -f bep.json ] || { echo "no bep.json, skipping trend"; exit 0; }
           bazel build --config=ci //tools/ci/bazel-trend
@@ -453,6 +457,7 @@ jobs:
 
       - name: Upload BEP
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -466,6 +471,7 @@ jobs:
       # Bazel truncates test output past --experimental_ui_max_stdouterr_bytes, so keep the jest shards' own logs.
       - name: Collect jest shard evidence
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         run: |
           testlogs="$(bazel info bazel-testlogs --config=ci 2>/dev/null)" || exit 0
           src="$testlogs/web-app/jest"
@@ -476,6 +482,7 @@ jobs:
 
       - name: Upload jest shard evidence
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bazel-jest-evidence
@@ -485,6 +492,7 @@ jobs:
 
       - name: Upload profile
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"os"
 	"time"
 
 	"github.com/linkdata/deadlock"
@@ -458,8 +457,14 @@ func (gm *Manager) ComputeDiffIfReady() (stats *git.DiffStats, needsPause bool) 
 	if wt == nil {
 		return nil, false
 	}
-	worktreePath := wt.GetWorktreePath()
-	if _, err := os.Stat(worktreePath); os.IsNotExist(err) {
+	// DirExists asks the remote host for a remote worktree; a stat here would see this machine's
+	// disk, where the worktree is never present, and pause a healthy session. An unreachable host
+	// is "not ready", not "gone".
+	exists, err := wt.DirExists()
+	if err != nil && wt.IsRemote() {
+		return nil, false
+	}
+	if err == nil && !exists {
 		return nil, true
 	}
 	result := wt.Diff()
