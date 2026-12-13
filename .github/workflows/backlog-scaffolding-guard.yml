@@ -33,8 +33,10 @@ on:
     branches: [ main ]
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
+# Events the job `if` skips (other labels, body-only edits) get their own group so they can never
+# cancel an in-flight full run.
 concurrency:
-  group: backlog-scaffolding-guard-${{ github.event.pull_request.number || github.ref }}
+  group: backlog-scaffolding-guard-${{ github.event.pull_request.number || github.ref }}-${{ (((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'allow-media') || (github.event.action == 'edited' && !github.event.changes.title)) && 'noop' || 'full' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -45,8 +47,8 @@ jobs:
   # ref), so a PR cannot loosen its own guard.
   pr-guards:
     name: pr-guards
-    # The label events matter only for allow-media; any other label must not re-run the guards.
-    if: ${{ (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'allow-media' }}
+    # Label events matter only for allow-media; `edited` only for a title change (it re-runs the title check).
+    if: ${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'allow-media') && (github.event.action != 'edited' || github.event.changes.title) }}
     permissions:
       contents: read
       pull-requests: read

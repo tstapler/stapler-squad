@@ -161,8 +161,8 @@ func TestServicesCap_ShouldPinCIWiring(t *testing.T) {
 	if want := (map[string]any{"branches": []any{"main"}, "types": wantTypes}); !reflect.DeepEqual(guards.On.PullRequest, want) {
 		t.Errorf("backlog-scaffolding-guard.yml must run on every pull request to main, got %v", guards.On.PullRequest)
 	}
-	// The job-level if only drops label events other than allow-media; every code-changing event runs.
-	const labelOnly = "${{ (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'allow-media' }}"
+	// The job-level if only drops label events other than allow-media and body-only edits; every code-changing event runs.
+	const labelOnly = "${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'allow-media') && (github.event.action != 'edited' || github.event.changes.title) }}"
 	// Last, so that a cap failure skips no other guard.
 	if at, n := blockingStepIf(t, "backlog-scaffolding-guard.yml", guards, "pr-guards", labelOnly, "go run ./tools/bzl/scoping services-cap"); at != n-1 {
 		t.Errorf("the cap step must be last in pr-guards, is %d of %d", at+1, n)
