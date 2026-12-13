@@ -96,8 +96,9 @@ jobs:
   lint:
     name: gates
     runs-on: ubuntu-latest
-    # 60m: measured serial total is about 30 min worst case (lint 1440 s + web checks 170 s + registry/ci-gates); golangci-lint capped at 16m, ESLint at 16m.
-    timeout-minutes: 60
+    # 75m: the plan's fallback. Measured serial total is about 30 min (lint 1440 s + web checks 170 s + registry/ci-gates), but
+    # the per-step caps can sum past 60, so the job cap covers a stalled run.
+    timeout-minutes: 75
     # actions: read lets the bundle growth gate download main's stats artifact.
     permissions:
       contents: read
@@ -322,6 +323,13 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: web-app
         run: npx jest --ci --maxWorkers=4 --testPathPatterns 'src/lib/__tests__/e2e_isolation_guard\.test|src/lib/__tests__/e2e_notification_conventions\.test|src/lib/__tests__/notification_docs_exist\.test|src/lib/__tests__/notification_plan_docs\.test|src/lib/files/analytics/__tests__/events\.test|src/lib/terminal/__tests__/conformance/conformance\.(xterm|ghostty)\.test'
+
+      # The other four Jest projects (//web-app:jest runs only `web-app`); the old full `npx jest` ran all five.
+      - name: npx jest (non-web-app projects)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        working-directory: web-app
+        run: npx jest --ci --maxWorkers=4 --selectProjects eslint-plugin-analytics dev-stack build e2e-dev-mode
 
       # Codemod liveness tests (node --test, no Jest project yet); needs the pinned ast-grep from bun install.
       - name: Codemod tests
