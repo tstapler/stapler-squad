@@ -42,7 +42,7 @@ func TestCancelWhenOrphaned_should_FreeBridge_When_ParentChanges(t *testing.T) {
 		go func() {
 			done <- Bridge(ctx, bridgeSide, "x:1", func(context.Context, string, string) (net.Conn, error) { return targetSide, nil })
 		}()
-		time.Sleep(3 * time.Second)
+		time.Sleep(3 * time.Second) //nolint:notimesleeptest fake clock inside synctest
 		synctest.Wait()
 		select {
 		case err := <-done:
@@ -50,7 +50,7 @@ func TestCancelWhenOrphaned_should_FreeBridge_When_ParentChanges(t *testing.T) {
 		default:
 		}
 		ppid.Store(1) // reparented to init
-		time.Sleep(2 * time.Second)
+		time.Sleep(2 * time.Second) //nolint:notimesleeptest fake clock inside synctest
 		synctest.Wait()
 		select {
 		case err := <-done:

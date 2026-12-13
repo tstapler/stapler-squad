@@ -47,7 +47,7 @@ const (
 
 func e2eGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:norawexec,norawgitcli test fixture, short-lived
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:norawexec,norawgitcli // test fixture, short-lived
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "git %v: %s", args, out)
@@ -237,7 +237,6 @@ type e2eRig struct {
 	pane                   *idlePane
 	target                 *e2eTargetHost
 	worktreeA, worktreeB   string
-	commitSHA              string
 }
 
 func newE2ERig(t *testing.T) *e2eRig {
