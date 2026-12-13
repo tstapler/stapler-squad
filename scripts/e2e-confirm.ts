@@ -12,6 +12,7 @@ import { spawnSync } from "child_process";
 import {
   compare,
   collectAttempts,
+  CONFIRMED_ANNOTATION,
   hardFailed,
   keyString,
   type Baseline,
@@ -60,9 +61,9 @@ function walkTests(report: PwReport, visit: Visit): void {
   for (const top of report.suites ?? []) walk(top, []);
 }
 
-/** Tests the comparator would fail that a rerun can address: a finding with a project that hard-failed on Bun. */
+/** Tests the comparator would fail (or fail once reproduced) that a rerun can address: a finding with a project that hard-failed on Bun. */
 export function selectCandidates(findings: Finding[], bunReport: PwReport, max = MAX_CONFIRM_TESTS): Selection {
-  const wanted = new Set(findings.filter((f) => f.severity === "fail" && f.project).map((f) => keyString({ spec: f.spec, project: f.project!, title: f.title })));
+  const wanted = new Set(findings.filter((f) => (f.severity === "fail" || f.rerunToGate) && f.project).map((f) => keyString({ spec: f.spec, project: f.project!, title: f.title })));
   const attempts = collectAttempts(bunReport);
   const candidates: Candidate[] = [];
   walkTests(bunReport, (file, t, fullTitle, leafTitle) => {
@@ -122,7 +123,9 @@ export function mergeConfirmation(bunReport: PwReport, reruns: PwReport[], selec
       return;
     }
     t.results = results;
-    outcomes.set(key, results.every((x) => x.status === "failed" || x.status === "timedOut") ? "confirmed" : "flaky-under-load");
+    const outcome = results.every((x) => x.status === "failed" || x.status === "timedOut") ? "confirmed" : "flaky-under-load";
+    if (outcome === "confirmed") t.annotations = [...(t.annotations ?? []), { type: CONFIRMED_ANNOTATION }];
+    outcomes.set(key, outcome);
   });
   const entries = selection.candidates.map((c) => ({ ...c, outcome: outcomes.get(keyString({ spec: c.spec, project: c.project, title: c.title })) ?? "not-rerun" }));
   return { report: merged, entries };

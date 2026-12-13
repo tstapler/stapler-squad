@@ -123,3 +123,27 @@ describe("e2e-confirm merge through the comparator", () => {
     expect(JSON.stringify(r.bunReport)).toBe(before);
   });
 });
+
+describe("e2e-confirm and baseline 'flaky' tests", () => {
+  const flaky = () => {
+    const input = { baseline: { specs: [{ spec: FILE, project: "chromium", title: "t", class: "flaky" as const }] }, expectedDiff: { entries: [] }, nextReport: null };
+    const bunReport = report({ t: HARD });
+    const first = compare({ ...input, bunReports: [bunReport] });
+    return { input, bunReport, first, selection: selectCandidates(first.findings, bunReport) };
+  };
+
+  test("FC1: one failure only warns, and is still selected for the rerun", () => {
+    const r = flaky();
+    expect(r.first.exitCode).toBe(0);
+    expect(r.selection.candidates.map((c) => c.title)).toEqual(["t"]);
+  });
+
+  test.each([
+    ["passes", PASS, 0],
+    ["fails too", HARD, 1],
+  ])("FC2: when the rerun %s the gate exits accordingly", (_, rerun, exitCode) => {
+    const r = flaky();
+    const merged = mergeConfirmation(r.bunReport, [report({ t: rerun })], r.selection);
+    expect(compare({ ...r.input, bunReports: [merged.report] }).exitCode).toBe(exitCode);
+  });
+});
