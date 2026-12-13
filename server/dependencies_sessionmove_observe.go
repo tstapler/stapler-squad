@@ -7,8 +7,15 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/sessionmove"
 	"github.com/tstapler/stapler-squad/telemetry"
 )
+
+// logMoveStepError is the sessionmove.Service OnStepError hook: one warn line per failed step with
+// the move id, side, step and error, so a move that stopped is never silent.
+func logMoveStepError(f sessionmove.StepFailure) {
+	log.Warn("session move step failed", "move_id", string(f.MoveID), "side", f.Side, "step", f.Step, "err", f.Err)
+}
 
 // moveObserver returns the sessionmove.Service Observe hook: one session_move_phase_total
 // increment (side, phase, result) and one info log line per phase change. Labels are bounded

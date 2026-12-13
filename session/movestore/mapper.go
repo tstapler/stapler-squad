@@ -20,6 +20,8 @@ func moveToRecord(row *ent.SessionMove) movespec.MoveRecord {
 		FallbackReason: movespec.FallbackReason(row.FallbackReason),
 		TranscriptMode: movespec.TranscriptMode(row.TranscriptMode),
 		LastErrorClass: row.LastErrorClass,
+		LastErrorStep:  row.LastErrorStep,
+		LastError:      row.LastError,
 		IntentAt:       row.IntentAt,
 		DeadlineAt:     row.DeadlineAt,
 		CreatedAt:      row.CreatedAt,

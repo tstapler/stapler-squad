@@ -38,6 +38,33 @@ type Service struct {
 	Entropy    io.Reader
 	// Observe, when set, is told every phase change (side "source" or "target"); err is the store result.
 	Observe func(side, phase string, err error)
+	// OnStepError, when set, is told every step failure that stops a move (source Drive) or
+	// fails a peer endpoint (target); the composition root logs it.
+	OnStepError func(StepFailure)
+}
+
+// StepFailure is one failed move step. MoveID is empty on the target side, where Step is the
+// endpoint path; on the source side Step is the phase that failed.
+type StepFailure struct {
+	MoveID movespec.MoveID
+	Side   string
+	Step   string
+	Err    error
+}
+
+// failStep records why rec's step failed on the move row and reports it. A recording error never
+// masks the step error, which the caller still returns.
+func (s *Service) failStep(ctx context.Context, rec movespec.MoveRecord, err error) {
+	class := CodeInternal
+	var pe *Error
+	if errors.As(err, &pe) && pe.Code != "" {
+		class = pe.Code
+	}
+	// The caller's context may be the one that failed; the row write must still land.
+	_ = s.Store.RecordMoveError(context.WithoutCancel(ctx), rec.ID, class, rec.Phase, err.Error())
+	if s.OnStepError != nil {
+		s.OnStepError(StepFailure{MoveID: rec.ID, Side: "source", Step: rec.Phase, Err: err})
+	}
 }
 
 func (s *Service) now() time.Time {

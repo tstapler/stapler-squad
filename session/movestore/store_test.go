@@ -3,6 +3,7 @@ package movestore
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -337,4 +338,27 @@ func TestMovedTo_should_ReportNotMoved_When_NoOwnershipRow(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.False(t, moved)
+}
+
+func TestRecordMoveError_should_StoreClassStepAndBoundedMessage_When_AMoveExists(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+
+	require.NoError(t, s.RecordMoveError(ctx, testMove, "internal", "QUIESCING", strings.Repeat("x", 4000)))
+
+	got, err := s.GetMove(ctx, testMove)
+	require.NoError(t, err)
+	assert.Equal(t, "internal", got.LastErrorClass)
+	assert.Equal(t, "QUIESCING", got.LastErrorStep)
+	assert.Len(t, got.LastError, 512)
+	assert.Equal(t, string(movespec.PhasePreparing), got.Phase, "recording a failure must not move the phase")
+}
+
+func TestRecordMoveError_should_ReturnNotFound_When_TheMoveIsUnknown(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	err := s.RecordMoveError(context.Background(), "01JEXAMPLEMOVE0000000000ZZ", "internal", "x", "y")
+	assert.ErrorIs(t, err, domain.ErrNotFound)
 }

@@ -11,6 +11,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
@@ -92,7 +93,15 @@ func (h *Service) StartSessionMove(ctx context.Context, req *connect.Request[ses
 		return nil, moveRPCError(startErr)
 	}
 	// The id exists even when driving stopped; report the stored state so the caller can poll.
-	return h.statusOf(ctx, b, id)
+	resp, err := h.statusOf(ctx, b, id)
+	if err != nil || startErr == nil {
+		return resp, err
+	}
+	log.Warn("session move stopped while driving", "move_id", string(id), "err", startErr)
+	if resp.Msg.LastError == "" {
+		resp.Msg.LastError = startErr.Error() // the step recorded nothing (for example the store read failed)
+	}
+	return resp, nil
 }
 
 // +api: GetSessionMove
@@ -145,7 +154,7 @@ func (h *Service) statusOf(ctx context.Context, b *moveRPCBinding, id movespec.M
 func moveStatusProto(r movespec.MoveRecord) *sessionv1.SessionMoveStatus {
 	return &sessionv1.SessionMoveStatus{
 		MoveId: string(r.ID), SessionUuid: string(r.SessionUUID), Role: string(r.Role), PeerHostId: string(r.PeerHostID),
-		Phase: r.Phase, Terminal: r.Terminal, Epoch: uint64(r.Epoch), LastErrorClass: r.LastErrorClass,
+		Phase: r.Phase, Terminal: r.Terminal, Epoch: uint64(r.Epoch), LastErrorClass: r.LastErrorClass, LastErrorStep: r.LastErrorStep, LastError: r.LastError,
 		TranscriptMode: string(r.TranscriptMode), CreatedAt: timestamppb.New(r.CreatedAt), UpdatedAt: timestamppb.New(r.UpdatedAt),
 	}
 }

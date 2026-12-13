@@ -21,6 +21,7 @@ type Store interface {
 	CreateMove(ctx context.Context, rec movespec.MoveRecord) error
 	GetMove(ctx context.Context, id movespec.MoveID) (movespec.MoveRecord, error)
 	AdvanceMove(ctx context.Context, id movespec.MoveID, from, to string) (movespec.MoveRecord, error)
+	RecordMoveError(ctx context.Context, id movespec.MoveID, class, step, message string) error
 	ListNonTerminalMoves(ctx context.Context) ([]movespec.MoveRecord, error)
 	GetOwnership(ctx context.Context, sessionUUID string) (movespec.OwnershipRecord, error)
 	PutOwnership(ctx context.Context, rec movespec.OwnershipRecord) error

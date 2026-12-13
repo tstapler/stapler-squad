@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -76,6 +77,29 @@ func (m *Moves) GetMove(ctx context.Context, id movespec.MoveID) (movespec.MoveR
 		return movespec.MoveRecord{}, notFound(err, "move "+string(id))
 	}
 	return moveToRecord(row), nil
+}
+
+// maxLastErrorBytes bounds the stored failure text; it is for the operator, not a log sink.
+const maxLastErrorBytes = 512
+
+// RecordMoveError stores why the move last failed (a stable class, the failing step and bounded
+// message text) without touching its phase, so GetSessionMove can say what went wrong.
+func (m *Moves) RecordMoveError(ctx context.Context, id movespec.MoveID, class, step, message string) error {
+	if len(message) > maxLastErrorBytes {
+		message = strings.ToValidUTF8(message[:maxLastErrorBytes], "")
+	}
+	n, err := m.client.SessionMove.Update().
+		Where(sessionmove.ID(string(id))).
+		SetLastErrorClass(class).SetLastErrorStep(step).SetLastError(message).
+		SetUpdatedAt(time.Now().UTC()).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("record move error %s: %w", id, err)
+	}
+	if n == 0 {
+		return notFound(&ent.NotFoundError{}, "move "+string(id))
+	}
+	return nil
 }
 
 // AdvanceMove is a compare-and-set of the phase: it moves id from `from` to `to`

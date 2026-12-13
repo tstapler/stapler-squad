@@ -134,6 +134,7 @@ func (s *Service) Drive(ctx context.Context, id movespec.MoveID, opts StartOptio
 		if stepErr == nil {
 			continue
 		}
+		s.failStep(ctx, rec, stepErr)
 		if rec.SourcePhase().IsPreCommit() {
 			s.abortPreCommit(ctx, rec)
 		}

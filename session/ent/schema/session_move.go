@@ -35,6 +35,10 @@ func (SessionMove) Fields() []ent.Field {
 		field.String("transcript_mode").Optional().Default("").
 			Comment("movespec.TranscriptMode reported at activation."),
 		field.String("last_error_class").Optional().Default(""),
+		field.String("last_error_step").Optional().Default("").
+			Comment("The step that last failed while driving the move; empty when none failed."),
+		field.String("last_error").Optional().Default("").
+			Comment("Bounded text of the last step failure, for the operator."),
 		field.Time("intent_at"),
 		field.Time("deadline_at").Optional().Nillable(),
 		field.Time("created_at").Immutable(),

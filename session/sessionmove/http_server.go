@@ -136,6 +136,9 @@ func (d HandlerDeps) serve(w http.ResponseWriter, r *http.Request, nonces *hostc
 			ferr = newErr(http.StatusBadRequest, CodeHashMismatch, "body_mismatch")
 		}
 	}
+	if ferr != nil && d.Svc != nil && d.Svc.OnStepError != nil {
+		d.Svc.OnStepError(StepFailure{Side: "target", Step: r.URL.Path, Err: ferr})
+	}
 	d.reply(w, nonce, resp, ferr)
 }
 

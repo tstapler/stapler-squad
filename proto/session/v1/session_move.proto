@@ -65,6 +65,10 @@ message SessionMoveStatus {
   string transcript_mode = 9;
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp updated_at = 11;
+  // last_error_step names the step that last failed while driving the move; empty when none failed.
+  string last_error_step = 12;
+  // last_error is the bounded text of that failure, for the operator.
+  string last_error = 13;
 }
 
 message GetSessionMoveRequest {

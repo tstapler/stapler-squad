@@ -106,6 +106,37 @@ func TestSessionMoveRPC_should_StillReportTheMove_When_DrivingStoppedEarly(t *te
 	assert.Equal(t, "m1", resp.Msg.MoveId)
 }
 
+func TestSessionMoveRPC_should_SurfaceTheRecordedStepError_When_DrivingStopped(t *testing.T) {
+	t.Parallel()
+	h := New()
+	svc := &fakeMoveRPCSvc{enabled: true, startID: "m1", startErr: errors.New("peer unreachable")}
+	h.Bind(svc, fakeMoveRPCStore{recs: map[movespec.MoveID]movespec.MoveRecord{
+		"m1": {ID: "m1", Phase: "QUIESCING", LastErrorClass: "internal", LastErrorStep: "QUIESCING", LastError: "pane still alive"},
+	}})
+
+	started, err := h.StartSessionMove(context.Background(), connect.NewRequest(&sessionv1.StartSessionMoveRequest{SessionUuid: "u"}))
+	require.NoError(t, err)
+	polled, err := h.GetSessionMove(context.Background(), connect.NewRequest(&sessionv1.GetSessionMoveRequest{MoveId: "m1"}))
+	require.NoError(t, err)
+
+	for _, got := range []*sessionv1.SessionMoveStatus{started.Msg, polled.Msg} {
+		assert.Equal(t, "QUIESCING", got.LastErrorStep)
+		assert.Equal(t, "pane still alive", got.LastError, "the recorded step error wins over the start error")
+		assert.Equal(t, "internal", got.LastErrorClass)
+	}
+}
+
+func TestSessionMoveRPC_should_FallBackToTheStartError_When_NothingWasRecorded(t *testing.T) {
+	t.Parallel()
+	h, svc := boundRPC(true)
+	svc.startErr = errors.New("peer unreachable")
+
+	resp, err := h.StartSessionMove(context.Background(), connect.NewRequest(&sessionv1.StartSessionMoveRequest{SessionUuid: "u"}))
+
+	require.NoError(t, err)
+	assert.Equal(t, "peer unreachable", resp.Msg.LastError)
+}
+
 func TestSessionMoveRPC_should_MapErrors_When_NoMoveWasCreated(t *testing.T) {
 	t.Parallel()
 	h, svc := boundRPC(true)
