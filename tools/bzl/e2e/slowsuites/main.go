@@ -60,6 +60,9 @@ func codeLines(text string) []string {
 
 var bazelInvocation = regexp.MustCompile(`\b(bazel|bazelisk)\b`)
 
+// bazelWorkflowPath is a `paths:` entry naming a bazel workflow file, which is not an invocation.
+var bazelWorkflowPath = regexp.MustCompile(`\.github/workflows/bazel[\w-]*\.yml`)
+
 // checkSuite validates one suite against the contents of its workflow file.
 func checkSuite(s suite, workflow string) []string {
 	var bad []string
@@ -72,7 +75,7 @@ func checkSuite(s suite, workflow string) []string {
 		bad = append(bad, fmt.Sprintf("%s: %s no longer contains %q", s.name, s.workflow, s.marker))
 	}
 	for _, l := range code {
-		if bazelInvocation.MatchString(l) {
+		if bazelInvocation.MatchString(bazelWorkflowPath.ReplaceAllString(l, "")) {
 			bad = append(bad, fmt.Sprintf("%s: %s invokes Bazel (%s); slow suites must stay outside the Bazel path", s.name, s.workflow, strings.TrimSpace(l)))
 			break
 		}
