@@ -13,7 +13,7 @@
 | AC-5 | Egress acknowledgement and spend guards apply | `TestDispatchToJules_AutoBranch_Success` verifies egress check runs before `createBranchForItem`; spend guard order preserved |
 | AC-6 | Error feedback on branch creation failure | `TestDispatchToJules_AutoBranch_CreateRefFails403`; manually: revoke GitHub token write scope, observe permission error message |
 | AC-7 | Manual branch name entry | Dialog branch field remains editable; existing behavior when user modifies the value is preserved |
-| AC-8 | Dispatch not gated on item status | `resolveJulesDispatchGate` updated: status is not part of the precedence list; test with an item in Idea state |
+| AC-8 | Dispatch not gated on item status | Not implemented: the dialog opens for an Idea item, but submit stays disabled with the reason shown until the server would accept the item |
 
 ## Potential failure modes
 
