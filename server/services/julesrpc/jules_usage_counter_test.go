@@ -241,7 +241,8 @@ func TestJulesFullCycle_should_LogNoSecretMaterial_When_DispatchPollCompleteCycl
 	req, err := NewJulesDispatchRequest(item.ID, "backlog/e2e-1", "Investigate using key "+testAPIKey)
 	require.NoError(t, err)
 
-	name, err := dispatchSvc.DispatchToJules(ctx, item, req)
+	result, err := dispatchSvc.DispatchToJules(ctx, item, req)
+	name := result.SessionName
 	require.NoError(t, err)
 	assert.Equal(t, jules.JulesSessionName("sessions/full-cycle"), name)
 

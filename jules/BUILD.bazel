@@ -5,6 +5,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "jules",
     srcs = [
+        "branch_slug.go",
         "client.go",
         "errors.go",
         "keychain.go",
@@ -30,6 +31,7 @@ alias(
 go_test(
     name = "jules_test",
     srcs = [
+        "branch_slug_test.go",
         "client_test.go",
         "errors_test.go",
         "golden_test.go",
@@ -48,6 +50,7 @@ go_test(
         "//internal/testenv",
         "//log",
         "//testutil/wait",
+        "@com_github_stretchr_testify//assert",
         "@com_github_zalando_go_keyring//:go-keyring",
     ],
 )
