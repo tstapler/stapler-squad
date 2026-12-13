@@ -25,10 +25,15 @@ export interface JulesGateItem {
   status: string;
   planApproved: boolean;
   skipPlanning: boolean;
+  itemType?: string;
 }
 
-/** Mirrors BacklogService.CheckStartable's status and plan checks. */
-function blockedReasonFor(item: JulesGateItem): string | undefined {
+/** Mirrors BacklogService.CheckStartable's epic, session, status and plan checks. */
+function blockedReasonFor(item: JulesGateItem, sessions: LinkedSession[]): string | undefined {
+  if (item.itemType === "epic") return "This item is an epic. Dispatch one of its children instead.";
+  if (item.status === "in_progress" && sessions.some((s) => s.role === "work" && !s.endedAt)) {
+    return "A local work session is still running on this item. Stop it before dispatching to Jules.";
+  }
   if (item.status === "in_progress") return undefined;
   if (item.status !== "ready") {
     return `Jules can only take an item that is Ready or In Progress; this one is ${item.status}.`;
@@ -57,8 +62,8 @@ export interface JulesConfigForGate {
  * plan-review gate).
  *
  * Precedence order from ux.md §3.1 — only the first matching condition
- * applies, so e.g. "no key" and "no branch" both being true always reads as
- * "no key" alone, never both at once: feature off (hidden) -> no key ->
+ * applies, so e.g. "no key" and "session already open" both being true always
+ * reads as "no key" alone, never both at once: feature off (hidden) -> no key ->
  * Jules session already open -> enabled. `branch` is the
  * newest non-empty worktreeBranch across the item's sessions, the same
  * value SessionsSection's per-row branch badge reads (§4.1) — sessions is
@@ -94,7 +99,7 @@ export function resolveJulesDispatchGate(
   }
 
   const gate: JulesDispatchGate = { hidden: false, disabled: false, reason: null, branch };
-  const blockedReason = item ? blockedReasonFor(item) : undefined;
+  const blockedReason = item ? blockedReasonFor(item, sessions) : undefined;
   if (blockedReason) gate.blockedReason = blockedReason;
   if (!branch) {
     gate.branch = suggestBranchName(item?.id ?? "");

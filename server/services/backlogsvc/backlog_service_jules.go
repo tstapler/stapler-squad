@@ -141,7 +141,8 @@ func classifyJulesDispatchError(err error) error {
 		errors.Is(err, julesrpc.ErrJulesDispatchInFlight),
 		errors.Is(err, domain.ErrUnresolvedBlockers):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
-	case errors.Is(err, jules.ErrJulesRateLimited), errors.Is(err, jules.ErrJulesTransient):
+	case errors.Is(err, jules.ErrJulesRateLimited), errors.Is(err, jules.ErrJulesTransient),
+		errors.Is(err, githubpkg.ErrRateLimited), errors.Is(err, context.DeadlineExceeded):
 		return connect.NewError(connect.CodeUnavailable, err)
 	case errors.Is(err, julesrpc.ErrJulesEgressNotAcknowledged):
 		return connect.NewError(connect.CodeFailedPrecondition, err)

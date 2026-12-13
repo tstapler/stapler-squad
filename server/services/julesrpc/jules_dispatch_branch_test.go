@@ -156,3 +156,24 @@ func TestDispatchToJules_should_RejectByCap_When_AnotherDispatchFillsItDuringBra
 	require.ErrorIs(t, err, errJulesConcurrencyCapReached)
 	assert.Zero(t, client.CallCount())
 }
+
+func TestDispatchToJules_should_RejectBeforeBilling_When_ConsentIsRevokedDuringBranchCreation(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	item := svctest.CreateTestJulesReadyItem(t, t.Context(), storage, "consent recheck item")
+	cfg := svctest.NewTestJulesConfig(item.RepoPath)
+	client := &svctest.FakeJulesSessionCreator{}
+	svc := NewJulesDispatchService(storage, &fakeJulesTransitionGuard{}, client, svctest.NewTestJulesSourceRegistry(), func() *config.Config { return cfg })
+	svc.SetBranchCreator(func(context.Context, githubpkg.RepoRef, string) (bool, error) {
+		cfg.Jules.EgressAcknowledgedRepos = nil
+		return true, nil
+	})
+	req, err := NewJulesDispatchRequest(item.ID, "jules/item", "do it")
+	require.NoError(t, err)
+	req.CreateBranchIfMissing = true
+
+	_, err = svc.DispatchToJules(t.Context(), item, req)
+
+	require.ErrorIs(t, err, ErrJulesEgressNotAcknowledged)
+	assert.Zero(t, client.CallCount())
+}

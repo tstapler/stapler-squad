@@ -46,6 +46,10 @@ func (f *fakeJulesTransitionGuard) HasUnresolvedBlockers(_ context.Context, _ st
 	return f.hasBlockers, f.hasBlockersErr
 }
 
+func (f *fakeJulesTransitionGuard) ReserveStart(*backlogdto.BacklogItemData) (func(), error) {
+	return func() {}, nil
+}
+
 func (f *fakeJulesTransitionGuard) CheckStartable(_ context.Context, _ *backlogdto.BacklogItemData) error {
 	return f.startableErr
 }

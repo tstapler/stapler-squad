@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
@@ -230,4 +231,43 @@ func TestBacklogService_DispatchToJules_should_Succeed_When_ItemAlreadyInProgres
 	}))
 
 	require.NoError(t, err)
+}
+
+func TestBacklogService_CheckStartable_should_Refuse_When_EpicOrLocalSessionRunning(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	ctx := t.Context()
+	svc := NewBacklogService(storage, nil, &config.Config{}, nil, nil, nil)
+
+	item := createTestJulesReadyItemForRPC(t, ctx, storage, "running local session item")
+	require.NoError(t, svc.CheckStartable(ctx, item))
+
+	epic := *item
+	epic.ItemType = epicplan.ItemTypeEpic
+	require.ErrorContains(t, svc.CheckStartable(ctx, &epic), "epic")
+
+	_, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
+		ItemID: item.ID, SessionUUID: "local-work", SessionRole: instance.SessionRoleWork,
+	})
+	require.NoError(t, err)
+	require.NoError(t, svc.CheckStartable(ctx, item), "a ready item dispatches as before")
+	running := *item
+	running.Status = string(domain.BacklogStatusInProgress)
+	require.ErrorContains(t, svc.CheckStartable(ctx, &running), "still running")
+}
+
+func TestBacklogService_ReserveStart_should_RefuseSecondReservation_UntilReleased(t *testing.T) {
+	t.Parallel()
+	svc := NewBacklogService(svctest.CreateTestStorage(t), nil, &config.Config{}, nil, nil, nil)
+	item := &backlogdto.BacklogItemData{ID: "item-1"}
+
+	release, err := svc.ReserveStart(item)
+	require.NoError(t, err)
+	_, err = svc.ReserveStart(item)
+	require.Error(t, err)
+
+	release()
+	release, err = svc.ReserveStart(item)
+	require.NoError(t, err)
+	release()
 }

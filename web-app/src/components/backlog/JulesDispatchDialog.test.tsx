@@ -191,7 +191,7 @@ describe("JulesDispatchDialog", () => {
         branch: "backlog/fix-flaky-poller-test",
         createBranchIfMissing: false,
         prompt: "Fix the flaky poller",
-      })
+      }, { timeoutMs: 90_000 })
     );
     expect(confirmEgressConsent).not.toHaveBeenCalled();
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -295,6 +295,7 @@ describe("JulesDispatchDialog", () => {
     );
     expect(dispatchToJules).toHaveBeenCalledWith(
       expect.objectContaining({ branch: "jules/renamed", createBranchIfMissing: true }),
+      { timeoutMs: 90_000 },
     );
     fireEvent.click(screen.getByTestId("jules-dispatch-done"));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

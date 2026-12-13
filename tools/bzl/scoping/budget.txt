@@ -167,7 +167,7 @@ server/services/sessiondefaults files=2 loc=975 imports=5
 server/services/claudeconfig files=1 loc=132 imports=2
 server/services/workspacedb files=3 loc=518 imports=6
 server/services/capacity files=2 loc=943 imports=11
-server/services/julesrpc files=3 loc=995 imports=10
+server/services/julesrpc files=3 loc=1075 imports=10
 server/services/updatecheck files=1 loc=157 imports=5
 server/services/fileops files=14 loc=2813 imports=8
 server/services/pathcomplete files=1 loc=323 imports=4

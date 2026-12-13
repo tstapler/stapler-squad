@@ -562,6 +562,9 @@ func (s *BacklogService) SpawnSessionFromItem(
 // after the billed call. It writes nothing to the item beyond the stuck record
 // an epic hold leaves. in_progress items need no transition.
 func (s *BacklogService) CheckStartable(ctx context.Context, item *backlogdto.BacklogItemData) error {
+	if item.ItemType == epicplan.ItemTypeEpic {
+		return fmt.Errorf("item is an epic: dispatch one of its children instead")
+	}
 	from := domain.BacklogStatus(item.Status)
 	if from != domain.BacklogStatusReady && from != domain.BacklogStatusInProgress {
 		return fmt.Errorf("item is %q; mark it Ready before dispatching to Jules", from)
@@ -570,11 +573,32 @@ func (s *BacklogService) CheckStartable(ctx context.Context, item *backlogdto.Ba
 		return fmt.Errorf("%w: %s", domain.ErrUnresolvedBlockers, hold.message)
 	}
 	if from == domain.BacklogStatusInProgress {
+		sessions, err := s.storage.ListItemSessions(ctx, item.ID)
+		if err != nil {
+			return fmt.Errorf("listing sessions of item %s: %w", item.ID, err)
+		}
+		if findActiveWorkSession(sessions) != nil {
+			return fmt.Errorf("a local work session is still running on this item; stop it before dispatching to Jules")
+		}
 		return nil
 	}
 	input := backlogdto.NewBacklogItemTransitionInput(item, from)
 	input.PlanArtifactsPathMissing = backlogkernel.PlanArtifactsPathMissing(item, domain.BacklogStatusInProgress)
 	return domain.TransitionGuard(input, domain.BacklogStatusInProgress)
+}
+
+// ReserveStart takes the locks SpawnSessionFromItem takes, in its order, so no
+// local session starts on item while Jules dispatch is under way.
+func (s *BacklogService) ReserveStart(item *backlogdto.BacklogItemData) (release func(), err error) {
+	unlockEpic := s.lockEpicSpawn(item.ParentID)
+	if _, busy := s.spawnInFlight.LoadOrStore(item.ID, struct{}{}); busy {
+		unlockEpic()
+		return nil, fmt.Errorf("a session spawn is already in progress for item %s", item.ID)
+	}
+	return func() {
+		s.spawnInFlight.Delete(item.ID)
+		unlockEpic()
+	}, nil
 }
 
 // transitionWithGuard runs the domain transition-guard checks — structural

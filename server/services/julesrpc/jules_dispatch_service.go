@@ -75,6 +75,9 @@ type julesTransitionGuard interface {
 	HasUnresolvedBlockers(ctx context.Context, itemID string) (bool, error)
 	// CheckStartable reports, without writing, why item cannot be in_progress.
 	CheckStartable(ctx context.Context, item *backlogdto.BacklogItemData) error
+	// ReserveStart keeps local spawns (of the item, and of its epic siblings)
+	// out until release is called.
+	ReserveStart(item *backlogdto.BacklogItemData) (release func(), err error)
 }
 
 // julesUsageRecorder is the narrow slice of *JulesUsageCounter
@@ -95,8 +98,11 @@ var ErrJulesItemNotStartable = errors.New("jules: this item cannot be dispatched
 // ErrJulesBranchWriteDenied carries the message shown verbatim in the UI.
 var ErrJulesBranchWriteDenied = errors.New("Jules branch creation requires write access to the repository. Check your GitHub token's permissions.") //nolint:staticcheck // user-facing sentence
 
-// branchCreateTimeout bounds the GitHub calls made under julesSpendGuardMu.
+// branchCreateTimeout bounds the GitHub branch calls.
 const branchCreateTimeout = 20 * time.Second
+
+// recordTimeout bounds CreateSession and the writes that record its result.
+const recordTimeout = time.Minute
 
 // JulesBranchCreator creates a branch from the repository's default branch.
 // created is false when the branch already exists.
@@ -233,7 +239,8 @@ func (s *JulesDispatchService) SetUsageCounter(usage julesUsageRecorder) {
 // (project_plans/google-jules-integration/decisions/ADR-004-defensive-spend-controls.md).
 // Jules dispatch is not a hot path, so a single package-level lock here is
 // cheap. It is released right after the reservation row is durably written
-// (DispatchToJules) — before the billed client.CreateSession call — so a
+// (DispatchToJules) — before the billed client.CreateSession call, and also
+// around GitHub branch creation — so a
 // slow Jules API response never blocks other items' dispatch checks.
 var julesSpendGuardMu sync.Mutex
 
@@ -261,6 +268,15 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 		return none, fmt.Errorf("jules: dispatch already in flight for item %s: %w", item.ID, ErrJulesDispatchInFlight)
 	}
 	defer mu.Unlock()
+
+	// Taken before julesSpendGuardMu: it can block on the epic's spawn lock,
+	// which a dispatch holds while it re-takes julesSpendGuardMu.
+	release, err := s.transitionGuard.ReserveStart(item)
+	if err != nil {
+		s.logDispatchRejected(item.ID, "start_in_flight")
+		return none, fmt.Errorf("%w: %w", ErrJulesDispatchInFlight, err)
+	}
+	defer release()
 
 	// 1b. Global spend-guard lock (Bug fix, cross-item TOCTOU race): held from
 	// here through the reservation write in step 6 below, so no other item's
@@ -343,6 +359,12 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 
 	var createdBranch jules.GitHubBranchRef
 	if req.CreateBranchIfMissing {
+		// sources.Resolve ignores the host, so a GHE repo could match a
+		// same-named github.com source and get a branch Jules never reads.
+		if !domain.IsGitHubCom(ref.Host()) {
+			s.logDispatchRejected(item.ID, "source_not_registered")
+			return none, fmt.Errorf("jules: %s is not on github.com: %w", ref.String(), jules.ErrJulesSourceNotRegistered)
+		}
 		// GitHub can be slow, so other items' dispatches must not wait on it.
 		// The per-item mutex is still held; the caps are read again afterwards.
 		unlockSpendGuard()
@@ -353,6 +375,12 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 		}
 		julesSpendGuardMu.Lock()
 		spendGuardUnlocked = false
+		// The item and consent may have changed during the GitHub calls.
+		item, err = s.recheckAfterBranch(ctx, item.ID)
+		if err != nil {
+			s.logDispatchRejected(item.ID, "changed_during_branch_create")
+			return none, err
+		}
 		openSessions, err = s.storage.ListOpenJulesItemSessions(ctx)
 		if err != nil {
 			return none, fmt.Errorf("jules: listing open sessions: %w", err)
@@ -381,6 +409,11 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 	// be slow and must not serialize unrelated items' dispatch checks.
 	unlockSpendGuard()
 
+	// From here a billed session may exist, so a caller hanging up must not
+	// stop it being recorded.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+
 	julesSession, createErr := s.client.CreateSession(ctx, jules.CreateSessionRequest{
 		Prompt:         req.Prompt,
 		Source:         sourceName,
@@ -389,6 +422,9 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 	if createErr != nil {
 		s.endFailedReservation(ctx, reservation.ID, item.ID, createErr)
 		s.recordAPIFailure(createErr)
+		if createdBranch != "" {
+			return none, fmt.Errorf("jules: creating session (branch %s was created; retrying reuses it): %w", createdBranch, createErr)
+		}
 		return none, fmt.Errorf("jules: creating session: %w", createErr)
 	}
 
@@ -417,6 +453,29 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 	return JulesDispatchResult{SessionName: julesSession.Name, CreatedBranch: createdBranch}, nil
 }
 
+// recheckAfterBranch re-reads the item and re-runs the guards that do not
+// count sessions.
+func (s *JulesDispatchService) recheckAfterBranch(ctx context.Context, itemID string) (*backlogdto.BacklogItemData, error) {
+	item, err := s.storage.GetBacklogItem(ctx, itemID)
+	if err != nil {
+		return &backlogdto.BacklogItemData{ID: itemID}, fmt.Errorf("jules: re-reading item %s: %w", itemID, err)
+	}
+	if err := s.checkEgressConsent(item); err != nil {
+		return item, err
+	}
+	hasBlockers, err := s.transitionGuard.HasUnresolvedBlockers(ctx, itemID)
+	if err != nil {
+		return item, fmt.Errorf("jules: checking blockers for item %s: %w", itemID, err)
+	}
+	if hasBlockers {
+		return item, fmt.Errorf("jules: item %s has unresolved blockers: %w", itemID, domain.ErrUnresolvedBlockers)
+	}
+	if err := s.transitionGuard.CheckStartable(ctx, item); err != nil {
+		return item, fmt.Errorf("%w: %w", ErrJulesItemNotStartable, err)
+	}
+	return item, nil
+}
+
 // ensureBranch creates branch on GitHub and returns it, or "" if it was
 // already there.
 func (s *JulesDispatchService) ensureBranch(ctx context.Context, ref githubpkg.RepoRef, branch jules.GitHubBranchRef) (jules.GitHubBranchRef, error) {
@@ -428,6 +487,7 @@ func (s *JulesDispatchService) ensureBranch(ctx context.Context, ref githubpkg.R
 		return "", ErrJulesBranchWriteDenied
 	}
 	if err != nil {
+		log.Warn("jules: branch creation failed", "repo", ref.String(), "branch", string(branch), "error", err)
 		return "", fmt.Errorf("jules: creating branch %s: %w", branch, err)
 	}
 	if !created {

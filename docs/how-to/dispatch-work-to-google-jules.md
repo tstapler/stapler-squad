@@ -27,7 +27,8 @@ rather run on Google's infrastructure.
 ## Dispatching an item
 
 1. Open a backlog item that is `in_progress`, or `ready` with its plan
-   approved (or planning skipped). Other items are refused when you press
+   approved (or planning skipped). Epics, and `in_progress` items with a local
+   work session still running, are refused. Other items are refused when you press
    **Dispatch**, before anything is created. If Jules is disabled, or the
    item isn't eligible, the `Dispatch to Jules` button isn't shown at all
    (`[data-testid="dispatch-to-jules"]`); a disabled-with-reason state shows

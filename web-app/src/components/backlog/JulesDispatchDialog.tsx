@@ -79,6 +79,9 @@ function buildDefaultPrompt(title: string, acCriteria: AcCriterion[]): string {
   return `${title}\n\nAcceptance criteria:\n${criteriaText}`;
 }
 
+// Branch creation plus the Jules call can outlast the default RPC deadline.
+const DISPATCH_TIMEOUT_MS = 90_000;
+
 export function JulesDispatchDialog({
   itemId,
   itemTitle,
@@ -151,7 +154,7 @@ export function JulesDispatchDialog({
         branch: branch.trim(),
         prompt: prompt.trim(),
         createBranchIfMissing: createIfMissing,
-      });
+      }, { timeoutMs: DISPATCH_TIMEOUT_MS });
       if (response?.createdBranch) {
         setCreatedBranch(response.createdBranch);
       } else {
@@ -205,7 +208,6 @@ export function JulesDispatchDialog({
           </p>
         )}
 
-
         {!egressAcknowledged && (
           <div className={egressBlock} data-testid="jules-dispatch-egress-block">
             <span>
@@ -233,6 +235,9 @@ export function JulesDispatchDialog({
             type="text"
             className={input}
             value={branch}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             onChange={(e) => setBranch(e.target.value)}
             aria-describedby="jules-dispatch-branch-hint"
             data-testid="jules-dispatch-branch"
