@@ -30,7 +30,8 @@ var sharedFixtures sync.Map // key string -> *sharedFixture
 
 type sharedFixture struct {
 	once sync.Once
-	root string
+	root string // set only after generation succeeded
+	err  string
 }
 
 // sharedFixtureTree is genFixtureTree for tests that only read the tree. The directory is
@@ -46,13 +47,23 @@ func sharedFixtureTree(tb testing.TB, files int, opts ...fixtureOption) string {
 	f.once.Do(func() {
 		root, err := os.MkdirTemp("", "contentsearch-fixture-")
 		if err != nil {
+			f.err = err.Error()
 			tb.Fatal(err)
 		}
-		f.root = root
+		// tb.Fatal inside generation exits this goroutine; the deferred check records it for later callers.
+		built := false
+		defer func() {
+			if !built {
+				f.err = "generation failed (see the first test that used this fixture)"
+				_ = os.RemoveAll(root)
+			}
+		}()
 		genFixtureTreeIn(tb, root, files, opts...)
+		built = true
+		f.root = root
 	})
-	if f.root == "" {
-		tb.Fatal("shared fixture was not built")
+	if f.err != "" {
+		tb.Fatalf("shared fixture %d files unavailable: %s", files, f.err)
 	}
 	return f.root
 }
