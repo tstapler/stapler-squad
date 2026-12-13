@@ -281,6 +281,7 @@ func (h *host) seedSession(t *testing.T, transcript []byte) {
 			SessionUUID: testUUID, Title: "fix-login", Branch: testBranch, ProgramKind: movespec.ProgramClaude,
 			CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC),
 		},
+		RepoOwner: "acme", RepoName: "widgets",
 	}
 	q := QuiesceResult{TipSHA: testTip, PaneDeadVerified: true}
 	if transcript != nil {

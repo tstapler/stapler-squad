@@ -42,10 +42,17 @@ func (t liveMoveTarget) PreflightTarget(_ context.Context, req sessionmove.Prepa
 		absent.Status, absent.FixHint = sessionmove.CheckFail, "a session with this id already exists on the target"
 	}
 	repo := sessionmove.Check{ID: "repo_known", Status: sessionmove.CheckPass, Blocking: true}
-	if req.RepoName != "" && !t.Host.RepoKnown(req) {
+	identity := sessionmove.Check{ID: sessionmove.CheckRepoIdentityPresent, Status: sessionmove.CheckPass, Blocking: true}
+	switch {
+	case req.RepoOwner == "" || req.RepoName == "":
+		identity.Status = sessionmove.CheckFail
+		identity.FixHint = "the request names no GitHub owner and repository, so no repository on the target can be matched"
+		repo.Status = sessionmove.CheckFail
+		repo.FixHint = "unknown until the repository identity is available"
+	case !t.Host.RepoKnown(req):
 		repo.Status, repo.FixHint = sessionmove.CheckFail, "clone "+req.RepoOwner+"/"+req.RepoName+" on the target first"
 	}
-	return []sessionmove.Check{absent, repo}
+	return []sessionmove.Check{absent, repo, identity}
 }
 
 func (t liveMoveTarget) CreateImported(ctx context.Context, in sessionmove.ImportedSession) (movespec.TranscriptMode, error) {

@@ -169,7 +169,7 @@ func moveRPCError(err error) error {
 	case errors.Is(err, domain.ErrNotFound), errors.Is(err, sessionmove.ErrSessionNotLive):
 		return connect.NewError(connect.CodeNotFound, err)
 	case errors.Is(err, sessionmove.ErrMovesDisabled), errors.Is(err, sessionmove.ErrSessionBusy),
-		errors.Is(err, sessionmove.ErrNotOwner), errors.Is(err, sessionmove.ErrPaneAlive), errors.Is(err, movespec.ErrMoveInProgress),
+		errors.Is(err, sessionmove.ErrNotOwner), errors.Is(err, sessionmove.ErrNotMovable), errors.Is(err, sessionmove.ErrPaneAlive), errors.Is(err, movespec.ErrMoveInProgress),
 		errors.Is(err, movespec.ErrUnsupportedProgram):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.As(err, &pe) && pe.Code == sessionmove.CodeUnauthenticated:

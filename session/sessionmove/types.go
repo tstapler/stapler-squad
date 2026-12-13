@@ -57,8 +57,11 @@ func newErr(status int, code, format string, a ...any) *Error {
 
 // Sentinels for source-side decisions.
 var (
-	ErrMovesDisabled   = errors.New("sessionmove: moves are disabled (session_move and peer_write_channel must both be on)")
-	ErrSessionBusy     = errors.New("sessionmove: session is busy")
+	ErrMovesDisabled = errors.New("sessionmove: moves are disabled (session_move and peer_write_channel must both be on)")
+	ErrSessionBusy   = errors.New("sessionmove: session is busy")
+	// ErrNotMovable means the session cannot move at all (no branch, no repository identity); the
+	// message names the failing check ids.
+	ErrNotMovable      = errors.New("sessionmove: session is not movable")
 	ErrNotOwner        = errors.New("sessionmove: this host does not own the session")
 	ErrPreflightFailed = errors.New("sessionmove: target preflight has blocking failures")
 	ErrTargetReachable = errors.New("sessionmove: target answered the status probe; finish the move instead of forcing a takeover")

@@ -72,8 +72,12 @@ func (h *MoveHost) Exists(uuid movespec.SessionUUID) bool {
 	return ok
 }
 
-// repoRootFromSessions treats a repository as known when a session here already works in it.
+// repoRootFromSessions treats a repository as known when a session here already works in it. An
+// empty owner or name never matches: it would otherwise equal every session without a GitHub identity.
 func (h *MoveHost) repoRootFromSessions(req sessionmove.PrepareRequest) (string, bool) {
+	if req.RepoOwner == "" || req.RepoName == "" {
+		return "", false
+	}
 	for _, inst := range h.instances() {
 		snap := inst.Snapshot()
 		if snap.GitHub.GitHubOwner == req.RepoOwner && snap.GitHub.GitHubRepo == req.RepoName && snap.Path != "" {

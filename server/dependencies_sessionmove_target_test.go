@@ -158,3 +158,17 @@ func TestLiveMoveTarget_should_StartTokenSession_When_TokenValid(t *testing.T) {
 	_, err = tg.Activate(context.Background(), validToken(t, "u"), sessionmove.StartContext{})
 	assert.Error(t, err)
 }
+
+func TestLiveMoveTarget_should_RefuseWithRepoIdentityUnavailable_When_TheRequestHasNoRepoIdentity(t *testing.T) {
+	t.Parallel()
+	tgt, _, _ := newTarget() // the fake host would answer RepoKnown=true for anything
+	checks := tgt.PreflightTarget(context.Background(), sessionmove.PrepareRequest{SessionUUID: "u", RepoOwner: "o"})
+
+	byID := map[string]sessionmove.Check{}
+	for _, c := range checks {
+		byID[c.ID] = c
+	}
+	assert.Equal(t, sessionmove.CheckFail, byID["repo_known"].Status, "an empty identity must never pass repo_known")
+	assert.Equal(t, sessionmove.CheckFail, byID[sessionmove.CheckRepoIdentityPresent].Status)
+	assert.True(t, byID[sessionmove.CheckRepoIdentityPresent].Blocking)
+}

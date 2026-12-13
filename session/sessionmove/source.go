@@ -40,6 +40,28 @@ type bundleRecord struct {
 	Bytes  int64  `json:"bytes"`
 }
 
+// Source-side check ids: they need nothing from the target, so a refusal never reaches it.
+const (
+	CheckBranchPresent       = "branch_present"
+	CheckRepoIdentityPresent = "repo_identity_unavailable"
+)
+
+// sourceChecks refuses sessions a move cannot describe: a directory session has no branch, and a
+// repository without a GitHub owner and name cannot be found again on the target.
+func sourceChecks(info SessionInfo) []Check {
+	branch := Check{ID: CheckBranchPresent, Status: CheckPass, Blocking: true}
+	if info.Projection.Branch == "" || info.Projection.SessionType == string(domain.SessionTypeDirectory) {
+		branch.Status = CheckFail
+		branch.FixHint = "this is a directory session with no branch; only worktree sessions can move"
+	}
+	repo := Check{ID: CheckRepoIdentityPresent, Status: CheckPass, Blocking: true}
+	if info.RepoOwner == "" || info.RepoName == "" {
+		repo.Status = CheckFail
+		repo.FixHint = "the session's repository has no GitHub owner and name, so the target cannot find the same repository"
+	}
+	return []Check{branch, repo}
+}
+
 // DryRun runs the target's preflight without creating any state on either side.
 func (s *Service) DryRun(ctx context.Context, uuid movespec.SessionUUID, to movespec.HostID) (PrepareResponse, error) {
 	if !s.Enabled() {
@@ -49,11 +71,20 @@ func (s *Service) DryRun(ctx context.Context, uuid movespec.SessionUUID, to move
 	if err != nil {
 		return PrepareResponse{}, err
 	}
+	local := PrepareResponse{Checks: sourceChecks(info)}
+	if local.Blocking() {
+		return local, nil
+	}
 	epoch, err := s.nextEpoch(ctx, uuid)
 	if err != nil {
 		return PrepareResponse{}, err
 	}
-	return s.Peers.Prepare(ctx, to, prepareRequestFor(movespec.MoveID(""), info, epoch, true))
+	resp, err := s.Peers.Prepare(ctx, to, prepareRequestFor(movespec.MoveID(""), info, epoch, true))
+	if err != nil {
+		return resp, err
+	}
+	resp.Checks = append(local.Checks, resp.Checks...)
+	return resp, nil
 }
 
 func prepareRequestFor(id movespec.MoveID, info SessionInfo, epoch movespec.Epoch, dry bool) PrepareRequest {
@@ -94,6 +125,9 @@ func (s *Service) StartMove(ctx context.Context, uuid movespec.SessionUUID, to m
 	}
 	if info.Archived {
 		return "", fmt.Errorf("%w: session is archived", ErrNotOwner)
+	}
+	if local := (PrepareResponse{Checks: sourceChecks(info)}); local.Blocking() {
+		return "", fmt.Errorf("%w: %s", ErrNotMovable, blockingIDs(local.Checks))
 	}
 	if (info.Busy || len(info.PendingApprovals) > 0) && !opts.Interrupt {
 		return "", fmt.Errorf("%w: pending approvals %v", ErrSessionBusy, info.PendingApprovals)

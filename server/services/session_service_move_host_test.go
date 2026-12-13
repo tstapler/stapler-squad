@@ -75,3 +75,29 @@ func TestMoveHost_should_KnowRepo_When_ASessionWorksInIt(t *testing.T) {
 	h, _, _ := newMoveHostFixture(t)
 	assert.False(t, h.RepoKnown(sessionmove.PrepareRequest{RepoOwner: "o", RepoName: "r"}))
 }
+
+func TestMoveHost_should_NeverMatchAnEmptyRepoIdentity_When_SessionsHaveNoGitHubIdentity(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newMoveHostFixture(t) // both fixture sessions have a path and no GitHub owner or repo
+	for _, req := range []sessionmove.PrepareRequest{
+		{},
+		{RepoOwner: "o"},
+		{RepoName: "r"},
+	} {
+		assert.False(t, h.RepoKnown(req), "%+v", req)
+	}
+}
+
+func TestMoveHost_should_MatchByOwnerAndRepo_When_ASessionWorksInIt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	inst := instance.NewWithData(fields.Data{Title: "gh", UUID: "uuid-gh", Path: dir, Status: domain.Paused, GitHubOwner: "acme", GitHubRepo: "widgets"})
+	h := &MoveHost{svc: &SessionService{}, Instances: func() []*instance.Instance { return []*instance.Instance{inst} }}
+	h.RepoRoot = h.repoRootFromSessions
+
+	root, ok := h.RepoRoot(sessionmove.PrepareRequest{RepoOwner: "acme", RepoName: "widgets"})
+	assert.True(t, ok)
+	assert.Equal(t, dir, root)
+	_, ok = h.RepoRoot(sessionmove.PrepareRequest{RepoOwner: "acme", RepoName: "other"})
+	assert.False(t, ok)
+}
