@@ -40,6 +40,9 @@ func TestCheckSuite(t *testing.T) {
 	if bad := checkSuite(s, "jobs:\n  mcp:\n    - run: go test\n    # bazel test later\n"); len(bad) != 0 {
 		t.Fatalf("comments ignored: %v", bad)
 	}
+	if bad := checkSuite(s, "jobs:\n  mcp:\n    - run: go test\n    paths: ['.github/workflows/bazel.yml']\n"); len(bad) != 0 {
+		t.Fatalf("a paths entry naming bazel.yml is not an invocation: %v", bad)
+	}
 }
 
 func TestCheckBazelWorkflows(t *testing.T) {
