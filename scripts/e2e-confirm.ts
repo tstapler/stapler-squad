@@ -1,6 +1,6 @@
 // Confirmation rerun for the Bun e2e gate. Under E2E_WORKERS=3 x 5 shards a different handful of tests
 // hard-fails on Bun each run (load flakiness), which a single-run gate cannot tell from a regression. This
-// script (1) selects the tests the comparator would fail, (2) reruns only those with one worker, and
+// script (1) selects the tests the comparator would fail (or would once a failure is reproduced), (2) reruns only those with one worker, and
 // (3) folds the rerun results back into the Bun report, so only a test that fails again in isolation gates.
 //
 //   select --baseline B --expected-diff E [--next-report N] --bun-report R --out sel.json [--max 40]
@@ -33,6 +33,8 @@ export interface Candidate {
   title: string;
   /** The test's own title, which is what Playwright's --grep matches. */
   leafTitle: string;
+  /** The comparator only warns unless a rerun reproduces the failure. */
+  warnOnly?: boolean;
 }
 
 export interface Selection {
@@ -63,7 +65,7 @@ function walkTests(report: PwReport, visit: Visit): void {
 
 /** Tests the comparator would fail (or fail once reproduced) that a rerun can address: a finding with a project that hard-failed on Bun. */
 export function selectCandidates(findings: Finding[], bunReport: PwReport, max = MAX_CONFIRM_TESTS): Selection {
-  const wanted = new Set(findings.filter((f) => (f.severity === "fail" || f.rerunToGate) && f.project).map((f) => keyString({ spec: f.spec, project: f.project!, title: f.title })));
+  const wanted = new Map(findings.filter((f) => (f.severity === "fail" || f.rerunToGate) && f.project).map((f) => [keyString({ spec: f.spec, project: f.project!, title: f.title }), f]));
   const attempts = collectAttempts(bunReport);
   const candidates: Candidate[] = [];
   walkTests(bunReport, (file, t, fullTitle, leafTitle) => {
@@ -73,7 +75,7 @@ export function selectCandidates(findings: Finding[], bunReport: PwReport, max =
     // --global-timeout (the JSON reporter lists unreached tests without results): a rerun is exactly what it needs.
     const got = attempts.get(key)?.attempts ?? [];
     if (got.length > 0 && !hardFailed(got)) return;
-    candidates.push({ spec: file, project: t.projectName, title: fullTitle, leafTitle });
+    candidates.push({ spec: file, project: t.projectName, title: fullTitle, leafTitle, ...(wanted.get(key)!.rerunToGate ? { warnOnly: true } : {}) });
   });
   const status = candidates.length === 0 ? "none" : candidates.length > max ? "too-many" : "rerun";
   return { status, max, candidates };
@@ -103,6 +105,20 @@ export interface MergeResult {
   entries: MergeEntry[];
 }
 
+function markConfirmed(t: PwTest): void {
+  t.annotations = [...(t.annotations ?? []), { type: CONFIRMED_ANNOTATION }];
+}
+
+/** With too many candidates nothing is rerun, so every one of them keeps gating, warn-only ones included. */
+export function keepAllGating(bunReport: PwReport, selection: Selection): PwReport {
+  const selected = new Set(selection.candidates.map((c) => keyString({ spec: c.spec, project: c.project, title: c.title })));
+  const out = JSON.parse(JSON.stringify(bunReport)) as PwReport;
+  walkTests(out, (file, t, fullTitle) => {
+    if (selected.has(keyString({ spec: file, project: t.projectName, title: fullTitle }))) markConfirmed(t);
+  });
+  return out;
+}
+
 /** Replaces each selected test's results in the Bun report with its rerun results; a test the rerun never reached keeps its original failure. */
 export function mergeConfirmation(bunReport: PwReport, reruns: PwReport[], selection: Selection): MergeResult {
   const rerunResults = new Map<string, PwTest["results"]>();
@@ -124,7 +140,7 @@ export function mergeConfirmation(bunReport: PwReport, reruns: PwReport[], selec
     }
     t.results = results;
     const outcome = results.every((x) => x.status === "failed" || x.status === "timedOut") ? "confirmed" : "flaky-under-load";
-    if (outcome === "confirmed") t.annotations = [...(t.annotations ?? []), { type: CONFIRMED_ANNOTATION }];
+    if (outcome === "confirmed") markConfirmed(t);
     outcomes.set(key, outcome);
   });
   const entries = selection.candidates.map((c) => ({ ...c, outcome: outcomes.get(keyString({ spec: c.spec, project: c.project, title: c.title })) ?? "not-rerun" }));
@@ -138,19 +154,19 @@ export function summaryMarkdown(selection: Selection, entries: MergeEntry[] | nu
     return [...lines, `${selection.candidates.length} tests would fail the gate (cap ${selection.max}): too many to be load flakiness, so nothing was rerun and the gate keeps the original failures.`].join("\n");
   }
   const list = (outcome: Outcome) => (entries ?? []).filter((e) => e.outcome === outcome);
-  const section = (title: string, outcome: Outcome) => {
-    const items = list(outcome);
+  const section = (title: string, outcome: Outcome, items = list(outcome)) => {
     return [`**${title}: ${items.length}**`, ...items.map((e) => `- \`${e.spec}\` [${e.project}] ${e.title}`), ""];
   };
   return [
     ...lines,
-    `Reran ${selection.candidates.length} gate-failing test(s) with one worker.`,
+    `Reran ${selection.candidates.length} failing test(s) with one worker.`,
     "",
     ...section("Flaky under load (passed on the isolated rerun, not a gate failure)", "flaky-under-load"),
     ...section("Confirmed (failed again on the isolated rerun, still gates)", "confirmed"),
     "_Note: a test in a `describe.configure({ mode: 'serial' })` block is rerun without its earlier setup tests, so it can fail again for that reason alone; treat a confirmed serial test as unverified._",
     "",
-    ...section("Not rerun (budget exhausted or the rerun did not reach them, still gates)", "not-rerun"),
+    ...section("Not rerun (budget exhausted or the rerun did not reach them, still gates)", "not-rerun", list("not-rerun").filter((e) => !e.warnOnly)),
+    ...section("Not rerun, baseline 'flaky' (warning only, does not gate)", "not-rerun", list("not-rerun").filter((e) => e.warnOnly)),
   ].join("\n");
 }
 
@@ -211,7 +227,7 @@ function cmdMerge(argv: string[]): void {
   const dir = arg(argv, "rerun-dir");
   const reruns = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => readJson<PwReport>(path.join(dir, f))) : [];
   if (selection.status !== "rerun") {
-    fs.writeFileSync(arg(argv, "out"), JSON.stringify(bunReport));
+    fs.writeFileSync(arg(argv, "out"), JSON.stringify(selection.status === "too-many" ? keepAllGating(bunReport, selection) : bunReport));
     console.log(summaryMarkdown(selection, null));
     return;
   }

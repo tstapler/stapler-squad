@@ -308,7 +308,7 @@ function controlFailed(ctx: GateContext, ks: string): boolean {
 
 /**
  * "spec :: project" groups where run `runIdx` hard-failed a baseline 'pass'/'flaky' test that the gate counts: Next clean and no
- * expected-diff entry. Baseline-'fail' tests, shared failures and listed diffs are excluded, so their skipped siblings stay failures.
+ * expected-diff entry. An unconfirmed 'flaky' root counts too, so its serial siblings are not failed for being skipped. Baseline-'fail' tests, shared failures and listed diffs are excluded, so their skipped siblings stay failures.
  */
 function countedRootGroups(specs: BaselineSpecEntry[], ctx: GateContext, runIdx: number): Set<string> {
   const groups = new Set<string>();
