@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
@@ -89,7 +90,7 @@ func (c *HTTPClient) do(ctx context.Context, to movespec.HostID, method, path st
 		if resp.StatusCode == http.StatusNotFound {
 			code = CodeNotFound
 		}
-		return &Error{Status: resp.StatusCode, Code: code, Msg: "peer rejected the request before the move handler"}
+		return &Error{Status: resp.StatusCode, Code: code, Msg: "peer rejected the request before the move handler" + rejectionDetail(raw)}
 	}
 	if err := hostclaim.VerifyResponseV2(ep.PublicKey, nonce, resp.StatusCode, raw, resp.Header.Get(hostclaim.PeerResponseSigHeader)); err != nil {
 		return err
@@ -169,4 +170,23 @@ func (c *HTTPClient) Upload(ctx context.Context, to movespec.HostID, moveID move
 		offset = max(offset+int64(n), out.Size)
 	}
 	return nil
+}
+
+// rejectionDetail appends the peer's plain-text rejection reason (for example "untrusted"), bounded
+// and printable-only. It is diagnostic text from an unauthenticated response and never steers the call.
+func rejectionDetail(raw []byte) string {
+	const maxDetail = 120
+	if len(raw) > maxDetail {
+		raw = raw[:maxDetail]
+	}
+	clean := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.TrimSpace(string(raw)))
+	if clean == "" {
+		return ""
+	}
+	return ": " + clean
 }
