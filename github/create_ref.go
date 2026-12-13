@@ -15,6 +15,9 @@ import (
 // create branches in it.
 var ErrRefWriteDenied = errors.New("github: token is not allowed to create branches in this repository")
 
+// ErrInvalidRef means GitHub rejected the requested branch name.
+var ErrInvalidRef = errors.New("github: branch name rejected")
+
 const refMaxBodyBytes = 1 << 20
 
 // CreateBranchFromDefault creates branch at the head of ref's default branch.
@@ -52,7 +55,7 @@ func CreateBranchFromDefault(ctx context.Context, ref RepoRef, branch string) (c
 		if strings.Contains(string(msg), "Reference already exists") {
 			return false, nil
 		}
-		return false, fmt.Errorf("create branch %s: GitHub rejected it (422): %s", branch, redactedSnippet(msg, 300))
+		return false, fmt.Errorf("create branch %s: %w (422): %s", branch, ErrInvalidRef, redactedSnippet(msg, 300))
 	// GitHub answers 404, not 403, to some tokens without write access. The
 	// repository was just read with the same token, so it does exist.
 	case resp.StatusCode == http.StatusNotFound,

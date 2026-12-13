@@ -14,6 +14,27 @@ export interface JulesDispatchGate {
   branch: string;
   /** Set when no session has a branch, so dispatching creates `branch`. */
   needsBranchCreation?: boolean;
+  /** Why the server would refuse this item; the dialog shows it and blocks
+   * submit before the user consents to anything. */
+  blockedReason?: string;
+}
+
+/** The item fields resolveJulesDispatchGate reads. */
+export interface JulesGateItem {
+  id: string;
+  status: string;
+  planApproved: boolean;
+  skipPlanning: boolean;
+}
+
+/** Mirrors BacklogService.CheckStartable's status and plan checks. */
+function blockedReasonFor(item: JulesGateItem): string | undefined {
+  if (item.status === "in_progress") return undefined;
+  if (item.status !== "ready") {
+    return `Jules can only take an item that is Ready or In Progress; this one is ${item.status}.`;
+  }
+  if (item.planApproved || item.skipPlanning) return undefined;
+  return "Approve this item's plan, or set it to skip planning, before dispatching to Jules.";
 }
 
 /** Must match jules.SuggestBranchName (jules/branch_slug.go). */
@@ -47,7 +68,7 @@ export interface JulesConfigForGate {
 export function resolveJulesDispatchGate(
   julesConfig: JulesConfigForGate | null,
   sessions: LinkedSession[],
-  itemId: string,
+  item: JulesGateItem | null | undefined,
 ): JulesDispatchGate | undefined {
   if (!julesConfig || !julesConfig.enabled) return { hidden: true, disabled: true, reason: null, branch: "" };
 
@@ -72,9 +93,12 @@ export function resolveJulesDispatchGate(
     };
   }
 
+  const gate: JulesDispatchGate = { hidden: false, disabled: false, reason: null, branch };
+  const blockedReason = item ? blockedReasonFor(item) : undefined;
+  if (blockedReason) gate.blockedReason = blockedReason;
   if (!branch) {
-    return { hidden: false, disabled: false, reason: null, branch: suggestBranchName(itemId), needsBranchCreation: true };
+    gate.branch = suggestBranchName(item?.id ?? "");
+    gate.needsBranchCreation = true;
   }
-
-  return { hidden: false, disabled: false, reason: null, branch };
+  return gate;
 }

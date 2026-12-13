@@ -75,6 +75,7 @@ import { BacklogItemDetailPage } from "./pages/BacklogItemDetailPage";
 import {
   seedWorkSessionWithWorktreeDirect,
   createBacklogItemDirect,
+  skipPlanningDirect,
   enableBacklogFeatureFlag,
 } from "./pages/BacklogMutations";
 import {
@@ -236,6 +237,7 @@ test.describe("jules dispatch gating", () => {
     const title = `e2e jules happy path ${Date.now()}`;
     const repoPath = `${slotTmp("e2e-jules-repo")}-${Date.now()}`;
     const { itemId } = await seedWorkSessionWithWorktreeDirect(request, { title, status: "ready", repoPath });
+    await skipPlanningDirect(request, itemId);
     await confirmEgressConsentDirect(request, repoPath);
 
     const backlogPage = new BacklogPage(page);
@@ -294,6 +296,7 @@ test.describe("jules dispatch gating", () => {
     // repo_path -- unrelated to (and unmasked by) interceptDispatchToJules-
     // WithSeededSession, which only intercepts the later DispatchToJules call.
     const { itemId } = await seedWorkSessionWithWorktreeDirect(request, { title, status: "ready", repoPath });
+    await skipPlanningDirect(request, itemId);
 
     const backlogPage = new BacklogPage(page);
     await backlogPage.goto();

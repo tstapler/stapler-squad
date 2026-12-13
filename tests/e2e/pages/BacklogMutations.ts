@@ -225,6 +225,17 @@ export async function seedWorkSessionWithWorktreeDirect(
   return (await resp.json()) as { itemId: string; sessionId: string; worktreePath: string };
 }
 
+/** Sets skip_planning, which Jules dispatch needs on a ready item. */
+export async function skipPlanningDirect(request: APIRequestContext, itemId: string): Promise<void> {
+  const resp = await request.post(`${BASE_URL}/api/session.v1.BacklogService/UpdateBacklogItem`, {
+    headers: { "Content-Type": "application/json" },
+    data: { itemId, skipPlanning: true },
+  });
+  if (!resp.ok()) {
+    throw new Error(`skipPlanningDirect failed (${resp.status()}): ${await resp.text().catch(() => "")}`);
+  }
+}
+
 /**
  * Wraps `/api/debug/backlog/seed-jules-work-session` (server/services/
  * backlog_debug_seed_handler.go's handleSeedJulesWorkSession) — creates a

@@ -310,4 +310,22 @@ describe("JulesDispatchDialog", () => {
 
     expect(await screen.findByTestId("jules-dispatch-error")).toHaveTextContent(message);
   });
+
+  it("says why the item cannot be dispatched and never enables submit", () => {
+    render(
+      <JulesDispatchDialog
+        itemId="item-1"
+        itemTitle="Fix flaky poller test"
+        acCriteria={AC_CRITERIA}
+        repoPath={REPO_PATH}
+        initialBranch="jules/item-1"
+        blockedReason="Approve this item's plan first."
+        egressAcknowledged={true}
+        onClose={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("jules-dispatch-blocked")).toHaveTextContent("Approve this item's plan first.");
+    expect(screen.getByTestId("jules-dispatch-submit")).toBeDisabled();
+  });
 });

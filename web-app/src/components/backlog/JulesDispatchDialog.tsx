@@ -50,6 +50,8 @@ export interface JulesDispatchDialogProps {
   /** True when the item has no branch yet: dispatching creates initialBranch
    * from the repo's default branch. */
   needsBranchCreation?: boolean;
+  /** Set when the server would refuse this item; blocks submit. */
+  blockedReason?: string;
   /** True when repoPath is already in EgressAcknowledgedRepos — suppresses
    * the egress confirmation block entirely (Story 3.2.1's third AC). */
   egressAcknowledged: boolean;
@@ -84,11 +86,13 @@ export function JulesDispatchDialog({
   repoPath,
   initialBranch,
   needsBranchCreation = false,
+  blockedReason,
   egressAcknowledged,
   onClose,
   triggerRef,
 }: JulesDispatchDialogProps) {
   const headingId = useId();
+  const successId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, true, triggerRef);
 
@@ -132,7 +136,7 @@ export function JulesDispatchDialog({
   }, [onClose, submitting]);
 
   const dispatchDisabled =
-    submitting || branch.trim() === "" || prompt.trim() === "" || (!egressAcknowledged && !consentChecked);
+    submitting || !!blockedReason || branch.trim() === "" || prompt.trim() === "" || (!egressAcknowledged && !consentChecked);
 
   async function handleDispatch() {
     if (dispatchDisabled || !clientsRef.current) return;
@@ -176,17 +180,31 @@ export function JulesDispatchDialog({
 
         {createdBranch ? (
           <>
-            <p role="status" className={callout} data-testid="jules-dispatch-success">
+            <p id={successId} role="status" className={callout} data-testid="jules-dispatch-success">
               Branch {createdBranch} was created and Jules is now running.
             </p>
             <div className={actions}>
-              <button type="button" className={primaryButton} onClick={onClose} data-testid="jules-dispatch-done">{/* analytics-exempt */}
+              {/* The focused Dispatch button just unmounted. */}
+              <button
+                type="button"
+                autoFocus
+                aria-describedby={successId}
+                className={primaryButton}
+                onClick={onClose}
+                data-testid="jules-dispatch-done"
+              >{/* analytics-exempt */}
                 Done
               </button>
             </div>
           </>
         ) : (
           <>
+        {blockedReason && (
+          <p role="alert" className={errorBanner} data-testid="jules-dispatch-blocked">
+            {blockedReason}
+          </p>
+        )}
+
 
         {!egressAcknowledged && (
           <div className={egressBlock} data-testid="jules-dispatch-egress-block">
@@ -221,8 +239,9 @@ export function JulesDispatchDialog({
           />
           {createIfMissing ? (
             <p id="jules-dispatch-branch-hint" className={callout} data-testid="jules-dispatch-new-branch">
-              This item has no branch yet. A new branch with this name will be created
-              from the repository&apos;s default branch. You can rename it first.
+              No session has a branch for this item. A new branch with this name will be
+              created from the repository&apos;s default branch; if it already exists, it
+              is used as it is. You can rename it first.
             </p>
           ) : (
             <p id="jules-dispatch-branch-hint" className={hint}>

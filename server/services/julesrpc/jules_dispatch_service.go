@@ -307,11 +307,7 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 	// 4. Spend guards — concurrency ceiling + daily cap, enforced before any
 	// billed call (Risk Control's blast-radius guard, ADR-004).
 	if err := s.checkSpendGuards(ctx, openSessions); err != nil {
-		reason := "concurrency_cap"
-		if errors.Is(err, errJulesDailyCapReached) {
-			reason = "daily_cap"
-		}
-		s.logDispatchRejected(item.ID, reason)
+		s.logDispatchRejected(item.ID, spendRejectionReason(err))
 		return none, err
 	}
 
@@ -347,9 +343,22 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 
 	var createdBranch jules.GitHubBranchRef
 	if req.CreateBranchIfMissing {
+		// GitHub can be slow, so other items' dispatches must not wait on it.
+		// The per-item mutex is still held; the caps are read again afterwards.
+		unlockSpendGuard()
 		createdBranch, err = s.ensureBranch(ctx, ref, req.Branch)
 		if err != nil {
 			s.logDispatchRejected(item.ID, "branch_create_failed")
+			return none, err
+		}
+		julesSpendGuardMu.Lock()
+		spendGuardUnlocked = false
+		openSessions, err = s.storage.ListOpenJulesItemSessions(ctx)
+		if err != nil {
+			return none, fmt.Errorf("jules: listing open sessions: %w", err)
+		}
+		if err := s.checkSpendGuards(ctx, openSessions); err != nil {
+			s.logDispatchRejected(item.ID, spendRejectionReason(err))
 			return none, err
 		}
 	}
@@ -424,6 +433,7 @@ func (s *JulesDispatchService) ensureBranch(ctx context.Context, ref githubpkg.R
 	if !created {
 		return "", nil
 	}
+	log.Info("jules branch created", "repo", ref.String(), "branch", string(branch))
 	return branch, nil
 }
 
@@ -491,6 +501,13 @@ func (s *JulesDispatchService) checkEgressConsent(item *backlogdto.BacklogItemDa
 	)
 }
 
+func spendRejectionReason(err error) string {
+	if errors.Is(err, errJulesDailyCapReached) {
+		return "daily_cap"
+	}
+	return "concurrency_cap"
+}
+
 // checkSpendGuards enforces the concurrency ceiling and daily cap before any
 // billed call (Story 2.2.2). openSessions is the slice DispatchToJules
 // already fetched for the persisted-duplicate check (Task 2.2.1b step 2),
@@ -533,7 +550,7 @@ func resolveJulesOwnerRepo(repoPath string) (githubpkg.RepoRef, error) {
 	// A GitHub URL (e.g. the settings panel's test-connection field) has no
 	// local git remote to read; parse it directly.
 	if parsed, perr := repopath.ParseGitHubURLWithHosts(repoPath, enterpriseHosts); perr == nil {
-		return githubpkg.NewRepoRef(parsed.Owner, parsed.Repo)
+		return githubpkg.NewRepoRefWithHost(parsed.Owner, parsed.Repo, parsed.Host)
 	}
 	ref, err := githubpkg.GetOwnerRepoFromRemote(repoPath, enterpriseHosts)
 	if err != nil {

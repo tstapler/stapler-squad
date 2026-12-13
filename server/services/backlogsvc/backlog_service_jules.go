@@ -17,6 +17,7 @@ import (
 	connect "connectrpc.com/connect"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/jules"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
@@ -130,6 +131,8 @@ func classifyJulesDispatchError(err error) error {
 	switch {
 	case errors.Is(err, julesrpc.ErrJulesBranchWriteDenied):
 		return connect.NewError(connect.CodePermissionDenied, err)
+	case errors.Is(err, githubpkg.ErrInvalidRef):
+		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.Is(err, julesrpc.ErrJulesItemNotStartable):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, jules.ErrJulesNotConfigured):

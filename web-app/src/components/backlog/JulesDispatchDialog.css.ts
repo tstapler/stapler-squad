@@ -95,6 +95,7 @@ export const hint = style({
 });
 
 export const callout = style({
+  overflowWrap: "anywhere",
   color: vars.color.textSecondary,
   border: `1px solid ${vars.color.inputBorder}`,
   borderRadius: vars.radii.sm,

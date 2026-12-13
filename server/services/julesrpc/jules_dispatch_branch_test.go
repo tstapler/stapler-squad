@@ -133,3 +133,26 @@ func seedOtherJulesSession(t *testing.T, storage *session.Storage, ended bool) {
 		require.NoError(t, storage.UpdateItemSessionEndedWithReason(t.Context(), row.ID, time.Now(), "completed"))
 	}
 }
+
+// The caps are released while GitHub is called, so they are read again after.
+func TestDispatchToJules_should_RejectByCap_When_AnotherDispatchFillsItDuringBranchCreation(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	item := svctest.CreateTestJulesReadyItem(t, t.Context(), storage, "cap recheck item")
+	cfg := svctest.NewTestJulesConfig(item.RepoPath)
+	cfg.Jules.MaxConcurrentJulesSessions = 1
+	client := &svctest.FakeJulesSessionCreator{}
+	svc := NewJulesDispatchService(storage, &fakeJulesTransitionGuard{}, client, svctest.NewTestJulesSourceRegistry(), func() *config.Config { return cfg })
+	svc.SetBranchCreator(func(context.Context, githubpkg.RepoRef, string) (bool, error) {
+		seedOtherJulesSession(t, storage, false)
+		return true, nil
+	})
+	req, err := NewJulesDispatchRequest(item.ID, "jules/item", "do it")
+	require.NoError(t, err)
+	req.CreateBranchIfMissing = true
+
+	_, err = svc.DispatchToJules(t.Context(), item, req)
+
+	require.ErrorIs(t, err, errJulesConcurrencyCapReached)
+	assert.Zero(t, client.CallCount())
+}

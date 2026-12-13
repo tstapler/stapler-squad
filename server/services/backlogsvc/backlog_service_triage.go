@@ -557,23 +557,24 @@ func (s *BacklogService) SpawnSessionFromItem(
 	return s.spawnSessionAfterGates(ctx, item, isReopen, req.Msg.Autonomous)
 }
 
-// CheckStartable reports why an operator start of item would be refused, without
-// writing. Jules dispatch asks before it creates anything, because its own
-// transition runs after the billed call. in_progress items need no transition.
+// CheckStartable reports why an operator start of item would be refused. Jules
+// dispatch asks before it creates anything, because its own transition runs
+// after the billed call. It writes nothing to the item beyond the stuck record
+// an epic hold leaves. in_progress items need no transition.
 func (s *BacklogService) CheckStartable(ctx context.Context, item *backlogdto.BacklogItemData) error {
-	switch from := domain.BacklogStatus(item.Status); from {
-	case domain.BacklogStatusInProgress:
-		return nil
-	case domain.BacklogStatusReady:
-		if hold := s.holdIfEpicChildMustWait(ctx, item); hold != nil {
-			return fmt.Errorf("%w: %s", domain.ErrUnresolvedBlockers, hold.message)
-		}
-		input := backlogdto.NewBacklogItemTransitionInput(item, from)
-		input.PlanArtifactsPathMissing = backlogkernel.PlanArtifactsPathMissing(item, domain.BacklogStatusInProgress)
-		return domain.TransitionGuard(input, domain.BacklogStatusInProgress)
-	default:
+	from := domain.BacklogStatus(item.Status)
+	if from != domain.BacklogStatusReady && from != domain.BacklogStatusInProgress {
 		return fmt.Errorf("item is %q; mark it Ready before dispatching to Jules", from)
 	}
+	if hold := s.holdIfEpicChildMustWait(ctx, item); hold != nil {
+		return fmt.Errorf("%w: %s", domain.ErrUnresolvedBlockers, hold.message)
+	}
+	if from == domain.BacklogStatusInProgress {
+		return nil
+	}
+	input := backlogdto.NewBacklogItemTransitionInput(item, from)
+	input.PlanArtifactsPathMissing = backlogkernel.PlanArtifactsPathMissing(item, domain.BacklogStatusInProgress)
+	return domain.TransitionGuard(input, domain.BacklogStatusInProgress)
 }
 
 // transitionWithGuard runs the domain transition-guard checks — structural
