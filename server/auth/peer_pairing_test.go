@@ -31,6 +31,8 @@ type pairFixture struct {
 	flags   *pairFlags
 	denied  []string
 	now     time.Time
+	// pinSeen is the leaf pin the target serves on the connection under test.
+	pinSeen string
 }
 
 func seeded(t *testing.T, seed byte, id string) hostclaim.HostIdentity {
@@ -48,10 +50,11 @@ func seeded(t *testing.T, seed byte, id string) hostclaim.HostIdentity {
 func newPairFixture(t *testing.T) *pairFixture {
 	t.Helper()
 	f := &pairFixture{
-		target: seeded(t, 20, "host_01BX5ZZKBKACTAV9WEVGEMMVRZ"),
-		source: seeded(t, 0, "host_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
-		flags:  &pairFlags{on: true},
-		now:    pairNow,
+		target:  seeded(t, 20, "host_01BX5ZZKBKACTAV9WEVGEMMVRZ"),
+		source:  seeded(t, 0, "host_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+		flags:   &pairFlags{on: true},
+		now:     pairNow,
+		pinSeen: "pin-T",
 	}
 	reg, err := hostclaim.NewHostRegistryWithClock(t.TempDir(), time.Hour, fixedPairClock{pairNow})
 	require.NoError(t, err)
@@ -66,7 +69,7 @@ func newPairFixture(t *testing.T) *pairFixture {
 	mux := http.NewServeMux()
 	RegisterPeerPairRoute(mux, PeerPairDeps{
 		Identity: f.target, Registry: reg, Trust: f.trust, Offers: f.offers, Flags: f.flags,
-		TLSPin: func() string { return "pin-T" }, ProcessStart: pairNow.Add(-time.Hour),
+		TLSPinFor: func(*http.Request) string { return f.pinSeen }, ProcessStart: pairNow.Add(-time.Hour),
 		Now: func() time.Time { return f.now }, OnDenied: func(r string) { f.denied = append(f.denied, r) },
 	})
 	f.handler = mux
@@ -252,4 +255,32 @@ func TestPairing_should_Return400_When_PhaseUnknownOrBodyMalformed(t *testing.T)
 	rec = httptest.NewRecorder()
 	f.handler.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestPeerPairRoute_should_BindThePinOfTheServedLeaf_When_ConnectionIsLoopback(t *testing.T) {
+	t.Parallel()
+	f := newPairFixture(t)
+	f.pinSeen = "pin-loopback-leaf"
+	offer, err := f.offers.Create(nil, pairNow)
+	require.NoError(t, err)
+
+	h := f.hello(t)
+	require.Equal(t, "pin-loopback-leaf", h.TLSPin, "hello reports the leaf served on this connection")
+	rec, _, _ := f.post(t, f.proveBody(t, offer.Code, h, h.TLSPin))
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+func TestPeerPairRoute_should_Reject_When_InitiatorSawADifferentLeafThanTheOneServed(t *testing.T) {
+	t.Parallel()
+	f := newPairFixture(t)
+	offer, err := f.offers.Create(nil, pairNow)
+	require.NoError(t, err)
+	h := f.hello(t)
+	f.pinSeen = "pin-lan-leaf" // the prove arrives on a connection served a different leaf
+
+	rec, _, _ := f.post(t, f.proveBody(t, offer.Code, h, h.TLSPin))
+
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "pairing_transcript_mismatch")
 }

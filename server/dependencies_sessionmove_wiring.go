@@ -20,6 +20,8 @@ type PeerPairingConfig struct {
 	Registry  *hostclaim.HostRegistry
 	// TLSPin returns this host's TLS leaf pin as peers see it on the wire; "" until known.
 	TLSPin func() string
+	// TLSPinFor, when set, wins over TLSPin: the pin of the leaf served on the request's own connection.
+	TLSPinFor func(*http.Request) string
 	// Flags defaults to the live config reader. Tests inject a fake.
 	Flags interface{ PeerWriteChannelEnabled() bool }
 	Now   func() time.Time
@@ -51,7 +53,7 @@ func RegisterPeerPairing(mux *http.ServeMux, c PeerPairingConfig) error {
 	}
 	serverauth.RegisterPeerPairRoute(mux, serverauth.PeerPairDeps{
 		Identity: c.Identity, Registry: c.Registry, Trust: trust, Offers: offers, Flags: flags,
-		TLSPin: pin, ProcessStart: now(), Now: now,
+		TLSPin: pin, TLSPinFor: c.TLSPinFor, ProcessStart: now(), Now: now,
 	})
 	return nil
 }

@@ -24,12 +24,15 @@ type PairFlagReader interface {
 
 // PeerPairDeps are the collaborators of the pairing endpoint.
 type PeerPairDeps struct {
-	Identity     hostclaim.HostIdentity
-	Registry     *hostclaim.HostRegistry
-	Trust        *peertrust.Store
-	Offers       *peertrust.OfferStore
-	Flags        PairFlagReader
-	TLSPin       func() string // this host's TLS leaf pin
+	Identity hostclaim.HostIdentity
+	Registry *hostclaim.HostRegistry
+	Trust    *peertrust.Store
+	Offers   *peertrust.OfferStore
+	Flags    PairFlagReader
+	TLSPin   func() string // this host's TLS leaf pin
+	// TLSPinFor, when set, wins over TLSPin: it returns the pin of the leaf served on the
+	// connection that carried the request (a loopback tunnel is served a different leaf).
+	TLSPinFor    func(*http.Request) string
 	ProcessStart time.Time
 	Now          func() time.Time
 	// OnDenied is the peer_approval_denied_total{reason} hook.
@@ -104,11 +107,12 @@ func RegisterPeerPairRoute(mux *http.ServeMux, d PeerPairDeps) {
 			return
 		}
 		nonce := r.Header.Get(hostclaim.PeerNonceHeader)
+		pin := d.pinFor(r)
 		switch req.Phase {
 		case "hello":
-			d.hello(w, nonce, now)
+			d.hello(w, nonce, pin, now)
 		case "prove":
-			d.prove(w, nonce, sender, req, now)
+			d.prove(w, nonce, pin, sender, req, now)
 		default:
 			http.Error(w, "unknown pairing phase", http.StatusBadRequest)
 		}
@@ -131,18 +135,28 @@ func (d PeerPairDeps) expired(w http.ResponseWriter) {
 	http.Error(w, "pairing_expired_or_used", http.StatusForbidden)
 }
 
-func (d PeerPairDeps) hello(w http.ResponseWriter, requestNonce string, now time.Time) {
+func (d PeerPairDeps) pinFor(r *http.Request) string {
+	if d.TLSPinFor != nil {
+		return d.TLSPinFor(r)
+	}
+	if d.TLSPin != nil {
+		return d.TLSPin()
+	}
+	return ""
+}
+
+func (d PeerPairDeps) hello(w http.ResponseWriter, requestNonce, pin string, now time.Time) {
 	h, err := d.Offers.Hello(now)
 	if err != nil {
 		d.expired(w)
 		return
 	}
 	d.reply(w, requestNonce, http.StatusOK, pairHelloResponse{
-		HostID: d.Identity.ID.String(), PublicKey: d.Identity.PublicKey, TLSPin: d.TLSPin(), NonceT: h.NonceT,
+		HostID: d.Identity.ID.String(), PublicKey: d.Identity.PublicKey, TLSPin: pin, NonceT: h.NonceT,
 	})
 }
 
-func (d PeerPairDeps) prove(w http.ResponseWriter, requestNonce string, sender hostclaim.HostID, req pairRequest, now time.Time) {
+func (d PeerPairDeps) prove(w http.ResponseWriter, requestNonce, pin string, sender hostclaim.HostID, req pairRequest, now time.Time) {
 	mismatch := func() {
 		if d.OnDenied != nil {
 			d.OnDenied("pairing_transcript_mismatch")
@@ -161,7 +175,7 @@ func (d PeerPairDeps) prove(w http.ResponseWriter, requestNonce string, sender h
 	}
 	tr := peertrust.Transcript{
 		SID: sender.String(), SPub: ed25519.PublicKey(req.SPub), SPin: req.SPin,
-		TID: d.Identity.ID.String(), TPub: d.Identity.PublicKey, TPin: d.TLSPin(),
+		TID: d.Identity.ID.String(), TPub: d.Identity.PublicKey, TPin: pin,
 		NS: req.NonceS, NT: req.NonceT,
 	}
 	if !peertrust.VerifyProof(peertrust.ProofS(key, tr), req.MACS) {

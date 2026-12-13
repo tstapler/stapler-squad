@@ -1523,7 +1523,7 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 // project_plans/cross-host-claim-dedup/decisions/), and hands backlogSvc and
 // storage the claim checkers. backlogSvc may be nil. Failures disable gossip
 // with a warning rather than aborting remote access.
-func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, hostnames, lanIPs []string, remotePort int, storage *session.Storage, backlogSvc *backlogsvc.BacklogService, sessionSvc *services.SessionService, tlsPin func() string, bindMove func(*sessionmove.Service, *movestore.Moves)) {
+func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, hostnames, lanIPs []string, remotePort int, storage *session.Storage, backlogSvc *backlogsvc.BacklogService, sessionSvc *services.SessionService, tlsPin func() string, tlsPinFor func(*http.Request) string, bindMove func(*sessionmove.Service, *movestore.Moves)) {
 	hostIdentity, err := hostclaim.LoadOrCreateHostIdentity(configDir)
 	if err != nil {
 		log.Warn("failed to load/create host identity, host advertisement disabled", "err", err)
@@ -1543,7 +1543,7 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 	}
 	advertiser := hostclaim.NewHostAdvertiser(hostIdentity, hostRegistry, selfAddresses, hostclaim.DefaultHostAdvertisementInterval)
 	serverauth.RegisterHostAdvertisementRoute(mux, hostIdentity, hostRegistry, advertiser, selfAddresses)
-	wirePeerPairing(mux, advertiser, configDir, hostIdentity, hostRegistry, tlsPin)
+	wirePeerPairing(mux, advertiser, configDir, hostIdentity, hostRegistry, tlsPin, tlsPinFor)
 	if storage != nil && sessionSvc != nil {
 		// The routes answer 404 until the config-only session_move and peer_write_channel flags are on.
 		if _, err := server.WireSessionMove(ctx, mux, server.SessionMoveBoot{
@@ -1599,11 +1599,11 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 // wirePeerPairing makes the advertisement carry the TLS leaf pin and registers the pairing
 // endpoint. The endpoint answers 404 for everyone until the config-only peer_write_channel
 // flag is on, so wiring it changes nothing by default.
-func wirePeerPairing(mux *http.ServeMux, advertiser *hostclaim.HostAdvertiser, configDir string, identity hostclaim.HostIdentity, registry *hostclaim.HostRegistry, tlsPin func() string) {
+func wirePeerPairing(mux *http.ServeMux, advertiser *hostclaim.HostAdvertiser, configDir string, identity hostclaim.HostIdentity, registry *hostclaim.HostRegistry, tlsPin func() string, tlsPinFor func(*http.Request) string) {
 	if tlsPin != nil {
 		advertiser.SetTLSPin(tlsPin)
 	}
-	if err := server.RegisterPeerPairing(mux, server.PeerPairingConfig{ConfigDir: configDir, Identity: identity, Registry: registry, TLSPin: tlsPin}); err != nil {
+	if err := server.RegisterPeerPairing(mux, server.PeerPairingConfig{ConfigDir: configDir, Identity: identity, Registry: registry, TLSPin: tlsPin, TLSPinFor: tlsPinFor}); err != nil {
 		log.Warn("failed to register the peer pairing endpoint", "err", err)
 	}
 }
@@ -1729,7 +1729,8 @@ func startRemoteAccess(ctx context.Context, srv *server.Server, localAddr string
 	}
 	configDir, store, sessions, waHandler, setupMgr := auth.ConfigDir, auth.Store, auth.Sessions, auth.WAHandler, auth.SetupMgr
 
-	// Peers see the leaf of the network they dial; the primary LAN address is the one pairing supports.
+	// The advertisement carries the primary LAN leaf's pin; pairing reports the leaf served on its own
+	// connection (LeafPinForRequest), which is the loopback leaf through a tunnel.
 	primaryLeafPin := func() string {
 		nc, ok := certStore.Load()[lanIPStr]
 		if !ok {
@@ -1741,7 +1742,7 @@ func startRemoteAccess(ctx context.Context, srv *server.Server, localAddr string
 		}
 		return pin
 	}
-	startHostGossip(ctx, srv.Mux(), configDir, hostnames, lanIPs, remotePort, storage, backlogSvc, sessionSvc, primaryLeafPin, srv.BindSessionMove)
+	startHostGossip(ctx, srv.Mux(), configDir, hostnames, lanIPs, remotePort, storage, backlogSvc, sessionSvc, primaryLeafPin, tlscert.LeafPinForRequest(certStore), srv.BindSessionMove)
 
 	// Start the remote HTTPS server with auth middleware applied.
 	if err := srv.StartRemote(ctx, remoteAddr, tlsCfg, middleware.Auth(sessions, middleware.WithSelfAuthenticatedPaths(srv.SelfAuthenticatedPath)), middleware.AuthRequires(sessions)); err != nil {
