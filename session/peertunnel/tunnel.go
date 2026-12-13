@@ -107,6 +107,26 @@ func (s *cmdStream) Close() error {
 	return nil
 }
 
+// CancelWhenOrphaned calls cancel once the parent process id differs from the one seen at the
+// first poll (the tunnel's ssh died and the bridge was reparented). Closing stdin alone is not
+// enough: a silently dead tunnel can leave it open forever. It returns when ctx ends.
+func CancelWhenOrphaned(ctx context.Context, cancel context.CancelFunc, getppid func() int, every time.Duration) {
+	parent := getppid()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if getppid() != parent {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
 // Bridge splices stdio onto a fresh connection to target (host:port) until either side ends.
 // dial is net.Dialer.DialContext in production.
 func Bridge(ctx context.Context, stdio io.ReadWriter, target string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) error {

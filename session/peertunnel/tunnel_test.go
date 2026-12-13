@@ -2,10 +2,66 @@ package peertunnel
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
+
+func TestBridge_should_Return_When_StdinCloses(t *testing.T) {
+	t.Parallel()
+	stdin, bridgeSide := net.Pipe()
+	target, targetSide := net.Pipe()
+	defer func() { _ = target.Close() }()
+	done := make(chan error, 1)
+	go func() {
+		done <- Bridge(context.Background(), bridgeSide, "x:1", func(context.Context, string, string) (net.Conn, error) { return targetSide, nil })
+	}()
+	_ = stdin.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("a closed stdin is a clean end, got %v", err)
+	}
+}
+
+func TestCancelWhenOrphaned_should_FreeBridge_When_ParentChanges(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		stdin, bridgeSide := net.Pipe() // stdin never closes: the ssh parent died without closing it
+		defer func() { _ = stdin.Close() }()
+		target, targetSide := net.Pipe()
+		defer func() { _ = target.Close() }()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var ppid atomic.Int64
+		ppid.Store(4242)
+		go CancelWhenOrphaned(ctx, cancel, func() int { return int(ppid.Load()) }, time.Second)
+		done := make(chan error, 1)
+		go func() {
+			done <- Bridge(ctx, bridgeSide, "x:1", func(context.Context, string, string) (net.Conn, error) { return targetSide, nil })
+		}()
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("bridge ended while its parent was alive: %v", err)
+		default:
+		}
+		ppid.Store(1) // reparented to init
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("want context.Canceled, got %v", err)
+			}
+		default:
+			t.Fatal("bridge survived its parent")
+		}
+	})
+}
 
 // fakeStarter returns the client end of an in-memory stream whose other end runs Bridge to target.
 func fakeStarter(t *testing.T, target string, dial func(context.Context, string, string) (net.Conn, error)) Starter {

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -221,7 +222,10 @@ func NewPeerBridgeCmd() *cobra.Command {
 				io.Reader
 				io.Writer
 			}{cmd.InOrStdin(), cmd.OutOrStdout()}
-			return peertunnel.Bridge(cmd.Context(), rw, target, (&net.Dialer{}).DialContext)
+			ctx, cancel := context.WithCancel(cmd.Context())
+			defer cancel()
+			go peertunnel.CancelWhenOrphaned(ctx, cancel, os.Getppid, time.Second)
+			return peertunnel.Bridge(ctx, rw, target, (&net.Dialer{KeepAlive: 15 * time.Second}).DialContext)
 		},
 	}
 }
