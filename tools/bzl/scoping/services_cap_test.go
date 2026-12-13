@@ -118,9 +118,15 @@ func readWorkflow(t *testing.T, name string) workflow {
 // if the workflow, job or step could skip it, ignore its failure, or point it at another tree.
 func blockingStep(t *testing.T, name string, wf workflow, jobName, run string) (int, int) {
 	t.Helper()
+	return blockingStepIf(t, name, wf, jobName, "", run)
+}
+
+// blockingStepIf is blockingStep for a job whose only allowed condition is wantJobIf.
+func blockingStepIf(t *testing.T, name string, wf workflow, jobName, wantJobIf, run string) (int, int) {
+	t.Helper()
 	job := wf.Jobs[jobName]
-	if job.If != "" || job.Needs != nil || job.ContinueOnError != nil {
-		t.Errorf("%s %s must be blocking and unconditional: if=%q needs=%v continue-on-error=%v", name, jobName, job.If, job.Needs, job.ContinueOnError)
+	if job.If != wantJobIf || job.Needs != nil || job.ContinueOnError != nil {
+		t.Errorf("%s %s must be blocking and unconditional (job if only %q): if=%q needs=%v continue-on-error=%v", name, jobName, wantJobIf, job.If, job.Needs, job.ContinueOnError)
 	}
 	// A default shell can swallow failures; BUILD_WORKSPACE_DIRECTORY in env would redirect the cap.
 	if wf.Defaults != nil || job.Defaults != nil || wf.Env != nil || job.Env != nil {
@@ -149,16 +155,19 @@ func blockingStep(t *testing.T, name string, wf workflow, jobName, run string) (
 // disabling either job is caught by the other.
 func TestServicesCap_ShouldPinCIWiring(t *testing.T) {
 	t.Parallel()
-	bazel := readWorkflow(t, "bazel.yml")
-	// Any other key (paths, paths-ignore, types, branches-ignore) narrows which pull requests run.
-	if want := map[string]any{"branches": []any{"main"}}; !reflect.DeepEqual(bazel.On.PullRequest, want) {
-		t.Errorf("bazel.yml must run on every pull request to main, got %v", bazel.On.PullRequest)
+	guards := readWorkflow(t, "backlog-scaffolding-guard.yml")
+	// Any key but these narrows which pull requests run; `edited` only adds title-edit re-runs.
+	wantTypes := []any{"opened", "synchronize", "reopened", "edited", "labeled", "unlabeled"}
+	if want := (map[string]any{"branches": []any{"main"}, "types": wantTypes}); !reflect.DeepEqual(guards.On.PullRequest, want) {
+		t.Errorf("backlog-scaffolding-guard.yml must run on every pull request to main, got %v", guards.On.PullRequest)
 	}
+	// The job-level if only drops label events other than allow-media; every code-changing event runs.
+	const labelOnly = "${{ (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'allow-media' }}"
 	// Last, so that a cap failure skips no other guard.
-	if at, n := blockingStep(t, "bazel.yml", bazel, "bazel-guards", "go run ./tools/bzl/scoping services-cap"); at != n-1 {
-		t.Errorf("the cap step must be last in bazel-guards, is %d of %d", at+1, n)
+	if at, n := blockingStepIf(t, "backlog-scaffolding-guard.yml", guards, "pr-guards", labelOnly, "go run ./tools/bzl/scoping services-cap"); at != n-1 {
+		t.Errorf("the cap step must be last in pr-guards, is %d of %d", at+1, n)
 	}
-	blockingStep(t, "bazel.yml", bazel, "bazel-guards", pinScript)
+	blockingStepIf(t, "backlog-scaffolding-guard.yml", guards, "pr-guards", labelOnly, pinScript)
 
 	lint := readWorkflow(t, "lint.yml")
 	blockingStep(t, "lint.yml", lint, "lint", pinScript)
@@ -167,7 +176,7 @@ func TestServicesCap_ShouldPinCIWiring(t *testing.T) {
 		t.Errorf("lint.yml must run on pull requests to main, got %v", pr)
 	}
 	paths, _ := pr["paths"].([]any)
-	for _, want := range []string{".github/workflows/bazel.yml", ".github/workflows/lint.yml"} {
+	for _, want := range []string{".github/workflows/backlog-scaffolding-guard.yml", ".github/workflows/lint.yml"} {
 		if !slices.Contains(paths, any(want)) || slices.Contains(paths, any("!"+want)) {
 			t.Errorf("lint.yml pull_request.paths must include %s", want)
 		}
