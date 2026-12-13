@@ -231,7 +231,7 @@ test.describe('terminal-resync-banner', () => {
     await expect(page.getByRole('tab').first()).toBeVisible({ timeout: 8000 });
     // Close only once the pane reports Connected: the banner is shown only for a pane that has connected, and a
     // close before the first message either loses the 4004 code or hard-fails with the banner suppressed.
-    await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('terminal-connection-status')).toHaveText('Connected', { timeout: 15000 });
 
     const connectionsBeforeKill = connectionCount;
     expect(activeWs).not.toBeNull();

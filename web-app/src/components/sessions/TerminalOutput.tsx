@@ -2034,7 +2034,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
                   : styles.disconnected
             }`}
           />
-          <span className={styles.statusText}>
+          <span className={styles.statusText} data-testid="terminal-connection-status">
             {isConnected
               ? "Connected"
               : isWaitingForStableSize
