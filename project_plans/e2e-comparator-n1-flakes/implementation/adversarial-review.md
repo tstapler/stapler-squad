@@ -1,45 +1,44 @@
-Verdict: BLOCKED
+# Adversarial Review: e2e-comparator-n1-flakes
 
-Static review on 2026-12-12; no tests, builds or Playwright runs.
+**Date**: 2026-12-12
+**Verdict**: CONCERNS
 
-## Blocker
+## Blockers
 
-**B1. The stated root cause for criterion 0 is false.**
-`requirements.md:18-19` says the flaky `fail` finding lacks `project`, so it is never rerun. It has `project: b.project`
-at HEAD and on origin/main (`git show HEAD:scripts/e2e-baseline-compare.ts`, line 359). `selectCandidates`
-(`scripts/e2e-confirm.ts:65`) therefore already selects it, and main already reruns it with one worker (#1382).
-- One failed run does not gate by itself today: the test must fail again in the isolated rerun.
-- The rejected alternative in `plan.md:18-20` ("keep fail, add project") is the current behaviour. `pitfalls.md:15` repeats it.
-- After the diff, flaky failures are `warn`, so they are never selected. CI passes one report, so the flaky `fail`
-  branch is unreachable there. A deterministic regression in any of the 66 flaky entries goes green.
-
-Fix: correct both docs and get the owner to decide on the true premise. Either drop the comparator change and report
-criterion 0 as already covered or stale, or keep flaky failures selectable and downgrade only the unconfirmed ones
-(needs a signal from `e2e-confirm` to the comparator).
+None. The strict-by-default design gates as `origin/main` does: the gate step passes no `provisional`, `select` picks
+the same tests, and `merge` returns to main's code.
 
 ## Concerns
 
-- C1. The new FL1c locks in that skipped `pass` serial siblings of a flaky root are dropped as `cascade` although the
-  root no longer gates (`countedRootGroups` still counts `flaky`). This contradicts the comment above `classifyRun`'s skip rule.
-- C2. The comment above `evaluateSpecsMissingFromBaseline` still says flaky specs "already gate on the final status". Now false in CI.
-- C3. The plan records no verification: no comparator jest run, no 3/3 run for criterion 1, no hardFail run, and no
-  report excerpt for tasks 4 and 5. The "28 Build runs" claim was not checked by this review.
-- C4. hardFail test: each timeout is under the 30 s per-test limit, but navigation/list waits (15 s + 15 s) plus
-  `Connected` (15 s), banner (15 s) and reconnect (8 s) can exceed it, so a slow run reports a test timeout.
-  The banner raise to 15 s only meets the criterion text; per `pitfalls.md` it is not the fix.
+- [ ] `provisional` / `rerunToGate` has no observable effect. If `cmdSelect` drops `provisional: true`, the finding is
+  `fail` with a `project`, `selectCandidates` picks the same test, and `selection.json` is identical (`Candidate.warnOnly`
+  is removed). No test can catch that, and FC1 builds the provisional finding itself. The flag exists only so that unit
+  tests can show criteria 0 and 6, while criterion 0's "the gate does not block on it" stays unmet (the gate blocks on an
+  unconfirmed failure). Recommendation: get the owner's answer before Task 1.1.1a, not at close, and default to returning
+  `scripts/` and both comparator test files to `origin/main`, reporting that a single failure already clears when the
+  rerun passes. If the flag is kept, report criteria 0 and 6 as "met only in a mode with no CI effect".
+- [ ] Task 2.1.1a's dispatch note is wrong about concurrency. `build.yml:60-62` sets `cancel-in-progress` for every ref
+  except `main`, so a new dispatch on this branch cancels the running one, not just a pending one. Run 49071377601 was
+  still `in_progress` at review time, so dispatching now would cancel it. Recommendation: wait for each run to complete
+  (`gh run watch <id>`) before the next dispatch, and use 49071377601's report as evidence once it finishes.
 
-## Checked, no issue found
+## Minors
 
-- `gotoHome` loop: only `w` and `n` register sequences, so `> 1` means both. `getTree` is memoized on open/path/version
-  and the registry has no subscribe, as the plan says.
-- Leader/Escape interplay: `count()` does not wait, but a late render self-corrects on the next iteration (the leader
-  toggles the bar closed, Escape on a closed bar passes through). 10 s `toPass` fits the 30 s budget.
-- `getByText('Connected', { exact: true })`: one local terminal pane is mounted in this test, and the other source
-  (`RemoteConnectionIndicator`) renders only for remote sessions. It would turn strict-mode ambiguous if a second pane mounted.
-- Waiting for `Connected` addresses the cause `pitfalls.md` infers (banner needs `hasEverConnectedRef`). Not reproduced.
+- `hardFailBanner_...` is class `flaky` in `chromium` and `pass` in `chromium-dom`; the plan's criterion 2 does not say so.
+- Some comments to fix in Task 1.1.1a mention the rerun, not the annotation (the gate-rule doc block,
+  `MIN_RUNS_FOR_FLAKY_ESCALATION`, the "Consistency note", `countedRootGroups`); "comments that describe the confirmation
+  annotation" may miss them.
+- The diff against `origin/main` also carries the earlier attempt's `project_plans/e2e-ci-flake-fixes/` (four files) and
+  this folder's stale `validation.md`; no task says whether they ship.
 
-## Resolution (coordinator)
+## Checked
 
-Blocker accepted: the finding does carry `project`. Fixed by keeping the `warn` while selecting it for
-the rerun (plan task 1), and by correcting requirements.md and plan.md. `research/pitfalls.md` predates
-the fix. Re-verified by tests FC1/FC2, not by a second review round.
+- Baseline: 66 `flaky` rows; `backlog.spec.ts` 40 `pass` / 2 `skipped`; `backlog-copy-link.spec.ts` 8 / 4; 5K is `fail`
+  in both projects; `bun-expected-diff.json` has no entries.
+- Run 49071367636: head `b77759539`, `cancelled`, five shards green. Its report shows the statuses the plan quotes, and
+  `tests`, `web-app/src`, `server`, `session`, `scripts` do not differ from HEAD.
+- The comparator, select and merge steps are skipped on `pull_request` and run on `workflow_dispatch`. `lint.yml:332`
+  runs the `e2e-dev-mode` Jest project.
+
+Not run: Jest, Playwright, the mutation checks (they follow from the code as read), and the `main` run counts from
+`research/pitfalls.md`.
