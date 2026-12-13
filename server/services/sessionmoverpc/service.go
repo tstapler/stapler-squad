@@ -82,7 +82,7 @@ func (h *Service) CheckSessionMove(ctx context.Context, req *connect.Request[ses
 }
 
 // +api: StartSessionMove
-func (h *Service) StartSessionMove(ctx context.Context, req *connect.Request[sessionv1.StartSessionMoveRequest]) (*connect.Response[sessionv1.SessionMoveStatus], error) {
+func (h *Service) StartSessionMove(ctx context.Context, req *connect.Request[sessionv1.StartSessionMoveRequest]) (*connect.Response[sessionv1.StartSessionMoveResponse], error) {
 	b, err := h.binding()
 	if err != nil {
 		return nil, err
@@ -93,24 +93,30 @@ func (h *Service) StartSessionMove(ctx context.Context, req *connect.Request[ses
 		return nil, moveRPCError(startErr)
 	}
 	// The id exists even when driving stopped; report the stored state so the caller can poll.
-	resp, err := h.statusOf(ctx, b, id)
-	if err != nil || startErr == nil {
-		return resp, err
+	st, err := h.statusOf(ctx, b, id)
+	if err != nil {
+		return nil, err
 	}
-	log.Warn("session move stopped while driving", "move_id", string(id), "err", startErr)
-	if resp.Msg.LastError == "" {
-		resp.Msg.LastError = startErr.Error() // the step recorded nothing (for example the store read failed)
+	if startErr != nil {
+		log.Warn("session move stopped while driving", "move_id", string(id), "err", startErr)
+		if st.LastError == "" {
+			st.LastError = startErr.Error() // the step recorded nothing (for example the store read failed)
+		}
 	}
-	return resp, nil
+	return connect.NewResponse(&sessionv1.StartSessionMoveResponse{Status: st}), nil
 }
 
 // +api: GetSessionMove
-func (h *Service) GetSessionMove(ctx context.Context, req *connect.Request[sessionv1.GetSessionMoveRequest]) (*connect.Response[sessionv1.SessionMoveStatus], error) {
+func (h *Service) GetSessionMove(ctx context.Context, req *connect.Request[sessionv1.GetSessionMoveRequest]) (*connect.Response[sessionv1.GetSessionMoveResponse], error) {
 	b, err := h.binding()
 	if err != nil {
 		return nil, err
 	}
-	return h.statusOf(ctx, b, movespec.MoveID(req.Msg.MoveId))
+	st, err := h.statusOf(ctx, b, movespec.MoveID(req.Msg.MoveId))
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&sessionv1.GetSessionMoveResponse{Status: st}), nil
 }
 
 // +api: ListSessionMoves
@@ -131,7 +137,7 @@ func (h *Service) ListSessionMoves(ctx context.Context, _ *connect.Request[sessi
 }
 
 // +api: CancelSessionMove
-func (h *Service) CancelSessionMove(ctx context.Context, req *connect.Request[sessionv1.CancelSessionMoveRequest]) (*connect.Response[sessionv1.SessionMoveStatus], error) {
+func (h *Service) CancelSessionMove(ctx context.Context, req *connect.Request[sessionv1.CancelSessionMoveRequest]) (*connect.Response[sessionv1.CancelSessionMoveResponse], error) {
 	b, err := h.binding()
 	if err != nil {
 		return nil, err
@@ -140,15 +146,19 @@ func (h *Service) CancelSessionMove(ctx context.Context, req *connect.Request[se
 	if err := b.svc.CancelMove(ctx, id); err != nil {
 		return nil, moveRPCError(err)
 	}
-	return h.statusOf(ctx, b, id)
+	st, err := h.statusOf(ctx, b, id)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&sessionv1.CancelSessionMoveResponse{Status: st}), nil
 }
 
-func (h *Service) statusOf(ctx context.Context, b *moveRPCBinding, id movespec.MoveID) (*connect.Response[sessionv1.SessionMoveStatus], error) {
+func (h *Service) statusOf(ctx context.Context, b *moveRPCBinding, id movespec.MoveID) (*sessionv1.SessionMoveStatus, error) {
 	rec, err := b.store.GetMove(ctx, id)
 	if err != nil {
 		return nil, moveRPCError(err)
 	}
-	return connect.NewResponse(moveStatusProto(rec)), nil
+	return moveStatusProto(rec), nil
 }
 
 func moveStatusProto(r movespec.MoveRecord) *sessionv1.SessionMoveStatus {

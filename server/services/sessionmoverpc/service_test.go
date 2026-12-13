@@ -91,10 +91,10 @@ func TestSessionMoveRPC_should_StartAndReportStatus_When_Enabled(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, movespec.SessionUUID("u"), svc.gotUUID)
 	assert.True(t, svc.gotOpts.Interrupt)
-	assert.Equal(t, "m1", resp.Msg.MoveId)
-	assert.Equal(t, "quiescing", resp.Msg.Phase)
-	assert.Equal(t, uint64(3), resp.Msg.Epoch)
-	assert.Equal(t, "resumed", resp.Msg.TranscriptMode)
+	assert.Equal(t, "m1", resp.Msg.Status.MoveId)
+	assert.Equal(t, "quiescing", resp.Msg.Status.Phase)
+	assert.Equal(t, uint64(3), resp.Msg.Status.Epoch)
+	assert.Equal(t, "resumed", resp.Msg.Status.TranscriptMode)
 }
 
 func TestSessionMoveRPC_should_StillReportTheMove_When_DrivingStoppedEarly(t *testing.T) {
@@ -103,7 +103,7 @@ func TestSessionMoveRPC_should_StillReportTheMove_When_DrivingStoppedEarly(t *te
 	svc.startErr = errors.New("peer unreachable")
 	resp, err := h.StartSessionMove(context.Background(), connect.NewRequest(&sessionv1.StartSessionMoveRequest{SessionUuid: "u"}))
 	require.NoError(t, err, "the id exists, so the caller can poll instead of retrying")
-	assert.Equal(t, "m1", resp.Msg.MoveId)
+	assert.Equal(t, "m1", resp.Msg.Status.MoveId)
 }
 
 func TestSessionMoveRPC_should_SurfaceTheRecordedStepError_When_DrivingStopped(t *testing.T) {
@@ -119,7 +119,7 @@ func TestSessionMoveRPC_should_SurfaceTheRecordedStepError_When_DrivingStopped(t
 	polled, err := h.GetSessionMove(context.Background(), connect.NewRequest(&sessionv1.GetSessionMoveRequest{MoveId: "m1"}))
 	require.NoError(t, err)
 
-	for _, got := range []*sessionv1.SessionMoveStatus{started.Msg, polled.Msg} {
+	for _, got := range []*sessionv1.SessionMoveStatus{started.Msg.Status, polled.Msg.Status} {
 		assert.Equal(t, "QUIESCING", got.LastErrorStep)
 		assert.Equal(t, "pane still alive", got.LastError, "the recorded step error wins over the start error")
 		assert.Equal(t, "internal", got.LastErrorClass)
@@ -134,7 +134,7 @@ func TestSessionMoveRPC_should_FallBackToTheStartError_When_NothingWasRecorded(t
 	resp, err := h.StartSessionMove(context.Background(), connect.NewRequest(&sessionv1.StartSessionMoveRequest{SessionUuid: "u"}))
 
 	require.NoError(t, err)
-	assert.Equal(t, "peer unreachable", resp.Msg.LastError)
+	assert.Equal(t, "peer unreachable", resp.Msg.Status.LastError)
 }
 
 func TestSessionMoveRPC_should_MapErrors_When_NoMoveWasCreated(t *testing.T) {

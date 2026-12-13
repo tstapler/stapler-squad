@@ -294,9 +294,9 @@ func TestSessionMove_should_MoveEndToEnd_When_BothHostsShareALocalBareRemote(t *
 
 	started, err := rpc.StartSessionMove(ctx, connect.NewRequest(&sessionv1.StartSessionMoveRequest{SessionUuid: e2eUUID, TargetHostId: string(r.b.id)}))
 	require.NoError(t, err)
-	assert.Empty(t, started.Msg.LastError, "a clean move reports no error")
+	assert.Empty(t, started.Msg.Status.LastError, "a clean move reports no error")
 
-	rec, err := r.a.moves.GetMove(ctx, movespec.MoveID(started.Msg.MoveId))
+	rec, err := r.a.moves.GetMove(ctx, movespec.MoveID(started.Msg.Status.MoveId))
 	require.NoError(t, err)
 	assert.Equal(t, string(movespec.PhaseFinalized), rec.Phase)
 	assert.True(t, rec.Terminal)
@@ -365,7 +365,7 @@ func TestSessionMove_should_ReportTheFailingStep_When_ThePeerPinNoLongerMatches(
 	resp, err := rpc.StartSessionMove(context.Background(), connect.NewRequest(&sessionv1.StartSessionMoveRequest{SessionUuid: e2eUUID, TargetHostId: string(r.b.id)}))
 
 	require.NoError(t, err, "the move id exists, so the status is returned")
-	assert.NotEmpty(t, resp.Msg.LastError, "a failed move must say why")
-	assert.Equal(t, "PREPARING", resp.Msg.LastErrorStep)
-	assert.False(t, resp.Msg.Terminal && resp.Msg.Phase == string(movespec.PhaseFinalized))
+	assert.NotEmpty(t, resp.Msg.Status.LastError, "a failed move must say why")
+	assert.Equal(t, "PREPARING", resp.Msg.Status.LastErrorStep)
+	assert.False(t, resp.Msg.Status.Terminal && resp.Msg.Status.Phase == string(movespec.PhaseFinalized))
 }

@@ -14,16 +14,16 @@ service SessionMoveService {
 
   // StartSessionMove creates a move of one local session to a paired host and drives it. The
   // returned status carries the move id even when driving stopped early, so the caller can poll.
-  rpc StartSessionMove(StartSessionMoveRequest) returns (SessionMoveStatus) {}
+  rpc StartSessionMove(StartSessionMoveRequest) returns (StartSessionMoveResponse) {}
 
   // GetSessionMove reports one move.
-  rpc GetSessionMove(GetSessionMoveRequest) returns (SessionMoveStatus) {}
+  rpc GetSessionMove(GetSessionMoveRequest) returns (GetSessionMoveResponse) {}
 
   // ListSessionMoves lists the moves that are not yet terminal on this host.
   rpc ListSessionMoves(ListSessionMovesRequest) returns (ListSessionMovesResponse) {}
 
   // CancelSessionMove aborts a move that has not reached the commit point.
-  rpc CancelSessionMove(CancelSessionMoveRequest) returns (SessionMoveStatus) {}
+  rpc CancelSessionMove(CancelSessionMoveRequest) returns (CancelSessionMoveResponse) {}
 }
 
 // SessionMoveCheck is one preflight result.
@@ -73,6 +73,18 @@ message SessionMoveStatus {
 
 message GetSessionMoveRequest {
   string move_id = 1;
+}
+
+message StartSessionMoveResponse {
+  SessionMoveStatus status = 1;
+}
+
+message GetSessionMoveResponse {
+  SessionMoveStatus status = 1;
+}
+
+message CancelSessionMoveResponse {
+  SessionMoveStatus status = 1;
 }
 
 message ListSessionMovesRequest {}
