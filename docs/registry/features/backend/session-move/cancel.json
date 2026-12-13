@@ -1,14 +1,13 @@
 {
-  "id": "CancelSessionMove",
+  "id": "session-move:cancel",
   "type": "backend",
   "service": "SessionMoveService",
   "method": "CancelSessionMove",
   "protoFile": "proto/session/v1/session_move.proto",
-  "markerFound": true,
-  "handlerFile": "server/services/sessionmoverpc/service.go",
+  "markerFound": false,
   "tested": true,
   "testIds": [
     "TestSessionMoveRPC_should_ListCancelAndCheck"
   ],
-  "lastModified": "2026-12-12T10:55:11.112028436-08:00"
+  "lastModified": "2026-12-12T17:31:16.953726671-08:00"
 }

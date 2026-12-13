@@ -31,7 +31,7 @@ func putOwner(t *testing.T, h *host, owner movespec.HostID, state movespec.Owner
 }
 
 func kinds(fs []Finding) []string {
-	var out []string
+	out := make([]string, 0, len(fs))
 	for _, f := range fs {
 		out = append(out, f.Kind)
 	}

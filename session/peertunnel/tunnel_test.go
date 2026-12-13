@@ -49,7 +49,7 @@ func TestCancelWhenOrphaned_should_FreeBridge_When_ParentChanges(t *testing.T) {
 			t.Fatalf("bridge ended while its parent was alive: %v", err)
 		default:
 		}
-		ppid.Store(1) // reparented to init
+		ppid.Store(1)               // reparented to init
 		time.Sleep(2 * time.Second) //nolint:notimesleeptest fake clock inside synctest
 		synctest.Wait()
 		select {

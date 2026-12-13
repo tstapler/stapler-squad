@@ -37,7 +37,8 @@ type workSSHRunner struct{ Workspace string }
 // tunnelArgv quotes each argument because `work ssh` joins them with spaces into one remote shell
 // command line.
 func (r workSSHRunner) tunnelArgv(argv []string) []string {
-	out := []string{"work", "ssh", r.Workspace, "--"}
+	out := make([]string, 0, 4+len(argv))
+	out = append(out, "work", "ssh", r.Workspace, "--")
 	for _, a := range argv {
 		out = append(out, shellQuote(a))
 	}

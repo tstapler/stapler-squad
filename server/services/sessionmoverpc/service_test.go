@@ -51,7 +51,7 @@ func (s fakeMoveRPCStore) GetMove(_ context.Context, id movespec.MoveID) (movesp
 	return r, nil
 }
 func (s fakeMoveRPCStore) ListNonTerminalMoves(context.Context) ([]movespec.MoveRecord, error) {
-	var out []movespec.MoveRecord
+	out := make([]movespec.MoveRecord, 0, len(s.recs))
 	for _, r := range s.recs {
 		out = append(out, r)
 	}
