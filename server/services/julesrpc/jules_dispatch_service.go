@@ -359,12 +359,6 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 
 	var createdBranch jules.GitHubBranchRef
 	if req.CreateBranchIfMissing {
-		// sources.Resolve ignores the host, so a GHE repo could match a
-		// same-named github.com source and get a branch Jules never reads.
-		if !domain.IsGitHubCom(ref.Host()) {
-			s.logDispatchRejected(item.ID, "source_not_registered")
-			return none, fmt.Errorf("jules: %s is not on github.com: %w", ref.String(), jules.ErrJulesSourceNotRegistered)
-		}
 		// GitHub can be slow, so other items' dispatches must not wait on it.
 		// The per-item mutex is still held; the caps are read again afterwards.
 		unlockSpendGuard()
@@ -379,14 +373,6 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 		item, err = s.recheckAfterBranch(ctx, item.ID)
 		if err != nil {
 			s.logDispatchRejected(item.ID, "changed_during_branch_create")
-			return none, err
-		}
-		openSessions, err = s.storage.ListOpenJulesItemSessions(ctx)
-		if err != nil {
-			return none, fmt.Errorf("jules: listing open sessions: %w", err)
-		}
-		if err := s.checkSpendGuards(ctx, openSessions); err != nil {
-			s.logDispatchRejected(item.ID, spendRejectionReason(err))
 			return none, err
 		}
 	}
@@ -453,8 +439,8 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 	return JulesDispatchResult{SessionName: julesSession.Name, CreatedBranch: createdBranch}, nil
 }
 
-// recheckAfterBranch re-reads the item and re-runs the guards that do not
-// count sessions.
+// recheckAfterBranch re-reads the item and re-runs the guards that could have
+// changed during the GitHub calls, spend caps included.
 func (s *JulesDispatchService) recheckAfterBranch(ctx context.Context, itemID string) (*backlogdto.BacklogItemData, error) {
 	item, err := s.storage.GetBacklogItem(ctx, itemID)
 	if err != nil {
@@ -473,12 +459,21 @@ func (s *JulesDispatchService) recheckAfterBranch(ctx context.Context, itemID st
 	if err := s.transitionGuard.CheckStartable(ctx, item); err != nil {
 		return item, fmt.Errorf("%w: %w", ErrJulesItemNotStartable, err)
 	}
-	return item, nil
+	openSessions, err := s.storage.ListOpenJulesItemSessions(ctx)
+	if err != nil {
+		return item, fmt.Errorf("jules: listing open sessions: %w", err)
+	}
+	return item, s.checkSpendGuards(ctx, openSessions)
 }
 
 // ensureBranch creates branch on GitHub and returns it, or "" if it was
 // already there.
 func (s *JulesDispatchService) ensureBranch(ctx context.Context, ref githubpkg.RepoRef, branch jules.GitHubBranchRef) (jules.GitHubBranchRef, error) {
+	// sources.Resolve ignores the host, so a GHE repo could match a same-named
+	// github.com source and get a branch Jules never reads.
+	if !domain.IsGitHubCom(ref.Host()) {
+		return "", fmt.Errorf("jules: %s is not on github.com: %w", ref.String(), jules.ErrJulesSourceNotRegistered)
+	}
 	ctx, cancel := context.WithTimeout(ctx, branchCreateTimeout)
 	defer cancel()
 	created, err := s.createBranch(ctx, ref, string(branch))
