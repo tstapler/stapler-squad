@@ -226,31 +226,14 @@ describe("scripts/e2e-baseline-compare.ts", () => {
   describe("baseline 'flaky' specs and the same-run Next control", () => {
     const HARD = [{ retry: 0, status: "failed" }, { retry: 1, status: "failed" }];
     const PASS = [{ retry: 0, status: "passed" }];
-    const SKIP = [{ retry: 0, status: "skipped" }];
     const rep = (results: { retry: number; status: string }[]): PwReport => ({
       suites: [{ specs: [{ file: "a.spec.ts", title: "t", tests: [{ projectName: "chromium", results }] }] }],
     });
     const baseline: Baseline = { specs: [{ spec: "a.spec.ts", project: "chromium", title: "t", class: "flaky" }] };
     const gate = (bun: typeof HARD, next: typeof HARD) => compare({ baseline, expectedDiff: { entries: [] }, nextReport: rep(next), bunReports: [rep(bun)] });
 
-    test("FL1: one failing Bun run of a flaky-class test is a warning, even with Next clean", () => {
-      const r = gate(HARD, PASS);
-      expect(r.exitCode).toBe(0);
-      expect(r.findings.map((f) => f.severity)).toEqual(["warn"]);
-    });
-
-    test("FL1b: a flaky-class test failing 2 of 2 Bun runs still fails the gate", () => {
-      const r = compare({ baseline, expectedDiff: { entries: [] }, nextReport: null, bunReports: [rep(HARD), rep(HARD)] });
-      expect(r.exitCode).toBe(1);
-    });
-
-    test("FL1c: CI's shape (one run, no Next report) warns, and a serial sibling it skipped does not fail", () => {
-      const two: Baseline = { specs: [...baseline.specs, { spec: "a.spec.ts", project: "chromium", title: "next", class: "pass" }] };
-      const bun = rep(HARD);
-      bun.suites![0].specs!.push({ file: "a.spec.ts", title: "next", tests: [{ projectName: "chromium", results: SKIP }] });
-      const r = compare({ baseline: two, expectedDiff: { entries: [] }, nextReport: null, bunReports: [bun] });
-      expect(r.exitCode).toBe(0);
-      expect(r.findings.map((f) => [f.severity, f.title])).toEqual([["warn", "t"]]);
+    test("FL1: a flaky-class test failing on Bun while Next is clean still fails the gate", () => {
+      expect(gate(HARD, PASS).exitCode).toBe(1);
     });
 
     test("FL2: a flaky-class test failing on both builds is a shared failure -- reported, exit 0", () => {

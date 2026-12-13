@@ -1,7 +1,7 @@
 // Selection, grouping and merge logic of scripts/e2e-confirm.ts, end to end through the real comparator:
 // a load-flaky test must stop gating once its isolated rerun passes, a real failure must keep gating.
 import { compare, type Baseline, type PwReport } from "../../../scripts/e2e-baseline-compare";
-import { keepAllGating, MAX_CONFIRM_TESTS, mergeConfirmation, planGroups, selectCandidates, summaryMarkdown } from "../../../scripts/e2e-confirm";
+import { MAX_CONFIRM_TESTS, mergeConfirmation, planGroups, selectCandidates, summaryMarkdown } from "../../../scripts/e2e-confirm";
 
 type Att = { retry: number; status: string }[];
 const PASS: Att = [{ retry: 0, status: "passed" }];
@@ -124,41 +124,26 @@ describe("e2e-confirm merge through the comparator", () => {
   });
 });
 
+// Why one failing Bun run of a baseline 'flaky' test does not block by itself: the rerun decides.
 describe("e2e-confirm and baseline 'flaky' tests", () => {
-  const flaky = () => {
+  const failOnce = () => {
     const input = { baseline: { specs: [{ spec: FILE, project: "chromium", title: "t", class: "flaky" as const }] }, expectedDiff: { entries: [] }, nextReport: null };
     const bunReport = report({ t: HARD });
-    const first = compare({ ...input, bunReports: [bunReport] });
-    return { input, bunReport, first, selection: selectCandidates(first.findings, bunReport) };
+    const selection = selectCandidates(compare({ ...input, bunReports: [bunReport] }).findings, bunReport);
+    return { input, bunReport, selection };
   };
 
-  test("FC1: one failure only warns, and is still selected for the rerun", () => {
-    const r = flaky();
-    expect(r.first.exitCode).toBe(0);
-    expect(r.selection.candidates.map((c) => c.title)).toEqual(["t"]);
+  test("FC1: a single hard failure is selected for the rerun", () => {
+    expect(failOnce().selection.candidates.map((c) => c.title)).toEqual(["t"]);
   });
 
-  test("FC3: with too many candidates to rerun, a flaky failure keeps gating", () => {
-    const r = flaky();
-    const kept = keepAllGating(r.bunReport, { ...r.selection, status: "too-many" });
-    expect(compare({ ...r.input, bunReports: [kept] }).exitCode).toBe(1);
-  });
-
-  test("FC4: a flaky test the rerun never reached is summarised as not gating", () => {
-    const r = flaky();
-    const { entries, report: merged } = mergeConfirmation(r.bunReport, [], r.selection);
-    expect(compare({ ...r.input, bunReports: [merged] }).exitCode).toBe(0);
-    const summary = summaryMarkdown(r.selection, entries);
-    expect(summary).toContain("still gates): 0**");
-    expect(summary).toContain("does not gate): 1**");
-  });
-
-  test.each([
-    ["passes", PASS, 0],
-    ["fails too", HARD, 1],
-  ])("FC2: when the rerun %s the gate exits accordingly", (_: string, rerun: Att, exitCode: number) => {
-    const r = flaky();
-    const merged = mergeConfirmation(r.bunReport, [report({ t: rerun })], r.selection);
+  test.each<[string, Record<string, Att>, number]>([
+    ["passes", { t: PASS }, 0],
+    ["fails again", { t: HARD }, 1],
+    ["never reaches it", {}, 1],
+  ])("FC2: when the rerun %s, the gate exit code follows", (_, rerun, exitCode) => {
+    const r = failOnce();
+    const merged = mergeConfirmation(r.bunReport, [report(rerun)], r.selection);
     expect(compare({ ...r.input, bunReports: [merged.report] }).exitCode).toBe(exitCode);
   });
 });

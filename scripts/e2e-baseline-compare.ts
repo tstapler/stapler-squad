@@ -117,18 +117,9 @@ export function unexpectedPassFindings(report: PwReport): Finding[] {
   return out;
 }
 
-/** Annotation scripts/e2e-confirm.ts puts on a test that failed again in its one-worker rerun. */
-export const CONFIRMED_ANNOTATION = "confirmed-in-rerun";
-
-export interface TestRun {
-  key: SpecKey;
-  attempts: Attempt[];
-  confirmed: boolean;
-}
-
 /** One entry per (spec file, project, title) found anywhere in the report, with that test's attempts. */
-export function collectAttempts(report: PwReport): Map<string, TestRun> {
-  const out = new Map<string, TestRun>();
+export function collectAttempts(report: PwReport): Map<string, { key: SpecKey; attempts: Attempt[] }> {
+  const out = new Map<string, { key: SpecKey; attempts: Attempt[] }>();
   const walk = (suite: PwSuite, titles: string[]) => {
     for (const spec of suite.specs ?? []) {
       for (const t of spec.tests ?? []) {
@@ -136,7 +127,6 @@ export function collectAttempts(report: PwReport): Map<string, TestRun> {
         out.set(keyString(key), {
           key,
           attempts: (t.results ?? []).map((r) => ({ retry: r.retry, status: attemptStatus(t, r.status) })),
-          confirmed: (t.annotations ?? []).some((a) => a.type === CONFIRMED_ANNOTATION),
         });
       }
     }
@@ -160,8 +150,7 @@ export function failedOrRetried(attempts: Attempt[]): boolean {
   return attempts.length !== 1 || attempts[0].status !== "passed";
 }
 
-// One Bun run cannot tell a persistent flake from a one-off, so a 'pass' retry-then-pass and a 'flaky' failure
-// escalate only with >= 2 runs (local 3-run procedures, or for 'flaky' a confirmation rerun that failed too).
+// One Bun run cannot tell a persistent flake from a one-off, so retry-then-pass escalates only with >= 2 runs (local 3-run procedures).
 const MIN_RUNS_FOR_FLAKY_ESCALATION = 2;
 
 const specOfKey = (ks: string): string => ks.split(" :: ")[0];
@@ -241,8 +230,6 @@ export interface Finding {
   project?: string;
   title: string;
   message: string;
-  /** A warning that becomes a failure if the confirmation rerun reproduces it, so the rerun must select it. */
-  rerunToGate?: boolean;
 }
 
 export interface CompareInput {
@@ -263,9 +250,8 @@ export interface CompareResult {
  * The gate rule is stated in the plan with fractions of three ("at least 1 of 3", "at least 2 of
  * 3"); this generalizes them to N runs (N=1 for CI's single e2e-bun run, N=3 for the local
  * baseline/expected-diff procedures) rather than hard-coding 3, so the same script serves both.
- * For N=1 the pass-class threshold collapses to "any failure". The flaky-class 2/3 threshold does not
- * collapse: one failure of a test recorded as flaky is within its history, so it only warns until the
- * confirmation rerun (scripts/e2e-confirm.ts) reproduces it.
+ * For N=1 this collapses to "any failure" for the pass-class threshold and "the one run failed"
+ * for the flaky-class 2/3 threshold -- both reasonable degenerate cases of the stated rule.
  */
 const FLAKY_CLASS_FAIL_THRESHOLD = 2 / 3; // "at least 2 of 3"
 
@@ -282,12 +268,11 @@ function validateExpectedDiffEntries(entries: ExpectedDiffEntry[]): Finding[] {
 
 interface GateContext {
   bunAttemptsFor: (key: string) => Attempt[][];
-  confirmedInRerun: (key: string) => boolean;
   /** Per Bun run: "spec :: project" groups containing a hard-failed test that the gate counts as a failure. */
   bunCountedRootGroups: Set<string>[];
   /** False when no Next report was supplied: Next is then treated as clean for every test. */
   hasControl: boolean;
-  nextAttempts: Map<string, TestRun>;
+  nextAttempts: Map<string, { key: SpecKey; attempts: Attempt[] }>;
   expectedDiffKeys: Map<string, ExpectedDiffEntry>;
   expectedDiffSeen: Set<string>;
 }
@@ -308,7 +293,7 @@ function controlFailed(ctx: GateContext, ks: string): boolean {
 
 /**
  * "spec :: project" groups where run `runIdx` hard-failed a baseline 'pass'/'flaky' test that the gate counts: Next clean and no
- * expected-diff entry. An unconfirmed 'flaky' root counts too, so its serial siblings are not failed for being skipped. Baseline-'fail' tests, shared failures and listed diffs are excluded, so their skipped siblings stay failures.
+ * expected-diff entry. Baseline-'fail' tests, shared failures and listed diffs are excluded, so their skipped siblings stay failures.
  */
 function countedRootGroups(specs: BaselineSpecEntry[], ctx: GateContext, runIdx: number): Set<string> {
   const groups = new Set<string>();
@@ -371,9 +356,6 @@ function evaluateBaselineFlakySpec(b: BaselineSpecEntry, ctx: GateContext): Find
     if (diffEntry) {
       return { severity: "report", spec: b.spec, project: b.project, title: b.title, message: `Listed in bun-expected-diff.json (${diffEntry.issue}); baseline 'flaky' now fails ${finalFailCount}/${n} on Bun.` };
     }
-    if (n < MIN_RUNS_FOR_FLAKY_ESCALATION && !ctx.confirmedInRerun(ks)) {
-      return { severity: "warn", rerunToGate: true, spec: b.spec, project: b.project, title: b.title, message: `baseline 'flaky' failed its only Bun run: one run cannot tell a flake from a regression, warning unless a rerun fails too.` };
-    }
     return { severity: "fail", spec: b.spec, project: b.project, title: b.title, message: `flaky -> fail: baseline class 'flaky' failed ${finalFailCount}/${n} Bun runs (>= 2/3), not listed.` };
   }
   if (finalFailCount >= 1) {
@@ -417,7 +399,7 @@ function evaluateBaselineSpecs(specs: BaselineSpecEntry[], ctx: GateContext): Fi
 }
 
 // Consistency note: only baseline-'pass' specs use the hard-failure/cascade rule above. Baseline-'flaky' specs already gate on the
-// final status (needing a confirmation rerun on a single run); baseline-'fail' specs are excluded; specs absent from the baseline and expected-diff reproduction stay strict
+// final status; baseline-'fail' specs are excluded; specs absent from the baseline and expected-diff reproduction stay strict
 // (failedOrRetried) because they have no recorded flake history to justify tolerating a retry.
 function evaluateSpecsMissingFromBaseline(bunKeys: Set<string>, baselineKeys: Set<string>, ctx: GateContext): Finding[] {
   const findings: Finding[] = [];
@@ -479,7 +461,6 @@ export function compare(input: CompareInput): CompareResult {
 
   const ctx: GateContext = {
     bunAttemptsFor: (key: string) => bunPerRun.map((m) => m.get(key)?.attempts ?? []),
-    confirmedInRerun: (key: string) => bunPerRun.some((m) => m.get(key)?.confirmed),
     bunCountedRootGroups: [],
     hasControl,
     nextAttempts: input.nextReport ? collectAttempts(input.nextReport) : new Map(),
