@@ -15,10 +15,14 @@ command-bar and resync-banner edits were already in the worktree when this was w
 
 ## Gate behaviour (criterion 0)
 
-One failed run of a `flaky` test warns; it gates only if the one-worker rerun fails too. If the rerun
-is skipped (more than 40 candidates) or never reaches the test (time budget), it stays a warning.
+One failed run of a `flaky` test warns; it gates only if the one-worker rerun fails too. With more
+than 40 candidates nothing is rerun and every candidate keeps gating. A rerun that never reaches the
+test leaves it a warning.
 
 ## Follow-up, not in this change
+
+A failed serial test that passes its rerun still leaves its skipped siblings failing the gate,
+because only the root is rerun (`selectCandidates`). Same on main, for `pass` and `flaky` roots.
 
 A pane that hard-fails before its first message shows no Retry banner (`TerminalOutput.tsx`,
 `hasEverConnectedRef`). Reproduced by a temporary probe spec that closed the socket before
