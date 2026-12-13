@@ -285,3 +285,19 @@ func TestVerifyPeerProof_should_RejectForgedProof_When_MACDoesNotMatchTranscript
 	other.TPin = "relay"
 	require.Error(t, verifyPeerProof(key, other, peertrust.ProofT(key, tr)))
 }
+
+// A bare CLI invocation has no listener of its own to advertise; it must still send an address the
+// peer's registry accepts, or every `peer add`/`pair` from a default env is a 400.
+func TestPeerAdd_should_BeAccepted_When_NoOwnAddressesConfigured(t *testing.T) {
+	t.Parallel()
+	target, addr := startTarget(t)
+	src := testEnv(t, "", true)
+	src.Hostname = func() (string, error) { return "laptop.example.test", nil }
+
+	_, err := runPeer(t, src, "add", addr)
+
+	require.NoError(t, err)
+	_, reg, _ := target.identityAndRegistry()
+	require.Len(t, reg.Snapshot(), 1)
+	assert.Equal(t, []string{"laptop.example.test:8444"}, reg.Snapshot()[0].AdvertisedAddress)
+}

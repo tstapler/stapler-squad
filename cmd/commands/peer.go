@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,8 @@ type peerEnv struct {
 	IsTerminal   func() bool
 	ReadSecret   func() (string, error)
 	OwnAddresses []string
+	// Hostname names this host when OwnAddresses is empty; nil means os.Hostname.
+	Hostname func() (string, error)
 	OwnPin       string
 	// ObservedPin returns the TLS leaf pin the peer at addr presents on the wire.
 	ObservedPin func(ctx context.Context, addr string) (string, error)
@@ -81,6 +84,24 @@ func defaultPeerEnv() *peerEnv {
 		},
 		ObservedPin: dialObservedPin,
 	}
+}
+
+// ownAddresses is what this host advertises. A CLI invocation has no listener to read an address
+// from, so it falls back to hostname:defaultPeerPort, which the registry accepts but a peer behind
+// a tunnel cannot dial back.
+func (e *peerEnv) ownAddresses() ([]string, error) {
+	if len(e.OwnAddresses) > 0 {
+		return e.OwnAddresses, nil
+	}
+	hostname := e.Hostname
+	if hostname == nil {
+		hostname = os.Hostname
+	}
+	name, err := hostname()
+	if err != nil {
+		return nil, fmt.Errorf("own address: %w", err)
+	}
+	return []string{net.JoinHostPort(name, strconv.Itoa(defaultPeerPort))}, nil
 }
 
 func (e *peerEnv) dir() (string, error) {

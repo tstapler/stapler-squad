@@ -21,7 +21,11 @@ func exchangeAdvertisements(ctx context.Context, env *peerEnv, addr string) (hos
 	if err != nil {
 		return id, hostclaim.RegistryEntry{}, err
 	}
-	body, err := json.Marshal(hostclaim.BuildAdvertisementWithPin(id, env.OwnAddresses, env.Now(), env.OwnPin))
+	own, err := env.ownAddresses()
+	if err != nil {
+		return id, hostclaim.RegistryEntry{}, err
+	}
+	body, err := json.Marshal(hostclaim.BuildAdvertisementWithPin(id, own, env.Now(), env.OwnPin))
 	if err != nil {
 		return id, hostclaim.RegistryEntry{}, err
 	}
