@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -22,6 +23,8 @@ import (
 const (
 	maxOwnerActionResponses = 8
 	maxOwnerActionQuestion  = 500
+	// ownerActionWakeTTL is the longest expiry the dispatcher accepts: an owner may take days to answer.
+	ownerActionWakeTTL = 7 * 24 * time.Hour
 )
 
 func mustJSONStrings(v []string) string {
@@ -98,16 +101,30 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 	if err != nil {
 		if errors.Is(err, domain.ErrPendingCapExceeded) {
 			return mcpkit.ErrResult(mcpkit.ErrPendingCapExceeded, err.Error(),
-				"Wait for an existing request on this item to be answered; you will be woken when it is."), nil
+				"Ask again after one of the pending requests on this item is answered."), nil
 		}
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create owner-action request: %v", err), ""), nil
 	}
-	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID); err != nil {
-		h.abort(ctx, row.ID)
+	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID, ownerActionWakeTTL); err != nil {
+		// A repeat ask resolves to the open row; one whose wake is already armed must survive.
+		if !hasLiveAnswerWake(ctx, deps, caller, row.ID) {
+			h.abort(ctx, row.ID)
+		}
 		return scheduleErrorResult(err), nil
 	}
 	h.notifyOwnerAction(itemID, row.ID, question)
 	return mcpkit.OkResult(RequestOwnerActionResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, ItemID: itemID}), nil
+}
+
+func hasLiveAnswerWake(ctx context.Context, deps *WakeToolDeps, asker, requestID string) bool {
+	rows, err := deps.Backend.ListByOwner(ctx, asker)
+	if err != nil {
+		return false
+	}
+	want := domain.GuidanceAnsweredSpec{GuidanceRequestID: requestID}
+	return slices.ContainsFunc(rows, func(w *domain.WakeTriggerData) bool {
+		return w.Spec == want && !w.Status.IsTerminal()
+	})
 }
 
 func parseOwnerActionArgs(args map[string]any) (itemID, question string, responses []string, errRes *mcpgo.CallToolResult) {
