@@ -36,6 +36,7 @@ go_test(
     name = "julesrpc_test",
     srcs = [
         "jules_config_service_test.go",
+        "jules_dispatch_branch_test.go",
         "jules_dispatch_service_test.go",
         "jules_golden_test.go",
         "jules_usage_counter_test.go",
@@ -45,6 +46,7 @@ go_test(
     embed = [":julesrpc"],
     deps = [
         "//config",
+        "//github",
         "//jules",
         "//log",
         "//proto/session/v1:sessionv1_go",

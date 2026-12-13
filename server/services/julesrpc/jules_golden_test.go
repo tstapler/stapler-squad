@@ -131,7 +131,8 @@ func TestJulesGolden(t *testing.T) {
 		svc := NewJulesDispatchService(storage, guard, client, svctest.NewTestJulesSourceRegistry(), func() *config.Config { return cfg })
 		counter := NewJulesUsageCounter()
 		svc.SetUsageCounter(counter)
-		name, err := svc.DispatchToJules(ctx, item, req)
+		result, err := svc.DispatchToJules(ctx, item, req)
+		name := result.SessionName
 		open, lerr := storage.ListOpenJulesItemSessions(ctx)
 		require.NoError(t, lerr)
 		fmt.Fprintf(&out, "%s name=%q err=%s inFlight=%t egress=%t calls=%d open=%d usage=%+v\n", step, name,
