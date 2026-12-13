@@ -55,7 +55,7 @@ export function InputModeSetting() {
               className={`${optionButton}${isActive ? ` ${optionButtonActive}` : ""}`}
               onClick={() => setInputModeOverride(opt.value)}
               data-testid={`input-mode-option-${opt.value}`}
-            >{/* analytics-exempt: local display preference */}
+            >{/* analytics-exempt */}
               <span className={optionLabel}>{opt.label}</span>
               <span className={optionDescription}>{opt.description}</span>
             </button>
