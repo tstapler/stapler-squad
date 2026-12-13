@@ -1634,12 +1634,9 @@ func (l *BacklogLifecycleListener) authoredWorkAt(ctx context.Context, repoPath,
 // authoredWork reports whether a work session of the current attempt (since the
 // item was last done) produced a commit on latest's branch leading to sha: a
 // rework session's base is its predecessor's tip. Stored counts can be stale, so
-// the branch is re-checked; a latest row with no base is trusted on a positive
-// count, else judged from its worktree's base.
+// the branch is always re-checked; a latest row with no base is judged from its
+// worktree's base.
 func (l *BacklogLifecycleListener) authoredWork(ctx context.Context, repoPath, itemID string, sessions []backlogdto.ItemSessionSummary, latest *backlogdto.ItemSessionSummary, sha string) (bool, error) {
-	if latest.BaseCommitSha == "" && latest.CommitCountSinceSpawn > 0 {
-		return true, nil
-	}
 	wt, err := l.storage.GetWorktreeDataBySessionUUID(ctx, latest.SessionUUID)
 	if err != nil {
 		return false, fmt.Errorf("worktree of session %s: %w", latest.SessionUUID, err)
