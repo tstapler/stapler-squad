@@ -1,6 +1,8 @@
 package flagsvc
 
 import (
+	"sync"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 )
@@ -13,12 +15,15 @@ type MoveFlagReader struct {
 	Config func() *config.Config
 }
 
+// moveFlagRegistry is the core registry, built once: the specs own the default of both flags.
+var moveFlagRegistry = sync.OnceValue(func() *featureflags.Registry { return FlagRegistry() })
+
 // SessionMoveEnabled reports the session_move flag.
 func (r MoveFlagReader) SessionMoveEnabled() bool {
-	return r.Config().GetFeatureFlagWithDefault(featureflags.SessionMoveFlagName, false)
+	return moveFlagRegistry().Enabled(r.Config(), featureflags.SessionMoveFlagName)
 }
 
 // PeerWriteChannelEnabled reports the peer_write_channel flag.
 func (r MoveFlagReader) PeerWriteChannelEnabled() bool {
-	return r.Config().GetFeatureFlagWithDefault(featureflags.PeerWriteChannelFlagName, false)
+	return moveFlagRegistry().Enabled(r.Config(), featureflags.PeerWriteChannelFlagName)
 }
