@@ -1,15 +1,16 @@
 package movespec
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/tstapler/stapler-squad/executor/safeexec"
 )
 
 const (
@@ -116,13 +117,18 @@ func TestCanonical_should_DifferWhenFieldBoundaryMoves(t *testing.T) {
 
 func TestMovespec_should_ImportOnlyStandardLibrary(t *testing.T) {
 	t.Parallel()
-	out, err := safeexec.CommandContext(context.Background(), "go", "list", "-deps", "github.com/tstapler/stapler-squad/session/domain/movespec").Output()
+	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
-	const self = "github.com/tstapler/stapler-squad/session/domain/movespec"
-	for _, dep := range strings.Fields(string(out)) {
-		if dep == self {
+	require.NotEmpty(t, files)
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		require.Falsef(t, strings.Contains(strings.SplitN(dep, "/", 2)[0], "."), "movespec imports non-stdlib package %s", dep)
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
+		require.NoError(t, err)
+		for _, imp := range f.Imports {
+			path := strings.Trim(imp.Path.Value, `"`)
+			require.Falsef(t, strings.Contains(strings.SplitN(path, "/", 2)[0], "."), "%s imports non-stdlib package %s", name, path)
+		}
 	}
 }
