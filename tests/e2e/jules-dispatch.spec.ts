@@ -186,7 +186,8 @@ test.describe("jules dispatch gating", () => {
     await updateJulesConfigDirect(request, { enabled: true, apiKey: "AIzaSyD-E2E-STUB" });
 
     const title = `e2e jules egress gate ${Date.now()}`;
-    await seedWorkSessionWithWorktreeDirect(request, { title, status: "ready" });
+    const { itemId } = await seedWorkSessionWithWorktreeDirect(request, { title, status: "ready" });
+    await skipPlanningDirect(request, itemId);
 
     const backlogPage = new BacklogPage(page);
     await backlogPage.goto();
