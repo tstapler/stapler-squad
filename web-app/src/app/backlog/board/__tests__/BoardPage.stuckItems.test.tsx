@@ -8,7 +8,7 @@
  */
 
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { StuckReason, type StuckBacklogItem } from "@/gen/session/v1/backlog_pb";
 import BacklogBoardPage from "../page";
@@ -115,9 +115,11 @@ describe("BacklogBoardPage — single useStuckBacklogItems() call (Story 5.1.1)"
       error: null,
     });
 
-    render(<BacklogBoardPage />);
+    const firstRender = render(<BacklogBoardPage />);
 
     await waitFor(() => expect(screen.getAllByTestId("backlog-item-card")).toHaveLength(2));
+    // Let the page's async effects (listForeignClaims) settle so the call count is stable.
+    await act(async () => {});
 
     const callsFor2Cards = useStuckBacklogItemsMock.mock.calls.length;
 
@@ -134,6 +136,9 @@ describe("BacklogBoardPage — single useStuckBacklogItems() call (Story 5.1.1)"
     // (which only grows with BacklogBoardPage's own re-renders, driven by its
     // own load-state transitions) does NOT scale with the number of cards —
     // i.e. the hook is invoked once per page render, never once per card.
+    // Unmount the first tree: left mounted, a late re-render picks up the new
+    // mockReturnValue and shows 5 cards too, making the DOM total flaky (7 vs 10).
+    firstRender.unmount();
     useStuckBacklogItemsMock.mockClear();
     mockUseWatchBacklogItems.mockReturnValue({
       items: [
@@ -148,7 +153,8 @@ describe("BacklogBoardPage — single useStuckBacklogItems() call (Story 5.1.1)"
 
     render(<BacklogBoardPage />);
 
-    await waitFor(() => expect(screen.getAllByTestId("backlog-item-card")).toHaveLength(7));
+    await waitFor(() => expect(screen.getAllByTestId("backlog-item-card")).toHaveLength(5));
+    await act(async () => {});
 
     const callsFor5Cards = useStuckBacklogItemsMock.mock.calls.length;
     expect(callsFor5Cards).toBe(callsFor2Cards);
