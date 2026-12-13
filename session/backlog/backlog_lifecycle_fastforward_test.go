@@ -871,14 +871,14 @@ func TestReconcilePRPending_should_NotCloseAsSuperseded_When_LegacyRowCountIsSta
 
 // With the session row gone, the ItemSession's own branch name is the only one
 // left; without it, main's commits must not count as this session's.
-func TestMostRecentWorkCommitShippedToMain_should_RequireOwnCommit_When_WorktreeRowMissing(t *testing.T) {
+func TestCloseIfSupersededByMain_should_RequireOwnCommit_When_WorktreeRowMissing(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		branchName  string
-		ownCommit   bool
-		wantShipped bool
+		branchName string
+		ownCommit  bool
+		wantClosed bool
 	}{
-		"branch kept, own commit landed": {branchName: ffBranch, ownCommit: true, wantShipped: true},
+		"branch kept, own commit landed": {branchName: ffBranch, ownCommit: true, wantClosed: true},
 		"branch kept, only main's":       {branchName: ffBranch},
 		"no branch name, only main's":    {},
 	} {
@@ -897,8 +897,9 @@ func TestMostRecentWorkCommitShippedToMain_should_RequireOwnCommit_When_Worktree
 			runGitTestCmd(t, repoPath, "merge", ffBranch)
 			runGitTestCmd(t, repoPath, "checkout", ffBranch)
 			runGitTestCmd(t, repoPath, "merge", "main")
+			addOrigin(t, repoPath, "owner/repo")
 			item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
-				Title: "session row deleted", Status: string(domain.BacklogStatusInProgress), RepoPath: repoPath,
+				Title: "session row deleted", Status: string(domain.BacklogStatusPRPending), RepoPath: repoPath,
 			})
 			require.NoError(t, err)
 			workIS, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
@@ -907,13 +908,19 @@ func TestMostRecentWorkCommitShippedToMain_should_RequireOwnCommit_When_Worktree
 			require.NoError(t, err)
 			require.NoError(t, storage.SetItemSessionBaseCommit(ctx, workIS.ID, baseSHA))
 			require.NoError(t, storage.UpdateItemSessionGitActivity(ctx, workIS.ID, tip, "", time.Now(), 1))
+			prURL, prNumber := "https://github.com/owner/repo/pull/7", 7
+			updated, err := storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrURL: &prURL, PrNumber: &prNumber}, nil)
+			require.NoError(t, err)
 			listener := NewBacklogLifecycleListener(storage)
-
+			stubMatchingPRByNumberFinder(listener, ffBranch)
+			checker := &fakePRPendingChecker{status: &git.PRStatus{IsClosed: true}}
 			work := lastWorkSummary(t, storage, item.ID)
 
-			authored := listener.authoredWorkAt(ctx, repoPath, item.ID, []backlogdto.ItemSessionSummary{work}, &work, tip)
+			listener.closeIfSupersededByMain(ctx, checker, updated)
+			_, authoredErr := listener.authoredWork(ctx, repoPath, item.ID, []backlogdto.ItemSessionSummary{work}, &work, tip)
 
-			assert.Equal(t, tc.wantShipped, authored)
+			assert.Equal(t, tc.wantClosed, checker.closeCalled)
+			assert.Equal(t, tc.branchName == "", authoredErr != nil, "no branch is 'cannot tell', not 'no'")
 		})
 	}
 }

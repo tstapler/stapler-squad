@@ -1646,7 +1646,7 @@ func (l *BacklogLifecycleListener) authoredWork(ctx context.Context, repoPath, i
 	}
 	branch := cmp.Or(wt.BranchName, latest.BranchName) // the worktree row goes with its session
 	if branch == "" {                                  // counting with no branch would include everyone's commits
-		return false, nil
+		return false, errors.New("no branch known for session") // "can't tell": keeps a landed hold
 	}
 	defaultBranch := git.ResolveDefaultBranchName(repoPath)
 	var countErr error
