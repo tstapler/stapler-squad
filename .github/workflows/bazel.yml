@@ -232,7 +232,7 @@ jobs:
           [ "${#sel[@]}" -gt 0 ] || { echo "no Go tests affected"; exit 0; }
           echo "racing ${#sel[@]} Go test target(s)"
           rc=0
-          bazel test --config=race --build_tests_only --keep_going --test_arg=-test.short "${sel[@]}" || rc=$?
+          bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets --test_arg=-test.short "${sel[@]}" || rc=$?
           [ "$rc" -ne 4 ] || { echo "no test targets in the selection"; rc=0; }
           exit "$rc"
           ' || rc=$?
