@@ -36,3 +36,32 @@ baseline `flaky` spec that fails once (1/1 >= 2/3). Non-deterministic failures t
 ## Out of scope
 
 Red specs that the issue does not list.
+
+## Owner decision: criterion 0 (recorded 2026-12-12, no owner present)
+
+The owner asked that this be recorded and decided on the evidence rather than asked again.
+
+| Option | Effect on the CI gate | Criteria 0 and 6 |
+|---|---|---|
+| **A (recommended, chosen): drop the comparator change** | Same as `main` | Not met as written; the intent of 0 is covered by the rerun |
+| B: keep flaky failures selectable, `warn` only before the rerun | Same as `main`: `select` already picks every `fail` finding | Met in `compare()` only, by code with no effect in CI |
+| C: keep the branch behaviour (`warn` unless the rerun reproduces) | Turns green when select, rerun or merge errors, or the budget runs out | Met as written; breaks the first constraint above |
+
+To reverse the choice, restore `scripts/e2e-*.ts` and their tests from commit `e349b3c81`.
+
+## Each criterion against the rerun (`origin/main` scripts)
+
+`selectCandidates` picks each `fail` finding that hard-failed or has no result. `mergeConfirmation`
+swaps in the rerun results and keeps the original failure for a test it did not rerun. `compare()` then
+decides. Classes come from `next-e2e-baseline.json`.
+
+| # | Specs' class | What the rerun already does | Disposition |
+|---|---|---|---|
+| 0 | any `flaky` | A one-off that passes the rerun leaves no finding; `evaluateBaselineFlakySpec` still says `fail` before it | Covered, not met as written |
+| 1 | `pass` | Clears a one-off | Spec fix on branch; needs 3 CI reports |
+| 2 | chromium `flaky`, chromium-dom `pass` | Clears a one-off | Timeout raised on branch; needs CI reports |
+| 3 | `pass`, `skipped` | `compare()` never downgrades a `pass` hard failure; `bun-expected-diff.json` has no entries | Cannot be met as written |
+| 4 | `pass` | Not needed if they pass | Needs CI reports |
+| 5 | `fail` since `877be1f49` | `evaluateBaselineFailSpec` never returns `fail` | Premise stale: not `flaky` |
+| 6 | n/a | n/a | Not met under option A |
+| 7 | n/a | n/a | Only checkable after merge |
