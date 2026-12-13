@@ -7,6 +7,7 @@ go_library(
     importpath = "github.com/tstapler/stapler-squad/server/services/sessionmoverpc",
     visibility = ["//visibility:public"],
     deps = [
+        "//log",
         "//proto/session/v1:sessionv1_go",
         "//proto/session/v1:sessionv1connect_go",
         "//session/domain",
