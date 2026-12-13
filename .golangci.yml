@@ -323,6 +323,67 @@ linters:
           allow:
             - $gostd
             - github.com/tstapler/stapler-squad/config$
+        # session/domain/movespec holds the move protocol's closed value types, grant and token; stdlib only
+        # so every move leaf can share it without a cycle (TestMovespec_should_ImportOnlyStandardLibrary).
+        isolate_movespec:
+          list-mode: strict
+          files:
+            - "**/session/domain/movespec/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+        # session/movebundle is the pure bundle container: no session, server, github, tmux or network.
+        isolate_movebundle:
+          list-mode: strict
+          files:
+            - "**/session/movebundle/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/klauspost/compress/zstd
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/movespec$
+        # session/movetranscript snapshots and places Claude transcripts; the target computes every path.
+        isolate_movetranscript:
+          list-mode: strict
+          files:
+            - "**/session/movetranscript/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+        isolate_movegit:
+          list-mode: strict
+          files:
+            - "**/session/movegit/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/domain/movespec$
+            - github.com/tstapler/stapler-squad/session/git$
+            - github.com/tstapler/stapler-squad/session/git/backend$
+        # session/movestore persists move state, the ownership fence and the step ledger; the hub
+        # archive write arrives through Ports, so it never imports instancestore, session or server.
+        isolate_movestore:
+          list-mode: strict
+          files:
+            - "**/session/movestore/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/movespec$
+            - github.com/tstapler/stapler-squad/session/ent
+        # session/peertrust is the operator's approval store for enrolled peers; it reaches hostclaim for
+        # the TrustGate contract and host id type only, never session, server or github.
+        isolate_peertrust:
+          list-mode: strict
+          files:
+            - "**/session/peertrust/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/gofrs/flock
+            - github.com/tstapler/stapler-squad/session/hostclaim$
         isolate_canonical:
           list-mode: strict
           files:
