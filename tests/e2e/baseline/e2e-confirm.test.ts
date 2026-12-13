@@ -141,7 +141,7 @@ describe("e2e-confirm and baseline 'flaky' tests", () => {
   test.each([
     ["passes", PASS, 0],
     ["fails too", HARD, 1],
-  ])("FC2: when the rerun %s the gate exits accordingly", (_, rerun, exitCode) => {
+  ])("FC2: when the rerun %s the gate exits accordingly", (_: string, rerun: Att, exitCode: number) => {
     const r = flaky();
     const merged = mergeConfirmation(r.bunReport, [report({ t: rerun })], r.selection);
     expect(compare({ ...r.input, bunReports: [merged.report] }).exitCode).toBe(exitCode);
