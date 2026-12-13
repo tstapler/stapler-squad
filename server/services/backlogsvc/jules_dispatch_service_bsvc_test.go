@@ -253,7 +253,7 @@ func TestBacklogService_CheckStartable_should_Refuse_When_EpicOrLocalSessionRunn
 	require.NoError(t, svc.CheckStartable(ctx, item), "a ready item dispatches as before")
 	running := *item
 	running.Status = string(domain.BacklogStatusInProgress)
-	require.ErrorContains(t, svc.CheckStartable(ctx, &running), "still running")
+	assert.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(svc.CheckStartable(ctx, &running)))
 }
 
 func TestBacklogService_ReserveStart_should_RefuseSecondReservation_UntilReleased(t *testing.T) {
@@ -270,4 +270,34 @@ func TestBacklogService_ReserveStart_should_RefuseSecondReservation_UntilRelease
 	release, err = svc.ReserveStart(item)
 	require.NoError(t, err)
 	release()
+}
+
+func TestBacklogService_claimUnlessEpicHeld_should_SkipItem_While_JulesHoldsTheStartReservation(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	ctx := t.Context()
+	svc := NewBacklogService(storage, nil, &config.Config{}, nil, nil, nil)
+	item := createTestJulesReadyItemForRPC(t, ctx, storage, "reserved item")
+
+	release, err := svc.ReserveStart(item)
+	require.NoError(t, err)
+	defer release()
+
+	assert.False(t, svc.claimUnlessEpicHeld(ctx, *item, false, epicSweepCache{}))
+	refreshed, err := storage.GetBacklogItem(ctx, item.ID)
+	require.NoError(t, err)
+	assert.Equal(t, string(domain.BacklogStatusReady), refreshed.Status, "the sweep must not claim it")
+}
+
+func TestBacklogService_CheckStartable_should_ApplyThePlanGate_When_ItemInProgress(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	ctx := t.Context()
+	svc := NewBacklogService(storage, nil, &config.Config{}, nil, nil, nil)
+	item := createTestJulesReadyItemForRPC(t, ctx, storage, "unplanned in progress item")
+
+	item.Status = string(domain.BacklogStatusInProgress)
+	require.NoError(t, svc.CheckStartable(ctx, item))
+	item.SkipPlanning = false
+	require.ErrorContains(t, svc.CheckStartable(ctx, item), "approve the plan")
 }

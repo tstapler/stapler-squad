@@ -374,6 +374,19 @@ func (s *BacklogService) lockEpicSpawn(parentID string) (unlock func()) {
 	return lock.Unlock
 }
 
+// tryLockEpicSpawn is lockEpicSpawn that gives up instead of waiting.
+func (s *BacklogService) tryLockEpicSpawn(parentID string) (unlock func(), ok bool) {
+	if parentID == "" {
+		return func() {}, true
+	}
+	mu, _ := s.epicSpawnLocks.LoadOrStore(parentID, new(sync.Mutex))
+	lock := mu.(*sync.Mutex)
+	if !lock.TryLock() {
+		return nil, false
+	}
+	return lock.Unlock, true
+}
+
 // holdEpicChild records the hold as a durable stuck row so the item detail view explains it.
 func (s *BacklogService) holdEpicChild(ctx context.Context, item *backlogdto.BacklogItemData, hold *epicHold) {
 	for _, other := range epicHoldReasons {

@@ -177,3 +177,22 @@ func TestDispatchToJules_should_RejectBeforeBilling_When_ConsentIsRevokedDuringB
 	require.ErrorIs(t, err, ErrJulesEgressNotAcknowledged)
 	assert.Zero(t, client.CallCount())
 }
+
+// The handler's copy can predate a spawn that ReserveStart waited for.
+func TestDispatchToJules_should_UseTheStoredItem_When_CallerCopyIsStale(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	item := svctest.CreateTestJulesReadyItem(t, t.Context(), storage, "stale copy item")
+	cfg := svctest.NewTestJulesConfig(item.RepoPath)
+	guard := &fakeJulesTransitionGuard{}
+	svc := NewJulesDispatchService(storage, guard, &svctest.FakeJulesSessionCreator{}, svctest.NewTestJulesSourceRegistry(), func() *config.Config { return cfg })
+	req, err := NewJulesDispatchRequest(item.ID, "main", "do it")
+	require.NoError(t, err)
+	stale := *item
+	stale.Status = "in_progress"
+
+	_, err = svc.DispatchToJules(t.Context(), &stale, req)
+
+	require.NoError(t, err)
+	assert.Len(t, guard.transitionCalls, 1, "the stored item is ready, so it must be transitioned")
+}

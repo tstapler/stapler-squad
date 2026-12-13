@@ -113,7 +113,7 @@ describe("resolveJulesDispatchGate", () => {
       expect(gate?.disabled).toBe(false);
       expect(gate?.blockedReason).toBeTruthy();
     }
-    for (const overrides of [{ status: "in_progress", skipPlanning: false }, { planApproved: true }]) {
+    for (const overrides of [{ status: "in_progress" }, { planApproved: true }]) {
       expect(resolveJulesDispatchGate(makeConfig(), [], { ...ITEM, ...overrides })?.blockedReason).toBeUndefined();
     }
   });

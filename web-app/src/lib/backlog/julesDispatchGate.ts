@@ -34,8 +34,7 @@ function blockedReasonFor(item: JulesGateItem, sessions: LinkedSession[]): strin
   if (item.status === "in_progress" && sessions.some((s) => s.role === "work" && !s.endedAt)) {
     return "A local work session is still running on this item. Stop it before dispatching to Jules.";
   }
-  if (item.status === "in_progress") return undefined;
-  if (item.status !== "ready") {
+  if (item.status !== "ready" && item.status !== "in_progress") {
     return `Jules can only take an item that is Ready or In Progress; this one is ${item.status}.`;
   }
   if (item.planApproved || item.skipPlanning) return undefined;

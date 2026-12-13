@@ -100,7 +100,12 @@ func getRefJSON(ctx context.Context, ref RepoRef, path, token string, out any) e
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	// A token that cannot read the repository gets 404 as often as 401 or 403.
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusNotFound,
+		resp.StatusCode == http.StatusForbidden && !isGHRateLimited(resp):
+		return fmt.Errorf("%w (status %d)", ErrRefWriteDenied, resp.StatusCode)
+	case resp.StatusCode != http.StatusOK:
 		return classifyGHResponse(resp, "", false)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, refMaxBodyBytes)).Decode(out)

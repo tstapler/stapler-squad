@@ -577,10 +577,7 @@ func (s *BacklogService) CheckStartable(ctx context.Context, item *backlogdto.Ba
 		if err != nil {
 			return fmt.Errorf("listing sessions of item %s: %w", item.ID, err)
 		}
-		if findActiveWorkSession(sessions) != nil {
-			return fmt.Errorf("a local work session is still running on this item; stop it before dispatching to Jules")
-		}
-		return nil
+		return s.admitReopen(ctx, item, sessions)
 	}
 	input := backlogdto.NewBacklogItemTransitionInput(item, from)
 	input.PlanArtifactsPathMissing = backlogkernel.PlanArtifactsPathMissing(item, domain.BacklogStatusInProgress)
@@ -591,14 +588,24 @@ func (s *BacklogService) CheckStartable(ctx context.Context, item *backlogdto.Ba
 // local session starts on item while Jules dispatch is under way.
 func (s *BacklogService) ReserveStart(item *backlogdto.BacklogItemData) (release func(), err error) {
 	unlockEpic := s.lockEpicSpawn(item.ParentID)
-	if _, busy := s.spawnInFlight.LoadOrStore(item.ID, struct{}{}); busy {
+	releaseSpawn, ok := s.trySpawnSlot(item.ID)
+	if !ok {
 		unlockEpic()
 		return nil, fmt.Errorf("a session spawn is already in progress for item %s", item.ID)
 	}
 	return func() {
-		s.spawnInFlight.Delete(item.ID)
+		releaseSpawn()
 		unlockEpic()
 	}, nil
+}
+
+// trySpawnSlot claims itemID's spawnInFlight entry, which every path that puts
+// an agent on an item must hold.
+func (s *BacklogService) trySpawnSlot(itemID string) (release func(), ok bool) {
+	if _, busy := s.spawnInFlight.LoadOrStore(itemID, struct{}{}); busy {
+		return nil, false
+	}
+	return func() { s.spawnInFlight.Delete(itemID) }, true
 }
 
 // transitionWithGuard runs the domain transition-guard checks — structural
@@ -841,7 +848,18 @@ func (s *BacklogService) DequeueNextQueuedItems(ctx context.Context) error {
 // claimUnlessEpicHeld claims and spawns a candidate, first applying its epic's holds under the
 // epic's spawn lock. An item with unresolved blockers goes to the claim, which reports that.
 func (s *BacklogService) claimUnlessEpicHeld(ctx context.Context, item backlogdto.BacklogItemData, hasUnresolvedBlockers bool, cache epicSweepCache) bool {
-	defer s.lockEpicSpawn(item.ParentID)()
+	// A busy epic or item is left for the next sweep: waiting would stall every
+	// queued item behind one slow Jules dispatch.
+	unlockEpic, ok := s.tryLockEpicSpawn(item.ParentID)
+	if !ok {
+		return false
+	}
+	defer unlockEpic()
+	releaseSpawn, ok := s.trySpawnSlot(item.ID)
+	if !ok {
+		return false
+	}
+	defer releaseSpawn()
 	if !hasUnresolvedBlockers {
 		if hold := s.epicDispatchHold(ctx, &item, cache); hold != nil {
 			s.holdEpicChild(ctx, &item, hold)

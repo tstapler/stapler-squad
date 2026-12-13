@@ -277,6 +277,11 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 		return none, fmt.Errorf("%w: %w", ErrJulesDispatchInFlight, err)
 	}
 	defer release()
+	// Read again: the caller's copy predates any spawn ReserveStart waited for.
+	item, err = s.storage.GetBacklogItem(ctx, item.ID)
+	if err != nil {
+		return none, fmt.Errorf("jules: re-reading item: %w", err)
+	}
 
 	// 1b. Global spend-guard lock (Bug fix, cross-item TOCTOU race): held from
 	// here through the reservation write in step 6 below, so no other item's
@@ -327,16 +332,10 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 		return none, err
 	}
 
-	// 5. Blocker gate (Gap 2) — the exact same storage.UnresolvedBlockerItemIDs-
-	// backed check every other single-item transition in this codebase uses,
-	// run before any reservation is written or any billed call is made.
-	hasBlockers, err := s.transitionGuard.HasUnresolvedBlockers(ctx, item.ID)
-	if err != nil {
-		return none, fmt.Errorf("jules: checking blockers for item %s: %w", item.ID, err)
-	}
-	if hasBlockers {
+	// 5. Blocker gate (Gap 2), before any reservation or billed call.
+	if err := s.checkBlockers(ctx, item.ID); err != nil {
 		s.logDispatchRejected(item.ID, "unresolved_blockers")
-		return none, fmt.Errorf("jules: item %s has unresolved blockers: %w", item.ID, domain.ErrUnresolvedBlockers)
+		return none, err
 	}
 
 	// 6. Resolve owner/repo -> JulesSourceName, reserve, create, confirm.
@@ -370,9 +369,12 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 		julesSpendGuardMu.Lock()
 		spendGuardUnlocked = false
 		// The item and consent may have changed during the GitHub calls.
-		item, err = s.recheckAfterBranch(ctx, item.ID)
+		item, err = s.recheckAfterBranch(ctx, item)
 		if err != nil {
-			s.logDispatchRejected(item.ID, "changed_during_branch_create")
+			s.logDispatchRejected(req.ItemID, "changed_during_branch_create")
+			if createdBranch != "" {
+				err = fmt.Errorf("branch %s was created; retrying reuses it: %w", createdBranch, err)
+			}
 			return none, err
 		}
 	}
@@ -421,16 +423,8 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 
 	log.Info("jules session created", "item_id", item.ID, "jules_session", string(julesSession.Name), "item_session_id", reservation.ID)
 
-	// An in_progress item (a re-dispatch after local work) is already where
-	// the transition would put it.
-	if item.Status != string(domain.BacklogStatusInProgress) {
-		precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusReady)}
-		// hasBlockers is guaranteed false here — step 5 already returned early
-		// otherwise — so this call site can never drift back out of sync with
-		// the real check above if the guard sequence is ever reordered.
-		if _, err := s.transitionGuard.TransitionWithGuard(ctx, item, domain.BacklogStatusInProgress, precondition, instance.TriggeredByUser, hasBlockers); err != nil {
-			return none, fmt.Errorf("jules: transitioning item %s to in_progress: %w", item.ID, err)
-		}
+	if err := s.startItem(ctx, item); err != nil {
+		return none, err
 	}
 
 	if s.usage != nil {
@@ -439,29 +433,55 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 	return JulesDispatchResult{SessionName: julesSession.Name, CreatedBranch: createdBranch}, nil
 }
 
-// recheckAfterBranch re-reads the item and re-runs the guards that could have
-// changed during the GitHub calls, spend caps included.
-func (s *JulesDispatchService) recheckAfterBranch(ctx context.Context, itemID string) (*backlogdto.BacklogItemData, error) {
-	item, err := s.storage.GetBacklogItem(ctx, itemID)
-	if err != nil {
-		return &backlogdto.BacklogItemData{ID: itemID}, fmt.Errorf("jules: re-reading item %s: %w", itemID, err)
-	}
-	if err := s.checkEgressConsent(item); err != nil {
-		return item, err
-	}
+// checkBlockers is the same storage-backed blocker check every other
+// single-item transition uses.
+func (s *JulesDispatchService) checkBlockers(ctx context.Context, itemID string) error {
 	hasBlockers, err := s.transitionGuard.HasUnresolvedBlockers(ctx, itemID)
 	if err != nil {
-		return item, fmt.Errorf("jules: checking blockers for item %s: %w", itemID, err)
+		return fmt.Errorf("jules: checking blockers for item %s: %w", itemID, err)
 	}
 	if hasBlockers {
-		return item, fmt.Errorf("jules: item %s has unresolved blockers: %w", itemID, domain.ErrUnresolvedBlockers)
+		return fmt.Errorf("jules: item %s has unresolved blockers: %w", itemID, domain.ErrUnresolvedBlockers)
+	}
+	return nil
+}
+
+// startItem moves item to in_progress. An in_progress item (a re-dispatch after
+// local work) is already there. Callers have passed checkBlockers.
+func (s *JulesDispatchService) startItem(ctx context.Context, item *backlogdto.BacklogItemData) error {
+	if item.Status == string(domain.BacklogStatusInProgress) {
+		return nil
+	}
+	precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusReady)}
+	if _, err := s.transitionGuard.TransitionWithGuard(ctx, item, domain.BacklogStatusInProgress, precondition, instance.TriggeredByUser, false); err != nil {
+		return fmt.Errorf("jules: transitioning item %s to in_progress: %w", item.ID, err)
+	}
+	return nil
+}
+
+// recheckAfterBranch re-reads the item and re-runs the guards that could have
+// changed during the GitHub calls, spend caps included.
+func (s *JulesDispatchService) recheckAfterBranch(ctx context.Context, before *backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error) {
+	itemID := before.ID
+	item, err := s.storage.GetBacklogItem(ctx, itemID)
+	if err != nil {
+		return nil, fmt.Errorf("jules: re-reading item %s: %w", itemID, err)
+	}
+	if item.RepoPath != before.RepoPath {
+		return nil, fmt.Errorf("%w: the item's repository changed during dispatch", ErrJulesItemNotStartable)
+	}
+	if err := s.checkEgressConsent(item); err != nil {
+		return nil, err
+	}
+	if err := s.checkBlockers(ctx, itemID); err != nil {
+		return nil, err
 	}
 	if err := s.transitionGuard.CheckStartable(ctx, item); err != nil {
-		return item, fmt.Errorf("%w: %w", ErrJulesItemNotStartable, err)
+		return nil, fmt.Errorf("%w: %w", ErrJulesItemNotStartable, err)
 	}
 	openSessions, err := s.storage.ListOpenJulesItemSessions(ctx)
 	if err != nil {
-		return item, fmt.Errorf("jules: listing open sessions: %w", err)
+		return nil, fmt.Errorf("jules: listing open sessions: %w", err)
 	}
 	return item, s.checkSpendGuards(ctx, openSessions)
 }
