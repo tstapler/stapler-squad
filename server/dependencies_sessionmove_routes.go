@@ -45,6 +45,12 @@ var errMovePeerPinMissing = errors.New("sessionmove: peer has no verified TLS pi
 // missing pin fails closed.
 type registryEndpointResolver struct {
 	Registry *hostclaim.HostRegistry
+	// Trust holds the pin a successful pairing approved. It wins over the registry's advertised
+	// pin: pairing verified it on the very connection path the move will use, and a pairing
+	// writes only here.
+	Trust interface {
+		Get(hostID string) (peertrust.PeerTrust, bool, error)
+	}
 	// DialContext, when set, reaches the peer through a tunnel (the --via transport).
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Route returns the tunnel command a host was paired through; it overrides DialContext.
@@ -60,7 +66,8 @@ func (r registryEndpointResolver) resolve(_ context.Context, id movespec.HostID)
 	if !ok || len(entry.AdvertisedAddress) == 0 {
 		return sessionmove.PeerEndpoint{}, fmt.Errorf("sessionmove: peer %s is not in the host registry", id)
 	}
-	if entry.TLSPin == "" {
+	pin := r.pinFor(string(id), entry.TLSPin)
+	if pin == "" {
 		return sessionmove.PeerEndpoint{}, errMovePeerPinMissing
 	}
 	dial := r.DialContext
@@ -70,7 +77,7 @@ func (r registryEndpointResolver) resolve(_ context.Context, id movespec.HostID)
 		}
 	}
 	tr := &http.Transport{
-		TLSClientConfig:     pinnedTLSConfig(entry.TLSPin),
+		TLSClientConfig:     pinnedTLSConfig(pin),
 		DialContext:         dial,
 		TLSHandshakeTimeout: 10 * time.Second,
 	}
@@ -79,6 +86,16 @@ func (r registryEndpointResolver) resolve(_ context.Context, id movespec.HostID)
 		HTTP:      &http.Client{Transport: tr, Timeout: 5 * time.Minute},
 		PublicKey: entry.PublicKey,
 	}, nil
+}
+
+// pinFor prefers the pin a pairing approved, then the registry's advertised pin.
+func (r registryEndpointResolver) pinFor(hostID, advertised string) string {
+	if r.Trust != nil {
+		if p, ok, err := r.Trust.Get(hostID); err == nil && ok && p.State == peertrust.StateApproved && p.ApprovedPin != "" {
+			return p.ApprovedPin
+		}
+	}
+	return advertised
 }
 
 // pinnedTLSConfig accepts exactly the leaf whose SPKI hash equals pin.
@@ -149,7 +166,7 @@ func RegisterSessionMove(mux *http.ServeMux, c SessionMoveConfig) (*sessionmove.
 		Keys: sessionmove.RegistryKeys{Registry: c.Registry}, Flags: flags, StagingDir: staging, Now: now, Observe: moveObserver(),
 		Peers: &sessionmove.HTTPClient{
 			Identity: c.Identity, Now: now,
-			Resolve: registryEndpointResolver{Registry: c.Registry, DialContext: c.DialContext, Route: c.Route}.resolve,
+			Resolve: registryEndpointResolver{Registry: c.Registry, Trust: trust, DialContext: c.DialContext, Route: c.Route}.resolve,
 		},
 	}
 	sessionmove.RegisterRoutes(mux, sessionmove.HandlerDeps{

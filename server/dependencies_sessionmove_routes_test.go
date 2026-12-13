@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/movestore"
+	"github.com/tstapler/stapler-squad/session/peertrust"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
 )
 
@@ -132,4 +133,54 @@ func TestRegistryEndpointResolver_should_DialThroughRoute_When_HostWasPairedViaT
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "peertunnel", "the dial must go through the tunnel command, not TCP")
 	assert.Equal(t, peer.ID.String(), asked)
+}
+
+func TestRegistryEndpointResolver_should_UseTheApprovedPin_When_PairedButNeverAdvertisedOne(t *testing.T) {
+	t.Parallel()
+	r := resolverFor(t) // the registry entry carries no pin: the pairing flow never wrote one there
+	var only movespec.HostID
+	for _, e := range r.Registry.Snapshot() {
+		only = movespec.HostID(e.HostID.String())
+	}
+	require.NotEmpty(t, only)
+	trust, err := peertrust.NewStore(t.TempDir())
+	require.NoError(t, err)
+	r.Trust = trust
+	_, err = r.resolve(context.Background(), only)
+	require.ErrorIs(t, err, errMovePeerPinMissing, "before pairing there is no pin")
+
+	entry, _ := r.Registry.Lookup(mustHostID(t, only))
+	_, err = trust.ApprovePaired(peertrust.ObserveInput{HostID: string(only), PublicKey: entry.PublicKey, TLSPin: strings.Repeat("b", 64)}, time.Now())
+	require.NoError(t, err)
+
+	ep, err := r.resolve(context.Background(), only)
+	require.NoError(t, err, "a successful pairing must be enough to resolve the peer")
+	assert.NotNil(t, ep.HTTP)
+}
+
+func TestRegistryEndpointResolver_should_NotUseAPin_When_ApprovalWasRevoked(t *testing.T) {
+	t.Parallel()
+	r := resolverFor(t)
+	var only movespec.HostID
+	for _, e := range r.Registry.Snapshot() {
+		only = movespec.HostID(e.HostID.String())
+	}
+	trust, err := peertrust.NewStore(t.TempDir())
+	require.NoError(t, err)
+	r.Trust = trust
+	entry, _ := r.Registry.Lookup(mustHostID(t, only))
+	_, err = trust.ApprovePaired(peertrust.ObserveInput{HostID: string(only), PublicKey: entry.PublicKey, TLSPin: strings.Repeat("b", 64)}, time.Now())
+	require.NoError(t, err)
+	_, err = trust.Revoke(string(only), time.Now())
+	require.NoError(t, err)
+
+	_, err = r.resolve(context.Background(), only)
+	assert.ErrorIs(t, err, errMovePeerPinMissing)
+}
+
+func mustHostID(t *testing.T, id movespec.HostID) hostclaim.HostID {
+	t.Helper()
+	h, err := hostclaim.ParseHostID(string(id))
+	require.NoError(t, err)
+	return h
 }
