@@ -25,6 +25,14 @@ async function gotoHome(page: Page): Promise<void> {
   await page.waitForSelector('body[data-command-bar-ready="true"]');
   // The Workspaces group registers from the page's effects, which can land after the layout-level bar is ready.
   await expect(page.getByRole('tablist', { name: 'Workspace switcher' })).toBeVisible();
+  // The open bar does not re-render on a late registration, so reopen until both groups (w, n) are listed.
+  await expect(async () => {
+    await page.keyboard.press(LEADER);
+    const count = await page.getByTestId('command-bar-item').count();
+    await page.keyboard.press('Escape');
+    await expect(bar(page)).toBeHidden();
+    expect(count).toBeGreaterThan(1);
+  }).toPass({ timeout: 10_000 });
 }
 
 const bar = (page: Page) => page.getByRole('dialog', { name: 'Command bar' });

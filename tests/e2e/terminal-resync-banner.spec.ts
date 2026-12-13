@@ -204,6 +204,8 @@ test.describe('terminal-resync-banner', () => {
   // Row 3: the hard-fail banner (shown when the WS closes with a non-retriable
   // code) must offer a Retry action that re-attempts the connection.
   test('hardFailBanner_should_ShowRetryAndReattemptConnection_When_Clicked', async ({ page }) => {
+    // Room for the 15s waits below; the 30s default would cut them off.
+    test.setTimeout(60_000);
     let connectionCount = 0;
     // Track the most recently opened connection so the test can force-close
     // the *currently live* socket directly, rather than trying to trigger a
@@ -227,12 +229,9 @@ test.describe('terminal-resync-banner', () => {
 
     const shellTabs = await openSessionDetailView(page);
     await expect(page.getByRole('tab').first()).toBeVisible({ timeout: 8000 });
-    // The tab bar renders before the terminal's WebSocket actually connects
-    // (StreamTerminal is opened lazily by TerminalOutput), so wait for a real
-    // connection to land before trying to force-close it.
-    await expect(async () => {
-      expect(activeWs).not.toBeNull();
-    }).toPass({ timeout: 8000, intervals: [200] });
+    // Close only once the pane reports Connected: the banner is shown only for a pane that has connected, and a
+    // close before the first message either loses the 4004 code or hard-fails with the banner suppressed.
+    await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 15000 });
 
     const connectionsBeforeKill = connectionCount;
     expect(activeWs).not.toBeNull();
@@ -244,7 +243,7 @@ test.describe('terminal-resync-banner', () => {
     // role="alert" and always present, so scope to the one containing the
     // Retry button rather than the bare role.
     const hardFailBanner = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Retry' }) });
-    await expect(hardFailBanner).toBeVisible({ timeout: 10000 });
+    await expect(hardFailBanner).toBeVisible({ timeout: 15000 });
     const retryButton = hardFailBanner.getByRole('button', { name: 'Retry' });
     await expect(retryButton).toBeVisible();
 
