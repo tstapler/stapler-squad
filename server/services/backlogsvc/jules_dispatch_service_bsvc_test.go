@@ -220,7 +220,7 @@ func TestBacklogService_DispatchToJules_should_Succeed_When_ItemAlreadyInProgres
 	storage := svctest.CreateTestStorage(t)
 	ctx := t.Context()
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
-		Title: "in progress", Status: string(domain.BacklogStatusInProgress),
+		Title: "in progress", Status: string(domain.BacklogStatusInProgress), SkipPlanning: true,
 		RepoPath: svctest.NewTestJulesRepoWithRemote(t, "https://github.com/tstapler/stapler-squad.git"),
 	})
 	require.NoError(t, err)
