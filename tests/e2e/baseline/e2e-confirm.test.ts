@@ -124,7 +124,8 @@ describe("e2e-confirm merge through the comparator", () => {
   });
 });
 
-// Why one failing Bun run of a baseline 'flaky' test does not block by itself: the rerun decides.
+// Why one failing Bun run of a baseline 'flaky' test does not block in CI: the confirmation rerun decides
+// (unless there are more than MAX_CONFIRM_TESTS candidates).
 describe("e2e-confirm and baseline 'flaky' tests", () => {
   const failOnce = () => {
     const input = { baseline: { specs: [{ spec: FILE, project: "chromium", title: "t", class: "flaky" as const }] }, expectedDiff: { entries: [] }, nextReport: null };
@@ -143,6 +144,7 @@ describe("e2e-confirm and baseline 'flaky' tests", () => {
     ["never reaches it", {}, 1],
   ])("FC2: when the rerun %s, the gate exit code follows", (_, rerun, exitCode) => {
     const r = failOnce();
+    expect(compare({ ...r.input, bunReports: [r.bunReport] }).exitCode).toBe(1);
     const merged = mergeConfirmation(r.bunReport, [report(rerun)], r.selection);
     expect(compare({ ...r.input, bunReports: [merged.report] }).exitCode).toBe(exitCode);
   });

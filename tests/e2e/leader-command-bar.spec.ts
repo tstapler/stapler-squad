@@ -28,10 +28,10 @@ async function gotoHome(page: Page): Promise<void> {
   // The open bar does not re-render on a late registration, so reopen until both groups (w, n) are listed.
   await expect(async () => {
     await page.keyboard.press(LEADER);
-    const count = await page.getByTestId('command-bar-item').count();
+    const ids = await page.getByTestId('command-bar-item').evaluateAll((els) => els.map((el) => el.getAttribute('data-action-id')));
     await page.keyboard.press('Escape');
     await expect(bar(page)).toBeHidden();
-    expect(count).toBeGreaterThan(1);
+    expect(ids).toEqual(expect.arrayContaining(['.w', '.n']));
   }).toPass({ timeout: 10_000 });
 }
 
