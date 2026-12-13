@@ -63,7 +63,7 @@ func TestEnroll_should_InstallEnableStartMintAndPair_When_AllStepsSucceed(t *tes
 	if r.stdins[0] != "BINARY-BYTES" {
 		t.Fatalf("binary not streamed on stdin: %v", r.stdins)
 	}
-	order := []string{"cat >", "enable-moves", "start-it", "pair-offer"}
+	order := []string{"cat >", "enable-moves", "/dev/tcp/127.0.0.1/8444", "start-it", "pair-offer"}
 	for i, want := range order {
 		if !strings.Contains(strings.Join(r.calls[i], " "), want) {
 			t.Fatalf("step %d = %v, want %q", i, r.calls[i], want)
@@ -141,5 +141,45 @@ func TestWorkSSHTunnelArgv_should_QuoteArgsForTheRemoteShell(t *testing.T) {
 	want := []string{"work", "ssh", "ws", "--", "sh", "-c", "'mkdir -p ~/a && cat > ~/a/b'", "~/.local/bin/x", `'it'\''s'`}
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("tunnelArgv = %q, want %q", got, want)
+	}
+}
+
+func TestEnroll_should_RefuseBeforeStarting_When_APeerPortListenerAlreadyExists(t *testing.T) {
+	t.Parallel()
+	r := &fakeRunner{outputs: map[string]string{"/dev/tcp/127.0.0.1/9555": "LISTENING\n", "pair-offer": "Pairing code: ABCD-1234\n"}}
+	var paired string
+	e := newTestEnroller(r, &paired, map[string]bool{})
+	e.PeerPort = 9555
+
+	err := e.Enroll(context.Background())
+
+	if err == nil || !strings.Contains(err.Error(), "9555") || !strings.Contains(err.Error(), "--peer-port") {
+		t.Fatalf("want a busy-port error naming the port and the flag, got %v", err)
+	}
+	for _, c := range r.calls {
+		joined := strings.Join(c, " ")
+		if strings.Contains(joined, "start-it") || strings.Contains(joined, "pair-offer") {
+			t.Fatalf("enrol must stop before starting or pairing, ran %v", c)
+		}
+	}
+	if paired != "" {
+		t.Fatalf("paired with %q despite a busy port", paired)
+	}
+}
+
+func TestEnroll_should_NotProbe_When_SkipStartIsSet(t *testing.T) {
+	t.Parallel()
+	r := &fakeRunner{outputs: map[string]string{"pair-offer": "Pairing code: ABCD-1234\n"}}
+	var paired string
+	e := newTestEnroller(r, &paired, map[string]bool{})
+	e.SkipStart = true
+
+	if err := e.Enroll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range r.calls {
+		if strings.Contains(strings.Join(c, " "), "/dev/tcp") {
+			t.Fatalf("an already-running instance is expected with --skip-start, probed %v", c)
+		}
 	}
 }

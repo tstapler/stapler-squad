@@ -41,7 +41,7 @@ type peerEnv struct {
 	OwnAddresses []string
 	// Hostname names this host when OwnAddresses is empty; nil means os.Hostname.
 	Hostname func() (string, error)
-	OwnPin       string
+	OwnPin   string
 	// ObservedPin returns the TLS leaf pin the peer at addr presents on the wire.
 	ObservedPin func(ctx context.Context, addr string) (string, error)
 	OnDenied    func(reason string)

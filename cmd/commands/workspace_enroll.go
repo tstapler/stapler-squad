@@ -22,6 +22,7 @@ const (
 	remoteBinPath   = ".local/bin/stapler-squad"
 	defaultPeerPort = 8444
 	pairingCodeLead = "Pairing code: "
+	portBusyMarker  = "LISTENING"
 )
 
 // remoteRunner runs argv on the workspace and returns its stdout. stdin is streamed to the
@@ -79,6 +80,7 @@ type enroller struct {
 	Out       io.Writer
 	SkipStart bool
 	PeerAddr  string                                       // workspace-local peer address; empty means the default port
+	PeerPort  int                                          // port the started instance binds; 0 means the default
 	Pair      func(ctx context.Context, code string) error // test seam; nil runs the real pairing
 }
 
@@ -95,6 +97,9 @@ func (e *enroller) Enroll(ctx context.Context) error {
 		return fmt.Errorf("enable moves on workspace: %w", err)
 	}
 	if !e.SkipStart {
+		if err := e.requireFreePeerPort(ctx); err != nil {
+			return err
+		}
 		e.step("starting stapler-squad on the workspace")
 		if _, err := e.Runner.Run(ctx, []string{"sh", "-c", e.StartCmd}, nil); err != nil {
 			return fmt.Errorf("start stapler-squad: %w", err)
@@ -124,6 +129,25 @@ func (e *enroller) Enroll(ctx context.Context) error {
 		}
 	}
 	e.step("done: both hosts trust each other; start a move with `ssq session-move start-session-move`")
+	return nil
+}
+
+// requireFreePeerPort refuses to start (and then pair with) anything when a listener already holds
+// the peer port on the workspace: it would most likely be the owner's own live stapler-squad.
+func (e *enroller) requireFreePeerPort(ctx context.Context) error {
+	port := e.PeerPort
+	if port == 0 {
+		port = defaultPeerPort
+	}
+	probe := fmt.Sprintf("if (exec 3<>/dev/tcp/127.0.0.1/%d) 2>/dev/null; then echo %s; else echo FREE; fi", port, portBusyMarker)
+	out, err := e.Runner.Run(ctx, []string{"bash", "-c", probe}, nil)
+	if err != nil {
+		return fmt.Errorf("probe peer port %d on the workspace: %w", port, err)
+	}
+	if strings.TrimSpace(out) == portBusyMarker {
+		return fmt.Errorf("something already listens on port %d on the workspace (likely a live stapler-squad); "+
+			"pick a free port with --peer-port, or pass --skip-start if that instance is the one to enrol", port)
+	}
 	return nil
 }
 
@@ -192,7 +216,7 @@ func newWorkspaceEnrollCmd(env *peerEnv) *cobra.Command {
 			}
 			e := &enroller{
 				Runner: r, Env: env, Binary: f, StartCmd: startCmd, SkipStart: skipStart,
-				ViaArgv: r.tunnelArgv([]string{"~/" + remoteBinPath, "peer-bridge", addr}), PeerAddr: addr,
+				ViaArgv: r.tunnelArgv([]string{"~/" + remoteBinPath, "peer-bridge", addr}), PeerAddr: addr, PeerPort: peerPort,
 				Out: cmd.OutOrStdout(),
 			}
 			return e.Enroll(cmd.Context())
