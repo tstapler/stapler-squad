@@ -7,30 +7,32 @@ Complexity: 1
 
 ## Problem
 
-The single-run Bun e2e gate turned non-deterministic test failures into red builds.
-
-## State on 2026-12-12 (differs from the issue)
-
-- A one-worker confirmation rerun (`scripts/e2e-confirm.ts`, #1382) now absorbs most load flakes.
-- None of the specs the issue lists produced a `fail` finding in the last 28 `Build` runs on main
-  (job logs of `e2e (Bun build)`, runs 48237090508..49035881386).
-- `5K lines/sec` is baseline `fail` since #1241, not `flaky`.
-- That rerun already covers `flaky` tests (the `fail` finding carries `project`), so a one-off flaky
-  failure does not block today. Criterion 0 still asks for `warn`; a bare `warn` would never be rerun
-  and no `flaky` test could gate again. (An earlier draft of this file wrongly said `project` was missing.)
+At one Bun run (CI), the comparator fails a baseline `pass` spec that fails or retries once, and a
+baseline `flaky` spec that fails once (1/1 >= 2/3). Non-deterministic failures therefore turn builds red.
 
 ## Acceptance criteria (0-based, as tracked)
 
-0. A baseline `flaky` spec failing in one N=1 run is `warn`, not `fail`.
-1. `gotoHome()` waits for >= 2 `command-bar-item`s; the j/k test passes 3/3.
-2. `hardFailBanner_...` stops timing out (alert timeout >= 15s, or controllable timing).
-3. backlog / backlog-copy-link findings resolved, or listed in `bun-expected-diff.json`.
-4. T-E2E-RPP-007/008 pass in CI, or are listed with an issue URL.
-5. `5K lines/sec` retains class `flaky` and yields no `fail` (premise is stale; owner asked).
-6. Comparator tests cover the N=1 flaky `warn` case; FL1 asserts `warn`/exit 0.
-7. Three consecutive green main runs after merge (post-merge; owner asked).
+0. A baseline `flaky` spec failing in one N=1 run produces `warn`, not `fail`, from
+   `evaluateBaselineFlakySpec`; the gate does not block on it.
+1. `gotoHome()` in `leader-command-bar.spec.ts` waits for at least 2 `command-bar-item`s;
+   `jk_should_moveAriaActiveDescendantThroughTheList` passes in 3/3 CI reruns.
+2. `hardFailBanner_should_ShowRetryAndReattemptConnection_When_Clicked` no longer times out in CI
+   (alert timeout >= 15s, or test-controllable stall-watchdog timing).
+3. `backlog.spec.ts` and `backlog-copy-link.spec.ts` findings are downgraded to `warn` by the comparator
+   fix, or listed in `bun-expected-diff.json` with a GitHub issue URL for the backlog-flows issue.
+4. T-E2E-RPP-007/008 pass in CI after a dropdown max-height/overflow fix, or are listed in
+   `bun-expected-diff.json` with an `https://` issue URL.
+5. `5K lines/sec` keeps baseline class `flaky` and produces no `fail` finding in CI.
+6. `e2e-baseline-compare.test.ts` gains a test (FL1b/FL1c) for the N=1 flaky `warn` case, and FL1
+   asserts `warn`/exit 0.
+7. `e2e-bun` passes on 3 consecutive main runs after merge, with no `fail` finding for the listed specs.
+
+## Constraints
+
+- The comparator must still be able to fail a `flaky` test that fails reproducibly.
+- One Playwright-level retry for baseline `pass` specs is an owner decision; not made here.
+- The PR is opened as a draft and includes `Fixes https://github.com/tstapler/stapler-squad/issues/1187`.
 
 ## Out of scope
 
-The red specs on current main (`workspace-auto-layout`, `terminal-selection-popover`,
-`remote-command`, `diff-viewer-rich`), which the issue does not list.
+Red specs that the issue does not list.
