@@ -18,7 +18,7 @@ import (
 
 const (
 	remoteBinPath   = ".local/bin/stapler-squad"
-	remotePeerAddr  = "127.0.0.1:8444"
+	defaultPeerPort = 8444
 	pairingCodeLead = "Pairing code: "
 )
 
@@ -56,6 +56,7 @@ type enroller struct {
 	ViaArgv   []string // tunnel command for the local pair step
 	Out       io.Writer
 	SkipStart bool
+	PeerAddr  string                                       // workspace-local peer address; empty means the default port
 	Pair      func(ctx context.Context, code string) error // test seam; nil runs the real pairing
 }
 
@@ -112,7 +113,19 @@ func (e *enroller) pair(ctx context.Context, code string) error {
 	c := &cobra.Command{}
 	c.SetOut(e.Out)
 	c.SetContext(ctx)
-	return runPair(c, e.Env, remotePeerAddr, code)
+	addr := e.PeerAddr
+	if addr == "" {
+		addr = workspacePeerAddr(defaultPeerPort)
+	}
+	return runPair(c, e.Env, addr, code)
+}
+
+// workspacePeerAddr is the loopback address the workspace's peer listener binds.
+func workspacePeerAddr(port int) string { return fmt.Sprintf("127.0.0.1:%d", port) }
+
+// defaultStartCmd starts stapler-squad on the workspace with its peer listener on port.
+func defaultStartCmd(port int) string {
+	return fmt.Sprintf("nohup ~/%s --remote-access --remote-port %d --tmux-keep-server >~/stapler-squad.log 2>&1 &", remoteBinPath, port)
 }
 
 func parsePairingCode(out string) (string, error) {
@@ -136,6 +149,7 @@ func NewWorkspaceCmd() *cobra.Command { return newWorkspaceCmd() }
 func newWorkspaceEnrollCmd(env *peerEnv) *cobra.Command {
 	var binary, startCmd string
 	var skipStart bool
+	var peerPort int
 	cmd := &cobra.Command{
 		Use:   "enroll <workspace>",
 		Short: "Install stapler-squad on a dev workspace over `work ssh` and pair it as a move target",
@@ -150,17 +164,21 @@ func newWorkspaceEnrollCmd(env *peerEnv) *cobra.Command {
 			}
 			defer func() { _ = f.Close() }()
 			r := workSSHRunner{Workspace: args[0]}
+			addr := workspacePeerAddr(peerPort)
+			if startCmd == "" {
+				startCmd = defaultStartCmd(peerPort)
+			}
 			e := &enroller{
 				Runner: r, Env: env, Binary: f, StartCmd: startCmd, SkipStart: skipStart,
-				ViaArgv: r.tunnelArgv([]string{"~/" + remoteBinPath, "peer-bridge", remotePeerAddr}),
-				Out:     cmd.OutOrStdout(),
+				ViaArgv: r.tunnelArgv([]string{"~/" + remoteBinPath, "peer-bridge", addr}), PeerAddr: addr,
+				Out: cmd.OutOrStdout(),
 			}
 			return e.Enroll(cmd.Context())
 		},
 	}
 	cmd.Flags().StringVar(&binary, "binary", "", "Path to a stapler-squad binary built for the workspace")
-	cmd.Flags().StringVar(&startCmd, "start-cmd", "nohup ~/"+remoteBinPath+" --remote-access --remote-port 8444 --tmux-keep-server >~/stapler-squad.log 2>&1 &",
-		"Shell command that starts stapler-squad on the workspace")
+	cmd.Flags().StringVar(&startCmd, "start-cmd", "", "Shell command that starts stapler-squad on the workspace (default: nohup the installed binary with --remote-port <peer-port>)")
+	cmd.Flags().IntVar(&peerPort, "peer-port", defaultPeerPort, "Port the workspace's peer listener uses; change it when 8444 is taken there")
 	cmd.Flags().BoolVar(&skipStart, "skip-start", false, "Do not start stapler-squad (it is already running)")
 	return cmd
 }
@@ -174,7 +192,7 @@ func NewPeerBridgeCmd() *cobra.Command {
 		Args:   cobra.MaximumNArgs(1),
 		Hidden: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			target := remotePeerAddr
+			target := workspacePeerAddr(defaultPeerPort)
 			if len(args) == 1 {
 				target = args[0]
 			}

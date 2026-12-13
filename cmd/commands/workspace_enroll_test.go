@@ -117,3 +117,17 @@ func TestEnroll_should_SkipStart_When_FlagSet(t *testing.T) {
 		}
 	}
 }
+
+func TestEnrollPeerPort_should_FlowIntoStartCmdAndPeerAddr_When_NotDefault(t *testing.T) {
+	t.Parallel()
+	if got := workspacePeerAddr(9555); got != "127.0.0.1:9555" {
+		t.Fatalf("peer addr = %q", got)
+	}
+	if got := defaultStartCmd(9555); !strings.Contains(got, "--remote-port 9555") {
+		t.Fatalf("start cmd = %q", got)
+	}
+	cmd := newWorkspaceEnrollCmd(&peerEnv{})
+	if cmd.Flags().Lookup("peer-port") == nil {
+		t.Fatal("enroll has no --peer-port flag")
+	}
+}
