@@ -15,6 +15,16 @@ fakes and in-process instances. None of it has run against two real hosts yet; s
   `peer enable-moves --disable` turns them off again.
 - The target host already has a session working in the same repository (a repo is
   "known" only that way today) and the session's agent program installed.
+- Both hosts reach the same git remote. The source pushes a create-only
+  `refs/stapler-squad/move/<id>` ref to `origin` and the target fetches it from
+  `origin`; no code travels between the hosts directly, so `origin` must be a
+  remote both can read and the source can write.
+- The session is a worktree session on a GitHub repository. A directory session
+  (no branch) is refused with `branch_present`, and a repository with no GitHub
+  owner and name is refused with `repo_identity_unavailable`; neither reaches the
+  target.
+- The `ssq` binary is installed (`make install-ssq`). It is a separate binary from
+  `stapler-squad`, which has no `session-move` subcommand.
 
 ## Start a move
 
@@ -26,6 +36,10 @@ ssq session-move cancel-session-move --move-id <id>
 ```
 
 The same four actions are in Settings, Features, "Session moves".
+
+When a move stops, `ssq session-move list-session-moves` and the status in the UI
+carry `last_error_step` and `last_error`, and both hosts log a warn line
+`session move step failed` with the move id, side and step.
 
 ## What the engine does
 
