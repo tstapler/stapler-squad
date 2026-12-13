@@ -4,12 +4,13 @@ import (
 	"context"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services"
 )
 
 func newTestTaggingRulesHandlers(t *testing.T) *taggingRulesHandlers {
 	t.Helper()
-	svc := services.NewSessionService(newTestBacklogStorage(t), nil)
+	svc := services.NewSessionService(mcptest.NewTestBacklogStorage(t), nil)
 	return &taggingRulesHandlers{svc: svc}
 }
 
@@ -19,7 +20,7 @@ func newTestTaggingRulesHandlers(t *testing.T) *taggingRulesHandlers {
 func TestMCP_UpsertTaggingRule_should_AppearInListTaggingRules_When_ValidRuleUpserted(t *testing.T) {
 	h := newTestTaggingRulesHandlers(t)
 
-	upsertRes, err := h.upsertTaggingRule(context.Background(), makeToolReq(map[string]interface{}{
+	upsertRes, err := h.upsertTaggingRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"name":           "Hotfix branch",
 		"branch_pattern": "^hotfix/",
 		"output_tag":     "Hotfix",
@@ -28,16 +29,16 @@ func TestMCP_UpsertTaggingRule_should_AppearInListTaggingRules_When_ValidRuleUps
 	if err != nil {
 		t.Fatalf("upsertTaggingRule returned error: %v", err)
 	}
-	upsertOut := parseResult(t, upsertRes)
+	upsertOut := mcptest.ParseResult(t, upsertRes)
 	if success, _ := upsertOut["success"].(bool); !success {
 		t.Fatalf("expected success=true, got: %+v", upsertOut)
 	}
 
-	listRes, err := h.listTaggingRules(context.Background(), makeToolReq(map[string]interface{}{}))
+	listRes, err := h.listTaggingRules(context.Background(), mcptest.MakeToolReq(map[string]interface{}{}))
 	if err != nil {
 		t.Fatalf("listTaggingRules returned error: %v", err)
 	}
-	listOut := parseResult(t, listRes)
+	listOut := mcptest.ParseResult(t, listRes)
 	rules, ok := listOut["rules"].([]interface{})
 	if !ok {
 		t.Fatalf("expected rules field in result, got: %+v", listOut)
@@ -60,7 +61,7 @@ func TestMCP_UpsertTaggingRule_should_AppearInListTaggingRules_When_ValidRuleUps
 func TestMCP_UpsertTaggingRule_should_ReturnToolError_When_RegexPatternInvalid(t *testing.T) {
 	h := newTestTaggingRulesHandlers(t)
 
-	res, err := h.upsertTaggingRule(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.upsertTaggingRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"name":           "Broken pattern",
 		"branch_pattern": "(unclosed",
 		"output_tag":     "Broken",
@@ -68,7 +69,7 @@ func TestMCP_UpsertTaggingRule_should_ReturnToolError_When_RegexPatternInvalid(t
 	if err != nil {
 		t.Fatalf("upsertTaggingRule returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); success {
 		t.Fatalf("expected success=false for invalid regex, got: %+v", out)
 	}
@@ -77,7 +78,7 @@ func TestMCP_UpsertTaggingRule_should_ReturnToolError_When_RegexPatternInvalid(t
 func TestMCP_DeleteTaggingRule_should_RemoveRule_When_RuleExists(t *testing.T) {
 	h := newTestTaggingRulesHandlers(t)
 
-	upsertRes, err := h.upsertTaggingRule(context.Background(), makeToolReq(map[string]interface{}{
+	upsertRes, err := h.upsertTaggingRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"id":         "to-delete",
 		"name":       "To delete",
 		"output_tag": "ToDelete",
@@ -85,17 +86,17 @@ func TestMCP_DeleteTaggingRule_should_RemoveRule_When_RuleExists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setup upsertTaggingRule failed: %v", err)
 	}
-	if success, _ := parseResult(t, upsertRes)["success"].(bool); !success {
+	if success, _ := mcptest.ParseResult(t, upsertRes)["success"].(bool); !success {
 		t.Fatalf("setup upsertTaggingRule did not succeed")
 	}
 
-	res, err := h.deleteTaggingRule(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.deleteTaggingRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"id": "to-delete",
 	}))
 	if err != nil {
 		t.Fatalf("deleteTaggingRule returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); !success {
 		t.Fatalf("expected success=true, got: %+v", out)
 	}
@@ -104,13 +105,13 @@ func TestMCP_DeleteTaggingRule_should_RemoveRule_When_RuleExists(t *testing.T) {
 func TestMCP_UpsertTaggingRule_should_ReturnInvalidArgument_When_OutputTagMissing(t *testing.T) {
 	h := newTestTaggingRulesHandlers(t)
 
-	res, err := h.upsertTaggingRule(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.upsertTaggingRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"name": "No output tag",
 	}))
 	if err != nil {
 		t.Fatalf("upsertTaggingRule returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); success {
 		t.Fatalf("expected success=false when output_tag is missing, got: %+v", out)
 	}

@@ -11,7 +11,9 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/notifications"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -50,11 +52,11 @@ func TestBuildRuntimeDeps_ShouldSeedGateAndYieldZeroHistoryRows_WhenHiddenInstan
 		t.Fatalf("BuildCoreDeps: %v", err)
 	}
 	// A paused hidden session: restored from storage without starting tmux.
-	hidden := &session.Instance{
+	hidden := instance.NewWithData(fields.Data{
 		Title: "review:restored", UUID: "restored-hidden-uuid", Path: t.TempDir(),
-		Program: "claude", Status: session.Paused, Hidden: true, Tags: []string{"backlog:review"},
+		Program: "claude", Status: domain.Paused, Hidden: true, Tags: []string{"backlog:review"},
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	if err := core.Storage.AddInstance(hidden); err != nil {
 		t.Fatalf("AddInstance: %v", err)
 	}
@@ -76,7 +78,7 @@ func TestBuildRuntimeDeps_ShouldSeedGateAndYieldZeroHistoryRows_WhenHiddenInstan
 		t.Fatalf("BuildRuntimeDeps: %v", err)
 	}
 	t.Cleanup(func() { gate.Stop() })
-	_ = rt
+	t.Cleanup(rt.StopBootInit) // registered after the state dir, so it runs first
 
 	if !gate.Seeded() {
 		t.Fatal("BuildRuntimeDeps did not seed the delivery gate")

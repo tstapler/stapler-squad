@@ -17,6 +17,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
+	"github.com/tstapler/stapler-squad/server/services/notify"
 )
 
 func newStatsRPCGate(t *testing.T, clk *gateTestClock) *deliverygate.Gate {
@@ -40,7 +41,7 @@ func TestGetDeliveryGateStats_ShouldReturnSinceProcessStartTotalsAndBucketsWithA
 	t.Parallel()
 	clk := newGateTestClock()
 	g := newStatsRPCGate(t, clk)
-	ns := &NotificationService{}
+	ns := &notify.NotificationService{}
 	ns.SetDeliveryGate(g)
 	ns.SetGateStatsFileStatus(func() deliverygate.StatsFileStatus {
 		return deliverygate.StatsFileStatus{Loaded: true, Writable: true}
@@ -100,7 +101,7 @@ func TestGetDeliveryGateStats_ShouldReturnSinceProcessStartTotalsAndBucketsWithA
 
 func TestGetDeliveryGateStats_ShouldBeUnavailable_WhenNoGateIsConfigured(t *testing.T) {
 	t.Parallel()
-	_, err := (&NotificationService{}).GetDeliveryGateStats(context.Background(),
+	_, err := (&notify.NotificationService{}).GetDeliveryGateStats(context.Background(),
 		connect.NewRequest(&sessionv1.GetDeliveryGateStatsRequest{}))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
@@ -110,6 +111,7 @@ func TestGetDeliveryGateStats_ShouldBeUnavailable_WhenNoGateIsConfigured(t *test
 // are an operator surface).
 func TestGetDeliveryGateStats_ShouldHaveNoMCPTool_WhenMCPToolsAreScanned(t *testing.T) {
 	t.Parallel()
+	scanned := map[string]bool{}
 	err := filepath.WalkDir("../mcp", func(p string, d os.DirEntry, werr error) error {
 		if werr != nil || d.IsDir() || !strings.HasSuffix(p, ".go") {
 			return werr
@@ -117,9 +119,16 @@ func TestGetDeliveryGateStats_ShouldHaveNoMCPTool_WhenMCPToolsAreScanned(t *test
 		b, rerr := os.ReadFile(p)
 		require.NoError(t, rerr)
 		assert.NotContains(t, string(b), "GetDeliveryGateStats", p)
+		if !strings.HasSuffix(p, "_test.go") {
+			scanned[filepath.Base(filepath.Dir(p))] = true
+		}
 		return nil
 	})
 	require.NoError(t, err)
+	// A leaf missing here is missing from this test's Bazel data, which would pass vacuously.
+	for _, pkg := range []string{"mcp", "backlogtools", "mcpkit"} {
+		assert.True(t, scanned[pkg], "no source scanned in %s", pkg)
+	}
 }
 
 // T-OB-23: the stats response carries routine_events_while_on, last_off_flip_at
@@ -139,7 +148,7 @@ func TestStatsResponse_ShouldCarryRoutineEventsWhileOnLastOffFlipAtAndWritableFl
 	g.Flags().Reload()
 	g.Index().Replace([]deliverygate.Entry{{UUID: "u-h1", Title: "review:t", Hidden: true, Kind: deliverygate.KindReview}})
 
-	ns := &NotificationService{}
+	ns := &notify.NotificationService{}
 	ns.SetDeliveryGate(g)
 	writable := false
 	ns.SetGateStatsFileStatus(func() deliverygate.StatsFileStatus {

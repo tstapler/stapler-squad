@@ -210,18 +210,10 @@ func abortNativeMerge(worktreePath WorktreePath, snapshot *PreMergeIndexSnapshot
 // refPath, fsync the containing directory) instead of go-git's bare SetReference (Story
 // 2.5.3, Task 2.5.3b).
 //
-// Why this exists, and why only here: reading the pinned v5.19.2 source directly
-// (storage/filesystem/dotgit/dotgit_setref.go's setRefRwfs) shows go-git's SetReference
-// opens refPath in place (O_TRUNC, truncating immediately at open) and writes the new
-// content in a separate, later syscall — never renaming a fully-written temp file over
-// it. Its only concurrency guard is an advisory flock a real `git` process never
-// participates in at all (git's own ref-write protocol is presence-of-a-"<ref>.lock"-file,
-// not flock; confirmed via strace of `git update-ref`). TestNativeRefWrite_
-// UnprotectedRace_CanCorruptRef proves the resulting window is real: a concurrent reader
-// can observe refPath truncated to empty mid-write. Real git's own lock+rename protocol
-// never exposes that window — a reader always sees either the fully-old or fully-new
-// value — so replicating that exact protocol (not just adding our own flock) is what
-// closes the gap.
+// Why this exists, and why only here: go-git's SetReference writes the ref in place under an
+// advisory flock a real `git` process never takes (git's protocol is the presence of a
+// "<ref>.lock" file; confirmed via strace of `git update-ref`), so the two do not exclude
+// each other. Replicating git's lock+rename protocol closes that gap.
 //
 // Per Story 2.5.3's resolution of the architecture.md/pitfalls.md contradiction (see
 // plan.md Epic 2.5 and ADR-001's Update), this is required only for the merge ref-advance

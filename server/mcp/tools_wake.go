@@ -9,8 +9,8 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
-	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -18,20 +18,20 @@ import (
 // takes the verified caller from the identity gate; none reads a session id
 // from its arguments.
 type wakeHandlers struct {
-	gate  *callerIdentityGate
+	gate  *mcpkit.CallerIdentityGate
 	flags wakeFlags
 	deps  func() *WakeToolDeps
 	now   func() time.Time
 }
 
-func newWakeHandlers(gate *callerIdentityGate) *wakeHandlers {
+func newWakeHandlers(gate *mcpkit.CallerIdentityGate) *wakeHandlers {
 	return &wakeHandlers{gate: gate, deps: currentWakeToolDeps, now: time.Now}
 }
 
 func registerWakeTools(s *mcpserver.MCPServer, h *wakeHandlers) {
-	s.AddTool(mcpgo.NewTool(toolScheduleWake,
+	s.AddTool(mcpgo.NewTool(mcpkit.ToolScheduleWake,
 		mcpgo.WithDescription("Ask to be woken later instead of polling: at a time, on a cron schedule, when a backlog item reaches a state, when a PR merges or its checks finish, when a peer session reaches a state, or when a help/guidance request is answered. The wake is a new prompt delivered into THIS session; it survives restarts. The session is always the verified caller; any session_id argument is ignored. Limits apply (pending per session, cron interval, fires per hour) and a refusal names the limit."),
-		mcpgo.WithString("trigger_type", mcpgo.Required(), mcpgo.Enum(triggerTypeNames()...)),
+		mcpgo.WithString("trigger_type", mcpgo.Required(), mcpgo.Enum(domain.AllWakeTriggerTypeNames()...)),
 		mcpgo.WithString("message", mcpgo.Required(), mcpgo.Description("The prompt delivered to you when the wake fires.")),
 		mcpgo.WithString("at", mcpgo.Description("RFC 3339 time, for trigger_type=at.")),
 		mcpgo.WithNumber("delay_minutes", mcpgo.Description("Minutes from now, for trigger_type=at (alternative to at).")),
@@ -46,17 +46,17 @@ func registerWakeTools(s *mcpserver.MCPServer, h *wakeHandlers) {
 		mcpgo.WithNumber("max_fires", mcpgo.Description("How many times a recurring wake may fire (default 12 for cron, 1 otherwise).")),
 		mcpgo.WithNumber("expires_in_minutes", mcpgo.Description("Give up after this long (default 24 hours, at most 7 days).")),
 		mcpgo.WithBoolean("allow_revive", mcpgo.Description("Permit the normal resume path when this session is stopped (never when archived). Default false.")),
-	), withCallerIdentityGate(h.gate, toolScheduleWake, h.scheduleWake))
+	), mcpkit.WithCallerIdentityGate(h.gate, mcpkit.ToolScheduleWake, h.scheduleWake))
 
-	s.AddTool(mcpgo.NewTool(toolListWakes,
+	s.AddTool(mcpgo.NewTool(mcpkit.ToolListWakes,
 		mcpgo.WithDescription("List your own scheduled wakes. Live ones by default."),
 		mcpgo.WithBoolean("include_ended", mcpgo.Description("Also list delivered, missed, skipped and cancelled wakes still retained.")),
-	), withCallerIdentityGate(h.gate, toolListWakes, h.listWakes))
+	), mcpkit.WithCallerIdentityGate(h.gate, mcpkit.ToolListWakes, h.listWakes))
 
-	s.AddTool(mcpgo.NewTool(toolCancelWake,
+	s.AddTool(mcpgo.NewTool(mcpkit.ToolCancelWake,
 		mcpgo.WithDescription("Cancel one of your own scheduled wakes."),
 		mcpgo.WithString("wake_id", mcpgo.Required()),
-	), withCallerIdentityGate(h.gate, toolCancelWake, h.cancelWake))
+	), mcpkit.WithCallerIdentityGate(h.gate, mcpkit.ToolCancelWake, h.cancelWake))
 }
 
 // backend returns the dispatcher, or the typed result explaining why not.
@@ -66,13 +66,13 @@ func (h *wakeHandlers) backend(tool string) (WakeBackend, *mcpgo.CallToolResult)
 	}
 	deps := h.deps()
 	if deps == nil || deps.Backend == nil {
-		return nil, typedErrorResult(CodeUnavailable, "", "the wake dispatcher is not running in this process", "Try again later; it may be starting or led by another process.")
+		return nil, mcpkit.TypedErrorResult(mcpkit.CodeUnavailable, "", "the wake dispatcher is not running in this process", "Try again later; it may be starting or led by another process.")
 	}
 	return deps.Backend, nil
 }
 
 func flagOff(scope string) *mcpgo.CallToolResult {
-	return typedErrorResult(CodeFlagOff, scope, fmt.Sprintf("this feature is turned off (agent_wake_triggers, scope %s)", scope), "Ask the operator to enable it.")
+	return mcpkit.TypedErrorResult(mcpkit.CodeFlagOff, scope, fmt.Sprintf("this feature is turned off (agent_wake_triggers, scope %s)", scope), "Ask the operator to enable it.")
 }
 
 // WakeInfo is the JSON shape of one wake.
@@ -91,7 +91,7 @@ type WakeInfo struct {
 	AllowRevive bool    `json:"allow_revive"`
 }
 
-func wakeInfoOf(r *session.WakeTriggerData) WakeInfo {
+func wakeInfoOf(r *domain.WakeTriggerData) WakeInfo {
 	return WakeInfo{
 		ID: r.ID, TriggerType: string(r.Type), Condition: r.Spec.Canonical(), Status: string(r.Status),
 		EndReason: string(r.EndReason), Message: r.Action.Payload, NextFireAt: rfc3339Ptr(r.NextFireAt),
@@ -110,36 +110,36 @@ func rfc3339Ptr(t *time.Time) *string {
 
 // ScheduleWakeResult is schedule_wake's success shape.
 type ScheduleWakeResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Wake WakeInfo `json:"wake"`
 	// Created is false when an identical live wake already existed.
 	Created bool `json:"created"`
 }
 
 func (h *wakeHandlers) scheduleWake(ctx context.Context, caller string, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	be, refusal := h.backend(toolScheduleWake)
+	be, refusal := h.backend(mcpkit.ToolScheduleWake)
 	if refusal != nil {
 		return refusal, nil
 	}
 	args := req.GetArguments()
 	typ := domain.WakeTriggerType(stringArg(args, "trigger_type"))
 	if !typ.IsValid() {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("trigger_type %q is not one of %v", typ, triggerTypeNames()), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("trigger_type %q is not one of %v", typ, domain.AllWakeTriggerTypeNames()), ""), nil
 	}
 	if scope := h.flags.triggerOff(typ); scope != "" {
 		return flagOff(scope), nil
 	}
 	spec, err := wakeSpecFromArgs(typ, args, h.now())
 	if err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 	action, err := domain.NewWakeAction(domain.WakeActionSteerText, stringArg(args, "message"))
 	if err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 	gen, err := be.NextGeneration(ctx, caller)
 	if err != nil {
-		return errResult(ErrInternalError, err.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, err.Error(), ""), nil
 	}
 	sr := wakes.ScheduleRequest{
 		Owner: caller, Spec: spec, Action: action, MaxFires: intArg(args, "max_fires"),
@@ -153,7 +153,7 @@ func (h *wakeHandlers) scheduleWake(ctx context.Context, caller string, req mcpg
 	if err != nil {
 		return scheduleErrorResult(err), nil
 	}
-	return okResult(ScheduleWakeResult{MCPResult: MCPResult{Success: true}, Wake: wakeInfoOf(row), Created: created}), nil
+	return mcpkit.OkResult(ScheduleWakeResult{MCPResult: mcpkit.MCPResult{Success: true}, Wake: wakeInfoOf(row), Created: created}), nil
 }
 
 // scheduleErrorResult maps a dispatcher refusal to its typed code. None is a
@@ -162,22 +162,22 @@ func scheduleErrorResult(err error) *mcpgo.CallToolResult {
 	var capErr *wakes.CapExceededError
 	switch {
 	case errors.As(err, &capErr):
-		return rawTypedError(typedError{
-			MCPError: MCPError{Code: CodeCapExceeded, Message: capErr.Error(), Remediation: "Cancel a wake with cancel_wake or wait for the limit to clear."},
+		return mcpkit.RawTypedError(mcpkit.TypedError{
+			MCPError: mcpkit.MCPError{Code: mcpkit.CodeCapExceeded, Message: capErr.Error(), Remediation: "Cancel a wake with cancel_wake or wait for the limit to clear."},
 			Limit:    capErr.Limit,
 		})
 	case errors.Is(err, wakes.ErrNoReconcilePredicate):
-		return typedErrorResult(CodeNoReconcilePredicate, "", err.Error(), "Use a condition that can be re-checked from stored state, such as status_reached:<status>.")
+		return mcpkit.TypedErrorResult(mcpkit.CodeNoReconcilePredicate, "", err.Error(), "Use a condition that can be re-checked from stored state, such as status_reached:<status>.")
 	case errors.Is(err, wakes.ErrEventStreamUnavailable):
-		return typedErrorResult(CodeUnavailable, "event_stream", "event stream unavailable", "Time-based wakes (at, cron) still work.")
+		return mcpkit.TypedErrorResult(mcpkit.CodeUnavailable, "event_stream", "event stream unavailable", "Time-based wakes (at, cron) still work.")
 	case errors.Is(err, wakes.ErrUnavailable):
-		return typedErrorResult(CodeUnavailable, "source", err.Error(), "")
+		return mcpkit.TypedErrorResult(mcpkit.CodeUnavailable, "source", err.Error(), "")
 	case errors.Is(err, wakes.ErrForbidden):
-		return errResult(ErrPermissionDenied, err.Error(), "")
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "")
 	case errors.Is(err, wakes.ErrInvalid):
-		return errResult(ErrInvalidArgument, err.Error(), "")
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "")
 	default:
-		return errResult(ErrInternalError, err.Error(), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, err.Error(), "")
 	}
 }
 
@@ -225,52 +225,52 @@ var liveWakeStatuses = map[domain.WakeStatus]bool{
 
 // ListWakesResult is list_wakes' success shape.
 type ListWakesResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Wakes []WakeInfo `json:"wakes"`
 }
 
 func (h *wakeHandlers) listWakes(ctx context.Context, caller string, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	be, refusal := h.backend(toolListWakes)
+	be, refusal := h.backend(mcpkit.ToolListWakes)
 	if refusal != nil {
 		return refusal, nil
 	}
 	rows, err := be.ListByOwner(ctx, caller)
 	if err != nil {
-		return errResult(ErrInternalError, err.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, err.Error(), ""), nil
 	}
 	includeEnded := boolArg(req.GetArguments(), "include_ended")
-	out := ListWakesResult{MCPResult: MCPResult{Success: true}, Wakes: []WakeInfo{}}
+	out := ListWakesResult{MCPResult: mcpkit.MCPResult{Success: true}, Wakes: []WakeInfo{}}
 	for _, r := range rows {
 		if includeEnded || liveWakeStatuses[r.Status] {
 			out.Wakes = append(out.Wakes, wakeInfoOf(r))
 		}
 	}
-	return okResult(out), nil
+	return mcpkit.OkResult(out), nil
 }
 
 // CancelWakeResult is cancel_wake's success shape.
 type CancelWakeResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Wake WakeInfo `json:"wake"`
 	// Cancelled is false when the wake had already ended (for example fired first).
 	Cancelled bool `json:"cancelled"`
 }
 
 func (h *wakeHandlers) cancelWake(ctx context.Context, caller string, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	be, refusal := h.backend(toolCancelWake)
+	be, refusal := h.backend(mcpkit.ToolCancelWake)
 	if refusal != nil {
 		return refusal, nil
 	}
 	row, cancelled, err := be.Cancel(ctx, caller, stringArg(req.GetArguments(), "wake_id"))
 	switch {
 	case errors.Is(err, wakes.ErrWakeNotFound):
-		return errResult(ErrItemNotFound, "no such wake", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrItemNotFound, "no such wake", ""), nil
 	case errors.Is(err, wakes.ErrWakeNotOwner):
-		return typedErrorResult(CodeForbidden, "", "that wake belongs to another session", ""), nil
+		return mcpkit.TypedErrorResult(mcpkit.CodeForbidden, "", "that wake belongs to another session", ""), nil
 	case err != nil:
-		return errResult(ErrInternalError, err.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, err.Error(), ""), nil
 	}
-	return okResult(CancelWakeResult{MCPResult: MCPResult{Success: true}, Wake: wakeInfoOf(row), Cancelled: cancelled}), nil
+	return mcpkit.OkResult(CancelWakeResult{MCPResult: mcpkit.MCPResult{Success: true}, Wake: wakeInfoOf(row), Cancelled: cancelled}), nil
 }
 
 func intArg(args map[string]any, key string) int {

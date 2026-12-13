@@ -20,6 +20,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
+// newSessionArgs builds the tmux arguments that start the wrapped session in cwd.
+func newSessionArgs(session, cwd, command string) []string {
+	return []string{"new-session", "-d", "-s", session, "-c", tmux.StartDirArg(cwd), command}
+}
+
 // MultiplexerOption is a functional option for configuring a Multiplexer.
 type MultiplexerOption func(*Multiplexer)
 
@@ -269,7 +274,7 @@ func (m *Multiplexer) Start() error {
 		// Start tmux session with the command (detached)
 		startCtx, startCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer startCancel()
-		startCmd := safeexec.CommandContext(startCtx, tmux.Binary(), m.serverSocket.Args("new-session", "-d", "-s", m.tmuxSession, "-c", cwd, fullCmd)...)
+		startCmd := safeexec.CommandContext(startCtx, tmux.Binary(), m.serverSocket.Args(newSessionArgs(m.tmuxSession, cwd, fullCmd)...)...)
 		if err := startCmd.Run(); err != nil {
 			// Clean up hooks file on failure
 			if m.hooksPath != "" {

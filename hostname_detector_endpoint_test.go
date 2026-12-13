@@ -27,6 +27,22 @@ func newNonLoopbackRequest() *http.Request {
 	return r
 }
 
+func TestRedetectHostnamesEndpoint_ShouldRefuseAForwardedRemoteClient(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	// disabled: an accepted caller gets 503 without needing a running detector.
+	registerRedetectHostnamesEndpoint(mux, nil, true, defaultRedetectHostnamesManualTimeout)
+	r := newLoopbackRequest()
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	w := httptest.NewRecorder()
+
+	mux.ServeHTTP(w, r)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", w.Code)
+	}
+}
+
 // TestRedetectHostnamesEndpoint_LoopbackRequestTriggersCycle covers plan.md
 // Story 4.2.2's first acceptance criterion: the handler round-trips through
 // detector.manual (consumed by a real Run goroutine), not a direct redetect

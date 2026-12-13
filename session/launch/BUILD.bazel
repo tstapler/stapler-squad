@@ -1,0 +1,65 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "launch",
+    srcs = [
+        "builders.go",
+        "claude.go",
+        "env.go",
+        "launch.go",
+        "mcp.go",
+        "prompt.go",
+        "trust.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/launch",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//config",
+        "//log",
+        "//pkg/localtoken",
+        "//session/launchcmd",
+        "//session/programkind",
+        "//session/writelease",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":launch",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "launch_test",
+    srcs = [
+        "builders_test.go",
+        "env_test.go",
+        "main_test.go",
+        "mcp_test.go",
+        "prompt_test.go",
+        "trust_test.go",
+    ],
+    embed = [":launch"],
+    deps = [
+        "//config",
+        "//envtest",
+        "//executor/safeexec",
+        "//pkg/localtoken",
+        "//session/internal/sessiontest",
+        "//session/launchcmd",
+        "//session/writelease",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

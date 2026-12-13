@@ -20,7 +20,7 @@ on:
         description: >-
           Build the real web UI into server/web/dist. When false, only protos and ent are
           generated and dist is a one-file stub (enough for go:embed). build.yml passes false
-          on pull_request: test-affected and go-guards never read the UI bytes, and
+          on pull_request: the Go test and go-guards jobs never read the UI bytes, and
           e2e-binary-bun rebuilds it in Bun mode anyway.
         type: boolean
         default: true
@@ -34,7 +34,7 @@ jobs:
     name: Generate & Build Web UI
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
       - name: Runner utilization sampler
@@ -46,17 +46,16 @@ jobs:
 
       - name: Set up Go (stub mode)
         if: ${{ !inputs.build-web-ui }}
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-cached
         with:
           go-version-file: 'go.mod'
-          cache: true
 
       - name: Generate protos and ent (web UI stubbed)
         if: ${{ !inputs.build-web-ui }}
         uses: ./.github/actions/prepare-stub
 
       - name: Upload generated files
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: generated-files
           path: |

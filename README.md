@@ -2,43 +2,43 @@
 
 [Stapler Squad](https://tstapler.github.io/stapler-squad/) is a web-based mission control for running multiple AI coding agents ([Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [Gemini](https://github.com/google-gemini/gemini-cli), [Aider](https://github.com/Aider-AI/aider)) simultaneously — with a real-time dashboard, automatic approval rules, and a structured review queue. Run it with `ssq`, then open `http://localhost:8543`.
 
-![Stapler Squad Demo](assets/demo.gif)
+**Jump to:** [Tours](#tours) · [Highlights](#highlights) · [Why Stapler Squad?](#why-stapler-squad) · [How It Works](#how-it-works) · [Installation](#installation) · [Configuration](#configuration) · [Usage](#usage) · [Development](#development) · [FAQs](#faqs)
 
-<details>
-<summary>Full video</summary>
-<video src="assets/demo.webm" width="100%" autoplay loop muted controls></video>
-</details>
+### Tours
 
-→ [Feature screenshots](docs/features.md)
+Short guided walkthroughs, each a brief clip with every step written out:
 
-**Jump to:** [Highlights](#highlights) · [Why Stapler Squad?](#why-stapler-squad) · [How It Works](#how-it-works) · [Installation](#installation) · [Configuration](#configuration) · [Usage](#usage) · [Development](#development) · [FAQs](#faqs)
+- [Dashboard lifecycle tour](https://tstapler.github.io/stapler-squad/tours/dashboard-lifecycle/): See every agent at a glance, then start, watch, review and pause one without leaving the dashboard.
+- [Approval review tour](https://tstapler.github.io/stapler-squad/tours/approval-review/): Approve what needs a human, then write rules so routine commands stop interrupting you.
+- [Organise at scale tour](https://tstapler.github.io/stapler-squad/tours/organise-at-scale/): Find any agent fast and keep the list in order as it grows.
+- [All tours](https://tstapler.github.io/stapler-squad/tours/) and [feature highlights, with screenshots](https://tstapler.github.io/stapler-squad/help/features/).
 
 ### Highlights
 
 **Visibility**
-- **Real-time dashboard** — status badges, diff stats, tags, and approvals for all agents in one view
+- **Real-time dashboard** — status, pending approvals and last activity for all agents in one view
 - **Live terminal streaming** — full xterm.js terminal per session, no SSH required
 - **Diff viewer** — per-session git diff with VCS context at a glance
 - **Notifications** — real-time alerts when agents need attention
 
 **Organisation**
 - **Instant search** — filter across titles, paths, branches, and tags as you type
-- **Tag-based grouping** — view sessions across 8 grouping strategies (tag, category, status, branch, and more)
-- **Workspace switcher** — manage multiple project contexts from one UI
+- **Tag-based grouping** — view sessions across 11 grouping strategies (tag, category, status, branch, and more)
 - **Bulk actions** — select and act on multiple sessions simultaneously
 
 **Review & Approval**
-- **Auto-approval rules engine** — 100+ built-in rules block dangerous operations automatically; add custom rules to approve safe, repetitive actions without manual review
-- **Review Queue** — structured triage before any agent change reaches your codebase
-- **Approval analytics** — visualise decision trends and classifier performance over time
+- **Auto-approval rules engine** — 100+ built-in rules allow, block or escalate tool requests
+- **Custom rules** — add your own rules so routine, safe commands stop interrupting you
+- **Review Queue** — one list of the sessions waiting on a decision
+- **Approval analytics** — see how requests were decided over time and which rules fire most
 
 **History & Debugging**
-- **History search** — searchable, filterable record of every agent action across all sessions
-- **Logs viewer** — live-tail application logs with time range, export, and density controls
-- **Config viewer** — inspect and understand your current configuration from the UI
+- **History search** — search past Claude conversations by title or full text; date, model and branch filters apply to the metadata list only (branch is the project directory's current branch)
+- **Logs viewer** — live-tail application logs with time range, level filters and export
+- **Config viewer** — view and edit your Claude configuration files (`~/.claude`) from the UI
 
 **Infrastructure**
-- Each agent gets its own **isolated git workspace** — no branch conflicts
+- **Isolated git workspaces** — worktree sessions get their own checkout and branch
 
 <br />
 
@@ -120,13 +120,15 @@ git clone https://github.com/tstapler/stapler-squad.git
 cd stapler-squad
 
 # 3. Build (compiles proto code, the web UI, and Go binary)
-make build
+make stapler-squad
 
 # 4. Install to ~/.local/bin
 cp stapler-squad ~/.local/bin/ssq
 ```
 
-> `node` and `buf` are required to compile the web UI and protobuf definitions. `make build` will install them automatically via Homebrew if they are missing.
+> `node` and `buf` are required to compile the web UI and protobuf definitions. `make` installs them automatically via Homebrew if they are missing.
+>
+> `make build` additionally embeds tmux and tymuxd in the binary. It needs a C compiler, `automake`, `pkg-config`, `bison`, and the libevent and ncurses headers (Ubuntu: `sudo apt-get install build-essential automake bison pkg-config libevent-dev libncurses-dev`).
 
 ### Prerequisites
 
@@ -135,7 +137,7 @@ cp stapler-squad ~/.local/bin/ssq
 
 ### Browser Passthrough
 
-Browser passthrough lets agents (or you) open a real browser inside a session. The stapler-squad UI shows a live, interactive view of that browser in a **Browser** tab — mouse clicks, scrolls, drags, and keyboard input all work from the UI.
+Browser passthrough is off by default: enable the `browser-passthrough` feature flag and install the packages below. It lets agents (or you) open a real browser inside a session. The stapler-squad UI shows a live, interactive view of that browser in a **Browser** tab — mouse clicks, scrolls, drags, and keyboard input all work from the UI.
 
 Each session with browser passthrough enabled gets its own isolated virtual display (Xvfb). The `DISPLAY` environment variable is injected automatically into the tmux session so any GUI application the agent launches appears on that display. When a Chrome or Chromium window is detected, the Browser tab becomes active and streams the live view via noVNC.
 
@@ -328,7 +330,7 @@ brew install tmux gh    # go, buf, and node are installed automatically by the M
 git clone https://github.com/tstapler/stapler-squad.git
 cd stapler-squad
 
-make build        # compiles proto code, the web UI, and the Go binary
+make build        # proto, web UI and Go binary with tmux + tymuxd embedded (see build dependencies above)
 make dev-setup     # install analysis/lint tools (nilaway, staticcheck, golangci-lint, gosec)
 make quick-check   # build + test + lint
 ./stapler-squad    # run it

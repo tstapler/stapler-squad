@@ -1,0 +1,43 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "antigravityexport",
+    srcs = ["exporter.go"],
+    importpath = "github.com/tstapler/stapler-squad/server/services/antigravityexport",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//log",
+        "//session",
+        "//session/domain",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":antigravityexport",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "antigravityexport_test",
+    srcs = [
+        "exporter_safety_test.go",
+        "exporter_test.go",
+    ],
+    embed = [":antigravityexport"],
+    deps = [
+        "//server/services/internal/svctest",
+        "//session",
+        "//session/domain",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = ["//tools/bzl/scandata:__pkg__"],
+)

@@ -38,7 +38,7 @@ concurrency:
 jobs:
   ux-analysis:
     name: UX Analysis (Axe + Lighthouse + Claude)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright has no chromium build for ubuntu-26.04 (ubuntu-latest); remove when playwright-core adds ubuntu26.04 (check its hostPlatform table / release notes)
     # This job runs in parallel with other jobs, never blocks main build.
     # Typical runtime is 6-9 min; 10 min cancelled otherwise-green runs (#1221, #1206).
     timeout-minutes: 15
@@ -47,17 +47,16 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: true
       - name: Runner utilization sampler
         uses: ./.github/actions/runner-utilization
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-cached
         with:
           go-version-file: 'go.mod'
-          cache: true
 
       # make stapler-squad's ensure-tools prerequisite hard-requires buf on PATH
       # (Makefile's ASDF_STAMP check), even when proto-gen itself is a cached
@@ -65,13 +64,13 @@ jobs:
       # (tests/e2e/helpers/test-server.ts) fails with "go/buf/bun not found"
       # before any test runs. Mirrors build.yml's buf setup.
       - name: Cache buf binary
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.tool_cache }}/buf
           key: buf-1.41.0-${{ runner.os }}-${{ runner.arch }}
 
       - name: Set up buf
-        uses: bufbuild/buf-action@8c6a16e16f12ba20b6470afa9c2ba9b5ba8c97c3 # v1.5.0
+        uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           version: '1.41.0'
           setup_only: 'true'
@@ -80,7 +79,7 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
@@ -92,7 +91,7 @@ jobs:
         run: go build -o stapler-squad .
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache-main-writes
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('tests/e2e/bun.lock') }}
@@ -190,7 +189,7 @@ jobs:
       - name: Post UX analysis PR comment
         if: always() && github.event_name == 'pull_request'
         continue-on-error: true # advisory comment; never fail the job if posting is denied
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           LIGHTHOUSE_SCORE: ${{ steps.lighthouse.outputs.score }}
           UX_FINDINGS_COUNT: ${{ steps.screenshots.outputs.findings_count }}

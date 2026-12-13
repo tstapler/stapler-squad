@@ -21,14 +21,14 @@ import (
 func launchModes(root, linkRoot string, env []string) map[string]func() *exec.Cmd {
 	sh := func(script string) func() *exec.Cmd {
 		return func() *exec.Cmd {
-			cmd := exec.Command("sh", "-c", script, "sh")
+			cmd := exec.Command("sh", "-c", script, "sh") //nolint:norawexec test helper runs real git to completion; no long-running child to reap
 			cmd.Env = env
 			return cmd
 		}
 	}
 	return map[string]func() *exec.Cmd{
 		"logical-PWD": func() *exec.Cmd {
-			cmd := exec.Command("git", "config", "--get", "zz.hit")
+			cmd := exec.Command("git", "config", "--get", "zz.hit") //nolint:norawexec test helper runs real git to completion; no long-running child to reap
 			cmd.Dir, cmd.Env = linkRoot, append(append([]string(nil), env...), "PWD="+linkRoot)
 			return cmd
 		},

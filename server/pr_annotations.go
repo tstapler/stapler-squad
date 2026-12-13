@@ -6,9 +6,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/repopath"
+
 	"github.com/tstapler/stapler-squad/config"
 	githubpkg "github.com/tstapler/stapler-squad/github"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/prpoller"
 	"github.com/tstapler/stapler-squad/session/unfinished"
 )
 
@@ -19,7 +22,7 @@ var prNumFromTitle = regexp.MustCompile(`(?i)^pr-(\d+)-`)
 // buildPRAnnotations collects the live sessions and worktrees a PR can link to.
 // The cache re-reads it (SetAnnotationSource) before every publish. Lives here,
 // not in the github package, to avoid an import cycle: github → session → github.
-func buildPRAnnotations(poller *session.PRStatusPoller, scanner *unfinished.Scanner) ([]githubpkg.PRAnnotationSession, []githubpkg.PRAnnotationWorktree) {
+func buildPRAnnotations(poller *prpoller.PRStatusPoller, scanner *unfinished.Scanner) ([]githubpkg.PRAnnotationSession, []githubpkg.PRAnnotationWorktree) {
 	ghHosts := config.LoadConfig().GetGitHubEnterpriseHosts()
 	enterpriseHosts := make([]string, 0, len(ghHosts))
 	for _, h := range ghHosts {
@@ -28,34 +31,55 @@ func buildPRAnnotations(poller *session.PRStatusPoller, scanner *unfinished.Scan
 	return annotationSessions(poller, enterpriseHosts), annotationWorktrees(scanner, enterpriseHosts)
 }
 
-func annotationSessions(poller *session.PRStatusPoller, enterpriseHosts []string) []githubpkg.PRAnnotationSession {
+// annotationsForSnapshot emits one annotation per attached PR so every PR a
+// session holds links back to it; a session with no links keeps the single
+// legacy entry. Reads the snapshot, never raw fields: actor writes do not hold mu.
+func annotationsForSnapshot(title string, snap *domain.InstanceSnapshot, enterpriseHosts []string) []githubpkg.PRAnnotationSession {
+	if len(snap.GitHub.PRs) > 0 {
+		return annotationsForPRs(title, snap)
+	}
+	repoRef, prNumber, hostUnrecorded := resolveSessionRepo(snap, enterpriseHosts)
+	if !repoRef.IsValid() {
+		return nil
+	}
+	// Last resort: extract PR number from session title (e.g. "pr-1255-...").
+	if prNumber == 0 {
+		if m := prNumFromTitle.FindStringSubmatch(title); m != nil {
+			prNumber, _ = strconv.Atoi(m[1])
+		}
+	}
+	return []githubpkg.PRAnnotationSession{{
+		ID: title, Branch: snap.Branch, Repo: repoRef, PRNumber: prNumber,
+		Status: linkedStatusFor(snap.Status), LastActiveAt: snap.UpdatedAt, HostUnrecorded: hostUnrecorded,
+	}}
+}
+
+func annotationsForPRs(title string, snap *domain.InstanceSnapshot) []githubpkg.PRAnnotationSession {
+	out := make([]githubpkg.PRAnnotationSession, 0, len(snap.GitHub.PRs))
+	for _, v := range snap.GitHub.PRs {
+		host := v.Ref.Host()
+		if domain.IsGitHubCom(host) {
+			host = ""
+		}
+		repoRef, err := githubpkg.NewRepoRefWithHost(v.Ref.Owner(), v.Ref.Repo(), host)
+		if err != nil {
+			continue
+		}
+		out = append(out, githubpkg.PRAnnotationSession{
+			ID: title, Branch: snap.Branch, Repo: repoRef, PRNumber: v.Ref.Number(),
+			Status: linkedStatusFor(snap.Status), LastActiveAt: snap.UpdatedAt,
+		})
+	}
+	return out
+}
+
+func annotationSessions(poller *prpoller.PRStatusPoller, enterpriseHosts []string) []githubpkg.PRAnnotationSession {
 	if poller == nil {
 		return nil
 	}
 	var out []githubpkg.PRAnnotationSession
 	for _, inst := range poller.GetInstances() {
-		// Use Snapshot() — actor-based writes (SetGitHubPRNumber etc.) do not hold
-		// mu, so direct field reads would race with concurrent poller updates.
-		snap := inst.Snapshot()
-		repoRef, prNumber, hostUnrecorded := resolveSessionRepo(snap, enterpriseHosts)
-		if !repoRef.IsValid() {
-			continue
-		}
-		// Last resort: extract PR number from session title (e.g. "pr-1255-...").
-		if prNumber == 0 {
-			if m := prNumFromTitle.FindStringSubmatch(inst.Title); m != nil {
-				prNumber, _ = strconv.Atoi(m[1])
-			}
-		}
-		out = append(out, githubpkg.PRAnnotationSession{
-			ID:             inst.Title,
-			Branch:         snap.Branch,
-			Repo:           repoRef,
-			PRNumber:       prNumber,
-			Status:         linkedStatusFor(snap.Status),
-			LastActiveAt:   snap.UpdatedAt,
-			HostUnrecorded: hostUnrecorded,
-		})
+		out = append(out, annotationsForSnapshot(inst.Title, inst.Snapshot(), enterpriseHosts)...)
 	}
 	return out
 }
@@ -72,7 +96,7 @@ func annotationSessions(poller *session.PRStatusPoller, enterpriseHosts []string
 // (e.g. a paused session whose worktree is gone) and no PR URL stays
 // unrecorded and may legacy-link a same-owner, same-branch GHE PR; legacy
 // links are flagged LegacyFallback and never grant nudge linkage.
-func resolveSessionRepo(snap *session.InstanceSnapshot, enterpriseHosts []string) (_ githubpkg.RepoRef, prNumber int, hostUnrecorded bool) {
+func resolveSessionRepo(snap *domain.InstanceSnapshot, enterpriseHosts []string) (_ githubpkg.RepoRef, prNumber int, hostUnrecorded bool) {
 	prNumber = snap.GitHub.GitHubPRNumber
 	var repoRef githubpkg.RepoRef
 	if snap.GitHub.GitHubOwner != "" && snap.GitHub.GitHubRepo != "" {
@@ -82,7 +106,7 @@ func resolveSessionRepo(snap *session.InstanceSnapshot, enterpriseHosts []string
 		}
 	}
 	if !repoRef.IsValid() && snap.GitHub.GitHubPRURL != "" {
-		if parsed, err := session.ParseGitHubURLWithHosts(snap.GitHub.GitHubPRURL, enterpriseHosts); err == nil {
+		if parsed, err := repopath.ParseGitHubURLWithHosts(snap.GitHub.GitHubPRURL, enterpriseHosts); err == nil {
 			repoRef, _ = githubpkg.NewRepoRefWithHost(parsed.Owner, parsed.Repo, parsed.Host)
 			if prNumber == 0 {
 				prNumber = parsed.PRNumber
@@ -100,13 +124,13 @@ func resolveSessionRepo(snap *session.InstanceSnapshot, enterpriseHosts []string
 // (fork or rename) it says nothing reliable about where the stored PR lives, so
 // only the stored PR URL's host is trusted; without one the session stays
 // unrecorded rather than being stamped with the remote's host.
-func confirmLegacyHost(snap *session.InstanceSnapshot, stored githubpkg.RepoRef, enterpriseHosts []string) (_ githubpkg.RepoRef, hostUnrecorded bool) {
+func confirmLegacyHost(snap *domain.InstanceSnapshot, stored githubpkg.RepoRef, enterpriseHosts []string) (_ githubpkg.RepoRef, hostUnrecorded bool) {
 	if remote, ok := remoteRepo(snap.Path, enterpriseHosts); ok &&
 		strings.EqualFold(remote.Owner(), stored.Owner()) && strings.EqualFold(remote.Repo(), stored.Repo()) {
 		return remote, false
 	}
 	if snap.GitHub.GitHubPRURL != "" {
-		if parsed, err := session.ParseGitHubURLWithHosts(snap.GitHub.GitHubPRURL, enterpriseHosts); err == nil {
+		if parsed, err := repopath.ParseGitHubURLWithHosts(snap.GitHub.GitHubPRURL, enterpriseHosts); err == nil {
 			withHost, _ := githubpkg.NewRepoRefWithHost(stored.Owner(), stored.Repo(), parsed.Host)
 			return withHost, false
 		}
@@ -141,13 +165,13 @@ func annotationWorktrees(scanner *unfinished.Scanner, enterpriseHosts []string) 
 // on a PR's linked-session list. LastActiveAt uses InstanceSnapshot.UpdatedAt:
 // last-meaningful-output time is not published in the snapshot, and reading
 // it would need a lock outside the lock-free path.
-func linkedStatusFor(st session.Status) githubpkg.LinkedSessionStatus {
+func linkedStatusFor(st domain.Status) githubpkg.LinkedSessionStatus {
 	switch st {
-	case session.Paused, session.Hibernated:
+	case domain.Paused, domain.Hibernated:
 		return githubpkg.LinkedSessionPaused
-	case session.Stopped, session.Crashed, session.PermanentlyFailed, session.Failed:
+	case domain.Stopped, domain.Crashed, domain.PermanentlyFailed, domain.Failed:
 		return githubpkg.LinkedSessionStopped
-	case session.Creating, session.Active, session.Restoring:
+	case domain.Creating, domain.Active, domain.Restoring:
 		return githubpkg.LinkedSessionRunning
 	default:
 		return githubpkg.LinkedSessionUnknown

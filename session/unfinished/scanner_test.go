@@ -2,6 +2,7 @@ package unfinished
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -345,6 +346,136 @@ func TestScanner_hydrateCacheFromDisk_should_rescan_When_PersistedEntryIsStale(t
 	assert.Equal(t, 1, reader.hasUncommittedCalls, "a stale persisted entry should not suppress the first live scan")
 }
 
+// A restart with a fresh restored cache must still answer for the repo at once: skipping the scan
+// leaves its results unpublished until the cache expires.
+func TestScanner_AddRepo_should_AnswerAtOnce_When_RestoredCacheIsFresh(t *testing.T) {
+	t.Parallel()
+	store, _ := newTestStateStore(t)
+	require.NoError(t, store.SaveScanCache([]scanCacheEntry{{
+		Result:   ScanResult{RepoPath: "/repo-w", Branch: "main", WorktreePath: "/repo-w/wt", HasUncommitted: true},
+		ScanTime: time.Now(),
+	}}))
+	reader := &fakeVCSReaderForCacheTest{worktrees: []WorktreeInfo{{Path: "/repo-w/wt", Branch: "main"}}}
+	s := NewScannerWithReader(pkgevents.NewEventBus(10), store, reader)
+	s.SetTickInterval(time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); s.Wait() })
+	s.Start(ctx)
+
+	s.AddRepo("/repo-w")
+
+	select {
+	case <-s.ScanDone():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the restored repo was never published")
+	}
+	require.Len(t, s.GetAllResults(), 1)
+	assert.Zero(t, reader.hasUncommittedCalls, "the restored cache should still serve the scan")
+}
+
+// A repo that lists again after failing has no results stored until it publishes, so the snapshot
+// must not turn final (and failure-free) in between.
+func TestSnapshotCompletion_should_Wait_When_AFailedRepoListsAgainButHasNotPublished(t *testing.T) {
+	t.Parallel()
+	s := NewScannerWithReader(nil, nil, &fakeVCSReaderForCacheTest{})
+	s.repoSet.Store("/repo-v", true)
+	s.listFailed.Store("/repo-v", struct{}{})
+	s.publishResults("/repo-v", nil)
+
+	results := s.scanRepo(context.Background(), "/repo-v", false)
+	_, _, final := s.SnapshotCompletion()
+	assert.False(t, final)
+
+	s.publishResults("/repo-v", results)
+	_, failed, final := s.SnapshotCompletion()
+	assert.True(t, final)
+	assert.Empty(t, failed)
+}
+
+// One unanswered repo holds back every ScanCompleted, so a dropped task leaves the tab loading.
+func TestAddRepo_should_QueueEveryRepo_When_ManyAreTracked(t *testing.T) {
+	t.Parallel()
+	s := NewScannerWithReader(nil, nil, &fakeVCSReaderForCacheTest{})
+
+	for i := range 200 {
+		s.AddRepo(fmt.Sprintf("/many/repo-%d", i))
+	}
+
+	assert.Len(t, s.scanQueue, 200)
+}
+
+func TestEnqueueAll_should_QueueUnansweredReposFirst(t *testing.T) {
+	t.Parallel()
+	s := NewScannerWithReader(nil, nil, &fakeVCSReaderForCacheTest{})
+	s.scanQueue = make(chan scanTask, 1)
+	for i := range 50 {
+		repo := fmt.Sprintf("/order/answered-%d", i)
+		s.repoSet.Store(repo, true)
+		s.answered.Store(repo, struct{}{})
+	}
+	s.repoSet.Store("/order/waiting", true)
+
+	s.enqueueAll(true)
+
+	assert.Equal(t, "/order/waiting", (<-s.scanQueue).repoPath)
+}
+
+// A publish racing RemoveRepo can leave a mark behind; it must not answer for the re-added repo.
+func TestAddRepo_should_StartUnanswered_When_NewlyAdded(t *testing.T) {
+	t.Parallel()
+	s := NewScannerWithReader(nil, nil, &fakeVCSReaderForCacheTest{})
+	s.answered.Store("/readded", struct{}{})
+
+	s.AddRepo("/readded")
+	_, _, final := s.SnapshotCompletion()
+	assert.False(t, final)
+
+	s.publishResults("/readded", nil)
+	s.AddRepo("/readded")
+	_, _, final = s.SnapshotCompletion()
+	assert.True(t, final, "adding a tracked repo again keeps its answer")
+}
+
+func TestRemoveRepo_should_ForgetTheRepoAnswerAndFailure(t *testing.T) {
+	t.Parallel()
+	s := NewScannerWithReader(nil, nil, &fakeVCSReaderForCacheTest{})
+	s.repoSet.Store("/gone", true)
+	s.answered.Store("/gone", struct{}{})
+	s.listFailed.Store("/gone", struct{}{})
+
+	s.RemoveRepo("/gone")
+
+	_, answered := s.answered.Load("/gone")
+	_, failed := s.listFailed.Load("/gone")
+	assert.False(t, answered)
+	assert.False(t, failed)
+}
+
+// cancelOnList cancels the scanner's context while the scan is listing worktrees.
+type cancelOnList struct {
+	fakeVCSReaderForCacheTest
+	cancel context.CancelFunc
+}
+
+func (r *cancelOnList) ListWorktrees(string) ([]WorktreeInfo, error) {
+	r.cancel()
+	return nil, nil
+}
+
+func TestWorker_should_NotAnswerForARepo_When_ItsScanWasCancelled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := NewScannerWithReader(nil, nil, &cancelOnList{cancel: cancel})
+	s.repoSet.Store("/cancelled", true)
+	s.scanQueue <- scanTask{repoPath: "/cancelled"}
+
+	s.worker(ctx) // returns once ctx is cancelled
+
+	_, _, final := s.SnapshotCompletion()
+	assert.False(t, final)
+}
+
 // TestScanner_persistCacheToDisk_should_roundTrip_When_ScanCompletes verifies a live
 // worktreeCache entry is snapshotted to the state store and comes back out via
 // LoadScanCache with the same result and scan time. Uses a real temp dir as the
@@ -552,7 +683,7 @@ func TestScanRepo_RemovesStaleResultWhenWorktreeBecomesClean(t *testing.T) {
 	// First scan: dirty worktree is stored as an unfinished result.
 	results := s.scanRepo(context.Background(), repoPath, false)
 	require.Len(t, results, 1)
-	s.publishResults(results)
+	s.publishResults(repoPath, results)
 	key := repoPath + "|feature-x"
 	_, ok := s.resultStore.Load(key)
 	require.True(t, ok, "dirty result should be stored")

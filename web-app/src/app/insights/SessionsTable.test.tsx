@@ -284,6 +284,15 @@ describe("SessionsTable", () => {
     });
   });
 
+  describe("SessionsTable_should_roundWasteScore_when_serverSendsAFraction", () => {
+    it("shows a whole number, not the raw float", () => {
+      render(<SessionsTable sessions={[makeSession({ wasteScore: 42.6384999999999 })]} />);
+
+      expect(screen.getByText("43")).toBeInTheDocument();
+      expect(screen.queryByText(/42\.638/)).not.toBeInTheDocument();
+    });
+  });
+
   describe("SessionsTable_should_preserve3SearchMatchedRows_when_wasteScoreHeaderClickedAfterSearch", () => {
     it("keeps the same search-matched row set after sorting by waste score", async () => {
       const user = userEvent.setup();

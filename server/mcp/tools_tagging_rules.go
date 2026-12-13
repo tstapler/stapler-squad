@@ -9,7 +9,7 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
 // taggingRulesHandlers implements session-tagging-rule-management MCP tools, sibling to
@@ -17,7 +17,7 @@ import (
 // new MCP namespace"). Tagging rules govern which tags auto-apply to a session based on its
 // name/branch/path/program — a different decision from approval rules' tool-call gating.
 type taggingRulesHandlers struct {
-	svc *services.SessionService
+	svc TaggingRulesRPC
 }
 
 // registerTaggingRulesTools registers the session-tagging-rule-related MCP tools.
@@ -98,7 +98,7 @@ func validateTaggingRulePatternArgs(args map[string]any) error {
 }
 
 type ListTaggingRulesResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Rules []TaggingRuleResult `json:"rules"`
 }
 
@@ -111,11 +111,11 @@ func (h *taggingRulesHandlers) listTaggingRules(ctx context.Context, req mcpgo.C
 	for _, r := range resp.Msg.GetRules() {
 		out = append(out, taggingRuleToResult(r))
 	}
-	return okResult(ListTaggingRulesResult{MCPResult: MCPResult{Success: true}, Rules: out}), nil
+	return mcpkit.OkResult(ListTaggingRulesResult{MCPResult: mcpkit.MCPResult{Success: true}, Rules: out}), nil
 }
 
 type UpsertTaggingRuleResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Rule    TaggingRuleResult `json:"rule"`
 	Created bool              `json:"created"`
 }
@@ -148,14 +148,14 @@ func (h *taggingRulesHandlers) upsertTaggingRule(ctx context.Context, req mcpgo.
 	args := req.GetArguments()
 	name, _ := args["name"].(string)
 	if name == "" {
-		return errResult(ErrInvalidArgument, "name is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "name is required", ""), nil
 	}
 	outputTag, _ := args["output_tag"].(string)
 	if outputTag == "" {
-		return errResult(ErrInvalidArgument, "output_tag is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "output_tag is required", ""), nil
 	}
 	if err := validateTaggingRulePatternArgs(args); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	rule := taggingRuleProtoFromArgs(args, name, outputTag)
@@ -163,8 +163,8 @@ func (h *taggingRulesHandlers) upsertTaggingRule(ctx context.Context, req mcpgo.
 	if err != nil {
 		return workflowServiceErrResult(err)
 	}
-	return okResult(UpsertTaggingRuleResult{
-		MCPResult: MCPResult{Success: true},
+	return mcpkit.OkResult(UpsertTaggingRuleResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		Rule:      taggingRuleToResult(resp.Msg.GetRule()),
 		Created:   resp.Msg.GetCreated(),
 	}), nil
@@ -174,11 +174,11 @@ func (h *taggingRulesHandlers) deleteTaggingRule(ctx context.Context, req mcpgo.
 	args := req.GetArguments()
 	id, _ := args["id"].(string)
 	if id == "" {
-		return errResult(ErrInvalidArgument, "id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "id is required", ""), nil
 	}
 	resp, err := h.svc.DeleteTaggingRule(ctx, connect.NewRequest(&sessionv1.DeleteTaggingRuleRequest{Id: id}))
 	if err != nil {
 		return workflowServiceErrResult(err)
 	}
-	return okResult(MCPResult{Success: resp.Msg.GetSuccess()}), nil
+	return mcpkit.OkResult(mcpkit.MCPResult{Success: resp.Msg.GetSuccess()}), nil
 }

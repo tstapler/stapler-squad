@@ -1,0 +1,73 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "scoping_lib",
+    srcs = [
+        "boundaries.go",
+        "budget.go",
+        "closure.go",
+        "criteria.go",
+        "deps.go",
+        "flags.go",
+        "golist.go",
+        "leaves.go",
+        "main.go",
+        "model.go",
+        "move.go",
+        "relocate.go",
+        "replay.go",
+        "services_cap.go",
+        "t9.go",
+        "touch.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/tools/bzl/scoping",
+    visibility = ["//visibility:private"],
+    deps = [
+        "@org_golang_x_tools//go/ast/astutil",
+        "@org_golang_x_tools//go/packages",
+        "@org_golang_x_tools//imports",
+    ],
+)
+
+go_binary(
+    name = "scoping",
+    embed = [":scoping_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "scoping_test",
+    srcs = [
+        "boundaries_test.go",
+        "budget_test.go",
+        "closure_test.go",
+        "criteria_test.go",
+        "deps_test.go",
+        "flags_test.go",
+        "leaves_test.go",
+        "move_test.go",
+        "relocate_test.go",
+        "scoping_test.go",
+        "services_cap_test.go",
+        "touch_test.go",
+    ],
+    # services_cap_test.go pins the CI steps in bazel.yml and lint.yml.
+    data = [
+        "//.github:workflows/bazel.yml",
+        "//.github:workflows/lint.yml",
+        "//:go.mod",
+    ],
+    embed = [":scoping_lib"],
+    deps = [
+        "//internal/reporoot",
+        "@in_gopkg_yaml_v3//:yaml_v3",
+    ],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = ["//tools/bzl/scandata:__pkg__"],
+)

@@ -21,6 +21,11 @@ export function findFreePort(): Promise<number> {
   });
 }
 
+/** The directory the isolated server's file browser may reach besides home (STAPLER_SQUAD_BROWSE_ROOTS). */
+export function browsableRoot(testDir: string): string {
+  return path.join(testDir, 'browsable');
+}
+
 export interface TestServerConfig {
   port: number;
   testDir: string;
@@ -35,6 +40,19 @@ export interface TestServerConfig {
   remoteAuth: boolean;
   /** 0 means "pick a free port at start() time"; only used when remoteAuth is set. */
   remotePort: number;
+  /**
+   * Seed `"require_local_auth": true` into config.json so the local listener demands credentials
+   * (token mode). Skips all session seeding: every RPC the seeders use would 401. Read the token header
+   * file through getLocalTokenHeaderPath().
+   */
+  requireLocalAuth: boolean;
+  /**
+   * With requireLocalAuth: trust this proxy host (STAPLER_SQUAD_TRUSTED_PROXY_HOSTS) and seed the
+   * `passkey_proxy_enabled` feature flag, so the server offers passkeys for `https://<host>`.
+   */
+  passkeyProxyHost?: string;
+  /** Feature flags merged into the seeded config.json's `feature_flags` (the UI cannot set config-file-only flags). */
+  featureFlags?: Record<string, boolean>;
   /** Prebuilt binary + seed tools shared by a pool; when unset start() prepares (and owns) its own. */
   assets?: SharedAssets;
   /** Port source for port 0; injectable so the lost-port retry can be exercised deterministically. */
@@ -116,15 +134,16 @@ export class TestServer {
     this.config = {
       port,
       testDir: config.testDir || process.env.TEST_SERVER_DIR || `/tmp/stapler-squad-test-${pid}`,
-      // TEST_SERVER_BINARY: additive override for Story 2.3.2's woven-binary
-      // parity leg (project_plans/go-auto-instrumentation) — e.g.
-      // TEST_SERVER_BINARY=$(pwd)/../../stapler-squad-otel npm test. A no-op
-      // when unset: falls through to the existing default, unchanged.
+      // TEST_SERVER_BINARY: additive override to run a prebuilt binary; unset falls through to the
+      // default (the otelc-instrumented stapler-squad that `make stapler-squad` builds).
       buildPath: config.buildPath || process.env.TEST_SERVER_BINARY || path.join(__dirname, '../../../stapler-squad'),
       seedSessions: config.seedSessions ?? 6,
       liveSeedSessions: config.liveSeedSessions ?? 3,
       remoteAuth: config.remoteAuth ?? false,
       remotePort: config.remotePort ?? 0,
+      requireLocalAuth: config.requireLocalAuth ?? false,
+      passkeyProxyHost: config.passkeyProxyHost,
+      featureFlags: config.featureFlags,
       assets: config.assets,
       allocatePort: config.allocatePort,
     };
@@ -168,13 +187,23 @@ export class TestServer {
     console.log(`Test data directory: ${this.config.testDir}`);
 
     await this.cleanupTestDir();
-    await this.seedDemoData(assets);
-    await this.seedHiddenSession(assets);
+    if (this.config.requireLocalAuth) {
+      await this.seedRequireLocalAuthConfig();
+    } else {
+      await this.seedDemoData(assets);
+      await this.seedHiddenSession(assets);
+    }
+    await this.seedFeatureFlags();
 
     if (this.config.remoteAuth && this.config.remotePort === 0) {
       this.config.remotePort = await findFreePort();
     }
     const remoteArgs = this.config.remoteAuth ? ['--remote-access', '--remote-port', String(this.config.remotePort)] : [];
+
+    // The file browser reaches home, session roots and attachments; specs that need a directory to
+    // browse put it here (a subdirectory of this server's own test dir) rather than in the real home.
+    const browseRoot = browsableRoot(this.config.testDir);
+    fs.mkdirSync(browseRoot, { recursive: true });
 
     this.process = spawn(assets.binary, [
       '--test-mode',
@@ -192,12 +221,14 @@ export class TestServer {
         // config.GetConfigDirForDir), so this only affects the debug-handler
         // gate and log prefix, not data isolation.
         STAPLER_SQUAD_INSTANCE: 'e2e-local',
+        STAPLER_SQUAD_BROWSE_ROOTS: browseRoot,
         // A private tmux server, so this run's sessions never share the live service's
         // default server (where its leaked-control-mode sweeper could see them).
         STAPLER_SQUAD_TMUX_SOCKET: this.tmuxSocket(),
         // The idle seed sessions would otherwise be flagged stale 5 min into the run, raising
         // "No activity for Nm" toasts over whatever spec is running on this long-lived server.
         STAPLER_SQUAD_REVIEW_STALENESS_THRESHOLD: '24h',
+        ...(this.config.passkeyProxyHost ? { STAPLER_SQUAD_TRUSTED_PROXY_HOSTS: this.config.passkeyProxyHost } : {}),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -273,6 +304,28 @@ export class TestServer {
 
   getTestDir(): string {
     return this.config.testDir;
+  }
+
+  /** `Authorization: Bearer <token>` header file the server writes under its test dir (curl -H @file format). */
+  getLocalTokenHeaderPath(): string {
+    return path.join(this.config.testDir, 'auth', 'local-api-token.header');
+  }
+
+  private async seedFeatureFlags(): Promise<void> {
+    if (!this.config.featureFlags) return;
+    const file = path.join(this.config.testDir, 'config.json');
+    const existing = await fs.promises.readFile(file, 'utf8').then((raw) => JSON.parse(raw) as Record<string, unknown>, () => ({}));
+    const flags = { ...(existing.feature_flags as Record<string, boolean> | undefined), ...this.config.featureFlags };
+    await fs.promises.mkdir(this.config.testDir, { recursive: true });
+    await fs.promises.writeFile(file, JSON.stringify({ ...existing, feature_flags: flags }));
+  }
+
+  private async seedRequireLocalAuthConfig(): Promise<void> {
+    await fs.promises.mkdir(this.config.testDir, { recursive: true });
+    await fs.promises.writeFile(path.join(this.config.testDir, 'config.json'), JSON.stringify({
+      require_local_auth: true,
+      ...(this.config.passkeyProxyHost ? { feature_flags: { passkey_proxy_enabled: true } } : {}),
+    }));
   }
 
   // 90s: on this machine a cold test-mode boot (DB init + demo seeding) has been
@@ -359,7 +412,7 @@ export class TestServer {
    * flags them as idle (ReasonIdle) within ~5 seconds of inactivity.
    */
   private async seedLiveSessions(): Promise<void> {
-    if (this.config.liveSeedSessions <= 0) return;
+    if (this.config.liveSeedSessions <= 0 || this.config.requireLocalAuth) return;
 
     const client = new SessionClient(this.getBaseUrl());
     const liveDir = path.join(this.config.testDir, 'live');

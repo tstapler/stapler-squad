@@ -1,0 +1,16 @@
+Demo agent (canned sample output)
+
+> Topic: how SQLite write-ahead logging works
+
+* WebSearch(SQLite write-ahead logging)
+  4 sources kept, each cited with a link
+* Write(~/wiki/topics/sqlite-write-ahead-logging.md)
+* Write(~/wiki/topics/sqlite-checkpoints.md)
+* Update(~/wiki/topics/index.md)
+
+Pages created or changed
+  topics/sqlite-write-ahead-logging.md  new, links to [[sqlite-checkpoints]]
+  topics/sqlite-checkpoints.md          new, links back
+  topics/index.md                       updated
+
+>

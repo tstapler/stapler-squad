@@ -7,10 +7,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/hostclaim"
 )
 
 func TestPRProvenance_should_RoundTripItemAndHost_When_FormattedThenParsed(t *testing.T) {
-	id, err := NewHostID()
+	id, err := hostclaim.NewHostID()
 	require.NoError(t, err)
 	link := "ssq://laptop/backlog/v1/bl_01J7QK0000000000000000000A"
 
@@ -23,7 +25,7 @@ func TestPRProvenance_should_RoundTripItemAndHost_When_FormattedThenParsed(t *te
 }
 
 func TestParsePRProvenanceComment_should_Reject_When_MarkerOrPartsMissing(t *testing.T) {
-	id, err := NewHostID()
+	id, err := hostclaim.NewHostID()
 	require.NoError(t, err)
 	for name, body := range map[string]string{
 		"empty":         "",
@@ -37,15 +39,15 @@ func TestParsePRProvenanceComment_should_Reject_When_MarkerOrPartsMissing(t *tes
 }
 
 func TestClaimIndexRecorder_PRProvenanceComment_should_NameHostByOpaqueIDAndLinkOnly(t *testing.T) {
-	identity, err := LoadOrCreateHostIdentity(t.TempDir())
+	identity, err := hostclaim.LoadOrCreateHostIdentity(t.TempDir())
 	require.NoError(t, err)
-	registry, err := NewHostRegistry(t.TempDir(), DefaultHostRegistryTTL)
+	registry, err := hostclaim.NewHostRegistry(t.TempDir(), hostclaim.DefaultHostRegistryTTL)
 	require.NoError(t, err)
-	index, err := NewClaimIndex(t.TempDir(), registry)
+	index, err := hostclaim.NewClaimIndex(t.TempDir(), registry)
 	require.NoError(t, err)
 	recorder, err := NewClaimIndexRecorder(identity, index, nil, "laptop", nil)
 	require.NoError(t, err)
-	item := &BacklogItemData{ID: "bl_01J7QK0000000000000000000A"}
+	item := &backlogdto.BacklogItemData{ID: "bl_01J7QK0000000000000000000A"}
 
 	body, ok := recorder.PRProvenanceComment(item)
 
@@ -65,6 +67,6 @@ func TestClaimIndexRecorder_PRProvenanceComment_should_NameHostByOpaqueIDAndLink
 
 func TestStorage_PRProvenanceComment_should_ReportFalse_When_NoSourceWired(t *testing.T) {
 	var s Storage
-	_, ok := s.PRProvenanceComment(&BacklogItemData{ID: "x"})
+	_, ok := s.PRProvenanceComment(&backlogdto.BacklogItemData{ID: "x"})
 	assert.False(t, ok)
 }

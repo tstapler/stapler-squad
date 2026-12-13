@@ -6,7 +6,8 @@ export const pageWrapper = style({
   display: "flex",
   flexDirection: "column",
   height: "100%",
-  overflow: "hidden",
+  overflowX: "hidden",
+  overflowY: "auto",
   background: vars.color.background,
 });
 
@@ -72,45 +73,26 @@ export const helpButton = style({
   },
 });
 
-export const tabBar = style({
-  display: "flex",
-  gap: 0,
-  borderBottom: `1px solid ${vars.color.borderColor}`,
-  padding: `0 ${vars.space["6"]}`,
-  flexShrink: 0,
-});
-
-export const tab = style({
-  padding: `${vars.space["2"]} ${vars.space["4"]}`,
-  fontSize: vars.fontSize.sm,
-  fontWeight: vars.fontWeight.medium,
-  color: vars.color.textMuted,
-  textDecoration: "none",
-  transition: "color 0.1s ease, border-color 0.1s ease",
-  cursor: "pointer",
-  background: "none",
-  border: "none",
-  borderBottom: "2px solid transparent",
-  ":hover": {
-    color: vars.color.textPrimary,
-  },
-});
-
-export const tabActive = style({
-  color: vars.color.primary,
-  borderBottom: `2px solid ${vars.color.primary}`,
-});
-
 export const contentArea = style({
   display: "flex",
   flex: 1,
   overflow: "hidden",
+  // On short screens the header and filters fill the page: it scrolls rather than squeezing the
+  // list until the sticky table head covers every row.
+  minHeight: "min(20rem, 100%)",
+  "@media": {
+    // Short phones get one scroller, so a swipe on the list also moves the filters away. Limited to
+    // widths where the detail pane is a fixed overlay (detailPaneBase), not stretched by this.
+    "screen and (max-width: 768px) and (max-height: 700px)": { flex: "1 0 auto" },
+  },
 });
 
 export const listPane = style({
   flex: 1,
   overflow: "auto",
   padding: vars.space["4"],
+  paddingRight: `calc(var(--tray-clearance, 0px) + ${vars.space["4"]})`,
+  paddingLeft: `calc(var(--tray-clearance-left, 0px) + ${vars.space["4"]})`,
 });
 
 // width is set via inline style (resizable) on top of the shared base.
@@ -290,6 +272,17 @@ export const titleCell = style({
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
   fontWeight: vars.fontWeight.medium,
+});
+
+export const rowWidgets = style({
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: vars.space["1"],
+  marginTop: vars.space["1"],
+  whiteSpace: "normal",
+  fontWeight: vars.fontWeight.normal,
+  selectors: { "&:empty": { display: "none" } },
 });
 
 export const acProgressCell = style({

@@ -1,0 +1,6 @@
+[1m> Prepare the checkout service release[0m
+
+[32m*[0m Bash(go test ./checkout/...)
+[32m*[0m Read(CHANGELOG.md)
+
+Writing the release notes.

@@ -1,0 +1,13 @@
+{
+  "id": "auth:expiry-banner",
+  "type": "frontend",
+  "description": "Non-modal warning banner at 10 and 2 minutes before the session expires",
+  "component": "ExpiryBanner",
+  "path": "web-app/src/components/auth/ExpiryBanner.tsx",
+  "markerLine": 2,
+  "tested": true,
+  "testIds": [
+    "ExpiryBanner_should_AppearAtTenMinutesAndUpdateAtTwo_When_FakeTimersAdvance"
+  ],
+  "lastModified": "2026-12-01T00:51:02Z"
+}

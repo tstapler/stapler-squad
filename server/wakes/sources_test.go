@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/pkg/events"
-	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
 
 type fakeSessions struct {
@@ -190,7 +190,7 @@ func TestSchedule_should_RefuseSessionState_When_TargetIsInAnotherWorkspace(t *t
 	require.NoError(t, r.scheduleAs("owner-1", domain.SessionStateSpec{SessionUUID: "owner-1", State: "idle"}), "itself")
 }
 
-func (s *sourceRig) schedule(spec domain.WakeSpec, payload string) *session.WakeTriggerData {
+func (s *sourceRig) schedule(spec domain.WakeSpec, payload string) *domain.WakeTriggerData {
 	s.t.Helper()
 	action, err := domain.NewWakeAction(domain.WakeActionSteerText, payload)
 	require.NoError(s.t, err)
@@ -230,10 +230,10 @@ func TestBacklogSource_should_FireStatusReached_When_EventCarriesTargetStatus(t 
 	r.eventually(func() bool { return len(r.d.index.lookup(domain.WakeTriggerBacklogEvent, itemX)) == 1 })
 
 	other := &events.Event{Type: events.EventBacklogItemChanged, BacklogItemPayload: &events.BacklogItemEventPayload{
-		Kind: events.BacklogChangeStatusTransition, NewStatus: "in_progress", Item: &session.BacklogItemData{ID: itemX}}}
+		Kind: events.BacklogChangeStatusTransition, NewStatus: "in_progress", Item: &backlogdto.BacklogItemData{ID: itemX}}}
 	r.bus.Publish(other)
 	hit := &events.Event{Type: events.EventBacklogItemChanged, BacklogItemPayload: &events.BacklogItemEventPayload{
-		Kind: events.BacklogChangeStatusTransition, NewStatus: "review", Item: &session.BacklogItemData{ID: itemX}}}
+		Kind: events.BacklogChangeStatusTransition, NewStatus: "review", Item: &backlogdto.BacklogItemData{ID: itemX}}}
 	r.bus.Publish(hit)
 
 	r.eventually(r.delivered(row.ID))
@@ -299,6 +299,38 @@ func TestGuidanceSource_should_ClaimOnce_When_AnswerListenerRunsThenRestartRecon
 	text := r.steerer.pane.written()[0]
 	assert.Contains(t, text, "answered by session peer-b: use approach 2")
 	assert.Equal(t, 1, strings.Count(text, "<wake "))
+}
+
+func TestGuidanceSource_should_DeliverChosenResponse_When_OperatorAnswersOwnerAction(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.start(r.d)
+	r.guidance.open("g4", "owner-1")
+	row := r.schedule(domain.GuidanceAnsweredSpec{GuidanceRequestID: "g4"}, "owner action answered")
+	r.eventually(func() bool { return len(r.d.index.lookup(domain.WakeTriggerGuidanceAnswered, "g4")) == 1 })
+
+	r.guidance.answer("g4", GuidanceFacts{Answer: "record waiver"})
+	r.d.OnGuidanceAnswered(context.Background(), "g4")
+
+	r.eventually(r.delivered(row.ID))
+	require.Len(t, r.steerer.pane.written(), 1)
+	assert.Contains(t, r.steerer.pane.written()[0], "answered by the operator: record waiver")
+}
+
+func TestGuidanceSource_should_SkipAsArchived_When_OwnerArchivedBeforeOperatorAnswers(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.start(r.d)
+	r.guidance.open("g3", "owner-1")
+	row := r.schedule(domain.GuidanceAnsweredSpec{GuidanceRequestID: "g3"}, "owner action answered")
+	r.eventually(func() bool { return len(r.d.index.lookup(domain.WakeTriggerGuidanceAnswered, "g3")) == 1 })
+
+	r.owners.set("owner-1", OwnerFacts{Exists: true, Live: true, Archived: true, WorkspaceKey: "ws-a"})
+	r.guidance.answer("g3", GuidanceFacts{Answer: "record waiver"})
+	r.d.OnGuidanceAnswered(context.Background(), "g3")
+
+	r.eventually(func() bool { return r.status(row.ID) == domain.WakeStatusSkipped })
+	assert.Empty(t, r.steerer.pane.written())
 }
 
 func TestGuidanceSource_should_DeliverViaReconcile_When_AnsweredBeforeDispatcherRan(t *testing.T) {

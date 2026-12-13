@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { ToastStack } from "@/components/ui/ToastStack";
 import { AnnouncerProvider } from "@/components/ui/Announcer";
-import { NotificationData, NotificationHistoryItem } from "@/lib/types/notification";
+import type { NotificationData, NotificationHistoryItem } from "@/lib/types/notification";
 import {
   NotificationStateContext,
   NotificationCommandsContext,
@@ -203,8 +203,8 @@ function NotificationProviderInner({ children }: { children: React.ReactNode }) 
       const next: NotificationData = { ...notification, id: notification.id ?? newNotificationId(), timestamp: Date.now() };
       // Under the capped deck a non-pinned toast for the session already on screen adds
       // nothing, and Quiet mode demotes every non-pinned toast; a pending decision always
-      // toasts. The history row is recorded either way.
-      const suppressed = !isPinned(next) && (quietRef.current || isSessionViewed(next.sessionId));
+      // toasts, and so does a direct reply to the operator's click. The history row is recorded either way.
+      const suppressed = !isPinned(next) && !next.directReply && (quietRef.current || isSessionViewed(next.sessionId));
       if (!suppressed) dispatch({ type: "add", notification: next });
       addToHistory(next);
     };

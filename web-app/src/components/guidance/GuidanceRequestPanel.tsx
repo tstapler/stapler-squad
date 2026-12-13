@@ -9,6 +9,7 @@ import { deliveryView, snapshotOf } from "@/lib/guidance/deliveryView";
 import { GuidanceDeliveryLine } from "./GuidanceDeliveryLine";
 import { GuidanceQuestionForm, formatAnswers } from "./GuidanceQuestionForm";
 import { LegacyAnswerForm } from "./LegacyAnswerForm";
+import { isOwnerActionRequest, ownerActionQuestion } from "@/lib/guidance/ownerAction";
 import * as styles from "./GuidanceRequestPanel.css";
 
 export interface GuidanceRequestPanelProps {
@@ -94,6 +95,44 @@ export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance reques
   );
 }
 
+const EXPAND_THRESHOLD = 300; // chars; jsdom has no layout, so length (not scrollHeight) decides
+
+/** Session-local expand state; resets on reload by design (not persisted). */
+function useExpandable(text: string) {
+  const [expanded, setExpanded] = useState(false);
+  const toggle = useCallback(() => setExpanded((v) => !v), []);
+  return { isLong: text.length > EXPAND_THRESHOLD, expanded, toggle };
+}
+
+function ExpandToggle({ expanded, onToggle, subject, testId }: { expanded: boolean; onToggle: () => void; subject: string; testId: string }) {
+  return (
+    // analytics-exempt
+    <button
+      type="button"
+      className={styles.expandToggle}
+      aria-expanded={expanded}
+      aria-label={`${expanded ? "Show less" : "Show more"} ${subject} text`}
+      data-testid={testId}
+      onClick={onToggle}
+    >
+      {expanded ? "Show less" : "Show more"}
+    </button>
+  );
+}
+
+/** Clamped question text with its toggle; shared by the legacy and structured rows. */
+function ExpandableQuestion({ text }: { text: string }) {
+  const q = useExpandable(text);
+  return (
+    <div className={styles.questionWrapper}>
+      <p className={q.expanded ? styles.questionExpanded : styles.questionClamped} data-testid="guidance-question-text" data-expanded={q.expanded}>
+        {text}
+      </p>
+      {q.isLong && <ExpandToggle expanded={q.expanded} onToggle={q.toggle} subject="question" testId="guidance-question-toggle" />}
+    </div>
+  );
+}
+
 function GuidanceRequestItem({
   request,
   busy,
@@ -104,22 +143,34 @@ function GuidanceRequestItem({
   onSubmit: (answer: string) => void;
 }) {
   const isPending = request.status === "pending";
+  const ownerAction = isOwnerActionRequest(request);
+  const questionStr = ownerActionQuestion(request);
+  const answerStr = request.answer ?? "";
+  const a = useExpandable(answerStr);
   if ((request.questions?.length ?? 0) > 0) return <StructuredRequestItem request={request} busy={busy} onSubmit={onSubmit} />;
   return (
-    <li className={styles.item} data-testid={`guidance-request-${request.id}`}>
+    <li
+      className={`${styles.item} ${ownerAction && isPending ? styles.ownerActionItem : ""}`}
+      data-testid={`guidance-request-${request.id}`}
+    >
       <div className={styles.itemHeader}>
         <span
           className={isPending ? styles.badgePending : styles.badgeAnswered}
           data-testid="guidance-request-status"
         >
-          {isPending ? "Pending" : "Answered"}
+          {isPending ? (ownerAction ? "Waiting for your decision" : "Pending") : "Answered"}
         </span>
-        <p className={styles.questionText}>{request.questionText}</p>
+        <ExpandableQuestion text={questionStr} />
       </div>
       {isPending ? (
         <LegacyAnswerForm request={request} busy={busy} onSubmit={onSubmit} />
       ) : (
-        <p className={styles.answerText}>Answer: {request.answer}</p>
+        <>
+          <p className={a.expanded ? styles.answerExpanded : styles.answerClamped} data-testid="guidance-answer-text" data-expanded={a.expanded}>
+            Answer: {answerStr}
+          </p>
+          {a.isLong && <ExpandToggle expanded={a.expanded} onToggle={a.toggle} subject="answer" testId="guidance-answer-toggle" />}
+        </>
       )}
     </li>
   );
@@ -142,7 +193,7 @@ function StructuredRequestItem({ request, busy, onSubmit }: { request: PlainGuid
         <span className={pending ? styles.badgePending : styles.badgeAnswered} data-testid="guidance-request-status">
           {pending ? "Pending" : "Answered"}
         </span>
-        {!pending && <p className={styles.questionText}>{request.questionText}</p>}
+        {!pending && <ExpandableQuestion text={request.questionText} />}
       </div>
       <GuidanceQuestionForm
         id={request.id}

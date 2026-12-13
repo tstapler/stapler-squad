@@ -7,19 +7,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services"
 )
 
 func newTestRulesHandlers(t *testing.T) *rulesHandlers {
 	t.Helper()
-	svc := services.NewSessionService(newTestBacklogStorage(t), nil)
+	svc := services.NewSessionService(mcptest.NewTestBacklogStorage(t), nil)
 	return &rulesHandlers{svc: svc}
 }
 
 func TestUpsertApprovalRule_should_CreateRule_When_IdProvided(t *testing.T) {
 	h := newTestRulesHandlers(t)
 
-	res, err := h.upsertApprovalRule(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.upsertApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"id":       "my-rule-id",
 		"name":     "Allow git status",
 		"decision": "auto_allow",
@@ -27,7 +28,7 @@ func TestUpsertApprovalRule_should_CreateRule_When_IdProvided(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upsertApprovalRule returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); !success {
 		t.Fatalf("expected success=true, got: %+v", out)
 	}
@@ -54,13 +55,13 @@ func TestUpsertApprovalRule_should_ReturnInvalidArgument_When_IdOmitted(t *testi
 	// one; see the discrepancy noted for a follow-up fix.
 	h := newTestRulesHandlers(t)
 
-	res, err := h.upsertApprovalRule(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.upsertApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"name": "New rule without id",
 	}))
 	if err != nil {
 		t.Fatalf("upsertApprovalRule returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); success {
 		t.Fatalf("expected success=false when id is omitted, got: %+v", out)
 	}
@@ -69,13 +70,13 @@ func TestUpsertApprovalRule_should_ReturnInvalidArgument_When_IdOmitted(t *testi
 func TestUpsertApprovalRule_should_ReturnInvalidArgument_When_NameMissing(t *testing.T) {
 	h := newTestRulesHandlers(t)
 
-	res, err := h.upsertApprovalRule(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.upsertApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"id": "some-id",
 	}))
 	if err != nil {
 		t.Fatalf("upsertApprovalRule returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); success {
 		t.Fatalf("expected success=false when name is missing, got: %+v", out)
 	}
@@ -84,18 +85,18 @@ func TestUpsertApprovalRule_should_ReturnInvalidArgument_When_NameMissing(t *tes
 func TestListApprovalRules_should_ReturnCreatedRule_When_RuleExists(t *testing.T) {
 	h := newTestRulesHandlers(t)
 
-	if _, err := h.upsertApprovalRule(context.Background(), makeToolReq(map[string]interface{}{
+	if _, err := h.upsertApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"id":   "listed-rule",
 		"name": "Listed rule",
 	})); err != nil {
 		t.Fatalf("setup upsertApprovalRule failed: %v", err)
 	}
 
-	res, err := h.listApprovalRules(context.Background(), makeToolReq(map[string]interface{}{}))
+	res, err := h.listApprovalRules(context.Background(), mcptest.MakeToolReq(map[string]interface{}{}))
 	if err != nil {
 		t.Fatalf("listApprovalRules returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	rules, ok := out["rules"].([]interface{})
 	if !ok {
 		t.Fatalf("expected rules field in result, got: %+v", out)
@@ -115,20 +116,20 @@ func TestListApprovalRules_should_ReturnCreatedRule_When_RuleExists(t *testing.T
 func TestDeleteApprovalRule_should_RemoveRule_When_RuleExists(t *testing.T) {
 	h := newTestRulesHandlers(t)
 
-	if _, err := h.upsertApprovalRule(context.Background(), makeToolReq(map[string]interface{}{
+	if _, err := h.upsertApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"id":   "to-delete",
 		"name": "To delete",
 	})); err != nil {
 		t.Fatalf("setup upsertApprovalRule failed: %v", err)
 	}
 
-	res, err := h.deleteApprovalRule(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.deleteApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"id": "to-delete",
 	}))
 	if err != nil {
 		t.Fatalf("deleteApprovalRule returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); !success {
 		t.Fatalf("expected success=true, got: %+v", out)
 	}
@@ -137,13 +138,13 @@ func TestDeleteApprovalRule_should_RemoveRule_When_RuleExists(t *testing.T) {
 func TestDeleteApprovalRule_should_ReturnNotFound_When_RuleDoesNotExist(t *testing.T) {
 	h := newTestRulesHandlers(t)
 
-	res, err := h.deleteApprovalRule(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.deleteApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"id": "does-not-exist",
 	}))
 	if err != nil {
 		t.Fatalf("deleteApprovalRule returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); success {
 		t.Fatalf("expected success=false for missing rule, got: %+v", out)
 	}
@@ -152,11 +153,11 @@ func TestDeleteApprovalRule_should_ReturnNotFound_When_RuleDoesNotExist(t *testi
 func TestDeleteApprovalRule_should_ReturnInvalidArgument_When_IdMissing(t *testing.T) {
 	h := newTestRulesHandlers(t)
 
-	res, err := h.deleteApprovalRule(context.Background(), makeToolReq(map[string]interface{}{}))
+	res, err := h.deleteApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{}))
 	if err != nil {
 		t.Fatalf("deleteApprovalRule returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); success {
 		t.Fatalf("expected success=false when id is missing, got: %+v", out)
 	}
@@ -175,11 +176,11 @@ func TestReloadClaudeSettingsRules_should_ReturnRuleCountAndMessage_When_Setting
 
 	h := newTestRulesHandlers(t)
 
-	res, err := h.reloadClaudeSettingsRules(context.Background(), makeToolReq(map[string]interface{}{}))
+	res, err := h.reloadClaudeSettingsRules(context.Background(), mcptest.MakeToolReq(map[string]interface{}{}))
 	if err != nil {
 		t.Fatalf("reloadClaudeSettingsRules returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); !success {
 		t.Fatalf("expected success=true, got: %+v", out)
 	}
@@ -220,11 +221,11 @@ func TestReloadClaudeSettingsRules_should_ReturnFailureMessage_When_SettingsFile
 
 	h := newTestRulesHandlers(t)
 
-	res, err := h.reloadClaudeSettingsRules(context.Background(), makeToolReq(map[string]interface{}{}))
+	res, err := h.reloadClaudeSettingsRules(context.Background(), mcptest.MakeToolReq(map[string]interface{}{}))
 	if err != nil {
 		t.Fatalf("reloadClaudeSettingsRules returned error: %v", err)
 	}
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	if success, _ := out["success"].(bool); success {
 		t.Fatalf("expected success=false for malformed settings file, got: %+v", out)
 	}

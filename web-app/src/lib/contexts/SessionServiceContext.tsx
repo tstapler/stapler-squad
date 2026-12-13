@@ -15,6 +15,7 @@ import type { CheckpointProto } from "@/gen/session/v1/types_pb";
 import { useSessionService } from "@/lib/hooks/useSessionService";
 import { useSessionNotifications } from "@/lib/hooks/useSessionNotifications";
 import { useAuth } from "@/lib/contexts/AuthContext";
+import { canCallApi } from "@/lib/auth/authGate";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { getApiBaseUrl } from "@/lib/config";
 import { closeNativeNotification, notificationTag } from "@/lib/utils/notifications";
@@ -77,7 +78,7 @@ export const SessionServiceContext = createContext<SessionServiceContextValue | 
  * and calls CRUD methods via useSessionServiceContext().
  */
 export function GlobalSessionServiceProvider({ children }: { children: React.ReactNode }) {
-  const { authEnabled, authenticated, loading: authLoading } = useAuth();
+  const auth = useAuth();
   const { refreshHistory, markAsReadBySessionId, removeToastByApprovalId, removeToastBySessionId } = useNotifications();
   const router = useRouter();
 
@@ -97,7 +98,7 @@ export function GlobalSessionServiceProvider({ children }: { children: React.Rea
   const service = useSessionService({
     baseUrl: getApiBaseUrl(),
     autoWatch: true,
-    enabled: !authLoading && (!authEnabled || authenticated),
+    enabled: canCallApi(auth),
     onNotification: handleNotification,
     onReconnect: refreshHistory,
     onApprovalResponse: (approvalId: string, sessionId: string) => {

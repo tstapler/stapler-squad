@@ -88,7 +88,7 @@ describe("an xN approval row", () => {
     const onActionApplied = jest.fn();
     renderGroup(1, { onActionApplied });
     await userEvent.click(screen.getByTestId("action-approve"));
-    await waitFor(() => expect(onActionApplied).toHaveBeenCalledWith(["appr-20"], expect.any(String)), { timeout: 5000 });
+    await waitFor(() => expect(onActionApplied).toHaveBeenCalledWith(["appr-20"], expect.any(String), expect.any(String)), { timeout: 5000 });
     expect(screen.getByTestId("action-status")).toHaveTextContent(/^Approved$/);
   });
 });

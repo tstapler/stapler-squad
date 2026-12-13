@@ -21,12 +21,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Record duration trends
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tools/ci/duration-trend.sh
+
+      # Advisory: prints bazel_disk_alarm and the cache-size gauges; a breach becomes a ::warning:: annotation.
+      - name: Record Bazel disk gauges
+        run: ./tools/ci/bazel-trend.sh
 
       - name: Commit updated history
         run: |

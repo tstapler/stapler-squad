@@ -5,6 +5,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+
 	"github.com/tstapler/stapler-squad/log"
 )
 
@@ -16,7 +18,7 @@ type NotificationPrefs struct {
 }
 
 // CallbackConfig holds the global singleton outbound-callback URLs fired by
-// server/services.CallbackDispatcher on the three lifecycle events FR7
+// server/services/webhooks.CallbackDispatcher on the three lifecycle events FR7
 // covers. Never echoed back in plaintext by any RPC (see
 // sessionv1.CallbackConfigProto, which reports booleans only) — same
 // masked-boolean-not-value shape as the (unimplemented)
@@ -210,6 +212,10 @@ const defaultRetryMaxAttempts = 1
 // MaxDelaySeconds is unset (<=0).
 const defaultRetryMaxDelaySeconds = 300
 
+// defaultInteractiveStallMinutes is used by InteractiveStallTimeoutOrDefault
+// whenever InteractiveStallMinutes is unset (<=0).
+const defaultInteractiveStallMinutes = 30
+
 // validRetryOnReasons is the complete vocabulary RetryOnOrDefault accepts;
 // used both as the all-three fallback and to filter out typos.
 var validRetryOnReasons = []string{"crashed", "stalled", "tmux_exited"} //nolint:gochecknoglobals // read-only vocabulary, never mutated; callers only get defensive copies (see append([]string(nil), ...) below)
@@ -246,6 +252,62 @@ type RetryPolicyConfig struct {
 	// wiring into the retry driver yet; this field exists so a config can
 	// opt in ahead of that integration landing without a later schema change.
 	StaleTriggersRetry *bool `json:"stale_triggers_retry,omitempty"`
+	// InteractiveStallMinutes is how long an interactive (non-backlog) session
+	// with a live pane may produce no meaningful output before the driver logs
+	// a "stall decision" for it. Interactive stalls never restart the pane or
+	// mark the session PermanentlyFailed; operator-facing alerts come from the
+	// review queue's stale badge and StaleSessionNotifier. Default: 30.
+	InteractiveStallMinutes int `json:"interactive_stall_minutes,omitempty"`
+	// LoopIdenticalActionThreshold, LoopIdenticalErrorThreshold and
+	// LoopPingPongThreshold tune the autonomous driver's stuck-loop detector:
+	// consecutive identical tool calls, consecutive identical errors, and
+	// alternating A/B tool calls. Zero (unset) means the default (4/3/6).
+	LoopIdenticalActionThreshold int `json:"loop_identical_action_threshold,omitempty"`
+	LoopIdenticalErrorThreshold  int `json:"loop_identical_error_threshold,omitempty"`
+	LoopPingPongThreshold        int `json:"loop_ping_pong_threshold,omitempty"`
+}
+
+// Loop-detector defaults, following OpenHands' StuckDetector.
+const (
+	defaultLoopIdenticalActionThreshold = 4
+	defaultLoopIdenticalErrorThreshold  = 3
+	defaultLoopPingPongThreshold        = 6
+)
+
+// LoopThresholds are the effective stuck-loop detector thresholds.
+type LoopThresholds struct {
+	IdenticalAction int
+	IdenticalError  int
+	PingPong        int
+}
+
+// LoopThresholdsOrDefault returns the configured thresholds, substituting the
+// default for any field that is unset (<=0).
+func (c RetryPolicyConfig) LoopThresholdsOrDefault() LoopThresholds {
+	t := LoopThresholds{
+		IdenticalAction: c.LoopIdenticalActionThreshold,
+		IdenticalError:  c.LoopIdenticalErrorThreshold,
+		PingPong:        c.LoopPingPongThreshold,
+	}
+	if t.IdenticalAction <= 0 {
+		t.IdenticalAction = defaultLoopIdenticalActionThreshold
+	}
+	if t.IdenticalError <= 0 {
+		t.IdenticalError = defaultLoopIdenticalErrorThreshold
+	}
+	if t.PingPong <= 0 {
+		t.PingPong = defaultLoopPingPongThreshold
+	}
+	return t
+}
+
+// InteractiveStallTimeoutOrDefault returns InteractiveStallMinutes as a
+// duration, falling back to defaultInteractiveStallMinutes when unset (<=0).
+func (c RetryPolicyConfig) InteractiveStallTimeoutOrDefault() time.Duration {
+	if c.InteractiveStallMinutes <= 0 {
+		return defaultInteractiveStallMinutes * time.Minute
+	}
+	return time.Duration(c.InteractiveStallMinutes) * time.Minute
 }
 
 // EnabledOrDefault returns whether automated retry is enabled, defaulting to
@@ -514,6 +576,11 @@ type SessionDefaults struct {
 	Aliases []AliasConfig `json:"aliases,omitempty"`
 	// Programs holds custom program definitions.
 	Programs []ProgramConfig `json:"programs,omitempty"`
+
+	// ScrollMode is the system-wide scroll routing preference: "" or "auto"
+	// (default), "tui" (always app-forwarded PageUp/Down) or "local" (always
+	// tmux capture-pane).
+	ScrollMode string `json:"scroll_mode,omitempty"`
 }
 
 // ProfileDefaults holds the configurable fields for a named profile.
@@ -537,39 +604,6 @@ type DirectoryRule struct {
 	Profile string `json:"profile,omitempty"`
 	// Overrides are field-level overrides applied after the profile (if any).
 	Overrides ProfileDefaults `json:"overrides,omitempty"`
-}
-
-// SessionType is the session creation mode (directory, new_worktree, existing_worktree, etc.).
-// Defined here so both the config layer and the session layer share the same type without
-// a circular import — session already imports config.
-type SessionType string
-
-const (
-	// SessionTypeDefault uses the default behavior (directory session).
-	SessionTypeDefault SessionType = ""
-	// SessionTypeDirectory creates a simple directory session without a worktree.
-	SessionTypeDirectory SessionType = "directory"
-	// SessionTypeNewWorktree creates a new git worktree for the session.
-	SessionTypeNewWorktree SessionType = "new_worktree"
-	// SessionTypeExistingWorktree reuses an existing git worktree.
-	SessionTypeExistingWorktree SessionType = "existing_worktree"
-	// SessionTypeNewProject creates a new directory with a git repo.
-	SessionTypeNewProject SessionType = "new_project"
-	// SessionTypeOneOff creates a temporary directory under OneOffBaseDir with a generated name.
-	SessionTypeOneOff SessionType = "one_off"
-)
-
-// IsValid reports whether st is a recognized session type.
-func (st SessionType) IsValid() bool {
-	switch st {
-	case SessionTypeDefault:
-		return false
-	case SessionTypeDirectory, SessionTypeNewWorktree, SessionTypeExistingWorktree,
-		SessionTypeNewProject, SessionTypeOneOff:
-		return true
-	default:
-		return false
-	}
 }
 
 // AliasConfig defines a named session preset invoked via @name in the omnibar.
@@ -598,7 +632,7 @@ type AliasConfig struct {
 	CLIFlags string `json:"cli_flags,omitempty"`
 	// SessionType overrides the session creation mode for this alias.
 	// SessionTypeDefault (empty) means use the default (directory session).
-	SessionType SessionType `json:"session_type,omitempty"`
+	SessionType domain.SessionType `json:"session_type,omitempty"`
 	// NamePrefix is prepended to the user-supplied session label when naming sessions.
 	// For example, prefix "ssq-" + label "my-feature" → session name "ssq-my-feature".
 	NamePrefix string `json:"name_prefix,omitempty"`
@@ -648,7 +682,7 @@ type CapacityConfig struct {
 	// ProviderPriority lists fallback providers in order of preference.
 	ProviderPriority []ProviderPriority `json:"provider_priority,omitempty"`
 	// IdleWaitTurnCeiling is how many consecutive "still waiting on
-	// background work" turns (see server/services/capacity_monitor.go's
+	// background work" turns (see server/services/capacity/capacity_monitor.go's
 	// isIdleWaitTurn) trigger an auto-compact, then an escalation if the
 	// pattern continues past a second ceiling's worth of turns after that.
 	// A real incident ran into the hundreds of such turns before anyone
@@ -862,6 +896,21 @@ type RemoteConfig struct {
 	// stored in config.json. An empty value means no identity has been
 	// registered yet for this remote.
 	IdentityRef string `json:"identity_ref"`
+	// Kind selects how the connection is opened: "" or "ssh" (direct, the historical default),
+	// "stdio", "command" or "sshconfig". Existing configs without it load as ssh. Immutable once
+	// saved (RemoteService.UpdateRemote rejects a change).
+	Kind string `json:"kind,omitempty"`
+	// Command is the operator-supplied wrapper argv (kinds stdio and command), run with no shell.
+	Command []string `json:"command,omitempty"`
+	// Target is the workspace or host name substituted for {target} in Command.
+	Target string `json:"target,omitempty"`
+	// Alias is the ssh_config Host alias (kind sshconfig).
+	Alias string `json:"alias,omitempty"`
+	// EnvPassthrough names the environment variables copied into the wrapper's environment; never values.
+	EnvPassthrough []string `json:"env_passthrough,omitempty"`
+	// IdentityFile is an operator-named private key file (kinds stdio and sshconfig), offered after
+	// the SSH agent. It is read only from config.json, the trusted channel, and is on no proto message.
+	IdentityFile string `json:"identity_file,omitempty"`
 }
 
 // CapacityConfigOrDefault returns a CapacityConfig with standard defaults applied to zero fields.

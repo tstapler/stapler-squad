@@ -12,8 +12,10 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
+	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
 
 // fakeSessionTagPoolClient is a minimal headless.PoolClient test double, mirroring
@@ -49,12 +51,12 @@ func (f *fakeSessionTagPoolClient) callCount() int {
 // the poller (already Start()ed, exactly as it is at real server boot) both tracks the new
 // session AND actually classifies it on its next tick, and DeleteSession removes it again.
 func TestSessionService_should_RegisterNewSessionWithTagPoller_When_SessionCreatedAfterServerStartup(t *testing.T) {
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 
 	engine := classifier.NewTaggingEngine()
 	fake := &fakeSessionTagPoolClient{response: `{"results":[{"name":"tag-poller-post-startup-session","tags":["Unclassified"]}]}`}
-	poller := session.NewSessionTagClassificationPollerWithConfig(fake, engine, session.SessionTagPollerConfig{
+	poller := tagpoller.NewSessionTagClassificationPollerWithConfig(fake, engine, tagpoller.SessionTagPollerConfig{
 		PollInterval: 20 * time.Millisecond,
 		CallTimeout:  5 * time.Second,
 	})
@@ -68,7 +70,7 @@ func TestSessionService_should_RegisterNewSessionWithTagPoller_When_SessionCreat
 	t.Cleanup(poller.Stop)
 
 	const title = "tag-poller-post-startup-session"
-	inst, err := svc.CreateDirectorySession(context.Background(), t.TempDir(), SessionSpawnOptions{Title: title, OneShot: true})
+	inst, err := svc.CreateDirectorySession(context.Background(), t.TempDir(), domain.SessionSpawnOptions{Title: title, OneShot: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = inst.Destroy() })
 

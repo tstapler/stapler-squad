@@ -17,7 +17,7 @@ describe('sync-content.mjs against real on-disk content', () => {
 	it('syncContent_should_StripProjectPlansLinks_When_TransformingRealHowToFile', () => {
 		// use-up-next-pr-tabs-and-ask-to-fix.md is the real docs/how-to/ file that
 		// actually carries project_plans/ references (backtick-wrapped ADR paths,
-		// not Markdown link syntax) among this epic's 11 included files.
+		// not Markdown link syntax) among the included files.
 		const sourcePath = 'docs/how-to/use-up-next-pr-tabs-and-ask-to-fix.md';
 		const markdown = readFileSync(join(REPO_ROOT, sourcePath), 'utf8');
 		expect(markdown).toContain('project_plans/');
@@ -31,10 +31,10 @@ describe('sync-content.mjs against real on-disk content', () => {
 		expect(content).not.toContain('CLAUDE.md');
 	});
 
-	it('syncContent_should_Produce11CuratedDocsAndSkipRunNilSafety_When_RunAgainstFullManifest', () => {
+	it('syncContent_should_Produce15CuratedDocsAndSkipRunNilSafety_When_RunAgainstFullManifest', () => {
 		const results = syncContent({ check: true });
 
-		expect(results).toHaveLength(11);
+		expect(results).toHaveLength(15);
 		const skippedPath = join(HELP_DOCS_DIR, 'run-nil-safety-analysis.md');
 		expect(existsSync(skippedPath)).toBe(false);
 		expect(results.some((r) => r.outputPath === skippedPath)).toBe(false);

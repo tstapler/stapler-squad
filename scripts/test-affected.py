@@ -19,6 +19,9 @@ Prints one import path per line to stdout, or the single line __ALL__ if a
 FULL_RESCAN_TRIGGERS path changed (caller should treat that as "run the
 full suite, this script can't safely narrow it"). Exits 0 with no output if
 nothing changed or nothing is affected.
+
+build.yml runs this once in each Go test shard and splits the result with
+`tools/ci/testshards -pr`, so one checkout must always print the same list.
 """
 import fnmatch
 import json

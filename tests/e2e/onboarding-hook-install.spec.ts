@@ -9,12 +9,14 @@
 // ~/.claude/settings.json. GetHookStatus is read-only and safe to exercise.
 import { test, expect } from '@playwright/test';
 import { baseUrl } from './helpers/base-url';
+import { isolateFromServerAlerts } from './pages/NotificationPanel';
 
 const BASE_URL = baseUrl();
 const ONBOARDED_KEY = 'stapler-squad:onboarded';
 
 test.describe('onboarding-hook-install', () => {
   test.beforeEach(async ({ page }) => {
+    await isolateFromServerAlerts(page);
     // Ensure the onboarding modal triggers on load.
     await page.addInitScript((key) => {
       try {

@@ -1,0 +1,81 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "reads",
+    srcs = [
+        "ac_audit.go",
+        "doc.go",
+        "events.go",
+        "handlers.go",
+        "query.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/server/services/backlogsvc/reads",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//github",
+        "//log",
+        "//proto/session/v1:sessionv1_go",
+        "//server/events",
+        "//server/services/backlogsvc/backlogkernel",
+        "//server/services/backlogsvc/backlogproto",
+        "//server/services/internal/streammetrics",
+        "//session",
+        "//session/backlog/pipeline",
+        "//session/backlog/stuck",
+        "//session/domain",
+        "//session/domain/backlogdto",
+        "//session/instance",
+        "//session/tokens",
+        "//tools/bzl/ent",
+        "@com_connectrpc_connect//:connect",
+        "@com_github_google_uuid//:uuid",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":reads",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "reads_test",
+    srcs = [
+        "annotate_duplicate_test.go",
+        "events_test.go",
+        "fixtures_test.go",
+        "handlers_test.go",
+        "source_plugin_events_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":reads"],
+    deps = [
+        "//pkg/events",
+        "//proto/session/v1:sessionv1_go",
+        "//server/events",
+        "//server/services/internal/svctest",
+        "//session",
+        "//session/domain",
+        "//session/domain/backlogdto",
+        "//session/instance",
+        "//session/tokens",
+        "//session/workflowengine",
+        "//testutil/wait",
+        "@com_connectrpc_connect//:connect",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@io_entgo_ent//:ent",
+    ],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services/backlogsvc:__pkg__",
+        "//tools/bzl/scandata:__pkg__",
+    ],
+)

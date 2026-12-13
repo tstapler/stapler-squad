@@ -9,13 +9,18 @@
  */
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import {
+  InlineActionRow,
   NotificationTray,
   ToastDeck,
+  holdToastEntrances,
   installWebSocketSendCounter,
+  markAllNotificationsRead,
+  openNotificationTray,
   openTerminalSession,
   readTerminalFacts,
   sendNotification,
   sendOnceStreamLive,
+  toastOverTray,
   watchStreamLive,
   waitForIdleFrames,
   webSocketSends,
@@ -108,6 +113,48 @@ test.describe('toast stack (desktop)', () => {
     expect(approval?.isRead ?? false).toBe(false);
     expect(approval?.isPendingDecision).toBe(true);
     expect(historyMutations).toEqual([]);
+  });
+});
+
+test.describe('toast stack beside the open tray (desktop)', () => {
+  test('toast_entering_beside_the_open_tray_should_not_take_pointer_hits_over_the_tray', async ({ page, request }) => {
+    const prefix = `toast-slide-${Date.now()}`;
+    const toast = new ToastDeck(page).toasts.filter({ hasText: 'Slides in' });
+    watchStreamLive(page);
+    await openNotificationTray(page, BASE_URL);
+    await holdToastEntrances(page);
+
+    await sendOnceStreamLive(page, async () => {
+      await sendNotification(request, BASE_URL, { sessionId: `${prefix}-0`, type: 'INPUT_REQUIRED', title: 'Slides in' });
+    }, [toast]);
+
+    const frame = await toastOverTray(toast);
+    expect(frame.overlapPx, 'the first frame of the slide reaches over the tray').toBeGreaterThan(0);
+    expect(frame.takesPointer).toBe(false);
+  });
+});
+
+test.describe('open tray with a held arrival (desktop)', () => {
+  test('new_pill_should_move_no_row_when_an_arrival_is_held_for_an_engaged_card', async ({ page, request }) => {
+    const prefix = `pill-slot-${Date.now()}`;
+    // Approvals: their rows carry buttons, which is what engagement needs.
+    const send = (n: number) =>
+      sendNotification(request, BASE_URL, { sessionId: `${prefix}-${n}`, type: 'APPROVAL_NEEDED', title: `${prefix} arrival ${n}`, metadata: { approval_id: `${prefix}-${n}`, tool_name: 'Bash' } });
+    await send(0);
+    // History is persisted after a coalescing window; the tray must load with the row already there.
+    await expect.poll(async () => (await historyFor(request, prefix)).length).toBe(1);
+    const tray = await openNotificationTray(page, BASE_URL);
+    const card = new InlineActionRow(page, `${prefix}-0`);
+    await card.reveal();
+    await card.row.getByRole('button').first().focus(); // engaged: arrivals are held behind the pill
+    const list = tray.tray.getByRole('tabpanel');
+    const before = (await list.boundingBox())!;
+
+    await send(1);
+    await expect(tray.tray.getByTestId('tray-new-pill')).toBeVisible();
+
+    expect(await list.boundingBox()).toEqual(before); // UX-AC62: the pill uses the reserved slot and moves no row
+    await markAllNotificationsRead(request, BASE_URL);
   });
 });
 

@@ -803,4 +803,6 @@ export const deckBehindTray = style({
  */
 export const deckBesideTray = style({
   right: "calc(min(400px, 40vw) + 16px)",
+  // Cards slide in and out from the right, which here crosses the tray: clip at its edge so they cannot take its clicks.
+  clipPath: "inset(-100vh -16px -100vh -100vw)",
 });

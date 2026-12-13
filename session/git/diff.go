@@ -21,6 +21,8 @@ import (
 	"github.com/go-git/go-git/v5/utils/binary"
 	gogitdiff "github.com/go-git/go-git/v5/utils/diff"
 	dmp "github.com/sergi/go-diff/diffmatchpatch"
+
+	"github.com/tstapler/stapler-squad/session/git/ignorewalk"
 )
 
 // DiffStats holds statistics about the changes in a diff
@@ -83,6 +85,9 @@ func (g *GitWorktree) Diff() *DiffStats {
 // lines around each hunk; 0 means the default, negative means the whole file
 // (every line is context).
 func (g *GitWorktree) DiffWithContextLines(contextLines int) *DiffStats {
+	if g.IsRemote() {
+		return g.remoteDiff()
+	}
 	switch {
 	case contextLines == 0:
 		contextLines = fdiff.DefaultContextLines
@@ -233,13 +238,13 @@ func (g *GitWorktree) buildWorkingTreePatch(baseCommit *object.Commit) (fdiff.Pa
 // matched by the worktree's .gitignore/.git/info/exclude patterns, mirroring
 // what `git add .` would stage) and returns the slash-separated relative paths
 // of every regular file or symlink not already present in baseFiles. Reads
-// gitignore patterns directly (github.com/go-git/go-git/v5/plumbing/format/gitignore.ReadPatterns,
-// the same call session/unfinished's GoGitVCSReader uses) rather than go-git's
+// gitignore patterns directly (ignorewalk.ReadPatterns, the same call
+// session/unfinished's GoGitVCSReader uses) rather than go-git's
 // Worktree.Status(), which hashes every untracked file's full content just to
 // classify it — unnecessary work here since only the path is needed.
 func (g *GitWorktree) untrackedWorktreePaths(baseFiles map[string]*object.File) ([]string, error) {
 	fsRoot := osfs.New(g.worktreePath)
-	patterns, err := gitignore.ReadPatterns(fsRoot, nil)
+	patterns, err := ignorewalk.ReadPatterns(fsRoot)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read gitignore patterns: %w", err)
 	}
@@ -342,11 +347,10 @@ func diffOneFile(worktreePath, path string, baseFile *object.File) (fp fdiff.Fil
 		from = &diffFile{path: path, hash: baseFile.Hash, mode: baseFile.Mode}
 	}
 	if diskExists {
-		// The on-disk content was never hashed into a real git object, so there
-		// is no genuine blob hash to report here — plumbing.ZeroHash is purely
-		// cosmetic for the unified diff's "index a..b" header line, mirroring
-		// what a real `git diff` shows for an intent-to-add (`git add -N`) file.
-		to = &diffFile{path: path, hash: plumbing.ZeroHash, mode: diskMode}
+		// The blob id git would give this content (nothing is written to the object
+		// database). The web UI tells two versions of a file apart by it. Raw disk
+		// bytes: clean filters (autocrlf, LFS) are not applied, matching the diff body.
+		to = &diffFile{path: path, hash: plumbing.ComputeHash(plumbing.BlobObject, diskContent), mode: diskMode}
 	}
 
 	if isBinaryContent(baseContent) || isBinaryContent(diskContent) {

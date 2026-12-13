@@ -4,7 +4,7 @@ import { Page, Locator, expect } from '@playwright/test';
  * Page object for the `WindowTabStrip` (role="tablist" aria-label="Window
  * switcher") — see web-app/src/components/window/WindowTabStrip.tsx for the
  * underlying markup. Renders one `role="tab"` button per window (visible
- * text == accessible name == window name) plus a trailing "New window"
+ * text == accessible name == window name) plus a trailing "New workspace"
  * button; a "×" close button per tab is only rendered once 2+ windows exist.
  */
 /** localStorage key `useWindowManager`/`windowPersistence.ts` persist windows under. */
@@ -46,7 +46,7 @@ export class WindowTabStripPage {
 
   /** The `role="tablist"` container itself. */
   get tabList(): Locator {
-    return this.page.getByRole('tablist', { name: 'Window switcher' });
+    return this.page.getByRole('tablist', { name: 'Workspace switcher' });
   }
 
   /** All window tabs, in window order. */
@@ -91,7 +91,7 @@ export class WindowTabStripPage {
 
   /** Click the "+" button to create a new window (per page.tsx wiring, this also switches to it). */
   async createWindow(): Promise<void> {
-    await this.page.getByRole('button', { name: 'New window' }).click();
+    await this.page.getByRole('button', { name: 'New workspace' }).click();
   }
 
   /** All rendered pane leaves in the currently-viewed window (see PaneSplitRenderer.tsx's `pane-leaf-<id>` testid). */
@@ -113,6 +113,9 @@ export class WindowTabStripPage {
    */
   async splitFirstPaneVertically(): Promise<void> {
     const before = await this.paneLeaves.count();
+    // A pointer left over the tab strip opens the hover preview, which covers the first pane's header.
+    await this.page.mouse.move(700, 400);
+    await expect(this.page.getByTestId('window-hover-preview')).toBeHidden();
     await this.page.getByTestId('pane-split-vertical-btn').first().click();
     await expect(this.paneLeaves).toHaveCount(before + 1);
   }

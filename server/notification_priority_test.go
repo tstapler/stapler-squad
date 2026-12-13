@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -34,6 +35,17 @@ func TestNotificationPushGateClassification_ForkPressureAndTmuxRecovered(t *test
 		assert.Equal(t, int32(sessionv1.NotificationPriority_NOTIFICATION_PRIORITY_LOW), event.NotificationPriority,
 			"urgent=false, important=false — recovery already happened, no operator action needed")
 	})
+}
+
+func TestPublishForkPressureNotification_ShouldStaySilent_OnlyOnTheE2EServer(t *testing.T) {
+	t.Parallel()
+	event, _ := buildForkPressureNotification(tmux.ForkPressureCritical, tmux.ForkPressureStats{})
+	for instance, want := range map[string]int{"": 1, "e2e-local2": 1, "e2e-local": 0} {
+		var published []*events.Event
+		getenv := func(key string) string { return map[string]string{"STAPLER_SQUAD_INSTANCE": instance}[key] }
+		publishForkPressureNotification(func(ev *events.Event) { published = append(published, ev) }, getenv, event)
+		assert.Len(t, published, want, "instance=%q", instance)
+	}
 }
 
 // TestBuildForkPressureNotification_StableIDAndType is the regression test for

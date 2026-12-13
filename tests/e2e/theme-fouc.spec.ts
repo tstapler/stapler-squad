@@ -10,14 +10,14 @@ import { AppShellPage } from './pages/AppShellPage';
 import { baseUrl } from './helpers/base-url';
 
 const BASE_URL = baseUrl();
-const THEMES = ['matrix', 'cyberpunk77', 'wh40k', 'clean', 'light', 'dark'] as const;
-const DARK_THEMES = ['matrix', 'cyberpunk77', 'wh40k', 'dark'] as const;
+const THEMES = ['matrix', 'cyberpunk77', 'grimdark', 'clean', 'light', 'dark'] as const;
+const DARK_THEMES = ['matrix', 'cyberpunk77', 'grimdark', 'dark'] as const;
 const FONT_VARS = ['--font-jetbrains-mono', '--font-rajdhani', '--font-cinzel', '--font-inter'];
 
 interface FirstPaintFacts {
   classes: string[];
   style: string;
-  /** Resolved theme tokens (every custom property declared in the stylesheets), joined. */
+  /** Resolved theme tokens (custom properties declared by the class rules that match <html>), joined. */
   tokens: string;
 }
 
@@ -36,7 +36,11 @@ async function loadWithStorage(page: Page, storage: Record<string, string>): Pro
         for (const sheet of Array.from(document.styleSheets)) {
           try {
             for (const rule of Array.from(sheet.cssRules)) {
-              for (const name of Array.from((rule as CSSStyleRule).style ?? [])) if (name.startsWith('--')) names.add(name);
+              // Theme class rules only: `:root` also declares layout variables (--bottom-nav-height) that
+              // React overwrites after mount, which may or may not have happened by this frame.
+              const { selectorText, style: declared } = rule as CSSStyleRule;
+              if (!selectorText?.startsWith('.') || !html.matches(selectorText)) continue;
+              for (const name of Array.from(declared)) if (name.startsWith('--')) names.add(name);
             }
           } catch {
             // cross-origin sheet
@@ -73,16 +77,31 @@ test.describe('theme FOUC prevention', () => {
     }
     // <body>'s own background is theme-independent (globals.css --background), so the
     // first-frame check reads the theme tokens instead: a late theme would still show clean's.
+    expect(clean.tokens.replaceAll('|', ''), 'theme tokens were read').not.toBe('');
     for (const theme of DARK_THEMES) {
       expect(byTheme.get(theme)!.tokens, `${theme} first-frame theme tokens`).not.toBe(clean.tokens);
     }
+  });
+
+  test('a legacy stored theme id resolves to Grimdark before first paint', async ({ browser }) => {
+    const contextFor = async (stored: string) => {
+      const context = await browser.newContext();
+      const facts = await loadWithStorage(await context.newPage(), { 'stapler-theme': stored });
+      await context.close();
+      return facts;
+    };
+    const grimdark = await contextFor('grimdark');
+    const legacy = await contextFor('wh40k');
+    expect(grimdark.tokens.replaceAll('|', ''), 'theme tokens were read').not.toBe('');
+    expect(legacy.classes.join(' ')).toBe(grimdark.classes.join(' '));
+    expect(legacy.tokens).toBe(grimdark.tokens);
   });
 
   test('a custom: theme applies its class and CSS variables before first paint', async ({ page }) => {
     const custom = { id: 'custom:e2e', cls: 'e2e-custom-theme', props: { '--e2e-probe': '42px' } };
     const facts = await loadWithStorage(page, {
       'stapler-theme': 'custom:e2e',
-      'stapler-theme-custom': JSON.stringify(custom),
+      'stapler-theme-custom-v2': JSON.stringify(custom),
     });
     expect(facts.classes).toContain('e2e-custom-theme');
     expect(facts.style).toContain('--e2e-probe');

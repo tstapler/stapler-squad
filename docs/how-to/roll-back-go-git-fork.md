@@ -13,6 +13,20 @@ A fork tag misbehaves (build break, test failure, or a runtime regression traced
 > The fork fixes this from `v5.19.3-ssq.2`; rolling back below that tag (or to stock) reintroduces
 > `core.repositoryformatversion does not support extension: worktreeconfig`.
 
+> **Note:** from `v5.19.3-ssq.4` (the tag in `go.mod`) the fork applies git's rename-limit product rule
+> (`too_many_rename_candidates`) to `object.DiffTreeOptions.RenameLimit`, pairs executable and regular files, and
+> caches similarity indexes (a 1000-file move-and-edit diff drops from over 30 s to about 0.4 s; rolling back brings
+> the slowness back); stock go-git skips content-rename detection when
+> `max(added, deleted) > limit`. Rolling back below `ssq.4` still builds (squad passes the limit as a plain
+> number and defines no new fork symbol) but stops matching `git diff -M` near the limit, so
+> `TestFileStatsBetween_ShouldMatchGitCLI_AroundRenameLimit` in `session/git` fails for the `1 add x 8 deletes` case.
+> Treat that failure as the expected signal, not a reason to loosen the test.
+
+> **Note:** from `v5.19.3-ssq.7` the fork overwrites loose ref files without truncating them first. Rolling
+> back below it lets a reader catch a ref mid-write as `reference not found`, and
+> `TestNativeRefWrite_BareSetReference_NeverShowsAShortRef` in `session/git/native` fails; that is the
+> expected signal. Never adopt `v5.19.3-ssq.6`: ref listings under it can omit refs being written.
+
 ## Steps
 
 1. Delete this line from `go.mod`:

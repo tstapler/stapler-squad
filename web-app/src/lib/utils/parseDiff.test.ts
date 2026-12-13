@@ -89,3 +89,36 @@ Binary files a/image.png and b/image.png differ
     expect(marks.size).toBe(1);
   });
 });
+
+describe("parseDiff file metadata", () => {
+  it("parseDiff_should_detectAddedDeletedRenamedAndBinary", () => {
+    const [added, deleted, renamed, binary] = parseDiff(
+      [
+        "diff --git a/n.ts b/n.ts", "new file mode 100644", "--- /dev/null", "+++ b/n.ts", "@@ -0,0 +1 @@", "+x",
+        "diff --git a/d.ts b/d.ts", "deleted file mode 100644", "--- a/d.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-y",
+        "diff --git a/o.ts b/p.ts", "similarity index 90%", "rename from o.ts", "rename to p.ts",
+        "diff --git a/i.png b/i.png", "index 1..2 100644", "Binary files a/i.png and b/i.png differ", "",
+      ].join("\n"),
+    );
+    expect(added).toMatchObject({ filename: "n.ts", status: "added", additions: 1 });
+    expect(deleted).toMatchObject({ filename: "d.ts", status: "deleted", deletions: 1 });
+    expect(renamed).toMatchObject({ filename: "p.ts", oldFilename: "o.ts", status: "renamed", similarity: 90 });
+    expect(binary).toMatchObject({ filename: "i.png", binary: true });
+  });
+
+  it("parseDiff_should_keepTheWholePath_When_ABinaryPathContainsSpaceBSlash", () => {
+    const [f] = parseDiff(["diff --git a/x b/y.png b/x b/y.png", "index 1..2 100644", "Binary files a/x b/y.png and b/x b/y.png differ", ""].join("\n"));
+    expect(f.filename).toBe("x b/y.png");
+    expect(f.oldFilename).toBeUndefined();
+  });
+
+  it("parseDiff_should_acceptHunkHeadersWithOmittedCounts", () => {
+    const [f] = parseDiff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -4 +4 @@\n-a\n+b\n");
+    expect(f.changes[0]).toMatchObject({ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1 });
+  });
+
+  it("parseDiff_should_keepAddedLinesThatLookLikeFileHeaders", () => {
+    const [f] = parseDiff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n x\n+++counter\n");
+    expect(f.additions).toBe(1);
+  });
+});

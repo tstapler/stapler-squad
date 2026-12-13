@@ -205,3 +205,9 @@ jest.mock("@/lib/hooks/useBacklogStages", () => ({
 // Interaction-safety windows (settled layout, commit delay) would swallow or defer clicks made
 // right after render. Suites that exercise them restore the real values with setTimingForTests().
 require("./src/lib/hooks/interactionTiming").setTimingForTests({ settleMs: 0, commitDelayMs: 0 });
+
+// findBy*/waitFor default to 1s, which a loaded CI runner exceeds before a mocked
+// promise or lazy route settles. Guarded: some suites run without a DOM.
+if (typeof document !== "undefined") {
+  require("@testing-library/react").configure({ asyncUtilTimeout: 5000 });
+}

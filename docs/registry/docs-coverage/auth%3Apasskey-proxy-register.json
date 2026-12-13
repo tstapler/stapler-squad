@@ -1,0 +1,5 @@
+{
+  "id": "auth:passkey-proxy-register",
+  "help": "signing-in#sign-in-with-a-passkey",
+  "website": "guides/signing-in#sign-in-with-a-passkey"
+}

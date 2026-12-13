@@ -175,3 +175,77 @@ func TestGitWorktreeDiffWithContextLines(t *testing.T) {
 	assert.Equal(t, 20, contextOf(10), "positive values are literal counts per side")
 	assert.Equal(t, 40, contextOf(-1), "negative means every unchanged line")
 }
+
+// diffHeaders maps each file of a unified diff to its metadata lines.
+func diffHeaders(diff string) map[string][]string {
+	out := map[string][]string{}
+	path := ""
+	for _, l := range strings.Split(diff, "\n") {
+		if rest, ok := strings.CutPrefix(l, "diff --git a/"); ok {
+			path, _, _ = strings.Cut(rest, " b/")
+			out[path] = nil
+			continue
+		}
+		for _, prefix := range []string{"index ", "old mode ", "new mode ", "new file mode ", "deleted file mode ", "Binary files "} {
+			if strings.HasPrefix(l, prefix) {
+				out[path] = append(out[path], l)
+			}
+		}
+	}
+	return out
+}
+
+// The "Viewed" marks in the web UI identify a file's content by the blob ids on the
+// "index" line, so Diff() must print the ids and modes git itself would.
+func TestGitWorktreeDiff_should_PrintGitsOwnHeaderLines_When_WorkingTreeDiffers(t *testing.T) {
+	t.Parallel()
+	repoDir := setupTestRepo(t)
+	wt, _, err := NewGitWorktree(repoDir, "test-diff-blob-ids")
+	require.NoError(t, err)
+	require.NoError(t, wt.Setup())
+	defer func() { _ = wt.Cleanup() }()
+	dir := wt.GetWorktreePath()
+
+	write := func(name, content string, mode os.FileMode) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), mode))
+		require.NoError(t, os.Chmod(filepath.Join(dir, name), mode))
+	}
+	write("funcs.go", "func a() {\n}\n\nfunc b() {\n}\n", 0o644)
+	write("blob.bin", "\x00one", 0o644)
+	write("mode.sh", "echo\n", 0o644)
+	write("both.sh", "echo\n", 0o644)
+	write("gone.txt", "bye\n", 0o644)
+	require.NoError(t, os.Symlink("funcs.go", filepath.Join(dir, "link")))
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-m", "base", "--no-gpg-sign")
+	wt.baseCommitSHA = strings.TrimSpace(runGit(t, dir, "rev-parse", "HEAD"))
+
+	write("funcs.go", "func a() {\n\tx()\n}\n\nfunc b() {\n}\n", 0o644)
+	write("blob.bin", "\x00two", 0o644)
+	write("fresh.bin", "\x00new", 0o644)
+	write("fresh.sh", "echo new\n", 0o755)
+	write("mode.sh", "echo\n", 0o755)
+	write("both.sh", "echo changed\n", 0o755)
+	require.NoError(t, os.Remove(filepath.Join(dir, "gone.txt")))
+	require.NoError(t, os.Remove(filepath.Join(dir, "link")))
+	require.NoError(t, os.Symlink("blob.bin", filepath.Join(dir, "link")))
+
+	stats := wt.Diff()
+	require.NoError(t, stats.Error)
+	t.Log("\n" + stats.Content)
+	runGit(t, dir, "add", "-A") // the oracle: git's own view of the same tree
+	want := runGit(t, dir, "diff", "--cached", "--no-renames", "--full-index", "--no-color", wt.baseCommitSHA)
+	assert.Equal(t, diffHeaders(want), diffHeaders(stats.Content))
+
+	// The same added text in another function is a different file.
+	write("funcs.go", "func a() {\n}\n\nfunc b() {\n\tx()\n}\n", 0o644)
+	moved := wt.Diff()
+	require.NoError(t, moved.Error)
+	assert.NotEqual(t, diffHeaders(stats.Content)["funcs.go"], diffHeaders(moved.Content)["funcs.go"])
+	// So is a regenerated untracked binary.
+	write("fresh.bin", "\x00newer", 0o644)
+	regenerated := wt.Diff()
+	require.NoError(t, regenerated.Error)
+	assert.NotEqual(t, diffHeaders(moved.Content)["fresh.bin"], diffHeaders(regenerated.Content)["fresh.bin"])
+	t.Log("\n" + regenerated.Content) // source of the server-shaped fixtures in the web viewer tests
+}

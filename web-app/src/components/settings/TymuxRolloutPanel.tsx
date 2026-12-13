@@ -49,6 +49,8 @@ export function TymuxRolloutPanel() {
   const [sessionNames, setSessionNames] = useState<string[]>([]);
   const [newOverrideName, setNewOverrideName] = useState("");
   const [busy, setBusy] = useState(false);
+  // Optimistic until the first status arrives, to avoid a warning flash on load.
+  const [binaryAvailable, setBinaryAvailable] = useState(true);
   const [migrateTitle, setMigrateTitle] = useState("");
   const [migrateStatus, setMigrateStatus] = useState<string | null>(null);
   const [daemon, setDaemon] = useState<TymuxdVersionInfo | undefined>(undefined);
@@ -59,11 +61,13 @@ export function TymuxRolloutPanel() {
     sessionOverrides: SessionOverride[];
     globalOverride?: boolean;
     daemon?: TymuxdVersionInfo;
+    binaryAvailable: boolean;
   }) => {
     const ts = status.rollbackRehearsalCompletedAt;
     setRehearsalCompletedAt(ts ? timestampDate(ts) : null);
     setOverrides(status.sessionOverrides);
     setGlobalOverride(status.globalOverride);
+    setBinaryAvailable(status.binaryAvailable);
     // Only Get/Replace carry daemon info; keep the last known value otherwise.
     if (status.daemon) setDaemon(status.daemon);
   }, []);
@@ -204,6 +208,14 @@ export function TymuxRolloutPanel() {
         immediately for any session created from this point on — no restart required.
       </p>
 
+      {!binaryAvailable && (
+        <p className={styles.errorMessage} role="alert" data-testid="tymux-binary-unavailable-warning">
+          <strong>tymuxd binary not found.</strong> Install tymuxd (or build with{" "}
+          <code>-tags embed_tymux</code>) before enabling tymux. The enable options below
+          are disabled until it is available.
+        </p>
+      )}
+
       <RolloutStatusSection
         testIdPrefix="tymux"
         subjectLabel="tymux"
@@ -212,6 +224,7 @@ export function TymuxRolloutPanel() {
         globalOverride={globalOverride}
         onSetGlobalOverride={setGlobalOverrideValue}
         busy={busy}
+        enableDisabled={!binaryAvailable}
         rehearsalCompletedAt={rehearsalCompletedAt}
         onCompleteRehearsal={completeRehearsal}
         overrides={overrides.map((o) => ({ sessionName: o.sessionName, forced: o.forceTymux }))}
@@ -244,7 +257,7 @@ export function TymuxRolloutPanel() {
         </datalist>
         <button
           className={styles.actionButton}
-          disabled={busy || !newOverrideName.trim()}
+          disabled={busy || !newOverrideName.trim() || !binaryAvailable}
           onClick={addOverride}
           data-testid="tymux-add-override"
         >

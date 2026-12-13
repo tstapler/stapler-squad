@@ -9,10 +9,13 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
-	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/unfinished"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // ---------------------------------------------------------------------------
@@ -23,7 +26,7 @@ import (
 // CodeInvalidArgument without touching storage.
 func TestRestartSession_EmptyID(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -41,7 +44,7 @@ func TestRestartSession_EmptyID(t *testing.T) {
 // returns CodeNotFound.
 func TestRestartSession_SessionNotFound(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -63,7 +66,7 @@ func TestRestartSession_SessionNotFound(t *testing.T) {
 // CodeInvalidArgument.
 func TestClearConversationState_EmptyID(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -81,7 +84,7 @@ func TestClearConversationState_EmptyID(t *testing.T) {
 // returns CodeNotFound.
 func TestClearConversationState_SessionNotFound(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -103,16 +106,16 @@ func TestClearConversationState_Success(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &session.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "clear-test-session",
 		Path:      "/tmp/test",
-		Status:    session.Paused,
+		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
-	addInstanceToPoller(fix.poller, inst)
+	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	resp, err := fix.svc.ClearConversationState(context.Background(), connect.NewRequest(&sessionv1.ClearConversationStateRequest{
 		Id: inst.Title,
@@ -129,7 +132,7 @@ func TestClearConversationState_Success(t *testing.T) {
 // CodeInvalidArgument.
 func TestListBranches_EmptyPath(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -147,7 +150,7 @@ func TestListBranches_EmptyPath(t *testing.T) {
 // home directory is rejected with CodeInvalidArgument.
 func TestListBranches_PathOutsideHome(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -166,7 +169,7 @@ func TestListBranches_PathOutsideHome(t *testing.T) {
 // (but is within the home tree) returns CodeInvalidArgument.
 func TestListBranches_NonExistentPath(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -192,7 +195,7 @@ func TestListBranches_NonExistentPath(t *testing.T) {
 // CodeInvalidArgument.
 func TestGetTerminalSnapshot_EmptyID(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -210,7 +213,7 @@ func TestGetTerminalSnapshot_EmptyID(t *testing.T) {
 // id returns CodeNotFound (both poller and externalDiscovery are nil).
 func TestGetTerminalSnapshot_SessionNotFound(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -222,164 +225,4 @@ func TestGetTerminalSnapshot_SessionNotFound(t *testing.T) {
 	var connectErr *connect.Error
 	require.ErrorAs(t, err, &connectErr)
 	assert.Equal(t, connect.CodeNotFound, connectErr.Code())
-}
-
-// ---------------------------------------------------------------------------
-// GetWorktreeDiff (UnfinishedWorkService)
-// ---------------------------------------------------------------------------
-
-// newMinimalUnfinishedWorkService constructs an UnfinishedWorkService with a
-// real (but empty) Scanner backed by a temp-dir StateStore. No background
-// scan goroutines are started, so it is safe to use in unit tests.
-func newMinimalUnfinishedWorkService(t *testing.T) *UnfinishedWorkService {
-	t.Helper()
-	tmpDir := t.TempDir()
-	stateStore, err := unfinished.NewStateStore(tmpDir + "/state.json")
-	require.NoError(t, err)
-	bus := events.NewEventBus(16)
-	scanner := unfinished.NewScanner(bus, stateStore)
-	return NewUnfinishedWorkService(scanner, stateStore, bus, nil, nil)
-}
-
-// TestGetWorktreeDiff_EmptyRepoPath verifies that missing repo_path or branch
-// yields CodeNotFound (the scanner returns !ok, which the handler maps to
-// CodeNotFound — the handler has no explicit empty-field validation).
-func TestGetWorktreeDiff_EmptyRepoPath(t *testing.T) {
-	t.Parallel()
-	svc := newMinimalUnfinishedWorkService(t)
-
-	_, err := svc.GetWorktreeDiff(context.Background(), connect.NewRequest(&sessionv1.GetWorktreeDiffRequest{
-		RepoPath: "",
-		Branch:   "",
-	}))
-	require.Error(t, err)
-	var connectErr *connect.Error
-	require.ErrorAs(t, err, &connectErr)
-	assert.Equal(t, connect.CodeNotFound, connectErr.Code())
-}
-
-// TestGetWorktreeDiff_SessionNotFound verifies that a repo+branch pair that
-// has not been scanned returns CodeNotFound.
-func TestGetWorktreeDiff_SessionNotFound(t *testing.T) {
-	t.Parallel()
-	svc := newMinimalUnfinishedWorkService(t)
-
-	_, err := svc.GetWorktreeDiff(context.Background(), connect.NewRequest(&sessionv1.GetWorktreeDiffRequest{
-		RepoPath: "/nonexistent/repo",
-		Branch:   "main",
-	}))
-	require.Error(t, err)
-	var connectErr *connect.Error
-	require.ErrorAs(t, err, &connectErr)
-	assert.Equal(t, connect.CodeNotFound, connectErr.Code())
-}
-
-// ---------------------------------------------------------------------------
-// expandLocalTildePath / rejectRemoteTildePath
-// ---------------------------------------------------------------------------
-
-func TestExpandTildePath(t *testing.T) {
-	t.Parallel()
-	home, err := os.UserHomeDir()
-	require.NoError(t, err, "os.UserHomeDir() must succeed for tilde expansion tests")
-
-	cases := []struct {
-		name  string
-		input string
-		check func(t *testing.T, got string)
-	}{
-		{
-			name:  "bare tilde expands to home dir",
-			input: "~",
-			check: func(t *testing.T, got string) {
-				assert.Equal(t, home, got)
-			},
-		},
-		{
-			name:  "tilde-slash prefix expands to path under home",
-			input: "~/foo/bar",
-			check: func(t *testing.T, got string) {
-				assert.Equal(t, home+"/foo/bar", got)
-			},
-		},
-		{
-			name:  "absolute path returned unchanged",
-			input: "/absolute/path",
-			check: func(t *testing.T, got string) {
-				assert.Equal(t, "/absolute/path", got)
-			},
-		},
-		{
-			name:  "relative path returned unchanged",
-			input: "relative/path",
-			check: func(t *testing.T, got string) {
-				assert.Equal(t, "relative/path", got)
-			},
-		},
-		{
-			name:  "empty string returned unchanged",
-			input: "",
-			check: func(t *testing.T, got string) {
-				assert.Equal(t, "", got)
-			},
-		},
-		{
-			name:  "tilde-slash with path traversal is rejected and returned unchanged",
-			input: "~/../../etc/passwd",
-			check: func(t *testing.T, got string) {
-				// Path traversal escaping the home directory must be rejected:
-				// expandLocalTildePath returns the original input string unmodified.
-				assert.Equal(t, "~/../../etc/passwd", got, "path traversal must return original input")
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := expandLocalTildePath(tc.input)
-			require.NoError(t, err)
-			tc.check(t, got)
-		})
-	}
-}
-
-// TestExpandTildePath_RemoteRejectsTilde proves the pre-ship review fix: a
-// `~`-prefixed path must be rejected for a remote-targeted session rather than
-// silently expanded against this server process's own local home directory
-// (which names a location on the wrong host entirely).
-func TestExpandTildePath_RemoteRejectsTilde(t *testing.T) {
-	t.Parallel()
-	for _, input := range []string{"~", "~/foo/bar"} {
-		_, err := rejectRemoteTildePath(input)
-		require.Error(t, err, "rejectRemoteTildePath(%q) must reject tilde expansion", input)
-	}
-	// An absolute path is unaffected.
-	got, err := rejectRemoteTildePath("/absolute/path")
-	require.NoError(t, err)
-	assert.Equal(t, "/absolute/path", got)
-}
-
-// TestExpandTildePath_AliasPathCallSite documents the tilde expansion that
-// occurs at CreateSession for alias configs that contain tilde-prefixed
-// paths. This test ensures that if the call site is accidentally removed,
-// this scenario will fail explicitly.
-func TestExpandTildePath_AliasPathCallSite(t *testing.T) {
-	t.Parallel()
-	home, err := os.UserHomeDir()
-	require.NoError(t, err)
-
-	// Simulate CreateSession's resolveSessionDefaults alias-path pattern:
-	//   if resolvedPath == "" && resolved.Path != "" {
-	//       resolvedPath, err = expandLocalTildePath(resolved.Path) // or rejectRemoteTildePath, if remote
-	//   }
-	aliasPath := "~/projects/myrepo"
-	var resolvedPath string
-	if resolvedPath == "" && aliasPath != "" {
-		expanded, expandErr := expandLocalTildePath(aliasPath)
-		require.NoError(t, expandErr)
-		resolvedPath = expanded
-	}
-	assert.Equal(t, home+"/projects/myrepo", resolvedPath,
-		"alias path with tilde prefix must be expanded when resolvedPath is initially empty")
 }

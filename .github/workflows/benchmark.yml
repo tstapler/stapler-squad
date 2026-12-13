@@ -54,15 +54,14 @@ jobs:
       contents: read
       pull-requests: write # Post PR comments on regression alerts
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: ./.github/actions/setup-go-cached
         with:
           go-version-file: 'go.mod'
-          cache: true
 
       - name: Install buf
         run: |
@@ -89,13 +88,13 @@ jobs:
             -benchmem \
             -count=8 \
             -timeout=10m \
-            ./server/events ./server/terminal ./session/scrollback \
+            ./pkg/events ./server/terminal ./session/scrollback ./session/ptyio \
             ./session ./session/detection/ratelimit ./session/tmux \
-            ./session/unfinished ./session/queue ./session/tokens ./session/git | tee tier1-bench.txt
+            ./session/unfinished ./session/unfinished/internal/commitwalk ./session/queue ./session/tokens ./session/git ./session/git/native | tee tier1-bench.txt
 
       - name: Restore benchmark baseline (PR only)
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: benchmarks/go/tier1-baseline.txt
           key: bench-tier1-
@@ -110,7 +109,7 @@ jobs:
       - name: Compare against baseline (PR only)
         if: github.event_name == 'pull_request'
         continue-on-error: true
-        uses: tstapler/benchdiff@3921c948d6d9cbc538a62d3808d979c06cc13a94 # v0.1.0
+        uses: tstapler/benchdiff@51fb90dd2a167281f7cef393701006fcda135d23 # v0.2.0
         with:
           head: tier1-bench.txt
           base: ${{ hashFiles('benchmarks/go/tier1-baseline.txt') != '' && 'benchmarks/go/tier1-baseline.txt' || '' }}
@@ -127,7 +126,7 @@ jobs:
 
       - name: Persist baseline to cache (push to main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: benchmarks/go/tier1-baseline.txt
           key: bench-tier1-${{ github.run_id }}
@@ -141,29 +140,62 @@ jobs:
   go-tier2:
     name: Go Benchmarks (Tier 2 - Extended)
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
     # Only run on push to main, not on PRs (too slow for per-PR checks)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: ./.github/actions/setup-go-cached
         with:
           go-version-file: 'go.mod'
-          cache: true
+
+      - name: Install buf
+        run: |
+          curl -sSL "https://github.com/bufbuild/buf/releases/download/v1.41.0/buf-Linux-x86_64" \
+            -o /usr/local/bin/buf && chmod +x /usr/local/bin/buf
+
+      - name: Generate protobuf code
+        run: buf generate proto --template buf.gen.go-only.yaml
+
+      - name: Generate ent ORM code
+        run: go run -mod=mod entgo.io/ent/cmd/ent generate --feature sql/upsert ./session/ent/schema
+
+      - name: Create placeholder web UI dist
+        # server/web/embed.go does `//go:embed all:dist`; this job builds no web UI,
+        # and without the directory the root and server/* packages fail at setup.
+        run: mkdir -p server/web/dist && touch server/web/dist/.gitkeep
 
       - name: Run full benchmark suite
         run: |
+          set -o pipefail
           go test \
             -bench=. \
+            -skip='^BenchmarkGogitstoreSoakUnderSustainedLoad$' \
             -run='^$' \
             -benchmem \
-            -count=8 \
-            -timeout=30m \
+            -count=3 \
+            -timeout=25m \
             ./... | tee tier2-bench.txt
+
+      # The soak is a pass/fail stress test, not a measurement: run it only when what it stresses
+      # changes. The ref read/write race itself is covered by tests in tstapler/go-git.
+      - name: Run gogitstore soak (when gogitstore or go-git changed)
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if git fetch --quiet --depth=1 origin "$BEFORE" &&
+            git diff --quiet "$BEFORE" HEAD -- session/unfinished/gogitstore internal/dirwatch &&
+            ! git diff "$BEFORE" HEAD -- go.mod | grep -q '^[+-][^+-].*go-git'; then
+            echo "gogitstore, dirwatch and go-git unchanged since $BEFORE; skipping the soak"
+            exit 0
+          fi
+          go test -bench='^BenchmarkGogitstoreSoakUnderSustainedLoad$' -benchtime=1x -run='^$' -v -timeout=5m \
+            ./session/unfinished/gogitstore
 
       - name: Save benchmark baseline
         run: |
@@ -171,7 +203,7 @@ jobs:
           cp tier2-bench.txt benchmarks/go/tier2-baseline.txt
 
       - name: Persist baseline to cache
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: benchmarks/go/tier2-baseline.txt
           key: bench-tier2-${{ github.run_id }}
@@ -187,10 +219,10 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-    # .size-limit.json's 6,349,052B cap (Story 5.9) is calibrated against the
-    # minified Bun build (build.ts's default).
+    # .size-limit.json mirrors budgets.json's totalJsBytes tripwire (8,000,000 B), measured on the
+    # minified Bun build (build.ts's default). The per-PR growth gate lives in build.yml's web-checks.
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
@@ -198,7 +230,7 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
 
@@ -227,14 +259,14 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   frontend-throughput:
     name: Frontend Terminal Throughput
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: frontend-bundle
     permissions:
       contents: read
       pull-requests: write # Post PR comments on regression alerts
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
@@ -242,7 +274,7 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
 
@@ -281,6 +313,10 @@ jobs:
         run: cd web-app && bun run build
 
       - name: Run terminal throughput benchmark
+        env:
+          # The dev server's HMR client injects a <bun-hmr> overlay that
+          # intercepts the start-test click and hangs the run until timeout.
+          WEB_DEV_HMR: '0'
         run: |
           set -o pipefail
           cd web-app && npx playwright test tests/e2e/benchmarks/terminal-throughput.spec.ts --reporter=json 2>&1 | tee /tmp/throughput-raw.txt
@@ -295,7 +331,7 @@ jobs:
 
       - name: Restore benchmark baseline (PR only)
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: benchmarks/frontend/throughput-baseline.json
           key: bench-frontend-throughput-
@@ -309,7 +345,7 @@ jobs:
       - name: Compare against baseline (PR only)
         if: github.event_name == 'pull_request'
         continue-on-error: true
-        uses: tstapler/benchdiff@3921c948d6d9cbc538a62d3808d979c06cc13a94 # v0.1.0
+        uses: tstapler/benchdiff@51fb90dd2a167281f7cef393701006fcda135d23 # v0.2.0
         with:
           head: web-app/benchmark-results.json
           base: ${{ hashFiles('benchmarks/frontend/throughput-baseline.json') != '' && 'benchmarks/frontend/throughput-baseline.json' || '' }}
@@ -326,7 +362,7 @@ jobs:
 
       - name: Persist baseline to cache (push to main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: benchmarks/frontend/throughput-baseline.json
           key: bench-frontend-throughput-${{ github.run_id }}
@@ -339,28 +375,27 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   e2e-latency:
     name: E2E RPC Latency
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     needs: frontend-bundle
     permissions:
       contents: read
       pull-requests: write # Post PR comments on regression alerts
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: ./.github/actions/setup-go-cached
         with:
           go-version-file: 'go.mod'
-          cache: true
 
       - name: Set up Bun
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
 
@@ -429,7 +464,7 @@ jobs:
 
       - name: Restore benchmark baseline (PR only)
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: benchmarks/e2e/latency-baseline.json
           key: bench-e2e-latency-
@@ -472,7 +507,7 @@ jobs:
       - name: Post PR comment
         if: github.event_name == 'pull_request'
         continue-on-error: true # advisory comment; never fail the job if posting is denied
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           HAS_REGRESSION: ${{ steps.compare.outputs.has_regression }}
         with:
@@ -523,7 +558,7 @@ jobs:
 
       - name: Persist baseline to cache (push to main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: benchmarks/e2e/latency-baseline.json
           key: bench-e2e-latency-${{ github.run_id }}
@@ -543,7 +578,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   e2e-perf:
     name: E2E Perf Budget
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: frontend-bundle
     permissions:
@@ -553,21 +588,20 @@ jobs:
       PERF_BUDGET_BLOCKING: '0'
       PERF_RUNS: '3'
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: ./.github/actions/setup-go-cached
         with:
           go-version-file: 'go.mod'
-          cache: true
 
       - name: Set up Bun
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
 
@@ -629,7 +663,7 @@ jobs:
 
       - name: Upload perf results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-results
           path: tests/e2e/test-results/perf-results.json
@@ -637,7 +671,7 @@ jobs:
           retention-days: 30
 
       - name: Restore perf baseline
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: benchmarks/e2e/perf-baseline.json
           key: bench-e2e-perf-
@@ -659,7 +693,7 @@ jobs:
       - name: Post PR comment
         if: always() && github.event_name == 'pull_request'
         continue-on-error: true # advisory comment; never fail the job if posting is denied
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const fs = require('fs');
@@ -696,7 +730,7 @@ jobs:
 
       - name: Persist perf baseline to cache (push to main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('tests/e2e/test-results/perf-results.json') != ''
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: benchmarks/e2e/perf-baseline.json
           key: bench-e2e-perf-${{ github.run_id }}

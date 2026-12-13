@@ -3,6 +3,8 @@ package sshremote
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -15,7 +17,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/tstapler/stapler-squad/config"
-	"github.com/tstapler/stapler-squad/session/tmux"
+	"github.com/tstapler/stapler-squad/session/sshtransport"
 )
 
 // knownHostsFileName is the file KnownHostsStore reads/writes under the
@@ -26,20 +28,20 @@ import (
 // project_plans/ssh-remote-workspaces/implementation/plan.md.
 const knownHostsFileName = "ssh_known_hosts"
 
-// ErrUnknownHostKey is re-exported from session/tmux so callers of Verify
+// ErrUnknownHostKey is re-exported from session/sshtransport so callers of Verify
 // (and RemoteService, which maps it to a structured RPC response) only ever
 // need to errors.As against one type, whether the error came from this
-// store's Verify directly or, transitively, from a *tmux.SSHRunner dialed
+// store's Verify directly or, transitively, from a *sshtransport.SSHRunner dialed
 // with HostKeyCallback(). There's no import-cycle risk re-using it: tmux
 // never imports sshremote (Phase 3's wiring layer, not yet written, is
 // expected to import both from a third package rather than have tmux depend
 // on this one -- see NewSSHRunner's doc comment).
-type ErrUnknownHostKey = tmux.ErrUnknownHostKey
+type ErrUnknownHostKey = sshtransport.ErrUnknownHostKey
 
-// HostKeyFingerprint is re-exported from session/tmux for the same reason:
+// HostKeyFingerprint is re-exported from session/sshtransport for the same reason:
 // one fingerprint-computation implementation (ssh.FingerprintSHA256, OpenSSH's
 // default "SHA256:..." display format), not two that could drift.
-var HostKeyFingerprint = tmux.HostKeyFingerprint
+var HostKeyFingerprint = sshtransport.HostKeyFingerprint
 
 // ErrHostKeyMismatch is returned by Verify when host was previously trusted
 // under a DIFFERENT key than the one presented now -- knownhosts' own
@@ -86,6 +88,10 @@ type KnownHostsStoreOption func(*KnownHostsStore)
 func withKnownHostsPath(path string) KnownHostsStoreOption {
 	return func(s *KnownHostsStore) { s.path = path }
 }
+
+// WithKnownHostsPath is withKnownHostsPath for tests in other packages that need a parallel-safe
+// store on a temp file instead of the process-wide config directory.
+func WithKnownHostsPath(path string) KnownHostsStoreOption { return withKnownHostsPath(path) }
 
 // NewKnownHostsStore constructs a KnownHostsStore backed by
 // "<config dir>/ssh_known_hosts", where config dir is resolved via
@@ -179,11 +185,11 @@ func (s *KnownHostsStore) checkHostKey(host string, key ssh.PublicKey) error {
 //
 // Verify uses this internally to decide between ErrUnknownHostKey and
 // ErrHostKeyMismatch. It's exported so callers on the HostKeyCallback()/
-// tmux.SSHRunner dial path -- which, by HostKeyCallback's own design,
+// sshtransport.SSHRunner dial path -- which, by HostKeyCallback's own design,
 // surfaces the raw *knownhosts.KeyError rather than ErrHostKeyMismatch, see
 // its doc comment -- can classify a dial failure identically, without a
 // second, independently-maintained copy of this check. (A prior version of
-// server/services/remote_service.go had exactly that second copy, checking
+// server/services/remote/remote_service.go had exactly that second copy, checking
 // for *ErrHostKeyMismatch on an error that could only ever be the raw
 // *knownhosts.KeyError -- always false, so the MITM-specific error message
 // was dead code. This helper exists so there is exactly one place that
@@ -227,9 +233,9 @@ func (s *KnownHostsStore) Verify(host string, key ssh.PublicKey) error {
 
 // HostKeyCallback returns an ssh.HostKeyCallback suitable for
 // ssh.ClientConfig.HostKeyCallback (and, in particular, for
-// tmux.NewSSHRunner's config argument). It returns the RAW knownhosts error
+// sshtransport.NewSSHRunner's config argument). It returns the RAW knownhosts error
 // on failure -- deliberately NOT pre-translated into ErrUnknownHostKey/
-// ErrHostKeyMismatch -- so tmux.NewSSHRunner's own wrapHostKeyCallback (which
+// ErrHostKeyMismatch -- so sshtransport.NewSSHRunner's own wrapHostKeyCallback (which
 // every SSHRunner already wraps its configured callback in) is the single
 // place that performs that translation for the real-dial path, exactly
 // mirroring what Verify does for the direct-call path above.
@@ -286,6 +292,51 @@ func (s *KnownHostsStore) IsHostTrusted(host string) (bool, error) {
 // (an old, now-revoked key would otherwise keep verifying successfully
 // forever).
 func (s *KnownHostsStore) Trust(host string, key ssh.PublicKey) error {
+	return s.trust(host, key, "")
+}
+
+// bindingTag prefixes the comment that records which identity a trusted key vouched for.
+const bindingTag = "ssq-binding="
+
+// TrustBound is Trust plus a binding (a digest of what the remote connects to), stored with the key
+// so EnforceBinding can tell later that the remote's identity changed.
+func (s *KnownHostsStore) TrustBound(host string, key ssh.PublicKey, binding string) error {
+	return s.trust(host, key, binding)
+}
+
+// EnforceBinding keeps host's trusted key only if it was recorded for binding; a key recorded for
+// another binding, or with none, is forgotten. It reports whether a key for binding remains.
+func (s *KnownHostsStore) EnforceBinding(host, binding string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	storageKey := knownhosts.Normalize(host)
+	existing, err := s.readLinesLocked()
+	if err != nil {
+		return false, fmt.Errorf("sshremote: read known_hosts: %w", err)
+	}
+	kept := make([]string, 0, len(existing))
+	found, bound := false, false
+	for _, line := range existing {
+		if !lineMatchesHost(line, storageKey) {
+			kept = append(kept, line)
+			continue
+		}
+		found = true
+		if strings.HasSuffix(strings.TrimSpace(line), " "+bindingTag+binding) {
+			bound = true
+			kept = append(kept, line)
+		}
+	}
+	if found && !bound {
+		if err := s.writeLinesLocked(kept); err != nil {
+			return false, fmt.Errorf("sshremote: write known_hosts: %w", err)
+		}
+	}
+	return bound, nil
+}
+
+func (s *KnownHostsStore) trust(host string, key ssh.PublicKey, binding string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -302,8 +353,39 @@ func (s *KnownHostsStore) Trust(host string, key ssh.PublicKey) error {
 			kept = append(kept, line)
 		}
 	}
-	kept = append(kept, knownhosts.Line([]string{host}, key))
+	line := knownhosts.Line([]string{host}, key)
+	if binding != "" {
+		line += " " + bindingTag + binding
+	}
+	kept = append(kept, line)
 
+	if err := s.writeLinesLocked(kept); err != nil {
+		return fmt.Errorf("sshremote: write known_hosts: %w", err)
+	}
+	return nil
+}
+
+// Forget removes every trusted key for host, so the next lookup reports it unknown. It is a no-op
+// for a host with no entry. Used when a remote's target or command changes: the old key no longer
+// vouches for what the remote now connects to.
+func (s *KnownHostsStore) Forget(host string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	storageKey := knownhosts.Normalize(host)
+	existing, err := s.readLinesLocked()
+	if err != nil {
+		return fmt.Errorf("sshremote: read known_hosts: %w", err)
+	}
+	kept := make([]string, 0, len(existing))
+	for _, line := range existing {
+		if !lineMatchesHost(line, storageKey) {
+			kept = append(kept, line)
+		}
+	}
+	if len(kept) == len(existing) {
+		return nil
+	}
 	if err := s.writeLinesLocked(kept); err != nil {
 		return fmt.Errorf("sshremote: write known_hosts: %w", err)
 	}
@@ -363,6 +445,31 @@ func (s *KnownHostsStore) writeLinesLocked(lines []string) error {
 		return fmt.Errorf("rename %s: %w", tmpPath, err)
 	}
 	return nil
+}
+
+// PinFingerprint returns a digest of the trusted host-key line(s) stored for host ("" when
+// none), so a connection pool can tell that the pin changed under an unchanged address.
+func (s *KnownHostsStore) PinFingerprint(host string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lines, err := s.readLinesLocked()
+	if err != nil {
+		return "unreadable"
+	}
+	storageKey := knownhosts.Normalize(normalizeHostPort(host))
+	sum := sha256.New()
+	found := false
+	for _, line := range lines {
+		if lineMatchesHost(line, storageKey) {
+			found = true
+			sum.Write([]byte(strings.TrimSpace(line)))
+			sum.Write([]byte{'\n'})
+		}
+	}
+	if !found {
+		return ""
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 // lineMatchesHost reports whether line's comma-separated host-pattern field

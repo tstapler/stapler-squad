@@ -90,8 +90,8 @@ func updateSessionFields() []string {
 // T-RO-17
 func TestUIRpcSurface_ShouldClassifyEveryRPCAsWriteOrNot_WhenReflectingSessionServiceDescriptors(t *testing.T) {
 	desc := sessionV1Descriptors()
-	if len(desc) != 17 {
-		t.Fatalf("expected 17 services in session.v1, found %d; a new service must be classified", len(desc))
+	if len(desc) != 18 {
+		t.Fatalf("expected 18 services in session.v1, found %d; a new service must be classified", len(desc))
 	}
 	for _, f := range rpcClassificationFindings(desc, terminalWriteRPCs, notTerminalWriteRPCs) {
 		t.Error(f)
@@ -197,22 +197,26 @@ func realCallerConfig() callerConfig {
 	return callerConfig{
 		surface: set(
 			"Instance.SendKeys", "Instance.SendKeysN", "SubmitReplyOnce", "SubmitReplySequence", "Instance.WriteToPTY", "Instance.TapEnter", "Instance.SendPrompt", "Instance.changeDirectory",
-			"SubmitDriverContent", "SubmitContentWithEnter", "SendKeysWithTimeout", "NudgeStalledAutonomousSession",
+			"SubmitDriverContent", "SubmitContentWithEnter", "SendKeysWithTimeout", "SendKeysChunked", "NudgeStalledAutonomousSession",
 			"ClaudeController.SendCommandImmediate", "ClaudeController.SendCommand",
 			"SessionService.steerUnderLease", "SessionService.steerInternal", "SessionService.steerAuthorized",
 			"SessionService.steerHiddenReviewViaBacklogLink", "SessionService.SteerActiveSession",
 			"SessionService.SteerInstanceGuarded", "SessionService.SteerSessionGuarded",
+			// Exported for BacklogService, so its callers are pinned too.
+			"DeliveryHandlers.SteerActiveSessionForPRFix",
 		),
-		leaseConstructors:  set("Instance.TryTerminalWriteLease", "Instance.AcquireTerminalWriteLease"),
+		leaseConstructors: set("Instance.TryTerminalWriteLease", "Instance.AcquireTerminalWriteLease",
+			"Slot.Try", "Slot.Acquire"),
 		accessConstructors: set("AccessForUnary"),
 		lifecycle:          set("Instance.Restart", "Instance.SwitchProgram", "Instance.SetAutoApprove", "Instance.changeDirectory"),
 		exemptPkgs: []string{
 			guardModulePath + "/session/tmux", guardModulePath + "/session/tymux", guardModulePath + "/session/mux",
 		},
 		exemptFiles: set("tmux_process_manager.go", "native_process_manager.go", "native_process_manager_windows.go",
-			"tmux_backend.go", "backend_tymux.go", "instance_tmux.go"),
-		exemptUnits: set("Instance.SendKeys", "Instance.SendKeysN", "Instance.SendPrompt", "Instance.TapEnter", "Instance.WriteToPTY",
-			"SendKeysWithTimeout", "SubmitContentWithEnter", "SubmitDriverContent", "sendKeysChunked"),
+			"tmux_backend.go", "backend_tymux.go"),
+		exemptUnits: set("Instance.SendKeys", "Instance.SendKeysN", "Instance.WriteToPTY",
+			"Terminal.SendKeys", "Terminal.SendKeysN", "Terminal.SendPrompt", "Terminal.TapEnter", "Terminal.WriteToPTY",
+			"SendKeysWithTimeout", "SubmitContentWithEnter", "SubmitDriverContent", "SendKeysChunked"),
 	}
 }
 
@@ -249,7 +253,8 @@ func (c callerConfig) scanCallers(pkgs []*packages.Package, pkgFilter func(strin
 				if !ok || !watched(key) {
 					return
 				}
-				if c.exemptUnits[strings.SplitN(u.name, ".func", 2)[0]] && strings.HasSuffix(p.PkgPath, "/session") {
+				if c.exemptUnits[strings.SplitN(u.name, ".func", 2)[0]] && (strings.HasSuffix(p.PkgPath, "/session") || strings.HasSuffix(p.PkgPath, "/session/instance") ||
+					strings.HasSuffix(p.PkgPath, "/session/pane") || strings.HasSuffix(p.PkgPath, "/session/writelease")) {
 					return
 				}
 				name := strings.TrimPrefix(strings.TrimPrefix(p.PkgPath, guardModulePath), "/")
@@ -292,6 +297,10 @@ func (c callerConfig) calleeKey(info *types.Info, id *ast.Ident, concrete map[st
 		return fn.Name(), true
 	}
 	recv := namedTypeName(sig.Recv().Type())
+	if recv == "Terminal" && fn.Pkg().Path() == guardModulePath+"/session/pane" {
+		// pane.Terminal holds the Instance primitives, so its callers are pinned under the same keys.
+		recv = "Instance"
+	}
 	if _, isIface := sig.Recv().Type().Underlying().(*types.Interface); isIface || recv == "" {
 		if key, ok := processManagerKey(recv, fn.Name()); ok {
 			return key, true
@@ -355,6 +364,9 @@ func (c callerConfig) surfaceMethodSignatures(pkgs []*packages.Package) map[stri
 					continue
 				}
 				key := n + "." + fn.Name()
+				if n == "Terminal" && fn.Pkg().Path() == guardModulePath+"/session/pane" {
+					key = "Instance." + fn.Name()
+				}
 				if c.surface[key] || c.leaseConstructors[key] || c.lifecycle[key] {
 					out[fn.Name()] = append(out[fn.Name()], methodSig{key: key, sig: fn.Type().(*types.Signature)})
 				}

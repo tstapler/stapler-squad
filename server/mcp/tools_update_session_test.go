@@ -7,7 +7,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // TestUpdateSession_Title_PublishesSnapshot regression-tests the raw
@@ -22,12 +24,12 @@ func TestUpdateSession_Title_PublishesSnapshot(t *testing.T) {
 	occupant := newLiveOccupant(t, "workflow-name-before", t.TempDir())
 	lh := newWorktreeGuardHandlers(t, occupant)
 
-	res, err := lh.updateSession(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := lh.updateSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "workflow-name-before",
 		"title":      renamedTitle,
 	}))
 	require.NoError(t, err)
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected success, got: %+v", m)
 
 	assert.Equal(t, renamedTitle, occupant.Title)
@@ -51,15 +53,40 @@ func TestUpdateSession_Title_RejectsCollisionWithExistingSession(t *testing.T) {
 	// titleCollisionResult checks the persisted store (ListInstanceData), matching
 	// create_session/create_session_for_pr's identical pre-check -- so occupantB
 	// must actually be saved, not just registered on the in-memory poller.
-	require.NoError(t, lh.store.SaveInstances([]*session.Instance{occupantB}))
+	require.NoError(t, lh.store.SaveInstances([]*instance.Instance{occupantB}))
 
-	res, err := lh.updateSession(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := lh.updateSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": titleA,
 		"title":      titleB,
 	}))
 	require.NoError(t, err)
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 
-	assert.Equal(t, string(ErrInvalidArgument), m["error"].(map[string]interface{})["code"].(string))
+	assert.Equal(t, string(mcpkit.ErrInvalidArgument), m["error"].(map[string]interface{})["code"].(string))
 	assert.Equal(t, titleA, occupantA.Title, "rejected rename must not mutate the title")
+}
+
+// A rename used to upsert by the new title, creating a second row without the
+// workflow link; retention then never archived the run.
+func TestUpdateSession_Title_RenamesTheExistingRow(t *testing.T) {
+	const before, after = "rename-row-before", "rename-row-after"
+	occupant := newLiveOccupant(t, before, t.TempDir())
+	lh := newWorktreeGuardHandlers(t, occupant)
+	occupant.Program = "claude"
+	require.NoError(t, lh.store.AddInstance(occupant))
+	rows, err := lh.store.ListInstanceData()
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "precondition: the session is persisted")
+
+	res, err := lh.updateSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
+		"session_id": before,
+		"title":      after,
+	}))
+	require.NoError(t, err)
+	require.True(t, mcptest.ParseResult(t, res)["success"].(bool))
+
+	rows, err = lh.store.ListInstanceData()
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "a rename must not create a second row")
+	assert.Equal(t, after, rows[0].Title)
 }

@@ -1,12 +1,15 @@
+import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/authContextMock";
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import AccountPage from "../page";
 
 jest.mock("@/lib/nav", () => ({ useRouter: () => ({ replace: jest.fn() }) }));
 jest.mock("@/lib/analytics/usePageView", () => ({ usePageView: () => {} }));
-jest.mock("@/lib/contexts/AuthContext", () => ({
-  useAuth: () => ({ authEnabled: true, authenticated: true, loading: false }),
-}));
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual("@/test-utils/authContextMock") as { makeAuthContextValue: typeof MakeAuthContextValue };
+  const value = makeAuthContextValue({ authEnabled: true, authenticated: true });
+  return { useAuth: () => value };
+});
 jest.mock("@/lib/auth/passkey", () => ({
   generateInvite: jest.fn(),
   listCredentials: jest.fn().mockResolvedValue([]),

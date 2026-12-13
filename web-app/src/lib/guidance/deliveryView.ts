@@ -1,4 +1,4 @@
-import { ANNOUNCE, COPY, DELIVERY_COPY, answered, answeredElsewhere } from "@/lib/copy/notificationCopy";
+import { ANNOUNCE, COPY, DELIVERY_COPY, answered, answeredElsewhere, notSentCopy, type NotSentReason } from "@/lib/copy/notificationCopy";
 
 /**
  * The delivery-state line of a question card (design/ux.md 3.1, UX-AC23, UX-AC24). One pure
@@ -25,7 +25,7 @@ export interface DeliverySnapshot {
 export interface ClientDelivery {
   sending?: boolean;
   clientFailure?: boolean;
-  notSent?: "plain" | "human_active";
+  notSent?: NotSentReason;
   indeterminate?: boolean;
   /** The answer landed (APPLIED) but the durable row has not been re-read yet. */
   applied?: boolean;
@@ -117,7 +117,7 @@ function pendingRow(snap: DeliverySnapshot, client: ClientDelivery): DeliveryVie
 }
 
 const notSent = (client: ClientDelivery) =>
-  view(5, client.notSent === "human_active" ? COPY.notSentHumanActive : COPY.notSent, ["retry", "open"], { needsYou: true, locked: false });
+  view(5, notSentCopy(client.notSent ?? "unknown"), ["retry", "open"], { needsYou: true, locked: false });
 
 function clientRow(client: ClientDelivery): DeliveryView | null {
   if (client.sending) return view(1, DELIVERY_COPY.sending, [], { locked: false });

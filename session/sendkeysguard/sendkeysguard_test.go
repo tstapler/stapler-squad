@@ -141,3 +141,22 @@ func TestCheckNoAppendCarriageReturnConcatenation_AllowsUnrelatedAppend(t *testi
 	assertAllowed(t, `package scratch; func f(p []byte) []byte { return append(p, 0x41) }`,
 		func(r reporter, d string) { CheckNoAppendCarriageReturnConcatenation(r, d) })
 }
+
+// A directory with nothing to parse (an empty sandbox) must not pass.
+func TestChecks_FailWhenThereIsNothingToScan(t *testing.T) {
+	onlyTest := t.TempDir()
+	if err := os.WriteFile(filepath.Join(onlyTest, "scratch_test.go"), []byte("package scratch"), 0o644); err != nil {
+		t.Fatalf("write scratch file: %v", err)
+	}
+	for name, dir := range map[string]string{"empty": t.TempDir(), "test files only": onlyTest} {
+		for _, check := range []func(reporter, string, ...string){
+			CheckNoSingleWriteEnterConcatenation, CheckNoAppendCarriageReturnConcatenation,
+		} {
+			fr := &fakeReporter{}
+			check(fr, dir)
+			if !fr.failed {
+				t.Errorf("%s: expected a failure for a directory with no files to scan", name)
+			}
+		}
+	}
+}

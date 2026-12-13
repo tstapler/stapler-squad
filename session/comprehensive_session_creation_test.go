@@ -10,6 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/procbackend"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+
 	creackpty "github.com/creack/pty"
 	"github.com/tstapler/stapler-squad/session/tmux"
 
@@ -126,18 +132,18 @@ func (m *mockTmuxExecutor) CombinedOutput(cmd *exec.Cmd) ([]byte, error) {
 // TestInstanceBuilder provides a fluent interface for creating test instances with proper isolation
 type TestInstanceBuilder struct {
 	t    *testing.T
-	opts InstanceOptions
+	opts instance.InstanceOptions
 }
 
 // NewTestInstance creates a new test instance builder with sane defaults and proper isolation
 func NewTestInstance(t *testing.T, title string) *TestInstanceBuilder {
 	return &TestInstanceBuilder{
 		t: t,
-		opts: InstanceOptions{
+		opts: instance.InstanceOptions{
 			Title:            title,
 			Path:             t.TempDir(),                              // Each test gets its own temp directory
 			Program:          "bash -c 'echo test session; exec bash'", // Safe default program
-			SessionType:      SessionTypeDirectory,
+			SessionType:      domain.SessionTypeDirectory,
 			AutoYes:          true,              // Tests shouldn't prompt for input
 			TmuxServerSocket: testTmuxSocket(t), // Isolated tmux server per test
 		},
@@ -157,7 +163,7 @@ func (b *TestInstanceBuilder) WithPath(path string) *TestInstanceBuilder {
 }
 
 // WithSessionType sets the session type
-func (b *TestInstanceBuilder) WithSessionType(sessionType SessionType) *TestInstanceBuilder {
+func (b *TestInstanceBuilder) WithSessionType(sessionType domain.SessionType) *TestInstanceBuilder {
 	b.opts.SessionType = sessionType
 	return b
 }
@@ -181,18 +187,18 @@ func (b *TestInstanceBuilder) WithCategory(category string) *TestInstanceBuilder
 }
 
 // Build creates the instance with cleanup function
-func (b *TestInstanceBuilder) Build() (*Instance, tmux.CleanupFunc, error) {
+func (b *TestInstanceBuilder) Build() (*instance.Instance, tmux.CleanupFunc, error) {
 	return b.buildWithMockTmux()
 }
 
 // BuildAndStart creates and starts the instance with cleanup functions
-func (b *TestInstanceBuilder) BuildAndStart() (*Instance, tmux.CleanupFunc, tmux.CleanupFunc, error) {
+func (b *TestInstanceBuilder) BuildAndStart() (*instance.Instance, tmux.CleanupFunc, tmux.CleanupFunc, error) {
 	instance, cleanup, err := b.buildWithMockTmux()
 	if err != nil {
 		return nil, nil, nil, err
 	}
 
-	startCleanup, startErr := instance.StartWithCleanup(true)
+	startCleanup, startErr := startWithCleanup(instance, true)
 	if startErr != nil {
 		if cleanup != nil {
 			cleanup() // Clean up the instance if start failed
@@ -204,9 +210,9 @@ func (b *TestInstanceBuilder) BuildAndStart() (*Instance, tmux.CleanupFunc, tmux
 }
 
 // buildWithMockTmux creates an instance with a mock tmux session to prevent real tmux command execution
-func (b *TestInstanceBuilder) buildWithMockTmux() (*Instance, tmux.CleanupFunc, error) {
+func (b *TestInstanceBuilder) buildWithMockTmux() (*instance.Instance, tmux.CleanupFunc, error) {
 	// Create the instance first
-	instance, cleanup, err := NewInstanceWithCleanup(b.opts)
+	instance, cleanup, err := newInstanceWithCleanup(b.opts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -228,7 +234,7 @@ func (b *TestInstanceBuilder) buildWithMockTmux() (*Instance, tmux.CleanupFunc, 
 	mockExecutor.sessionsCreated[mockTmuxSession.GetSanitizedName()] = true
 
 	// Replace the real tmux session with the mock
-	instance.processManager.(*TmuxBackend).TmuxManager().SetSession(mockTmuxSession)
+	instance.ProcessManagerForTest().(*procbackend.TmuxBackend).TmuxManager().SetSession(mockTmuxSession)
 
 	return instance, cleanup, nil
 }
@@ -283,7 +289,7 @@ func testSessionCreationValidation(t *testing.T) {
 		}
 
 		// Starting should fail due to empty title
-		startCleanup, startErr := instance.StartWithCleanup(true)
+		startCleanup, startErr := startWithCleanup(instance, true)
 		if startCleanup != nil {
 			defer func() {
 				if cleanupErr := startCleanup(); cleanupErr != nil {
@@ -324,7 +330,7 @@ func testSessionCreationValidation(t *testing.T) {
 			}()
 		}
 		// Starting might fail or succeed depending on tmux handling
-		startCleanup3, startErr := instance3.StartWithCleanup(true)
+		startCleanup3, startErr := startWithCleanup(instance3, true)
 		if startCleanup3 != nil {
 			defer func() {
 				if cleanupErr := startCleanup3(); cleanupErr != nil {
@@ -354,7 +360,7 @@ func testSessionCreationValidation(t *testing.T) {
 				}()
 			}
 			// Try to start - this might fail with non-existent path
-			startCleanup, startErr := instance.StartWithCleanup(true)
+			startCleanup, startErr := startWithCleanup(instance, true)
 			if startCleanup != nil {
 				defer func() {
 					if cleanupErr := startCleanup(); cleanupErr != nil {
@@ -383,10 +389,10 @@ func testSessionCreationValidation(t *testing.T) {
 	})
 
 	t.Run("SessionTypeValidation", func(t *testing.T) {
-		validSessionTypes := []SessionType{
-			SessionTypeDirectory,
-			SessionTypeNewWorktree,
-			SessionTypeExistingWorktree,
+		validSessionTypes := []domain.SessionType{
+			domain.SessionTypeDirectory,
+			domain.SessionTypeNewWorktree,
+			domain.SessionTypeExistingWorktree,
 		}
 
 		for _, sessionType := range validSessionTypes {
@@ -521,10 +527,10 @@ func testSessionCreationStates(t *testing.T) {
 		}()
 
 		// Initial state should be appropriate
-		assert.NotEqual(t, Running, instance.Status, "Instance should not be running before start")
+		assert.NotEqual(t, domain.Active, instance.Status, "Instance should not be running before start")
 
 		// Start the session
-		startCleanup, err := instance.StartWithCleanup(true)
+		startCleanup, err := startWithCleanup(instance, true)
 		require.NoError(t, err)
 		defer func() {
 			if startCleanup != nil {
@@ -535,7 +541,7 @@ func testSessionCreationStates(t *testing.T) {
 		}()
 
 		// Should be running after successful start
-		assert.Equal(t, Running, instance.Status, "Instance should be running after start")
+		assert.Equal(t, domain.Active, instance.Status, "Instance should be running after start")
 
 		// Test Started() method
 		assert.True(t, instance.Started(), "Started() should return true for running instance")
@@ -558,7 +564,7 @@ func testSessionCreationStates(t *testing.T) {
 		beforeStart := instance.Started()
 		statusBeforeStart := instance.Status
 
-		startCleanup, err := instance.StartWithCleanup(true)
+		startCleanup, err := startWithCleanup(instance, true)
 		require.NoError(t, err)
 		defer func() {
 			if startCleanup != nil {
@@ -574,7 +580,7 @@ func testSessionCreationStates(t *testing.T) {
 		assert.False(t, beforeStart, "Should not be started initially")
 		assert.True(t, afterStart, "Should be started after StartWithCleanup")
 		assert.NotEqual(t, statusBeforeStart, statusAfterStart, "Status should change after starting")
-		assert.Equal(t, Running, statusAfterStart, "Status should be Running after start")
+		assert.Equal(t, domain.Active, statusAfterStart, "Status should be Running after start")
 	})
 }
 
@@ -594,7 +600,7 @@ func testSessionCreationErrorHandling(t *testing.T) {
 		}()
 
 		// Starting should fail gracefully
-		startCleanup, err := instance.StartWithCleanup(true)
+		startCleanup, err := startWithCleanup(instance, true)
 		if err == nil && startCleanup != nil {
 			defer func() {
 				if cleanupErr := startCleanup(); cleanupErr != nil {
@@ -636,7 +642,7 @@ func testSessionCreationErrorHandling(t *testing.T) {
 		}
 
 		// Try to start - this might fail due to permissions
-		startCleanup, startErr := instance.StartWithCleanup(true)
+		startCleanup, startErr := startWithCleanup(instance, true)
 		if startCleanup != nil {
 			defer func() {
 				if cleanupErr := startCleanup(); cleanupErr != nil {
@@ -665,7 +671,7 @@ func testSessionCreationErrorHandling(t *testing.T) {
 			}
 		}()
 
-		startCleanup1, err := instance1.StartWithCleanup(true)
+		startCleanup1, err := startWithCleanup(instance1, true)
 		require.NoError(t, err)
 		defer func() {
 			if startCleanup1 != nil {
@@ -695,7 +701,7 @@ func testSessionCreationErrorHandling(t *testing.T) {
 			}
 		}()
 
-		startCleanup2, startErr := instance2.StartWithCleanup(true)
+		startCleanup2, startErr := startWithCleanup(instance2, true)
 		if startCleanup2 != nil {
 			defer func() {
 				if cleanupErr := startCleanup2(); cleanupErr != nil {
@@ -717,7 +723,7 @@ func testSessionCreationCleanup(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, cleanup, "Cleanup function should be provided")
 
-		startCleanup, err := instance.StartWithCleanup(true)
+		startCleanup, err := startWithCleanup(instance, true)
 		require.NoError(t, err)
 		require.NotNil(t, startCleanup, "Start cleanup function should be provided")
 
@@ -754,7 +760,7 @@ func testSessionCreationConcurrency(t *testing.T) {
 
 		// Create sessions concurrently
 		type sessionResult struct {
-			instance *Instance
+			instance *instance.Instance
 			cleanup  tmux.CleanupFunc
 			err      error
 		}
@@ -830,7 +836,7 @@ func testSessionCreationFileSystem(t *testing.T) {
 		t.Logf("WorkingDir set to: '%s'", instance.WorkingDir)
 		// The working directory behavior may vary based on implementation
 
-		startCleanup, err := instance.StartWithCleanup(true)
+		startCleanup, err := startWithCleanup(instance, true)
 		assert.NoError(t, err, "Session with working directory should start")
 		if startCleanup != nil {
 			defer func() {
@@ -870,7 +876,7 @@ func testSessionCreationFileSystem(t *testing.T) {
 func testSessionCreationWorktreeManagement(t *testing.T) {
 	t.Run("NewWorktreeCreation", func(t *testing.T) {
 		// Create a git repository
-		tempRepo := setupTestRepository(t)
+		tempRepo := fixturetest.SetupTestRepository(t)
 		defer func() {
 			if err := os.RemoveAll(tempRepo); err != nil {
 				t.Logf("Failed to remove temp repo: %v", err)
@@ -880,7 +886,7 @@ func testSessionCreationWorktreeManagement(t *testing.T) {
 		instance, cleanup, err := NewTestInstance(t, "worktree-creation-test").
 			WithPath(tempRepo).
 			WithProgram("bash -c 'git status; echo worktree test'").
-			WithSessionType(SessionTypeNewWorktree).
+			WithSessionType(domain.SessionTypeNewWorktree).
 			Build()
 		require.NoError(t, err)
 		defer func() {
@@ -891,7 +897,7 @@ func testSessionCreationWorktreeManagement(t *testing.T) {
 			}
 		}()
 
-		startCleanup, err := instance.StartWithCleanup(true)
+		startCleanup, err := startWithCleanup(instance, true)
 		require.NoError(t, err, "Worktree session should start successfully")
 		defer func() {
 			if startCleanup != nil {
@@ -929,7 +935,7 @@ func testSessionCreationWorktreeManagement(t *testing.T) {
 			}
 		}()
 
-		startCleanup, err := instance.StartWithCleanup(true)
+		startCleanup, err := startWithCleanup(instance, true)
 		require.NoError(t, err, "Directory session should work in non-git directory")
 		defer func() {
 			if startCleanup != nil {
@@ -939,7 +945,7 @@ func testSessionCreationWorktreeManagement(t *testing.T) {
 			}
 		}()
 
-		assert.Equal(t, SessionTypeDirectory, instance.SessionType)
+		assert.Equal(t, domain.SessionTypeDirectory, instance.SessionType)
 		t.Logf("✓ Directory session created successfully")
 	})
 }

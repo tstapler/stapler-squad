@@ -8,13 +8,19 @@ import (
 	"sync"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/adapters"
 	"github.com/tstapler/stapler-squad/server/events"
-	"github.com/tstapler/stapler-squad/session"
-	"google.golang.org/protobuf/types/known/timestamppb"
+	"github.com/tstapler/stapler-squad/server/services/artifactrpc"
+	"github.com/tstapler/stapler-squad/server/services/checkpointrpc"
+	"github.com/tstapler/stapler-squad/server/services/fileops"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/search"
 )
 
 // LogUserInteraction logs a user interaction event for audit trail and analytics.
@@ -82,6 +88,33 @@ func (s *SessionService) SearchClaudeHistory(
 	return s.searchSvc.SearchClaudeHistory(ctx, req)
 }
 
+// StreamSearchClaudeHistory streams full-text search results in batches.
+// +api: history:stream-search
+func (s *SessionService) StreamSearchClaudeHistory(
+	ctx context.Context,
+	req *connect.Request[sessionv1.SearchClaudeHistoryRequest],
+	stream *connect.ServerStream[sessionv1.SearchClaudeHistoryStreamResponse],
+) error {
+	return s.searchSvc.StreamSearchClaudeHistory(ctx, req, stream)
+}
+
+// StartSearchIndexSync starts the background search-index sync loop (initial
+// sync plus every interval) until ctx ends.
+func (s *SessionService) StartSearchIndexSync(ctx context.Context) {
+	s.searchSvc.StartSyncLoop(ctx)
+}
+
+// WaitSearchIndexSync blocks until the background sync loop has exited; a
+// shutdown hook, run after the loop's context is cancelled.
+func (s *SessionService) WaitSearchIndexSync() {
+	s.searchSvc.WaitSyncLoop()
+}
+
+// SyncSearchIndexNow runs one search-index sync synchronously.
+func (s *SessionService) SyncSearchIndexNow(ctx context.Context) error {
+	return s.searchSvc.SyncNow(ctx)
+}
+
 // GetPRInfo retrieves the latest PR information for a session.
 func (s *SessionService) GetPRInfo(
 	ctx context.Context,
@@ -147,7 +180,7 @@ func (s *SessionService) FocusWindow(
 	ctx context.Context,
 	req *connect.Request[sessionv1.FocusWindowRequest],
 ) (*connect.Response[sessionv1.FocusWindowResponse], error) {
-	return s.utilitySvc.FocusWindow(ctx, req)
+	return s.windowFocus.FocusWindow(ctx, req)
 }
 
 // RenameSession changes the title of an existing session.
@@ -166,9 +199,9 @@ func (s *SessionService) RenameSession(
 
 	// Use the live poller list for the same reason as UpdateSession: avoid LoadInstances
 	// side-effects that can drop sessions and clobber the poller list via SetInstances.
-	var instances []*session.Instance
-	if s.reviewQueuePoller != nil {
-		instances = s.reviewQueuePoller.GetInstances()
+	var instances []*instance.Instance
+	if s.ReviewQueuePoller != nil {
+		instances = s.ReviewQueuePoller.GetInstances()
 	} else {
 		var loadErr error
 		instances, loadErr = s.loadInstancesWithWiring()
@@ -262,7 +295,7 @@ func (s *SessionService) CreateDebugSnapshot(
 	ctx context.Context,
 	req *connect.Request[sessionv1.CreateDebugSnapshotRequest],
 ) (*connect.Response[sessionv1.CreateDebugSnapshotResponse], error) {
-	return s.utilitySvc.CreateDebugSnapshot(ctx, req)
+	return s.debugLogs.CreateDebugSnapshot(ctx, req)
 }
 
 // GetNotificationHistory returns persisted notification history with optional filtering.
@@ -470,7 +503,7 @@ func (s *SessionService) MergeDatabase(
 }
 
 // SetScrollbackManager wires a scrollback sequence provider for checkpoint creation.
-func (s *SessionService) SetScrollbackManager(mgr ScrollbackSequencer) {
+func (s *SessionService) SetScrollbackManager(mgr checkpointrpc.ScrollbackSequencer) {
 	s.scrollbackMgr = mgr
 	s.checkpointSvc.SetScrollbackMgr(mgr)
 }
@@ -539,9 +572,9 @@ func (s *SessionService) ForkSession(
 	}
 	s.indexSessionForDelivery(newInst)
 
-	if s.reviewQueuePoller != nil {
-		updatedInstances := append(s.reviewQueuePoller.GetInstances(), newInst)
-		s.reviewQueuePoller.SetInstances(updatedInstances)
+	if s.ReviewQueuePoller != nil {
+		updatedInstances := append(s.ReviewQueuePoller.GetInstances(), newInst)
+		s.ReviewQueuePoller.SetInstances(updatedInstances)
 		log.Info("[ReviewQueue] updated poller instance references after ForkSession", "session", newInst.Title)
 	}
 	if s.sessionTagPoller != nil {
@@ -553,7 +586,7 @@ func (s *SessionService) ForkSession(
 	go func() {
 		if startErr := newInst.Start(true); startErr != nil {
 			log.Warn("ForkSession: failed to start forked session", "session", newInst.Title, "err", startErr)
-			newInst.Status = session.Stopped
+			newInst.ForceStatus(domain.Stopped)
 			if saveErr := s.storage.SaveInstances(s.allInstances()); saveErr != nil {
 				log.Warn("ForkSession: failed to persist Stopped status", "session", newInst.Title, "err", saveErr)
 			}
@@ -575,6 +608,52 @@ func (s *SessionService) ClearConversationState(
 	req *connect.Request[sessionv1.ClearConversationStateRequest],
 ) (*connect.Response[sessionv1.ClearConversationStateResponse], error) {
 	return s.checkpointSvc.ClearConversationState(ctx, req)
+}
+
+// RescanSessionArtifacts resets a session's transcript scan position and queues a scan.
+// +api: RescanSessionArtifacts
+func (s *SessionService) RescanSessionArtifacts(
+	ctx context.Context,
+	req *connect.Request[sessionv1.RescanSessionArtifactsRequest],
+) (*connect.Response[sessionv1.RescanSessionArtifactsResponse], error) {
+	return s.artifactSvc.RescanSessionArtifacts(ctx, req)
+}
+
+// SearchSessionArtifacts finds sessions by what they produced (PR, commit, branch, text).
+// +api: SearchSessionArtifacts
+func (s *SessionService) SearchSessionArtifacts(
+	ctx context.Context,
+	req *connect.Request[sessionv1.SearchSessionArtifactsRequest],
+) (*connect.Response[sessionv1.SearchSessionArtifactsResponse], error) {
+	return s.artifactSvc.SearchSessionArtifacts(ctx, req)
+}
+
+// FindSessionsByPullRequest lists the sessions tied to one PR.
+// +api: FindSessionsByPullRequest
+func (s *SessionService) FindSessionsByPullRequest(
+	ctx context.Context,
+	req *connect.Request[sessionv1.FindSessionsByPullRequestRequest],
+) (*connect.Response[sessionv1.FindSessionsByPullRequestResponse], error) {
+	return s.artifactSvc.FindSessionsByPullRequest(ctx, req)
+}
+
+// ListSessionArtifacts browses artifact records across sessions (the /artifacts page).
+// +api: ListSessionArtifacts
+func (s *SessionService) ListSessionArtifacts(
+	ctx context.Context,
+	req *connect.Request[sessionv1.ListSessionArtifactsRequest],
+) (*connect.Response[sessionv1.ListSessionArtifactsResponse], error) {
+	return s.artifactSvc.ListSessionArtifacts(ctx, req)
+}
+
+// SetArtifactIndex wires the artifact index behind the search RPCs.
+func (s *SessionService) SetArtifactIndex(x *search.ArtifactIndex) {
+	s.artifactSvc.SetIndex(x)
+}
+
+// SetArtifactRescanner wires the artifact extractor behind RescanSessionArtifacts.
+func (s *SessionService) SetArtifactRescanner(r artifactrpc.ArtifactRescanner) {
+	s.artifactSvc.SetRescanner(r)
 }
 
 // ListPathCompletions returns filesystem entries matching the given path prefix.
@@ -611,9 +690,9 @@ func (s *SessionService) ListBranches(
 }
 
 // findInstance finds an instance by title using the live in-memory poller.
-func (s *SessionService) findInstance(id string) *session.Instance {
-	if s.reviewQueuePoller != nil {
-		if inst := s.reviewQueuePoller.FindInstance(id); inst != nil {
+func (s *SessionService) findInstance(id string) *instance.Instance {
+	if s.ReviewQueuePoller != nil {
+		if inst := s.ReviewQueuePoller.FindInstance(id); inst != nil {
 			return inst
 		}
 	}
@@ -630,9 +709,9 @@ func (s *SessionService) findInstance(id string) *session.Instance {
 // the OnSessionAdded/OnSessionRemoved callbacks in dependencies.go, and including
 // them here would re-persist deleted external sessions during unrelated operations
 // such as CreateCheckpoint or ForkSession.
-func (s *SessionService) allInstances() []*session.Instance {
-	if s.reviewQueuePoller != nil {
-		return s.reviewQueuePoller.GetInstances()
+func (s *SessionService) allInstances() []*instance.Instance {
+	if s.ReviewQueuePoller != nil {
+		return s.ReviewQueuePoller.GetInstances()
 	}
 	return nil
 }
@@ -849,7 +928,7 @@ func (s *SessionService) SearchFiles(
 
 // GetFileService returns the underlying FileService so callers can register
 // additional HTTP handlers (e.g. the raw file download endpoint).
-func (s *SessionService) GetFileService() *FileService {
+func (s *SessionService) GetFileService() *fileops.FileService {
 	return s.fileSvc
 }
 

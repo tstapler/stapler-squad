@@ -65,6 +65,10 @@ func (Session) Fields() []ent.Field {
 			Optional(),
 		field.String("tmux_prefix").
 			Optional(),
+		// tmux_title is the title the live tmux session was named after, set when a
+		// rename leaves it behind. Empty means the current title.
+		field.String("tmux_title").
+			Optional(),
 		field.String("backend").
 			Optional().
 			Default("").
@@ -88,6 +92,13 @@ func (Session) Fields() []ent.Field {
 			Optional().
 			Nillable(),
 		field.Time("last_acknowledged").
+			Optional().
+			Nillable(),
+		field.String("pi_session_id").
+			Optional().
+			Default("").
+			Comment("pi coding-agent session id, passed as --session to resume. Empty for non-pi sessions."),
+		field.Time("pi_last_attached").
 			Optional().
 			Nillable(),
 		field.String("mcp_server_url").
@@ -126,6 +137,9 @@ func (Session) Fields() []ent.Field {
 		field.String("exit_reason").
 			Optional().
 			Comment("Reason the session's pane crashed (status == Crashed), e.g. 'signal SIGKILL (exit code 137)'. Empty when the session has never crashed."),
+		field.String("remote_name").
+			Optional().
+			Comment("Saved remote (config.RemoteConfig.Name) hosting this session's tmux and worktree. Empty for a local session. Additive: absent on rows written before remote sessions persisted their target."),
 		field.String("workflow_id").
 			Optional().
 			Comment("UUID of the Workflow that spawned this session, if any."),
@@ -153,6 +167,12 @@ func (Session) Fields() []ent.Field {
 		field.String("github_host").
 			Optional().
 			Comment("GitHub Enterprise host owning github_owner/github_repo, or empty for github.com."),
+		field.String("github_source_ref").
+			Optional().
+			Comment("GitHub URL or shorthand the session was created from, without query or credentials."),
+		field.String("cloned_repo_path").
+			Optional().
+			Comment("Local clone of github_source_ref; empty while that URL has never resolved, so a creation retry resolves it again."),
 		field.String("session_artifacts").
 			Optional().
 			Default("").

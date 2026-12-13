@@ -1,0 +1,8 @@
+[1m> Prepare the checkout service release[0m
+
+Release notes are ready.
+
+[33m* Bash(git push origin release/checkout-2.4)[0m
+
+Do you want to proceed?
+  (Y)es/(N)o

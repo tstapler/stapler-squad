@@ -82,7 +82,7 @@ func (g *GitWorktree) branchExistsAfterAddFailure(branchRef plumbing.ReferenceNa
 	for attempt := 0; attempt < worktreeAddRetryAttempts; attempt++ {
 		if attempt > 0 {
 			native.RecordWorktreeRetry(context.Background())
-			time.Sleep(worktreeAddRetryDelay)
+			g.sleepBeforeRetry()
 		}
 		repo, err := OpenRepo(g.repoPath)
 		if err != nil {
@@ -128,9 +128,19 @@ func (g *GitWorktree) SetupLocked() error {
 	return g.setupLocked()
 }
 
-// setupLocked creates a new worktree for g.branchName, reusing an existing checkout for
-// that branch if one is already registered.
+// setupLocked creates the worktree (see createLocked) and puts back any settings saved
+// when it was last removed.
 func (g *GitWorktree) setupLocked() error {
+	if err := g.createLocked(); err != nil {
+		return err
+	}
+	g.restoreSettingsAside()
+	return nil
+}
+
+// createLocked creates a new worktree for g.branchName, reusing an existing checkout for
+// that branch if one is already registered.
+func (g *GitWorktree) createLocked() error {
 	// Ensure worktrees directory exists early (can be done in parallel with branch check)
 	worktreesDir, err := getWorktreeDirectory()
 	if err != nil {
@@ -241,13 +251,53 @@ func (g *GitWorktree) setupFromExistingBranch() error {
 			return nil
 		}
 
-		return fmt.Errorf("failed to create worktree from branch %s: %w", g.branchName, err)
+		// The branch may still be registered to a worktree whose directory was deleted
+		// out from under git (e.g. pause_session); git refuses to reuse it until the
+		// stale admin entry is pruned. Setup()/SetupLocked() already hold the repo lock.
+		if !g.branchRegisteredToDeadPath() {
+			return fmt.Errorf("failed to create worktree from branch %s: %w", g.branchName, err)
+		}
+		log.Info("branch registered to a worktree path missing on disk, pruning and retrying", "branch", g.branchName)
+		if pruneErr := g.pruneWorktrees(); pruneErr != nil {
+			log.Warn("worktree prune failed", "branch", g.branchName, "err", pruneErr)
+			return fmt.Errorf("failed to create worktree from branch %s: %w", g.branchName, err)
+		}
+		retryCtx, retryCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer retryCancel()
+		if retryErr := g.gitBackend().AddWorktreeForExistingBranch(retryCtx, repoLoc, backend.WorktreePath(g.worktreePath), backend.BranchName(g.branchName)); retryErr != nil {
+			return fmt.Errorf("failed to create worktree from branch %s after prune: %w", g.branchName, retryErr)
+		}
 	}
 
 	// Worktree created successfully — record the base commit for diff tracking.
 	g.initBaseCommitSHA()
 
 	return nil
+}
+
+// branchRegisteredToDeadPath reports whether g.branchName is registered in git's
+// worktree admin to a path that no longer exists on disk and that git can prune.
+func (g *GitWorktree) branchRegisteredToDeadPath() bool {
+	entries, err := nativeListWorktrees(g.repoPath)
+	if err != nil {
+		return false
+	}
+	branchRef := plumbing.NewBranchReferenceName(g.branchName).String()
+	for _, entry := range entries {
+		// Prunable (missing dir and not locked) is exactly what PruneWorktrees removes;
+		// a locked entry with a missing dir would survive the prune and fail the retry.
+		if entry.BranchRef == branchRef && entry.Prunable {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *GitWorktree) pruneWorktrees() error {
+	if g.worktreePruner != nil {
+		return g.worktreePruner(g.repoPath)
+	}
+	return nativeWorktreePrune(g.repoPath)
 }
 
 // unlockWorktree clears git's "initializing" lock on g.worktreePath left by an interrupted
@@ -350,7 +400,7 @@ func (g *GitWorktree) nativeFindLiveWorktreeForBranch() (string, bool) {
 	branchRef := plumbing.NewBranchReferenceName(g.branchName).String()
 	for attempt := 0; attempt < worktreeAddRetryAttempts; attempt++ {
 		if attempt > 0 {
-			time.Sleep(worktreeAddRetryDelay)
+			g.sleepBeforeRetry()
 		}
 		entries, err := nativeListWorktrees(g.repoPath)
 		if err != nil {
@@ -415,13 +465,22 @@ func (g *GitWorktree) Cleanup() error {
 	if err := g.Remove(); err != nil {
 		return err
 	}
-	return g.Prune()
+	if err := g.Prune(); err != nil {
+		return err
+	}
+	if g.IsRemote() {
+		g.deleteRemoteBranchIfMerged()
+	}
+	return nil
 }
 
 // Remove removes the worktree but keeps the branch. Serialized per-repoPath like Setup —
 // it prunes and removes shared .git/worktrees/ administrative metadata, the same resource
 // Setup's branch-check + add dispatch touches.
 func (g *GitWorktree) Remove() error {
+	if g.IsRemote() {
+		return g.removeRemote()
+	}
 	return WithRepoWorktreeLock(g.repoPath, g.removeLocked)
 }
 
@@ -438,6 +497,9 @@ func (g *GitWorktree) removeLocked() error {
 // Prune removes all working tree administrative files and directories. Serialized
 // per-repoPath like Setup/Remove — it rewrites the same shared .git/worktrees/ metadata.
 func (g *GitWorktree) Prune() error {
+	if g.IsRemote() {
+		return g.pruneRemote()
+	}
 	ctx := withOperationAttrs(context.Background(), attribute.String("session_name", g.sessionName))
 	return withOperationSpan(ctx, "git.worktree.prune", func() (string, string, error) {
 		err := WithRepoWorktreeLock(g.repoPath, func() error { return nativeWorktreePrune(g.repoPath) })

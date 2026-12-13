@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -12,8 +13,14 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/itemlink"
+	"github.com/tstapler/stapler-squad/session/nudgeoutcomes"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // diagnoseHandlers implements the Diagnose & Nudge MCP tools (backlog item
@@ -27,19 +34,25 @@ type diagnoseHandlers struct {
 	storage  *session.Storage
 	live     liveInstanceFinder
 	eventBus *events.EventBus
+	// nudgeGate is the write-time safety check; nil refuses every nudge.
+	nudgeGate NudgeGate
 }
 
 // diagnoseOutcomeValues are the valid submit_diagnosis_result outcomes,
 // matching buildDiagnosePrompt's three-way action space (server/services/
-// diagnostic_service.go): a genuine defect, an inconclusive/informational
+// diagnosesvc/diagnostic_service.go): a genuine defect, an inconclusive/informational
 // note, a successful nudge, or (added for completeness) no action needed at
 // all.
+const maxDiagnosisSummaryLen = 2000
+
 var diagnoseOutcomeValues = []string{"BUG_FILED", "NOTE_ONLY", "NUDGED", "REMEDIATION_RESET", "NO_ACTION"}
 
 func registerDiagnoseTools(s *mcpserver.MCPServer, dh *diagnoseHandlers) {
 	registerSubmitDiagnosisResultTool(s, dh)
 	registerDiagnoseNudgeSessionTool(s, dh)
 	registerDiagnoseResetRemediationTool(s, dh)
+	registerSuggestWorkflowActionTool(s, dh)
+	registerReportHarnessGapTool(s, dh)
 }
 
 func registerSubmitDiagnosisResultTool(s *mcpserver.MCPServer, dh *diagnoseHandlers) {
@@ -58,6 +71,9 @@ func registerSubmitDiagnosisResultTool(s *mcpserver.MCPServer, dh *diagnoseHandl
 			mcpgo.WithString("summary",
 				mcpgo.Description("What you found and what you did about it (max 2000 chars)"),
 				mcpgo.Required(),
+			),
+			mcpgo.WithString("filed_item_id",
+				mcpgo.Description("UUID of the backlog item you filed (BUG_FILED only; optional)"),
 			),
 		),
 		dh.submitDiagnosisResult,
@@ -120,22 +136,22 @@ func registerDiagnoseResetRemediationTool(s *mcpserver.MCPServer, dh *diagnoseHa
 }
 
 func (dh *diagnoseHandlers) resetRemediation(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 	args := req.GetArguments()
 	itemID, _ := args["item_id"].(string)
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 	reasonStr, _ := args["stuck_reason"].(string)
 	reason := domain.StuckReason(reasonStr)
 	if !reason.IsValid() {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("invalid stuck_reason %q", reasonStr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("invalid stuck_reason %q", reasonStr), ""), nil
 	}
 	if !remediationResettableReasons[reason] {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("stuck_reason %q has no automated retry to re-arm; it needs a human decision", reasonStr), declineToDiagnoseRemediation), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("stuck_reason %q has no automated retry to re-arm; it needs a human decision", reasonStr), declineToDiagnoseRemediation), nil
 	}
 	if _, errRes := resolveDiagnoseItemLink(ctx, dh.storage, callerUUID, itemID); errRes != nil {
 		return errRes, nil
@@ -146,15 +162,15 @@ func (dh *diagnoseHandlers) resetRemediation(ctx context.Context, req mcpgo.Call
 	// the reset then finds no row (a concurrent resolve), nothing is left to refund.
 	claim, claimErr := dh.storage.ClaimDiagnoseNudgeSlot(ctx, itemID, reason, 0)
 	if claimErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("claim re-arm slot: %v", claimErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("claim re-arm slot: %v", claimErr), ""), nil
 	}
 	if !claim.Claimed {
-		return errResult(ErrPermissionDenied, fmt.Sprintf("no open %s row for item %s, or its nudge cap/cooldown is spent", reason, itemID), declineToDiagnoseRemediation), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, fmt.Sprintf("no open %s row for item %s, or its nudge cap/cooldown is spent", reason, itemID), declineToDiagnoseRemediation), nil
 	}
 	if applied, resetErr := dh.storage.ResetStuckRemediation(ctx, itemID, reason); resetErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("reset remediation: %v", resetErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("reset remediation: %v", resetErr), ""), nil
 	} else if !applied {
-		return errResult(ErrItemNotFound, fmt.Sprintf("no open %s row for item %s", reason, itemID), declineToDiagnoseRemediation), nil
+		return mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("no open %s row for item %s", reason, itemID), declineToDiagnoseRemediation), nil
 	}
 	return mcpgo.NewToolResultText(fmt.Sprintf("Re-armed %s remediation for item %s; the next reconcile tick will retry", reason, itemID)), nil
 }
@@ -162,56 +178,75 @@ func (dh *diagnoseHandlers) resetRemediation(ctx context.Context, req mcpgo.Call
 // resolveDiagnoseItemLink is resolveItemLink's diagnose-role counterpart:
 // backlogHandlers.resolveItemLink is a method on a different struct, so this
 // is a small free-function duplicate calling the same
-// session.ResolveItemLink — mirrors submitReviewVerdict's own
+// itemlink.ResolveItemLink — mirrors submitReviewVerdict's own
 // resolveItemLink-then-role-check shape for SessionRoleReview.
-func resolveDiagnoseItemLink(ctx context.Context, storage *session.Storage, callerUUID, itemID string) (session.ItemSessionSummary, *mcpgo.CallToolResult) {
-	itemSession, linkErr := session.ResolveItemLink(ctx, storage, callerUUID, itemID)
+func resolveDiagnoseItemLink(ctx context.Context, storage *session.Storage, callerUUID, itemID string) (backlogdto.ItemSessionSummary, *mcpgo.CallToolResult) {
+	itemSession, linkErr := itemlink.ResolveItemLink(ctx, storage, callerUUID, itemID)
 	if linkErr == nil {
-		if itemSession.Role != session.SessionRoleDiagnose {
-			return session.ItemSessionSummary{}, errResult(ErrPermissionDenied, fmt.Sprintf("session role is %q — only %q may call this tool", itemSession.Role, session.SessionRoleDiagnose), "")
+		if itemSession.Role != instance.SessionRoleDiagnose {
+			return backlogdto.ItemSessionSummary{}, mcpkit.ErrResult(mcpkit.ErrPermissionDenied, fmt.Sprintf("session role is %q — only %q may call this tool", itemSession.Role, instance.SessionRoleDiagnose), "")
 		}
 		return itemSession, nil
 	}
 	switch linkErr.Code {
-	case session.ItemLinkNotFound:
-		return session.ItemSessionSummary{}, errResult(ErrItemNotFound, linkErr.Message, linkErr.Remediation)
-	case session.ItemLinkPermissionDenied:
-		return session.ItemSessionSummary{}, errResult(ErrPermissionDenied, linkErr.Message, linkErr.Remediation)
+	case itemlink.ItemLinkNotFound:
+		return backlogdto.ItemSessionSummary{}, mcpkit.ErrResult(mcpkit.ErrItemNotFound, linkErr.Message, linkErr.Remediation)
+	case itemlink.ItemLinkPermissionDenied:
+		return backlogdto.ItemSessionSummary{}, mcpkit.ErrResult(mcpkit.ErrPermissionDenied, linkErr.Message, linkErr.Remediation)
 	default:
-		return session.ItemSessionSummary{}, errResult(ErrInternalError, linkErr.Message, "")
+		return backlogdto.ItemSessionSummary{}, mcpkit.ErrResult(mcpkit.ErrInternalError, linkErr.Message, "")
 	}
 }
 
 func (dh *diagnoseHandlers) submitDiagnosisResult(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 	args := req.GetArguments()
 
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 	outcome, ok := args["outcome"].(string)
 	if !ok || outcome == "" {
-		return errResult(ErrInvalidArgument, "outcome is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "outcome is required", ""), nil
 	}
 	summary, ok := args["summary"].(string)
 	if !ok || summary == "" {
-		return errResult(ErrInvalidArgument, "summary is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "summary is required", ""), nil
 	}
 
-	if _, errRes := resolveDiagnoseItemLink(ctx, dh.storage, callerUUID, itemID); errRes != nil {
+	if len(summary) > maxDiagnosisSummaryLen {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("summary must be at most %d chars", maxDiagnosisSummaryLen), ""), nil
+	}
+
+	itemSession, errRes := resolveDiagnoseItemLink(ctx, dh.storage, callerUUID, itemID)
+	if errRes != nil {
 		return errRes, nil
+	}
+	filedItemID, _ := args["filed_item_id"].(string)
+	if filedItemID != "" {
+		if err := mcpkit.ValidateUUID(filedItemID); err != nil {
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "filed_item_id: "+err.Error(), ""), nil
+		}
+		if _, getErr := dh.storage.GetBacklogItem(ctx, filedItemID); getErr != nil {
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("filed_item_id %s: %v", filedItemID, getErr), ""), nil
+		}
+	}
+	if resErr := dh.storage.UpdateItemSessionDiagnoseResult(ctx, itemSession.ID, backlogdto.DiagnoseResultData{
+		Outcome: outcome, Summary: summary, FiledItemID: filedItemID, DiagnosedAt: time.Now().UTC(),
+	}); resErr != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("record structured diagnosis result: %v", resErr), ""), nil
 	}
 
 	note := fmt.Sprintf("Diagnosis result: %s\n\n%s", outcome, summary)
 	if noteErr := dh.storage.AppendActivityNote(ctx, itemID, callerUUID, "diagnose", note); noteErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("record diagnosis result: %v", noteErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("record diagnosis result: %v", noteErr), ""), nil
 	}
 	dh.notifyDiagnosisResult(itemID, outcome, summary)
 
@@ -263,9 +298,9 @@ func (dh *diagnoseHandlers) notifyDiagnosisResult(itemID, outcome, summary strin
 }
 
 func (dh *diagnoseHandlers) nudgeSession(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 
 	nudgeArgs, errRes := parseNudgeSessionArgs(req)
@@ -294,22 +329,22 @@ func parseNudgeSessionArgs(req mcpgo.CallToolRequest) (nudgeSessionArgs, *mcpgo.
 
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return nudgeSessionArgs{}, errResult(ErrInvalidArgument, "item_id is required", "")
+		return nudgeSessionArgs{}, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", "")
 	}
-	if err := validateUUID(itemID); err != nil {
-		return nudgeSessionArgs{}, errResult(ErrInvalidArgument, err.Error(), "")
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return nudgeSessionArgs{}, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "")
 	}
 	targetSessionID, ok := args["session_id"].(string)
 	if !ok || targetSessionID == "" {
-		return nudgeSessionArgs{}, errResult(ErrInvalidArgument, "session_id is required", "")
+		return nudgeSessionArgs{}, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", "")
 	}
 	stuckReason, ok := args["stuck_reason"].(string)
 	if !ok || stuckReason == "" {
-		return nudgeSessionArgs{}, errResult(ErrInvalidArgument, "stuck_reason is required", "")
+		return nudgeSessionArgs{}, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "stuck_reason is required", "")
 	}
 	message, ok := args["message"].(string)
 	if !ok || message == "" {
-		return nudgeSessionArgs{}, errResult(ErrInvalidArgument, "message is required", "")
+		return nudgeSessionArgs{}, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "message is required", "")
 	}
 	return nudgeSessionArgs{itemID: itemID, targetSessionID: targetSessionID, stuckReason: stuckReason, message: message}, nil
 }
@@ -327,11 +362,11 @@ const declineToDiagnoseRemediation = "File a bug via create_backlog_item or post
 func (dh *diagnoseHandlers) checkNudgeCapForWrite(ctx context.Context, itemID, stuckReason, targetSessionID string) *mcpgo.CallToolResult {
 	allowed, disallowReason, gateErr := dh.storage.DiagnoseNudgeAllowed(ctx, itemID, domain.StuckReason(stuckReason))
 	if gateErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("check nudge eligibility: %v", gateErr), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("check nudge eligibility: %v", gateErr), "")
 	}
 	if !allowed {
-		session.RecordNudgeOutcome(session.NudgeKindDiagnose, session.NudgeOutcomeSkippedCap, targetSessionID)
-		return errResult(ErrPermissionDenied, disallowReason, declineToDiagnoseRemediation)
+		nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindDiagnose, nudgeoutcomes.NudgeOutcomeSkippedCap, targetSessionID)
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, disallowReason, declineToDiagnoseRemediation)
 	}
 	return nil
 }
@@ -359,35 +394,38 @@ const diagnoseNudgeAlreadyAttemptedMessage = "this diagnostic session has alread
 func (dh *diagnoseHandlers) claimNudgeAttemptForWrite(ctx context.Context, callerUUID string) *mcpgo.CallToolResult {
 	claimed, claimErr := dh.storage.ClaimDiagnoseNudgeAttempt(ctx, callerUUID)
 	if claimErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("check duplicate-write guard: %v", claimErr), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("check duplicate-write guard: %v", claimErr), "")
 	}
 	if !claimed {
-		return errResult(ErrPermissionDenied, diagnoseNudgeAlreadyAttemptedMessage, declineToDiagnoseRemediation)
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, diagnoseNudgeAlreadyAttemptedMessage, declineToDiagnoseRemediation)
 	}
 	return nil
 }
 
 // resolveNudgeTarget finds and idle/pane-ownership-verifies a's target
 // instance — extracted from performNudge purely to stay under the funlen
-// gate. See session.VerifyNudgeSafeToWrite's doc comment for why the
+// gate. See NudgeGate.VerifyNudgeSafeToWrite's doc comment for why the
 // write-time pane-ownership re-verification can't be skipped even though
 // DiagnoseNudgeAllowed/dispatch-time eligibility already looked idle (AC2's
 // two-part write-time gate).
-func (dh *diagnoseHandlers) resolveNudgeTarget(ctx context.Context, a nudgeSessionArgs) (*session.Instance, *mcpgo.CallToolResult) {
+func (dh *diagnoseHandlers) resolveNudgeTarget(ctx context.Context, a nudgeSessionArgs) (*instance.Instance, *mcpgo.CallToolResult) {
 	if dh.live == nil {
-		return nil, errResult(ErrSessionNotFound, "no live session lookup available", "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrSessionNotFound, "no live session lookup available", "")
 	}
 	target := dh.live.FindLiveInstance(a.targetSessionID)
 	if target == nil {
-		return nil, errResult(ErrSessionNotFound, fmt.Sprintf("session %q not found or not live", a.targetSessionID), "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrSessionNotFound, fmt.Sprintf("session %q not found or not live", a.targetSessionID), "")
 	}
-	if verifyErr := session.VerifyNudgeSafeToWrite(ctx, target); verifyErr != nil {
+	if dh.nudgeGate == nil {
+		return nil, mcpkit.ErrResult(mcpkit.ErrInternalError, "nudge safety gate unavailable", "")
+	}
+	if verifyErr := dh.nudgeGate.VerifyNudgeSafeToWrite(ctx, target); verifyErr != nil {
 		// The settle wait honours ctx: a cancelled request is not a refusal
 		// to nudge, so it must not tell the agent to decline.
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, errResult(ErrInternalError, fmt.Sprintf("nudge request cancelled before the write: %v", ctxErr), "")
+			return nil, mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("nudge request cancelled before the write: %v", ctxErr), "")
 		}
-		return nil, errResult(ErrPermissionDenied, verifyErr.Error(), declineToDiagnoseRemediation)
+		return nil, mcpkit.ErrResult(mcpkit.ErrPermissionDenied, verifyErr.Error(), declineToDiagnoseRemediation)
 	}
 	return target, nil
 }
@@ -395,8 +433,8 @@ func (dh *diagnoseHandlers) resolveNudgeTarget(ctx context.Context, a nudgeSessi
 // writeNudge takes the target's write lease BEFORE claiming the dispatch's one
 // nudge attempt, so a busy lease (a driver key, a steer) never consumes the
 // attempt and the diagnostic agent may retry (Story 5.0).
-func (dh *diagnoseHandlers) writeNudge(ctx context.Context, callerUUID string, target *session.Instance, message string) *mcpgo.CallToolResult {
-	lease, busy := acquireMCPWriteLease(target, session.LeaseWriterNudge)
+func (dh *diagnoseHandlers) writeNudge(ctx context.Context, callerUUID string, target *instance.Instance, message string) *mcpgo.CallToolResult {
+	lease, busy := acquireMCPWriteLease(target, writelease.LeaseWriterNudge)
 	if busy != nil {
 		return busy
 	}
@@ -404,9 +442,9 @@ func (dh *diagnoseHandlers) writeNudge(ctx context.Context, callerUUID string, t
 		lease.Release()
 		return errRes
 	}
-	if submitErr := session.SubmitContentWithEnter(ctx, target, lease, message); submitErr != nil {
+	if submitErr := writelease.SubmitContentWithEnter(ctx, target, lease, message); submitErr != nil {
 		recordDiagnoseWriteFailure(target, submitErr)
-		return errResult(ErrInternalError, fmt.Sprintf("nudge write failed: %v", submitErr), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("nudge write failed: %v", submitErr), "")
 	}
 	return nil
 }
@@ -416,7 +454,7 @@ func (dh *diagnoseHandlers) performNudge(ctx context.Context, callerUUID string,
 	// dispatch time, so flipping the flag off mid-flight still blocks an
 	// already-dispatched diagnostic agent's write.
 	if !config.EffectiveDiagnoseNudgeEnabled(config.LoadConfig()) {
-		return errResult(ErrPermissionDenied, diagnoseNudgeDisabledMessage, declineToDiagnoseRemediation), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, diagnoseNudgeDisabledMessage, declineToDiagnoseRemediation), nil
 	}
 
 	if errRes := dh.checkNudgeCapForWrite(ctx, a.itemID, a.stuckReason, a.targetSessionID); errRes != nil {
@@ -431,7 +469,7 @@ func (dh *diagnoseHandlers) performNudge(ctx context.Context, callerUUID string,
 	if errRes := dh.writeNudge(ctx, callerUUID, target, a.message); errRes != nil {
 		return errRes, nil
 	}
-	session.RecordNudgeOutcome(session.NudgeKindDiagnose, session.NudgeOutcomeDelivered, a.targetSessionID)
+	nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindDiagnose, nudgeoutcomes.NudgeOutcomeDelivered, a.targetSessionID)
 
 	if _, recErr := dh.storage.RecordDiagnoseNudgeAttempt(ctx, a.itemID, domain.StuckReason(a.stuckReason)); recErr != nil {
 		log.Warn("[diagnose_nudge_session] failed to record nudge attempt", "item", a.itemID, "session", a.targetSessionID, "err", recErr)
@@ -442,10 +480,10 @@ func (dh *diagnoseHandlers) performNudge(ctx context.Context, callerUUID string,
 
 // recordDiagnoseWriteFailure counts a failed diagnose write; an uncertain
 // submit may still have reached the pane, so it is kept apart from "failed".
-func recordDiagnoseWriteFailure(target *session.Instance, err error) {
-	outcome := session.NudgeOutcomeFailed
-	if errors.Is(err, session.ErrNudgeSubmitUncertain) {
-		outcome = session.NudgeOutcomeUncertain
+func recordDiagnoseWriteFailure(target *instance.Instance, err error) {
+	outcome := nudgeoutcomes.NudgeOutcomeFailed
+	if errors.Is(err, domain.ErrNudgeSubmitUncertain) {
+		outcome = nudgeoutcomes.NudgeOutcomeUncertain
 	}
-	session.RecordNudgeOutcome(session.NudgeKindDiagnose, outcome, target.Snapshot().Title)
+	nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindDiagnose, outcome, target.Snapshot().Title)
 }

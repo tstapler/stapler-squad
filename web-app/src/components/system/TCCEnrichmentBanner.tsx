@@ -7,6 +7,24 @@ import { SessionService, type TCCEnrichmentRoot } from "@/gen/session/v1/session
 import { getConnectTransport } from "@/lib/api/transport";
 import { SystemBanner } from "@/components/ui/SystemBanner";
 
+const DISMISSED_KEY = "ssq.tcc-enrichment.dismissed";
+
+function loadDismissed(): Set<string> {
+  try {
+    return new Set<string>(JSON.parse(window.localStorage.getItem(DISMISSED_KEY) ?? "[]"));
+  } catch {
+    return new Set();
+  }
+}
+
+function persistDismissed(ids: Set<string>) {
+  try {
+    window.localStorage.setItem(DISMISSED_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Storage unavailable: dismissal lasts for this page load only.
+  }
+}
+
 function useTCCEnrichment() {
   const client = useMemo(() => createClient(SessionService, getConnectTransport()), []);
   const acknowledged = useRef(new Set<string>());
@@ -58,7 +76,15 @@ function useTCCEnrichment() {
 export function TCCEnrichmentBanner() {
   const { roots, busy, errors, proceed } = useTCCEnrichment();
   const [deferred, setDeferred] = useState<Set<string>>(new Set());
-  return <>{roots.filter((root) => !deferred.has(root.id) && !(root.appConsented && root.outcome === "completed")).map((root) => (
+  const [dismissed, setDismissed] = useState<Set<string>>(loadDismissed);
+  // Keyed by id+outcome so a changed outcome (e.g. error -> denied) re-surfaces the banner.
+  const dismissKey = (root: TCCEnrichmentRoot) => `${root.id}:${root.appConsented}:${root.outcome}`;
+  const dismissForever = (key: string) => setDismissed((current) => {
+    const next = new Set(current).add(key);
+    persistDismissed(next);
+    return next;
+  });
+  return <>{roots.filter((root) => !deferred.has(root.id) && !dismissed.has(dismissKey(root)) && !(root.appConsented && root.outcome === "completed")).map((root) => (
     <SystemBanner
       key={root.id}
       id="tcc-enrichment-consent"
@@ -69,12 +95,15 @@ export function TCCEnrichmentBanner() {
         Background worktree enrichment needs to read git metadata to identify repositories and worktrees in {root.root}.
         Affected sessions: {root.sessionTitles.length ? root.sessionTitles.join(", ") : root.paths.join(", ")}.
         {!root.appConsented ? <> This location is protected by a known lexical policy or needs readiness approval because its filesystem type is unknown. No filesystem classification runs before approval. Conventional code/worktree locations are treated as unprotected heuristically; mount protection there cannot be guaranteed without I/O. Continue when you are ready for a possible macOS permission request; macOS may not show one. Not now leaves this enrichment paused.</> : <> App consent saved. Enrichment: {root.outcome}. A slow or failed operation does not establish whether macOS permission is granted or denied; filesystem problems can also cause it.</>}
+        {root.outcome === "denied" && <> macOS may be blocking access to this location (the read failed with &quot;operation not permitted&quot;; immutable flags or device management can cause that too). If you denied the prompt, allow stapler-squad in System Settings{root.settingsUrl ? <> (<a href={root.settingsUrl} rel="noreferrer noopener" data-testid="tcc-settings-link">Open Privacy settings</a>)</> : null}, then choose Check again.</>}
         {" "}This gates enrichment only, not other app or child-process filesystem access. Classification is heuristic, and app consent is not an OS grant.
         {errors[root.id] && <span role="alert"> {errors[root.id]}</span>}
       </>}
       actions={[
+        ...(root.appConsented && root.outcome === "denied" ? [{ label: "Check again", onClick: () => { void proceed(root.id); }, disabled: busy !== null }] : []),
         ...(!root.appConsented ? [{ label: "Continue to macOS permission request", onClick: () => { void proceed(root.id); }, disabled: busy !== null }] : []),
         { label: "Not now", onClick: () => setDeferred((current) => new Set(current).add(root.id)), disabled: busy === root.id },
+        { label: "Don't show again", onClick: () => dismissForever(dismissKey(root)), disabled: busy === root.id, testId: "tcc-dismiss-forever" },
       ]}
     />
   ))}</>;

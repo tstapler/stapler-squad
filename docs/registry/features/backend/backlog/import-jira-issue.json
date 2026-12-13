@@ -4,7 +4,7 @@
   "service": "MCP",
   "method": "import_jira_issue",
   "markerFound": false,
-  "handlerFile": "server/mcp/tools_backlog_import_tracker.go",
+  "handlerFile": "server/mcp/backlogtools/tools_backlog_import_tracker.go",
   "tested": true,
   "testIds": [
     "TestImportJiraIssue_should_CreateItemFromURL_And_BareKeyWithBaseURL"

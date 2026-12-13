@@ -87,6 +87,19 @@ describe("createToastTimerRegistry", () => {
     expect(second).toHaveBeenCalledTimes(1);
   });
 
+  it("never holds an exit, so a toast dismissed under the pointer still leaves", () => {
+    const registry = createToastTimerRegistry();
+    const removed = jest.fn();
+
+    registry.pause("a", "hover");
+    registry.pause("a", "focus");
+    registry.hold("tray-open");
+    registry.register("a", "exit", 200, removed);
+    jest.advanceTimersByTime(200);
+
+    expect(removed).toHaveBeenCalledTimes(1);
+  });
+
   it("replaces a timer registered again with the same id and kind", () => {
     const registry = createToastTimerRegistry();
     const stale = jest.fn();

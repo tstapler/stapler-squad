@@ -43,6 +43,13 @@ describe("ActionRow question card: hook-mirrored single select", () => {
     expect(screen.getByTestId("action-open")).toBeInTheDocument();
   });
 
+  it("shows the answer_in_flight wording on the delivery line", async () => {
+    respondWith(ActionOutcome.NOT_SENT, { detail: "answer_in_flight" });
+    renderRowWith({ descriptors: makeQuestionDescriptors(), guidance: makeGuidanceRow() });
+    await userEvent.click(screen.getByRole("button", { name: "Redis" }));
+    expect(line()).toHaveTextContent("Not sent: another answer to this question is being sent. Retry in a moment.");
+  });
+
   it("shows SEND_INDETERMINATE as row 6 with Unconfirmed, Open session and Retry anyway behind a confirm", async () => {
     respondWith(ActionOutcome.SEND_INDETERMINATE);
     renderRowWith({ descriptors: makeQuestionDescriptors(), guidance: makeGuidanceRow() });
@@ -52,6 +59,18 @@ describe("ActionRow question card: hook-mirrored single select", () => {
     expect(screen.queryByTestId("action-delivery-retry")).toBeNull();
     await userEvent.click(screen.getByTestId("action-delivery-retryAnyway"));
     expect(screen.getByText("Retry anyway?")).toBeInTheDocument();
+  });
+
+  it("closes an open delivery confirm when the card stops needing the operator or is answered elsewhere", async () => {
+    const props = { descriptors: [makeDescriptor()], guidance: sentRow({ unacknowledged: true }), needsYou: true };
+    const { rerender } = renderRowWith(props);
+    for (const gone of [{ needsYou: false }, { elsewhere: "Redis" }]) {
+      rerender(props);
+      await userEvent.click(screen.getByTestId("action-delivery-markHandled"));
+      expect(screen.getByTestId("delivery-confirm")).toBeInTheDocument();
+      rerender({ ...props, ...gone });
+      expect(screen.queryByTestId("delivery-confirm")).toBeNull();
+    }
   });
 
   it("marks an Unconfirmed answer handled only after the inline confirm", async () => {

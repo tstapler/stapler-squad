@@ -1,6 +1,8 @@
 "use client";
 // +feature: session-change-program session-pin-toggle
 
+import { displayedPullRequest } from "@/lib/pr/legacyPullRequest";
+import { useSessionMultiPR } from "@/lib/features/sessionMultiPr";
 import { useState, useRef, useContext, useEffect, useLayoutEffect, useCallback, forwardRef, useImperativeHandle } from "react";
 import { createPortal } from "react-dom";
 import { MoreHorizontal, Pin, PinOff } from "lucide-react";
@@ -11,6 +13,7 @@ import { CreatePullRequestModal } from "./CreatePullRequestModal";
 import { ExportBundleModal } from "./ExportBundleModal";
 import { AnalyticsContext } from "@/lib/contexts/AnalyticsContext";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { fitMenuTop } from "@/lib/hooks/useAnchoredMenuPosition";
 import { useAvailablePrograms } from "@/lib/hooks/useAvailablePrograms";
 import { isAutoApproveSupported } from "@/lib/sessions/autoApprove";
 import { useSessionServiceContext } from "@/lib/contexts/SessionServiceContext";
@@ -77,14 +80,6 @@ export interface SessionActionsOverflowProps {
   onChangeProgram?: (sessionId: string, program: string) => Promise<void> | void;
 }
 /* eslint-enable no-restricted-syntax */
-
-const VIEWPORT_MARGIN = 8;
-
-/** Top for a fixed menu: below the anchor if it fits, else flipped above it, clamped on-screen. */
-export function fitMenuTop(top: number, anchorTop: number, height: number, viewportHeight: number): number {
-  if (top + height <= viewportHeight - VIEWPORT_MARGIN) return top;
-  return Math.max(VIEWPORT_MARGIN, anchorTop - height);
-}
 
 /** Collapsible group inside the overflow menu; one section open at a time keeps the menu short. */
 function MenuSection({ id, label, openId, onToggle, children }: {
@@ -215,6 +210,7 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
   const [pendingProgramValue, setPendingProgramValue] = useState("");
   const availablePrograms = useAvailablePrograms();
   const { draftPullRequest, createPullRequest } = useSessionServiceContext();
+  const shownPr = displayedPullRequest(session, useSessionMultiPR());
 
   // Keep the picker's selected value in sync with the session while the dialog is
   // open — otherwise a concurrent server-side change (e.g. the capacity-monitor
@@ -978,18 +974,18 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
               {(hasGroup2 || hasOrganize || hasGroup4 || hasMore) && menuSeparator}
               {hasGroup2 && (
                 <MenuSection id="workflow" label="Workflow" openId={openSection} onToggle={toggleSection}>
-              {session.githubPrUrl ? (
+              {shownPr ? (
                 <a
-                  href={session.githubPrUrl}
+                  href={shownPr.url}
                   target="_blank"
                   rel="noopener noreferrer"
                   role="menuitem"
                   className={overflowMenuItem}
-                  aria-label={`PR #${session.githubPrNumber}: ${session.title}`}
+                  aria-label={`PR #${shownPr.number}: ${session.title}`}
                   data-testid="github-pr-link"
                   onClick={(e) => { e.stopPropagation(); close(); }}
                 >
-                  <span aria-hidden="true">✅</span> View PR #{session.githubPrNumber}
+                  <span aria-hidden="true">✅</span> View PR #{shownPr.number}
                 </a>
               ) : (
                 <button

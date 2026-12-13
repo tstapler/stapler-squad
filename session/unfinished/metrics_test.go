@@ -13,6 +13,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/commitwalk"
 	"github.com/tstapler/stapler-squad/session/unfinished/repostate"
 )
 
@@ -153,7 +154,7 @@ func TestMetrics_ShouldExposeFillLostCasDecodeReprobeRollbackAndCasRetries(t *te
 	in.graph = repostate.GraphStats{FillLostCAS: 1, FillLostDecode: 2, Reprobe: 3, Rollback: 4, CASRetries: 5, GraphFull: 6, FullRebuild: 14}
 	in.caches["graph"] = repostate.CacheStats{Hits: 7, Misses: 8, Evictions: 9, Coalesced: 10, Entries: 11, Bytes: 12}
 	in.parity.Mismatch[parityShortstat] = 13
-	in.redundancy = [numRedundancyOutcomes]int64{redundancyBound: 15, redundancyPrunedMiss: 16}
+	in.redundancy = [commitwalk.NumRedundancyOutcomes]int64{commitwalk.RedundancyBound: 15, commitwalk.RedundancyPrunedMiss: 16}
 
 	series := collectSeries(t, func() repostateInputs { return in })
 
@@ -237,5 +238,19 @@ func TestScanCycleLog_ShouldEmitOneDebugLineAndNothingAtDefaultLevel(t *testing.
 	require.Len(t, lines, 1)
 	for _, key := range []string{"repo=/repo", "worktrees=2", "duration=", "decodes=", "graph_rows_filled="} {
 		assert.Contains(t, lines[0], key)
+	}
+}
+
+// An emitted point with no catalog row has no instrument; the OTel SDK then rejects the
+// observation with "unknown observable instrument" on every export cycle (a nil instrument
+// still yields no series, so the series-count test above cannot see it).
+func TestMetrics_ShouldCatalogEveryEmittedPoint(t *testing.T) {
+	t.Parallel()
+	cataloged := make(map[string]bool, len(repostateCatalog))
+	for _, spec := range repostateCatalog {
+		cataloged[spec.name] = true
+	}
+	for _, p := range newRepostateInputs().points() {
+		assert.True(t, cataloged[p.name], "points() emits %q but repostateCatalog has no row for it", p.name)
 	}
 }

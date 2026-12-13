@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+
 	"github.com/tstapler/stapler-squad/log"
 	"golang.org/x/sync/singleflight"
 )
@@ -212,6 +214,10 @@ type UserPRCache struct {
 	// widenedUnsupported records hosts that rejected the widened query, so
 	// later polls skip the doomed first attempt. Keyed by normalized host.
 	widenedUnsupported sync.Map
+	// graphQLBrokenUntil: host -> time.Time until which REST is used instead of GraphQL.
+	graphQLBrokenUntil sync.Map
+	graphQLFailures    sync.Map // host -> consecutive 5xx count
+	restDetails        restDetailCache
 	done               chan struct{} // closed when loop() returns; nil until Start
 
 	// annMu serializes every snapshot store (fetch and Annotate) and guards the
@@ -522,7 +528,7 @@ func (x worktreeIndex) path(ref RepoRef, headRef string, prRepos map[string]bool
 // wildcard; an empty RepoRef host otherwise means github.com. Legacy links never
 // grant nudge linkage.
 func legacyCompatible(candidate RepoRef, hostUnrecorded bool, ref RepoRef, prRepos map[string]bool) bool {
-	if !hostUnrecorded && NormalizeHost(candidate.Host()) != NormalizeHost(ref.Host()) {
+	if !hostUnrecorded && domain.NormalizeHost(candidate.Host()) != domain.NormalizeHost(ref.Host()) {
 		return false
 	}
 	return !prRepos[candidate.repoKey()]
@@ -784,7 +790,9 @@ func (c *UserPRCache) resolveAllLogins() ([]connectedAccount, error) {
 			err error
 		}
 		ch := make(chan loginRes, len(tokens))
-		ctx, cancel := context.WithTimeout(c.ctx, 15*time.Second)
+		// Identity resolution is one cheap /user call per token per TTL; shedding it
+		// drops the account from the cache, so it must not be background-tier.
+		ctx, cancel := context.WithTimeout(WithGitHubCallOrigin(c.ctx, OriginInteractive), 15*time.Second)
 		defer cancel()
 
 		for _, tok := range tokens {
@@ -848,8 +856,8 @@ func collectAllTokens() []AccountToken {
 		}
 	}
 	for _, at := range GetAllKeychainTokens() {
-		if !seen[at.Token] {
-			seen[at.Token] = true
+		if k := tokenDedupKey(at.Host, at.Username, at.Token); !seen[k] {
+			seen[k] = true
 			tokens = append(tokens, at)
 		}
 	}
@@ -1043,7 +1051,7 @@ var errAccountRateLimited = errors.New("GitHub rate limit exceeded")
 // accountPollStatus classifies one account's fetch outcome. Detail is a fixed
 // short string per state, never the raw error, so it cannot leak a token.
 func accountPollStatus(acc connectedAccount, err error) AccountPollStatus {
-	st := AccountPollStatus{Host: NormalizeHost(acc.host), AccountLogin: acc.login, State: AccountPollOK}
+	st := AccountPollStatus{Host: domain.NormalizeHost(acc.host), AccountLogin: acc.login, State: AccountPollOK}
 	switch {
 	case err == nil:
 	case errors.Is(err, errAccountUnauthorized):
@@ -1158,8 +1166,9 @@ func (c *UserPRCache) runUserPRQuery(host, token, query string) (*graphQLRespons
 		return nil, errAccountUnauthorized
 	}
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		return nil, fmt.Errorf("GraphQL API returned status %d", resp.StatusCode)
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return nil, fmt.Errorf("GraphQL API returned status %d (query %d bytes): %s",
+			resp.StatusCode, len(body), redactedSnippet(snippet, 300))
 	}
 	var gqlResp graphQLResponse
 	if err := json.NewDecoder(resp.Body).Decode(&gqlResp); err != nil {
@@ -1171,7 +1180,30 @@ func (c *UserPRCache) runUserPRQuery(host, token, query string) (*graphQLRespons
 // fetchUserPRsForToken polls one account with exactly one request, plus one
 // legacy-query retry when the host rejects the widened query (cached per host).
 func (c *UserPRCache) fetchUserPRsForToken(host, login, token string) ([]UserPR, error) {
-	host = NormalizeHost(host)
+	host = domain.NormalizeHost(host)
+	if src, ok := userPRSourceFor(host); ok {
+		return src.FetchUserPRs(c.ctx, host, login)
+	}
+	if c.graphQLIsBroken(host) {
+		return c.fetchUserPRsREST(host, login, token)
+	}
+	prs, err := c.fetchUserPRsGraphQL(host, login, token)
+	if err != nil && isGraphQLServerError(err) {
+		log.Warn("UserPRCache: GraphQL unavailable, falling back to REST", "host", host, "err", err)
+		c.markGraphQLFailure(host)
+		return c.fetchUserPRsREST(host, login, token)
+	}
+	if err == nil {
+		c.markGraphQLHealthy(host)
+	}
+	return prs, err
+}
+
+func isGraphQLServerError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "GraphQL API returned status 5")
+}
+
+func (c *UserPRCache) fetchUserPRsGraphQL(host, login, token string) ([]UserPR, error) {
 	query := userPRGraphQLQuery
 	if c.config.DegradedDetails {
 		query = userPRGraphQLQueryDegraded

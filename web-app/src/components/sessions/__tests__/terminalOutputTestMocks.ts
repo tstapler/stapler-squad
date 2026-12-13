@@ -154,8 +154,11 @@ export function handednessMockModule() {
   return { useHandedness: () => ({ leftHanded: false, toggleHandedness: jest.fn() }) };
 }
 
+/** Mutable so a test can narrow the pane; reset to 800 after doing so. */
+export const mockContainerSize = { width: 800, height: 600 };
+
 export function splitContainerSizeMockModule() {
-  return { useSplitContainerSize: () => ({ width: 800, height: 600 }) };
+  return { useSplitContainerSize: () => ({ ...mockContainerSize }) };
 }
 
 // ── Shared across both clusters ───────────────────────────────────────────────
@@ -164,6 +167,9 @@ export function browserLogStreamMockModule() {
   return { useBrowserLogStream: jest.fn() };
 }
 
+/** Mutable so a test can emulate a phone or a mouse-driven desktop; reset after doing so. */
+export const mockViewport = { isMobile: false, hasFinePointer: false };
+
 export function viewportProviderDesktopMockModule() {
-  return { useViewport: () => ({ isMobile: false }) };
+  return { useViewport: () => ({ ...mockViewport }) };
 }

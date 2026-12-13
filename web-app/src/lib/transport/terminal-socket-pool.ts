@@ -13,6 +13,7 @@ import {
   MUX_PATH,
   type MuxConfig,
 } from "./terminal-mux-frame";
+import { registerSocketCloser } from "./socketRegistry";
 
 /**
  * Terminal socket pool (ADR-033). Callers ask for a stream and get a WebSocket-shaped
@@ -133,7 +134,10 @@ class PooledSocket extends EventTarget implements PooledSocketLike {
   readonly CLOSING = READY_CLOSING;
   readonly CLOSED = READY_CLOSED;
   binaryType = "arraybuffer";
-  readonly bufferedAmount = 0;
+  /** The shared mux socket's backlog: every stream's frames queue behind each other there. */
+  get bufferedAmount(): number {
+    return this.conn.bufferedAmount;
+  }
   private state = READY_CONNECTING;
   private opened = false;
   private partial: Uint8Array[] = [];
@@ -345,6 +349,10 @@ class MuxConn {
     }
   }
 
+  get bufferedAmount(): number {
+    return this.ws.bufferedAmount ?? 0;
+  }
+
   sendData(id: number, kind: number, bytes: Uint8Array): void {
     if (this.closed) return;
     if (bytes.length === 0) {
@@ -504,7 +512,11 @@ class PoolImpl implements TerminalSocketPool {
     };
   }
 
+  /** Set by createTerminalSocketPool; drops this pool from the socket registry. */
+  unregisterCloser: () => void = () => undefined;
+
   dispose(): void {
+    this.unregisterCloser();
     for (const c of [...this.conns]) c.dispose();
     this.conns = [];
   }
@@ -521,5 +533,7 @@ function defaultMuxUrl(streamUrl: string): string {
 }
 
 export function createTerminalSocketPool(opts: PoolOptions = {}): TerminalSocketPool {
-  return new PoolImpl(opts);
+  const pool = new PoolImpl(opts);
+  pool.unregisterCloser = registerSocketCloser(() => pool.dispose());
+  return pool;
 }

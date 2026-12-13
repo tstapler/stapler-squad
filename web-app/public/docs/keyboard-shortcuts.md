@@ -30,9 +30,9 @@ These shortcuts are active when the omnibar is open:
 | Shortcut | Action |
 |---|---|
 | ↑ / ↓ | Navigate suggestions |
-| Enter | Confirm selected action |
-| Tab | Switch to creation form |
-| Escape | Close omnibar |
+| Enter | Accept a suggestion in an open `@` or slash command list; otherwise confirm the selected action |
+| Tab | Accept a suggestion; in the creation form, switch session type |
+| Escape | Close the suggestion list, then return from the form to search, then close the omnibar |
 
 ## Re-Triggering the Shortcut Overlay
 

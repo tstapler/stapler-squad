@@ -10,7 +10,7 @@ jest.mock("@/lib/api/transport", () => ({ getConnectTransport: jest.fn() }));
 jest.mock("@/lib/analytics", () => ({ useAnalytics: () => ({ track: jest.fn() }) }));
 
 const root = { id: "opaque-id", root: "/protected", paths: ["/protected/repo"], sessionTitles: ["My session"], appConsented: false, outcome: "pending" };
-beforeEach(() => { jest.clearAllMocks(); mockStatus.mockResolvedValue({ enabled: true, roots: [root] }); mockContinue.mockResolvedValue({}); });
+beforeEach(() => { window.localStorage.clear(); jest.clearAllMocks(); mockStatus.mockResolvedValue({ enabled: true, roots: [root] }); mockContinue.mockResolvedValue({}); });
 
 it("explains enrichment before sending consent and supports deferring", async () => {
  render(<TCCEnrichmentBanner />);
@@ -90,5 +90,30 @@ it("does not render on other platforms or when disabled", async () => {
  mockStatus.mockResolvedValue({ enabled: false, roots: [] });
  const { container } = render(<TCCEnrichmentBanner />);
  await waitFor(() => expect(mockStatus).toHaveBeenCalled());
+ expect(container).toBeEmptyDOMElement();
+});
+
+it("links to System Settings when macOS denied access", async () => {
+ const settingsUrl = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
+ mockStatus.mockResolvedValue({ enabled: true, roots: [{ ...root, appConsented: true, outcome: "denied", settingsUrl }] });
+ render(<TCCEnrichmentBanner />);
+ expect(await screen.findByTestId("tcc-settings-link")).toHaveAttribute("href", settingsUrl);
+ expect(screen.getByTestId("tcc-settings-link")).toHaveAttribute("rel", "noreferrer noopener");
+});
+
+it("re-checks a denied root through the consent RPC", async () => {
+ mockStatus.mockResolvedValue({ enabled: true, roots: [{ ...root, appConsented: true, outcome: "denied", settingsUrl: "x-apple.systempreferences:a" }] });
+ render(<TCCEnrichmentBanner />);
+ fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
+ await waitFor(() => expect(mockContinue).toHaveBeenCalledWith({ rootId: "opaque-id" }));
+});
+
+it("persists 'Don't show again' across remounts", async () => {
+ const { unmount } = render(<TCCEnrichmentBanner />);
+ fireEvent.click(await screen.findByTestId("tcc-dismiss-forever"));
+ expect(screen.queryByTestId("tcc-enrichment-banner")).not.toBeInTheDocument();
+ unmount();
+ const { container } = render(<TCCEnrichmentBanner />);
+ await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(2));
  expect(container).toBeEmptyDOMElement();
 });

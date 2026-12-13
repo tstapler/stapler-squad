@@ -1,6 +1,6 @@
 // @feature app-scrollback-forwarding
 /**
- * UX-AC-6: every ScrollForwardOutcome except NO_CAPABILITY produces a
+ * UX-AC-6: DELIVERED, AT_TOP and the multiple-viewers fallback each produce a
  * distinguishable signal; NO_CAPABILITY matches today's pre-existing (flag-
  * off) baseline exactly, per design/ux.md Surface 5's explicit scoping.
  */
@@ -25,7 +25,7 @@ async function assertNoAppScrollbackSurfaces(page: import('@playwright/test').Pa
   await expect(detail.getNoMoreAppHistory()).not.toBeAttached();
 }
 
-test.describe('scroll-forward outcome signals — DELIVERED/AT_TOP/BLOCKED (UX-AC-6)', () => {
+test.describe('scroll-forward outcome signals — DELIVERED/AT_TOP/multiple viewers (UX-AC-6)', () => {
   test.beforeEach(hubGatedBeforeEach);
   test.afterEach(hubGatedAfterEach);
 
@@ -57,7 +57,7 @@ test.describe('scroll-forward outcome signals — DELIVERED/AT_TOP/BLOCKED (UX-A
     );
 
     // Second scroll -> the fixture redraws byte-identical "after" content
-    // again, which session/instance_scroll_forward.go computes as AT_TOP.
+    // again, which session/scrollfwd/forward.go computes as AT_TOP.
     await scrollUpUntilVisible(page, detail, () =>
       expect(detail.getNoMoreAppHistory()).toBeVisible({ timeout: 2500 }),
     );
@@ -68,9 +68,9 @@ test.describe('scroll-forward outcome signals — DELIVERED/AT_TOP/BLOCKED (UX-A
     await expect(detail.getScrollBlockedToast()).not.toBeAttached();
   });
 
-  test('BLOCKED renders the blocked toast and nothing else', async ({ page, browser }) => {
+  test('multiple viewers renders the inline notice and no app-history surface', async ({ page, browser }) => {
     const client = new SessionClient(BASE_URL);
-    const { session } = await createAltScreenScrollSession(client, `e2e-scroll-signal-blocked-${Date.now()}`);
+    const { session } = await createAltScreenScrollSession(client, `e2e-scroll-signal-viewers-${Date.now()}`);
     const detailA = new SessionDetailPage(page);
     await detailA.gotoSession(session.id);
     await openAndWaitConnected(page, detailA);
@@ -78,8 +78,9 @@ test.describe('scroll-forward outcome signals — DELIVERED/AT_TOP/BLOCKED (UX-A
     const { contextB } = await attachSecondViewer(browser, detailA, session.id);
     try {
       await scrollUpUntilVisible(page, detailA, () =>
-        expect(detailA.getScrollBlockedToast()).toBeVisible({ timeout: 2500 }),
+        expect(detailA.getTooManyViewersNotice()).toBeVisible({ timeout: 2500 }),
       );
+      await expect(detailA.getScrollBlockedToast()).not.toBeAttached();
       await expect(detailA.getScrollSourceIndicator()).not.toBeAttached();
       await expect(detailA.getNoMoreAppHistory()).not.toBeAttached();
     } finally {

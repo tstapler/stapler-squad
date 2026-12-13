@@ -8,13 +8,14 @@ import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
 import { useAnnounce } from "@/lib/hooks/useAnnounce";
 import type { ActionSpec, InvokeState } from "@/lib/hooks/useInvokeNotificationAction";
 import { announceTransition, deliveryView, snapshotOf, type ClientDelivery, type DeliveryAction, type DeliveryView } from "@/lib/guidance/deliveryView";
+import { notSentReason } from "@/lib/copy/notificationCopy";
 import { GuidanceDeliveryLine } from "@/components/guidance/GuidanceDeliveryLine";
 import { GuidanceQuestionForm, formatAnswers, type FormQuestion, type QuestionAnswer } from "@/components/guidance/GuidanceQuestionForm";
 import { buildSpec } from "./actionSpec";
 
 const isLive = (d?: NotificationActionDescriptor) => d?.kind === ActionKind.ANSWER_QUESTION;
 const REASON_READ_ONLY = "read_only";
-/** ActionResult.StaleReason (server/services/question_answer_sequence.go) when part of a multi-question answer was typed. */
+/** ActionResult.StaleReason (server/services/qareply/question_answer_sequence.go) when part of a multi-question answer was typed. */
 const ANSWER_ABORTED_PARTIAL = "answer_aborted_partial";
 
 /** What this browser knows about the last attempt, in the vocabulary of the delivery line. */
@@ -27,7 +28,7 @@ export function clientDeliveryOf(state: InvokeState): ClientDelivery {
     case ActionOutcome.APPLIED:
       return { applied: true };
     case ActionOutcome.NOT_SENT:
-      return { notSent: detail === "human_active" ? "human_active" : "plain" };
+      return { notSent: notSentReason(detail) };
     case ActionOutcome.SEND_INDETERMINATE:
       return { indeterminate: true };
     case ActionOutcome.STALE:
@@ -81,6 +82,8 @@ export interface GuidanceBodyProps {
   reset: () => void;
   /** Browser-local "Mark as handled" (Unconfirmed rows). */
   onMarkHandled?: () => void;
+  /** Changes when the card's decision moved on without this browser: closes an open inline confirm. */
+  stale?: string;
   /** Reports the row the card shows, so the tray can pull a reopened card back into view. */
   onDeliveryRow?: (view: DeliveryView | null) => void;
 }
@@ -91,7 +94,7 @@ export interface GuidanceBodyProps {
  * card flips to a final state, so focus is not moved when a terminal answer lands (UX-AC26).
  */
 export function GuidanceBody(props: GuidanceBodyProps) {
-  const { rowId, guidance, descriptor, state, disabledReason, minHeight, openControl, invoke, retry, reset, onMarkHandled, onDeliveryRow } = props;
+  const { rowId, guidance, descriptor, state, disabledReason, minHeight, openControl, invoke, retry, reset, onMarkHandled, onDeliveryRow, stale } = props;
   const { announce } = useAnnounce();
   const questions = useMemo(() => toFormQuestions(guidance), [guidance]);
   const client = useMemo(() => clientDeliveryOf(state), [state]);
@@ -131,7 +134,7 @@ export function GuidanceBody(props: GuidanceBodyProps) {
     }
   };
 
-  const line = view && <GuidanceDeliveryLine view={view} onAction={onAction} openControl={openControl} minHeight={minHeight} busy={state.status === "pending"} />;
+  const line = view && <GuidanceDeliveryLine key={stale ?? ""} view={view} onAction={onAction} openControl={openControl} minHeight={minHeight} busy={state.status === "pending"} />;
   const locked = !answerable || desktopOnly || !!view?.locked || state.status === "pending";
   return (
     <GuidanceQuestionForm

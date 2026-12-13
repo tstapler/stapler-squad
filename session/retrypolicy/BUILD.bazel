@@ -1,0 +1,51 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "retrypolicy",
+    srcs = [
+        "policy.go",
+        "prompt.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/retrypolicy",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//config",
+        "//log",
+        "//session/claudeproc",
+        "//session/domain",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":retrypolicy",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "retrypolicy_test",
+    srcs = [
+        "main_test.go",
+        "policy_test.go",
+        "prompt_test.go",
+    ],
+    embed = [":retrypolicy"],
+    deps = [
+        "//config",
+        "//session/domain",
+        "//session/internal/sessiontest",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

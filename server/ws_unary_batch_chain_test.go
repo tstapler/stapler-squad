@@ -12,7 +12,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/wsconn"
 )
 
 type batchItem struct {
@@ -29,7 +30,7 @@ func (h *chainHarness) postBatch(t *testing.T, withAuth bool, calls ...map[strin
 	t.Helper()
 	body, err := json.Marshal(map[string]any{"calls": calls})
 	require.NoError(t, err)
-	req, err := http.NewRequest(http.MethodPost, h.ts.URL+services.UnaryBatchPath, bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, h.ts.URL+wsconn.UnaryBatchPath, bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", h.scheme()+"://"+h.host())
@@ -100,7 +101,7 @@ func TestBatchChain_should_RejectUnauthenticatedBatches_When_AuthIsRequired(t *t
 }
 
 func TestBatchChain_should_RejectTheBatch_When_SessionHasExpired(t *testing.T) {
-	h := newChainHarness(t, chainCase{"local-auth", services.ListenerLocal, true})
+	h := newChainHarness(t, chainCase{"local-auth", access.ListenerLocal, true})
 	h.validator.expired.Store(true)
 	status, _ := h.postBatch(t, true, batchCallFor(t, 1, chainListFiles, &sessionv1.ListFilesRequest{SessionId: "x"}))
 

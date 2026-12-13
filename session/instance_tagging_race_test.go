@@ -3,7 +3,7 @@ package session
 // instance_tagging_race_test.go holds the two -race regression tests plan.md's Story 3.3.1
 // and Story 3.3.2 both call for explicitly: proof that the fixpoint hook's field
 // reads/writes never race a concurrent reader, and that ReclassifyTagsAfterCreate's fresh
-// i.mu.Lock() (not setupFirstTimeWorktree's startMu) is what protects Tags/RuleTagProvenance
+// i.mu.Lock() is what protects Tags/RuleTagProvenance
 // on the new-session-creation path. Run with `go test -race`.
 
 import (
@@ -11,6 +11,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+
+	"github.com/tstapler/stapler-squad/session/domain"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,7 +43,7 @@ func TestReclassifyTagsLocked_should_NotRace_When_SetterAndGetTagsRunConcurrentl
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
-			inst.SetGitHubResolution(GitHubResolution{Path: inst.Path, Branch: branches[i%len(branches)]})
+			inst.SetGitHubResolution(domain.GitHubResolution{Path: inst.Path, Branch: branches[i%len(branches)]})
 		}
 	}()
 
@@ -63,8 +68,8 @@ func TestReclassifyTagsLocked_should_NotRace_When_SetterAndGetTagsRunConcurrentl
 }
 
 // TestReclassifyTagsAfterCreate_should_AcquireOwnLock_When_CalledConcurrentlyWithGetTags proves
-// ReclassifyTagsAfterCreate acquires i.mu itself rather than assuming setupFirstTimeWorktree's
-// startMu covers Tags/RuleTagProvenance (Story 3.3.2's lock-boundary correctness): a real
+// ReclassifyTagsAfterCreate acquires i.mu itself for Tags/RuleTagProvenance
+// (Story 3.3.2's lock-boundary correctness): a real
 // Start() (which runs setupFirstTimeWorktree() then ReclassifyTagsAfterCreate()) races against
 // a separate goroutine hammering GetTags()/Snapshot() throughout. `-race` must report clean.
 func TestReclassifyTagsAfterCreate_should_AcquireOwnLock_When_CalledConcurrentlyWithGetTags(t *testing.T) {
@@ -72,26 +77,26 @@ func TestReclassifyTagsAfterCreate_should_AcquireOwnLock_When_CalledConcurrently
 	if testing.Short() {
 		t.Skip("skipping integration test that starts real tmux sessions")
 	}
-	checkTmuxAvailable(t)
+	fixturetest.CheckTmuxAvailable(t)
 
 	base := t.TempDir()
 	projectDir := base + "/lock-order-race-project"
 
 	title := fmt.Sprintf("test-tag-lock-order-race-%d", time.Now().UnixNano())
-	inst, cleanup, err := NewInstanceWithCleanup(InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            title,
 		Path:             projectDir,
 		Program:          "sleep 300",
-		SessionType:      SessionTypeNewProject,
+		SessionType:      domain.SessionTypeNewProject,
 		Branch:           "bugfix/lock-order-race",
 		TmuxPrefix:       fmt.Sprintf("test_taglockrace_%d_", time.Now().UnixNano()),
-		TmuxServerSocket: coldRestoreSocket(t),
+		TmuxServerSocket: fixturetest.ColdRestoreSocket(t),
 	})
 	require.NoError(t, err)
 	defer func() { _ = cleanup() }()
 
 	engine := classifier.NewTaggingEngine()
-	engine.ReplaceRules([]classifier.TaggingRule{bugfixSeedRule()})
+	engine.ReplaceRules([]classifier.TaggingRule{fixturetest.BugfixSeedRule()})
 	inst.SetTaggingEngine(engine)
 
 	stopReading := make(chan struct{})

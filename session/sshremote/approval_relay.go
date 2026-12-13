@@ -18,10 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 // remoteApprovalSocketNamePrefix/Suffix bracket the per-session disambiguator
@@ -53,7 +50,7 @@ const remoteApprovalSocketIDHashBytes = 4
 
 // RemoteApprovalSocketPath returns the remote-host Unix domain socket path
 // convention for a session rooted at basePath on the remote host, keyed by
-// stableSessionID (the same value server/services.ApprovalHandler.
+// stableSessionID (the same value server/services/approvals.ApprovalHandler.
 // resolveSessionID correlates a relayed request back to -- see
 // RemoteApprovalRelayTarget.StableSessionID's doc comment). Hashed rather
 // than used verbatim in the filename: two sessions can share the exact same
@@ -116,7 +113,7 @@ const defaultDialTimeout = 5 * time.Second
 // network-reconnect window this buffering exists to bridge (SSHClientPool's
 // own dial timeout is on the order of seconds), not to the much longer
 // human-decision wait a single hook attempt can now take
-// (server/services.remoteApprovalHookAttemptTimeoutSeconds) -- those are
+// (server/services/approvals.remoteApprovalHookAttemptTimeoutSeconds) -- those are
 // deliberately different budgets.
 const pendingRedeliveryTTL = 60 * time.Second
 
@@ -142,7 +139,7 @@ func newBearerCredential(ttl time.Duration) (bearerCredential, error) {
 }
 
 // relayedApprovalPayload is the JSON envelope the remote hook script
-// (server/services.remoteApprovalHookCommand, Epic 5.2, not this package)
+// (server/services/approvals.remoteApprovalHookCommand, Epic 5.2, not this package)
 // writes to the fixed Unix socket for a single approval request. Token must
 // equal the relay's current bearer credential and must not be expired (see
 // verifyToken); a payload failing either check is dropped without being
@@ -165,10 +162,10 @@ type relayedApprovalPayload struct {
 
 // PermissionRequestHandler is anything that can process a raw
 // PermissionRequest hook payload the same way
-// server/services.ApprovalHandler.HandlePermissionRequest does -- defined
+// server/services/approvals.ApprovalHandler.HandlePermissionRequest does -- defined
 // here (the consumer package) rather than imported from server/services,
 // which would create an import cycle (server/services already imports
-// session/sshremote for KeyStore/KnownHostsStore). *server/services.
+// session/sshremote for KeyStore/KnownHostsStore). *server/services/approvals.
 // ApprovalHandler already has exactly this method signature and satisfies
 // this interface structurally, with zero changes there.
 type PermissionRequestHandler interface {
@@ -195,7 +192,7 @@ type PermissionRequestHandler interface {
 // human decision is made or its own configured timeout fires, exactly as
 // it does for a real local HTTP hook -- and writes the resulting response
 // body back onto the SAME connection before closing it, so the remote-side
-// hook script (server/services.remoteApprovalHookCommand's socat pipeline)
+// hook script (server/services/approvals.remoteApprovalHookCommand's socat pipeline)
 // gets the identical bytes curl's stdout would have gotten locally. This
 // subsumes what was originally planned as a separate Epic 5.3 response-
 // delivery step: merging request+response into one blocking round trip is
@@ -210,15 +207,16 @@ type PermissionRequestHandler interface {
 // nowhere to connect until the first completes. Acceptable per the
 // original plan design; not solved by this change.
 //
-// RemoteApprovalRelay never dials the SSH connection pool itself -- it only
-// subscribes (via pool.Subscribe) to whichever *ssh.Client is CURRENTLY
-// pooled for remoteName. Some other component (terminal streaming, per
-// Phase 4/session/tmux.SSHRunner) is responsible for establishing and
+// RemoteApprovalRelay never establishes the SSH connection itself -- it only
+// dials the remote socket through its UnixDialer, which uses whichever
+// connection is CURRENTLY live for remoteName and signals Reconnects when a
+// fresh one appears. Some other component (terminal streaming, per
+// Phase 4/session/sshtransport.SSHRunner) is responsible for establishing and
 // redialing that connection; decoupling the relay from dial config/
 // credentials entirely means it has nothing more to configure than "which
-// pooled connection" and "which remote-side socket."
+// remote-side socket."
 type RemoteApprovalRelay struct {
-	pool            *tmux.SSHClientPool
+	dialer          UnixDialer
 	handler         PermissionRequestHandler
 	remoteName      string
 	socketPath      string
@@ -231,10 +229,7 @@ type RemoteApprovalRelay struct {
 	credMu sync.RWMutex
 	cred   bearerCredential
 
-	clientMu sync.RWMutex
-	client   *ssh.Client
-
-	// wake is a capacity-1, non-blocking signal: "a fresh client just
+	// wake is a capacity-1, non-blocking signal: "a fresh connection just
 	// became available, don't wait out the rest of pollInterval before
 	// trying it." Story 5.1.2's reconnect responsiveness relies on this --
 	// without it, a redial could sit unused for up to pollInterval before
@@ -310,8 +305,8 @@ func withBearerTokenTTL(ttl time.Duration) RemoteApprovalRelayOption {
 // can't.
 type RemoteApprovalRelayTarget struct {
 	// RemoteName is the SSHClientPool key this relay's channel is dialed
-	// under (session/tmux.SSHClientPool). Must match the same name the
-	// session's own tmux.SSHRunner/tmux.SSHTarget was constructed with, so
+	// under (session/sshtransport.SSHClientPool). Must match the same name the
+	// session's own sshtransport.SSHRunner/sshtransport.SSHTarget was constructed with, so
 	// this relay shares the SAME pooled *ssh.Client the terminal stream
 	// uses (ADR-003) rather than dialing an unrelated connection.
 	RemoteName string
@@ -326,7 +321,7 @@ type RemoteApprovalRelayTarget struct {
 	BasePath string
 	// StableSessionID is written into the synthetic HTTP request's
 	// X-CS-Session-ID header before it's handed to PermissionRequestHandler
-	// -- must be the SAME stable ID server/services.ApprovalHandler.
+	// -- must be the SAME stable ID server/services/approvals.ApprovalHandler.
 	// resolveSessionID resolves this session to locally
 	// (session.Instance.GetStableID(): UUID, falling back to Title), or the
 	// handler silently fails to correlate the relayed request with the
@@ -343,9 +338,10 @@ type RemoteApprovalRelayTarget struct {
 }
 
 // NewRemoteApprovalRelay constructs a RemoteApprovalRelay for a single
-// remote session: pool is the shared SSH connection pool target.RemoteName
-// is dialed under; handler is what every relayed request is driven through
-// (production callers pass a *server/services.ApprovalHandler, which
+// remote session: dialer reaches target.RemoteName's host (it must be bound to
+// that same remote, and must not be shared with another consumer because its
+// Reconnects channel has one reader); handler is what every relayed request is driven through
+// (production callers pass a *server/services/approvals.ApprovalHandler, which
 // satisfies PermissionRequestHandler structurally). See
 // RemoteApprovalRelayTarget's field docs for the rest.
 //
@@ -353,13 +349,13 @@ type RemoteApprovalRelayTarget struct {
 // -- callers wiring hook injection (Epic 5.2) read it back via BearerToken
 // to embed in the generated hook command.
 func NewRemoteApprovalRelay(
-	pool *tmux.SSHClientPool,
+	dialer UnixDialer,
 	handler PermissionRequestHandler,
 	target RemoteApprovalRelayTarget,
 	opts ...RemoteApprovalRelayOption,
 ) (*RemoteApprovalRelay, error) {
-	if pool == nil {
-		return nil, errors.New("sshremote: NewRemoteApprovalRelay: pool must not be nil")
+	if dialer == nil {
+		return nil, errors.New("sshremote: NewRemoteApprovalRelay: dialer must not be nil")
 	}
 	if handler == nil {
 		return nil, errors.New("sshremote: NewRemoteApprovalRelay: handler must not be nil")
@@ -380,7 +376,7 @@ func NewRemoteApprovalRelay(
 	}
 
 	r := &RemoteApprovalRelay{
-		pool:            pool,
+		dialer:          dialer,
 		handler:         handler,
 		remoteName:      target.RemoteName,
 		socketPath:      RemoteApprovalSocketPath(target.BasePath, target.StableSessionID),
@@ -422,9 +418,9 @@ func (r *RemoteApprovalRelay) RotateToken() error {
 	return nil
 }
 
-// Start begins the relay's poll loop: it subscribes to pool's reconnect
-// signal for remoteName (Task 5.1.2a) and repeatedly dials the remote-side
-// Unix socket over whichever *ssh.Client is currently pooled, reading and
+// Start begins the relay's poll loop: it subscribes to the dialer's reconnect
+// signal (Task 5.1.2a) and repeatedly dials the remote-side
+// Unix socket over whichever connection is currently live, reading and
 // forwarding relayed approval payloads until ctx is done or Stop is called.
 // Safe to call at most once per RemoteApprovalRelay; later calls are a
 // no-op.
@@ -432,68 +428,55 @@ func (r *RemoteApprovalRelay) Start(ctx context.Context) {
 	r.startOnce.Do(func() {
 		r.ctx, r.cancel = context.WithCancel(ctx)
 
-		ch, unsubscribe := r.pool.Subscribe(r.remoteName)
 		r.wg.Add(2)
-		go r.watchReconnects(ch, unsubscribe)
+		go r.watchReconnects(r.dialer.Reconnects())
 		go r.run()
 
 		log.Info("remote approval relay started", "remote", r.remoteName, "socketPath", r.socketPath, "sessionID", r.stableSessionID)
 	})
 }
 
-// Stop halts the relay's poll loop and unsubscribes from the pool's
-// reconnect signal, waiting for both background goroutines to exit. Safe to
-// call multiple times, or without a prior Start.
+// Stop halts the relay's poll loop, waits for both background goroutines to
+// exit, and closes the dialer if it implements io.Closer (releasing its
+// reconnect subscription). Safe to call multiple times, or without a prior
+// Start.
 func (r *RemoteApprovalRelay) Stop() {
 	r.stopOnce.Do(func() {
 		if r.cancel != nil {
 			r.cancel()
 		}
 		r.wg.Wait()
+		if c, ok := r.dialer.(io.Closer); ok {
+			_ = c.Close()
+		}
 		log.Info("remote approval relay stopped", "remote", r.remoteName)
 	})
 }
 
-// watchReconnects consumes the pool's reconnect-notification channel for as
-// long as the relay is running, updating the relay's notion of "the current
-// client" (Task 5.1.2b) on every notification -- both the initial priming
-// value and every subsequent redial.
-func (r *RemoteApprovalRelay) watchReconnects(ch <-chan *ssh.Client, unsubscribe func()) {
+// watchReconnects consumes the dialer's reconnect channel for as long as the
+// relay is running, waking the poll loop (Task 5.1.2b) on every notification --
+// both the initial priming value and every subsequent redial.
+func (r *RemoteApprovalRelay) watchReconnects(ch <-chan struct{}) {
 	defer r.wg.Done()
-	defer unsubscribe()
 	for {
 		select {
 		case <-r.ctx.Done():
 			return
-		case client, ok := <-ch:
+		case _, ok := <-ch:
 			if !ok {
 				return
 			}
-			r.setClient(client)
+			select {
+			case r.wake <- struct{}{}:
+			default:
+			}
 		}
 	}
 }
 
-func (r *RemoteApprovalRelay) setClient(client *ssh.Client) {
-	r.clientMu.Lock()
-	r.client = client
-	r.clientMu.Unlock()
-
-	select {
-	case r.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (r *RemoteApprovalRelay) currentClient() *ssh.Client {
-	r.clientMu.RLock()
-	defer r.clientMu.RUnlock()
-	return r.client
-}
-
-// run is the relay's main poll loop: while no client is pooled yet, or
-// while the last dial attempt failed (nothing listening on the remote
-// socket, or the connection is currently down), it waits out pollInterval
+// run is the relay's main poll loop: while the last dial attempt failed
+// (nothing listening on the remote socket, no connection yet, or the
+// connection is currently down), it waits out pollInterval
 // (or wakes early on reconnect) before retrying. Once a direct-streamlocal
 // connection is accepted, handleConnection processes exactly one relayed
 // payload from it before the loop dials again.
@@ -506,15 +489,7 @@ func (r *RemoteApprovalRelay) run() {
 		default:
 		}
 
-		client := r.currentClient()
-		if client == nil {
-			if !r.sleep() {
-				return
-			}
-			continue
-		}
-
-		conn, err := r.dial(client)
+		conn, err := r.dial()
 		if err != nil {
 			if !r.sleep() {
 				return
@@ -527,7 +502,7 @@ func (r *RemoteApprovalRelay) run() {
 }
 
 // sleep waits out r.pollInterval, waking early if r.ctx is cancelled or a
-// fresh client becomes available via r.wake (Story 5.1.2's reconnect
+// fresh connection becomes available via r.wake (Story 5.1.2's reconnect
 // responsiveness). Returns false in the cancellation case so run's caller
 // knows to return immediately rather than loop once more.
 func (r *RemoteApprovalRelay) sleep() bool {
@@ -543,21 +518,19 @@ func (r *RemoteApprovalRelay) sleep() bool {
 	}
 }
 
-// dial opens a direct-streamlocal@openssh.com channel to r.socketPath over
-// client -- golang.org/x/crypto/ssh's Client.DialContext("unix", ...) is
-// exactly this primitive (see tcpip.go's Dial, which routes network "unix"
-// to dialStreamLocal internally), the same mechanism ssh -L/-R use for Unix
-// domain socket forwarding, per ADR-003 and research/stack.md §5. Bounded
-// by r.dialTimeout so a stalled handshake can't wedge the poll loop.
-func (r *RemoteApprovalRelay) dial(client *ssh.Client) (net.Conn, error) {
+// dial opens a stream to r.socketPath through the dialer (the SSH adapter uses
+// a direct-streamlocal@openssh.com channel, the same mechanism ssh -L/-R use
+// for Unix domain socket forwarding, per ADR-003 and research/stack.md §5).
+// Bounded by r.dialTimeout so a stalled handshake can't wedge the poll loop.
+func (r *RemoteApprovalRelay) dial() (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(r.ctx, r.dialTimeout)
 	defer cancel()
-	return client.DialContext(ctx, "unix", r.socketPath)
+	return r.dialer.DialUnix(ctx, r.socketPath)
 }
 
 // handleConnection reads exactly one JSON relayedApprovalPayload from conn,
 // verifies its bearer token, and -- on success -- drives the raw request
-// bytes through r.handler exactly as server/services.ApprovalHandler.
+// bytes through r.handler exactly as server/services/approvals.ApprovalHandler.
 // HandlePermissionRequest would process a real local HTTP POST, then writes
 // the resulting response body back onto conn before closing it. This call
 // BLOCKS for as long as r.handler takes to resolve the request (a human
@@ -573,7 +546,7 @@ func (r *RemoteApprovalRelay) dial(client *ssh.Client) (net.Conn, error) {
 // payload.Request matches r.pendingRequest -- a decision this method already
 // computed on a PRIOR connection but failed to deliver, because that
 // connection died before the write completed -- this is the hook script's
-// own retry (server/services.remoteApprovalHookCommand) resending the exact
+// own retry (server/services/approvals.remoteApprovalHookCommand) resending the exact
 // same captured request, not a new one. r.handler is NOT called again;
 // r.pendingResponse is written back directly. Re-invoking the handler here
 // would be wrong even though it would "work" mechanically: ApprovalHandler
@@ -654,7 +627,7 @@ func (r *RemoteApprovalRelay) handleConnection(conn net.Conn) {
 // against this package's own test server -- so, following the
 // force-close-on-timeout half of this repo's established goroutine-race
 // pattern for blocking calls with no native cancellation support
-// (session/tmux/ssh_pool.go's dialSSHContext takes the same approach; note
+// (session/sshtransport/ssh_pool.go's dialSSHContext takes the same approach; note
 // session/sshremote/keystore.go's raceKeyringOp deliberately does NOT
 // force-abort, since a keychain call has no connection to close -- the two
 // precedents differ in that respect, only dialSSHContext's shape applies

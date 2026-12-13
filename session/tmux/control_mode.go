@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -219,6 +220,36 @@ func (t *TmuxSession) StartControlMode() error {
 type remoteControlModeProc struct {
 	wait func() error
 	kill func()
+
+	waitOnce sync.Once
+	waitErr  error
+}
+
+// waitOnceOnly runs wait at most once so StopControlMode and a unilateral-exit
+// reap cannot both release the same SSH channel and pool reference.
+func (p *remoteControlModeProc) waitOnceOnly() error {
+	p.waitOnce.Do(func() { p.waitErr = p.wait() })
+	return p.waitErr
+}
+
+// reap closes the channel and waits for the remote process so its pool
+// reference is released; used when control mode ends without StopControlMode.
+func (p *remoteControlModeProc) reap() {
+	if p == nil {
+		return
+	}
+	p.kill()
+	_ = p.waitOnceOnly()
+}
+
+// dropRemoteProcLocked clears the remote proc after a unilateral exit and
+// reaps it off the caller's goroutine. Caller holds controlModeSubMu.
+func (t *TmuxSession) dropRemoteProcLocked() {
+	proc := t.controlModeRemoteProc
+	t.controlModeRemoteProc = nil
+	if proc != nil {
+		go proc.reap()
+	}
 }
 
 // startRemoteControlMode is StartControlMode's remote branch (Task 4.4.1c):
@@ -368,7 +399,7 @@ func (t *TmuxSession) StopControlMode() error {
 		wait = cmd.Wait
 		kill = func() { _ = cmd.Process.Kill() }
 	} else {
-		wait = remoteProc.wait
+		wait = remoteProc.waitOnceOnly
 		kill = remoteProc.kill
 	}
 
@@ -773,7 +804,7 @@ func (t *TmuxSession) handleExitNotification(v2Enabled bool) controlModeExitSign
 		// Reset so the next StartControlMode() call sees a clean slate.
 		t.controlModeRefCount = 0
 		t.controlModeCmd = nil
-		t.controlModeRemoteProc = nil
+		t.dropRemoteProcLocked()
 	}
 	t.controlModeSubMu.Unlock()
 
@@ -1404,6 +1435,23 @@ func (t *TmuxSession) teardownControlModeGeneration(doneCh chan struct{}) (owner
 	t.closeAllSubscribersLocked()
 	t.controlModeRefCount = 0
 	t.controlModeCmd = nil
-	t.controlModeRemoteProc = nil
+	t.dropRemoteProcLocked()
 	return true
 }
+
+// ServerCommand runs a server-wide tmux command (list-sessions, kill-session, ...)
+// over this session's existing control-mode client instead of forking a tmux
+// process. The returned body is tmux's raw %begin/%end payload (no octal escaping,
+// which applies only to %output). Returns ErrControlModeNotRunning when control
+// mode is off, not started, or its normal-priority queue is backed up, so callers
+// can fall back to a subprocess.
+func (t *TmuxSession) ServerCommand(ctx context.Context, args ...string) (string, error) {
+	// A remote session's client is attached to another host's tmux server.
+	if t.commandRunner().IsRemote() || !t.cmEnabledForBackground() {
+		return "", ErrControlModeNotRunning
+	}
+	return t.sendCMCommand(ctx, args...)
+}
+
+// ServerSocket returns the -L socket name this session's tmux server uses ("" for the default server).
+func (t *TmuxSession) ServerSocket() string { return t.serverSocket }

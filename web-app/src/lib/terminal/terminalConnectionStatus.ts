@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-export type TerminalConnectionStatus = "connecting" | "connected" | "failed";
+/** `unknown`: no terminal published a status, or its stream dropped before first output; never a spinner. */
+export type TerminalConnectionStatus = "connecting" | "connected" | "failed" | "unknown";
 
 interface Entry {
   status: TerminalConnectionStatus;
@@ -39,8 +40,23 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** A session with no published status has no terminal mounted yet, which reads as `connecting`. */
+/** A session with no published status has no terminal mounted yet, which reads as `unknown`, not `connecting`. */
 export function useTerminalConnectionStatuses(sessionIds: readonly string[]): TerminalConnectionStatus[] {
   useSyncExternalStore(subscribe, () => version, () => version);
-  return sessionIds.map((id) => entries.get(id)?.status ?? "connecting");
+  return sessionIds.map((id) => entries.get(id)?.status ?? "unknown");
+}
+
+const hardFailed = new Set<string>();
+
+/** Published by `TerminalOutput` while its own hard-failed banner (with its own Retry) is showing. */
+export function setTerminalHardFailed(sessionId: string, failed: boolean): void {
+  if (failed === hardFailed.has(sessionId)) return;
+  if (failed) hardFailed.add(sessionId);
+  else hardFailed.delete(sessionId);
+  notify();
+}
+
+export function useTerminalHardFailed(sessionId: string): boolean {
+  useSyncExternalStore(subscribe, () => version, () => version);
+  return hardFailed.has(sessionId);
 }

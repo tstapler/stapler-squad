@@ -1,15 +1,45 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type * as GhosttyModule from "ghostty-web";
 import type { FitAddon, Terminal as GhosttyWebTerminal } from "ghostty-web";
 import type { Terminal as XtermWebTerminal } from "@xterm/xterm";
 import type { XtermTerminalHandle, XtermTerminalProps } from "./XtermTerminal";
 import * as styles from "./XtermTerminal.css";
 import { loadTerminalConfig, darkTerminalTheme, lightTerminalTheme } from "@/lib/config/terminalConfig";
-import { asXtermCompatible, serializeGhosttyBuffer, toITerminal } from "@/lib/terminal/ghosttyAdapter";
+import { asXtermCompatible, FRESH_TERMINAL_SCRUB, ghosttyScrollbackBytes, serializeGhosttyBuffer, toITerminal } from "@/lib/terminal/ghosttyAdapter";
+import { attachRenderGate } from "@/lib/terminal/ghosttyRenderGate";
+import { GhosttyCopyPasteUi, useCopyToast } from "./GhosttyCopyPasteUi";
+import { browserClipboardEnv } from "@/lib/terminal/clipboardEnv";
+import { ghosttyClipboardSurface } from "@/lib/terminal/ghosttyClipboardSurface";
+import { createClipboardActions } from "@/lib/terminal/terminalClipboard";
+import { createMouseWheelForwarder, type WheelTerminal } from "@/lib/terminal/ghosttyWheelForward";
 import { findInBuffer, type SearchState } from "@/lib/terminal/ghosttySearch";
+import { attachTerminalImeSupport } from "@/lib/terminal/terminalImeSupport";
 import type { RefitOptions } from "@/lib/terminal/postFitRepaint";
+import type { MobileInputHandle } from "@/lib/terminal/mobileInput/useMobileInput";
+import { useRendererMobileInput } from "@/lib/terminal/mobileInput/useRendererMobileInput";
+import { attachGhosttyTouch } from "@/lib/terminal/ghosttyTouch";
+import { copyToClipboard } from "@/lib/clipboard";
+import { openLinkInNewWindow } from "@/lib/terminal/terminalLinks";
+import { isTouchPrimary } from "@/lib/terminal/mobileInput/platform";
+import { TerminalLinkMenu } from "./TerminalLinkMenu";
+
+/** Adapts a ghostty-web terminal to what the wheel forwarder reads; `renderer` is private in its typings. */
+function ghosttyWheelTerminal(term: XtermWebTerminal | GhosttyWebTerminal): WheelTerminal {
+  const t = term as unknown as GhosttyWebTerminal & { renderer?: { getMetrics?: () => { width: number; height: number } } };
+  return {
+    get cols() {
+      return t.cols;
+    },
+    get rows() {
+      return t.rows;
+    },
+    hasMouseTracking: () => t.hasMouseTracking(),
+    cellSize: () => t.renderer?.getMetrics?.(),
+    gridRect: () => t.element?.querySelector("canvas")?.getBoundingClientRect(),
+  };
+}
 
 const DEFAULT_SCROLLBACK_SIZE = 5000;
 const DEFAULT_FONT_SIZE = 14;
@@ -20,11 +50,11 @@ const DEFAULT_FONT_SIZE = 14;
  *
  * The library is imported dynamically: its ~0.7 MB bundle (WASM inlined) stays out of the
  * initial chunk, and the module-level `init()` promise makes every instance share one WASM load.
- * Not ported from XtermTerminal: touch gestures, the WebGL slot budget, and the resize sampler
+ * Not ported from XtermTerminal: touch scrolling, the WebGL slot budget, and the resize sampler
  * (ghostty-web's FitAddon observes the container itself).
  */
 let ghosttyReady: Promise<typeof GhosttyModule> | null = null;
-function loadGhostty(): Promise<typeof GhosttyModule> {
+export function loadGhostty(): Promise<typeof GhosttyModule> {
   ghosttyReady ??= import("ghostty-web")
     .then(async (mod) => {
       await mod.init();
@@ -45,6 +75,7 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
   scrollback: scrollbackProp,
   useConfig = false,
   windowActive = true,
+  mobileInput,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<GhosttyWebTerminal | null>(null);
@@ -53,6 +84,18 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
   // Writes that arrive while the WASM is still loading; flushed in order once the terminal opens.
   const pendingWritesRef = useRef<string[]>([]);
   const searchStateRef = useRef<SearchState>({ term: "", row: -1, col: -1 });
+  const layerRef = useRef<MobileInputHandle | null>(null);
+  const [terminalReady, setTerminalReady] = useState(false);
+  const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; uri: string } | null>(null);
+  const { toast, show: showCopyToast } = useCopyToast();
+  const [clipboard] = useState(() =>
+    createClipboardActions(
+      () => (terminalRef.current ? ghosttyClipboardSurface(terminalRef.current) : null),
+      browserClipboardEnv((ok) => showCopyToastRef.current(ok)),
+    ),
+  );
+  const showCopyToastRef = useRef(showCopyToast);
+  showCopyToastRef.current = showCopyToast;
   const onDataRef = useRef(onData);
   const onResizeRef = useRef(onResize);
   const windowActiveRef = useRef(windowActive);
@@ -82,13 +125,16 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
     if (!container) return;
     let disposed = false;
     let term: GhosttyWebTerminal | null = null;
+    let disposeIme: (() => void) | undefined;
+    let disposeTouch: (() => void) | undefined;
+    let detachRenderGate: (() => void) | null = null;
 
     void loadGhostty().then(({ Terminal, FitAddon }) => {
       if (disposed) return;
       term = new Terminal({
         fontSize,
         fontFamily,
-        scrollback,
+        scrollback: ghosttyScrollbackBytes(scrollback),
         cursorStyle,
         cursorBlink,
         theme: themeName === "light" ? lightTerminalTheme : darkTerminalTheme,
@@ -96,14 +142,31 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(container);
-      term.onData((data) => onDataRef.current?.(data));
+      const ime = term.element
+        ? attachTerminalImeSupport(term.element, "ghostty", (data) => onDataRef.current?.(data), (text) => term?.paste(text))
+        : undefined;
+      disposeIme = () => ime?.dispose();
+      term.onData((data) => {
+        ime?.traceData(data);
+        onDataRef.current?.(data);
+      });
+      // ghostty-web's handler polarity: true consumes the key.
+      term.attachCustomKeyEventHandler((event) => clipboard.interceptCopyKey(event));
+      term.attachCustomWheelEventHandler(
+        createMouseWheelForwarder(ghosttyWheelTerminal(term), (data) => onDataRef.current?.(data)),
+      );
       term.onResize(({ cols, rows }) => onResizeRef.current?.(cols, rows));
+      // Registered before GhosttyCopyPasteUi's contextmenu listener so a long-press selection can swallow the menu.
+      if (isTouchPrimary()) disposeTouch = attachGhosttyTouch(term, { onLink: (uri, x, y) => setLinkMenu({ uri, x, y }) });
       terminalRef.current = term;
       fitRef.current = fit;
+      setTerminalReady(true);
       const surface = compatTerminal();
+      surface?.write(FRESH_TERMINAL_SCRUB);
       for (const chunk of pendingWritesRef.current.splice(0)) surface?.write(chunk);
       fit.fit();
       fit.observeResize();
+      detachRenderGate = attachRenderGate(term, container);
       onResizeRef.current?.(term.cols, term.rows);
     }).catch((err) => {
       pendingWritesRef.current.length = 0;
@@ -112,6 +175,9 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
 
     return () => {
       disposed = true;
+      disposeIme?.();
+      disposeTouch?.();
+      detachRenderGate?.();
       terminalRef.current = null;
       compatRef.current = null;
       fitRef.current?.dispose?.();
@@ -161,7 +227,9 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
         if (t) toITerminal(t).clear();
         else pendingWritesRef.current.length = 0;
       },
-      focus: () => terminalRef.current?.focus(),
+      focus: () => {
+        if (!layerRef.current?.focus()) terminalRef.current?.focus();
+      },
       fit: () => fitRef.current?.fit(),
       resize: (cols: number, rows: number) => terminalRef.current?.resize(cols, rows),
       refit: (opts?: RefitOptions) => {
@@ -178,9 +246,34 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
     };
   }, []);
 
+  // The layer textarea lives beside, never inside, the element handed to open(): that element carries
+  // ghostty's blanket beforeinput preventDefault and keydown handlers. Layer bytes skip the terminal's own onData.
+  const layer = useRendererMobileInput({
+    renderer: "ghostty",
+    mobileInput,
+    onDataRef,
+    containerRef,
+    getHelperTextarea: () => terminalRef.current?.textarea,
+    bracketedPasteEnabled: () => terminalRef.current?.hasBracketedPaste() ?? false,
+    rendererReady: terminalReady,
+  });
+  layerRef.current = layer.handle;
+
   return (
     <div className={styles.container} data-context="terminal" data-renderer="ghostty">
       <div ref={containerRef} className={styles.terminal} />
+      {layer.layerActive && <div ref={layer.layerContainerRef} data-mobile-input-host />}
+      <GhosttyCopyPasteUi terminal={terminalReady ? terminalRef.current : null} actions={clipboard} toast={toast} showToast={showCopyToast} active={windowActive} />
+      {linkMenu && (
+        <TerminalLinkMenu
+          x={linkMenu.x}
+          y={linkMenu.y}
+          uri={linkMenu.uri}
+          onOpen={openLinkInNewWindow}
+          onCopy={(uri) => void copyToClipboard(uri).then((ok) => showCopyToast(ok))}
+          onDismiss={() => setLinkMenu(null)}
+        />
+      )}
     </div>
   );
 });

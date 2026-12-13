@@ -66,6 +66,9 @@ test.afterAll(async () => {
 });
 
 test.describe("remote-workspaces", () => {
+  // The second test uses the remote the first one saves, so both must run in order on one worker's server.
+  test.describe.configure({ mode: "serial" });
+
   test("add a remote, test connection, trust the host key, verify Connected status", async ({ page }) => {
     const host = sshd.getHost();
     const port = sshd.getPort();

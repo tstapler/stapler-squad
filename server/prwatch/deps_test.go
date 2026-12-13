@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
+	"github.com/tstapler/stapler-squad/internal/testenv"
 )
 
 const modulePath = "github.com/tstapler/stapler-squad"
@@ -15,6 +16,7 @@ const modulePath = "github.com/tstapler/stapler-squad"
 // goList runs `go list` and returns whitespace-separated fields of its output.
 func goList(t *testing.T, args ...string) []string {
 	t.Helper()
+	testenv.SkipGoListUnderBazel(t)
 	out, err := safeexec.CommandContext(context.Background(), "go", append([]string{"list"}, args...)...).Output()
 	require.NoError(t, err)
 	return strings.Fields(string(out))
@@ -28,6 +30,9 @@ func TestPackageDirection_should_NotImportServicesOrMCP(t *testing.T) {
 
 	for _, forbidden := range []string{
 		modulePath + "/server/services",
+		modulePath + "/server/services/approvals",
+		modulePath + "/server/services/notify",
+		modulePath + "/server/services/prs",
 		modulePath + "/server/mcp",
 		modulePath + "/server/wakes",
 		modulePath + "/github",
@@ -35,6 +40,9 @@ func TestPackageDirection_should_NotImportServicesOrMCP(t *testing.T) {
 		modulePath + "/session/git",
 	} {
 		require.NotContains(t, direct, forbidden)
+	}
+	for _, dep := range direct {
+		require.False(t, strings.HasPrefix(dep, modulePath+"/server/mcp/"), "%s is an MCP subpackage", dep)
 	}
 	require.Contains(t, direct, modulePath+"/server/prwatch/inbox", "sanity: the listing includes real direct imports")
 }

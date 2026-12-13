@@ -1,0 +1,64 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "backlogkernel",
+    srcs = [
+        "base_commit.go",
+        "blockers.go",
+        "budget.go",
+        "doc.go",
+        "names.go",
+        "stage_models.go",
+        "triage.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//config",
+        "//log",
+        "//proto/session/v1:sessionv1_go",
+        "//server/services/backlogsvc/backlogproto",
+        "//session",
+        "//session/backlog/pipeline",
+        "//session/backlogaux",
+        "//session/domain",
+        "//session/domain/backlogdto",
+        "//session/stagecfg",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":backlogkernel",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "backlogkernel_test",
+    srcs = [
+        "kernel_test.go",
+        "stage_models_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":backlogkernel"],
+    deps = [
+        "//config",
+        "//server/services/internal/svctest",
+        "//session/domain",
+        "//session/domain/backlogdto",
+        "//session/stagecfg",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services/backlogsvc:__pkg__",
+        "//tools/bzl/scandata:__pkg__",
+    ],
+)

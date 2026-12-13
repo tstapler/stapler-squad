@@ -93,6 +93,20 @@ describe("useSessionVcs lazy diff", () => {
     expect(mockGetSessionDiff).toHaveBeenLastCalledWith({ id: "s7", contextLines: -1 }, expect.anything());
   });
 
+  it("useSessionVcs_should_TagTheDiffWithItsOwnContextLines_Not_ThePendingRequests", async () => {
+    const { result } = renderHook(() => useSessionVcs("s8", "", "fast"));
+    act(() => result.current.ensureDiff());
+    await flush();
+    expect(result.current.diff?.contextLines).toBe(0);
+    let answer: (v: unknown) => void = () => {};
+    mockGetSessionDiff.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    act(() => result.current.setDiffContextLines(13));
+    act(() => result.current.ensureDiff());
+    expect(result.current.diff?.contextLines).toBe(0); // still the old content
+    await act(async () => answer({ diffStats: { content: "wider", added: 1, removed: 0 } }));
+    expect(result.current.diff).toMatchObject({ content: "wider", contextLines: 13 });
+  });
+
   it("useSessionVcs_should_ResolveDiff_When_ConsumerEnsuresInsideStrictModeMount", async () => {
     const { result } = renderHook(
       () => {

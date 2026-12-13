@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { MemoryNavProvider, memoryImpl } from "../impl.memory";
+import { assignedLocations, MemoryNavProvider, memoryImpl } from "../impl.memory";
 import { navContract } from "./nav-contract";
 
 navContract({
@@ -9,6 +9,10 @@ navContract({
   mount(ui: ReactElement, url: string) {
     window.history.pushState(null, "", url);
     render(<MemoryNavProvider initialEntries={[url]}>{ui}</MemoryNavProvider>);
+  },
+  watchAssign() {
+    assignedLocations.length = 0;
+    return { paths: () => [...assignedLocations], stop: () => void (assignedLocations.length = 0) };
   },
   keptScroll: () => false,
   redirectedTo: (to, shown) => shown === to,

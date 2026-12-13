@@ -1,0 +1,19 @@
+Demo agent (canned sample output)
+
+> Clean up this repository's git worktrees
+
+* Bash(git worktree list)
+* Bash(gh pr list --state all --json headRefName,state)
+
+Removed (clean, pull request merged or closed)
+  fix-search-paging     merged
+  try-new-ranking       closed
+
+Kept
+  add-synonyms          pull request still open
+  reindex-job           uncommitted changes
+  spike-tokenizer       no pull request found
+
+Summary: 2 removed, 3 kept, 1.4 GB freed.
+
+>

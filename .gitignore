@@ -15,6 +15,8 @@ otel.instrumentation.go
 otelc.runtime.go
 claude-squad
 claude-mux
+/ssq
+/ssq-mux
 /ssq-hooks
 _CodeSignature/
 **.DS_Store
@@ -106,6 +108,10 @@ build/
 # scripts/fetch-tymuxd.sh and ADR-001).
 .tymuxd-fetch.stamp
 
+# Own ghostty-vt.wasm build (scripts/build-ghostty-wasm.sh): toolchain cache and outputs
+/.cache/
+/web-app/build/ghostty-own/
+
 # Scanner build artifacts
 tools/scanner/cmd
 tools/scanner/backend/cmd/scanner
@@ -123,6 +129,7 @@ docs/registry/coverage-gaps.json
 
 # Uploaded files (user-supplied, not source)
 uploads/
+!server/services/uploads/
 
 # Benchmark baselines — persisted via GitHub Actions cache (see
 # .github/workflows/benchmark.yml), not
@@ -143,3 +150,34 @@ tests/e2e/website-demo-output/
 
 # demo clips recorded during the deploy; never committed
 website/public/clips/
+website/public/shots/
+website/public/media-manifest.json
+website/expected-media.json
+# promo recorder text dumps (DOM text, OCR text) scanned by termcheck/leak checks
+dom-text/
+ocr-text/
+
+# Bazel: personal overrides and root-level output symlinks only. ANCHORED on purpose:
+# an unanchored bazel-* would ignore tracked files like .github/workflows/bazel-parity.yml.
+user.bazelrc
+/bazel-*
+/.bazel-out
+.bazel-logs/
+# Captured Bazel failure fixtures are test data, not logs
+!tools/bzl/testdata/errors/**/*.log
+# Ghostty wasm build (main's #1491) tolerates a personal .bazelrc.user
+/.bazelrc.user
+
+# Build/test output that must never be tracked
+web-app/.next/
+web-app/playwright-report/
+docs-coverage-trend.json
+
+# The access kernel golden is the one tracked .gz
+!server/services/access/testdata/*.gz
+# The questionkit parity golden is tracked too
+!server/services/questionkit/testdata/*.gz
+!server/services/flagsvc/testdata/*.gz
+!server/services/claudesettings/testdata/*.gz
+!server/services/searchrpc/testdata/*.gz
+!server/services/quota/testdata/*.gz

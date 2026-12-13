@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"time"
 
 	"connectrpc.com/connect"
 	"go.opentelemetry.io/otel/attribute"
@@ -12,7 +13,7 @@ import (
 )
 
 // ErrorRecorder is the minimal interface the interceptor needs to persist errors.
-// Implemented by *services.ErrorRegistry; using an interface avoids a circular import.
+// Implemented by *errorregistry.ErrorRegistry; using an interface avoids a circular import.
 type ErrorRecorder interface {
 	Record(ctx context.Context, err error, procedure string)
 }
@@ -40,14 +41,24 @@ func NewErrorRecorderInterceptor(registry ErrorRecorder) connect.UnaryIntercepto
 						attribute.String("rpc.procedure", req.Spec().Procedure),
 					))
 				}
-				// SQLite error registry (new)
-				if registry != nil {
-					registry.Record(ctx, err, req.Spec().Procedure)
+				// A client that went away is not a server fault, and its ctx is
+				// already dead so the INSERT below would fail with "context canceled".
+				if registry != nil && !isClientCancel(err) {
+					recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), errorRecordTimeout)
+					registry.Record(recordCtx, err, req.Spec().Procedure)
+					cancel()
 				}
 			}
 			return resp, err
 		}
 	}
+}
+
+// errorRecordTimeout bounds the detached SQLite write so a contended DB can't hang the request.
+const errorRecordTimeout = 2 * time.Second
+
+func isClientCancel(err error) bool {
+	return connect.CodeOf(err) == connect.CodeCanceled
 }
 
 func captureStack(maxFrames int) string {

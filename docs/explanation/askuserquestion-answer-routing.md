@@ -19,7 +19,7 @@ Both have costs:
 - A hook that blocks while it waits for an answer removes the terminal as an answer path.
 
 So the design tries the safest route that can work and falls through on a typed failure
-(`server/services/question_answer_router.go`).
+(`server/services/qareply/question_answer_router.go`).
 
 ## The ladder
 
@@ -49,7 +49,7 @@ never exit 2 for `AskUserQuestion` (ADR-005, "Spike results").
 
 The route is still closed in code. `spikeS1HookReplyPassed` is a compile-time constant set
 to `false`, and `stage:hook_reply` resolves on only when it is true
-(`server/services/feature_flags_notification_actions.go`). The spike record says its result
+(`server/services/flagsvc/feature_flags_notification_actions.go`). The spike record says its result
 awaits the owner's review, and ADR-008 gates the stage on that compiled-in spike result. Setting the flag does not open the route. Flipping the constant is a code change
 the owner decides.
 
@@ -62,7 +62,7 @@ answer path.
 
 One digit selects the option. No Enter. The router looks up the pending question, maps
 the chosen label to its digit (`optionDigit`), then writes through the shared pane writer
-(`PaneReplyCore`, `server/services/pane_reply_core.go`) under the terminal write lease. A
+(`PaneReplyCore`, `server/services/qareply/pane_reply_core.go`) under the terminal write lease. A
 `DialogMatch` check against a fresh capture runs under that lease, so a dialog that
 changed between the click and the write yields `stale` with zero bytes written, not a
 wrong answer.
@@ -92,7 +92,7 @@ satisfy the single-question matcher, which is why the tabbed layout has its own 
 
 When some keys landed and the sequence then stopped, the outcome is `stale` with reason
 `answer_aborted_partial` and detail "N of M keys sent"
-(`server/services/question_answer_sequence.go`). Neither Retry nor a second Submit is safe,
+(`server/services/qareply/question_answer_sequence.go`). Neither Retry nor a second Submit is safe,
 because the dialog is in a half-answered state. The card offers Open session. The delivery
 state is `aborted_partial`.
 
@@ -102,7 +102,7 @@ state is `aborted_partial`.
   `human_active` when browser input reached that pane in the last 5 s. This matters because
   an answer to a visible session can collide with a person typing; hidden sessions have no
   person. The signal is the last browser-originated pane input recorded in
-  `paneWriter.SendInput` (`server/services/human_activity.go`). A person who attaches with
+  `paneWriter.SendInput` (`server/services/access/human_activity.go`). A person who attaches with
   their own `tmux attach` or types through ssq-mux is not covered; ADR-004 lists that as a
   residual risk. Each refusal increments `human_active_refusal_total`.
 - **Tier B local only.** A keystroke is Tier B and is refused on the remote listener
@@ -120,7 +120,7 @@ A keystroke answer moves `pending -> sent -> acknowledged`, or ends in `delivery
 conditional update, so a racing writer loses instead of overwriting.
 
 `acknowledged` comes from the first of two signals
-(`server/services/guidance_ack_detector.go`):
+(`server/services/guidance/guidance_ack_detector.go`):
 
 1. A `PostToolUse` receipt for `AskUserQuestion` from that session.
 2. Two consecutive fresh captures 3 s apart that show neither the row's dialog nor any
@@ -151,7 +151,7 @@ match attempt counts into `question_dialog_match_total{result}`. When more than 
 least 5 attempts in 1 hour mismatch, the canary raises one notification, "Question answers
 paused", and hook-mirrored question rows degrade to `read_only` (question, options, Open
 session, no answer control) until the share recovers
-(`server/services/guidance_dialog_canary.go`). Agent-created rows use a durable route and
+(`server/services/questionkit/guidance_dialog_canary.go`). Agent-created rows use a durable route and
 are unaffected. After a Claude Code update, run the layout re-check in
 `docs/how-to/verify-notification-actions-rollout.md`, section 5.
 

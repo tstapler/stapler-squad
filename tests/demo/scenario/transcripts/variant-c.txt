@@ -1,0 +1,7 @@
+> Cache the price lookup
+
+Variant: share one fetch between concurrent callers.
+
+* Edit(pricing/cache.go)
+
+Done. The diff is ready to compare.

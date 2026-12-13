@@ -15,9 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
-	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
@@ -46,6 +46,11 @@ func goSourceText(t *testing.T, size int) string {
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	sort.Strings(files)
+	// The leaf packages follow: the hub alone is under 1 MiB since the leaf extractions.
+	leafFiles, err := filepath.Glob("*/*.go")
+	require.NoError(t, err)
+	sort.Strings(leafFiles)
+	files = append(files, leafFiles...)
 	var b strings.Builder
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
@@ -55,7 +60,11 @@ func goSourceText(t *testing.T, size int) string {
 		require.NoError(t, err)
 		b.Write(src)
 		if b.Len() >= size {
-			return b.String()[:size]
+			all := b.String()
+			for size > 0 && !utf8.RuneStart(all[size]) { // a mid-rune cut is invalid UTF-8, which proto marshalling rejects
+				size--
+			}
+			return all[:size]
 		}
 	}
 	t.Fatalf("only %d bytes of distinct source", b.Len())
@@ -136,28 +145,6 @@ func TestTransportSpike_WireCost_ShouldRecordContentEncodingAndSize_For128KiBAnd
 			require.Greater(t, identity.bytes, size, "identity body carries the full text plus JSON framing")
 		}
 	}
-}
-
-func TestTransportSpike_WebSocket_ShouldReportPermessageDeflateNegotiation(t *testing.T) {
-	negotiate := func(t *testing.T, up websocket.Upgrader) string {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			c, err := up.Upgrade(w, r, nil)
-			if err == nil {
-				c.Close()
-			}
-		}))
-		defer srv.Close()
-		d := websocket.Dialer{EnableCompression: true}
-		c, resp, err := d.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
-		require.NoError(t, err)
-		defer c.Close()
-		return resp.Header.Get("Sec-Websocket-Extensions")
-	}
-	prod := negotiate(t, wsUpgrader)
-	enabled := negotiate(t, websocket.Upgrader{EnableCompression: true})
-	t.Logf("production wsUpgrader: Sec-WebSocket-Extensions=%q; with EnableCompression: %q", prod, enabled)
-	require.Empty(t, prod, "production upgrader does not enable permessage-deflate")
-	require.Contains(t, enabled, "permessage-deflate")
 }
 
 // The S-T2 prototypes must be right before their speed means anything.

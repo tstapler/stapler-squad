@@ -187,6 +187,26 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_UpdateTransitionGate_KindConfigAndOrder_ChangeHandlerAnswer",
 		entrypoint: "BacklogService.UpdateTransitionGate",
 	},
+	"flag:epic_items_enabled": {
+		testName:   "TestConfigSurfaceProof_EpicItems_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:epic_integration_child_enabled": {
+		testName:   "TestConfigSurfaceProof_EpicIntegrationChild_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:session_multi_pr": {
+		testName:   "TestConfigSurfaceProof_SessionMultiPR_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:artifact_scan_v2": {
+		testName:   "TestConfigSurfaceProof_ArtifactScanV2_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:goal_mode": {
+		testName:   "TestConfigSurfaceProof_GoalMode_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
 	"flag:agent_wake_triggers": {
 		testName:   "TestConfigSurfaceProof_NotificationActionFlags_ChangeEffectiveFlag",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
@@ -213,6 +233,10 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 	},
 	"flag:attention_prose_question_llm_tiebreak": {
 		testName:   "TestConfigSurfaceProof_Should_IncludeAllSixAttentionFlags_When_Run",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:autonomous_driver_readoption": {
+		testName:   "TestConfigSurfaceProof_AutonomyNudgeFlags_ChangeEffectiveReaders",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
 	"flag:autonomous_stall_nudge_enabled": {
@@ -297,7 +321,7 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
 	"flag:handoff-summary": {
-		exempt: "read-only mirror: HandoffSummaryFeatureController.Enable and Disable refuse (feature_flag_service.go), so UpdateFeatureFlag cannot flip it; the real setting is config.json handoff_summary.enabled, read via HandoffSummaryConfig.EnabledOrDefault, which is not a feature_flags surface",
+		exempt: "read-only mirror: HandoffSummaryFeatureController.Enable and Disable refuse (flagsvc/feature_flag_service.go), so UpdateFeatureFlag cannot flip it; the real setting is config.json handoff_summary.enabled, read via HandoffSummaryConfig.EnabledOrDefault, which is not a feature_flags surface",
 	},
 	"flag:driver_pane_activity_gate": {
 		testName:   "TestConfigSurfaceProof_DriverPaneActivityGate_ChangesDriverGateSetting",
@@ -350,8 +374,29 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 	"flag:batch_unary": {
 		exempt: "client-only: no Go reader; the web client gates request batching on it (web-app/src/lib/api/batchTransport.ts via flagStore), and the server only persists and echoes the value through GetFeatureFlags; the batch endpoint itself is always mounted and deny-by-default per call",
 	},
+	"flag:history_search_streaming": {
+		exempt: "client-only: no Go reader; the web client gates the streaming history search on it (web-app/src/lib/hooks/useHistoryFullTextSearch.ts via useFeatureFlag), and the server only persists and echoes the value through GetFeatureFlags; the streaming RPC itself is always mounted and covered by server/services/searchrpc/search_service_streaming_test.go",
+	},
+	"flag:diagnose-session-panel": {
+		exempt: "client-only: no Go reader; the web client gates DiagnoseSessionPanel and WorkflowSuggestionsSection on it (web-app/src/components/backlog/detail via useFeatureFlag), and the server only persists and echoes the value through GetFeatureFlags",
+	},
 	"flag:ghostty_renderer": {
 		exempt: "client-only: no Go reader; the web client picks the terminal renderer (xterm.js vs ghostty-web) on it (web-app/src/lib/terminal/TerminalPool.tsx via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:mobile_input_layer": {
+		exempt: "client-only: no Go reader; the web client attaches the Android phone input layer and picks the terminal renderer on it (web-app/src/lib/terminal/rendererPolicy.ts) (via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:mobile_input_queue": {
+		exempt: "client-only: no Go reader; the web client gates the offline keystroke queue sub-feature on it (client reader lands with Phase 3) (via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:mobile_input_diagnostics": {
+		exempt: "client-only: no Go reader; the web client gates the full diagnostics sheet on it (client reader lands with Phase 4.1) (via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:mobile_input_compose": {
+		exempt: "client-only: no Go reader; the web client gates the compose box on it (client reader lands with Phase 4.2) (via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:mobile_input_edit_context": {
+		exempt: "client-only: no Go reader; the web client gates the EditContext path on it (client reader lands with Phase 6) (via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
 	},
 	"flag:window_keep_alive": {
 		exempt: "client-only: no Go reader; the web client gates window keep-alive on it (client reader lands with the window keep-alive story via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
@@ -397,6 +442,14 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 	"flag:terminal:resync-visibility-scope": {
 		exempt: "client-only: no Go reader; the web client gates resync on it (web-app/src/components/sessions/useVisibilityResync.ts:107 and :273), and the server only persists and echoes the value through GetFeatureFlags",
 	},
+	"flag:ssh_command_remotes": {
+		testName:   "TestConfigSurfaceProof_SSHRemoteKindFlags_ChangeRegistryKindGate",
+		entrypoint: "SessionService.RemoteRegistry (config.json only; UpdateFeatureFlag refuses it)",
+	},
+	"flag:ssh_config_remotes": {
+		testName:   "TestConfigSurfaceProof_SSHRemoteKindFlags_ChangeRegistryKindGate",
+		entrypoint: "SessionService.RemoteRegistry (config.json only; UpdateFeatureFlag refuses it)",
+	},
 	"flag:terminal_write_lease": {
 		testName:   "TestConfigSurfaceProof_TerminalWriteLease_ChangesLeaseExclusivity",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
@@ -435,7 +488,7 @@ func TestConfigSurfaceProofs_EveryRegisteredSurfaceHasEntry_WhenFieldsEnumerated
 	if got := len(pendingSurfaces); got != pendingCeiling {
 		t.Errorf("pendingSurfaces has %d entries, pendingCeiling is %d: delete pending lines and lower the ceiling together; never add", got, pendingCeiling)
 	}
-	errs := validateConfigSurfaces(allConfigSurfaces(), configSurfaceProofs, pendingSurfaces, testFuncBodies(t, "."))
+	errs := validateConfigSurfaces(allConfigSurfaces(), configSurfaceProofs, pendingSurfaces, testFuncBodies(t, servicesSourceDirs(t)...))
 	if len(errs) > 0 {
 		t.Fatalf("config surface proof violations:\n%s", strings.Join(errs, "\n"))
 	}

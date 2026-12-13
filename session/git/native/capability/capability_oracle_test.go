@@ -225,7 +225,7 @@ func TestHooksPathInsideWorktreeHookArrivesWithTheCheckout(t *testing.T) {
 }
 
 func execGit(dir string, env []string, args ...string) *exec.Cmd {
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", args...) //nolint:norawexec test helper runs real git to completion; no long-running child to reap
 	cmd.Dir, cmd.Env = dir, env
 	return cmd
 }

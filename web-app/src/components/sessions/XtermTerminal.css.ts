@@ -116,12 +116,16 @@ globalStyle(`${terminal} .xterm:focus`, {
   outlineOffset: "-2px",
 });
 
-// ---- Floating Copy button (Task 3.2.2 / R3.2) ----
-// Appears above the selection end point when the user makes a text selection.
-// left/top are set dynamically via inline style; display toggled via ref.
-export const floatingCopyButton = style({
+// ---- Selection popover (Copy / Copy link / Open link) ----
+// One instance exists at a time (see lib/terminal/selectionPopoverStore); left/top come from the anchor.
+export const selectionPopover = style({
   position: "fixed",
   zIndex: zIndex.floatingTerminalUI,
+  display: "flex",
+  gap: vars.space[1],
+});
+
+export const floatingCopyButton = style({
   padding: `${vars.space[1]} ${vars.space[3]}`,
   background: vars.color.primary,
   color: vars.color.primaryText,
@@ -129,11 +133,13 @@ export const floatingCopyButton = style({
   borderRadius: vars.radii.md,
   fontSize: vars.fontSize.sm,
   fontWeight: vars.fontWeight.semibold,
+  whiteSpace: "nowrap",
   cursor: "pointer",
   boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
   touchAction: "manipulation",
   userSelect: "none",
   WebkitUserSelect: "none",
+  "@media": { "(pointer: coarse)": { minHeight: "44px", minWidth: "44px" } },
   selectors: {
     "&:active": {
       opacity: 0.85,
@@ -222,7 +228,7 @@ export const selectionHandle = style({
   border: "2.5px solid white",
   boxShadow: "0 2px 6px rgba(0, 0, 0, 0.4)",
   touchAction: "none",
-  zIndex: 1090,
+  zIndex: zIndex.terminalSelectionHandle,
   cursor: "default",
   userSelect: "none",
   WebkitUserSelect: "none",
@@ -251,7 +257,7 @@ export const selectionMagnifier = style({
   position: "fixed",
   width: MAGNIFIER_WIDTH,
   height: MAGNIFIER_HEIGHT,
-  zIndex: 1091,
+  zIndex: zIndex.terminalMagnifier,
   pointerEvents: "none",
   userSelect: "none",
   WebkitUserSelect: "none",

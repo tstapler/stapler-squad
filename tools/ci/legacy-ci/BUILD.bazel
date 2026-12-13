@@ -1,0 +1,33 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "legacy-ci_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/tstapler/stapler-squad/tools/ci/legacy-ci",
+    visibility = ["//visibility:private"],
+)
+
+go_binary(
+    name = "legacy-ci",
+    embed = [":legacy-ci_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "legacy-ci_test",
+    srcs = ["main_test.go"],
+    data = [
+        "//.github:workflows",
+        "//:go.mod",
+    ],
+    embed = [":legacy-ci_lib"],
+    deps = ["//internal/reporoot"],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = ["//tools/bzl/scandata:__pkg__"],
+)

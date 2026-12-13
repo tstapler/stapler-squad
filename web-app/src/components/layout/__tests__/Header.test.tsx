@@ -1,5 +1,7 @@
+import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/authContextMock";
+import type { AuthContextValue } from "@/lib/contexts/AuthContext";
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { Header } from "../Header";
 
 // Mock next/navigation
@@ -60,9 +62,12 @@ jest.mock("@/lib/contexts/NotificationContext", () => ({
 jest.mock("@/lib/contexts/OmnibarContext", () => ({
   useOmnibar: () => ({ open: jest.fn() }),
 }));
-jest.mock("@/lib/contexts/AuthContext", () => ({
-  useAuth: () => ({ authenticated: false, authEnabled: false }),
-}));
+let mockAuth: AuthContextValue | undefined;
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual("@/test-utils/authContextMock") as { makeAuthContextValue: typeof MakeAuthContextValue };
+  const fallback = makeAuthContextValue();
+  return { useAuth: () => mockAuth ?? fallback };
+});
 
 import { usePathname } from "@/lib/nav";
 
@@ -143,5 +148,39 @@ describe("Header nav links", () => {
 
     const link = screen.getByRole("link", { name: /^sessions$/i });
     expect(link).not.toHaveAttribute("aria-current", "page");
+  });
+});
+
+describe("Header auth chip", () => {
+  const signedIn = () => {
+    const { makeAuthContextValue } = jest.requireActual("@/test-utils/authContextMock") as { makeAuthContextValue: typeof MakeAuthContextValue };
+    return makeAuthContextValue({ authEnabled: true, authenticated: true, hasLoaded: true, method: "local_code", expiresInSeconds: 2520 });
+  };
+
+  beforeEach(() => {
+    (usePathname as jest.Mock).mockReturnValue("/");
+  });
+
+  afterEach(() => {
+    mockAuth = undefined;
+  });
+
+  // jsdom has no media queries; the breakpoint rules are covered by the Playwright specs.
+  it("Header_should_ShowChipAbove768AndKeepAccountEntry_When_Widths768To900", async () => {
+    mockAuth = signedIn();
+    render(<Header />);
+
+    expect(await screen.findByRole("button", { name: /Open account menu/ }, { timeout: 5000 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Open account menu/ }));
+    expect(within(screen.getByRole("group", { name: "Session" })).getByRole("link", { name: "Account" })).toHaveAttribute("href", "/account");
+    const navAccount = within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Account" });
+    expect(navAccount.className).toContain("accountNavLink");
+  });
+
+  it("Header_should_RenderNoChip_When_AuthDisabled", () => {
+    render(<Header />);
+
+    expect(screen.queryByRole("button", { name: /Open account menu/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Account" })).toBeNull();
   });
 });

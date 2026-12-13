@@ -1,8 +1,8 @@
 // @feature app-scrollback-forwarding
 /**
- * UX-AC-3: a user blocked by a second connection reaches a working scroll in
- * <= 2 steps once the other connection is actually closed — (1) close the
- * other tab, (2) scroll up again. No page reload, no retry button.
+ * UX-AC-3: while a second connection is open, scrolling falls back to terminal
+ * history with an inline notice; app history returns in <= 2 steps — (1) close
+ * the other tab, (2) scroll up again. No page reload, no retry button.
  */
 import { test, expect } from '@playwright/test';
 import { SessionDetailPage } from './pages/SessionDetailPage';
@@ -36,10 +36,9 @@ test.describe('scroll-forward multi-client recovery (UX-AC-3)', () => {
     const { contextB } = await attachSecondViewer(browser, detailA, session.id);
     try {
       await scrollUpUntilVisible(page, detailA, () =>
-        expect(detailA.getScrollBlockedToast()).toBeVisible({ timeout: 2500 }),
+        expect(detailA.getTooManyViewersNotice()).toBeVisible({ timeout: 2500 }),
       );
-      await expect(detailA.getScrollBlockedToast()).toHaveAttribute('data-blocked-reason', 'MULTIPLE_VIEWERS');
-      await expect(detailA.getConnectionCountIndicator()).toHaveAttribute('data-pulse', 'true');
+      await expect(detailA.getScrollBlockedToast()).not.toBeAttached();
     } finally {
       // Step 1: close the other tab/session.
       await contextB.close();
@@ -52,5 +51,6 @@ test.describe('scroll-forward multi-client recovery (UX-AC-3)', () => {
     await scrollUpUntilVisible(page, detailA, () =>
       expect(detailA.getScrollSourceIndicator()).toBeVisible({ timeout: 2500 }),
     );
+    await expect(detailA.getTooManyViewersNotice()).not.toBeAttached();
   });
 });

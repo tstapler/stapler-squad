@@ -53,9 +53,10 @@ func LiveLLMBackends() LLMBackendsConfig {
 func UpdateLLMBackends(v LLMBackendsConfig) error {
 	liveLLMInitMu.Lock()
 	defer liveLLMInitMu.Unlock()
-	cfg := LoadConfig()
-	cfg.LLMBackends = v
-	if err := SaveConfig(cfg); err != nil {
+	if err := UpdateConfig(func(cfg *Config) error {
+		cfg.LLMBackends = v
+		return nil
+	}); err != nil {
 		return err
 	}
 	stored := v.clone()

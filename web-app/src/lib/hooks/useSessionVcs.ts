@@ -17,6 +17,8 @@ export interface SessionDiff {
   content: string;
   added: number;
   removed: number;
+  /** The `diffContextLines` this content was fetched with; it lags the state while a refetch is in flight. */
+  contextLines?: number;
 }
 
 export interface SessionVcsState extends AsyncResult {
@@ -174,6 +176,7 @@ export function useSessionVcs(sessionId: string, baseUrl: string, pollMode: Poll
           content: response.diffStats.content,
           added: response.diffStats.added,
           removed: response.diffStats.removed,
+          contextLines: diffContextLines,
         });
       } else {
         setDiff(null);

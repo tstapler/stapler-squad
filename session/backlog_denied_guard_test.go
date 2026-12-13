@@ -20,76 +20,51 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
 
 // --- fixtures ----------------------------------------------------------------
-
-func denOpenDenial(t *testing.T, h *gateHarness, itemID string, caller TransitionCaller, from, to BacklogStatus, reason string) {
-	t.Helper()
-	applied, err := h.storage.MarkStuck(context.Background(), itemID, domain.StuckReasonTransitionDenied, from,
-		domain.FormatTransitionDeniedContext(domain.TransitionDenial{Caller: string(caller), From: string(from), To: string(to), Reason: reason}, "test"))
-	require.NoError(t, err)
-	require.True(t, applied, "the item must be at %s for the denial to anchor", from)
-}
 
 // denLiftGates removes every operator gate, as an approval or a config edit would.
 func denLiftGates(t *testing.T, h *gateHarness) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := h.repo.client.TransitionGate.Delete().Exec(ctx)
+	_, err := h.repo.Client.TransitionGate.Delete().Exec(ctx)
 	require.NoError(t, err)
 	require.NoError(t, h.cfg.InvalidateCache(ctx))
-}
-
-func denBlock(t *testing.T, h *gateHarness, from, to BacklogStatus) {
-	t.Helper()
-	addGateToSeededEdge(t, h.repo.client, h.cfg, from, to, GateKindHumanApproval, nil)
-}
-
-func denOpenRows(t *testing.T, h *gateHarness, itemID string, reason domain.StuckReason) []OpenStuckStateData {
-	t.Helper()
-	rows, err := h.storage.FindOpenStuckStates(context.Background())
-	require.NoError(t, err)
-	var out []OpenStuckStateData
-	for _, r := range rows {
-		if r.ItemID == itemID && r.Reason == reason {
-			out = append(out, r)
-		}
-	}
-	return out
 }
 
 // --- predicate ---------------------------------------------------------------
 
 func TestHasOpenTransitionDenied_should_MatchOnlyARowWhoseFromIsTheCurrentStatus(t *testing.T) {
 	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
+	h := newGateHarness(t, workflowengine.ModeEnforce)
 	ctx := context.Background()
-	item := h.newItem(t, BacklogStatusIdea)
+	item := h.newItem(t, domain.BacklogStatusIdea)
 
-	held, err := h.storage.HasOpenTransitionDenied(ctx, item.ID, BacklogStatusIdea)
+	held, err := h.storage.HasOpenTransitionDenied(ctx, item.ID, domain.BacklogStatusIdea)
 	require.NoError(t, err)
 	assert.False(t, held, "no row")
 
-	denOpenDenial(t, h, item.ID, CallerAutonomousComplete, BacklogStatusIdea, BacklogStatusReady, DeniedOperatorGate)
-	held, err = h.storage.HasOpenTransitionDenied(ctx, item.ID, BacklogStatusIdea)
+	denOpenDenial(t, h, item.ID, domain.CallerAutonomousComplete, domain.BacklogStatusIdea, domain.BacklogStatusReady, backlogdto.DeniedOperatorGate)
+	held, err = h.storage.HasOpenTransitionDenied(ctx, item.ID, domain.BacklogStatusIdea)
 	require.NoError(t, err)
 	assert.True(t, held, "row from idea, item in idea")
 
-	held, err = h.storage.HasOpenTransitionDenied(ctx, item.ID, BacklogStatusReady)
+	held, err = h.storage.HasOpenTransitionDenied(ctx, item.ID, domain.BacklogStatusReady)
 	require.NoError(t, err)
 	assert.False(t, held, "stale row: the item is no longer in the recorded from status")
 }
 
 func TestHasOpenTransitionDenied_should_IgnoreADefaultGuardDenial(t *testing.T) {
 	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
-	item := h.newItem(t, BacklogStatusReady)
-	denOpenDenial(t, h, item.ID, CallerAttachSessionToItem, BacklogStatusReady, BacklogStatusInProgress, DeniedDefaultGuard)
+	h := newGateHarness(t, workflowengine.ModeEnforce)
+	item := h.newItem(t, domain.BacklogStatusReady)
+	denOpenDenial(t, h, item.ID, domain.CallerAttachSessionToItem, domain.BacklogStatusReady, domain.BacklogStatusInProgress, backlogdto.DeniedDefaultGuard)
 
-	held, err := h.storage.HasOpenTransitionDenied(context.Background(), item.ID, BacklogStatusReady)
+	held, err := h.storage.HasOpenTransitionDenied(context.Background(), item.ID, domain.BacklogStatusReady)
 
 	require.NoError(t, err)
 	assert.False(t, held, "a default_guard denial is the caller's own input and is retried as before")
@@ -97,14 +72,14 @@ func TestHasOpenTransitionDenied_should_IgnoreADefaultGuardDenial(t *testing.T) 
 
 func TestHasOpenTransitionDenied_should_IgnoreASnoozedRow(t *testing.T) {
 	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
+	h := newGateHarness(t, workflowengine.ModeEnforce)
 	ctx := context.Background()
-	item := h.newItem(t, BacklogStatusIdea)
-	denOpenDenial(t, h, item.ID, CallerAutonomousComplete, BacklogStatusIdea, BacklogStatusReady, DeniedOperatorGate)
+	item := h.newItem(t, domain.BacklogStatusIdea)
+	denOpenDenial(t, h, item.ID, domain.CallerAutonomousComplete, domain.BacklogStatusIdea, domain.BacklogStatusReady, backlogdto.DeniedOperatorGate)
 	_, err := h.storage.SnoozeStuckState(ctx, item.ID, domain.StuckReasonTransitionDenied, time.Now().Add(time.Hour))
 	require.NoError(t, err)
 
-	held, err := h.storage.HasOpenTransitionDenied(ctx, item.ID, BacklogStatusIdea)
+	held, err := h.storage.HasOpenTransitionDenied(ctx, item.ID, domain.BacklogStatusIdea)
 
 	require.NoError(t, err)
 	assert.False(t, held, "an operator snooze releases the item")
@@ -114,11 +89,11 @@ func TestHasOpenTransitionDenied_should_IgnoreASnoozedRow(t *testing.T) {
 
 func TestTransitionDenialHolds_should_HoldWhileDeniedAndResolveTheRowOnceLifted(t *testing.T) {
 	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
+	h := newGateHarness(t, workflowengine.ModeEnforce)
 	ctx := context.Background()
-	denBlock(t, h, BacklogStatusIdea, BacklogStatusReady)
-	item := h.newItem(t, BacklogStatusIdea)
-	denOpenDenial(t, h, item.ID, CallerAutonomousComplete, BacklogStatusIdea, BacklogStatusReady, DeniedOperatorGate)
+	denBlock(t, h, domain.BacklogStatusIdea, domain.BacklogStatusReady)
+	item := h.newItem(t, domain.BacklogStatusIdea)
+	denOpenDenial(t, h, item.ID, domain.CallerAutonomousComplete, domain.BacklogStatusIdea, domain.BacklogStatusReady, backlogdto.DeniedOperatorGate)
 
 	assert.True(t, h.storage.TransitionDenialHolds(ctx, item), "the gate is still unsatisfied")
 	assert.Len(t, denOpenRows(t, h, item.ID, domain.StuckReasonTransitionDenied), 1)
@@ -130,25 +105,25 @@ func TestTransitionDenialHolds_should_HoldWhileDeniedAndResolveTheRowOnceLifted(
 
 func TestTransitionDenialHolds_should_Release_When_TheClassIsNoLongerEnforced(t *testing.T) {
 	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
+	h := newGateHarness(t, workflowengine.ModeEnforce)
 	ctx := context.Background()
-	denBlock(t, h, BacklogStatusIdea, BacklogStatusReady)
-	item := h.newItem(t, BacklogStatusIdea)
-	denOpenDenial(t, h, item.ID, CallerAutonomousComplete, BacklogStatusIdea, BacklogStatusReady, DeniedOperatorGate)
+	denBlock(t, h, domain.BacklogStatusIdea, domain.BacklogStatusReady)
+	item := h.newItem(t, domain.BacklogStatusIdea)
+	denOpenDenial(t, h, item.ID, domain.CallerAutonomousComplete, domain.BacklogStatusIdea, domain.BacklogStatusReady, backlogdto.DeniedOperatorGate)
 	require.True(t, h.storage.TransitionDenialHolds(ctx, item))
 
-	h.sel.modes = allClasses(ModeShadow)
+	h.sel.Modes = allClasses(workflowengine.ModeShadow)
 
 	assert.False(t, h.storage.TransitionDenialHolds(ctx, item), "rolling the flag back to Shadow frees the item")
 }
 
 func TestRedriveTransitionDenials_should_MoveTheItemThroughTheGate_When_TheGateIsSatisfied(t *testing.T) {
 	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
+	h := newGateHarness(t, workflowengine.ModeEnforce)
 	ctx := context.Background()
-	denBlock(t, h, BacklogStatusIdea, BacklogStatusReady)
-	item := h.newItem(t, BacklogStatusIdea)
-	denOpenDenial(t, h, item.ID, CallerAutonomousComplete, BacklogStatusIdea, BacklogStatusReady, DeniedOperatorGate)
+	denBlock(t, h, domain.BacklogStatusIdea, domain.BacklogStatusReady)
+	item := h.newItem(t, domain.BacklogStatusIdea)
+	denOpenDenial(t, h, item.ID, domain.CallerAutonomousComplete, domain.BacklogStatusIdea, domain.BacklogStatusReady, backlogdto.DeniedOperatorGate)
 
 	for range 3 {
 		assert.Zero(t, h.storage.RedriveTransitionDenials(ctx), "a persisting denial resolves nothing")
@@ -166,11 +141,11 @@ func TestRedriveTransitionDenials_should_MoveTheItemThroughTheGate_When_TheGateI
 
 func TestRedriveTransitionDenials_should_OnlyResolveTheRow_When_TheCallerIsNotAPureStatusWrite(t *testing.T) {
 	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
+	h := newGateHarness(t, workflowengine.ModeEnforce)
 	ctx := context.Background()
-	denBlock(t, h, BacklogStatusQueued, BacklogStatusInProgress)
-	item := h.newItem(t, BacklogStatusQueued)
-	denOpenDenial(t, h, item.ID, CallerClaimAndSpawn, BacklogStatusQueued, BacklogStatusInProgress, DeniedOperatorGate)
+	denBlock(t, h, domain.BacklogStatusQueued, domain.BacklogStatusInProgress)
+	item := h.newItem(t, domain.BacklogStatusQueued)
+	denOpenDenial(t, h, item.ID, domain.CallerClaimAndSpawn, domain.BacklogStatusQueued, domain.BacklogStatusInProgress, backlogdto.DeniedOperatorGate)
 
 	denLiftGates(t, h)
 	assert.Equal(t, 1, h.storage.RedriveTransitionDenials(ctx))
@@ -181,150 +156,21 @@ func TestRedriveTransitionDenials_should_OnlyResolveTheRow_When_TheCallerIsNotAP
 
 func TestRedriveTransitionDenials_should_ReReportWithTheNewReason_When_TheTargetStageWasDeleted(t *testing.T) {
 	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
+	h := newGateHarness(t, workflowengine.ModeEnforce)
 	ctx := context.Background()
 	rigs := denialRigs()
 	item, to := rigs[len(rigs)-1].setup(t, h) // the target-stage-removed rig
-	denOpenDenial(t, h, item.ID, CallerAutonomousComplete, BacklogStatus("gone-from"), to, DeniedOperatorGate)
+	denOpenDenial(t, h, item.ID, domain.CallerAutonomousComplete, domain.BacklogStatus("gone-from"), to, backlogdto.DeniedOperatorGate)
 
 	assert.Zero(t, h.storage.RedriveTransitionDenials(ctx))
 
 	calls := h.rep.snapshot()
 	require.Len(t, calls, 1, "the changed reason is reported, not dropped")
-	assert.Equal(t, DeniedTargetStageRemoved, calls[0].reason)
+	assert.Equal(t, backlogdto.DeniedTargetStageRemoved, calls[0].reason)
 	assert.Equal(t, to, calls[0].to)
 }
 
-func TestSelfHealStuck_should_ResolveATransitionDeniedRowOnlyOnceTheItemLeftItsFromStatus(t *testing.T) {
-	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
-	ctx := context.Background()
-	item := h.newItem(t, BacklogStatusIdea)
-	denOpenDenial(t, h, item.ID, CallerAutonomousComplete, BacklogStatusIdea, BacklogStatusReady, DeniedOperatorGate)
-	l := NewBacklogLifecycleListener(h.storage)
-
-	l.selfHealStuck(ctx, h.repo)
-	assert.Len(t, denOpenRows(t, h, item.ID, domain.StuckReasonTransitionDenied), 1, "still anchored at idea")
-
-	h.moveRaw(t, item.ID, BacklogStatusReady)
-	l.selfHealStuck(ctx, h.repo)
-	assert.Empty(t, denOpenRows(t, h, item.ID, domain.StuckReasonTransitionDenied), "the item moved on")
-}
-
 // --- detector-local guards (kind D) -----------------------------------------------
-
-func TestReconcileOrphanedTriageItems_should_NotMarkOrphaned_When_IdeaHasAnOpenDenial(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		denied  bool
-		wantRow int
-	}{{"open denial", true, 0}, {"no denial", false, 1}} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			h := newGateHarness(t, ModeEnforce)
-			ctx := context.Background()
-			denBlock(t, h, BacklogStatusIdea, BacklogStatusReady)
-			item := newEndedTriageTestItem(t, h.storage, h.repo)
-			if tc.denied {
-				denOpenDenial(t, h, item.ID, CallerAutonomousComplete, BacklogStatusIdea, BacklogStatusReady, DeniedOperatorGate)
-			}
-
-			NewBacklogLifecycleListener(h.storage).reconcileOrphanedTriageItems(ctx, h.repo)
-
-			assert.Len(t, denOpenRows(t, h, item.ID, domain.StuckReasonOrphanedTriage), tc.wantRow)
-		})
-	}
-}
-
-func TestReconcileOrphanedTriageRemediation_should_SpendNoAttempt_When_IdeaHasAnOpenDenial(t *testing.T) {
-	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
-	ctx := context.Background()
-	denBlock(t, h, BacklogStatusIdea, BacklogStatusReady)
-	item := newEndedTriageTestItem(t, h.storage, h.repo)
-	_, err := h.storage.MarkStuck(ctx, item.ID, domain.StuckReasonOrphanedTriage, BacklogStatusIdea, "pre-existing orphan row")
-	require.NoError(t, err)
-	denOpenDenial(t, h, item.ID, CallerAutonomousComplete, BacklogStatusIdea, BacklogStatusReady, DeniedOperatorGate)
-
-	NewBacklogLifecycleListener(h.storage).reconcileOrphanedTriageRemediation(ctx, h.repo)
-
-	rows := denOpenRows(t, h, item.ID, domain.StuckReasonOrphanedTriage)
-	require.Len(t, rows, 1)
-	assert.Zero(t, rows[0].RemediationAttempts)
-}
-
-func TestReconcileOrphanedAgentPRs_should_SkipTheGitHubLookup_When_ReviewHasAnOpenDenial(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name      string
-		denied    bool
-		wantCalls int
-	}{{"open denial", true, 0}, {"no denial", false, 1}} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			h := newGateHarness(t, ModeEnforce)
-			denBlock(t, h, BacklogStatusReview, BacklogStatusPRPending)
-			item := newOrphanedAgentPRTestItem(t, h.storage, "backlog/den-orphan")
-			if tc.denied {
-				denOpenDenial(t, h, item.ID, CallerOrphanedAgentPR, BacklogStatusReview, BacklogStatusPRPending, DeniedOperatorGate)
-			}
-			lookups := 0
-			l := NewBacklogLifecycleListener(h.storage)
-			l.SetOrphanedPRFinder(func(context.Context, string, string) (*github.PRInfo, error) {
-				lookups++
-				return nil, github.ErrNoPR
-			})
-
-			l.reconcileOrphanedAgentPRs(context.Background(), h.repo)
-
-			assert.Equal(t, tc.wantCalls, lookups)
-		})
-	}
-}
-
-func TestReconcilePushFailedItems_should_SpendNoAttempt_When_ReviewHasAnOpenDenial(t *testing.T) {
-	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
-	ctx := context.Background()
-	denBlock(t, h, BacklogStatusReview, BacklogStatusPRPending)
-	item := h.newItem(t, BacklogStatusReview)
-	_, err := h.storage.MarkStuck(ctx, item.ID, domain.StuckReasonPushFailed, BacklogStatusReview, "push rejected")
-	require.NoError(t, err)
-	denOpenDenial(t, h, item.ID, CallerPushCreatePRFallback, BacklogStatusReview, BacklogStatusPRPending, DeniedOperatorGate)
-
-	NewBacklogLifecycleListener(h.storage).reconcilePushFailedItems(ctx, h.repo)
-
-	rows := denOpenRows(t, h, item.ID, domain.StuckReasonPushFailed)
-	require.Len(t, rows, 1)
-	assert.Zero(t, rows[0].RemediationAttempts, "a held item spends no backoff attempt")
-}
-
-func TestReconcileUnprocessedReviewVerdicts_should_NotApplyTheVerdict_When_ReviewHasAnOpenDenial(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name       string
-		denied     bool
-		wantStatus BacklogStatus
-	}{{"open denial", true, BacklogStatusReview}, {"no denial", false, BacklogStatusDone}} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			h := newGateHarness(t, ModeEnforce)
-			ctx := context.Background()
-			item := newStuckReviewTestItem(t, h.storage, ReviewVerdictPass, false, true)
-			if tc.denied {
-				denBlock(t, h, BacklogStatusReview, BacklogStatusDone)
-				denOpenDenial(t, h, item.ID, CallerPushCreatePRFallback, BacklogStatusReview, BacklogStatusDone, DeniedOperatorGate)
-			}
-			l := NewBacklogLifecycleListener(h.storage)
-			l.SetSessionLivenessChecker(func(sessionUUID string) bool { return !strings.HasPrefix(sessionUUID, "headless-review-") })
-
-			l.reconcileUnprocessedReviewVerdicts(ctx, h.repo)
-
-			assert.Equal(t, string(tc.wantStatus), h.status(t, item.ID))
-		})
-	}
-}
 
 // --- completeness -----------------------------------------------------------------
 
@@ -341,7 +187,7 @@ const (
 	denSweep   denKind = "RD" // the re-drive sweep itself
 )
 
-// denDetectorKinds has one entry per runStuckDetector name; adding a detector
+// denDetectorKinds has one entry per detector in backlog/stuck_detectors.go; adding a detector
 // without classifying it fails TestEveryStuckDetectorIsClassified.
 var denDetectorKinds = map[string]denKind{
 	"transition_denied_redrive":   denSweep,
@@ -369,8 +215,11 @@ var denDetectorKinds = map[string]denKind{
 	"pr_ready+merge_detection":    denWriter,
 	"blocked_by_dependency":       denResolve,
 	"dequeue_backlog_items":       denSpawn, // DequeueNextQueuedItems skips a held claim before attempting it
-	"trigger_chain_reconcile":     denNA,    // fires a chained session; writes no status (chain_firer.go)
+	"trigger_chain_reconcile":     denNA,    // fires a chained session; writes no status (backlog/chains/firer.go)
 }
+
+// denScanDirs are the directories the guard scans: the session core and the backlog lifecycle package.
+var denScanDirs = []string{".", "backlog"}
 
 func denSourceFile(t *testing.T, rel string) string {
 	t.Helper()
@@ -381,8 +230,8 @@ func denSourceFile(t *testing.T, rel string) string {
 
 func TestEveryStuckDetectorIsClassified(t *testing.T) {
 	t.Parallel()
-	re := regexp.MustCompile(`l\.runStuckDetector\("([^"]+)"`)
-	matches := re.FindAllStringSubmatch(denSourceFile(t, "backlog_lifecycle.go"), -1)
+	re := regexp.MustCompile(`funcStuckDetector\{"([^"]+)"`)
+	matches := re.FindAllStringSubmatch(denSourceFile(t, "backlog/stuck_detectors.go"), -1)
 	names := make([]string, 0, len(matches))
 	for _, m := range matches {
 		names = append(names, m[1])
@@ -395,19 +244,23 @@ func TestEveryStuckDetectorIsClassified(t *testing.T) {
 		classified = append(classified, name)
 	}
 	sort.Strings(classified)
-	assert.Equal(t, classified, names, "every runStuckDetector name needs a kind in denDetectorKinds, and no entry may be stale")
+	assert.Equal(t, classified, names, "every stuck detector name needs a kind in denDetectorKinds, and no entry may be stale")
 }
 
-// denCallsTo lists the functions (as Name or Recv.Name) in dir's non-test files
+// denCallsTo lists the functions (as Name or Recv.Name) in the dirs' non-test files
 // that call a method named one of calls.
-func denCallsTo(t *testing.T, dir string, calls ...string) map[string]bool {
+func denCallsTo(t *testing.T, dirs []string, calls ...string) map[string]bool {
 	t.Helper()
 	want := map[string]bool{}
 	for _, c := range calls {
 		want[c] = true
 	}
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	require.NoError(t, err)
+	var files []string
+	for _, dir := range dirs {
+		matches, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		require.NoError(t, err)
+		files = append(files, matches...)
+	}
 	found := map[string]bool{}
 	fset := token.NewFileSet()
 	for _, f := range files {
@@ -451,7 +304,7 @@ func denFuncName(fn *ast.FuncDecl) string {
 // predicate is reached through exactly the guard helpers, never copied per detector.
 func TestDeniedGuards_should_AllShareOnePredicate(t *testing.T) {
 	t.Parallel()
-	got := denCallsTo(t, ".", "HasOpenTransitionDenied", "OpenTransitionDenial", "TransitionDenialHolds")
+	got := denCallsTo(t, denScanDirs, "HasOpenTransitionDenied", "OpenTransitionDenial", "TransitionDenialHolds")
 	assert.Equal(t, map[string]bool{
 		"Storage.HasOpenTransitionDenied->OpenTransitionDenial":                  true,
 		"Storage.TransitionDenialHolds->OpenTransitionDenial":                    true,
@@ -461,7 +314,7 @@ func TestDeniedGuards_should_AllShareOnePredicate(t *testing.T) {
 
 func TestDetectorLocalGuards_should_CallTheSharedHelper(t *testing.T) {
 	t.Parallel()
-	got := denCallsTo(t, ".", "heldByTransitionDenial")
+	got := denCallsTo(t, denScanDirs, "heldByTransitionDenial")
 	for _, fn := range []string{
 		"BacklogLifecycleListener.respawnReviewGatesWithoutGate",
 		"BacklogLifecycleListener.reconcileUnprocessedReviewVerdicts",
@@ -472,17 +325,4 @@ func TestDetectorLocalGuards_should_CallTheSharedHelper(t *testing.T) {
 	} {
 		assert.Truef(t, got[fn+"->heldByTransitionDenial"], "%s must call the open-denial guard", fn)
 	}
-}
-
-func TestReconcileMultiReasonEscalation_should_TreatALoneTransitionDeniedRowAsNonEscalating(t *testing.T) {
-	t.Parallel()
-	h := newGateHarness(t, ModeEnforce)
-	ctx := context.Background()
-	denBlock(t, h, BacklogStatusIdea, BacklogStatusReady)
-	item := h.newItem(t, BacklogStatusIdea)
-	denOpenDenial(t, h, item.ID, CallerAutonomousComplete, BacklogStatusIdea, BacklogStatusReady, DeniedOperatorGate)
-
-	NewBacklogLifecycleListener(h.storage).reconcileMultiReasonEscalation(ctx, h.repo)
-
-	assert.Empty(t, denOpenRows(t, h, item.ID, domain.StuckReasonMultipleReasons))
 }

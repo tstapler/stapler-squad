@@ -4,19 +4,24 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
 	"github.com/tstapler/stapler-squad/server/events"
-	"github.com/tstapler/stapler-squad/server/notifications"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // newNotificationTestServer creates an httptest server running a real SessionService
@@ -24,7 +29,7 @@ import (
 // (required by the validateLocalhostOrigin check).
 func newNotificationTestServer(t *testing.T) (*SessionService, *events.EventBus, *httptest.Server) {
 	t.Helper()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	bus := events.NewEventBus(32)
 	t.Cleanup(bus.Close)
 	svc := NewSessionService(storage, bus)
@@ -53,18 +58,18 @@ func TestSendNotification_ResolvesSessionTitleToStableID(t *testing.T) {
 	svc, bus, srv := newNotificationTestServer(t)
 
 	// Wire a ReviewQueuePoller containing an instance whose title differs from its UUID.
-	queue := session.NewReviewQueue()
-	statusMgr := session.NewInstanceStatusManager()
+	queue := queue.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
 	const sessionTitle = "stelekit"
 	const sessionUUID = "aaaabbbb-cccc-dddd-eeee-ffffffffffff"
-	inst := &session.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: sessionTitle,
 		UUID:  sessionUUID,
-	}
-	poller.SetInstances([]*session.Instance{inst})
+	})
+	poller.SetInstances([]*instance.Instance{inst})
 
 	// Subscribe to the event bus before sending.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -109,7 +114,7 @@ func TestSendNotification_ResolvesSessionTitleToStableID(t *testing.T) {
 // because its notification's session_id never got past the title.
 func TestSendNotification_PollerMissFallsBackToStorage(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	bus := events.NewEventBus(32)
 	t.Cleanup(bus.Close)
 	svc := NewSessionServiceWithSearchEngine(storage, bus, nil)
@@ -123,22 +128,22 @@ func TestSendNotification_PollerMissFallsBackToStorage(t *testing.T) {
 
 	// Wire an empty poller (simulates the poller not having this session yet) — this
 	// is also what wires storage into notificationSvc, via SetReviewQueuePoller.
-	queue := session.NewReviewQueue()
-	statusMgr := session.NewInstanceStatusManager()
+	queue := queue.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
 	const sessionTitle = "stapler-squad-perf"
 	const sessionUUID = "14c67dc3-a950-4863-b01a-e4abe58045d1"
-	require.NoError(t, storage.AddInstance(&session.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     sessionTitle,
 		UUID:      sessionUUID,
 		Path:      t.TempDir(),
-		Status:    session.Paused,
+		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -194,14 +199,14 @@ func TestSendNotification_SuppressesLowPriorityForHiddenSession(t *testing.T) {
 	t.Parallel()
 	svc, bus, srv := newNotificationTestServer(t)
 
-	queue := session.NewReviewQueue()
-	statusMgr := session.NewInstanceStatusManager()
+	queue := queue.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
 	const sessionTitle = "hidden-review-session"
-	inst := &session.Instance{Title: sessionTitle, UUID: "hidden-uuid", Hidden: true}
-	poller.SetInstances([]*session.Instance{inst})
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: "hidden-uuid", Hidden: true})
+	poller.SetInstances([]*instance.Instance{inst})
 	installOnGate(bus, deliverygate.Entry{UUID: "hidden-uuid", Title: sessionTitle, Hidden: true, Kind: deliverygate.KindReview})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -236,7 +241,7 @@ func TestSendNotification_SuppressesLowPriorityForHiddenSession(t *testing.T) {
 // out of the poller (e.g. shortly after a server restart).
 func TestSendNotification_SuppressesLowPriorityForHiddenSession_ViaStorageFallback(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	bus := events.NewEventBus(32)
 	t.Cleanup(bus.Close)
 	svc := NewSessionServiceWithSearchEngine(storage, bus, nil)
@@ -250,22 +255,22 @@ func TestSendNotification_SuppressesLowPriorityForHiddenSession_ViaStorageFallba
 
 	// Wire an empty poller (simulates the poller not having this session yet), same as
 	// TestSendNotification_PollerMissFallsBackToStorage.
-	queue := session.NewReviewQueue()
-	statusMgr := session.NewInstanceStatusManager()
+	queue := queue.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
 	const sessionTitle = "hidden-review-session-storage-fallback"
-	require.NoError(t, storage.AddInstance(&session.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     sessionTitle,
 		UUID:      "hidden-uuid-storage-fallback",
 		Path:      t.TempDir(),
-		Status:    session.Paused,
+		Status:    domain.Paused,
 		Program:   "claude",
 		Hidden:    true,
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 	installOnGate(bus, deliverygate.Entry{UUID: "hidden-uuid-storage-fallback", Title: sessionTitle, Hidden: true, Kind: deliverygate.KindReview})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -301,14 +306,14 @@ func TestSendNotification_SurfacesHighPriorityForHiddenSession(t *testing.T) {
 	t.Parallel()
 	svc, bus, srv := newNotificationTestServer(t)
 
-	queue := session.NewReviewQueue()
-	statusMgr := session.NewInstanceStatusManager()
+	queue := queue.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
 	const sessionTitle = "hidden-review-session-failed"
-	inst := &session.Instance{Title: sessionTitle, UUID: "hidden-uuid-failed", Hidden: true}
-	poller.SetInstances([]*session.Instance{inst})
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: "hidden-uuid-failed", Hidden: true})
+	poller.SetInstances([]*instance.Instance{inst})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -376,87 +381,4 @@ func TestSendNotification_UnknownSessionUsesRawID(t *testing.T) {
 	if gotEvent.SessionID != "unknown-session" {
 		t.Errorf("event.SessionID = %q, want raw %q", gotEvent.SessionID, "unknown-session")
 	}
-}
-
-func TestValidateLocalhostOrigin(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name          string
-		peerAddr      string
-		expectedError bool
-	}{
-		{
-			name:          "Localhost IPv4",
-			peerAddr:      "127.0.0.1:12345",
-			expectedError: false,
-		},
-		{
-			name:          "External IP",
-			peerAddr:      "192.168.1.1:12345",
-			expectedError: true,
-		},
-		{
-			name:          "IPv6 Localhost",
-			peerAddr:      "[::1]:12345",
-			expectedError: false,
-		},
-		{
-			name:          "Missing IP",
-			peerAddr:      "",
-			expectedError: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			err := validateLocalhostAddr(tt.peerAddr)
-			if (err != nil) != tt.expectedError {
-				t.Errorf("validateLocalhostAddr(%q) error = %v, expectedError %v", tt.peerAddr, err, tt.expectedError)
-			}
-		})
-	}
-}
-
-// The history record reports the same pending-decision answer as the predicate.
-func TestRecordToProto_ShouldSetIsPendingDecision_WhenUnreadWarningInfoAndAutoRemediatingWarning(t *testing.T) {
-	t.Parallel()
-	mk := func(typ sessionv1.NotificationType, md map[string]string) *notifications.NotificationRecord {
-		return &notifications.NotificationRecord{ID: "n", NotificationType: int32(typ), Metadata: md, CreatedAt: time.Unix(1700000000, 0)}
-	}
-	warning := sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
-	require.True(t, recordToProto(mk(warning, nil)).IsPendingDecision)
-	require.False(t, recordToProto(mk(sessionv1.NotificationType_NOTIFICATION_TYPE_INFO, nil)).IsPendingDecision)
-	require.False(t, recordToProto(mk(warning, map[string]string{"auto_remediating": "true"})).IsPendingDecision)
-
-	read := mk(warning, nil)
-	read.IsRead = true
-	require.False(t, recordToProto(read).IsPendingDecision)
-}
-
-// T-PR-13: a request listing a pending decision deletes the rest and reports
-// the pending id in kept_ids; the pending row survives.
-func TestClearNotificationHistory_ShouldReturnKeptIds_WhenRequestListsPendingDecision(t *testing.T) {
-	t.Parallel()
-	store, err := notifications.NewNotificationHistoryStore(filepath.Join(t.TempDir(), "notifications.json"))
-	require.NoError(t, err)
-	for _, r := range []*notifications.NotificationRecord{
-		{ID: "pending", SessionID: "s1", NotificationType: int32(sessionv1.NotificationType_NOTIFICATION_TYPE_APPROVAL_NEEDED), CreatedAt: time.Now()},
-		{ID: "info-1", SessionID: "s2", NotificationType: int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INFO), CreatedAt: time.Now()},
-		{ID: "info-2", SessionID: "s3", NotificationType: int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INFO), CreatedAt: time.Now()},
-	} {
-		require.NoError(t, store.Append(r))
-	}
-	ns := &NotificationService{notificationStore: store}
-
-	resp, err := ns.ClearNotificationHistory(context.Background(),
-		connect.NewRequest(&sessionv1.ClearNotificationHistoryRequest{NotificationIds: []string{"pending", "info-1"}}))
-	require.NoError(t, err)
-	require.True(t, resp.Msg.Success)
-	require.EqualValues(t, 1, resp.Msg.ClearedCount)
-	require.Equal(t, []string{"pending"}, resp.Msg.KeptIds)
-	_, ok := store.GetByID("pending")
-	require.True(t, ok)
-	_, ok = store.GetByID("info-2")
-	require.True(t, ok, "an unlisted row must survive")
 }

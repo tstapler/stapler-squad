@@ -7,7 +7,7 @@
  */
 
 import { createRef } from "react";
-import { render, waitFor } from "@testing-library/react";
+import { render, waitFor, fireEvent } from "@testing-library/react";
 import { LogViewer, type LogViewerHandle } from "./LogViewer";
 
 const mockGetLogs = jest.fn();
@@ -32,8 +32,12 @@ jest.mock("@/lib/hooks/useLiveTail", () => ({
   useLiveTail: () => [{ isActive: true, isPaused: false, newLogCount: 0, lastFetch: null, error: null }, {}],
 }));
 
+let selectedRow: number | null = null;
 jest.mock("./VirtualLogList", () => ({
-  VirtualLogList: () => <div data-testid="virtual-log-list-stub" />,
+  VirtualLogList: ({ selectedRowIndex }: { selectedRowIndex: number | null }) => {
+    selectedRow = selectedRowIndex;
+    return <div data-testid="virtual-log-list-stub" />;
+  },
 }));
 jest.mock("./JumpToLatestButton", () => ({
   JumpToLatestButton: () => null,
@@ -81,6 +85,17 @@ describe("LogViewer", () => {
     await waitFor(() =>
       expect(onStateChange).toHaveBeenCalledWith(expect.objectContaining({ error: "backend unavailable" })),
     );
+  });
+
+  it.each(["j", "k", "ArrowDown", "ArrowUp"])("selects the newest row on the first %s", async (key) => {
+    mockGetLogs.mockResolvedValueOnce({ entries: [protoEntry("new"), protoEntry("mid"), protoEntry("old")], totalCount: 3 });
+    const onStateChange = jest.fn();
+    render(<LogViewer source="app" onStateChange={onStateChange} />);
+    await waitFor(() => expect(onStateChange.mock.calls.at(-1)?.[0].logs).toHaveLength(3));
+
+    fireEvent.keyDown(document.body, { key });
+
+    expect(selectedRow).toBe(2);
   });
 
   it("re-fetches when the exposed ref's refresh() is called", async () => {

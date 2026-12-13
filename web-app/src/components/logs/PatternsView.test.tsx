@@ -79,6 +79,18 @@ describe("PatternsView", () => {
     expect(screen.getByText(/…and 20 more/)).toBeInTheDocument();
   });
 
+  it("shows the newest examples first when given the viewer's oldest-first list", () => {
+    const entries = Array.from({ length: 4 }, (_, i) => makeEntry({ message: `queue full, dropping path=/tmp/item-${i}` }));
+
+    render(<PatternsView entries={entries} maxExamplesPerPattern={2} />);
+    fireEvent.click(screen.getByRole("button"));
+
+    expect(screen.getAllByText(/path=\/tmp\/item-/).map((el) => el.textContent)).toEqual([
+      "queue full, dropping path=/tmp/item-3",
+      "queue full, dropping path=/tmp/item-2",
+    ]);
+  });
+
   it("sorts the most frequent pattern first", () => {
     const entries = [
       makeEntry({ message: "rare one-off event" }),

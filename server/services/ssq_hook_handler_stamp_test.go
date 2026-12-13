@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
+	"github.com/tstapler/stapler-squad/internal/reporoot"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -24,6 +24,15 @@ func runHookHandler(t *testing.T, hookType, input string) []string {
 	return runHookHandlerEnv(t, hookType, input)
 }
 
+func hookHandlerPath(t *testing.T) string {
+	t.Helper()
+	root, err := reporoot.Find()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(root, "scripts", "ssq-hook-handler")
+}
+
 // runHookHandlerEnv is runHookHandler with extra KEY=VALUE env entries, which
 // override the defaults (last wins).
 func runHookHandlerEnv(t *testing.T, hookType, input string, extraEnv ...string) []string {
@@ -31,8 +40,7 @@ func runHookHandlerEnv(t *testing.T, hookType, input string, extraEnv ...string)
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq not installed")
 	}
-	_, file, _, _ := runtime.Caller(0)
-	handler := filepath.Join(filepath.Dir(file), "..", "..", "scripts", "ssq-hook-handler")
+	handler := hookHandlerPath(t)
 
 	dir := t.TempDir()
 	record := filepath.Join(dir, "calls.txt")
@@ -97,8 +105,7 @@ func TestHookHandler_ShouldStampRoutineOnPostToolAndSubagentOnly_WhenCurlPayload
 // (Task 2.5c): an unmapped name would silently become INFO.
 func TestHookHandler_ShouldOnlyUseMappedTypeNames_WhenScanningScript(t *testing.T) {
 	t.Parallel()
-	_, file, _, _ := runtime.Caller(0)
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "scripts", "ssq-hook-handler"))
+	data, err := os.ReadFile(hookHandlerPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,4 +199,50 @@ func TestSendNotification_ShouldDeliverClaudeNotificationViaTmux_WhenSessionVisi
 	require.NotNil(t, got, "visible session's tmux notification must be delivered with the gate on")
 	assert.Equal(t, "uuid-visible", got.SessionID)
 	assert.Equal(t, "tmux", got.NotificationMetadata["source_app"])
+}
+
+// The batched jq call must hand hostile field values to ssq-notify verbatim
+// (never executing them), and the single git rev-parse must still yield the
+// branch/repo/sha/dirty stamps, including the detached-HEAD fallback.
+func TestHookHandler_ShouldStampGitContextAndQuoteHostileFields_WhenRunInRepo(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		full := append([]string{"-C", repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false"}, args...)
+		if out, err := safeexec.CommandContext(context.Background(), "git", full...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "init")
+
+	const hostile = "it's \\\"q\\\" $(touch PWNED) `x`"
+	input := `{"title":"` + hostile + `","message":"m","level":"info"}`
+	gitEnv := []string{"GIT_DIR=" + filepath.Join(repo, ".git"), "GIT_WORK_TREE=" + repo}
+
+	meta := func(call, key string) string {
+		for _, tok := range strings.Fields(call) {
+			if v, ok := strings.CutPrefix(tok, key+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+
+	calls := runHookHandlerEnv(t, "notification", input, gitEnv...)
+	require.Len(t, calls, 1)
+	assert.Contains(t, calls[0], "-t it's \"q\" $(touch PWNED) `x`", "title must pass through verbatim")
+	assert.Equal(t, "main", meta(calls[0], "git_branch"))
+	assert.Equal(t, filepath.Base(repo), meta(calls[0], "git_repo"))
+	assert.Equal(t, "false", meta(calls[0], "git_dirty"))
+	assert.Len(t, meta(calls[0], "git_sha"), 7)
+
+	git("checkout", "-q", "--detach")
+	calls = runHookHandlerEnv(t, "stop", `{"stop_reason":"end_turn"}`, gitEnv...)
+	require.Len(t, calls, 1)
+	assert.Equal(t, meta(calls[0], "git_sha"), meta(calls[0], "git_branch"), "detached HEAD falls back to the short SHA")
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 
 	"github.com/shirou/gopsutil/v4/process"
@@ -119,11 +120,24 @@ func findServerBinaryForSocket(socket string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	// We are about to execute this process's binary: only trust our own user's.
+	uids, err := proc.Uids()
+	if err != nil || len(uids) == 0 || int(uids[0]) != os.Getuid() {
+		return "", false
+	}
 	exePath, err := proc.Exe()
-	if err != nil || filepath.Base(exePath) != "tmux" {
+	if err != nil || !isTmuxExecutableName(filepath.Base(exePath)) {
 		return "", false
 	}
 	return exePath, true
+}
+
+// tmuxExecutableName matches "tmux" and extractBinary's "tmux-<12 hex>" only,
+// not other programs such as tmux-sessionizer, nor Linux's "... (deleted)".
+var tmuxExecutableName = regexp.MustCompile(`^tmux(-[0-9a-f]{12})?$`)
+
+func isTmuxExecutableName(base string) bool {
+	return tmuxExecutableName.MatchString(base)
 }
 
 // tmuxSocketFilePath reproduces tmux's own default socket-path convention

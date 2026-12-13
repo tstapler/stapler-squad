@@ -148,7 +148,7 @@ export const notificationBadge = style({
 
 export const notificationBadgeAttention = style([
   notificationBadge,
-  { background: vars.color.error, backgroundImage: "none" },
+  { background: vars.color.error, backgroundImage: "none", color: vars.color.onErrorFill },
 ]);
 
 // More menu sheet — slides up from just above the bottom nav
@@ -247,4 +247,49 @@ export const moreSheetSectionHeader = style({
 export const moreSheetUtilitySection = style({
   borderTop: `1px solid ${vars.color.borderColor}`,
   marginTop: vars.space["1"],
+});
+
+// Signed-in row in the More sheet: static text (warning-tinted near expiry) and a 44px Sign out target.
+export const moreSheetAuthRow = style({
+  display: "flex",
+  alignItems: "flex-start",
+  gap: vars.space["3"],
+  padding: `${vars.space["3"]} ${vars.space["6"]}`,
+  color: vars.color.textPrimary,
+  fontSize: vars.fontSize.base,
+  borderBottom: `1px solid ${vars.color.borderColor}`,
+});
+
+export const moreSheetAuthRowWarning = style({
+  background: vars.color.warningBg,
+  color: vars.color.warningText,
+});
+
+export const moreSheetAuthSub = style({
+  display: "block",
+  fontSize: vars.fontSize.sm,
+  color: "inherit",
+});
+
+export const moreSheetSignOut = style({
+  width: "100%",
+  minHeight: "44px",
+  background: "transparent",
+  border: "none",
+  borderBottom: `1px solid ${vars.color.borderColor}`,
+  font: "inherit",
+  textAlign: "left",
+  cursor: "pointer",
+  selectors: {
+    "&[aria-disabled=true]": { cursor: "default" },
+    "&:focus-visible": { outline: `2px solid ${vars.color.primary}`, outlineOffset: "-2px" },
+  },
+});
+
+export const moreSheetSignOutFailure = style({
+  margin: 0,
+  padding: `${vars.space["2"]} ${vars.space["6"]}`,
+  background: vars.color.errorBg,
+  color: vars.color.errorText,
+  fontSize: vars.fontSize.sm,
 });

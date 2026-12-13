@@ -279,6 +279,11 @@ func TestHeadlessTriageSystemPrompt_WarnsAgainstBackgroundStatusPlaceholder(t *t
 	assert.Contains(t, HeadlessTriageSystemPrompt(), "no later turn")
 }
 
+func TestHeadlessTriageSystemPrompt_ProhibitsAgentToolAndBackgroundSubagents(t *testing.T) {
+	t.Parallel()
+	assert.Contains(t, HeadlessTriageSystemPrompt(), "Do NOT use the Agent tool and do NOT launch background subagents")
+}
+
 // TestGenerateHandoffSummary_PrependsReferenceOnlyPrefixVerbatim verifies the
 // returned string's first line is exactly referenceOnlyPrefix, reproduced
 // verbatim (not paraphrased), for a non-empty TranscriptWindow and a

@@ -12,6 +12,7 @@ import type * as Monaco from "monaco-editor";
 import * as styles from "./config.css";
 import { useAuth } from "@/lib/contexts/AuthContext";
 import { registerPasskey, logout as doLogout } from "@/lib/auth/passkey";
+import { setSigningOut } from "@/lib/auth/authEvents";
 
 // Helper function to determine Monaco editor language from filename
 function getLanguageFromFilename(filename: string): string {
@@ -340,13 +341,16 @@ export function ConfigPageContent() {
   const handleRevokeAll = async () => {
     setPasskeyStatus("working");
     setPasskeyMsg("");
+    setSigningOut(true);
     try {
-      await doLogout();
+      if (!(await doLogout())) throw new Error("The server did not revoke the sessions. Try again.");
       await refreshAuth();
+      setTimeout(() => setSigningOut(false), 1000);
       setPasskeyStatus("success");
       setPasskeyMsg("All sessions revoked.");
       setTimeout(() => { setPasskeyStatus("idle"); setPasskeyMsg(""); }, 4000);
     } catch (e) {
+      setSigningOut(false);
       setPasskeyStatus("error");
       setPasskeyMsg(e instanceof Error ? e.message : String(e));
     }

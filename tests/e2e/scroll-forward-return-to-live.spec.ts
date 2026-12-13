@@ -13,6 +13,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { SessionDetailPage } from './pages/SessionDetailPage';
+import { isolateFromServerAlerts } from './pages/NotificationPanel';
 import { SessionClient } from './helpers/session-client';
 import {
   BASE_URL,
@@ -29,6 +30,7 @@ test.describe('scroll-forward return to live (UX-AC-2)', () => {
   test.afterEach(hubGatedAfterEach);
 
   test('scrolling down from forwarded history should return to the live tail without an exit button', async ({ page }) => {
+    await isolateFromServerAlerts(page);
     const client = new SessionClient(BASE_URL);
     const { session } = await createAltScreenScrollSession(client, `e2e-scroll-return-live-${Date.now()}`);
     const detail = new SessionDetailPage(page);

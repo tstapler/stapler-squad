@@ -248,7 +248,7 @@ test.describe('Touch targets — window tab strip (mobile)', () => {
 
     await assertTouchTarget(page, `window-tab-${activeId}`, 'Active window tab');
     await assertTouchTarget(page, `window-tab-close-${activeId}`, 'Window tab close button');
-    await assertTouchTarget(page, 'window-add-button', 'New window button');
+    await assertTouchTarget(page, 'window-add-button', 'New workspace button');
   });
 });
 

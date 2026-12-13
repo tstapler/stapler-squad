@@ -8,19 +8,136 @@ import (
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
-	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
+	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/scrollback"
 )
+
+// coreConfig holds the optional dependencies injected through CoreOption, so
+// adding one never grows the positional parameter lists below.
+type coreConfig struct {
+	// userPRs backs the GitHub PR tools; nil leaves them unregistered.
+	userPRs UserPRSource
+	flowSvc FlowService
+	// peers backs list_workspace_peers; nil makes the tool answer ErrUnavailable.
+	peers     PeerLister
+	plugins   *session.PluginRegistry
+	refParser backlogtools.TrackerRefParser
+	// wakeMetrics is the process-wide wake counter mirror; nil drops counts (a nil *wakes.Metrics is a no-op).
+	wakeMetrics *wakes.Metrics
+	// openWorktree builds worktrees for the VCS and stuck-report tools; nil reports them unavailable.
+	openWorktree WorktreeOpener
+	// github is the GitHub client for the issue/PR/commit tools; nil reports GitHub unavailable.
+	github mcpkit.GitHub
+	// nudgeGate guards diagnose_nudge_session's write; nil makes the nudge refuse (fail closed).
+	nudgeGate NudgeGate
+	// extraModules register after the built-in set (see WithToolModules).
+	extraModules []ToolModule
+}
+
+// CoreOption injects an optional dependency into NewCore, NewHTTPHandler or RunServer.
+type CoreOption func(*coreConfig)
+
+// WithFlowService enables the flow-observability tools. Without it they are
+// registered but return ErrUnavailable. The HTTP path passes the same instance
+// the RPC handler uses, so one aggregator cache serves both. Pass an untyped
+// nil or a non-nil value: a typed-nil pointer defeats the absent-service guard.
+func WithFlowService(svc FlowService) CoreOption {
+	return func(c *coreConfig) { c.flowSvc = svc }
+}
+
+// WithWorkspacePeers supplies the query behind list_workspace_peers. Without it the tool
+// answers ErrUnavailable. Pass an untyped nil or a non-nil value.
+func WithWorkspacePeers(p PeerLister) CoreOption {
+	return func(c *coreConfig) { c.peers = p }
+}
+
+// WorkspacePeersFromOptions returns the peer lister the options carry, or nil.
+func WorkspacePeersFromOptions(opts ...CoreOption) PeerLister {
+	return newCoreConfig(opts).peers
+}
+
+// WithUserPRCache enables the GitHub PR tools. Without it they are not
+// registered. Pass an untyped nil or a non-nil value: a typed-nil pointer
+// defeats the absent-source guard.
+func WithUserPRCache(src UserPRSource) CoreOption {
+	return func(c *coreConfig) { c.userPRs = src }
+}
+
+// WithNudgeGate supplies the write-time safety check diagnose_nudge_session
+// runs before typing into a pane. Without it the nudge refuses. Pass an untyped
+// nil or a non-nil value: a typed-nil pointer defeats the absent-gate guard.
+func WithNudgeGate(g NudgeGate) CoreOption {
+	return func(c *coreConfig) { c.nudgeGate = g }
+}
+
+// NudgeGateFromOptions returns the nudge gate the options carry, or nil.
+func NudgeGateFromOptions(opts ...CoreOption) NudgeGate {
+	return newCoreConfig(opts).nudgeGate
+}
+
+// WithPluginRegistry supplies the item-source plugins the tracker import tools
+// resolve by ID. Without it import_linear_issue / import_jira_issue return a fetch error.
+func WithPluginRegistry(r *session.PluginRegistry) CoreOption {
+	return func(c *coreConfig) { c.plugins = r }
+}
+
+// WithTrackerRefParser supplies the issue-reference parser behind
+// import_linear_issue / import_jira_issue. Without it those tools return a fetch error.
+func WithTrackerRefParser(p backlogtools.TrackerRefParser) CoreOption {
+	return func(c *coreConfig) { c.refParser = p }
+}
+
+// WithWakeMetrics supplies the shared wake counter mirror the identity gate and
+// peer-help tools count into, so the composition root's dispatcher reads the
+// same instance. Without it those counts are dropped.
+func WithWakeMetrics(m *wakes.Metrics) CoreOption {
+	return func(c *coreConfig) { c.wakeMetrics = m }
+}
+
+// WakeMetricsFromOptions returns the wake metrics the options carry, or nil.
+// It lets wiring tests prove the MCP core and the dispatcher share one instance.
+func WakeMetricsFromOptions(opts ...CoreOption) *wakes.Metrics {
+	return newCoreConfig(opts).wakeMetrics
+}
+
+// UserPRSourceFromOptions returns the PR source the options carry, or nil.
+// It lets wiring tests inspect what the composition root injected.
+func UserPRSourceFromOptions(opts ...CoreOption) UserPRSource {
+	return newCoreConfig(opts).userPRs
+}
+
+// FlowServiceFromOptions returns the flow service the options carry, or nil.
+// It lets wiring tests prove two call sites hold the same instance.
+func FlowServiceFromOptions(opts ...CoreOption) FlowService {
+	return newCoreConfig(opts).flowSvc
+}
+
+// PluginRegistryFromOptions returns the plugin registry the options carry, or nil.
+func PluginRegistryFromOptions(opts ...CoreOption) *session.PluginRegistry {
+	return newCoreConfig(opts).plugins
+}
+
+// TrackerRefParserFromOptions returns the tracker ref parser the options carry, or nil.
+func TrackerRefParserFromOptions(opts ...CoreOption) backlogtools.TrackerRefParser {
+	return newCoreConfig(opts).refParser
+}
+
+func newCoreConfig(opts []CoreOption) coreConfig {
+	var c coreConfig
+	for _, o := range opts {
+		o(&c)
+	}
+	return c
+}
 
 // NewCore creates an MCPServer with all tools registered.
 // Shared by the stdio path (RunServer) and the HTTP path (NewHTTPHandler).
 // storage is optional — when nil, backlog tools are not registered.
 // eventBus is optional — when nil, triage-complete notifications are disabled.
-// prCache is optional — when nil, GitHub PR tools are not registered.
 // backlogEnabled is optional — when nil, backlog/goal tools are always enabled
 // (matches pre-flag behavior, used by tests). When set, it gates registration
 // at startup (belt-and-suspenders) and is threaded into each backlog/goal
@@ -31,86 +148,31 @@ import (
 // return ErrUnavailable instead of panicking (e.g. the stdio fallback transport, ADR-001).
 // liveCheck is optional — nil treats every EndedAt==nil ItemSession row as live in
 // link_session_to_item's exclusivity check (pre-feature behavior).
+// opts carry optional dependencies (see CoreOption).
 func NewCore(
 	store session.InstanceStore,
-	svc *services.SessionService,
-	sbMgr *scrollback.ScrollbackManager,
+	svc SessionRPC,
+	sbMgr TerminalScrollback,
 	storage *session.Storage,
 	eventBus *events.EventBus,
-	prCache *githubpkg.UserPRCache,
 	backlogEnabled func() bool,
-	autoReopener session.AutoReopenSpawner,
-	backlogSvc *services.BacklogService,
+	autoReopener backlogtools.AutoReopener,
+	backlogSvc backlogtools.BacklogRPC,
 	liveCheck func(sessionUUID string) bool,
+	opts ...CoreOption,
 ) *mcpserver.MCPServer {
+	cfg := newCoreConfig(opts)
 	s := mcpserver.NewMCPServer(
 		"stapler-squad",
 		"1.0.0",
 		mcpserver.WithToolCapabilities(false),
 	)
 
-	// diagnoseCheck identifies a dispatched Diagnose & Nudge session so
-	// write_to_session/send_control/run_command/steer_session/resume_session
-	// can refuse it server-side (--allowedTools alone provides no real
-	// enforcement — see server/services/session_service.go's
-	// diagnosticSessionAllowedTools doc comment). nil when storage isn't
-	// wired (e.g. the stdio fallback path), matching every other
-	// storage-gated feature's nil-degrades-to-off convention in this function.
-	var diagnoseCheck diagnoseCallerCheck
-	if storage != nil {
-		diagnoseCheck = storage.IsDiagnoseCaller
-	}
-
-	registerDiscoveryTools(s, &discoveryHandlers{store: store})
-	registerLifecycleTools(s, &lifecycleHandlers{store: store, svc: svc, diagnoseCheck: diagnoseCheck})
-	// Wrapping a nil *services.SessionService directly in the liveInstanceFinder
-	// interface would produce a non-nil interface value around a nil pointer —
-	// th.live != nil would then be true, and calling FindLiveInstance on it
-	// would panic on the nil receiver. Guard explicitly so the classic Go
-	// nil-interface trap can't reintroduce this.
-	var liveFinder liveInstanceFinder
-	if svc != nil {
-		liveFinder = svc
-	}
-	registerTerminalTools(s, &terminalHandlers{
-		store:         store,
-		live:          liveFinder,
-		scrollback:    sbMgr,
-		writeLim:      newTokenBucket(writeRateLimitPerSec, writeRateLimitPerSec),
-		diagnoseCheck: diagnoseCheck,
-	})
-	registerVCSTools(s, &vcsHandlers{store: store})
-	if svc != nil {
-		registerWorkflowTools(s, &workflowHandlers{svc: svc})
-		registerRulesTools(s, &rulesHandlers{svc: svc})
-		registerTaggingRulesTools(s, &taggingRulesHandlers{svc: svc})
-		registerNotificationTools(s, &notificationHandlers{svc: svc})
-		registerHistoryTools(s, &historyHandlers{svc: svc})
-	}
-	if storage != nil && (backlogEnabled == nil || backlogEnabled()) {
-		h := &backlogHandlers{storage: storage, store: store, eventBus: eventBus, reviewStopper: svc, reviewTrigger: svc, enabledCheck: backlogEnabled, autoReopener: autoReopener, backlogSvc: backlogSvc, liveCheck: liveCheck}
-		registerBacklogTools(s, h)
-		registerStuckReportTools(s, h)
-		if backlogSvc != nil {
-			registerClaimTools(s, &claimHandlers{svc: backlogSvc, enabledCheck: backlogEnabled})
-		}
-		registerGoalTools(s, &goalHandlers{storage: storage, store: store, eventBus: eventBus, enabledCheck: backlogEnabled})
-		// registerGuidanceTools shares backlogHandlers (not a separate struct)
-		// so create_guidance_request can call h.resolveItemLink directly —
-		// see durable-guidance-request plan Epic 2.2.
-		registerGuidanceTools(s, h)
-		// registerDiagnoseTools ("Diagnose & Nudge", backlog item 68964304)
-		// reuses the same liveFinder guard as registerTerminalTools above —
-		// diagnose_nudge_session needs live-instance lookup for the same
-		// reason write_to_session does.
-		registerDiagnoseTools(s, &diagnoseHandlers{storage: storage, live: liveFinder, eventBus: eventBus})
-	}
-	if storage != nil {
-		registerIdentityGatedTools(s, storage)
-	}
-	if prCache != nil {
-		registerGitHubTools(s, &githubHandlers{cache: prCache, store: store, svc: svc})
-	}
+	registerModules(s, defaultToolModules(coreDeps{
+		store: store, svc: svc, sbMgr: sbMgr, storage: storage, eventBus: eventBus,
+		backlogEnabled: backlogEnabled, autoReopener: autoReopener,
+		backlogSvc: backlogSvc, liveCheck: liveCheck, cfg: cfg,
+	}))
 	return s
 }
 
@@ -119,22 +181,21 @@ func NewCore(
 // existing HTTP server so Claude sessions can connect without spawning a
 // subprocess.
 // eventBus is optional — pass nil to disable triage-complete notifications.
-// prCache is optional — pass nil to disable GitHub PR tools.
 // backlogEnabled is optional — see NewCore.
 // autoReopener/backlogSvc/liveCheck are optional — see NewCore.
 func NewHTTPHandler(
 	store session.InstanceStore,
-	svc *services.SessionService,
-	sbMgr *scrollback.ScrollbackManager,
+	svc SessionRPC,
+	sbMgr TerminalScrollback,
 	storage *session.Storage,
 	eventBus *events.EventBus,
-	prCache *githubpkg.UserPRCache,
 	backlogEnabled func() bool,
-	autoReopener session.AutoReopenSpawner,
-	backlogSvc *services.BacklogService,
+	autoReopener backlogtools.AutoReopener,
+	backlogSvc backlogtools.BacklogRPC,
 	liveCheck func(sessionUUID string) bool,
+	opts ...CoreOption,
 ) *mcpserver.StreamableHTTPServer {
-	core := NewCore(store, svc, sbMgr, storage, eventBus, prCache, backlogEnabled, autoReopener, backlogSvc, liveCheck)
+	core := NewCore(store, svc, sbMgr, storage, eventBus, backlogEnabled, autoReopener, backlogSvc, liveCheck, opts...)
 	log.InfoLog().Printf("[mcp] link_session_to_item wired: backlogSvc=%v liveCheck=%v", backlogSvc != nil, liveCheck != nil)
 	// Stateless mode: accept any session ID rather than tracking them in memory.
 	// This allows Claude Code sessions to survive server restarts without needing
@@ -148,34 +209,33 @@ func NewHTTPHandler(
 // sbMgr provides read access to terminal scrollback data persisted on disk.
 // storage is used for backlog tools (optional; pass nil to disable).
 // eventBus is optional — pass nil to disable triage-complete notifications on stdio path.
-// prCache is optional — pass nil to disable GitHub PR tools.
 // backlogEnabled is optional — see NewCore.
 // autoReopener/backlogSvc/liveCheck are optional — see NewCore. The stdio fallback path
-// (buildMCPDeps in main.go) only builds Phase 1 (CoreDeps) dependencies, so callers on
+// (server.RunStdioMCP) only builds Phase 1 (CoreDeps) dependencies, so callers on
 // that path pass nil for all three and get NewCore's documented nil-behavior for each.
 func RunServer(
 	ctx context.Context,
 	store session.InstanceStore,
-	svc *services.SessionService,
-	sbMgr *scrollback.ScrollbackManager,
+	svc SessionRPC,
+	sbMgr TerminalScrollback,
 	storage *session.Storage,
 	eventBus *events.EventBus,
-	prCache *githubpkg.UserPRCache,
 	backlogEnabled func() bool,
-	autoReopener session.AutoReopenSpawner,
-	backlogSvc *services.BacklogService,
+	autoReopener backlogtools.AutoReopener,
+	backlogSvc backlogtools.BacklogRPC,
 	liveCheck func(sessionUUID string) bool,
+	opts ...CoreOption,
 ) error {
 	log.Info("mcp server starting on stdio transport")
 
 	// Inject session UUID from environment into the root context so that
 	// backlog tools can identify the calling session.
 	if uuid := os.Getenv("STAPLER_SESSION_UUID"); uuid != "" {
-		ctx = WithSessionUUID(ctx, uuid)
+		ctx = mcpkit.WithSessionUUID(ctx, uuid)
 		log.InfoLog().Printf("[mcp] session UUID injected from environment: %s", uuid)
 	}
 
-	stdio := mcpserver.NewStdioServer(NewCore(store, svc, sbMgr, storage, eventBus, prCache, backlogEnabled, autoReopener, backlogSvc, liveCheck))
+	stdio := mcpserver.NewStdioServer(NewCore(store, svc, sbMgr, storage, eventBus, backlogEnabled, autoReopener, backlogSvc, liveCheck, opts...))
 	return stdio.Listen(ctx, os.Stdin, os.Stdout)
 }
 
@@ -230,4 +290,18 @@ func registerDiscoveryTools(s *mcpserver.MCPServer, d *discoveryHandlers) {
 		),
 		d.searchSessions,
 	)
+}
+
+// WithGitHub supplies the GitHub client behind import_github_issue,
+// report_duplicate, report_pr_created and its PR cross-check. Without it those
+// calls fail with ErrGitHubUnavailable. Pass an untyped nil or a non-nil value:
+// a typed-nil pointer defeats the absent-port guard.
+func WithGitHub(g mcpkit.GitHub) CoreOption {
+	return func(c *coreConfig) { c.github = g }
+}
+
+// GitHubFromOptions returns the GitHub port the options carry, or nil.
+// It lets wiring tests prove each transport injects one.
+func GitHubFromOptions(opts ...CoreOption) mcpkit.GitHub {
+	return newCoreConfig(opts).github
 }

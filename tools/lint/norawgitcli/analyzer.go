@@ -51,6 +51,10 @@ var sanctionedPackages = []string{
 	modulePath + "/session/gitwiring",
 	modulePath + "/testutil/gitfixture",
 	modulePath + "/session/git/internal/gittest",
+	modulePath + "/server/services/internal/svctest",
+	// Standalone Bazel/CI developer CLIs (never linked into the product binary).
+	modulePath + "/tools/bzl",
+	modulePath + "/tools/ci",
 }
 
 const modulePath = "github.com/tstapler/stapler-squad"
@@ -138,8 +142,8 @@ func rawGitCall(call *ast.CallExpr, pass *analysis.Pass) (string, bool) {
 			return fn.Pkg().Name() + "." + fn.Name(), true
 		}
 	case (fn.Name() == "Run" || fn.Name() == "RunStdout") && sig.Recv() != nil && fn.Pkg() != nil &&
-		(isPackage(fn.Pkg(), "/session/tmux") || isPackage(fn.Pkg(), "/session/git/backend")):
-		// tmux.CommandRunner / backend.Runner / backend.StdoutRunner shape:
+		(isPackage(fn.Pkg(), "/session/tmux") || isPackage(fn.Pkg(), "/session/sshtransport") || isPackage(fn.Pkg(), "/session/git/backend")):
+		// tmux.CommandRunner / sshtransport.SSHRunner / backend.Runner / backend.StdoutRunner shape:
 		// Run(ctx, dir, name string, args ...string).
 		if sig.Params().Len() == 4 && sig.Variadic() && isStringParam(sig, 1) && isStringParam(sig, 2) &&
 			isGitArg(call, 2, pass) {

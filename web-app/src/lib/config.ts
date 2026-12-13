@@ -1,5 +1,8 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import type { Interceptor } from "@connectrpc/connect";
+import { runSessionExpired } from "@/lib/auth/authEvents";
+import { safeNextPath } from "@/lib/auth/safeNextPath";
+import { assignLocation } from "@/lib/nav";
 
 /**
  * Get the API base URL for the application
@@ -28,11 +31,31 @@ export function getApiBaseUrl(): string {
   return 'http://localhost:8543/api';
 }
 
+/** Where a signed-out visitor goes: login with the reason and, when worth returning to, the validated page. */
+export function loginUrl(reason: string, currentPath: string): string {
+  const next = safeNextPath(currentPath);
+  const nextPart = next === "/" ? "" : `&next=${encodeURIComponent(next)}`;
+  return `/login?reason=${encodeURIComponent(reason)}${nextPart}`;
+}
+
+/** Hard-navigates to the login page (a full load, so in-memory auth latches reset). */
+export function navigateToLogin(reason: string): void {
+  const { pathname, search, hash } = window.location;
+  assignLocation(loginUrl(reason, `${pathname}${search}${hash}`));
+}
+
+function isAuthPath(url: string): boolean {
+  try {
+    return new URL(url, "http://same-origin.invalid").pathname.startsWith("/auth/");
+  } catch {
+    return false;
+  }
+}
+
 /**
- * ConnectRPC interceptor that redirects to /login whenever a call fails
- * with Code.Unauthenticated (HTTP 401).  Attach this to every transport so
- * that expired or wiped sessions surface as a login redirect rather than a
- * silent background failure.
+ * ConnectRPC interceptor for Code.Unauthenticated (HTTP 401): hands the expiry to the registered
+ * overlay handler, else redirects to /login with `next`. Skips /login and /auth/* and fires once
+ * per page load, so it cannot loop with the login page.
  */
 export function createAuthInterceptor(): Interceptor {
   return (next) => async (req) => {
@@ -42,10 +65,12 @@ export function createAuthInterceptor(): Interceptor {
       if (
         typeof window !== 'undefined' &&
         !window.location.pathname.startsWith('/login') &&
+        !isAuthPath(req.url) &&
         err instanceof ConnectError &&
         err.code === Code.Unauthenticated
       ) {
-        window.location.href = '/login';
+        const { pathname, search, hash } = window.location;
+        runSessionExpired("expired", safeNextPath(`${pathname}${search}${hash}`), () => navigateToLogin("expired"));
       }
       throw err;
     }

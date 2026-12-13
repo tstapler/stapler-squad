@@ -1,0 +1,59 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "prset",
+    srcs = [
+        "edit.go",
+        "errors.go",
+        "metrics.go",
+        "persist.go",
+        "prset.go",
+        "rules.go",
+        "tracking.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/prset",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//github",
+        "//log",
+        "//session/domain",
+        "//session/repopath",
+        "//telemetry",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":prset",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "prset_test",
+    srcs = [
+        "rules_test.go",
+        "tracker_test.go",
+    ],
+    embed = [":prset"],
+    deps = [
+        "//github",
+        "//session/domain",
+        "//session/internal/fixturetest",
+        "//session/repopath",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { parseDiff } from "@/lib/utils/parseDiff";
 import { CONTEXT_SERVER_DEFAULT } from "@/lib/diff/contextLines";
 import { buildHunkList, hunkDomId, stepHunkIndex } from "@/lib/diff/diffNavigation";
 import { useShortcut } from "@/lib/shortcuts/useShortcut";
-import { DiffRenderer, type DiffViewMode } from "@/components/shared/DiffRenderer";
+import { RichDiff } from "./diff/RichDiff";
+import { useDiffPrefs } from "./diff/useDiffPrefs";
+import { useDiffSession } from "./diff/useDiffSession";
 import { LezerHighlighter } from "./files/engine/LezerHighlighter";
 import { detectLanguage } from "./FileContentViewer";
 import { pane } from "./DiffPane.css";
@@ -17,16 +19,20 @@ interface DiffPaneProps {
   loading?: boolean;
   onRefresh?: () => void;
   contextLines?: number;
+  /** The context request `content` answers, when known (see `SessionDiff.contextLines`). */
+  contentContextLines?: number;
   onContextLinesChange?: (contextLines: number) => void;
   header?: ReactNode;
+  /** Namespaces the persisted "Viewed" checkmarks; without it they last only for this mount. */
+  sessionKey?: string;
   /** Take keyboard focus on mount so n/p/s work immediately; set when the user just opened the pane. */
   autoFocus?: boolean;
 }
 
 /**
- * DiffRenderer plus the stateful behaviour that makes it navigable: hunk
+ * RichDiff plus the stateful behaviour that makes it navigable: hunk
  * cursor, n/p/s shortcuts (scoped to the "diff" shortcut context by this pane
- * holding focus), split/unified mode and Lezer syntax highlighting.
+ * holding focus), persisted display prefs, per-session "Viewed" marks and Lezer syntax highlighting.
  */
 export function DiffPane({
   content,
@@ -35,16 +41,19 @@ export function DiffPane({
   loading,
   onRefresh,
   contextLines,
+  contentContextLines,
   onContextLinesChange,
   header,
+  sessionKey,
   autoFocus = false,
 }: DiffPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
   const highlighter = useMemo(() => new LezerHighlighter(), []);
-  const [viewMode, setViewMode] = useState<DiffViewMode>("unified");
-  const [activeHunk, setActiveHunk] = useState<number | null>(null);
+  const { prefs, set: setPrefs } = useDiffPrefs();
 
-  const hunks = useMemo(() => buildHunkList(parseDiff(content)), [content]);
+  const files = useMemo(() => parseDiff(content), [content]);
+  const hunks = useMemo(() => buildHunkList(files), [files]);
+  const { viewed, toggleViewed, activeHunk, moveHunk } = useDiffSession(sessionKey, files);
 
   // Context expansion lives in shared session state; don't leave "Expand all" sticky after this view goes away.
   const contextChangeRef = useRef(onContextLinesChange);
@@ -57,15 +66,21 @@ export function DiffPane({
   }, [autoFocus]);
 
   const navigate = useCallback(
-    (direction: "next" | "prev") => setActiveHunk((cur) => stepHunkIndex(cur, hunks.length, direction)),
-    [hunks.length],
+    (direction: "next" | "prev") => moveHunk((cur) => stepHunkIndex(cur, hunks.length, direction)),
+    [hunks.length, moveHunk],
   );
   const next = useCallback(() => navigate("next"), [navigate]);
   const prev = useCallback(() => navigate("prev"), [navigate]);
-  const toggleMode = useCallback(() => setViewMode((m) => (m === "unified" ? "split" : "unified")), []);
+  const toggleMode = useCallback(() => setPrefs.viewMode((m) => (m === "unified" ? "split" : "unified")), [setPrefs]);
+  const toggleSidebar = useCallback(() => setPrefs.sidebarOpen((o) => !o), [setPrefs]);
+  const toggleWrap = useCallback(() => setPrefs.wrap((w) => !w), [setPrefs]);
 
   useShortcut("diff.hunk.next", { key: "n", context: "diff", label: "Next change", action: next });
   useShortcut("diff.hunk.prev", { key: "p", context: "diff", label: "Previous change", action: prev });
+  useShortcut("diff.hunk.next.j", { key: "j", context: "diff", label: "Next change (alt)", action: next, hidden: true });
+  useShortcut("diff.hunk.prev.k", { key: "k", context: "diff", label: "Previous change (alt)", action: prev, hidden: true });
+  useShortcut("diff.sidebar.toggle", { key: "b", context: "diff", label: "Toggle file sidebar", action: toggleSidebar });
+  useShortcut("diff.wrap.toggle", { key: "w", context: "diff", label: "Toggle line wrapping", action: toggleWrap });
   useShortcut("diff.view.toggle", { key: "s", context: "diff", label: "Toggle split / unified view", action: toggleMode });
 
   // A refresh can shrink the hunk list under the cursor; an out-of-range index just means "none".
@@ -75,20 +90,24 @@ export function DiffPane({
   return (
     <div ref={paneRef} className={pane} data-context="diff" tabIndex={0} role="region" aria-label="Diff" data-testid="diff-pane">
       {header}
-      <DiffRenderer
+      <RichDiff
+        key={sessionKey}
         content={content}
         added={added}
         removed={removed}
         loading={loading}
         onRefresh={onRefresh}
-        viewMode={viewMode}
-        onViewModeChange={setViewMode}
+        prefs={prefs}
+        setPrefs={setPrefs}
+        viewed={viewed}
+        onToggleViewed={toggleViewed}
         activeHunkId={activeHunkId}
         onPrevHunk={prev}
         onNextHunk={next}
         highlighter={highlighter}
         languageForFile={detectLanguage}
         contextLines={contextLines}
+        contentContextLines={contentContextLines}
         onContextLinesChange={onContextLinesChange}
       />
     </div>

@@ -204,7 +204,7 @@ func ensureDaemonOnFreshLoopbackPort(t *testing.T, bin string) (DaemonConfig, Ty
 			return cfg, ready, err
 		}
 		t.Logf("port %s was taken before tymuxd could bind it; retrying on a fresh port (attempt %d/%d)", cfg.Addr, attempt+1, maxPortAttempts)
-		_ = stopTymuxdFn()
+		_ = stopTymuxdFn(StopReason{Kind: StopManual})
 		truncateTymuxdOutputLog(t)
 	}
 	return cfg, ready, err
@@ -235,7 +235,7 @@ func TestIntegration_EnsureDaemonRunning_ColdStart_SpawnsRealTymuxdAndBecomesHea
 	withFastRetryBounds(t, 8, 50*time.Millisecond, 300*time.Millisecond)
 
 	cfg, ready, err := ensureDaemonOnFreshLoopbackPort(t, bin)
-	t.Cleanup(func() { _ = stopTymuxdFn() })
+	t.Cleanup(func() { _ = stopTymuxdFn(StopReason{Kind: StopManual}) })
 
 	require.NoError(t, err)
 	assert.True(t, ready.Spawned, "a genuine cold start must report Spawned true")
@@ -250,7 +250,7 @@ func TestIntegration_EnsureDaemonRunning_ReuseCase_DoesNotRespawnHealthyRealTymu
 
 	cfg, _, err := ensureDaemonOnFreshLoopbackPort(t, bin)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = stopTymuxdFn() })
+	t.Cleanup(func() { _ = stopTymuxdFn(StopReason{Kind: StopManual}) })
 	firstPID := readTymuxdPID(t)
 
 	ready, err := EnsureDaemonRunning(context.Background(), cfg)
@@ -261,18 +261,13 @@ func TestIntegration_EnsureDaemonRunning_ReuseCase_DoesNotRespawnHealthyRealTymu
 }
 
 // TestIntegration_EnsureDaemonRunning_RecoversFromStuckAliveDaemon is
-// BUG-110's integration-level regression test, reproducing the exact
-// production incident this session root-caused: a tymuxd process survives
-// while its TCP listener has died (simulated here as a real tymuxd bound to
-// the WRONG TYMUXD_ADDR but holding the RIGHT TYMUXD_SOCKET_PATH — from
-// EnsureDaemonRunning's caller's perspective, checkDaemonHealthyFn against
-// the real cfg.Addr fails exactly the same way a dead listener would).
-// Before BUG-110's fix, EnsureDaemonRunning's own spawn attempt would
-// collide with this process's held socket lock, die within milliseconds,
-// and leave the actual stuck process untouched forever. After the fix, it
-// must be killed before the replacement is spawned.
+// BUG-110's regression test against a real process: tymuxd is alive but
+// reachable on neither listener (TCP bound to the wrong address, Unix socket
+// file gone), so the recorded PID must be killed before a replacement spawns.
+// A daemon whose socket still answers is reused, never killed.
 func TestIntegration_EnsureDaemonRunning_RecoversFromStuckAliveDaemon(t *testing.T) {
 	bin := findTymuxdBinary(t)
+	t.Setenv("TYMUXD_BIN", bin) // StopTymuxd only kills a PID whose executable matches TymuxdBinary()
 	envtest.NewIsolatedStateDir(t)
 	withFastRetryBounds(t, 8, 50*time.Millisecond, 300*time.Millisecond)
 
@@ -280,12 +275,18 @@ func TestIntegration_EnsureDaemonRunning_RecoversFromStuckAliveDaemon(t *testing
 	wrongAddr := reserveLoopbackAddr(t)
 	stuck := spawnDecoyTymuxd(t, bin, decoyTymuxdOpts{addr: wrongAddr, socketPath: socketPath, waitAddr: wrongAddr})
 	require.NoError(t, writeTymuxdPIDFile(stuck.cmd.Process.Pid), "seed the PID file as if startDaemonAttempt had spawned this process")
+	// The socket binds separately from TCP: wait for it before removing it.
+	wait.RequireEventually(t, func() bool {
+		_, statErr := os.Stat(socketPath)
+		return statErr == nil
+	}, 5*time.Second, 50*time.Millisecond, "decoy tymuxd never created its control socket")
+	require.NoError(t, os.Remove(socketPath))
 
 	rightAddr := "http://" + reserveLoopbackAddr(t)
 	cfg := DaemonConfig{Addr: rightAddr, BinaryPath: bin, SocketPath: socketPath}
 
 	ready, err := EnsureDaemonRunning(context.Background(), cfg)
-	t.Cleanup(func() { _ = stopTymuxdFn() })
+	t.Cleanup(func() { _ = stopTymuxdFn(StopReason{Kind: StopManual}) })
 
 	require.NoError(t, err, "must recover by killing the stuck predecessor and spawning a healthy replacement")
 	assert.True(t, ready.Spawned)
@@ -294,12 +295,10 @@ func TestIntegration_EnsureDaemonRunning_RecoversFromStuckAliveDaemon(t *testing
 }
 
 // TestIntegration_EnsureDaemonRunning_PortSquatted_FailsLoudly reproduces
-// Task 2.1.2d's contract against a REAL non-gRPC listener (a plain TCP
-// accept-and-hang), not the injected portListeningFn=true fake
-// TestEnsureDaemonRunning_PortSquattedFailsLoudly in supervise_test.go
-// uses. Confirms checkDaemonHealthy's real gRPC ListSessions call actually
-// fails against a non-tymuxd listener, and portListening's real raw TCP
-// dial actually succeeds against it.
+// Task 2.1.2d's contract against a REAL non-gRPC listener, not the injected
+// portListeningFn=true fake in supervise_test.go. The squatter hangs up on
+// every connection: one that stays silent is classified busy (assumed to be a
+// loaded tymuxd), not squatting.
 func TestIntegration_EnsureDaemonRunning_PortSquatted_FailsLoudly(t *testing.T) {
 	bin := findTymuxdBinary(t)
 	envtest.NewIsolatedStateDir(t)
@@ -314,14 +313,14 @@ func TestIntegration_EnsureDaemonRunning_PortSquatted_FailsLoudly(t *testing.T) 
 			if acceptErr != nil {
 				return
 			}
-			_ = conn // accept and hold open; never speaks gRPC
+			_ = conn.Close() // answers, but never as tymuxd
 		}
 	}()
 
 	cfg := DaemonConfig{Addr: "http://" + listener.Addr().String(), BinaryPath: bin}
 
 	_, err = EnsureDaemonRunning(context.Background(), cfg)
-	t.Cleanup(func() { _ = stopTymuxdFn() })
+	t.Cleanup(func() { _ = stopTymuxdFn(StopReason{Kind: StopManual}) })
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrTymuxdPortSquatted)
@@ -337,7 +336,7 @@ func TestIntegration_EnsureDaemonRunning_MissingBinary_FailsPlainly(t *testing.T
 	cfg := DaemonConfig{Addr: "http://127.0.0.1:1", BinaryPath: "/nonexistent/tymuxd-binary-does-not-exist"}
 
 	_, err := EnsureDaemonRunning(context.Background(), cfg)
-	t.Cleanup(func() { _ = stopTymuxdFn() })
+	t.Cleanup(func() { _ = stopTymuxdFn(StopReason{Kind: StopManual}) })
 
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrTymuxdPortSquatted, "a missing binary is a plain spawn failure, not a port-squat")
@@ -356,13 +355,13 @@ func TestIntegration_EnsureDaemonRunning_DistinctSocketPaths_AllowConcurrentInst
 	cfgA := DaemonConfig{Addr: "http://" + reserveLoopbackAddr(t), BinaryPath: bin, SocketPath: shortSocketPath(t, "a")}
 	readyA, errA := EnsureDaemonRunning(context.Background(), cfgA)
 	require.NoError(t, errA)
-	t.Cleanup(func() { _ = stopTymuxdFn() }) // stops whatever instance A's config dir currently names
+	t.Cleanup(func() { _ = stopTymuxdFn(StopReason{Kind: StopManual}) }) // stops whatever instance A's config dir currently names
 
 	envtest.NewIsolatedStateDir(t) // re-sets STAPLER_SQUAD_TEST_DIR — a second, independent config dir
 	cfgB := DaemonConfig{Addr: "http://" + reserveLoopbackAddr(t), BinaryPath: bin, SocketPath: shortSocketPath(t, "b")}
 	readyB, errB := EnsureDaemonRunning(context.Background(), cfgB)
 	require.NoError(t, errB)
-	t.Cleanup(func() { _ = stopTymuxdFn() }) // stops whatever instance B's config dir currently names
+	t.Cleanup(func() { _ = stopTymuxdFn(StopReason{Kind: StopManual}) }) // stops whatever instance B's config dir currently names
 
 	assert.True(t, readyA.Spawned)
 	assert.True(t, readyB.Spawned)
@@ -420,7 +419,7 @@ func TestIntegration_EnsureDaemonRunning_SharedDefaultSocket_CollisionSurfacesLo
 	envtest.NewIsolatedStateDir(t)
 	cfgB := DaemonConfig{Addr: "http://" + reserveLoopbackAddr(t), BinaryPath: bin, SocketPath: sharedSocketPath} // same socket as cfgA, different everything else
 	_, errB := EnsureDaemonRunning(context.Background(), cfgB)
-	t.Cleanup(func() { _ = stopTymuxdFn() }) // stops whatever B's own PID file names, if anything
+	t.Cleanup(func() { _ = stopTymuxdFn(StopReason{Kind: StopManual}) }) // stops whatever B's own PID file names, if anything
 
 	if errB == nil {
 		t.Skip("this tymuxd binary does not enforce the Unix-socket lock BUG-106 fixed against " +

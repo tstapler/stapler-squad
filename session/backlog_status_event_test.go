@@ -12,7 +12,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/tstapler/stapler-squad/testutil/wait"
+	"github.com/tstapler/stapler-squad/session/backlogstore"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 )
 
 // TestBacklogStatusEvent_should_RenderOriginalStageName_When_ReferencedCustomStageIsLaterDeleted
@@ -25,7 +29,7 @@ func TestBacklogStatusEvent_should_RenderOriginalStageName_When_ReferencedCustom
 	t.Parallel()
 	repo := NewTestEntRepository(t)
 	ctx := context.Background()
-	client := repo.client
+	client := repo.Client
 
 	customStage, err := client.BacklogStage.Create().
 		SetSlug("design-review").
@@ -34,13 +38,13 @@ func TestBacklogStatusEvent_should_RenderOriginalStageName_When_ReferencedCustom
 		Save(ctx)
 	require.NoError(t, err)
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "item entering a custom stage",
-		Status: string(BacklogStatusIdea),
+		Status: string(domain.BacklogStatusIdea),
 	})
 	require.NoError(t, err)
 
-	_, err = repo.rawTransitionBacklogItemStatus(ctx, item.ID, BacklogStatus("design-review"), nil, TriggeredByUser)
+	_, err = repo.RawTransitionBacklogItemStatus(ctx, item.ID, domain.BacklogStatus("design-review"), nil, instance.TriggeredByUser)
 	require.NoError(t, err)
 
 	// The custom stage is later deleted — e.g. an operator removing a
@@ -50,7 +54,7 @@ func TestBacklogStatusEvent_should_RenderOriginalStageName_When_ReferencedCustom
 	reloaded, err := repo.GetBacklogItem(ctx, item.ID)
 	require.NoError(t, err)
 
-	var found *BacklogStatusEventData
+	var found *backlogdto.BacklogStatusEventData
 	for i := range reloaded.StatusEvents {
 		if reloaded.StatusEvents[i].ToStatus == "design-review" {
 			found = &reloaded.StatusEvents[i]
@@ -62,14 +66,6 @@ func TestBacklogStatusEvent_should_RenderOriginalStageName_When_ReferencedCustom
 	require.Equal(t, "Design Review", *found.StageNameSnapshot)
 }
 
-// waitForClockDelta polls until the wall clock has advanced by delta, so two
-// persisted timestamps taken around the call are guaranteed to differ.
-func waitForClockDelta(t *testing.T, delta time.Duration) {
-	t.Helper()
-	start := time.Now()
-	wait.RequireEventually(t, func() bool { return time.Since(start) >= delta }, delta+5*time.Second, time.Millisecond)
-}
-
 // TestResolveAllowedTransitionsSnapshot_should_ReturnSortedEnabledDestinationSlugs_When_StageHasOutgoingTransitions
 // covers ADR-004's write-time query: only enabled StageTransition rows
 // pointing at enabled destination stages are captured, sorted, with a
@@ -78,7 +74,7 @@ func TestResolveAllowedTransitionsSnapshot_should_ReturnSortedEnabledDestination
 	t.Parallel()
 	repo := NewTestEntRepository(t)
 	ctx := context.Background()
-	client := repo.client
+	client := repo.Client
 
 	fromStage, err := client.BacklogStage.Create().SetSlug("triage").SetName("Triage").SetEnabled(true).Save(ctx)
 	require.NoError(t, err)
@@ -98,7 +94,7 @@ func TestResolveAllowedTransitionsSnapshot_should_ReturnSortedEnabledDestination
 	_, err = client.StageTransition.Create().SetFromStageID(fromStage.ID).SetToStageID(toDisabledEdge.ID).SetEnabled(false).Save(ctx)
 	require.NoError(t, err)
 
-	_, got := resolveStageSnapshotFields(ctx, client.BacklogStage, client.StageTransition, BacklogStatus("triage"))
+	_, got := backlogstore.ResolveStageSnapshotFields(ctx, client.BacklogStage, client.StageTransition, domain.BacklogStatus("triage"))
 	require.Equal(t, []string{"triage-a", "triage-b"}, got)
 }
 
@@ -109,12 +105,12 @@ func TestResolveAllowedTransitionsSnapshot_should_ReturnEmptyNonNilSlice_When_St
 	t.Parallel()
 	repo := NewTestEntRepository(t)
 	ctx := context.Background()
-	client := repo.client
+	client := repo.Client
 
 	_, err := client.BacklogStage.Create().SetSlug("dead-end").SetName("Dead End").SetEnabled(true).Save(ctx)
 	require.NoError(t, err)
 
-	_, got := resolveStageSnapshotFields(ctx, client.BacklogStage, client.StageTransition, BacklogStatus("dead-end"))
+	_, got := backlogstore.ResolveStageSnapshotFields(ctx, client.BacklogStage, client.StageTransition, domain.BacklogStatus("dead-end"))
 	require.NotNil(t, got, "a stage with zero outgoing transitions must still resolve to an empty slice, not nil")
 	require.Empty(t, got)
 }
@@ -127,9 +123,9 @@ func TestResolveAllowedTransitionsSnapshot_should_ReturnNil_When_NoMatchingBackl
 	t.Parallel()
 	repo := NewTestEntRepository(t)
 	ctx := context.Background()
-	client := repo.client
+	client := repo.Client
 
-	_, got := resolveStageSnapshotFields(ctx, client.BacklogStage, client.StageTransition, BacklogStatus("no-such-slug"))
+	_, got := backlogstore.ResolveStageSnapshotFields(ctx, client.BacklogStage, client.StageTransition, domain.BacklogStatus("no-such-slug"))
 	require.Nil(t, got)
 }
 
@@ -141,7 +137,7 @@ func TestBuildStageConfigSnapshotFallback_should_ReconstructSnapshotFromMostRece
 	t.Parallel()
 	repo := NewTestEntRepository(t)
 	ctx := context.Background()
-	client := repo.client
+	client := repo.Client
 
 	fromStage, err := client.BacklogStage.Create().SetSlug("review-a").SetName("Review A").SetEnabled(true).Save(ctx)
 	require.NoError(t, err)
@@ -150,22 +146,22 @@ func TestBuildStageConfigSnapshotFallback_should_ReconstructSnapshotFromMostRece
 	_, err = client.StageTransition.Create().SetFromStageID(fromStage.ID).SetToStageID(toStage.ID).SetEnabled(true).Save(ctx)
 	require.NoError(t, err)
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "item entering review-a",
-		Status: string(BacklogStatusIdea),
+		Status: string(domain.BacklogStatusIdea),
 	})
 	require.NoError(t, err)
 
-	_, err = repo.rawTransitionBacklogItemStatus(ctx, item.ID, BacklogStatus("review-a"), nil, TriggeredByUser)
+	_, err = repo.RawTransitionBacklogItemStatus(ctx, item.ID, domain.BacklogStatus("review-a"), nil, instance.TriggeredByUser)
 	require.NoError(t, err)
 
 	reloaded, err := repo.GetBacklogItem(ctx, item.ID)
 	require.NoError(t, err)
 
-	fallback := BuildStageConfigSnapshotFallback(reloaded)
+	fallback := backlogdto.BuildStageConfigSnapshotFallback(reloaded)
 	require.NotNil(t, fallback)
 	require.Equal(t, "Review A", fallback.StageName)
-	require.Equal(t, []BacklogStatus{BacklogStatus("review-b")}, fallback.AllowedTransitions)
+	require.Equal(t, []domain.BacklogStatus{domain.BacklogStatus("review-b")}, fallback.AllowedTransitions)
 }
 
 // TestBuildStageConfigSnapshotFallback_should_ReturnMostRecentEntry_When_ItemHasTransitionedIntoSameStageTwice
@@ -180,7 +176,7 @@ func TestBuildStageConfigSnapshotFallback_should_ReturnMostRecentEntry_When_Item
 	t.Parallel()
 	repo := NewTestEntRepository(t)
 	ctx := context.Background()
-	client := repo.client
+	client := repo.Client
 
 	fromStage, err := client.BacklogStage.Create().SetSlug("review-a").SetName("Review A").SetEnabled(true).Save(ctx)
 	require.NoError(t, err)
@@ -189,21 +185,21 @@ func TestBuildStageConfigSnapshotFallback_should_ReturnMostRecentEntry_When_Item
 	edgeV1, err := client.StageTransition.Create().SetFromStageID(fromStage.ID).SetToStageID(toStageV1.ID).SetEnabled(true).Save(ctx)
 	require.NoError(t, err)
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "item entering review-a twice",
-		Status: string(BacklogStatusIdea),
+		Status: string(domain.BacklogStatusIdea),
 	})
 	require.NoError(t, err)
 
 	// First entry into review-a: captures the v1 graph (review-a -> review-b-v1).
-	_, err = repo.rawTransitionBacklogItemStatus(ctx, item.ID, BacklogStatus("review-a"), nil, TriggeredByUser)
+	_, err = repo.RawTransitionBacklogItemStatus(ctx, item.ID, domain.BacklogStatus("review-a"), nil, instance.TriggeredByUser)
 	require.NoError(t, err)
 
 	// Force a measurable CreatedAt delta between the two matching events.
-	waitForClockDelta(t, 10*time.Millisecond)
+	sessiontest.WaitForClockDelta(t, 10*time.Millisecond)
 
 	// Leave review-a, then change its outgoing graph before re-entering.
-	_, err = repo.rawTransitionBacklogItemStatus(ctx, item.ID, BacklogStatusIdea, nil, TriggeredByUser)
+	_, err = repo.RawTransitionBacklogItemStatus(ctx, item.ID, domain.BacklogStatusIdea, nil, instance.TriggeredByUser)
 	require.NoError(t, err)
 
 	_, err = client.StageTransition.UpdateOne(edgeV1).SetEnabled(false).Save(ctx)
@@ -213,19 +209,19 @@ func TestBuildStageConfigSnapshotFallback_should_ReturnMostRecentEntry_When_Item
 	_, err = client.StageTransition.Create().SetFromStageID(fromStage.ID).SetToStageID(toStageV2.ID).SetEnabled(true).Save(ctx)
 	require.NoError(t, err)
 
-	waitForClockDelta(t, 10*time.Millisecond)
+	sessiontest.WaitForClockDelta(t, 10*time.Millisecond)
 
 	// Second entry into review-a: must capture the v2 graph (review-a -> review-b-v2).
-	_, err = repo.rawTransitionBacklogItemStatus(ctx, item.ID, BacklogStatus("review-a"), nil, TriggeredByUser)
+	_, err = repo.RawTransitionBacklogItemStatus(ctx, item.ID, domain.BacklogStatus("review-a"), nil, instance.TriggeredByUser)
 	require.NoError(t, err)
 
 	reloaded, err := repo.GetBacklogItem(ctx, item.ID)
 	require.NoError(t, err)
 
-	fallback := BuildStageConfigSnapshotFallback(reloaded)
+	fallback := backlogdto.BuildStageConfigSnapshotFallback(reloaded)
 	require.NotNil(t, fallback)
 	require.Equal(t, "Review A", fallback.StageName)
-	require.Equal(t, []BacklogStatus{BacklogStatus("review-b-v2")}, fallback.AllowedTransitions,
+	require.Equal(t, []domain.BacklogStatus{domain.BacklogStatus("review-b-v2")}, fallback.AllowedTransitions,
 		"fallback must reconstruct from the SECOND (most recent) entry into review-a, not the first")
 }
 
@@ -239,14 +235,14 @@ func TestBuildStageConfigSnapshotFallback_should_ReturnNil_When_NoStatusEventMat
 	repo := NewTestEntRepository(t)
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "fresh item, never transitioned",
-		Status: string(BacklogStatusIdea),
+		Status: string(domain.BacklogStatusIdea),
 	})
 	require.NoError(t, err)
 
 	reloaded, err := repo.GetBacklogItem(ctx, item.ID)
 	require.NoError(t, err)
 
-	require.Nil(t, BuildStageConfigSnapshotFallback(reloaded))
+	require.Nil(t, backlogdto.BuildStageConfigSnapshotFallback(reloaded))
 }

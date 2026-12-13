@@ -2,8 +2,9 @@ import { useMemo } from "react";
 import type { SlashCommandInfo } from "./useSlashCommands";
 
 // Matches a /word at the cursor — the command name is still being typed (no space yet).
-// Works both for whole-input (omnibar) and cursor-word (textarea) detection.
-const SLASH_WORD = /\/([a-zA-Z0-9:_-]*)$/;
+// Works both for whole-input (omnibar) and cursor-word (textarea) detection. The slash must start
+// a word, or Enter would swap a path like "src/" for a command.
+const SLASH_WORD = /(?<!\S)\/([a-zA-Z0-9:_-]*)$/;
 
 export interface SlashCommandSuggestionState {
   /** True when the active word (up to cursor) starts with /. */

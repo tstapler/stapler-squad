@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/tstapler/stapler-squad/internal/proflabel"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/linkdata/deadlock"
+	"github.com/tstapler/stapler-squad/internal/dirwatch"
+	"github.com/tstapler/stapler-squad/internal/qos"
 	"github.com/tstapler/stapler-squad/log"
 	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
 )
@@ -34,6 +37,8 @@ const (
 // defaultScanTickInterval is the backstop scan cadence; scan_skip's staleness
 // bound is a multiple of it (scanSkipAgeTicks).
 const defaultScanTickInterval = 5 * time.Minute
+
+const scanQueueSize = 4096
 
 // ScanResult holds the complete unfinished-work state for a single git worktree.
 type ScanResult struct {
@@ -184,6 +189,12 @@ type Scanner struct {
 	fsMu       sync.Mutex
 	fsPending  map[string]gitEventScope
 	scanDoneCh chan time.Time // emits timestamp after each full scan completes
+	// answered holds the tracked repos whose results have been published since
+	// they were added, listFailed those whose last worktree listing failed, and
+	// lastScanDone the UnixNano of the latest publish (see SnapshotCompletion).
+	answered     sync.Map // map[string]struct{}
+	listFailed   sync.Map // map[string]struct{}
+	lastScanDone atomic.Int64
 
 	tickInterval time.Duration // default 5 minutes, overridable in tests
 
@@ -278,8 +289,9 @@ func NewScannerWithReader(eventBus *pkgevents.EventBus, stateStore *StateStore, 
 		currentReader.Store(gg)
 	}
 	s := &Scanner{
-		reader:     reader,
-		scanQueue:  make(chan scanTask, 50),
+		reader: reader,
+		// One task per tracked repo fits (inFlight dedups): a dropped one stays unanswered.
+		scanQueue:  make(chan scanTask, scanQueueSize),
 		eventBus:   eventBus,
 		stateStore: stateStore,
 		triggerCh:  make(chan struct{}, 1),
@@ -332,18 +344,29 @@ func (s *Scanner) Start(ctx context.Context) {
 
 	const numWorkers = 4
 	for i := 0; i < numWorkers; i++ {
-		s.wg.Go(func() { s.worker(ctx) })
+		s.wg.Go(func() { proflabel.Do("unfinished_scanner", func() { s.worker(ctx) }) })
 	}
-	s.wg.Go(func() { s.coordinator(ctx) })
+	s.wg.Go(func() { proflabel.Do("unfinished_scanner", func() { s.coordinator(ctx) }) })
 	s.wg.Go(func() { s.subscribeToSessionEvents(ctx) })
 	s.wg.Go(func() { s.pruneMissingRepos(ctx) })
 
-	if w, err := fsnotify.NewWatcher(); err != nil {
-		log.Warn("fsnotify unavailable, scanner falling back to tick-only polling", "err", err)
-	} else {
-		s.mu.Lock()
-		s.fsWatcher = w
-		s.mu.Unlock()
+	s.mu.RLock()
+	injected := s.gitwatch.override != nil && !s.gitwatch.ownsOverride
+	s.mu.RUnlock()
+	if !injected {
+		// dirwatch uses FSEvents on macOS: kqueue would hold an fd per file in
+		// every linked-worktree admin dir (~5,000 fds at ~700 worktrees).
+		if w, err := dirwatch.New(dirwatch.WithName("scanner-git"), dirwatch.WithRootFunc(sharedWorktreesRoot)); err != nil {
+			log.Warn("fsnotify unavailable, scanner falling back to tick-only polling", "err", err)
+		} else {
+			s.mu.Lock()
+			s.gitwatch.override = w
+			s.gitwatch.resyncDelay = watchResyncDelay
+			s.gitwatch.ownsOverride = true // fsnotifyLoop closes it on exit, so a restart needs a fresh one
+			s.mu.Unlock()
+		}
+	}
+	if s.activeWatcher() != nil {
 		s.wg.Go(func() { s.fsnotifyLoop(ctx) })
 	}
 
@@ -513,6 +536,9 @@ func (s *Scanner) coordinator(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			if qos.Default.Defer("unfinished_scanner", qos.BackgroundMaxDeferral) {
+				continue
+			}
 			s.enqueueAll(false)
 		case <-s.triggerCh:
 			s.enqueueAll(true)
@@ -531,13 +557,22 @@ func (s *Scanner) TriggerScan() {
 // enqueueAll sends all known repos to the scan queue. force=true bypasses the
 // per-worktree TTL cache — used for a user-initiated scan (button click or RPC
 // call), where "nothing changed in the last 30s" is not a reason to no-op a
-// request the user just explicitly made.
+// request the user just explicitly made. Unanswered repos go first: they hold
+// back ScanCompleted, so they must not lose their place to a full queue.
 func (s *Scanner) enqueueAll(force bool) {
+	var answered []string
 	s.repoSet.Range(func(key, _ any) bool {
 		repoPath, _ := key.(string)
-		s.enqueueRepo(repoPath, force)
+		if _, ok := s.answered.Load(repoPath); ok {
+			answered = append(answered, repoPath)
+		} else {
+			s.enqueueRepo(repoPath, force)
+		}
 		return true
 	})
+	for _, repoPath := range answered {
+		s.enqueueRepo(repoPath, force)
+	}
 }
 
 // EnqueueRepo queues a repo for scanning if it's not cached recently.
@@ -590,7 +625,9 @@ func (s *Scanner) enqueueRepo(repoPath string, force bool) {
 			})
 		}
 	}
-	if recent && !force && !s.siblingSignatureChanged(repoPath) {
+	// An unanswered repo is scanned even when fresh: a cache restored at startup is unpublished.
+	_, answered := s.answered.Load(repoPath)
+	if recent && !force && answered && !s.siblingSignatureChanged(repoPath) {
 		return
 	}
 
@@ -621,7 +658,9 @@ func (s *Scanner) worker(ctx context.Context) {
 			}
 			started := s.now()
 			results := s.scanRepo(ctx, task.repoPath, task.force)
-			s.publishResults(results)
+			if ctx.Err() == nil { // a cancelled scan has not answered for the repo
+				s.publishResults(task.repoPath, results)
+			}
 			recordScanCycle()
 			recordScanCycleDuration(s.now().Sub(started))
 			s.inFlight.Delete(task.repoPath)
@@ -639,8 +678,10 @@ func (s *Scanner) scanRepo(ctx context.Context, repoPath string, force bool) []S
 		} else {
 			log.Debug("worktree list error", "repo", repoPath, "err", err)
 		}
+		s.listFailed.Store(repoPath, struct{}{})
 		return nil
 	}
+	s.clearListFailure(repoPath)
 	if len(worktrees) == 0 {
 		return nil
 	}
@@ -804,8 +845,8 @@ func parseDiffShortstat(s string) DiffStat {
 	return d
 }
 
-// publishResults emits UnfinishedWorkUpdated events for changed scan results.
-func (s *Scanner) publishResults(results []ScanResult) {
+// publishResults emits UnfinishedWorkUpdated events for repoPath's changed scan results.
+func (s *Scanner) publishResults(repoPath string, results []ScanResult) {
 	for _, result := range results {
 		key := result.RepoPath + "|" + result.Branch
 
@@ -838,6 +879,8 @@ func (s *Scanner) publishResults(results []ScanResult) {
 			s.eventBus.Publish(evt)
 		}
 	}
+
+	s.markAnswered(repoPath) // only now that the results are stored, so a final snapshot includes them
 
 	// After scan batch, emit ScanCompleted.
 	if s.eventBus != nil {
@@ -912,9 +955,31 @@ func (s *Scanner) removeStaleResult(repoPath, branch string) {
 // event-driven scanning regardless of how it was discovered), and immediately
 // enqueues it for an initial scan.
 func (s *Scanner) AddRepo(repoPath string) {
+	if _, tracked := s.repoSet.Load(repoPath); !tracked {
+		s.answered.Delete(repoPath) // a publish racing RemoveRepo can leave a mark behind
+	}
 	s.repoSet.Store(repoPath, true)
 	s.watchRepo(repoPath)
 	s.EnqueueRepo(repoPath)
+	s.scheduleWatchResync(repoPath)
+}
+
+// scheduleWatchResync re-enqueues repoPath once, watchResyncDelay after its
+// watch was registered: an FSEvents stream can deliver its first event seconds
+// late, or lose one right after starting, with no error, so one late rescan
+// closes that window. Zero delay (kqueue, tests) disables it.
+func (s *Scanner) scheduleWatchResync(repoPath string) {
+	s.mu.RLock()
+	d := s.gitwatch.resyncDelay
+	s.mu.RUnlock()
+	if d <= 0 {
+		return
+	}
+	time.AfterFunc(d, func() {
+		if _, tracked := s.repoSet.Load(repoPath); tracked {
+			s.EnqueueRepo(repoPath)
+		}
+	})
 }
 
 // IsTracked reports whether repoPath is currently in the scan set, regardless
@@ -943,6 +1008,12 @@ func (s *Scanner) RemoveRepo(repoPath string) {
 	// ever tracked leaves an empty *sync.Map behind for the process lifetime.
 	s.repoWorktrees.Delete(repoPath)
 	s.scanRecords.Delete(repoPath)
+	s.answered.Delete(repoPath)
+	s.listFailed.Delete(repoPath)
+	// This may have been the last repo watchers were waiting on.
+	if s.eventBus != nil {
+		s.eventBus.Publish(newScanCompletedEvent())
+	}
 }
 
 // forgetRepoWorktrees drops the reader's cached state, including reachable

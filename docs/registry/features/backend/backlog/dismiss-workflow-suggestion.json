@@ -1,0 +1,12 @@
+{
+  "id": "backlog:dismiss-workflow-suggestion",
+  "type": "backend",
+  "service": "BacklogService",
+  "method": "DismissWorkflowSuggestion",
+  "protoFile": "proto/session/v1/backlog.proto",
+  "markerFound": true,
+  "handlerFile": "server/services/backlogsvc/workflowcfg/workflow_suggestion.go",
+  "tested": false,
+  "testIds": [],
+  "lastModified": "2026-11-30T21:41:17.258207216-08:00"
+}

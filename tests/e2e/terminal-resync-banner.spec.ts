@@ -34,6 +34,7 @@ import { test, expect } from '@playwright/test';
 import { ShellTabsPage } from './pages/ShellTabsPage';
 import { SessionClient } from './helpers/session-client';
 import { baseUrl } from './helpers/base-url';
+import { isolateFromServerAlerts } from './pages/NotificationPanel';
 
 const BASE_URL = baseUrl();
 
@@ -41,6 +42,7 @@ const FIXTURE_SESSION_TITLE = 'terminal-resync-banner-e2e-fixture';
 
 async function openSessionDetailView(page: import('@playwright/test').Page): Promise<ShellTabsPage> {
   const shellTabs = new ShellTabsPage(page);
+  await isolateFromServerAlerts(page);
   // Pre-seed the first-visit onboarding dialog as dismissed so it doesn't
   // intercept clicks later in the flow (same pattern as session-notes.spec.ts
   // / ci-status-badge.spec.ts).

@@ -7,6 +7,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
+	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
 
@@ -15,39 +20,35 @@ import (
 // title-derived label (which changed) is not consulted.
 func TestTymuxSessionID_PersistedAndRestoredAcrossRenameAndRestart(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
-	orig := newTymuxSessionFn
-	defer func() { newTymuxSessionFn = orig }()
 
-	live := &fakeTymuxManagerForSetCommand{sessionID: "daemon-session-42"}
-	inst := &Instance{Title: "before-rename", Path: t.TempDir(), Program: "claude", Status: Paused, Backend: BackendTymux}
-	inst.processManager = NewTymuxBackend(live)
+	live := &procbackendtest.FakeTymuxManagerForSetCommand{SessionID: "daemon-session-42"}
+	inst := instance.NewWithData(fields.Data{Title: "before-rename", Path: t.TempDir(), Program: "claude", Status: domain.Paused, Backend: domain.BackendTymux})
+	inst.SetProcessManagerForTest(procbackend.NewTymuxBackend(live))
 	require.NoError(t, inst.Rename("after-rename"))
 
 	data := inst.ToInstanceData()
 	assert.Equal(t, "daemon-session-42", data.TymuxSessionID)
 	assert.Equal(t, "after-rename", data.Title)
 
-	restored := &fakeTymuxManagerForSetCommand{}
-	newTymuxSessionFn = func() tymux.TymuxManager { return restored }
-	_, err := FromInstanceDataDeferred(data)
+	restored := &procbackendtest.FakeTymuxManagerForSetCommand{}
+	procbackend.SetTymuxManagerFactoryForTest(t, func() tymux.TymuxManager { return restored })
+	_, err := instance.FromInstanceDataDeferred(data)
 	require.NoError(t, err)
-	assert.Equal(t, "daemon-session-42", restored.gotStoredID)
-	assert.Equal(t, "after-rename", restored.gotLabel)
+	assert.Equal(t, "daemon-session-42", restored.GotStoredID)
+	assert.Equal(t, "after-rename", restored.GotLabel)
 }
 
 // Records saved before the id was persisted carry none; restore must not hand
 // the backend a bogus id.
 func TestTymuxSessionID_OldRecordWithoutIDRestoresWithEmptyStoredID(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
-	orig := newTymuxSessionFn
-	defer func() { newTymuxSessionFn = orig }()
-	restored := &fakeTymuxManagerForSetCommand{}
-	newTymuxSessionFn = func() tymux.TymuxManager { return restored }
+	restored := &procbackendtest.FakeTymuxManagerForSetCommand{}
+	procbackend.SetTymuxManagerFactoryForTest(t, func() tymux.TymuxManager { return restored })
 
-	data := InstanceData{Title: "legacy", Path: t.TempDir(), Program: "claude", Status: Paused, Backend: BackendTymux}
-	_, err := FromInstanceDataDeferred(data)
+	data := domain.InstanceData{Title: "legacy", Path: t.TempDir(), Program: "claude", Status: domain.Paused, Backend: domain.BackendTymux}
+	_, err := instance.FromInstanceDataDeferred(data)
 	require.NoError(t, err)
-	assert.Empty(t, restored.gotStoredID)
+	assert.Empty(t, restored.GotStoredID)
 }
 
 func TestEntRepository_PersistsTymuxSessionID(t *testing.T) {
@@ -88,8 +89,8 @@ func TestEntRepository_ClearsTymuxSessionID(t *testing.T) {
 
 func TestToInstanceData_TmuxSwitchedInstanceDropsTymuxSessionID(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
-	inst := &Instance{Title: "switched", Path: t.TempDir(), Program: "claude", Status: Paused, Backend: BackendTmux}
-	inst.processManager = newTmuxBackendFromOpts(ProcessManagerOptions{})
+	inst := instance.NewWithData(fields.Data{Title: "switched", Path: t.TempDir(), Program: "claude", Status: domain.Paused, Backend: domain.BackendTmux})
+	inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(&procbackend.TmuxProcessManager{}))
 	assert.Empty(t, inst.ToInstanceData().TymuxSessionID)
 }
 
@@ -98,24 +99,22 @@ func TestToInstanceData_TmuxSwitchedInstanceDropsTymuxSessionID(t *testing.T) {
 // in the process-wide registry and strand it if the shadow is dropped.
 func TestFromInstanceDataDeferred_NeverTouchesDaemonSession(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
-	orig := newTymuxSessionFn
-	defer func() { newTymuxSessionFn = orig }()
-	var fakes []*fakeTymuxManagerForSetCommand
-	newTymuxSessionFn = func() tymux.TymuxManager {
-		f := &fakeTymuxManagerForSetCommand{}
+	var fakes []*procbackendtest.FakeTymuxManagerForSetCommand
+	procbackend.SetTymuxManagerFactoryForTest(t, func() tymux.TymuxManager {
+		f := &procbackendtest.FakeTymuxManagerForSetCommand{}
 		fakes = append(fakes, f)
 		return f
-	}
-	data := InstanceData{Title: "twin", Path: t.TempDir(), Program: "claude", Status: Active, Backend: BackendTymux, TymuxSessionID: "daemon-7"}
+	})
+	data := domain.InstanceData{Title: "twin", Path: t.TempDir(), Program: "claude", Status: domain.Active, Backend: domain.BackendTymux, TymuxSessionID: "daemon-7"}
 
-	_, err := FromInstanceDataDeferred(data)
+	_, err := instance.FromInstanceDataDeferred(data)
 	require.NoError(t, err)
-	_, err = FromInstanceDataDeferred(data)
+	_, err = instance.FromInstanceDataDeferred(data)
 	require.NoError(t, err)
 
 	require.Len(t, fakes, 2)
 	for _, f := range fakes {
-		assert.Zero(t, f.startCalls+f.restoreCalls, "deferred construction must not start or restore")
-		assert.Equal(t, "daemon-7", f.gotStoredID, "the real restore later adopts the same id")
+		assert.Zero(t, f.StartCalls+f.RestoreCalls, "deferred construction must not start or restore")
+		assert.Equal(t, "daemon-7", f.GotStoredID, "the real restore later adopts the same id")
 	}
 }

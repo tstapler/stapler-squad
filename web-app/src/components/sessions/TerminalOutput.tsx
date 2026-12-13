@@ -8,6 +8,7 @@ import { CTRL_KEY_MAP, ALT_KEY_MAP, SHIFT_KEY_MAP } from "@/lib/terminal/modifie
 
 import { useTerminalStream } from "@/lib/hooks/useTerminalStream";
 import { useAnnounce } from "@/lib/hooks/useAnnounce";
+import { useE2eInputDropTrigger } from "@/lib/hooks/useE2eInputDropTrigger";
 import { useFileDrop } from "@/lib/hooks/useFileDrop";
 import { usePublishDeckTopOffset } from "@/lib/hooks/usePublishStackTopOffset";
 import { useVisibilityResync } from "./useVisibilityResync";
@@ -16,8 +17,11 @@ import { useHandedness } from "@/lib/hooks/useHandedness";
 import { useSplitContainerSize } from "@/lib/hooks/useSplitContainerSize";
 import type { ScrollGestureProps } from "./XtermTerminal";
 import { usePooledTerminal, usePooledTerminalCallbacks } from "@/lib/terminal/TerminalPool";
+import { getCellDimensions } from "@/lib/terminal/cellDimensions";
+import type { SendResult } from "@/lib/terminal/mobileInput/types";
+import { useMobileInputChrome } from "./useMobileInputChrome";
 import * as poolStyles from "@/lib/terminal/TerminalPool.css";
-import { clearTerminalConnectionStatus, setTerminalConnectionStatus } from "@/lib/terminal/terminalConnectionStatus";
+import { clearTerminalConnectionStatus, setTerminalConnectionStatus, setTerminalHardFailed, type TerminalConnectionStatus } from "@/lib/terminal/terminalConnectionStatus";
 import { InputDropBadge } from "./InputDropBadge";
 import { ConnectionCountIndicator } from "./ConnectionCountIndicator";
 import { useDropEpisodeCoalescer } from "./useDropEpisodeCoalescer";
@@ -43,6 +47,9 @@ import { ScrollHint, useScrollHint } from "./ScrollHint";
 import { ScrollingPanel, ScrollModeChip, SCROLL_OPTIONS, shouldRenderPanelAsOverlay, useMisrouteCue } from "./ScrollingPanel";
 import { useEffectiveScrollMode, useScrollSettings } from "@/lib/hooks/useEffectiveScrollMode";
 import { useAnalytics } from "@/lib/contexts/AnalyticsContext";
+import { ScrollbackPager } from "@/lib/terminal/scrollbackPager";
+import { createTerminalLatencyProbe } from "@/lib/telemetry/terminalLatency";
+import { terminalInputTimer } from "@/lib/telemetry/terminalInputTiming";
 import { useApprovalsContext } from "@/lib/contexts/ApprovalsContext";
 import { useViewport } from "@/components/providers/ViewportProvider";
 import { useInputModeOverride } from "@/lib/hooks/useInputModeOverride";
@@ -88,6 +95,10 @@ interface TerminalOutputProps {
 
 // Read-only view: a keypress announces "Read-only session" at most once per this window (design/ux.md Surface 12).
 const READ_ONLY_HINT_INTERVAL_MS = 10_000;
+/** Height of the extra-keys toolbar row, for the mobile input chrome budget. */
+const MOBILE_TOOLBAR_PX = 44;
+/** Below this width a mouse-driven pane collapses the toolbar and hides the key row by default. */
+const NARROW_PANE_PX = 640;
 
 // Story 2.3 — coalescing window for InputDropBadge drop episodes (design/ux.md §2.2).
 const DROP_EPISODE_COALESCE_WINDOW_MS = 400;
@@ -122,6 +133,12 @@ function blockedToastCopy(reason: ScrollBlockedReason, program: string): string 
 
 export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSessionName, isVisible, windowActive = true, shellId, onShellStatusChange, scheduleResync, readOnly = false }: TerminalOutputProps) {
   const { track } = useAnalytics();
+  const trackRef = useRef(track);
+  trackRef.current = track;
+  const lastOutputAtRef = useRef(0);
+  const getMsSinceOutput = useCallback(() => (lastOutputAtRef.current ? Date.now() - lastOutputAtRef.current : Infinity), []);
+  const [latencyProbe] = useState(() => createTerminalLatencyProbe({ track: (e) => trackRef.current(e) }));
+  useEffect(() => terminalInputTimer.subscribe(sessionId, (s) => latencyProbe.noteInputSent(s)), [latencyProbe, sessionId]);
   const { announce } = useAnnounce();
   const { clearForSession, refresh: refreshApprovals, pendingCount } = useApprovalsContext();
   const { leftHanded, toggleHandedness } = useHandedness();
@@ -161,7 +178,8 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // prior mount) skips the loading overlay entirely; only a genuinely cold
   // entry starts in the loading state. See PoolEntry.warmRef's doc comment.
   const [isLoadingInitialContent, setIsLoadingInitialContent] = useState(() => !warmRef.current);
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  // Stream dropped before first output: the placeholder must not spin while it reconnects.
+  const [droppedBeforeFirstOutput, setDroppedBeforeFirstOutput] = useState(false);
   const previousConnectionStateRef = useRef(false);
   const lastResizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const refreshCountRef = useRef(0);
@@ -293,27 +311,16 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
   // Mobile keyboard visibility — persisted in localStorage, scoped per session
   const keyboardStorageKey = `stapler-squad-mobile-keyboard-visible-${sessionId}`;
-  const [isKeyboardVisible, setIsKeyboardVisible] = useState(() => {
-    if (typeof window === 'undefined') return true;
+  // null = no explicit choice yet: the row then follows pane compactness (isKeyboardVisible below).
+  const [keyboardChoice, setKeyboardChoice] = useState<boolean | null>(() => {
+    if (typeof window === 'undefined') return null;
     try {
       const stored = localStorage.getItem(keyboardStorageKey);
-      return stored === null ? true : stored === 'true';
+      return stored === null ? null : stored === 'true';
     } catch {
-      return true;
+      return null;
     }
   });
-
-  const toggleMobileKeyboard = useCallback(() => {
-    setIsKeyboardVisible(prev => {
-      const next = !prev;
-      try {
-        localStorage.setItem(keyboardStorageKey, String(next));
-      } catch {
-        // localStorage full or disabled — continue without persistence
-      }
-      return next;
-    });
-  }, [keyboardStorageKey]);
 
   // Mobile detection — use shared ViewportProvider hook for consistency
   const { isMobile, hasFinePointer } = useViewport();
@@ -321,40 +328,57 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // User-overridable detection for a real mouse+keyboard attached to a phone/tablet —
   // see Settings > Appearance > Terminal Input Mode.
   const { inputModeOverride } = useInputModeOverride();
+  // Narrow split panes only: phones and touch devices are always this narrow and need the key row.
+  // Width 0 means "not measured yet".
+  const paneIsNarrow =
+    !isMobile && hasFinePointer && inputModeOverride !== 'touch' &&
+    containerSize.width > 0 && containerSize.width < NARROW_PANE_PX;
   const compactToolbar =
     inputModeOverride === 'desktop' ||
+    paneIsNarrow ||
     (inputModeOverride === 'auto' && isMobile && hasFinePointer);
 
-  // Toolbar collapsed/expanded state — persisted in localStorage; collapsed by default
-  const [toolbarExpanded, setToolbarExpanded] = useState(() => {
+  // The toolbar state the user last chose (stored; collapsed by default). A compact pane shows it
+  // collapsed without touching this value or storage, so widening the pane restores it.
+  const [toolbarChoice, setToolbarChoice] = useState(() => {
     if (typeof window === 'undefined') return false;
     try {
-      const s = localStorage.getItem('stapler-squad-toolbar-expanded');
-      return s === null ? false : s === 'true';
+      return localStorage.getItem('stapler-squad-toolbar-expanded') === 'true';
     } catch {
       return false;
     }
   });
+  // A toggle made while compact; dropped as soon as the pane's compactness changes.
+  const [compactToolbarOverride, setCompactToolbarOverride] = useState<boolean | null>(null);
+  useEffect(() => setCompactToolbarOverride(null), [compactToolbar]);
+  const toolbarExpanded = compactToolbarOverride ?? (compactToolbar ? false : toolbarChoice);
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
 
-  // The first time a mouse+physical keyboard is detected on this mobile session,
-  // collapse the toolbar and hide the on-screen keyboard row by default so they
-  // don't eat screen space — but only if the user hasn't already made an explicit
-  // choice for either. Runs once per session mount; manual toggles afterward are
-  // fully respected.
-  const appliedCompactDefaultsRef = useRef(false);
-  useEffect(() => {
-    if (!compactToolbar || appliedCompactDefaultsRef.current) return;
-    appliedCompactDefaultsRef.current = true;
-    setToolbarExpanded(false);
+  // A compact pane's toggle stays local to that pane: it must not rewrite the shared setting wide panes read.
+  const toggleToolbar = useCallback(() => {
+    const next = !toolbarExpanded;
+    setCompactToolbarOverride(compactToolbar ? next : null);
+    // Only narrow-pane compactness is local; a desktop-mode override still persists the choice.
+    if (paneIsNarrow) return;
+    setToolbarChoice(next);
     try {
-      if (localStorage.getItem(keyboardStorageKey) === null) {
-        setIsKeyboardVisible(false);
-      }
+      localStorage.setItem('stapler-squad-toolbar-expanded', String(next));
     } catch {
-      // localStorage unavailable — leave the on-screen keyboard row visible
+      // localStorage unavailable — continue without persistence
     }
-  }, [compactToolbar, keyboardStorageKey]);
+  }, [toolbarExpanded, compactToolbar, paneIsNarrow]);
+
+  // With no stored choice the key row follows pane compactness in both directions.
+  const isKeyboardVisible = keyboardChoice ?? !compactToolbar;
+  const toggleMobileKeyboard = useCallback(() => {
+    const next = !isKeyboardVisible;
+    setKeyboardChoice(next);
+    try {
+      localStorage.setItem(keyboardStorageKey, String(next));
+    } catch {
+      // localStorage full or disabled — continue without persistence
+    }
+  }, [isKeyboardVisible, keyboardStorageKey]);
 
   // Dev tools panel — persisted in localStorage; collapsed by default
   const [devGroupOpen, setDevGroupOpen] = useState(() => {
@@ -380,14 +404,6 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       setTimeout(() => devToggleRef.current?.focus(), 0);
     }
   };
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('stapler-squad-toolbar-expanded', String(toolbarExpanded));
-    } catch {
-      // localStorage unavailable — continue without persistence
-    }
-  }, [toolbarExpanded]);
 
   // Mouse tracking mode: "none" on mobile (enables xterm selection + touch scroll),
   // "any" on desktop (forwards mouse events to terminal app for vim/tmux mouse support).
@@ -421,9 +437,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // for the same reason; no local `theme` binding is needed here anymore.)
 
   // Paging state for on-demand scrollback loading (Task 2.3.1 / 2.3.2)
-  const isFetchingScrollbackRef = useRef(false);
-  const hasMoreScrollbackRef = useRef(false);
-  const oldestSequenceReceivedRef = useRef(0);
+  const [scrollbackPager] = useState(() => new ScrollbackPager());
 
   // Story 1.4.0 — client-local mirror of TerminalStreamManager's altScreenActive,
   // read by the wheel listener and passed to useTerminalGestures as
@@ -432,7 +446,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   const altScreenActiveRef = useRef(false);
 
   // Story 1.4.4 (Task 1.4.4b) — "no more app-forwarded history" flag, distinct
-  // from hasMoreScrollbackRef above: the tmux-native path owns that ref
+  // from the pager's hasMore: the tmux-native path owns that
   // exclusively and this feature never reads or writes it, so a plain-shell /
   // flag-off / non-Claude session's exhaustion behavior can't be affected even
   // indirectly through shared state (plan.md Story 1.4.4 Scope correction).
@@ -451,14 +465,15 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // requestScrollback call site funnels through requestScrollbackWithPill
   // below so the pill can't drift out of sync with which trigger fired.
   const { pillState, clearScrollLoadingState, startScrollLoadingTimers } = useScrollLoadingPill();
+  const [tooManyViewers, setTooManyViewers] = useState(false);
 
   // Task 1.4.5b — Cancel resets local fetch-in-flight state and clears the
   // pill without cancelling the in-flight server request (design/ux.md: a
   // late response is simply ignored once this state has been reset).
   const handleCancelScrollLoading = useCallback(() => {
     clearScrollLoadingState();
-    isFetchingScrollbackRef.current = false;
-  }, [clearScrollLoadingState]);
+    scrollbackPager.release();
+  }, [clearScrollLoadingState, scrollbackPager]);
 
   // ---- Story 1.4.2 — ScrollSourceIndicator banner state ----
   const [appScrollbackState, setAppScrollbackState] = useState<{ active: boolean; program: string }>({
@@ -498,10 +513,8 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   const bumpConnectionEpoch = useCallback(() => setConnectionEpoch((e) => e + 1), []);
 
   const resetScrollbackPaging = useCallback(() => {
-    hasMoreScrollbackRef.current = true;
+    scrollbackPager.reset();
     hasMoreAppScrollbackRef.current = true;
-    oldestSequenceReceivedRef.current = 0;
-    isFetchingScrollbackRef.current = false;
 
     // A full-pane replacement snapshot (reconnect, resize resync) means any
     // forwarded-history state from before it is now stale — design/ux.md
@@ -510,9 +523,10 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     clearScrollLoadingState();
     setAppScrollbackState({ active: false, program: "" });
     setAtTopVisible(false);
+    setTooManyViewers(false);
     dismissBlockedToast();
     echoGuard.clear();
-  }, [clearScrollLoadingState, dismissBlockedToast, echoGuard]);
+  }, [clearScrollLoadingState, dismissBlockedToast, echoGuard, scrollbackPager]);
 
   // Ref-mirror for handleAppScrollbackFrame (Story 1.4.1-1.4.4, defined further
   // below) — same temporal-dead-zone reason as notifyResyncOutputReceivedRef:
@@ -547,7 +561,10 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     // Detect + clear on a full-pane replacement snapshot (ANSI_SNAPSHOT_PREFIX) — the
     // single spot this is handled; every write() call site (live output, the RESIZING
     // queue flush) benefits without needing its own check.
-    manager.setOnFullSnapshot(() => {
+    manager.setOnFullSnapshot((snapshot) => {
+      // The echo of our own scroll-forward can arrive as a snapshot; it replaces nothing.
+      const showingHistory = appScrollbackActiveRef.current || !hasMoreAppScrollbackRef.current;
+      if (showingHistory && echoGuard.isSelfEcho(snapshot)) return;
       resetScrollbackPaging();
       bumpConnectionEpoch();
       if (clearedAtRef.current !== null) {
@@ -600,12 +617,14 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
     streamManagerRef.current = manager;
     return manager;
-  }, [logTerminalMetrics, sessionId, track, resetScrollbackPaging, bumpConnectionEpoch, xtermRef, warmRef]);
+  }, [logTerminalMetrics, sessionId, track, resetScrollbackPaging, bumpConnectionEpoch, xtermRef, warmRef, echoGuard]);
 
   const handleAppScrollbackFrame = useCallback((frame: AppScrollbackFrame) => {
     // Task 1.4.5b — the pill never persists past outcome delivery.
     clearScrollLoadingState();
-    isFetchingScrollbackRef.current = false;
+    scrollbackPager.release();
+    // An app-history answer means the server saw a single viewer again.
+    setTooManyViewers(false);
 
     if (frame.program) {
       lastKnownAppProgramRef.current = frame.program;
@@ -624,7 +643,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         break;
       }
       case ScrollForwardOutcome.AT_TOP: {
-        // Task 1.4.4b — a distinct flag from hasMoreScrollbackRef, which
+        // Task 1.4.4b — a distinct flag from the pager's hasMore, which
         // this feature never reads or writes (plan.md Story 1.4.4's Scope
         // correction). Does NOT touch appScrollbackState — a banner already
         // showing stays up alongside this affordance (design/ux.md Surface
@@ -645,7 +664,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         showBlockedOutcome(frame);
         break;
     }
-  }, [clearScrollLoadingState, getOrCreateStreamManager, dismissBlockedToast, showBlockedOutcome, echoGuard]);
+  }, [clearScrollLoadingState, getOrCreateStreamManager, dismissBlockedToast, showBlockedOutcome, echoGuard, scrollbackPager]);
 
   useEffect(() => {
     handleAppScrollbackFrameRef.current = handleAppScrollbackFrame;
@@ -686,7 +705,9 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // Metadata guard removed (R2.7): all scrollback — both initial and historical —
   // is now allowed to proceed. Initial load calls writeInitialContent(); paged
   // loads (subsequent calls with metadata) call prependScrollbackBatch().
-  const handleScrollbackReceived = useCallback(async (scrollback: string, metadata?: { hasMore: boolean; oldestSequence: number; newestSequence: number; totalLines: number }) => {
+  const handleScrollbackReceived = useCallback(async (scrollback: string, metadata?: { hasMore: boolean; oldestSequence: number; newestSequence: number; totalLines: number; tooManyViewers?: boolean }) => {
+    // Inline notice only while the latest scroll response carries the flag.
+    setTooManyViewers(metadata?.tooManyViewers === true);
     // Task 1.4.5b — the pill never persists past outcome delivery, for any
     // outcome including the unchanged tmux-native path.
     clearScrollLoadingState();
@@ -701,28 +722,21 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       console.log(`[TerminalOutput] Writing initial scrollback: ${scrollback.length} bytes`);
       isInitialScrollbackDoneRef.current = true;
       await manager.writeInitialContent(scrollback);
-      if (metadata) {
-        hasMoreScrollbackRef.current = metadata.hasMore;
-        oldestSequenceReceivedRef.current = metadata.oldestSequence;
-      }
+      scrollbackPager.complete(metadata);
     } else {
       // Paged history load
       console.log(`[TerminalOutput] Writing paged scrollback: ${scrollback.length} bytes`);
       try {
         await manager.prependScrollbackBatch(scrollback);
-        if (metadata) {
-          hasMoreScrollbackRef.current = metadata.hasMore;
-          oldestSequenceReceivedRef.current = metadata.oldestSequence;
-        }
+        scrollbackPager.complete(metadata);
       } catch (err) {
         console.error('[TerminalOutput] prependScrollbackBatch failed:', err);
-      } finally {
-        isFetchingScrollbackRef.current = false;
+        scrollbackPager.release();
       }
     }
 
     setIsLoadingInitialContent(false);
-  }, [getOrCreateStreamManager, clearScrollLoadingState, xtermRef]);
+  }, [getOrCreateStreamManager, clearScrollLoadingState, xtermRef, scrollbackPager]);
 
   // Ref to access current terminalState inside the handleOutput callback
   // (useCallback can't take terminalState as a dep without recreating on every state change)
@@ -768,6 +782,8 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // from being written before the post-resize snapshot.
   const handleOutput = useCallback((output: string, resyncId?: string) => {
     if (!xtermRef.current) return;
+    latencyProbe.noteOutput();
+    lastOutputAtRef.current = Date.now();
 
     // Epic 3.1 (AC2) — if this output is the reply to a correlation-ID-
     // tagged resync request tracked via EITHER hook's resync flow (resize or
@@ -808,7 +824,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     if (manager) {
       manager.write(output);
     }
-  }, [getOrCreateStreamManager, echoGuard, xtermRef]);
+  }, [getOrCreateStreamManager, echoGuard, xtermRef, latencyProbe]);
 
   // Unified WebSocket streaming (effectiveSessionId computed near the top of
   // this component -- see usePooledTerminal's call site comment for why).
@@ -842,28 +858,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   }, []);
   const reportDroppedInput = useDropEpisodeCoalescer(handleDropEpisodeFlush, DROP_EPISODE_COALESCE_WINDOW_MS);
 
-  // Task 2.3.5 — e2e test-only trigger. Reproducing a genuine WebSocket
-  // reconnect race (the real trigger for onInputDropped) inside Playwright
-  // proved impractical for this pass (it would require deterministically
-  // racing a server-side connection teardown against a client keystroke),
-  // so tests/e2e/input-drop-badge.spec.ts exercises the badge's rendering/
-  // announcement/dismiss behavior via this harmless, additive test seam
-  // instead of the full reconnect path (Stories 2.1/2.2 already have direct
-  // Jest coverage of the drop mechanism itself). Gated on NODE_ENV (matching
-  // the existing dev-only-hook convention in WebVitalsReporter.tsx /
-  // rpcTiming.ts) so this unauthenticated, script-callable surface is never
-  // attached in a production bundle — Next.js statically inlines
-  // `process.env.NODE_ENV` at build time, so the production build tree-shakes
-  // this block out entirely rather than merely no-op'ing it at runtime.
-  useEffect(() => {
-    if (typeof window === "undefined" || process.env.NODE_ENV === "production") return;
-    (window as unknown as { __e2eTriggerInputDropped?: (count: number) => void }).__e2eTriggerInputDropped = reportDroppedInput;
-    return () => {
-      delete (window as unknown as { __e2eTriggerInputDropped?: (count: number) => void }).__e2eTriggerInputDropped;
-    };
-  }, [reportDroppedInput]);
+  // Reproducing a real reconnect-race drop in Playwright proved impractical, so
+  // the e2e server alone exposes a trigger that raises this badge.
+  useE2eInputDropTrigger(reportDroppedInput);
 
-  const { isConnected, error, sendInput, isInputChunking, resize, connect, disconnect, scrollbackLoaded, requestScrollback, sendFlowControl, startRecording, stopRecording, terminalState, isHardFailed, handleManualReconnect: handleHookReconnect, requestFullResync, markResyncComplete, markPaneResponseReceived, connectionCount } = useTerminalStream({
+  const { isConnected, error, sendInput, isInputChunking, resize, connect, disconnect, scrollbackLoaded, requestScrollback, sendFlowControl, startRecording, stopRecording, terminalState, isHardFailed, isServerUnreachable, handleManualReconnect: handleHookReconnect, requestFullResync, markResyncComplete, markPaneResponseReceived, visibilityResyncDecision, connectionCount } = useTerminalStream({
     baseUrl,
     sessionId: effectiveSessionId,
     shellId,
@@ -901,7 +900,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   }, [bumpConnectionEpoch, handleHookReconnect]);
   const [isRetryingSession, setIsRetryingSession] = useState(false);
   // Feeds the keep-alive "Connecting <title>..." placeholder (components/window/ConnectingPlaceholder).
-  const connectionStatus = connectionAttempts >= 5 ? "failed" : isLoadingInitialContent ? "connecting" : "connected";
+  const connectionStatus: TerminalConnectionStatus = connectionAttempts >= 5
+    ? "failed"
+    : isLoadingInitialContent
+      ? (droppedBeforeFirstOutput ? "unknown" : "connecting")
+      : "connected";
   useEffect(() => {
     if (shellId || isExternal) return;
     setTerminalConnectionStatus(effectiveSessionId, connectionStatus, reconnectViaHook);
@@ -910,6 +913,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     if (shellId || isExternal) return;
     return () => clearTerminalConnectionStatus(effectiveSessionId);
   }, [effectiveSessionId, shellId, isExternal]);
+  useEffect(() => {
+    if (shellId || isExternal) return;
+    setTerminalHardFailed(effectiveSessionId, isHardFailed);
+    return () => setTerminalHardFailed(effectiveSessionId, false);
+  }, [effectiveSessionId, isHardFailed, shellId, isExternal]);
 
   const handleRetryNow = useCallback(async () => {
     setIsRetryingSession(true);
@@ -942,12 +950,14 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     connect,
     disconnect,
     requestFullResync,
+    visibilityResyncDecision,
     markResyncComplete,
     markPaneResponseReceived,
     setShowReconnectButton,
     setShowReconnectBanner,
     scheduleResync,
     outstandingResyncIdsRef,
+    getMsSinceOutput,
   });
   useEffect(() => {
     notifyResyncOutputReceivedRef.current = notifyResyncOutputReceived;
@@ -1042,8 +1052,9 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // Delivers bytes to the session without touching the page-key estimate. Programmatic page
   // keys (drag, momentum, toolbar PgUp/PgDn, the jump button) use this directly; user input
   // goes through handleTerminalData, which also invalidates the estimate.
-  const deliverTerminalData = useCallback((data: string) => {
-    sendInput(data);
+  const deliverTerminalData = useCallback((data: string): SendResult => {
+    latencyProbe.noteInput();
+    const result = sendInput(data);
 
     // Optimistic clear on Enter only — reduces false-positive flicker
     if (data === "\r") {
@@ -1058,21 +1069,22 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         refreshTimerRef.current = setTimeout(() => void refreshApprovals(), 300);
       }
     }
-  }, [sendInput, clearForSession, sessionId, refreshApprovals, pendingCount]);
+    return result;
+  }, [sendInput, latencyProbe, clearForSession, sessionId, refreshApprovals, pendingCount]);
 
   // User keystrokes and pastes move the app's own position, so the estimate no longer holds.
   const lastReadOnlyHintRef = useRef(0);
-  const handleTerminalData = useCallback((data: string) => {
+  const handleTerminalData = useCallback((data: string): SendResult => {
     if (readOnly) {
       const now = Date.now();
       if (now - lastReadOnlyHintRef.current >= READ_ONLY_HINT_INTERVAL_MS) {
         lastReadOnlyHintRef.current = now;
         announce("Read-only session", "polite", "terminal-read-only-hint");
       }
-      return;
+      return "dropped";
     }
     netPagesUp.invalidate("keystroke");
-    deliverTerminalData(data);
+    return deliverTerminalData(data);
   }, [netPagesUp, deliverTerminalData, readOnly, announce]);
 
   // Scroll route shared by the toolbar PgUp/PgDn (and later the chip and jump button).
@@ -1269,15 +1281,18 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     let postConnectionResizeTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (!wasConnected && isConnected) {
+      latencyProbe.noteConnected();
       if (metricsRef.current.connectedTime === null) {
         metricsRef.current.connectedTime = performance.now();
       }
       console.log("[TerminalOutput] Connection established");
       setShowReconnectButton(false);
       setConnectionAttempts(0);
+      setDroppedBeforeFirstOutput(false);
 
       // On reconnect (not first connect), append a separator so the user can see where
       // the reconnection happened. showReconnectBanner being true means we disconnected.
+      if (hasEverConnectedRef.current) bumpConnectionEpoch(); // resets gesture/paging state, as the old retry path did
       if (hasEverConnectedRef.current && showReconnectBanner) {
         const terminal = xtermRef.current?.terminal;
         if (terminal && terminal.buffer.active.length > 0) {
@@ -1286,11 +1301,6 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
             manager.write("\r\n\x1b[2m--- reconnected ---\x1b[0m\r\n");
           }
         }
-      }
-
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-        reconnectTimeoutRef.current = null;
       }
 
       // Delay the post-connection resize sync until after layout settles.
@@ -1316,13 +1326,8 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       // New session: don't drop the spinner before first content arrives.
       if (isInitialScrollbackDoneRef.current) {
         setIsLoadingInitialContent(false);
-      }
-      if (process.env.NEXT_PUBLIC_RECONNECT_V2 !== "true") {
-        reconnectTimeoutRef.current = setTimeout(() => {
-          if (!isConnected) {
-            setShowReconnectButton(true);
-          }
-        }, 5000);
+      } else {
+        setDroppedBeforeFirstOutput(true);
       }
     }
 
@@ -1330,17 +1335,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       if (postConnectionResizeTimer) {
         clearTimeout(postConnectionResizeTimer);
       }
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-      }
     };
-    // showReconnectBanner is a pre-existing missing dependency: adding it
-    // would re-run this effect on every banner toggle, and its cleanup
-    // clears reconnectTimeoutRef.current without nulling the ref -- that
-    // would silently cancel the "show reconnect button after 5s" timer
-    // mid-countdown. Left alone rather than fixed as a drive-by.
+    // showReconnectBanner is a pre-existing missing dependency: adding it would re-run
+    // this effect on every banner toggle. Left alone rather than fixed as a drive-by.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isConnected, resize, xtermRef]);
+  }, [isConnected, resize, xtermRef, latencyProbe]);
 
   // Story 3.2.1 — reconnecting banner: show after 2s of disconnection (if was ever connected)
   useEffect(() => {
@@ -1368,6 +1367,18 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         bannerTimerRef.current = null;
       }
     };
+  }, [isConnected]);
+
+  // A pane that stays disconnected for 5s gets a manual Reconnect (the hook keeps retrying with
+  // backoff, which can be 10-30s between tries, so the user needs a way to retry now).
+  useEffect(() => {
+    if (isConnected) {
+      setShowReconnectButton(false);
+      return;
+    }
+    if (!hasEverConnectedRef.current) return;
+    const timer = setTimeout(() => setShowReconnectButton(true), 5000);
+    return () => clearTimeout(timer);
   }, [isConnected]);
 
   // Clear loading overlay when max reconnect attempts reached
@@ -1401,15 +1412,13 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // wheel (Task 1.4.0b) and touch (via useTerminalGestures) triggers, so the
   // two paths can't drift apart. For an alt-screen session the "more
   // available" guard is hasMoreAppScrollbackRef (Task 1.4.4b) — this feature's
-  // own flag — never hasMoreScrollbackRef, which a pure alt-screen session's
+  // own flag — never the pager's hasMore, which a pure alt-screen session's
   // tmux-native path never touches and so would never flip false.
   const triggerAltScreenScrollUp = useCallback(() => {
-    if (isFetchingScrollbackRef.current || !hasMoreAppScrollbackRef.current || !isConnected) {
-      return;
-    }
-    isFetchingScrollbackRef.current = true;
-    requestScrollbackWithPill(oldestSequenceReceivedRef.current, 500);
-  }, [isConnected, requestScrollbackWithPill]);
+    if (!hasMoreAppScrollbackRef.current || !isConnected) return;
+    const page = scrollbackPager.tryBeginIgnoringHasMore();
+    if (page) requestScrollbackWithPill(page.fromSequence, page.limit);
+  }, [isConnected, requestScrollbackWithPill, scrollbackPager]);
 
   // Stable accessor for useTerminalGestures's isAltScreenActive option
   // (Task 1.4.0c) — reads the same ref the wheel listener above holds.
@@ -1417,13 +1426,39 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // useTerminalGestures calls this with a line count (Task 1.4.0c); the
   // trigger itself doesn't scale by drag magnitude, matching the wheel
   // trigger's deltaY-direction-only behavior.
-  const onAltScreenScrollUp = useCallback(() => triggerAltScreenScrollUp(), [triggerAltScreenScrollUp]);
+  const onAltScreenScrollUp = useCallback(() => {
+    if (scrollSettings.getOverride() !== "local") triggerAltScreenScrollUp();
+  }, [triggerAltScreenScrollUp]);
 
   // Story 3 (Task 3.4) — part 2 of usePooledTerminal (see that hook's call
   // site near the top of this component and its own doc comment for why
   // this is a separate call, made here once all four callbacks it needs
   // exist).
+  // The mobile input layer's chrome and host. Both are inert (null / undefined) off the Android class.
+  const modifiersRef = useRef({ ctrl: ctrlActive, alt: altActive, shift: shiftActive });
+  modifiersRef.current = { ctrl: ctrlActive, alt: altActive, shift: shiftActive };
+  const mobileChrome = useMobileInputChrome({
+    streamState: isConnected ? "connected" : "disconnected",
+    readOnly,
+    toolbarPx: isKeyboardVisible && !readOnly ? MOBILE_TOOLBAR_PX : 0,
+    getCellHeightPx: () => {
+      const term = xtermRef.current?.terminal;
+      return term ? getCellDimensions(term).cellH : 0;
+    },
+    source: {
+      onData: (bytes) => handleTerminalData(bytes),
+      getModifiers: () => modifiersRef.current,
+      consumeModifiers: () => {
+        modifiersRef.current = { ctrl: false, alt: false, shift: false };
+        setCtrlActive(false);
+        setAltActive(false);
+        setShiftActive(false);
+      },
+    },
+  });
+
   usePooledTerminalCallbacks(effectiveSessionId, isVisible !== false, {
+    mobileInput: mobileChrome.host ? { host: mobileChrome.host, isConnected } : undefined,
     onData: handleTerminalData,
     onResize: handleTerminalResize,
     isAltScreenActive,
@@ -1459,16 +1494,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
     const onScroll = () => {
       const viewportY = terminal.buffer.active.viewportY;
-      if (
-        viewportY < 200 &&
-        !isFetchingScrollbackRef.current &&
-        hasMoreScrollbackRef.current &&
-        isConnected
-      ) {
-        isFetchingScrollbackRef.current = true;
-        console.log(`[TerminalOutput] Near top of buffer (viewportY=${viewportY}), requesting older scrollback from seq ${oldestSequenceReceivedRef.current}`);
-        requestScrollbackWithPill(oldestSequenceReceivedRef.current, 500);
-      }
+      if (!scrollbackPager.isNearTop(viewportY) || !isConnected) return;
+      const page = scrollbackPager.tryBegin();
+      if (!page) return;
+      console.log(`[TerminalOutput] Near top of buffer (viewportY=${viewportY}), requesting older scrollback from seq ${page.fromSequence}`);
+      requestScrollbackWithPill(page.fromSequence, page.limit);
     };
 
     // Task 1.4.0b — when altScreenActive, viewportY-gated 'scroll' never fires
@@ -1477,41 +1507,25 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     // listener on this element (confirmed by grep across XtermTerminal.tsx).
     const onWheel = (e: Event) => {
       const deltaY = (e as WheelEvent).deltaY;
-      if (altScreenActiveRef.current && deltaY < 0) {
+      if (altScreenActiveRef.current && deltaY < 0 && scrollSettings.getOverride() !== "local") {
         triggerAltScreenScrollUp();
       }
     };
 
     scrollEl?.addEventListener('scroll', onScroll, { passive: true });
     scrollEl?.addEventListener('wheel', onWheel, { passive: true });
+    // ghostty-web draws to a canvas: there is no .xterm-viewport DOM scroller, so the DOM 'scroll'
+    // listener never fires and older history would never be requested. Its onScroll fires on every
+    // user-driven viewport move (wheel, PgUp, touch drag, scrollbar).
+    const ghosttyScroll = terminal.element?.querySelector('.xterm-viewport')
+      ? undefined
+      : terminal.onScroll?.(onScroll);
     return () => {
       scrollEl?.removeEventListener('scroll', onScroll);
       scrollEl?.removeEventListener('wheel', onWheel);
+      ghosttyScroll?.dispose();
     };
-  }, [isLoadingInitialContent, isConnected, requestScrollbackWithPill, triggerAltScreenScrollUp, xtermRef]);
-
-  // Auto-reconnect with exponential backoff
-  useEffect(() => {
-    if (process.env.NEXT_PUBLIC_RECONNECT_V2 === "true") return; // hook-level reconnect handles it
-    // Must not fire once the hook has hard-failed (e.g. a non-retriable WS
-    // close code): the hook already set shouldReconnectRef.current = false
-    // in that case, but calling connect() below unconditionally resets it
-    // back to true (see useTerminalStream.ts's connect()), silently
-    // reconnecting right through the hard-fail and hiding the Retry banner.
-    if (isHardFailed) return;
-    if (!isConnected && error && connectionAttempts > 0 && connectionAttempts < 5) {
-      const backoffDelay = Math.min(1000 * Math.pow(2, connectionAttempts - 1), 10000);
-      console.log(`[TerminalOutput] Auto-reconnecting in ${backoffDelay}ms (attempt ${connectionAttempts})`);
-
-      const timeout = setTimeout(() => {
-        console.log("[TerminalOutput] Attempting reconnection...");
-        bumpConnectionEpoch();
-        connect();
-      }, backoffDelay);
-
-      return () => clearTimeout(timeout);
-    }
-  }, [isConnected, error, connectionAttempts, connect, isHardFailed, bumpConnectionEpoch]);
+  }, [isLoadingInitialContent, isConnected, requestScrollbackWithPill, triggerAltScreenScrollUp, scrollbackPager, xtermRef]);
 
   // Starts the connection for a session: pre-size from cache, then session-switch
   // connect, then post-disconnect connect. The effects inside run in that fixed
@@ -1528,7 +1542,6 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     setIsLoadingInitialContent,
     setConnectionAttempts,
     setShowReconnectButton,
-    reconnectTimeoutRef,
     previousConnectionStateRef,
     streamManagerRef,
     refs: sizingRefs,
@@ -1540,7 +1553,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   useEffect(() => {
     if (isVisible && xtermRef.current) {
       xtermRef.current.refit({ reason: 'visibility' });
-      xtermRef.current.terminal?.focus();
+      xtermRef.current.focus();
     }
   }, [isVisible, xtermRef]);
 
@@ -1611,6 +1624,42 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     }
   };
 
+  const showPasteError = useCallback((msg: string) => {
+    if (pasteErrorTimerRef.current) clearTimeout(pasteErrorTimerRef.current);
+    setPasteError(msg);
+    pasteErrorTimerRef.current = setTimeout(() => setPasteError(null), 2500);
+  }, []);
+
+  // Upload a pasted image and inject the returned server-side path.
+  const uploadPastedImage = useCallback(async (blob: Blob, contentType: string) => {
+    try {
+      // Strip the "data:image/...;base64," prefix
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve((reader.result as string).split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      const resp = await fetch(`${baseUrl}/upload/file`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: base64, contentType }),
+      });
+      if (!isMountedRef.current) return;
+      if (resp.ok) {
+        const { path } = await resp.json();
+        if (isMountedRef.current) handleTerminalData(path);
+      } else {
+        const msg = await resp.text().catch(() => `HTTP ${resp.status}`);
+        console.warn('[TerminalOutput] Image upload failed:', msg);
+        if (isMountedRef.current) showPasteError('Upload failed');
+      }
+    } catch (err) {
+      console.warn('[TerminalOutput] Image upload failed:', err);
+      if (isMountedRef.current) showPasteError('Upload failed');
+    }
+  }, [baseUrl, handleTerminalData, showPasteError]);
+
   // Read from clipboard and inject into the terminal.
   // Text is sent directly; images are uploaded to the server and the resulting
   // file path is inserted so the terminal process (e.g. Claude Code) can read
@@ -1623,30 +1672,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         for (const item of items) {
           const imageType = item.types.find(t => t.startsWith('image/'));
           if (imageType) {
-            const blob = await item.getType(imageType);
-            // Convert to base64 (strip the "data:image/...;base64," prefix)
-            const base64 = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve((reader.result as string).split(',')[1]);
-              reader.onerror = reject;
-              reader.readAsDataURL(blob);
-            });
-            const uploadUrl = `${baseUrl}/upload/file`;
-            const resp = await fetch(uploadUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ data: base64, contentType: imageType }),
-            });
-            if (resp.ok) {
-              const { path } = await resp.json();
-              handleTerminalData(path);
-            } else {
-              const msg = await resp.text().catch(() => `HTTP ${resp.status}`);
-              console.warn('[TerminalOutput] Image upload failed:', msg);
-              if (pasteErrorTimerRef.current) clearTimeout(pasteErrorTimerRef.current);
-              setPasteError('Upload failed');
-              pasteErrorTimerRef.current = setTimeout(() => setPasteError(null), 2500);
-            }
+            await uploadPastedImage(await item.getType(imageType), imageType);
             return;
           }
           if (item.types.includes('text/plain')) {
@@ -1667,7 +1693,25 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       setPasteError('Clipboard access denied');
       pasteErrorTimerRef.current = setTimeout(() => setPasteError(null), 2500);
     }
-  }, [handleTerminalData, baseUrl]);
+  }, [handleTerminalData, uploadPastedImage]);
+
+  // Keyboard paste (Cmd+V, Ctrl+Shift+V, soft-keyboard paste) fires a DOM paste
+  // event that carries the clipboard synchronously. xterm and the mobile input
+  // textarea drop image-only pastes, so intercept them here, before they reach
+  // xterm. Text pastes fall through untouched.
+  const handleKeyboardPaste = useCallback((e: React.ClipboardEvent) => {
+    if (readOnly) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageItem = Array.from(items).find(
+      (it) => it.kind === 'file' && it.type.startsWith('image/'),
+    );
+    const blob = imageItem?.getAsFile();
+    if (!imageItem || !blob) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void uploadPastedImage(blob, imageItem.type);
+  }, [readOnly, uploadPastedImage]);
 
   const handleScrollToBottom = () => {
     if (xtermRef.current?.terminal) {
@@ -2004,11 +2048,14 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
               {" "}• Reconnecting (attempt {connectionAttempts}/5)...
             </span>
           )}
-          {!isConnected && connectionAttempts >= 5 && (
+          {!isConnected && connectionAttempts >= 5 && !isServerUnreachable && (
             <span className={styles.errorText}> • Terminal unavailable</span>
           )}
           {isHardFailed && (
             <span className={styles.errorText}> • Terminal unavailable</span>
+          )}
+          {isServerUnreachable && !isConnected && !isHardFailed && (
+            <span className={styles.statusText}> • Server unreachable, retrying</span>
           )}
           {/* Epic 4.2, Story 4.2.2 — renders only when connectionCount > 1 */}
           <ConnectionCountIndicator count={connectionCount} sizeMismatch={hasResizeSizeMismatch} pulse={connectionPulse} />
@@ -2017,7 +2064,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
           {/* Toolbar toggle — always visible on mobile; hidden on desktop via CSS */}
           <button
             className={styles.toolbarToggle}
-            onClick={() => setToolbarExpanded(v => !v)}
+            onClick={toggleToolbar}
             aria-label="Toggle toolbar"
             aria-expanded={toolbarExpanded}
             data-testid="toolbar-toggle"
@@ -2037,7 +2084,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
             </button>
           )}
           {/* Reconnect always visible when needed, regardless of toolbar state */}
-          {showReconnectButton && (
+          {(showReconnectButton || (isServerUnreachable && !isConnected)) && (
             <button
               className={styles.toolbarButton}
               onClick={handleManualReconnect}
@@ -2275,6 +2322,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         className={styles.terminal}
         ref={terminalContainerRef}
         {...dropHandlers}
+        onPasteCapture={handleKeyboardPaste}
         data-testid="terminal-drop-zone"
       >
         {isDragOver && (
@@ -2320,11 +2368,13 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
             </div>
           </div>
         )}
-        {!isLoadingInitialContent && connectionAttempts >= 5 && (
+        {!isLoadingInitialContent && !isConnected && (connectionAttempts >= 5 || isServerUnreachable) && (
           <div className={styles.unavailableOverlay}>
             <div className={styles.unavailableIcon}>⚠</div>
-            <div className={styles.unavailableText}>Terminal unavailable</div>
-            <div className={styles.unavailableSubtext}>Could not connect to terminal session</div>
+            <div className={styles.unavailableText}>{isServerUnreachable ? "Server unreachable" : "Terminal unavailable"}</div>
+            <div className={styles.unavailableSubtext}>
+              {isServerUnreachable ? "Still retrying in the background" : "Could not connect to terminal session"}
+            </div>
           </div>
         )}
         {/* Task 4.2.1 — Non-blocking resizing overlay (R1.4).
@@ -2347,6 +2397,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
           program={pillState.program}
           onCancel={handleCancelScrollLoading}
         />
+        {tooManyViewers && (
+          <div className={styles.noMoreHistoryLine} role="status" aria-live="polite" data-testid="scroll-too-many-viewers">
+            Showing terminal history: this session is open in more than one tab.
+          </div>
+        )}
         {/* Story 1.4.2 */}
         <ScrollSourceIndicator program={appScrollbackState.program} visible={appScrollbackState.active} />
         {/* Story 1.4.4 (Task 1.4.4b) — scoped to the AT_TOP outcome only; the
@@ -2415,6 +2470,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
           Row 2: TAB CTRL ALT ← ↓ → PGDN
           Row 3: ^C  ^D  ^Z  ^L  ^R  ^W  ^U  (direct Ctrl sequences, no sticky needed)
           CTRL and ALT are sticky: tap to arm, next key fires the modified sequence. */}
+      {mobileChrome.fragment}
       {isKeyboardVisible && !readOnly && (
         <div className={styles.mobileKeyboard}>
           <div className={styles.mobileKeyRow}>

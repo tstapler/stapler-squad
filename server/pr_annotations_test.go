@@ -7,7 +7,7 @@ import (
 	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
 )
 
 var testGHEHosts = []string{"ghe.example.com"}
@@ -22,10 +22,10 @@ func repoWithOrigin(t *testing.T, url string) string {
 	return dir
 }
 
-func legacySnap(path, owner, repo, prURL string) *session.InstanceSnapshot {
-	return &session.InstanceSnapshot{
+func legacySnap(path, owner, repo, prURL string) *domain.InstanceSnapshot {
+	return &domain.InstanceSnapshot{
 		Path:   path,
-		GitHub: session.GitHubIntegration{GitHubOwner: owner, GitHubRepo: repo, GitHubPRURL: prURL},
+		GitHub: domain.GitHubIntegration{GitHubOwner: owner, GitHubRepo: repo, GitHubPRURL: prURL},
 	}
 }
 
@@ -71,4 +71,32 @@ func TestResolveSessionRepo_LegacyNoRemoteNoURL_StaysUnrecorded(t *testing.T) {
 	ref, _, unrecorded := resolveSessionRepo(legacySnap(t.TempDir(), "o", "r", ""), testGHEHosts)
 	assert.True(t, unrecorded)
 	assert.Equal(t, "o", ref.Owner())
+}
+
+func TestAnnotationsForSnapshot_ShouldEmitOneEntryPerPR_WhenSessionHoldsSeveral(t *testing.T) {
+	r11, err := domain.NewPRRef("", "acme", "app", 11)
+	require.NoError(t, err)
+	r12, err := domain.NewPRRef("", "acme", "app", 12)
+	require.NoError(t, err)
+	snap := &domain.InstanceSnapshot{
+		Branch: "feat",
+		GitHub: domain.GitHubIntegration{
+			GitHubOwner: "acme", GitHubRepo: "app", GitHubPRNumber: 12,
+			PRs: []domain.PRView{{Ref: r11}, {Ref: r12}},
+		},
+	}
+
+	got := annotationsForSnapshot("multi", snap, nil)
+
+	require.Len(t, got, 2)
+	assert.Equal(t, []int{11, 12}, []int{got[0].PRNumber, got[1].PRNumber})
+	assert.Equal(t, "acme", got[0].Repo.Owner())
+	assert.False(t, got[0].HostUnrecorded)
+}
+
+func TestAnnotationsForSnapshot_ShouldKeepLegacyEntry_WhenSessionHasNoLinks(t *testing.T) {
+	snap := &domain.InstanceSnapshot{GitHub: domain.GitHubIntegration{GitHubOwner: "acme", GitHubRepo: "app", GitHubHost: "github.com", GitHubPRNumber: 7}}
+	got := annotationsForSnapshot("legacy", snap, nil)
+	require.Len(t, got, 1)
+	assert.Equal(t, 7, got[0].PRNumber)
 }

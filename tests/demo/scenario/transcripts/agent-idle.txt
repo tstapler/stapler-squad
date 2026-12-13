@@ -1,0 +1,5 @@
+Demo agent (canned sample output)
+
+Ready for a task.
+
+>

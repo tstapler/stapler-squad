@@ -1,0 +1,31 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "historyregistry",
+    srcs = ["registry.go"],
+    importpath = "github.com/tstapler/stapler-squad/session/historyregistry",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":historyregistry",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "historyregistry_test",
+    srcs = ["registry_test.go"],
+    embed = [":historyregistry"],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

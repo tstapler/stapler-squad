@@ -7,6 +7,7 @@ package services
 // prefix.
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -18,10 +19,18 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/github"
-	"github.com/tstapler/stapler-squad/server/interceptors"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
+	"github.com/tstapler/stapler-squad/server/services/updatecheck"
+	"github.com/tstapler/stapler-squad/session/display"
+	"github.com/tstapler/stapler-squad/session/domain/remotespec"
+	"github.com/tstapler/stapler-squad/session/gitwt"
+	"github.com/tstapler/stapler-squad/session/paneactivity"
 	"github.com/tstapler/stapler-squad/session/unfinished"
 )
 
@@ -29,7 +38,7 @@ func TestConfigSurfaceProof_TCCEnrichmentConsent_ChangesStartupGate(t *testing.T
 	set := bkfFlagWriter(t)
 	require.Equal(t, runtime.GOOS == "darwin", config.LoadConfig().TCCEnrichmentConsentEnabled())
 	if runtime.GOOS == "darwin" {
-		assertConfigChangesBehavior(t, func(setting any) any {
+		svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 			set(config.TCCEnrichmentConsentFlag, setting.(bool))
 			return config.LoadConfig().TCCEnrichmentConsentEnabled()
 		}, false, true)
@@ -41,48 +50,32 @@ func TestConfigSurfaceProof_TCCEnrichmentConsent_ChangesStartupGate(t *testing.T
 	}
 }
 
-func TestConfigSurfaceProof_BacklogFlag_ChangesBacklogRPCAnswer(t *testing.T) {
-	set := bkfFlagWriter(t)
-	svc, _, _, _ := enfService(t)
-	_, handler := sessionv1connect.NewBacklogServiceHandler(svc,
-		connect.WithInterceptors(interceptors.NewFeatureFlagInterceptor(backlogFlagName, BacklogFlagEnabled)))
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-	client := sessionv1connect.NewBacklogServiceClient(srv.Client(), srv.URL)
-
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(backlogFlagName, setting.(bool))
-		_, err := client.ListBacklogItems(t.Context(), connect.NewRequest(&sessionv1.ListBacklogItemsRequest{}))
-		return connect.CodeOf(err)
-	}, false, true)
-}
-
 func TestConfigSurfaceProof_ChangelogFlags_ChangeReaders(t *testing.T) {
 	set := bkfFlagWriter(t)
-	set(ChangelogFlagName, true)
+	set(featureflags.ChangelogFlagName, true)
 
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(ChangelogFlagName, setting.(bool))
-		return ChangelogEnabled(config.LoadConfig())
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.ChangelogFlagName, setting.(bool))
+		return updatecheck.ChangelogEnabled(config.LoadConfig(), testFlagRegistry())
 	}, false, true)
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(UpdateCheckFlagName, setting.(bool))
-		return UpdateCheckFlagEnabled(config.LoadConfig())
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.UpdateCheckFlagName, setting.(bool))
+		return updatecheck.UpdateCheckFlagEnabled(config.LoadConfig(), testFlagRegistry())
 	}, false, true)
 }
 
 func TestConfigSurfaceProof_BrowserPassthrough_ChangesInstanceManagerGate(t *testing.T) {
 	set := bkfFlagWriter(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set("browser-passthrough", setting.(bool))
-		return session.BrowserPassthroughEnabled(config.LoadConfig())
+		return display.BrowserPassthroughEnabled(config.LoadConfig())
 	}, false, true)
 }
 
 func TestConfigSurfaceProof_PiSupport_ChangesPiExtensionHook(t *testing.T) {
 	set := bkfFlagWriter(t)
-	h := &ApprovalHandler{}
-	assertConfigChangesBehavior(t, func(setting any) any {
+	h := &approvals.ApprovalHandler{}
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set(config.FeaturePiSupport, setting.(bool))
 		rec := httptest.NewRecorder()
 		h.HandlePiExtensionLoaded(rec, httptest.NewRequest(http.MethodPost, "/api/hooks/pi-extension-loaded", strings.NewReader("{}")))
@@ -93,10 +86,10 @@ func TestConfigSurfaceProof_PiSupport_ChangesPiExtensionHook(t *testing.T) {
 func TestConfigSurfaceProof_BlockApprovalOnCIFailure_ChangesResolveApproval(t *testing.T) {
 	set := bkfFlagWriter(t)
 	attempts := 0
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(blockApprovalOnCIFailureFlagName, setting.(bool))
-		store := NewApprovalStore("")
-		svc := NewApprovalService(store)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(flagsvc.BlockApprovalOnCIFailureFlagName, setting.(bool))
+		store := approvalkit.NewApprovalStore("")
+		svc := approvals.NewApprovalService(store)
 		svc.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: failingCIInstance("bkf-session")})
 		attempts++
 		id := "bkf-approval-" + strings.Repeat("x", attempts)
@@ -109,20 +102,20 @@ func TestConfigSurfaceProof_BlockApprovalOnCIFailure_ChangesResolveApproval(t *t
 func TestConfigSurfaceProof_WorkspacePeersNudge_ChangesPromptBlock(t *testing.T) {
 	set := bkfFlagWriter(t)
 	repoPath := t.TempDir()
-	initGitRepoWithCommit(t, repoPath)
-	storage := createTestStorage(t)
+	svctest.InitGitRepoWithCommit(t, repoPath)
+	storage := svctest.CreateTestStorage(t)
 	addTestPeer(t, storage, repoPath)
 
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(workspacePeersNudgeFlagName, setting.(bool))
-		return workspacePeersBlockFor(t.Context(), storage, repoPath) != ""
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.WorkspacePeersNudgeFlagName, setting.(bool))
+		return flagsvc.WorkspacePeersBlockFor(t.Context(), storage, repoPath) != ""
 	}, false, true)
 }
 
 func TestConfigSurfaceProof_GitHubGraphQLPRInfo_ChangesPRInfoDispatch(t *testing.T) {
 	set := bkfFlagWriter(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(githubGraphQLMigrationFlagName, setting.(bool))
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(flagsvc.GithubGraphQLMigrationFlagName, setting.(bool))
 		return github.GraphQLPRInfoEnabled()
 	}, false, true)
 }
@@ -148,9 +141,9 @@ func TestConfigSurfaceProof_GitHubPriorityAdmission_ChangesBackgroundAdmission(t
 		return err
 	}
 
-	assertConfigChangesBehavior(t, func(setting any) any {
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		github.ResetRateLimiterForTest(t)
-		set(githubPriorityAdmissionFlagName, setting.(bool))
+		set(flagsvc.GithubPriorityAdmissionFlagName, setting.(bool))
 		github.ResetPriorityAdmissionFlagCacheForTest()
 		require.NoError(t, do(github.OriginInteractive), "primes the limiter below headroom")
 		return do(github.OriginPRStatusPoller) == nil
@@ -159,7 +152,7 @@ func TestConfigSurfaceProof_GitHubPriorityAdmission_ChangesBackgroundAdmission(t
 
 func TestConfigSurfaceProof_UnfinishedMmapIndex_ChangesLoaderChoice(t *testing.T) {
 	set := bkfFlagWriter(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set("unfinished:mmap-index", setting.(bool))
 		return unfinished.MmapIndexEnabled()
 	}, false, true)
@@ -167,16 +160,36 @@ func TestConfigSurfaceProof_UnfinishedMmapIndex_ChangesLoaderChoice(t *testing.T
 
 func TestConfigSurfaceProof_WorktreeChangeDetection_ChangesWorktreeSetup(t *testing.T) {
 	set := bkfFlagWriter(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(worktreeChangeDetectionFlagName, setting.(bool))
-		return session.WorktreeChangeDetectionEnabled()
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(flagsvc.WorktreeChangeDetectionFlagName, setting.(bool))
+		return gitwt.WorktreeChangeDetectionEnabled()
 	}, false, true)
 }
 
 func TestConfigSurfaceProof_DriverPaneActivityGate_ChangesDriverGateSetting(t *testing.T) {
 	set := bkfFlagWriter(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(session.FeatureFlagDriverPaneActivityGate, setting.(bool))
-		return session.DriverPaneActivityGateSetting()
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(paneactivity.FeatureFlagDriverPaneActivityGate, setting.(bool))
+		return paneactivity.DriverPaneActivityGateSetting()
 	}, false, true)
+}
+
+// The ssh remote-kind flags are ConfigOnly: UpdateFeatureFlag refuses them, so the proof writes
+// config.json directly and observes the production registry the SessionService builds.
+func TestConfigSurfaceProof_SSHRemoteKindFlags_ChangeRegistryKindGate(t *testing.T) {
+	svctest.WithIsolatedStateDir(t)
+	reg := (&SessionService{}).RemoteRegistry()
+	for kind, flag := range map[remotespec.RemoteKind]string{
+		remotespec.KindCommand:   featureflags.SSHCommandRemotesFlagName,
+		remotespec.KindSSHConfig: featureflags.SSHConfigRemotesFlagName,
+	} {
+		svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+			require.NoError(t, config.UpdateConfig(func(c *config.Config) error {
+				c.ApplyFeatureFlag(flag, setting.(bool))
+				return nil
+			}))
+			_, err := reg.TransportForKind(kind, &config.RemoteConfig{Name: "p"})
+			return errors.Is(err, remoteregistry.ErrKindDisabled)
+		}, false, true)
+	}
 }

@@ -54,6 +54,8 @@ type Backend interface {
 	IsDirty(ctx context.Context, loc RepoLocation, intent Intent) (bool, error)
 	Status(ctx context.Context, loc RepoLocation, intent Intent) (StatusResult, error)
 	ListUntracked(ctx context.Context, loc RepoLocation) ([]RepoPath, error)
+	// ListSubmodules returns the paths of the gitlink (mode 160000) entries in the index.
+	ListSubmodules(ctx context.Context, loc RepoLocation) ([]RepoPath, error)
 	Diff(ctx context.Context, loc RepoLocation, spec DiffSpec) (string, error)
 	DiffNumstat(ctx context.Context, loc RepoLocation, spec DiffSpec) ([]NumstatRow, error)
 

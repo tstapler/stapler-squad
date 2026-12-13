@@ -18,11 +18,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 )
 
 // computeTestSlackInteractiveSignature independently reimplements Slack's v0
-// signing scheme (the same algorithm server/services/slack_signature.go's
+// signing scheme (the same algorithm server/services/notify/slack_signature.go's
 // verifySlackSignature checks, deliberately re-derived here rather than
 // exported from that unexported-by-design package function) so this
 // end-to-end test can build a validly-signed request without going through
@@ -34,7 +34,7 @@ func computeTestSlackInteractiveSignature(secret, timestamp, body string) string
 }
 
 // setSlackInteractiveTestConfig isolates config state to a fresh temp dir
-// (mirrors server/review_queue_manager_test.go's setTestSlackConfig) and
+// (mirrors server/reviewqueue/review_queue_manager_test.go's setTestSlackConfig) and
 // persists Slack.ApprovalEnabled so NewServerWithDeps' route-registration
 // gate (server.go, Story 2.1.3) reads the value this test intends.
 func setSlackInteractiveTestConfig(t *testing.T, approvalEnabled bool) {
@@ -61,7 +61,7 @@ func TestSlackInteractiveRoute_ResolvesApproval_When_ApprovalEnabledAndSignature
 	require.NoError(t, err)
 
 	approvalStore := deps.SessionService.GetApprovalStore()
-	require.NoError(t, approvalStore.Create(&services.PendingApproval{
+	require.NoError(t, approvalStore.Create(&approvalkit.PendingApproval{
 		ID:        "appr-int-1",
 		SessionID: "sess-int-1",
 		ToolName:  "Bash",
@@ -116,7 +116,7 @@ func TestSlackInteractiveRoute_Returns404_When_ApprovalDisabled(t *testing.T) {
 	require.NoError(t, err)
 
 	approvalStore := deps.SessionService.GetApprovalStore()
-	require.NoError(t, approvalStore.Create(&services.PendingApproval{
+	require.NoError(t, approvalStore.Create(&approvalkit.PendingApproval{
 		ID:        "appr-int-2",
 		SessionID: "sess-int-2",
 		ToolName:  "Bash",

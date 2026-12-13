@@ -7,7 +7,7 @@ import { useEffect, useRef } from "react";
  * exit animation, undo windows). Components never call setTimeout for toast
  * lifetimes: they register here so one place can pause, resume and cancel them.
  *
- * Pausing has two scopes, both preserving the remaining time:
+ * Pausing has two scopes, both preserving the remaining time (neither holds "exit"):
  *  - per toast id, by reason ("hover", "focus", "swipe"): the timer runs only
  *    while no reason is held;
  *  - global, by source ("tray-open"): holds every timer.
@@ -61,7 +61,8 @@ export function createToastTimerRegistry(): ToastTimerRegistry {
     }, entry.remaining);
   };
 
-  const sync = (entry: Entry) => (isHeld(entry.id) ? stop(entry) : start(entry));
+  // An exit is never held: the click that dismisses a toast also hovers and focuses it.
+  const sync = (entry: Entry) => (entry.kind !== "exit" && isHeld(entry.id) ? stop(entry) : start(entry));
   const syncId = (id: string) => entries.forEach((e) => e.id === id && sync(e));
 
   return {
