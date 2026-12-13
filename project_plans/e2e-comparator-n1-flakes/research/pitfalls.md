@@ -1,4 +1,4 @@
-> **Superseded.** This plans a comparator change that was dropped; the code does not contain it. See
+> **Superseded.** This analyzes a comparator change that was dropped; the code does not contain it. See
 > `project_plans/e2e-comparator-n1-flakes/requirements.md`.
 
 # Pitfalls

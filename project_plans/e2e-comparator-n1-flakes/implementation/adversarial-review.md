@@ -1,3 +1,6 @@
+> **Superseded.** This reviews a comparator design that was dropped; the code does not contain it. See
+> `project_plans/e2e-comparator-n1-flakes/requirements.md`.
+
 # Adversarial Review: e2e-comparator-n1-flakes
 
 **Date**: 2026-12-12
