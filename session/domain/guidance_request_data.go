@@ -97,6 +97,9 @@ type CreateGuidanceRequestInput struct {
 	// Zero means "use DefaultGuidanceRequestPendingCap" — see that constant's
 	// doc comment for why this is a parameter rather than a config read here.
 	Cap int
+	// AskerSessionUUID is the session waiting on the answer; only it may arm a
+	// guidance_answered wake. Ignored when Mirror is set.
+	AskerSessionUUID string
 
 	// Mirror is set only by CreateMirroredGuidanceRequest, from a request that
 	// passed NewGuidanceRequest; nil means a legacy agent_mcp create.

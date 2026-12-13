@@ -223,6 +223,9 @@ func upsertGuidanceRequest(ctx context.Context, tx *ent.Tx, in domain.CreateGuid
 	if in.ItemID != nil {
 		create = create.SetItemID(*in.ItemID)
 	}
+	if in.Mirror == nil && in.AskerSessionUUID != "" {
+		create = create.SetAskerSessionUUID(in.AskerSessionUUID)
+	}
 	if in.Mirror != nil {
 		if create, err = setMirrorFields(create, *in.Mirror); err != nil {
 			return uuid.Nil, err

@@ -92,6 +92,8 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 		QuestionText: questionText,
 		QuestionType: domain.QuestionTypeMultipleChoice,
 		Options:      mustJSONStrings(responses),
+
+		AskerSessionUUID: caller,
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrPendingCapExceeded) {

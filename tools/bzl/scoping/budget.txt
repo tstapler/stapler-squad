@@ -23,7 +23,7 @@ session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6
 session/analyticsstore files=1 loc=271 imports=5
 session/instancestore files=8 loc=1765 imports=11
-session/domain files=54 loc=6451 imports=0
+session/domain files=54 loc=6454 imports=0
 session/sessionpr files=6 loc=1900 imports=14
 session/backlogstore files=33 loc=6687 imports=21
 session/claudectl files=3 loc=1400 imports=9

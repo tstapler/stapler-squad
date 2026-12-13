@@ -419,3 +419,14 @@ func TestSchedule_should_ReturnUnavailable_When_PRSourceCannotServeTheTrigger(t 
 	require.NoError(t, cerr)
 	assert.Zero(t, live)
 }
+
+func TestSchedule_should_RefuseGuidanceAnswered_When_RequestHasNoAsker(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.guidance.open("gNone", "")
+
+	err := r.scheduleAs("session-a", domain.GuidanceAnsweredSpec{GuidanceRequestID: "gNone"})
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Contains(t, err.Error(), "is not yours")
+	r.requireNoRows("session-a")
+}
