@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -31,8 +32,28 @@ type remoteRunner interface {
 // workSSHRunner reaches a workspace with `work ssh <ws> -- <argv...>`.
 type workSSHRunner struct{ Workspace string }
 
+// tunnelArgv quotes each argument because `work ssh` joins them with spaces into one remote shell
+// command line.
 func (r workSSHRunner) tunnelArgv(argv []string) []string {
-	return append([]string{"work", "ssh", r.Workspace, "--"}, argv...)
+	out := []string{"work", "ssh", r.Workspace, "--"}
+	for _, a := range argv {
+		out = append(out, shellQuote(a))
+	}
+	return out
+}
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./~-]+$`)
+
+// shellQuote single-quotes a for a POSIX shell, keeping a leading "~/" unquoted so it still expands.
+func shellQuote(a string) string {
+	if shellSafe.MatchString(a) {
+		return a
+	}
+	prefix := ""
+	if rest, ok := strings.CutPrefix(a, "~/"); ok {
+		prefix, a = "~/", rest
+	}
+	return prefix + "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 }
 
 func (r workSSHRunner) Run(ctx context.Context, argv []string, stdin io.Reader) (string, error) {

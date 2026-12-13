@@ -131,3 +131,15 @@ func TestEnrollPeerPort_should_FlowIntoStartCmdAndPeerAddr_When_NotDefault(t *te
 		t.Fatal("enroll has no --peer-port flag")
 	}
 }
+
+// `work ssh <ws> -- argv...` joins argv with spaces into one remote shell command, so an argument
+// holding spaces (the `sh -c` script) must arrive pre-quoted or the remote shell splits it.
+func TestWorkSSHTunnelArgv_should_QuoteArgsForTheRemoteShell(t *testing.T) {
+	t.Parallel()
+	r := workSSHRunner{Workspace: "ws"}
+	got := r.tunnelArgv([]string{"sh", "-c", "mkdir -p ~/a && cat > ~/a/b", "~/.local/bin/x", "it's"})
+	want := []string{"work", "ssh", "ws", "--", "sh", "-c", "'mkdir -p ~/a && cat > ~/a/b'", "~/.local/bin/x", `'it'\''s'`}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("tunnelArgv = %q, want %q", got, want)
+	}
+}
