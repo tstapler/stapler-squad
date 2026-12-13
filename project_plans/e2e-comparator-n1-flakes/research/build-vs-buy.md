@@ -1,3 +1,6 @@
+> **Superseded.** This plans a comparator change that was dropped; the code does not contain it. See
+> `project_plans/e2e-comparator-n1-flakes/requirements.md`.
+
 # Build vs. buy: gating flaky e2e tests against a baseline
 
 Scope: how the Bun e2e gate should treat a flaky spec when N=1 (one Bun run per CI build).

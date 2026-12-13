@@ -1,3 +1,6 @@
+> **Superseded.** This plans a comparator change that was dropped; the code does not contain it. See
+> `project_plans/e2e-comparator-n1-flakes/requirements.md`.
+
 # Pitfalls
 
 Source: branch at `433fde193`; `build.yml` logs on `main` (read-only `gh`); probes of `compare`, `selectCandidates` and `mergeConfirmation` run with `bun` against both the branch and `origin/main` copies. No Playwright or servers were run. `bun test` on the two comparator test files: 56 pass, 0 fail.

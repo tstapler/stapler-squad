@@ -7,8 +7,8 @@ Complexity: 1
 
 ## Problem
 
-At one Bun run (CI), the comparator fails a baseline `pass` spec that fails or retries once, and a
-baseline `flaky` spec that fails once (1/1 >= 2/3). Non-deterministic failures therefore turn builds red.
+At one Bun run (CI), the comparator fails a baseline `pass` or `flaky` spec whose last attempt fails
+(1/1 >= 2/3). A baseline `pass` spec that fails and then passes on retry only warns. Non-deterministic failures therefore turn builds red.
 
 ## Acceptance criteria (0-based, as tracked)
 
@@ -37,7 +37,7 @@ baseline `flaky` spec that fails once (1/1 >= 2/3). Non-deterministic failures t
 
 Red specs that the issue does not list.
 
-## Owner decision: criterion 0 (recorded 2026-12-12, no owner present)
+## Decision on criterion 0 (made by an agent 2026-12-12, no owner present; not owner-approved)
 
 The owner asked that this be recorded and decided on the evidence rather than asked again.
 
@@ -50,6 +50,10 @@ The owner asked that this be recorded and decided on the evidence rather than as
 To reverse the choice, restore `scripts/e2e-*.ts` and their tests from commit `e349b3c81`.
 
 ## Each criterion against the rerun (`origin/main` scripts)
+
+The rerun covers only hard failures or tests with no result, at most 40, and only those it reaches. A
+test with attempts `passed,failed` gates and is not rerun. Rows 1, 2 and 4 have since passed first time
+in CI runs 49077241788, 49080958744 and 49085211371.
 
 `selectCandidates` picks each `fail` finding that hard-failed or has no result. `mergeConfirmation`
 swaps in the rerun results and keeps the original failure for a test it did not rerun. `compare()` then

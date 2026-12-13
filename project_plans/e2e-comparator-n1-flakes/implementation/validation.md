@@ -62,6 +62,8 @@ grep -cE 'FL1[bc]' tests/e2e/baseline/e2e-baseline-compare.test.ts
 
 ## Status at design time
 
+Superseded for A: runs 49077241788, 49080958744 and 49085211371 passed criteria 1, 2 and 4.
+
 - C1 printed `0`; C2 printed `fail` twice.
 - FL1 and M1 passed under `bun test` on a scratch export of `origin/main`. The Jest commands have not been run
   against the restored tree.
