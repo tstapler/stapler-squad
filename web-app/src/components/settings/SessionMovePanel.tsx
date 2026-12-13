@@ -126,10 +126,10 @@ export function SessionMovePanel() {
         Interrupt a busy session and cancel its pending approvals
       </label>
       <div className={styles.addRow}>
-        <button className={styles.actionButton} disabled={busy || !ready} onClick={check} data-testid="session-move-check">
+        <button className={styles.actionButton} disabled={busy || !ready} onClick={check} data-testid="session-move-check">{/* analytics-exempt */}
           Check
         </button>
-        <button className={styles.actionButton} disabled={busy || !ready} onClick={start} data-testid="session-move-start">
+        <button className={styles.actionButton} disabled={busy || !ready} onClick={start} data-testid="session-move-start">{/* analytics-exempt */}
           Move
         </button>
       </div>
@@ -154,7 +154,7 @@ export function SessionMovePanel() {
                 {m.sessionUuid} ({m.role}) &rarr; {m.peerHostId}: {m.phase}
                 {m.transcriptMode ? `, conversation ${m.transcriptMode}` : ""}
               </span>
-              <button className={styles.removeButton} onClick={() => cancel(m.moveId)} aria-label={`Cancel move ${m.moveId}`}>
+              <button className={styles.removeButton} onClick={() => cancel(m.moveId)} aria-label={`Cancel move ${m.moveId}`}>{/* analytics-exempt */}
                 Cancel
               </button>
             </li>
