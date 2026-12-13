@@ -868,3 +868,52 @@ func TestReconcilePRPending_should_NotCloseAsSuperseded_When_LegacyRowCountIsSta
 	require.NoError(t, err)
 	assert.Equal(t, string(domain.BacklogStatusPRPending), fetched.Status)
 }
+
+// With the session row gone, the ItemSession's own branch name is the only one
+// left; without it, main's commits must not count as this session's.
+func TestMostRecentWorkCommitShippedToMain_should_RequireOwnCommit_When_WorktreeRowMissing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		branchName  string
+		ownCommit   bool
+		wantShipped bool
+	}{
+		"branch kept, own commit landed": {branchName: ffBranch, ownCommit: true, wantShipped: true},
+		"branch kept, only main's":       {branchName: ffBranch},
+		"no branch name, only main's":    {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+			ctx := context.Background()
+			repoPath, baseSHA := setupBounceMainRepo(t)
+			runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+			if !tc.ownCommit {
+				runGitTestCmd(t, repoPath, "checkout", "main")
+			}
+			tip := commitFile(t, repoPath, "fix.txt", "the fix")
+			runGitTestCmd(t, repoPath, "checkout", "main")
+			runGitTestCmd(t, repoPath, "merge", ffBranch)
+			runGitTestCmd(t, repoPath, "checkout", ffBranch)
+			runGitTestCmd(t, repoPath, "merge", "main")
+			item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
+				Title: "session row deleted", Status: string(domain.BacklogStatusInProgress), RepoPath: repoPath,
+			})
+			require.NoError(t, err)
+			workIS, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
+				ItemID: item.ID, SessionUUID: "deleted-session", SessionRole: instance.SessionRoleWork, BranchName: tc.branchName,
+			})
+			require.NoError(t, err)
+			require.NoError(t, storage.SetItemSessionBaseCommit(ctx, workIS.ID, baseSHA))
+			require.NoError(t, storage.UpdateItemSessionGitActivity(ctx, workIS.ID, tip, "", time.Now(), 1))
+			listener := NewBacklogLifecycleListener(storage)
+
+			work := lastWorkSummary(t, storage, item.ID)
+
+			authored := listener.authoredWorkAt(ctx, repoPath, item.ID, []backlogdto.ItemSessionSummary{work}, &work, tip)
+
+			assert.Equal(t, tc.wantShipped, authored)
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package backlog
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1632,10 +1633,8 @@ func (l *BacklogLifecycleListener) authoredWorkAt(ctx context.Context, repoPath,
 }
 
 // authoredWork reports whether a work session of the current attempt (since the
-// item was last done) produced a commit on latest's branch leading to sha: a
-// rework session's base is its predecessor's tip. Stored counts can be stale, so
-// the branch is always re-checked; a latest row with no base is judged from its
-// worktree's base.
+// item was last done) produced a commit on latest's branch leading to sha (a
+// rework base is its predecessor's tip). Stored counts are not trusted.
 func (l *BacklogLifecycleListener) authoredWork(ctx context.Context, repoPath, itemID string, sessions []backlogdto.ItemSessionSummary, latest *backlogdto.ItemSessionSummary, sha string) (bool, error) {
 	wt, err := l.storage.GetWorktreeDataBySessionUUID(ctx, latest.SessionUUID)
 	if err != nil {
@@ -1644,6 +1643,10 @@ func (l *BacklogLifecycleListener) authoredWork(ctx context.Context, repoPath, i
 	doneAt, _, err := l.storage.Repo.GetMostRecentStatusEventAt(ctx, itemID, domain.BacklogStatusDone)
 	if err != nil {
 		return false, err
+	}
+	branch := cmp.Or(wt.BranchName, latest.BranchName) // the worktree row goes with its session
+	if branch == "" {                                  // counting with no branch would include everyone's commits
+		return false, nil
 	}
 	defaultBranch := git.ResolveDefaultBranchName(repoPath)
 	var countErr error
@@ -1655,7 +1658,7 @@ func (l *BacklogLifecycleListener) authoredWork(ctx context.Context, repoPath, i
 		if sessions[i].Role != instance.SessionRoleWork || base == "" || (!isLatest && sessions[i].CreatedAt.Before(doneAt)) {
 			continue
 		}
-		n, err := git.CountAuthoredCommits(ctx, repoPath, wt.BranchName, defaultBranch, base, sha)
+		n, err := git.CountAuthoredCommits(ctx, repoPath, branch, defaultBranch, base, sha)
 		if n > 0 {
 			return true, nil
 		}
