@@ -37,6 +37,24 @@ At one Bun run (CI), the comparator fails a baseline `pass` or `flaky` spec whos
 
 Red specs that the issue does not list.
 
+## Current state (2026-12-13, supersedes "not owner-approved" below)
+
+A work session recorded the owner's answer in session chat at 2026-12-13T10:19Z: leave the comparator
+unchanged and waive criteria 0, 3, 5 and 6; criterion 7 is checked after merge. The backlog checklist
+does not show it: `request_owner_action` returns `PERMISSION_DENIED`, again in this session.
+
+| # | Recorded as | Why |
+|---|---|---|
+| 0, 6 | fail | Declined by that decision, not impossible |
+| 1, 2, 4 | pass | CI runs 49077241788, 49080958744, 49085211371 |
+| 3 | fail | A passing test listed in `bun-expected-diff.json` fails the gate, and the comparator is unchanged |
+| 5 | fail | Baseline class is `fail`, not `flaky` |
+| 7 | not_met | Needs main runs after merge |
+
+Also open: PR [#2041](https://github.com/tstapler/stapler-squad/pull/2041)'s Bazel `e2e` check fails 4
+ghostty tests in `terminal-selection-popover.spec.ts`. They also fail on `main` (runs 49077247719,
+49071362072), so the spec is in scope here only to make that check pass.
+
 ## Decision on criterion 0 (made by an agent 2026-12-12, no owner present; not owner-approved)
 
 The owner asked that this be recorded and decided on the evidence rather than asked again.
