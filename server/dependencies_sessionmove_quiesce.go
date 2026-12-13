@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
 	"github.com/tstapler/stapler-squad/session/movegit"
@@ -28,6 +29,11 @@ type moveCommitter interface {
 
 var _ moveCommitter = (*movegit.Git)(nil)
 
+const (
+	paneExitTimeout      = 5 * time.Second
+	paneExitPollInterval = 100 * time.Millisecond
+)
+
 // liveMoveQuiescer implements moveQuiescer: stop the pane, prove it dead, commit the work.
 type liveMoveQuiescer struct {
 	Pane      movePane
@@ -52,12 +58,8 @@ func (q liveMoveQuiescer) Quiesce(ctx context.Context, uuid movespec.SessionUUID
 	if err := q.Pane.Stop(ctx, uuid); err != nil {
 		return sessionmove.QuiesceResult{}, fmt.Errorf("stop pane: %w", err)
 	}
-	alive, err := q.Pane.Alive(ctx, uuid)
-	if err != nil {
-		return sessionmove.QuiesceResult{}, fmt.Errorf("verify pane dead: %w", err)
-	}
-	if alive {
-		return sessionmove.QuiesceResult{}, sessionmove.ErrPaneAlive
+	if err := q.awaitPaneDead(ctx, uuid); err != nil {
+		return sessionmove.QuiesceResult{}, err
 	}
 	res, err := q.Committer.CommitDirty(ctx, movegit.CommitInput{
 		Dir: dir, Message: "stapler-squad: session move quiesce commit", AllowSecrets: q.allow(uuid),
@@ -66,6 +68,31 @@ func (q liveMoveQuiescer) Quiesce(ctx context.Context, uuid movespec.SessionUUID
 		return sessionmove.QuiesceResult{}, fmt.Errorf("quiesce commit: %w", err)
 	}
 	return sessionmove.QuiesceResult{TipSHA: string(res.Tip), TranscriptPath: q.Transcript(uuid), PaneDeadVerified: true}, nil
+}
+
+// awaitPaneDead polls until the pane process is gone: Stop returns before the process has exited
+// (observed ~216 ms live), so a single immediate check always aborted the move.
+func (q liveMoveQuiescer) awaitPaneDead(ctx context.Context, uuid movespec.SessionUUID) error {
+	deadline := time.NewTimer(paneExitTimeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(paneExitPollInterval)
+	defer tick.Stop()
+	for {
+		alive, err := q.Pane.Alive(ctx, uuid)
+		if err != nil {
+			return fmt.Errorf("verify pane dead: %w", err)
+		}
+		if !alive {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return sessionmove.ErrPaneAlive
+		case <-tick.C:
+		}
+	}
 }
 
 func (q liveMoveQuiescer) allow(uuid movespec.SessionUUID) bool {

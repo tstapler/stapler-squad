@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +17,7 @@ import (
 type fakePane struct {
 	calls      []string
 	alive      bool
+	aliveFor   int // Alive reports true this many more times before reporting dead
 	stopErr    error
 	restartErr error
 }
@@ -33,6 +36,10 @@ func (p *fakePane) Restart(context.Context, movespec.SessionUUID) error {
 }
 func (p *fakePane) Alive(context.Context, movespec.SessionUUID) (bool, error) {
 	p.calls = append(p.calls, "alive")
+	if p.aliveFor > 0 {
+		p.aliveFor--
+		return true, nil
+	}
 	return p.alive, nil
 }
 func (p *fakePane) Busy(movespec.SessionUUID) (bool, []string) { return true, []string{"a"} }
@@ -119,4 +126,42 @@ func TestLiveMoveQuiescer_should_RestartPane_When_Resumed(t *testing.T) {
 	p := &fakePane{}
 	require.NoError(t, newQuiescer(p, &fakeCommitter{}).Resume(context.Background(), "u"))
 	assert.Equal(t, []string{"restart"}, p.calls)
+}
+
+func TestLiveMoveQuiescer_should_WaitForPaneExit_When_PaneDiesLate(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p, c := &fakePane{aliveFor: 3}, &fakeCommitter{res: movegit.CommitResult{Tip: "tip1"}}
+		start := time.Now()
+		res, err := newQuiescer(p, c).Quiesce(context.Background(), "u", false)
+		require.NoError(t, err)
+		assert.True(t, res.PaneDeadVerified)
+		assert.True(t, c.invoked)
+		assert.Equal(t, 4, len(p.calls)-1, "three alive polls then one dead")
+		assert.Less(t, time.Since(start), paneExitTimeout)
+	})
+}
+
+func TestLiveMoveQuiescer_should_ReturnPaneAliveAfterTimeout_When_PaneNeverDies(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p, c := &fakePane{alive: true}, &fakeCommitter{}
+		start := time.Now()
+		_, err := newQuiescer(p, c).Quiesce(context.Background(), "u", false)
+		assert.ErrorIs(t, err, sessionmove.ErrPaneAlive)
+		assert.False(t, c.invoked)
+		assert.GreaterOrEqual(t, time.Since(start), paneExitTimeout)
+	})
+}
+
+func TestLiveMoveQuiescer_should_StopPolling_When_ContextCancelled(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p, c := &fakePane{alive: true}, &fakeCommitter{}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, err := newQuiescer(p, c).Quiesce(ctx, "u", false)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.False(t, c.invoked)
+	})
 }
