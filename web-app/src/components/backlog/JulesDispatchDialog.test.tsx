@@ -7,6 +7,7 @@
 
 import React, { useRef, useState } from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { JulesDispatchDialog } from "./JulesDispatchDialog";
 import type { AcCriterion } from "@/lib/hooks/useBacklogService";
 
@@ -40,7 +41,9 @@ const REPO_PATH = "/home/tstapler/code/github.com/tstapler/stapler-squad";
 function Harness({
   initialBranch = "backlog/fix-flaky-poller-test",
   egressAcknowledged = false,
+  needsBranchCreation = false,
 }: {
+  needsBranchCreation?: boolean;
   initialBranch?: string;
   egressAcknowledged?: boolean;
 }) {
@@ -65,6 +68,7 @@ function Harness({
           acCriteria={AC_CRITERIA}
           repoPath={REPO_PATH}
           initialBranch={initialBranch}
+          needsBranchCreation={needsBranchCreation}
           egressAcknowledged={egressAcknowledged}
           onClose={() => setOpen(false)}
           triggerRef={triggerRef}
@@ -74,7 +78,9 @@ function Harness({
   );
 }
 
-async function openDialog(props: { initialBranch?: string; egressAcknowledged?: boolean } = {}) {
+async function openDialog(
+  props: { initialBranch?: string; egressAcknowledged?: boolean; needsBranchCreation?: boolean } = {},
+) {
   render(<Harness {...props} />);
   fireEvent.click(screen.getByTestId("dispatch-opener"));
   await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
@@ -183,6 +189,7 @@ describe("JulesDispatchDialog", () => {
       expect(dispatchToJules).toHaveBeenCalledWith({
         itemId: "item-42",
         branch: "backlog/fix-flaky-poller-test",
+        createBranchIfMissing: false,
         prompt: "Fix the flaky poller",
       })
     );
@@ -272,5 +279,35 @@ describe("JulesDispatchDialog", () => {
     expect(dispatchToJules).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("explains the new branch, sends the renamed one with createBranchIfMissing, and confirms what was created", async () => {
+    dispatchToJules.mockResolvedValue({ createdBranch: "jules/renamed" });
+    await openDialog({ initialBranch: "jules/item-1", needsBranchCreation: true, egressAcknowledged: true });
+
+    expect(screen.getByTestId("jules-dispatch-new-branch")).toHaveTextContent("default branch");
+    expect(screen.getByTestId("jules-dispatch-branch")).toHaveValue("jules/item-1");
+    fireEvent.change(screen.getByTestId("jules-dispatch-branch"), { target: { value: "jules/renamed" } });
+    fireEvent.click(screen.getByTestId("jules-dispatch-submit"));
+
+    expect(await screen.findByTestId("jules-dispatch-success")).toHaveTextContent(
+      "Branch jules/renamed was created and Jules is now running.",
+    );
+    expect(dispatchToJules).toHaveBeenCalledWith(
+      expect.objectContaining({ branch: "jules/renamed", createBranchIfMissing: true }),
+    );
+    fireEvent.click(screen.getByTestId("jules-dispatch-done"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows the server's write-access message when branch creation is refused", async () => {
+    const message =
+      "Jules branch creation requires write access to the repository. Check your GitHub token's permissions.";
+    dispatchToJules.mockRejectedValue(new ConnectError(message, Code.PermissionDenied));
+    await openDialog({ needsBranchCreation: true, egressAcknowledged: true });
+
+    fireEvent.click(screen.getByTestId("jules-dispatch-submit"));
+
+    expect(await screen.findByTestId("jules-dispatch-error")).toHaveTextContent(message);
   });
 });

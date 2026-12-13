@@ -1,7 +1,7 @@
 # Dispatch Work to Google Jules
 
 Google Jules is Google's cloud coding agent. stapler-squad can dispatch a
-backlog item's already-pushed branch to Jules, poll its status, and let the
+backlog item to Jules, poll its status, and let the
 PR it opens converge through the normal backlog PR-review path — an
 alternative to spawning a local tmux/Claude Code session for items you'd
 rather run on Google's infrastructure.
@@ -13,8 +13,10 @@ rather run on Google's infrastructure.
    automatable via the API — Jules only lists sources it already knows
    about (`ListSources`), it has no create endpoint. Do this once per repo,
    before the first dispatch.
-2. **Push the branch first.** Jules clones from GitHub, not from your local
-   worktree — dispatching a branch that only exists locally fails.
+2. **Branches.** Jules clones from GitHub, not from your local worktree, so an
+   existing local branch must be pushed first. An item with no branch needs
+   none: the dialog suggests `jules/<id>` and creates it from the default
+   branch. That needs a GitHub token with write access to the repo's contents.
 3. **Add your Jules API key** in Settings → Jules (`JulesSettings`). The key
    is stored in the OS keychain, never in `config.json`.
 4. **Enable the feature** (same settings panel) and, the first time you
@@ -24,7 +26,9 @@ rather run on Google's infrastructure.
 
 ## Dispatching an item
 
-1. Open a `ready` backlog item's detail page. If Jules is disabled, or the
+1. Open a backlog item that is `in_progress`, or `ready` with its plan
+   approved (or planning skipped). Other items are refused when you press
+   **Dispatch**, before anything is created. If Jules is disabled, or the
    item isn't eligible, the `Dispatch to Jules` button isn't shown at all
    (`[data-testid="dispatch-to-jules"]`); a disabled-with-reason state shows
    `[data-testid="dispatch-to-jules-reason"]` instead.

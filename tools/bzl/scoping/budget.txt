@@ -81,7 +81,7 @@ server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
 server/services/wsconn files=23 loc=9817 imports=33
-server/services/backlogsvc files=20 loc=9928 imports=53
+server/services/backlogsvc files=20 loc=10259 imports=53
 server/services/backlogsvc/epicflow files=4 loc=560 imports=7
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=5 loc=1040 imports=11
@@ -167,7 +167,7 @@ server/services/sessiondefaults files=2 loc=975 imports=5
 server/services/claudeconfig files=1 loc=132 imports=2
 server/services/workspacedb files=3 loc=518 imports=6
 server/services/capacity files=2 loc=943 imports=11
-server/services/julesrpc files=3 loc=894 imports=10
+server/services/julesrpc files=3 loc=995 imports=10
 server/services/updatecheck files=1 loc=157 imports=5
 server/services/fileops files=14 loc=2813 imports=8
 server/services/pathcomplete files=1 loc=323 imports=4

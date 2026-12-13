@@ -12,6 +12,13 @@ export interface JulesDispatchGate {
   reason: string | null;
   /** The branch JulesDispatchDialog should open pre-filled with. */
   branch: string;
+  /** Set when no session has a branch, so dispatching creates `branch`. */
+  needsBranchCreation?: boolean;
+}
+
+/** Must match jules.SuggestBranchName (jules/branch_slug.go). */
+export function suggestBranchName(itemId: string): string {
+  return `jules/${itemId.replace(/^bl_/, "").slice(0, 12)}`;
 }
 
 /** The subset of GetJulesConfig's response resolveJulesDispatchGate needs. */
@@ -31,14 +38,16 @@ export interface JulesConfigForGate {
  * Precedence order from ux.md §3.1 — only the first matching condition
  * applies, so e.g. "no key" and "no branch" both being true always reads as
  * "no key" alone, never both at once: feature off (hidden) -> no key ->
- * Jules session already open -> no known branch -> enabled. `branch` is the
+ * Jules session already open -> enabled. `branch` is the
  * newest non-empty worktreeBranch across the item's sessions, the same
  * value SessionsSection's per-row branch badge reads (§4.1) — sessions is
- * in creation order, so `.at(-1)` on the filtered list is the newest.
+ * in creation order, so `.at(-1)` on the filtered list is the newest. With no
+ * such branch, `branch` is a suggested new one.
  */
 export function resolveJulesDispatchGate(
   julesConfig: JulesConfigForGate | null,
   sessions: LinkedSession[],
+  itemId: string,
 ): JulesDispatchGate | undefined {
   if (!julesConfig || !julesConfig.enabled) return { hidden: true, disabled: true, reason: null, branch: "" };
 
@@ -64,12 +73,7 @@ export function resolveJulesDispatchGate(
   }
 
   if (!branch) {
-    return {
-      hidden: false,
-      disabled: true,
-      reason: "This item has no branch yet — spawn a local session (or push a branch) before dispatching to Jules.",
-      branch,
-    };
+    return { hidden: false, disabled: false, reason: null, branch: suggestBranchName(itemId), needsBranchCreation: true };
   }
 
   return { hidden: false, disabled: false, reason: null, branch };

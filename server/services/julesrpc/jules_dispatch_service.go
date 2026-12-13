@@ -73,6 +73,8 @@ type JulesSessionCreator interface {
 type julesTransitionGuard interface {
 	TransitionWithGuard(ctx context.Context, item *backlogdto.BacklogItemData, to domain.BacklogStatus, precondition *backlogdto.BacklogItemPrecondition, triggeredBy string, hasUnresolvedBlockers bool) (*backlogdto.BacklogItemData, error)
 	HasUnresolvedBlockers(ctx context.Context, itemID string) (bool, error)
+	// CheckStartable reports, without writing, why item cannot be in_progress.
+	CheckStartable(ctx context.Context, item *backlogdto.BacklogItemData) error
 }
 
 // julesUsageRecorder is the narrow slice of *JulesUsageCounter
@@ -86,6 +88,27 @@ type julesUsageRecorder interface {
 	IncAPIError()
 }
 
+// ErrJulesItemNotStartable rejects an item that could not move to in_progress
+// after the billed session was created.
+var ErrJulesItemNotStartable = errors.New("jules: this item cannot be dispatched yet")
+
+// ErrJulesBranchWriteDenied carries the message shown verbatim in the UI.
+var ErrJulesBranchWriteDenied = errors.New("Jules branch creation requires write access to the repository. Check your GitHub token's permissions.") //nolint:staticcheck // user-facing sentence
+
+// branchCreateTimeout bounds the GitHub calls made under julesSpendGuardMu.
+const branchCreateTimeout = 20 * time.Second
+
+// JulesBranchCreator creates a branch from the repository's default branch.
+// created is false when the branch already exists.
+type JulesBranchCreator func(ctx context.Context, ref githubpkg.RepoRef, branch string) (created bool, err error)
+
+// JulesDispatchResult is what a successful dispatch made.
+type JulesDispatchResult struct {
+	SessionName jules.JulesSessionName
+	// CreatedBranch is empty unless this dispatch created the branch.
+	CreatedBranch jules.GitHubBranchRef
+}
+
 // JulesDispatchRequest is the dispatch input: ItemID, Branch, Prompt.
 // Validated once at construction (NewJulesDispatchRequest) — parse, don't
 // validate. Deliberately carries no EgressAcknowledged field (pre-mortem
@@ -96,6 +119,8 @@ type JulesDispatchRequest struct {
 	ItemID string
 	Branch jules.GitHubBranchRef
 	Prompt string
+	// CreateBranchIfMissing creates Branch on GitHub before dispatching.
+	CreateBranchIfMissing bool
 }
 
 // NewJulesDispatchRequest validates branch and prompt at construction time
@@ -119,7 +144,7 @@ func NewJulesDispatchRequest(itemID, branch, prompt string) (JulesDispatchReques
 // depend on. Deliberately not a widening of SessionCreator (ADR-001): a
 // Jules dispatch has no tmux ProcessManager and no *session.Instance.
 type JulesDispatcher interface {
-	DispatchToJules(ctx context.Context, item *backlogdto.BacklogItemData, req JulesDispatchRequest) (jules.JulesSessionName, error)
+	DispatchToJules(ctx context.Context, item *backlogdto.BacklogItemData, req JulesDispatchRequest) (JulesDispatchResult, error)
 }
 
 // JulesDispatchService is the JulesDispatcher implementation: guards
@@ -146,8 +171,9 @@ type JulesDispatchService struct {
 	// RevokeEgressConsent (which each call config.LoadConfig() fresh, mutate,
 	// and save) without a server restart. Mirrors the QuotaConfig accessor in
 	// server/dependencies.go (BuildRuntimeDeps' quotaGate construction).
-	cfgFn func() *config.Config
-	usage julesUsageRecorder
+	cfgFn        func() *config.Config
+	usage        julesUsageRecorder
+	createBranch JulesBranchCreator
 
 	// itemLocks holds one *sync.Mutex per item ID, lazily created on first
 	// use — the in-process double-click guard (Task 2.2.1a). A per-item
@@ -172,7 +198,13 @@ func NewJulesDispatchService(storage *session.Storage, transitionGuard julesTran
 		client:          client,
 		sources:         sources,
 		cfgFn:           cfgFn,
+		createBranch:    githubpkg.CreateBranchFromDefault,
 	}
+}
+
+// SetBranchCreator replaces the GitHub branch creator, for tests.
+func (s *JulesDispatchService) SetBranchCreator(c JulesBranchCreator) {
+	s.createBranch = c
 }
 
 // itemMutex returns (creating if necessary) the per-item mutex backing the
@@ -216,16 +248,17 @@ func (s *JulesDispatchService) logDispatchRejected(itemID, reason string) {
 }
 
 // DispatchToJules implements the reserve -> create -> confirm sequence
-// (Task 2.2.1b). Each guard returns immediately on failure; none of it
-// reaches client.CreateSession (the only billed call) unless every guard
-// before it passed.
-func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlogdto.BacklogItemData, req JulesDispatchRequest) (jules.JulesSessionName, error) {
+// (Task 2.2.1b). Each guard returns immediately on failure; nothing is written
+// to GitHub and client.CreateSession (the only billed call) is not reached
+// unless every guard before it passed.
+func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlogdto.BacklogItemData, req JulesDispatchRequest) (JulesDispatchResult, error) {
+	var none JulesDispatchResult
 	// 1. In-process mutex guard (double-click). Released via defer once the
 	// whole sequence below finishes — see the type's itemLocks doc comment.
 	mu := s.itemMutex(item.ID)
 	if !mu.TryLock() {
 		s.logDispatchRejected(item.ID, "in_flight")
-		return "", fmt.Errorf("jules: dispatch already in flight for item %s: %w", item.ID, ErrJulesDispatchInFlight)
+		return none, fmt.Errorf("jules: dispatch already in flight for item %s: %w", item.ID, ErrJulesDispatchInFlight)
 	}
 	defer mu.Unlock()
 
@@ -252,12 +285,12 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 	// count below, rather than querying ListOpenJulesItemSessions twice.
 	openSessions, err := s.storage.ListOpenJulesItemSessions(ctx)
 	if err != nil {
-		return "", fmt.Errorf("jules: listing open sessions: %w", err)
+		return none, fmt.Errorf("jules: listing open sessions: %w", err)
 	}
 	for _, open := range openSessions {
 		if open.ItemID == item.ID {
 			s.logDispatchRejected(item.ID, "in_flight")
-			return "", fmt.Errorf("jules: item %s already has an open dispatch: %w", item.ID, ErrJulesDispatchInFlight)
+			return none, fmt.Errorf("jules: item %s already has an open dispatch: %w", item.ID, ErrJulesDispatchInFlight)
 		}
 	}
 
@@ -268,7 +301,7 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 			reason = "not_configured"
 		}
 		s.logDispatchRejected(item.ID, reason)
-		return "", err
+		return none, err
 	}
 
 	// 4. Spend guards — concurrency ceiling + daily cap, enforced before any
@@ -279,7 +312,7 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 			reason = "daily_cap"
 		}
 		s.logDispatchRejected(item.ID, reason)
-		return "", err
+		return none, err
 	}
 
 	// 5. Blocker gate (Gap 2) — the exact same storage.UnresolvedBlockerItemIDs-
@@ -287,22 +320,38 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 	// run before any reservation is written or any billed call is made.
 	hasBlockers, err := s.transitionGuard.HasUnresolvedBlockers(ctx, item.ID)
 	if err != nil {
-		return "", fmt.Errorf("jules: checking blockers for item %s: %w", item.ID, err)
+		return none, fmt.Errorf("jules: checking blockers for item %s: %w", item.ID, err)
 	}
 	if hasBlockers {
 		s.logDispatchRejected(item.ID, "unresolved_blockers")
-		return "", fmt.Errorf("jules: item %s has unresolved blockers: %w", item.ID, domain.ErrUnresolvedBlockers)
+		return none, fmt.Errorf("jules: item %s has unresolved blockers: %w", item.ID, domain.ErrUnresolvedBlockers)
 	}
 
 	// 6. Resolve owner/repo -> JulesSourceName, reserve, create, confirm.
 	ref, err := resolveJulesOwnerRepo(item.RepoPath)
 	if err != nil {
-		return "", fmt.Errorf("jules: %w", err)
+		return none, fmt.Errorf("jules: %w", err)
 	}
 	sourceName, err := s.sources.Resolve(ctx, ref.Owner(), ref.Repo())
 	if err != nil {
 		s.logDispatchRejected(item.ID, "source_not_registered")
-		return "", err
+		return none, err
+	}
+
+	// Checked before any GitHub write or billed call: the transition below is
+	// the last step, so failing there would leave a running session behind.
+	if err := s.transitionGuard.CheckStartable(ctx, item); err != nil {
+		s.logDispatchRejected(item.ID, "not_startable")
+		return none, fmt.Errorf("%w: %w", ErrJulesItemNotStartable, err)
+	}
+
+	var createdBranch jules.GitHubBranchRef
+	if req.CreateBranchIfMissing {
+		createdBranch, err = s.ensureBranch(ctx, ref, req.Branch)
+		if err != nil {
+			s.logDispatchRejected(item.ID, "branch_create_failed")
+			return none, err
+		}
 	}
 
 	log.Info("jules dispatch requested", "item_id", item.ID, "repo", ref.String(), "branch", string(req.Branch), "source_name", string(sourceName))
@@ -314,7 +363,7 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 		SessionRole: instance.SessionRoleJulesWork,
 	})
 	if err != nil {
-		return "", fmt.Errorf("jules: creating item session reservation: %w", err)
+		return none, fmt.Errorf("jules: creating item session reservation: %w", err)
 	}
 
 	// The reservation row above is now durably visible to the next
@@ -331,28 +380,51 @@ func (s *JulesDispatchService) DispatchToJules(ctx context.Context, item *backlo
 	if createErr != nil {
 		s.endFailedReservation(ctx, reservation.ID, item.ID, createErr)
 		s.recordAPIFailure(createErr)
-		return "", fmt.Errorf("jules: creating session: %w", createErr)
+		return none, fmt.Errorf("jules: creating session: %w", createErr)
 	}
 
 	sessionUUID := domain.JulesSessionUUIDPrefix + string(julesSession.Name)
 	if err := s.storage.UpdateItemSessionSessionUUID(ctx, reservation.ID, sessionUUID); err != nil {
-		return "", fmt.Errorf("jules: recording session name: %w", err)
+		return none, fmt.Errorf("jules: recording session name: %w", err)
 	}
 
 	log.Info("jules session created", "item_id", item.ID, "jules_session", string(julesSession.Name), "item_session_id", reservation.ID)
 
-	precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusReady)}
-	// hasBlockers is guaranteed false here — step 5 already returned early
-	// otherwise — so this call site can never drift back out of sync with
-	// the real check above if the guard sequence is ever reordered.
-	if _, err := s.transitionGuard.TransitionWithGuard(ctx, item, domain.BacklogStatusInProgress, precondition, instance.TriggeredByUser, hasBlockers); err != nil {
-		return "", fmt.Errorf("jules: transitioning item %s to in_progress: %w", item.ID, err)
+	// An in_progress item (a re-dispatch after local work) is already where
+	// the transition would put it.
+	if item.Status != string(domain.BacklogStatusInProgress) {
+		precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusReady)}
+		// hasBlockers is guaranteed false here — step 5 already returned early
+		// otherwise — so this call site can never drift back out of sync with
+		// the real check above if the guard sequence is ever reordered.
+		if _, err := s.transitionGuard.TransitionWithGuard(ctx, item, domain.BacklogStatusInProgress, precondition, instance.TriggeredByUser, hasBlockers); err != nil {
+			return none, fmt.Errorf("jules: transitioning item %s to in_progress: %w", item.ID, err)
+		}
 	}
 
 	if s.usage != nil {
 		s.usage.IncSessionDispatched()
 	}
-	return julesSession.Name, nil
+	return JulesDispatchResult{SessionName: julesSession.Name, CreatedBranch: createdBranch}, nil
+}
+
+// ensureBranch creates branch on GitHub and returns it, or "" if it was
+// already there.
+func (s *JulesDispatchService) ensureBranch(ctx context.Context, ref githubpkg.RepoRef, branch jules.GitHubBranchRef) (jules.GitHubBranchRef, error) {
+	ctx, cancel := context.WithTimeout(ctx, branchCreateTimeout)
+	defer cancel()
+	created, err := s.createBranch(ctx, ref, string(branch))
+	if errors.Is(err, githubpkg.ErrRefWriteDenied) {
+		log.Warn("jules: branch creation denied", "repo", ref.String(), "branch", string(branch), "error", err)
+		return "", ErrJulesBranchWriteDenied
+	}
+	if err != nil {
+		return "", fmt.Errorf("jules: creating branch %s: %w", branch, err)
+	}
+	if !created {
+		return "", nil
+	}
+	return branch, nil
 }
 
 // recordAPIFailure classifies a failed Jules API call (Task 4.1.1a) into

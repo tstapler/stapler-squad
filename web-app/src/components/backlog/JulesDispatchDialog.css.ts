@@ -94,6 +94,15 @@ export const hint = style({
   margin: 0,
 });
 
+export const callout = style({
+  color: vars.color.textSecondary,
+  border: `1px solid ${vars.color.inputBorder}`,
+  borderRadius: vars.radii.sm,
+  padding: `${vars.space[2]} ${vars.space[3]}`,
+  fontSize: vars.fontSize.sm,
+  margin: 0,
+});
+
 export const errorBanner = style({
   color: vars.color.errorText,
   backgroundColor: vars.color.errorBg,

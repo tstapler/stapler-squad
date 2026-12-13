@@ -58,15 +58,21 @@ func (s *BacklogService) DispatchToJules(
 	if req.Msg.ItemId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("item_id is required"))
 	}
-	if req.Msg.Branch == "" {
+	branch := req.Msg.Branch
+	if branch == "" && req.Msg.CreateBranchIfMissing {
+		branch = string(jules.SuggestBranchName(req.Msg.ItemId))
+	}
+	if branch == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument,
 			fmt.Errorf("branch is required — Jules can only start a session from a branch already pushed to GitHub"))
 	}
 
-	julesReq, err := julesrpc.NewJulesDispatchRequest(req.Msg.ItemId, req.Msg.Branch, req.Msg.Prompt)
+	julesReq, err := julesrpc.NewJulesDispatchRequest(req.Msg.ItemId, branch, req.Msg.Prompt)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+
+	julesReq.CreateBranchIfMissing = req.Msg.CreateBranchIfMissing
 
 	if s.julesDispatcher == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s", julesUnconfiguredMessage))
@@ -80,11 +86,12 @@ func (s *BacklogService) DispatchToJules(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get backlog item: %w", err))
 	}
 
-	sessionName, dispatchErr := s.julesDispatcher.DispatchToJules(ctx, item, julesReq)
+	result, dispatchErr := s.julesDispatcher.DispatchToJules(ctx, item, julesReq)
 	if dispatchErr != nil {
 		return nil, classifyJulesDispatchError(dispatchErr)
 	}
 
+	sessionName := result.SessionName
 	sessionUUID := domain.JulesSessionUUIDPrefix + string(sessionName)
 	summary, err := s.storage.GetItemSessionBySessionUUID(ctx, sessionUUID)
 	if err != nil {
@@ -94,12 +101,14 @@ func (s *BacklogService) DispatchToJules(
 		// with what we know rather than erroring an already-successful call.
 		log.WarningLog().Printf("[DispatchToJules] item=%s session=%s: failed to read back item session: %v", item.ID, sessionName, err)
 		return connect.NewResponse(&sessionv1.DispatchToJulesResponse{
-			ItemSession: &sessionv1.ItemSession{SessionUuid: sessionUUID, SessionRole: string(instance.SessionRoleJulesWork)},
+			ItemSession:   &sessionv1.ItemSession{SessionUuid: sessionUUID, SessionRole: string(instance.SessionRoleJulesWork)},
+			CreatedBranch: string(result.CreatedBranch),
 		}), nil
 	}
 
 	return connect.NewResponse(&sessionv1.DispatchToJulesResponse{
-		ItemSession: backlogproto.ItemSessionToProto(summary, nil),
+		ItemSession:   backlogproto.ItemSessionToProto(summary, nil),
+		CreatedBranch: string(result.CreatedBranch),
 	}), nil
 }
 
@@ -119,6 +128,10 @@ func classifyJulesDispatchError(err error) error {
 	}
 
 	switch {
+	case errors.Is(err, julesrpc.ErrJulesBranchWriteDenied):
+		return connect.NewError(connect.CodePermissionDenied, err)
+	case errors.Is(err, julesrpc.ErrJulesItemNotStartable):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, jules.ErrJulesNotConfigured):
 		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s: %w", julesUnconfiguredMessage, err))
 	case errors.Is(err, jules.ErrJulesSourceNotRegistered),

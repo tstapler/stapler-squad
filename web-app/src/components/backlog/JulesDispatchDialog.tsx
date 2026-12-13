@@ -31,6 +31,7 @@ import {
   textarea,
   hint,
   errorBanner,
+  callout,
   actions,
   primaryButton,
   secondaryButton,
@@ -46,6 +47,9 @@ export interface JulesDispatchDialogProps {
   /** Newest non-empty worktree_branch across the item's sessions — the
    * dialog's starting Branch value, editable before submit. */
   initialBranch: string;
+  /** True when the item has no branch yet: dispatching creates initialBranch
+   * from the repo's default branch. */
+  needsBranchCreation?: boolean;
   /** True when repoPath is already in EgressAcknowledgedRepos — suppresses
    * the egress confirmation block entirely (Story 3.2.1's third AC). */
   egressAcknowledged: boolean;
@@ -79,6 +83,7 @@ export function JulesDispatchDialog({
   acCriteria,
   repoPath,
   initialBranch,
+  needsBranchCreation = false,
   egressAcknowledged,
   onClose,
   triggerRef,
@@ -92,6 +97,9 @@ export function JulesDispatchDialog({
   const [consentChecked, setConsentChecked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [createdBranch, setCreatedBranch] = useState("");
+  // Fixed at open: a live item update must not change what this dispatch does.
+  const [createIfMissing] = useState(needsBranchCreation);
 
   const repoLabel = shortRepoLabel(repoPath);
 
@@ -134,12 +142,17 @@ export function JulesDispatchDialog({
       if (!egressAcknowledged) {
         await clientsRef.current.session.confirmEgressConsent({ repoPath });
       }
-      await clientsRef.current.backlog.dispatchToJules({
+      const response = await clientsRef.current.backlog.dispatchToJules({
         itemId,
         branch: branch.trim(),
         prompt: prompt.trim(),
+        createBranchIfMissing: createIfMissing,
       });
-      onClose();
+      if (response?.createdBranch) {
+        setCreatedBranch(response.createdBranch);
+      } else {
+        onClose();
+      }
     } catch (err) {
       setError(getErrorMessage(err, "Couldn't reach Jules. Try again."));
     } finally {
@@ -160,6 +173,20 @@ export function JulesDispatchDialog({
         <h2 id={headingId} className={heading}>
           Dispatch to Jules
         </h2>
+
+        {createdBranch ? (
+          <>
+            <p role="status" className={callout} data-testid="jules-dispatch-success">
+              Branch {createdBranch} was created and Jules is now running.
+            </p>
+            <div className={actions}>
+              <button type="button" className={primaryButton} onClick={onClose} data-testid="jules-dispatch-done">{/* analytics-exempt */}
+                Done
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
 
         {!egressAcknowledged && (
           <div className={egressBlock} data-testid="jules-dispatch-egress-block">
@@ -192,10 +219,17 @@ export function JulesDispatchDialog({
             aria-describedby="jules-dispatch-branch-hint"
             data-testid="jules-dispatch-branch"
           />
-          <p id="jules-dispatch-branch-hint" className={hint}>
-            Jules starts from a branch already pushed to GitHub — local-only branches
-            won&apos;t work.
-          </p>
+          {createIfMissing ? (
+            <p id="jules-dispatch-branch-hint" className={callout} data-testid="jules-dispatch-new-branch">
+              This item has no branch yet. A new branch with this name will be created
+              from the repository&apos;s default branch. You can rename it first.
+            </p>
+          ) : (
+            <p id="jules-dispatch-branch-hint" className={hint}>
+              Jules starts from a branch already pushed to GitHub — local-only branches
+              won&apos;t work.
+            </p>
+          )}
         </div>
 
         <div className={field}>
@@ -240,6 +274,8 @@ export function JulesDispatchDialog({
             {submitting ? "Dispatching…" : "Dispatch"}
           </button>
         </div>
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
 import { resolveJulesDispatchGate, type JulesConfigForGate } from "./julesDispatchGate";
 import type { LinkedSession } from "@/lib/hooks/useBacklogService";
 
+const ITEM_ID = "bl_01M9Q70QNMS0PF1J2A57Q9GFZK";
+
 function makeConfig(overrides: Partial<JulesConfigForGate> = {}): JulesConfigForGate {
   return { enabled: true, hasApiKey: true, ...overrides };
 }
@@ -17,11 +19,11 @@ function makeSession(overrides: Partial<LinkedSession> = {}): LinkedSession {
 
 describe("resolveJulesDispatchGate", () => {
   it("resolveJulesDispatchGate_should_ReturnHidden_When_JulesConfigIsNull", () => {
-    expect(resolveJulesDispatchGate(null, [])).toEqual({ hidden: true, disabled: true, reason: null, branch: "" });
+    expect(resolveJulesDispatchGate(null, [], ITEM_ID)).toEqual({ hidden: true, disabled: true, reason: null, branch: "" });
   });
 
   it("resolveJulesDispatchGate_should_ReturnHidden_When_EnabledFalse", () => {
-    expect(resolveJulesDispatchGate(makeConfig({ enabled: false }), [])).toEqual({
+    expect(resolveJulesDispatchGate(makeConfig({ enabled: false }), [], ITEM_ID)).toEqual({
       hidden: true,
       disabled: true,
       reason: null,
@@ -30,7 +32,7 @@ describe("resolveJulesDispatchGate", () => {
   });
 
   it("resolveJulesDispatchGate_should_DisableWithAddKeyReason_When_HasApiKeyFalse", () => {
-    const gate = resolveJulesDispatchGate(makeConfig({ hasApiKey: false }), []);
+    const gate = resolveJulesDispatchGate(makeConfig({ hasApiKey: false }), [], ITEM_ID);
     expect(gate).toEqual({
       hidden: false,
       disabled: true,
@@ -41,7 +43,7 @@ describe("resolveJulesDispatchGate", () => {
 
   it("resolveJulesDispatchGate_should_DisableWithAlreadyRunningReason_When_OpenJulesSessionPresent", () => {
     const sessions = [makeSession({ role: "jules_work", endedAt: undefined, worktreeBranch: "backlog/item-1" })];
-    const gate = resolveJulesDispatchGate(makeConfig(), sessions);
+    const gate = resolveJulesDispatchGate(makeConfig(), sessions, ITEM_ID);
     expect(gate).toEqual({
       hidden: false,
       disabled: true,
@@ -54,24 +56,25 @@ describe("resolveJulesDispatchGate", () => {
     const sessions = [
       makeSession({ role: "jules_work", endedAt: "2026-08-01T00:00:00Z", worktreeBranch: "backlog/item-1" }),
     ];
-    const gate = resolveJulesDispatchGate(makeConfig(), sessions);
+    const gate = resolveJulesDispatchGate(makeConfig(), sessions, ITEM_ID);
     expect(gate?.disabled).toBe(false);
   });
 
-  it("resolveJulesDispatchGate_should_DisableWithNoBranchReason_When_ZeroSessionsCarryWorktreeBranch", () => {
-    const sessions = [makeSession({ role: "work", worktreeBranch: undefined })];
-    const gate = resolveJulesDispatchGate(makeConfig(), sessions);
-    expect(gate).toEqual({
-      hidden: false,
-      disabled: true,
-      reason: "This item has no branch yet — spawn a local session (or push a branch) before dispatching to Jules.",
-      branch: "",
-    });
+  it("resolveJulesDispatchGate_should_EnableWithSuggestedBranch_When_ZeroSessionsCarryWorktreeBranch", () => {
+    for (const sessions of [[], [makeSession({ role: "work", worktreeBranch: undefined })]]) {
+      expect(resolveJulesDispatchGate(makeConfig(), sessions, ITEM_ID)).toEqual({
+        hidden: false,
+        disabled: false,
+        reason: null,
+        branch: "jules/01M9Q70QNMS0",
+        needsBranchCreation: true,
+      });
+    }
   });
 
   it("resolveJulesDispatchGate_should_Enable_When_ConfiguredWithOpenBranchAndNoOpenSession", () => {
     const sessions = [makeSession({ role: "work", worktreeBranch: "backlog/item-1" })];
-    const gate = resolveJulesDispatchGate(makeConfig(), sessions);
+    const gate = resolveJulesDispatchGate(makeConfig(), sessions, ITEM_ID);
     expect(gate).toEqual({ hidden: false, disabled: false, reason: null, branch: "backlog/item-1" });
   });
 
@@ -81,7 +84,7 @@ describe("resolveJulesDispatchGate", () => {
       makeSession({ entityId: "e2", worktreeBranch: undefined }),
       makeSession({ entityId: "e3", worktreeBranch: "backlog/newest" }),
     ];
-    const gate = resolveJulesDispatchGate(makeConfig(), sessions);
+    const gate = resolveJulesDispatchGate(makeConfig(), sessions, ITEM_ID);
     expect(gate?.branch).toBe("backlog/newest");
   });
 
@@ -89,7 +92,7 @@ describe("resolveJulesDispatchGate", () => {
     // Precedence: the key check runs before the branch check, so a config
     // with neither a key nor a known branch must surface only the key
     // reason — never both, and never the branch reason instead.
-    const gate = resolveJulesDispatchGate(makeConfig({ hasApiKey: false }), []);
+    const gate = resolveJulesDispatchGate(makeConfig({ hasApiKey: false }), [], ITEM_ID);
     expect(gate?.reason).toBe("Add a Jules API key in Settings to enable cloud sessions.");
   });
 
@@ -98,7 +101,7 @@ describe("resolveJulesDispatchGate", () => {
     // Neither session here carries a worktreeBranch, so "no branch" would
     // also match if the open-session check ran second instead of first.
     const sessions = [makeSession({ role: "jules_work", worktreeBranch: undefined })];
-    const gate = resolveJulesDispatchGate(makeConfig(), sessions);
+    const gate = resolveJulesDispatchGate(makeConfig(), sessions, ITEM_ID);
     expect(gate?.reason).toBe("A Jules session is already running for this item.");
   });
 });
