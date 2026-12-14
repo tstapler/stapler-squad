@@ -133,7 +133,8 @@ jobs:
           INIT_REQUEST='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke-test","version":"0.0.0"}}}'
           LIST_REQUEST='{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
           set +e
-          RESPONSE=$(printf '%s\n%s\n' "$INIT_REQUEST" "$LIST_REQUEST" | timeout 15 "$BIN" --mcp 2>/tmp/mcp-stderr.log)
+          # Cold-runner startup (DB migration) took 21 s in run 49127262666, so 15 s killed a healthy server.
+          RESPONSE=$(printf '%s\n%s\n' "$INIT_REQUEST" "$LIST_REQUEST" | timeout 60 "$BIN" --mcp 2>/tmp/mcp-stderr.log)
           STATUS=$?
           set -e
           echo "--- stdout ---"
