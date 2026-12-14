@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -12,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
 )
 
 // storageGuidance feeds the real dispatcher's asker check from real storage.
@@ -61,6 +63,7 @@ func TestRequestOwnerAction_should_ArmAnswerWake_WithRealAuthCheck(t *testing.T)
 	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(first))
 	require.NoError(t, err)
 	assert.Equal(t, sid, row.AskerSessionUUID)
+	r.assertOneAnswerWake(sid, first)
 }
 
 func TestRequestOwnerAction_should_KeepBothRows_When_TwoSessionsAskTheSameQuestion(t *testing.T) {
@@ -78,4 +81,32 @@ func TestRequestOwnerAction_should_KeepBothRows_When_TwoSessionsAskTheSameQuesti
 	require.NoError(t, err)
 	assert.Nil(t, stillA.CancelledAt)
 	assert.Equal(t, a, stillA.AskerSessionUUID)
+	r.assertOneAnswerWake(a, rowA)
+	r.assertOneAnswerWake(b, rowB)
+}
+
+func (r *toolRig) assertOneAnswerWake(owner, requestID string) {
+	r.t.Helper()
+	armed, err := r.deps.Backend.ListByOwner(context.Background(), owner)
+	require.NoError(r.t, err)
+	require.Len(r.t, armed, 1)
+	assert.Equal(r.t, domain.GuidanceAnsweredSpec{GuidanceRequestID: requestID}, armed[0].Spec)
+}
+
+func TestRequestOwnerAction_should_KeepTheRow_When_ARepeatAskCannotReArm(t *testing.T) {
+	t.Parallel()
+	r := newToolRig(t)
+	sid := uuid.New().String()
+	itemID := r.linkedItem(sid)
+	first := r.pendingRow(r.call(as(sid), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID)))
+	armed := r.backend.scheduleCalls()[0]
+	r.backend.live = []*domain.WakeTriggerData{{OwnerSessionUUID: sid, Spec: armed.Spec, Status: domain.WakeStatusPending}}
+	r.backend.scheduleErr = func(int, wakes.ScheduleRequest) error { return errors.New("store down") }
+
+	again := r.call(as(sid), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID))
+
+	assert.NotEqual(t, true, again["success"])
+	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(first))
+	require.NoError(t, err)
+	assert.Nil(t, row.CancelledAt)
 }

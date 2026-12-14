@@ -193,9 +193,9 @@ func validateCreateGuidanceRequestInput(in domain.CreateGuidanceRequestInput) (c
 }
 
 // upsertGuidanceRequest performs the dedup-first create: it looks for an
-// existing OPEN row (answered_at AND cancelled_at both NULL) matching
-// (scope, scope_key, question_text) and returns its ID if found; otherwise it
-// creates a new row identified by candidateID. Restricting the dedup lookup
+// existing row matching coalescePredicates and returns its ID if found;
+// otherwise it
+// creates a new row identified by candidateID. Restricting the agent_mcp lookup
 // to open rows (rather than an unconditional DB-level unique constraint
 // across all rows, which the schema no longer declares — see the
 // GuidanceRequest schema's Indexes() comment) is what lets an identical
