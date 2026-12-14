@@ -435,3 +435,26 @@ func TestListGuidanceByDelivery_should_FilterByStateAndOptionalRoute(t *testing.
 	assert.ElementsMatch(t, []string{liveSent, hookSent}, ids(anyRoute))
 	assert.Equal(t, []string{hookSent}, ids(hookOnly))
 }
+
+func TestCreateGuidanceRequest_should_CreateTwoRows_For_SameQuestionFromDifferentSessions(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	in := agentSessionInput("Ship it?")
+
+	in.AskerSessionUUID = mirrorAsker
+	first, err := repo.CreateGuidanceRequest(ctx, in)
+	require.NoError(t, err)
+	again, err := repo.CreateGuidanceRequest(ctx, in)
+	require.NoError(t, err)
+	in.AskerSessionUUID = mirrorPeer
+	second, err := repo.CreateGuidanceRequest(ctx, in)
+	require.NoError(t, err)
+
+	assert.Equal(t, first.ID, again.ID, "one asker's retry still coalesces")
+	assert.NotEqual(t, first.ID, second.ID)
+	assert.Equal(t, mirrorAsker, first.AskerSessionUUID)
+	assert.Equal(t, mirrorPeer, second.AskerSessionUUID)
+	assert.Nil(t, first.CancelledAt)
+	assert.Nil(t, second.CancelledAt)
+}
