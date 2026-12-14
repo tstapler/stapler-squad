@@ -2,13 +2,14 @@
 /**
  * Story 5.1.4: the "SSH via command" kind of the Add Remote form, against a fake wrapper.
  *
- * The wrapper is `nc <host> <port>` pointed at the real e2e sshd: it speaks SSH over its stdin and
- * stdout exactly as a real wrapper (a tunnelling CLI) would, so the host-key trust, probe and
- * status paths all run for real. Each server is an opt-in instance reached through its TestServer
+ * The wrapper is helpers/tcp-relay.sh (bash /dev/tcp, not nc: the Playwright image has no nc) pointed
+ * at the real e2e sshd: it speaks SSH over its stdin and stdout exactly as a real wrapper (a
+ * tunnelling CLI) would, so the host-key trust, probe and status paths all run for real. Each
+ * server is an opt-in instance reached through its TestServer
  * object (see helpers/local-sign-in.ts), never through baseUrl().
  */
 import { test, expect } from "@playwright/test";
-import { execFileSync } from "child_process";
+import * as path from "path";
 import { axeAaViolations } from "./helpers/a11y";
 import { dismissTours, signInThroughLink, startTokenModeServer } from "./helpers/local-sign-in";
 import { TestServer } from "./helpers/test-server";
@@ -19,13 +20,7 @@ const SERVER_BOOT_TIMEOUT_MS = 240_000;
 const TEST_TIMEOUT_MS = 120_000;
 const COMMAND_REMOTES_FLAG = { ssh_command_remotes: true };
 
-function ncPath(): string | null {
-  try {
-    return execFileSync("which", ["nc"], { encoding: "utf8" }).trim() || null;
-  } catch {
-    return null;
-  }
-}
+const TCP_RELAY = path.join(__dirname, "helpers", "tcp-relay.sh");
 
 test.describe("command remote form", () => {
   test.describe.configure({ mode: "serial", timeout: TEST_TIMEOUT_MS });
@@ -33,11 +28,9 @@ test.describe("command remote form", () => {
   let sshd: TestSSHD;
   let signedInServer: TestServer;
   let anonymousServer: TestServer;
-  const wrapper = ncPath();
 
   test.beforeAll(async () => {
     test.setTimeout(SERVER_BOOT_TIMEOUT_MS);
-    test.skip(wrapper === null, "the fake wrapper needs nc on PATH");
     sshd = new TestSSHD();
     await sshd.start({ allowNoneAuth: true });
     signedInServer = await startTokenModeServer("remote-command", undefined, COMMAND_REMOTES_FLAG);
@@ -65,7 +58,7 @@ test.describe("command remote form", () => {
     await expect(remotes.commandKindRadio()).toBeEnabled({ timeout: 15000 });
     await remotes.fillCommandRemoteForm({
       name,
-      argv: [wrapper!, sshd.getHost(), String(sshd.getPort())],
+      argv: [TCP_RELAY, sshd.getHost(), String(sshd.getPort())],
       target: "e2e-workspace",
       basePath: sshd.getBasePath(),
     });
