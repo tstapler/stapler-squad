@@ -101,26 +101,15 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 		}
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create owner-action request: %v", err), ""), nil
 	}
+	ok := mcpkit.OkResult(RequestOwnerActionResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, ItemID: itemID})
 	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID); err != nil {
-		// A repeat ask resolves to the open row; one whose wake is already armed must survive.
-		if !hasLiveAnswerWake(ctx, deps, caller, row.ID) {
-			h.abort(ctx, row.ID)
+		if h.abortUnlessArmed(ctx, deps, caller, row.ID) {
+			return ok, nil // a repeat ask: the first one's request and wake still stand
 		}
 		return scheduleErrorResult(err), nil
 	}
 	h.notifyOwnerAction(itemID, row.ID, question)
-	return mcpkit.OkResult(RequestOwnerActionResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, ItemID: itemID}), nil
-}
-
-func hasLiveAnswerWake(ctx context.Context, deps *WakeToolDeps, asker, requestID string) bool {
-	rows, err := deps.Backend.ListByOwner(ctx, asker)
-	if err != nil {
-		return false
-	}
-	want := domain.GuidanceAnsweredSpec{GuidanceRequestID: requestID}
-	return slices.ContainsFunc(rows, func(w *domain.WakeTriggerData) bool {
-		return w.Spec == want && !w.Status.IsTerminal()
-	})
+	return ok, nil
 }
 
 func parseOwnerActionArgs(args map[string]any) (itemID, question string, responses []string, errRes *mcpgo.CallToolResult) {

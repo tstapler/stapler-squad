@@ -91,8 +91,8 @@ func guidanceRequestToData(row *ent.GuidanceRequest) *domain.GuidanceRequestData
 // increase. Concretely:
 //  1. Validate Scope/QuestionType via IsValid() before opening a transaction
 //     (fails fast, no DB round trip for a malformed request).
-//  2. Query for an existing OPEN row matching (scope, scope_key,
-//     question_text) inside the transaction; if found, that row's ID is what
+//  2. Query for an existing row matching coalescePredicates inside the
+//     transaction; if found, that row's ID is what
 //     this call resolves to — no new row is created. If not found, Create()
 //     a new row with a caller-chosen candidate ID. This is safe without an
 //     OnConflict upsert because every transaction runs on the single writer connection
@@ -194,8 +194,8 @@ func validateCreateGuidanceRequestInput(in domain.CreateGuidanceRequestInput) (c
 
 // upsertGuidanceRequest performs the dedup-first create: it looks for an
 // existing row matching coalescePredicates and returns its ID if found;
-// otherwise it
-// creates a new row identified by candidateID. Restricting the agent_mcp lookup
+// otherwise it creates
+// a new row identified by candidateID. Restricting the agent_mcp lookup
 // to open rows (rather than an unconditional DB-level unique constraint
 // across all rows, which the schema no longer declares — see the
 // GuidanceRequest schema's Indexes() comment) is what lets an identical
