@@ -221,7 +221,8 @@ func TestBacklogService_DispatchToJules_should_Succeed_When_ItemAlreadyInProgres
 	ctx := t.Context()
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "in progress", Status: string(domain.BacklogStatusInProgress),
-		RepoPath: svctest.NewTestJulesRepoWithRemote(t, "https://github.com/tstapler/stapler-squad.git"),
+		SkipPlanning: true, // a reopen passes the same planning gate as a local respawn
+		RepoPath:     svctest.NewTestJulesRepoWithRemote(t, "https://github.com/tstapler/stapler-squad.git"),
 	})
 	require.NoError(t, err)
 	svc := newTestBacklogServiceWithJules(storage, svctest.NewTestJulesConfig(item.RepoPath), &svctest.FakeJulesSessionCreator{}, svctest.NewTestJulesSourceRegistry())
