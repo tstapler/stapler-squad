@@ -31,6 +31,7 @@ go_test(
         "projection_test.go",
         "transition_test.go",
     ],
+    data = [":go_sources"],  # keep: the stdlib-only guard parses this package's sources
     embed = [":movespec"],
     deps = ["@com_github_stretchr_testify//require"],
 )
