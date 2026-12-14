@@ -20,22 +20,23 @@ import (
 // create, guarded delivery transitions and queries by asker.
 
 // coalescePredicates selects the existing row a create resolves to instead of
-// inserting. agent_mcp matches an open row on (scope, scope_key, question_text),
-// narrowed to the asker when given. Hook and peer match (asker, hook_call_id) in
-// any status, so a resolved call is never recreated; without a call id they match
-// the payload (or text) among open rows.
+// inserting. agent_mcp keeps the legacy open-row (scope, scope_key,
+// question_text) match, narrowed to the asker when one is given: a shared row
+// would fail the second asker's wake check, and that abort cancels it. A hook or peer source matches on (asker_session_uuid,
+// hook_call_id) with any status, because a tool_use_id names exactly one call
+// and a resolved row must not be recreated; without a call id it falls back to
+// the same payload (or text) among open rows only.
 func coalescePredicates(in domain.CreateGuidanceRequestInput, scopeKey string) []predicate.GuidanceRequest {
 	open := []predicate.GuidanceRequest{guidancerequest.AnsweredAtIsNil(), guidancerequest.CancelledAtIsNil()}
 	if in.Mirror == nil || in.Mirror.Source == domain.QuestionSourceAgentMCP {
-		preds := append([]predicate.GuidanceRequest{
+		if in.AskerSessionUUID != "" {
+			open = append(open, guidancerequest.AskerSessionUUID(in.AskerSessionUUID))
+		}
+		return append([]predicate.GuidanceRequest{
 			guidancerequest.Scope(string(in.Scope)),
 			guidancerequest.ScopeKey(scopeKey),
 			guidancerequest.QuestionText(in.QuestionText),
 		}, open...)
-		if in.Mirror == nil && in.AskerSessionUUID != "" {
-			preds = append(preds, guidancerequest.AskerSessionUUID(in.AskerSessionUUID))
-		}
-		return preds
 	}
 	m := in.Mirror
 	byAsker := []predicate.GuidanceRequest{

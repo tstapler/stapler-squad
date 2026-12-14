@@ -90,13 +90,12 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 	}
 	id, _ := uuid.Parse(itemID)
 	row, err := h.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
-		Scope:        domain.RequestScopeBacklogItem,
-		ItemID:       &id,
-		QuestionText: questionText,
-		QuestionType: domain.QuestionTypeMultipleChoice,
-		Options:      mustJSONStrings(responses),
-
+		Scope:            domain.RequestScopeBacklogItem,
+		ItemID:           &id,
 		AskerSessionUUID: caller,
+		QuestionText:     questionText,
+		QuestionType:     domain.QuestionTypeMultipleChoice,
+		Options:          mustJSONStrings(responses),
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrPendingCapExceeded) {

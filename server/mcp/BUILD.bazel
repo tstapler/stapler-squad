@@ -143,6 +143,7 @@ go_test(
         "tools_lifecycle_worktree_guard_test.go",
         "tools_notifications_test.go",
         "tools_owner_action_test.go",
+        "tools_owner_action_wake_test.go",
         "tools_owner_action_wiring_test.go",
         "tools_peer_help_test.go",
         "tools_pr_rpc_unreachable_test.go",
