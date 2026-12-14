@@ -146,15 +146,6 @@ func isGlobal(globs []string, p string) bool {
 	return hit
 }
 
-func matchAny(globs []string, p string) bool {
-	for _, g := range globs {
-		if GlobMatch(g, p) {
-			return true
-		}
-	}
-	return false
-}
-
 // Select computes the affected set. Any error from the graph widens to //... instead of failing.
 func Select(changes []Change, rules Rules, g Graph) Result {
 	jobs := map[string]bool{}
