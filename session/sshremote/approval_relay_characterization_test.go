@@ -62,7 +62,8 @@ func TestRelay_should_WakePollLoopOnce_When_OneReconnectEmitted(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	relay, err := NewRemoteApprovalRelay(sshtransport.NewSSHAdapter(pool, nil, target.Name), newFakePermissionRequestHandler(),
+	dialer := &dialCountingDialer{UnixDialer: sshtransport.NewSSHAdapter(pool, nil, target.Name)}
+	relay, err := NewRemoteApprovalRelay(dialer, newFakePermissionRequestHandler(),
 		RemoteApprovalRelayTarget{RemoteName: target.Name, BasePath: testutil.ShortTempSocketDir(t), StableSessionID: "wake-session", Title: "Wake"},
 		withPollInterval(time.Hour))
 	if err != nil {
@@ -75,6 +76,11 @@ func TestRelay_should_WakePollLoopOnce_When_OneReconnectEmitted(t *testing.T) {
 	if got := attempts.Load(); got != 0 {
 		t.Fatalf("dial attempts before any reconnect = %d, want 0", got)
 	}
+
+	// The run loop's initial dial must finish before the reconnect: if it ran after, it would
+	// reach the server itself and the pending wake would trigger a second dial.
+	wait.RequireEventually(t, func() bool { return dialer.completed.Load() >= 1 }, 5*time.Second, 2*time.Millisecond,
+		"relay did not make its initial dial")
 
 	client, err := pool.GetOrDial(ctx, target, &cfg) // the one reconnect signal
 	if err != nil {
@@ -95,4 +101,15 @@ func TestRelay_should_WakePollLoopOnce_When_OneReconnectEmitted(t *testing.T) {
 	if got := attempts.Load(); got != 1 {
 		t.Fatalf("dial attempts after one reconnect = %d, want exactly 1", got)
 	}
+}
+
+// dialCountingDialer counts finished DialUnix calls so a test can tell the relay's loop is parked.
+type dialCountingDialer struct {
+	UnixDialer
+	completed atomic.Int64
+}
+
+func (d *dialCountingDialer) DialUnix(ctx context.Context, socketPath string) (net.Conn, error) {
+	defer d.completed.Add(1)
+	return d.UnixDialer.DialUnix(ctx, socketPath)
 }
