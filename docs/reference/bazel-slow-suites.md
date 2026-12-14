@@ -13,17 +13,17 @@ a non-comment workflow line, or `-` for a suite with no workflow of its own (not
 - that workflow invokes `bazel`/`bazelisk` in a non-comment line (the suite moved into the Bazel path);
 - a `bazel*.yml` workflow reuses it with `uses:`.
 
-Jest has no workflow of its own: it runs as the `Jest` step of the `lint` job in `lint.yml`, so that is its row.
+Jest has no workflow of its own: the suites `//web-app:jest` ignores run as the `npx jest` step of the `lint` job (check name `gates`) in `lint.yml`, so that is its row.
 
 | Suite | p50 s | Classification | Status | Own CI job |
 |---|---|---|---|---|
 | build.yml Go unit and integration tests | 2230 | rdeps | Bazel-native tests from Epics 3-4; selection by `affected-targets.sh` (Story 7.3, not merged) | `build.yml#test-shard~gotestsum` |
 | build.yml e2e (Bun build) shards | 2230 | manifest | Manifest not yet captured; the advisory `e2e` job in `bazel-e2e.yml` uses path-rule selection plus a rotating fifth instead | `build.yml#e2e-bun-shard` |
-| lint.yml Jest step | - | rdeps | Bazel Jest targets from Epics 3-4 | `lint.yml#lint~npx jest` |
+| lint.yml npx jest step | - | rdeps | Bazel Jest targets from Epics 3-4; the step runs only the suites `//web-app:jest` ignores | `lint.yml#lint~npx jest` |
 | lint.yml | 1033 | full: golangci-lint and custom analyzers stay outside Bazel (ADR-005) | unchanged | `lint.yml#lint` |
 | mcp-integration.yml | 590 | rdeps | NOT wired: needs `affected-targets.sh` (Story 7.3); the workflow's `paths:` filter stays the pre-gate | `mcp-integration.yml#mcp-integration` |
 | ux-analysis.yml axe sweeps | - | manifest | Playwright specs (`a11y-*.spec.ts`); NOT wired, same dependency | `ux-analysis.yml#ux-analysis` |
 | ux-analysis.yml Lighthouse | - | full: performance score needs a full page set, not a slice | unchanged | `ux-analysis.yml#ux-analysis` |
 | benchmark.yml | - | full: benchmarks measure the whole binary | unchanged | `benchmark.yml#go-tier1` |
-| nightly.yml secondary browsers and visual regression | - | full: run only nightly by design (ADR-009 amendment) | unchanged | `nightly.yml#e2e-secondary-browsers-bun` |
+| nightly.yml secondary browsers and visual regression | - | full: run only nightly by design (ADR-009 amendment) | unchanged | `nightly.yml#e2e-secondary-browsers` |
 | RealClaude harness | - | full: external service, no declared inputs | unchanged | - |

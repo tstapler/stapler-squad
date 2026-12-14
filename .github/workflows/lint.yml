@@ -18,13 +18,29 @@ on:
       - 'web-app/jest.config.js'
       - 'web-app/jest.setup.js'
       - 'web-app/scripts/**'
+      - 'web-app/build/**'
+      - 'web-app/index.html'
+      - 'web-app/patches/**'
+      - 'web-app/bunfig.toml'
+      - 'web-app/public/docs/**'
+      - 'web-app/tests/e2e/**'
+      - 'scripts/e2e-baseline-compare.ts'
+      - 'scripts/e2e-confirm.ts'
+      - 'server/middleware/testdata/**'
+      - '.bun-version'
+      - '.gitmodules'
+      - '.github/actions/prepare/**'
+      - '.github/actions/prepare-stub/**'
+      - 'docs/registry/**'
+      - 'tools/ci-gates/**'
+      - 'tools/scanner/**'
       - 'tests/e2e/**'
       - '**.sh'
       - '!third_party/**'
       - 'scripts/ssq-hook-handler'
       - '.github/workflows/**'  # tools/ci/testshards guards read every workflow
       - '.github/workflows/lint.yml'
-      - '.github/workflows/bazel.yml'  # for the services-cap pin step
+      - '.github/workflows/backlog-scaffolding-guard.yml'  # for the services-cap pin step
   workflow_dispatch:
   pull_request:
     branches: [ main ]
@@ -43,6 +59,22 @@ on:
       - 'web-app/jest.config.js'
       - 'web-app/jest.setup.js'
       - 'web-app/scripts/**'
+      - 'web-app/build/**'
+      - 'web-app/index.html'
+      - 'web-app/patches/**'
+      - 'web-app/bunfig.toml'
+      - 'web-app/public/docs/**'
+      - 'web-app/tests/e2e/**'
+      - 'scripts/e2e-baseline-compare.ts'
+      - 'scripts/e2e-confirm.ts'
+      - 'server/middleware/testdata/**'
+      - '.bun-version'
+      - '.gitmodules'
+      - '.github/actions/prepare/**'
+      - '.github/actions/prepare-stub/**'
+      - 'docs/registry/**'
+      - 'tools/ci-gates/**'
+      - 'tools/scanner/**'
       - 'tests/e2e/**'
       - '**.sh'
       - '!third_party/**'
@@ -50,7 +82,7 @@ on:
       - '.github/workflows/**'  # tools/ci/testshards guards read every workflow
       - '.github/workflows/lint.yml'
       - '.github/workflows/main-ci.yml'  # for the full-suite shard guard step
-      - '.github/workflows/bazel.yml'  # for the services-cap pin step
+      - '.github/workflows/backlog-scaffolding-guard.yml'  # for the services-cap pin step
 
 concurrency:
   group: lint-${{ github.event.pull_request.number || github.ref }}
@@ -62,10 +94,15 @@ jobs:
   # re-checked-out, re-set-up Go/Bun and shared generated code through an artifact. Serial steps add
   # ~4 min versus the old parallel shape, still well under the e2e shards that dominate PR wall time.
   lint:
-    name: Lint (Go, web, shell, proto)
+    name: gates
     runs-on: ubuntu-latest
-    # 60m: Go and web lint plus codegen/buf breaking/ShellCheck in one job (golangci-lint step capped at 16m, ESLint at 16m).
-    timeout-minutes: 60
+    # 75m: the plan's fallback. Measured serial total is about 30 min (lint 1440 s + web checks 170 s + registry/ci-gates), but
+    # the per-step caps can sum past 60, so the job cap covers a stalled run.
+    timeout-minutes: 75
+    # actions: read lets the bundle growth gate download main's stats artifact.
+    permissions:
+      contents: read
+      actions: read
     steps:
       # fetch-depth: 0 (full history, all branches) is required so `origin/main` is
       # resolvable locally for the complexity gate's --new-from-rev=origin/main below —
@@ -169,8 +206,8 @@ jobs:
           go run ./tools/ci/testshards rest > /dev/null
           go run ./tools/ci/testshards -pr rest > /dev/null
 
-      # Here, not in bazel-guards: a `needs` or `if` added to that job would skip a test inside it,
-      # and test-shard narrows on .go files, so a bazel.yml-only PR would not run the test.
+      # Here, not in pr-guards: a `needs` or `if` added to that job would skip a test inside it,
+      # and test-shard narrows on .go files, so a guard-workflow-only PR would not run the test.
       - name: services-cap CI wiring pin
         if: ${{ !cancelled() }}
         run: |
@@ -248,10 +285,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: make lint-custom
 
-      - name: Import cycle check
-        if: ${{ !cancelled() }}
-        run: go build ./...
-
       # Opt-in build tags (harness, live_github, ...) are invisible to go build/vet ./...;
       # this keeps tagged files from rotting. Tag list is derived in the Makefile.
       - name: Vet opt-in build tags
@@ -284,10 +317,19 @@ jobs:
           echo "All changed Go files are properly formatted"
 
       # ── web lint (was the separate web-lint job; same checkout/codegen/bun install as above) ──
-      - name: Jest
+      # Only the suites //web-app:jest ignores (they read paths outside Bazel packages); the rest run in
+      # `bazel`. tools/ci-gates asserts this list equals web-app/BUILD.bazel ignore_patterns.
+      - name: npx jest
         if: ${{ !cancelled() }}
         working-directory: web-app
-        run: npx jest --ci --maxWorkers=4
+        run: npx jest --ci --maxWorkers=4 --testPathPatterns 'src/lib/__tests__/e2e_isolation_guard\.test|src/lib/__tests__/e2e_notification_conventions\.test|src/lib/__tests__/notification_docs_exist\.test|src/lib/__tests__/notification_plan_docs\.test|src/lib/files/analytics/__tests__/events\.test|src/lib/terminal/__tests__/conformance/conformance\.(xterm|ghostty)\.test'
+
+      # The other four Jest projects (//web-app:jest runs only `web-app`); the old full `npx jest` ran all five.
+      - name: npx jest (non-web-app projects)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        working-directory: web-app
+        run: npx jest --ci --maxWorkers=4 --selectProjects eslint-plugin-analytics dev-stack build e2e-dev-mode
 
       # Codemod liveness tests (node --test, no Jest project yet); needs the pinned ast-grep from bun install.
       - name: Codemod tests
@@ -384,6 +426,109 @@ jobs:
           node_modules/.bin/tsc --noEmit --project tsconfig.node.json
           # 2. Runtime catalog validation — catches features with empty testIds
           bun run validate-catalog
+
+      # ── web build checks and registry (was build.yml web-checks and test-affected) ──
+      # Retried once: wall time is a budget (maxWallMs) and a loaded runner can miss it.
+      - name: make web-build (unminified, the Makefile default)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          WEB_MINIFY: '0'
+        run: make web-build || { echo "retrying once (host load)"; rm -rf web-app/out server/web/dist; make web-build; }
+
+      - name: Build Storybook
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        working-directory: web-app
+        env:
+          STORYBOOK_DISABLE_TELEMETRY: '1'
+        run: bun run build-storybook
+
+      # Byte budgets apply to the minified build (ADR-004); it is written outside web-app/out, so
+      # it never reaches the embedded server/web/dist. build.ts runs verify-output itself.
+      - name: Minified size build and budget check
+        id: min-build
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        working-directory: web-app
+        run: |
+          bun build/build.ts --out .build/out-min --stats .build/stats-minified.json \
+            || { echo "retrying once (host load)"; bun build/build.ts --out .build/out-min --stats .build/stats-minified.json; }
+
+      # Growth gate: fail only if this build is bigger than main's last measured build. No baseline
+      # (first run, expired artifact, push to main) skips it; the absolute ceilings in budgets.json applied above.
+      # The baseline artifact is still uploaded by build.yml's web-checks until S9.
+      - name: Download main's build stats (baseline)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.min-build.outcome == 'success' }}
+        timeout-minutes: 5
+        continue-on-error: true
+        working-directory: web-app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Baseline: main's successful push run at the PR's base commit; no fallback.
+          base="$BASE_SHA"
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$base&branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          if [ -z "$run" ]; then echo "no successful main build run at $base; growth gate will skip"; exit 0; fi
+          echo "baseline: main @ $base, run $run"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name web-build-bun-stats --dir .build/baseline
+
+      - name: Bundle growth vs main
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.min-build.outcome == 'success' }}
+        timeout-minutes: 5
+        working-directory: web-app
+        run: bun build/compare-stats-cli.ts .build/stats-minified.json .build/baseline
+
+      - name: Walk every built file against the auth exemption
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          REQUIRE_BUILT_OUT: '1'
+        run: go test ./server/middleware -run 'TestBuiltAssets' -count=1 -v
+
+      # bun#44713: a first plain install after a lockfile edit can still rewrite it.
+      - name: Lockfile is stable across repeated installs
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        working-directory: web-app
+        run: |
+          bun install
+          bun install
+          git diff --exit-code -- bun.lock
+
+      - name: Dependency screen
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        working-directory: web-app
+        run: bun run check:dependency-screen
+
+      - name: Run CI comment-gate unit tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: cd tools/ci-gates && bun install --silent && bun run test
+
+      # `git diff --exit-code` on the regenerated files is an exact-match drift check.
+      - name: Check new RPCs have tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          make registry-generate
+          git diff --exit-code docs/registry/features/ || {
+            echo "Registry out of date — run: make registry-generate"
+            exit 1
+          }
+          # --diff-filter=A: only files *added* relative to origin/main are a new RPC; a handler
+          # moved to another file only bumps an existing untested feature file and must not block.
+          NEW_FILES=$(git diff --name-only --diff-filter=A origin/main -- 'docs/registry/features/backend/**' 2>/dev/null || true)
+          for f in $NEW_FILES; do
+            if [ -f "$f" ] && jq -e '.tested == false' "$f" > /dev/null 2>&1; then
+              echo "ERROR: New RPC $f has no test (tested: false). Add a test and set tested: true."
+              exit 1
+            fi
+          done
+          # Also validate the typed catalog
+          cd web-app && bun install --frozen-lockfile --silent && bun run validate-catalog
 
       - name: Save Go cache
         if: ${{ steps.go.outputs.save == 'true' }}

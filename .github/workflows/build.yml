@@ -1086,7 +1086,7 @@ jobs:
       # .github/promo-flags.json. Separate from the gate above, which is untouched.
       # Push-only: base is github.event.before; other events report only.
       - name: Docs coverage (report-only)
-        # PRs run this in backlog-scaffolding-guard.yml's always-run promo-guards job instead, so a
+        # PRs run this in backlog-scaffolding-guard.yml's always-run pr-guards job instead, so a
         # content-only PR (web-app/public/docs/**, website/src/content/**) does not pay for this workflow.
         if: ${{ github.event_name != 'pull_request' }}
         env:

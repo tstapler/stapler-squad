@@ -176,15 +176,9 @@ func TestCloseIfSupersededByMain_should_NotClosePR_When_HeadBranchMismatchDetect
 	defer cleanup()
 	ctx := context.Background()
 
-	dir := t.TempDir()
-	runGitTestCmd(t, dir, "init", "-b", "main")
+	// Own landed work, so only the head-branch guard stands between this PR and a close.
+	dir, baseSHA, shippedSHA := landedBranchRepo(t, "backlog/tracked-branch")
 	addOrigin(t, dir, "owner/repo")
-	runGitTestCmd(t, dir, "config", "user.email", "test@example.com")
-	runGitTestCmd(t, dir, "config", "user.name", "Test")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "shipped.txt"), []byte("already shipped\n"), 0o644))
-	runGitTestCmd(t, dir, "add", "shipped.txt")
-	runGitTestCmd(t, dir, "commit", "-m", "the fix, already on main via a different PR")
-	shippedSHA := strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:              "Branch-mismatch superseded test item",
@@ -199,7 +193,7 @@ func TestCloseIfSupersededByMain_should_NotClosePR_When_HeadBranchMismatchDetect
 	updated, err := storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrURL: &prURL, PrNumber: &prNumber}, nil)
 	require.NoError(t, err)
 
-	newTrackedWorkSession(t, storage, item.ID, dir, "backlog/tracked-branch", shippedSHA)
+	newTrackedWorkSessionOn(t, storage, item.ID, git.NewGitWorktreeFromStorage(dir, dir+"/../wt", "tracked-work-session", "backlog/tracked-branch", baseSHA), shippedSHA)
 
 	listener := NewBacklogLifecycleListener(storage)
 	listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
