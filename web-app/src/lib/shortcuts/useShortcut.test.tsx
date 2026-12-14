@@ -19,3 +19,21 @@ describe("useShortcut enabled flag", () => {
     warn.mockRestore();
   });
 });
+
+describe("useShortcut re-registration", () => {
+  it("does not re-register for an equal modifiers literal, but does when a modifier changes", () => {
+    const action = () => {};
+    const listener = jest.fn();
+    const hook = renderHook(
+      ({ alt }) => useShortcut("lit.id", { key: "l", modifiers: { alt }, label: "lit", context: "global", action }),
+      { initialProps: { alt: true } }
+    );
+    const unsubscribe = registry.subscribe(listener);
+    hook.rerender({ alt: true });
+    expect(listener).not.toHaveBeenCalled();
+    hook.rerender({ alt: false });
+    expect(listener).toHaveBeenCalled();
+    unsubscribe();
+    hook.unmount();
+  });
+});

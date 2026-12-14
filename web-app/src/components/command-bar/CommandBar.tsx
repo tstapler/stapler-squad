@@ -1,7 +1,7 @@
 // +feature: command-bar
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { registry } from "@/lib/shortcuts/shortcutRegistry";
 import { chordMatches, formatLeader, getLeaderConfig, getLeaderIdleMs, LEADER_CONFIG_EVENT } from "@/lib/shortcuts/leaderConfig";
@@ -54,7 +54,7 @@ function hasOpenDialog(): boolean {
  */
 export function CommandBar() {
   const [state, dispatch] = useReducer(barReducer, CLOSED_STATE);
-  const [version, setVersion] = useState(0);
+  const [, rerenderForLeaderConfig] = useReducer((n: number) => n + 1, 0);
   const [mounted, setMounted] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -94,12 +94,13 @@ export function CommandBar() {
   }, [state.open]);
 
   const fuzzy = isFuzzy(state);
-  const tree = useMemo(() => registry.getTree(), [state.open, state.path, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tree = useSyncExternalStore(registry.subscribe, registry.getTree, registry.getTree);
+  const palette = useSyncExternalStore(registry.subscribe, registry.getPalette, registry.getPalette);
 
   const rows: Row[] = useMemo(() => {
     if (!state.open) return [];
     if (fuzzy) {
-      return filterRows(paletteRows(registry.getPalette()), state.query).map((r: PaletteRow) => ({
+      return filterRows(paletteRows(palette), state.query).map((r: PaletteRow) => ({
         id: r.id, label: r.label, group: r.group, keys: r.keys, run: r.run,
       }));
     }
@@ -111,13 +112,17 @@ export function CommandBar() {
       branchKey: n.shortcut ? undefined : n.key,
       run: n.shortcut?.action,
     }));
-  }, [state.open, state.path, state.query, fuzzy, tree]);
+  }, [state.open, state.path, state.query, fuzzy, tree, palette]);
   rowsRef.current = rows;
+
+  // A deregistration can leave the highlight past the end of the list.
+  useEffect(() => {
+    if (rows.length > 0 && state.activeIndex >= rows.length) dispatch({ type: "setActive", index: rows.length - 1 });
+  }, [rows.length, state.activeIndex]);
 
   const execute = useCallback((row: Row) => {
     if (row.branchKey !== undefined) {
       registry.resolveLazy([...stateRef.current.path, row.branchKey]);
-      setVersion((v) => v + 1);
       dispatch({ type: "descend", key: row.branchKey });
       return;
     }
@@ -189,12 +194,11 @@ export function CommandBar() {
       else if (outcome.type === "execute") execute(outcome.row);
       else if (outcome.type === "seedQuery") {
         registry.resolveLazy([]);
-        setVersion((v) => v + 1);
         dispatch({ type: "setQuery", query: s.query + outcome.char });
       }
     };
 
-    const onLeaderConfigChange = () => setVersion((v) => v + 1);
+    const onLeaderConfigChange = () => rerenderForLeaderConfig();
     document.addEventListener("keydown", onKeyDown, true);
     window.addEventListener(LEADER_CONFIG_EVENT, onLeaderConfigChange);
     return () => {
