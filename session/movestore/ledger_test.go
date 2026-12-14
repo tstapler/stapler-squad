@@ -68,3 +68,22 @@ func TestRecordStepTx_should_RollBackLedgerRow_When_EffectFails(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, replayed, "a failed effect leaves no ledger row, so the retry runs the effect again")
 }
+
+func TestGetStep_should_ReturnStoredRecord_When_StepRecorded_AndNotFoundOtherwise(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+
+	_, found, err := s.GetStep(ctx, testMove, "quiesce")
+	require.NoError(t, err)
+	assert.False(t, found)
+
+	_, _, err = s.RecordStep(ctx, movespec.StepRecord{MoveID: testMove, Step: "quiesce", RequestSHA256: "h", Status: 200, Body: []byte(`{"a":1}`)})
+	require.NoError(t, err)
+	got, found, err := s.GetStep(ctx, testMove, "quiesce")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, []byte(`{"a":1}`), got.Body)
+	assert.Equal(t, 200, got.Status)
+}

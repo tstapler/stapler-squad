@@ -19,6 +19,8 @@ type MoveRecord struct {
 	FallbackReason FallbackReason
 	TranscriptMode TranscriptMode
 	LastErrorClass string
+	LastErrorStep  string
+	LastError      string
 	IntentAt       time.Time
 	DeadlineAt     *time.Time
 	CreatedAt      time.Time

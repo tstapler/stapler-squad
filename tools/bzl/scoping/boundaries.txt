@@ -43,6 +43,7 @@ server/services/remote !server/web
 server/services/remoteregistry !server/web
 server/services/uploads !server/web
 server/services/summaryrpc !server/web
+server/services/sessionmoverpc !server/web
 server/services/claudesettings !server/web
 server/services/completionreview !server/web
 server/services/hookrecv !server/web
@@ -263,5 +264,7 @@ session/movegit !server
 session/movegit !github
 session/movestore !server
 session/movestore !github
+session/sessionmove !server
+session/sessionmove !github
 session/peertrust !server
 session/peertrust !github

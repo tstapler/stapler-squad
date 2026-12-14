@@ -34,6 +34,7 @@ var legacyPRReaders = map[string]string{
 	"session/prset/persist.go":                                  readsSnapshot,     // writes the snapshot's mirror; the scalars follow the active PR
 	"session/pr_legacy_safe.go":                                 readsInstanceData, // the shared rule for a legacy number with no link
 	"session/prset/rules.go":                                    readsSnapshot,     // ExistingPRForCreate reads the set; scalars only for a link-less session
+	"server/dependencies_sessionmove_source.go":                 readsSnapshot,     // copies the active PR URL from the snapshot into the move bundle
 	"server/pr_annotations.go":                                  readsSnapshot,
 	"server/prwatchhost/sessions.go":                            readsSnapshot,
 	"server/reviewqueue/review_queue_manager.go":                readsSnapshot,

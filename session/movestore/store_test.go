@@ -3,6 +3,7 @@ package movestore
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,22 @@ func seedOwnership(t *testing.T, s *Moves, epoch movespec.Epoch) {
 	require.NoError(t, s.PutOwnership(context.Background(), movespec.OwnershipRecord{
 		SessionUUID: testUUID, OwnerHostID: testSource, Epoch: epoch, State: movespec.OwnershipOwned, UpdatedAt: t0,
 	}))
+}
+
+func TestListOwnershipByState_should_ReturnOnlyMatchingRows(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	seedOwnership(t, s, 1)
+	other := movespec.OwnershipRecord{SessionUUID: "other-session", OwnerHostID: testSource, Epoch: 2, State: movespec.OwnershipImportPending, UpdatedAt: t0}
+	require.NoError(t, s.PutOwnership(ctx, other))
+
+	got, err := s.ListOwnershipByState(ctx, movespec.OwnershipImportPending)
+	require.NoError(t, err)
+	assert.Equal(t, []movespec.SessionUUID{"other-session"}, got)
+	none, err := s.ListOwnershipByState(ctx, movespec.OwnershipMoved)
+	require.NoError(t, err)
+	assert.Empty(t, none)
 }
 
 func TestCreateMove_should_ReturnErrMoveInProgress_When_SessionHasNonTerminalMove(t *testing.T) {
@@ -321,4 +338,27 @@ func TestMovedTo_should_ReportNotMoved_When_NoOwnershipRow(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.False(t, moved)
+}
+
+func TestRecordMoveError_should_StoreClassStepAndBoundedMessage_When_AMoveExists(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+
+	require.NoError(t, s.RecordMoveError(ctx, testMove, "internal", "QUIESCING", strings.Repeat("x", 4000)))
+
+	got, err := s.GetMove(ctx, testMove)
+	require.NoError(t, err)
+	assert.Equal(t, "internal", got.LastErrorClass)
+	assert.Equal(t, "QUIESCING", got.LastErrorStep)
+	assert.Len(t, got.LastError, 512)
+	assert.Equal(t, string(movespec.PhasePreparing), got.Phase, "recording a failure must not move the phase")
+}
+
+func TestRecordMoveError_should_ReturnNotFound_When_TheMoveIsUnknown(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	err := s.RecordMoveError(context.Background(), "01JEXAMPLEMOVE0000000000ZZ", "internal", "x", "y")
+	assert.ErrorIs(t, err, domain.ErrNotFound)
 }

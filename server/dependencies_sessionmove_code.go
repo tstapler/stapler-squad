@@ -1,0 +1,70 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/tstapler/stapler-squad/session/domain/movespec"
+	"github.com/tstapler/stapler-squad/session/git/backend"
+	"github.com/tstapler/stapler-squad/session/movegit"
+	"github.com/tstapler/stapler-squad/session/sessionmove"
+)
+
+// moveCodeOps is the slice of *movegit.Git the code port uses.
+type moveCodeOps interface {
+	PublishRef(ctx context.Context, dir string, id movespec.MoveID, tip backend.CommitSHA) (backend.RefName, error)
+	CleanupRef(ctx context.Context, dir string, id movespec.MoveID) error
+	FetchIntoWorktree(ctx context.Context, in movegit.FetchInput) error
+}
+
+var _ moveCodeOps = (*movegit.Git)(nil)
+
+// errMoveDirUnknown means the adapter cannot place a move's code on this host.
+var errMoveDirUnknown = errors.New("sessionmove: no repository directory for this move")
+
+// liveMoveCode is sessionmove.CodePort over movegit. Directory resolution is injected: the
+// source maps a session or move to its active dir, the target computes the clone and worktree.
+type liveMoveCode struct {
+	Ops moveCodeOps
+	// SourceDir returns the session's active directory on the source host.
+	SourceDir func(uuid movespec.SessionUUID) (string, bool)
+	// MoveDir returns the directory a move's ref was published from (cleanup may run after a restart).
+	MoveDir func(ctx context.Context, id movespec.MoveID) (string, bool)
+	// TargetPaths returns the target's clone and the new worktree path for a fetch.
+	TargetPaths func(req sessionmove.FetchRequest) (repoDir, worktree string, err error)
+}
+
+func (c liveMoveCode) PublishRef(ctx context.Context, id movespec.MoveID, uuid movespec.SessionUUID, tip string) error {
+	dir, ok := c.SourceDir(uuid)
+	if !ok {
+		return fmt.Errorf("%w: session %s", errMoveDirUnknown, uuid)
+	}
+	_, err := c.Ops.PublishRef(ctx, dir, id, backend.CommitSHA(tip))
+	return err
+}
+
+func (c liveMoveCode) FetchIntoWorktree(ctx context.Context, req sessionmove.FetchRequest) (string, error) {
+	repoDir, wt, err := c.TargetPaths(req)
+	if err != nil {
+		return "", err
+	}
+	err = c.Ops.FetchIntoWorktree(ctx, movegit.FetchInput{
+		RepoDir: repoDir, WorktreePath: wt, Branch: req.Branch, MoveID: req.MoveID, Tip: backend.CommitSHA(req.Tip),
+	})
+	if err != nil {
+		return "", err
+	}
+	return wt, nil
+}
+
+// CleanupRef is idempotent: an unknown directory means nothing was published from this host.
+func (c liveMoveCode) CleanupRef(ctx context.Context, id movespec.MoveID) error {
+	dir, ok := c.MoveDir(ctx, id)
+	if !ok {
+		return nil
+	}
+	return c.Ops.CleanupRef(ctx, dir, id)
+}
+
+var _ sessionmove.CodePort = liveMoveCode{}

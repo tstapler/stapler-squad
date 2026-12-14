@@ -15,6 +15,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/peertrust"
+	"github.com/tstapler/stapler-squad/session/peertunnel"
 )
 
 type peerPairHello struct {
@@ -106,6 +107,15 @@ func runPair(cmd *cobra.Command, env *peerEnv, addr, code string) error {
 	if _, err := trust.ApprovePaired(peertrust.ObserveInput{HostID: peer.HostID.String(), PublicKey: peer.PublicKey, TLSPin: observed}, env.Now()); err != nil {
 		return err
 	}
+	if len(env.ViaArgv) > 0 {
+		dir, err := env.dir()
+		if err != nil {
+			return err
+		}
+		if err := peertunnel.NewRoutes(dir).Save(peer.HostID.String(), env.ViaArgv); err != nil {
+			return fmt.Errorf("remember tunnel route: %w", err)
+		}
+	}
 	fmt.Fprintf(cmd.OutOrStdout(), "paired with %s; both directions approved\n", peer.HostID)
 	return nil
 }
@@ -126,7 +136,7 @@ func postPair(ctx context.Context, env *peerEnv, self hostclaim.HostIdentity, pe
 	if err != nil {
 		return err
 	}
-	resp, err := pairHTTPClient.Do(req)
+	resp, err := env.httpClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("pairing request to %s: %w", addr, err)
 	}

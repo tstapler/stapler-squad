@@ -1,0 +1,166 @@
+package sessionmove
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/tstapler/stapler-squad/session/domain/movespec"
+	"github.com/tstapler/stapler-squad/session/hostclaim"
+	"github.com/tstapler/stapler-squad/session/movebundle"
+)
+
+// DefaultGrantSkew is the clock tolerance when verifying a grant (matches the v2 request window).
+const DefaultGrantSkew = 30 * time.Second
+
+// Service is one instance's move engine: it drives moves it starts (source) and answers
+// the peer endpoints for moves started elsewhere (target).
+type Service struct {
+	Self     movespec.HostID
+	Identity hostclaim.HostIdentity
+	Store    Store
+	Session  SessionPort
+	Code     CodePort
+	Peers    PeerClient           // source side
+	Keys     movespec.KeyResolver // target side: resolves the grant signer
+	Flags    FlagReader
+
+	// StagingDir holds bundles being built or received. It must exist and be private (0700).
+	StagingDir string
+	Limits     movebundle.Limits
+	GrantTTL   time.Duration
+	Now        func() time.Time
+	Entropy    io.Reader
+	// Observe, when set, is told every phase change (side "source" or "target"); err is the store result.
+	Observe func(side, phase string, err error)
+	// OnStepError, when set, is told every step failure that stops a move (source Drive) or
+	// fails a peer endpoint (target); the composition root logs it.
+	OnStepError func(StepFailure)
+}
+
+// StepFailure is one failed move step. MoveID is empty on the target side, where Step is the
+// endpoint path; on the source side Step is the phase that failed.
+type StepFailure struct {
+	MoveID movespec.MoveID
+	Side   string
+	Step   string
+	Err    error
+}
+
+// failStep records why rec's step failed on the move row and reports it. A recording error never
+// masks the step error, which the caller still returns.
+func (s *Service) failStep(ctx context.Context, rec movespec.MoveRecord, err error) {
+	class := CodeInternal
+	var pe *Error
+	if errors.As(err, &pe) && pe.Code != "" {
+		class = pe.Code
+	}
+	// The caller's context may be the one that failed; the row write must still land.
+	_ = s.Store.RecordMoveError(context.WithoutCancel(ctx), rec.ID, class, rec.Phase, err.Error())
+	if s.OnStepError != nil {
+		s.OnStepError(StepFailure{MoveID: rec.ID, Side: "source", Step: rec.Phase, Err: err})
+	}
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Service) entropy() io.Reader {
+	if s.Entropy != nil {
+		return s.Entropy
+	}
+	return rand.Reader
+}
+
+func (s *Service) grantTTL() time.Duration {
+	if s.GrantTTL > 0 {
+		return s.GrantTTL
+	}
+	return movespec.DefaultGrantTTL
+}
+
+func (s *Service) limits() movebundle.Limits {
+	if s.Limits == (movebundle.Limits{}) {
+		return movebundle.DefaultLimits()
+	}
+	return s.Limits
+}
+
+// Enabled reports whether both config-only flags are on.
+func (s *Service) Enabled() bool {
+	return s.Flags != nil && s.Flags.SessionMoveEnabled() && s.Flags.PeerWriteChannelEnabled()
+}
+
+func hashOf(parts ...string) string {
+	h := sha256.New()
+	for _, p := range parts {
+		_, _ = fmt.Fprintf(h, "%d:%s|", len(p), p)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// stepKey is the ledger request hash for a step that carries no request body of its own.
+func stepKey(id movespec.MoveID, step string) string { return hashOf(string(id), step) }
+
+// recordOnce stores body under (id, step) the first time and returns the stored body
+// afterwards, so a re-driven step reuses what the first run produced.
+func (s *Service) recordOnce(ctx context.Context, id movespec.MoveID, step string, produce func() ([]byte, error)) ([]byte, error) {
+	if stored, found, err := s.Store.GetStep(ctx, id, step); err != nil {
+		return nil, err
+	} else if found {
+		return stored.Body, nil
+	}
+	body, err := produce()
+	if err != nil {
+		return nil, err
+	}
+	stored, _, err := s.Store.RecordStepWith(ctx, movespec.StepRecord{
+		MoveID: id, Step: step, RequestSHA256: stepKey(id, step), Status: 200, Body: body,
+	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return stored.Body, nil
+}
+
+// observe reports one phase change to Observe (the session_move_phase_total counter and log
+// line at the composition root). It carries the side and phase only, never ids or content.
+func (s *Service) observe(side, phase string, err error) {
+	if s.Observe != nil {
+		s.Observe(side, phase, err)
+	}
+}
+
+func (s *Service) advanceSource(ctx context.Context, rec movespec.MoveRecord, ev movespec.Event) (movespec.MoveRecord, error) {
+	next, err := movespec.Apply(rec.SourcePhase(), ev)
+	if err != nil {
+		return rec, err
+	}
+	out, err := s.Store.AdvanceMove(ctx, rec.ID, rec.Phase, string(next))
+	s.observe("source", string(next), err)
+	return out, err
+}
+
+func (s *Service) advanceTarget(ctx context.Context, rec movespec.MoveRecord, ev movespec.TargetEvent) (movespec.MoveRecord, error) {
+	next, err := movespec.ApplyTarget(rec.TargetPhase(), ev)
+	if err != nil {
+		return rec, err
+	}
+	out, err := s.Store.AdvanceMove(ctx, rec.ID, rec.Phase, string(next))
+	s.observe("target", string(next), err)
+	return out, err
+}
+
+func isCode(err error, code string) bool {
+	var pe *Error
+	return errors.As(err, &pe) && pe.Code == code
+}
