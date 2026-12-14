@@ -19,8 +19,8 @@ import (
 // GuidanceRequest repository (ADR-003): coalescing keys, the extra columns on
 // create, guarded delivery transitions and queries by asker.
 
-// coalescePredicates picks the existing row a create reuses. agent_mcp matches on
-// (scope, scope_key, question_text, asker if given), because a row shared by two
+// coalescePredicates picks the existing row a create reuses. agent_mcp matches open
+// rows on (scope, scope_key, question_text, asker if given), because a row shared by two
 // askers fails the second's wake check and gets cancelled. Hook and peer rows
 // match (asker, hook_call_id) in any status, else payload or text while open.
 func coalescePredicates(in domain.CreateGuidanceRequestInput, scopeKey string) []predicate.GuidanceRequest {
