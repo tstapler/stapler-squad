@@ -276,6 +276,7 @@ export function CommandBar() {
         <div className={styles.header}>
           {state.path.length > 0 && !fuzzy && (
             <button type="button" className={styles.iconButton} aria-label="Back one level" onClick={() => dispatch({ type: "back" })}>
+              {/* analytics-exempt */}
               ←
             </button>
           )}
@@ -296,6 +297,7 @@ export function CommandBar() {
             spellCheck={false}
           />
           <button type="button" className={styles.iconButton} aria-label="Close command bar" onClick={closeBar} data-testid="command-bar-close">
+            {/* analytics-exempt */}
             ✕
           </button>
         </div>

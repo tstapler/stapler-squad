@@ -237,7 +237,7 @@ describe("CommandBar", () => {
     press(leader);
     press({ key: "End" });
     act(() => {
-      cleanups.pop()!(); // t.tray, the only entry under `n`
+      cleanups.splice(-1).forEach((c) => c()); // t.tray, the only entry under `n`
     });
     const only = screen.getByTestId("command-bar-item");
     expect(screen.getByTestId("command-bar-input")).toHaveAttribute("aria-activedescendant", only.id);
