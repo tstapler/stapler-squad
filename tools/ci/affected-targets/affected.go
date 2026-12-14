@@ -42,11 +42,16 @@ type Graph interface {
 	InGraph(label string) bool
 	// Tests returns the test targets among the reverse dependencies of the seeds.
 	Tests(seeds []string) ([]string, error)
+	// Builds returns every buildable (non-manual) rule among the reverse dependencies of the seeds: the tests plus
+	// the binaries, bundles and libraries a test does not depend on, which `bazel test //...` would also build.
+	Builds(seeds []string) ([]string, error)
+	// Ignored reports whether the path sits under a .bazelignore'd directory, which no target can read.
+	Ignored(p string) bool
 }
 
 // Rules holds the two checked-in path lists.
 type Rules struct {
-	Global   []string        // globs that force //...
+	Global   []string        // globs that force //...; a `!glob` line exempts matching paths
 	NonBazel []NonBazelInput // globs that select non-Bazel jobs
 }
 
@@ -60,6 +65,8 @@ type NonBazelInput struct {
 type Result struct {
 	Targets []string
 	Jobs    []string
+	// Builds is Targets plus the non-test rule rdeps; it is the //... sentinel when Targets is.
+	Builds []string
 }
 
 // ParseGlobList reads one glob per line; blank lines and # comments are skipped.
@@ -124,13 +131,19 @@ func GlobMatch(glob, p string) bool {
 	return regexp.MustCompile(b.String()).MatchString(p)
 }
 
-func matchAny(globs []string, p string) bool {
+// isGlobal reports whether a path forces //...: it matches a Global glob and no `!` exemption.
+func isGlobal(globs []string, p string) bool {
+	hit := false
 	for _, g := range globs {
-		if GlobMatch(g, p) {
-			return true
+		if ex, ok := strings.CutPrefix(g, "!"); ok {
+			if GlobMatch(ex, p) {
+				return false
+			}
+		} else if GlobMatch(g, p) {
+			hit = true
 		}
 	}
-	return false
+	return hit
 }
 
 // Select computes the affected set. Any error from the graph widens to //... instead of failing.
@@ -138,37 +151,71 @@ func Select(changes []Change, rules Rules, g Graph) Result {
 	jobs := map[string]bool{}
 	seeds := map[string]bool{}
 	webChanged := false
+	widen := func() Result {
+		return Result{Targets: []string{allTargets}, Builds: []string{allTargets}, Jobs: jobNames(jobs, rules, changes)}
+	}
 	for _, c := range changes {
-		if matchAny(rules.Global, c.Path) {
-			return Result{Targets: []string{allTargets}, Jobs: jobNames(jobs, rules, changes)}
+		if isGlobal(rules.Global, c.Path) {
+			return widen()
 		}
 		if strings.HasPrefix(c.Path, "web-app/src/") {
 			webChanged = true
 		}
-		if mapped := nonBazelJobs(rules, c.Path); len(mapped) > 0 {
-			for _, j := range mapped {
-				jobs[j] = true
+		mapped := nonBazelJobs(rules, c.Path)
+		for _, j := range mapped {
+			jobs[j] = true
+		}
+		if g.Ignored(c.Path) {
+			continue // no target can read it; only a non-Bazel job can care
+		}
+		if len(mapped) > 0 {
+			// Some of these files are also Bazel inputs (.github workflows, docs/registry, tests/e2e helpers,
+			// testdata): seed them when the graph names them, but never widen for the ones it does not.
+			if seed, ok := softSeedFor(c, g); ok {
+				seeds[seed] = true
 			}
 			continue
 		}
 		seed, ok := seedFor(c, g)
 		if !ok {
-			return Result{Targets: []string{allTargets}, Jobs: sortedKeys(jobs)}
+			return widen()
 		}
 		seeds[seed] = true
 	}
-	var targets []string
+	var targets, builds []string
 	if len(seeds) > 0 {
 		ts, err := g.Tests(sortedKeys(seeds))
 		if err != nil {
-			return Result{Targets: []string{allTargets}, Jobs: sortedKeys(jobs)}
+			return widen()
 		}
-		targets = ts
+		bs, err := g.Builds(sortedKeys(seeds))
+		if err != nil {
+			return widen()
+		}
+		targets, builds = ts, append(bs, ts...)
 	}
 	if webChanged {
 		targets = append(targets, e2ePrereqs...)
+		builds = append(builds, e2ePrereqs...)
 	}
-	return Result{Targets: dedupe(targets), Jobs: sortedKeys(jobs)}
+	return Result{Targets: dedupe(targets), Builds: dedupe(builds), Jobs: sortedKeys(jobs)}
+}
+
+// softSeedFor seeds a path that a non-Bazel job also owns: the file label when the graph names it, the package
+// of a deleted file or BUILD file, else nothing.
+func softSeedFor(c Change, g Graph) (string, bool) {
+	pkg, ok := g.PackageOf(c.Path)
+	if !ok {
+		return "", false
+	}
+	if c.Status == Deleted || isBuildFile(c.Path) {
+		return pkg + ":all", true
+	}
+	label := pkg + ":" + strings.TrimPrefix(strings.TrimPrefix(c.Path, strings.TrimPrefix(pkg, "//")), "/")
+	if g.InGraph(label) {
+		return label, true
+	}
+	return "", false
 }
 
 func jobNames(jobs map[string]bool, rules Rules, changes []Change) []string {
@@ -197,8 +244,8 @@ func seedFor(c Change, g Graph) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if c.Status == Deleted {
-		return pkg + ":all", true
+	if c.Status == Deleted || isBuildFile(c.Path) {
+		return pkg + ":all", true // rules do not depend on their BUILD file, so its label has no rdeps
 	}
 	rel := strings.TrimPrefix(strings.TrimPrefix(c.Path, strings.TrimPrefix(pkg, "//")), "/")
 	label := pkg + ":" + rel
@@ -206,6 +253,11 @@ func seedFor(c Change, g Graph) (string, bool) {
 		return label, true
 	}
 	return pkg + ":all", true
+}
+
+func isBuildFile(p string) bool {
+	b := path.Base(p)
+	return b == "BUILD" || b == "BUILD.bazel"
 }
 
 // ParseNameStatus parses `git diff --name-status` lines (M/A/D/R<score>/C<score>, tab separated).
@@ -247,4 +299,65 @@ func dedupe(in []string) []string {
 		m[s] = true
 	}
 	return sortedKeys(m)
+}
+
+// Mode names how much of the graph a selection covers.
+const (
+	ModeAll    = "all"    // //... (push, a global input, or any doubt)
+	ModeSubset = "subset" // the selected targets only
+	ModeNone   = "none"   // nothing Bazel builds is affected
+)
+
+// gatePrefixes maps each optional (advisory) CI step to the label prefixes whose rebuild it exercises.
+var gatePrefixes = map[string][]string{
+	"mcp":    {"//server/mcp:", "//server/mcp/"},
+	"guards": {"//server:", "//server/", "//session:", "//session/", "//cmd/", "//pkg/"},
+	"oracle": {"//testutil/gitoracle", "//session/git/", "//session/gitwiring"},
+	"smoke":  {"//:stapler-squad"},
+}
+
+// scannerPrefix is a separate Go module Bazel does not build, so it is gated on changed paths.
+const scannerPrefix = "tools/scanner/"
+
+// Gates returns the mode and, per optional CI step, whether the selection touches what it exercises.
+// ModeAll turns every gate on; a gate is only ever false for a precise selection.
+func Gates(res Result, changes []Change) map[string]string {
+	mode := ModeSubset
+	switch {
+	case len(res.Builds) == 1 && res.Builds[0] == allTargets:
+		mode = ModeAll
+	case len(res.Builds) == 0:
+		mode = ModeNone
+	}
+	out := map[string]string{"mode": mode}
+	on := func(b bool) string { return fmt.Sprint(b || mode == ModeAll) }
+	for name, prefixes := range gatePrefixes {
+		hit := false
+		for _, b := range res.Builds {
+			for _, pre := range prefixes {
+				hit = hit || strings.HasPrefix(b, pre)
+			}
+		}
+		out[name] = on(hit)
+	}
+	scanner := false
+	for _, c := range changes {
+		scanner = scanner || strings.HasPrefix(c.Path, scannerPrefix)
+	}
+	out["scanner"] = on(scanner)
+	return out
+}
+
+// FormatGates renders Gates as sorted key=value lines, the GITHUB_OUTPUT format.
+func FormatGates(g map[string]string) string {
+	keys := make([]string, 0, len(g))
+	for k := range g {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s=%s\n", k, g[k])
+	}
+	return b.String()
 }
