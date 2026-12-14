@@ -61,6 +61,8 @@ worktrees/
 
 # outputs
 coverage.out
+coverage.rest.out
+coverage.tmux.out
 coverage.html
 cov_*.out
 coverage_*.out

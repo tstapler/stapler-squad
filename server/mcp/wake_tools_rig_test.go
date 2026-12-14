@@ -23,6 +23,7 @@ var wakeToolsNow = time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
 
 // fakeWakeBackend records what the tools ask the dispatcher for.
 type fakeWakeBackend struct {
+	listErr     error
 	mu          sync.Mutex
 	scheduled   []wakes.ScheduleRequest
 	scheduleErr func(call int, req wakes.ScheduleRequest) error
@@ -58,6 +59,9 @@ func (b *fakeWakeBackend) scheduleCalls() []wakes.ScheduleRequest {
 }
 
 func (b *fakeWakeBackend) ListByOwner(_ context.Context, owner string) ([]*domain.WakeTriggerData, error) {
+	if b.listErr != nil {
+		return nil, b.listErr
+	}
 	var out []*domain.WakeTriggerData
 	for _, r := range b.live {
 		if r.OwnerSessionUUID == owner {

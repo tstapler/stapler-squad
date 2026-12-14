@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -22,6 +23,8 @@ import (
 const (
 	maxOwnerActionResponses = 8
 	maxOwnerActionQuestion  = 500
+	// ownerActionWakeTTL is the longest expiry the dispatcher accepts: an owner may take days to answer.
+	ownerActionWakeTTL = 7 * 24 * time.Hour
 )
 
 func mustJSONStrings(v []string) string {
@@ -97,16 +100,19 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 	if err != nil {
 		if errors.Is(err, domain.ErrPendingCapExceeded) {
 			return mcpkit.ErrResult(mcpkit.ErrPendingCapExceeded, err.Error(),
-				"Wait for an existing request on this item to be answered; you will be woken when it is."), nil
+				"Ask again after one of the pending requests on this item is answered."), nil
 		}
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create owner-action request: %v", err), ""), nil
 	}
-	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID); err != nil {
-		h.abort(ctx, row.ID)
+	ok := mcpkit.OkResult(RequestOwnerActionResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, ItemID: itemID})
+	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID, ownerActionWakeTTL); err != nil {
+		if h.abortUnlessArmed(ctx, deps, caller, row.ID) {
+			return ok, nil // a repeat ask: the first one's request and wake still stand
+		}
 		return scheduleErrorResult(err), nil
 	}
 	h.notifyOwnerAction(itemID, row.ID, question)
-	return mcpkit.OkResult(RequestOwnerActionResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, ItemID: itemID}), nil
+	return ok, nil
 }
 
 func parseOwnerActionArgs(args map[string]any) (itemID, question string, responses []string, errRes *mcpgo.CallToolResult) {
