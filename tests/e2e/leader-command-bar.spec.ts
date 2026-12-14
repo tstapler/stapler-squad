@@ -19,7 +19,11 @@ const ONBOARDED_KEY = 'stapler-squad:onboarded';
 const LEADER = 'Alt+Semicolon';
 
 async function gotoHome(page: Page): Promise<void> {
-  await page.addInitScript((key) => localStorage.setItem(key, 'true'), ONBOARDED_KEY);
+  await page.addInitScript((key) => {
+    localStorage.setItem(key, 'true');
+    // The bar idle-closes after 3 s; keep it open while late registrations arrive on a loaded runner.
+    localStorage.setItem('ssq.leaderIdleMs', '30000');
+  }, ONBOARDED_KEY);
   await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
   // The leader listener is attached in an effect; wait for the bar's readiness marker.
   await page.waitForSelector('body[data-command-bar-ready="true"]');

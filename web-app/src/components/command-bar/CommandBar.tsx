@@ -1,7 +1,7 @@
 // +feature: command-bar
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { registry } from "@/lib/shortcuts/shortcutRegistry";
 import { chordMatches, formatLeader, getLeaderConfig, getLeaderIdleMs, LEADER_CONFIG_EVENT } from "@/lib/shortcuts/leaderConfig";
@@ -115,10 +115,16 @@ export function CommandBar() {
   }, [state.open, state.path, state.query, fuzzy, tree, palette]);
   rowsRef.current = rows;
 
-  // A deregistration can leave the highlight past the end of the list.
-  useEffect(() => {
-    if (rows.length > 0 && state.activeIndex >= rows.length) dispatch({ type: "setActive", index: rows.length - 1 });
-  }, [rows.length, state.activeIndex]);
+  // Rows change live, so the highlight stays on the same command, not the same position.
+  const highlightRef = useRef<{ rows: Row[]; view: string; id?: string }>({ rows, view: "" });
+  useLayoutEffect(() => {
+    const prev = highlightRef.current;
+    const view = `${state.path.join(" ")}\n${state.query}`;
+    const moved = prev.rows !== rows && prev.view === view ? rows.findIndex((r) => r.id === prev.id) : -1;
+    const index = Math.max(0, Math.min(moved >= 0 ? moved : state.activeIndex, rows.length - 1));
+    highlightRef.current = { rows, view, id: rows[index]?.id };
+    if (index !== state.activeIndex) dispatch({ type: "setActive", index });
+  }, [rows, state.path, state.query, state.activeIndex]);
 
   const execute = useCallback((row: Row) => {
     if (row.branchKey !== undefined) {

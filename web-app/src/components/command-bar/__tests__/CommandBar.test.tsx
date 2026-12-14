@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { CommandBar } from "../CommandBar";
 import { useShortcut } from "@/lib/shortcuts/useShortcut";
 import { registry } from "@/lib/shortcuts/shortcutRegistry";
-import { LEADER_STORAGE_KEY } from "@/lib/shortcuts/leaderConfig";
+import { LEADER_STORAGE_KEY, resetLeaderConfig, setLeaderConfig } from "@/lib/shortcuts/leaderConfig";
 
 function press(init: KeyboardEventInit & { key: string }, target: EventTarget = document.body) {
   const ev = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
@@ -41,7 +41,8 @@ describe("CommandBar", () => {
   });
 
   afterEach(() => {
-    cleanups.splice(0).forEach((c) => c());
+    act(() => cleanups.splice(0).forEach((c) => c()));
+    jest.restoreAllMocks();
     document.removeEventListener("keydown", bubble);
     bubble.mockClear();
     jest.useRealTimers();
@@ -140,7 +141,7 @@ describe("CommandBar", () => {
     expect(rendered).toBeGreaterThan(0);
     expect(rendered).toBeLessThan(60);
     expect(screen.getAllByTestId("command-bar-item")[0]).toHaveAttribute("aria-setsize", "300");
-    many.forEach((c) => c());
+    act(() => many.forEach((c) => c()));
   });
 
   it("idle_should_closeBarAfterThreeSecondsWithNoAction", () => {
@@ -245,14 +246,53 @@ describe("CommandBar", () => {
   it("registrationBurst_should_updateTheBarWithoutUnstableSnapshotErrors", () => {
     const error = jest.spyOn(console, "error").mockImplementation(() => {});
     render(<CommandBar />);
+    press(leader);
     act(() => {
       for (let i = 0; i < 30; i++) {
         cleanups.push(registry.register(`t.burst.${i}`, { context: "global", label: `Burst ${i}`, sequence: ["b", String.fromCharCode(65 + i)], action: lateAction }));
       }
     });
-    press(leader);
     expect(rowIds()).toEqual([".w", ".n", ".b"]);
     expect(error).not.toHaveBeenCalled();
-    error.mockRestore();
+  });
+
+  it("highlight_should_stayOnTheSameCommand_When_ARowAboveItDeregisters", () => {
+    act(() => {
+      cleanups.unshift(registry.register("t.last", { context: "global", group: "Last", label: "Last", sequence: ["z", "z"], action: lateAction }));
+    });
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "j" }); // rows are w, n, z: highlights `n`
+    act(() => cleanups.splice(1, 2).forEach((c) => c())); // both `w` entries
+    expect(rowIds()).toEqual([".n", ".z"]);
+    press({ key: "Enter" });
+    expect(screen.getByTestId("command-bar-path")).toHaveTextContent("Notifications");
+  });
+
+  it.each([
+    ["descending into the branch", ["n"]],
+    ["seeding the fuzzy query", ["R", "e", "p"]],
+  ])("lazyRows_should_appearWhen_%s", (_name, keys) => {
+    const unregister = registry.registerLazy("t.lazy", ["n"], () => [
+      { id: "t.reply", shortcut: { context: "global", label: "Reply 1", sequence: ["n", "r"], action: lateAction } },
+    ]);
+    cleanups.push(unregister);
+    render(<CommandBar />);
+    press(leader);
+    keys.forEach((key) => press({ key }));
+    expect(rowIds()).toContain(keys.length === 1 ? "n.r" : "t.reply");
+    press(leader); // close releases the lazy entry
+    expect(registry.getPalette().map((e) => e.id)).not.toContain("t.reply");
+  });
+
+  it("leaderConfigChange_should_rerenderTheOpenBar", () => {
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "?" });
+    act(() => {
+      setLeaderConfig({ enabled: true, chord: { code: "Comma", alt: true } });
+    });
+    expect(screen.getByTestId("command-bar-help")).toHaveTextContent("Alt+,");
+    act(() => resetLeaderConfig());
   });
 });
