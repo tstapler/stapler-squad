@@ -21,13 +21,17 @@ import (
 
 // coalescePredicates selects the existing row a create resolves to instead of
 // inserting. agent_mcp keeps the legacy open-row (scope, scope_key,
-// question_text) match. A hook or peer source matches on (asker_session_uuid,
+// question_text) match, narrowed to the asker when one is given: a shared row
+// would fail the second asker's wake check, and that abort cancels it. A hook or peer source matches on (asker_session_uuid,
 // hook_call_id) with any status, because a tool_use_id names exactly one call
 // and a resolved row must not be recreated; without a call id it falls back to
 // the same payload (or text) among open rows only.
 func coalescePredicates(in domain.CreateGuidanceRequestInput, scopeKey string) []predicate.GuidanceRequest {
 	open := []predicate.GuidanceRequest{guidancerequest.AnsweredAtIsNil(), guidancerequest.CancelledAtIsNil()}
 	if in.Mirror == nil || in.Mirror.Source == domain.QuestionSourceAgentMCP {
+		if in.AskerSessionUUID != "" {
+			open = append(open, guidancerequest.AskerSessionUUID(in.AskerSessionUUID))
+		}
 		return append([]predicate.GuidanceRequest{
 			guidancerequest.Scope(string(in.Scope)),
 			guidancerequest.ScopeKey(scopeKey),

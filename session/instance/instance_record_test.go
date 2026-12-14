@@ -34,7 +34,7 @@ func fillNonZero(v reflect.Value) {
 		fillNonZero(e)
 		m.SetMapIndex(k, e)
 		v.Set(m)
-	case reflect.Ptr:
+	case reflect.Pointer:
 		p := reflect.New(v.Type().Elem())
 		fillNonZero(p.Elem())
 		v.Set(p)

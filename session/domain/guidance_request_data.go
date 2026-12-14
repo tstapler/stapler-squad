@@ -93,6 +93,9 @@ type CreateGuidanceRequestInput struct {
 	QuestionText string
 	QuestionType QuestionType
 	Options      string // JSON-encoded []string; only meaningful for QuestionTypeMultipleChoice
+	// AskerSessionUUID is the session that may wait on the answer of an agent_mcp
+	// row; hook and peer rows carry theirs in Mirror instead.
+	AskerSessionUUID string
 	// Cap is the caller-supplied per-(scope, scope_key) pending-request limit.
 	// Zero means "use DefaultGuidanceRequestPendingCap" — see that constant's
 	// doc comment for why this is a parameter rather than a config read here.
