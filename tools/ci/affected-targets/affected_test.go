@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,6 +16,26 @@ type fakeGraph struct {
 	files   map[string]bool
 	rdeps   map[string][]string // seed -> test targets
 	failAll bool
+	ignored []string
+}
+
+func (f fakeGraph) Ignored(p string) bool {
+	for _, ig := range f.ignored {
+		if strings.HasPrefix(p, ig+"/") {
+			return true
+		}
+	}
+	return false
+}
+func (f fakeGraph) Builds(seeds []string) ([]string, error) {
+	ts, err := f.Tests(seeds)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range seeds {
+		ts = append(ts, f.rdeps["build:"+s]...)
+	}
+	return ts, nil
 }
 
 func (f fakeGraph) PackageOf(p string) (string, bool) {
@@ -135,6 +158,66 @@ func TestQueryErrorWidensNeverFails(t *testing.T) {
 	}
 }
 
+func TestIgnoredPathNeitherWidensNorSelects(t *testing.T) {
+	g := graph()
+	g.ignored = []string{"project_plans"}
+	r := Select([]Change{{"project_plans/x/plan.md", Modified}}, rules, g)
+	if len(r.Targets) != 0 || len(r.Builds) != 0 {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestNonBazelPathInGraphAlsoSeedsBazelTests(t *testing.T) {
+	g := graph()
+	g.pkgs = append(g.pkgs, "docs/registry")
+	g.files["//docs/registry:features/x.json"] = true
+	g.rdeps["//docs/registry:features/x.json"] = []string{"//tools/docscoverage:docscoverage_test"}
+	r := Select([]Change{{"docs/registry/features/x.json", Modified}}, rules, g)
+	if !reflect.DeepEqual(r.Targets, []string{"//tools/docscoverage:docscoverage_test"}) || !reflect.DeepEqual(r.Jobs, []string{"registry"}) {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestNonBazelPathOutsideGraphDoesNotWiden(t *testing.T) {
+	r := sel(Change{"tests/e2e/a.spec.ts", Modified}, Change{"tests/e2e/gone.ts", Deleted})
+	if len(r.Targets) != 0 || len(r.Builds) != 0 {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestBuildsIncludeNonTestRdepsAndTests(t *testing.T) {
+	g := graph()
+	g.rdeps["build:"+"//session:health.go"] = []string{"//:stapler-squad"}
+	r := Select([]Change{{"session/health.go", Modified}}, rules, g)
+	if !contains(r.Builds, "//:stapler-squad") || !contains(r.Builds, "//session:session_test") {
+		t.Fatalf("got %v", r.Builds)
+	}
+	if contains(r.Targets, "//:stapler-squad") {
+		t.Fatalf("Targets must stay tests only: %v", r.Targets)
+	}
+}
+
+func TestWidenedSelectionWidensBuildsToo(t *testing.T) {
+	if r := sel(Change{"go.mod", Modified}); !reflect.DeepEqual(r.Builds, []string{"//..."}) {
+		t.Fatalf("got %v", r.Builds)
+	}
+}
+
+func TestGlobalExemptionKeepsToolSourcesOutOfWidening(t *testing.T) {
+	rs := rules
+	rs.Global = append(append([]string{}, rules.Global...), "!tools/bzl/**/*.go")
+	g := graph()
+	g.pkgs = append(g.pkgs, "tools/bzl/scoping")
+	g.files["//tools/bzl/scoping:budget.go"] = true
+	g.rdeps["//tools/bzl/scoping:budget.go"] = []string{"//tools/bzl/scoping:scoping_test"}
+	if r := Select([]Change{{"tools/bzl/scoping/budget.go", Modified}}, rs, g); !reflect.DeepEqual(r.Targets, []string{"//tools/bzl/scoping:scoping_test"}) {
+		t.Fatalf("got %v", r.Targets)
+	}
+	if r := Select([]Change{{"tools/bzl/other.sh", Modified}}, rs, g); !reflect.DeepEqual(r.Targets, []string{"//..."}) {
+		t.Fatalf("non-exempt tools/bzl file must still widen: %v", r.Targets)
+	}
+}
+
 func TestGlobMatch(t *testing.T) {
 	cases := []struct {
 		g, p string
@@ -167,4 +250,55 @@ func contains(s []string, x string) bool {
 		}
 	}
 	return false
+}
+
+func TestRunWritesBuildsOutAndWidensOnGlobalInput(t *testing.T) {
+	root := t.TempDir()
+	must := func(name, body string) string {
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	must("tools/bzl/global-inputs.txt", "go.mod\n")
+	must("tools/bzl/non-bazel-inputs.txt", "")
+	ns := must("ns.txt", "M\tgo.mod\n")
+	out := filepath.Join(root, "builds.txt")
+	var stdout, stderr bytes.Buffer
+	if rc := run([]string{"-root", root, "-name-status", ns, "-builds-out", out}, &stdout, &stderr); rc != 0 {
+		t.Fatalf("rc=%d %s", rc, stderr.String())
+	}
+	got, err := os.ReadFile(out)
+	if err != nil || string(got) != "//...\n" || stdout.String() != "//...\n" {
+		t.Fatalf("builds=%q stdout=%q err=%v", got, stdout.String(), err)
+	}
+}
+
+func TestGatesSkipOnlyForPreciseSelections(t *testing.T) {
+	web := Select([]Change{{"web-app/src/app.tsx", Modified}}, rules, graph())
+	g := Gates(web, []Change{{"web-app/src/app.tsx", Modified}})
+	if g["mode"] != ModeSubset || g["mcp"] != "false" || g["oracle"] != "false" || g["scanner"] != "false" || g["smoke"] != "true" {
+		t.Fatalf("web change: %v", g)
+	}
+	all := Gates(Select([]Change{{"go.mod", Modified}}, rules, graph()), nil)
+	for k, v := range all {
+		if k != "mode" && v != "true" || k == "mode" && v != ModeAll {
+			t.Fatalf("global input must open every gate: %v", all)
+		}
+	}
+	none := Gates(Result{}, []Change{{"tools/scanner/x.go", Modified}})
+	if none["mode"] != ModeNone || none["scanner"] != "true" || none["guards"] != "false" {
+		t.Fatalf("scanner path alone: %v", none)
+	}
+	sess := Gates(Select([]Change{{"session/health.go", Modified}}, rules, graph()), nil)
+	if sess["guards"] != "true" || sess["mcp"] != "false" {
+		t.Fatalf("session change: %v", sess)
+	}
+	if got := FormatGates(map[string]string{"b": "x", "a": "y"}); got != "a=y\nb=x\n" {
+		t.Fatalf("format: %q", got)
+	}
 }

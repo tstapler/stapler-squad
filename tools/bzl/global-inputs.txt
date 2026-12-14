@@ -8,6 +8,13 @@ MODULE.bazel.lock
 BUILD.bazel
 WORKSPACE*
 tools/bzl/**
+# Exemptions (a `!glob` line): Go tool sources and their data are ordinary packages, so reverse deps select their
+# tests precisely; budget/list files are read only by the scoping and guard tests.
+!tools/bzl/**/*.go
+!tools/bzl/scoping/budget.txt
+!tools/bzl/no-build-packages.txt
+!tools/bzl/hand-build-files.txt
+!tools/bzl/**/BUILD.bazel
 tools/bazel
 go.mod
 go.sum
@@ -15,3 +22,4 @@ proto/**
 buf.yaml
 buf.gen.yaml
 .golangci.yml
+**/*.bzl
