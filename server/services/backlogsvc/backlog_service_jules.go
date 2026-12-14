@@ -125,6 +125,10 @@ func classifyJulesDispatchError(err error) error {
 	// rather than re-wrapping it in another layer of "failed_precondition:".
 	var connectErr *connect.Error
 	if errors.As(err, &connectErr) {
+		if err != error(connectErr) {
+			// Keep what the wrapping added, such as a branch already created.
+			return connect.NewError(connectErr.Code(), err)
+		}
 		return connectErr
 	}
 
