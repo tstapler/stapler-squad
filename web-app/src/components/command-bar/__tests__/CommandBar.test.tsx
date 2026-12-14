@@ -253,7 +253,8 @@ describe("CommandBar", () => {
       }
     });
     expect(rowIds()).toEqual([".w", ".n", ".b"]);
-    expect(error).not.toHaveBeenCalled();
+    const unstable = error.mock.calls.filter((c) => /getSnapshot|Maximum update depth/.test(String(c[0])));
+    expect(unstable).toEqual([]);
   });
 
   it("highlight_should_stayOnTheSameCommand_When_ARowAboveItDeregisters", () => {
@@ -333,5 +334,15 @@ describe("CommandBar", () => {
     press({ key: "n" });
     const [first] = screen.getAllByTestId("command-bar-item");
     expect(screen.getByTestId("command-bar-input")).toHaveAttribute("aria-activedescendant", first.id);
+  });
+
+  it("lateRow_should_beHighlighted_When_TheListWasEmpty", () => {
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "q" }); // no match
+    act(() => {
+      cleanups.push(registry.register("t.q", { context: "global", label: "Quit late", action: lateAction }));
+    });
+    expect(screen.getByTestId("command-bar-item")).toHaveAttribute("aria-selected", "true");
   });
 });

@@ -123,7 +123,7 @@ export function CommandBar() {
     const moved = prev.rows !== rows && prev.view === view ? rows.findIndex((r) => r.id === prev.id) : -1;
     const index = Math.max(0, Math.min(moved >= 0 ? moved : state.activeIndex, rows.length - 1));
     highlightRef.current = { rows, view, id: rows[index]?.id };
-    if (index !== state.activeIndex) dispatch({ type: "setActive", index });
+    if (index !== state.activeIndex) dispatch({ type: "follow", index });
   }, [rows, state.path, state.query, state.activeIndex]);
 
   const execute = useCallback((row: Row) => {
@@ -220,7 +220,7 @@ export function CommandBar() {
     if (!state.open) return;
     const t = setTimeout(closeBar, getLeaderIdleMs());
     return () => clearTimeout(t);
-  }, [state.open, state.path, state.query, state.activeIndex, state.helpOpen, closeBar]);
+  }, [state.open, state.path, state.query, state.moves, state.helpOpen, closeBar]);
 
   // The combobox input owns focus (aria-activedescendant points from it); the
   // trap would otherwise land on the Back button when opened at a sub-level.
@@ -237,7 +237,9 @@ export function CommandBar() {
     else if (top + ROW_HEIGHT_PX > el.scrollTop + el.clientHeight && el.clientHeight > 0) {
       el.scrollTop = top + ROW_HEIGHT_PX - el.clientHeight;
     }
-  }, [state.activeIndex, state.open, rows.length]);
+    // Only user actions scroll: a live list update must not undo a mouse-wheel scroll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.moves, state.open, state.path, state.query]);
 
   if (!mounted || !state.open) return null;
 
