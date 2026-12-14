@@ -1,7 +1,8 @@
 import { act, render, screen } from "@testing-library/react";
 import { CommandBar } from "../CommandBar";
+import { useShortcut } from "@/lib/shortcuts/useShortcut";
 import { registry } from "@/lib/shortcuts/shortcutRegistry";
-import { LEADER_STORAGE_KEY } from "@/lib/shortcuts/leaderConfig";
+import { LEADER_STORAGE_KEY, resetLeaderConfig, setLeaderConfig } from "@/lib/shortcuts/leaderConfig";
 
 function press(init: KeyboardEventInit & { key: string }, target: EventTarget = document.body) {
   const ev = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
@@ -11,6 +12,14 @@ function press(init: KeyboardEventInit & { key: string }, target: EventTarget = 
   return ev;
 }
 const leader = { key: ";", code: "Semicolon", altKey: true };
+const lateAction = () => {};
+
+function LateShortcut() {
+  useShortcut("t.late", { context: "global", group: "Late", label: "Late command", sequence: ["z", "l"], action: lateAction });
+  return null;
+}
+
+const rowIds = () => screen.getAllByTestId("command-bar-item").map((i) => i.getAttribute("data-action-id"));
 
 describe("CommandBar", () => {
   const cleanups: Array<() => void> = [];
@@ -32,7 +41,8 @@ describe("CommandBar", () => {
   });
 
   afterEach(() => {
-    cleanups.splice(0).forEach((c) => c());
+    act(() => cleanups.splice(0).forEach((c) => c()));
+    jest.restoreAllMocks();
     document.removeEventListener("keydown", bubble);
     bubble.mockClear();
     jest.useRealTimers();
@@ -131,7 +141,7 @@ describe("CommandBar", () => {
     expect(rendered).toBeGreaterThan(0);
     expect(rendered).toBeLessThan(60);
     expect(screen.getAllByTestId("command-bar-item")[0]).toHaveAttribute("aria-setsize", "300");
-    many.forEach((c) => c());
+    act(() => many.forEach((c) => c()));
   });
 
   it("idle_should_closeBarAfterThreeSecondsWithNoAction", () => {
@@ -194,5 +204,134 @@ describe("CommandBar", () => {
     const ev = press({ key: "v", ctrlKey: true }, input);
     expect(ev.defaultPrevented).toBe(false);
     expect(bubble).not.toHaveBeenCalled();
+  });
+
+  it("openBar_should_listAndRemoveShortcuts_When_AComponentMountsAndUnmounts", () => {
+    const view = render(<CommandBar />);
+    press(leader);
+    expect(rowIds()).toEqual([".w", ".n"]);
+    view.rerender(
+      <>
+        <CommandBar />
+        <LateShortcut />
+      </>
+    );
+    expect(rowIds()).toEqual([".w", ".n", ".z"]);
+    view.rerender(<CommandBar />);
+    expect(rowIds()).toEqual([".w", ".n"]);
+  });
+
+  it("fuzzyBar_should_listALateUnsequencedShortcut", () => {
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "q" });
+    expect(screen.queryByTestId("command-bar-item")).toBeNull();
+    act(() => {
+      cleanups.push(registry.register("t.q", { context: "global", label: "Quit late", action: lateAction }));
+    });
+    expect(rowIds()).toEqual(["t.q"]);
+  });
+
+  it("activeRow_should_stayInRange_When_TheLastRowDeregisters", () => {
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "End" });
+    act(() => {
+      cleanups.pop()!(); // t.tray, the only entry under `n`
+    });
+    const only = screen.getByTestId("command-bar-item");
+    expect(screen.getByTestId("command-bar-input")).toHaveAttribute("aria-activedescendant", only.id);
+  });
+
+  it("registrationBurst_should_updateTheBarWithoutUnstableSnapshotErrors", () => {
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    render(<CommandBar />);
+    press(leader);
+    act(() => {
+      for (let i = 0; i < 30; i++) {
+        cleanups.push(registry.register(`t.burst.${i}`, { context: "global", label: `Burst ${i}`, sequence: ["b", String.fromCharCode(65 + i)], action: lateAction }));
+      }
+    });
+    expect(rowIds()).toEqual([".w", ".n", ".b"]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("highlight_should_stayOnTheSameCommand_When_ARowAboveItDeregisters", () => {
+    act(() => {
+      cleanups.unshift(registry.register("t.last", { context: "global", group: "Last", label: "Last", sequence: ["z", "z"], action: lateAction }));
+    });
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "j" }); // rows are w, n, z: highlights `n`
+    act(() => cleanups.splice(1, 2).forEach((c) => c())); // both `w` entries
+    expect(rowIds()).toEqual([".n", ".z"]);
+    press({ key: "Enter" });
+    expect(screen.getByTestId("command-bar-path")).toHaveTextContent("Notifications");
+  });
+
+  it.each([
+    ["descending into the branch", ["n"]],
+    ["seeding the fuzzy query", ["R", "e", "p"]],
+  ])("lazyRows_should_appearWhen_%s", (_name, keys) => {
+    const unregister = registry.registerLazy("t.lazy", ["n"], () => [
+      { id: "t.reply", shortcut: { context: "global", label: "Reply 1", sequence: ["n", "r"], action: lateAction } },
+    ]);
+    cleanups.push(unregister);
+    render(<CommandBar />);
+    press(leader);
+    keys.forEach((key) => press({ key }));
+    expect(rowIds()).toContain(keys.length === 1 ? "n.r" : "t.reply");
+    press(leader); // close releases the lazy entry
+    expect(registry.getPalette().map((e) => e.id)).not.toContain("t.reply");
+  });
+
+  it("leaderConfigChange_should_rerenderTheOpenBar", () => {
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "?" });
+    act(() => {
+      setLeaderConfig({ enabled: true, chord: { code: "Comma", alt: true } });
+    });
+    expect(screen.getByTestId("command-bar-help")).toHaveTextContent("Alt+,");
+    act(() => resetLeaderConfig());
+  });
+
+  const registerAbove = () =>
+    act(() => {
+      cleanups.push(
+        registry.register("t.above", { context: "global", group: "Above", label: "Above", sequence: ["a", "a", "a"], action: lateAction })
+      );
+    });
+
+  it("liveUpdate_should_keepTheUsersScrollPosition", () => {
+    render(<CommandBar />);
+    press(leader);
+    const list = screen.getByTestId("command-bar-list");
+    Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 500 });
+    registerAbove();
+    expect(list.scrollTop).toBe(500);
+    press({ key: "j" }); // a user move scrolls the active row back into view
+    expect(list.scrollTop).not.toBe(500);
+  });
+
+  it("liveUpdate_should_notRestartTheIdleTimer", () => {
+    jest.useFakeTimers();
+    render(<CommandBar />);
+    press(leader);
+    act(() => jest.advanceTimersByTime(2000));
+    registerAbove(); // moves the highlighted command down a row
+    act(() => jest.advanceTimersByTime(1000));
+    expect(screen.queryByTestId("command-bar")).toBeNull();
+  });
+
+  it("typing_should_resetTheHighlightToTheTopHit", () => {
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "w" }); // descend
+    press({ key: "i" }); // fuzzy: both "window" rows match
+    press({ key: "ArrowDown" });
+    press({ key: "n" });
+    const [first] = screen.getAllByTestId("command-bar-item");
+    expect(screen.getByTestId("command-bar-input")).toHaveAttribute("aria-activedescendant", first.id);
   });
 });
