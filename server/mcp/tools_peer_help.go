@@ -114,7 +114,7 @@ func (h *peerHelpHandlers) requestHelp(ctx context.Context, caller string, req m
 	if err != nil {
 		return h.createErrorResult(err), nil
 	}
-	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID); err != nil {
+	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID, domain.PeerHelpTTL); err != nil {
 		if h.abortUnlessArmed(ctx, deps, caller, row.ID) {
 			// A repeat ask: the request stands, and the peer was prompted the first time.
 			return mcpkit.OkResult(RequestHelpResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, Peer: peer, State: peerStateWaiting}), nil
@@ -191,7 +191,7 @@ func (h *peerHelpHandlers) createErrorResult(err error) *mcpgo.CallToolResult {
 
 // scheduleAnswerWake arms the asker's implicit guidance_answered wake, so it is
 // prompted when the request is answered instead of polling.
-func (h *peerHelpHandlers) scheduleAnswerWake(ctx context.Context, deps *WakeToolDeps, asker, requestID string) error {
+func (h *peerHelpHandlers) scheduleAnswerWake(ctx context.Context, deps *WakeToolDeps, asker, requestID string, ttl time.Duration) error {
 	action, err := domain.NewWakeAction(domain.WakeActionSteerText, "Your help request "+requestID+" has been answered. Read the answer below and continue.")
 	if err != nil {
 		return err
@@ -200,7 +200,7 @@ func (h *peerHelpHandlers) scheduleAnswerWake(ctx context.Context, deps *WakeToo
 	if err != nil {
 		return err
 	}
-	expires := h.now().Add(domain.PeerHelpTTL)
+	expires := h.now().Add(ttl)
 	_, _, err = deps.Backend.Schedule(ctx, wakes.ScheduleRequest{
 		Owner: asker, Spec: domain.GuidanceAnsweredSpec{GuidanceRequestID: requestID}, Action: action,
 		ExpiresAt: &expires, Generation: gen,

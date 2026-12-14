@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -144,4 +145,20 @@ func TestRequestOwnerAction_should_CancelOnlyWhenNoLiveWakeIsVerified_When_Armin
 			assert.Equal(t, tc.cancelled, row.CancelledAt != nil)
 		})
 	}
+}
+
+func TestRequestOwnerAction_should_ArmASevenDayWake_While_RequestHelpKeepsItsOwnTTL(t *testing.T) {
+	t.Parallel()
+	r := newToolRig(t)
+	sid := uuid.New().String()
+	r.owners.facts[sid] = liveOwner()
+	itemID := r.linkedItem(sid)
+
+	r.pendingRow(r.call(as(sid), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID)))
+	r.pendingRow(r.call(as(sid), mcpkit.ToolRequestHelp, askArgs("human")))
+
+	calls := r.backend.scheduleCalls()
+	require.Len(t, calls, 2)
+	assert.Equal(t, wakeToolsNow.Add(7*24*time.Hour), *calls[0].ExpiresAt, "an answer days later must still wake the asker")
+	assert.Equal(t, wakeToolsNow.Add(domain.PeerHelpTTL), *calls[1].ExpiresAt)
 }
