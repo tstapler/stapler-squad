@@ -228,17 +228,29 @@ export function CommandBar() {
     if (state.open && mounted) inputRef.current?.focus();
   }, [state.open, mounted, state.path]);
 
+  // Read on notify, before React re-renders: a shrinking list gets scrollTop capped, hiding where the highlight was.
+  const highlightOnScreenRef = useRef(false);
+  useEffect(
+    () =>
+      registry.subscribe(() => {
+        const el = listRef.current;
+        if (!el) return;
+        const top = stateRef.current.activeIndex * ROW_HEIGHT_PX;
+        highlightOnScreenRef.current = top >= el.scrollTop && top + ROW_HEIGHT_PX <= el.scrollTop + el.clientHeight;
+      }),
+    [],
+  );
+
   // Keep the active row visible (also required once the list is virtualised).
-  const scrolledRef = useRef({ scrollKey: "", index: 0 });
+  const scrollKeyRef = useRef("");
   useEffect(() => {
     const el = listRef.current;
     const scrollKey = `${state.moves}\n${state.path.join(" ")}\n${state.query}`;
-    const prev = scrolledRef.current;
-    scrolledRef.current = { scrollKey, index: state.activeIndex };
+    const liveUpdate = scrollKeyRef.current === scrollKey;
+    scrollKeyRef.current = scrollKey;
     if (!el || !state.open) return;
     // A live list update only keeps an on-screen highlight on screen; it never undoes a wheel scroll.
-    const prevTop = prev.index * ROW_HEIGHT_PX;
-    if (prev.scrollKey === scrollKey && (prevTop < el.scrollTop || prevTop + ROW_HEIGHT_PX > el.scrollTop + el.clientHeight)) return;
+    if (liveUpdate && !highlightOnScreenRef.current) return;
     const top = state.activeIndex * ROW_HEIGHT_PX;
     if (top < el.scrollTop) el.scrollTop = top;
     else if (top + ROW_HEIGHT_PX > el.scrollTop + el.clientHeight && el.clientHeight > 0) {

@@ -393,4 +393,43 @@ describe("CommandBar", () => {
     act(() => jest.advanceTimersByTime(2000));
     expect(screen.getByTestId("command-bar")).toBeInTheDocument();
   });
+
+  /** 20 fuzzy rows in an 8-row viewport, row 10 highlighted; `scrollTop` is capped as a browser caps it. */
+  function scrollableList(scrollTop: number) {
+    const items = Array.from({ length: 20 }, (_, i) =>
+      registry.register(`t.item.${i}`, { context: "global", label: `item ${i}`, action: lateAction })
+    );
+    cleanups.push(...items);
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "i" });
+    press({ key: "t" });
+    for (let i = 0; i < 10; i++) press({ key: "ArrowDown" });
+    const list = screen.getByTestId("command-bar-list");
+    let stored = scrollTop;
+    const max = () => list.querySelectorAll('[role="option"]').length * 44 - 352;
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 352 });
+    Object.defineProperty(list, "scrollTop", {
+      configurable: true,
+      get: () => Math.max(0, Math.min(stored, max())),
+      set: (v: number) => (stored = v),
+    });
+    const removeAbove = (n: number) => act(() => items.slice(0, n).forEach((c) => c()));
+    return { list, removeAbove };
+  }
+
+  it.each([5, 10])("liveUpdate_should_keepTheHighlightInView_When_%i_RowsAboveItAreRemoved", (removed) => {
+    const { list, removeAbove } = scrollableList(440); // highlight at the top of the viewport
+    removeAbove(removed);
+    const top = (10 - removed) * 44;
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("item 10");
+    expect(list.scrollTop).toBeLessThanOrEqual(top);
+    expect(list.scrollTop + 352).toBeGreaterThanOrEqual(top + 44);
+  });
+
+  it("liveUpdate_should_notFollowAHighlightTheUserScrolledAwayFrom_When_TheListShrinks", () => {
+    const { list, removeAbove } = scrollableList(0); // highlight (row 10) is below the viewport
+    removeAbove(2);
+    expect(list.scrollTop).toBe(0);
+  });
 });
