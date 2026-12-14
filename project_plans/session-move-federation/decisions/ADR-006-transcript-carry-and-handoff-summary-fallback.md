@@ -1,6 +1,6 @@
 # ADR-006: The Claude transcript is copied under the target's project directory and verified before start; if it cannot resume, the session restarts from the handoff summary with a visible banner
 
-**Status**: Proposed (cwd rewrite and sidecar carry gated by spike SP-1, Story 0.1)
+**Status**: Proposed (SP-1 ran 2026-12-11: cwd tolerated, sidecar not required; see Evidence)
 **Date**: 2026-12-10
 **Related**: ADR-004 (member kinds), ADR-003 (activation), `project_plans/context-compression/decisions/ADR-001`, `research/pitfalls.md` C-1 to C-9, `research/features.md` rows 16 to 19, `research/stack.md` 3, `research/build-vs-buy.md` 7.
 
@@ -22,6 +22,10 @@
 7. **Non-Claude programs.** `ProgramKind` other than `claude` use the summary restart if supported, else the move is refused with a clear message (A-4, Q12).
 8. **Size.** Over the cap, `prepare` shows size and offers summary-only; resumable chunked transfer handles large files within the cap.
 9. **Re-check on each CLI upgrade** (the SP-1 fixture is kept as a repeatable script and the lazy self-test re-runs when the CLI version changes).
+
+## Evidence
+
+SP-1 (`../spikes/sp1-resume.md`, CLI `2.1.345`): `claude --resume <uuid>` from a renamed working directory found the copied transcript and answered with the marker in all four variants (as-is, `cwd` rewritten, sidecar omitted, file-history omitted). Decision: copy transcript bytes unmodified; no `cwd` rewrite; sidecar carry optional. The fixture had no subagent sidecar or file-history, so those two stay unmeasured; the lazy self-test covers CLI upgrades.
 
 ## Alternatives considered
 

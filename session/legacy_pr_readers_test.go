@@ -28,6 +28,7 @@ const (
 var legacyPRReaders = map[string]string{
 	"server/adapters/instance_adapter.go":                       readsSnapshot,
 	"server/services/approvals/active_pr_status.go":             readsSnapshot,     // reads ActivePR first; scalars only when the session has no links
+	"session/movebundle/projection_from_data.go":                readsInstanceData, // copies the scalar URL and every PRs link row into the move bundle, deduplicated
 	"session/pr_cleanup_gate.go":                                readsInstanceData, // OwnPRsBlockReason (shared with the retention sweeper) reads the link rows; the scalar only decides the no-link and unrepresented cases
 	"session/prset/edit.go":                                     readsSnapshot,     // persists the mirror projected from the set
 	"session/prset/persist.go":                                  readsSnapshot,     // writes the snapshot's mirror; the scalars follow the active PR
