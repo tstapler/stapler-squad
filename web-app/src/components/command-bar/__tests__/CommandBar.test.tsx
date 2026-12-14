@@ -345,4 +345,24 @@ describe("CommandBar", () => {
     });
     expect(screen.getByTestId("command-bar-item")).toHaveAttribute("aria-selected", "true");
   });
+
+  it("liveUpdate_should_keepAVisibleHighlightInView", () => {
+    render(<CommandBar />);
+    press(leader);
+    const list = screen.getByTestId("command-bar-list");
+    Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 0 });
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 44 }); // one row
+    registerAbove();
+    expect(list.scrollTop).toBe(44);
+  });
+
+  it.each(["j", "End"])("userMove_should_restartTheIdleTimer_When_%sIsPressed", (key) => {
+    jest.useFakeTimers();
+    render(<CommandBar />);
+    press(leader);
+    act(() => jest.advanceTimersByTime(2000));
+    press({ key });
+    act(() => jest.advanceTimersByTime(2000));
+    expect(screen.getByTestId("command-bar")).toBeInTheDocument();
+  });
 });

@@ -229,17 +229,22 @@ export function CommandBar() {
   }, [state.open, mounted, state.path]);
 
   // Keep the active row visible (also required once the list is virtualised).
+  const scrolledRef = useRef({ view: "", index: 0 });
   useEffect(() => {
     const el = listRef.current;
+    const view = `${state.moves}\n${state.path.join(" ")}\n${state.query}`;
+    const prev = scrolledRef.current;
+    scrolledRef.current = { view, index: state.activeIndex };
     if (!el || !state.open) return;
+    // A live list update only keeps an on-screen highlight on screen; it never undoes a wheel scroll.
+    const prevTop = prev.index * ROW_HEIGHT_PX;
+    if (prev.view === view && (prevTop < el.scrollTop || prevTop + ROW_HEIGHT_PX > el.scrollTop + el.clientHeight)) return;
     const top = state.activeIndex * ROW_HEIGHT_PX;
     if (top < el.scrollTop) el.scrollTop = top;
     else if (top + ROW_HEIGHT_PX > el.scrollTop + el.clientHeight && el.clientHeight > 0) {
       el.scrollTop = top + ROW_HEIGHT_PX - el.clientHeight;
     }
-    // Only user actions scroll: a live list update must not undo a mouse-wheel scroll.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.moves, state.open, state.path, state.query]);
+  }, [state.activeIndex, state.moves, state.open, state.path, state.query]);
 
   if (!mounted || !state.open) return null;
 
