@@ -55,6 +55,42 @@ Within a shard, spec files are assigned by recorded duration (`tests/e2e/shard-t
 
 On a PR, `e2e-env` runs `tests/e2e/scripts/select-specs.ts` over the PR's changed files and picks `all`, `subset` or `none`. The reasons per file are in the `e2e environment` job summary. `none` skips `e2e binary`, every shard and the `e2e (Bun build)` gate (a skipped check, same as an irrelevant PR today); `subset` shrinks the shard matrix and passes the spec list to `run-ci-shard.sh` via `E2E_SPEC_SELECTION`. A file no rule recognizes, or any shared surface (terminal/streamhub/proto/e2e harness/CI/build inputs), selects `all`. Main pushes and `workflow_dispatch` always run the full suite. The rules and their unit tests are in `select-specs.ts` and `tests/e2e/baseline/select-specs.test.ts`; replay them against recent PRs with `cd tests/e2e && bun scripts/replay-selection.ts --prs 60`. The check count is unchanged (no job added).
 
+### S4a measurements for the `bazel` job (2026-12-11 to 2026-12-13)
+
+Source: the `bazel` job of every completed `bazel.yml` run since 2026-12-11 07:00 UTC, read with `gh api repos/tstapler/stapler-squad/actions/runs/<id>/jobs` and the job logs (38 PR runs and 16 push runs with the advisory steps present; cancelled and `action_required` runs excluded). Warm means the Bazel disk cache restored; the cache fix in #2027 made that the normal case for PRs from 2026-12-11 19:50.
+
+| Measure | Value |
+|---|---|
+| PR job wall time, green runs, warm (9 runs) | p50 22.8 min, p95 28.7 |
+| PR job wall time, green runs, cold (27 runs) | p50 43.3 min, p95 49.8, max 52.5 |
+| Push job wall time, green runs (14) | p50 47.5 min, p95 68.1, max 68.6 (includes the 11-17 min Windows cross-compile, push only) |
+| "Build and test the full graph", PR runs where it passed (23) | p50 19.2 min, p95 29.6; warm 9.5, cold 25.0 |
+
+Advisory steps, PR runs where the full graph passed (23 runs, all 23 green for every step):
+
+| Step | p50 min | p95 min | Evidence it is not vacuous |
+|---|---|---|---|
+| Delivery guards | 3.9 | 4.8 | runs `make test-delivery-guards-run` |
+| Git oracle | 1.5 | 2.3 | `bazel test` of the oracle targets |
+| MCP integration | 5.5 | 8.1 | `--- PASS: TestMCPHandshakeSubprocess (38.06s)` in run 48861667523; Bazel part `Executed 3 out of 3 tests` |
+| Release-shaped smoke | 0.2 | 0.4 | `version` and `list` |
+| Scanner tests | 0.0 | 0.0 | `ok .../tools/scanner/backend` |
+| Race on affected targets | 0.0 | 0.3 | **see below** |
+
+**The race step is effectively unmeasured.** Of those 23 PR runs it skipped 19 because the selection was `//...` (change affects every target), found nothing affected in 3, and raced in 1 (run 49066380681, 5 targets, 7 min). That run FAILED with every test passing: `//macos:infoplist_test` is platform-incompatible, so `bazel test` ends with `ERROR: command succeeded, but not all targets were analyzed`. Before S4b the step needs `--skip_incompatible_explicit_targets` (or the query must drop non-Linux targets), and the 19 `//...` skips mean the sample is mostly CI-config PRs, not representative of Go changes. One real run is not enough to promote it.
+
+Failures of the job's blocking part (13 of 38 PR runs failed, 12 at "Build and test the full graph", 1 at the freshness gates; 11 of 23 PR runs failed since S3 merged on 2026-12-12 17:49). Causes read from the logs, not yet classified as real versus flaky:
+- Real, caught by Bazel: compile failures (`FAILED TO BUILD` on 49006696782, 49018851090, 49046153866, 49051486608), a deterministic `//session/domain/movespec:movespec_test` failure across 6 runs on the `sdd/session-move` branches, `//tools/bzl/scoping:scoping_test` on #2039 (a data dependency, fixed).
+- The four single failures first listed as flake candidates, classified from the job logs (the failing test, its message and how often it appears across the 56 logs):
+  - `//server/services:services_test` shard 4 (49008025672): **real PR failure, not a flake.** `config_surface_proof_test.go:485`: `ConfigSurface flag:ssh_command_remotes has no ConfigSurfaceProof` (and `ssh_config_remotes`). The PR added flags without proofs.
+  - `//session/sshtransport:sshtransport_test` (49025831857, main push): **flake, root cause confirmed in the source, fixed in #2044.** `NewSession() over custom conn: ssh: rejected: unknown channel type`. The test sshd's handler maps were filled only inside `gliderssh.Server.Serve`, which runs in a goroutine, while `HandleConn` was called directly. One occurrence in 56 logs; the race did not reproduce in 400 local runs.
+  - `//server/services/contentsearch:contentsearch_test` (49066251212): **flake, root cause verified from the job log, fix in #2045.** It ran 49-86 s in the other runs and hit the 300 s limit once. The heap test itself had finished its checkpoints; its stack was in `t.TempDir` cleanup (`os.RemoveAll`) while the package builds about 7 trees of 70,000 files and removes them serially (`TestGenFixtureTree` took 185 s on that run). #2045 shares one tree per shape (7 builds down to 4; 12.4 s to 4.7 s per run locally). Not run under CPU contention or under Bazel.
+  - `//web-app:jest` shard 2 (49014408110): **flake, root cause inferred (not reproduced), fix in #2047.** `BoardPage.stuckItems` expected 7 cards and found 10; the test rendered twice without unmounting the first tree, so a late re-render of the first tree adds its 5 cards to the second's 5. #2047 unmounts it and asserts exactly 5 (mutation-checked). The test file and the branch's web-app tree were unchanged and it passed in about 55 other runs.
+- Also deterministic, same run as the jest failure: `//server/services/remote:remote_test` (`TestMcpToolRegistry_should_HaveNoRemoteCreationTool_When_Listed`), a real failure on `sdd/remote-command-transport-3-runtime`.
+- Not verified: whether the legacy jobs failed on the same commits. With the fixes in #2044, #2045 and #2047 unmerged, the gate's "0 infra-free flakes" cannot be claimed until both land and a run window passes without a repeat.
+
+What this supports for S4b: delivery guards, git oracle, MCP integration (with the handshake line), release smoke and scanner tests each passed in all 23 eligible PR runs, p95 under 9 min, so promoting them is supported by the data, subject to the two open flake fixes above. Race should stay advisory until the incompatible-target fix (#2043) lands and several runs have actually raced. Job `timeout-minutes` is 180; p95 push wall time is 68 min, so the plan's 75 min cap leaves little headroom on cold pushes.
+
 ### The advisory `e2e` job (`bazel-e2e.yml`)
 
 One `continue-on-error` job that runs Playwright against the Bazel-built binary (cutover stage S8a); the `build.yml` shards stay authoritative. It runs what `select-specs.ts` targets, plus the smoke specs, a fifth of the suite chosen by PR number, and `accessibility.spec.ts` when the UI changed (`tests/e2e/scripts/plan-pr-e2e.ts`). The workflow is path-filtered, so a docs-only PR gets no `e2e` status at all. That is deliberate: do not make it a required check.
