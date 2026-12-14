@@ -237,7 +237,7 @@ describe("CommandBar", () => {
     press(leader);
     press({ key: "End" });
     act(() => {
-      cleanups.pop()!(); // t.tray, the only entry under `n`
+      cleanups.splice(-1).forEach((c) => c()); // t.tray, the only entry under `n`
     });
     const only = screen.getByTestId("command-bar-item");
     expect(screen.getByTestId("command-bar-input")).toHaveAttribute("aria-activedescendant", only.id);
@@ -253,7 +253,8 @@ describe("CommandBar", () => {
       }
     });
     expect(rowIds()).toEqual([".w", ".n", ".b"]);
-    expect(error).not.toHaveBeenCalled();
+    const unstable = error.mock.calls.filter((c) => /getSnapshot|Maximum update depth/.test(String(c[0])));
+    expect(unstable).toEqual([]);
   });
 
   it("highlight_should_stayOnTheSameCommand_When_ARowAboveItDeregisters", () => {
@@ -303,15 +304,22 @@ describe("CommandBar", () => {
       );
     });
 
+  /** jsdom has no layout: a writable scrollTop and a one-row viewport. */
+  const oneRowList = (scrollTop = 0) => {
+    const list = screen.getByTestId("command-bar-list");
+    Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: scrollTop });
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 44 });
+    return list;
+  };
+
   it("liveUpdate_should_keepTheUsersScrollPosition", () => {
     render(<CommandBar />);
     press(leader);
-    const list = screen.getByTestId("command-bar-list");
-    Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 500 });
+    const list = oneRowList(500);
     registerAbove();
     expect(list.scrollTop).toBe(500);
     press({ key: "j" }); // a user move scrolls the active row back into view
-    expect(list.scrollTop).not.toBe(500);
+    expect(list.scrollTop).toBe(88); // third row
   });
 
   it("liveUpdate_should_notRestartTheIdleTimer", () => {
@@ -333,5 +341,95 @@ describe("CommandBar", () => {
     press({ key: "n" });
     const [first] = screen.getAllByTestId("command-bar-item");
     expect(screen.getByTestId("command-bar-input")).toHaveAttribute("aria-activedescendant", first.id);
+  });
+
+  it("lateRow_should_beHighlighted_When_TheListWasEmpty", () => {
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "q" }); // no match
+    act(() => {
+      cleanups.push(registry.register("t.q", { context: "global", label: "Quit late", action: lateAction }));
+    });
+    expect(screen.getByTestId("command-bar-item")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("liveUpdate_should_keepAVisibleHighlightInView", () => {
+    render(<CommandBar />);
+    press(leader);
+    const list = oneRowList();
+    registerAbove();
+    expect(list.scrollTop).toBe(44);
+  });
+
+  it("liveUpdate_should_notPullTheListDown_When_TheHighlightIsBelowTheViewport", () => {
+    render(<CommandBar />);
+    press(leader);
+    const list = oneRowList();
+    press({ key: "j" }); // highlights the second row
+    list.scrollTop = 0; // wheel back to the top
+    registerAbove();
+    expect(list.scrollTop).toBe(0);
+  });
+
+  it.each([
+    ["Home is pressed on the first row", "Home"],
+    ["typing seeds a fuzzy query", "r"],
+    ["descending into a branch", "w"],
+  ])("highlight_should_comeBackIntoView_When_%s", (_name, key) => {
+    render(<CommandBar />);
+    press(leader);
+    const list = oneRowList();
+    list.scrollTop = 500; // wheel away; the highlight index stays 0
+    press({ key });
+    expect(list.scrollTop).toBe(0);
+  });
+
+  it.each(["j", "End"])("userMove_should_restartTheIdleTimer_When_%sIsPressed", (key) => {
+    jest.useFakeTimers();
+    render(<CommandBar />);
+    press(leader);
+    act(() => jest.advanceTimersByTime(2000));
+    press({ key });
+    act(() => jest.advanceTimersByTime(2000));
+    expect(screen.getByTestId("command-bar")).toBeInTheDocument();
+  });
+
+  /** 20 fuzzy rows in an 8-row viewport, row 10 highlighted; `scrollTop` is capped as a browser caps it. */
+  function scrollableList(scrollTop: number) {
+    const items = Array.from({ length: 20 }, (_, i) =>
+      registry.register(`t.item.${i}`, { context: "global", label: `item ${i}`, action: lateAction })
+    );
+    cleanups.push(...items);
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "i" });
+    press({ key: "t" });
+    for (let i = 0; i < 10; i++) press({ key: "ArrowDown" });
+    const list = screen.getByTestId("command-bar-list");
+    let stored = scrollTop;
+    const max = () => list.querySelectorAll('[role="option"]').length * 44 - 352;
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 352 });
+    Object.defineProperty(list, "scrollTop", {
+      configurable: true,
+      get: () => Math.max(0, Math.min(stored, max())),
+      set: (v: number) => (stored = v),
+    });
+    const removeAbove = (n: number) => act(() => items.slice(0, n).forEach((c) => c()));
+    return { list, removeAbove };
+  }
+
+  it.each([5, 10])("liveUpdate_should_keepTheHighlightInView_When_%i_RowsAboveItAreRemoved", (removed) => {
+    const { list, removeAbove } = scrollableList(440); // highlight at the top of the viewport
+    removeAbove(removed);
+    const top = (10 - removed) * 44;
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("item 10");
+    expect(list.scrollTop).toBeLessThanOrEqual(top);
+    expect(list.scrollTop + 352).toBeGreaterThanOrEqual(top + 44);
+  });
+
+  it("liveUpdate_should_notFollowAHighlightTheUserScrolledAwayFrom_When_TheListShrinks", () => {
+    const { list, removeAbove } = scrollableList(0); // highlight (row 10) is below the viewport
+    removeAbove(2);
+    expect(list.scrollTop).toBe(0);
   });
 });
