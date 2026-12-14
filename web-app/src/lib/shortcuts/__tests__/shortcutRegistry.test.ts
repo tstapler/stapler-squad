@@ -137,3 +137,66 @@ describe("ShortcutRegistry owner-token cleanup (Task 4.1.3d)", () => {
     reg.destroy();
   });
 });
+
+describe("ShortcutRegistry subscriptions", () => {
+  let reg: ShortcutRegistry;
+  let listener: jest.Mock;
+  beforeEach(() => {
+    reg = new ShortcutRegistry();
+    listener = jest.fn();
+    reg.subscribe(listener);
+  });
+  afterEach(() => reg.destroy());
+
+  const shortcut = { context: "global" as const, label: "L", action: () => {} };
+  const provider = () => ["1", "2", "3"].map((n) => ({ id: `r${n}`, shortcut: { ...shortcut, sequence: ["n", n] } }));
+
+  it("subscribe_should_notifyOncePerRegisterAndCleanup", () => {
+    const cleanup = reg.register("a", shortcut);
+    expect(listener).toHaveBeenCalledTimes(1);
+    cleanup();
+    expect(listener).toHaveBeenCalledTimes(2);
+    cleanup(); // already gone: nothing changed
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("subscribe_should_notifyOncePerLazyBatch", () => {
+    const unregister = reg.registerLazy("reply", ["n"], provider);
+    reg.releaseLazy();
+    expect(listener).not.toHaveBeenCalled();
+    reg.resolveLazy(["n"]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    reg.resolveLazy(["n"]); // replaces the previous three
+    expect(listener).toHaveBeenCalledTimes(2);
+    reg.releaseLazy();
+    expect(listener).toHaveBeenCalledTimes(3);
+    reg.resolveLazy(["n"]);
+    unregister();
+    expect(listener).toHaveBeenCalledTimes(5);
+  });
+
+  it("subscribe_should_stopNotifying_When_Unsubscribed", () => {
+    const other = jest.fn();
+    reg.subscribe(other)();
+    reg.register("a", shortcut);
+    expect(other).not.toHaveBeenCalled();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("getTreeAndPalette_should_keepTheSameReference_Until_AMutation", () => {
+    const cleanup = reg.register("a", { ...shortcut, sequence: ["a"] });
+    const tree = reg.getTree();
+    const palette = reg.getPalette();
+    expect(reg.getTree()).toBe(tree);
+    expect(reg.getPalette()).toBe(palette);
+    cleanup();
+    expect(reg.getTree()).not.toBe(tree);
+    expect(reg.getPalette()).not.toBe(palette);
+  });
+
+  it("destroy_should_dropSubscribers", () => {
+    reg.destroy();
+    reg.register("a", shortcut);
+    expect(listener).not.toHaveBeenCalled();
+  });
+});
