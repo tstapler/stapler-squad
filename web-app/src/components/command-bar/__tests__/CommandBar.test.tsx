@@ -304,15 +304,22 @@ describe("CommandBar", () => {
       );
     });
 
+  /** jsdom has no layout: a writable scrollTop and a one-row viewport. */
+  const oneRowList = (scrollTop = 0) => {
+    const list = screen.getByTestId("command-bar-list");
+    Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: scrollTop });
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 44 });
+    return list;
+  };
+
   it("liveUpdate_should_keepTheUsersScrollPosition", () => {
     render(<CommandBar />);
     press(leader);
-    const list = screen.getByTestId("command-bar-list");
-    Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 500 });
+    const list = oneRowList(500);
     registerAbove();
     expect(list.scrollTop).toBe(500);
     press({ key: "j" }); // a user move scrolls the active row back into view
-    expect(list.scrollTop).not.toBe(500);
+    expect(list.scrollTop).toBe(88); // third row
   });
 
   it("liveUpdate_should_notRestartTheIdleTimer", () => {
@@ -349,11 +356,32 @@ describe("CommandBar", () => {
   it("liveUpdate_should_keepAVisibleHighlightInView", () => {
     render(<CommandBar />);
     press(leader);
-    const list = screen.getByTestId("command-bar-list");
-    Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 0 });
-    Object.defineProperty(list, "clientHeight", { configurable: true, value: 44 }); // one row
+    const list = oneRowList();
     registerAbove();
     expect(list.scrollTop).toBe(44);
+  });
+
+  it("liveUpdate_should_notPullTheListDown_When_TheHighlightIsBelowTheViewport", () => {
+    render(<CommandBar />);
+    press(leader);
+    const list = oneRowList();
+    press({ key: "j" }); // highlights the second row
+    list.scrollTop = 0; // wheel back to the top
+    registerAbove();
+    expect(list.scrollTop).toBe(0);
+  });
+
+  it.each([
+    ["Home is pressed on the first row", "Home"],
+    ["typing seeds a fuzzy query", "r"],
+    ["descending into a branch", "w"],
+  ])("highlight_should_comeBackIntoView_When_%s", (_name, key) => {
+    render(<CommandBar />);
+    press(leader);
+    const list = oneRowList();
+    list.scrollTop = 500; // wheel away; the highlight index stays 0
+    press({ key });
+    expect(list.scrollTop).toBe(0);
   });
 
   it.each(["j", "End"])("userMove_should_restartTheIdleTimer_When_%sIsPressed", (key) => {
