@@ -1,7 +1,7 @@
 name: Bazel
 
-# `bazel` is being cut over to the blocking signal (ci-cutover-plan.md, S2/S3);
-# `bazel-guards` has no continue-on-error. Action pins are SHAs (version in the trailing comment).
+# `bazel` is the blocking signal (ci-cutover-plan.md, S2/S3); the Bazel repo guards live in
+# backlog-scaffolding-guard.yml's `pr-guards`. Action pins are SHAs (version in the trailing comment).
 on:
   push:
     branches: [ main ]
@@ -18,138 +18,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Separate from any build job so a guard failure is never masked by that job's non-blocking
-  # setting. No continue-on-error here; a required-check candidate for Task 7.6.
-  bazel-guards:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write  # sticky dependency-change comment; skipped for fork PRs
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          # Blobless: history without ~16GB of old blobs, which can outlast the job timeout.
-          filter: blob:none
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: 'go.mod'
-
-      # Bazelisk on PATH as `bazel` so check-bazelrc.sh validates flags against `bazel help`.
-      - name: Set up Bazelisk
-        run: |
-          GOBIN="$RUNNER_TEMP/bin" go install github.com/bazelbuild/bazelisk@v1.28.1
-          ln -s "$RUNNER_TEMP/bin/bazelisk" "$RUNNER_TEMP/bin/bazel"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-
-      - name: Guard scripts
-        run: |
-          bash tools/bzl/check-bazelignore.sh
-          bash tools/bzl/check-build-paths.sh
-          bash tools/bzl/check-bazelrc.sh
-          bash tools/bzl/check-configs.sh
-          bash tools/bzl/check-no-force-push.sh
-          bash tools/bzl/translate-errors_test.sh
-          bash tools/bzl/translate-errors_test.sh --negative
-          bash tools/bzl/check-build-fresh-cheap_test.sh
-          bash tools/bzl/doctor_test.sh
-          bash tools/bzl/check-make-help.sh
-          bash tools/bzl/check-test-tags_test.sh
-          bash tools/bzl/check-test-tags.sh
-          go run ./tools/bzl/scandata .
-
-      # Analysis errors (visibility, missing deps) are deterministic and cheap, but the non-blocking `bazel` job
-      # hid them (#1690). No --keep_going: with --nobuild it silently skips the failing target.
-      - name: Set up Bazel (repository cache)
-        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
-        with:
-          bazelisk-cache: true
-          repository-cache: true
-
-      - name: Analyze the full graph
-        run: bazel build --config=ci --lockfile_mode=error --nobuild //...
-
-      # Agent-enablement and reviewability guards (Stories 11.1-11.8). Pure shell, no Bazel build.
-      - name: Skill, docs and reviewability guards
-        run: |
-          GOBIN="$RUNNER_TEMP/bin" go install github.com/bazel-contrib/buildtools/v10/buildifier@v10.1.0
-          bash tools/bzl/check-skill-proposals_test.sh
-          bash tools/bzl/check-skill-proposals.sh --docs \
-            docs/how-to/build-with-bazel.md docs/how-to/set-up-bazel-worktree-caches.md \
-            docs/how-to/first-build-in-a-fresh-worktree.md docs/how-to/troubleshoot-bazel.md docs/how-to/upgrade-bazel.md
-          bash tools/bzl/check-starlark-size.sh
-          buildifier -mode=check -lint=warn -r . 2>&1 | tee buildifier.txt
-          test ! -s buildifier.txt
-          bash tools/bzl/check-go-toolchain_test.sh
-          bash tools/bzl/check-go-toolchain.sh
-          bash tools/bzl/check-fork-age_test.sh
-          bash tools/bzl/check-fork-age.sh
-          bash tools/bzl/gen-gitattributes.sh --check
-          bash tools/bzl/check-gazelle-directives_test.sh
-          bash tools/bzl/annotate-deps_test.sh
-          bash tools/bzl/bazel-disk-alarm_test.sh
-          bash tools/ci/bazel-trend_test.sh
-          bash scripts/git-merge-bazel-lock_test.sh
-          bash .claude/skills/worktree-disk-cleanup/bazel-orphan-outputbases_test.sh
-
-      - name: Gazelle directive changes need owner review
-        if: github.event_name == 'pull_request'
-        env:
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          PR_REVIEWERS: ${{ join(github.event.pull_request.requested_reviewers.*.login, ',') }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash tools/bzl/check-gazelle-directives.sh "$BASE_SHA" "$HEAD_SHA"
-
-      - name: Dependency changes (annotation and sticky comment)
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
-        run: |
-          git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- go.mod MODULE.bazel MODULE.bazel.lock && exit 0
-          summary=$(bash tools/bzl/annotate-deps.sh "$BASE_SHA" "$HEAD_SHA")
-          echo "::notice title=Dependency change::$(printf '%s' "$summary" | tr '\n' ';')"
-          [ "$IS_FORK" = false ] || exit 0
-          { echo "<!-- bazel-deps-annotation -->"; echo "**Dependency changes** (go.mod, MODULE.bazel, MODULE.bazel.lock)"; echo; echo '```'; echo "$summary"; echo '```'; } > "$RUNNER_TEMP/deps.md"
-          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \
-            --jq '.[] | select(.body | startswith("<!-- bazel-deps-annotation -->")) | .id' | head -n 1)
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/deps.md" >/dev/null
-          else
-            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -F body=@"$RUNNER_TEMP/deps.md" >/dev/null
-          fi
-
-      # T5 collector for P10 (Task 7.5g): every seeded failure shows a Remedy: line within 20 lines.
-      - name: First-error legibility
-        run: bash tools/bzl/check-error-legibility.sh | tee legibility.txt | tail -n 1
-
-      - name: PR title is a Conventional Commit
-        if: github.event_name == 'pull_request'
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: bash tools/bzl/check-pr-title.sh "$PR_TITLE"
-
-      # Also run by lint.yml: each copy catches the other workflow's job being disabled.
-      - name: services-cap CI wiring pin
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          go test -count=1 -v -run '^TestServicesCap_' ./tools/bzl/scoping | tee "$RUNNER_TEMP/services-cap-pin.txt"
-          grep -q '^--- PASS: TestServicesCap_ShouldPinCIWiring ' "$RUNNER_TEMP/services-cap-pin.txt"
-
-      # T9d's server/services cap alone (project_plans/package-split-ocp/session-service-hub-plan.md, stage 7);
-      # the other T9 components are measurements and are not gated here. Keep it last: later steps
-      # without !cancelled() would be skipped by its failure.
-      - name: server/services line cap
-        if: ${{ !cancelled() }}
-        run: go run ./tools/bzl/scoping services-cap
-
   # Blocking by convention (S3 of project_plans/bazel-conversion/implementation/ci-cutover-plan.md): main has no branch
   # protection, so merge on green. `gh variable set BAZEL_ADVISORY --body true` makes it advisory again (re-run the PR).
   # Holds no write credential, so BEP and the profile are safe to upload (Task 1.3b).
@@ -364,7 +232,7 @@ jobs:
           [ "${#sel[@]}" -gt 0 ] || { echo "no Go tests affected"; exit 0; }
           echo "racing ${#sel[@]} Go test target(s)"
           rc=0
-          bazel test --config=race --build_tests_only --keep_going --test_arg=-test.short "${sel[@]}" || rc=$?
+          bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets --test_arg=-test.short "${sel[@]}" || rc=$?
           [ "$rc" -ne 4 ] || { echo "no test targets in the selection"; rc=0; }
           exit "$rc"
           ' || rc=$?

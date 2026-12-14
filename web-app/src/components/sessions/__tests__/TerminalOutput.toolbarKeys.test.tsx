@@ -81,7 +81,7 @@ async function renderTerminal(readOnly = false, announce?: jest.Mock) {
   view.rerender(ui());
   await act(async () => {});
   // Re-render after a test changes the mocked pane width.
-  return { reflow: async () => { view.rerender(ui()); await act(async () => {}); } };
+  return { unmount: view.unmount, reflow: async () => { view.rerender(ui()); await act(async () => {}); } };
 }
 
 const tap = (name: string) => fireEvent.pointerDown(screen.getByRole("button", { name }));
@@ -276,10 +276,16 @@ describe("compact chrome in a narrow pane", () => {
     ["a phone forced to touch mode", 390, { isMobile: true, hasFinePointer: true }, "touch"],
     ["a touch tablet's split pane", 500, {}, undefined],
     ["a mouse-driven pane forced to touch mode", 500, { hasFinePointer: true }, "touch"],
-    ["a wide mouse-driven pane", 800, { hasFinePointer: true }, undefined],
+    ["a wide touch-only pane", 1200, {}, undefined],
   ])("keeps the key row and toolbar on %s", async (_name, width, viewport, mode) => {
     await renderWith(width, viewport, mode);
     expect(keyRow()).toBeInTheDocument();
+    expect(toolbar()).toBeInTheDocument();
+  });
+
+  it.each([800, 1600])("hides the key row but keeps the toolbar on a %ipx mouse-driven pane", async (width) => {
+    await renderWith(width, { hasFinePointer: true });
+    expect(keyRow()).toBeNull();
     expect(toolbar()).toBeInTheDocument();
   });
 
@@ -294,7 +300,7 @@ describe("compact chrome in a narrow pane", () => {
     const KEY_STORAGE = "stapler-squad-mobile-keyboard-visible-s1";
     const mouse = { hasFinePointer: true };
 
-    it("hides the key row when narrow and shows it again when widened, writing nothing to storage", async () => {
+    it("hides the key row for a mouse at any width, writing nothing to storage", async () => {
       localStorage.clear();
       mockContainerSize.width = 500;
       Object.assign(mockViewport, mouse);
@@ -303,13 +309,25 @@ describe("compact chrome in a narrow pane", () => {
 
       mockContainerSize.width = 1200;
       await view?.reflow();
-      expect(keyRow()).toBeInTheDocument();
+      expect(keyRow()).toBeNull();
 
       mockContainerSize.width = 500;
       await view?.reflow();
       expect(keyRow()).toBeNull();
       expect(localStorage.getItem(KEY_STORAGE)).toBeNull();
       expect(localStorage.getItem(TOOLBAR_KEY)).toBeNull();
+    });
+
+    it("shows the key row at any width under the touch override, even with a mouse", async () => {
+      localStorage.clear();
+      localStorage.setItem("stapler-squad:input-mode-override", "touch");
+      Object.assign(mockViewport, mouse);
+      for (const width of [500, 1200]) {
+        mockContainerSize.width = width;
+        const view = await renderTerminal();
+        expect(keyRow()).toBeInTheDocument();
+        view.unmount();
+      }
     });
 
     it.each([

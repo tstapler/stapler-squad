@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os/exec"
 	"strconv"
@@ -64,13 +65,7 @@ func startTestSSHServerOnListener(t *testing.T, ln net.Listener) *testSSHServer 
 		t.Fatalf("failed to build host signer: %v", err)
 	}
 
-	srv := &gliderssh.Server{
-		Handler: testSSHHandler,
-		PublicKeyHandler: func(gliderssh.Context, gliderssh.PublicKey) bool {
-			return true
-		},
-	}
-	srv.AddHostKey(hostSigner)
+	srv := newTestGliderServer(hostSigner)
 
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() {
@@ -397,4 +392,20 @@ func (c *releasingConn) Close() error {
 		c.release()
 	}
 	return c.Conn.Close()
+}
+
+// newTestGliderServer fills the handler maps itself: gliderssh only does so inside Serve, so a HandleConn that wins
+// the race against the `go srv.Serve` goroutine would see no "session" handler and reject every session channel.
+func newTestGliderServer(hostSigner ssh.Signer) *gliderssh.Server {
+	srv := &gliderssh.Server{
+		Handler: testSSHHandler,
+		PublicKeyHandler: func(gliderssh.Context, gliderssh.PublicKey) bool {
+			return true
+		},
+		RequestHandlers:   maps.Clone(gliderssh.DefaultRequestHandlers),
+		ChannelHandlers:   maps.Clone(gliderssh.DefaultChannelHandlers),
+		SubsystemHandlers: maps.Clone(gliderssh.DefaultSubsystemHandlers),
+	}
+	srv.AddHostKey(hostSigner)
+	return srv
 }

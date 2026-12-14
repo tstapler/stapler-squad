@@ -1,7 +1,7 @@
 "use client";
 // +feature: settings-input-mode-override
 
-import { useInputModeOverride, InputModeOverride } from "@/lib/hooks/useInputModeOverride";
+import { useInputModeOverride, type InputModeOverride } from "@/lib/hooks/useInputModeOverride";
 import {
   container,
   sectionTitle,
@@ -17,7 +17,7 @@ const OPTIONS: { value: InputModeOverride; label: string; description: string }[
   {
     value: "auto",
     label: "Auto-detect (recommended)",
-    description: "Collapse the mobile keyboard row and toolbar when a mouse and physical keyboard are detected.",
+    description: "Hide the on-screen keyboard row by default when a mouse or trackpad is detected, and collapse the toolbar in narrow panes. Your own keyboard toggle always wins.",
   },
   {
     value: "desktop",
@@ -40,8 +40,8 @@ export function InputModeSetting() {
       <div>
         <h3 className={sectionTitle}>Terminal Input Mode</h3>
         <p className={sectionDescription}>
-          Controls whether the compact terminal toolbar (no on-screen keyboard row) is used
-          when a real mouse and keyboard are attached to a phone or tablet.
+          Controls whether the terminal starts compact (no on-screen keyboard row) when a mouse or
+          trackpad is attached. Touch screens without one keep the keyboard row.
         </p>
       </div>
       <div className={optionRow} role="radiogroup" aria-label="Terminal input mode">
@@ -55,7 +55,7 @@ export function InputModeSetting() {
               className={`${optionButton}${isActive ? ` ${optionButtonActive}` : ""}`}
               onClick={() => setInputModeOverride(opt.value)}
               data-testid={`input-mode-option-${opt.value}`}
-            >
+            >{/* analytics-exempt */}
               <span className={optionLabel}>{opt.label}</span>
               <span className={optionDescription}>{opt.description}</span>
             </button>
