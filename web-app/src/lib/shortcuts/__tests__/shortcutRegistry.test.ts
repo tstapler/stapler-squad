@@ -175,6 +175,15 @@ describe("ShortcutRegistry subscriptions", () => {
     expect(listener).toHaveBeenCalledTimes(5);
   });
 
+  it("subscribe_should_keepNotifying_When_ALazyProviderThrows", () => {
+    reg.registerLazy("bad", ["n"], () => {
+      throw new Error("boom");
+    });
+    expect(() => reg.resolveLazy(["n"])).toThrow("boom");
+    reg.register("a", shortcut);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it("subscribe_should_stopNotifying_When_Unsubscribed", () => {
     const other = jest.fn();
     reg.subscribe(other)();
