@@ -16,6 +16,7 @@ tools/bzl/**
 !tools/bzl/hand-build-files.txt
 !tools/bzl/**/BUILD.bazel
 tools/bazel
+.github/workflows/bazel*.yml
 go.mod
 go.sum
 proto/**

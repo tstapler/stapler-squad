@@ -170,13 +170,14 @@ func Select(changes []Change, rules Rules, g Graph) Result {
 		if strings.HasPrefix(c.Path, "web-app/src/") {
 			webChanged = true
 		}
+		mapped := nonBazelJobs(rules, c.Path)
+		for _, j := range mapped {
+			jobs[j] = true
+		}
 		if g.Ignored(c.Path) {
 			continue // no target can read it; only a non-Bazel job can care
 		}
-		if mapped := nonBazelJobs(rules, c.Path); len(mapped) > 0 {
-			for _, j := range mapped {
-				jobs[j] = true
-			}
+		if len(mapped) > 0 {
 			// Some of these files are also Bazel inputs (.github workflows, docs/registry, tests/e2e helpers,
 			// testdata): seed them when the graph names them, but never widen for the ones it does not.
 			if seed, ok := softSeedFor(c, g); ok {
@@ -210,16 +211,13 @@ func Select(changes []Change, rules Rules, g Graph) Result {
 }
 
 // softSeedFor seeds a path that a non-Bazel job also owns: the file label when the graph names it, the package
-// of a deleted file (never the root package, whose :all is nearly everything), else nothing.
+// of a deleted file or BUILD file, else nothing.
 func softSeedFor(c Change, g Graph) (string, bool) {
 	pkg, ok := g.PackageOf(c.Path)
 	if !ok {
 		return "", false
 	}
-	if c.Status == Deleted {
-		if pkg == "//" {
-			return "", false
-		}
+	if c.Status == Deleted || isBuildFile(c.Path) {
 		return pkg + ":all", true
 	}
 	label := pkg + ":" + strings.TrimPrefix(strings.TrimPrefix(c.Path, strings.TrimPrefix(pkg, "//")), "/")
@@ -255,8 +253,8 @@ func seedFor(c Change, g Graph) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if c.Status == Deleted {
-		return pkg + ":all", true
+	if c.Status == Deleted || isBuildFile(c.Path) {
+		return pkg + ":all", true // rules do not depend on their BUILD file, so its label has no rdeps
 	}
 	rel := strings.TrimPrefix(strings.TrimPrefix(c.Path, strings.TrimPrefix(pkg, "//")), "/")
 	label := pkg + ":" + rel
@@ -264,6 +262,11 @@ func seedFor(c Change, g Graph) (string, bool) {
 		return label, true
 	}
 	return pkg + ":all", true
+}
+
+func isBuildFile(p string) bool {
+	b := path.Base(p)
+	return b == "BUILD" || b == "BUILD.bazel"
 }
 
 // ParseNameStatus parses `git diff --name-status` lines (M/A/D/R<score>/C<score>, tab separated).

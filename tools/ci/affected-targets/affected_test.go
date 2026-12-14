@@ -218,6 +218,24 @@ func TestGlobalExemptionKeepsToolSourcesOutOfWidening(t *testing.T) {
 	}
 }
 
+func TestBuildFileChangeSelectsItsPackage(t *testing.T) {
+	g := graph()
+	g.files["//session:BUILD.bazel"] = true // present in the graph, yet rules have no edge to it
+	r := Select([]Change{{"session/BUILD.bazel", Modified}}, rules, g)
+	if len(r.Targets) != 2 || r.Targets[1] != "//session:session_test" {
+		t.Fatalf("got %v", r.Targets)
+	}
+}
+
+func TestIgnoredPathStillMapsNonBazelJobs(t *testing.T) {
+	g := graph()
+	g.ignored = []string{"tests/e2e/node_modules"}
+	r := Select([]Change{{"tests/e2e/node_modules/x.js", Modified}}, rules, g)
+	if !reflect.DeepEqual(r.Jobs, []string{"e2e"}) || len(r.Targets) != 0 {
+		t.Fatalf("got %+v", r)
+	}
+}
+
 func TestGlobMatch(t *testing.T) {
 	cases := []struct {
 		g, p string
