@@ -295,4 +295,43 @@ describe("CommandBar", () => {
     expect(screen.getByTestId("command-bar-help")).toHaveTextContent("Alt+,");
     act(() => resetLeaderConfig());
   });
+
+  const registerAbove = () =>
+    act(() => {
+      cleanups.push(
+        registry.register("t.above", { context: "global", group: "Above", label: "Above", sequence: ["a", "a", "a"], action: lateAction })
+      );
+    });
+
+  it("liveUpdate_should_keepTheUsersScrollPosition", () => {
+    render(<CommandBar />);
+    press(leader);
+    const list = screen.getByTestId("command-bar-list");
+    Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: 500 });
+    registerAbove();
+    expect(list.scrollTop).toBe(500);
+    press({ key: "j" }); // a user move scrolls the active row back into view
+    expect(list.scrollTop).not.toBe(500);
+  });
+
+  it("liveUpdate_should_notRestartTheIdleTimer", () => {
+    jest.useFakeTimers();
+    render(<CommandBar />);
+    press(leader);
+    act(() => jest.advanceTimersByTime(2000));
+    registerAbove(); // moves the highlighted command down a row
+    act(() => jest.advanceTimersByTime(1000));
+    expect(screen.queryByTestId("command-bar")).toBeNull();
+  });
+
+  it("typing_should_resetTheHighlightToTheTopHit", () => {
+    render(<CommandBar />);
+    press(leader);
+    press({ key: "w" }); // descend
+    press({ key: "i" }); // fuzzy: both "window" rows match
+    press({ key: "ArrowDown" });
+    press({ key: "n" });
+    const [first] = screen.getAllByTestId("command-bar-item");
+    expect(screen.getByTestId("command-bar-input")).toHaveAttribute("aria-activedescendant", first.id);
+  });
 });
