@@ -2,8 +2,11 @@ package backlogsvc
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	connect "connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
@@ -14,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/jules"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/server/services/julesrpc"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -220,9 +224,8 @@ func TestBacklogService_DispatchToJules_should_Succeed_When_ItemAlreadyInProgres
 	storage := svctest.CreateTestStorage(t)
 	ctx := t.Context()
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
-		Title: "in progress", Status: string(domain.BacklogStatusInProgress),
-		SkipPlanning: true, // a reopen passes the same planning gate as a local respawn
-		RepoPath:     svctest.NewTestJulesRepoWithRemote(t, "https://github.com/tstapler/stapler-squad.git"),
+		Title: "in progress", Status: string(domain.BacklogStatusInProgress), SkipPlanning: true,
+		RepoPath: svctest.NewTestJulesRepoWithRemote(t, "https://github.com/tstapler/stapler-squad.git"),
 	})
 	require.NoError(t, err)
 	svc := newTestBacklogServiceWithJules(storage, svctest.NewTestJulesConfig(item.RepoPath), &svctest.FakeJulesSessionCreator{}, svctest.NewTestJulesSourceRegistry())
@@ -277,7 +280,8 @@ func TestBacklogService_claimUnlessEpicHeld_should_SkipItem_While_JulesHoldsTheS
 	t.Parallel()
 	storage := svctest.CreateTestStorage(t)
 	ctx := t.Context()
-	svc := NewBacklogService(storage, nil, &config.Config{}, nil, nil, nil)
+	creator := &mockSessionCreator{}
+	svc := NewBacklogService(storage, creator, &config.Config{}, nil, nil, nil)
 	item := createTestJulesReadyItemForRPC(t, ctx, storage, "reserved item")
 
 	release, err := svc.ReserveStart(item)
@@ -285,6 +289,12 @@ func TestBacklogService_claimUnlessEpicHeld_should_SkipItem_While_JulesHoldsTheS
 	defer release()
 
 	assert.False(t, svc.claimUnlessEpicHeld(ctx, *item, false, epicSweepCache{}))
+	assert.Zero(t, creator.callCount(), "no session may be started")
+
+	_, err = svc.AttachSessionToItem(ctx, connect.NewRequest(&sessionv1.AttachSessionToItemRequest{
+		ItemId: item.ID, SessionUuid: "some-session",
+	}))
+	assert.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err))
 	refreshed, err := storage.GetBacklogItem(ctx, item.ID)
 	require.NoError(t, err)
 	assert.Equal(t, string(domain.BacklogStatusReady), refreshed.Status, "the sweep must not claim it")
@@ -301,4 +311,36 @@ func TestBacklogService_CheckStartable_should_ApplyThePlanGate_When_ItemInProgre
 	require.NoError(t, svc.CheckStartable(ctx, item))
 	item.SkipPlanning = false
 	require.ErrorContains(t, svc.CheckStartable(ctx, item), "approve the plan")
+}
+
+type everythingLive struct{ sessionports.SessionStopper }
+
+func (everythingLive) IsSessionLive(string) bool { return true }
+
+// A local respawn kills an ended round's idle pane, so it must not block Jules.
+func TestBacklogService_CheckStartable_should_Accept_When_EndedRoundPaneIsStillOpen(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	ctx := t.Context()
+	svc := NewBacklogService(storage, nil, &config.Config{}, nil, nil, nil)
+	svc.SetSessionStopper(everythingLive{})
+	item := createTestJulesReadyItemForRPC(t, ctx, storage, "ended round item")
+	row, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
+		ItemID: item.ID, SessionUUID: "ended-round", SessionRole: instance.SessionRoleWork,
+	})
+	require.NoError(t, err)
+	require.NoError(t, storage.UpdateItemSessionEndedWithReason(ctx, row.ID, time.Now(), "completed"))
+	item.Status = string(domain.BacklogStatusInProgress)
+
+	require.NoError(t, svc.CheckStartable(ctx, item))
+}
+
+func TestClassifyJulesDispatchError_should_KeepTheWrappingText_When_ErrorIsAlreadyConnect(t *testing.T) {
+	t.Parallel()
+	inner := connect.NewError(connect.CodeFailedPrecondition, errors.New("cap reached"))
+
+	got := classifyJulesDispatchError(fmt.Errorf("branch jules/x was created: %w", inner))
+
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(got))
+	assert.Contains(t, got.Error(), "branch jules/x was created")
 }

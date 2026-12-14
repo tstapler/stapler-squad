@@ -196,3 +196,28 @@ func TestDispatchToJules_should_UseTheStoredItem_When_CallerCopyIsStale(t *testi
 	require.NoError(t, err)
 	assert.Len(t, guard.transitionCalls, 1, "the stored item is ready, so it must be transitioned")
 }
+
+func TestDispatchToJules_should_RejectBeforeBilling_When_RepositoryChangesDuringBranchCreation(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	item := svctest.CreateTestJulesReadyItem(t, t.Context(), storage, "repo change item")
+	cfg := svctest.NewTestJulesConfig(item.RepoPath)
+	client := &svctest.FakeJulesSessionCreator{}
+	svc := NewJulesDispatchService(storage, &fakeJulesTransitionGuard{}, client, svctest.NewTestJulesSourceRegistry(), func() *config.Config { return cfg })
+	svc.SetBranchCreator(func(context.Context, githubpkg.RepoRef, string) (bool, error) {
+		other := t.TempDir()
+		cfg.Jules.EgressAcknowledgedRepos = append(cfg.Jules.EgressAcknowledgedRepos, other)
+		_, err := storage.UpdateBacklogItem(t.Context(), item.ID, backlogdto.BacklogItemUpdate{RepoPath: &other}, nil)
+		assert.NoError(t, err)
+		return true, nil
+	})
+	req, err := NewJulesDispatchRequest(item.ID, "jules/item", "do it")
+	require.NoError(t, err)
+	req.CreateBranchIfMissing = true
+
+	_, err = svc.DispatchToJules(t.Context(), item, req)
+
+	require.ErrorContains(t, err, "repository changed")
+	assert.ErrorContains(t, err, "branch jules/item was created")
+	assert.Zero(t, client.CallCount())
+}

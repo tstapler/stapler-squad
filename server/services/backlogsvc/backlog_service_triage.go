@@ -559,8 +559,8 @@ func (s *BacklogService) SpawnSessionFromItem(
 
 // CheckStartable reports why an operator start of item would be refused. Jules
 // dispatch asks before it creates anything, because its own transition runs
-// after the billed call. It writes nothing to the item beyond the stuck record
-// an epic hold leaves. in_progress items need no transition.
+// after the billed call. A refusal can leave a stuck record and notification
+// (epic hold, rework cap). in_progress items need no transition.
 func (s *BacklogService) CheckStartable(ctx context.Context, item *backlogdto.BacklogItemData) error {
 	if item.ItemType == epicplan.ItemTypeEpic {
 		return fmt.Errorf("item is an epic: dispatch one of its children instead")
