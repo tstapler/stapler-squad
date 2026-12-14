@@ -3,5 +3,5 @@
 # /dev/tcp, because the Playwright image has no nc.
 exec 3<>"/dev/tcp/$1/$2" || exit 1
 cat <&3 &
+trap 'kill $! 2>/dev/null' EXIT
 cat >&3
-kill $! 2>/dev/null
