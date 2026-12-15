@@ -265,3 +265,15 @@ func TestApprovePaired_should_Refuse_When_HostAlreadyPinnedToAnotherKey(t *testi
 }
 
 var _ hostclaim.TrustGate = (*Gate)(nil)
+
+func TestApprovePaired_should_NotApproveAnObservedPin_When_TheSenderPresentsNoPin(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	_, err := s.Observe(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1), TLSPin: "observed"}, t0)
+	require.NoError(t, err)
+
+	p, err := s.ApprovePaired(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1)}, t0)
+
+	require.NoError(t, err)
+	assert.Empty(t, p.ApprovedPin, "a pairing that vouched for no pin approves none")
+}

@@ -66,8 +66,14 @@ func (a *HostAdvertiser) clientFor(id HostID) *http.Client {
 		return a.client
 	}
 	return &http.Client{
-		Timeout:   tunnelledTimeout,
-		Transport: &http.Transport{DialContext: dial, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, // #nosec G402 -- transport-only TLS, as in NewHostAdvertiser
+		Timeout: tunnelledTimeout,
+		// One tunnel process per exchange: keep-alives would pool it forever in a transport that is discarded each round.
+		Transport: &http.Transport{
+			DialContext:         dial,
+			DisableKeepAlives:   true,
+			TLSHandshakeTimeout: tunnelledTimeout,
+			TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- transport-only TLS, as in NewHostAdvertiser
+		},
 	}
 }
 
