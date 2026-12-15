@@ -62,6 +62,20 @@ func runStdioHelper(args []string) int {
 		}
 		go func() { _, _ = io.Copy(c, os.Stdin); _ = c.(*net.TCPConn).CloseWrite() }()
 		_, _ = io.Copy(os.Stdout, c)
+	case "linger":
+		// relay that ignores the end of its stdin and stays alive until signalled
+		c, err := net.Dial("tcp", args[1])
+		if err != nil {
+			return 4
+		}
+		if len(args) > 2 {
+			if err := os.WriteFile(args[2], []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+				return 5
+			}
+		}
+		go func() { _, _ = io.Copy(c, os.Stdin) }()
+		_, _ = io.Copy(os.Stdout, c)
+		select {}
 	case "silent":
 		_, _ = io.Copy(io.Discard, os.Stdin)
 	case "garbage":
@@ -199,7 +213,7 @@ func newStdioHarness(t *testing.T, sshd *stdioSSHD, mode string, extra ...string
 	pool := sshtransport.NewSSHClientPool()
 	h := &stdioHarness{known: known, pool: pool, sshd: sshd, env: map[string]string{}}
 	argv := []string{exe, stdioHelperArg, mode}
-	if mode == "relay" {
+	if mode == "relay" || mode == "linger" {
 		argv = append(argv, sshd.Addr)
 	}
 	argv = append(argv, extra...)

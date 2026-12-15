@@ -536,3 +536,25 @@ func TestStdioProbe_should_ReturnPromptlyWithContextError_When_WrapperHandshakes
 		t.Fatal("the probe ignored its context while the wrapper stalled after the handshake")
 	}
 }
+
+func TestRegistry_should_EndWrapperThatIgnoresStdinEOF_When_CloseAllRuns(t *testing.T) {
+	t.Parallel()
+	pidfile := filepath.Join(t.TempDir(), "pid")
+	h := newStdioHarness(t, startStdioSSHD(t, sshdOptions{}), "linger", pidfile)
+	h.trustServerKey(t)
+	tr, err := h.reg.Transport("dev-1")
+	require.NoError(t, err)
+	_, err = tr.Runner().Run(ctxT(t), "/", "sh", "-c", "true")
+	require.NoError(t, err)
+	raw, err := os.ReadFile(pidfile)
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(string(raw))
+	require.NoError(t, err)
+	require.NoError(t, syscall.Kill(pid, 0), "the wrapper is alive before shutdown")
+
+	require.NoError(t, h.reg.CloseAll(ctxT(t)))
+
+	require.ErrorIs(t, syscall.Kill(pid, 0), syscall.ESRCH, "CloseAll returns only after the wrapper process group is reaped")
+	_, pooled := h.pool.Peek("dev-1")
+	require.False(t, pooled)
+}

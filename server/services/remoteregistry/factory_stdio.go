@@ -339,6 +339,9 @@ var (
 	_ Prober           = (*stdioTransport)(nil)
 )
 
+// Shutdown ends the remote's pooled connection, and with it the wrapper process group.
+func (t *stdioTransport) Shutdown() { _ = t.f.pool.Remove(t.captured.Name) }
+
 // PresentHostKey starts the wrapper and runs the handshake with a callback that accepts and
 // captures whatever key is presented, then closes the connection. It never touches the pool, so the
 // accept-all callback cannot get a connection pooled under the remote's name.

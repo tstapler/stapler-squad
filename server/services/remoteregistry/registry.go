@@ -63,6 +63,9 @@ type Registry struct {
 	shutdown  chan struct{}  // closed by CloseAll so in-progress drains switch to the short deadline
 	closeCtx  context.Context
 	closeOnce sync.Once
+
+	forced    []*leasedTransport // transports cached at CloseAll, force-ended once the drains finish or ctx ends
+	forceOnce sync.Once
 }
 
 type cacheEntry struct {
@@ -436,6 +439,7 @@ func (r *Registry) CloseAll(ctx context.Context) error {
 		r.closeCtx = ctx
 		r.closed = true
 		for name, e := range r.cache {
+			r.forced = append(r.forced, e.tr)
 			r.drainLocked(name, e, r.closeTimeout)
 			delete(r.cache, name)
 		}
@@ -444,10 +448,21 @@ func (r *Registry) CloseAll(ctx context.Context) error {
 	})
 	done := make(chan struct{})
 	go func() { r.wg.Wait(); close(done) }()
+	var err error
 	select {
 	case <-done:
-		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		err = ctx.Err()
 	}
+	// A transport's Close leaves its pooled connection for a replacement to share; at shutdown
+	// there is none, so end what remains, which also kills a wrapper that ignored stdin EOF.
+	r.forceOnce.Do(func() {
+		r.mu.Lock()
+		forced := r.forced
+		r.mu.Unlock()
+		for _, tr := range forced {
+			tr.Shutdown()
+		}
+	})
+	return err
 }
