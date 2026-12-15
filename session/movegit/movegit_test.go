@@ -332,3 +332,38 @@ func TestPublishRef_should_FailWithinRemoteTimeout_When_RemoteNeverAnswers(t *te
 	require.Error(t, err)
 	require.Less(t, time.Since(start), 20*time.Second, "an unanswered remote must not hold the move")
 }
+
+// spendBudgetAfterCreate lets a create-only push land, then blocks until the caller's budget is
+// spent; a delete is forwarded and its context state recorded.
+type spendBudgetAfterCreate struct {
+	backend.Backend
+	deleteCtxErr error
+}
+
+func (h *spendBudgetAfterCreate) Push(ctx context.Context, loc backend.RepoLocation, req backend.PushRequest) error {
+	if req.Delete {
+		h.deleteCtxErr = ctx.Err()
+		return h.Backend.Push(ctx, loc, req)
+	}
+	// Unbounded so the push always lands before the budget lapses (a killed local git can leave
+	// its receive-pack child to land the ref later, which would race the assertion).
+	if err := h.Backend.Push(context.WithoutCancel(ctx), loc, req); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return nil
+}
+
+// The probe's budget can be spent by the time it is deleted; the delete must still run.
+func TestPreflightCreateMoveRef_should_DeleteProbe_When_ProbeBudgetIsSpent(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, "claudesquad/fix")
+	r.g.RemoteTimeout = 300 * time.Millisecond
+	hook := &spendBudgetAfterCreate{Backend: r.g.Backend}
+	r.g.Backend = hook
+
+	_ = r.g.checkCreateMoveRef(context.Background(), PreflightInput{Dir: r.work, ProbeID: "p1"})
+
+	require.NoError(t, hook.deleteCtxErr)
+	require.Empty(t, strings.TrimSpace(rawGit(t, r.origin, "for-each-ref", "refs/ssq/moves/")), "probe ref leaked")
+}

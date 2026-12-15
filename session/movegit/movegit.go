@@ -47,8 +47,8 @@ type Git struct {
 	Scanner    SecretScanner
 	Ignored    IgnoredLister  // optional
 	Submodules SubmoduleProbe // optional
-	// RemoteTimeout bounds each network git call (push, fetch, ls-remote); zero means
-	// DefaultRemoteTimeout.
+	// RemoteTimeout bounds each network operation (publish, fetch, cleanup, the preflight
+	// probe), which may chain several git calls; zero means DefaultRemoteTimeout.
 	RemoteTimeout time.Duration
 }
 
