@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"time"
 )
@@ -42,6 +43,32 @@ type HostAdvertiser struct {
 	client    *http.Client
 	interval  time.Duration
 	tlsPin    func() string
+	dialerFor func(HostID) DialFunc
+}
+
+// DialFunc opens a connection to addr, for example through a tunnel command.
+type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// tunnelledTimeout covers starting the tunnel command (a `work ssh` login takes seconds).
+const tunnelledTimeout = 30 * time.Second
+
+// SetDialerFor lets a peer reached only through a tunnel be advertised to over it; a nil
+// result dials directly. Without it a tunnelled peer's registry entry is never refreshed and
+// expires after DefaultHostRegistryTTL. Call before Run.
+func (a *HostAdvertiser) SetDialerFor(source func(HostID) DialFunc) { a.dialerFor = source }
+
+func (a *HostAdvertiser) clientFor(id HostID) *http.Client {
+	if a.dialerFor == nil {
+		return a.client
+	}
+	dial := a.dialerFor(id)
+	if dial == nil {
+		return a.client
+	}
+	return &http.Client{
+		Timeout:   tunnelledTimeout,
+		Transport: &http.Transport{DialContext: dial, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, // #nosec G402 -- transport-only TLS, as in NewHostAdvertiser
+	}
 }
 
 // SetTLSPin makes every later advertisement carry (and sign) this host's TLS leaf pin. A nil
@@ -105,8 +132,9 @@ func (a *HostAdvertiser) Run(ctx context.Context) {
 func (a *HostAdvertiser) BroadcastOnce(ctx context.Context) {
 	record := a.build(time.Now())
 	for _, peer := range a.registry.Snapshot() {
+		client := a.clientFor(peer.HostID)
 		for _, addr := range peer.AdvertisedAddress {
-			_ = a.SendAdvertisement(ctx, addr, record)
+			_ = a.send(ctx, client, addr, record)
 		}
 	}
 }
@@ -115,6 +143,10 @@ func (a *HostAdvertiser) BroadcastOnce(ctx context.Context) {
 // success, upserts the responder's own self-advertisement (returned as the
 // reply body) into the local registry.
 func (a *HostAdvertiser) SendAdvertisement(ctx context.Context, addr string, record AdvertisementRecord) error {
+	return a.send(ctx, a.client, addr, record)
+}
+
+func (a *HostAdvertiser) send(ctx context.Context, client *http.Client, addr string, record AdvertisementRecord) error {
 	body, err := json.Marshal(record)
 	if err != nil {
 		return fmt.Errorf("failed to marshal advertisement: %w", err)
@@ -129,7 +161,7 @@ func (a *HostAdvertiser) SendAdvertisement(ctx context.Context, addr string, rec
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := a.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to send advertisement to %s: %w", addr, err)
 	}

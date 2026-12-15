@@ -43,6 +43,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/movestore"
+	"github.com/tstapler/stapler-squad/session/peertunnel"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/ptydiscovery"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
@@ -1542,6 +1543,13 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 		selfAddresses = append(selfAddresses, fmt.Sprintf("%s:%d", ip, remotePort))
 	}
 	advertiser := hostclaim.NewHostAdvertiser(hostIdentity, hostRegistry, selfAddresses, hostclaim.DefaultHostAdvertisementInterval)
+	peerRoutes := peertunnel.NewRoutes(configDir)
+	advertiser.SetDialerFor(func(id hostclaim.HostID) hostclaim.DialFunc {
+		if argv, ok := peerRoutes.Lookup(id.String()); ok {
+			return peertunnel.Dialer{Argv: argv}.DialContext
+		}
+		return nil
+	})
 	serverauth.RegisterHostAdvertisementRoute(mux, hostIdentity, hostRegistry, advertiser, selfAddresses)
 	wirePeerPairing(mux, advertiser, configDir, hostIdentity, hostRegistry, tlsPin, tlsPinFor)
 	if storage != nil && sessionSvc != nil {
