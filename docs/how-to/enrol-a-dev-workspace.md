@@ -8,8 +8,10 @@ end to end and the pinned leaf key checked as usual.
 
 Status: the command is covered by a fake-transport test and the tunnel by
 in-process tests. It ran against a real dev workspace in the 2026-12 live runs,
-which moved a session to it and back; the options below that isolate a second
-instance (`--instance`, `--start-env`) have only fake-transport tests.
+which moved a session to it and back. `--instance` ran live against a workspace that
+already runs its own stapler-squad: the workspace's default config was untouched and the
+new instance had its own state directory, tmux socket and web port. `--start-env` has
+only fake-transport tests.
 
 ## Run it
 
