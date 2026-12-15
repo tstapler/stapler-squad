@@ -288,6 +288,10 @@ func (s *GitHubUserService) ListGitHubAccounts(
 	for _, a := range keychainAccounts {
 		addHost(a.Host)
 	}
+	// Alias names too, so a link pasted on either hostname is recognised.
+	for _, alias := range domain.HostAliasNames() {
+		addHost(alias)
+	}
 	return connect.NewResponse(&sessionv1.ListGitHubAccountsResponse{
 		Accounts:        accounts,
 		EnterpriseHosts: hosts,
