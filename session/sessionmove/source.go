@@ -537,7 +537,8 @@ func (s *Service) abortPreCommit(ctx context.Context, rec movespec.MoveRecord) {
 	s.cleanup(ctx, rec.ID)
 }
 
-// CancelMove aborts a move that has not reached the commit point.
+// CancelMove aborts a move that has not reached the commit point; on the target it aborts a
+// move that has not activated.
 func (s *Service) CancelMove(ctx context.Context, id movespec.MoveID) error {
 	rec, err := s.Store.GetMove(ctx, id)
 	if err != nil {
@@ -545,6 +546,10 @@ func (s *Service) CancelMove(ctx context.Context, id movespec.MoveID) error {
 	}
 	if rec.Terminal {
 		return nil
+	}
+	if rec.Role == movespec.RoleTarget {
+		_, err := s.Abort(ctx, rec.PeerHostID, AbortRequest{MoveID: id}) // a source that died never sent its own
+		return err
 	}
 	if !rec.SourcePhase().IsPreCommit() {
 		return fmt.Errorf("%w: phase %s", movespec.ErrPostCommitAbort, rec.Phase)
