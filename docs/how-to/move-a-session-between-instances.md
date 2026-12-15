@@ -16,7 +16,7 @@ fakes and in-process instances. None of it has run against two real hosts yet; s
 - The target host already has a session working in the same repository (a repo is
   "known" only that way today) and the session's agent program installed.
 - Both hosts reach the same git remote. The source pushes a create-only
-  `refs/stapler-squad/move/<id>` ref to `origin` and the target fetches it from
+  `refs/ssq/moves/<id>` ref to `origin` and the target fetches it from
   `origin`; no code travels between the hosts directly, so `origin` must be a
   remote both can read and the source can write.
 - The session is a worktree session on a GitHub repository. A directory session
@@ -56,6 +56,11 @@ every minute and never touches a session with a non-terminal move.
 
 - Process-touching steps (interrupt, stop, restart, liveness, git push/fetch,
   Claude transcript placement) run only against fakes and hermetic tests.
+- A Claude session carries its transcript only once the history linker has
+  recorded its conversation id (about 30 seconds after the first turn in the live run). Moved
+  earlier, it restarts from the handoff summary instead, with no warning.
+- Moving a session back to a host that still holds its archived original is
+  refused with `session_absent`; delete the archived copy first.
 - The Claude transcript directory is derived from the worktree path (every
   non-alphanumeric character becomes `-`); confirm it on a real host.
 - Target worktrees land in `<config dir>/worktrees/move-<id prefix>`.
