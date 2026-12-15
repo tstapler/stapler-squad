@@ -2,10 +2,12 @@ package movegit
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
@@ -303,4 +305,30 @@ func TestFetchIntoWorktree_should_RejectUnsafeBranch(t *testing.T) {
 	r := newRig(t, "claudesquad/fix")
 	err := r.g.FetchIntoWorktree(context.Background(), FetchInput{RepoDir: r.work, WorktreePath: t.TempDir(), Branch: "-x", MoveID: testMoveID, Tip: r.tipA})
 	require.ErrorIs(t, err, movespec.ErrInvalidBranch)
+}
+
+// A remote that accepts the connection and never answers stands in for a credential helper
+// that waits for a browser login.
+func TestPublishRef_should_FailWithinRemoteTimeout_When_RemoteNeverAnswers(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, "claudesquad/fix")
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	go func() {
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = c.Close() })
+		}
+	}()
+	rawGit(t, r.work, "remote", "set-url", "origin", "http://"+lis.Addr().String()+"/x.git")
+	r.g.RemoteTimeout = 500 * time.Millisecond
+
+	start := time.Now()
+	_, err = r.g.PublishRef(context.Background(), r.work, testMoveID, r.tipB)
+	require.Error(t, err)
+	require.Less(t, time.Since(start), 20*time.Second, "an unanswered remote must not hold the move")
 }

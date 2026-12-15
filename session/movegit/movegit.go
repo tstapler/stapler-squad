@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
 	"github.com/tstapler/stapler-squad/session/git/backend"
@@ -46,6 +47,22 @@ type Git struct {
 	Scanner    SecretScanner
 	Ignored    IgnoredLister  // optional
 	Submodules SubmoduleProbe // optional
+	// RemoteTimeout bounds each network git call (push, fetch, ls-remote); zero means
+	// DefaultRemoteTimeout.
+	RemoteTimeout time.Duration
+}
+
+// DefaultRemoteTimeout bounds a push, fetch or ls-remote. The move engine drives on a context
+// nobody can cancel, so without it a credential helper that waits for a browser login (as on
+// a dev workspace with no GitHub auth) would hold the move in TRANSFERRING forever.
+const DefaultRemoteTimeout = 2 * time.Minute
+
+func (g *Git) remoteCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	d := g.RemoteTimeout
+	if d <= 0 {
+		d = DefaultRemoteTimeout
+	}
+	return context.WithTimeout(ctx, d)
 }
 
 func (g *Git) remote() backend.RemoteName {

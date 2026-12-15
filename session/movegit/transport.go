@@ -13,6 +13,8 @@ import (
 // same tip twice is a success; a different tip under the same move id is an error.
 func (g *Git) PublishRef(ctx context.Context, dir string, id movespec.MoveID, tip backend.CommitSHA) (backend.RefName, error) {
 	ref := MoveRef(id)
+	ctx, cancel := g.remoteCtx(ctx)
+	defer cancel()
 	if err := git.PushRef(ctx, g.Backend, localLoc(dir), g.remote(), ref, tip); err != nil {
 		return "", fmt.Errorf("movegit: publish %s: %w", ref, err)
 	}
@@ -22,6 +24,8 @@ func (g *Git) PublishRef(ctx context.Context, dir string, id movespec.MoveID, ti
 // CleanupRef deletes the move ref from the remote. It is idempotent and safe to
 // retry; callers must not let a failure block the state change that triggered it.
 func (g *Git) CleanupRef(ctx context.Context, dir string, id movespec.MoveID) error {
+	ctx, cancel := g.remoteCtx(ctx)
+	defer cancel()
 	if err := git.DeleteRemoteRef(ctx, g.Backend, localLoc(dir), g.remote(), MoveRef(id)); err != nil {
 		return fmt.Errorf("movegit: cleanup %s: %w", MoveRef(id), err)
 	}
@@ -78,7 +82,9 @@ func (g *Git) prepareBranch(ctx context.Context, repo backend.RepoLocation, in F
 	}
 	// A fetch into refs/heads/<branch> is never forced: git creates it, or
 	// fast-forwards it, or refuses a diverged one.
-	if err := git.FetchRef(ctx, g.Backend, repo, g.remote(), MoveRef(in.MoveID), branchRef); err != nil {
+	fetchCtx, cancel := g.remoteCtx(ctx)
+	defer cancel()
+	if err := git.FetchRef(fetchCtx, g.Backend, repo, g.remote(), MoveRef(in.MoveID), branchRef); err != nil {
 		if exists {
 			return fmt.Errorf("%w: %v", ErrStaleTipDiverged, err)
 		}
