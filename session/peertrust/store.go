@@ -266,6 +266,7 @@ func (s *Store) ApprovePaired(in ObserveInput, now time.Time) (PeerTrust, error)
 		approve(p, DirectionBoth, now)
 		if in.TLSPin == "" { // a sender with no TLS listener vouches for no pin; keep the one already approved
 			p.ApprovedPin = heldPin
+			p.IdentityChanged = heldPin != "" && p.TLSPin != "" && p.TLSPin != heldPin // an observed conflicting pin stays flagged
 		}
 		out = *p
 		return nil

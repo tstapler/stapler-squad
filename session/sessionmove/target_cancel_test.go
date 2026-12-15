@@ -27,15 +27,16 @@ func TestCancelMove_should_AbortAPreparedTargetMove_When_TheSourceNeverSentItsAb
 	assert.NoError(t, err, "the session can be prepared again")
 }
 
-// An imported target may pair with a source that already fenced; cancelling it there would
-// strand the session on neither host, so only the source's RollbackMove may settle it.
-func TestCancelMove_should_RefuseAnImportedTargetMove_When_TheSourceMayHaveFenced(t *testing.T) {
+// Cancelling an imported target must stay possible (its source may be dead), and when the
+// source had already fenced, its RollbackMove still recovers the session off the aborted row.
+func TestCancelMove_should_LetTheFencedSourceRollBack_When_AnImportedTargetWasCancelled(t *testing.T) {
 	t.Parallel()
 	a, b := movePair(t, []byte("conversation"))
 	id := fencedMove(t, a, b)
+	ctx := context.Background()
 
-	err := b.svc.CancelMove(context.Background(), id)
+	require.NoError(t, b.svc.CancelMove(ctx, id))
 
-	require.ErrorIs(t, err, movespec.ErrPostCommitAbort)
-	assert.Equal(t, string(movespec.TargetImported), mustMove(t, b, id).Phase)
+	assert.Equal(t, string(movespec.TargetAborted), mustMove(t, b, id).Phase)
+	assert.NoError(t, a.svc.RollbackMove(ctx, id, false), "the aborted target attests it never started the session")
 }

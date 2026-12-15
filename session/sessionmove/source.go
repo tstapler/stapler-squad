@@ -548,10 +548,7 @@ func (s *Service) CancelMove(ctx context.Context, id movespec.MoveID) error {
 		return nil
 	}
 	if rec.Role == movespec.RoleTarget {
-		// An imported target may belong to a source that already fenced; only RollbackMove on the source settles that.
-		if rec.TargetPhase() == movespec.TargetImported {
-			return fmt.Errorf("%w: phase %s", movespec.ErrPostCommitAbort, rec.Phase)
-		}
+		// An imported target may pair with a fenced source; its RollbackMove then gets the never-started attestation from the aborted row.
 		_, err := s.Abort(ctx, rec.PeerHostID, AbortRequest{MoveID: id}) // a source that died never sent its own
 		return err
 	}

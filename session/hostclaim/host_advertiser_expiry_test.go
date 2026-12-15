@@ -82,6 +82,9 @@ func TestHostAdvertiser_Run_should_KeepATunnelledPeerPastTheRegistryTTL_When_ARo
 				require.NoError(t, err)
 
 				adv := NewHostAdvertiser(self, reg, []string{"self.example:8444"}, 5*time.Minute)
+				adv.client.Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+					return nil, errors.New("peer is not directly reachable")
+				}}
 				if tc.withDialer {
 					adv.SetDialerFor(func(id HostID) DialFunc {
 						if id == peer.ID {

@@ -277,3 +277,18 @@ func TestApprovePaired_should_NotApproveAnObservedPin_When_TheSenderPresentsNoPi
 	require.NoError(t, err)
 	assert.Empty(t, p.ApprovedPin, "a pairing that vouched for no pin approves none")
 }
+
+func TestApprovePaired_should_KeepTheApprovedPinAndTheMismatchFlag_When_AnObservedPinConflictsAndTheSenderPresentsNone(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	_, err := s.ApprovePaired(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1), TLSPin: "pinA"}, t0)
+	require.NoError(t, err)
+	_, err = s.Observe(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1), TLSPin: "pinB"}, t0)
+	require.NoError(t, err)
+
+	p, err := s.ApprovePaired(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1)}, t0)
+
+	require.NoError(t, err)
+	assert.Equal(t, "pinA", p.ApprovedPin)
+	assert.True(t, p.IdentityChanged, "a pairing that vouched for no pin does not resolve the conflict")
+}
