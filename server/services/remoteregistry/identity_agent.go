@@ -30,10 +30,14 @@ type stdioAuth struct {
 // (never the wrapper child's, whose environment is allow-listed): first the SSH agent at
 // SSH_AUTH_SOCK, then the operator-named identity file when there is one. An unusable identity file
 // is an error naming the path; a missing agent is only a skipped source.
-func (f *stdioFactory) authMethods(identityFile string) (stdioAuth, error) {
-	var a stdioAuth
+func (f *stdioFactory) authMethods(identityFile string) (a stdioAuth, err error) {
 	sum := sha256.New()
-	defer func() { a.fingerprint = hex.EncodeToString(sum.Sum(nil)) }()
+	// Named results so the deferred write lands in the returned value, not a copy.
+	defer func() {
+		if err == nil {
+			a.fingerprint = hex.EncodeToString(sum.Sum(nil))
+		}
+	}()
 
 	if sock, ok := f.lookupEnv("SSH_AUTH_SOCK"); ok && sock != "" {
 		sum.Write([]byte("agent\x00" + sock))
