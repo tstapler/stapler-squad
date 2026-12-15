@@ -246,3 +246,15 @@ func TestSidecar_should_RejectSymlinkTraversalAndCaps(t *testing.T) {
 	_, err = l.CollectSidecar(worktree, convID, SidecarCaps{MaxFiles: 10, MaxBytes: 6, MaxDepth: 4})
 	require.ErrorIs(t, err, ErrSidecarTooLarge)
 }
+
+func TestRemovePlaced_should_DeleteThePlacedFile_And_BeIdempotent(t *testing.T) {
+	t.Parallel()
+	l := newLayout(t)
+	res, err := l.Place(worktree, convID, strings.NewReader("a\n"), PlaceOptions{})
+	require.NoError(t, err)
+
+	require.NoError(t, l.RemovePlaced(worktree, convID))
+	require.NoFileExists(t, res.Path)
+	require.NoError(t, l.RemovePlaced(worktree, convID), "a second remove changes nothing")
+	require.ErrorIs(t, l.RemovePlaced(worktree, "../x"), ErrInvalidConversationID)
+}

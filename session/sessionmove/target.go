@@ -72,7 +72,7 @@ func (s *Service) Prepare(ctx context.Context, from movespec.HostID, req Prepare
 	if own, err := s.Store.GetOwnership(ctx, string(req.SessionUUID)); err == nil && own.Epoch >= req.EpochNext {
 		return PrepareResponse{}, newErr(http.StatusConflict, CodeStaleEpoch, "recorded epoch %d, move fences at %d", own.Epoch, req.EpochNext)
 	}
-	checks := s.Session.PreflightTarget(ctx, req)
+	checks := s.withTombstoneChecks(ctx, from, req, s.Session.PreflightTarget(ctx, req))
 	resp := PrepareResponse{MoveID: req.MoveID, ExpectedEpoch: req.EpochNext, Checks: checks}
 	resp.OK = !resp.Blocking()
 	if req.DryRun || !resp.OK {
@@ -244,10 +244,14 @@ func (s *Service) importBundle(ctx context.Context, rec movespec.MoveRecord, req
 		return "", newErr(http.StatusBadRequest, CodeBadBundle, "invalid instance record")
 	}
 	tpath, _ := ex.Path(movebundle.KindTranscript)
-	worktree, err := s.Code.FetchIntoWorktree(ctx, FetchRequest{
+	fetch := FetchRequest{
 		MoveID: rec.ID, SessionUUID: rec.SessionUUID, Branch: proj.Branch, Tip: req.TipSHA,
 		RepoOwner: proj.GitHubOwner, RepoName: proj.GitHubRepo,
-	})
+	}
+	if own, ok := s.tombstoneLeftBy(ctx, rec.SessionUUID, rec.PeerHostID); ok && s.Tomb.HoldsTombstone(ctx, rec.SessionUUID) {
+		return s.reviveTombstone(ctx, rec, own, fetch, ImportedSession{MoveID: rec.ID, Projection: proj, TranscriptPath: tpath})
+	}
+	worktree, err := s.Code.FetchIntoWorktree(ctx, fetch)
 	if err != nil {
 		return "", newErr(http.StatusUnprocessableEntity, CodePreflightFailed, "fetch branch: %v", err)
 	}
@@ -261,8 +265,32 @@ func (s *Service) importBundle(ctx context.Context, rec movespec.MoveRecord, req
 	})
 }
 
+// reviveTombstone imports over the archived copy this host kept from an earlier move of the
+// session. The newer epoch wins: a row at or above the move's epoch is a replay.
+func (s *Service) reviveTombstone(ctx context.Context, rec movespec.MoveRecord, own movespec.OwnershipRecord, fetch FetchRequest, in ImportedSession) (movespec.TranscriptMode, error) {
+	if own.Epoch >= rec.Epoch {
+		return "", newErr(http.StatusConflict, CodeStaleEpoch, "recorded epoch %d, move fences at %d", own.Epoch, rec.Epoch)
+	}
+	mode, err := s.Tomb.Revive(ctx, fetch, in)
+	if err != nil {
+		return "", newErr(http.StatusUnprocessableEntity, CodePreflightFailed, "revive archived copy: %v", err)
+	}
+	// The hold stays on the revived copy: retention must not delete it before the session runs.
+	if err := s.Store.PutOwnership(ctx, movespec.OwnershipRecord{
+		SessionUUID: rec.SessionUUID, OwnerHostID: rec.PeerHostID, Epoch: rec.Epoch - 1,
+		State: movespec.OwnershipImportPending, TombstoneAt: own.TombstoneAt,
+		RetentionHold: movespec.RetentionHoldMovedTombstone, UpdatedAt: s.now(),
+	}); err != nil {
+		_, _ = s.Tomb.Rollback(ctx, rec.SessionUUID)
+		return "", err
+	}
+	return mode, nil
+}
+
 func (s *Service) discardImport(ctx context.Context, rec movespec.MoveRecord) {
-	_ = s.Session.DeleteImported(ctx, rec.SessionUUID)
+	if revived, _ := s.discardImported(ctx, rec.SessionUUID); revived {
+		_ = s.restoreTombstoneOwnership(ctx, rec.SessionUUID)
+	}
 	_ = os.RemoveAll(s.stagingFor(rec.ID))
 }
 
@@ -332,6 +360,7 @@ func (s *Service) startOnce(ctx context.Context, rec movespec.MoveRecord, token 
 	}); err != nil {
 		return ActivateResponse{}, err
 	}
+	s.finalizeRevival(ctx, rec)
 	body, err := json.Marshal(ActivateResponse{MoveID: rec.ID, Phase: movespec.TargetActive, Mode: mode})
 	if err != nil {
 		return ActivateResponse{}, err
@@ -345,6 +374,17 @@ func (s *Service) startOnce(ctx context.Context, rec movespec.MoveRecord, token 
 		return ActivateResponse{}, err
 	}
 	return ActivateResponse{MoveID: rec.ID, Phase: movespec.TargetActive, Mode: mode}, nil
+}
+
+// finalizeRevival drops the old copy a revival kept aside. The session runs and the move can no
+// longer be aborted, so nothing can ask for the old copy back; a failure only leaves it on disk.
+func (s *Service) finalizeRevival(ctx context.Context, rec movespec.MoveRecord) {
+	if s.Tomb == nil {
+		return
+	}
+	if err := s.Tomb.Finalize(ctx, rec.SessionUUID); err != nil && s.OnWarning != nil {
+		s.OnWarning(MoveWarning{MoveID: rec.ID, Code: "revival_finalize_failed", Detail: err.Error()})
+	}
 }
 
 func (s *Service) storedActivate(ctx context.Context, rec movespec.MoveRecord) (ActivateResponse, error) {
@@ -381,11 +421,14 @@ func (s *Service) Abort(ctx context.Context, from movespec.HostID, req AbortRequ
 		return AbortResponse{}, err
 	}
 	if hadRecord {
-		_ = s.Session.DeleteImported(ctx, rec.SessionUUID)
-		_ = s.Store.PutOwnership(ctx, movespec.OwnershipRecord{
-			SessionUUID: rec.SessionUUID, OwnerHostID: from, Epoch: rec.Epoch - 1,
-			State: movespec.OwnershipMoved, MovedToHostID: from, UpdatedAt: s.now(),
-		})
+		if revived, _ := s.discardImported(ctx, rec.SessionUUID); revived {
+			_ = s.restoreTombstoneOwnership(ctx, rec.SessionUUID)
+		} else {
+			_ = s.Store.PutOwnership(ctx, movespec.OwnershipRecord{
+				SessionUUID: rec.SessionUUID, OwnerHostID: from, Epoch: rec.Epoch - 1,
+				State: movespec.OwnershipMoved, MovedToHostID: from, UpdatedAt: s.now(),
+			})
+		}
 	}
 	_ = os.RemoveAll(s.stagingFor(rec.ID))
 	return AbortResponse{MoveID: rec.ID, NeverStarted: true}, nil

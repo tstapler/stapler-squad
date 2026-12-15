@@ -128,6 +128,8 @@ type SessionMoveConfig struct {
 	Moves     *movestore.Moves
 	Session   sessionmove.SessionPort
 	Code      sessionmove.CodePort
+	// Tomb, when set, revives the archived copy a return move finds on this host.
+	Tomb sessionmove.TombstonePort
 	// DialContext routes peer traffic through a tunnel; nil dials directly.
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Route returns the tunnel command a peer was paired through; nil means every peer is direct.
@@ -162,7 +164,7 @@ func RegisterSessionMove(mux *http.ServeMux, c SessionMoveConfig) (*sessionmove.
 	}
 	self := movespec.HostID(c.Identity.ID.String())
 	svc := &sessionmove.Service{
-		Self: self, Identity: c.Identity, Store: c.Moves, Session: c.Session, Code: c.Code,
+		Self: self, Identity: c.Identity, Store: c.Moves, Session: c.Session, Code: c.Code, Tomb: c.Tomb,
 		Keys: sessionmove.RegistryKeys{Registry: c.Registry}, Flags: flags, StagingDir: staging, Now: now, Observe: moveObserver(), OnStepError: logMoveStepError, OnWarning: logMoveWarning,
 		Peers: &sessionmove.HTTPClient{
 			Identity: c.Identity, Now: now,

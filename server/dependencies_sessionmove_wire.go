@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instancestore"
 	"github.com/tstapler/stapler-squad/session/movegit"
 	"github.com/tstapler/stapler-squad/session/movestore"
+	"github.com/tstapler/stapler-squad/session/movetranscript"
 	"github.com/tstapler/stapler-squad/session/peertunnel"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
 )
@@ -70,7 +71,9 @@ func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot)
 			return host.Restart(c, uuid)
 		},
 	}
-	target := liveMoveTarget{Host: host, Transcripts: claudeTranscriptPlacer{ProjectsDir: b.projectsDir()}}
+	placer := claudeTranscriptPlacer{ProjectsDir: b.projectsDir()}
+	target := liveMoveTarget{Host: host, Transcripts: placer}
+	revival := &liveMoveRevival{Host: host, Git: git, Transcripts: placer, StateDir: filepath.Join(b.ConfigDir, "move-revive")}
 	code := liveMoveCode{
 		Ops:         git,
 		SourceDir:   host.Dir,
@@ -80,6 +83,7 @@ func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot)
 	svc, err := RegisterSessionMove(mux, SessionMoveConfig{
 		ConfigDir: b.ConfigDir, Identity: b.Identity, Registry: b.Registry, Moves: moves,
 		Session: newMoveSessionPort(source, target), Code: code, DialContext: b.DialContext, Route: peertunnel.NewRoutes(b.ConfigDir).Lookup,
+		Tomb: revival,
 	})
 	if err != nil {
 		return nil, err
@@ -188,4 +192,49 @@ func (p claudeTranscriptPlacer) Place(_ context.Context, in sessionmove.Imported
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, id+".jsonl"), raw, 0o600)
+}
+
+// layout is the Claude home the revival swaps transcripts in. ProjectsDir must be <home>/projects,
+// the layout Claude itself uses; anything else cannot be revived into.
+func (p claudeTranscriptPlacer) layout() (movetranscript.Layout, error) {
+	if filepath.Base(p.ProjectsDir) != "projects" {
+		return movetranscript.Layout{}, fmt.Errorf("sessionmove: claude projects dir %q is not <home>/projects", p.ProjectsDir)
+	}
+	return movetranscript.Layout{ClaudeHome: filepath.Dir(p.ProjectsDir)}, nil
+}
+
+// Replace places the bundle transcript for the held worktree, keeping the old one as <id>.jsonl.orig
+// when it is a byte prefix of the incoming one and refusing otherwise.
+func (p claudeTranscriptPlacer) Replace(worktree string, in sessionmove.ImportedSession) (movetranscript.PlaceResult, error) {
+	l, err := p.layout()
+	if err != nil {
+		return movetranscript.PlaceResult{}, err
+	}
+	f, err := os.Open(in.TranscriptPath)
+	if err != nil {
+		return movetranscript.PlaceResult{}, err
+	}
+	defer func() { _ = f.Close() }()
+	return l.Place(worktree, in.Projection.ClaudeConversationID, f, movetranscript.PlaceOptions{Replace: true})
+}
+
+// Restore undoes Replace: it puts the .orig back, or removes the file Replace created.
+func (p claudeTranscriptPlacer) Restore(worktree, conversationID string, created bool) error {
+	l, err := p.layout()
+	if err != nil {
+		return err
+	}
+	if created {
+		return l.RemovePlaced(worktree, conversationID)
+	}
+	return l.RestoreOrig(worktree, conversationID)
+}
+
+// Finalize drops the .orig kept by Replace.
+func (p claudeTranscriptPlacer) Finalize(worktree, conversationID string) error {
+	l, err := p.layout()
+	if err != nil {
+		return err
+	}
+	return l.FinalizeOrig(worktree, conversationID)
 }

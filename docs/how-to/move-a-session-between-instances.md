@@ -76,13 +76,46 @@ records `ref_cleaned` on success. To check by hand:
 
 ## Returning a session to a host that kept its copy
 
-Moving a session back to the host it left is refused with `session_absent` while
-that host still holds the archived copy from the earlier move. The check names the
-copy; delete it on that host, then move again. In-place revival of the tombstone
-(ADR-003, plan Story 8.13: fast-forward the branch, keep the old worktree as
-`.orig`, replace the transcript only when the old one is a prefix) is not built,
-because the abort path would have to restore the replaced copy and nothing has
-run that against a real host.
+A session you move away stays on the source as an archived copy. Moving it back
+to that host revives the copy in place, so nothing needs deleting by hand. The
+copy is revived only when this host's record says an earlier move of the same
+session to the sender fenced it. Otherwise the check `session_absent` still
+refuses the move and names the copy: a copy you archived yourself, one fenced by
+a move to a different host, or one that is running again is never revived. Delete
+it on that host, then move again.
+
+When the copy qualifies, the move reports `tombstone_revival` and adds one check:
+
+- `stale_worktree_clean` fails, with a fix, when the copy's worktree has uncommitted
+  changes or is on another branch. Commit or discard the changes, or check out the
+  session branch, then check again.
+
+At import the target fast-forwards the copy's worktree to the incoming tip in
+place (untracked and ignored files stay), and replaces the transcript only when
+the old one is a byte prefix of the incoming one. The old transcript is kept as
+`<conversation>.jsonl.orig`, and the old tip is recorded in
+`<config dir>/move-revive/<session uuid>.json` before anything changes. The move
+refuses before the fence, and puts the copy back exactly as it was, when:
+
+- the local branch has commits the incoming branch lacks (`local branch diverged`);
+- the old transcript is not a prefix of the incoming one (`not a prefix`);
+- the conversation id differs between the copy and the bundle; the copy cannot
+  take a new id, so delete it and move again.
+
+If the move aborts after the revival (cancelled, the fence fails, or the reconciler
+sweeps a stuck import), the worktree and branch return to the old tip, the
+transcript returns from `.orig`, and the record is a tombstone again with its
+retention hold. The kept-aside transcript and the marker are deleted when the
+session starts on this host (target phase ACTIVE), the point after which the move
+can no longer be aborted. The retention hold stays on the copy until then.
+
+Limits: the worktree is fast-forwarded in place rather than moved to `<dir>.orig`
+as plan Story 8.13 first described, because renaming a git worktree breaks its
+link to the repository and the old tip is enough to restore it exactly. The copy
+keeps its title and settings from the first move. A crash between the transcript
+swap and the first marker rewrite can leave a replaced transcript the marker
+does not know about; the `.orig` file is then still beside it. The revival path
+has run only against local repositories in tests, not on a real host.
 
 ## Reaching a workspace that cannot reach this host
 
@@ -115,6 +148,9 @@ fallback, the leaked move ref).
 - The Claude transcript directory is derived from the worktree path (every
   non-alphanumeric character becomes `-`); confirm it on a real host.
 - Target worktrees land in `<config dir>/worktrees/move-<id prefix>`.
+- Tombstone revival on a real host: the in-place worktree fast-forward, the `.orig`
+  transcript swap, the abort restore and the retention hold ran only in tests with
+  local repositories and a fake process side.
 - Remaining observability gaps are listed in the project plan, Epic 14.
 
 ## Verify

@@ -26,9 +26,12 @@ type Service struct {
 	Store    Store
 	Session  SessionPort
 	Code     CodePort
-	Peers    PeerClient           // source side
-	Keys     movespec.KeyResolver // target side: resolves the grant signer
-	Flags    FlagReader
+	// Tomb, when set, lets a return move revive the archived copy an earlier move left here;
+	// nil keeps the session_absent refusal.
+	Tomb  TombstonePort
+	Peers PeerClient           // source side
+	Keys  movespec.KeyResolver // target side: resolves the grant signer
+	Flags FlagReader
 
 	// StagingDir holds bundles being built or received. It must exist and be private (0700).
 	StagingDir string
