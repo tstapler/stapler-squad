@@ -61,6 +61,7 @@ go_test(
         "dirty_fast_test.go",
         "gitignore_fs_cache_bench_test.go",
         "helpers_test.go",
+        "linked_worktree_repo_test.go",
         "merge_base_test.go",
         "merge_conflict_test.go",
         "merge_diff3_test.go",
