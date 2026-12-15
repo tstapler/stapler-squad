@@ -2,6 +2,7 @@ package sessionmove
 
 import (
 	"context"
+	"errors"
 
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
 )
@@ -29,10 +30,21 @@ type TombstonePort interface {
 	// failure inside Revive leaves the old copy as it was.
 	Revive(ctx context.Context, fetch FetchRequest, in ImportedSession) (movespec.TranscriptMode, error)
 	// Rollback restores the copy Revive replaced. It reports false when no revival is pending for
-	// the session, and is idempotent.
-	Rollback(ctx context.Context, uuid movespec.SessionUUID) (restored bool, err error)
-	// Finalize drops what Revive kept aside once the revived session is running.
-	Finalize(ctx context.Context, uuid movespec.SessionUUID) error
+	// the session, and is idempotent. A non-empty moveID restricts it to that move's revival: a
+	// leftover from another move is not this move's to undo. An empty moveID undoes whichever
+	// revival is pending (the reconciler has no move id).
+	Rollback(ctx context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) (restored bool, err error)
+	// Finalize drops what Revive kept aside once the revived session is running. moveID selects
+	// the revival as in Rollback.
+	Finalize(ctx context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) error
+	// Pending lists the revivals that have replaced a copy and not yet been rolled back or finalized.
+	Pending(ctx context.Context) ([]PendingRevival, error)
+}
+
+// PendingRevival names a revival the port still holds the old copy for.
+type PendingRevival struct {
+	SessionUUID movespec.SessionUUID
+	MoveID      movespec.MoveID
 }
 
 // tombstoneLeftBy reports whether this host's ownership row for the session says an earlier move
@@ -67,16 +79,57 @@ func (s *Service) withTombstoneChecks(ctx context.Context, from movespec.HostID,
 	return append(out, s.Tomb.PreflightRevival(ctx, req)...)
 }
 
-// discardImported removes what an import created. A revived tombstone is rolled back to the old
-// copy and its ownership row restored to the tombstone; anything else is deleted.
-func (s *Service) discardImported(ctx context.Context, uuid movespec.SessionUUID) (revived bool, err error) {
+// copyPreexisted reports whether the held archived copy was here before this move: its ownership
+// row still carries the moved-tombstone hold (the fence wrote it, a fresh import never does) and
+// the copy is archived here. Such a copy is never ours to delete.
+func (s *Service) copyPreexisted(ctx context.Context, uuid movespec.SessionUUID) bool {
+	own, err := s.Store.GetOwnership(ctx, string(uuid))
+	if err != nil || own.RetentionHold != movespec.RetentionHoldMovedTombstone {
+		return false
+	}
+	switch own.State {
+	case movespec.OwnershipMoved, movespec.OwnershipFencedAwaitingActivation, movespec.OwnershipImportPending:
+		return s.Tomb.HoldsTombstone(ctx, uuid)
+	case movespec.OwnershipOwned:
+		return false
+	}
+	return false
+}
+
+// discardImported removes what an import created. A pre-existing copy (a revived tombstone, or one
+// whose revival was refused) is never deleted: it is rolled back if a revival touched it, and
+// kept is true so the caller restores its ownership row. On an error with kept true the copy may
+// be half-restored; the caller leaves the row alone so the reconciler retries.
+func (s *Service) discardImported(ctx context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) (kept bool, err error) {
 	if s.Tomb != nil {
-		restored, err := s.Tomb.Rollback(ctx, uuid)
-		if err != nil || restored {
-			return restored, err
+		restored, err := s.Tomb.Rollback(ctx, uuid, moveID)
+		if err != nil {
+			return true, err
+		}
+		if restored || s.copyPreexisted(ctx, uuid) {
+			return true, nil
 		}
 	}
 	return false, s.Session.DeleteImported(ctx, uuid)
+}
+
+// restoreKeptCopy writes the tombstone back over an import_pending row after discardImported kept
+// the copy, and reports a failed rollback instead of dropping it.
+func (s *Service) restoreKeptCopy(ctx context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID, kept bool, err error) {
+	switch {
+	case err != nil:
+		s.warn(moveID, "revival_rollback_failed", err.Error())
+	case kept:
+		if rerr := s.restoreTombstoneOwnership(ctx, uuid); rerr != nil {
+			s.warn(moveID, "revival_ownership_restore_failed", rerr.Error())
+		}
+	}
+}
+
+func (s *Service) warn(id movespec.MoveID, code, detail string) {
+	if s.OnWarning != nil {
+		s.OnWarning(MoveWarning{MoveID: id, Code: code, Detail: detail})
+	}
 }
 
 // restoreTombstoneOwnership writes the tombstone back over an import_pending row: the sender holds
@@ -92,4 +145,43 @@ func (s *Service) restoreTombstoneOwnership(ctx context.Context, uuid movespec.S
 	own.State, own.MovedToHostID = movespec.OwnershipMoved, own.OwnerHostID
 	own.RetentionHold, own.UpdatedAt = movespec.RetentionHoldMovedTombstone, s.now()
 	return s.Store.PutOwnership(ctx, own)
+}
+
+// recoverRevivals settles revivals a crash left behind. A revival whose move never reached
+// IMPORTED (or was aborted) gives the old copy back; one on an ACTIVE move drops what it kept.
+// A revival on an IMPORTED or ACTIVATING move is still in flight and is left alone.
+func (s *Service) recoverRevivals(ctx context.Context) error {
+	if s.Tomb == nil {
+		return nil
+	}
+	pending, err := s.Tomb.Pending(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, p := range pending {
+		rec, err := s.Store.GetMove(ctx, p.MoveID)
+		phase := movespec.TargetPhase("")
+		if err == nil && rec.Role == movespec.RoleTarget {
+			phase = rec.TargetPhase()
+		}
+		switch phase {
+		case movespec.TargetImported, movespec.TargetActivating:
+			continue
+		case movespec.TargetActive:
+			if err := s.Tomb.Finalize(ctx, p.SessionUUID, p.MoveID); err != nil {
+				errs = append(errs, err)
+			}
+		case movespec.TargetPrepared, movespec.TargetReceiving, movespec.TargetReceived, movespec.TargetAborted, "":
+			restored, err := s.Tomb.Rollback(ctx, p.SessionUUID, p.MoveID)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if restored {
+				errs = append(errs, s.restoreTombstoneOwnership(ctx, p.SessionUUID))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }

@@ -141,3 +141,49 @@ func TestInspectHeldWorktree_should_Refuse_When_DirtyOrOnAnotherBranch(t *testin
 	_, err = r.g.InspectHeldWorktree(ctx, held, reviveBranch)
 	require.ErrorIs(t, err, ErrWorktreeOnOtherBranch)
 }
+
+func TestRollbackWorktree_should_RestoreOnlyWhileTheWorktreeIsUntouchedSinceTheRevival(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, reviveBranch)
+	ctx := context.Background()
+	_, err := r.g.PublishRef(ctx, r.work, testMoveID, r.tipB)
+	require.NoError(t, err)
+	held := heldClone(t, r)
+	in := reviveInput(held)
+	in.Tip = r.tipB
+	require.NoError(t, r.g.ReviveWorktree(ctx, in, r.tipA))
+
+	// A hand edit after the revival: rolling back would discard it, so nothing changes.
+	require.NoError(t, os.WriteFile(filepath.Join(held, "edit.txt"), []byte("mine"), 0o600))
+	err = r.g.RollbackWorktree(ctx, held, reviveBranch, r.tipA, r.tipB)
+	require.ErrorIs(t, err, ErrWorktreeNotClean)
+	require.Equal(t, string(r.tipB), head(t, held))
+	require.NoError(t, os.Remove(filepath.Join(held, "edit.txt")))
+
+	// A commit after the revival: the worktree is at neither tip.
+	require.NoError(t, os.WriteFile(filepath.Join(held, "later.txt"), []byte("later"), 0o600))
+	rawGit(t, held, "add", "later.txt")
+	rawGit(t, held, "commit", "-q", "-m", "later")
+	later := head(t, held)
+	err = r.g.RollbackWorktree(ctx, held, reviveBranch, r.tipA, r.tipB)
+	require.ErrorIs(t, err, ErrWorktreeMoved)
+	require.Equal(t, later, head(t, held), "later commits are not rewound")
+}
+
+func TestRollbackWorktree_should_RestoreTheOldTip_When_TheWorktreeIsAtTheRevivedTip(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, reviveBranch)
+	ctx := context.Background()
+	_, err := r.g.PublishRef(ctx, r.work, testMoveID, r.tipB)
+	require.NoError(t, err)
+	held := heldClone(t, r)
+	in := reviveInput(held)
+	in.Tip = r.tipB
+	require.NoError(t, r.g.ReviveWorktree(ctx, in, r.tipA))
+
+	require.NoError(t, r.g.RollbackWorktree(ctx, held, reviveBranch, r.tipA, r.tipB))
+
+	require.Equal(t, string(r.tipA), head(t, held))
+	require.Equal(t, string(r.tipA), branchTip(t, held))
+	require.NoError(t, r.g.RollbackWorktree(ctx, held, reviveBranch, r.tipA, r.tipB), "idempotent at the old tip")
+}

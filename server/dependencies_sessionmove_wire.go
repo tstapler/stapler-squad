@@ -218,6 +218,33 @@ func (p claudeTranscriptPlacer) Replace(worktree string, in sessionmove.Imported
 	return l.Place(worktree, in.Projection.ClaudeConversationID, f, movetranscript.PlaceOptions{Replace: true})
 }
 
+// State reports whether the worktree already has a transcript for the conversation, and a
+// kept-aside .orig beside it.
+func (p claudeTranscriptPlacer) State(worktree, conversationID string) (transcript, orig bool, err error) {
+	l, err := p.layout()
+	if err != nil {
+		return false, false, err
+	}
+	path, err := l.TranscriptPath(worktree, conversationID)
+	if err != nil {
+		return false, false, err
+	}
+	exists := func(p string) (bool, error) {
+		if _, err := os.Lstat(p); err != nil {
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		return true, nil
+	}
+	if transcript, err = exists(path); err != nil {
+		return false, false, err
+	}
+	orig, err = exists(path + ".orig")
+	return transcript, orig, err
+}
+
 // Restore undoes Replace: it puts the .orig back, or removes the file Replace created.
 func (p claudeTranscriptPlacer) Restore(worktree, conversationID string, created bool) error {
 	l, err := p.layout()

@@ -133,11 +133,11 @@ func (r Reconciler) selfFence(ctx context.Context, uuid movespec.SessionUUID) []
 // ownership row stays (the epoch fence must outlive it); a revived tombstone is rolled back to
 // the old copy and its row restored.
 func (r Reconciler) sweep(ctx context.Context, uuid movespec.SessionUUID) []Finding {
-	revived, err := r.Svc.discardImported(ctx, uuid)
+	kept, err := r.Svc.discardImported(ctx, uuid, "")
 	if err != nil {
 		return []Finding{{Kind: FindingFault, Session: uuid, Detail: "sweep: " + err.Error()}}
 	}
-	if revived {
+	if kept {
 		if err := r.Svc.restoreTombstoneOwnership(ctx, uuid); err != nil {
 			return []Finding{{Kind: FindingFault, Session: uuid, Detail: "sweep: restore tombstone ownership: " + err.Error()}}
 		}

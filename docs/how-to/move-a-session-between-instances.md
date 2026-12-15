@@ -101,6 +101,16 @@ refuses before the fence, and puts the copy back exactly as it was, when:
 - the old transcript is not a prefix of the incoming one (`not a prefix`);
 - the conversation id differs between the copy and the bundle; the copy cannot
   take a new id, so delete it and move again.
+- a `<conversation>.jsonl.orig` from an earlier revival is still beside the
+  transcript; remove it once you have checked which copy to keep.
+
+A refused or failed revival never deletes the copy: the archived worktree, branch
+and transcript stay as they were, and the record stays a tombstone. Rolling back
+changes nothing, and keeps the marker, when the worktree has been edited or has
+moved past the revived tip since; resolve that by hand. If the process stops in
+the middle of a revival, the next start settles the marker by the move's phase:
+it rolls the copy back unless the move already reached ACTIVE, in which case it
+finishes the cleanup.
 
 If the move aborts after the revival (cancelled, the fence fails, or the reconciler
 sweeps a stuck import), the worktree and branch return to the old tip, the
@@ -112,9 +122,7 @@ can no longer be aborted. The retention hold stays on the copy until then.
 Limits: the worktree is fast-forwarded in place rather than moved to `<dir>.orig`
 as plan Story 8.13 first described, because renaming a git worktree breaks its
 link to the repository and the old tip is enough to restore it exactly. The copy
-keeps its title and settings from the first move. A crash between the transcript
-swap and the first marker rewrite can leave a replaced transcript the marker
-does not know about; the `.orig` file is then still beside it. The revival path
+keeps its title and settings from the first move. The revival path
 has run only against local repositories in tests, not on a real host.
 
 ## Reaching a workspace that cannot reach this host

@@ -258,3 +258,23 @@ func TestRemovePlaced_should_DeleteThePlacedFile_And_BeIdempotent(t *testing.T) 
 	require.NoError(t, l.RemovePlaced(worktree, convID), "a second remove changes nothing")
 	require.ErrorIs(t, l.RemovePlaced(worktree, "../x"), ErrInvalidConversationID)
 }
+
+func TestRestoreOrig_should_BeIdempotent_When_TheOrigWasAlreadyRestored(t *testing.T) {
+	t.Parallel()
+	l := newLayout(t)
+	res, err := l.Place(worktree, convID, strings.NewReader("a\n"), PlaceOptions{})
+	require.NoError(t, err)
+	_, err = l.Place(worktree, convID, strings.NewReader("a\nb\n"), PlaceOptions{Replace: true})
+	require.NoError(t, err)
+
+	require.NoError(t, l.RestoreOrig(worktree, convID))
+	got, err := os.ReadFile(res.Path)
+	require.NoError(t, err)
+	require.Equal(t, "a\n", string(got))
+	require.NoError(t, l.RestoreOrig(worktree, convID), "a second restore finds the transcript in place and does nothing")
+	got, _ = os.ReadFile(res.Path)
+	require.Equal(t, "a\n", string(got))
+
+	require.NoError(t, os.Remove(res.Path))
+	require.Error(t, l.RestoreOrig(worktree, convID), "neither file exists: nothing to restore")
+}

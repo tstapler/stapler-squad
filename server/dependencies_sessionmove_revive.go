@@ -33,12 +33,15 @@ type moveRevivalGit interface {
 	InspectHeldWorktree(ctx context.Context, worktree, branch string) (backend.CommitSHA, error)
 	ReviveWorktree(ctx context.Context, in movegit.ReviveInput, oldTip backend.CommitSHA) error
 	RestoreWorktree(ctx context.Context, worktree, branch string, oldTip backend.CommitSHA) error
+	RollbackWorktree(ctx context.Context, worktree, branch string, oldTip, newTip backend.CommitSHA) error
 }
 
 var _ moveRevivalGit = (*movegit.Git)(nil)
 
 // moveRevivalTranscripts replaces and restores the held copy's Claude transcript.
 type moveRevivalTranscripts interface {
+	// State reports whether the worktree has a transcript for the conversation and a kept-aside .orig.
+	State(worktree, conversationID string) (transcript, orig bool, err error)
 	Replace(worktree string, in sessionmove.ImportedSession) (movetranscript.PlaceResult, error)
 	Restore(worktree, conversationID string, created bool) error
 	Finalize(worktree, conversationID string) error
@@ -47,18 +50,22 @@ type moveRevivalTranscripts interface {
 // reviveMarker is the durable record of what a revival replaced, written before anything is
 // touched so a crash or an abort can always put the old copy back.
 type reviveMarker struct {
-	UUID           movespec.SessionUUID `json:"uuid"`
-	Worktree       string               `json:"worktree"`
-	Branch         string               `json:"branch"`
-	OldTip         backend.CommitSHA    `json:"old_tip"`
-	ConversationID string               `json:"conversation_id,omitempty"`
-	// Transcript is "replaced" (old kept as .orig), "created" (none existed) or "" (untouched).
-	Transcript string `json:"transcript,omitempty"`
+	UUID     movespec.SessionUUID `json:"uuid"`
+	MoveID   movespec.MoveID      `json:"move_id"`
+	Worktree string               `json:"worktree"`
+	Branch   string               `json:"branch"`
+	OldTip   backend.CommitSHA    `json:"old_tip"`
+	NewTip   backend.CommitSHA    `json:"new_tip"`
+	// ConversationID is set when the revival swaps the transcript. Transcript says how: "replace"
+	// (an old transcript exists and is kept as .orig) or "create" (none existed). It is decided
+	// before the swap so a crash in the middle still knows how to undo it.
+	ConversationID string `json:"conversation_id,omitempty"`
+	Transcript     string `json:"transcript,omitempty"`
 }
 
 const (
-	transcriptReplaced = "replaced"
-	transcriptCreated  = "created"
+	transcriptReplace = "replace"
+	transcriptCreate  = "create"
 )
 
 // liveMoveRevival is sessionmove.TombstonePort. It fast-forwards the held worktree in place (git
@@ -106,6 +113,11 @@ func (r *liveMoveRevival) Revive(ctx context.Context, fetch sessionmove.FetchReq
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	uuid := fetch.SessionUUID
+	// A leftover from an earlier revival is undone first, so the old tip recorded below is the
+	// held copy's own and never a half-revived state.
+	if err := r.rollbackLocked(ctx, uuid, ""); err != nil {
+		return "", fmt.Errorf("an earlier revival of this session could not be undone: %w", err)
+	}
 	dir, ok := r.Host.Dir(uuid)
 	if !ok {
 		return "", errors.New("the archived copy has no worktree directory")
@@ -123,16 +135,27 @@ func (r *liveMoveRevival) Revive(ctx context.Context, fetch sessionmove.FetchReq
 	if err != nil {
 		return "", err
 	}
-	m := reviveMarker{UUID: uuid, Worktree: dir, Branch: fetch.Branch, OldTip: oldTip}
+	m := reviveMarker{UUID: uuid, MoveID: fetch.MoveID, Worktree: dir, Branch: fetch.Branch, OldTip: oldTip, NewTip: backend.CommitSHA(fetch.Tip)}
 	if carries {
-		m.ConversationID = in.Projection.ClaudeConversationID
+		hadOld, hadOrig, err := r.Transcripts.State(dir, in.Projection.ClaudeConversationID)
+		if err != nil {
+			return "", fmt.Errorf("look for the old transcript: %w", err)
+		}
+		if hadOrig {
+			// Restoring over it would put a stale copy in place of the current transcript.
+			return "", errors.New("an old transcript copy (.orig) from an earlier move is still beside the transcript; delete it and move again")
+		}
+		m.ConversationID, m.Transcript = in.Projection.ClaudeConversationID, transcriptCreate
+		if hadOld {
+			m.Transcript = transcriptReplace
+		}
 	}
 	if err := r.writeMarker(m); err != nil {
 		return "", err
 	}
 	mode, err := r.replace(ctx, m, repoDir, fetch, in, carries)
 	if err != nil {
-		if rerr := r.rollbackLocked(ctx, uuid); rerr != nil {
+		if rerr := r.rollbackLocked(ctx, uuid, ""); rerr != nil {
 			return "", errors.Join(err, fmt.Errorf("restore archived copy: %w", rerr))
 		}
 		return "", err
@@ -140,21 +163,12 @@ func (r *liveMoveRevival) Revive(ctx context.Context, fetch sessionmove.FetchReq
 	return mode, nil
 }
 
-// replace swaps the transcript, then the worktree; the marker is rewritten after the transcript
-// so a rollback knows whether to restore an .orig or remove a created file.
+// replace swaps the transcript, then the worktree.
 func (r *liveMoveRevival) replace(ctx context.Context, m reviveMarker, repoDir string, fetch sessionmove.FetchRequest, in sessionmove.ImportedSession, carries bool) (movespec.TranscriptMode, error) {
 	mode := movespec.TranscriptSummaryFallback
 	if carries {
-		res, err := r.Transcripts.Replace(m.Worktree, in)
-		if err != nil {
+		if _, err := r.Transcripts.Replace(m.Worktree, in); err != nil {
 			return "", fmt.Errorf("replace transcript: %w", err)
-		}
-		m.Transcript = transcriptCreated
-		if res.OrigPath != "" {
-			m.Transcript = transcriptReplaced
-		}
-		if err := r.writeMarker(m); err != nil {
-			return "", err
 		}
 		mode = movespec.TranscriptResumed
 	}
@@ -168,44 +182,73 @@ func (r *liveMoveRevival) replace(ctx context.Context, m reviveMarker, repoDir s
 	return mode, nil
 }
 
-func (r *liveMoveRevival) Rollback(ctx context.Context, uuid movespec.SessionUUID) (bool, error) {
+func (r *liveMoveRevival) Rollback(ctx context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, found, err := r.readMarker(uuid); err != nil || !found {
+	m, found, err := r.readMarker(uuid)
+	if err != nil || !found || (moveID != "" && m.MoveID != moveID) {
 		return false, err
 	}
-	return true, r.rollbackLocked(ctx, uuid)
+	return true, r.rollbackLocked(ctx, uuid, moveID)
 }
 
-func (r *liveMoveRevival) rollbackLocked(ctx context.Context, uuid movespec.SessionUUID) error {
+// rollbackLocked undoes the pending revival of uuid, if any (and, with a moveID, if it is that move's).
+func (r *liveMoveRevival) rollbackLocked(ctx context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) error {
 	m, found, err := r.readMarker(uuid)
-	if err != nil || !found {
+	if err != nil || !found || (moveID != "" && m.MoveID != moveID) {
 		return err
 	}
-	if err := r.Git.RestoreWorktree(ctx, m.Worktree, m.Branch, m.OldTip); err != nil {
+	if err := r.Git.RollbackWorktree(ctx, m.Worktree, m.Branch, m.OldTip, m.NewTip); err != nil {
 		return err
 	}
 	if m.Transcript != "" {
-		if err := r.Transcripts.Restore(m.Worktree, m.ConversationID, m.Transcript == transcriptCreated); err != nil {
+		if err := r.Transcripts.Restore(m.Worktree, m.ConversationID, m.Transcript == transcriptCreate); err != nil {
 			return err
 		}
 	}
 	return r.removeMarker(uuid)
 }
 
-func (r *liveMoveRevival) Finalize(_ context.Context, uuid movespec.SessionUUID) error {
+// Finalize drops what the revival kept aside. The marker goes even when the .orig cannot be
+// removed: a leftover marker could later roll back a worktree that has moved on, while a leftover
+// .orig only makes the next revival of this session refuse until it is deleted.
+func (r *liveMoveRevival) Finalize(_ context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	m, found, err := r.readMarker(uuid)
-	if err != nil || !found {
+	if err != nil || !found || (moveID != "" && m.MoveID != moveID) {
 		return err
 	}
-	if m.Transcript == transcriptReplaced {
-		if err := r.Transcripts.Finalize(m.Worktree, m.ConversationID); err != nil {
-			return err
+	var origErr error
+	if m.Transcript == transcriptReplace {
+		origErr = r.Transcripts.Finalize(m.Worktree, m.ConversationID)
+	}
+	return errors.Join(origErr, r.removeMarker(uuid))
+}
+
+func (r *liveMoveRevival) Pending(context.Context) ([]sessionmove.PendingRevival, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entries, err := os.ReadDir(r.StateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list pending revivals: %w", err)
+	}
+	var out []sessionmove.PendingRevival
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) != ".json" {
+			continue
+		}
+		uuid := movespec.SessionUUID(e.Name()[:len(e.Name())-len(".json")])
+		if m, found, err := r.readMarker(uuid); err != nil {
+			return nil, err
+		} else if found {
+			out = append(out, sessionmove.PendingRevival{SessionUUID: m.UUID, MoveID: m.MoveID})
 		}
 	}
-	return r.removeMarker(uuid)
+	return out, nil
 }
 
 func (r *liveMoveRevival) markerPath(uuid movespec.SessionUUID) string {

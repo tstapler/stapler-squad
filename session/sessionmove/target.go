@@ -281,16 +281,15 @@ func (s *Service) reviveTombstone(ctx context.Context, rec movespec.MoveRecord, 
 		State: movespec.OwnershipImportPending, TombstoneAt: own.TombstoneAt,
 		RetentionHold: movespec.RetentionHoldMovedTombstone, UpdatedAt: s.now(),
 	}); err != nil {
-		_, _ = s.Tomb.Rollback(ctx, rec.SessionUUID)
+		_, _ = s.Tomb.Rollback(ctx, rec.SessionUUID, rec.ID)
 		return "", err
 	}
 	return mode, nil
 }
 
 func (s *Service) discardImport(ctx context.Context, rec movespec.MoveRecord) {
-	if revived, _ := s.discardImported(ctx, rec.SessionUUID); revived {
-		_ = s.restoreTombstoneOwnership(ctx, rec.SessionUUID)
-	}
+	kept, err := s.discardImported(ctx, rec.SessionUUID, rec.ID)
+	s.restoreKeptCopy(ctx, rec.SessionUUID, rec.ID, kept, err)
 	_ = os.RemoveAll(s.stagingFor(rec.ID))
 }
 
@@ -382,8 +381,8 @@ func (s *Service) finalizeRevival(ctx context.Context, rec movespec.MoveRecord) 
 	if s.Tomb == nil {
 		return
 	}
-	if err := s.Tomb.Finalize(ctx, rec.SessionUUID); err != nil && s.OnWarning != nil {
-		s.OnWarning(MoveWarning{MoveID: rec.ID, Code: "revival_finalize_failed", Detail: err.Error()})
+	if err := s.Tomb.Finalize(ctx, rec.SessionUUID, rec.ID); err != nil {
+		s.warn(rec.ID, "revival_finalize_failed", err.Error())
 	}
 }
 
@@ -420,15 +419,21 @@ func (s *Service) Abort(ctx context.Context, from movespec.HostID, req AbortRequ
 		}
 		return AbortResponse{}, err
 	}
-	if hadRecord {
-		if revived, _ := s.discardImported(ctx, rec.SessionUUID); revived {
-			_ = s.restoreTombstoneOwnership(ctx, rec.SessionUUID)
+	switch {
+	case hadRecord:
+		kept, err := s.discardImported(ctx, rec.SessionUUID, rec.ID)
+		if kept || err != nil {
+			s.restoreKeptCopy(ctx, rec.SessionUUID, rec.ID, kept, err)
 		} else {
 			_ = s.Store.PutOwnership(ctx, movespec.OwnershipRecord{
 				SessionUUID: rec.SessionUUID, OwnerHostID: from, Epoch: rec.Epoch - 1,
 				State: movespec.OwnershipMoved, MovedToHostID: from, UpdatedAt: s.now(),
 			})
 		}
+	case s.Tomb != nil:
+		// A crash inside the revival leaves its marker while the phase is still before IMPORTED.
+		restored, err := s.Tomb.Rollback(ctx, rec.SessionUUID, rec.ID)
+		s.restoreKeptCopy(ctx, rec.SessionUUID, rec.ID, restored, err)
 	}
 	_ = os.RemoveAll(s.stagingFor(rec.ID))
 	return AbortResponse{MoveID: rec.ID, NeverStarted: true}, nil

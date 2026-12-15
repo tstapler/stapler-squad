@@ -13,6 +13,7 @@ import (
 var (
 	ErrWorktreeOnOtherBranch = errors.New("movegit: held worktree is not on the session branch")
 	ErrWorktreeNotClean      = errors.New("movegit: held worktree has uncommitted changes")
+	ErrWorktreeMoved         = errors.New("movegit: held worktree is neither at its old tip nor at the revived tip")
 )
 
 // ReviveInput describes fast-forwarding the worktree that still holds the archived copy of a
@@ -77,6 +78,28 @@ func (g *Git) ReviveWorktree(ctx context.Context, in ReviveInput, oldTip backend
 		return err
 	}
 	return nil
+}
+
+// RollbackWorktree undoes a finished revival. Unlike RestoreWorktree it first checks the worktree
+// is clean and still at oldTip or newTip, so commits or edits made since the revival are never
+// discarded; it returns ErrWorktreeNotClean or ErrWorktreeMoved and changes nothing otherwise.
+func (g *Git) RollbackWorktree(ctx context.Context, worktree, branch string, oldTip, newTip backend.CommitSHA) error {
+	wt := localLoc(worktree)
+	head, err := g.Backend.ResolveRef(ctx, wt, "HEAD")
+	if err != nil {
+		return fmt.Errorf("movegit: resolve HEAD: %w", err)
+	}
+	if head != oldTip && head != newTip {
+		return fmt.Errorf("%w: at %s", ErrWorktreeMoved, head)
+	}
+	st, err := g.Backend.Status(ctx, wt, backend.IntentDestructive)
+	if err != nil {
+		return fmt.Errorf("movegit: status of held worktree: %w", err)
+	}
+	if st.Dirty() {
+		return ErrWorktreeNotClean
+	}
+	return g.RestoreWorktree(ctx, worktree, branch, oldTip)
 }
 
 // RestoreWorktree puts a held worktree and its branch back at oldTip. It is idempotent and does

@@ -17,11 +17,13 @@ import (
 type fakeTomb struct {
 	log *callLog
 
-	mu        sync.Mutex
-	held      bool
-	pending   bool
-	reviveErr error
-	finalErr  error
+	mu          sync.Mutex
+	held        bool
+	pending     bool
+	pendingMove movespec.MoveID
+	reviveErr   error
+	finalErr    error
+	rollbackErr error
 }
 
 func (f *fakeTomb) HoldsTombstone(context.Context, movespec.SessionUUID) bool {
@@ -41,27 +43,39 @@ func (f *fakeTomb) Revive(_ context.Context, fetch FetchRequest, in ImportedSess
 	if f.reviveErr != nil {
 		return "", f.reviveErr
 	}
-	f.pending = true
+	f.pending, f.pendingMove = true, fetch.MoveID
 	return movespec.TranscriptResumed, nil
 }
 
-func (f *fakeTomb) Rollback(_ context.Context, uuid movespec.SessionUUID) (bool, error) {
+func (f *fakeTomb) Rollback(_ context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.pending {
+	if !f.pending || (moveID != "" && moveID != f.pendingMove) {
 		return false, nil
 	}
 	f.log.add("rollback-revival %s", uuid)
+	if f.rollbackErr != nil {
+		return true, f.rollbackErr
+	}
 	f.pending = false
 	return true, nil
 }
 
-func (f *fakeTomb) Finalize(_ context.Context, uuid movespec.SessionUUID) error {
+func (f *fakeTomb) Finalize(_ context.Context, uuid movespec.SessionUUID, _ movespec.MoveID) error {
 	f.log.add("finalize-revival %s", uuid)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pending = false
 	return f.finalErr
+}
+
+func (f *fakeTomb) Pending(context.Context) ([]PendingRevival, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.pending {
+		return nil, nil
+	}
+	return []PendingRevival{{SessionUUID: testUUID, MoveID: f.pendingMove}}, nil
 }
 
 // returnPair is host A (the sender, owning the session at epoch 2) and host B (the target, holding
@@ -227,6 +241,8 @@ func TestStartMove_should_AbortBeforeTheFence_When_TheRevivalIsRefused(t *testin
 
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "not a prefix", "the source learns why")
+	assert.Zero(t, b.log.count("rollback-revival "), "the port rolled itself back; there is nothing pending")
+	assert.Zero(t, b.log.count("delete-imported"), "a refused revival must not delete the copy it was refused on")
 	assert.Equal(t, 0, a.archived.count("archive "), "the source was never fenced")
 	assert.Equal(t, movespec.OwnershipOwned, mustOwnership(t, a).State)
 	own := mustOwnership(t, b)
@@ -285,4 +301,113 @@ func TestStartMove_should_WarnAndStillFinish_When_DroppingTheOldCopyFails(t *tes
 	assert.Equal(t, string(movespec.PhaseFinalized), mustMove(t, a, id).Phase)
 	require.Len(t, warned, 1)
 	assert.Equal(t, "revival_finalize_failed", warned[0].Code)
+}
+
+func TestDiscardImport_should_KeepAPreexistingCopy_When_NoRevivalIsPending(t *testing.T) {
+	t.Parallel()
+	_, b, _ := returnPair(t)
+	rec := movespec.MoveRecord{ID: "01J5ZZZZZZZZZZZZZZZZZZZZZZ", SessionUUID: testUUID, Epoch: 3}
+
+	b.svc.discardImport(context.Background(), rec)
+
+	assert.Zero(t, b.log.count("delete-imported"), "the archived copy was here before this move; it is not ours to delete")
+	assert.Equal(t, movespec.OwnershipFencedAwaitingActivation, mustOwnership(t, b).State)
+}
+
+func TestDiscardImport_should_DeleteTheImport_When_NoCopyPreexisted(t *testing.T) {
+	t.Parallel()
+	_, b, tomb := returnPair(t)
+	tomb.held = false // the instance is gone: only a stale ownership row remains
+	rec := movespec.MoveRecord{ID: "01J5ZZZZZZZZZZZZZZZZZZZZZZ", SessionUUID: testUUID, Epoch: 3}
+
+	b.svc.discardImport(context.Background(), rec)
+
+	assert.Equal(t, 1, b.log.count("delete-imported"))
+}
+
+func TestAbort_should_RollBackAMarkerLeftBeforeIMPORTED_And_IgnoreAnotherMovesMarker(t *testing.T) {
+	t.Parallel()
+	a, b, tomb := returnPair(t)
+	ctx := context.Background()
+	id := mintID(t, b)
+	require.NoError(t, b.store.CreateMove(ctx, movespec.MoveRecord{
+		ID: id, SessionUUID: testUUID, Role: movespec.RoleTarget, PeerHostID: a.id,
+		Phase: string(movespec.TargetReceiving), Epoch: 3, IntentAt: b.svc.now(),
+	}))
+	tomb.pending, tomb.pendingMove = true, "01J5OTHERMOVE00000000000000"
+
+	_, err := b.svc.Abort(ctx, a.id, AbortRequest{MoveID: id})
+	require.NoError(t, err)
+	assert.Zero(t, b.log.count("rollback-revival "), "another move's leftover is not this move's to undo")
+
+	id2 := mintID(t, b)
+	tomb.pending, tomb.pendingMove = true, id2
+	require.NoError(t, b.store.CreateMove(ctx, movespec.MoveRecord{
+		ID: id2, SessionUUID: testUUID, Role: movespec.RoleTarget, PeerHostID: a.id,
+		Phase: string(movespec.TargetReceiving), Epoch: 3, IntentAt: b.svc.now(),
+	}))
+	_, err = b.svc.Abort(ctx, a.id, AbortRequest{MoveID: id2})
+	require.NoError(t, err)
+	assert.Equal(t, 1, b.log.count("rollback-revival "), "a crash inside the revival is undone by the abort")
+	assert.Zero(t, b.log.count("delete-imported"))
+}
+
+func TestRecover_should_SettleRevivalsByTheirMovesPhase(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		phase    movespec.TargetPhase
+		rollback int
+		finalize int
+	}{
+		{movespec.TargetReceiving, 1, 0},
+		{movespec.TargetAborted, 1, 0},
+		{movespec.TargetImported, 0, 0},
+		{movespec.TargetActivating, 0, 0},
+		{movespec.TargetActive, 0, 1},
+	} {
+		t.Run(string(tc.phase), func(t *testing.T) {
+			t.Parallel()
+			a, b, tomb := returnPair(t)
+			ctx := context.Background()
+			id := mintID(t, b)
+			require.NoError(t, b.store.CreateMove(ctx, movespec.MoveRecord{
+				ID: id, SessionUUID: testUUID, Role: movespec.RoleTarget, PeerHostID: a.id,
+				Phase: string(movespec.TargetPrepared), Epoch: 3, IntentAt: b.svc.now(),
+			}))
+			setTargetPhase(t, b, id, tc.phase)
+			tomb.pending, tomb.pendingMove = true, id
+
+			require.NoError(t, b.svc.Recover(ctx))
+
+			assert.Equal(t, tc.rollback, b.log.count("rollback-revival "))
+			assert.Equal(t, tc.finalize, b.log.count("finalize-revival "))
+		})
+	}
+}
+
+func setTargetPhase(t *testing.T, h *host, id movespec.MoveID, to movespec.TargetPhase) {
+	t.Helper()
+	if to == movespec.TargetPrepared {
+		return
+	}
+	_, err := h.store.AdvanceMove(context.Background(), id, string(movespec.TargetPrepared), string(to))
+	require.NoError(t, err)
+}
+
+func TestRestoreKeptCopy_should_LeaveTheRowForTheReconciler_When_TheRollbackFailed(t *testing.T) {
+	t.Parallel()
+	r, h := newReconciler(t, fakeInventory{pending: []movespec.SessionUUID{testUUID}})
+	tomb := &fakeTomb{log: h.log, held: true, pending: true, rollbackErr: errors.New("worktree has changes")}
+	h.svc.Tomb = tomb
+	require.NoError(t, h.store.PutOwnership(context.Background(), movespec.OwnershipRecord{
+		SessionUUID: testUUID, OwnerHostID: "host-a", Epoch: 2, State: movespec.OwnershipImportPending,
+		RetentionHold: movespec.RetentionHoldMovedTombstone, UpdatedAt: time.Now(),
+	}))
+
+	fs, err := r.Run(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{FindingFault}, kinds(fs))
+	assert.Zero(t, h.log.count("delete-imported"), "a failed rollback never falls through to deleting the copy")
+	assert.Equal(t, movespec.OwnershipImportPending, mustOwnership(t, h).State, "the row stays so the next pass retries")
 }

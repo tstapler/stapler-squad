@@ -186,13 +186,17 @@ func (l Layout) FinalizeOrig(worktree, id string) error {
 	return nil
 }
 
-// RestoreOrig puts the stale transcript back after a replace was rolled back.
+// RestoreOrig puts the stale transcript back after a replace was rolled back. It is idempotent:
+// when the .orig is gone and the transcript is in place it does nothing.
 func (l Layout) RestoreOrig(worktree, id string) error {
 	dest, err := l.TranscriptPath(worktree, id)
 	if err != nil {
 		return err
 	}
 	if _, err := os.Lstat(dest + origSuffix); err != nil {
+		if _, derr := os.Lstat(dest); derr == nil && errors.Is(err, os.ErrNotExist) {
+			return nil // already restored: the stale transcript is back in place
+		}
 		return fmt.Errorf("movetranscript: no .orig to restore: %w", err)
 	}
 	if err := os.Rename(dest+origSuffix, dest); err != nil {

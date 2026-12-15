@@ -35,6 +35,7 @@ type fakeRevivalGit struct {
 	calls       []string
 	inspectErr  error
 	reviveErr   error
+	rollbackErr error
 	markerSeen  func() bool // reports whether the marker exists when the worktree is touched
 	markedFirst bool
 }
@@ -55,7 +56,20 @@ func (g *fakeRevivalGit) RestoreWorktree(_ context.Context, _, _ string, oldTip 
 	return nil
 }
 
-type fakeRevivalTranscripts struct{ calls []string }
+func (g *fakeRevivalGit) RollbackWorktree(_ context.Context, _, _ string, oldTip, _ backend.CommitSHA) error {
+	g.calls = append(g.calls, "rollback "+string(oldTip))
+	return g.rollbackErr
+}
+
+type fakeRevivalTranscripts struct {
+	calls                  []string
+	hasTranscript, hasOrig bool
+	finalizeErr            error
+}
+
+func (f *fakeRevivalTranscripts) State(string, string) (bool, bool, error) {
+	return f.hasTranscript, f.hasOrig, nil
+}
 
 func (f *fakeRevivalTranscripts) Replace(string, sessionmove.ImportedSession) (movetranscript.PlaceResult, error) {
 	f.calls = append(f.calls, "replace")
@@ -69,12 +83,12 @@ func (f *fakeRevivalTranscripts) Restore(_, _ string, created bool) error {
 
 func (f *fakeRevivalTranscripts) Finalize(string, string) error {
 	f.calls = append(f.calls, "finalize-orig")
-	return nil
+	return f.finalizeErr
 }
 
 func newTestRevival(t *testing.T, host fakeRevivalHost) (*liveMoveRevival, *fakeRevivalGit, *fakeRevivalTranscripts) {
 	t.Helper()
-	g, tr := &fakeRevivalGit{}, &fakeRevivalTranscripts{}
+	g, tr := &fakeRevivalGit{}, &fakeRevivalTranscripts{hasTranscript: true}
 	r := &liveMoveRevival{Host: host, Git: g, Transcripts: tr, StateDir: t.TempDir()}
 	g.markerSeen = func() bool {
 		_, err := os.Stat(r.markerPath(e2eUUID))
@@ -83,8 +97,10 @@ func newTestRevival(t *testing.T, host fakeRevivalHost) (*liveMoveRevival, *fake
 	return r, g, tr
 }
 
+const fetchMove = movespec.MoveID("01J5ZZZZZZZZZZZZZZZZZZZZZZ")
+
 func reviveRequest() (sessionmove.FetchRequest, sessionmove.ImportedSession) {
-	fetch := sessionmove.FetchRequest{SessionUUID: e2eUUID, Branch: e2eBranch, Tip: "new-tip", MoveID: "01J5ZZZZZZZZZZZZZZZZZZZZZZ"}
+	fetch := sessionmove.FetchRequest{SessionUUID: e2eUUID, Branch: e2eBranch, Tip: "new-tip", MoveID: fetchMove}
 	in := sessionmove.ImportedSession{
 		Projection:     movespec.InstanceProjection{SessionUUID: e2eUUID, ProgramKind: movespec.ProgramClaude, ClaudeConversationID: e2eConv},
 		TranscriptPath: "/bundle/transcript.jsonl",
@@ -115,7 +131,7 @@ func TestLiveMoveRevival_should_RecordTheOldCopyBeforeTouchingIt_And_RestoreItOn
 
 	require.ErrorContains(t, err, "fetch failed")
 	assert.True(t, g.markedFirst, "the marker existed before the worktree was touched")
-	assert.Equal(t, []string{"inspect", "revive", "restore old-tip"}, g.calls)
+	assert.Equal(t, []string{"inspect", "revive", "rollback old-tip"}, g.calls)
 	assert.Equal(t, []string{"replace", "restore-orig"}, tr.calls)
 	assert.NoFileExists(t, r.markerPath(e2eUUID), "a clean rollback leaves no marker")
 }
@@ -128,13 +144,13 @@ func TestLiveMoveRevival_should_RollBackFromTheMarker_And_ReportNothingPendingTw
 	require.NoError(t, err)
 	require.FileExists(t, r.markerPath(e2eUUID), "a revival stays pending until finalized or rolled back")
 
-	restored, err := r.Rollback(context.Background(), e2eUUID)
+	restored, err := r.Rollback(context.Background(), e2eUUID, fetchMove)
 	require.NoError(t, err)
 	assert.True(t, restored)
-	assert.Contains(t, g.calls, "restore old-tip")
+	assert.Contains(t, g.calls, "rollback old-tip")
 	assert.Equal(t, "restore-orig", tr.calls[len(tr.calls)-1])
 
-	again, err := r.Rollback(context.Background(), e2eUUID)
+	again, err := r.Rollback(context.Background(), e2eUUID, fetchMove)
 	require.NoError(t, err)
 	assert.False(t, again, "nothing pending the second time")
 }
@@ -147,11 +163,11 @@ func TestLiveMoveRevival_should_DropTheOldTranscriptOnlyOnFinalize(t *testing.T)
 	require.NoError(t, err)
 	assert.NotContains(t, tr.calls, "finalize-orig")
 
-	require.NoError(t, r.Finalize(context.Background(), e2eUUID))
+	require.NoError(t, r.Finalize(context.Background(), e2eUUID, fetchMove))
 
 	assert.Contains(t, tr.calls, "finalize-orig")
 	assert.NoFileExists(t, r.markerPath(e2eUUID))
-	require.NoError(t, r.Finalize(context.Background(), e2eUUID), "finalize without a pending revival is a no-op")
+	require.NoError(t, r.Finalize(context.Background(), e2eUUID, fetchMove), "finalize without a pending revival is a no-op")
 }
 
 func TestLiveMoveRevival_should_HoldOnlyAnArchivedCopy(t *testing.T) {
@@ -182,4 +198,87 @@ func TestLiveMoveRevival_should_FailTheCheckWithAFix_When_TheHeldWorktreeIsDirty
 	assert.Equal(t, sessionmove.CheckFail, checks[0].Status)
 	assert.True(t, checks[0].Blocking)
 	assert.Contains(t, checks[0].FixHint, "/held")
+}
+
+func TestLiveMoveRevival_should_KeepTheMarkerAndError_When_TheWorktreeChangedSinceTheRevival(t *testing.T) {
+	t.Parallel()
+	r, g, tr := newTestRevival(t, fakeRevivalHost{archived: true, found: true, convID: e2eConv})
+	fetch, in := reviveRequest()
+	_, err := r.Revive(context.Background(), fetch, in)
+	require.NoError(t, err)
+	g.rollbackErr = movegit.ErrWorktreeNotClean
+	callsBefore := len(tr.calls)
+
+	restored, err := r.Rollback(context.Background(), e2eUUID, fetchMove)
+
+	require.ErrorIs(t, err, movegit.ErrWorktreeNotClean)
+	assert.True(t, restored)
+	assert.FileExists(t, r.markerPath(e2eUUID), "the marker stays so a person or the next pass can finish the rollback")
+	assert.Len(t, tr.calls, callsBefore, "the transcript is not touched while the worktree could not be restored")
+}
+
+func TestLiveMoveRevival_should_IgnoreAnotherMovesMarker_And_ListPending(t *testing.T) {
+	t.Parallel()
+	r, g, _ := newTestRevival(t, fakeRevivalHost{archived: true, found: true, convID: e2eConv})
+	fetch, in := reviveRequest()
+	_, err := r.Revive(context.Background(), fetch, in)
+	require.NoError(t, err)
+
+	pending, err := r.Pending(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []sessionmove.PendingRevival{{SessionUUID: e2eUUID, MoveID: fetchMove}}, pending)
+
+	restored, err := r.Rollback(context.Background(), e2eUUID, "01J5OTHERMOVE00000000000000")
+	require.NoError(t, err)
+	assert.False(t, restored, "a marker from another move is not this move's to undo")
+	assert.NotContains(t, g.calls, "rollback old-tip")
+	require.NoError(t, r.Finalize(context.Background(), e2eUUID, "01J5OTHERMOVE00000000000000"))
+	assert.FileExists(t, r.markerPath(e2eUUID))
+
+	restored, err = r.Rollback(context.Background(), e2eUUID, "")
+	require.NoError(t, err)
+	assert.True(t, restored, "an empty move id undoes whichever revival is pending")
+}
+
+func TestLiveMoveRevival_should_RefuseWithoutChangingAnything_When_AnOldTranscriptCopyIsStillThere(t *testing.T) {
+	t.Parallel()
+	r, g, tr := newTestRevival(t, fakeRevivalHost{archived: true, found: true, convID: e2eConv})
+	tr.hasTranscript, tr.hasOrig = true, true
+	fetch, in := reviveRequest()
+
+	_, err := r.Revive(context.Background(), fetch, in)
+
+	require.ErrorContains(t, err, ".orig")
+	assert.Equal(t, []string{"inspect"}, g.calls[:1])
+	assert.NotContains(t, tr.calls, "replace")
+	assert.NoFileExists(t, r.markerPath(e2eUUID))
+}
+
+func TestLiveMoveRevival_should_DropTheMarkerEvenWhenTheOrigCannotBeRemoved(t *testing.T) {
+	t.Parallel()
+	r, _, tr := newTestRevival(t, fakeRevivalHost{archived: true, found: true, convID: e2eConv})
+	tr.hasTranscript = true
+	fetch, in := reviveRequest()
+	_, err := r.Revive(context.Background(), fetch, in)
+	require.NoError(t, err)
+	tr.finalizeErr = errors.New("disk busy")
+
+	err = r.Finalize(context.Background(), e2eUUID, fetchMove)
+
+	require.ErrorContains(t, err, "disk busy")
+	assert.NoFileExists(t, r.markerPath(e2eUUID), "a stale marker could later reset a worktree that moved on")
+}
+
+func TestLiveMoveRevival_should_UndoALeftoverRevivalBeforeStartingAnother(t *testing.T) {
+	t.Parallel()
+	r, g, _ := newTestRevival(t, fakeRevivalHost{archived: true, found: true, convID: e2eConv})
+	fetch, in := reviveRequest()
+	_, err := r.Revive(context.Background(), fetch, in)
+	require.NoError(t, err)
+	g.calls = nil
+
+	_, err = r.Revive(context.Background(), fetch, in)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"rollback old-tip", "inspect", "revive"}, g.calls)
 }
