@@ -40,7 +40,11 @@ type WorktreeEntry struct {
 // `.git/worktrees/` directory) returns an empty, non-error result — only a genuine
 // read failure (e.g. permission denied) is an error.
 func ListWorktrees(repoPath string) ([]WorktreeEntry, error) {
-	worktreesDir := filepath.Join(repoPath, ".git", "worktrees")
+	commonDir, err := ResolveCommonDir(repoPath)
+	if err != nil {
+		return nil, fmt.Errorf("nativeListWorktrees: %w", err)
+	}
+	worktreesDir := filepath.Join(commonDir, "worktrees")
 	dirEntries, err := os.ReadDir(worktreesDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
