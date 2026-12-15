@@ -163,7 +163,9 @@ func (s *Service) StartMove(ctx context.Context, uuid movespec.SessionUUID, to m
 	}); err != nil {
 		return "", err
 	}
-	return id, s.Drive(ctx, id, opts)
+	// Drive on a context the caller cannot cancel: a client that times out must not strand a
+	// quiesced session in a non-terminal move that nothing resumes.
+	return id, s.Drive(context.WithoutCancel(ctx), id, opts)
 }
 
 // Drive advances a source move until it is terminal or a step fails. A failure before the
