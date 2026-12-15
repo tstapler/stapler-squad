@@ -113,17 +113,26 @@ func writeBinary(t *testing.T) (dir, bin string) {
 
 func realResolver() Resolver { return DefaultResolver }
 
-func TestResolve_should_Reject_When_ParentDirectoryIsGroupOrWorldWritable(t *testing.T) {
+func TestResolve_should_RejectWorldWritableParentButAcceptGroupWritable_When_Vetting(t *testing.T) {
 	t.Parallel()
-	for _, perm := range []os.FileMode{0o775, 0o757} {
-		dir, bin := writeBinary(t)
-		require.NoError(t, os.Chmod(dir, perm))
+	dir, bin := writeBinary(t)
+	require.NoError(t, os.Chmod(dir, 0o757))
+	_, err := realResolver().Resolve(bin)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "directory")
+	assert.Contains(t, err.Error(), "writable")
 
-		_, err := realResolver().Resolve(bin)
+	require.NoError(t, os.Chmod(dir, 0o775))
+	_, err = realResolver().Resolve(bin)
+	assert.NoError(t, err, "a user:admin 775 directory (Homebrew bin) is accepted")
+}
 
-		require.Error(t, err, "dir mode %o", perm)
-		assert.Contains(t, err.Error(), "directory")
-		assert.Contains(t, err.Error(), "writable")
+func TestResolve_should_WrapErrBinaryNotFound_When_AbsolutePathIsMissing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, p := range []string{filepath.Join(dir, "absent"), filepath.Join(dir, "nodir", "w")} {
+		_, err := realResolver().Resolve(p)
+		assert.ErrorIs(t, err, ErrBinaryNotFound, p)
 	}
 }
 
@@ -167,12 +176,12 @@ func TestResolve_should_Reject_When_SymlinkLivesInWritableDirectoryOrTargetsOne(
 
 	linkDir := t.TempDir()
 	require.NoError(t, os.Symlink(bin, filepath.Join(linkDir, "alias")))
-	require.NoError(t, os.Chmod(linkDir, 0o777))
+	require.NoError(t, os.Chmod(linkDir, 0o757))
 	_, err := realResolver().Resolve(filepath.Join(linkDir, "alias"))
 	require.Error(t, err, "whoever can write the link's directory can repoint it")
 
 	badDir, badBin := writeBinary(t)
-	require.NoError(t, os.Chmod(badDir, 0o777))
+	require.NoError(t, os.Chmod(badDir, 0o757))
 	safeLinkDir := t.TempDir()
 	require.NoError(t, os.Symlink(badBin, filepath.Join(safeLinkDir, "alias")))
 	_, err = realResolver().Resolve(filepath.Join(safeLinkDir, "alias"))

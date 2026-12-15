@@ -332,7 +332,7 @@ func (r *Registry) buildOrCached(kind remotespec.RemoteKind, f Factory, key, fp 
 			_ = inner.Close() // lost the race to an identical build
 			return e.tr, nil
 		}
-		r.drainLocked(key, e, r.drainTimeout)
+		r.drainLocked(key, e, r.drainTimeout, false)
 		delete(r.cache, key)
 	}
 	e := &cacheEntry{kind: kind, tr: newLeasedTransport(inner), fingerprint: fp}
@@ -391,7 +391,7 @@ func (r *Registry) Evict(name string) {
 	for _, key := range []string{name, draftKeyPrefix + name} {
 		if e, ok := r.cache[key]; ok {
 			delete(r.cache, key)
-			r.drainLocked(name, e, r.drainTimeout)
+			r.drainLocked(name, e, r.drainTimeout, false)
 		}
 	}
 }
@@ -406,12 +406,14 @@ func (r *Registry) evictKind(kind remotespec.RemoteKind) {
 			continue
 		}
 		delete(r.cache, key)
-		r.drainLocked(key, e, r.closeTimeout)
+		r.drainLocked(key, e, r.closeTimeout, true)
 	}
 }
 
 // drainLocked starts the drain goroutine for e; r.mu is held so wg.Add cannot race CloseAll's Wait.
-func (r *Registry) drainLocked(name string, e *cacheEntry, timeout time.Duration) {
+// force also ends the transport's pooled connection once it is closed (the flag-off path, where no
+// replacement transport will share it).
+func (r *Registry) drainLocked(name string, e *cacheEntry, timeout time.Duration, force bool) {
 	idle := e.tr.lease.startDrain()
 	e.tr.Drain()
 	r.wg.Add(1)
@@ -420,6 +422,9 @@ func (r *Registry) drainLocked(name string, e *cacheEntry, timeout time.Duration
 		r.awaitIdle(name, e.tr, idle, timeout)
 		if err := e.tr.Close(); err != nil {
 			log.Warn("close drained remote transport", "remote", name, "err", err)
+		}
+		if force {
+			e.tr.Shutdown()
 		}
 	}()
 }
@@ -458,7 +463,7 @@ func (r *Registry) CloseAll(ctx context.Context) error {
 		r.closed = true
 		for name, e := range r.cache {
 			r.forced = append(r.forced, e.tr)
-			r.drainLocked(name, e, r.closeTimeout)
+			r.drainLocked(name, e, r.closeTimeout, false)
 			delete(r.cache, name)
 		}
 		r.mu.Unlock()

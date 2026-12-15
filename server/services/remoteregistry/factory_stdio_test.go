@@ -564,6 +564,7 @@ func TestRegistry_should_EndWrapperThatIgnoresStdinEOF_When_CloseAllRuns(t *test
 func TestStdioFactory_should_PinCommandToVettedAbsolutePath_When_Saved(t *testing.T) {
 	t.Parallel()
 	f := newStdioFactory(BuiltinDeps{}, nil)
+	f.lookPath = func(argv0 string) (string, error) { return "/opt/bin/" + argv0, nil }
 	f.resolveBinary = func(argv0 string) (string, error) {
 		switch argv0 {
 		case "wrapper":
@@ -580,7 +581,7 @@ func TestStdioFactory_should_PinCommandToVettedAbsolutePath_When_Saved(t *testin
 
 	got, err := pin("wrapper", "ssh", "--stdio", "{target}")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/opt/real/wrapper", "ssh", "--stdio", "{target}"}, got)
+	assert.Equal(t, []string{"/opt/bin/wrapper", "ssh", "--stdio", "{target}"}, got, "the found path is pinned, not its symlink target")
 
 	got, err = pin("missing", "x")
 	require.NoError(t, err, "a wrapper that is not installed yet still saves")

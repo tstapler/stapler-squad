@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -48,6 +49,7 @@ type stdioFactory struct {
 	// Seams for tests; the defaults read the real process environment and filesystem.
 	lookupEnv     func(string) (string, bool)
 	resolveBinary func(string) (string, error)
+	lookPath      func(string) (string, error)
 	username      func() string
 	clock         cmdtransport.Clock
 	bannerTimeout time.Duration
@@ -58,6 +60,7 @@ func newStdioFactory(deps BuiltinDeps, pool *sshtransport.SSHClientPool) *stdioF
 		deps: deps, pool: pool,
 		lookupEnv:     os.LookupEnv,
 		resolveBinary: cmdtransport.ResolveBinary,
+		lookPath:      exec.LookPath,
 		username:      localUsername,
 		bannerTimeout: BannerTimeout,
 	}
@@ -94,10 +97,17 @@ func (f *stdioFactory) Pin(rc *config.RemoteConfig) error {
 	if len(rc.Command) == 0 || strings.ContainsAny(rc.Command[0], "{}") {
 		return nil
 	}
-	bin, err := f.resolveBinary(rc.Command[0])
+	_, err := f.resolveBinary(rc.Command[0])
 	switch {
 	case err == nil:
-		rc.Command = append([]string{bin}, rc.Command[1:]...)
+		// Pin the path as found, not its symlink target: a Homebrew or Nix upgrade deletes the old target.
+		pinned := rc.Command[0]
+		if !filepath.IsAbs(pinned) {
+			if pinned, err = f.lookPath(pinned); err != nil {
+				return err
+			}
+		}
+		rc.Command = append([]string{pinned}, rc.Command[1:]...)
 		return nil
 	case errors.Is(err, cmdtransport.ErrBinaryNotFound):
 		return nil

@@ -80,13 +80,13 @@ func (r Resolver) Resolve(argv0 string) (string, error) {
 	if r.EvalSymlinks != nil {
 		real, err := r.EvalSymlinks(path)
 		if err != nil {
-			return "", fmt.Errorf("command binary %q: %w", path, err)
+			return "", fmt.Errorf("command binary %q: %w", path, notFoundIfMissing(err))
 		}
 		path = real
 	}
 	info, err := r.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("command binary %q: %w", path, err)
+		return "", fmt.Errorf("command binary %q: %w", path, notFoundIfMissing(err))
 	}
 	mode := info.Mode()
 	switch {
@@ -106,6 +106,15 @@ func (r Resolver) Resolve(argv0 string) (string, error) {
 	return path, nil
 }
 
+// notFoundIfMissing marks a missing file as ErrBinaryNotFound so a wrapper that is not installed
+// yet is told apart from one that fails vetting.
+func notFoundIfMissing(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %w", ErrBinaryNotFound, err)
+	}
+	return err
+}
+
 // vetOwner requires info to be owned by root or the current user.
 func (r Resolver) vetOwner(path string, info fs.FileInfo) error {
 	if r.Owner == nil || r.Uid == nil {
@@ -118,15 +127,17 @@ func (r Resolver) vetOwner(path string, info fs.FileInfo) error {
 	return fmt.Errorf("%q is owned by uid %d, not by you or root", path, uid)
 }
 
-// vetDir requires dir to be owned by root or the current user and not group/other writable (a
-// sticky directory such as /tmp still counts as writable: it would let a peer plant a sibling).
+// vetDir requires dir to be owned by root or the current user and not world-writable (a sticky
+// directory such as /tmp still counts as writable: it would let a peer plant a sibling). A
+// group-writable directory is accepted because Homebrew's bin is user:admin 775; the owner check
+// still bounds who controls it.
 func (r Resolver) vetDir(dir string) error {
 	info, err := r.Stat(dir)
 	if err != nil {
-		return fmt.Errorf("command binary directory %q: %w", dir, err)
+		return fmt.Errorf("command binary directory %q: %w", dir, notFoundIfMissing(err))
 	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("command binary directory %q is group- or other-writable", dir)
+	if info.Mode().Perm()&0o002 != 0 {
+		return fmt.Errorf("command binary directory %q is other-writable", dir)
 	}
 	return r.vetOwner(dir, info)
 }

@@ -6,7 +6,7 @@
 // page is exempt from analytics/require-page-analytics's literal-call check
 // -- same pattern as pipeline-modes/page.tsx.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ConnectError } from "@connectrpc/connect";
 import { useRemotesService, type RemoteConfigInfo } from "@/lib/hooks/useRemotesService";
 import { PageViewTracker } from "@/components/analytics/PageViewTracker";
@@ -40,6 +40,8 @@ export default function RemotesPage() {
   const [testStatus, setTestStatus] = useState<Record<string, string>>({});
   // Command-bearing rows keep a structured status (the server does not report one on list).
   const [rowStatus, setRowStatus] = useState<Record<string, RowStatus>>({});
+  // Names deleted while a test was in flight: that test's late result must not repopulate their status.
+  const deletedNames = useRef(new Set<string>());
   const [editing, setEditing] = useState<RemoteConfigInfo | null>(null);
   const [trusting, setTrusting] = useState<{ name: string; target: string; fingerprint: string } | null>(null);
   const [trustBusy, setTrustBusy] = useState(false);
@@ -68,6 +70,7 @@ export default function RemotesPage() {
   const canTrust = canUseCommandRemotes(gate);
 
   const handleSaved = useCallback((remote: RemoteConfigInfo, status?: RowStatus) => {
+    deletedNames.current.delete(remote.name);
     if (status) setRowStatus((prev) => ({ ...prev, [remote.name]: status }));
     setEditing(null);
     setRemotes((prev) => {
@@ -112,6 +115,10 @@ export default function RemotesPage() {
           setTestStatus((prev) => ({ ...prev, [name]: errorMessage(err) }));
         }
       } finally {
+        if (deletedNames.current.has(name)) {
+          setRowStatus((prev) => omitKey(prev, name));
+          setTestStatus((prev) => omitKey(prev, name));
+        }
         setTestingName(null);
       }
     },
@@ -140,6 +147,7 @@ export default function RemotesPage() {
       setDeleting(true);
       try {
         await deleteRemote(name);
+        deletedNames.current.add(name);
         setRemotes((prev) => prev.filter((r) => r.name !== name));
         // A same-named remote added later must not inherit the deleted one's status.
         setRowStatus((prev) => omitKey(prev, name));
