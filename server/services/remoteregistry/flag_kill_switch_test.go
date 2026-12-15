@@ -25,6 +25,7 @@ func TestStdio_should_RefuseToSpawn_When_FlagTurnedOffAfterTransportBuilt(t *tes
 }
 
 func TestStdio_should_EvictPooledConnectionAndEndWrapper_When_FlagTurnedOffAfterDial(t *testing.T) {
+	t.Parallel()
 	h := newStdioHarness(t, startStdioSSHD(t, sshdOptions{}), "relay")
 	h.trustServerKey(t)
 	exited := make(chan struct{}, 4)
@@ -53,6 +54,7 @@ func TestStdio_should_EvictPooledConnectionAndEndWrapper_When_FlagTurnedOffAfter
 }
 
 func TestRegistry_should_EvictCachedTransport_When_KindFlagTurnsOffAndLookupRuns(t *testing.T) {
+	t.Parallel()
 	h := newStdioHarness(t, startStdioSSHD(t, sshdOptions{}), "relay")
 	h.trustServerKey(t)
 	var on atomic.Bool
