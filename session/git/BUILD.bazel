@@ -83,6 +83,7 @@ go_test(
         "head_sha_fallback_test.go",
         "injected_files_test.go",
         "injected_settings_test.go",
+        "negative_refspec_test.go",
         "ops_bench_test.go",
         "ops_realrepo_bench_test.go",
         "ops_rename_limit_test.go",
