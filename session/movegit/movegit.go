@@ -60,6 +60,9 @@ const DefaultRemoteTimeout = 2 * time.Minute
 // probeCleanupFloor keeps the probe's cleanup from inheriting a tiny RemoteTimeout.
 const probeCleanupFloor = 30 * time.Second
 
+// failedProbeCleanupBudget caps the best-effort probe cleanup after the probe push itself failed.
+const failedProbeCleanupBudget = 10 * time.Second
+
 func (g *Git) remoteTimeout() time.Duration {
 	if g.RemoteTimeout > 0 {
 		return g.RemoteTimeout
@@ -74,7 +77,7 @@ func (g *Git) remoteCtx(ctx context.Context) (context.Context, context.CancelFun
 // timedOut labels err with the budget when ctx expired, so a killed git ("signal: terminated")
 // reads as a timeout and callers can errors.Is it against context.DeadlineExceeded.
 func (g *Git) timedOut(ctx context.Context, err error) error {
-	if err == nil || ctx.Err() == nil {
+	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return err
 	}
 	return fmt.Errorf("remote git call exceeded %s: %w: %w", g.remoteTimeout(), ctx.Err(), err)

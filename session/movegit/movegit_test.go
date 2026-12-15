@@ -374,12 +374,13 @@ func TestFetchIntoWorktree_should_ReportTimeoutNotDivergence_When_RemoteNeverAns
 // spent; a delete is forwarded and its context state recorded.
 type spendBudgetAfterCreate struct {
 	backend.Backend
-	creates      int
-	deleteCtxErr error
+	creates, deletes int
+	deleteCtxErr     error
 }
 
 func (h *spendBudgetAfterCreate) Push(ctx context.Context, loc backend.RepoLocation, req backend.PushRequest) error {
 	if req.Delete {
+		h.deletes++
 		h.deleteCtxErr = ctx.Err()
 		return h.Backend.Push(ctx, loc, req)
 	}
@@ -404,6 +405,7 @@ func TestPreflightCreateMoveRef_should_DeleteProbe_When_ProbeBudgetIsSpent(t *te
 	_ = r.g.checkCreateMoveRef(context.Background(), PreflightInput{Dir: r.work, ProbeID: "p1"})
 
 	require.Equal(t, 1, hook.creates, "the create push must have been reached")
+	require.Equal(t, 1, hook.deletes, "the probe delete push must have run")
 	require.NoError(t, hook.deleteCtxErr)
 	require.Empty(t, strings.TrimSpace(rawGit(t, r.origin, "for-each-ref", "refs/ssq/moves/")), "probe ref leaked")
 }
