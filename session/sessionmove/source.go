@@ -36,6 +36,8 @@ type StartOptions struct {
 type quiesceRecord struct {
 	TipSHA         string `json:"tip_sha"`
 	TranscriptPath string `json:"transcript_path,omitempty"`
+	// FallbackReason is set when the quiesce found no transcript to carry for a program that has one.
+	FallbackReason movespec.FallbackReason `json:"fallback_reason,omitempty"`
 }
 
 type bundleRecord struct {
@@ -47,6 +49,8 @@ type bundleRecord struct {
 const (
 	CheckBranchPresent       = "branch_present"
 	CheckRepoIdentityPresent = "repo_identity_unavailable"
+	// CheckTranscriptLinked warns that the session's conversation id is not recorded yet.
+	CheckTranscriptLinked = string(movespec.FallbackTranscriptNotLinked)
 )
 
 // sourceChecks refuses sessions a move cannot describe: a directory session has no branch, and a
@@ -62,7 +66,16 @@ func sourceChecks(info SessionInfo) []Check {
 		repo.Status = CheckFail
 		repo.FixHint = "the session's repository has no GitHub owner and name, so the target cannot find the same repository"
 	}
-	return []Check{branch, repo}
+	checks := []Check{branch, repo}
+	if info.Projection.ProgramKind.CarriesClaudeTranscript() {
+		linked := Check{ID: CheckTranscriptLinked, Status: CheckPass}
+		if info.Projection.ClaudeConversationID == "" {
+			linked.Status = CheckWarn
+			linked.FixHint = "no Claude conversation is linked to this session yet, so the target restarts from the handoff summary; send the session a message and check again to carry the full conversation"
+		}
+		checks = append(checks, linked)
+	}
+	return checks
 }
 
 // DryRun runs the target's preflight without creating any state on either side.
@@ -239,12 +252,37 @@ func (s *Service) stepQuiesce(ctx context.Context, rec movespec.MoveRecord, opts
 		if !res.PaneDeadVerified {
 			return nil, ErrPaneAlive
 		}
-		return json.Marshal(quiesceRecord{TipSHA: res.TipSHA, TranscriptPath: res.TranscriptPath})
+		q := quiesceRecord{TipSHA: res.TipSHA, TranscriptPath: res.TranscriptPath}
+		if res.TranscriptNotLinked {
+			q.FallbackReason = movespec.FallbackTranscriptNotLinked
+		}
+		return json.Marshal(q)
 	}); err != nil {
 		return err
 	}
-	_, err := s.advanceSource(ctx, rec, movespec.EventQuiesced)
+	q, err := s.loadQuiesce(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	if err := s.surfaceFallback(ctx, rec.ID, q); err != nil {
+		return err
+	}
+	_, err = s.advanceSource(ctx, rec, movespec.EventQuiesced)
 	return err
+}
+
+// surfaceFallback records and reports a transcript fallback decided at quiesce; it is repeatable.
+func (s *Service) surfaceFallback(ctx context.Context, id movespec.MoveID, q quiesceRecord) error {
+	if q.FallbackReason == "" {
+		return nil
+	}
+	if err := s.Store.RecordMoveFallback(ctx, id, q.FallbackReason); err != nil {
+		return err
+	}
+	if s.OnWarning != nil {
+		s.OnWarning(MoveWarning{MoveID: id, Code: string(q.FallbackReason), Detail: "no conversation transcript to carry; the target restarts from the handoff summary"})
+	}
+	return nil
 }
 
 func (s *Service) loadQuiesce(ctx context.Context, id movespec.MoveID) (quiesceRecord, error) {

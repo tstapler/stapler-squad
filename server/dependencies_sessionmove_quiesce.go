@@ -32,6 +32,10 @@ var _ moveCommitter = (*movegit.Git)(nil)
 const (
 	paneExitTimeout      = 5 * time.Second
 	paneExitPollInterval = 100 * time.Millisecond
+	// transcriptLinkTimeout bounds the wait for the history linker to record the conversation id
+	// of a still-running Claude session before it is stopped.
+	transcriptLinkTimeout      = 10 * time.Second
+	transcriptLinkPollInterval = 250 * time.Millisecond
 )
 
 // liveMoveQuiescer implements moveQuiescer: stop the pane, prove it dead, commit the work.
@@ -42,6 +46,9 @@ type liveMoveQuiescer struct {
 	Dir func(uuid movespec.SessionUUID) (string, bool)
 	// Transcript returns the conversation file path, "" when there is none.
 	Transcript func(uuid movespec.SessionUUID) string
+	// ExpectsTranscript reports whether the session's program carries a conversation transcript;
+	// nil means it does not.
+	ExpectsTranscript func(uuid movespec.SessionUUID) bool
 	// AllowSecrets is the explicit per-move override read from the move's options.
 	AllowSecrets func(uuid movespec.SessionUUID) bool
 }
@@ -55,6 +62,13 @@ func (q liveMoveQuiescer) Quiesce(ctx context.Context, uuid movespec.SessionUUID
 		// Best effort: a failed interrupt still proceeds to Stop, whose result is verified below.
 		_ = q.Pane.Interrupt(ctx, uuid)
 	}
+	expectsTranscript := q.ExpectsTranscript != nil && q.ExpectsTranscript(uuid)
+	if expectsTranscript {
+		// The linker only sees a conversation while the agent runs, so wait before stopping it.
+		if err := q.awaitTranscriptLink(ctx, uuid); err != nil {
+			return sessionmove.QuiesceResult{}, err
+		}
+	}
 	if err := q.Pane.Stop(ctx, uuid); err != nil {
 		return sessionmove.QuiesceResult{}, fmt.Errorf("stop pane: %w", err)
 	}
@@ -67,7 +81,31 @@ func (q liveMoveQuiescer) Quiesce(ctx context.Context, uuid movespec.SessionUUID
 	if err != nil {
 		return sessionmove.QuiesceResult{}, fmt.Errorf("quiesce commit: %w", err)
 	}
-	return sessionmove.QuiesceResult{TipSHA: string(res.Tip), TranscriptPath: q.Transcript(uuid), PaneDeadVerified: true}, nil
+	path := q.Transcript(uuid)
+	return sessionmove.QuiesceResult{
+		TipSHA: string(res.Tip), TranscriptPath: path, PaneDeadVerified: true,
+		TranscriptNotLinked: expectsTranscript && path == "",
+	}, nil
+}
+
+// awaitTranscriptLink polls until the conversation file is linked or transcriptLinkTimeout passes.
+// Running out of time is not an error: the caller reports transcript_not_linked and the move
+// proceeds from the handoff summary.
+func (q liveMoveQuiescer) awaitTranscriptLink(ctx context.Context, uuid movespec.SessionUUID) error {
+	deadline := time.NewTimer(transcriptLinkTimeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(transcriptLinkPollInterval)
+	defer tick.Stop()
+	for q.Transcript(uuid) == "" {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return nil
+		case <-tick.C:
+		}
+	}
+	return nil
 }
 
 // awaitPaneDead polls until the pane process is gone: Stop returns before the process has exited

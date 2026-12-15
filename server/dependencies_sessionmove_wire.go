@@ -52,6 +52,10 @@ func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot)
 	quiescer := liveMoveQuiescer{
 		Pane: host, Committer: git, Dir: host.Dir,
 		Transcript: func(uuid movespec.SessionUUID) string { return host.TranscriptPath(ctx, uuid) },
+		ExpectsTranscript: func(uuid movespec.SessionUUID) bool {
+			inst, ok := host.Find(string(uuid))
+			return ok && programKindOf(inst.Snapshot().Program).CarriesClaudeTranscript()
+		},
 	}
 	source := liveMoveSource{
 		Lookup: func(uuid string) (moveLiveInstance, bool) {
