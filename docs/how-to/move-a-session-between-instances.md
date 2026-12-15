@@ -50,8 +50,9 @@ link; if it still has none, the move records `fallback_reason=transcript_not_lin
 (shown in the move status and logged as `session move degraded`), so the
 fallback is never silent.
 
-When a move stops, `ssq session-move list-session-moves` and the status in the UI
-carry `last_error_step` and `last_error`, and both hosts log a warn line
+When a move stops, `ssq session-move get-session-move --move-id <id>` and the status in
+the UI carry `last_error_step` and `last_error` (`list-session-moves` lists only moves that
+have not ended), and both hosts log a warn line
 `session move step failed` with the move id, side and step.
 
 ## What the engine does
@@ -129,32 +130,48 @@ has run only against local repositories in tests, not on a real host.
 
 A move needs the source to call the target. Laptop to workspace works through the
 `--via` tunnel. For workspace to laptop the workspace has no route to the laptop,
-so give it one: keep a reverse forward open from the laptop for the duration of the
-move (`work ssh <ws> -R <ws-port>:127.0.0.1:<laptop-peer-port>`, with the flag
-placed the way your `work ssh` wrapper accepts it), then on the workspace
-advertise the forwarded address with
-`~/.local/bin/stapler-squad peer add 127.0.0.1:<ws-port>` (run it with the same
-`STAPLER_SQUAD_INSTANCE` the enrolled instance uses). This recipe is not exercised
-by any test in this repository.
+so give it one, keeping a reverse forward open on the laptop for the whole move:
+
+```bash
+# laptop: -R goes after the workspace name, and a command keeps the session open
+work ssh <ws> -R <ws-port>:127.0.0.1:<laptop-peer-port> -- sleep 3600
+# laptop: mint a code and pipe it in, so it never appears in a command line
+stapler-squad peer pair-offer | head -1 | sed 's/^Pairing code: //' | \
+  work ssh <ws> -- 'STAPLER_SQUAD_INSTANCE=<name> ~/.local/bin/stapler-squad peer pair \
+    127.0.0.1:<laptop-peer-port> --code-stdin \
+    --via "~/.local/bin/stapler-squad peer-bridge 127.0.0.1:<ws-port>"'
+```
+
+Do not use `peer add` for this: it records no TLS pin and the move fails with
+`peer has no verified TLS pin`. `peer pair --via` records the route in the
+workspace's `peer_routes.json`, so the move dials through the forward whatever
+address the laptop advertises (its hostname, which the workspace cannot resolve).
+The host registry refresh also rides the route; without that a tunnelled peer's
+entry expired 15 minutes after pairing and moves failed with
+`peer ... is not in the host registry`.
 
 ## Verified live
 
-Both directions ran on a real workspace in 2026-12: laptop to workspace and back,
-each reaching FINALIZED. The live runs also found and fixed the bugs this page now
-documents (the imported session's UUID, the move ref name, a silent summary
-fallback, the leaked move ref).
+Three live runs (2026-12) moved a session between a laptop and a real dev workspace,
+in both directions, each reaching FINALIZED. The last run, against an isolated
+workspace instance enrolled with `workspace enroll --instance`, also confirmed:
+
+- The forward move carries an already-linked conversation: the same conversation id
+  and `.jsonl` arrive on the target, the pane resumes it and answers a question about
+  the earlier turn, and no trust dialog appeared on the workspace.
+- A move that fails before the commit point ends ABORTED with `last_error_step` and
+  `last_error` set, the session resumes on the source, and `refs/ssq/moves/<id>` is
+  gone from `origin` (the delete ran inline; the reconciler's retry of a failed delete
+  is still covered by the fake-remote test only).
+- Returning a session to the host that holds its archived copy is refused; the check
+  fails `session_absent` with the hint quoted under "Returning a session".
+- Moves started with ssq's default 15 s timeout keep running; before, the client's
+  timeout cancelled the move mid-transfer and left it stuck (see `session/sessionmove`).
 
 ## Not verified live
 
-- The Claude pane running past the workspace-trust dialog on the destination: the
-  moved session reached ACTIVE, but nobody confirmed the agent itself went on
-  working there.
-- The transcript carry when the conversation id is already linked is verified on
-  the back move only.
-- Cleanup of `refs/ssq/moves/<id>` after an aborted or rolled-back move against a
-  real remote (the reconciler retry is tested against a fake remote).
 - The Claude transcript directory is derived from the worktree path (every
-  non-alphanumeric character becomes `-`); confirm it on a real host.
+  non-alphanumeric character becomes `-`); the run above placed it correctly on both hosts.
 - Target worktrees land in `<config dir>/worktrees/move-<id prefix>`.
 - Tombstone revival on a real host: the in-place worktree fast-forward, the `.orig`
   transcript swap, the abort restore and the retention hold ran only in tests with

@@ -163,7 +163,9 @@ func (s *Service) StartMove(ctx context.Context, uuid movespec.SessionUUID, to m
 	}); err != nil {
 		return "", err
 	}
-	return id, s.Drive(ctx, id, opts)
+	// Drive on a context the caller cannot cancel: a client that times out must not strand a
+	// quiesced session in a non-terminal move that nothing resumes.
+	return id, s.Drive(context.WithoutCancel(ctx), id, opts)
 }
 
 // Drive advances a source move until it is terminal or a step fails. A failure before the
@@ -535,7 +537,8 @@ func (s *Service) abortPreCommit(ctx context.Context, rec movespec.MoveRecord) {
 	s.cleanup(ctx, rec.ID)
 }
 
-// CancelMove aborts a move that has not reached the commit point.
+// CancelMove aborts a move that has not reached the commit point; on the target it aborts a
+// move that has not activated.
 func (s *Service) CancelMove(ctx context.Context, id movespec.MoveID) error {
 	rec, err := s.Store.GetMove(ctx, id)
 	if err != nil {
@@ -543,6 +546,11 @@ func (s *Service) CancelMove(ctx context.Context, id movespec.MoveID) error {
 	}
 	if rec.Terminal {
 		return nil
+	}
+	if rec.Role == movespec.RoleTarget {
+		// An imported target may pair with a fenced source; its RollbackMove then gets the never-started attestation from the aborted row.
+		_, err := s.Abort(ctx, rec.PeerHostID, AbortRequest{MoveID: id}) // a source that died never sent its own
+		return err
 	}
 	if !rec.SourcePhase().IsPreCommit() {
 		return fmt.Errorf("%w: phase %s", movespec.ErrPostCommitAbort, rec.Phase)

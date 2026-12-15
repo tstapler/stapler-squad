@@ -119,6 +119,7 @@ go_library(
         "//session/git",
         "//session/hostclaim",
         "//session/movestore",
+        "//session/peertunnel",
         "//session/proccontract",
         "//session/ptydiscovery",
         "//session/sessionmove",
