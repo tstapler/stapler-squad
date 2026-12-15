@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -365,4 +366,17 @@ func Test_procStateSnapshot_ConcurrentCallsDoNotRace(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// Cancel can run after Wait has reaped the process; it must report ErrProcessDone, as
+// exec's default Cancel does, so a call that finished cleanly keeps its result.
+func TestCommandContextPG_Cancel_should_ReturnErrProcessDone_When_GroupAlreadyReaped(t *testing.T) {
+	t.Parallel()
+	cmd := CommandContextPG(context.Background(), "true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Cancel(); !errors.Is(err, os.ErrProcessDone) {
+		t.Fatalf("Cancel after reap = %v, want os.ErrProcessDone", err)
+	}
 }
