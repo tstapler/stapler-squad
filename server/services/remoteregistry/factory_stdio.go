@@ -129,7 +129,10 @@ func (f *stdioFactory) dialResolver(captured config.RemoteConfig, knownHosts *ss
 	return func(ctx context.Context) (sshtransport.SSHTarget, ssh.ClientConfig, error) {
 		if f.gate != nil {
 			if err := f.gate(); err != nil {
-				return sshtransport.SSHTarget{}, ssh.ClientConfig{}, err
+				// Flag off: end the pooled connection (and so its wrapper) and stop the runner
+				// from falling back to its last good target, which would keep serving.
+				_ = f.pool.Remove(captured.Name)
+				return sshtransport.SSHTarget{}, ssh.ClientConfig{}, fmt.Errorf("%w: %w", err, sshtransport.ErrDialTargetGone)
 			}
 		}
 		rc, err := f.current(captured)

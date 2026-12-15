@@ -66,6 +66,7 @@ type Registry struct {
 }
 
 type cacheEntry struct {
+	kind        remotespec.RemoteKind
 	tr          *leasedTransport
 	fingerprint string
 }
@@ -214,6 +215,9 @@ func (r *Registry) CheckEnabled(kind remotespec.RemoteKind) (remotespec.KindCapa
 func (r *Registry) factoryFor(kind remotespec.RemoteKind) (Factory, remotespec.KindCapabilities, error) {
 	caps, err := r.CheckEnabled(kind)
 	if err != nil {
+		if errors.Is(err, ErrKindDisabled) {
+			r.evictKind(kind)
+		}
 		return nil, caps, err
 	}
 	r.mu.Lock()
@@ -259,16 +263,16 @@ func (r *Registry) TransportForKind(kind remotespec.RemoteKind, rc *config.Remot
 		return nil, err
 	}
 	key := r.cacheKey(kind, rc, fp)
-	tr, err := r.buildOrCached(f, key, fp, rc)
+	tr, err := r.buildOrCached(kind, f, key, fp, rc)
 	if errors.Is(err, ErrEvictedDuringBuild) {
-		tr, err = r.buildOrCached(f, key, fp, rc)
+		tr, err = r.buildOrCached(kind, f, key, fp, rc)
 	}
 	return tr, err
 }
 
 // buildOrCached returns the cached transport for key or builds and caches one, tracking the build
 // in flight so Evict knows whether to invalidate it.
-func (r *Registry) buildOrCached(f Factory, key, fp string, rc *config.RemoteConfig) (Transport, error) {
+func (r *Registry) buildOrCached(kind remotespec.RemoteKind, f Factory, key, fp string, rc *config.RemoteConfig) (Transport, error) {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -310,7 +314,7 @@ func (r *Registry) buildOrCached(f Factory, key, fp string, rc *config.RemoteCon
 		r.drainLocked(key, e, r.drainTimeout)
 		delete(r.cache, key)
 	}
-	e := &cacheEntry{tr: newLeasedTransport(inner), fingerprint: fp}
+	e := &cacheEntry{kind: kind, tr: newLeasedTransport(inner), fingerprint: fp}
 	r.cache[key] = e
 	r.mu.Unlock()
 	return e.tr, nil
@@ -368,6 +372,20 @@ func (r *Registry) Evict(name string) {
 			delete(r.cache, key)
 			r.drainLocked(name, e, r.drainTimeout)
 		}
+	}
+}
+
+// evictKind drains every cached transport of kind with the short shutdown deadline. It is the
+// kill-switch path: once a kind's flag is off, a cached transport must not outlive the next lookup.
+func (r *Registry) evictKind(kind remotespec.RemoteKind) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for key, e := range r.cache {
+		if e.kind != kind {
+			continue
+		}
+		delete(r.cache, key)
+		r.drainLocked(key, e, r.closeTimeout)
 	}
 }
 
