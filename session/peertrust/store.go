@@ -256,7 +256,9 @@ func (s *Store) ApprovePaired(in ObserveInput, now time.Time) (PeerTrust, error)
 			peers[in.HostID] = p
 		}
 		p.LastSeenAt = now
-		p.TLSPin = in.TLSPin
+		if in.TLSPin != "" { // a sender with no TLS listener presents none; keep the pin we hold
+			p.TLSPin = in.TLSPin
+		}
 		if in.DisplayName != "" {
 			p.DisplayName = in.DisplayName
 		}
