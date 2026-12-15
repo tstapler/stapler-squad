@@ -69,6 +69,9 @@ message SessionMoveStatus {
   string last_error_step = 12;
   // last_error is the bounded text of that failure, for the operator.
   string last_error = 13;
+  // fallback_reason is set when the session will restart from the handoff summary instead of
+  // resuming its conversation (for example transcript_not_linked); empty otherwise.
+  string fallback_reason = 14;
 }
 
 message GetSessionMoveRequest {

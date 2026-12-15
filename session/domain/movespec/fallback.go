@@ -11,13 +11,16 @@ const (
 	FallbackResumeNotFound     FallbackReason = "resume_not_found"
 	FallbackProgramUnsupported FallbackReason = "program_unsupported"
 	FallbackCLIVersionOlder    FallbackReason = "cli_version_older"
+	// FallbackTranscriptNotLinked means the source had not recorded the session's conversation id
+	// when it stopped, so there was no transcript to carry.
+	FallbackTranscriptNotLinked FallbackReason = "transcript_not_linked"
 )
 
 // Valid reports whether r is one of the closed reasons.
 func (r FallbackReason) Valid() bool {
 	switch r {
 	case FallbackTranscriptTooLarge, FallbackTranscriptMissing, FallbackResumeNotFound,
-		FallbackProgramUnsupported, FallbackCLIVersionOlder:
+		FallbackProgramUnsupported, FallbackCLIVersionOlder, FallbackTranscriptNotLinked:
 		return true
 	}
 	return false

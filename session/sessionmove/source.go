@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
@@ -23,6 +24,9 @@ import (
 const (
 	stepQuiesce = "quiesce"
 	stepBundle  = "bundle"
+	// stepRefCleaned marks a move whose ref is deleted from the remote; it is what the
+	// reconciler checks before retrying a cleanup.
+	stepRefCleaned = "ref_cleaned"
 )
 
 // StartOptions are the operator's choices for one move.
@@ -33,6 +37,8 @@ type StartOptions struct {
 type quiesceRecord struct {
 	TipSHA         string `json:"tip_sha"`
 	TranscriptPath string `json:"transcript_path,omitempty"`
+	// FallbackReason is set when the quiesce found no transcript to carry for a program that has one.
+	FallbackReason movespec.FallbackReason `json:"fallback_reason,omitempty"`
 }
 
 type bundleRecord struct {
@@ -44,6 +50,8 @@ type bundleRecord struct {
 const (
 	CheckBranchPresent       = "branch_present"
 	CheckRepoIdentityPresent = "repo_identity_unavailable"
+	// CheckTranscriptLinked warns that the session's conversation id is not recorded yet.
+	CheckTranscriptLinked = string(movespec.FallbackTranscriptNotLinked)
 )
 
 // sourceChecks refuses sessions a move cannot describe: a directory session has no branch, and a
@@ -59,7 +67,16 @@ func sourceChecks(info SessionInfo) []Check {
 		repo.Status = CheckFail
 		repo.FixHint = "the session's repository has no GitHub owner and name, so the target cannot find the same repository"
 	}
-	return []Check{branch, repo}
+	checks := []Check{branch, repo}
+	if info.Projection.ProgramKind.CarriesClaudeTranscript() {
+		linked := Check{ID: CheckTranscriptLinked, Status: CheckPass}
+		if info.Projection.ClaudeConversationID == "" {
+			linked.Status = CheckWarn
+			linked.FixHint = "no Claude conversation is linked to this session yet, so the target restarts from the handoff summary; send the session a message and check again to carry the full conversation"
+		}
+		checks = append(checks, linked)
+	}
+	return checks
 }
 
 // DryRun runs the target's preflight without creating any state on either side.
@@ -146,7 +163,9 @@ func (s *Service) StartMove(ctx context.Context, uuid movespec.SessionUUID, to m
 	}); err != nil {
 		return "", err
 	}
-	return id, s.Drive(ctx, id, opts)
+	// Drive on a context the caller cannot cancel: a client that times out must not strand a
+	// quiesced session in a non-terminal move that nothing resumes.
+	return id, s.Drive(context.WithoutCancel(ctx), id, opts)
 }
 
 // Drive advances a source move until it is terminal or a step fails. A failure before the
@@ -236,12 +255,37 @@ func (s *Service) stepQuiesce(ctx context.Context, rec movespec.MoveRecord, opts
 		if !res.PaneDeadVerified {
 			return nil, ErrPaneAlive
 		}
-		return json.Marshal(quiesceRecord{TipSHA: res.TipSHA, TranscriptPath: res.TranscriptPath})
+		q := quiesceRecord{TipSHA: res.TipSHA, TranscriptPath: res.TranscriptPath}
+		if res.TranscriptNotLinked {
+			q.FallbackReason = movespec.FallbackTranscriptNotLinked
+		}
+		return json.Marshal(q)
 	}); err != nil {
 		return err
 	}
-	_, err := s.advanceSource(ctx, rec, movespec.EventQuiesced)
+	q, err := s.loadQuiesce(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	if err := s.surfaceFallback(ctx, rec.ID, q); err != nil {
+		return err
+	}
+	_, err = s.advanceSource(ctx, rec, movespec.EventQuiesced)
 	return err
+}
+
+// surfaceFallback records and reports a transcript fallback decided at quiesce; it is repeatable.
+func (s *Service) surfaceFallback(ctx context.Context, id movespec.MoveID, q quiesceRecord) error {
+	if q.FallbackReason == "" {
+		return nil
+	}
+	if err := s.Store.RecordMoveFallback(ctx, id, q.FallbackReason); err != nil {
+		return err
+	}
+	if s.OnWarning != nil {
+		s.OnWarning(MoveWarning{MoveID: id, Code: string(q.FallbackReason), Detail: "no conversation transcript to carry; the target restarts from the handoff summary"})
+	}
+	return nil
 }
 
 func (s *Service) loadQuiesce(ctx context.Context, id movespec.MoveID) (quiesceRecord, error) {
@@ -440,10 +484,42 @@ func (s *Service) stepConfirm(ctx context.Context, rec movespec.MoveRecord) erro
 	return nil
 }
 
-// cleanup removes the move ref and the staged bundle; failures never block a state change.
+// cleanup removes the move ref and the staged bundle; failures never block a state change. A
+// failed ref delete is reported and left for the reconciler to retry.
 func (s *Service) cleanup(ctx context.Context, id movespec.MoveID) {
-	_ = s.Code.CleanupRef(ctx, id)
+	if err := s.cleanupRef(ctx, id); err != nil && s.OnStepError != nil {
+		s.OnStepError(StepFailure{MoveID: id, Side: "source", Step: stepRefCleaned, Err: err})
+	}
 	_ = os.Remove(s.bundlePath(id))
+}
+
+// refCleanupTimeout bounds one remote ref delete so a stalled remote cannot hang a move or the reconciler.
+const refCleanupTimeout = 30 * time.Second
+
+// cleanupRef deletes the move ref once and records that it did. It runs on a context that
+// outlives the caller's: an aborted move's context is often the one that was cancelled.
+func (s *Service) cleanupRef(ctx context.Context, id movespec.MoveID) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refCleanupTimeout)
+	defer cancel()
+	if _, found, err := s.Store.GetStep(ctx, id, stepRefCleaned); err != nil || found {
+		return err
+	}
+	// The ref is published only after quiesce; a move that never quiesced has nothing to delete.
+	if _, quiesced, err := s.Store.GetStep(ctx, id, stepQuiesce); err != nil {
+		return err
+	} else if quiesced {
+		if err := s.Code.CleanupRef(ctx, id); err != nil {
+			return fmt.Errorf("delete move ref: %w", err)
+		}
+	}
+	return s.recordRefCleaned(ctx, id)
+}
+
+func (s *Service) recordRefCleaned(ctx context.Context, id movespec.MoveID) error {
+	_, _, err := s.Store.RecordStepWith(ctx, movespec.StepRecord{
+		MoveID: id, Step: stepRefCleaned, RequestSHA256: stepKey(id, stepRefCleaned), Status: 200,
+	}, nil)
+	return err
 }
 
 // abortPreCommit gives up a move that has not reached the commit point: tell the target, move
@@ -461,7 +537,8 @@ func (s *Service) abortPreCommit(ctx context.Context, rec movespec.MoveRecord) {
 	s.cleanup(ctx, rec.ID)
 }
 
-// CancelMove aborts a move that has not reached the commit point.
+// CancelMove aborts a move that has not reached the commit point; on the target it aborts a
+// move that has not activated.
 func (s *Service) CancelMove(ctx context.Context, id movespec.MoveID) error {
 	rec, err := s.Store.GetMove(ctx, id)
 	if err != nil {
@@ -469,6 +546,11 @@ func (s *Service) CancelMove(ctx context.Context, id movespec.MoveID) error {
 	}
 	if rec.Terminal {
 		return nil
+	}
+	if rec.Role == movespec.RoleTarget {
+		// An imported target may pair with a fenced source; its RollbackMove then gets the never-started attestation from the aborted row.
+		_, err := s.Abort(ctx, rec.PeerHostID, AbortRequest{MoveID: id}) // a source that died never sent its own
+		return err
 	}
 	if !rec.SourcePhase().IsPreCommit() {
 		return fmt.Errorf("%w: phase %s", movespec.ErrPostCommitAbort, rec.Phase)

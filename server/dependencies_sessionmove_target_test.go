@@ -172,3 +172,62 @@ func TestLiveMoveTarget_should_RefuseWithRepoIdentityUnavailable_When_TheRequest
 	assert.Equal(t, sessionmove.CheckFail, byID[sessionmove.CheckRepoIdentityPresent].Status)
 	assert.True(t, byID[sessionmove.CheckRepoIdentityPresent].Blocking)
 }
+
+// holdingHost adds the optional Holds answer to the fake host.
+type holdingHost struct {
+	*fakeTargetHost
+	title    string
+	archived bool
+}
+
+func (h holdingHost) Holds(movespec.SessionUUID) (string, bool, bool) {
+	return h.title, h.archived, true
+}
+
+func checksByID(checks []sessionmove.Check) map[string]sessionmove.Check {
+	out := map[string]sessionmove.Check{}
+	for _, c := range checks {
+		out[c.ID] = c
+	}
+	return out
+}
+
+func TestLiveMoveTarget_should_NameTheArchivedCopyAndHowToClearIt_When_TheHostKeptItsCopy(t *testing.T) {
+	t.Parallel()
+	tgt, h, _ := newTarget()
+	h.existing["u"] = true
+	tgt.Host = holdingHost{fakeTargetHost: h, title: "fix-login", archived: true}
+
+	got := checksByID(tgt.PreflightTarget(context.Background(), sessionmove.PrepareRequest{SessionUUID: "u", RepoOwner: "o", RepoName: "r"}))["session_absent"]
+
+	assert.Equal(t, sessionmove.CheckFail, got.Status)
+	assert.True(t, got.Blocking)
+	assert.Contains(t, got.FixHint, `"fix-login"`)
+	assert.Contains(t, got.FixHint, "archived copy")
+	assert.Contains(t, got.FixHint, "delete it", "the refusal says what to do")
+}
+
+func TestLiveMoveTarget_should_SayALiveSessionHoldsTheID_When_TheCopyIsNotArchived(t *testing.T) {
+	t.Parallel()
+	tgt, h, _ := newTarget()
+	h.existing["u"] = true
+	tgt.Host = holdingHost{fakeTargetHost: h, title: "fix-login", archived: false}
+
+	got := checksByID(tgt.PreflightTarget(context.Background(), sessionmove.PrepareRequest{SessionUUID: "u", RepoOwner: "o", RepoName: "r"}))["session_absent"]
+
+	assert.Equal(t, sessionmove.CheckFail, got.Status)
+	assert.Contains(t, got.FixHint, "live session")
+	assert.NotContains(t, got.FixHint, "archived copy")
+}
+
+func TestLiveMoveTarget_should_TellHowToMakeTheRepoKnown_When_NoSessionWorksInIt(t *testing.T) {
+	t.Parallel()
+	tgt, h, _ := newTarget()
+	h.repoOK = false
+
+	got := checksByID(tgt.PreflightTarget(context.Background(), sessionmove.PrepareRequest{SessionUUID: "u", RepoOwner: "o", RepoName: "r"}))["repo_known"]
+
+	assert.Equal(t, sessionmove.CheckFail, got.Status)
+	assert.Contains(t, got.FixHint, "o/r")
+	assert.Contains(t, got.FixHint, "session", "names the way the target recognises a repository")
+}

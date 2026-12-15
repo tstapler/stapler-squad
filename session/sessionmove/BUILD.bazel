@@ -34,14 +34,18 @@ alias(
 go_test(
     name = "sessionmove_test",
     srcs = [
+        "caller_cancel_test.go",
         "harness_test.go",
         "move_e2e_test.go",
         "observe_test.go",
         "reconcile_test.go",
+        "ref_cleanup_test.go",
         "rejection_detail_test.go",
         "source_checks_test.go",
         "step_error_test.go",
+        "target_cancel_test.go",
         "target_negative_test.go",
+        "transcript_link_test.go",
         "util_test.go",
     ],
     embed = [":sessionmove"],

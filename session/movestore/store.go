@@ -140,11 +140,40 @@ func advanceTx(ctx context.Context, tx *ent.Tx, id movespec.MoveID, from, to str
 	return moveToRecord(updated), nil
 }
 
+// RecordMoveFallback stores why the move's session will restart from the summary. It is idempotent.
+func (m *Moves) RecordMoveFallback(ctx context.Context, id movespec.MoveID, reason movespec.FallbackReason) error {
+	n, err := m.client.SessionMove.Update().Where(sessionmove.ID(string(id))).
+		SetFallbackReason(string(reason)).SetUpdatedAt(time.Now().UTC()).Save(ctx)
+	if err != nil {
+		return fmt.Errorf("record fallback for move %s: %w", id, err)
+	}
+	if n == 0 {
+		return notFound(&ent.NotFoundError{}, "move "+string(id))
+	}
+	return nil
+}
+
 // ListNonTerminalMoves returns every move still in flight, for boot recovery.
 func (m *Moves) ListNonTerminalMoves(ctx context.Context) ([]movespec.MoveRecord, error) {
 	rows, err := m.client.SessionMove.Query().Where(sessionmove.Terminal(false)).Order(ent.Asc(sessionmove.FieldCreatedAt)).All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list non-terminal moves: %w", err)
+	}
+	out := make([]movespec.MoveRecord, len(rows))
+	for i, r := range rows {
+		out[i] = moveToRecord(r)
+	}
+	return out, nil
+}
+
+// ListTerminalMoves returns the terminal moves of role last updated at or after since, oldest
+// first; the reconciler retries ref cleanup for them.
+func (m *Moves) ListTerminalMoves(ctx context.Context, role movespec.MoveRole, since time.Time) ([]movespec.MoveRecord, error) {
+	rows, err := m.client.SessionMove.Query().
+		Where(sessionmove.Terminal(true), sessionmove.Role(string(role)), sessionmove.UpdatedAtGTE(since.UTC())).
+		Order(ent.Asc(sessionmove.FieldCreatedAt)).All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list terminal moves: %w", err)
 	}
 	out := make([]movespec.MoveRecord, len(rows))
 	for i, r := range rows {

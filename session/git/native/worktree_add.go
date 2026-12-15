@@ -34,7 +34,11 @@ const maxAllocateAdminDirNameRetries = 100
 // atomic at the filesystem level, so two callers racing the same name can never both
 // succeed for the same path (plan.md's Pattern Decisions table).
 func AllocateAdminDirName(repoPath, name string) (string, error) {
-	worktreesDir := filepath.Join(repoPath, ".git", "worktrees")
+	commonDir, err := ResolveCommonDir(repoPath)
+	if err != nil {
+		return "", fmt.Errorf("AllocateAdminDirName: %w", err)
+	}
+	worktreesDir := filepath.Join(commonDir, "worktrees")
 	if err := os.MkdirAll(worktreesDir, 0o777); err != nil {
 		return "", fmt.Errorf("AllocateAdminDirName: failed to create %q: %w", worktreesDir, err)
 	}
@@ -264,5 +268,9 @@ func worktreeAdminDirFor(repoPath, worktreePath string) string {
 	if indexPath, err := ResolveWorktreeIndexPath(worktreePath); err == nil {
 		return filepath.Dir(indexPath)
 	}
-	return filepath.Join(repoPath, ".git", "worktrees", filepath.Base(worktreePath))
+	commonDir, err := ResolveCommonDir(repoPath)
+	if err != nil {
+		commonDir = filepath.Join(repoPath, ".git")
+	}
+	return filepath.Join(commonDir, "worktrees", filepath.Base(worktreePath))
 }

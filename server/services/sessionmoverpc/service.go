@@ -165,7 +165,7 @@ func moveStatusProto(r movespec.MoveRecord) *sessionv1.SessionMoveStatus {
 	return &sessionv1.SessionMoveStatus{
 		MoveId: string(r.ID), SessionUuid: string(r.SessionUUID), Role: string(r.Role), PeerHostId: string(r.PeerHostID),
 		Phase: r.Phase, Terminal: r.Terminal, Epoch: uint64(r.Epoch), LastErrorClass: r.LastErrorClass, LastErrorStep: r.LastErrorStep, LastError: r.LastError,
-		TranscriptMode: string(r.TranscriptMode), CreatedAt: timestamppb.New(r.CreatedAt), UpdatedAt: timestamppb.New(r.UpdatedAt),
+		TranscriptMode: string(r.TranscriptMode), FallbackReason: string(r.FallbackReason), CreatedAt: timestamppb.New(r.CreatedAt), UpdatedAt: timestamppb.New(r.UpdatedAt),
 	}
 }
 

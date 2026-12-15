@@ -7,7 +7,11 @@ traffic ride a tunnel (`peer-bridge`) over the same `work ssh` command, with TLS
 end to end and the pinned leaf key checked as usual.
 
 Status: the command is covered by a fake-transport test and the tunnel by
-in-process tests. It has not run against a real workspace.
+in-process tests. It ran against a real dev workspace in the 2026-12 live runs,
+which moved a session to it and back. `--instance` ran live against a workspace that
+already runs its own stapler-squad: the workspace's default config was untouched and the
+new instance had its own state directory, tmux socket and web port. `--start-env` has
+only fake-transport tests.
 
 ## Run it
 
@@ -26,6 +30,18 @@ stapler-squad there, pass `--peer-port <free port>` so enrolment starts a second
 instance instead of pairing with the live one; enrolment also probes the port and
 stops with an error when something already listens on it (use `--skip-start` only
 when that listener is the instance you mean to enrol).
+
+To enrol next to a stapler-squad that already runs on the workspace, give the new
+one its own identity with `--instance <name>`: every remote command then runs under
+`STAPLER_SQUAD_INSTANCE=<name>`, `STAPLER_SQUAD_TMUX_SOCKET=ssq-<name>` and a
+`PORT` derived from the name (`61000 + CRC32(name) mod 4525`, the repo's manual dev
+port block), so the new instance shares no state directory, tmux server or web port
+with the workspace's own. Add extra environment to the start command only with
+`--start-env KEY=VALUE` (repeatable). The start command appends to
+`~/stapler-squad.log` rather than truncating it.
+
+`peer` commands also take `--via "<command>"`; a leading `~/` in the program is
+expanded locally, and a relative program path (`./tunnel`) is refused.
 
 Steps, in order (each prints an `[enroll]` line):
 

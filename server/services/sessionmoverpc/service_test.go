@@ -173,3 +173,16 @@ func TestSessionMoveRPC_should_ListCancelAndCheck(t *testing.T) {
 	assert.False(t, chk.Msg.Ok)
 	assert.Equal(t, "clone it", chk.Msg.Checks[0].FixHint)
 }
+
+func TestSessionMoveRPC_should_ReportFallbackReason_When_TheMoveRestartsFromTheSummary(t *testing.T) {
+	t.Parallel()
+	h := New()
+	h.Bind(&fakeMoveRPCSvc{enabled: true}, fakeMoveRPCStore{recs: map[movespec.MoveID]movespec.MoveRecord{
+		"m1": {ID: "m1", Phase: "QUIESCING", FallbackReason: movespec.FallbackTranscriptNotLinked},
+	}})
+
+	got, err := h.GetSessionMove(context.Background(), connect.NewRequest(&sessionv1.GetSessionMoveRequest{MoveId: "m1"}))
+
+	require.NoError(t, err)
+	assert.Equal(t, "transcript_not_linked", got.Msg.Status.FallbackReason)
+}

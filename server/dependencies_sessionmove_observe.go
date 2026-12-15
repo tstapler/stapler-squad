@@ -17,6 +17,12 @@ func logMoveStepError(f sessionmove.StepFailure) {
 	log.Warn("session move step failed", "move_id", string(f.MoveID), "side", f.Side, "step", f.Step, "err", f.Err)
 }
 
+// logMoveWarning is the sessionmove.Service OnWarning hook: a non-fatal degradation, such as a
+// move that restarts from the summary, is one warn line.
+func logMoveWarning(w sessionmove.MoveWarning) {
+	log.Warn("session move degraded", "move_id", string(w.MoveID), "reason", w.Code, "detail", w.Detail)
+}
+
 // moveObserver returns the sessionmove.Service Observe hook: one session_move_phase_total
 // increment (side, phase, result) and one info log line per phase change. Labels are bounded
 // (two sides, a fixed phase set, ok/error); ids stay out of metrics.

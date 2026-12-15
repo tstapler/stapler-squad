@@ -165,3 +165,61 @@ func TestLiveMoveQuiescer_should_StopPolling_When_ContextCancelled(t *testing.T)
 		assert.False(t, c.invoked)
 	})
 }
+
+func expectingTranscript(q liveMoveQuiescer, linkedAfter *int) liveMoveQuiescer {
+	q.ExpectsTranscript = func(movespec.SessionUUID) bool { return true }
+	polls := 0
+	q.Transcript = func(movespec.SessionUUID) string {
+		polls++
+		if linkedAfter != nil && polls > *linkedAfter {
+			return "/t.jsonl"
+		}
+		return ""
+	}
+	return q
+}
+
+func TestLiveMoveQuiescer_should_WaitForConversationLink_BeforeStoppingThePane(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p, c := &fakePane{}, &fakeCommitter{res: movegit.CommitResult{Tip: "tip1"}}
+		after := 5
+		start := time.Now()
+		res, err := expectingTranscript(newQuiescer(p, c), &after).Quiesce(context.Background(), "u", false)
+		require.NoError(t, err)
+		assert.Equal(t, "/t.jsonl", res.TranscriptPath)
+		assert.False(t, res.TranscriptNotLinked)
+		assert.Equal(t, "stop", p.calls[0], "the link is awaited, then the pane stops")
+		assert.Less(t, time.Since(start), transcriptLinkTimeout)
+		assert.Positive(t, time.Since(start), "it waited on the injected clock, not spun")
+	})
+}
+
+func TestLiveMoveQuiescer_should_FlagTranscriptNotLinked_When_LinkNeverArrives(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p, c := &fakePane{}, &fakeCommitter{res: movegit.CommitResult{Tip: "tip1"}}
+		start := time.Now()
+		res, err := expectingTranscript(newQuiescer(p, c), nil).Quiesce(context.Background(), "u", false)
+		require.NoError(t, err, "the move proceeds; the fallback is reported, never silent")
+		assert.True(t, res.TranscriptNotLinked)
+		assert.Empty(t, res.TranscriptPath)
+		assert.True(t, res.PaneDeadVerified)
+		assert.GreaterOrEqual(t, time.Since(start), transcriptLinkTimeout)
+	})
+}
+
+func TestLiveMoveQuiescer_should_NotWait_When_ProgramCarriesNoTranscript(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p, c := &fakePane{}, &fakeCommitter{}
+		q := newQuiescer(p, c)
+		q.Transcript = func(movespec.SessionUUID) string { return "" }
+		q.ExpectsTranscript = func(movespec.SessionUUID) bool { return false }
+		start := time.Now()
+		res, err := q.Quiesce(context.Background(), "u", false)
+		require.NoError(t, err)
+		assert.False(t, res.TranscriptNotLinked)
+		assert.Zero(t, time.Since(start))
+	})
+}

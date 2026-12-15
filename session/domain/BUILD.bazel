@@ -79,6 +79,7 @@ go_test(
         "backlog_end_reason_test.go",
         "backlog_test.go",
         "gate_config_test.go",
+        "github_host_alias_test.go",
         "github_host_test.go",
         "guidance_request_source_test.go",
         "headless_roles_test.go",
