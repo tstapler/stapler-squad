@@ -63,7 +63,7 @@ func (g *Git) ReviveWorktree(ctx context.Context, in ReviveInput, oldTip backend
 	if err := g.Backend.CheckoutCommit(ctx, wt, oldTip); err != nil {
 		return fmt.Errorf("movegit: release branch from held worktree: %w", err)
 	}
-	fetch := FetchInput{RepoDir: in.RepoDir, WorktreePath: in.WorktreePath, Branch: in.Branch, MoveID: in.MoveID, Tip: in.Tip}
+	fetch := FetchInput(in)
 	err := g.prepareBranch(ctx, localLoc(in.RepoDir), fetch, backend.RefName("refs/heads/"+in.Branch))
 	if err == nil {
 		err = g.Backend.SwitchBranch(ctx, wt, backend.SwitchRequest{Branch: backend.BranchName(in.Branch)})
