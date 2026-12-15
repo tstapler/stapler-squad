@@ -85,6 +85,7 @@ type fakeSession struct {
 	importedTx map[movespec.SessionUUID]string // transcript content captured at import
 	activateFn func(*movespec.ActivationToken) (string, error)
 	fenceErr   error
+	onQuiesce  func() // runs inside Quiesce, e.g. to cancel the caller's context
 }
 
 func newFakeSession(log *callLog) *fakeSession {
@@ -101,6 +102,9 @@ func (f *fakeSession) Quiesce(_ context.Context, uuid movespec.SessionUUID, inte
 	f.log.add("quiesce %s interrupt=%v", uuid, interrupt)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.onQuiesce != nil {
+		f.onQuiesce()
+	}
 	return f.quiesce, f.quiesceErr
 }
 

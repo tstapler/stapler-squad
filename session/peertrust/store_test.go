@@ -240,6 +240,20 @@ func TestApprovePaired_should_ApproveBothDirections_AndRecordPin(t *testing.T) {
 	assert.Equal(t, "pin1", p.ApprovedPin)
 }
 
+func TestApprovePaired_should_KeepTheApprovedPin_When_TheSenderPresentsNoPin(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	_, err := s.ApprovePaired(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1), TLSPin: "pin1"}, t0)
+	require.NoError(t, err)
+
+	// The CLI half of a pairing has no TLS listener, so the host it pairs to sees an empty pin.
+	p, err := s.ApprovePaired(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1)}, t0)
+
+	require.NoError(t, err)
+	assert.Equal(t, "pin1", p.ApprovedPin)
+	assert.Equal(t, StateApproved, p.State)
+}
+
 func TestApprovePaired_should_Refuse_When_HostAlreadyPinnedToAnotherKey(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
@@ -251,3 +265,30 @@ func TestApprovePaired_should_Refuse_When_HostAlreadyPinnedToAnotherKey(t *testi
 }
 
 var _ hostclaim.TrustGate = (*Gate)(nil)
+
+func TestApprovePaired_should_NotApproveAnObservedPin_When_TheSenderPresentsNoPin(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	_, err := s.Observe(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1), TLSPin: "observed"}, t0)
+	require.NoError(t, err)
+
+	p, err := s.ApprovePaired(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1)}, t0)
+
+	require.NoError(t, err)
+	assert.Empty(t, p.ApprovedPin, "a pairing that vouched for no pin approves none")
+}
+
+func TestApprovePaired_should_KeepTheApprovedPinAndTheMismatchFlag_When_AnObservedPinConflictsAndTheSenderPresentsNone(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	_, err := s.ApprovePaired(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1), TLSPin: "pinA"}, t0)
+	require.NoError(t, err)
+	_, err = s.Observe(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1), TLSPin: "pinB"}, t0)
+	require.NoError(t, err)
+
+	p, err := s.ApprovePaired(ObserveInput{HostID: hostTGT, PublicKey: keyFor(1)}, t0)
+
+	require.NoError(t, err)
+	assert.Equal(t, "pinA", p.ApprovedPin)
+	assert.True(t, p.IdentityChanged, "a pairing that vouched for no pin does not resolve the conflict")
+}
