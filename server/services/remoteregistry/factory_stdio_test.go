@@ -477,3 +477,62 @@ func TestStdioDial_should_ForgetTheTrustedKey_When_TheCommandChangedByAnyRoute(t
 	require.NoError(t, err)
 	assert.False(t, trusted, "a changed command must send the remote back to needs-trust")
 }
+
+func TestStdioProbe_should_ReturnPromptlyWithContextError_When_CtxEndsDuringBannerWait(t *testing.T) {
+	t.Parallel()
+	h := newStdioHarness(t, startStdioSSHD(t, sshdOptions{}), "silent")
+	clock := &stepClock{now: time.Unix(1_000_000, 0)}
+	h.factory.clock = clock
+	tr, err := h.reg.Transport("dev-1")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	type result struct {
+		report remotespec.ProbeReport
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		r, e := tr.(Prober).Probe(ctx, "/")
+		done <- result{r, e}
+	}()
+
+	require.Eventually(t, func() bool { return clock.pending() > 0 }, 10*time.Second, time.Millisecond, "the banner read armed a deadline")
+	cancel() // the fake banner clock never advances, so only ctx can end the wait
+	var res result
+	select {
+	case res = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the probe ignored its context during the banner wait")
+	}
+
+	require.ErrorIs(t, res.err, context.Canceled)
+	banner := stepOf(t, res.report, remotespec.StepSSHBanner)
+	assert.Equal(t, remotespec.OutcomeFail, banner.Outcome)
+	assert.Contains(t, banner.Cause, "cancelled")
+}
+
+func TestStdioProbe_should_ReturnPromptlyWithContextError_When_WrapperHandshakesThenStalls(t *testing.T) {
+	t.Parallel()
+	stalled := make(chan struct{}, 1)
+	h := newStdioHarness(t, startStdioSSHD(t, sshdOptions{StallEntered: stalled}), "relay")
+	h.trustServerKey(t)
+	tr, err := h.reg.Transport("dev-1")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() {
+		_, e := tr.(Prober).Probe(ctx, "/")
+		done <- e
+	}()
+
+	<-stalled // the exit_roundtrip command is now stuck on the server
+	cancel()
+	select {
+	case e := <-done:
+		require.ErrorIs(t, e, context.Canceled)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the probe ignored its context while the wrapper stalled after the handshake")
+	}
+}

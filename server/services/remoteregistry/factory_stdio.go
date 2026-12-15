@@ -225,7 +225,7 @@ func (f *stdioFactory) dialFunc(remote string, argv, env []string, observe *bann
 		if observe == nil {
 			return pc, nil
 		}
-		return observe.check(pc, f.bannerTimeout, f.now)
+		return observe.check(ctx, pc, f.bannerTimeout, f.now)
 	}
 }
 
@@ -278,13 +278,17 @@ type bannerObserver struct {
 	result     *remotespec.ProbeStep
 }
 
-// check waits for the SSH identification string. On success it returns a conn that replays the
-// peeked bytes; otherwise it closes the wrapper and returns a *wrapperError for step ssh_banner.
-func (o *bannerObserver) check(pc *cmdtransport.ProcessConn, timeout time.Duration, now func() time.Time) (net.Conn, error) {
+// check waits for the SSH identification string, giving up at timeout or when ctx ends. On success
+// it returns a conn that replays the peeked bytes; otherwise it closes the wrapper and returns a
+// *wrapperError for step ssh_banner.
+func (o *bannerObserver) check(ctx context.Context, pc *cmdtransport.ProcessConn, timeout time.Duration, now func() time.Time) (net.Conn, error) {
 	o.stderrTail = func() []byte { return pc.Process().StderrTail() }
 	br := bufio.NewReaderSize(pc, 512)
 	_ = pc.SetReadDeadline(now().Add(timeout))
+	// A past deadline wakes the blocked Peek; ctx ending is then told apart from the timeout below.
+	stopWake := context.AfterFunc(ctx, func() { _ = pc.SetReadDeadline(time.Unix(1, 0)) })
 	head, err := br.Peek(len(sshBannerPrefix))
+	stopWake()
 	_ = pc.SetReadDeadline(time.Time{})
 	fail := func(cause string, cerr error) (net.Conn, error) {
 		_ = pc.Close()
@@ -297,6 +301,8 @@ func (o *bannerObserver) check(pc *cmdtransport.ProcessConn, timeout time.Durati
 		return &replayConn{Conn: pc, r: br}, nil
 	case err == nil:
 		return fail("wrapper wrote something other than an SSH banner first", errors.New("not an SSH banner"))
+	case ctx.Err() != nil:
+		return fail("probe was cancelled before an SSH banner arrived", ctx.Err())
 	case isTimeout(err):
 		return fail("wrapper did not respond with an SSH banner in time", err)
 	default:

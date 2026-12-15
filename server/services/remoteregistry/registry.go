@@ -376,7 +376,7 @@ func (r *Registry) Evict(name string) {
 }
 
 // evictKind drains every cached transport of kind with the short shutdown deadline. It is the
-// kill-switch path: once a kind's flag is off, a cached transport must not outlive the next lookup.
+// flag-off path: a cached transport of a disabled kind must not outlive the next lookup.
 func (r *Registry) evictKind(kind remotespec.RemoteKind) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -87,6 +87,8 @@ type stdioSSHD struct {
 type sshdOptions struct {
 	// AcceptKey, when set, requires public-key auth with exactly this key.
 	AcceptKey ssh.PublicKey
+	// StallExec makes every exec session signal StallEntered and then block until the client goes away.
+	StallEntered chan struct{}
 	// DenyStreamlocal refuses direct-streamlocal channels as administratively prohibited.
 	DenyStreamlocal bool
 }
@@ -98,7 +100,14 @@ func startStdioSSHD(t *testing.T, opts sshdOptions) *stdioSSHD {
 	signer, err := ssh.NewSignerFromSigner(priv)
 	require.NoError(t, err)
 	srv := &gliderssh.Server{
-		Handler: shellHandler,
+		Handler: func(s gliderssh.Session) {
+			if opts.StallEntered != nil {
+				opts.StallEntered <- struct{}{}
+				<-s.Context().Done()
+				return
+			}
+			shellHandler(s)
+		},
 		ChannelHandlers: map[string]gliderssh.ChannelHandler{
 			"session": gliderssh.DefaultSessionHandler,
 			"direct-streamlocal@openssh.com": func(_ *gliderssh.Server, _ *ssh.ServerConn, nc ssh.NewChannel, _ gliderssh.Context) {
