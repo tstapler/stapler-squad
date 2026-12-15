@@ -214,6 +214,9 @@ func (s *RemoteService) validateCandidate(rc *config.RemoteConfig) error {
 		}
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	if err := s.registry.Pin(rc); err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	return nil
 }
 

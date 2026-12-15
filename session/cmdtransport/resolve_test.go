@@ -3,7 +3,9 @@ package cmdtransport
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -97,4 +99,88 @@ func TestResolveBinary_should_AcceptRealSystemShell_When_AbsolutePathGiven(t *te
 	got, err := ResolveBinary("/bin/sh")
 	require.NoError(t, err)
 	assert.Equal(t, "/bin/sh", got)
+}
+
+// writeBinary creates an executable file in a fresh owner-only directory and returns both paths.
+func writeBinary(t *testing.T) (dir, bin string) {
+	t.Helper()
+	dir = t.TempDir()
+	bin = filepath.Join(dir, "wrapper")
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700))
+	require.NoError(t, os.Chmod(dir, 0o755))
+	return dir, bin
+}
+
+func realResolver() Resolver { return DefaultResolver }
+
+func TestResolve_should_Reject_When_ParentDirectoryIsGroupOrWorldWritable(t *testing.T) {
+	t.Parallel()
+	for _, perm := range []os.FileMode{0o775, 0o757} {
+		dir, bin := writeBinary(t)
+		require.NoError(t, os.Chmod(dir, perm))
+
+		_, err := realResolver().Resolve(bin)
+
+		require.Error(t, err, "dir mode %o", perm)
+		assert.Contains(t, err.Error(), "directory")
+		assert.Contains(t, err.Error(), "writable")
+	}
+}
+
+func TestResolve_should_Reject_When_OwnerIsNeitherCurrentUserNorRoot(t *testing.T) {
+	t.Parallel()
+	_, bin := writeBinary(t)
+	stranger := func(fs.FileInfo) (uint32, bool) { return 4242, true }
+	r := DefaultResolver
+	r.Owner, r.Uid = stranger, func() int { return 1000 }
+
+	_, err := r.Resolve(bin)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "owned by uid 4242")
+
+	r.Owner = func(fs.FileInfo) (uint32, bool) { return 0, true }
+	_, err = r.Resolve(bin)
+	assert.NoError(t, err, "root-owned is accepted")
+	r.Owner = func(fs.FileInfo) (uint32, bool) { return 1000, true }
+	_, err = r.Resolve(bin)
+	assert.NoError(t, err, "owned by the current user is accepted")
+}
+
+func TestResolve_should_ReturnSymlinkTarget_When_PathIsASafeSymlink(t *testing.T) {
+	t.Parallel()
+	_, bin := writeBinary(t)
+	linkDir := t.TempDir()
+	link := filepath.Join(linkDir, "alias")
+	require.NoError(t, os.Symlink(bin, link))
+	want, err := filepath.EvalSymlinks(bin)
+	require.NoError(t, err)
+
+	got, err := realResolver().Resolve(link)
+
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "the vetted real path is what gets executed")
+}
+
+func TestResolve_should_Reject_When_SymlinkLivesInWritableDirectoryOrTargetsOne(t *testing.T) {
+	t.Parallel()
+	_, bin := writeBinary(t)
+
+	linkDir := t.TempDir()
+	require.NoError(t, os.Symlink(bin, filepath.Join(linkDir, "alias")))
+	require.NoError(t, os.Chmod(linkDir, 0o777))
+	_, err := realResolver().Resolve(filepath.Join(linkDir, "alias"))
+	require.Error(t, err, "whoever can write the link's directory can repoint it")
+
+	badDir, badBin := writeBinary(t)
+	require.NoError(t, os.Chmod(badDir, 0o777))
+	safeLinkDir := t.TempDir()
+	require.NoError(t, os.Symlink(badBin, filepath.Join(safeLinkDir, "alias")))
+	_, err = realResolver().Resolve(filepath.Join(safeLinkDir, "alias"))
+	require.Error(t, err, "the link's real target directory is vetted too")
+}
+
+func TestResolve_should_WrapErrBinaryNotFound_When_PathHasNoSuchFile(t *testing.T) {
+	t.Parallel()
+	_, err := resolverWith("", exec.ErrNotFound, 0o755).Resolve("w")
+	assert.ErrorIs(t, err, ErrBinaryNotFound)
 }

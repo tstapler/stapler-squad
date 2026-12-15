@@ -86,6 +86,26 @@ func (f *stdioFactory) Validate(rc *config.RemoteConfig) error {
 	return nil
 }
 
+// Pin resolves Command[0] to its vetted absolute path (ADR-002 item 4) so the saved config, its
+// host-key binding and every exec name the same file. A wrapper that is not installed yet is left
+// as typed and found, or not, by the wrapper_found step; one that exists but fails vetting is
+// rejected here. A placeholder in argv[0] is left alone.
+func (f *stdioFactory) Pin(rc *config.RemoteConfig) error {
+	if len(rc.Command) == 0 || strings.ContainsAny(rc.Command[0], "{}") {
+		return nil
+	}
+	bin, err := f.resolveBinary(rc.Command[0])
+	switch {
+	case err == nil:
+		rc.Command = append([]string{bin}, rc.Command[1:]...)
+		return nil
+	case errors.Is(err, cmdtransport.ErrBinaryNotFound):
+		return nil
+	default:
+		return err
+	}
+}
+
 func expandArgv(rc *config.RemoteConfig) ([]string, error) {
 	if len(rc.Command) == 0 {
 		return nil, errors.New("command is required")

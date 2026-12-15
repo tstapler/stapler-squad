@@ -193,6 +193,24 @@ func (r *Registry) Validate(rc *config.RemoteConfig) error {
 	return f.Validate(rc)
 }
 
+// Pinner is an optional Factory capability: Pin rewrites rc at save time so it names what will run
+// (the stdio kind resolves Command[0] to the vetted absolute path).
+type Pinner interface {
+	Pin(rc *config.RemoteConfig) error
+}
+
+// Pin runs rc's kind Factory.Pin when the kind has one, after Validate has accepted rc.
+func (r *Registry) Pin(rc *config.RemoteConfig) error {
+	f, _, err := r.factoryFor(KindOf(rc))
+	if err != nil {
+		return err
+	}
+	if p, ok := f.(Pinner); ok {
+		return p.Pin(rc)
+	}
+	return nil
+}
+
 // KindOf is the one place a remote's kind is read; the empty kind is ssh. An unknown stored kind
 // is returned as is so lookups fail with ErrUnknownKind instead of falling back to ssh.
 func KindOf(rc *config.RemoteConfig) remotespec.RemoteKind {

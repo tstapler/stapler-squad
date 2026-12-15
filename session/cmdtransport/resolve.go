@@ -11,21 +11,45 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 
 	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 )
 
+// ErrBinaryNotFound is wrapped by Resolve when argv0 names no file on PATH, as opposed to a file
+// that exists but fails vetting.
+var ErrBinaryNotFound = errors.New("command binary not found")
+
 // Resolver looks up and stats binaries; tests inject fakes so no real PATH is mutated.
+// The optional fields default to "skip that check" when nil, so a fake needs only the first two.
 type Resolver struct {
 	LookPath func(file string) (string, error)
 	Stat     func(name string) (fs.FileInfo, error)
+	// EvalSymlinks resolves every symlink in a path; the resolved target is what gets vetted and exec'd.
+	EvalSymlinks func(path string) (string, error)
+	// Owner reports the uid owning info; ok is false where the platform has no uid.
+	Owner func(info fs.FileInfo) (uid uint32, ok bool)
+	// Uid is the uid allowed to own the binary and its directory besides root.
+	Uid func() int
 }
 
 // DefaultResolver uses the real PATH and filesystem.
-var DefaultResolver = Resolver{LookPath: exec.LookPath, Stat: os.Stat}
+var DefaultResolver = Resolver{
+	LookPath: exec.LookPath, Stat: os.Stat, EvalSymlinks: filepath.EvalSymlinks,
+	Owner: unixOwner, Uid: os.Geteuid,
+}
 
-// ResolveBinary resolves argv0 to an absolute path using the real PATH and
-// verifies it is a regular, executable file that is not group/other writable.
+func unixOwner(info fs.FileInfo) (uint32, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return st.Uid, true
+}
+
+// ResolveBinary resolves argv0 to an absolute, symlink-free path using the real PATH and verifies
+// the file is regular, executable, owned by the current user or root and not group/other
+// writable, and that its directory is not group/other writable.
 func ResolveBinary(argv0 string) (string, error) { return DefaultResolver.Resolve(argv0) }
 
 // Resolve is ResolveBinary with injected lookup and stat. A relative result
@@ -41,12 +65,24 @@ func (r Resolver) Resolve(argv0 string) (string, error) {
 			if errors.Is(err, exec.ErrDot) {
 				return "", fmt.Errorf("command binary %q resolves relative to the working directory; use an absolute path", argv0)
 			}
-			return "", fmt.Errorf("command binary %q not found: %w", argv0, err)
+			return "", fmt.Errorf("command binary %q not found: %w: %w", argv0, ErrBinaryNotFound, err)
 		}
 		path = found
 	}
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("command binary %q resolved to relative path %q; use an absolute path", argv0, path)
+	}
+	// A symlink can be repointed by whoever owns its directory, so vet the link's directory too,
+	// then the real file and its directory.
+	if err := r.vetDir(filepath.Dir(path)); err != nil {
+		return "", err
+	}
+	if r.EvalSymlinks != nil {
+		real, err := r.EvalSymlinks(path)
+		if err != nil {
+			return "", fmt.Errorf("command binary %q: %w", path, err)
+		}
+		path = real
 	}
 	info, err := r.Stat(path)
 	if err != nil {
@@ -61,7 +97,38 @@ func (r Resolver) Resolve(argv0 string) (string, error) {
 	case mode.Perm()&0o022 != 0:
 		return "", fmt.Errorf("command binary %q is group- or other-writable", path)
 	}
+	if err := r.vetOwner(path, info); err != nil {
+		return "", err
+	}
+	if err := r.vetDir(filepath.Dir(path)); err != nil {
+		return "", err
+	}
 	return path, nil
+}
+
+// vetOwner requires info to be owned by root or the current user.
+func (r Resolver) vetOwner(path string, info fs.FileInfo) error {
+	if r.Owner == nil || r.Uid == nil {
+		return nil
+	}
+	uid, ok := r.Owner(info)
+	if !ok || uid == 0 || uid == uint32(r.Uid()) {
+		return nil
+	}
+	return fmt.Errorf("%q is owned by uid %d, not by you or root", path, uid)
+}
+
+// vetDir requires dir to be owned by root or the current user and not group/other writable (a
+// sticky directory such as /tmp still counts as writable: it would let a peer plant a sibling).
+func (r Resolver) vetDir(dir string) error {
+	info, err := r.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("command binary directory %q: %w", dir, err)
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("command binary directory %q is group- or other-writable", dir)
+	}
+	return r.vetOwner(dir, info)
 }
 
 // EnvOptions selects the extra variables an allow-listed child environment carries.

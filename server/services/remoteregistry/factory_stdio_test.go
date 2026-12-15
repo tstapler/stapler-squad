@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/session/cmdtransport"
 	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
@@ -557,4 +559,37 @@ func TestRegistry_should_EndWrapperThatIgnoresStdinEOF_When_CloseAllRuns(t *test
 	require.ErrorIs(t, syscall.Kill(pid, 0), syscall.ESRCH, "CloseAll returns only after the wrapper process group is reaped")
 	_, pooled := h.pool.Peek("dev-1")
 	require.False(t, pooled)
+}
+
+func TestStdioFactory_should_PinCommandToVettedAbsolutePath_When_Saved(t *testing.T) {
+	t.Parallel()
+	f := newStdioFactory(BuiltinDeps{}, nil)
+	f.resolveBinary = func(argv0 string) (string, error) {
+		switch argv0 {
+		case "wrapper":
+			return "/opt/real/wrapper", nil
+		case "missing":
+			return "", fmt.Errorf("not installed: %w", cmdtransport.ErrBinaryNotFound)
+		}
+		return "", errors.New("command binary is group- or other-writable")
+	}
+	pin := func(argv ...string) ([]string, error) {
+		rc := &config.RemoteConfig{Name: "r", Kind: "stdio", Command: argv}
+		return rc.Command, f.Pin(rc)
+	}
+
+	got, err := pin("wrapper", "ssh", "--stdio", "{target}")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/opt/real/wrapper", "ssh", "--stdio", "{target}"}, got)
+
+	got, err = pin("missing", "x")
+	require.NoError(t, err, "a wrapper that is not installed yet still saves")
+	assert.Equal(t, []string{"missing", "x"}, got)
+
+	_, err = pin("unsafe")
+	require.Error(t, err, "a binary that exists but fails vetting is refused at save")
+
+	got, err = pin("{target}", "x")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"{target}", "x"}, got, "a placeholder is left for expansion")
 }
