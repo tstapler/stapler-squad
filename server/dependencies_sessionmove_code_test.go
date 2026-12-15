@@ -81,10 +81,10 @@ func TestLiveMoveCode_should_ReturnNoPath_When_FetchFails(t *testing.T) {
 	assert.Empty(t, wt)
 }
 
-func TestLiveMoveCode_should_NoopCleanup_When_MoveUnknown(t *testing.T) {
+func TestLiveMoveCode_should_FailCleanup_When_MoveDirUnknown_So_NoLeakIsRecordedAsCleaned(t *testing.T) {
 	t.Parallel()
 	c, ops := newCodeFixture()
-	require.NoError(t, c.CleanupRef(context.Background(), "other"))
+	require.ErrorIs(t, c.CleanupRef(context.Background(), "other"), errMoveDirUnknown)
 	assert.Empty(t, ops.cleaned)
 	require.NoError(t, c.CleanupRef(context.Background(), "known"))
 	assert.Equal(t, []string{"/src/wt"}, ops.cleaned)

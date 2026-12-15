@@ -105,3 +105,33 @@ func TestReconcile_should_NotTouchTargetRowsOrLiveMoves_WhenSweepingRefs(t *test
 	assert.Empty(t, fs)
 	assert.Zero(t, b.log.count("cleanup-ref"), "the target published no ref")
 }
+
+func TestAbort_should_NotCallCodeCleanup_When_TheMoveNeverQuiesced(t *testing.T) {
+	t.Parallel()
+	a, b := movePair(t, nil)
+	b.session.checks = []Check{{ID: "claude_authenticated", Status: CheckFail, Blocking: true}}
+
+	id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
+
+	require.ErrorIs(t, err, ErrPreflightFailed)
+	assert.Zero(t, a.log.count("cleanup-ref"), "nothing was published")
+	_, done, gerr := a.store.GetStep(context.Background(), id, stepRefCleaned)
+	require.NoError(t, gerr)
+	assert.True(t, done, "recorded, so the reconciler never retries it")
+}
+
+func TestReconcile_should_KeepRetrying_When_CleanupFailsBecauseTheDirIsUnknown(t *testing.T) {
+	t.Parallel()
+	a, b := movePair(t, nil)
+	a.code.setCleanupErr(errors.New("move dir unknown"))
+	id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
+	require.NoError(t, err)
+
+	for range 2 {
+		fs, rerr := reconcilerFor(a).Run(context.Background())
+		require.NoError(t, rerr)
+		assert.Equal(t, []string{FindingFault}, kinds(fs))
+	}
+	_, done, _ := a.store.GetStep(context.Background(), id, stepRefCleaned)
+	assert.False(t, done)
+}

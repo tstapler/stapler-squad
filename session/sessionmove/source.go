@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
@@ -490,16 +491,29 @@ func (s *Service) cleanup(ctx context.Context, id movespec.MoveID) {
 	_ = os.Remove(s.bundlePath(id))
 }
 
+// refCleanupTimeout bounds one remote ref delete so a stalled remote cannot hang a move or the reconciler.
+const refCleanupTimeout = 30 * time.Second
+
 // cleanupRef deletes the move ref once and records that it did. It runs on a context that
 // outlives the caller's: an aborted move's context is often the one that was cancelled.
 func (s *Service) cleanupRef(ctx context.Context, id movespec.MoveID) error {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refCleanupTimeout)
+	defer cancel()
 	if _, found, err := s.Store.GetStep(ctx, id, stepRefCleaned); err != nil || found {
 		return err
 	}
-	if err := s.Code.CleanupRef(ctx, id); err != nil {
-		return fmt.Errorf("delete move ref: %w", err)
+	// The ref is published only after quiesce; a move that never quiesced has nothing to delete.
+	if _, quiesced, err := s.Store.GetStep(ctx, id, stepQuiesce); err != nil {
+		return err
+	} else if quiesced {
+		if err := s.Code.CleanupRef(ctx, id); err != nil {
+			return fmt.Errorf("delete move ref: %w", err)
+		}
 	}
+	return s.recordRefCleaned(ctx, id)
+}
+
+func (s *Service) recordRefCleaned(ctx context.Context, id movespec.MoveID) error {
 	_, _, err := s.Store.RecordStepWith(ctx, movespec.StepRecord{
 		MoveID: id, Step: stepRefCleaned, RequestSHA256: stepKey(id, stepRefCleaned), Status: 200,
 	}, nil)

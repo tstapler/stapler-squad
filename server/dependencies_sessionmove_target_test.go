@@ -180,7 +180,9 @@ type holdingHost struct {
 	archived bool
 }
 
-func (h holdingHost) Holds(movespec.SessionUUID) (string, bool, bool) { return h.title, h.archived, true }
+func (h holdingHost) Holds(movespec.SessionUUID) (string, bool, bool) {
+	return h.title, h.archived, true
+}
 
 func checksByID(checks []sessionmove.Check) map[string]sessionmove.Check {
 	out := map[string]sessionmove.Check{}
