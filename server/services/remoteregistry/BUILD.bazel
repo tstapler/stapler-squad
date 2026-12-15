@@ -58,6 +58,7 @@ go_test(
         "//executor/safeexec",
         "//log",
         "//server/services/internal/svctest",
+        "//session/cmdtransport",
         "//session/domain/remotespec",
         "//session/sshremote",
         "//session/sshtransport",
