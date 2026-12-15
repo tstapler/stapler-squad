@@ -23,6 +23,9 @@ import (
 const (
 	stepQuiesce = "quiesce"
 	stepBundle  = "bundle"
+	// stepRefCleaned marks a move whose ref is deleted from the remote; it is what the
+	// reconciler checks before retrying a cleanup.
+	stepRefCleaned = "ref_cleaned"
 )
 
 // StartOptions are the operator's choices for one move.
@@ -440,10 +443,29 @@ func (s *Service) stepConfirm(ctx context.Context, rec movespec.MoveRecord) erro
 	return nil
 }
 
-// cleanup removes the move ref and the staged bundle; failures never block a state change.
+// cleanup removes the move ref and the staged bundle; failures never block a state change. A
+// failed ref delete is reported and left for the reconciler to retry.
 func (s *Service) cleanup(ctx context.Context, id movespec.MoveID) {
-	_ = s.Code.CleanupRef(ctx, id)
+	if err := s.cleanupRef(ctx, id); err != nil && s.OnStepError != nil {
+		s.OnStepError(StepFailure{MoveID: id, Side: "source", Step: stepRefCleaned, Err: err})
+	}
 	_ = os.Remove(s.bundlePath(id))
+}
+
+// cleanupRef deletes the move ref once and records that it did. It runs on a context that
+// outlives the caller's: an aborted move's context is often the one that was cancelled.
+func (s *Service) cleanupRef(ctx context.Context, id movespec.MoveID) error {
+	ctx = context.WithoutCancel(ctx)
+	if _, found, err := s.Store.GetStep(ctx, id, stepRefCleaned); err != nil || found {
+		return err
+	}
+	if err := s.Code.CleanupRef(ctx, id); err != nil {
+		return fmt.Errorf("delete move ref: %w", err)
+	}
+	_, _, err := s.Store.RecordStepWith(ctx, movespec.StepRecord{
+		MoveID: id, Step: stepRefCleaned, RequestSHA256: stepKey(id, stepRefCleaned), Status: 200,
+	}, nil)
+	return err
 }
 
 // abortPreCommit gives up a move that has not reached the commit point: tell the target, move

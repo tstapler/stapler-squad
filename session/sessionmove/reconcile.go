@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
@@ -15,7 +16,11 @@ const (
 	FindingOrphanSwept = "orphan_import_swept"
 	FindingMoveOverdue = "move_overdue"
 	FindingFault       = "reconcile_fault"
+	FindingRefCleaned  = "move_ref_cleaned"
 )
+
+// RefCleanupWindow bounds how long after a move ends the reconciler keeps retrying its ref delete.
+const RefCleanupWindow = 7 * 24 * time.Hour
 
 // Finding is one thing the reconciler did or saw. It carries ids only, never content.
 type Finding struct {
@@ -78,7 +83,31 @@ func (r Reconciler) Run(ctx context.Context) ([]Finding, error) {
 		}
 		out = append(out, r.sweep(ctx, uuid)...)
 	}
-	return out, nil
+	return append(out, r.retryRefCleanup(ctx)...), nil
+}
+
+// retryRefCleanup deletes the remote ref of every recently ended source move whose cleanup did
+// not complete, whatever phase the move ended in (finalized, aborted, rolled back, taken over).
+func (r Reconciler) retryRefCleanup(ctx context.Context) []Finding {
+	ended, err := r.Svc.Store.ListTerminalMoves(ctx, movespec.RoleSource, r.Svc.now().Add(-RefCleanupWindow))
+	if err != nil {
+		return []Finding{{Kind: FindingFault, Detail: "list ended moves: " + err.Error()}}
+	}
+	var out []Finding
+	for _, m := range ended {
+		if _, done, err := r.Svc.Store.GetStep(ctx, m.ID, stepRefCleaned); err != nil {
+			out = append(out, Finding{Kind: FindingFault, Session: m.SessionUUID, MoveID: m.ID, Detail: "read ref cleanup: " + err.Error()})
+			continue
+		} else if done {
+			continue
+		}
+		if err := r.Svc.cleanupRef(ctx, m.ID); err != nil {
+			out = append(out, Finding{Kind: FindingFault, Session: m.SessionUUID, MoveID: m.ID, Detail: "ref cleanup: " + err.Error()})
+			continue
+		}
+		out = append(out, Finding{Kind: FindingRefCleaned, Session: m.SessionUUID, MoveID: m.ID, Detail: m.Phase})
+	}
+	return out
 }
 
 // selfFence archives a live session whose durable ownership says another host runs it. A

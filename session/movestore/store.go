@@ -153,6 +153,22 @@ func (m *Moves) ListNonTerminalMoves(ctx context.Context) ([]movespec.MoveRecord
 	return out, nil
 }
 
+// ListTerminalMoves returns the terminal moves of role last updated at or after since, oldest
+// first; the reconciler retries ref cleanup for them.
+func (m *Moves) ListTerminalMoves(ctx context.Context, role movespec.MoveRole, since time.Time) ([]movespec.MoveRecord, error) {
+	rows, err := m.client.SessionMove.Query().
+		Where(sessionmove.Terminal(true), sessionmove.Role(string(role)), sessionmove.UpdatedAtGTE(since.UTC())).
+		Order(ent.Asc(sessionmove.FieldCreatedAt)).All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list terminal moves: %w", err)
+	}
+	out := make([]movespec.MoveRecord, len(rows))
+	for i, r := range rows {
+		out[i] = moveToRecord(r)
+	}
+	return out, nil
+}
+
 // GetOwnership returns the fence row or an error wrapping domain.ErrNotFound.
 func (m *Moves) GetOwnership(ctx context.Context, sessionUUID string) (movespec.OwnershipRecord, error) {
 	row, err := m.client.SessionOwnership.Get(ctx, sessionUUID)

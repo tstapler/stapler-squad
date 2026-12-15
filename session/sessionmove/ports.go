@@ -23,6 +23,7 @@ type Store interface {
 	AdvanceMove(ctx context.Context, id movespec.MoveID, from, to string) (movespec.MoveRecord, error)
 	RecordMoveError(ctx context.Context, id movespec.MoveID, class, step, message string) error
 	ListNonTerminalMoves(ctx context.Context) ([]movespec.MoveRecord, error)
+	ListTerminalMoves(ctx context.Context, role movespec.MoveRole, since time.Time) ([]movespec.MoveRecord, error)
 	GetOwnership(ctx context.Context, sessionUUID string) (movespec.OwnershipRecord, error)
 	PutOwnership(ctx context.Context, rec movespec.OwnershipRecord) error
 	CommitFence(ctx context.Context, in movestore.FenceInput) (movespec.OwnershipRecord, error)
