@@ -98,7 +98,9 @@ func TestResolveBinary_should_AcceptRealSystemShell_When_AbsolutePathGiven(t *te
 	t.Parallel()
 	got, err := ResolveBinary("/bin/sh")
 	require.NoError(t, err)
-	assert.Equal(t, "/bin/sh", got)
+	want, err := filepath.EvalSymlinks("/bin/sh") // /bin/sh is a symlink to dash on Debian-family runners
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }
 
 // writeBinary creates an executable file in a fresh owner-only directory and returns both paths.
