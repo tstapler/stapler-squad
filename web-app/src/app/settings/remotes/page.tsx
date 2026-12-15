@@ -12,7 +12,7 @@ import { useRemotesService, type RemoteConfigInfo } from "@/lib/hooks/useRemotes
 import { PageViewTracker } from "@/components/analytics/PageViewTracker";
 import { AddRemoteForm } from "@/components/settings/AddRemoteForm";
 import { HostKeyTrustDialog } from "@/components/settings/HostKeyTrustDialog";
-import type { RowStatus } from "@/components/settings/remoteRowStatus";
+import { failureMessage, omitKey, type RowStatus } from "@/components/settings/remoteRowStatus";
 import { RemoteRow, isCommandRemote } from "./RemoteRow";
 import { canUseCommandRemotes, useCommandRemoteGate } from "@/lib/hooks/useCommandRemoteGate";
 import * as styles from "./RemotesPage.css";
@@ -87,14 +87,13 @@ export default function RemotesPage() {
       try {
         const result = await testRemoteConnectionSaved(name);
         if (remotes.some((r) => r.name === name && isCommandRemote(r))) {
-          const failed = result.report?.steps.find((step) => step.outcome === "fail");
           setRowStatus((prev) => ({
             ...prev,
             [name]: result.success
               ? { state: "connected" }
               : result.hostKeyUnknown
                 ? { state: "needs-trust", fingerprint: result.fingerprint }
-                : { state: "failed", message: result.errorMessage || (failed ? `${failed.id}: ${failed.cause}` : "Connection failed.") },
+                : { state: "failed", message: failureMessage(result) },
           }));
         } else if (result.success) {
           setTestStatus((prev) => ({ ...prev, [name]: "Connected" }));
@@ -142,6 +141,9 @@ export default function RemotesPage() {
       try {
         await deleteRemote(name);
         setRemotes((prev) => prev.filter((r) => r.name !== name));
+        // A same-named remote added later must not inherit the deleted one's status.
+        setRowStatus((prev) => omitKey(prev, name));
+        setTestStatus((prev) => omitKey(prev, name));
         setConfirmDeleteName(null);
       } catch (err) {
         setLoadError(errorMessage(err));
