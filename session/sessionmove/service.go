@@ -41,6 +41,16 @@ type Service struct {
 	// OnStepError, when set, is told every step failure that stops a move (source Drive) or
 	// fails a peer endpoint (target); the composition root logs it.
 	OnStepError func(StepFailure)
+	// OnWarning, when set, is told every non-fatal degradation of a move (for example a session
+	// that will restart from the summary); the composition root logs it.
+	OnWarning func(MoveWarning)
+}
+
+// MoveWarning is one non-fatal finding on a move. Code is a stable label such as a FallbackReason.
+type MoveWarning struct {
+	MoveID movespec.MoveID
+	Code   string
+	Detail string
 }
 
 // StepFailure is one failed move step. MoveID is empty on the target side, where Step is the

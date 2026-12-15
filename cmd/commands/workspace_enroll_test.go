@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -180,6 +182,155 @@ func TestEnroll_should_NotProbe_When_SkipStartIsSet(t *testing.T) {
 	for _, c := range r.calls {
 		if strings.Contains(strings.Join(c, " "), "/dev/tcp") {
 			t.Fatalf("an already-running instance is expected with --skip-start, probed %v", c)
+		}
+	}
+}
+
+func TestEnroll_should_PutInstanceEnvOnEveryRemoteCommand_When_InstanceIsSet(t *testing.T) {
+	t.Parallel()
+	r := &fakeRunner{outputs: map[string]string{"pair-offer": "Pairing code: ABCD-1234\n"}}
+	var paired string
+	e := newTestEnroller(r, &paired, map[string]bool{})
+	e.Instance = "claude-ws"
+
+	if err := e.Enroll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	want := instanceEnv("claude-ws")
+	if len(want) != 3 {
+		t.Fatalf("instanceEnv = %v, want instance, tmux socket and PORT", want)
+	}
+	for i, c := range r.calls {
+		if c[0] != "env" {
+			t.Fatalf("call %d = %v, want it wrapped in env", i, c)
+		}
+		for j, kv := range want {
+			if c[1+j] != kv {
+				t.Fatalf("call %d env[%d] = %q, want %q (%v)", i, j, c[1+j], kv, c)
+			}
+		}
+	}
+	if r.stdins[0] != "BINARY-BYTES" {
+		t.Fatalf("binary still streams on stdin through the env wrapper: %v", r.stdins)
+	}
+}
+
+func TestInstanceEnv_should_DeriveValidDeterministicSocketAndPort(t *testing.T) {
+	t.Parallel()
+	got := instanceEnv("claude-ws")
+	if got[0] != "STAPLER_SQUAD_INSTANCE=claude-ws" || got[1] != "STAPLER_SQUAD_TMUX_SOCKET=ssq-claude-ws" {
+		t.Fatalf("instanceEnv = %v", got)
+	}
+	port, ok := strings.CutPrefix(got[2], "PORT=")
+	if !ok {
+		t.Fatalf("no PORT in %v", got)
+	}
+	n := 0
+	for _, ch := range port {
+		n = n*10 + int(ch-'0')
+	}
+	if n < 61000 || n >= 61000+4525 {
+		t.Fatalf("derived PORT %d outside the manual dev block", n)
+	}
+	if again := instanceEnv("claude-ws"); strings.Join(again, " ") != strings.Join(got, " ") {
+		t.Fatalf("not deterministic: %v vs %v", again, got)
+	}
+	if other := instanceEnv("other"); other[2] == got[2] {
+		t.Fatalf("two instances share PORT %s", got[2])
+	}
+}
+
+func TestValidateInstanceName_should_RejectNamesTheTmuxSocketCannotCarry(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{"", "-x", "a b", "a/b", strings.Repeat("a", 61)} {
+		if err := validateInstanceName(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	for _, ok := range []string{"ws", "claude-ws", "a.b_c", strings.Repeat("a", 60)} {
+		if err := validateInstanceName(ok); err != nil {
+			t.Errorf("%q rejected: %v", ok, err)
+		}
+	}
+}
+
+func TestEnroll_should_PutStartEnvOnlyOnTheStartCommand(t *testing.T) {
+	t.Parallel()
+	r := &fakeRunner{outputs: map[string]string{"pair-offer": "Pairing code: ABCD-1234\n"}}
+	var paired string
+	e := newTestEnroller(r, &paired, map[string]bool{})
+	e.StartEnv = []string{"FOO=bar", "GH_HOST=github.example.com"}
+
+	if err := e.Enroll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range r.calls {
+		joined := strings.Join(c, " ")
+		hasStartEnv := strings.Contains(joined, "FOO=bar") && strings.Contains(joined, "GH_HOST=github.example.com")
+		isStart := strings.Contains(joined, "start-it")
+		if hasStartEnv != isStart {
+			t.Fatalf("start env on %v: hasStartEnv=%v isStart=%v", c, hasStartEnv, isStart)
+		}
+	}
+}
+
+func TestParseStartEnv_should_RejectMalformedAssignments(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{"NOEQUALS", "=v", "1A=b", "A-B=c", "A B=c"} {
+		if _, err := parseStartEnv([]string{bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	got, err := parseStartEnv([]string{"A=b", "EMPTY=", "URL=http://x?a=b"})
+	if err != nil || len(got) != 3 || got[2] != "URL=http://x?a=b" {
+		t.Fatalf("parseStartEnv = %v, %v", got, err)
+	}
+}
+
+func TestDefaultStartCmd_should_AppendToTheLogInsteadOfTruncatingIt(t *testing.T) {
+	t.Parallel()
+	got := defaultStartCmd(8444)
+	if !strings.Contains(got, ">>~/stapler-squad.log") || strings.Contains(got, " >~/stapler-squad.log") {
+		t.Fatalf("start cmd must append: %q", got)
+	}
+}
+
+func TestEnrollCmd_should_HaveInstanceAndStartEnvFlags(t *testing.T) {
+	t.Parallel()
+	cmd := newWorkspaceEnrollCmd(&peerEnv{})
+	for _, name := range []string{"instance", "start-env"} {
+		if cmd.Flags().Lookup(name) == nil {
+			t.Fatalf("enroll has no --%s flag", name)
+		}
+	}
+}
+
+func TestResolveViaArgv_should_ExpandTildeAndRejectRelativePaths(t *testing.T) {
+	t.Parallel()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home dir")
+	}
+	got, err := resolveViaArgv("~/bin/tunnel ws --")
+	if err != nil || got[0] != filepath.Join(home, "bin/tunnel") || got[1] != "ws" {
+		t.Fatalf("tilde: %v, %v", got, err)
+	}
+	if got, err = resolveViaArgv("work ssh ws -- ~/.local/bin/x peer-bridge"); err != nil || got[0] != "work" || got[4] != "~/.local/bin/x" {
+		t.Fatalf("a bare command and remote ~ arguments are untouched: %v, %v", got, err)
+	}
+	if got, err = resolveViaArgv("/usr/local/bin/tunnel a"); err != nil || got[0] != "/usr/local/bin/tunnel" {
+		t.Fatalf("absolute: %v, %v", got, err)
+	}
+	for _, bad := range []string{"./tunnel ws", "bin/tunnel ws", "../tunnel", "   "} {
+		_, err := resolveViaArgv(bad)
+		if err == nil {
+			t.Errorf("%q accepted", bad)
+			continue
+		}
+		if !strings.Contains(err.Error(), "--via") {
+			t.Errorf("%q: error %q does not name the flag", bad, err)
 		}
 	}
 }

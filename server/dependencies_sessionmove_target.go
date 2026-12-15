@@ -23,6 +23,12 @@ type moveTargetHost interface {
 	RepoKnown(req sessionmove.PrepareRequest) bool
 }
 
+// moveHolder is optionally implemented by the host to say what holds a session id, so a refusal
+// can name the stale copy instead of only saying one exists.
+type moveHolder interface {
+	Holds(uuid movespec.SessionUUID) (title string, archived, found bool)
+}
+
 // moveTranscriptPlacer puts a bundle transcript where the program resumes it from.
 type moveTranscriptPlacer interface {
 	Place(ctx context.Context, in sessionmove.ImportedSession) error
@@ -39,7 +45,7 @@ var errMoveTokenRequired = errors.New("sessionmove: activation requires a verifi
 func (t liveMoveTarget) PreflightTarget(_ context.Context, req sessionmove.PrepareRequest) []sessionmove.Check {
 	absent := sessionmove.Check{ID: "session_absent", Status: sessionmove.CheckPass, Blocking: true}
 	if t.Host.Exists(req.SessionUUID) {
-		absent.Status, absent.FixHint = sessionmove.CheckFail, "a session with this id already exists on the target"
+		absent.Status, absent.FixHint = sessionmove.CheckFail, t.absentHint(req.SessionUUID)
 	}
 	repo := sessionmove.Check{ID: "repo_known", Status: sessionmove.CheckPass, Blocking: true}
 	identity := sessionmove.Check{ID: sessionmove.CheckRepoIdentityPresent, Status: sessionmove.CheckPass, Blocking: true}
@@ -50,9 +56,26 @@ func (t liveMoveTarget) PreflightTarget(_ context.Context, req sessionmove.Prepa
 		repo.Status = sessionmove.CheckFail
 		repo.FixHint = "unknown until the repository identity is available"
 	case !t.Host.RepoKnown(req):
-		repo.Status, repo.FixHint = sessionmove.CheckFail, "clone "+req.RepoOwner+"/"+req.RepoName+" on the target first"
+		repo.Status = sessionmove.CheckFail
+		repo.FixHint = "the target knows " + req.RepoOwner + "/" + req.RepoName + " only through a session that already works in it: " +
+			"clone it on the target and create (or keep) a session there, paused is enough, then check again"
 	}
 	return []sessionmove.Check{absent, repo, identity}
+}
+
+// absentHint explains a session_absent failure. Returning a session to a host that kept the
+// archived copy from an earlier move is not supported yet (ADR-003, Story 8.13), so the hint says
+// how to clear it.
+func (t liveMoveTarget) absentHint(uuid movespec.SessionUUID) string {
+	if h, ok := t.Host.(moveHolder); ok {
+		if title, archived, found := h.Holds(uuid); found && archived {
+			return fmt.Sprintf("this host still holds the archived copy %q left by an earlier move of this session; "+
+				"delete it, then move again", title)
+		} else if found {
+			return fmt.Sprintf("a live session %q with this id already exists on the target", title)
+		}
+	}
+	return "a session with this id already exists on the target"
 }
 
 func (t liveMoveTarget) CreateImported(ctx context.Context, in sessionmove.ImportedSession) (movespec.TranscriptMode, error) {

@@ -22,7 +22,9 @@ type Store interface {
 	GetMove(ctx context.Context, id movespec.MoveID) (movespec.MoveRecord, error)
 	AdvanceMove(ctx context.Context, id movespec.MoveID, from, to string) (movespec.MoveRecord, error)
 	RecordMoveError(ctx context.Context, id movespec.MoveID, class, step, message string) error
+	RecordMoveFallback(ctx context.Context, id movespec.MoveID, reason movespec.FallbackReason) error
 	ListNonTerminalMoves(ctx context.Context) ([]movespec.MoveRecord, error)
+	ListTerminalMoves(ctx context.Context, role movespec.MoveRole, since time.Time) ([]movespec.MoveRecord, error)
 	GetOwnership(ctx context.Context, sessionUUID string) (movespec.OwnershipRecord, error)
 	PutOwnership(ctx context.Context, rec movespec.OwnershipRecord) error
 	CommitFence(ctx context.Context, in movestore.FenceInput) (movespec.OwnershipRecord, error)
@@ -45,6 +47,9 @@ type QuiesceResult struct {
 	TipSHA           string
 	TranscriptPath   string // empty when the session has no transcript
 	PaneDeadVerified bool
+	// TranscriptNotLinked is set when the program carries a transcript but none was linked in time,
+	// so the target will restart from the handoff summary.
+	TranscriptNotLinked bool
 }
 
 // ImportedSession is what the target builds from a verified bundle. The adapter places

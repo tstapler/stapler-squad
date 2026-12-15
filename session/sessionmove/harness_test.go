@@ -188,6 +188,15 @@ type fakeCode struct {
 	root     string
 	fetchErr error
 	pubErr   error
+
+	cleanMu    sync.Mutex
+	cleanupErr error
+}
+
+func (c *fakeCode) setCleanupErr(err error) {
+	c.cleanMu.Lock()
+	defer c.cleanMu.Unlock()
+	c.cleanupErr = err
 }
 
 func (c *fakeCode) PublishRef(_ context.Context, id movespec.MoveID, _ movespec.SessionUUID, tip string) error {
@@ -221,6 +230,12 @@ func (c *fakeCode) FetchIntoWorktree(_ context.Context, req FetchRequest) (strin
 
 func (c *fakeCode) CleanupRef(_ context.Context, id movespec.MoveID) error {
 	c.log.add("cleanup-ref %s", id)
+	c.cleanMu.Lock()
+	err := c.cleanupErr
+	c.cleanMu.Unlock()
+	if err != nil {
+		return err
+	}
 	c.remote.mu.Lock()
 	defer c.remote.mu.Unlock()
 	delete(c.remote.refs, id)
@@ -353,4 +368,11 @@ func mustOwnership(t *testing.T, h *host) movespec.OwnershipRecord {
 	own, err := h.store.GetOwnership(context.Background(), testUUID)
 	require.NoError(t, err)
 	return own
+}
+
+func (r *sharedRemote) has(id movespec.MoveID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.refs[id]
+	return ok
 }

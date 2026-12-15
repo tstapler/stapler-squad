@@ -184,7 +184,11 @@ func newPeerCmd(env *peerEnv) *cobra.Command {
 	cmd.PersistentFlags().StringVar(&via, "via", "", "Reach the peer through this command's stdio (for example \"work ssh WS -- stapler-squad peer-bridge\")")
 	cmd.PersistentPreRunE = func(*cobra.Command, []string) error {
 		if via != "" {
-			env.useVia(strings.Fields(via))
+			argv, err := resolveViaArgv(via)
+			if err != nil {
+				return err
+			}
+			env.useVia(argv)
 		}
 		return nil
 	}

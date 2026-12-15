@@ -58,11 +58,12 @@ func (c liveMoveCode) FetchIntoWorktree(ctx context.Context, req sessionmove.Fet
 	return wt, nil
 }
 
-// CleanupRef is idempotent: an unknown directory means nothing was published from this host.
+// CleanupRef is idempotent. An unknown directory is an error, not a no-op: the engine only asks
+// once the move got far enough to publish, and reporting success would record a leaked ref as cleaned.
 func (c liveMoveCode) CleanupRef(ctx context.Context, id movespec.MoveID) error {
 	dir, ok := c.MoveDir(ctx, id)
 	if !ok {
-		return nil
+		return fmt.Errorf("%w: move %s", errMoveDirUnknown, id)
 	}
 	return c.Ops.CleanupRef(ctx, dir, id)
 }

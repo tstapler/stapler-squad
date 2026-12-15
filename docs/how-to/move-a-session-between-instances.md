@@ -2,8 +2,9 @@
 
 Status: the engine, the production adapters (quiesce, import, code transfer), the
 reconciler, the RPCs, the CLI and the settings panel are built and tested with
-fakes and in-process instances. None of it has run against two real hosts yet; see
-"Not verified live".
+fakes and in-process instances. Two live runs (2026-12) moved a session from a
+laptop to a real dev workspace and back, and both moves reached FINALIZED; see
+"Verified live" and "Not verified live" for what that does and does not cover.
 
 ## Prerequisites
 
@@ -13,10 +14,13 @@ fakes and in-process instances. None of it has run against two real hosts yet; s
 - Run `stapler-squad peer enable-moves` on both hosts (it sets the config-only
   `session_move` and `peer_write_channel` flags, both default off) and restart.
   `peer enable-moves --disable` turns them off again.
-- The target host already has a session working in the same repository (a repo is
-  "known" only that way today) and the session's agent program installed.
+- The target host already has a session working in the same repository and the
+  session's agent program installed. A repository is "known" only through a live
+  or paused session that works in it: there is no registry of clone paths, so
+  clone the repository on the target, create a session there (paused is enough),
+  and check again. The check's hint says so.
 - Both hosts reach the same git remote. The source pushes a create-only
-  `refs/stapler-squad/move/<id>` ref to `origin` and the target fetches it from
+  `refs/ssq/moves/<id>` ref to `origin` and the target fetches it from
   `origin`; no code travels between the hosts directly, so `origin` must be a
   remote both can read and the source can write.
 - The session is a worktree session on a GitHub repository. A directory session
@@ -37,6 +41,15 @@ ssq session-move cancel-session-move --move-id <id>
 
 The same four actions are in Settings, Features, "Session moves".
 
+`check-session-move` also reports `transcript_not_linked` as a warning when a
+Claude session has no conversation recorded yet (the history linker records it
+roughly 30 seconds after the first turn). The move is still allowed, but the
+target restarts from the handoff summary instead of resuming the conversation.
+At quiesce the source waits up to ten seconds, before stopping the pane, for the
+link; if it still has none, the move records `fallback_reason=transcript_not_linked`
+(shown in the move status and logged as `session move degraded`), so the
+fallback is never silent.
+
 When a move stops, `ssq session-move list-session-moves` and the status in the UI
 carry `last_error_step` and `last_error`, and both hosts log a warn line
 `session move step failed` with the move id, side and step.
@@ -52,10 +65,53 @@ crash. Uploads are 4 MiB chunks with per-chunk sha256 and resume by offset.
 Every peer request and response is signed (peer-request v2). A reconciler runs
 every minute and never touches a session with a non-terminal move.
 
+## Move ref cleanup
+
+The source deletes `refs/ssq/moves/<id>` from `origin` when a move ends, whether
+it finalized, aborted or rolled back. A failed delete is logged
+(`session move step failed`, step `ref_cleaned`) and recorded as not done; the
+reconciler retries it every minute for seven days after the move ended and
+records `ref_cleaned` on success. To check by hand:
+`git ls-remote origin 'refs/ssq/moves/*'`.
+
+## Returning a session to a host that kept its copy
+
+Moving a session back to the host it left is refused with `session_absent` while
+that host still holds the archived copy from the earlier move. The check names the
+copy; delete it on that host, then move again. In-place revival of the tombstone
+(ADR-003, plan Story 8.13: fast-forward the branch, keep the old worktree as
+`.orig`, replace the transcript only when the old one is a prefix) is not built,
+because the abort path would have to restore the replaced copy and nothing has
+run that against a real host.
+
+## Reaching a workspace that cannot reach this host
+
+A move needs the source to call the target. Laptop to workspace works through the
+`--via` tunnel. For workspace to laptop the workspace has no route to the laptop,
+so give it one: keep a reverse forward open from the laptop for the duration of the
+move (`work ssh <ws> -R <ws-port>:127.0.0.1:<laptop-peer-port>`, with the flag
+placed the way your `work ssh` wrapper accepts it), then on the workspace
+advertise the forwarded address with
+`~/.local/bin/stapler-squad peer add 127.0.0.1:<ws-port>` (run it with the same
+`STAPLER_SQUAD_INSTANCE` the enrolled instance uses). This recipe is not exercised
+by any test in this repository.
+
+## Verified live
+
+Both directions ran on a real workspace in 2026-12: laptop to workspace and back,
+each reaching FINALIZED. The live runs also found and fixed the bugs this page now
+documents (the imported session's UUID, the move ref name, a silent summary
+fallback, the leaked move ref).
+
 ## Not verified live
 
-- Process-touching steps (interrupt, stop, restart, liveness, git push/fetch,
-  Claude transcript placement) run only against fakes and hermetic tests.
+- The Claude pane running past the workspace-trust dialog on the destination: the
+  moved session reached ACTIVE, but nobody confirmed the agent itself went on
+  working there.
+- The transcript carry when the conversation id is already linked is verified on
+  the back move only.
+- Cleanup of `refs/ssq/moves/<id>` after an aborted or rolled-back move against a
+  real remote (the reconciler retry is tested against a fake remote).
 - The Claude transcript directory is derived from the worktree path (every
   non-alphanumeric character becomes `-`); confirm it on a real host.
 - Target worktrees land in `<config dir>/worktrees/move-<id prefix>`.

@@ -362,3 +362,41 @@ func TestRecordMoveError_should_ReturnNotFound_When_TheMoveIsUnknown(t *testing.
 	err := s.RecordMoveError(context.Background(), "01JEXAMPLEMOVE0000000000ZZ", "internal", "x", "y")
 	assert.ErrorIs(t, err, domain.ErrNotFound)
 }
+
+func TestRecordMoveFallback_should_PersistReasonIdempotently_And_ErrOnUnknownMove(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhaseQuiescing)))
+
+	require.NoError(t, s.RecordMoveFallback(ctx, testMove, movespec.FallbackTranscriptNotLinked))
+	require.NoError(t, s.RecordMoveFallback(ctx, testMove, movespec.FallbackTranscriptNotLinked))
+
+	got, err := s.GetMove(ctx, testMove)
+	require.NoError(t, err)
+	assert.Equal(t, movespec.FallbackTranscriptNotLinked, got.FallbackReason)
+	assert.ErrorIs(t, s.RecordMoveFallback(ctx, "nope", movespec.FallbackTranscriptNotLinked), domain.ErrNotFound)
+}
+
+func TestListTerminalMoves_should_FilterByRoleTerminalAndWindow(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+	_, err := s.AdvanceMove(ctx, testMove, string(movespec.PhasePreparing), string(movespec.PhaseAborted))
+	require.NoError(t, err)
+	live := sourceMove("01JEXAMPLEMOVE00000000000B", "7f3c2a10-1111-4222-8333-944455557777", movespec.PhaseQuiescing)
+	require.NoError(t, s.CreateMove(ctx, live))
+
+	got, err := s.ListTerminalMoves(ctx, movespec.RoleSource, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, movespec.MoveID(testMove), got[0].ID)
+
+	none, err := s.ListTerminalMoves(ctx, movespec.RoleSource, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	assert.Empty(t, none, "outside the window")
+	none, err = s.ListTerminalMoves(ctx, movespec.RoleTarget, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	assert.Empty(t, none, "other role")
+}

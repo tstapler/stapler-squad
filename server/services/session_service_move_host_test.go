@@ -101,3 +101,48 @@ func TestMoveHost_should_MatchByOwnerAndRepo_When_ASessionWorksInIt(t *testing.T
 	_, ok = h.RepoRoot(sessionmove.PrepareRequest{RepoOwner: "acme", RepoName: "other"})
 	assert.False(t, ok)
 }
+
+func TestMoveHost_Create_should_KeepTheBundleUUID_So_FindAndSweepsMatchTheImport(t *testing.T) {
+	t.Parallel()
+	fix := setupForkTestFixture(t)
+	const movedUUID = "7f3c2a10-1111-4222-8333-944455556666"
+	h := fix.svc.NewMoveHost(fakeImports{uuids: []movespec.SessionUUID{movedUUID}}, t.TempDir())
+
+	err := h.Create(context.Background(), sessionmove.ImportedSession{
+		Projection: movespec.InstanceProjection{
+			SessionUUID: movedUUID, Title: "moved-in", Branch: "claudesquad/moved", ProgramKind: movespec.ProgramClaude,
+		},
+		WorktreePath: t.TempDir(),
+	})
+	require.NoError(t, err)
+
+	inst, ok := h.Find(movedUUID)
+	require.True(t, ok, "Find(moved uuid) must match the imported instance, not a freshly minted one")
+	assert.Equal(t, movedUUID, inst.Snapshot().UUID)
+	assert.True(t, h.Exists(movedUUID))
+	assert.NotNil(t, inst.Snapshot().ArchivedAt, "an import stays archived until activation")
+	alive, aerr := h.Alive(context.Background(), movedUUID)
+	require.NoError(t, aerr)
+	assert.False(t, alive)
+	_, dirOK := h.Dir(movedUUID)
+	assert.True(t, dirOK, "Dir backs PaneAlive and ref cleanup; a missing session was ErrSessionNotLive")
+	pending, perr := h.ImportPending(context.Background())
+	require.NoError(t, perr)
+	assert.Equal(t, []movespec.SessionUUID{movedUUID}, pending)
+}
+
+func TestMoveHost_Holds_should_ReportTitleAndArchiveState(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newMoveHostFixture(t)
+
+	title, archived, found := h.Holds("uuid-archived")
+	assert.Equal(t, "archived", title)
+	assert.True(t, archived)
+	assert.True(t, found)
+	title, archived, found = h.Holds("uuid-live")
+	assert.Equal(t, "live", title)
+	assert.False(t, archived)
+	assert.True(t, found)
+	_, _, found = h.Holds("nope")
+	assert.False(t, found)
+}

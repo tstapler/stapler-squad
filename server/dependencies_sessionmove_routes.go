@@ -163,7 +163,7 @@ func RegisterSessionMove(mux *http.ServeMux, c SessionMoveConfig) (*sessionmove.
 	self := movespec.HostID(c.Identity.ID.String())
 	svc := &sessionmove.Service{
 		Self: self, Identity: c.Identity, Store: c.Moves, Session: c.Session, Code: c.Code,
-		Keys: sessionmove.RegistryKeys{Registry: c.Registry}, Flags: flags, StagingDir: staging, Now: now, Observe: moveObserver(), OnStepError: logMoveStepError,
+		Keys: sessionmove.RegistryKeys{Registry: c.Registry}, Flags: flags, StagingDir: staging, Now: now, Observe: moveObserver(), OnStepError: logMoveStepError, OnWarning: logMoveWarning,
 		Peers: &sessionmove.HTTPClient{
 			Identity: c.Identity, Now: now,
 			Resolve: registryEndpointResolver{Registry: c.Registry, Trust: trust, DialContext: c.DialContext, Route: c.Route}.resolve,
