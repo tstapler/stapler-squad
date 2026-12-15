@@ -94,7 +94,7 @@ func TestHostAdvertiser_Run_should_KeepATunnelledPeerPastTheRegistryTTL_When_ARo
 				done := make(chan struct{})
 				go func() { defer close(done); adv.Run(ctx) }()
 
-				time.Sleep(20 * time.Minute)
+				time.Sleep(20 * time.Minute) //nolint:notimesleeptest virtual time inside a synctest bubble
 				require.NoError(t, reg.Prune())
 				_, live := reg.Lookup(peer.ID)
 				assert.Equal(t, tc.wantLive, live)
