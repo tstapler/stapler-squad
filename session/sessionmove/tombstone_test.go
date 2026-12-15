@@ -325,6 +325,19 @@ func TestDiscardImport_should_DeleteTheImport_When_NoCopyPreexisted(t *testing.T
 	assert.Equal(t, 1, b.log.count("delete-imported"))
 }
 
+func TestDiscardImport_should_DeleteTheImport_When_TheRowCarriesNoMovedTombstoneHold(t *testing.T) {
+	t.Parallel()
+	_, b, _ := returnPair(t)
+	own := mustOwnership(t, b)
+	own.RetentionHold = ""
+	require.NoError(t, b.store.PutOwnership(context.Background(), own))
+	rec := movespec.MoveRecord{ID: "01J5ZZZZZZZZZZZZZZZZZZZZZZ", SessionUUID: testUUID, Epoch: 3}
+
+	b.svc.discardImport(context.Background(), rec)
+
+	assert.Equal(t, 1, b.log.count("delete-imported"), "without the hold the row is a fresh import, not a kept tombstone")
+}
+
 func TestAbort_should_RollBackAMarkerLeftBeforeIMPORTED_And_IgnoreAnotherMovesMarker(t *testing.T) {
 	t.Parallel()
 	a, b, tomb := returnPair(t)

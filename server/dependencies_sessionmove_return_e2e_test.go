@@ -42,6 +42,15 @@ type e2eRevivalHost struct {
 	worktree  string
 	mu        sync.Mutex
 	revivedAs []movespec.TranscriptMode
+	deleted   int
+}
+
+// Delete records the call: a refused revival must never delete the held copy.
+func (h *e2eRevivalHost) Delete(context.Context, movespec.SessionUUID) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.deleted++
+	return nil
 }
 
 func (h *e2eRevivalHost) Exists(u movespec.SessionUUID) bool {
@@ -299,6 +308,8 @@ func TestSessionMove_should_RefuseBeforeTheFence_When_TheArchivedCopyHasLocalCom
 	assert.NoFileExists(t, r.transcriptA()+".orig")
 	assert.Nil(t, r.liveB.Snapshot().ArchivedAt, "B was never fenced")
 	assert.Empty(t, r.tA.started)
+	assert.Zero(t, r.tA.deleted, "a refused revival never deletes the held copy")
+	assert.DirExists(t, r.worktreeA)
 }
 
 func TestSessionMove_should_RefuseBeforeTheFence_When_TheOldTranscriptIsNotAPrefix(t *testing.T) {
@@ -315,6 +326,8 @@ func TestSessionMove_should_RefuseBeforeTheFence_When_TheOldTranscriptIsNotAPref
 	assert.Equal(t, tipA, e2eGit(t, r.worktreeA, "rev-parse", "HEAD"), "the worktree never moved")
 	assert.Equal(t, `{"type":"user","edited":"locally"}`+"\n", readFile(t, r.transcriptA()))
 	assert.Nil(t, r.liveB.Snapshot().ArchivedAt)
+	assert.Zero(t, r.tA.deleted, "a refused revival never deletes the held copy")
+	assert.DirExists(t, r.worktreeA)
 }
 
 func TestSessionMove_should_NotReviveTheCopy_When_ItWasFencedByAMoveToAnotherHost(t *testing.T) {
