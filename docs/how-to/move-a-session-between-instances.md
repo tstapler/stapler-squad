@@ -99,10 +99,9 @@ by any test in this repository.
 ## Verified live
 
 Both directions ran on a real workspace in 2026-12: laptop to workspace and back,
-each reaching FINALIZED on the source and ACTIVE on the target. That covered
-quiesce and kill-confirm of a real pane, branch transfer through the
-`refs/ssq/moves/<id>` ref, target worktree creation, activation, and (on the back
-move) the Claude transcript carry.
+each reaching FINALIZED. The live runs also found and fixed the bugs this page now
+documents (the imported session's UUID, the move ref name, a silent summary
+fallback, the leaked move ref).
 
 ## Not verified live
 
@@ -110,7 +109,7 @@ move) the Claude transcript carry.
   moved session reached ACTIVE, but nobody confirmed the agent itself went on
   working there.
 - The transcript carry when the conversation id is already linked is verified on
-  the back move only; the forward move ran before the id was linked.
+  the back move only.
 - Cleanup of `refs/ssq/moves/<id>` after an aborted or rolled-back move against a
   real remote (the reconciler retry is tested against a fake remote).
 - The Claude transcript directory is derived from the worktree path (every
