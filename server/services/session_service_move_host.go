@@ -103,6 +103,7 @@ func (h *MoveHost) ProgramInstalled(kind movespec.ProgramKind) bool {
 func (h *MoveHost) Create(_ context.Context, in sessionmove.ImportedSession) error {
 	p := in.Projection
 	opts := instance.InstanceOptions{
+		UUID:  string(p.SessionUUID),
 		Title: p.Title, Path: in.WorktreePath, Branch: p.Branch, Program: string(p.ProgramKind),
 		Category: p.Category, Note: p.Note, Tags: p.Tags, Prompt: p.Prompt,
 		SessionType: domain.SessionTypeExistingWorktree, ExistingWorktree: in.WorktreePath,
