@@ -187,3 +187,35 @@ func TestRollbackWorktree_should_RestoreTheOldTip_When_TheWorktreeIsAtTheRevived
 	require.Equal(t, string(r.tipA), branchTip(t, held))
 	require.NoError(t, r.g.RollbackWorktree(ctx, held, reviveBranch, r.tipA, r.tipB), "idempotent at the old tip")
 }
+
+// cancelAfterSwitch cancels the request context once the branch switch has landed, so the next git
+// call fails with the cancellation and the compensating restore must still run.
+type cancelAfterSwitch struct {
+	backend.Backend
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterSwitch) SwitchBranch(ctx context.Context, loc backend.RepoLocation, req backend.SwitchRequest) error {
+	err := c.Backend.SwitchBranch(ctx, loc, req)
+	c.cancel()
+	return err
+}
+
+func TestReviveWorktree_should_StillRestoreTheOldTip_When_TheRequestIsCancelledMidRevival(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, reviveBranch)
+	_, err := r.g.PublishRef(context.Background(), r.work, testMoveID, r.tipB)
+	require.NoError(t, err)
+	held := heldClone(t, r)
+	old, err := r.g.InspectHeldWorktree(context.Background(), held, reviveBranch)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g := &Git{Backend: cancelAfterSwitch{Backend: r.g.Backend, cancel: cancel}, Scanner: r.scanner}
+	err = g.ReviveWorktree(ctx, reviveInput(held), old)
+
+	require.Error(t, err)
+	require.Equal(t, string(r.tipA), head(t, held), "the worktree is back at the old tip despite the cancelled request")
+	require.Equal(t, string(r.tipA), branchTip(t, held))
+}

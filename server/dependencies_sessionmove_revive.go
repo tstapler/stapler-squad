@@ -155,7 +155,8 @@ func (r *liveMoveRevival) Revive(ctx context.Context, fetch sessionmove.FetchReq
 	}
 	mode, err := r.replace(ctx, m, repoDir, fetch, in, carries)
 	if err != nil {
-		if rerr := r.rollbackLocked(ctx, uuid, ""); rerr != nil {
+		// A cancelled request must not leave the compensating restore cancelled too.
+		if rerr := r.rollbackLocked(context.WithoutCancel(ctx), uuid, ""); rerr != nil {
 			return "", errors.Join(err, fmt.Errorf("restore archived copy: %w", rerr))
 		}
 		return "", err

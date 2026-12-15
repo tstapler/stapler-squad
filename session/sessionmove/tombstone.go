@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
 )
 
@@ -161,6 +162,11 @@ func (s *Service) recoverRevivals(ctx context.Context) error {
 	var errs []error
 	for _, p := range pending {
 		rec, err := s.Store.GetMove(ctx, p.MoveID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			// A transient store error must not roll back a revival that may be live.
+			errs = append(errs, err)
+			continue
+		}
 		phase := movespec.TargetPhase("")
 		if err == nil && rec.Role == movespec.RoleTarget {
 			phase = rec.TargetPhase()

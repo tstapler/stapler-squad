@@ -72,7 +72,8 @@ func (g *Git) ReviveWorktree(ctx context.Context, in ReviveInput, oldTip backend
 		err = g.verifyCheckout(ctx, fetch)
 	}
 	if err != nil {
-		if rerr := g.RestoreWorktree(ctx, in.WorktreePath, in.Branch, oldTip); rerr != nil {
+		// The failure may be this ctx's cancellation; the restore must still run.
+		if rerr := g.RestoreWorktree(context.WithoutCancel(ctx), in.WorktreePath, in.Branch, oldTip); rerr != nil {
 			return errors.Join(err, fmt.Errorf("restore held worktree: %w", rerr))
 		}
 		return err

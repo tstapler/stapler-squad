@@ -398,6 +398,39 @@ func TestRecover_should_SettleRevivalsByTheirMovesPhase(t *testing.T) {
 	}
 }
 
+type getMoveFailsStore struct {
+	Store
+	err error
+}
+
+func (s getMoveFailsStore) GetMove(context.Context, movespec.MoveID) (movespec.MoveRecord, error) {
+	return movespec.MoveRecord{}, s.err
+}
+
+func TestRecover_should_LeaveARevivalAlone_When_TheMoveLookupFailsTransiently(t *testing.T) {
+	t.Parallel()
+	_, b, tomb := returnPair(t)
+	ctx := context.Background()
+	tomb.pending, tomb.pendingMove = true, mintID(t, b)
+	b.svc.Store = getMoveFailsStore{Store: b.svc.Store, err: errors.New("database is locked")}
+
+	err := b.svc.Recover(ctx)
+
+	require.Error(t, err)
+	assert.Zero(t, b.log.count("rollback-revival "), "a store error must not roll back a revival that may be live")
+	assert.Zero(t, b.log.count("finalize-revival "))
+}
+
+func TestRecover_should_RollBackARevival_When_ItsMoveRecordIsGone(t *testing.T) {
+	t.Parallel()
+	_, b, tomb := returnPair(t)
+	tomb.pending, tomb.pendingMove = true, mintID(t, b)
+
+	require.NoError(t, b.svc.Recover(context.Background()))
+
+	assert.Equal(t, 1, b.log.count("rollback-revival "))
+}
+
 func setTargetPhase(t *testing.T, h *host, id movespec.MoveID, to movespec.TargetPhase) {
 	t.Helper()
 	if to == movespec.TargetPrepared {
