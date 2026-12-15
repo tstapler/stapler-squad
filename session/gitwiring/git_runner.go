@@ -12,8 +12,8 @@ import (
 // gitRunner is the production local backend.Runner. Unlike tmux.LocalRunner it gives every git
 // process backend.RequiredGitEnv (LC_ALL=C, GIT_TERMINAL_PROMPT=0), which the cli backend's
 // English-text error classification depends on. The env is scoped to git: any other program
-// run through it inherits the process environment unchanged. Each process leads its own group,
-// so a cancelled call also stops git-remote-https and credential helpers instead of orphaning them.
+// run through it inherits the process environment unchanged. On unix each process leads its own
+// group, so a cancelled call also stops git-remote-https and credential helpers; Windows kills git only.
 type gitRunner struct {
 	// environ is the base environment; nil means os.Environ() at call time.
 	environ func() []string

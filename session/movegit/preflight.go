@@ -153,7 +153,7 @@ func (g *Git) checkCreateMoveRef(ctx context.Context, in PreflightInput) Check {
 	// Registered before the push: a push killed by the timeout may already have landed. The
 	// cleanup gets a fresh budget because the probe's own may be spent.
 	defer func() {
-		cleanCtx, cleanCancel := g.remoteCtx(parent)
+		cleanCtx, cleanCancel := context.WithTimeout(parent, max(g.remoteTimeout(), probeCleanupFloor))
 		defer cleanCancel()
 		_ = git.DeleteRemoteRef(cleanCtx, g.Backend, loc, g.remote(), probe)
 	}()

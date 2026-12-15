@@ -57,12 +57,27 @@ type Git struct {
 // a dev workspace with no GitHub auth) would hold the move in TRANSFERRING forever.
 const DefaultRemoteTimeout = 2 * time.Minute
 
-func (g *Git) remoteCtx(ctx context.Context) (context.Context, context.CancelFunc) {
-	d := g.RemoteTimeout
-	if d <= 0 {
-		d = DefaultRemoteTimeout
+// probeCleanupFloor keeps the probe's cleanup from inheriting a tiny RemoteTimeout.
+const probeCleanupFloor = 30 * time.Second
+
+func (g *Git) remoteTimeout() time.Duration {
+	if g.RemoteTimeout > 0 {
+		return g.RemoteTimeout
 	}
-	return context.WithTimeout(ctx, d)
+	return DefaultRemoteTimeout
+}
+
+func (g *Git) remoteCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, g.remoteTimeout())
+}
+
+// timedOut labels err with the budget when ctx expired, so a killed git ("signal: terminated")
+// reads as a timeout and callers can errors.Is it against context.DeadlineExceeded.
+func (g *Git) timedOut(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	return fmt.Errorf("remote git call exceeded %s: %w: %w", g.remoteTimeout(), ctx.Err(), err)
 }
 
 func (g *Git) remote() backend.RemoteName {

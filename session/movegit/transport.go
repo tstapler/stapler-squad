@@ -16,7 +16,7 @@ func (g *Git) PublishRef(ctx context.Context, dir string, id movespec.MoveID, ti
 	ctx, cancel := g.remoteCtx(ctx)
 	defer cancel()
 	if err := git.PushRef(ctx, g.Backend, localLoc(dir), g.remote(), ref, tip); err != nil {
-		return "", fmt.Errorf("movegit: publish %s: %w", ref, err)
+		return "", fmt.Errorf("movegit: publish %s: %w", ref, g.timedOut(ctx, err))
 	}
 	return ref, nil
 }
@@ -27,7 +27,7 @@ func (g *Git) CleanupRef(ctx context.Context, dir string, id movespec.MoveID) er
 	ctx, cancel := g.remoteCtx(ctx)
 	defer cancel()
 	if err := git.DeleteRemoteRef(ctx, g.Backend, localLoc(dir), g.remote(), MoveRef(id)); err != nil {
-		return fmt.Errorf("movegit: cleanup %s: %w", MoveRef(id), err)
+		return fmt.Errorf("movegit: cleanup %s: %w", MoveRef(id), g.timedOut(ctx, err))
 	}
 	return nil
 }
@@ -85,6 +85,9 @@ func (g *Git) prepareBranch(ctx context.Context, repo backend.RepoLocation, in F
 	fetchCtx, cancel := g.remoteCtx(ctx)
 	defer cancel()
 	if err := git.FetchRef(fetchCtx, g.Backend, repo, g.remote(), MoveRef(in.MoveID), branchRef); err != nil {
+		if fetchCtx.Err() != nil {
+			return fmt.Errorf("movegit: fetch move ref: %w", g.timedOut(fetchCtx, err))
+		}
 		if exists {
 			return fmt.Errorf("%w: %v", ErrStaleTipDiverged, err)
 		}

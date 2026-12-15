@@ -44,6 +44,9 @@ func CommandContextPG(ctx context.Context, name string, arg ...string) *exec.Cmd
 		leaderPid := cmd.Process.Pid
 		err := syscall.Kill(-leaderPid, syscall.SIGTERM)
 		slog.Debug("safeexec: sent SIGTERM to process group", "pgid", leaderPid, "err", err)
+		// A member stopped by SIGTTIN (tty read from a background group) holds SIGTERM pending
+		// until continued.
+		_ = syscall.Kill(-leaderPid, syscall.SIGCONT)
 		// Captured once, not re-read inside the AfterFunc below: sigkillGrace
 		// is test-overridable, and a test restoring it on cleanup while this
 		// timer is still pending would otherwise race with that write.

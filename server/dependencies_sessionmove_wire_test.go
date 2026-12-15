@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,4 +47,13 @@ func TestClaudeTranscriptPlacer_should_Refuse_When_NoConversationID(t *testing.T
 	t.Parallel()
 	p := claudeTranscriptPlacer{ProjectsDir: t.TempDir()}
 	assert.Error(t, p.Place(context.Background(), sessionmove.ImportedSession{TranscriptPath: "/x", WorktreePath: "/w"}))
+}
+
+func TestMoveRemoteTimeout_should_ParseOverrideAndIgnoreBadValues(t *testing.T) {
+	t.Parallel()
+	env := func(v string) func(string) string { return func(string) string { return v } }
+	require.Equal(t, 10*time.Minute, moveRemoteTimeout(env("10m")))
+	for _, bad := range []string{"", "soon", "0s", "-5m", "90"} {
+		require.Zero(t, moveRemoteTimeout(env(bad)), bad)
+	}
 }

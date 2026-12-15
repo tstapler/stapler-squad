@@ -37,7 +37,11 @@ func TestGitRunner_should_KillGrandchildren_When_ContextCancelled(t *testing.T) 
 		pid = p
 		return err == nil && p > 0
 	}, 10*time.Second, 10*time.Millisecond)
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() {
+		if t.Failed() { // never signal a pid the test saw die: it may have been reused
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
 
 	cancel()
 	select {
