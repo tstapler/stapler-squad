@@ -93,6 +93,16 @@ func (h *MoveHost) RepoKnown(req sessionmove.PrepareRequest) bool {
 	return ok
 }
 
+// Holds reports the title and archive state of the session tracked here with this UUID.
+func (h *MoveHost) Holds(uuid movespec.SessionUUID) (title string, archived, found bool) {
+	inst, ok := h.Find(string(uuid))
+	if !ok {
+		return "", false, false
+	}
+	snap := inst.Snapshot()
+	return snap.Title, snap.ArchivedAt != nil, true
+}
+
 // ProgramInstalled reports whether the agent binary for kind is on PATH.
 func (h *MoveHost) ProgramInstalled(kind movespec.ProgramKind) bool {
 	_, err := exec.LookPath(string(kind))

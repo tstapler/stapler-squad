@@ -130,3 +130,19 @@ func TestMoveHost_Create_should_KeepTheBundleUUID_So_FindAndSweepsMatchTheImport
 	require.NoError(t, perr)
 	assert.Equal(t, []movespec.SessionUUID{movedUUID}, pending)
 }
+
+func TestMoveHost_Holds_should_ReportTitleAndArchiveState(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newMoveHostFixture(t)
+
+	title, archived, found := h.Holds("uuid-archived")
+	assert.Equal(t, "archived", title)
+	assert.True(t, archived)
+	assert.True(t, found)
+	title, archived, found = h.Holds("uuid-live")
+	assert.Equal(t, "live", title)
+	assert.False(t, archived)
+	assert.True(t, found)
+	_, _, found = h.Holds("nope")
+	assert.False(t, found)
+}
