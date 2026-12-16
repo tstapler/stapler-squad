@@ -117,11 +117,12 @@ jobs:
           cd tests/e2e
           timeout 40m npx playwright test --reporter=list,blob --project=desktop-firefox --project=desktop-webkit --project=webkit-mobile --project=mobile-webkit
 
+      # Not named e2e-bun-blob-*: the called build.yml e2e job merges that pattern from the same run, and host-run blobs have a different testDir.
       - name: Upload blob report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-bun-blob-secondary
+          name: e2e-secondary-blob
           path: tests/e2e/blob-report
           if-no-files-found: error
           retention-days: 1
