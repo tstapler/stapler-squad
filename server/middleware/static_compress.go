@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"strconv"
+	"strings"
 	"sync"
 
 	kgzip "github.com/klauspost/compress/gzip"
@@ -16,7 +17,9 @@ import (
 )
 
 // assetCompressor serves embedded, content-hashed assets compressed once at the
-// best ratio, then from memory. Unlike the streaming Compress middleware it sends a
+// best ratio, then from memory. The first request for an asset is answered by the
+// plain file server while a bounded background fill compresses it, so no request
+// waits seconds on a best-level compress. Unlike the streaming Compress middleware it sends a
 // Content-Length, so a client that gets a cut-off body fails the request instead of
 // caching a truncated file under an immutable Cache-Control.
 type assetCompressor struct {
@@ -24,10 +27,18 @@ type assetCompressor struct {
 }
 
 type compressedAsset struct {
-	once sync.Once
-	body []byte // nil when compression did not shrink the file or reading failed
-	etag string
+	once  sync.Once
+	ready chan struct{} // closed when fill finishes; body/etag are then immutable
+	body  []byte        // nil when compression did not shrink the file or reading failed
+	etag  string
 }
+
+// fillSlots bounds concurrent best-level compressions so a cold page load
+// (many chunks at once) cannot saturate every core.
+var fillSlots = make(chan struct{}, 2)
+
+// bestZstd is shared: EncodeAll is safe for concurrent use.
+var bestZstd, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression), zstd.WithEncoderConcurrency(2))
 
 // serve writes the compressed asset and reports whether it handled the request.
 // It declines (false) for anything the plain file server should answer.
@@ -41,9 +52,12 @@ func (a *assetCompressor) serve(w http.ResponseWriter, r *http.Request, fsys fs.
 		return false
 	}
 
-	v, _ := a.entries.LoadOrStore(enc+"\x00"+fsPath, &compressedAsset{})
-	e := v.(*compressedAsset)
-	e.once.Do(func() { e.fill(fsys, fsPath, enc) })
+	e := a.entry(fsys, fsPath, enc)
+	select {
+	case <-e.ready:
+	default:
+		return false // still compressing; serve the plain file this time
+	}
 	if e.body == nil {
 		return false
 	}
@@ -53,8 +67,8 @@ func (a *assetCompressor) serve(w http.ResponseWriter, r *http.Request, fsys fs.
 	h.Set("Content-Encoding", enc)
 	h.Set("Content-Length", strconv.Itoa(len(e.body)))
 	h.Set("Etag", e.etag)
-	h.Add("Vary", "Accept-Encoding")
-	if r.Header.Get("If-None-Match") == e.etag {
+	addVary(h, "Accept-Encoding")
+	if etagMatches(r.Header.Get("If-None-Match"), e.etag) {
 		h.Del("Content-Length")
 		h.Del("Content-Encoding")
 		h.Del("Content-Type")
@@ -63,6 +77,31 @@ func (a *assetCompressor) serve(w http.ResponseWriter, r *http.Request, fsys fs.
 	}
 	_, _ = w.Write(e.body)
 	return true
+}
+
+// entry returns the cache entry for the asset, starting its background fill on first use.
+func (a *assetCompressor) entry(fsys fs.FS, fsPath, enc string) *compressedAsset {
+	v, _ := a.entries.LoadOrStore(enc+"\x00"+fsPath, &compressedAsset{ready: make(chan struct{})})
+	e := v.(*compressedAsset)
+	e.once.Do(func() {
+		go func() {
+			fillSlots <- struct{}{}
+			defer func() { <-fillSlots; close(e.ready) }()
+			e.fill(fsys, fsPath, enc)
+		}()
+	})
+	return e
+}
+
+// etagMatches implements If-None-Match: a list of validators or "*", compared weakly.
+func etagMatches(header, etag string) bool {
+	for _, v := range strings.Split(header, ",") {
+		v = strings.TrimSpace(v)
+		if v == "*" || strings.TrimPrefix(v, "W/") == etag {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *compressedAsset) fill(fsys fs.FS, fsPath, enc string) {
@@ -81,12 +120,10 @@ func (e *compressedAsset) fill(fsys fs.FS, fsPath, enc string) {
 
 func compressBytes(raw []byte, enc string) []byte {
 	if enc == "zstd" {
-		zw, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
-		if err != nil {
+		if bestZstd == nil {
 			return nil
 		}
-		defer zw.Close()
-		return zw.EncodeAll(raw, nil)
+		return bestZstd.EncodeAll(raw, nil)
 	}
 	var buf bytes.Buffer
 	gz, err := kgzip.NewWriterLevel(&buf, kgzip.BestCompression)

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -49,6 +50,10 @@ func (c *compressResponseWriter) WriteHeader(code int) {
 	if c.wroteHeader {
 		return
 	}
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
+		c.ResponseWriter.WriteHeader(code) // informational (e.g. 103 Early Hints); the final status follows
+		return
+	}
 	c.wroteHeader = true
 
 	if !c.shouldCompress(code) {
@@ -85,7 +90,7 @@ func (c *compressResponseWriter) Write(b []byte) (int, error) {
 	if !c.wroteHeader {
 		// net/http sniffs Content-Type from the bytes it writes, which would be
 		// compressed bytes here, so sniff the plaintext first.
-		if c.ResponseWriter.Header().Get("Content-Type") == "" {
+		if len(b) > 0 && c.ResponseWriter.Header().Get("Content-Type") == "" {
 			c.ResponseWriter.Header().Set("Content-Type", http.DetectContentType(b))
 		}
 		c.WriteHeader(http.StatusOK)
@@ -114,8 +119,9 @@ func (c *compressResponseWriter) shouldCompress(code int) bool {
 		strings.Contains(strings.ToLower(h.Get("Cache-Control")), "no-transform"):
 		return false
 	}
+	// Without a Content-Type net/http would sniff the compressed bytes.
 	ct := h.Get("Content-Type")
-	return ct == "" || isCompressibleType(ct)
+	return ct != "" && isCompressibleType(ct)
 }
 
 // isCompressibleType allow-lists text-like media types; images, fonts (woff2),
@@ -139,6 +145,9 @@ func isCompressibleType(contentType string) bool {
 // Critical for streaming: without this, compressed frames stay buffered
 // until the encoder accumulates enough data to emit a block.
 func (c *compressResponseWriter) Flush() {
+	if !c.wroteHeader {
+		c.WriteHeader(http.StatusOK) // commit headers (and Content-Encoding) before the first flush
+	}
 	if c.flusher != nil {
 		// zstd encoder has a typed Flush() method
 		_ = c.flusher.Flush()
@@ -162,6 +171,12 @@ func (c *compressResponseWriter) close() {
 	if c.cw != nil {
 		_ = c.cw.Close()
 		if c.pool != nil {
+			switch w := c.cw.(type) { // drop the reference to the finished ResponseWriter
+			case *zstd.Encoder:
+				w.Reset(io.Discard)
+			case *kgzip.Writer:
+				w.Reset(io.Discard)
+			}
 			c.pool.Put(c.cw)
 			c.pool = nil
 		}
@@ -169,14 +184,30 @@ func (c *compressResponseWriter) close() {
 	}
 }
 
-// negotiateEncoding returns the best compression encoding the client accepts.
-// Prefers zstd (better ratio + speed) over gzip, returns "" if neither accepted.
+// negotiateEncoding returns the best compression encoding the client accepts,
+// honoring q-values (q=0 refuses) and "*". Prefers zstd over gzip; "" if neither.
 func negotiateEncoding(acceptEncoding string) string {
-	if strings.Contains(acceptEncoding, "zstd") {
-		return "zstd"
+	q := map[string]float64{}
+	for _, part := range strings.Split(strings.ToLower(acceptEncoding), ",") {
+		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		name, weight := strings.TrimSpace(name), 1.0
+		if _, v, ok := strings.Cut(params, "q="); ok {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+				weight = f
+			}
+		}
+		q[name] = weight
 	}
-	if strings.Contains(acceptEncoding, "gzip") {
-		return "gzip"
+	accepts := func(enc string) bool {
+		if w, ok := q[enc]; ok {
+			return w > 0
+		}
+		return q["*"] > 0
+	}
+	for _, enc := range []string{"zstd", "gzip"} {
+		if accepts(enc) {
+			return enc
+		}
 	}
 	return ""
 }
@@ -189,6 +220,10 @@ func negotiateEncoding(acceptEncoding string) string {
 func Compress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encoding := negotiateEncoding(r.Header.Get("Accept-Encoding"))
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			// Set on identity responses too, or a shared cache can serve them to clients that accept compression.
+			addVary(w.Header(), "Accept-Encoding")
+		}
 		if encoding == "" {
 			next.ServeHTTP(w, r)
 			return
@@ -210,8 +245,6 @@ func Compress(next http.Handler) http.Handler {
 			return
 		}
 
-		w.Header().Add("Vary", "Accept-Encoding")
-
 		cw := &compressResponseWriter{
 			ResponseWriter: w,
 			encoding:       encoding,
@@ -221,4 +254,16 @@ func Compress(next http.Handler) http.Handler {
 
 		next.ServeHTTP(cw, r)
 	})
+}
+
+// addVary appends token to Vary unless already listed.
+func addVary(h http.Header, token string) {
+	for _, v := range h.Values("Vary") {
+		for _, f := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(f), token) {
+				return
+			}
+		}
+	}
+	h.Add("Vary", token)
 }

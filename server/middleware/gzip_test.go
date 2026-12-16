@@ -117,3 +117,71 @@ func TestCompress_ShouldWeakenEtagAndSniffPlaintextType_When_Compressing(t *test
 	assert.Contains(t, rec.Header().Get("Content-Type"), "text/html", "type sniffed from plaintext, not gzip bytes")
 	assert.Contains(t, rec.Header().Get("Vary"), "Accept-Encoding")
 }
+
+// A real server is needed: ResponseRecorder reads the live header map, hiding that Flush already sent it.
+func TestCompress_ShouldCommitContentEncoding_When_FlushPrecedesFirstWrite(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(Compress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.(http.Flusher).Flush()
+		_, _ = w.Write([]byte("late body"))
+	})))
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/x", nil)
+	require.NoError(t, err)
+	req.Header.Set("Accept-Encoding", "gzip")
+
+	resp, err := (&http.Client{Transport: &http.Transport{DisableCompression: true}}).Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, "gzip", resp.Header.Get("Content-Encoding"))
+	zr, err := gzip.NewReader(resp.Body)
+	require.NoError(t, err)
+	body, err := io.ReadAll(zr)
+	require.NoError(t, err)
+	assert.Equal(t, "late body", string(body))
+}
+
+// A real server is needed: ResponseRecorder keeps the first WriteHeader (the 103).
+func TestCompress_ShouldKeepFinalStatus_When_InformationalHeaderPrecedesIt(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(Compress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("missing"))
+	})))
+	t.Cleanup(srv.Close)
+
+	resp, err := http.Get(srv.URL + "/x")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+func TestCompress_ShouldNotCompress_When_NoContentTypeAfterExplicitWriteHeader(t *testing.T) {
+	t.Parallel()
+	rec := serveCompressed(t, http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("untyped"))
+	})
+
+	assert.Empty(t, rec.Header().Get("Content-Encoding"), "net/http would sniff the compressed bytes")
+	assert.Equal(t, "untyped", rec.Body.String())
+}
+
+func TestCompress_ShouldAddVaryWithoutCompressing_When_ClientRefusesGzip(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/_next/static/x", nil)
+	req.Header.Set("Accept-Encoding", "gzip;q=0")
+	Compress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/css")
+		_, _ = w.Write([]byte("body{}"))
+	})).ServeHTTP(rec, req)
+
+	assert.Empty(t, rec.Header().Get("Content-Encoding"))
+	assert.Equal(t, []string{"Accept-Encoding"}, rec.Header().Values("Vary"))
+}

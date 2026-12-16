@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
@@ -26,6 +27,16 @@ func newAssetServer() http.Handler {
 	return Compress(StaticFileServer(fsys, "index.html"))
 }
 
+// warm requests the asset until the precompressed copy is served (it has a
+// Content-Length; the streaming Compress path never does). Until then the plain
+// file server answers, and the outer Compress still encodes that body.
+func warm(t *testing.T, h http.Handler, target, enc string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		return getAsset(t, h, target, map[string]string{"Accept-Encoding": enc}).Header().Get("Content-Length") != ""
+	}, 10*time.Second, 5*time.Millisecond)
+}
+
 func getAsset(t *testing.T, h http.Handler, target string, hdr map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -39,7 +50,9 @@ func getAsset(t *testing.T, h http.Handler, target string, hdr map[string]string
 
 func TestStaticFileServer_ShouldServePrecompressedWithContentLength_When_ClientAcceptsZstd(t *testing.T) {
 	t.Parallel()
-	rec := getAsset(t, newAssetServer(), "/_next/static/chunks/app-abc.js", map[string]string{"Accept-Encoding": "gzip, zstd"})
+	h := newAssetServer()
+	warm(t, h, "/_next/static/chunks/app-abc.js", "gzip, zstd")
+	rec := getAsset(t, h, "/_next/static/chunks/app-abc.js", map[string]string{"Accept-Encoding": "gzip, zstd"})
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "zstd", rec.Header().Get("Content-Encoding"))
@@ -56,7 +69,9 @@ func TestStaticFileServer_ShouldServePrecompressedWithContentLength_When_ClientA
 
 func TestStaticFileServer_ShouldServeGzip_When_ClientOnlyAcceptsGzip(t *testing.T) {
 	t.Parallel()
-	rec := getAsset(t, newAssetServer(), "/_next/static/chunks/app-abc.js", map[string]string{"Accept-Encoding": "gzip"})
+	h := newAssetServer()
+	warm(t, h, "/_next/static/chunks/app-abc.js", "gzip")
+	rec := getAsset(t, h, "/_next/static/chunks/app-abc.js", map[string]string{"Accept-Encoding": "gzip"})
 
 	assert.Equal(t, "gzip", rec.Header().Get("Content-Encoding"))
 	zr, err := gzip.NewReader(rec.Body)
@@ -69,15 +84,15 @@ func TestStaticFileServer_ShouldServeGzip_When_ClientOnlyAcceptsGzip(t *testing.
 func TestStaticFileServer_ShouldAnswer304WithoutBody_When_IfNoneMatchHitsEtag(t *testing.T) {
 	t.Parallel()
 	h := newAssetServer()
-	first := getAsset(t, h, "/_next/static/chunks/app-abc.js", map[string]string{"Accept-Encoding": "gzip"})
+	warm(t, h, "/_next/static/chunks/app-abc.js", "gzip")
+	etag := getAsset(t, h, "/_next/static/chunks/app-abc.js", map[string]string{"Accept-Encoding": "gzip"}).Header().Get("Etag")
 
-	rec := getAsset(t, h, "/_next/static/chunks/app-abc.js", map[string]string{
-		"Accept-Encoding": "gzip", "If-None-Match": first.Header().Get("Etag"),
-	})
-
-	assert.Equal(t, http.StatusNotModified, rec.Code)
-	assert.Empty(t, rec.Body.String())
-	assert.Empty(t, rec.Header().Get("Content-Encoding"))
+	for _, inm := range []string{etag, "W/" + etag, `"other", ` + etag, "*"} {
+		rec := getAsset(t, h, "/_next/static/chunks/app-abc.js", map[string]string{"Accept-Encoding": "gzip", "If-None-Match": inm})
+		assert.Equal(t, http.StatusNotModified, rec.Code, inm)
+		assert.Empty(t, rec.Body.String(), inm)
+		assert.Empty(t, rec.Header().Get("Content-Encoding"), inm)
+	}
 }
 
 func TestStaticFileServer_ShouldBypassPrecompression_When_RangeIdentityOrIncompressible(t *testing.T) {
@@ -99,5 +114,36 @@ func TestStaticFileServer_ShouldBypassPrecompression_When_RangeIdentityOrIncompr
 			assert.Empty(t, rec.Header().Get("Content-Encoding"))
 			assert.NotEmpty(t, rec.Body.Bytes())
 		})
+	}
+}
+
+func TestStaticFileServer_ShouldSetVaryOnce_When_ServingCompressedOrIdentity(t *testing.T) {
+	t.Parallel()
+	h := newAssetServer()
+	warm(t, h, "/_next/static/chunks/app-abc.js", "gzip")
+
+	for _, ae := range []string{"gzip", "", "identity"} {
+		rec := getAsset(t, h, "/_next/static/chunks/app-abc.js", map[string]string{"Accept-Encoding": ae})
+		assert.Equal(t, []string{"Accept-Encoding"}, rec.Header().Values("Vary"), "AE=%q", ae)
+	}
+}
+
+func TestNegotiateEncoding_ShouldHonorQValuesAndWildcard(t *testing.T) {
+	t.Parallel()
+	tests := map[string]string{
+		"gzip":                     "gzip",
+		"gzip, zstd":               "zstd",
+		"gzip;q=0":                 "",
+		"zstd;q=0, gzip":           "gzip",
+		"*":                        "zstd",
+		"*;q=0":                    "",
+		"gzip;q=0, *":              "zstd",
+		"identity":                 "",
+		"":                         "",
+		"GZIP;Q=0.5":               "gzip",
+		"br, gzip;q=0.8, zstd;q=0": "gzip",
+	}
+	for in, want := range tests {
+		assert.Equal(t, want, negotiateEncoding(in), "Accept-Encoding: %q", in)
 	}
 }
