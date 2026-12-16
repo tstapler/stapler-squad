@@ -5,7 +5,7 @@
 import type { Terminal as GhosttyTerminal } from "ghostty-web";
 import type { Terminal as XTerm } from "@xterm/xterm";
 import { ghosttyLinkSurface, resetGhosttyLinkWarnings } from "../ghosttyLinkSurface";
-import type { TerminalLinkSurface } from "../terminalLinkSurface";
+import { urlInBufferAt, type TerminalLinkSurface } from "../terminalLinkSurface";
 import { xtermLinkSurface } from "../xtermLinkSurface";
 
 const COLS = 80;
@@ -23,11 +23,21 @@ interface Fixture {
   scrolledBack?: number;
 }
 
+/** A "\0" in a row's text is a never-written cell: ghostty's translateToString drops it, getCell reports no chars. */
 function fakeBuffer(rows: Row[], viewportY: number) {
   return {
     length: rows.length,
     viewportY,
-    getLine: (y: number) => (rows[y] ? { isWrapped: rows[y][1], translateToString: () => rows[y][0].padEnd(COLS) } : undefined),
+    getLine: (y: number) => {
+      if (!rows[y]) return undefined;
+      const cells = rows[y][0].padEnd(COLS);
+      return {
+        isWrapped: rows[y][1],
+        length: COLS,
+        getCell: (x: number) => ({ getChars: () => (cells[x] === "\0" ? "" : cells[x]) }),
+        translateToString: (trim = false) => (trim ? cells.trimEnd() : cells).replaceAll("\0", ""),
+      };
+    },
   };
 }
 
@@ -70,7 +80,8 @@ function ghostty({ rows, scrolledBack = 0 }: Fixture, withDetector = false): Ter
 
 /** Stands in for ghostty's own single-row detector so the preferred (private) path is exercised too. */
 function detectOnRow(buffer: ReturnType<typeof fakeBuffer>, col: number, row: number): string | undefined {
-  const text = buffer.getLine(row)?.translateToString() ?? "";
+  const line = buffer.getLine(row);
+  const text = line ? Array.from({ length: COLS }, (_, x) => line.getCell(x).getChars() || " ").join("") : "";
   for (const m of text.matchAll(/https?:\/\/\S+/g)) {
     const url = m[0].replace(/[.,;:]+$/, "");
     const start = m.index ?? 0;
@@ -116,6 +127,24 @@ describe.each(adapters)("%s link surface", (_name, make) => {
     expect(await s.linkAt(5, 9999)).toBeUndefined();
   });
 
+  it("keeps columns aligned after never-written cells", async () => {
+    const s = make({ rows: screenWith(["\0".repeat(10) + "https://example.com/x", false]) });
+    expect(await s.linkAt(...at(28, 0))).toBe("https://example.com/x");
+    expect(await s.linkAt(...at(5, 0))).toBeUndefined();
+  });
+
+  it("follows a viewport scrolled partway into scrollback", async () => {
+    const rows: Row[] = [["zero", false], ["one", false], ["two https://mid.example/x tail", false], ...screenWith(["recent", false])];
+    const s = make({ rows, scrolledBack: 1 }); // view row 0 is buffer row 2
+    expect(await s.linkAt(...at(8, 0))).toBe("https://mid.example/x");
+  });
+
+  it("returns undefined at the right edge of the grid and for a zero-size canvas", async () => {
+    const s = make({ rows: screenWith(["x".repeat(COLS - 25) + "https://example.com/aaaaa", false]) });
+    expect(await s.linkAt(COLS * CELL_W + 1, 5)).toBeUndefined();
+    expect(await s.linkAt(...at(COLS - 1, 0))).toBe("https://example.com/aaaaa");
+  });
+
   it("follows the scrolled viewport into scrollback", async () => {
     const rows: Row[] = [["old https://old.example/x line", false], ...screenWith(["recent output", false])];
     const s = make({ rows, scrolledBack: 1 });
@@ -123,7 +152,7 @@ describe.each(adapters)("%s link surface", (_name, make) => {
   });
 });
 
-describe.each(adapters.filter(([name]) => !name.includes("private")))("%s link surface (wrapped URLs)", (_name, make) => {
+describe.each(adapters)("%s link surface (wrapped URLs)", (_name, make) => {
   beforeEach(() => {
     resetGhosttyLinkWarnings();
     jest.spyOn(console, "warn").mockImplementation(() => {});
@@ -139,8 +168,9 @@ describe.each(adapters.filter(([name]) => !name.includes("private")))("%s link s
   });
 
   it("does not join rows that are separate lines", async () => {
-    const rows = screenWith(["https://example.com/a", false], ["b", false]);
-    expect(await make({ rows }).linkAt(...at(3, 0))).toBe("https://example.com/a");
+    const full = "x".repeat(COLS - 21) + "https://example.com/a"; // fills every column, so a missing wrap check would glue "path" on
+    const rows = screenWith([full, false], ["path/more", false]);
+    expect(await make({ rows }).linkAt(...at(COLS - 3, 0))).toBe("https://example.com/a");
   });
 
   it("never resolves a non-http(s) URL", async () => {
@@ -154,51 +184,109 @@ describe("ghostty link surface degradation", () => {
   beforeEach(() => resetGhosttyLinkWarnings());
   afterEach(() => jest.restoreAllMocks());
 
-  it("falls back to the buffer and warns once when the private detector disappears", async () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-    const s = ghostty({ rows: screenWith(["https://example.com", false]) }, false);
-    expect(await s.linkAt(...at(3, 0))).toBe("https://example.com");
-    expect(await s.linkAt(...at(3, 0))).toBe("https://example.com");
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain("linkDetector");
-  });
-
-  it("falls back to the buffer when the detector throws", async () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-    const rows = screenWith(["https://example.com", false]);
-    const broken = ghosttyLinkSurface({
-      element: (() => {
-        const el = document.createElement("div");
-        const c = document.createElement("canvas");
-        c.getBoundingClientRect = () => rect;
-        el.appendChild(c);
-        return el;
-      })(),
+  function surfaceWith(rows: Row[], extra: Record<string, unknown>) {
+    const el = document.createElement("div");
+    const c = document.createElement("canvas");
+    c.getBoundingClientRect = () => rect;
+    el.appendChild(c);
+    return ghosttyLinkSurface({
+      element: el,
       cols: COLS,
       rows: ROWS,
       buffer: { active: fakeBuffer(rows, 0) },
       getScrollbackLength: () => 0,
       getViewportY: () => 0,
-      linkDetector: { getLinkAt: async () => Promise.reject(new Error("boom")) },
+      ...extra,
     } as unknown as GhosttyTerminal);
-    expect(await broken.linkAt(...at(3, 0))).toBe("https://example.com");
+  }
+
+  it("resolves plain URLs from the public buffer without the private detector, and stays quiet", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const s = surfaceWith(screenWith(["https://example.com", false]), {});
+    expect(await s.linkAt(...at(3, 0))).toBe("https://example.com");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("warns once when the private detector is gone and the buffer holds no URL (OSC 8 cannot resolve)", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const s = surfaceWith(screenWith(["click here", false]), {});
+    expect(await s.linkAt(...at(3, 0))).toBeUndefined();
+    expect(await s.linkAt(...at(3, 0))).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("linkDetector");
+  });
+
+  it("warns and resolves undefined when the detector throws", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const s = surfaceWith(screenWith(["click here", false]), { linkDetector: { getLinkAt: async () => Promise.reject(new Error("boom")) } });
+    expect(await s.linkAt(...at(3, 0))).toBeUndefined();
     expect(warn.mock.calls.some((c) => String(c[0]).includes("threw"))).toBe(true);
   });
 
+  it("resolves an OSC 8 link whose text is not a URL through the detector", async () => {
+    const s = surfaceWith(screenWith(["click here", false]), { linkDetector: { getLinkAt: async () => ({ text: "https://osc8.example/x" }) } });
+    expect(await s.linkAt(...at(3, 0))).toBe("https://osc8.example/x");
+  });
+
   it("drops an OSC 8 link whose scheme is not http(s)", async () => {
+    const s = surfaceWith(screenWith(["click here", false]), { linkDetector: { getLinkAt: async () => ({ text: "javascript:alert(1)" }) } });
+    expect(await s.linkAt(...at(3, 0))).toBeUndefined();
+  });
+});
+
+describe("urlInBufferAt", () => {
+  const buffer = fakeBuffer(screenWith(["https://example.com", false]), 0);
+
+  it.each([[-1, 0], [0, -1], [0, ROWS]])("returns undefined for col %i row %i out of range", (col, row) => {
+    expect(urlInBufferAt(buffer, col, row)).toBeUndefined();
+  });
+
+  it("stops joining after the wrapped-row cap, so a pathological line cannot be scanned whole", () => {
+    const rows: Row[] = [["https://example.com/" + "b".repeat(COLS - 20), false], ...Array.from({ length: 100 }, (): Row => ["a".repeat(COLS), true])];
+    const b = fakeBuffer(rows, 0);
+    const url = urlInBufferAt(b, 3, 0) ?? "";
+    expect(url.length).toBeLessThanOrEqual(64 * COLS);
+    expect(url.length).toBeGreaterThan(60 * COLS); // joined up to the cap, not cut at the first row
+    expect(url.startsWith("https://example.com/")).toBe(true);
+    expect(urlInBufferAt(b, 3, 90)).toBeUndefined(); // beyond the cap from the first row: its own walk-back stops first
+  });
+});
+
+describe("ghostty link surface geometry", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  function surface(extra: Record<string, unknown>, rows: Row[] = screenWith(["https://example.com", false])) {
     const el = document.createElement("div");
     const c = document.createElement("canvas");
     c.getBoundingClientRect = () => rect;
     el.appendChild(c);
-    const s = ghosttyLinkSurface({
+    return ghosttyLinkSurface({
       element: el,
       cols: COLS,
       rows: ROWS,
+      buffer: { active: fakeBuffer(rows, 0) },
       getScrollbackLength: () => 0,
       getViewportY: () => 0,
-      renderer: { charWidth: CELL_W, charHeight: CELL_H },
-      linkDetector: { getLinkAt: async () => ({ text: "javascript:alert(1)" }) },
+      ...extra,
     } as unknown as GhosttyTerminal);
-    expect(await s.linkAt(...at(3, 0))).toBeUndefined();
+  }
+
+  it("uses the renderer's own cell metrics when present", async () => {
+    // Renderer cells are 2x the rect-derived size, so x=45 is col 2 (inside the URL) with them but col 4 without; both hit,
+    // while x=300 is col 15 with them (past the 19-char URL's... still inside) and col 30 without (outside).
+    const wide = surface({ renderer: { charWidth: 20, charHeight: 20 } });
+    expect(await wide.linkAt(300, 5)).toBe("https://example.com");
+    const plain = surface({});
+    expect(await plain.linkAt(300, 5)).toBeUndefined();
+  });
+
+  it("resolves nothing for a zero-size canvas or a point outside the grid", async () => {
+    const el = document.createElement("div");
+    const c = document.createElement("canvas");
+    c.getBoundingClientRect = () => ({ ...rect, width: 0, height: 0 });
+    el.appendChild(c);
+    const empty = ghosttyLinkSurface({ element: el, cols: COLS, rows: ROWS } as unknown as GhosttyTerminal);
+    expect(await empty.linkAt(5, 5)).toBeUndefined();
+    expect(await surface({}).linkAt(COLS * CELL_W + 1, 5)).toBeUndefined();
   });
 });

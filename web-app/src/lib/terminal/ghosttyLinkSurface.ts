@@ -1,11 +1,12 @@
 import type { Terminal as GhosttyWebTerminal } from "ghostty-web";
 import { urlInBufferAt, type LinkBuffer, type TerminalLinkSurface } from "./terminalLinkSurface";
 import { parseSafeHttpUrl } from "./selectionLinks";
+import { openLinkInNewWindow } from "./terminalLinks";
 
 /**
- * ghostty-web keeps its link detector (OSC 8 and URL regex) and cell metrics private. They give the best
- * answer, so they are used when present, but each is feature-detected: a ghostty-web upgrade that renames
- * one degrades to the public buffer scan and logs once, instead of taps silently opening nothing.
+ * Plain URLs resolve from the public buffer API. ghostty-web's private link detector (OSC 8 hyperlinks) and cell
+ * metrics are used when present but feature-detected: a ghostty-web upgrade that renames one degrades and logs
+ * once, instead of taps silently opening nothing.
  */
 interface GhosttyInternals {
   linkDetector?: { getLinkAt?: (col: number, row: number) => Promise<{ text: string } | undefined> };
@@ -16,7 +17,7 @@ const warned = new Set<string>();
 function warnOnce(key: string, detail: string): void {
   if (warned.has(key)) return;
   warned.add(key);
-  console.warn(`[ghostty-link] ${detail}; falling back to the public buffer API`);
+  console.warn(`[ghostty-link] ${detail}`);
 }
 
 /** Test hook: forget which degradations were already logged. */
@@ -45,21 +46,55 @@ export function ghosttyLinkSurface(term: GhosttyWebTerminal): TerminalLinkSurfac
         const top = Math.max(0, Math.floor(term.getViewportY()));
         const row = top > 0 ? (viewRow < top ? scrollback - top + viewRow : scrollback + (viewRow - top)) : scrollback + viewRow;
 
+        // ghostty's own regex provider reads one row, so it truncates a soft-wrapped URL; the buffer scan joins the
+        // rows. Its detector still answers what the scan cannot see, notably OSC 8 hyperlinks whose text is not a URL.
+        const scanned = term.buffer?.active ? urlInBufferAt(term.buffer.active as LinkBuffer, col, row) : undefined;
+        if (scanned) return scanned;
+
         const detect = internals.linkDetector?.getLinkAt;
-        if (detect) {
-          try {
-            const hit = await detect.call(internals.linkDetector, col, row);
-            return hit && parseSafeHttpUrl(hit.text) ? hit.text : undefined;
-          } catch (err) {
-            warnOnce("detector-threw", `link detector threw (${String(err)})`);
-          }
-        } else {
-          warnOnce("detector-missing", "term.linkDetector is gone");
+        if (!detect) {
+          warnOnce("detector-missing", "term.linkDetector is gone, so OSC 8 hyperlinks cannot be resolved");
+          return undefined;
         }
-        return urlInBufferAt(term.buffer.active as LinkBuffer, col, row);
+        try {
+          const hit = await detect.call(internals.linkDetector, col, row);
+          return hit && parseSafeHttpUrl(hit.text) ? hit.text : undefined;
+        } catch (err) {
+          warnOnce("detector-threw", `link detector threw (${String(err)})`);
+          return undefined;
+        }
       } catch {
         return undefined;
       }
     },
   };
+}
+
+interface ActivatableLink {
+  text: string;
+  activate?: (event: MouseEvent) => void;
+  [key: string]: unknown;
+}
+
+/**
+ * ghostty-web opens a Ctrl/Cmd+clicked link itself with window.open on the raw URI, whatever its scheme (an OSC 8
+ * hyperlink can carry file:, data: or javascript:). Wrap its detector so a non-http(s) link is not offered at all and
+ * an http(s) one activates through the same allow-listed opener the touch menu uses. Feature-detected like the rest.
+ * Returns whether the guard could be installed.
+ */
+export function guardGhosttyLinkActivation(term: GhosttyWebTerminal): boolean {
+  const detector = (term as unknown as GhosttyInternals).linkDetector as
+    | { getLinkAt?: (col: number, row: number) => Promise<ActivatableLink | undefined> }
+    | undefined;
+  const original = detector?.getLinkAt;
+  if (!detector || !original) {
+    warnOnce("guard-detector-missing", "term.linkDetector is gone, so ghostty's own link clicks are not guarded");
+    return false;
+  }
+  detector.getLinkAt = async (col, row) => {
+    const link = await original.call(detector, col, row);
+    if (!link || !parseSafeHttpUrl(link.text)) return undefined;
+    return { ...link, activate: (event) => (event.ctrlKey || event.metaKey) && openLinkInNewWindow(link.text) };
+  };
+  return true;
 }

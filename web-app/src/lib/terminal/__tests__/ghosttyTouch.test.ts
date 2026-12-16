@@ -142,4 +142,66 @@ describe("attachGhosttyTouch", () => {
     touch("touchend");
     expect(term.clearSelection).toHaveBeenCalled();
   });
+
+  it("replays a mouseup when a second finger interrupts a drag selection", () => {
+    const { term, touch, events } = setup();
+    attachGhosttyTouch(term, { onLink: jest.fn() });
+    touch("touchstart");
+    jest.advanceTimersByTime(LONG_PRESS_MS);
+    touch("touchmove", 60, 5);
+    const second = new Event("touchstart", { bubbles: true, cancelable: true }) as Event & Record<string, unknown>;
+    second.touches = [{ clientX: 1, clientY: 1 }, { clientX: 60, clientY: 5 }];
+    second.changedTouches = [{ clientX: 1, clientY: 1 }];
+    term.element?.querySelector("canvas")?.dispatchEvent(second);
+    expect(events).toEqual(["mousedown", "mousemove", "mouseup"]);
+  });
+
+  it("replays a mouseup when disposed mid-selection", () => {
+    const { term, touch, events } = setup();
+    const dispose = attachGhosttyTouch(term, { onLink: jest.fn() });
+    touch("touchstart");
+    jest.advanceTimersByTime(LONG_PRESS_MS);
+    dispose();
+    expect(events).toEqual(["mousedown", "mouseup"]);
+  });
+
+  it("aborts the gesture when the page is hidden, before the long-press fires", () => {
+    const { term, touch, events } = setup();
+    attachGhosttyTouch(term, { onLink: jest.fn() });
+    touch("touchstart");
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+    jest.advanceTimersByTime(LONG_PRESS_MS * 2);
+    expect(events).toEqual([]);
+  });
+
+  it("replays a mouseup on window blur during a drag selection", () => {
+    const { term, touch, events } = setup();
+    attachGhosttyTouch(term, { onLink: jest.fn() });
+    touch("touchstart");
+    jest.advanceTimersByTime(LONG_PRESS_MS);
+    window.dispatchEvent(new Event("blur"));
+    expect(events).toEqual(["mousedown", "mouseup"]);
+  });
+
+  it("announces each new gesture so the caller can dismiss a link menu", () => {
+    const { term, touch } = setup();
+    const onGestureStart = jest.fn();
+    attachGhosttyTouch(term, { onLink: jest.fn(), onGestureStart });
+    touch("touchstart");
+    touch("touchend");
+    touch("touchstart");
+    expect(onGestureStart).toHaveBeenCalledTimes(2);
+  });
+
+  it("tolerates a touchmove that carries no touches", () => {
+    const { term, touch } = setup();
+    attachGhosttyTouch(term, { onLink: jest.fn() });
+    touch("touchstart");
+    const bare = new Event("touchmove", { bubbles: true, cancelable: true }) as Event & Record<string, unknown>;
+    bare.touches = [];
+    bare.changedTouches = [];
+    expect(() => term.element?.querySelector("canvas")?.dispatchEvent(bare)).not.toThrow();
+  });
 });

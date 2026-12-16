@@ -19,6 +19,7 @@ import { attachTerminalImeSupport } from "@/lib/terminal/terminalImeSupport";
 import type { RefitOptions } from "@/lib/terminal/postFitRepaint";
 import type { MobileInputHandle } from "@/lib/terminal/mobileInput/useMobileInput";
 import { useRendererMobileInput } from "@/lib/terminal/mobileInput/useRendererMobileInput";
+import { guardGhosttyLinkActivation } from "@/lib/terminal/ghosttyLinkSurface";
 import { attachGhosttyTouch } from "@/lib/terminal/ghosttyTouch";
 import { copyToClipboard } from "@/lib/clipboard";
 import { openLinkInNewWindow } from "@/lib/terminal/terminalLinks";
@@ -142,6 +143,7 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(container);
+      guardGhosttyLinkActivation(term);
       const ime = term.element
         ? attachTerminalImeSupport(term.element, "ghostty", (data) => onDataRef.current?.(data), (text) => term?.paste(text))
         : undefined;
@@ -157,7 +159,7 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
       );
       term.onResize(({ cols, rows }) => onResizeRef.current?.(cols, rows));
       // Registered before GhosttyCopyPasteUi's contextmenu listener so a long-press selection can swallow the menu.
-      if (isTouchPrimary()) disposeTouch = attachGhosttyTouch(term, { onLink: (uri, x, y) => setLinkMenu({ uri, x, y }) });
+      if (isTouchPrimary()) disposeTouch = attachGhosttyTouch(term, { onLink: (uri, x, y) => setLinkMenu({ uri, x, y }), onGestureStart: () => setLinkMenu(null) });
       terminalRef.current = term;
       fitRef.current = fit;
       setTerminalReady(true);
