@@ -239,6 +239,14 @@ func (h *Handler) EnterpriseHosts(cfg *config.Config) []string {
 	for _, a := range cachedAccounts {
 		addHost(a.Host)
 	}
+	// addHost collapses an alias onto its canonical host; the URL pattern also has
+	// to recognise the alias spelling a user pastes.
+	for _, alias := range domain.HostAliasNames() {
+		if !seenHosts[alias] {
+			seenHosts[alias] = true
+			hosts = append(hosts, alias)
+		}
+	}
 	return hosts
 }
 
