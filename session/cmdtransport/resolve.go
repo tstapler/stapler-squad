@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 
 	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 )
@@ -37,14 +36,6 @@ type Resolver struct {
 var DefaultResolver = Resolver{
 	LookPath: exec.LookPath, Stat: os.Stat, EvalSymlinks: filepath.EvalSymlinks,
 	Owner: unixOwner, Uid: os.Geteuid,
-}
-
-func unixOwner(info fs.FileInfo) (uint32, bool) {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
-	}
-	return st.Uid, true
 }
 
 // ResolveBinary resolves argv0 to an absolute, symlink-free path using the real PATH and verifies
