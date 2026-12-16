@@ -18,7 +18,7 @@ Jest has no workflow of its own: the suites `//web-app:jest` ignores run as the 
 | Suite | p50 s | Classification | Status | Own CI job |
 |---|---|---|---|---|
 | build.yml Go unit and integration tests | 2230 | rdeps | Bazel-native tests from Epics 3-4; selection by `affected-targets.sh` (Story 7.3, not merged) | `build.yml#test-shard~gotestsum` |
-| build.yml e2e (Bun build) shards | 2230 | manifest | Manifest not yet captured; the advisory `e2e` job in `bazel-e2e.yml` uses path-rule selection plus a rotating fifth instead | `build.yml#e2e-bun-shard` |
+| build.yml e2e (Bun build) shards | 2230 | manifest | Manifest not yet captured; the `e2e` job in `bazel-e2e.yml` (blocking since S9) uses path-rule selection plus a rotating fifth instead | `build.yml#e2e-bun-shard` |
 | lint.yml npx jest step | - | rdeps | Bazel Jest targets from Epics 3-4; the step runs only the suites `//web-app:jest` ignores | `lint.yml#lint~npx jest` |
 | lint.yml | 1033 | full: golangci-lint and custom analyzers stay outside Bazel (ADR-005) | unchanged | `lint.yml#lint` |
 | mcp-integration.yml | 590 | rdeps | NOT wired: needs `affected-targets.sh` (Story 7.3); the workflow's `paths:` filter stays the pre-gate | `mcp-integration.yml#mcp-integration` |
