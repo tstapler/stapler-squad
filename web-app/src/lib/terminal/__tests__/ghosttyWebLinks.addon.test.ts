@@ -123,6 +123,26 @@ describe("GhosttyWebLinksAddon", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
+  it("treats a move of exactly the slop as a click and just past it as a drag", () => {
+    const { term, providers, el } = makeTerm(rows());
+    new GhosttyWebLinksAddon().activate(term);
+    const link = () => find(providers[0] as Provider, 0)![0];
+    el.dispatchEvent(new MouseEvent("mousedown", { clientX: 0, clientY: 0 }));
+    link().activate(click({ clientX: 4, clientY: 0 }));
+    expect(open).toHaveBeenCalledTimes(1);
+    link().activate(click({ clientX: 5, clientY: 0 }));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("records the press in the capture phase, before a bubbling handler can stop it", () => {
+    const { term, providers, el } = makeTerm(rows());
+    new GhosttyWebLinksAddon().activate(term);
+    el.addEventListener("mousedown", (e) => e.stopPropagation());
+    el.dispatchEvent(new MouseEvent("mousedown", { clientX: 0, clientY: 0 }));
+    find(providers[0] as Provider, 0)![0].activate(click({ clientX: 50, clientY: 0 }));
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("calls hover and leave with the last mouse event and a 1-based range", () => {
     const hover = jest.fn();
     const leave = jest.fn();
@@ -175,8 +195,15 @@ describe("GhosttyWebLinksAddon", () => {
     addon.dispose();
     expect(providers).toHaveLength(0);
     expect(term.linkDetector.invalidateCache).toHaveBeenCalled();
-    el.dispatchEvent(new MouseEvent("mousemove"));
-    link.hover(true);
+    const hover = jest.fn();
+    const probe = new GhosttyWebLinksAddon(undefined, { hover });
+    const t2 = makeTerm(rows());
+    probe.activate(t2.term);
+    const l2 = find(t2.providers[0] as Provider, 0)![0];
+    probe.dispose();
+    t2.el.dispatchEvent(new MouseEvent("mousemove"));
+    l2.hover(true);
+    expect(hover).not.toHaveBeenCalled();
     expect(() => addon.dispose()).not.toThrow();
   });
 });
