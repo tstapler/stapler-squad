@@ -447,6 +447,18 @@ jobs:
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: MCP integration exceeded 25m"; fi
           exit "$rc"
 
+      # Replaces mcp-integration.yml's second suite (`go test -tags integration ./server/services/...`, no race).
+      - name: Services integration
+        id: services
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.services != 'false' }}
+        timeout-minutes: 22
+        shell: bash
+        run: |
+          rc=0
+          timeout --signal=INT --kill-after=1m 20m bazel test --config=integration //server/services/... || rc=$?
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: services integration exceeded 20m"; fi
+          exit "$rc"
+
       - name: Scanner tests
         id: scanner
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.scanner != 'false' }}
@@ -473,6 +485,15 @@ jobs:
           bazel build //:stapler-squad
           HOME="$RUNNER_TEMP/home" bazel-bin/stapler-squad version
           HOME="$RUNNER_TEMP/home" bazel-bin/stapler-squad list
+          # --mcp round trip, as goreleaser-check.yml did for the CGO_ENABLED=0 release binary. Linux Bazel builds are
+          # pure Go (.bazelrc build:linux), so this binary has no cgo sqlite driver either.
+          init="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"0\"}}}"
+          tools="{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}"
+          set +e
+          resp=$(printf "%s\n%s\n" "$init" "$tools" | HOME="$RUNNER_TEMP/home" timeout 60 bazel-bin/stapler-squad --mcp 2>/dev/null)
+          set -e
+          echo "$resp" | grep -m1 "^{\"jsonrpc\":\"2.0\",\"id\":1," | grep -q "\"result\"" || { echo "::error::--mcp initialize returned no result"; exit 1; }
+          echo "$resp" | grep -m1 "^{\"jsonrpc\":\"2.0\",\"id\":2," | grep -q "\"tools\"" || { echo "::error::--mcp tools/list returned no tools"; exit 1; }
           ' || rc=$?
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: release smoke exceeded 10m"; fi
           exit "$rc"
@@ -485,7 +506,8 @@ jobs:
           ORACLE: ${{ steps.oracle.outcome }}
           RACE: ${{ steps.race.outcome }}
           MCP: ${{ steps.mcp.outcome }}
+          SERVICES: ${{ steps.services.outcome }}
           SCANNER: ${{ steps.scanner.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
-          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE mcp=$MCP scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE mcp=$MCP services=$SERVICES scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
