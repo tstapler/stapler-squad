@@ -112,7 +112,10 @@ func TestStaticFileServer_ShouldBypassPrecompression_When_RangeIdentityOrIncompr
 			t.Parallel()
 			rec := getAsset(t, h, tc.target, tc.hdr)
 			assert.Empty(t, rec.Header().Get("Content-Encoding"))
-			assert.NotEmpty(t, rec.Body.Bytes())
+			assert.Empty(t, rec.Header().Get("Etag"), "precompressed path not taken")
+			if tc.hdr["Range"] == "" {
+				assert.Equal(t, bigJS, rec.Body.Bytes(), "plaintext body")
+			}
 		})
 	}
 }
@@ -146,4 +149,63 @@ func TestNegotiateEncoding_ShouldHonorQValuesAndWildcard(t *testing.T) {
 	for in, want := range tests {
 		assert.Equal(t, want, negotiateEncoding(in), "Accept-Encoding: %q", in)
 	}
+}
+
+func TestStaticFileServer_ShouldKeepEncodingsSeparate_When_GzipThenZstdRequested(t *testing.T) {
+	t.Parallel()
+	h := newAssetServer()
+	const target = "/_next/static/chunks/app-abc.js"
+	warm(t, h, target, "gzip")
+	warm(t, h, target, "zstd")
+
+	gz := getAsset(t, h, target, map[string]string{"Accept-Encoding": "gzip"})
+	zs := getAsset(t, h, target, map[string]string{"Accept-Encoding": "zstd"})
+
+	assert.Equal(t, "gzip", gz.Header().Get("Content-Encoding"))
+	assert.Equal(t, "zstd", zs.Header().Get("Content-Encoding"))
+	assert.NotEqual(t, gz.Header().Get("Etag"), zs.Header().Get("Etag"))
+	zr, err := gzip.NewReader(gz.Body)
+	require.NoError(t, err)
+	got, err := io.ReadAll(zr)
+	require.NoError(t, err)
+	assert.Equal(t, bigJS, got)
+	dec, err := zstd.NewReader(zs.Body)
+	require.NoError(t, err)
+	defer dec.Close()
+	got, err = io.ReadAll(dec)
+	require.NoError(t, err)
+	assert.Equal(t, bigJS, got)
+}
+
+func TestStaticFileServer_ShouldSendTypeVaryAndCacheHeaders_On200And304(t *testing.T) {
+	t.Parallel()
+	h := newAssetServer()
+	const target = "/_next/static/chunks/app-abc.js"
+	warm(t, h, target, "gzip")
+
+	ok := getAsset(t, h, target, map[string]string{"Accept-Encoding": "gzip"})
+	nm := getAsset(t, h, target, map[string]string{"Accept-Encoding": "gzip", "If-None-Match": ok.Header().Get("Etag")})
+
+	assert.Contains(t, ok.Header().Get("Content-Type"), "javascript")
+	assert.Equal(t, []string{"Accept-Encoding"}, ok.Header().Values("Vary"))
+	assert.Equal(t, http.StatusNotModified, nm.Code)
+	assert.Equal(t, ok.Header().Get("Etag"), nm.Header().Get("Etag"))
+	assert.Equal(t, []string{"Accept-Encoding"}, nm.Header().Values("Vary"))
+	assert.Equal(t, "public, max-age=31536000, immutable", nm.Header().Get("Cache-Control"))
+	assert.Empty(t, nm.Header().Get("Content-Length"))
+	assert.Empty(t, nm.Header().Get("Content-Type"))
+}
+
+func TestStaticFileServer_ShouldServePlain_When_RequestIsNotGet(t *testing.T) {
+	t.Parallel()
+	h := newAssetServer()
+	warm(t, h, "/_next/static/chunks/app-abc.js", "gzip")
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodHead, "/_next/static/chunks/app-abc.js", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+
+	h.ServeHTTP(rec, req)
+
+	assert.Empty(t, rec.Header().Get("Etag"), "precompressed path not taken for HEAD")
+	assert.Empty(t, rec.Body.Bytes())
 }

@@ -1,10 +1,12 @@
 package middleware
 
 import (
+	"bytes"
 	"compress/gzip"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -184,4 +186,76 @@ func TestCompress_ShouldAddVaryWithoutCompressing_When_ClientRefusesGzip(t *test
 
 	assert.Empty(t, rec.Header().Get("Content-Encoding"))
 	assert.Equal(t, []string{"Accept-Encoding"}, rec.Header().Values("Vary"))
+}
+
+func TestCompress_ShouldSkipBodylessAndRangedResponses_When_StatusOrHeaderForbidsBody(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		code int
+		set  map[string]string
+	}{
+		{"204", http.StatusNoContent, map[string]string{"Content-Type": "text/plain"}},
+		{"205", http.StatusResetContent, map[string]string{"Content-Type": "text/plain"}},
+		{"content-range on 200", http.StatusOK, map[string]string{"Content-Range": "bytes 0-3/10", "Content-Type": "text/plain"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := serveCompressed(t, http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
+				for k, v := range tc.set {
+					w.Header().Set(k, v)
+				}
+				w.WriteHeader(tc.code)
+			})
+			assert.Empty(t, rec.Header().Get("Content-Encoding"))
+			assert.Empty(t, rec.Body.Bytes(), "no gzip trailer")
+		})
+	}
+}
+
+func TestIsCompressibleType_ShouldAllowTextLikeAndDenyBinaryAndSSE(t *testing.T) {
+	t.Parallel()
+	for ct, want := range map[string]bool{
+		"text/html; charset=utf-8": true, "application/json": true, "application/problem+json": true,
+		"application/atom+xml": true, "image/svg+xml": true, "application/wasm": true,
+		"text/event-stream": false, "image/png": false, "font/woff2": false, "application/zip": false,
+	} {
+		assert.Equal(t, want, isCompressibleType(ct), ct)
+	}
+}
+
+func TestCompress_ShouldNotDoublePrefixEtag_When_AlreadyWeak(t *testing.T) {
+	t.Parallel()
+	rec := serveCompressed(t, http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Etag", `W/"abc"`)
+		w.Header().Set("Content-Type", "text/css")
+		_, _ = w.Write([]byte("body{}"))
+	})
+	assert.Equal(t, `W/"abc"`, rec.Header().Get("Etag"))
+}
+
+// Real server: a stale handler-set Content-Length would truncate or break the shorter gzip body.
+func TestCompress_ShouldDropHandlerContentLength_When_Compressing(t *testing.T) {
+	t.Parallel()
+	body := bytes.Repeat([]byte("x"), 4096)
+	srv := httptest.NewServer(Compress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = w.Write(body)
+	})))
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/x", nil)
+	require.NoError(t, err)
+	req.Header.Set("Accept-Encoding", "gzip")
+
+	resp, err := (&http.Client{Transport: &http.Transport{DisableCompression: true}}).Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	zr, err := gzip.NewReader(resp.Body)
+	require.NoError(t, err)
+	got, err := io.ReadAll(zr)
+
+	require.NoError(t, err)
+	assert.Equal(t, body, got)
 }
