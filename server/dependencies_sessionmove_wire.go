@@ -28,6 +28,18 @@ import (
 // moveReconcileInterval is how often the reconciler sweeps; it is cheap and idempotent.
 const moveReconcileInterval = time.Minute
 
+// moveRemoteTimeoutEnv overrides movegit.DefaultRemoteTimeout, e.g. "10m" for a large first push
+// over a slow link. An unparsable or non-positive value is ignored.
+const moveRemoteTimeoutEnv = "STAPLER_SQUAD_MOVE_REMOTE_TIMEOUT"
+
+func moveRemoteTimeout(getenv func(string) string) time.Duration {
+	d, err := time.ParseDuration(getenv(moveRemoteTimeoutEnv))
+	if err != nil || d <= 0 {
+		return 0
+	}
+	return d
+}
+
 // SessionMoveBoot gathers what the running server owns that the move needs.
 type SessionMoveBoot struct {
 	ConfigDir string
@@ -48,7 +60,7 @@ type SessionMoveBoot struct {
 func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot) (*sessionmove.Service, error) {
 	moves := movestore.New(b.Storage.GetEntClient(), movestore.Ports{ArchiveSessionTx: instancestore.ArchiveSessionTx})
 	host := b.Sessions.NewMoveHost(moves, filepath.Join(b.ConfigDir, "worktrees"))
-	git := &movegit.Git{Backend: gitprovider.Backend(), Scanner: secretFileScanner{}}
+	git := &movegit.Git{Backend: gitprovider.Backend(), Scanner: secretFileScanner{}, RemoteTimeout: moveRemoteTimeout(os.Getenv)}
 
 	quiescer := liveMoveQuiescer{
 		Pane: host, Committer: git, Dir: host.Dir,

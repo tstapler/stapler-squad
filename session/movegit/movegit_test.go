@@ -2,10 +2,12 @@ package movegit
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
@@ -303,4 +305,107 @@ func TestFetchIntoWorktree_should_RejectUnsafeBranch(t *testing.T) {
 	r := newRig(t, "claudesquad/fix")
 	err := r.g.FetchIntoWorktree(context.Background(), FetchInput{RepoDir: r.work, WorktreePath: t.TempDir(), Branch: "-x", MoveID: testMoveID, Tip: r.tipA})
 	require.ErrorIs(t, err, movespec.ErrInvalidBranch)
+}
+
+// hangingRemoteURL serves a remote that accepts the connection and never answers, standing in
+// for a credential helper that waits for a browser login.
+func hangingRemoteURL(t *testing.T) string {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	go func() {
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = c.Close() })
+		}
+	}()
+	return "http://" + lis.Addr().String() + "/x.git"
+}
+
+// within runs f and fails the test, instead of hanging it, when f outlives d.
+func within(t *testing.T, d time.Duration, f func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(d):
+		t.Fatalf("call did not return within %s", d)
+		return nil
+	}
+}
+
+func TestPublishRef_should_FailWithinRemoteTimeout_When_RemoteNeverAnswers(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, "claudesquad/fix")
+	rawGit(t, r.work, "remote", "set-url", "origin", hangingRemoteURL(t))
+	r.g.RemoteTimeout = 500 * time.Millisecond
+
+	err := within(t, 15*time.Second, func() error {
+		_, err := r.g.PublishRef(context.Background(), r.work, testMoveID, r.tipB)
+		return err
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestFetchIntoWorktree_should_ReportTimeoutNotDivergence_When_RemoteNeverAnswers(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, "claudesquad/fix")
+	_, err := r.g.PublishRef(context.Background(), r.work, testMoveID, r.tipB)
+	require.NoError(t, err)
+	target := targetClone(t, r)
+	rawGit(t, target, "branch", "claudesquad/fix", string(r.tipA))
+	rawGit(t, target, "remote", "set-url", "origin", hangingRemoteURL(t))
+	r.g.RemoteTimeout = 500 * time.Millisecond
+
+	err = within(t, 15*time.Second, func() error {
+		return r.g.FetchIntoWorktree(context.Background(), FetchInput{RepoDir: target, WorktreePath: filepath.Join(t.TempDir(), "wt"), Branch: "claudesquad/fix", MoveID: testMoveID, Tip: r.tipB})
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NotErrorIs(t, err, ErrStaleTipDiverged)
+}
+
+// spendBudgetAfterCreate lets a create-only push land, then blocks until the caller's budget is
+// spent; a delete is forwarded and its context state recorded.
+type spendBudgetAfterCreate struct {
+	backend.Backend
+	creates, deletes int
+	deleteCtxErr     error
+}
+
+func (h *spendBudgetAfterCreate) Push(ctx context.Context, loc backend.RepoLocation, req backend.PushRequest) error {
+	if req.Delete {
+		h.deletes++
+		h.deleteCtxErr = ctx.Err()
+		return h.Backend.Push(ctx, loc, req)
+	}
+	h.creates++
+	// Unbounded so the push always lands before the budget lapses (a killed local git can leave
+	// its receive-pack child to land the ref later, which would race the assertion).
+	if err := h.Backend.Push(context.WithoutCancel(ctx), loc, req); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return nil
+}
+
+// The probe's budget can be spent by the time it is deleted; the delete must still run.
+func TestPreflightCreateMoveRef_should_DeleteProbe_When_ProbeBudgetIsSpent(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, "claudesquad/fix")
+	r.g.RemoteTimeout = 2 * time.Second // ample for the pre-push git calls, so the create is reached
+	hook := &spendBudgetAfterCreate{Backend: r.g.Backend}
+	r.g.Backend = hook
+
+	_ = r.g.checkCreateMoveRef(context.Background(), PreflightInput{Dir: r.work, ProbeID: "p1"})
+
+	require.Equal(t, 1, hook.creates, "the create push must have been reached")
+	require.Equal(t, 1, hook.deletes, "the probe delete push must have run")
+	require.NoError(t, hook.deleteCtxErr)
+	require.Empty(t, strings.TrimSpace(rawGit(t, r.origin, "for-each-ref", "refs/ssq/moves/")), "probe ref leaked")
 }

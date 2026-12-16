@@ -141,16 +141,28 @@ func (g *Git) checkSecrets(ctx context.Context, in PreflightInput) (Check, error
 // creating a probe ref, seeing it in ls-remote, and deleting it again.
 func (g *Git) checkCreateMoveRef(ctx context.Context, in PreflightInput) Check {
 	fail := Check{Name: CheckCreateMoveRef, Result: ResultFail, Blocking: true, FixHint: moveRefFixHint}
+	parent := ctx
+	ctx, cancel := g.remoteCtx(parent)
+	defer cancel()
 	loc := localLoc(in.Dir)
 	tip, err := g.Backend.ResolveRef(ctx, loc, "HEAD")
 	if err != nil {
 		return fail
 	}
 	probe := backend.RefName(git.MoveRefPrefix + "preflight-" + in.ProbeID)
+	// Registered before the push: a push killed by the timeout may already have landed. The
+	// cleanup gets a fresh budget because the probe's own may be spent.
+	cleanupBudget := max(g.remoteTimeout(), probeCleanupFloor)
+	defer func() {
+		cleanCtx, cleanCancel := context.WithTimeout(parent, cleanupBudget)
+		defer cleanCancel()
+		_ = git.DeleteRemoteRef(cleanCtx, g.Backend, loc, g.remote(), probe)
+	}()
 	if err := git.PushRef(ctx, g.Backend, loc, g.remote(), probe, tip); err != nil {
+		// A remote that just failed to answer would stall the cleanup a second full budget.
+		cleanupBudget = min(g.remoteTimeout(), failedProbeCleanupBudget)
 		return fail
 	}
-	defer func() { _ = git.DeleteRemoteRef(ctx, g.Backend, loc, g.remote(), probe) }()
 	refs, err := git.ListRemoteRef(ctx, g.Backend, loc, g.remote(), probe)
 	if err != nil || len(refs) != 1 || refs[0].SHA != tip {
 		return fail

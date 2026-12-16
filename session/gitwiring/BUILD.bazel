@@ -47,6 +47,7 @@ go_test(
     name = "gitwiring_test",
     srcs = [
         "capability_test.go",
+        "git_runner_cancel_unix_test.go",
         "git_runner_test.go",
         "git_wrapper_bypass_test.go",
         "parse_test.go",

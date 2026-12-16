@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
 	"github.com/tstapler/stapler-squad/session/git/backend"
@@ -46,6 +47,40 @@ type Git struct {
 	Scanner    SecretScanner
 	Ignored    IgnoredLister  // optional
 	Submodules SubmoduleProbe // optional
+	// RemoteTimeout bounds each network operation (publish, fetch, cleanup, the preflight
+	// probe), which may chain several git calls; zero means DefaultRemoteTimeout.
+	RemoteTimeout time.Duration
+}
+
+// DefaultRemoteTimeout bounds a push, fetch or ls-remote. The move engine drives on a context
+// nobody can cancel, so without it a credential helper that waits for a browser login (as on
+// a dev workspace with no GitHub auth) would hold the move in TRANSFERRING forever.
+const DefaultRemoteTimeout = 2 * time.Minute
+
+// probeCleanupFloor keeps the probe's cleanup from inheriting a tiny RemoteTimeout.
+const probeCleanupFloor = 30 * time.Second
+
+// failedProbeCleanupBudget caps the best-effort probe cleanup after the probe push itself failed.
+const failedProbeCleanupBudget = 10 * time.Second
+
+func (g *Git) remoteTimeout() time.Duration {
+	if g.RemoteTimeout > 0 {
+		return g.RemoteTimeout
+	}
+	return DefaultRemoteTimeout
+}
+
+func (g *Git) remoteCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, g.remoteTimeout())
+}
+
+// timedOut labels err with the budget when ctx expired, so a killed git ("signal: terminated")
+// reads as a timeout and callers can errors.Is it against context.DeadlineExceeded.
+func (g *Git) timedOut(ctx context.Context, err error) error {
+	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return err
+	}
+	return fmt.Errorf("remote git call exceeded %s: %w: %w", g.remoteTimeout(), ctx.Err(), err)
 }
 
 func (g *Git) remote() backend.RemoteName {
