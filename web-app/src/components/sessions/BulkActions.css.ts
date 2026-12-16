@@ -5,6 +5,7 @@ export const container = style({
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
+  flexWrap: "wrap", // the panel can be narrow while the viewport is wide, so the media query alone never triggers
   padding: "1rem 1.5rem",
   background: vars.color.cardBackground,
   borderRadius: 8,
@@ -75,6 +76,7 @@ export const clearButton = style({
 
 export const actions = style({
   display: "flex",
+  flexWrap: "wrap",
   gap: "0.75rem",
   "@media": {
     "screen and (max-width: 768px)": {
