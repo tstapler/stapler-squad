@@ -7,6 +7,8 @@ go_library(
         "cliversion.go",
         "cwd.go",
         "layout.go",
+        "nofollow_unix.go",
+        "nofollow_windows.go",
         "place.go",
         "selftest.go",
         "sidecar.go",
