@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"time"
 
+	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/packfile"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -144,24 +146,146 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// MovePackLimits bounds an incoming pack before and while it is stored. Zero fields take the
+// defaults. Delta expansion is not bounded: the declared size of a delta is its output size, not
+// the size of the object it rebuilds.
+type MovePackLimits struct {
+	MaxBytes         int64
+	MaxObjects       uint32
+	MaxObjectBytes   int64
+	MaxInflatedBytes int64
+}
+
+// Default move-pack limits other than the byte cap, which the caller owns.
+const (
+	DefaultMaxPackObjects       uint32 = 2_000_000
+	DefaultMaxPackObjectBytes   int64  = 256 << 20
+	DefaultMaxPackInflatedBytes int64  = 2 << 30
+)
+
+func (l MovePackLimits) withDefaults() MovePackLimits {
+	if l.MaxObjects == 0 {
+		l.MaxObjects = DefaultMaxPackObjects
+	}
+	if l.MaxObjectBytes == 0 {
+		l.MaxObjectBytes = DefaultMaxPackObjectBytes
+	}
+	if l.MaxInflatedBytes == 0 {
+		l.MaxInflatedBytes = DefaultMaxPackInflatedBytes
+	}
+	return l
+}
+
+// scanMovePack reads only the headers of the pack in r, rejecting it when the object count or
+// the declared inflated sizes pass the limits, then rewinds r. A tiny compressed pack that
+// declares gigabytes is refused before any of it is stored.
+func scanMovePack(ctx context.Context, r io.ReadSeeker, l MovePackLimits) error {
+	lr := &io.LimitedReader{R: r, N: l.MaxBytes + 1}
+	sc := packfile.NewScanner(&ctxReader{ctx: ctx, r: lr})
+	tooBig := func(err error) error {
+		if lr.N <= 0 {
+			return fmt.Errorf("%w: cap %d bytes", ErrPackTooLarge, l.MaxBytes)
+		}
+		return err
+	}
+	_, n, err := sc.Header()
+	if err != nil {
+		return tooBig(fmt.Errorf("git: read pack header: %w", err))
+	}
+	if n > l.MaxObjects {
+		return fmt.Errorf("%w: %d objects, cap %d", ErrPackTooLarge, n, l.MaxObjects)
+	}
+	var total int64
+	for i := uint32(0); i < n; i++ {
+		h, err := sc.NextObjectHeader()
+		if err != nil {
+			return tooBig(fmt.Errorf("git: scan pack: %w", err))
+		}
+		if h.Length > l.MaxObjectBytes {
+			return fmt.Errorf("%w: object declares %d bytes, cap %d", ErrPackTooLarge, h.Length, l.MaxObjectBytes)
+		}
+		total += h.Length
+		if total > l.MaxInflatedBytes {
+			return fmt.Errorf("%w: pack inflates past %d bytes", ErrPackTooLarge, l.MaxInflatedBytes)
+		}
+	}
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("git: rewind pack: %w", err)
+	}
+	return nil
+}
+
+type packDeleter interface {
+	ObjectPacks() ([]plumbing.Hash, error)
+	DeleteOldObjectPackAndIndex(plumbing.Hash, time.Time) error
+}
+
 // ApplyMovePack stores the packfile in r into the repository's object database and checks the
-// tip commit is present and its history is complete down to the haves. It moves no ref. At most
-// maxBytes are read. The pack's own checksum and every object hash are verified by the parser.
-func ApplyMovePack(ctx context.Context, repoDir string, r io.Reader, maxBytes int64, tip backend.CommitSHA, haves []backend.CommitSHA) error {
+// tip commit is present and every object reachable from it is present down to the haves. It moves
+// no ref. At most limits.MaxBytes are read and the declared sizes are bounded first. The pack's own
+// checksum and every object hash are verified by the parser.
+//
+// The returned discard removes the pack and index files this call added; call it when a later
+// step fails so a refused move leaves no orphaned pack. It is a no-op after an error.
+func ApplyMovePack(ctx context.Context, repoDir string, r io.ReadSeeker, limits MovePackLimits, tip backend.CommitSHA, haves []backend.CommitSHA) (discard func(), err error) {
+	noop := func() {}
+	limits = limits.withDefaults()
 	repo, err := OpenRepo(repoDir)
 	if err != nil {
-		return fmt.Errorf("git: open repo for pack: %w", err)
+		return noop, fmt.Errorf("git: open repo for pack: %w", err)
 	}
-	lr := &io.LimitedReader{R: r, N: maxBytes + 1}
-	if err := packfile.UpdateObjectStorage(repo.Storer, &ctxReader{ctx: ctx, r: lr}); err != nil {
-		if lr.N <= 0 {
-			return fmt.Errorf("%w: cap %d bytes", ErrPackTooLarge, maxBytes)
+	if err := scanMovePack(ctx, r, limits); err != nil {
+		return noop, err
+	}
+	var before map[plumbing.Hash]bool
+	pd, canDiscard := repo.Storer.(packDeleter)
+	if canDiscard {
+		before = map[plumbing.Hash]bool{}
+		packs, perr := pd.ObjectPacks()
+		if perr != nil {
+			return noop, fmt.Errorf("git: list packs: %w", perr)
 		}
-		return fmt.Errorf("git: store pack: %w", err)
+		for _, h := range packs {
+			before[h] = true
+		}
+	}
+	discardNew := func() {
+		if !canDiscard {
+			return
+		}
+		after, perr := pd.ObjectPacks()
+		if perr != nil {
+			return
+		}
+		cutoff := time.Now().Add(time.Minute)
+		for _, h := range after {
+			if !before[h] {
+				_ = pd.DeleteOldObjectPackAndIndex(h, cutoff)
+			}
+		}
+	}
+	lr := &io.LimitedReader{R: r, N: limits.MaxBytes + 1}
+	if err := packfile.UpdateObjectStorage(repo.Storer, &ctxReader{ctx: ctx, r: lr}); err != nil {
+		discardNew()
+		if lr.N <= 0 {
+			return noop, fmt.Errorf("%w: cap %d bytes", ErrPackTooLarge, limits.MaxBytes)
+		}
+		return noop, fmt.Errorf("git: store pack: %w", err)
 	}
 	if lr.N <= 0 {
-		return fmt.Errorf("%w: cap %d bytes", ErrPackTooLarge, maxBytes)
+		discardNew()
+		return noop, fmt.Errorf("%w: cap %d bytes", ErrPackTooLarge, limits.MaxBytes)
 	}
+	if err := verifyPackConnected(repo, tip, haves); err != nil {
+		discardNew()
+		return noop, err
+	}
+	return discardNew, nil
+}
+
+// verifyPackConnected checks the tip commit exists and that every object reachable from it, down
+// to the haves this repository has, is stored. revlist alone loads trees and commits but not blobs.
+func verifyPackConnected(repo *gogit.Repository, tip backend.CommitSHA, haves []backend.CommitSHA) error {
 	tipHash := plumbing.NewHash(string(tip))
 	if _, err := repo.CommitObject(tipHash); err != nil {
 		return fmt.Errorf("%w: %s", ErrPackTipMissing, tip)
@@ -173,8 +297,14 @@ func ApplyMovePack(ctx context.Context, repoDir string, r io.Reader, maxBytes in
 			ignore = append(ignore, hash)
 		}
 	}
-	if _, err := revlist.Objects(repo.Storer, []plumbing.Hash{tipHash}, ignore); err != nil {
+	hashes, err := revlist.Objects(repo.Storer, []plumbing.Hash{tipHash}, ignore)
+	if err != nil {
 		return fmt.Errorf("%w: %v", ErrPackNotConnected, err)
+	}
+	for _, h := range hashes {
+		if err := repo.Storer.HasEncodedObject(h); err != nil {
+			return fmt.Errorf("%w: object %s: %v", ErrPackNotConnected, h, err)
+		}
 	}
 	return nil
 }

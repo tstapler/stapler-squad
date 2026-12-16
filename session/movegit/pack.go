@@ -22,6 +22,10 @@ const MaxAdvertisedHaves = 256
 // ErrPackNotRegular means the staged pack path is not a plain file.
 var ErrPackNotRegular = errors.New("movegit: staged pack is not a regular file")
 
+// ErrBranchCheckedOut means the branch the pack would move is checked out in a worktree, where
+// moving it under the checkout would desync that worktree. git's own fetch refuses the same.
+var ErrBranchCheckedOut = errors.New("movegit: target branch is checked out in a worktree")
+
 func (g *Git) maxPackBytes() int64 {
 	if g.MaxPackBytes > 0 {
 		return g.MaxPackBytes
@@ -55,18 +59,37 @@ func (g *Git) landPack(ctx context.Context, in FetchInput) error {
 	defer func() { _ = f.Close() }()
 	ctx, cancel := g.remoteCtx(ctx)
 	defer cancel()
+	if err := g.refuseCheckedOut(ctx, in); err != nil {
+		return err
+	}
 	haves, err := git.ListMoveHaves(ctx, in.RepoDir, MaxAdvertisedHaves)
 	if err != nil {
 		return fmt.Errorf("movegit: list local tips: %w", err)
 	}
-	if err := git.ApplyMovePack(ctx, in.RepoDir, f, g.maxPackBytes(), in.Tip, haves); err != nil {
+	discard, err := git.ApplyMovePack(ctx, in.RepoDir, f, git.MovePackLimits{MaxBytes: g.maxPackBytes()}, in.Tip, haves)
+	if err != nil {
 		return fmt.Errorf("movegit: apply pack: %w", g.timedOut(ctx, err))
 	}
 	if err := git.SetMoveBranch(in.RepoDir, in.Branch, in.Tip); err != nil {
+		discard()
 		if errors.Is(err, git.ErrMoveBranchDiverged) {
 			return fmt.Errorf("%w: %v", ErrStaleTipDiverged, err)
 		}
 		return fmt.Errorf("movegit: set branch: %w", err)
+	}
+	return nil
+}
+
+func (g *Git) refuseCheckedOut(ctx context.Context, in FetchInput) error {
+	wts, err := g.Backend.ListWorktrees(ctx, localLoc(in.RepoDir))
+	if err != nil {
+		return fmt.Errorf("movegit: list worktrees: %w", err)
+	}
+	want := backend.RefName("refs/heads/" + in.Branch)
+	for _, wt := range wts {
+		if wt.Branch == want {
+			return fmt.Errorf("%w: %s at %s", ErrBranchCheckedOut, in.Branch, wt.Path)
+		}
 	}
 	return nil
 }

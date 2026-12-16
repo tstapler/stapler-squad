@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/format/packfile"
+	"github.com/go-git/go-git/v5/plumbing/revlist"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -39,6 +42,17 @@ func mpRepo(t *testing.T) string {
 	dir := t.TempDir()
 	mpGit(t, dir, "init", "-q", "-b", "main")
 	return dir
+}
+
+func mpApply(dir string, pack []byte, maxBytes int64, tip backend.CommitSHA, haves []backend.CommitSHA) (func(), error) {
+	return ApplyMovePack(context.Background(), dir, bytes.NewReader(pack), MovePackLimits{MaxBytes: maxBytes}, tip, haves)
+}
+
+func mpPackFiles(t *testing.T, repo string) []string {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(repo, ".git", "objects", "pack", "*"))
+	require.NoError(t, err)
+	return names
 }
 
 func TestBuildMovePack_should_CarryOnlyTheDelta_When_TargetAdvertisesAnAncestor(t *testing.T) {
@@ -103,7 +117,8 @@ func TestApplyMovePack_should_LandTipAndVerifyWithGitFsck_When_DeltaIsAppliedOve
 	var pack bytes.Buffer
 	_, err := BuildMovePack(context.Background(), src, tip, []backend.CommitSHA{base}, &pack, 1<<30)
 	require.NoError(t, err)
-	require.NoError(t, ApplyMovePack(context.Background(), dstRepo, &pack, 1<<30, tip, []backend.CommitSHA{base}))
+	_, err = mpApply(dstRepo, pack.Bytes(), 1<<30, tip, []backend.CommitSHA{base})
+	require.NoError(t, err)
 	require.NoError(t, SetMoveBranch(dstRepo, "feat/x", tip))
 
 	assert.Equal(t, string(tip), mpGit(t, dstRepo, "rev-parse", "refs/heads/feat/x"))
@@ -119,7 +134,7 @@ func TestApplyMovePack_should_RejectPack_When_TipMissing(t *testing.T) {
 	_, err := BuildMovePack(context.Background(), src, have, nil, &pack, 1<<30)
 	require.NoError(t, err)
 	dst := mpRepo(t)
-	err = ApplyMovePack(context.Background(), dst, &pack, 1<<30, tip, nil)
+	_, err = mpApply(dst, pack.Bytes(), 1<<30, tip, nil)
 	require.ErrorIs(t, err, ErrPackTipMissing)
 }
 
@@ -133,7 +148,7 @@ func TestApplyMovePack_should_RejectPack_When_HistoryIsIncomplete(t *testing.T) 
 	_, err := BuildMovePack(context.Background(), src, tip, []backend.CommitSHA{base}, &pack, 1<<30)
 	require.NoError(t, err)
 	dst := mpRepo(t)
-	err = ApplyMovePack(context.Background(), dst, &pack, 1<<30, tip, nil)
+	_, err = mpApply(dst, pack.Bytes(), 1<<30, tip, nil)
 	require.ErrorIs(t, err, ErrPackNotConnected)
 }
 
@@ -141,14 +156,15 @@ func TestApplyMovePack_should_RejectGarbageAndOversize(t *testing.T) {
 	t.Parallel()
 	dst := mpRepo(t)
 	tip := backend.CommitSHA(strings.Repeat("3", 40))
-	require.Error(t, ApplyMovePack(context.Background(), dst, strings.NewReader("not a pack"), 1<<20, tip, nil))
+	_, gerr := mpApply(dst, []byte("not a pack"), 1<<20, tip, nil)
+	require.Error(t, gerr)
 
 	src := mpRepo(t)
 	real := mpCommit(t, src, "a.txt", strings.Repeat("y", 4096))
 	var pack bytes.Buffer
 	_, err := BuildMovePack(context.Background(), src, real, nil, &pack, 1<<30)
 	require.NoError(t, err)
-	err = ApplyMovePack(context.Background(), mpRepo(t), &pack, 32, real, nil)
+	_, err = mpApply(mpRepo(t), pack.Bytes(), 32, real, nil)
 	require.ErrorIs(t, err, ErrPackTooLarge)
 }
 
@@ -161,7 +177,8 @@ func TestApplyMovePack_should_StopOnCancelledContext(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	require.Error(t, ApplyMovePack(ctx, mpRepo(t), &pack, 1<<30, tip, nil))
+	_, err = ApplyMovePack(ctx, mpRepo(t), bytes.NewReader(pack.Bytes()), MovePackLimits{MaxBytes: 1 << 30}, tip, nil)
+	require.Error(t, err)
 }
 
 func TestSetMoveBranch_should_CreateReuseFastForwardAndRefuseDiverged(t *testing.T) {
@@ -197,4 +214,83 @@ func TestListMoveHaves_should_ListBranchAndRemoteTipsNewestFirstAndCap(t *testin
 	capped, err := ListMoveHaves(context.Background(), src, 1)
 	require.NoError(t, err)
 	assert.Len(t, capped, 1)
+}
+
+func TestApplyMovePack_should_AcceptPack_When_SizeIsExactlyTheCap(t *testing.T) {
+	t.Parallel()
+	src := mpRepo(t)
+	tip := mpCommit(t, src, "a.txt", "a\n")
+	var pack bytes.Buffer
+	_, err := BuildMovePack(context.Background(), src, tip, nil, &pack, 1<<30)
+	require.NoError(t, err)
+	_, err = mpApply(mpRepo(t), pack.Bytes(), int64(pack.Len()), tip, nil)
+	require.NoError(t, err, "a pack of exactly the cap is within it")
+	_, err = mpApply(mpRepo(t), pack.Bytes(), int64(pack.Len())-1, tip, nil)
+	require.ErrorIs(t, err, ErrPackTooLarge, "one byte over the cap is refused")
+}
+
+func TestApplyMovePack_should_RefuseBeforeStoring_When_DeclaredSizeExceedsLimits(t *testing.T) {
+	t.Parallel()
+	src := mpRepo(t)
+	tip := mpCommit(t, src, "zeros.bin", string(make([]byte, 8<<20)))
+	var pack bytes.Buffer
+	_, err := BuildMovePack(context.Background(), src, tip, nil, &pack, 1<<30)
+	require.NoError(t, err)
+	require.Less(t, pack.Len(), 1<<20, "zeros compress to almost nothing")
+
+	dst := mpRepo(t)
+	before := mpPackFiles(t, dst)
+	lim := func(l MovePackLimits) error {
+		l.MaxBytes = 1 << 30
+		_, err := ApplyMovePack(context.Background(), dst, bytes.NewReader(pack.Bytes()), l, tip, nil)
+		return err
+	}
+	require.ErrorIs(t, lim(MovePackLimits{MaxObjectBytes: 1 << 20}), ErrPackTooLarge, "per-object declared size")
+	require.ErrorIs(t, lim(MovePackLimits{MaxInflatedBytes: 1 << 20}), ErrPackTooLarge, "summed declared size")
+	require.ErrorIs(t, lim(MovePackLimits{MaxObjects: 2}), ErrPackTooLarge, "object count")
+	assert.Equal(t, before, mpPackFiles(t, dst), "a refused pack is never stored")
+	require.NoError(t, lim(MovePackLimits{}), "defaults admit a normal pack")
+}
+
+func TestApplyMovePack_should_RejectPack_When_ABlobIsMissing(t *testing.T) {
+	t.Parallel()
+	src := mpRepo(t)
+	tip := mpCommit(t, src, "a.txt", "payload\n")
+	repo, err := OpenRepo(src)
+	require.NoError(t, err)
+	all, err := revlist.Objects(repo.Storer, []plumbing.Hash{plumbing.NewHash(string(tip))}, nil)
+	require.NoError(t, err)
+	var kept []plumbing.Hash
+	for _, h := range all {
+		if o, oerr := repo.Storer.EncodedObject(plumbing.AnyObject, h); oerr == nil && o.Type() == plumbing.BlobObject {
+			continue
+		}
+		kept = append(kept, h)
+	}
+	require.Len(t, kept, len(all)-1)
+	var pack bytes.Buffer
+	_, err = packfile.NewEncoder(&pack, repo.Storer, false).Encode(kept, 0)
+	require.NoError(t, err)
+
+	dst := mpRepo(t)
+	before := mpPackFiles(t, dst)
+	_, err = mpApply(dst, pack.Bytes(), 1<<30, tip, nil)
+	require.ErrorIs(t, err, ErrPackNotConnected)
+	assert.Equal(t, before, mpPackFiles(t, dst), "a failed apply removes the pack it stored")
+}
+
+func TestApplyMovePack_should_RemoveStoredPack_When_DiscardIsCalled(t *testing.T) {
+	t.Parallel()
+	src := mpRepo(t)
+	tip := mpCommit(t, src, "a.txt", "a\n")
+	var pack bytes.Buffer
+	_, err := BuildMovePack(context.Background(), src, tip, nil, &pack, 1<<30)
+	require.NoError(t, err)
+	dst := mpRepo(t)
+	before := mpPackFiles(t, dst)
+	discard, err := mpApply(dst, pack.Bytes(), 1<<30, tip, nil)
+	require.NoError(t, err)
+	require.NotEqual(t, before, mpPackFiles(t, dst), "the pack is stored")
+	discard()
+	assert.Equal(t, before, mpPackFiles(t, dst), "discard removes only what this apply added")
 }

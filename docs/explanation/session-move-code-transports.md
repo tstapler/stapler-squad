@@ -42,6 +42,11 @@ which side lacks what.
 - The pack is parsed by go-git (checksummed), capped in bytes, and connectivity from the tip down
   to the advertised tips is checked before any branch ref moves. A pack that does not produce the
   manifest tip never moves a ref.
+- Before storing, a header scan bounds the object count and the declared inflated sizes, so a
+  tiny pack cannot declare gigabytes. Every object reachable from the tip, blobs included, must be
+  present afterwards. A pack stored for a landing that then fails is removed. A branch checked out
+  in a worktree is refused rather than moved under its checkout. Known gap: delta expansion is
+  bounded only by the byte and object caps, not by the size a delta rebuilds.
 - No new unauthenticated endpoint. The pack travels only through the move upload (v2-signed,
   trusted peer, epoch-fenced) or through the operator's own ssh/rsync into a per-move directory the
   target computes.

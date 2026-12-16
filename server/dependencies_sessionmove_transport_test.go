@@ -179,6 +179,26 @@ func TestRsyncTransport_should_RefuseSourceWithoutRsyncOrWithMalformedDest(t *te
 	}
 }
 
+func TestValidateRsyncDest_should_AdmitOnlySshFormAbsoluteDirs(t *testing.T) {
+	t.Parallel()
+	for _, good := range []string{"user@host:/p/", "host:/home/u/inbox/", "[::1]:/p/", "u@[fe80::1]:/p/"} {
+		assert.NoError(t, validateRsyncDest(good), good)
+	}
+	for _, bad := range []string{
+		"rsync://x/m/",  // rsync daemon URL
+		"host::mod/",    // daemon module syntax
+		"/abs:/",        // slash before the first colon: a local path
+		"host:rel/",     // relative to the login directory
+		"host://p/",     // network-path style
+		"-ohost:/p/",    // option-like
+		"u@-oProxy:/p/", // option-like host
+		":/p/",          // empty host
+		"[::1]/p/",      // bracketed host without ":"
+	} {
+		assert.Error(t, validateRsyncDest(bad), bad)
+	}
+}
+
 func TestRsyncTransport_should_RunRsyncWithResumableArgsAndOperandsAfterDoubleDash(t *testing.T) {
 	t.Parallel()
 	var gotBin string
@@ -221,6 +241,13 @@ func TestRsyncTransport_should_OnlyAcceptARegularPackFileInTheInbox(t *testing.T
 	require.NoError(t, os.Symlink(real, filepath.Join(inbox, rsyncPackName)))
 	_, err = tr.PackPath(sessionmove.LandInput{InboxDir: inbox})
 	require.ErrorContains(t, err, "not a regular file")
+
+	big := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(big, rsyncPackName), []byte("12345678"), 0o600))
+	_, err = rsyncTransport{MaxBytes: 7}.PackPath(sessionmove.LandInput{InboxDir: big})
+	require.ErrorContains(t, err, "over the 7 byte cap")
+	_, err = rsyncTransport{MaxBytes: 8}.PackPath(sessionmove.LandInput{InboxDir: big})
+	require.NoError(t, err, "a pack of exactly the cap is within it")
 
 	inbox2 := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(inbox2, rsyncPackName), []byte("PACK"), 0o600))

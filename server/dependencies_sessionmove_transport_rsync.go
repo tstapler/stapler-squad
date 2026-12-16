@@ -13,6 +13,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
+	"github.com/tstapler/stapler-squad/session/movegit"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
 )
 
@@ -47,7 +48,9 @@ type rsyncTransport struct {
 	TargetSpec string // target side
 	Rsh        string // source side
 	Budget     time.Duration
-	LookPath   func(string) (string, error)
+	// MaxBytes caps the pack that may be landed from the inbox; zero means movegit.DefaultMaxPackBytes.
+	MaxBytes int64
+	LookPath func(string) (string, error)
 	// Run executes rsync; nil runs it through safeexec.CommandContextPG.
 	Run func(ctx context.Context, bin string, args []string) error
 }
@@ -95,9 +98,38 @@ func (t rsyncTransport) Usable(_ context.Context, offer sessionmove.TransportOff
 	return nil
 }
 
+// validateRsyncDest admits only the ssh form "[user@]host:/absolute/dir/". The rsync daemon
+// forms ("rsync://", "host::module") and a local path are refused: the daemon would be a
+// different trust boundary than the ssh login the operator configured.
 func validateRsyncDest(dest string) error {
-	if len(dest) > maxRsyncDestLen || strings.HasPrefix(dest, "-") || !rsyncDestPattern.MatchString(dest) || !strings.Contains(dest, ":") {
-		return errors.New("the target's rsync destination is malformed")
+	bad := errors.New("the target's rsync destination is malformed")
+	if len(dest) > maxRsyncDestLen || strings.HasPrefix(dest, "-") || !rsyncDestPattern.MatchString(dest) {
+		return bad
+	}
+	rest := dest
+	if at := strings.Index(dest, "@"); at >= 0 {
+		if strings.ContainsAny(dest[:at], ":/[") {
+			return bad
+		}
+		rest = dest[at+1:]
+	}
+	var host, path string
+	if strings.HasPrefix(rest, "[") {
+		end := strings.Index(rest, "]:")
+		if end < 0 {
+			return bad
+		}
+		host, path = rest[:end+1], rest[end+2:]
+	} else {
+		i := strings.Index(rest, ":")
+		if i < 0 {
+			return bad
+		}
+		host, path = rest[:i], rest[i+1:]
+	}
+	if host == "" || strings.Contains(host, "/") || strings.HasPrefix(host, "-") ||
+		!strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return bad
 	}
 	return nil
 }
@@ -161,7 +193,7 @@ func (rsyncTransport) Unstage(context.Context, movespec.MoveID) error { return n
 
 // PackPath is the one fixed name inside the inbox the target created. The inbox may hold only a
 // regular file there; movegit re-checks that when it opens the pack.
-func (rsyncTransport) PackPath(in sessionmove.LandInput) (string, error) {
+func (t rsyncTransport) PackPath(in sessionmove.LandInput) (string, error) {
 	p := filepath.Join(in.InboxDir, rsyncPackName)
 	st, err := os.Lstat(p)
 	if err != nil {
@@ -169,6 +201,13 @@ func (rsyncTransport) PackPath(in sessionmove.LandInput) (string, error) {
 	}
 	if !st.Mode().IsRegular() {
 		return "", errors.New("the rsync inbox entry is not a regular file")
+	}
+	max := t.MaxBytes
+	if max <= 0 {
+		max = movegit.DefaultMaxPackBytes
+	}
+	if st.Size() > max {
+		return "", fmt.Errorf("the rsync inbox pack is %d bytes, over the %d byte cap", st.Size(), max)
 	}
 	return p, nil
 }

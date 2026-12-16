@@ -77,11 +77,35 @@ func TestFetchIntoWorktree_should_FastForwardStaleBranchFromPeerPack_And_RefuseD
 	divTip := strings.TrimSpace(rawGit(t, div, "rev-parse", "HEAD"))
 	rawGit(t, div, "checkout", "-q", "--detach", string(r.tipA))
 	pack2, _ := stagePack(t, r, div, r.tipB)
+	packsBefore := packFiles(t, div)
 	wt2 := filepath.Join(t.TempDir(), "wt")
 	err := r.g.FetchIntoWorktree(ctx, FetchInput{RepoDir: div, WorktreePath: wt2, Branch: "claudesquad/fix", MoveID: testMoveID, Tip: r.tipB, PackPath: pack2})
 	require.ErrorIs(t, err, ErrStaleTipDiverged)
 	require.NoDirExists(t, wt2)
 	require.Equal(t, divTip, strings.TrimSpace(rawGit(t, div, "rev-parse", "refs/heads/claudesquad/fix")), "a diverged branch never moves")
+	require.Equal(t, packsBefore, packFiles(t, div), "a refused landing removes the pack it stored")
+}
+
+func packFiles(t *testing.T, repo string) []string {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(repo, ".git", "objects", "pack", "*"))
+	require.NoError(t, err)
+	return names
+}
+
+func TestFetchIntoWorktree_should_RefusePack_When_BranchIsCheckedOutInAWorktree(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, "claudesquad/fix")
+	target := offlineTarget(t, r, r.tipA)
+	rawGit(t, target, "checkout", "-q", "-b", "claudesquad/fix", string(r.tipA)) // stays checked out
+	pack, _ := stagePack(t, r, target, r.tipB)
+	packsBefore := packFiles(t, target)
+	wt := filepath.Join(t.TempDir(), "wt")
+	err := r.g.FetchIntoWorktree(context.Background(), FetchInput{RepoDir: target, WorktreePath: wt, Branch: "claudesquad/fix", MoveID: testMoveID, Tip: r.tipB, PackPath: pack})
+	require.ErrorIs(t, err, ErrBranchCheckedOut)
+	require.NoDirExists(t, wt)
+	require.Equal(t, string(r.tipA), strings.TrimSpace(rawGit(t, target, "rev-parse", "refs/heads/claudesquad/fix")), "the checked-out branch must not move")
+	require.Equal(t, packsBefore, packFiles(t, target), "nothing is stored before the refusal")
 }
 
 func TestFetchIntoWorktree_should_NotCreateBranch_When_PackDoesNotContainManifestTip(t *testing.T) {

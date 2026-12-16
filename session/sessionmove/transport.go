@@ -225,4 +225,7 @@ type transportPlan struct {
 type chosenTransport struct {
 	Name         string `json:"name"`
 	PackInBundle bool   `json:"pack_in_bundle,omitempty"`
+	// Tried lists transports that failed to stage before this one carried the code, so cleanup
+	// can retry removing whatever their best-effort discard left behind.
+	Tried []string `json:"tried,omitempty"`
 }

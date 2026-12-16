@@ -19,6 +19,10 @@ const stepTransportRequest = "transport_request"
 // failedStageCleanupBudget bounds the best-effort cleanup of a transport whose Stage failed.
 const failedStageCleanupBudget = 10 * time.Second
 
+// CodeTransportUnstageFailed is the warning code for a failed transport whose cleanup also
+// failed; final cleanup retries it.
+const CodeTransportUnstageFailed = "code_transport_unstage_failed"
+
 // CodeTransportFallback is the warning code for a transport that failed and was replaced.
 const CodeTransportFallback = "code_transport_fallback"
 
@@ -125,6 +129,7 @@ func (s *Service) ensureStaged(ctx context.Context, rec movespec.MoveRecord, q q
 			return nil, err
 		}
 		var errs []error
+		var tried []string
 		for i, offer := range plan.Usable {
 			t, ok := s.transport(offer.Name)
 			if !ok {
@@ -133,10 +138,11 @@ func (s *Service) ensureStaged(ctx context.Context, rec movespec.MoveRecord, q q
 			}
 			res, err := t.Stage(ctx, StageInput{MoveID: rec.ID, SessionUUID: rec.SessionUUID, Tip: q.TipSHA, Offer: offer, PackOut: s.packPath(rec.ID)})
 			if err == nil {
-				return json.Marshal(chosenTransport{Name: offer.Name, PackInBundle: res.PackInBundle})
+				return json.Marshal(chosenTransport{Name: offer.Name, PackInBundle: res.PackInBundle, Tried: tried})
 			}
 			errs = append(errs, fmt.Errorf("%s: %w", offer.Name, err))
-			s.discardFailedStage(ctx, t, rec.ID)
+			tried = append(tried, offer.Name)
+			s.discardFailedStage(ctx, rec.ID, offer.Name, t)
 			if i+1 < len(plan.Usable) && s.OnWarning != nil {
 				s.OnWarning(MoveWarning{MoveID: rec.ID, Code: CodeTransportFallback, Detail: fmt.Sprintf("%s failed (%v); trying %s", offer.Name, err, plan.Usable[i+1].Name)})
 			}
@@ -150,10 +156,12 @@ func (s *Service) ensureStaged(ctx context.Context, rec movespec.MoveRecord, q q
 	return ct, json.Unmarshal(body, &ct)
 }
 
-func (s *Service) discardFailedStage(ctx context.Context, t CodeTransport, id movespec.MoveID) {
+func (s *Service) discardFailedStage(ctx context.Context, id movespec.MoveID, name string, t CodeTransport) {
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedStageCleanupBudget)
 	defer cancel()
-	_ = t.Unstage(cctx, id)
+	if err := t.Unstage(cctx, id); err != nil && s.OnWarning != nil {
+		s.OnWarning(MoveWarning{MoveID: id, Code: CodeTransportUnstageFailed, Detail: fmt.Sprintf("cleaning up failed %s staging: %v", name, err)})
+	}
 }
 
 // chosen returns the recorded transport; found is false when staging never completed.
@@ -174,13 +182,21 @@ func (s *Service) loadChosen(ctx context.Context, id movespec.MoveID) chosenTran
 	return ct
 }
 
-// unstage removes what the move's transport left behind. A move whose staging was never recorded
-// is treated as origin, which is what every move was before transports existed.
+// unstage removes what the move's transports left behind: the chosen one and every earlier
+// candidate that failed. A move whose staging was never recorded is treated as origin, which is
+// what every move was before transports existed.
 func (s *Service) unstage(ctx context.Context, id movespec.MoveID) error {
 	ct, _ := s.chosen(ctx, id)
-	t, ok := s.transport(ct.Name)
-	if !ok {
-		return fmt.Errorf("%w: %q", ErrUnknownTransport, ct.Name)
+	var errs []error
+	for _, name := range append([]string{ct.Name}, ct.Tried...) {
+		t, ok := s.transport(name)
+		if !ok {
+			errs = append(errs, fmt.Errorf("%w: %q", ErrUnknownTransport, name))
+			continue
+		}
+		if err := t.Unstage(ctx, id); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
 	}
-	return t.Unstage(ctx, id)
+	return errors.Join(errs...)
 }

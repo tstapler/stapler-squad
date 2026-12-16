@@ -110,8 +110,29 @@ func TestStartMove_should_FallBackToPeerBundleWithWarning_When_AutoAndOriginPubl
 	require.Len(t, warnings, 1)
 	assert.Equal(t, CodeTransportFallback, warnings[0].Code)
 	assert.Contains(t, warnings[0].Detail, "credential helper")
-	assert.Equal(t, 1, a.log.count("cleanup-ref "), "the failed origin attempt is cleaned best-effort")
+	assert.Equal(t, 2, a.log.count("cleanup-ref "), "the failed origin attempt is discarded at once and again in final cleanup")
 	assert.Equal(t, 1, b.log.count("fetch-pack "))
+}
+
+func TestStartMove_should_RetryOriginCleanupAtTheEnd_When_FallbackDiscardFailed(t *testing.T) {
+	t.Parallel()
+	a, b := movePair(t, nil)
+	withPackTransport(a, b)
+	a.code.pubErr = errors.New("push rejected after partially writing the ref")
+	a.code.setCleanupErr(errors.New("remote unreachable"))
+	var warnings []MoveWarning
+	a.svc.OnWarning = func(w MoveWarning) { warnings = append(warnings, w) }
+
+	id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{CodeTransport: TransportAuto})
+
+	require.NoError(t, err)
+	assert.Equal(t, string(movespec.PhaseFinalized), mustMove(t, a, id).Phase)
+	codes := []string{}
+	for _, w := range warnings {
+		codes = append(codes, w.Code)
+	}
+	assert.Contains(t, codes, CodeTransportUnstageFailed, "a failed discard is surfaced, not swallowed")
+	assert.GreaterOrEqual(t, a.log.count("cleanup-ref "), 2, "final cleanup retries the transport that failed, not only the chosen one")
 }
 
 func TestStartMove_should_UseOriginAndStayOnIt_When_AutoAndOriginWorks(t *testing.T) {

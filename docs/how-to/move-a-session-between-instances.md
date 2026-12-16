@@ -54,6 +54,19 @@ branch and remote-tracking tips in the prepare reply and the source packs the ti
 falling back to the full history when none is known to the source. A pack over 200 MiB is refused
 with a hint to use `origin`.
 
+Both hosts must run a version with transports: an older target rejects the new request fields,
+so use `origin` (or leave the transport unset, which sends none of them) until both are upgraded.
+The haves are recomputed when the pack lands; if the target's branches changed between prepare
+and landing so that the pack no longer connects, the landing fails closed with a
+`not connected` error and the move can be retried.
+
+`STAPLER_SQUAD_MOVE_RSYNC_TARGET` gives the source an ssh login to the target. Scope that key
+to the inbox with an `rrsync` forced command (`command="rrsync <staging>"`) rather than a full
+shell. The landed pack is capped at 200 MiB on disk, and before anything is stored the object
+count and the declared inflated sizes are bounded (2M objects, 256 MiB per object, 2 GiB total).
+Delta expansion is not bounded by those declared sizes. A branch that is checked out in another
+worktree is never moved by a pack landing; the move fails with `target branch is checked out`.
+
 Every transport ends in the same check: the target's branch must resolve to the tip in the signed
 manifest, an existing local branch must be absent, equal or an ancestor (else `stale_tip_diverged`),
 and the new worktree must be clean. A pack that does not contain that tip moves no ref.
