@@ -27,7 +27,7 @@ type fakeMoveRPCSvc struct {
 }
 
 func (f *fakeMoveRPCSvc) Enabled() bool { return f.enabled }
-func (f *fakeMoveRPCSvc) DryRun(context.Context, movespec.SessionUUID, movespec.HostID) (sessionmove.PrepareResponse, error) {
+func (f *fakeMoveRPCSvc) DryRun(context.Context, movespec.SessionUUID, movespec.HostID, ...sessionmove.StartOptions) (sessionmove.PrepareResponse, error) {
 	return f.dry, nil
 }
 func (f *fakeMoveRPCSvc) StartMove(_ context.Context, u movespec.SessionUUID, _ movespec.HostID, o sessionmove.StartOptions) (movespec.MoveID, error) {
@@ -86,11 +86,12 @@ func TestSessionMoveRPC_should_StartAndReportStatus_When_Enabled(t *testing.T) {
 	t.Parallel()
 	h, svc := boundRPC(true)
 	resp, err := h.StartSessionMove(context.Background(), connect.NewRequest(&sessionv1.StartSessionMoveRequest{
-		SessionUuid: "u", TargetHostId: "t", Interrupt: true,
+		SessionUuid: "u", TargetHostId: "t", Interrupt: true, CodeTransport: "peer-bundle",
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, movespec.SessionUUID("u"), svc.gotUUID)
 	assert.True(t, svc.gotOpts.Interrupt)
+	assert.Equal(t, "peer-bundle", svc.gotOpts.CodeTransport)
 	assert.Equal(t, "m1", resp.Msg.Status.MoveId)
 	assert.Equal(t, "quiescing", resp.Msg.Status.Phase)
 	assert.Equal(t, uint64(3), resp.Msg.Status.Epoch)
@@ -142,9 +143,10 @@ func TestSessionMoveRPC_should_MapErrors_When_NoMoveWasCreated(t *testing.T) {
 	h, svc := boundRPC(true)
 	svc.startID = ""
 	for err, want := range map[error]connect.Code{
-		sessionmove.ErrSessionBusy:    connect.CodeFailedPrecondition,
-		sessionmove.ErrSessionNotLive: connect.CodeNotFound,
-		errors.New("boom"):            connect.CodeInternal,
+		sessionmove.ErrSessionBusy:      connect.CodeFailedPrecondition,
+		sessionmove.ErrSessionNotLive:   connect.CodeNotFound,
+		sessionmove.ErrUnknownTransport: connect.CodeInvalidArgument,
+		errors.New("boom"):              connect.CodeInternal,
 	} {
 		svc.startErr = err
 		_, got := h.StartSessionMove(context.Background(), connect.NewRequest(&sessionv1.StartSessionMoveRequest{SessionUuid: "u"}))

@@ -89,6 +89,9 @@ type PrepareRequest struct {
 	RepoName    string               `json:"repo_name,omitempty"`
 	EpochNext   movespec.Epoch       `json:"epoch_next"`
 	DryRun      bool                 `json:"dry_run,omitempty"`
+	// Transports lists the code transports the source may use, in preference order. Empty means
+	// origin only, which is also what an older source sends.
+	Transports []string `json:"transports,omitempty"`
 }
 
 // PrepareResponse carries the target's checks; ExpectedEpoch is what it recorded.
@@ -97,6 +100,8 @@ type PrepareResponse struct {
 	OK            bool            `json:"ok"`
 	ExpectedEpoch movespec.Epoch  `json:"expected_epoch"`
 	Checks        []Check         `json:"checks"`
+	// Offers answers PrepareRequest.Transports, one per name.
+	Offers []TransportOffer `json:"offers,omitempty"`
 }
 
 // Blocking reports whether any check blocks the move.
@@ -114,6 +119,8 @@ type ImportRequest struct {
 	MoveID       movespec.MoveID `json:"move_id"`
 	BundleSHA256 string          `json:"bundle_sha256"`
 	TipSHA       string          `json:"tip_sha"`
+	// CodeTransport names the transport that staged the code; empty means origin.
+	CodeTransport string `json:"code_transport,omitempty"`
 }
 
 // ImportResponse reports the inert imported record.

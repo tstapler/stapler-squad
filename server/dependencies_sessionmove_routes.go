@@ -128,6 +128,10 @@ type SessionMoveConfig struct {
 	Moves     *movestore.Moves
 	Session   sessionmove.SessionPort
 	Code      sessionmove.CodePort
+	// Transports are the code transports besides origin; DefaultTransport is used when a move
+	// names none (a transport name or auto; empty is origin).
+	Transports       []sessionmove.CodeTransport
+	DefaultTransport string
 	// Tomb, when set, revives the archived copy a return move finds on this host.
 	Tomb sessionmove.TombstonePort
 	// DialContext routes peer traffic through a tunnel; nil dials directly.
@@ -164,7 +168,7 @@ func RegisterSessionMove(mux *http.ServeMux, c SessionMoveConfig) (*sessionmove.
 	}
 	self := movespec.HostID(c.Identity.ID.String())
 	svc := &sessionmove.Service{
-		Self: self, Identity: c.Identity, Store: c.Moves, Session: c.Session, Code: c.Code, Tomb: c.Tomb,
+		Self: self, Identity: c.Identity, Store: c.Moves, Session: c.Session, Code: c.Code, Tomb: c.Tomb, Transports: c.Transports, DefaultTransport: c.DefaultTransport,
 		Keys: sessionmove.RegistryKeys{Registry: c.Registry}, Flags: flags, StagingDir: staging, Now: now, Observe: moveObserver(), OnStepError: logMoveStepError, OnWarning: logMoveWarning,
 		Peers: &sessionmove.HTTPClient{
 			Identity: c.Identity, Now: now,

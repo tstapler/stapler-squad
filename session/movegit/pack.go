@@ -1,0 +1,95 @@
+package movegit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/git/backend"
+)
+
+// DefaultMaxPackBytes caps a peer-carried pack in both directions. It equals the move bundle's
+// compressed-total cap, so a pack that fits here also fits the upload.
+const DefaultMaxPackBytes int64 = 256 << 20
+
+// MaxAdvertisedHaves bounds how many target tips the prepare reply advertises.
+const MaxAdvertisedHaves = 256
+
+// ErrPackNotRegular means the staged pack path is not a plain file.
+var ErrPackNotRegular = errors.New("movegit: staged pack is not a regular file")
+
+func (g *Git) maxPackBytes() int64 {
+	if g.MaxPackBytes > 0 {
+		return g.MaxPackBytes
+	}
+	return DefaultMaxPackBytes
+}
+
+// Haves lists the tips the repository at dir already has, for the target to advertise.
+func (g *Git) Haves(ctx context.Context, dir string) ([]backend.CommitSHA, error) {
+	return git.ListMoveHaves(ctx, dir, MaxAdvertisedHaves)
+}
+
+// BuildPack writes the objects of tip that the advertised haves lack to w. With no usable have it
+// writes the tip's full history.
+func (g *Git) BuildPack(ctx context.Context, dir string, tip backend.CommitSHA, haves []backend.CommitSHA, w io.Writer) (git.MovePackResult, error) {
+	res, err := git.BuildMovePack(ctx, dir, tip, haves, w, g.maxPackBytes())
+	if err != nil {
+		return res, fmt.Errorf("movegit: build pack: %w", err)
+	}
+	return res, nil
+}
+
+// landPack stores the staged pack and points the local branch at in.Tip, never rewinding it.
+// The branch ref moves only after the pack parsed, the tip commit is present and its history is
+// complete down to this repository's own tips; a failed landing leaves only unreferenced objects.
+func (g *Git) landPack(ctx context.Context, in FetchInput) error {
+	f, err := openStagedPack(in.PackPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	ctx, cancel := g.remoteCtx(ctx)
+	defer cancel()
+	haves, err := git.ListMoveHaves(ctx, in.RepoDir, MaxAdvertisedHaves)
+	if err != nil {
+		return fmt.Errorf("movegit: list local tips: %w", err)
+	}
+	if err := git.ApplyMovePack(ctx, in.RepoDir, f, g.maxPackBytes(), in.Tip, haves); err != nil {
+		return fmt.Errorf("movegit: apply pack: %w", g.timedOut(ctx, err))
+	}
+	if err := git.SetMoveBranch(in.RepoDir, in.Branch, in.Tip); err != nil {
+		if errors.Is(err, git.ErrMoveBranchDiverged) {
+			return fmt.Errorf("%w: %v", ErrStaleTipDiverged, err)
+		}
+		return fmt.Errorf("movegit: set branch: %w", err)
+	}
+	return nil
+}
+
+// openStagedPack opens exactly the named file inside its directory through os.Root, so a
+// symlinked directory component or name cannot lead outside it, and refuses non-regular files.
+func openStagedPack(path string) (*os.File, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("movegit: open pack directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	name := filepath.Base(path)
+	st, err := root.Lstat(name)
+	if err != nil {
+		return nil, fmt.Errorf("movegit: stat staged pack: %w", err)
+	}
+	if !st.Mode().IsRegular() {
+		return nil, ErrPackNotRegular
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("movegit: open staged pack: %w", err)
+	}
+	return f, nil
+}

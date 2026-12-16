@@ -50,7 +50,7 @@ func (c liveMoveCode) FetchIntoWorktree(ctx context.Context, req sessionmove.Fet
 		return "", err
 	}
 	err = c.Ops.FetchIntoWorktree(ctx, movegit.FetchInput{
-		RepoDir: repoDir, WorktreePath: wt, Branch: req.Branch, MoveID: req.MoveID, Tip: backend.CommitSHA(req.Tip),
+		RepoDir: repoDir, WorktreePath: wt, Branch: req.Branch, MoveID: req.MoveID, Tip: backend.CommitSHA(req.Tip), PackPath: req.PackPath,
 	})
 	if err != nil {
 		return "", err

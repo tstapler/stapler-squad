@@ -44,12 +44,15 @@ const (
 	KindTranscript     MemberKind = "transcript"
 	KindSidecarFile    MemberKind = "sidecar_file"
 	KindPRTombstone    MemberKind = "pr_tombstone"
+	// KindGitPack carries a git packfile of the move tip (the peer-bundle code transport). The
+	// package treats it as opaque bytes; the target parses it with git, never this package.
+	KindGitPack MemberKind = "git_pack"
 )
 
 // Valid reports whether k is a known kind.
 func (k MemberKind) Valid() bool {
 	switch k {
-	case KindInstance, KindHandoffSummary, KindTranscript, KindSidecarFile, KindPRTombstone:
+	case KindInstance, KindHandoffSummary, KindTranscript, KindSidecarFile, KindPRTombstone, KindGitPack:
 		return true
 	}
 	return false
@@ -69,6 +72,8 @@ func (k MemberKind) fileName() string {
 		return "transcript.jsonl"
 	case KindPRTombstone:
 		return "pr_tombstone.json"
+	case KindGitPack:
+		return "git.pack"
 	case KindSidecarFile:
 		return ""
 	}

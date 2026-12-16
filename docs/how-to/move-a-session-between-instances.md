@@ -19,16 +19,52 @@ laptop to a real dev workspace and back, and both moves reached FINALIZED; see
   or paused session that works in it: there is no registry of clone paths, so
   clone the repository on the target, create a session there (paused is enough),
   and check again. The check's hint says so.
-- Both hosts reach the same git remote. The source pushes a create-only
-  `refs/ssq/moves/<id>` ref to `origin` and the target fetches it from
-  `origin`; no code travels between the hosts directly, so `origin` must be a
-  remote both can read and the source can write.
+- By default both hosts reach the same git remote. The source pushes a create-only
+  `refs/ssq/moves/<id>` ref to `origin` and the target fetches it from `origin`, so
+  `origin` must be a remote both can read and the source can write. When a host has
+  no git credentials (a fresh dev workspace), choose a peer transport instead; see
+  "Move without a shared remote" below.
 - The session is a worktree session on a GitHub repository. A directory session
   (no branch) is refused with `branch_present`, and a repository with no GitHub
   owner and name is refused with `repo_identity_unavailable`; neither reaches the
   target.
 - The `ssq` binary is installed (`make install-ssq`). It is a separate binary from
   `stapler-squad`, which has no `session-move` subcommand.
+
+## Move without a shared remote
+
+The code can travel host to host over the already-authenticated peer channel, so neither
+host needs git credentials. Pick the transport per move or set a default:
+
+| Transport | How the code travels | Needs |
+|---|---|---|
+| `origin` (default) | create-only `refs/ssq/moves/<id>` on the shared remote | credentials on both hosts |
+| `peer-bundle` | a git pack inside the move bundle, over the signed, resumable peer upload | nothing extra |
+| `rsync` | the same pack, copied by `rsync --partial` into a per-move inbox on the target | `rsync` on both hosts, ssh from source to target, `STAPLER_SQUAD_MOVE_RSYNC_TARGET` on the target |
+| `auto` | `origin`, and `peer-bundle` when the origin publish fails | as the two it tries |
+
+```bash
+ssq session-move check-session-move --session-uuid <uuid> --target-host-id <host-id> --code-transport peer-bundle
+ssq session-move start-session-move --session-uuid <uuid> --target-host-id <host-id> --code-transport peer-bundle
+```
+
+The default for moves that name none is `STAPLER_SQUAD_MOVE_CODE_TRANSPORT` on the source
+(`origin` when unset). The pack holds only the objects the target lacks: the target lists its
+branch and remote-tracking tips in the prepare reply and the source packs the tip minus those,
+falling back to the full history when none is known to the source. A pack over 256 MiB is refused
+with a hint to use `origin`.
+
+Every transport ends in the same check: the target's branch must resolve to the tip in the signed
+manifest, an existing local branch must be absent, equal or an ancestor (else `stale_tip_diverged`),
+and the new worktree must be clean. A pack that does not contain that tip moves no ref.
+
+An explicit transport never falls back silently. If the target cannot use it the check fails with
+`code_transport_unavailable` before the pane stops, and the hint names the missing piece, for
+example `rsync is not installed on the target` or the unset `STAPLER_SQUAD_MOVE_RSYNC_TARGET`.
+`auto` records a `code_transport_fallback` warning when it falls back. `STAPLER_SQUAD_MOVE_REMOTE_TIMEOUT`
+bounds the origin publish and the rsync copy. For rsync, `STAPLER_SQUAD_MOVE_RSYNC_RSH` on the
+source sets the remote shell (rsync's `-e`). Design and rejected options:
+[session-move-code-transports.md](../explanation/session-move-code-transports.md).
 
 ## Start a move
 

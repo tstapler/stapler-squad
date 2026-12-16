@@ -5,6 +5,7 @@ go_library(
     name = "movegit",
     srcs = [
         "movegit.go",
+        "pack.go",
         "preflight.go",
         "revive.go",
         "transport.go",
@@ -28,12 +29,14 @@ go_test(
     name = "movegit_test",
     srcs = [
         "movegit_test.go",
+        "pack_test.go",
         "revive_test.go",
     ],
     embed = [":movegit"],
     deps = [
         "//executor/safeexec",
         "//session/domain/movespec",
+        "//session/git",
         "//session/git/backend",
         "//session/git/backend/cli",
         "//session/tmux",

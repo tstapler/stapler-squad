@@ -24,6 +24,9 @@ type ReviveInput struct {
 	Branch       string
 	MoveID       movespec.MoveID
 	Tip          backend.CommitSHA // from the manifest
+	// PackPath, when set, is a receiver-staged git pack of the tip carried over the peer channel;
+	// the branch is then landed from it instead of being fetched from the remote.
+	PackPath string
 }
 
 // InspectHeldWorktree returns the tip of a held worktree after checking that it is attached to

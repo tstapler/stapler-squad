@@ -26,6 +26,11 @@ type Service struct {
 	Store    Store
 	Session  SessionPort
 	Code     CodePort
+	// Transports are the code transports besides origin, which is always available. Each is
+	// registered at the composition root; the engine looks them up by name.
+	Transports []CodeTransport
+	// DefaultTransport is used when a move names none: a transport name or auto; empty is origin.
+	DefaultTransport string
 	// Tomb, when set, lets a return move revive the archived copy an earlier move left here;
 	// nil keeps the session_absent refusal.
 	Tomb  TombstonePort

@@ -32,6 +32,9 @@ const (
 // StartOptions are the operator's choices for one move.
 type StartOptions struct {
 	Interrupt bool // cancel pending approvals and interrupt a busy session
+	// CodeTransport names how the code travels: origin, peer-bundle, rsync or auto. Empty uses
+	// the service default.
+	CodeTransport string
 }
 
 type quiesceRecord struct {
@@ -80,9 +83,17 @@ func sourceChecks(info SessionInfo) []Check {
 }
 
 // DryRun runs the target's preflight without creating any state on either side.
-func (s *Service) DryRun(ctx context.Context, uuid movespec.SessionUUID, to movespec.HostID) (PrepareResponse, error) {
+func (s *Service) DryRun(ctx context.Context, uuid movespec.SessionUUID, to movespec.HostID, opts ...StartOptions) (PrepareResponse, error) {
 	if !s.Enabled() {
 		return PrepareResponse{}, ErrMovesDisabled
+	}
+	var requested string
+	if len(opts) > 0 {
+		requested = opts[0].CodeTransport
+	}
+	names, err := s.candidates(requested)
+	if err != nil {
+		return PrepareResponse{}, err
 	}
 	info, err := s.Session.Snapshot(ctx, uuid)
 	if err != nil {
@@ -96,19 +107,23 @@ func (s *Service) DryRun(ctx context.Context, uuid movespec.SessionUUID, to move
 	if err != nil {
 		return PrepareResponse{}, err
 	}
-	resp, err := s.Peers.Prepare(ctx, to, prepareRequestFor(movespec.MoveID(""), info, epoch, true))
+	resp, err := s.Peers.Prepare(ctx, to, prepareRequestFor(movespec.MoveID(""), info, epoch, true, names...))
 	if err != nil {
 		return resp, err
+	}
+	if _, perr := s.planTransports(ctx, names, resp.Offers); perr != nil && !hasCheck(resp.Checks, CheckCodeTransport) {
+		resp.Checks = append(resp.Checks, Check{ID: CheckCodeTransport, Status: CheckFail, Blocking: true, FixHint: perr.Error()})
+		resp.OK = false
 	}
 	resp.Checks = append(local.Checks, resp.Checks...)
 	return resp, nil
 }
 
-func prepareRequestFor(id movespec.MoveID, info SessionInfo, epoch movespec.Epoch, dry bool) PrepareRequest {
+func prepareRequestFor(id movespec.MoveID, info SessionInfo, epoch movespec.Epoch, dry bool, transports ...string) PrepareRequest {
 	return PrepareRequest{
 		MoveID: id, SessionUUID: info.Projection.SessionUUID, Title: info.Projection.Title,
 		Branch: info.Projection.Branch, RepoOwner: info.RepoOwner, RepoName: info.RepoName,
-		EpochNext: epoch, DryRun: dry,
+		EpochNext: epoch, DryRun: dry, Transports: requestedTransports(transports),
 	}
 }
 
@@ -149,6 +164,10 @@ func (s *Service) StartMove(ctx context.Context, uuid movespec.SessionUUID, to m
 	if (info.Busy || len(info.PendingApprovals) > 0) && !opts.Interrupt {
 		return "", fmt.Errorf("%w: pending approvals %v", ErrSessionBusy, info.PendingApprovals)
 	}
+	names, err := s.candidates(opts.CodeTransport)
+	if err != nil {
+		return "", err
+	}
 	epoch, err := s.nextEpoch(ctx, uuid)
 	if err != nil {
 		return "", err
@@ -162,6 +181,9 @@ func (s *Service) StartMove(ctx context.Context, uuid movespec.SessionUUID, to m
 		Phase: string(movespec.PhasePreparing), Epoch: epoch, IntentAt: s.now(),
 	}); err != nil {
 		return "", err
+	}
+	if err := s.recordTransportRequest(ctx, id, names); err != nil {
+		return id, err
 	}
 	// Drive on a context the caller cannot cancel: a client that times out must not strand a
 	// quiesced session in a non-terminal move that nothing resumes.
@@ -222,7 +244,11 @@ func (s *Service) stepPrepare(ctx context.Context, rec movespec.MoveRecord) erro
 	if err != nil {
 		return err
 	}
-	resp, err := s.Peers.Prepare(ctx, rec.PeerHostID, prepareRequestFor(rec.ID, info, rec.Epoch, false))
+	names, err := s.requestedNames(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	resp, err := s.Peers.Prepare(ctx, rec.PeerHostID, prepareRequestFor(rec.ID, info, rec.Epoch, false, names...))
 	if err != nil {
 		return err
 	}
@@ -231,6 +257,15 @@ func (s *Service) stepPrepare(ctx context.Context, rec movespec.MoveRecord) erro
 	}
 	if resp.ExpectedEpoch != rec.Epoch {
 		return newErr(409, CodeEpochMismatch, "target expects epoch %d, source fences at %d", resp.ExpectedEpoch, rec.Epoch)
+	}
+	if _, err := s.recordOnce(ctx, rec.ID, stepTransportPlan, func() ([]byte, error) {
+		plan, err := s.planTransports(ctx, names, resp.Offers)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %v", ErrPreflightFailed, CheckCodeTransport, err)
+		}
+		return json.Marshal(plan)
+	}); err != nil {
+		return err
 	}
 	_, err = s.advanceSource(ctx, rec, movespec.EventQuiesceRequested)
 	return err
@@ -304,13 +339,17 @@ func (s *Service) bundlePath(id movespec.MoveID) string {
 	return filepath.Join(s.StagingDir, string(id)+".bundle")
 }
 
+func (s *Service) packPath(id movespec.MoveID) string {
+	return filepath.Join(s.StagingDir, string(id)+".pack")
+}
+
 func (s *Service) stepTransfer(ctx context.Context, rec movespec.MoveRecord) error {
 	q, err := s.loadQuiesce(ctx, rec.ID)
 	if err != nil {
 		return err
 	}
-	if err := s.Code.PublishRef(ctx, rec.ID, rec.SessionUUID, q.TipSHA); err != nil {
-		return fmt.Errorf("publish move ref: %w", err)
+	if _, err := s.ensureStaged(ctx, rec, q); err != nil {
+		return err
 	}
 	br, err := s.ensureBundle(ctx, rec, q)
 	if err != nil {
@@ -372,6 +411,13 @@ func (s *Service) buildBundle(ctx context.Context, rec movespec.MoveRecord, q qu
 			Open: func() (io.ReadCloser, error) { return os.Open(path) },
 		})
 	}
+	if ct := s.loadChosen(ctx, rec.ID); ct.PackInBundle {
+		pack := s.packPath(rec.ID)
+		sources = append(sources, movebundle.Source{
+			Kind: movebundle.KindGitPack,
+			Open: func() (io.ReadCloser, error) { return os.Open(pack) },
+		})
+	}
 	out, err := os.OpenFile(s.bundlePath(rec.ID), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return bundleRecord{}, err
@@ -414,7 +460,11 @@ func (s *Service) stepImport(ctx context.Context, rec movespec.MoveRecord) error
 	if err != nil {
 		return err
 	}
-	if _, err := s.Peers.Import(ctx, rec.PeerHostID, ImportRequest{MoveID: rec.ID, BundleSHA256: br.SHA256, TipSHA: q.TipSHA}); err != nil {
+	req := ImportRequest{MoveID: rec.ID, BundleSHA256: br.SHA256, TipSHA: q.TipSHA}
+	if ct := s.loadChosen(ctx, rec.ID); ct.Name != TransportOrigin {
+		req.CodeTransport = ct.Name
+	}
+	if _, err := s.Peers.Import(ctx, rec.PeerHostID, req); err != nil {
 		return fmt.Errorf("import on target: %w", err)
 	}
 	_, err = s.advanceSource(ctx, rec, movespec.EventImportConfirmed)
@@ -491,6 +541,7 @@ func (s *Service) cleanup(ctx context.Context, id movespec.MoveID) {
 		s.OnStepError(StepFailure{MoveID: id, Side: "source", Step: stepRefCleaned, Err: err})
 	}
 	_ = os.Remove(s.bundlePath(id))
+	_ = os.Remove(s.packPath(id))
 }
 
 // refCleanupTimeout bounds one remote ref delete so a stalled remote cannot hang a move or the reconciler.
@@ -508,7 +559,7 @@ func (s *Service) cleanupRef(ctx context.Context, id movespec.MoveID) error {
 	if _, quiesced, err := s.Store.GetStep(ctx, id, stepQuiesce); err != nil {
 		return err
 	} else if quiesced {
-		if err := s.Code.CleanupRef(ctx, id); err != nil {
+		if err := s.unstage(ctx, id); err != nil {
 			return fmt.Errorf("delete move ref: %w", err)
 		}
 	}

@@ -50,6 +50,8 @@ type Git struct {
 	// RemoteTimeout bounds each network operation (publish, fetch, cleanup, the preflight
 	// probe), which may chain several git calls; zero means DefaultRemoteTimeout.
 	RemoteTimeout time.Duration
+	// MaxPackBytes caps a peer-carried pack; zero means DefaultMaxPackBytes.
+	MaxPackBytes int64
 }
 
 // DefaultRemoteTimeout bounds a push, fetch or ls-remote. The move engine drives on a context
