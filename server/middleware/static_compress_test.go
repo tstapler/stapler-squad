@@ -143,6 +143,7 @@ func TestNegotiateEncoding_ShouldHonorQValuesAndWildcard(t *testing.T) {
 		"gzip;q=0, *":              "zstd",
 		"identity":                 "",
 		"":                         "",
+		"gzip;xq=0":                "gzip",
 		"GZIP;Q=0.5":               "gzip",
 		"br, gzip;q=0.8, zstd;q=0": "gzip",
 	}

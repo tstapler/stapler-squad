@@ -65,6 +65,7 @@ func (c *compressResponseWriter) WriteHeader(code int) {
 	h := c.ResponseWriter.Header()
 	h.Set("Content-Encoding", c.encoding)
 	h.Del("Content-Length") // compressed length differs
+	h.Del("Accept-Ranges")  // byte ranges of the identity body no longer apply
 	if etag := h.Get("Etag"); etag != "" && !strings.HasPrefix(etag, "W/") {
 		h.Set("Etag", "W/"+etag) // a compressed representation is not byte-identical
 	}
@@ -191,7 +192,7 @@ func negotiateEncoding(acceptEncoding string) string {
 	for _, part := range strings.Split(strings.ToLower(acceptEncoding), ",") {
 		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
 		name, weight := strings.TrimSpace(name), 1.0
-		if _, v, ok := strings.Cut(params, "q="); ok {
+		if k, v, ok := strings.Cut(strings.TrimSpace(params), "="); ok && strings.TrimSpace(k) == "q" {
 			if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
 				weight = f
 			}

@@ -81,12 +81,20 @@ func (a *assetCompressor) serve(w http.ResponseWriter, r *http.Request, fsys fs.
 
 // entry returns the cache entry for the asset, starting its background fill on first use.
 func (a *assetCompressor) entry(fsys fs.FS, fsPath, enc string) *compressedAsset {
-	v, _ := a.entries.LoadOrStore(enc+"\x00"+fsPath, &compressedAsset{ready: make(chan struct{})})
+	key := enc + "\x00" + fsPath
+	v, ok := a.entries.Load(key)
+	if !ok { // Load first: LoadOrStore would allocate an entry and channel on every hit.
+		v, _ = a.entries.LoadOrStore(key, &compressedAsset{ready: make(chan struct{})})
+	}
 	e := v.(*compressedAsset)
 	e.once.Do(func() {
 		go func() {
 			fillSlots <- struct{}{}
-			defer func() { <-fillSlots; close(e.ready) }()
+			defer func() {
+				_ = recover() // a failed fill leaves body nil, so the plain file is served; never crash the server
+				<-fillSlots
+				close(e.ready)
+			}()
 			e.fill(fsys, fsPath, enc)
 		}()
 	})

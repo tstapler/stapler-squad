@@ -259,3 +259,14 @@ func TestCompress_ShouldDropHandlerContentLength_When_Compressing(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, body, got)
 }
+
+func TestCompress_ShouldDropAcceptRanges_When_Compressing(t *testing.T) {
+	t.Parallel()
+	rec := serveCompressed(t, http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/css")
+		w.Header().Set("Accept-Ranges", "bytes")
+		_, _ = w.Write([]byte("body{}"))
+	})
+	assert.Equal(t, "gzip", rec.Header().Get("Content-Encoding"))
+	assert.Empty(t, rec.Header().Get("Accept-Ranges"))
+}
