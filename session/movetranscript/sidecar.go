@@ -9,7 +9,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 // SidecarCaps bound the optional per-conversation directory carried with a transcript.
@@ -139,7 +138,7 @@ func (l Layout) PlaceSidecarFile(worktree, id, name string, src io.Reader, caps 
 			return fmt.Errorf("%w: %v", ErrBadSidecarName, err)
 		}
 	}
-	f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, filePerm)
+	f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL|noFollow, filePerm)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrBadSidecarName, err)
 	}
