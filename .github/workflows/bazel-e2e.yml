@@ -14,6 +14,7 @@ on:
       - 'go.sum'
       - 'proto/**'
       - 'web-app/**'
+      - 'server/web/**'
       - 'tests/e2e/**'
       - 'Makefile'
       - 'install.sh'
