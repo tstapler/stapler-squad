@@ -207,7 +207,7 @@ describe('TerminalStreamManager', () => {
     });
 
     it('RedrawThrottler_should_letThrough_When_twoFullRedrawsExceedThrottleWindow', () => {
-      // Two full-redraw chunks within 33ms: only the second should reach xterm.js (first is coalesced).
+      // Two full-redraw chunks within 33ms are batched into ONE write; no bytes are dropped.
       const redraw1 = '\x1b[5A\x1b[2KFirst full redraw';
       const redraw2 = '\x1b[5A\x1b[2KSecond full redraw';
 
@@ -220,12 +220,11 @@ describe('TerminalStreamManager', () => {
       expect(terminal.getWrittenData().some(w => w.includes('First full redraw'))).toBe(false);
       expect(terminal.getWrittenData().some(w => w.includes('Second full redraw'))).toBe(false);
 
-      // Advance past the throttle window — only the latest (second) should flush
+      // Advance past the throttle window — both frames flush, in order, as a single write
       jest.advanceTimersByTime(33);
       const written = terminal.getWrittenData();
       expect(written.some(w => w.includes('Second full redraw'))).toBe(true);
-      // First was coalesced and discarded
-      expect(written.some(w => w.includes('First full redraw'))).toBe(false);
+      expect(written.filter(w => w.includes('redraw'))).toEqual([redraw1 + redraw2]);
     });
 
     it('RedrawThrottler_should_flush_AtExact33ms_Boundary', () => {
