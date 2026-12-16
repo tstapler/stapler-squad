@@ -289,8 +289,12 @@ func (s *GitHubUserService) ListGitHubAccounts(
 		addHost(a.Host)
 	}
 	// Alias names too, so a link pasted on either hostname is recognised.
+	// Raw spelling: addHost's NormalizeHost would collapse it onto its canonical host.
 	for _, alias := range domain.HostAliasNames() {
-		addHost(alias)
+		if alias != "" && !seen[alias] {
+			seen[alias] = true
+			hosts = append(hosts, alias)
+		}
 	}
 	return connect.NewResponse(&sessionv1.ListGitHubAccountsResponse{
 		Accounts:        accounts,
