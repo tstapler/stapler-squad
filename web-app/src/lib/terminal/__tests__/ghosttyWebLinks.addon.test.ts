@@ -8,6 +8,7 @@ function makeTerm(rows: Row[], opts: { selection?: boolean; tracking?: boolean; 
   const builtin = { lineToText: () => "" };
   const providers: unknown[] = opts.builtin === false ? [] : [builtin];
   const el = document.createElement("div");
+  const resizeCbs: Array<() => void> = [];
   const term: any = {
     element: el,
     buffer: { active: ghosttyBuffer(rows) },
@@ -15,8 +16,12 @@ function makeTerm(rows: Row[], opts: { selection?: boolean; tracking?: boolean; 
     hasMouseTracking: () => !!opts.tracking,
     linkDetector: { providers, invalidateCache: jest.fn() },
     registerLinkProvider: (p: unknown) => void providers.push(p),
+    onResize: (cb: () => void) => {
+      resizeCbs.push(cb);
+      return { dispose: () => resizeCbs.splice(resizeCbs.indexOf(cb), 1) };
+    },
   };
-  return { term, providers, builtin, el };
+  return { term, providers, builtin, el, resizeCbs };
 }
 
 const find = (provider: Provider, y: number) => {
@@ -138,6 +143,28 @@ describe("GhosttyWebLinksAddon", () => {
     const { term, providers } = makeTerm(screen(["see ftp://x.org/a ok", false]));
     new GhosttyWebLinksAddon(undefined, { urlRegex: /ftp:\/\/\S+/ }).activate(term);
     expect(find(providers[0] as Provider, 0)![0].text).toBe("ftp://x.org/a");
+  });
+
+  it("drops ghostty's link cache on resize and stops after dispose", () => {
+    const { term, resizeCbs } = makeTerm(rows());
+    const addon = new GhosttyWebLinksAddon();
+    addon.activate(term);
+    term.linkDetector.invalidateCache.mockClear();
+    resizeCbs.forEach((cb) => cb());
+    expect(term.linkDetector.invalidateCache).toHaveBeenCalledTimes(1);
+    addon.dispose();
+    expect(resizeCbs).toHaveLength(0);
+  });
+
+  it("ignores a click that lands after the terminal was disposed", () => {
+    const handler = jest.fn();
+    const { term, providers } = makeTerm(rows());
+    new GhosttyWebLinksAddon(handler).activate(term);
+    term.hasSelection = () => {
+      throw new Error("terminal is not open");
+    };
+    expect(() => find(providers[0] as Provider, 0)![0].activate(click())).not.toThrow();
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("dispose removes the provider and the listeners", () => {

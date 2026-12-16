@@ -47,8 +47,11 @@ export function xtermBuffer(rows: Row[]) {
       length: COLS,
       isWrapped: rows[y][1],
       translateToString(trimRight = false) {
-        const s = cells.filter((c) => c.width > 0).map((c) => c.chars || " ").join("");
-        return trimRight ? s.replace(/ +$/, "") : s;
+        const visible = cells.filter((c) => c.width > 0);
+        // Real xterm trims only cells with no content; a written space is content.
+        let end = visible.length;
+        if (trimRight) while (end > 0 && !visible[end - 1].chars) end--;
+        return visible.slice(0, end).map((c) => c.chars || " ").join("");
       },
       // The real addon reads the cell it passes in, not the return value.
       getCell(x: number, cell = new FakeXtermCell()) {

@@ -33,6 +33,7 @@ const cases: Array<[string, Row[], RegExp?]> = [
   ["never-written cells inside the window", screen(url("a\0\0b https://example.com/x"))],
   ["a wrapped URL whose first row ends in an unwritten cell before a wide glyph", screen(url("https://example.com/" + pad(COLS - 21, "p") + "\0"), url("日end", true))],
   ["a very long wrapped line (2048 character window cap)", screen(url("https://example.com/" + pad(COLS - 20, "a")), ...Array.from({ length: 40 }, () => url(pad(COLS, "b"), true)))],
+  ["a written trailing space at a row wrap does not glue the next row on", screen(url("see https://a.com/x".padEnd(COLS, " ")), url("yz", true))],
   ["a custom urlRegex", screen(url("see ftp://files.example.com/a and https://x.org")), /ftp:\/\/[^\s]+/],
   ["empty rows", screen()],
 ];
@@ -40,6 +41,14 @@ const cases: Array<[string, Row[], RegExp?]> = [
 describe("GhosttyWebLinksAddon detector vs the real @xterm/addon-web-links", () => {
   it.each(cases.map(([name, rows, regex]) => ({ name, rows, regex })))("finds the same links: $name", ({ rows, regex }) => {
     expect(ghosttyLinks(rows, regex)).toEqual(xtermLinks(rows, regex));
+  });
+
+  it("joins a URL across never-written cells at a wrap like xterm, with the correct range (xterm's own range lands past the text)", () => {
+    const rows = screen(url("https://a.com/x" + "\0".repeat(COLS - 15)), url("yz", true));
+    const [theirs] = xtermLinks(rows);
+    const [ours] = ghosttyLinks(rows);
+    expect(ours.text).toBe(theirs.text);
+    expect(ours.range).toEqual({ start: { x: 0, y: 0 }, end: { x: 1, y: 1 } });
   });
 
   it("actually finds links in the fixtures (the comparison is not vacuous)", () => {

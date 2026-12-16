@@ -66,6 +66,7 @@ function rowChars(line: BufferLineLike, y: number): RowChars {
   let text = "";
   const at: BufferPosition[] = [];
   let skip = false;
+  let contentLen = 0; // a written space is content; only never-written cells are trimmed, like translateToString(true)
   for (let x = 0; x < line.length; x++) {
     const cell = line.getCell(x);
     const width = cell?.getWidth() ?? 1;
@@ -74,15 +75,16 @@ function rowChars(line: BufferLineLike, y: number): RowChars {
       if (width === 0 || !cell?.getChars()) continue;
     }
     if (width === 0) continue;
-    const chars = cell?.getChars() || " ";
+    const raw = cell?.getChars() ?? "";
+    const chars = raw || " ";
     for (let i = 0; i < chars.length; i++) {
       text += chars[i];
       at.push({ x, y });
     }
+    if (raw) contentLen = text.length;
     if (width === 2) skip = true;
   }
-  const trimmed = text.replace(/ +$/, "");
-  return { text: trimmed, at: at.slice(0, trimmed.length) };
+  return { text: text.slice(0, contentLen), at: at.slice(0, contentLen) };
 }
 
 /** The rows around `y` that one logical line spans, per the xterm addon's windowing rules. */
@@ -211,6 +213,7 @@ export class GhosttyWebLinksAddon {
   private lastMouse: MouseEvent | undefined;
   private down: { x: number; y: number } | undefined;
   private removeListeners: (() => void) | undefined;
+  private resizeSub: { dispose(): void } | undefined;
 
   constructor(
     private readonly handler: (event: MouseEvent, uri: string) => void = defaultHandler,
@@ -234,6 +237,9 @@ export class GhosttyWebLinksAddon {
     };
     term.registerLinkProvider(this.provider as Parameters<GhosttyWebTerminal["registerLinkProvider"]>[0]);
 
+    // ghostty only drops its link cache on write(); a reflow with no output would leave ranges pointing at moved cells.
+    this.resizeSub = term.onResize?.(() => (term as unknown as DetectorInternals).linkDetector?.invalidateCache?.());
+
     const el = term.element;
     if (el) {
       const onDown = (e: MouseEvent) => (this.down = { x: e.clientX, y: e.clientY });
@@ -248,6 +254,8 @@ export class GhosttyWebLinksAddon {
   }
 
   dispose(): void {
+    this.resizeSub?.dispose();
+    this.resizeSub = undefined;
     this.removeListeners?.();
     this.removeListeners = undefined;
     const detector = (this.term as unknown as DetectorInternals | undefined)?.linkDetector;
@@ -281,8 +289,13 @@ export class GhosttyWebLinksAddon {
     if (event.button !== 0) return;
     const down = this.down;
     if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > CLICK_SLOP_PX) return;
-    if (this.term?.hasSelection()) return;
-    if (this.term?.hasMouseTracking() && !(event.ctrlKey || event.metaKey)) return;
+    // The click is delivered after an await in ghostty, so the terminal may have been disposed meanwhile.
+    try {
+      if (this.term?.hasSelection()) return;
+      if (this.term?.hasMouseTracking() && !(event.ctrlKey || event.metaKey)) return;
+    } catch {
+      return;
+    }
     this.handler(event, uri);
   }
 }
