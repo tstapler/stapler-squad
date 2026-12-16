@@ -12,9 +12,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/git/backend"
 )
 
-// DefaultMaxPackBytes caps a peer-carried pack in both directions. It equals the move bundle's
-// compressed-total cap, so a pack that fits here also fits the upload.
-const DefaultMaxPackBytes int64 = 256 << 20
+// DefaultMaxPackBytes caps a peer-carried pack in both directions. It sits below the move bundle's
+// 256 MiB compressed-total cap because a pack is already compressed and the bundle adds framing.
+const DefaultMaxPackBytes int64 = 200 << 20
 
 // MaxAdvertisedHaves bounds how many target tips the prepare reply advertises.
 const MaxAdvertisedHaves = 256

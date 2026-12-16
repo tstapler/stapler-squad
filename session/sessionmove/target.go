@@ -80,6 +80,9 @@ func (s *Service) Prepare(ctx context.Context, from movespec.HostID, req Prepare
 	resp := PrepareResponse{MoveID: req.MoveID, ExpectedEpoch: req.EpochNext, Checks: checks, Offers: offers}
 	resp.OK = !resp.Blocking()
 	if req.DryRun || !resp.OK {
+		if !req.DryRun {
+			_ = os.RemoveAll(s.stagingFor(req.MoveID)) // an offer may have created the inbox
+		}
 		return resp, nil
 	}
 	err := s.Store.CreateMove(ctx, movespec.MoveRecord{

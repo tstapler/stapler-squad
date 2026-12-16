@@ -51,7 +51,7 @@ ssq session-move start-session-move --session-uuid <uuid> --target-host-id <host
 The default for moves that name none is `STAPLER_SQUAD_MOVE_CODE_TRANSPORT` on the source
 (`origin` when unset). The pack holds only the objects the target lacks: the target lists its
 branch and remote-tracking tips in the prepare reply and the source packs the tip minus those,
-falling back to the full history when none is known to the source. A pack over 256 MiB is refused
+falling back to the full history when none is known to the source. A pack over 200 MiB is refused
 with a hint to use `origin`.
 
 Every transport ends in the same check: the target's branch must resolve to the tip in the signed

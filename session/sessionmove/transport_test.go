@@ -23,6 +23,7 @@ type fakeTransport struct {
 	usableErr error
 	stageErr  error
 	skipPack  bool // stage without putting the pack in the bundle
+	mkInbox   bool // Offer creates the inbox directory, as the rsync transport does
 
 	mu         sync.Mutex
 	stagedWith []TransportOffer
@@ -30,7 +31,12 @@ type fakeTransport struct {
 
 func (f *fakeTransport) Name() string { return f.name }
 
-func (f *fakeTransport) Offer(context.Context, OfferInput) TransportOffer { return f.offer }
+func (f *fakeTransport) Offer(_ context.Context, in OfferInput) TransportOffer {
+	if f.mkInbox && in.InboxDir != "" {
+		_ = os.MkdirAll(in.InboxDir, 0o700)
+	}
+	return f.offer
+}
 
 func (f *fakeTransport) Usable(context.Context, TransportOffer) error { return f.usableErr }
 
@@ -238,4 +244,19 @@ func TestPlanTransports_should_TreatOriginAsAvailable_When_OlderTargetSendsNoOff
 	require.Len(t, plan.Usable, 1)
 	_, err = a.svc.planTransports(context.Background(), []string{TransportPeerBundle}, nil)
 	require.Error(t, err, "a non-origin transport the target did not offer is unusable")
+}
+
+func TestPrepare_should_RemoveTheInbox_When_TheMoveIsRefused(t *testing.T) {
+	t.Parallel()
+	a, b := movePair(t, nil)
+	_, dst := withPackTransport(a, b)
+	dst.name, dst.mkInbox = TransportRsync, true
+	dst.offer = TransportOffer{Reason: "no rsync"}
+	id := mintID(t, b)
+
+	resp, err := b.svc.Prepare(context.Background(), a.id, prepareRequestFor(id, a.session.info, 1, false, TransportRsync))
+
+	require.NoError(t, err)
+	require.False(t, resp.OK)
+	assert.NoDirExists(t, b.svc.stagingFor(id), "a refused prepare leaves no staging directory behind")
 }
