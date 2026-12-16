@@ -27,6 +27,7 @@ go_test(
         "proto_scanner_test.go",
         "service_pattern_parity_test.go",
         "testhelpers_test.go",
+        "zz_scratch_s4b_test.go",
     ],
     data = glob(["testdata/**"]) + [
         "//proto/session/v1:protos",
