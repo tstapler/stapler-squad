@@ -1,0 +1,100 @@
+import type { Terminal as GhosttyWebTerminal } from "ghostty-web";
+import { urlInBufferAt, type LinkBuffer, type TerminalLinkSurface } from "./terminalLinkSurface";
+import { parseSafeHttpUrl } from "./selectionLinks";
+import { openLinkInNewWindow } from "./terminalLinks";
+
+/**
+ * Plain URLs resolve from the public buffer API. ghostty-web's private link detector (OSC 8 hyperlinks) and cell
+ * metrics are used when present but feature-detected: a ghostty-web upgrade that renames one degrades and logs
+ * once, instead of taps silently opening nothing.
+ */
+interface GhosttyInternals {
+  linkDetector?: { getLinkAt?: (col: number, row: number) => Promise<{ text: string } | undefined> };
+  renderer?: { charWidth?: number; charHeight?: number };
+}
+
+const warned = new Set<string>();
+function warnOnce(key: string, detail: string): void {
+  if (warned.has(key)) return;
+  warned.add(key);
+  console.warn(`[ghostty-link] ${detail}`);
+}
+
+/** Test hook: forget which degradations were already logged. */
+export function resetGhosttyLinkWarnings(): void {
+  warned.clear();
+}
+
+export function ghosttyLinkSurface(term: GhosttyWebTerminal): TerminalLinkSurface {
+  const internals = term as unknown as GhosttyInternals;
+  return {
+    async linkAt(clientX, clientY) {
+      try {
+        const canvas = term.element?.querySelector("canvas");
+        if (!canvas || term.cols <= 0 || term.rows <= 0) return undefined;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return undefined;
+
+        const charWidth = internals.renderer?.charWidth ?? rect.width / term.cols;
+        const charHeight = internals.renderer?.charHeight ?? rect.height / term.rows;
+        const col = Math.floor((clientX - rect.left) / charWidth);
+        const viewRow = Math.floor((clientY - rect.top) / charHeight);
+        if (col < 0 || col >= term.cols || viewRow < 0 || viewRow >= term.rows) return undefined;
+
+        // Absolute row: scrollback lines, then the screen. getViewportY counts lines scrolled back from the bottom.
+        const scrollback = term.getScrollbackLength();
+        const top = Math.max(0, Math.floor(term.getViewportY()));
+        const row = top > 0 ? (viewRow < top ? scrollback - top + viewRow : scrollback + (viewRow - top)) : scrollback + viewRow;
+
+        // ghostty's own regex provider reads one row, so it truncates a soft-wrapped URL; the buffer scan joins the
+        // rows. Its detector still answers what the scan cannot see, notably OSC 8 hyperlinks whose text is not a URL.
+        const scanned = term.buffer?.active ? urlInBufferAt(term.buffer.active as LinkBuffer, col, row) : undefined;
+        if (scanned) return scanned;
+
+        const detect = internals.linkDetector?.getLinkAt;
+        if (!detect) {
+          warnOnce("detector-missing", "term.linkDetector is gone, so OSC 8 hyperlinks cannot be resolved");
+          return undefined;
+        }
+        try {
+          const hit = await detect.call(internals.linkDetector, col, row);
+          return hit && parseSafeHttpUrl(hit.text) ? hit.text : undefined;
+        } catch (err) {
+          warnOnce("detector-threw", `link detector threw (${String(err)})`);
+          return undefined;
+        }
+      } catch {
+        return undefined;
+      }
+    },
+  };
+}
+
+interface ActivatableLink {
+  text: string;
+  activate?: (event: MouseEvent) => void;
+  [key: string]: unknown;
+}
+
+/**
+ * ghostty-web opens a Ctrl/Cmd+clicked link itself with window.open on the raw URI, whatever its scheme (an OSC 8
+ * hyperlink can carry file:, data: or javascript:). Wrap its detector so a non-http(s) link is not offered at all and
+ * an http(s) one activates through the same allow-listed opener the touch menu uses. Feature-detected like the rest.
+ * Returns whether the guard could be installed.
+ */
+export function guardGhosttyLinkActivation(term: GhosttyWebTerminal): boolean {
+  const detector = (term as unknown as GhosttyInternals).linkDetector as
+    | { getLinkAt?: (col: number, row: number) => Promise<ActivatableLink | undefined> }
+    | undefined;
+  const original = detector?.getLinkAt;
+  if (!detector || !original) {
+    warnOnce("guard-detector-missing", "term.linkDetector is gone, so ghostty's own link clicks are not guarded");
+    return false;
+  }
+  detector.getLinkAt = async (col, row) => {
+    const link = await original.call(detector, col, row);
+    if (!link || !parseSafeHttpUrl(link.text)) return undefined;
+    return { ...link, activate: (event) => (event.ctrlKey || event.metaKey) && openLinkInNewWindow(link.text) };
+  };
+  return true;
+}
