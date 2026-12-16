@@ -4,10 +4,13 @@ import { attachGhosttyTouch, LONG_PRESS_MS } from "../ghosttyTouch";
 function setup(uri?: string) {
   const el = document.createElement("div");
   const canvas = document.createElement("canvas");
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 480, width: 800, height: 480, x: 0, y: 0, toJSON: () => ({}) });
   el.appendChild(canvas);
   document.body.appendChild(el);
   const term = {
     element: el,
+    cols: 80,
+    rows: 24,
     hasSelection: () => false,
     clearSelection: jest.fn(),
     getScrollbackLength: () => 0,
@@ -86,5 +89,57 @@ describe("attachGhosttyTouch", () => {
     await Promise.resolve();
     expect(events.filter((e) => e !== "wheel")).toEqual([]);
     expect(onLink).not.toHaveBeenCalled();
+  });
+
+  it("ignores a link lookup that resolves after the next touch began", async () => {
+    const { term, touch } = setup();
+    let resolve!: (v: string | undefined) => void;
+    const links = { linkAt: jest.fn(() => new Promise<string | undefined>((r) => (resolve = r))) };
+    const onLink = jest.fn();
+    attachGhosttyTouch(term, { onLink, links });
+    touch("touchstart");
+    touch("touchend");
+    touch("touchstart");
+    resolve("https://stale.example");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onLink).not.toHaveBeenCalled();
+  });
+
+  it("ignores a link lookup that resolves after dispose", async () => {
+    const { term, touch } = setup();
+    let resolve!: (v: string | undefined) => void;
+    const links = { linkAt: jest.fn(() => new Promise<string | undefined>((r) => (resolve = r))) };
+    const onLink = jest.fn();
+    const dispose = attachGhosttyTouch(term, { onLink, links });
+    touch("touchstart");
+    touch("touchend");
+    dispose();
+    resolve("https://late.example");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onLink).not.toHaveBeenCalled();
+  });
+
+  it("does not look up a link when the finger moved past the slop or the touch was cancelled", () => {
+    const { term, touch } = setup();
+    const links = { linkAt: jest.fn().mockResolvedValue("https://example.com") };
+    attachGhosttyTouch(term, { onLink: jest.fn(), links });
+    touch("touchstart", 5, 5);
+    touch("touchmove", 5, 40);
+    touch("touchend", 5, 40);
+    touch("touchstart");
+    touch("touchcancel");
+    expect(links.linkAt).not.toHaveBeenCalled();
+  });
+
+  it("clears an existing selection on tap instead of opening a link", () => {
+    const { term, touch } = setup("https://example.com");
+    (term as unknown as { hasSelection: () => boolean }).hasSelection = () => true;
+    const links = { linkAt: jest.fn().mockResolvedValue(undefined) };
+    attachGhosttyTouch(term, { onLink: jest.fn(), links });
+    touch("touchstart");
+    touch("touchend");
+    expect(term.clearSelection).toHaveBeenCalled();
   });
 });
