@@ -98,6 +98,9 @@ type FetchRequest struct {
 	Tip         string
 	RepoOwner   string
 	RepoName    string
+	// PackPath is a receiver-staged git pack of Tip carried by a peer transport; when set the
+	// branch is landed from it and no remote is contacted.
+	PackPath string
 }
 
 // CodePort moves the code. PublishRef is create-only and CleanupRef is idempotent.

@@ -222,6 +222,15 @@ func (c *fakeCode) FetchIntoWorktree(_ context.Context, req FetchRequest) (strin
 	if c.fetchErr != nil {
 		return "", c.fetchErr
 	}
+	if req.PackPath != "" {
+		raw, err := os.ReadFile(req.PackPath)
+		if err != nil || string(raw) != "PACK:"+req.Tip {
+			return "", fmt.Errorf("staged pack %q does not carry tip %q (%v)", raw, req.Tip, err)
+		}
+		c.log.add("fetch-pack %s", req.MoveID)
+		dir := filepath.Join(c.root, "wt-"+string(req.SessionUUID))
+		return dir, os.MkdirAll(dir, 0o700)
+	}
 	c.remote.mu.Lock()
 	tip, ok := c.remote.refs[req.MoveID]
 	c.remote.mu.Unlock()

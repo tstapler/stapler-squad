@@ -204,8 +204,9 @@ func newE2EHost(t *testing.T, claudeProjects string, live *e2eLiveInstance, pane
 	h.svc, err = RegisterSessionMove(mux, SessionMoveConfig{
 		ConfigDir: h.dir, Identity: h.identity, Registry: h.registry, Moves: h.moves,
 		Session: newMoveSessionPort(source, tgt), Code: code, Flags: moveFlagsFake{on: true},
-		Tomb: firstTombstone(tomb),
-		Now:  processStartedAnHourAgo(),
+		Transports: []sessionmove.CodeTransport{peerBundleTransport{packSides{Ops: git, SourceDir: srcDir, TargetPaths: worktreeFor}}},
+		Tomb:       firstTombstone(tomb),
+		Now:        processStartedAnHourAgo(),
 		// Every advertised address lands on the other in-process host's TLS listener.
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, h.peerAddr)
@@ -376,4 +377,50 @@ func TestSessionMove_should_ReportTheFailingStep_When_ThePeerPinNoLongerMatches(
 	assert.NotEmpty(t, resp.Msg.Status.LastError, "a failed move must say why")
 	assert.Equal(t, "PREPARING", resp.Msg.Status.LastErrorStep)
 	assert.False(t, resp.Msg.Status.Terminal && resp.Msg.Status.Phase == string(movespec.PhaseFinalized))
+}
+
+// TestSessionMove_should_MoveWithoutAnyRemote_When_PeerBundleTransportIsChosen is the credential-less
+// workspace case: the shared remote no longer exists, so only the peer channel can carry the code.
+func TestSessionMove_should_MoveWithoutAnyRemote_When_PeerBundleTransportIsChosen(t *testing.T) {
+	t.Parallel()
+	for _, transport := range []string{sessionmove.TransportPeerBundle, sessionmove.TransportAuto} {
+		t.Run(transport, func(t *testing.T) {
+			t.Parallel()
+			r := newE2ERig(t)
+			require.NoError(t, os.RemoveAll(r.origin), "the target and source can no longer reach any remote")
+			rpc := sessionmoverpc.New()
+			rpc.Bind(r.a.svc, r.a.moves)
+			ctx := context.Background()
+
+			started, err := rpc.StartSessionMove(ctx, connect.NewRequest(&sessionv1.StartSessionMoveRequest{
+				SessionUuid: e2eUUID, TargetHostId: string(r.b.id), CodeTransport: transport,
+			}))
+			require.NoError(t, err)
+			assert.Empty(t, started.Msg.Status.LastError)
+
+			rec, err := r.a.moves.GetMove(ctx, movespec.MoveID(started.Msg.Status.MoveId))
+			require.NoError(t, err)
+			assert.Equal(t, string(movespec.PhaseFinalized), rec.Phase)
+			tip := e2eGit(t, r.worktreeA, "rev-parse", "HEAD")
+			assert.Equal(t, tip, e2eGit(t, r.worktreeB, "rev-parse", "HEAD"), "the signed-manifest tip is what the target checked out")
+			body, err := os.ReadFile(filepath.Join(r.worktreeB, "work.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, "unsaved agent work\n", string(body), "the quiesce commit travelled in the pack")
+			assert.Empty(t, e2eGit(t, r.worktreeB, "status", "--porcelain"))
+			assert.Equal(t, []movespec.SessionUUID{e2eUUID}, r.target.started)
+		})
+	}
+}
+
+func TestSessionMove_should_RefuseUnknownCodeTransportBeforeAnyStateChange(t *testing.T) {
+	t.Parallel()
+	r := newE2ERig(t)
+	rpc := sessionmoverpc.New()
+	rpc.Bind(r.a.svc, r.a.moves)
+
+	_, err := rpc.StartSessionMove(context.Background(), connect.NewRequest(&sessionv1.StartSessionMoveRequest{
+		SessionUuid: e2eUUID, TargetHostId: string(r.b.id), CodeTransport: "carrier-pigeon",
+	}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 }

@@ -152,3 +152,26 @@ func TestExtract_should_ReturnCompressedTooLarge_When_StreamExceedsCap(t *testin
 	_, err = Extract(&buf, filepath.Join(t.TempDir(), "out"), lim)
 	require.ErrorIs(t, err, ErrCompressedTooLarge)
 }
+
+func TestBuildExtract_should_CarryGitPackAsSingletonMember(t *testing.T) {
+	t.Parallel()
+	pack := bytes.Repeat([]byte("PACK"), 4<<10)
+	var buf bytes.Buffer
+	_, err := Build(&buf, testHeader(), []Source{
+		bytesSource(KindInstance, "", []byte(`{}`)),
+		bytesSource(KindGitPack, "", pack),
+	}, DefaultLimits())
+	require.NoError(t, err)
+	ex, err := Extract(bytes.NewReader(buf.Bytes()), filepath.Join(t.TempDir(), "x"), DefaultLimits())
+	require.NoError(t, err)
+	p, ok := ex.Path(KindGitPack)
+	require.True(t, ok)
+	got, err := os.ReadFile(p)
+	require.NoError(t, err)
+	require.Equal(t, pack, got)
+
+	_, err = Build(&bytes.Buffer{}, testHeader(), []Source{bytesSource(KindGitPack, "", pack), bytesSource(KindGitPack, "", pack)}, DefaultLimits())
+	require.ErrorIs(t, err, ErrDuplicateMember)
+	_, err = Build(&bytes.Buffer{}, testHeader(), []Source{bytesSource(KindGitPack, "named", pack)}, DefaultLimits())
+	require.ErrorIs(t, err, ErrBadMemberName)
+}

@@ -20,7 +20,7 @@ import (
 // moveRPCService is the slice of *sessionmove.Service the RPC handler uses.
 type moveRPCService interface {
 	Enabled() bool
-	DryRun(ctx context.Context, uuid movespec.SessionUUID, to movespec.HostID) (sessionmove.PrepareResponse, error)
+	DryRun(ctx context.Context, uuid movespec.SessionUUID, to movespec.HostID, opts ...sessionmove.StartOptions) (sessionmove.PrepareResponse, error)
 	StartMove(ctx context.Context, uuid movespec.SessionUUID, to movespec.HostID, opts sessionmove.StartOptions) (movespec.MoveID, error)
 	CancelMove(ctx context.Context, id movespec.MoveID) error
 }
@@ -70,7 +70,8 @@ func (h *Service) CheckSessionMove(ctx context.Context, req *connect.Request[ses
 	if err != nil {
 		return nil, err
 	}
-	resp, err := b.svc.DryRun(ctx, movespec.SessionUUID(req.Msg.SessionUuid), movespec.HostID(req.Msg.TargetHostId))
+	resp, err := b.svc.DryRun(ctx, movespec.SessionUUID(req.Msg.SessionUuid), movespec.HostID(req.Msg.TargetHostId),
+		sessionmove.StartOptions{CodeTransport: req.Msg.CodeTransport})
 	if err != nil {
 		return nil, moveRPCError(err)
 	}
@@ -88,7 +89,7 @@ func (h *Service) StartSessionMove(ctx context.Context, req *connect.Request[ses
 		return nil, err
 	}
 	id, startErr := b.svc.StartMove(ctx, movespec.SessionUUID(req.Msg.SessionUuid), movespec.HostID(req.Msg.TargetHostId),
-		sessionmove.StartOptions{Interrupt: req.Msg.Interrupt})
+		sessionmove.StartOptions{Interrupt: req.Msg.Interrupt, CodeTransport: req.Msg.CodeTransport})
 	if id == "" {
 		return nil, moveRPCError(startErr)
 	}
@@ -182,6 +183,8 @@ func moveRPCError(err error) error {
 		errors.Is(err, sessionmove.ErrNotOwner), errors.Is(err, sessionmove.ErrNotMovable), errors.Is(err, sessionmove.ErrPaneAlive), errors.Is(err, movespec.ErrMoveInProgress),
 		errors.Is(err, movespec.ErrUnsupportedProgram):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, sessionmove.ErrUnknownTransport):
+		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.As(err, &pe) && pe.Code == sessionmove.CodeUnauthenticated:
 		return connect.NewError(connect.CodePermissionDenied, err)
 	}

@@ -40,6 +40,23 @@ func moveRemoteTimeout(getenv func(string) string) time.Duration {
 	return d
 }
 
+// moveCodeTransportEnv sets the default code transport for moves that name none: origin (the
+// default), peer-bundle, rsync or auto. A move names its own through the RPC's code_transport.
+const moveCodeTransportEnv = "STAPLER_SQUAD_MOVE_CODE_TRANSPORT"
+
+// moveTransports is the registry of code transports besides origin. A new transport is one new
+// file and one line here.
+func moveTransports(git *movegit.Git, host interface {
+	Dir(uuid movespec.SessionUUID) (string, bool)
+	TargetPaths(req sessionmove.FetchRequest) (repoDir, worktree string, err error)
+}, getenv func(string) string) []sessionmove.CodeTransport {
+	sides := packSides{Ops: git, SourceDir: host.Dir, TargetPaths: host.TargetPaths}
+	return []sessionmove.CodeTransport{
+		peerBundleTransport{packSides: sides},
+		rsyncTransport{packSides: sides, TargetSpec: getenv(moveRsyncTargetEnv), Rsh: getenv(moveRsyncRshEnv), Budget: moveRemoteTimeout(getenv)},
+	}
+}
+
 // SessionMoveBoot gathers what the running server owns that the move needs.
 type SessionMoveBoot struct {
 	ConfigDir string
@@ -94,7 +111,8 @@ func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot)
 	}
 	svc, err := RegisterSessionMove(mux, SessionMoveConfig{
 		ConfigDir: b.ConfigDir, Identity: b.Identity, Registry: b.Registry, Moves: moves,
-		Session: newMoveSessionPort(source, target), Code: code, DialContext: b.DialContext, Route: peertunnel.NewRoutes(b.ConfigDir).Lookup,
+		Session: newMoveSessionPort(source, target), Code: code,
+		Transports: moveTransports(git, host, os.Getenv), DefaultTransport: os.Getenv(moveCodeTransportEnv), DialContext: b.DialContext, Route: peertunnel.NewRoutes(b.ConfigDir).Lookup,
 		Tomb: revival,
 	})
 	if err != nil {

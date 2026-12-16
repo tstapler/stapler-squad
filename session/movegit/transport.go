@@ -39,6 +39,9 @@ type FetchInput struct {
 	Branch       string
 	MoveID       movespec.MoveID
 	Tip          backend.CommitSHA // from the manifest
+	// PackPath, when set, is a receiver-staged git pack of the tip carried over the peer channel;
+	// the branch is then landed from it instead of being fetched from the remote.
+	PackPath string
 }
 
 // FetchIntoWorktree fetches the move ref into the local branch and adds a worktree
@@ -79,6 +82,9 @@ func (g *Git) prepareBranch(ctx context.Context, repo backend.RepoLocation, in F
 		if local == in.Tip {
 			return nil
 		}
+	}
+	if in.PackPath != "" {
+		return g.landPack(ctx, in)
 	}
 	// A fetch into refs/heads/<branch> is never forced: git creates it, or
 	// fast-forwards it, or refuses a diverged one.

@@ -66,16 +66,23 @@ func (s *Service) Prepare(ctx context.Context, from movespec.HostID, req Prepare
 			if rec.Role != movespec.RoleTarget || rec.PeerHostID != from || rec.SessionUUID != req.SessionUUID {
 				return PrepareResponse{}, newErr(http.StatusConflict, CodeWrongPhase, "move id already in use")
 			}
-			return PrepareResponse{MoveID: rec.ID, OK: true, ExpectedEpoch: rec.Epoch, Checks: []Check{{ID: "resumed", Status: CheckPass}}}, nil
+			return PrepareResponse{MoveID: rec.ID, OK: true, ExpectedEpoch: rec.Epoch, Checks: []Check{{ID: "resumed", Status: CheckPass}}, Offers: s.offersFor(ctx, req)}, nil
 		}
 	}
 	if own, err := s.Store.GetOwnership(ctx, string(req.SessionUUID)); err == nil && own.Epoch >= req.EpochNext {
 		return PrepareResponse{}, newErr(http.StatusConflict, CodeStaleEpoch, "recorded epoch %d, move fences at %d", own.Epoch, req.EpochNext)
 	}
 	checks := s.withTombstoneChecks(ctx, from, req, s.Session.PreflightTarget(ctx, req))
-	resp := PrepareResponse{MoveID: req.MoveID, ExpectedEpoch: req.EpochNext, Checks: checks}
+	offers := s.offersFor(ctx, req)
+	if c, none := transportCheck(offers); none {
+		checks = append(checks, c)
+	}
+	resp := PrepareResponse{MoveID: req.MoveID, ExpectedEpoch: req.EpochNext, Checks: checks, Offers: offers}
 	resp.OK = !resp.Blocking()
 	if req.DryRun || !resp.OK {
+		if !req.DryRun {
+			_ = os.RemoveAll(s.stagingFor(req.MoveID)) // an offer may have created the inbox
+		}
 		return resp, nil
 	}
 	err := s.Store.CreateMove(ctx, movespec.MoveRecord{
@@ -244,9 +251,17 @@ func (s *Service) importBundle(ctx context.Context, rec movespec.MoveRecord, req
 		return "", newErr(http.StatusBadRequest, CodeBadBundle, "invalid instance record")
 	}
 	tpath, _ := ex.Path(movebundle.KindTranscript)
+	tr, ok := s.transport(req.CodeTransport)
+	if !ok {
+		return "", newErr(http.StatusBadRequest, CodeBadRequest, "unsupported code transport %q", req.CodeTransport)
+	}
+	packPath, err := tr.PackPath(LandInput{Extracted: ex, InboxDir: s.inboxFor(rec.ID)})
+	if err != nil {
+		return "", newErr(http.StatusBadRequest, CodeBadBundle, "%s transport: %v", tr.Name(), err)
+	}
 	fetch := FetchRequest{
 		MoveID: rec.ID, SessionUUID: rec.SessionUUID, Branch: proj.Branch, Tip: req.TipSHA,
-		RepoOwner: proj.GitHubOwner, RepoName: proj.GitHubRepo,
+		RepoOwner: proj.GitHubOwner, RepoName: proj.GitHubRepo, PackPath: packPath,
 	}
 	if own, ok := s.tombstoneLeftBy(ctx, rec.SessionUUID, rec.PeerHostID); ok && s.Tomb.HoldsTombstone(ctx, rec.SessionUUID) {
 		return s.reviveTombstone(ctx, rec, own, fetch, ImportedSession{MoveID: rec.ID, Projection: proj, TranscriptPath: tpath})

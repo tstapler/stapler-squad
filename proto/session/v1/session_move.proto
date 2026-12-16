@@ -37,6 +37,9 @@ message SessionMoveCheck {
 message CheckSessionMoveRequest {
   string session_uuid = 1;
   string target_host_id = 2;
+  // code_transport is how the code would travel: origin, peer-bundle, rsync or auto.
+  // Empty uses the host default.
+  string code_transport = 3;
 }
 
 message CheckSessionMoveResponse {
@@ -49,6 +52,9 @@ message StartSessionMoveRequest {
   string target_host_id = 2;
   // interrupt cancels pending approvals and interrupts a busy session instead of refusing.
   bool interrupt = 3;
+  // code_transport is how the code travels: origin (default), peer-bundle (a git pack over the
+  // peer channel, no shared remote needed), rsync, or auto (origin, then peer-bundle).
+  string code_transport = 4;
 }
 
 message SessionMoveStatus {

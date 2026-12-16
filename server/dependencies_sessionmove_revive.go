@@ -185,7 +185,7 @@ func (r *liveMoveRevival) replace(ctx context.Context, m reviveMarker, repoDir s
 		mode = movespec.TranscriptResumed
 	}
 	err := r.Git.ReviveWorktree(ctx, movegit.ReviveInput{
-		RepoDir: repoDir, WorktreePath: m.Worktree, Branch: fetch.Branch, MoveID: fetch.MoveID, Tip: backend.CommitSHA(fetch.Tip),
+		RepoDir: repoDir, WorktreePath: m.Worktree, Branch: fetch.Branch, MoveID: fetch.MoveID, Tip: backend.CommitSHA(fetch.Tip), PackPath: fetch.PackPath,
 	}, m.OldTip)
 	if err != nil {
 		return "", fmt.Errorf("fast-forward archived worktree: %w", err)
