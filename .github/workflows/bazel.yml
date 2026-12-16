@@ -417,7 +417,8 @@ jobs:
           # Go tests only: -test.short breaks shell tests, and manual targets must stay out. On a PR only server/ (incl. server/mcp)
           # and session/ are raced: the affected set reached 245 targets once and blew the 25m budget; the rest races on main (build.yml).
           expr=$(printf "%s + " "${sel[@]}"); expr="${expr% + }"
-          mapfile -t sel < <(bazel query "kind(go_test, ($expr) intersect (//server/... + //session/...)) except attr(tags, manual, $expr)")
+          out=$(bazel query "kind(go_test, ($expr) intersect (//server/... + //session/...)) except attr(tags, manual, $expr)") || { echo "::error::bazel query failed"; exit 1; }
+          mapfile -t sel <<<"$out"; [ -n "$out" ] || sel=()
           [ "${#sel[@]}" -gt 0 ] || { echo "no server/ or session/ Go tests affected"; exit 0; }
           echo "racing ${#sel[@]} Go test target(s)"
           rc=0

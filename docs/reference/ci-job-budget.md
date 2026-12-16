@@ -125,7 +125,7 @@ Job wall time, successful runs: PR n=16 p50 34.0, p95 50.1, max 51.0 min; all ev
 
 Run ids. pull_request: 49682995331 49682986131 49682980348 49678653772 49678160981 49677464964 49677052090 49675901690 49671724479 49667144434 49663212410 49662302431 49658951427 49658071080 49636945052 49636910849 49632355234 49631459316 49622503251 49616818443 49515366000 49514576390 49471539760 49386477903 49367776406. push: 49684326876 49681394248 49640116121 49628891186 49592697562 49403055943 49386436096 49371737328 49371054773 49370981200. workflow_dispatch: 49622924038. Only the 27 successful jobs have step data; the rest were cancelled.
 
-Rollback: `gh variable set BAZEL_ADVISORY --body true --repo tstapler/stapler-squad` (re-run the PR) makes `bazel-coverage` non-blocking along with `bazel`, or re-add `continue-on-error: true` to the step or job in `bazel.yml`.
+Owner sign-off needed: race missed the plan's zero-failure threshold (3 of 16) and is promoted with the scope cut above instead of demoted to push-only. Rollback: `gh variable set BAZEL_ADVISORY --body true --repo tstapler/stapler-squad` (re-run the PR) makes the whole `bazel-coverage` job non-blocking along with `bazel`; for one step only, re-add `continue-on-error: true` to that step in `bazel.yml`.
 
 ### The advisory `e2e` job (`bazel-e2e.yml`)
 
