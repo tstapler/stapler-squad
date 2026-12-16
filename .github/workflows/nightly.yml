@@ -4,8 +4,8 @@ name: Nightly
 # coverage-only): Firefox/WebKit e2e, and the -tags integration
 # coverage run. A separate workflow, not a build.yml schedule: a schedule on build.yml would
 # rerun every job in it (same reasoning as css-differential.yml). Their Playwright blob artifacts
-# are no longer merged into build.yml's reports. e2e-full-chromium calls build.yml, the one full
-# 5-shard Chromium run with comparator and confirm-rerun; PRs run only the `e2e` job in bazel-e2e.yml
+# are no longer merged into build.yml's reports. e2e-full-chromium calls build.yml: the full 5-shard
+# Chromium run with comparator and confirm-rerun (its Go test shards do nothing on a schedule, main-ci.yml owns the full Go suite); PRs run only the `e2e` job in bazel-e2e.yml
 # (ci-cutover-plan.md, S9). Cancelling it needs a manual `gh run cancel`: no push can evict it.
 on:
   schedule:

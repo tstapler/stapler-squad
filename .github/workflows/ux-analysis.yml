@@ -41,7 +41,8 @@ permissions:
 # pull_request-only workflow with no unrelated work to preserve.
 concurrency:
   group: ux-analysis-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  # An unrelated label starts a run that skips its job; it must not cancel a labelled run in flight.
+  cancel-in-progress: ${{ github.event_name != 'pull_request' || github.event.label.name == 'run-ux-analysis' }}
 
 jobs:
   ux-analysis:

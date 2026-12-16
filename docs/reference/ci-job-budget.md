@@ -35,7 +35,7 @@ The script is an upper bound for jobs whose skip comes from `needs:` or a `detec
 
 **Branch protection (S9).** Per the owner on 2026-12-16 the required checks are `bazel`, `bazel-coverage` and `pr-guards`: the three workflows with no `paths:` filter. Do not add `e2e` or `gates`. Both workflows are path-filtered, so a docs-only PR gets no status for them and GitHub would wait for a check that never reports. They still gate in practice: merge only when `gh pr checks` is green. Re-verify with `gh api repos/tstapler/stapler-squad/branches/main/protection` before relying on this.
 
-**Rollback.** `go run ./tools/ci/legacy-ci on` points `build.yml`, `mcp-integration.yml` and `fallback-canary.yml` back at `main` and restores their PR checks under the original names; push or `workflow_dispatch` to re-trigger. `gh variable set BAZEL_ADVISORY --body true --repo tstapler/stapler-squad` makes `bazel`, `bazel-coverage` and `e2e` advisory (re-run the PR; the expression is read per run). `ux-analysis.yml` and `goreleaser-check.yml` are restored by reverting their hunks. Nothing was deleted.
+**Rollback.** `go run ./tools/ci/legacy-ci on` points `build.yml`, `mcp-integration.yml` and `fallback-canary.yml` back at `main` and restores their PR checks under the original names; push or `workflow_dispatch` to re-trigger. `gh variable set BAZEL_ADVISORY --body true --repo tstapler/stapler-squad` makes `bazel`, `bazel-coverage` and `e2e` advisory (re-run the PR; the expression is read per run). `ux-analysis.yml`, `goreleaser-check.yml` and the widened `AXE_PATHS` are restored by reverting their hunks, so the rollback is partial by design. Nothing was deleted.
 
 ### S9 check counts (`tools/ci/count-pr-checks.py`)
 
