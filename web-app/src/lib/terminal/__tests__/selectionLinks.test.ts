@@ -1,4 +1,4 @@
-import { extractHttpUrls, parseSafeHttpUrl, wholeSelectionUrl } from "../selectionLinks";
+import { extractHttpUrls, parseSafeHttpUrl, urlAtOffset, wholeSelectionUrl } from "../selectionLinks";
 
 describe("extractHttpUrls", () => {
   it.each([
@@ -54,5 +54,27 @@ describe("wholeSelectionUrl", () => {
     ["plain", null],
   ])("%j -> %j", (input, expected) => {
     expect(wholeSelectionUrl(input)).toBe(expected);
+  });
+});
+
+describe("urlAtOffset", () => {
+  const text = "a https://x.io/p. b https://y.io";
+  // "https://x.io/p" spans offsets 2..15 (the trailing "." is excluded); "https://y.io" spans 20..31.
+  it.each([
+    [2, "https://x.io/p"],
+    [15, "https://x.io/p"],
+    [16, undefined],
+    [1, undefined],
+    [19, undefined],
+    [20, "https://y.io"],
+    [31, "https://y.io"],
+    [32, undefined],
+    [-1, undefined],
+  ])("offset %i resolves %p", (offset, want) => {
+    expect(urlAtOffset(text, offset)).toBe(want);
+  });
+
+  it("never resolves a non-http(s) match", () => {
+    expect(urlAtOffset("javascript:alert(1)", 3)).toBeUndefined();
   });
 });

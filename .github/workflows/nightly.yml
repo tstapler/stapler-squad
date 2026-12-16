@@ -3,8 +3,10 @@ name: Nightly
 # Advisory, continue-on-error checks moved off pull_request (they were ~always red or
 # coverage-only): Firefox/WebKit e2e, and the -tags integration
 # coverage run. A separate workflow, not a build.yml schedule: a schedule on build.yml would
-# rerun every job in it (same reasoning as css-differential.yml). Chromium e2e stays
-# in build.yml. Their Playwright blob artifacts are no longer merged into build.yml's reports.
+# rerun every job in it (same reasoning as css-differential.yml). Their Playwright blob artifacts
+# are no longer merged into build.yml's reports. e2e-full-chromium calls build.yml: the full 5-shard
+# Chromium run with comparator and confirm-rerun (its Go test shards do nothing on a schedule, main-ci.yml owns the full Go suite); PRs run only the `e2e` job in bazel-e2e.yml
+# (ci-cutover-plan.md, S9). Cancelling it needs a manual `gh run cancel`: no push can evict it.
 on:
   schedule:
     - cron: '43 6 * * *'
@@ -21,6 +23,23 @@ jobs:
   prepare:
     name: Generate & Build Web UI
     uses: ./.github/workflows/_prepare.yml
+    with:
+      # build.yml calls _prepare.yml too, and artifact names are per run.
+      artifact-name: nightly-generated
+
+  # The full legacy Chromium suite (every shard, comparator, confirm-rerun) on a schedule, now that PRs
+  # run the targeted `e2e` job only. Its own concurrency group so a push-to-main build cannot evict it.
+  e2e-full-chromium:
+    name: e2e full chromium (build.yml)
+    uses: ./.github/workflows/build.yml
+    # A reusable workflow may only narrow the caller's token, so grant what build.yml asks for.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    concurrency:
+      group: e2e-full-nightly
+      cancel-in-progress: false
 
   # Firefox/WebKit coverage, informational only. webkit-mobile (not mobile-webkit, a separate
   # Files-viewer-mobile project gated by PW_WEBKIT=1) carries 6 next-e2e-baseline.json
@@ -98,11 +117,12 @@ jobs:
           cd tests/e2e
           timeout 40m npx playwright test --reporter=list,blob --project=desktop-firefox --project=desktop-webkit --project=webkit-mobile --project=mobile-webkit
 
+      # Not named e2e-bun-blob-*: the called build.yml e2e job merges that pattern from the same run, and host-run blobs have a different testDir.
       - name: Upload blob report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-bun-blob-secondary
+          name: e2e-secondary-blob
           path: tests/e2e/blob-report
           if-no-files-found: error
           retention-days: 1

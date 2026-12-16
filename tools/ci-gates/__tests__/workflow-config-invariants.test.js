@@ -51,3 +51,29 @@ test('build_CheckNewRPCsHaveTestsStep_should_NotHaveContinueOnError_When_ParsedF
   const step = findStep(doc, 'test-affected', 'Check new RPCs have tests');
   assert.notEqual(step['continue-on-error'], true);
 });
+
+// S9 (ci-cutover-plan.md): the PR e2e check is blocking, and the legacy full suite left the PR path.
+test('bazelE2e_E2eJob_should_BeBlockingUnlessBazelAdvisoryIsTrue', () => {
+  const job = loadWorkflow('bazel-e2e.yml').jobs.e2e;
+  assert.equal(job.name, 'e2e');
+  assert.equal(job['continue-on-error'], "${{ vars.BAZEL_ADVISORY == 'true' }}");
+});
+
+test('build_ShouldRunOnPushAndCalls_But_NotOnPullRequests', () => {
+  const on = loadWorkflow('build.yml').on;
+  assert.deepEqual(on.pull_request.branches, ['ci-legacy-off']);
+  assert.ok('push' in on && 'workflow_dispatch' in on && 'workflow_call' in on);
+});
+
+test('nightly_E2eFullChromium_should_CallBuildWorkflow_InItsOwnNonCancellingGroup', () => {
+  const job = loadWorkflow('nightly.yml').jobs['e2e-full-chromium'];
+  assert.equal(job.uses, './.github/workflows/build.yml');
+  assert.deepEqual(job.concurrency, { group: 'e2e-full-nightly', 'cancel-in-progress': false });
+});
+
+test('uxAnalysis_should_RunOnPullRequestsOnlyWhenLabelled', () => {
+  const doc = loadWorkflow('ux-analysis.yml');
+  assert.deepEqual(doc.on.pull_request.types, ['labeled']);
+  assert.ok(doc.on.schedule && doc.on.push);
+  assert.match(doc.jobs['ux-analysis'].if, /run-ux-analysis/);
+});

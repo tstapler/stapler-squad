@@ -3,7 +3,7 @@ name: Main CI
 # Push-to-main / manual-only checks, split out of build.yml so a pull_request run never lists them
 # as SKIPPED checks (each skipped job still counts as a check). Contents: the full-suite coverage
 # gate (test-tmux + test-rest -> test), and the 5-platform cross-compile matrix (benchmarks run in benchmark.yml).
-# PRs are gated by build.yml's test-shard/test-affected + go-guards + web-checks instead.
+# PRs are gated by bazel.yml (bazel, bazel-coverage), lint.yml (gates) and bazel-e2e.yml (e2e) instead; build.yml itself runs only on push and nightly (S9).
 # Nothing here is a required status check: main has no branch protection (verified via
 # `gh api repos/tstapler/stapler-squad/branches/main`: protected=false, no required_status_checks).
 
