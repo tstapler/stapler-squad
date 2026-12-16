@@ -103,6 +103,24 @@ func (h *MoveHost) Holds(uuid movespec.SessionUUID) (title string, archived, fou
 	return snap.Title, snap.ArchivedAt != nil, true
 }
 
+// ConversationID returns the Claude conversation the session resumes, or "" when it has none.
+func (h *MoveHost) ConversationID(uuid movespec.SessionUUID) string {
+	inst, ok := h.Find(string(uuid))
+	if !ok {
+		return ""
+	}
+	if conv := inst.GetClaudeSession(); conv != nil {
+		return conv.ConversationUUID
+	}
+	return ""
+}
+
+// NoteRevived records how a revived tombstone will start. The record, title and settings are kept
+// and it stays archived and stopped until the activation grant starts it.
+func (h *MoveHost) NoteRevived(uuid movespec.SessionUUID, mode movespec.TranscriptMode) {
+	h.modes.Store(uuid, mode)
+}
+
 // ProgramInstalled reports whether the agent binary for kind is on PATH.
 func (h *MoveHost) ProgramInstalled(kind movespec.ProgramKind) bool {
 	_, err := exec.LookPath(string(kind))

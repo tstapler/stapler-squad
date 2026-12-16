@@ -132,6 +132,13 @@ func (h *e2eTargetHost) RepoKnown(req sessionmove.PrepareRequest) bool {
 	return req.RepoOwner == "acme" && req.RepoName == "widgets"
 }
 
+func firstTombstone(p []sessionmove.TombstonePort) sessionmove.TombstonePort {
+	if len(p) == 0 {
+		return nil
+	}
+	return p[0]
+}
+
 // processStartedAnHourAgo reports the first reading (the route's process start) an hour back and
 // real time afterwards, so signed requests do not predate the in-process "boot" by sub-second skew.
 func processStartedAnHourAgo() func() time.Time {
@@ -158,7 +165,7 @@ type e2eHost struct {
 	mu       sync.Mutex
 }
 
-func newE2EHost(t *testing.T, claudeProjects string, live *e2eLiveInstance, pane *idlePane, target *e2eTargetHost, srcDir func(movespec.SessionUUID) (string, bool), worktreeFor func(sessionmove.FetchRequest) (string, string, error)) *e2eHost {
+func newE2EHost(t *testing.T, claudeProjects string, live *e2eLiveInstance, pane *idlePane, target moveTargetHost, srcDir func(movespec.SessionUUID) (string, bool), worktreeFor func(sessionmove.FetchRequest) (string, string, error), tomb ...sessionmove.TombstonePort) *e2eHost {
 	t.Helper()
 	h := &e2eHost{dir: t.TempDir()}
 	var err error
@@ -197,7 +204,8 @@ func newE2EHost(t *testing.T, claudeProjects string, live *e2eLiveInstance, pane
 	h.svc, err = RegisterSessionMove(mux, SessionMoveConfig{
 		ConfigDir: h.dir, Identity: h.identity, Registry: h.registry, Moves: h.moves,
 		Session: newMoveSessionPort(source, tgt), Code: code, Flags: moveFlagsFake{on: true},
-		Now: processStartedAnHourAgo(),
+		Tomb: firstTombstone(tomb),
+		Now:  processStartedAnHourAgo(),
 		// Every advertised address lands on the other in-process host's TLS listener.
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, h.peerAddr)
