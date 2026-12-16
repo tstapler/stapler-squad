@@ -6,7 +6,7 @@ session/instance files=52 loc=9744 imports=56
 session/instance/internal/record files=9 loc=1845 imports=2
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=6 loc=1646 imports=3
-session/cmdtransport files=6 loc=730 imports=3
+session/cmdtransport files=6 loc=737 imports=3
 session/domain/remotespec files=7 loc=475 imports=0
 session/tmux files=32 loc=9267 imports=8
 session/procbackend files=9 loc=2229 imports=10
@@ -196,7 +196,7 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=95 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=119 imports=3
-server files=68 loc=10662 imports=173
+server files=68 loc=10674 imports=173
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=3 loc=471 imports=3
