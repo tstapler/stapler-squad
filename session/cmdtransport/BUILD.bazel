@@ -5,6 +5,8 @@ go_library(
     name = "cmdtransport",
     srcs = [
         "conn.go",
+        "owner_unix.go",
+        "owner_windows.go",
         "probe_common.go",
         "process.go",
         "resolve.go",

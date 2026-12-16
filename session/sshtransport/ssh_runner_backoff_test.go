@@ -24,6 +24,7 @@ func newFakeClock() *fakeClock { return &fakeClock{now: time.Unix(0, 0)} }
 // TestSSHBackoff_ClosedAllowsAttempts verifies a fresh backoff starts
 // CLOSED and allows attempts immediately.
 func TestSSHBackoff_ClosedAllowsAttempts(t *testing.T) {
+	t.Parallel()
 	b := newSSHBackoffWithClock(sshBackoffConfig{FailureThreshold: 3, BaseInterval: time.Second, MaxInterval: time.Minute}, newFakeClock())
 	if err := b.allowAttempt(); err != nil {
 		t.Fatalf("allowAttempt() on a fresh backoff = %v, want nil", err)
@@ -36,6 +37,7 @@ func TestSSHBackoff_ClosedAllowsAttempts(t *testing.T) {
 // TestSSHBackoff_TripsOpenAfterThresholdFailures verifies the circuit opens
 // exactly at FailureThreshold consecutive failures, not before.
 func TestSSHBackoff_TripsOpenAfterThresholdFailures(t *testing.T) {
+	t.Parallel()
 	clk := newFakeClock()
 	b := newSSHBackoffWithClock(sshBackoffConfig{FailureThreshold: 3, BaseInterval: time.Second, MaxInterval: time.Minute}, clk)
 
@@ -69,6 +71,7 @@ func TestSSHBackoff_TripsOpenAfterThresholdFailures(t *testing.T) {
 // recovery wait increases (exponential backoff) each time a HALF-OPEN probe
 // fails, rather than staying constant.
 func TestSSHBackoff_IntervalDoublesOnRepeatedHalfOpenFailures(t *testing.T) {
+	t.Parallel()
 	clk := newFakeClock()
 	cfg := sshBackoffConfig{FailureThreshold: 1, BaseInterval: time.Second, MaxInterval: time.Hour}
 	b := newSSHBackoffWithClock(cfg, clk)
@@ -109,6 +112,7 @@ func TestSSHBackoff_IntervalDoublesOnRepeatedHalfOpenFailures(t *testing.T) {
 // TestSSHBackoff_IntervalCappedAtMaxInterval verifies exponential backoff
 // stops growing once it reaches MaxInterval.
 func TestSSHBackoff_IntervalCappedAtMaxInterval(t *testing.T) {
+	t.Parallel()
 	clk := newFakeClock()
 	cfg := sshBackoffConfig{FailureThreshold: 1, BaseInterval: time.Second, MaxInterval: 4 * time.Second}
 	b := newSSHBackoffWithClock(cfg, clk)
@@ -137,6 +141,7 @@ func TestSSHBackoff_IntervalCappedAtMaxInterval(t *testing.T) {
 // successful probe fully resets the circuit, including the backoff
 // schedule (not just the state).
 func TestSSHBackoff_SuccessResetsToClosedAndZeroesBackoff(t *testing.T) {
+	t.Parallel()
 	clk := newFakeClock()
 	cfg := sshBackoffConfig{FailureThreshold: 1, BaseInterval: time.Second, MaxInterval: time.Minute}
 	b := newSSHBackoffWithClock(cfg, clk)
@@ -169,6 +174,7 @@ func TestSSHBackoff_SuccessResetsToClosedAndZeroesBackoff(t *testing.T) {
 // down after an initial successful dial, so every subsequent redial attempt
 // fails fast with connection-refused.
 func TestSSHRunner_CircuitOpen_SurfacesWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	srv := startTestSSHServer(t)
 	cfg := newTestClientConfig(t, srv.HostKey)
 

@@ -1,4 +1,4 @@
-// @feature remote:create-command, settings-remotes
+// @feature remote:create, settings-remotes
 /**
  * Story 5.1.4: the "SSH via command" kind of the Add Remote form, against a fake wrapper.
  *

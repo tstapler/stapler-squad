@@ -93,8 +93,13 @@ func (t *stdioTransport) probe(ctx context.Context, basePath string) (remotespec
 		return report, ctx.Err()
 	}
 	defer func() { _ = client.Close() }()
+	// The ssh client has no context support: closing it is what unblocks a stalled session or channel.
+	defer context.AfterFunc(ctx, func() { _ = client.Close() })()
 	report.Steps = append(report.Steps, banner, remotespec.PassStep(remotespec.StepHostKey), remotespec.PassStep(remotespec.StepSSHAuth))
 	report.Steps = append(report.Steps, exitSteps(client)...)
+	if ctx.Err() != nil {
+		return report, ctx.Err()
+	}
 
 	shared, err := cmdtransport.RunSharedSteps(ctx, t.runner, cmdtransport.SharedProbeOptions{BasePath: basePath})
 	for _, s := range shared.Steps {

@@ -14,6 +14,7 @@ import (
 // land on one pool entry after the pin or identity changes; otherwise each dial retires the
 // other's connection and the prober redials on every tick.
 func TestSSHRunner_WithDialResolver_should_SharePoolEntryWithFreshRunner_When_FingerprintChanges(t *testing.T) {
+	t.Parallel()
 	srv := startTestSSHServer(t)
 	cfg := newTestClientConfig(t, srv.HostKey)
 	pool := NewSSHClientPool()
@@ -56,6 +57,7 @@ func TestSSHRunner_WithDialResolver_should_SharePoolEntryWithFreshRunner_When_Fi
 // A resolver failure (a locked keychain) must not change the pool key: the runner keeps
 // dialing with its last good target, so the healthy pooled connection is not retired.
 func TestSSHRunner_WithDialResolver_should_NotRetirePooledEntry_When_ResolverFails(t *testing.T) {
+	t.Parallel()
 	srv := startTestSSHServer(t)
 	cfg := newTestClientConfig(t, srv.HostKey)
 	pool := NewSSHClientPool()
@@ -92,6 +94,7 @@ func TestSSHRunner_WithDialResolver_should_NotRetirePooledEntry_When_ResolverFai
 // A removed remote drops the last good target: later transient resolver errors must not
 // bring it back, and the dial fails.
 func TestSSHRunner_WithDialResolver_should_DropLastGood_When_TargetIsGone(t *testing.T) {
+	t.Parallel()
 	srv := startTestSSHServer(t)
 	cfg := newTestClientConfig(t, srv.HostKey)
 	pool := NewSSHClientPool()
@@ -126,6 +129,7 @@ func TestSSHRunner_WithDialResolver_should_DropLastGood_When_TargetIsGone(t *tes
 
 // A runner seeded with its boot-time resolve keeps dialing when the resolver fails at once.
 func TestSSHRunner_WithSeededDialResolver_should_DialWithSeed_When_ResolverFailsImmediately(t *testing.T) {
+	t.Parallel()
 	srv := startTestSSHServer(t)
 	cfg := newTestClientConfig(t, srv.HostKey)
 	pool := NewSSHClientPool()
@@ -145,6 +149,7 @@ func TestSSHRunner_WithSeededDialResolver_should_DialWithSeed_When_ResolverFails
 // With no last good target, a resolver failure fails the dial without touching the pool;
 // a removed remote stops the dials.
 func TestSSHRunner_WithDialResolver_should_FailWithoutDialing_When_NothingResolved(t *testing.T) {
+	t.Parallel()
 	srv := startTestSSHServer(t)
 	cfg := newTestClientConfig(t, srv.HostKey)
 	pool := NewSSHClientPool()
