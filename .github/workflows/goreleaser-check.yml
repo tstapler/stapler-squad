@@ -32,9 +32,11 @@ on:
       - '.github/workflows/goreleaser-check.yml'
       - 'scripts/goreleaser-go-tool.sh'
       - 'scripts/otel-auto-build.sh'
-      - '**.go'
       - 'go.mod'
       - 'go.sum'
+  # Weekly net for the CGO_ENABLED=0 release build now that Go-only PRs no longer run it (cutover S6).
+  schedule:
+    - cron: '41 5 * * 1'
   workflow_dispatch:
 
 concurrency:
