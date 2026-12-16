@@ -487,40 +487,91 @@ func leftoverFromEarlierMove(t *testing.T, a, b *host, tomb *fakeTomb, phase mov
 	tomb.pending, tomb.pendingMove = true, id
 }
 
-func TestStartMove_should_SettleAnEarlierMovesLeftoverMarkerThenRevive_When_ThatMoveStartedTheSession(t *testing.T) {
+func TestStartMove_should_FinalizeAnEarlierMovesLeftoverMarkerThenRevive_When_ThatMoveIsActive(t *testing.T) {
 	t.Parallel()
-	for _, phase := range []movespec.TargetPhase{movespec.TargetActive, movespec.TargetActivating} {
-		t.Run(string(phase), func(t *testing.T) {
-			t.Parallel()
-			a, b, tomb := returnPair(t)
-			leftoverFromEarlierMove(t, a, b, tomb, phase)
-			// The earlier move's epoch is 1 and the row is at 1: it started the session, then a
-			// later move fenced it (returnPair's tombstone row).
+	// Only a terminal ACTIVE record gets past Prepare's one-move-per-session guard; the
+	// ACTIVATING-with-ownership case is settled by Recover (see TestRecover_should_SettleRevivalsByTheirMovesPhase).
+	a, b, tomb := returnPair(t)
+	leftoverFromEarlierMove(t, a, b, tomb, movespec.TargetActive)
 
-			id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
+	id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
 
-			require.NoError(t, err)
-			assert.Equal(t, string(movespec.PhaseFinalized), mustMove(t, a, id).Phase)
-			assertOrder(t, b.log.all(), "finalize-revival ", "revive ", "activate ")
-			assert.Zero(t, b.log.count("rollback-revival "), "the earlier move's copy is the live one; never roll it back")
-		})
-	}
+	require.NoError(t, err)
+	assert.Equal(t, string(movespec.PhaseFinalized), mustMove(t, a, id).Phase)
+	assertOrder(t, b.log.all(), "finalize-revival ", "revive ", "activate ")
+	assert.Zero(t, b.log.count("rollback-revival "), "the earlier move's copy is the live one; never roll it back")
 }
 
-func TestStartMove_should_RefuseTheRevivalAndLeaveTheMarker_When_AnotherMoveStillHasItInFlight(t *testing.T) {
+func TestSettleLeftoverRevival_should_LeaveAnInFlightRevivalAlone_And_ReviveRefuses(t *testing.T) {
 	t.Parallel()
 	a, b, tomb := returnPair(t)
 	leftoverFromEarlierMove(t, a, b, tomb, movespec.TargetImported)
 	own := mustOwnership(t, b)
 	own.Epoch = 0 // the import has not started the session: ownership is still below the move's epoch
 	require.NoError(t, b.store.PutOwnership(context.Background(), own))
+	rec := movespec.MoveRecord{ID: "01J5ZZZZZZZZZZZZZZZZZZZZZZ", SessionUUID: testUUID, Epoch: 3}
+
+	require.NoError(t, b.svc.settleLeftoverRevival(context.Background(), testUUID, rec.ID))
+	assert.Zero(t, b.log.count("rollback-revival "))
+	assert.Zero(t, b.log.count("finalize-revival "))
+	assert.True(t, tomb.pending, "an in-flight revival is left alone")
+
+	_, err := b.svc.reviveTombstone(context.Background(), rec, mustOwnership(t, b), FetchRequest{MoveID: rec.ID}, ImportedSession{})
+	var pe *Error
+	require.ErrorAs(t, err, &pe)
+	assert.Equal(t, CodePreflightFailed, pe.Code, "the port refuses to build on another move's revival")
+}
+
+func TestSettleLeftoverRevival_should_OnlyTouchTheSessionBeingRevived(t *testing.T) {
+	t.Parallel()
+	a, b, tomb := returnPair(t)
+	leftoverFromEarlierMove(t, a, b, tomb, movespec.TargetActive)
+
+	require.NoError(t, b.svc.settleLeftoverRevival(context.Background(), "some-other-session", "01J5ZZZZZZZZZZZZZZZZZZZZZZ"))
+
+	assert.Zero(t, b.log.count("finalize-revival "))
+	assert.Zero(t, b.log.count("rollback-revival "))
+}
+
+func TestSettleRevival_should_ReportAPortFailure_And_NotSwallowIt(t *testing.T) {
+	t.Parallel()
+	for name, arrange := range map[string]func(*fakeTomb) movespec.TargetPhase{
+		"finalize fails": func(f *fakeTomb) movespec.TargetPhase {
+			f.finalErr = errors.New("disk busy")
+			return movespec.TargetActive
+		},
+		"rollback fails": func(f *fakeTomb) movespec.TargetPhase {
+			f.rollbackErr = errors.New("worktree has changes")
+			return movespec.TargetAborted
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, b, tomb := returnPair(t)
+			phase := arrange(tomb)
+			leftoverFromEarlierMove(t, a, b, tomb, phase)
+
+			err := b.svc.Recover(context.Background())
+
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestStartMove_should_NotLeakLocalDetailToThePeer_When_AnEarlierRevivalCannotBeSettled(t *testing.T) {
+	t.Parallel()
+	a, b, tomb := returnPair(t)
+	leftoverFromEarlierMove(t, a, b, tomb, movespec.TargetAborted)
+	tomb.rollbackErr = errors.New("movegit: worktree at /Users/x/secret-dir is at abc123")
+	var warned []MoveWarning
+	b.svc.OnWarning = func(w MoveWarning) { warned = append(warned, w) }
 
 	_, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
 
 	require.Error(t, err)
-	assert.Zero(t, b.log.count("rollback-revival "))
-	assert.Zero(t, b.log.count("finalize-revival "))
-	assert.True(t, tomb.pending, "an in-flight revival is left alone")
+	assert.NotContains(t, err.Error(), "secret-dir")
+	require.NotEmpty(t, warned)
+	assert.Contains(t, warned[len(warned)-1].Detail, "secret-dir", "the detail is kept in the target's own log")
 }
 
 func TestStartMove_should_RollBackAnAbortedMovesMarkerThenRevive(t *testing.T) {
@@ -544,4 +595,19 @@ func TestRecover_should_SettleTheReadableRevivals_And_ReportTheDamagedOne(t *tes
 
 	require.ErrorContains(t, err, "bad.json")
 	assert.Equal(t, 1, b.log.count("finalize-revival "), "one damaged marker must not stop the others settling")
+}
+
+func TestStartMove_should_StillRevive_When_ADamagedMarkerBelongsToAnotherSession(t *testing.T) {
+	t.Parallel()
+	a, b, tomb := returnPair(t)
+	tomb.pendingErr = errors.New("skipped other-session.json: decode revival marker")
+	var warned []MoveWarning
+	b.svc.OnWarning = func(w MoveWarning) { warned = append(warned, w) }
+
+	id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
+
+	require.NoError(t, err)
+	assert.Equal(t, string(movespec.PhaseFinalized), mustMove(t, a, id).Phase)
+	require.NotEmpty(t, warned)
+	assert.Equal(t, "revival_pending_unreadable", warned[0].Code)
 }

@@ -168,7 +168,12 @@ func (s *Service) recoverRevivals(ctx context.Context) error {
 // One that is still in flight stays; the port then refuses the new revival instead of undoing it.
 func (s *Service) settleLeftoverRevival(ctx context.Context, uuid movespec.SessionUUID, current movespec.MoveID) error {
 	pending, err := s.Tomb.Pending(ctx)
-	errs := []error{err}
+	if err != nil {
+		// A damaged marker of some other session must not block this one; the port refuses a
+		// damaged marker of this session itself.
+		s.warn(current, "revival_pending_unreadable", err.Error())
+	}
+	var errs []error
 	for _, p := range pending {
 		if p.SessionUUID == uuid && p.MoveID != current {
 			errs = append(errs, s.settleRevival(ctx, p))

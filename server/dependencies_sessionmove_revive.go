@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -293,6 +294,9 @@ func (r *liveMoveRevival) writeMarker(m reviveMarker) error {
 
 // syncDir fsyncs a directory so a rename inside it survives a crash.
 func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil // a directory cannot be opened for sync there
+	}
 	d, err := os.Open(dir) // #nosec G304 -- the revival state dir
 	if err != nil {
 		return fmt.Errorf("open revival state dir: %w", err)
@@ -331,7 +335,10 @@ func (r *liveMoveRevival) readMarker(uuid movespec.SessionUUID) (reviveMarker, b
 	}
 	var m reviveMarker
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return reviveMarker{}, false, fmt.Errorf("decode revival marker: %w", err)
+		return reviveMarker{}, false, fmt.Errorf("decode revival marker %s: %w", r.markerPath(uuid), err)
+	}
+	if m.UUID != uuid {
+		return reviveMarker{}, false, fmt.Errorf("revival marker %s names session %q", r.markerPath(uuid), m.UUID)
 	}
 	return m, true, nil
 }
@@ -340,5 +347,5 @@ func (r *liveMoveRevival) removeMarker(uuid movespec.SessionUUID) error {
 	if err := os.Remove(r.markerPath(uuid)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove revival marker: %w", err)
 	}
-	return nil
+	return syncDir(r.StateDir)
 }

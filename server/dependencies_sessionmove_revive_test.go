@@ -335,15 +335,14 @@ func TestLiveMoveRevival_should_ListTheReadableMarkers_And_ReportACorruptOne(t *
 	assert.Equal(t, []sessionmove.PendingRevival{{SessionUUID: e2eUUID, MoveID: fetchMove}}, pending)
 }
 
-func TestLiveMoveRevival_should_PublishTheMarkerWithoutALeftoverTempFile(t *testing.T) {
+func TestLiveMoveRevival_should_ReportAMarkerWhoseContentNamesAnotherSession(t *testing.T) {
 	t.Parallel()
 	r, _, _ := newTestRevival(t, fakeRevivalHost{archived: true, found: true, convID: e2eConv})
-	fetch, in := reviveRequest()
-	_, err := r.Revive(context.Background(), fetch, in)
-	require.NoError(t, err)
+	raw := `{"uuid":"someone-else","move_id":"` + string(fetchMove) + `"}`
+	require.NoError(t, os.WriteFile(filepath.Join(r.StateDir, string(e2eUUID)+".json"), []byte(raw), 0o600))
 
-	assert.NoFileExists(t, r.markerPath(e2eUUID)+".tmp")
-	raw, err := os.ReadFile(r.markerPath(e2eUUID))
-	require.NoError(t, err)
-	assert.Contains(t, string(raw), string(fetchMove))
+	pending, err := r.Pending(context.Background())
+
+	require.ErrorContains(t, err, "names session")
+	assert.Empty(t, pending, "a file Rollback and Finalize could never find must not be listed")
 }
