@@ -76,6 +76,8 @@ func (h *e2eRevivalHost) NoteRevived(_ movespec.SessionUUID, mode movespec.Trans
 	h.revivedAs = append(h.revivedAs, mode)
 }
 
+func (h *e2eRevivalHost) ForgetRevived(movespec.SessionUUID) {}
+
 type returnRig struct {
 	origin, projectsA, projectsB string
 	worktreeA, worktreeB, bClone string

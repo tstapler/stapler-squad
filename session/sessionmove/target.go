@@ -271,6 +271,9 @@ func (s *Service) reviveTombstone(ctx context.Context, rec movespec.MoveRecord, 
 	if own.Epoch >= rec.Epoch {
 		return "", newErr(http.StatusConflict, CodeStaleEpoch, "recorded epoch %d, move fences at %d", own.Epoch, rec.Epoch)
 	}
+	if err := s.settleLeftoverRevival(ctx, rec.SessionUUID, rec.ID); err != nil {
+		return "", newErr(http.StatusConflict, CodePreflightFailed, "settle an earlier revival: %v", err)
+	}
 	mode, err := s.Tomb.Revive(ctx, fetch, in)
 	if err != nil {
 		return "", newErr(http.StatusUnprocessableEntity, CodePreflightFailed, "revive archived copy: %v", err)

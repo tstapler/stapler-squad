@@ -3,6 +3,7 @@ package sessionmove
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ type fakeTomb struct {
 	reviveErr   error
 	finalErr    error
 	rollbackErr error
+	pendingErr  error
 }
 
 func (f *fakeTomb) HoldsTombstone(context.Context, movespec.SessionUUID) bool {
@@ -42,6 +44,9 @@ func (f *fakeTomb) Revive(_ context.Context, fetch FetchRequest, in ImportedSess
 	defer f.mu.Unlock()
 	if f.reviveErr != nil {
 		return "", f.reviveErr
+	}
+	if f.pending && f.pendingMove != fetch.MoveID {
+		return "", errors.New("a revival of this session by another move is still pending")
 	}
 	f.pending, f.pendingMove = true, fetch.MoveID
 	return movespec.TranscriptResumed, nil
@@ -73,9 +78,9 @@ func (f *fakeTomb) Pending(context.Context) ([]PendingRevival, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.pending {
-		return nil, nil
+		return nil, f.pendingErr
 	}
-	return []PendingRevival{{SessionUUID: testUUID, MoveID: f.pendingMove}}, nil
+	return []PendingRevival{{SessionUUID: testUUID, MoveID: f.pendingMove}}, f.pendingErr
 }
 
 // returnPair is host A (the sender, owning the session at epoch 2) and host B (the target, holding
@@ -371,14 +376,19 @@ func TestRecover_should_SettleRevivalsByTheirMovesPhase(t *testing.T) {
 		phase    movespec.TargetPhase
 		rollback int
 		finalize int
+		// ownEpoch, when set, is the epoch of the ownership row the crash left behind.
+		ownEpoch movespec.Epoch
 	}{
-		{movespec.TargetReceiving, 1, 0},
-		{movespec.TargetAborted, 1, 0},
-		{movespec.TargetImported, 0, 0},
-		{movespec.TargetActivating, 0, 0},
-		{movespec.TargetActive, 0, 1},
+		{movespec.TargetReceiving, 1, 0, 0},
+		{movespec.TargetAborted, 1, 0, 0},
+		{movespec.TargetImported, 0, 0, 0},
+		{movespec.TargetActivating, 0, 0, 0},
+		{movespec.TargetActive, 0, 1, 0},
+		{movespec.TargetActivating, 0, 1, 3},
+		{movespec.TargetActivating, 0, 0, 2},
+		{movespec.TargetImported, 0, 1, 4},
 	} {
-		t.Run(string(tc.phase), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/ownership-epoch-%d", tc.phase, tc.ownEpoch), func(t *testing.T) {
 			t.Parallel()
 			a, b, tomb := returnPair(t)
 			ctx := context.Background()
@@ -389,6 +399,11 @@ func TestRecover_should_SettleRevivalsByTheirMovesPhase(t *testing.T) {
 			}))
 			setTargetPhase(t, b, id, tc.phase)
 			tomb.pending, tomb.pendingMove = true, id
+			if tc.ownEpoch != 0 {
+				own := mustOwnership(t, b)
+				own.Epoch, own.State = tc.ownEpoch, movespec.OwnershipOwned
+				require.NoError(t, b.store.PutOwnership(ctx, own))
+			}
 
 			require.NoError(t, b.svc.Recover(ctx))
 
@@ -456,4 +471,77 @@ func TestRestoreKeptCopy_should_LeaveTheRowForTheReconciler_When_TheRollbackFail
 	assert.Equal(t, []string{FindingFault}, kinds(fs))
 	assert.Zero(t, h.log.count("delete-imported"), "a failed rollback never falls through to deleting the copy")
 	assert.Equal(t, movespec.OwnershipImportPending, mustOwnership(t, h).State, "the row stays so the next pass retries")
+}
+
+// leftoverFromEarlierMove records the marker a crash left on b: an earlier move (epoch 1) revived
+// the copy, and the session has run on b since.
+func leftoverFromEarlierMove(t *testing.T, a, b *host, tomb *fakeTomb, phase movespec.TargetPhase) {
+	t.Helper()
+	ctx := context.Background()
+	id := mintID(t, b)
+	require.NoError(t, b.store.CreateMove(ctx, movespec.MoveRecord{
+		ID: id, SessionUUID: testUUID, Role: movespec.RoleTarget, PeerHostID: a.id,
+		Phase: string(movespec.TargetPrepared), Epoch: 1, IntentAt: b.svc.now(),
+	}))
+	setTargetPhase(t, b, id, phase)
+	tomb.pending, tomb.pendingMove = true, id
+}
+
+func TestStartMove_should_SettleAnEarlierMovesLeftoverMarkerThenRevive_When_ThatMoveStartedTheSession(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []movespec.TargetPhase{movespec.TargetActive, movespec.TargetActivating} {
+		t.Run(string(phase), func(t *testing.T) {
+			t.Parallel()
+			a, b, tomb := returnPair(t)
+			leftoverFromEarlierMove(t, a, b, tomb, phase)
+			// The earlier move's epoch is 1 and the row is at 1: it started the session, then a
+			// later move fenced it (returnPair's tombstone row).
+
+			id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
+
+			require.NoError(t, err)
+			assert.Equal(t, string(movespec.PhaseFinalized), mustMove(t, a, id).Phase)
+			assertOrder(t, b.log.all(), "finalize-revival ", "revive ", "activate ")
+			assert.Zero(t, b.log.count("rollback-revival "), "the earlier move's copy is the live one; never roll it back")
+		})
+	}
+}
+
+func TestStartMove_should_RefuseTheRevivalAndLeaveTheMarker_When_AnotherMoveStillHasItInFlight(t *testing.T) {
+	t.Parallel()
+	a, b, tomb := returnPair(t)
+	leftoverFromEarlierMove(t, a, b, tomb, movespec.TargetImported)
+	own := mustOwnership(t, b)
+	own.Epoch = 0 // the import has not started the session: ownership is still below the move's epoch
+	require.NoError(t, b.store.PutOwnership(context.Background(), own))
+
+	_, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
+
+	require.Error(t, err)
+	assert.Zero(t, b.log.count("rollback-revival "))
+	assert.Zero(t, b.log.count("finalize-revival "))
+	assert.True(t, tomb.pending, "an in-flight revival is left alone")
+}
+
+func TestStartMove_should_RollBackAnAbortedMovesMarkerThenRevive(t *testing.T) {
+	t.Parallel()
+	a, b, tomb := returnPair(t)
+	leftoverFromEarlierMove(t, a, b, tomb, movespec.TargetAborted)
+
+	_, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
+
+	require.NoError(t, err)
+	assertOrder(t, b.log.all(), "rollback-revival ", "revive ", "activate ")
+}
+
+func TestRecover_should_SettleTheReadableRevivals_And_ReportTheDamagedOne(t *testing.T) {
+	t.Parallel()
+	a, b, tomb := returnPair(t)
+	leftoverFromEarlierMove(t, a, b, tomb, movespec.TargetActive)
+	tomb.pendingErr = errors.New("skipped bad.json: decode revival marker")
+
+	err := b.svc.Recover(context.Background())
+
+	require.ErrorContains(t, err, "bad.json")
+	assert.Equal(t, 1, b.log.count("finalize-revival "), "one damaged marker must not stop the others settling")
 }
