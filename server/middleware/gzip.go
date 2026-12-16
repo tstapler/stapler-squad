@@ -37,6 +37,7 @@ type compressResponseWriter struct {
 	encoding     string                     // "gzip" or "zstd" — sent in Content-Encoding header
 	wroteHeader  bool
 	skipCompress bool
+	head         bool       // HEAD request: no body to compress
 	pool         *sync.Pool // non-nil when cw was borrowed from a pool
 }
 
@@ -50,15 +51,18 @@ func (c *compressResponseWriter) WriteHeader(code int) {
 	}
 	c.wroteHeader = true
 
-	// Skip compression for Server-Sent Events
-	if strings.HasPrefix(c.ResponseWriter.Header().Get("Content-Type"), "text/event-stream") {
+	if !c.shouldCompress(code) {
 		c.skipCompress = true
 		c.ResponseWriter.WriteHeader(code)
 		return
 	}
 
-	c.ResponseWriter.Header().Set("Content-Encoding", c.encoding)
-	c.ResponseWriter.Header().Del("Content-Length") // compressed length differs
+	h := c.ResponseWriter.Header()
+	h.Set("Content-Encoding", c.encoding)
+	h.Del("Content-Length") // compressed length differs
+	if etag := h.Get("Etag"); etag != "" && !strings.HasPrefix(etag, "W/") {
+		h.Set("Etag", "W/"+etag) // a compressed representation is not byte-identical
+	}
 
 	switch c.encoding {
 	case "zstd":
@@ -79,12 +83,56 @@ func (c *compressResponseWriter) WriteHeader(code int) {
 
 func (c *compressResponseWriter) Write(b []byte) (int, error) {
 	if !c.wroteHeader {
+		// net/http sniffs Content-Type from the bytes it writes, which would be
+		// compressed bytes here, so sniff the plaintext first.
+		if c.ResponseWriter.Header().Get("Content-Type") == "" {
+			c.ResponseWriter.Header().Set("Content-Type", http.DetectContentType(b))
+		}
 		c.WriteHeader(http.StatusOK)
 	}
 	if c.skipCompress || c.cw == nil {
 		return c.ResponseWriter.Write(b)
 	}
 	return c.cw.Write(b)
+}
+
+// shouldCompress reports whether this response may carry a compressed body.
+// Compressing a bodyless status, a partial (206) response, an already-encoded
+// body or an incompressible media type corrupts the payload or wastes CPU.
+func (c *compressResponseWriter) shouldCompress(code int) bool {
+	h := c.ResponseWriter.Header()
+	switch {
+	case c.head,
+		code < http.StatusOK,
+		code == http.StatusNoContent,
+		code == http.StatusResetContent,
+		code == http.StatusPartialContent,
+		code == http.StatusNotModified:
+		return false
+	case h.Get("Content-Encoding") != "",
+		h.Get("Content-Range") != "",
+		strings.Contains(strings.ToLower(h.Get("Cache-Control")), "no-transform"):
+		return false
+	}
+	ct := h.Get("Content-Type")
+	return ct == "" || isCompressibleType(ct)
+}
+
+// isCompressibleType allow-lists text-like media types; images, fonts (woff2),
+// archives and other formats that are already compressed gain nothing.
+func isCompressibleType(contentType string) bool {
+	mt, _, _ := strings.Cut(strings.ToLower(contentType), ";")
+	mt = strings.TrimSpace(mt)
+	if strings.HasPrefix(mt, "text/") && mt != "text/event-stream" {
+		return true
+	}
+	switch mt {
+	case "application/json", "application/javascript", "application/x-javascript",
+		"application/xml", "application/wasm", "application/manifest+json",
+		"image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon", "font/ttf", "font/otf":
+		return true
+	}
+	return strings.HasSuffix(mt, "+json") || strings.HasSuffix(mt, "+xml")
 }
 
 // Flush flushes the compression buffer then the underlying connection.
@@ -167,6 +215,7 @@ func Compress(next http.Handler) http.Handler {
 		cw := &compressResponseWriter{
 			ResponseWriter: w,
 			encoding:       encoding,
+			head:           r.Method == http.MethodHead,
 		}
 		defer cw.close()
 
