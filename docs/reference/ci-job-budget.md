@@ -15,22 +15,38 @@ The script is an upper bound for jobs whose skip comes from `needs:` or a `detec
 
 | Trigger | Workflow | Notes |
 |---|---|---|
-| Every non-docs PR | `build.yml` | `detect-changes`, `prepare`, `web-checks` (smoke next+bun, built-assets, supply chain, Storybook), `test-shard` (3 legs) and `test-affected` (their single verdict; see [PR Go test shards](#pr-go-test-shards)), `go-guards` (delivery gate, git oracle, install check, PTY race), the e2e jobs |
+| Every PR | `bazel.yml` | Two jobs, `bazel` (check name `bazel`; affected-only build and test, freshness gates) and `bazel-coverage` (delivery guards, git oracle, scoped race, MCP integration, scanner, release smoke). Both blocking unless `vars.BAZEL_ADVISORY == 'true'` |
+| PR touching Go, web, proto, e2e or build paths (`bazel-e2e.yml` `paths:`) | `bazel-e2e.yml` | One job, `e2e` (S9: blocking unless `vars.BAZEL_ADVISORY == 'true'`). Targeted specs plus a rotating fifth, `accessibility.spec.ts` on the Axe paths; see [The `e2e` job](#the-e2e-job-bazel-e2eyml). Path-filtered, so a docs-only PR gets no `e2e` status |
+| Push to main (path-filtered); `workflow_call` from `nightly.yml`; manual | `build.yml` | The full legacy suite: `prepare`, `web-checks`, `test-shard`/`test-affected`, `go-guards` (including the PTY stress), the 5-shard `e2e (Bun build)` run with comparator and confirm-rerun. **Off PRs since S9**: `pull_request.branches` is `[ci-legacy-off]`, a branch that does not exist. `go run ./tools/ci/legacy-ci on` points it back at `main` |
 | PR not touching docs, `project_plans/`, `website/`, `web-app/` or `tests/e2e/` | `bazel-autofix.yml` | `paths-ignore` (S6). Never a gating check: the `bazel` job's freshness steps are the backstop for an input not listed |
 | Every PR | `backlog-scaffolding-guard.yml` | One always-run job, `pr-guards`, no `paths:` filter (it replaced `pr-diff-guards`, `promo-guards` and `bazel.yml`'s `bazel-guards`). API-only diff checks (backlog scaffolding, generated protos), then the promo guards (depth-2 checkout, prebuilt `promoguard`, banned-term scan, binary-media guard with the `allow-media` label override, docs coverage; every gate input read from the base blob), then the Bazel repo guards (guard scripts, graph analysis, skill/docs/reviewability, Gazelle-directive and PR-title checks, `services-cap` pin). The workflow also fires on `labeled`/`unlabeled` (the job runs only for `allow-media`) and on `edited`, so a fixed PR title re-runs the check. The dependency-change note is a job-summary annotation, not a PR comment, so permissions stay read-only |
-| PR touching Go/web/proto/registry/web-build paths or any workflow | `lint.yml` | one `gates` job (check name `gates`, job key `lint`): Go, web, ShellCheck, buf breaking, `make vet-tags` for opt-in build tags, the `tools/ci/testshards` guard, the `services-cap` CI wiring pin, which `pr-guards` also runs, the Jest suites `//web-app:jest` ignores, and the web build checks (smoke, size and growth, Storybook, `TestBuiltAssets`, lockfile, dependency screen), `tools/ci-gates` tests and registry drift copied from `build.yml` `web-checks` and `test-affected`. `build.yml` still runs them on PRs until S9 |
+| PR touching Go/web/proto/registry/web-build paths or any workflow | `lint.yml` | one `gates` job (check name `gates`, job key `lint`): Go, web, ShellCheck, buf breaking, `make vet-tags` for opt-in build tags, the `tools/ci/testshards` guard, the `services-cap` CI wiring pin, which `pr-guards` also runs, the Jest suites `//web-app:jest` ignores, and the web build checks (smoke, size and growth, Storybook, `TestBuiltAssets`, lockfile, dependency screen), `tools/ci-gates` tests and registry drift copied from `build.yml` `web-checks` and `test-affected` (the PR run of those steps ended with S9) |
 | PR touching `.goreleaser.yaml`, `Formula/**`, `tools/bzl/checkformula/**`, `go.mod`, `go.sum` or the release scripts; push to main; weekly cron (`41 5 * * 1`); manual | `goreleaser-check.yml` | config check + CGO_ENABLED=0 build smoke in one job. Plain `.go` PRs no longer run it (S6): `bazel-coverage`'s release smoke builds the pure-Go (Linux) otelc-woven binary and runs `version`, `list` and the `--mcp` handshake; the push run and the weekly cron catch a release-build regression after merge |
 | Push to main touching `server/mcp/**`, `server/services/**` | `mcp-integration.yml` | one job, two sequential suites. Retired on PRs at S6 (`pull_request` targets `ci-legacy-off`; PR-time coverage is `bazel-coverage`'s `MCP integration` and `Services integration` steps; restore with `go run ./tools/ci/legacy-ci on`) |
-| PR touching web build paths | `ux-analysis.yml` | Axe + Lighthouse |
+| PR labelled `run-ux-analysis`; nightly (`53 6 * * *`); push to main touching the web build paths; manual | `ux-analysis.yml` | Lighthouse and the Claude screenshot analysis (S9, ACCEPTED coverage change); the Axe step still runs here, but per-PR Axe is `accessibility.spec.ts` inside `e2e`. Non-PR runs write a job summary, only the labelled PR run comments. A label other than `run-ux-analysis` starts the workflow and skips the job |
 | Weekly cron; manual (the PR trigger is retired at S6 behind `ci-legacy-off`; ACCEPTED: make-path rot is found within a week, not at PR time) | `fallback-canary.yml` | two parallel Bazel-free jobs: `make-only` (`make ready`, timeout 120 min) and `make-e2e` (`make build` from a clean checkout plus e2e shard 1 of 5, timeout 60 min). Split because back to back they reached the 120 min timeout |
 | PR labelled `run-benchmarks` | `benchmark.yml` | also runs on every push to main; a failing main run opens an issue |
 | PR labelled `record-video` | `e2e-video.yml` | non-gating feature videos |
 | Push to main only | `main-ci.yml` | full-suite coverage gate (`test-tmux`, `test-rest`, `test`; packages split by `tools/ci/testshards`), 5-platform build matrix |
 | PR touching `website/**`, `tests/e2e/website-demos/**`, `tests/demo/**` or docs sources | `website-ci.yml` | one `checks` job; its smoke steps (build the server binary from the PR, record the `dashboard-lifecycle` clip, build with `TOURS_MEDIA_MODE=smoke`) are steps, not jobs, so the check count is unchanged |
 | Push to main touching website or promo paths; weekly cron; manual | `deploy-website.yml` | `decide`, `binary`, `record` (matrix: 2 shards, one check each), `build`, `mediafresh`, `termcheck-dist`, `deploy`, `publish-lkg`, `notify`. Never a PR check. A content-only push skips `binary` and `record` and ships the `promo-media-lkg` artifact |
-| Nightly / manual | `nightly.yml`, `css-differential.yml`, release workflows | `demo-publish.yml` is retired (its `demo-gifs-latest` release is no longer written) |
+| Nightly (`43 6 * * *`) / manual | `nightly.yml` | `e2e-full-chromium` (calls `build.yml`: the whole suite, comparator and confirm-rerun, concurrency group `e2e-full-nightly`, never cancelled), `e2e secondary browsers`, `integration coverage` |
+| Nightly / manual | `css-differential.yml`, release workflows | `demo-publish.yml` is retired (its `demo-gifs-latest` release is no longer written) |
 
-No check is a required status check: `gh api repos/tstapler/stapler-squad/branches/main` reports `protected: false` with empty `required_status_checks`, and `gh api repos/tstapler/stapler-squad/rulesets` returns `[]`. Re-verify before relying on that.
+**Branch protection (S9).** Per the owner on 2026-12-16 the required checks are `bazel`, `bazel-coverage` and `pr-guards`: the three workflows with no `paths:` filter. Do not add `e2e` or `gates`. Both workflows are path-filtered, so a docs-only PR gets no status for them and GitHub would wait for a check that never reports. They still gate in practice: merge only when `gh pr checks` is green. Re-verify with `gh api repos/tstapler/stapler-squad/branches/main/protection` before relying on this.
+
+**Rollback.** `go run ./tools/ci/legacy-ci on` points `build.yml`, `mcp-integration.yml` and `fallback-canary.yml` back at `main` and restores their PR checks under the original names; push or `workflow_dispatch` to re-trigger. `gh variable set BAZEL_ADVISORY --body true --repo tstapler/stapler-squad` makes `bazel`, `bazel-coverage` and `e2e` advisory (re-run the PR; the expression is read per run). `ux-analysis.yml` and `goreleaser-check.yml` are restored by reverting their hunks. Nothing was deleted.
+
+### S9 check counts (`tools/ci/count-pr-checks.py`)
+
+| | Code PR touching every filtered path | Docs-only PR |
+|---|---|---|
+| Before S9 | 26 | 3 |
+| After S9 | 13 | 3 |
+
+The plan predicted 12 and 2: the script counts `bazel-coverage` (added at S4b) as a second check in `bazel.yml`, so both figures are one higher than the plan's. The 13 are `bazel` 2, `pr-guards`, `autofix`, `e2e`, `gates`, `goreleaser`, `ghostty-wasm`, `css-differential`, `website-ci` and 3 `bazel-cache-proxy-trial`. A typical Go PR runs 6 (`bazel`, `bazel-coverage`, `pr-guards`, `autofix`, `gates`, `e2e`), plus `goreleaser` when `go.mod` or release config changes. Skipped and path-filtered workflows give no status, so the counts are an upper bound for any one PR.
+
+**What left the PR path, and where it went.** `build.yml`'s PR jobs: `detect-changes`/`prepare`/`e2e-env`/binary/5 shards/`e2e (Bun build)` are replaced by `e2e`; `web-checks` by `gates`; `test-shard`/`test-affected` by `bazel`, `bazel-coverage` and the `gates` registry steps; `go-guards` by `bazel-coverage`, except the PTY stress, which now runs on push and nightly. ACCEPTED trades: Lighthouse and the Claude screenshot analysis are label/nightly/push only; PTY stress is push and nightly; a PR runs its targeted specs plus one fifth of the suite (`PR number % 5 + 1`), so a regression in the other four fifths shows on a later PR, a main push or the nightly. Test failures were already report-only on the old PR shards; `e2e` is stricter (an unexpected failure after retries fails it). Not covered: spec-level escapes are not attributed (no escape detector exists yet).
 
 ## Adding a job without blowing the budget
 
@@ -46,7 +62,7 @@ No check is a required status check: `gh api repos/tstapler/stapler-squad/branch
 
 For the promo-materials-refresh workflow change (Story 2.4.1) the PR-side count is unchanged by design: `website-ci.yml` stays one job and `demo-publish.yml` never ran on PRs. The new jobs live in `deploy-website.yml`, which has no `pull_request` trigger. Measured with `tools/ci/count-pr-checks.py`: 20 checks on a code PR touching every filtered path and 1 on a docs-only PR, before (spike notes) and after (figures predate the `origin/main` merge, which added the Bazel workflows; the current counts are in the `promo-guards` paragraph above). Put the numbers in the PR description; the matrix is 2 shards on `push` to main until the Task 0.1.1b measurement shows headroom for 4.
 
-**Ghostty double-send e2e on dependency changes (mobile-input-layer Task 5.1.1d).** `tests/e2e/mobile-input-layer.spec.ts` runs for both renderers inside the existing `e2e-bun-shard` jobs, and `detect-changes` already marks a PR touching `web-app/package.json`, `web-app/bun.lock` or `web-app/src/**` as relevant, so a ghostty-web bump runs it with no new job or check. Nothing here is a required status check (see above); if branch protection is ever added, require the `e2e-bun` aggregate job, not a per-spec job.
+**Ghostty double-send e2e on dependency changes (mobile-input-layer Task 5.1.1d).** `tests/e2e/mobile-input-layer.spec.ts` runs for both renderers inside the existing `e2e-bun-shard` jobs, and `detect-changes` already marks a PR touching `web-app/package.json`, `web-app/bun.lock` or `web-app/src/**` as relevant, so a ghostty-web bump runs it with no new job or check. Nothing here is a required status check (see above); the PR-time e2e check is the `e2e` job (see the branch-protection note above), and the full-suite aggregate is `e2e-bun` in `build.yml` on push and nightly.
 
 The e2e shard count is a separate knob (`E2E_SHARD_TOTAL` in `build.yml` once #1317 lands) and is the largest remaining contributor.
 
@@ -54,7 +70,7 @@ Within a shard, spec files are assigned by recorded duration (`tests/e2e/shard-t
 
 ### Affected-spec selection (PRs only)
 
-On a PR, `e2e-env` runs `tests/e2e/scripts/select-specs.ts` over the PR's changed files and picks `all`, `subset` or `none`. The reasons per file are in the `e2e environment` job summary. `none` skips `e2e binary`, every shard and the `e2e (Bun build)` gate (a skipped check, same as an irrelevant PR today); `subset` shrinks the shard matrix and passes the spec list to `run-ci-shard.sh` via `E2E_SPEC_SELECTION`. A file no rule recognizes, or any shared surface (terminal/streamhub/proto/e2e harness/CI/build inputs), selects `all`. Main pushes and `workflow_dispatch` always run the full suite. The rules and their unit tests are in `select-specs.ts` and `tests/e2e/baseline/select-specs.test.ts`; replay them against recent PRs with `cd tests/e2e && bun scripts/replay-selection.ts --prs 60`. The check count is unchanged (no job added).
+With the legacy PR trigger on (`legacy-ci on`), `e2e-env` runs `tests/e2e/scripts/select-specs.ts` over the PR's changed files and picks `all`, `subset` or `none`. The reasons per file are in the `e2e environment` job summary. `none` skips `e2e binary`, every shard and the `e2e (Bun build)` gate (a skipped check, same as an irrelevant PR today); `subset` shrinks the shard matrix and passes the spec list to `run-ci-shard.sh` via `E2E_SPEC_SELECTION`. A file no rule recognizes, or any shared surface (terminal/streamhub/proto/e2e harness/CI/build inputs), selects `all`. Main pushes and `workflow_dispatch` always run the full suite. The rules and their unit tests are in `select-specs.ts` and `tests/e2e/baseline/select-specs.test.ts`; replay them against recent PRs with `cd tests/e2e && bun scripts/replay-selection.ts --prs 60`. The check count is unchanged (no job added).
 
 ### S4a measurements for the `bazel` job (2026-12-11 to 2026-12-13)
 
@@ -128,9 +144,9 @@ Run ids. pull_request: 49682995331 49682986131 49682980348 49678653772 496781609
 
 Owner sign-off needed: race missed the plan's zero-failure threshold (3 of 16) and is promoted with the scope cut above instead of demoted to push-only. Rollback: `gh variable set BAZEL_ADVISORY --body true --repo tstapler/stapler-squad` (re-run the PR) makes the whole `bazel-coverage` job non-blocking along with `bazel`; for one step only, re-add `continue-on-error: true` to that step in `bazel.yml`.
 
-### The advisory `e2e` job (`bazel-e2e.yml`)
+### The `e2e` job (`bazel-e2e.yml`)
 
-One `continue-on-error` job that runs Playwright against the Bazel-built binary (cutover stage S8a); the `build.yml` shards stay authoritative. It runs what `select-specs.ts` targets, plus the smoke specs, a fifth of the suite chosen by PR number, and `accessibility.spec.ts` when the UI changed (`tests/e2e/scripts/plan-pr-e2e.ts`). The workflow is path-filtered, so a docs-only PR gets no `e2e` status at all. That is deliberate: do not make it a required check.
+One job that runs Playwright against the Bazel-built binary (cutover stages S8a, S9). It is blocking unless `vars.BAZEL_ADVISORY == 'true'`; the full suite is `build.yml` on push to main and in `nightly.yml`. It fails when a non-`none` selection is empty. It runs what `select-specs.ts` targets, plus the smoke specs, a fifth of the suite chosen by PR number, and `accessibility.spec.ts` when the UI changed (`tests/e2e/scripts/plan-pr-e2e.ts`). The workflow is path-filtered, so a docs-only PR gets no `e2e` status at all. That is deliberate: do not make it a required check.
 
 ## Checkout
 
@@ -168,12 +184,12 @@ The Actions cache is capped at 10 GB per repo and evicts oldest-first past it. A
 
 ## Runner utilization
 
-Heavy jobs (`prepare`, `web-checks`, `e2e-binary-bun`, `e2e-bun-shard`, `test-shard`, `test-affected`, `go-guards`, `lint`, `mcp-integration`, `ux-analysis`, and the `main-ci.yml` test jobs) run a background sampler (`.github/actions/runner-utilization`, `tools/ci/runner-utilization.py`) and a final `if: always()` report step. Each job's summary shows cores busy, iowait, steal, peak memory, and PSI stall share, and uploads a tiny `util-<label>` artifact (7 days). Both steps swallow their own errors and cannot fail a job.
+Heavy jobs (`prepare`, `web-checks`, `e2e-binary-bun`, `e2e-bun-shard`, `test-shard`, `test-affected`, `go-guards` (all in `build.yml`, which runs on push and nightly since S9), `lint`, `mcp-integration`, `ux-analysis`, and the `main-ci.yml` test jobs) run a background sampler (`.github/actions/runner-utilization`, `tools/ci/runner-utilization.py`) and a final `if: always()` report step. Each job's summary shows cores busy, iowait, steal, peak memory, and PSI stall share, and uploads a tiny `util-<label>` artifact (7 days). Both steps swallow their own errors and cannot fail a job.
 
 Aggregate across recent runs (needs `gh`; artifacts expire after 7 days):
 
 ```bash
-python3 -I tools/ci/utilization-report.py --workflow Build --event pull_request --runs 20
+python3 -I tools/ci/utilization-report.py --workflow Build --event push --runs 20   # build.yml has no PR runs since S9
 python3 -I tools/ci/utilization-report.py --workflow Lint --runs 20
 # owner's machine only, never CI:
 python3 -I tools/ci/utilization-report.py --workflow Build --prom-out /var/lib/node_exporter/textfile/ci.prom

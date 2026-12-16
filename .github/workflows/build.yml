@@ -34,14 +34,15 @@ on:
       - 'tests/e2e/**'
       - 'web-app/tests/e2e/**'
   workflow_dispatch:
-  # No paths: filter here (unlike push above): detect-changes below moves the
-  # path-relevance check from the trigger into a job condition, so an irrelevant
-  # PR still gets a resolved (skipped) status for each job instead of none.
-  # push (above) keeps its paths: filter; a push to main that never triggers
-  # this workflow isn't gating any PR. main has no branch protection, so no
-  # check in this file is currently required.
+  # nightly.yml's e2e-full-chromium: the full run without a push. event_name is the caller's, so no
+  # job below sees 'pull_request' and every job runs.
+  workflow_call:
+  # Retired from PRs by the Bazel cutover (ci-cutover-plan.md, S9): `bazel`, `bazel-coverage`, `pr-guards`,
+  # `gates` and `e2e` cover them, and this file runs on push to main and nightly. ci-legacy-off is a
+  # branch that does not exist, so no PR run starts; `tools/ci/legacy-ci on` points it back at main.
+  # The detect-changes gate below only matters while that is on.
   pull_request:
-    branches: [ main ]
+    branches: [ ci-legacy-off ]
     # Docs/planning-only PRs trigger nothing here (a skipped job still shows as a check; the old
     # shape was ~25 skipped checks per docs PR). docs/registry/** JSON is not ignored, but
     # detect-changes does not list it either, so a registry-only PR already skipped test-affected.
@@ -58,7 +59,9 @@ permissions:
 
 # PR runs cancel a superseded commit's in-flight jobs; main-branch runs never do.
 concurrency:
-  group: build-${{ github.event.pull_request.number || github.ref }}
+  # github.workflow is the caller's name under workflow_call, so nightly.yml's call never queues behind
+  # (or gets replaced by) a push-to-main run of this file.
+  group: build-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Single knob for the e2e shard count: e2e-env turns it into the matrix, and every shard passes
