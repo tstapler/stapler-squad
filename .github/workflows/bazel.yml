@@ -25,7 +25,7 @@ jobs:
     name: bazel
     runs-on: ubuntu-latest
     continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
-    timeout-minutes: 180  # above the sum of the step budgets; room for the advisory coverage steps; set from measured p95 in S4b
+    timeout-minutes: 180  # kept generous: push p95 was 68 min before the coverage steps moved to bazel-coverage
     permissions:
       contents: read
       pull-requests: read  # the scope step lists the PR's files
@@ -255,14 +255,14 @@ jobs:
           df -h /
           du -sh "$HOME/.cache/bazel-disk" || true
 
-  # The advisory coverage steps (S4a) run beside the blocking `bazel` job, not behind it: they were 5-25 minutes of the
+  # The coverage steps (S4a, blocking since S4b) run beside the `bazel` job, not behind it: they were 5-25 minutes of the
   # job's wall time on a typical PR. Each is skipped when the selection does not touch what it exercises (pull requests
-  # only; push runs every one). The job is continue-on-error, so it never turns the PR red.
-  bazel-advisory:
-    name: bazel-advisory
+  # only; push runs every one). Same lever as `bazel`: BAZEL_ADVISORY=true makes the whole job non-blocking again.
+  bazel-coverage:
+    name: bazel-coverage
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    continue-on-error: true  # advisory by definition: setup or selector trouble must not turn the PR red
+    timeout-minutes: 75  # measured PR wall p50 34 / p95 50 / max 51 min (docs/reference/ci-job-budget.md, S4b)
+    continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
     permissions:
       contents: read
       pull-requests: read  # the scope step lists the PR's files
@@ -345,9 +345,8 @@ jobs:
       # One invocation, not `build //...` then `test //...`: tests start as soon as their own deps are built instead of
       # waiting for the woven-binary actions (OtelWeaveHermetic: three actions of 218-355s, 218s on the critical path), and the test BEP/profile now
       # cover tests too. docs/explanation/bazel-parallelism.md has the profile numbers.
-      # Cutover S4a: Bazel-job equivalents of coverage that only the legacy jobs have. Advisory while measured
-      # (outcomes are summarised below); S4b makes each one blocking or drops it.
-      - name: Options for the advisory steps
+      # Cutover S4a/S4b: Bazel equivalents of coverage that only the legacy jobs had; blocking, outcomes summarised below.
+      - name: Options for the coverage steps
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         run: |
           # The race and integration configs each rebuild the tree; without this the runner runs out of disk.
@@ -362,20 +361,18 @@ jobs:
 
       # Some tests call the go tool on the module, which the Bazel sandbox does not have, so they run natively
       # against Bazel-generated code (the web UI embed only needs to exist).
-      - name: Generate code for the native tests (advisory)
+      - name: Generate code for the native tests
         id: gen
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && (steps.select.outputs.guards != 'false' || steps.select.outputs.mcp != 'false' || steps.select.outputs.oracle != 'false') }}
-        continue-on-error: true
         timeout-minutes: 10
         run: |
           bazel run //:sync-gen
           mkdir -p server/web/dist
           [ -f server/web/dist/index.html ] || echo stub > server/web/dist/index.html
 
-      - name: Delivery guards (advisory)
+      - name: Delivery guards
         id: guards
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.guards != 'false' }}
-        continue-on-error: true
         timeout-minutes: 12
         shell: bash
         run: |
@@ -387,10 +384,9 @@ jobs:
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: delivery guards exceeded 10m"; fi
           exit "$rc"
 
-      - name: Git oracle (advisory)
+      - name: Git oracle
         id: oracle
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.oracle != 'false' }}
-        continue-on-error: true
         timeout-minutes: 14
         shell: bash
         run: |
@@ -402,10 +398,9 @@ jobs:
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: git oracle exceeded 12m"; fi
           exit "$rc"
 
-      - name: Race on affected targets (advisory)
+      - name: Race on affected targets
         id: race
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.scope.outputs.code == 'true' && steps.select.outputs.mode != 'none' }}
-        continue-on-error: true
         timeout-minutes: 27
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -419,10 +414,11 @@ jobs:
           [ "${#sel[@]}" -gt 0 ] || { echo "nothing affected"; exit 0; }
           # A change that affects everything is too big for this budget; main runs the full -race suite.
           if [ "${sel[0]}" = "//..." ]; then echo "::notice title=Race skipped::change affects every target; full -race runs on main"; exit 0; fi
-          # Go tests only: -test.short breaks shell tests, and manual targets must stay out.
+          # Go tests only: -test.short breaks shell tests, and manual targets must stay out. On a PR only server/ (incl. server/mcp)
+          # and session/ are raced: the affected set reached 245 targets once and blew the 25m budget; the rest races on main (build.yml).
           expr=$(printf "%s + " "${sel[@]}"); expr="${expr% + }"
-          mapfile -t sel < <(bazel query "kind(go_test, $expr) except attr(tags, manual, $expr)")
-          [ "${#sel[@]}" -gt 0 ] || { echo "no Go tests affected"; exit 0; }
+          mapfile -t sel < <(bazel query "kind(go_test, ($expr) intersect (//server/... + //session/...)) except attr(tags, manual, $expr)")
+          [ "${#sel[@]}" -gt 0 ] || { echo "no server/ or session/ Go tests affected"; exit 0; }
           echo "racing ${#sel[@]} Go test target(s)"
           rc=0
           bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets --test_arg=-test.short "${sel[@]}" || rc=$?
@@ -432,10 +428,9 @@ jobs:
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: affected race exceeded 25m"; fi
           exit "$rc"
 
-      - name: MCP integration (advisory)
+      - name: MCP integration
         id: mcp
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.mcp != 'false' }}
-        continue-on-error: true
         timeout-minutes: 27
         shell: bash
         run: |
@@ -451,10 +446,9 @@ jobs:
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: MCP integration exceeded 25m"; fi
           exit "$rc"
 
-      - name: Scanner tests (advisory)
+      - name: Scanner tests
         id: scanner
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.scanner != 'false' }}
-        continue-on-error: true
         timeout-minutes: 7
         shell: bash
         run: |
@@ -466,10 +460,9 @@ jobs:
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: scanner tests exceeded 5m"; fi
           exit "$rc"
 
-      - name: Release-shaped smoke (advisory)
+      - name: Release-shaped smoke
         id: smoke
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.smoke != 'false' }}
-        continue-on-error: true
         timeout-minutes: 12
         shell: bash
         run: |
@@ -483,7 +476,7 @@ jobs:
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: release smoke exceeded 10m"; fi
           exit "$rc"
 
-      - name: Advisory results
+      - name: Coverage results
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         env:
           GEN: ${{ steps.gen.outcome }}
@@ -494,4 +487,4 @@ jobs:
           SCANNER: ${{ steps.scanner.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
-          echo "advisory: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE mcp=$MCP scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE mcp=$MCP scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
