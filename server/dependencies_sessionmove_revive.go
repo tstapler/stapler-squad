@@ -347,5 +347,8 @@ func (r *liveMoveRevival) removeMarker(uuid movespec.SessionUUID) error {
 	if err := os.Remove(r.markerPath(uuid)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove revival marker: %w", err)
 	}
-	return syncDir(r.StateDir)
+	// Best effort: the marker is gone, and a failed sync must not stop callers restoring ownership.
+	// A marker that reappears after a crash is settled again by its move's phase.
+	_ = syncDir(r.StateDir)
+	return nil
 }
