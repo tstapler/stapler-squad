@@ -42,7 +42,7 @@ on:
   # branch that does not exist, so no PR run starts; `tools/ci/legacy-ci on` points it back at main.
   # The detect-changes gate below only matters while that is on.
   pull_request:
-    branches: [ ci-legacy-off ]
+    branches: [ main ]
     # Docs/planning-only PRs trigger nothing here (a skipped job still shows as a check; the old
     # shape was ~25 skipped checks per docs PR). docs/registry/** JSON is not ignored, but
     # detect-changes does not list it either, so a registry-only PR already skipped test-affected.

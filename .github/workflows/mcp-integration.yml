@@ -14,7 +14,7 @@ on:
   # required check always reported; main has no branch protection (no required checks), so a
   # workflow-level filter is safe and avoids a skipped check on every unrelated PR.
   pull_request:
-    branches: [ ci-legacy-off ]  # retired at S6: Bazel covers this; `go run ./tools/ci/legacy-ci on` restores it
+    branches: [ main ]  # retired at S6: Bazel covers this; `go run ./tools/ci/legacy-ci on` restores it
     paths:
       - 'server/mcp/**'
       - 'server/services/**'
