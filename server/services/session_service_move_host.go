@@ -121,6 +121,11 @@ func (h *MoveHost) NoteRevived(uuid movespec.SessionUUID, mode movespec.Transcri
 	h.modes.Store(uuid, mode)
 }
 
+// ForgetRevived drops the mode NoteRevived recorded, so a rolled-back revival leaves none behind.
+func (h *MoveHost) ForgetRevived(uuid movespec.SessionUUID) {
+	h.modes.Delete(uuid)
+}
+
 // ProgramInstalled reports whether the agent binary for kind is on PATH.
 func (h *MoveHost) ProgramInstalled(kind movespec.ProgramKind) bool {
 	_, err := exec.LookPath(string(kind))

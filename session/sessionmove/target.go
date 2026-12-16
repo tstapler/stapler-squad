@@ -271,6 +271,10 @@ func (s *Service) reviveTombstone(ctx context.Context, rec movespec.MoveRecord, 
 	if own.Epoch >= rec.Epoch {
 		return "", newErr(http.StatusConflict, CodeStaleEpoch, "recorded epoch %d, move fences at %d", own.Epoch, rec.Epoch)
 	}
+	if err := s.settleLeftoverRevival(ctx, rec.SessionUUID, rec.ID); err != nil {
+		s.warn(rec.ID, "revival_settle_failed", err.Error())
+		return "", newErr(http.StatusConflict, CodePreflightFailed, "an earlier revival of this session could not be settled on the target; see its log")
+	}
 	mode, err := s.Tomb.Revive(ctx, fetch, in)
 	if err != nil {
 		return "", newErr(http.StatusUnprocessableEntity, CodePreflightFailed, "revive archived copy: %v", err)

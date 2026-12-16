@@ -27,8 +27,9 @@ type TombstonePort interface {
 	PreflightRevival(ctx context.Context, req PrepareRequest) []Check
 	// Revive replaces the held copy in place: it fast-forwards its worktree to fetch.Tip, replaces
 	// the transcript when the old one is a prefix of the incoming one, and updates the record,
-	// which stays archived. The old copy is kept until Finalize and restored by Rollback; a
-	// failure inside Revive leaves the old copy as it was.
+	// which stays archived. The old copy is kept until Finalize and restored by Rollback. A
+	// failed Revive restores the old copy itself; if that restore also fails the error says so and
+	// the revival stays pending for Rollback. It refuses while another move's revival is pending.
 	Revive(ctx context.Context, fetch FetchRequest, in ImportedSession) (movespec.TranscriptMode, error)
 	// Rollback restores the copy Revive replaced. It reports false when no revival is pending for
 	// the session, and is idempotent. A non-empty moveID restricts it to that move's revival: a
@@ -39,6 +40,7 @@ type TombstonePort interface {
 	// the revival as in Rollback.
 	Finalize(ctx context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) error
 	// Pending lists the revivals that have replaced a copy and not yet been rolled back or finalized.
+	// A damaged entry is skipped and reported in the error beside the entries that could be read.
 	Pending(ctx context.Context) ([]PendingRevival, error)
 }
 
@@ -148,46 +150,80 @@ func (s *Service) restoreTombstoneOwnership(ctx context.Context, uuid movespec.S
 	return s.Store.PutOwnership(ctx, own)
 }
 
-// recoverRevivals settles revivals a crash left behind. A revival whose move never reached
-// IMPORTED (or was aborted) gives the old copy back; one on an ACTIVE move drops what it kept.
-// A revival on an IMPORTED or ACTIVATING move is still in flight and is left alone.
+// recoverRevivals settles every pending revival a crash left behind. A port that skipped a
+// damaged entry still returns the rest alongside its error, so one bad marker blocks nothing.
 func (s *Service) recoverRevivals(ctx context.Context) error {
 	if s.Tomb == nil {
 		return nil
 	}
 	pending, err := s.Tomb.Pending(ctx)
+	errs := []error{err}
+	for _, p := range pending {
+		errs = append(errs, s.settleRevival(ctx, p))
+	}
+	return errors.Join(errs...)
+}
+
+// settleLeftoverRevival settles the revivals a crash left for uuid before another move revives it.
+// One that is still in flight stays; the port then refuses the new revival instead of undoing it.
+func (s *Service) settleLeftoverRevival(ctx context.Context, uuid movespec.SessionUUID, current movespec.MoveID) error {
+	pending, err := s.Tomb.Pending(ctx)
 	if err != nil {
-		return err
+		// A damaged marker of some other session must not block this one; the port refuses a
+		// damaged marker of this session itself.
+		s.warn(current, "revival_pending_unreadable", err.Error())
 	}
 	var errs []error
 	for _, p := range pending {
-		rec, err := s.Store.GetMove(ctx, p.MoveID)
-		if err != nil && !errors.Is(err, domain.ErrNotFound) {
-			// A transient store error must not roll back a revival that may be live.
-			errs = append(errs, err)
-			continue
-		}
-		phase := movespec.TargetPhase("")
-		if err == nil && rec.Role == movespec.RoleTarget {
-			phase = rec.TargetPhase()
-		}
-		switch phase {
-		case movespec.TargetImported, movespec.TargetActivating:
-			continue
-		case movespec.TargetActive:
-			if err := s.Tomb.Finalize(ctx, p.SessionUUID, p.MoveID); err != nil {
-				errs = append(errs, err)
-			}
-		case movespec.TargetPrepared, movespec.TargetReceiving, movespec.TargetReceived, movespec.TargetAborted, "":
-			restored, err := s.Tomb.Rollback(ctx, p.SessionUUID, p.MoveID)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			if restored {
-				errs = append(errs, s.restoreTombstoneOwnership(ctx, p.SessionUUID))
-			}
+		if p.SessionUUID == uuid && p.MoveID != current {
+			errs = append(errs, s.settleRevival(ctx, p))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// settleRevival decides a pending revival by its move. A move that started the session (ACTIVE, or
+// ownership already at or past its epoch because the crash hit between the ownership write and the
+// phase advance) drops what the revival kept; one that never reached IMPORTED, was aborted or is
+// unknown gives the old copy back; one still in flight is left alone.
+func (s *Service) settleRevival(ctx context.Context, p PendingRevival) error {
+	rec, err := s.Store.GetMove(ctx, p.MoveID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		// A transient store error must not roll back a revival that may be live.
+		return err
+	}
+	phase := movespec.TargetPhase("")
+	if err == nil && rec.Role == movespec.RoleTarget {
+		phase = rec.TargetPhase()
+	}
+	switch phase {
+	case movespec.TargetImported, movespec.TargetActivating:
+		started, err := s.activationRecorded(ctx, rec)
+		if err != nil || !started {
+			return err
+		}
+		return s.Tomb.Finalize(ctx, p.SessionUUID, p.MoveID)
+	case movespec.TargetActive:
+		return s.Tomb.Finalize(ctx, p.SessionUUID, p.MoveID)
+	case movespec.TargetPrepared, movespec.TargetReceiving, movespec.TargetReceived, movespec.TargetAborted, "":
+		restored, err := s.Tomb.Rollback(ctx, p.SessionUUID, p.MoveID)
+		if err != nil || !restored {
+			return err
+		}
+		return s.restoreTombstoneOwnership(ctx, p.SessionUUID)
+	}
+	return nil
+}
+
+// activationRecorded reports whether the ownership row shows the move's session was started: the
+// activation writes the row at the move's epoch, an import leaves it one below.
+func (s *Service) activationRecorded(ctx context.Context, rec movespec.MoveRecord) (bool, error) {
+	own, err := s.Store.GetOwnership(ctx, string(rec.SessionUUID))
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return own.Epoch >= rec.Epoch, nil
 }

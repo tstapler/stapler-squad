@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,6 +20,7 @@ import (
 type fakeRevivalHost struct {
 	archived, found bool
 	convID          string
+	forgotten       *[]movespec.SessionUUID
 }
 
 func (h fakeRevivalHost) Holds(movespec.SessionUUID) (string, bool, bool) {
@@ -27,6 +29,11 @@ func (h fakeRevivalHost) Holds(movespec.SessionUUID) (string, bool, bool) {
 func (fakeRevivalHost) Dir(movespec.SessionUUID) (string, bool)                   { return "/held", true }
 func (h fakeRevivalHost) ConversationID(movespec.SessionUUID) string              { return h.convID }
 func (fakeRevivalHost) NoteRevived(movespec.SessionUUID, movespec.TranscriptMode) {}
+func (h fakeRevivalHost) ForgetRevived(uuid movespec.SessionUUID) {
+	if h.forgotten != nil {
+		*h.forgotten = append(*h.forgotten, uuid)
+	}
+}
 func (fakeRevivalHost) TargetPaths(sessionmove.FetchRequest) (string, string, error) {
 	return "/repo", "", nil
 }
@@ -281,4 +288,61 @@ func TestLiveMoveRevival_should_UndoALeftoverRevivalBeforeStartingAnother(t *tes
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"rollback old-tip", "inspect", "revive"}, g.calls)
+}
+
+func TestLiveMoveRevival_should_RefuseAndKeepTheMarker_When_AnotherMovesRevivalIsPending(t *testing.T) {
+	t.Parallel()
+	r, g, _ := newTestRevival(t, fakeRevivalHost{archived: true, found: true, convID: e2eConv})
+	fetch, in := reviveRequest()
+	_, err := r.Revive(context.Background(), fetch, in)
+	require.NoError(t, err)
+	g.calls = nil
+	fetch.MoveID = "01J5OTHERMOVE00000000000000"
+
+	_, err = r.Revive(context.Background(), fetch, in)
+
+	require.ErrorContains(t, err, "still pending")
+	assert.Empty(t, g.calls, "another move's revival is neither rolled back nor built on")
+	assert.FileExists(t, r.markerPath(e2eUUID))
+}
+
+func TestLiveMoveRevival_should_ForgetTheRevivedMode_When_TheRevivalIsRolledBack(t *testing.T) {
+	t.Parallel()
+	var forgotten []movespec.SessionUUID
+	r, _, _ := newTestRevival(t, fakeRevivalHost{archived: true, found: true, convID: e2eConv, forgotten: &forgotten})
+	fetch, in := reviveRequest()
+	_, err := r.Revive(context.Background(), fetch, in)
+	require.NoError(t, err)
+	assert.Empty(t, forgotten)
+
+	_, err = r.Rollback(context.Background(), e2eUUID, fetchMove)
+
+	require.NoError(t, err)
+	assert.Equal(t, []movespec.SessionUUID{e2eUUID}, forgotten)
+}
+
+func TestLiveMoveRevival_should_ListTheReadableMarkers_And_ReportACorruptOne(t *testing.T) {
+	t.Parallel()
+	r, _, _ := newTestRevival(t, fakeRevivalHost{archived: true, found: true, convID: e2eConv})
+	fetch, in := reviveRequest()
+	_, err := r.Revive(context.Background(), fetch, in)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(r.StateDir, "corrupt-uuid.json"), []byte("{not json"), 0o600))
+
+	pending, err := r.Pending(context.Background())
+
+	require.ErrorContains(t, err, "corrupt-uuid.json")
+	assert.Equal(t, []sessionmove.PendingRevival{{SessionUUID: e2eUUID, MoveID: fetchMove}}, pending)
+}
+
+func TestLiveMoveRevival_should_ReportAMarkerWhoseContentNamesAnotherSession(t *testing.T) {
+	t.Parallel()
+	r, _, _ := newTestRevival(t, fakeRevivalHost{archived: true, found: true, convID: e2eConv})
+	raw := `{"uuid":"someone-else","move_id":"` + string(fetchMove) + `"}`
+	require.NoError(t, os.WriteFile(filepath.Join(r.StateDir, string(e2eUUID)+".json"), []byte(raw), 0o600))
+
+	pending, err := r.Pending(context.Background())
+
+	require.ErrorContains(t, err, "names session")
+	assert.Empty(t, pending, "a file Rollback and Finalize could never find must not be listed")
 }

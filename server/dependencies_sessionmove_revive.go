@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
@@ -26,6 +28,8 @@ type moveRevivalHost interface {
 	ConversationID(uuid movespec.SessionUUID) string
 	TargetPaths(req sessionmove.FetchRequest) (repoDir, worktree string, err error)
 	NoteRevived(uuid movespec.SessionUUID, mode movespec.TranscriptMode)
+	// ForgetRevived drops the mode NoteRevived recorded, once the revival is rolled back.
+	ForgetRevived(uuid movespec.SessionUUID)
 }
 
 // moveRevivalGit is the slice of *movegit.Git revival uses.
@@ -113,10 +117,17 @@ func (r *liveMoveRevival) Revive(ctx context.Context, fetch sessionmove.FetchReq
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	uuid := fetch.SessionUUID
-	// A leftover from an earlier revival is undone first, so the old tip recorded below is the
-	// held copy's own and never a half-revived state.
-	if err := r.rollbackLocked(ctx, uuid, ""); err != nil {
-		return "", fmt.Errorf("an earlier revival of this session could not be undone: %w", err)
+	// A leftover from this move's own earlier attempt is undone first, so the old tip recorded
+	// below is the held copy's own and never a half-revived state. Another move's marker is not
+	// ours to undo: the service settled it already, so what is left is still in flight.
+	if m, found, err := r.readMarker(uuid); err != nil {
+		return "", err
+	} else if found && m.MoveID != fetch.MoveID {
+		return "", fmt.Errorf("a revival of this session by move %s is still pending", m.MoveID)
+	} else if found {
+		if err := r.rollbackLocked(ctx, uuid, ""); err != nil {
+			return "", fmt.Errorf("an earlier revival of this session could not be undone: %w", err)
+		}
 	}
 	dir, ok := r.Host.Dir(uuid)
 	if !ok {
@@ -207,6 +218,7 @@ func (r *liveMoveRevival) rollbackLocked(ctx context.Context, uuid movespec.Sess
 			return err
 		}
 	}
+	r.Host.ForgetRevived(uuid)
 	return r.removeMarker(uuid)
 }
 
@@ -237,19 +249,25 @@ func (r *liveMoveRevival) Pending(context.Context) ([]sessionmove.PendingRevival
 	if err != nil {
 		return nil, fmt.Errorf("list pending revivals: %w", err)
 	}
-	var out []sessionmove.PendingRevival
+	var (
+		out  []sessionmove.PendingRevival
+		errs []error
+	)
 	for _, e := range entries {
 		if filepath.Ext(e.Name()) != ".json" {
 			continue
 		}
-		uuid := movespec.SessionUUID(e.Name()[:len(e.Name())-len(".json")])
-		if m, found, err := r.readMarker(uuid); err != nil {
-			return nil, err
-		} else if found {
+		uuid := movespec.SessionUUID(strings.TrimSuffix(e.Name(), ".json"))
+		m, found, err := r.readMarker(uuid)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("skipped %s: %w", e.Name(), err))
+			continue
+		}
+		if found {
 			out = append(out, sessionmove.PendingRevival{SessionUUID: m.UUID, MoveID: m.MoveID})
 		}
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
 func (r *liveMoveRevival) markerPath(uuid movespec.SessionUUID) string {
@@ -264,14 +282,47 @@ func (r *liveMoveRevival) writeMarker(m reviveMarker) error {
 	if err := os.MkdirAll(r.StateDir, 0o700); err != nil {
 		return fmt.Errorf("create revival state dir: %w", err)
 	}
-	tmp := r.markerPath(m.UUID) + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	path := r.markerPath(m.UUID)
+	if err := writeFileSync(path+".tmp", raw); err != nil {
 		return fmt.Errorf("write revival marker: %w", err)
 	}
-	if err := os.Rename(tmp, r.markerPath(m.UUID)); err != nil {
+	if err := os.Rename(path+".tmp", path); err != nil {
 		return fmt.Errorf("commit revival marker: %w", err)
 	}
+	return syncDir(r.StateDir)
+}
+
+// syncDir fsyncs a directory so a rename inside it survives a crash.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil // a directory cannot be opened for sync there
+	}
+	d, err := os.Open(dir) // #nosec G304 -- the revival state dir
+	if err != nil {
+		return fmt.Errorf("open revival state dir: %w", err)
+	}
+	defer d.Close()
+	if err := d.Sync(); err != nil {
+		return fmt.Errorf("sync revival state dir: %w", err)
+	}
 	return nil
+}
+
+// writeFileSync writes and fsyncs, so a rename that follows publishes durable content.
+func writeFileSync(path string, raw []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- path is under the state dir
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func (r *liveMoveRevival) readMarker(uuid movespec.SessionUUID) (reviveMarker, bool, error) {
@@ -284,7 +335,10 @@ func (r *liveMoveRevival) readMarker(uuid movespec.SessionUUID) (reviveMarker, b
 	}
 	var m reviveMarker
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return reviveMarker{}, false, fmt.Errorf("decode revival marker: %w", err)
+		return reviveMarker{}, false, fmt.Errorf("decode revival marker %s: %w", r.markerPath(uuid), err)
+	}
+	if m.UUID != uuid {
+		return reviveMarker{}, false, fmt.Errorf("revival marker %s names session %q", r.markerPath(uuid), m.UUID)
 	}
 	return m, true, nil
 }
@@ -293,5 +347,8 @@ func (r *liveMoveRevival) removeMarker(uuid movespec.SessionUUID) error {
 	if err := os.Remove(r.markerPath(uuid)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove revival marker: %w", err)
 	}
+	// Best effort: the marker is gone, and a failed sync must not stop callers restoring ownership.
+	// A marker that reappears after a crash is settled again by its move's phase.
+	_ = syncDir(r.StateDir)
 	return nil
 }
