@@ -146,3 +146,16 @@ ci_cutover_2026_11_11:
   soak_ledger_rows_at_waiver: 1
   not_covered: no 30-run soak evidence, no parity verdict, e2e escapes unmeasured
   rollback: go run ./tools/ci/legacy-ci on
+# CI cutover S6 (implementation/ci-cutover-plan.md). Waives PR-time make-path parity (Story 8.5 AC, plan.md:2117); not a test.
+ci_cutover_s6_fallback_canary:
+  decision: >-
+    The fallback canary no longer runs on pull requests; it keeps its weekly schedule and manual dispatch.
+    PR-time make-path rot detection and the test-set-diff parity check are waived.
+  waives: Story 8.5 AC (plan.md:2117), PR-time make-path parity
+  reason: >-
+    owner instruction 2026-12-15: "continue with S4b, S6 and branch protection"; S6 is the stage that retires
+    the canary's pull_request trigger, with make-path rot allowed to persist up to a week
+  granted: 2026-12-15
+  expires: 2027-03-15
+  not_covered: make-path rot between weekly runs; the test-set-diff check was dormant (BAZEL_FLIPPED unset)
+  rollback: go run ./tools/ci/legacy-ci on
