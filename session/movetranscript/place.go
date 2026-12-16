@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"syscall"
 )
 
 const (
@@ -98,7 +97,7 @@ func (l Layout) openProjectRoot(worktree string) (*os.Root, error) {
 func writeTemp(root *os.Root, base string, src io.Reader) (string, error) {
 	for i := 0; i < 8; i++ {
 		tmp := fmt.Sprintf(".%s.part%d", base, i)
-		f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, filePerm)
+		f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|noFollow, filePerm)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}

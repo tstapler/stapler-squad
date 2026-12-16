@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -130,7 +129,7 @@ func createExclusive(root *os.Root, rel string) (*os.File, error) {
 			return nil, fmt.Errorf("%w: %v", ErrUnsafePath, err)
 		}
 	}
-	f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, fileMode)
+	f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL|noFollow, fileMode)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnsafePath, err)
 	}
