@@ -135,7 +135,7 @@ export function computeWebLinks(buffer: BufferLike, y: number, regex: RegExp = S
   if (rows.length === 0) return [];
   const text = rows.map((r) => r.text).join("");
   const at = rows.flatMap((r) => r.at);
-  const rex = new RegExp(regex.source, `${regex.flags}g`);
+  const rex = new RegExp(regex.source, regex.flags.includes("g") ? regex.flags : `${regex.flags}g`);
   const links: WebLink[] = [];
   for (let m = rex.exec(text); m; m = rex.exec(text)) {
     if (m[0].length === 0) {
@@ -286,7 +286,7 @@ export class GhosttyWebLinksAddon {
   }
 
   private activateLink(event: MouseEvent, uri: string): void {
-    if (event.button !== 0) return;
+    if (!this.term || event.button !== 0) return;
     const down = this.down;
     if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > CLICK_SLOP_PX) return;
     // The click is delivered after an await in ghostty, so the terminal may have been disposed meanwhile.

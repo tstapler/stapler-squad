@@ -176,6 +176,23 @@ describe("GhosttyWebLinksAddon", () => {
     expect(resizeCbs).toHaveLength(0);
   });
 
+  it("ignores a click on a link that outlives dispose()", () => {
+    const handler = jest.fn();
+    const { term, providers } = makeTerm(rows());
+    const addon = new GhosttyWebLinksAddon(handler);
+    addon.activate(term);
+    const link = find(providers[0] as Provider, 0)![0];
+    addon.dispose();
+    link.activate(click());
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("accepts a urlRegex that already has the g flag", () => {
+    const { term, providers } = makeTerm(screen(["see ftp://x.org/a ok", false]));
+    new GhosttyWebLinksAddon(undefined, { urlRegex: /ftp:\/\/\S+/g }).activate(term);
+    expect(find(providers[0] as Provider, 0)![0].text).toBe("ftp://x.org/a");
+  });
+
   it("ignores a click that lands after the terminal was disposed", () => {
     const handler = jest.fn();
     const { term, providers } = makeTerm(rows());
