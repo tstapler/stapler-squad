@@ -127,7 +127,7 @@ func TestStartMove_should_RetryOriginCleanupAtTheEnd_When_FallbackDiscardFailed(
 
 	require.NoError(t, err)
 	assert.Equal(t, string(movespec.PhaseFinalized), mustMove(t, a, id).Phase)
-	codes := []string{}
+	codes := make([]string, 0, len(warnings))
 	for _, w := range warnings {
 		codes = append(codes, w.Code)
 	}
