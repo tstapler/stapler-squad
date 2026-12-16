@@ -20,12 +20,25 @@ import (
 	"github.com/tstapler/stapler-squad/session/instancestore"
 	"github.com/tstapler/stapler-squad/session/movegit"
 	"github.com/tstapler/stapler-squad/session/movestore"
+	"github.com/tstapler/stapler-squad/session/movetranscript"
 	"github.com/tstapler/stapler-squad/session/peertunnel"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
 )
 
 // moveReconcileInterval is how often the reconciler sweeps; it is cheap and idempotent.
 const moveReconcileInterval = time.Minute
+
+// moveRemoteTimeoutEnv overrides movegit.DefaultRemoteTimeout, e.g. "10m" for a large first push
+// over a slow link. An unparsable or non-positive value is ignored.
+const moveRemoteTimeoutEnv = "STAPLER_SQUAD_MOVE_REMOTE_TIMEOUT"
+
+func moveRemoteTimeout(getenv func(string) string) time.Duration {
+	d, err := time.ParseDuration(getenv(moveRemoteTimeoutEnv))
+	if err != nil || d <= 0 {
+		return 0
+	}
+	return d
+}
 
 // SessionMoveBoot gathers what the running server owns that the move needs.
 type SessionMoveBoot struct {
@@ -47,7 +60,7 @@ type SessionMoveBoot struct {
 func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot) (*sessionmove.Service, error) {
 	moves := movestore.New(b.Storage.GetEntClient(), movestore.Ports{ArchiveSessionTx: instancestore.ArchiveSessionTx})
 	host := b.Sessions.NewMoveHost(moves, filepath.Join(b.ConfigDir, "worktrees"))
-	git := &movegit.Git{Backend: gitprovider.Backend(), Scanner: secretFileScanner{}}
+	git := &movegit.Git{Backend: gitprovider.Backend(), Scanner: secretFileScanner{}, RemoteTimeout: moveRemoteTimeout(os.Getenv)}
 
 	quiescer := liveMoveQuiescer{
 		Pane: host, Committer: git, Dir: host.Dir,
@@ -70,7 +83,9 @@ func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot)
 			return host.Restart(c, uuid)
 		},
 	}
-	target := liveMoveTarget{Host: host, Transcripts: claudeTranscriptPlacer{ProjectsDir: b.projectsDir()}}
+	placer := claudeTranscriptPlacer{ProjectsDir: b.projectsDir()}
+	target := liveMoveTarget{Host: host, Transcripts: placer}
+	revival := &liveMoveRevival{Host: host, Git: git, Transcripts: placer, StateDir: filepath.Join(b.ConfigDir, "move-revive")}
 	code := liveMoveCode{
 		Ops:         git,
 		SourceDir:   host.Dir,
@@ -80,6 +95,7 @@ func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot)
 	svc, err := RegisterSessionMove(mux, SessionMoveConfig{
 		ConfigDir: b.ConfigDir, Identity: b.Identity, Registry: b.Registry, Moves: moves,
 		Session: newMoveSessionPort(source, target), Code: code, DialContext: b.DialContext, Route: peertunnel.NewRoutes(b.ConfigDir).Lookup,
+		Tomb: revival,
 	})
 	if err != nil {
 		return nil, err
@@ -188,4 +204,76 @@ func (p claudeTranscriptPlacer) Place(_ context.Context, in sessionmove.Imported
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, id+".jsonl"), raw, 0o600)
+}
+
+// layout is the Claude home the revival swaps transcripts in. ProjectsDir must be <home>/projects,
+// the layout Claude itself uses; anything else cannot be revived into.
+func (p claudeTranscriptPlacer) layout() (movetranscript.Layout, error) {
+	if filepath.Base(p.ProjectsDir) != "projects" {
+		return movetranscript.Layout{}, fmt.Errorf("sessionmove: claude projects dir %q is not <home>/projects", p.ProjectsDir)
+	}
+	return movetranscript.Layout{ClaudeHome: filepath.Dir(p.ProjectsDir)}, nil
+}
+
+// Replace places the bundle transcript for the held worktree, keeping the old one as <id>.jsonl.orig
+// when it is a byte prefix of the incoming one and refusing otherwise.
+func (p claudeTranscriptPlacer) Replace(worktree string, in sessionmove.ImportedSession) (movetranscript.PlaceResult, error) {
+	l, err := p.layout()
+	if err != nil {
+		return movetranscript.PlaceResult{}, err
+	}
+	f, err := os.Open(in.TranscriptPath)
+	if err != nil {
+		return movetranscript.PlaceResult{}, err
+	}
+	defer func() { _ = f.Close() }()
+	return l.Place(worktree, in.Projection.ClaudeConversationID, f, movetranscript.PlaceOptions{Replace: true})
+}
+
+// State reports whether the worktree already has a transcript for the conversation, and a
+// kept-aside .orig beside it.
+func (p claudeTranscriptPlacer) State(worktree, conversationID string) (transcript, orig bool, err error) {
+	l, err := p.layout()
+	if err != nil {
+		return false, false, err
+	}
+	path, err := l.TranscriptPath(worktree, conversationID)
+	if err != nil {
+		return false, false, err
+	}
+	exists := func(p string) (bool, error) {
+		if _, err := os.Lstat(p); err != nil {
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		return true, nil
+	}
+	if transcript, err = exists(path); err != nil {
+		return false, false, err
+	}
+	orig, err = exists(path + ".orig")
+	return transcript, orig, err
+}
+
+// Restore undoes Replace: it puts the .orig back, or removes the file Replace created.
+func (p claudeTranscriptPlacer) Restore(worktree, conversationID string, created bool) error {
+	l, err := p.layout()
+	if err != nil {
+		return err
+	}
+	if created {
+		return l.RemovePlaced(worktree, conversationID)
+	}
+	return l.RestoreOrig(worktree, conversationID)
+}
+
+// Finalize drops the .orig kept by Replace.
+func (p claudeTranscriptPlacer) Finalize(worktree, conversationID string) error {
+	l, err := p.layout()
+	if err != nil {
+		return err
+	}
+	return l.FinalizeOrig(worktree, conversationID)
 }

@@ -31,10 +31,10 @@ describe('sync-content.mjs against real on-disk content', () => {
 		expect(content).not.toContain('CLAUDE.md');
 	});
 
-	it('syncContent_should_Produce15CuratedDocsAndSkipRunNilSafety_When_RunAgainstFullManifest', () => {
+	it('syncContent_should_Produce16CuratedDocsAndSkipRunNilSafety_When_RunAgainstFullManifest', () => {
 		const results = syncContent({ check: true });
 
-		expect(results).toHaveLength(15);
+		expect(results).toHaveLength(16);
 		const skippedPath = join(HELP_DOCS_DIR, 'run-nil-safety-analysis.md');
 		expect(existsSync(skippedPath)).toBe(false);
 		expect(results.some((r) => r.outputPath === skippedPath)).toBe(false);

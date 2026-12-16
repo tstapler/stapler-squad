@@ -129,11 +129,18 @@ func (r Reconciler) selfFence(ctx context.Context, uuid movespec.SessionUUID) []
 	return []Finding{{Kind: FindingSelfFenced, Session: uuid, Detail: string(own.State)}}
 }
 
-// sweep deletes an imported session no move is working on. The ownership row stays: the epoch
-// fence must outlive the discarded import.
+// sweep discards an imported session no move is working on: a fresh import is deleted and its
+// ownership row stays (the epoch fence must outlive it); a revived tombstone is rolled back to
+// the old copy and its row restored.
 func (r Reconciler) sweep(ctx context.Context, uuid movespec.SessionUUID) []Finding {
-	if err := r.Svc.Session.DeleteImported(ctx, uuid); err != nil {
+	kept, err := r.Svc.discardImported(ctx, uuid, "")
+	if err != nil {
 		return []Finding{{Kind: FindingFault, Session: uuid, Detail: "sweep: " + err.Error()}}
+	}
+	if kept {
+		if err := r.Svc.restoreTombstoneOwnership(ctx, uuid); err != nil {
+			return []Finding{{Kind: FindingFault, Session: uuid, Detail: "sweep: restore tombstone ownership: " + err.Error()}}
+		}
 	}
 	return []Finding{{Kind: FindingOrphanSwept, Session: uuid}}
 }

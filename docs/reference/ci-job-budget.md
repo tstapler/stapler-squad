@@ -95,13 +95,37 @@ What this supports for S4b: delivery guards, git oracle, MCP integration (with t
 
 On a PR the `bazel` job runs the `select` step (`tools/ci/affected-targets`, base = PR base sha) and then `bazel test --target_pattern_file=affected-builds.txt`: every test among the reverse deps of the diff plus the non-test rules (binaries, bundles) that depend on it, so `--build_tests_only` is deliberately not used. A global input (`tools/bzl/global-inputs.txt`, now including `.github/workflows/bazel*.yml` and any `.bzl`), a selector error, a push, a dispatch or a schedule runs `//...`; a diff that touches nothing Bazel builds skips the step with a notice. The graph-wide analysis (`bazel build --nobuild //...`) stays in `pr-guards`.
 
-The advisory steps (delivery guards, git oracle, affected race, MCP integration, scanner, release smoke) moved to the parallel `bazel-advisory` job (one more check per PR). It is `continue-on-error`, restores the disk cache but never saves it (only `bazel` on main saves; a second saver would not fit the 10 GB repo quota), and on a PR skips each step the selection does not touch (`mcp`, `guards`, `oracle`, `smoke`, `scanner` gates; an empty output means run).
+The coverage steps (delivery guards, git oracle, affected race, MCP integration, scanner, release smoke) moved to the parallel `bazel-coverage` job (one more check per PR; named `bazel-advisory` and non-blocking until S4b, see below). It restores the disk cache but never saves it (only `bazel` on main saves; a second saver would not fit the 10 GB repo quota), and on a PR skips each step the selection does not touch (`mcp`, `guards`, `oracle`, `smoke`, `scanner` gates; an empty output means run).
 
 Selector fixes found by replaying 28 merged PRs (#1996-#2052; `git diff --name-status -M <merge>^1 <merge>` against the current graph): paths under `.bazelignore` (`project_plans/`) no longer widen to `//...`; files that also feed a non-Bazel job (`.github/**`, `docs/registry/**`, `tests/e2e/**`, testdata) now also seed Bazel reverse deps because Bazel tests read them (`wfcachecheck`, `legacy-ci`, `testshards`, docscoverage, jest); `tools/bzl/**` Go sources, `BUILD.bazel` and the scoping budget files no longer force `//...`; a changed `BUILD.bazel` selects its package (rules have no edge to their BUILD file).
 
 Selection sizes (tests / buildable rules; `//...` = widened): 4 of 28 PRs still widen (#2003 and #2049 touch proto, #2005 the root BUILD.bazel, #2006 go.mod); the other 24 select 0 to 269 tests. Examples: web-only #2052 10/18, Go leaf #2045 9/11, #2044 3/4, #2046 24/54, widely used `github` package #2013 159/434, workflow-only #2043 3/4, #1999 (dependabot workflow) 0/0, #2032 (plans plus one tools/bzl list) 4/6. Before the fixes 14 of 28 widened to `//...`. No changed `*_test.go` or web test in the 28 PRs went unselected.
 
 Measured (PR runs, warm disk cache): before, job p50 22.8 min (`Build and test` 4.5-11.4 min plus advisory 9-27 min serial; on 12 recent PR runs delivery guards 190-300 s, MCP 63-334 s, affected race 460-1244 s on the PRs where it ran). Run on this change (a global-input diff, so it ran `//...`): `bazel` 12.1 min, `bazel-advisory` 16.1 min in parallel. Restoring the 13 GB (6.7 GB compressed) disk cache costs 130-320 s per job; shrinking it was not attempted because the hit-rate cost is unmeasured.
+
+### S4b: `bazel-coverage` is blocking (2026-12-15)
+
+`bazel-advisory` became `bazel-coverage`. The job and its steps no longer carry `continue-on-error: true`; the job uses the same lever as `bazel` (`continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}`), so a failed step turns the PR red. The check count is unchanged (`tools/ci/count-pr-checks.py`: 31 code PR, unchanged; docs-only reads 4 both before and after, the plan's 5 predates an earlier merged change). A step skipped because the selection does not touch it stays green. The `Coverage results` step only summarises; the failed step itself fails the job (later steps still run, `!cancelled()`).
+
+Source: every `bazel.yml` run created since 2026-12-14T19:00Z with a `bazel-advisory` job (36 jobs: 25 pull_request, 10 push, 1 workflow_dispatch; 9 cancelled by concurrency or superseded, 27 completed). Step results were read from the job logs' `advisory: gen=... race=...` line, not from the jobs API: the API reports a `continue-on-error` failure as `success`, so API-only counts show zero failures wrongly.
+
+| Step | Ran (of 27) | Failed | Duration p50 / max (min) | Decision |
+|---|---|---|---|---|
+| Generate code for the native tests | 27 | 0 | 1.1 / 2.9 | blocking |
+| Delivery guards | 26 | 0 | 4.0 / 5.4 | blocking |
+| Git oracle | 19 | 0 | 1.8 / 2.5 | blocking |
+| Race on affected targets (PR only) | 16 | 3 | 13.2 / 25.0 (11 runs that raced: p50 18.1) | blocking, scoped to `//server/...` and `//session/...` on PRs |
+| MCP integration | 26 | 0 | 6.7 / 9.6 | blocking |
+| Scanner tests | 16 | 0 | under 0.1 | blocking |
+| Release-shaped smoke | 26 | 0 | 6.2 / 8.9 | blocking |
+
+Race failures (all 2026-12-15, before the 8 consecutive passes that follow): run 49616818443 `//session/cmdtransport:cmdtransport_test` failed (a real test failure on that PR's branch); run 49636945052 `//server:server_test` hit the 300 s Bazel test timeout under `-race`; run 49622503251 raced 245 targets and hit the 25 min budget. Race therefore did not meet the zero-failure threshold as stated, so it is promoted only with a scope cut: on a PR it races only `go_test` targets under `//server/...` (including `server/mcp`; there is no top-level `mcp/` directory) and `//session/...`. The full `-race -short` suite keeps running on push to main in `build.yml`. Accepted coverage change: a PR touching only other packages (for example `github/`, `config/`, `pkg/`) is no longer raced before merge, only after. The `server_test` timeout under race is the remaining unquantified flake risk; if it recurs, set `BAZEL_ADVISORY=true` and fix it rather than re-excusing it.
+
+Job wall time, successful runs: PR n=16 p50 34.0, p95 50.1, max 51.0 min; all events n=27 p50 27.8, p95 50.1. `timeout-minutes` is 75 (p95 x 1.5, the plan default); the per-step budgets and `CI-BUDGET-EXCEEDED` wrappers are unchanged.
+
+Run ids. pull_request: 49682995331 49682986131 49682980348 49678653772 49678160981 49677464964 49677052090 49675901690 49671724479 49667144434 49663212410 49662302431 49658951427 49658071080 49636945052 49636910849 49632355234 49631459316 49622503251 49616818443 49515366000 49514576390 49471539760 49386477903 49367776406. push: 49684326876 49681394248 49640116121 49628891186 49592697562 49403055943 49386436096 49371737328 49371054773 49370981200. workflow_dispatch: 49622924038. Only the 27 successful jobs have step data; the rest were cancelled.
+
+Owner sign-off needed: race missed the plan's zero-failure threshold (3 of 16) and is promoted with the scope cut above instead of demoted to push-only. Rollback: `gh variable set BAZEL_ADVISORY --body true --repo tstapler/stapler-squad` (re-run the PR) makes the whole `bazel-coverage` job non-blocking along with `bazel`; for one step only, re-add `continue-on-error: true` to that step in `bazel.yml`.
 
 ### The advisory `e2e` job (`bazel-e2e.yml`)
 

@@ -98,3 +98,28 @@ func TestPathCause_should_NotPrintNilVerb_When_ErrorIsNotAPathError(t *testing.T
 	require.NotContains(t, pathCause(statErr).Error(), missing)
 	require.Equal(t, "boom", fmt.Sprintf("%v", pathCause(err)))
 }
+
+func TestStdioAuth_should_ChangeFingerprint_When_IdentityFileOrAgentSocketRotates(t *testing.T) {
+	t.Parallel()
+	_, keyA, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	_, keyB, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	fileA, fileB := writeKeyFile(t, keyA, 0o600, ""), writeKeyFile(t, keyB, 0o600, "")
+	sock := "/tmp/agent-one.sock"
+	f := newStdioFactory(BuiltinDeps{}, nil)
+	f.lookupEnv = func(k string) (string, bool) { return sock, k == "SSH_AUTH_SOCK" && sock != "" }
+
+	fp := func(file string) string {
+		a, err := f.authMethods(file)
+		require.NoError(t, err)
+		return a.fingerprint
+	}
+	base := fp(fileA)
+
+	assert.NotEmpty(t, base)
+	assert.Equal(t, base, fp(fileA), "same sources give a stable fingerprint")
+	assert.NotEqual(t, base, fp(fileB), "rotating identity_file must invalidate the pooled connection")
+	sock = "/tmp/agent-two.sock"
+	assert.NotEqual(t, base, fp(fileA), "rotating SSH_AUTH_SOCK must invalidate the pooled connection")
+}

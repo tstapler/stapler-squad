@@ -634,5 +634,8 @@ func (s *Service) Recover(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("move %s: %w", m.ID, err))
 		}
 	}
+	if err := s.recoverRevivals(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("settle revivals: %w", err))
+	}
 	return errors.Join(errs...)
 }

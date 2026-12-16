@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "movegit.go",
         "preflight.go",
+        "revive.go",
         "transport.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/session/movegit",
@@ -25,7 +26,10 @@ alias(
 
 go_test(
     name = "movegit_test",
-    srcs = ["movegit_test.go"],
+    srcs = [
+        "movegit_test.go",
+        "revive_test.go",
+    ],
     embed = [":movegit"],
     deps = [
         "//executor/safeexec",

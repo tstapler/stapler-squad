@@ -63,9 +63,13 @@ type Registry struct {
 	shutdown  chan struct{}  // closed by CloseAll so in-progress drains switch to the short deadline
 	closeCtx  context.Context
 	closeOnce sync.Once
+
+	forced    []*leasedTransport // transports cached at CloseAll, force-ended once the drains finish or ctx ends
+	forceOnce sync.Once
 }
 
 type cacheEntry struct {
+	kind        remotespec.RemoteKind
 	tr          *leasedTransport
 	fingerprint string
 }
@@ -189,6 +193,24 @@ func (r *Registry) Validate(rc *config.RemoteConfig) error {
 	return f.Validate(rc)
 }
 
+// Pinner is an optional Factory capability: Pin rewrites rc at save time so it names what will run
+// (the stdio kind resolves Command[0] to the vetted absolute path).
+type Pinner interface {
+	Pin(rc *config.RemoteConfig) error
+}
+
+// Pin runs rc's kind Factory.Pin when the kind has one, after Validate has accepted rc.
+func (r *Registry) Pin(rc *config.RemoteConfig) error {
+	f, _, err := r.factoryFor(KindOf(rc))
+	if err != nil {
+		return err
+	}
+	if p, ok := f.(Pinner); ok {
+		return p.Pin(rc)
+	}
+	return nil
+}
+
 // KindOf is the one place a remote's kind is read; the empty kind is ssh. An unknown stored kind
 // is returned as is so lookups fail with ErrUnknownKind instead of falling back to ssh.
 func KindOf(rc *config.RemoteConfig) remotespec.RemoteKind {
@@ -214,6 +236,9 @@ func (r *Registry) CheckEnabled(kind remotespec.RemoteKind) (remotespec.KindCapa
 func (r *Registry) factoryFor(kind remotespec.RemoteKind) (Factory, remotespec.KindCapabilities, error) {
 	caps, err := r.CheckEnabled(kind)
 	if err != nil {
+		if errors.Is(err, ErrKindDisabled) {
+			r.evictKind(kind)
+		}
 		return nil, caps, err
 	}
 	r.mu.Lock()
@@ -259,16 +284,16 @@ func (r *Registry) TransportForKind(kind remotespec.RemoteKind, rc *config.Remot
 		return nil, err
 	}
 	key := r.cacheKey(kind, rc, fp)
-	tr, err := r.buildOrCached(f, key, fp, rc)
+	tr, err := r.buildOrCached(kind, f, key, fp, rc)
 	if errors.Is(err, ErrEvictedDuringBuild) {
-		tr, err = r.buildOrCached(f, key, fp, rc)
+		tr, err = r.buildOrCached(kind, f, key, fp, rc)
 	}
 	return tr, err
 }
 
 // buildOrCached returns the cached transport for key or builds and caches one, tracking the build
 // in flight so Evict knows whether to invalidate it.
-func (r *Registry) buildOrCached(f Factory, key, fp string, rc *config.RemoteConfig) (Transport, error) {
+func (r *Registry) buildOrCached(kind remotespec.RemoteKind, f Factory, key, fp string, rc *config.RemoteConfig) (Transport, error) {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -307,10 +332,10 @@ func (r *Registry) buildOrCached(f Factory, key, fp string, rc *config.RemoteCon
 			_ = inner.Close() // lost the race to an identical build
 			return e.tr, nil
 		}
-		r.drainLocked(key, e, r.drainTimeout)
+		r.drainLocked(key, e, r.drainTimeout, false)
 		delete(r.cache, key)
 	}
-	e := &cacheEntry{tr: newLeasedTransport(inner), fingerprint: fp}
+	e := &cacheEntry{kind: kind, tr: newLeasedTransport(inner), fingerprint: fp}
 	r.cache[key] = e
 	r.mu.Unlock()
 	return e.tr, nil
@@ -366,13 +391,29 @@ func (r *Registry) Evict(name string) {
 	for _, key := range []string{name, draftKeyPrefix + name} {
 		if e, ok := r.cache[key]; ok {
 			delete(r.cache, key)
-			r.drainLocked(name, e, r.drainTimeout)
+			r.drainLocked(name, e, r.drainTimeout, false)
 		}
 	}
 }
 
+// evictKind drains every cached transport of kind with the short shutdown deadline. It is the
+// flag-off path: a cached transport of a disabled kind must not outlive the next lookup.
+func (r *Registry) evictKind(kind remotespec.RemoteKind) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for key, e := range r.cache {
+		if e.kind != kind {
+			continue
+		}
+		delete(r.cache, key)
+		r.drainLocked(key, e, r.closeTimeout, true)
+	}
+}
+
 // drainLocked starts the drain goroutine for e; r.mu is held so wg.Add cannot race CloseAll's Wait.
-func (r *Registry) drainLocked(name string, e *cacheEntry, timeout time.Duration) {
+// force also ends the transport's pooled connection once it is closed (the flag-off path, where no
+// replacement transport will share it).
+func (r *Registry) drainLocked(name string, e *cacheEntry, timeout time.Duration, force bool) {
 	idle := e.tr.lease.startDrain()
 	e.tr.Drain()
 	r.wg.Add(1)
@@ -381,6 +422,9 @@ func (r *Registry) drainLocked(name string, e *cacheEntry, timeout time.Duration
 		r.awaitIdle(name, e.tr, idle, timeout)
 		if err := e.tr.Close(); err != nil {
 			log.Warn("close drained remote transport", "remote", name, "err", err)
+		}
+		if force {
+			e.tr.Shutdown()
 		}
 	}()
 }
@@ -418,7 +462,8 @@ func (r *Registry) CloseAll(ctx context.Context) error {
 		r.closeCtx = ctx
 		r.closed = true
 		for name, e := range r.cache {
-			r.drainLocked(name, e, r.closeTimeout)
+			r.forced = append(r.forced, e.tr)
+			r.drainLocked(name, e, r.closeTimeout, false)
 			delete(r.cache, name)
 		}
 		r.mu.Unlock()
@@ -426,10 +471,21 @@ func (r *Registry) CloseAll(ctx context.Context) error {
 	})
 	done := make(chan struct{})
 	go func() { r.wg.Wait(); close(done) }()
+	var err error
 	select {
 	case <-done:
-		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		err = ctx.Err()
 	}
+	// A transport's Close leaves its pooled connection for a replacement to share; at shutdown
+	// there is none, so end what remains, which also kills a wrapper that ignored stdin EOF.
+	r.forceOnce.Do(func() {
+		r.mu.Lock()
+		forced := r.forced
+		r.mu.Unlock()
+		for _, tr := range forced {
+			tr.Shutdown()
+		}
+	})
+	return err
 }

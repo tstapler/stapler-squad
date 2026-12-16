@@ -8,6 +8,8 @@ go_library(
         "extract.go",
         "format.go",
         "hashing.go",
+        "nofollow_unix.go",
+        "nofollow_windows.go",
         "projection_from_data.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/session/movebundle",

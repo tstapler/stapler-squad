@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"syscall"
 )
 
 const (
@@ -63,6 +62,10 @@ func (l Layout) Place(worktree, id string, src io.Reader, opts PlaceOptions) (Pl
 		res.OrigPath = dest + origSuffix
 	}
 	if err := root.Link(tmpName, name); err != nil {
+		if res.OrigPath != "" {
+			// The stale file was set aside for this link; put it back so a failed place loses nothing.
+			_ = root.Rename(name+origSuffix, name)
+		}
 		return PlaceResult{}, fmt.Errorf("%w: %v", ErrDestExists, err)
 	}
 	return res, nil
@@ -94,7 +97,7 @@ func (l Layout) openProjectRoot(worktree string) (*os.Root, error) {
 func writeTemp(root *os.Root, base string, src io.Reader) (string, error) {
 	for i := 0; i < 8; i++ {
 		tmp := fmt.Sprintf(".%s.part%d", base, i)
-		f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, filePerm)
+		f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|noFollow, filePerm)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
@@ -182,17 +185,34 @@ func (l Layout) FinalizeOrig(worktree, id string) error {
 	return nil
 }
 
-// RestoreOrig puts the stale transcript back after a replace was rolled back.
+// RestoreOrig puts the stale transcript back after a replace was rolled back. It is idempotent:
+// when the .orig is gone and the transcript is in place it does nothing.
 func (l Layout) RestoreOrig(worktree, id string) error {
 	dest, err := l.TranscriptPath(worktree, id)
 	if err != nil {
 		return err
 	}
 	if _, err := os.Lstat(dest + origSuffix); err != nil {
+		if _, derr := os.Lstat(dest); derr == nil && errors.Is(err, os.ErrNotExist) {
+			return nil // already restored: the stale transcript is back in place
+		}
 		return fmt.Errorf("movetranscript: no .orig to restore: %w", err)
 	}
 	if err := os.Rename(dest+origSuffix, dest); err != nil {
 		return fmt.Errorf("movetranscript: restore .orig: %w", err)
+	}
+	return nil
+}
+
+// RemovePlaced deletes a transcript that Place created where none existed, when the move that
+// placed it is rolled back. A missing file is already removed.
+func (l Layout) RemovePlaced(worktree, id string) error {
+	dest, err := l.TranscriptPath(worktree, id)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(dest); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("movetranscript: remove placed transcript: %w", err)
 	}
 	return nil
 }

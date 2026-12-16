@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
 	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 )
@@ -184,4 +185,29 @@ func TestDeleteRemote_should_RefuseUnauthenticatedCaller_When_RemoteIsCommandBea
 	_, err := svc.DeleteRemote(anonymousCtx(t), connect.NewRequest(&sessionv1.DeleteRemoteRequest{Name: saved.Name}))
 
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
+}
+
+type pinningFactory struct{ stubFactory }
+
+func (pinningFactory) Pin(rc *config.RemoteConfig) error {
+	rc.Command = append([]string{"/resolved/" + rc.Command[0]}, rc.Command[1:]...)
+	return nil
+}
+
+func TestCreateRemote_should_SavePinnedCommand_When_FactoryPinsAtSave(t *testing.T) {
+	cfg := &config.Config{}
+	svc, _, _ := newTestRemoteService(t, cfg)
+	reg := remoteregistry.NewRegistry(remoteregistry.WithFlagEnabled(func(string) bool { return true }))
+	require.NoError(t, reg.Register(remotespec.KindStdio, &pinningFactory{}))
+	svc.registry = reg
+	saved := savedOfKind(remotespec.KindStdio)
+	saved.Command[0] = "wrap"
+
+	resp, err := svc.CreateRemote(authedCtx(t), connect.NewRequest(createRequestFor(saved, true)))
+
+	require.NoError(t, err)
+	assert.Equal(t, "/resolved/wrap", resp.Msg.Remote.Command[0])
+	stored, ok := cfg.RemoteByName(saved.Name + "-new")
+	require.True(t, ok)
+	assert.Equal(t, "/resolved/wrap", stored.Command[0], "the saved config names what will run")
 }
