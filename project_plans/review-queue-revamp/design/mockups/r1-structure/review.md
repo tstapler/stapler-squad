@@ -316,3 +316,24 @@ Regression harness (kept in the scratchpad, not the repo): 160+ scripted focus a
 
 - None. Esc discarding a typed answer reply stays as is (round 6 judged it acceptable).
 - Not verifiable here: screen reader output, forced-colors, safe-area insets, iOS keyboard.
+
+## Round 7 fixes
+
+Source: `review-round7.md` (0 BLOCKER, 0 MAJOR, 3 MINOR, 2 NIT). Mockups are regenerated from the same generator, so the page script stays byte-identical across the four files.
+
+| ID | Fix |
+|---|---|
+| m1 | Undo reveals a restored row that the lane or filter hides: it switches to All, and clears filters only if they still hide it, and the live message says which ("Switched to All, the Question lane hid it."). `cur` lands on the restored row. |
+| m2 | V3 desktop: the 960 px `matchMedia` handler moves focus to the current row's title when focus was inside the pane (or on body) as it closes. |
+| m3 | V2 mobile tray at 260 px and narrower: Prev and Next share the first row, the actions sit in the rows below, action padding 4 px so Deny, Approve and Skip fit on one row at 195 px. Next is no longer orphaned. |
+| n1 | Landscape target line: title truncates with an ellipsis, the "6 of 20 in All" count never clips. |
+| n2 | Accepted, not changed: 160 px is below any device viewport (about 250% zoom of a phone), and the strip and tray already stay inside the frame. |
+
+### Verification (round 7, scripted, scratchpad harnesses)
+
+- Fuzz: 4 files x 150 sequences x 30 steps = 18,000 steps, same seeds as round 7, plus a new `undo-hidden` invariant (a restored row is never hidden after Undo). Zero m1 or m2 violations (`undo-cur`, `undo-hidden`, `focus-body` all 0). Remaining flags are the two known harness artifacts, re-confirmed: `toast-undo-dead` (V2 mobile seeds 1035, 1131: 100 ms later the toast reads "Undo expired") and `act-wrong-row` (`?state=handled` auto-removes row 0).
+- Regression: skip, switch to Question lane, Undo in all four files restores the row, lane becomes All, live message says so; V3 desktop focus stays on the row title across 1280 to 900. Regression harness (`h6`) 164 of 164 pass, including the layout sweep.
+- axe 4.11: 80 configs (states, layers, 160/195/260/320 px, light and dark): zero violations.
+- Screenshots (scratchpad): `r7/sh7-narrow.png` (195, 260, 390, 160 px), `r7/sh7-landscape.png` (844x390).
+- Not verifiable here: screen reader output, forced-colors, safe-area insets, iOS keyboard.
+- `decision.md` still reads "Owner pick: PENDING".
