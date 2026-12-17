@@ -203,3 +203,23 @@ func TestBuildMovePackNegotiated_should_NegotiateFromALinkedWorktree_When_Source
 	assert.True(t, res.Negotiated, "fallback reason: %q", res.FallbackReason)
 	assert.Equal(t, mpRevListObjects(t, src, tip, base), mpPackSet(t, pack.Bytes()))
 }
+
+func TestBuildMovePackNegotiated_should_FallBack_When_TheNegotiatedPackIsTruncated(t *testing.T) {
+	t.Parallel()
+	skipIfStock(t)
+	src, base, _, tip := mpHistory(t)
+	truncating := func(ctx context.Context, d string, tp backend.CommitSHA, h []backend.CommitSHA, w io.Writer) (int64, error) {
+		var full bytes.Buffer
+		if _, err := negotiatePack(ctx, d, tp, h, &full); err != nil {
+			return 0, err
+		}
+		n, err := w.Write(full.Bytes()[:full.Len()-5])
+		return int64(n), err
+	}
+	var pack bytes.Buffer
+	res, err := buildMovePackNegotiated(context.Background(), src, tip, []backend.CommitSHA{base}, &pack, 1<<30, truncating)
+	require.NoError(t, err)
+	assert.False(t, res.Negotiated)
+	assert.Contains(t, res.FallbackReason, "trailer")
+	assert.Equal(t, mpRevListObjects(t, src, tip, base), mpPackSet(t, pack.Bytes()))
+}

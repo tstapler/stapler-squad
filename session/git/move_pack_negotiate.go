@@ -1,7 +1,9 @@
 package git
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha1"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -61,6 +63,9 @@ func negotiateToWriter(ctx context.Context, repoDir string, tip backend.CommitSH
 	if _, err := spool.ReadAt(hdr[:], 0); err != nil || string(hdr[:4]) != "PACK" {
 		return MovePackResult{}, errors.New("git: negotiation returned no packfile")
 	}
+	if err := verifyPackTrailer(spool, cw.n); err != nil {
+		return MovePackResult{}, err
+	}
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		return MovePackResult{}, err
 	}
@@ -68,6 +73,27 @@ func negotiateToWriter(ctx context.Context, repoDir string, tip backend.CommitSH
 		return MovePackResult{}, fmt.Errorf("git: copy negotiated pack: %w", err)
 	}
 	return MovePackResult{Objects: int(binary.BigEndian.Uint32(hdr[8:12])), Bytes: cw.n, Haves: countKnownHaves(repoDir, haves), Negotiated: true}, nil
+}
+
+// verifyPackTrailer checks the pack's closing SHA-1 over everything before it, so a stream cut
+// short is caught here and falls back instead of failing the move at landing.
+func verifyPackTrailer(f *os.File, size int64) error {
+	const trailer = sha1.Size
+	if size < 12+trailer {
+		return errors.New("git: negotiated pack is truncated")
+	}
+	h := sha1.New() // #nosec G401 -- git's own pack checksum, not a security boundary
+	if _, err := io.Copy(h, io.NewSectionReader(f, 0, size-trailer)); err != nil {
+		return fmt.Errorf("git: hash negotiated pack: %w", err)
+	}
+	want := make([]byte, trailer)
+	if _, err := f.ReadAt(want, size-trailer); err != nil {
+		return fmt.Errorf("git: read negotiated pack trailer: %w", err)
+	}
+	if !bytes.Equal(h.Sum(nil), want) {
+		return errors.New("git: negotiated pack trailer does not match its content")
+	}
+	return nil
 }
 
 func countKnownHaves(repoDir string, haves []backend.CommitSHA) int {

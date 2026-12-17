@@ -4,7 +4,6 @@ package git
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -73,11 +72,9 @@ func negotiatePack(ctx context.Context, repoDir string, tip backend.CommitSHA, h
 	n, copyErr := io.Copy(w, resp)
 	_ = resp.Close()
 	cancel()
-	if copyErr != nil {
-		return n, copyErr
-	}
-	if err := <-srvDone; err != nil && !errors.Is(err, context.Canceled) {
-		return n, fmt.Errorf("git: upload-pack server: %w", err)
-	}
-	return n, nil
+	// The pack is complete (or not) by what the client read; the server's exit status after that
+	// is not evidence either way, and the caller checks the pack's trailer. Wait only so the
+	// serving goroutine cannot outlive this call.
+	<-srvDone
+	return n, copyErr
 }
