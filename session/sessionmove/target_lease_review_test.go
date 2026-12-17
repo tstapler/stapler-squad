@@ -220,7 +220,7 @@ func TestSupersedeClaims_should_ListOnlyThisPeersAbortedMovesNewestFirstAndCappe
 		}
 		return id
 	}
-	var want []movespec.MoveID
+	want := make([]movespec.MoveID, 0, maxSupersedeClaims+2)
 	for range maxSupersedeClaims + 2 {
 		want = append(want, mk(testUUID, b.id, movespec.PhaseAborted))
 	}
@@ -258,7 +258,7 @@ func TestRetryAbortNotices_should_BeBoundedPerPass_NewestFirst(t *testing.T) {
 	ctx := context.Background()
 	rec := &orderPeer{PeerClient: a.svc.Peers}
 	a.svc.Peers = rec
-	var ids []movespec.MoveID
+	ids := make([]movespec.MoveID, 0, maxNoticesPerPass+3)
 	for range maxNoticesPerPass + 3 {
 		id := mintID(t, a)
 		require.NoError(t, a.store.CreateMove(ctx, movespec.MoveRecord{
@@ -343,7 +343,7 @@ func TestReconcile_should_AbandonAnAbortNotice_AfterRepeatedFailures(t *testing.
 	id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
 	require.Error(t, err)
 
-	var all []string
+	all := make([]string, 0, 1)
 	for range maxNoticeAttempts + 2 {
 		all = append(all, kinds(runReconciler(t, a))...)
 		clock.advance(noticeBackoffCap + time.Minute)
