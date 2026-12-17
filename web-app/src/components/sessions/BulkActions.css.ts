@@ -1,10 +1,13 @@
 import { style } from "@vanilla-extract/css";
-import { vars } from "@/styles/theme-contract.css";
+import { vars, zIndex } from "@/styles/theme-contract.css";
 
 export const container = style({
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
+  position: "sticky", // stays visible while the session list scrolls underneath
+  top: 0,
+  zIndex: zIndex.raised,
   flexWrap: "wrap", // the panel can be narrow while the viewport is wide, so the media query alone never triggers
   padding: "1rem 1.5rem",
   background: vars.color.cardBackground,
