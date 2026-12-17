@@ -172,7 +172,7 @@ server/services/julesrpc files=3 loc=1075 imports=10
 server/services/updatecheck files=1 loc=157 imports=5
 server/services/fileops files=14 loc=2813 imports=8
 server/services/pathcomplete files=1 loc=323 imports=4
-server/services/githubrpc files=5 loc=1546 imports=11
+server/services/githubrpc files=6 loc=1597 imports=12
 server/services/debuglogs files=3 loc=1217 imports=9
 server/services/windowfocus files=2 loc=241 imports=4
 server/services/diagnosesvc files=1 loc=378 imports=13
