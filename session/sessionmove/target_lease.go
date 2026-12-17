@@ -85,16 +85,24 @@ func (s *Service) inProgressError(stale movespec.MoveRecord, from movespec.HostI
 }
 
 // expireTargetMove aborts and cleans a target record whose lease lapsed without progress. It
-// re-reads the record first so a renewal that landed after the caller listed it wins.
+// re-reads the record, then aborts only if the deadline still reads as lapsed in the same
+// compare-and-set, so a renewal landing at any point in between wins.
 func (s *Service) expireTargetMove(ctx context.Context, listed movespec.MoveRecord) (bool, error) {
 	rec, err := s.Store.GetMove(ctx, listed.ID)
 	if err != nil {
 		return false, err
 	}
-	if rec.Terminal || !leaseExpirable(rec.TargetPhase()) || rec.DeadlineAt == nil || !s.now().After(*rec.DeadlineAt) {
+	now := s.now()
+	if rec.Terminal || !leaseExpirable(rec.TargetPhase()) || rec.DeadlineAt == nil || !now.After(*rec.DeadlineAt) {
 		return false, nil
 	}
-	if _, err := s.Abort(ctx, rec.PeerHostID, AbortRequest{MoveID: rec.ID}); err != nil {
+	if s.beforeExpireAbort != nil {
+		s.beforeExpireAbort()
+	}
+	if _, err := s.abortTarget(ctx, rec.PeerHostID, rec.ID, &now); err != nil {
+		if isCode(err, CodeWrongPhase) {
+			return false, nil // the record moved or was renewed under us
+		}
 		return false, err
 	}
 	return true, nil

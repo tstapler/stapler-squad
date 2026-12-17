@@ -115,6 +115,38 @@ func (m *Moves) AdvanceMove(ctx context.Context, id movespec.MoveID, from, to st
 	return out, err
 }
 
+// AdvanceMoveIfLapsed is AdvanceMove that also requires the move's deadline to have passed at
+// now, so a renewal that lands first wins. It returns movespec.ErrStalePhase when either
+// condition no longer holds.
+func (m *Moves) AdvanceMoveIfLapsed(ctx context.Context, id movespec.MoveID, from, to string, now time.Time) (movespec.MoveRecord, error) {
+	var out movespec.MoveRecord
+	err := m.withTx(ctx, func(tx *ent.Tx) error {
+		row, err := tx.SessionMove.Get(ctx, string(id))
+		if err != nil {
+			return notFound(err, "move "+string(id))
+		}
+		n, err := tx.SessionMove.Update().
+			Where(sessionmove.ID(string(id)), sessionmove.Phase(from), sessionmove.DeadlineAtLTE(now.UTC())).
+			SetPhase(to).
+			SetTerminal(movespec.IsTerminalPhase(movespec.MoveRole(row.Role), to)).
+			SetUpdatedAt(time.Now().UTC()).
+			Save(ctx)
+		if err != nil {
+			return fmt.Errorf("advance move %s: %w", id, err)
+		}
+		if n == 0 {
+			return fmt.Errorf("%w: %s is %s with an unlapsed deadline or another phase, want %s lapsed", movespec.ErrStalePhase, id, row.Phase, from)
+		}
+		updated, err := tx.SessionMove.Get(ctx, string(id))
+		if err != nil {
+			return notFound(err, "move "+string(id))
+		}
+		out = moveToRecord(updated)
+		return nil
+	})
+	return out, err
+}
+
 func advanceTx(ctx context.Context, tx *ent.Tx, id movespec.MoveID, from, to string) (movespec.MoveRecord, error) {
 	row, err := tx.SessionMove.Get(ctx, string(id))
 	if err != nil {

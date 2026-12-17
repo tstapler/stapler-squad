@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -21,6 +22,11 @@ const (
 	FindingTargetExpired = "target_move_expired"
 	// FindingAbortNoticed reports an abort notice that reached the target on a retry.
 	FindingAbortNoticed = "abort_notice_delivered"
+	// FindingAbortAbandoned reports an abort notice the reconciler gave up on (refused outright or out of attempts).
+	FindingAbortAbandoned = "abort_notice_abandoned"
+	// FindingImportedStalled reports an imported target record past its lease, once per process. It is
+	// never expired automatically; see docs/how-to/move-a-session-between-instances.md.
+	FindingImportedStalled = "target_import_stalled"
 )
 
 // RefCleanupWindow bounds how long after a move ends the reconciler keeps retrying its ref delete.
@@ -65,6 +71,10 @@ func (r Reconciler) Run(ctx context.Context) ([]Finding, error) {
 		busy[m.SessionUUID] = true
 		if m.Role == movespec.RoleTarget && leaseExpirable(m.TargetPhase()) {
 			out = append(out, r.checkLease(ctx, m, now)...)
+			continue
+		}
+		if m.Role == movespec.RoleTarget {
+			out = append(out, r.checkImportedStall(m, now)...)
 			continue
 		}
 		if m.DeadlineAt != nil && now.After(*m.DeadlineAt) {
@@ -116,38 +126,80 @@ func (r Reconciler) checkLease(ctx context.Context, m movespec.MoveRecord, now t
 	return nil
 }
 
+// checkImportedStall reports, once, an imported target record whose lease lapsed. Imported and
+// later records are never expired automatically: the source imports before it fences, and a
+// fenced source may be waiting to activate this copy, so only the source's rollback or an
+// operator (cancel-session-move) may end it.
+func (r Reconciler) checkImportedStall(m movespec.MoveRecord, now time.Time) []Finding {
+	if m.TargetPhase() != movespec.TargetImported || m.DeadlineAt == nil || !now.After(*m.DeadlineAt) || !r.Svc.notices.firstStall(m.ID) {
+		return nil
+	}
+	return []Finding{{Kind: FindingImportedStalled, Session: m.SessionUUID, MoveID: m.ID, Detail: "run cancel-session-move on this host if the source is gone"}}
+}
+
 // retryAbortNotices re-sends the abort notice of every recently aborted source move whose notice
-// never reached the target, for example because the tunnel died with the move.
+// never reached the target, for example because the tunnel died with the move. It goes newest
+// first, backs off per move, sends at most maxNoticesPerPass per pass (which also bounds the
+// burst on the first pass after an upgrade, when old aborted moves have no ledger step), skips a
+// peer after its first failure in a pass, and gives up on a move after maxNoticeAttempts.
 func (r Reconciler) retryAbortNotices(ctx context.Context) []Finding {
 	if r.Svc.Peers == nil {
 		return nil
 	}
-	ended, err := r.Svc.Store.ListTerminalMoves(ctx, movespec.RoleSource, r.Svc.now().Add(-RefCleanupWindow))
+	now := r.Svc.now()
+	ended, err := r.Svc.Store.ListTerminalMoves(ctx, movespec.RoleSource, now.Add(-RefCleanupWindow))
 	if err != nil {
 		return []Finding{{Kind: FindingFault, Detail: "list ended moves: " + err.Error()}}
 	}
+	sort.Slice(ended, func(i, j int) bool { return ended[i].UpdatedAt.After(ended[j].UpdatedAt) })
 	var out []Finding
-	unreachable := map[movespec.HostID]bool{} // one failed notice per peer per pass: the rest would stall behind it
+	unreachable := map[movespec.HostID]bool{}
+	budget := maxNoticesPerPass
 	for _, m := range ended {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || budget == 0 {
 			break
 		}
-		if m.SourcePhase() != movespec.PhaseAborted || unreachable[m.PeerHostID] {
+		if m.SourcePhase() != movespec.PhaseAborted || unreachable[m.PeerHostID] || !r.Svc.notices.due(m.ID, now) {
 			continue
 		}
-		if _, done, err := r.Svc.Store.GetStep(ctx, m.ID, stepAbortNotified); err != nil {
+		if settled, err := r.noticeSettled(ctx, m.ID); err != nil {
 			out = append(out, Finding{Kind: FindingFault, Session: m.SessionUUID, MoveID: m.ID, Detail: "read abort notice: " + err.Error()})
 			continue
-		} else if done {
+		} else if settled {
 			continue
 		}
-		if !r.Svc.noticeAbort(ctx, m) {
-			unreachable[m.PeerHostID] = true
-			continue
-		}
-		out = append(out, Finding{Kind: FindingAbortNoticed, Session: m.SessionUUID, MoveID: m.ID})
+		budget--
+		out = append(out, r.sendNotice(ctx, m, now, unreachable)...)
 	}
 	return out
+}
+
+func (r Reconciler) noticeSettled(ctx context.Context, id movespec.MoveID) (bool, error) {
+	for _, step := range []string{stepAbortNotified, stepAbortAbandoned} {
+		if _, done, err := r.Svc.Store.GetStep(ctx, id, step); err != nil || done {
+			return done, err
+		}
+	}
+	return false, nil
+}
+
+func (r Reconciler) sendNotice(ctx context.Context, m movespec.MoveRecord, now time.Time, unreachable map[movespec.HostID]bool) []Finding {
+	f := Finding{Session: m.SessionUUID, MoveID: m.ID}
+	switch r.Svc.noticeAbort(ctx, m) {
+	case noticeDelivered:
+		r.Svc.notices.forget(m.ID)
+		f.Kind = FindingAbortNoticed
+	case noticeAbandoned:
+		f.Kind, f.Detail = FindingAbortAbandoned, "the target refused the notice"
+	default:
+		unreachable[m.PeerHostID] = true
+		if r.Svc.notices.failed(m.ID, now) < maxNoticeAttempts {
+			return nil
+		}
+		r.Svc.recordNoticeOutcome(ctx, m.ID, noticeAbandoned)
+		f.Kind, f.Detail = FindingAbortAbandoned, "no answer after repeated attempts; the target's lease will expire the record"
+	}
+	return []Finding{f}
 }
 
 // retryRefCleanup deletes the remote ref of every recently ended source move whose cleanup did

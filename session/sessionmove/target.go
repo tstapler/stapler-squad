@@ -11,11 +11,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
 	"github.com/tstapler/stapler-squad/session/movebundle"
 )
+
+// msgUnknownMove is the signed answer for a move id the target has no record of; an abort
+// notice counts as delivered on this answer only, never on a flag-off "not found".
+const msgUnknownMove = "unknown move"
 
 // Ledger step names on the target.
 const (
@@ -35,12 +40,12 @@ func (s *Service) loadTargetMove(ctx context.Context, id movespec.MoveID, from m
 	rec, err := s.Store.GetMove(ctx, id)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return rec, newErr(http.StatusNotFound, CodeNotFound, "unknown move")
+			return rec, newErr(http.StatusNotFound, CodeNotFound, msgUnknownMove)
 		}
 		return rec, err
 	}
 	if rec.Role != movespec.RoleTarget || rec.PeerHostID != from {
-		return rec, newErr(http.StatusNotFound, CodeNotFound, "unknown move")
+		return rec, newErr(http.StatusNotFound, CodeNotFound, msgUnknownMove)
 	}
 	return rec, nil
 }
@@ -66,7 +71,10 @@ func (s *Service) Prepare(ctx context.Context, from movespec.HostID, req Prepare
 			if rec.Role != movespec.RoleTarget || rec.PeerHostID != from || rec.SessionUUID != req.SessionUUID {
 				return PrepareResponse{}, newErr(http.StatusConflict, CodeWrongPhase, "move id already in use")
 			}
-			s.renewLease(ctx, rec.ID)
+			if rec.Terminal {
+				return PrepareResponse{}, newErr(http.StatusForbidden, CodeAborted, "move %s already ended (%s); start a new move", rec.ID, rec.Phase)
+			}
+			s.renewLeaseFor(ctx, rec.ID, s.preUploadLease()) // a replay means the source is still in its pre-upload work
 			return PrepareResponse{MoveID: rec.ID, OK: true, ExpectedEpoch: rec.Epoch, Checks: []Check{{ID: "resumed", Status: CheckPass}}, Offers: s.offersFor(ctx, req)}, nil
 		}
 	}
@@ -95,7 +103,7 @@ func (s *Service) Prepare(ctx context.Context, from movespec.HostID, req Prepare
 // createTargetMove records the target side of a move with a lease. A stale record of an earlier
 // move of the session blocks it unless the source claims that move terminal.
 func (s *Service) createTargetMove(ctx context.Context, from movespec.HostID, req PrepareRequest) error {
-	deadline := s.now().Add(s.targetLease())
+	deadline := s.now().Add(s.preUploadLease())
 	rec := movespec.MoveRecord{
 		ID: req.MoveID, SessionUUID: req.SessionUUID, Role: movespec.RoleTarget, PeerHostID: from,
 		Phase: string(movespec.TargetPrepared), Epoch: req.EpochNext, IntentAt: s.now(), DeadlineAt: &deadline,
@@ -140,7 +148,14 @@ func (s *Service) UploadChunk(ctx context.Context, from movespec.HostID, id move
 		return 0, newErr(http.StatusBadRequest, CodeHashMismatch, "chunk hash differs from the signed hash")
 	}
 	s.renewLease(ctx, id)
+	if cur, err := s.Store.GetMove(ctx, id); err == nil && cur.Terminal {
+		return 0, newErr(http.StatusForbidden, CodeAborted, "move was aborted")
+	}
 	dir := s.stagingFor(id)
+	defer s.dropStagingIfEnded(ctx, id, dir) // every exit path: an abort may land at any point below
+	if s.beforeStageDir != nil {
+		s.beforeStageDir()
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
 	}
@@ -170,7 +185,6 @@ func (s *Service) UploadChunk(ctx context.Context, from movespec.HostID, id move
 		return size, err
 	}
 	if cur, err := s.Store.GetMove(ctx, id); err == nil && cur.Terminal {
-		_ = os.RemoveAll(dir) // an abort landed while the chunk was being written
 		return size, newErr(http.StatusForbidden, CodeAborted, "move was aborted")
 	}
 	if rec.TargetPhase() == movespec.TargetPrepared {
@@ -179,6 +193,14 @@ func (s *Service) UploadChunk(ctx context.Context, from movespec.HostID, id move
 		}
 	}
 	return size + int64(len(chunk)), nil
+}
+
+// dropStagingIfEnded removes dir once the move is terminal, so a chunk that raced an abort's
+// cleanup does not leave an empty staging directory behind.
+func (s *Service) dropStagingIfEnded(ctx context.Context, id movespec.MoveID, dir string) {
+	if cur, err := s.Store.GetMove(ctx, id); err == nil && cur.Terminal {
+		_ = os.RemoveAll(dir)
+	}
 }
 
 type importStored struct {
@@ -204,8 +226,8 @@ func (s *Service) Import(ctx context.Context, from movespec.HostID, req ImportRe
 		return ImportResponse{}, newErr(http.StatusConflict, CodeWrongPhase, "move is %s", rec.TargetPhase())
 	}
 	stopLease := s.keepLeaseAlive(ctx, rec.ID)
+	defer stopLease()
 	mode, err := s.importBundle(ctx, rec, req)
-	stopLease()
 	if err != nil {
 		s.discardImport(ctx, rec)
 		return ImportResponse{}, err
@@ -227,6 +249,7 @@ func (s *Service) Import(ctx context.Context, from movespec.HostID, req ImportRe
 		return ImportResponse{}, err
 	}
 	_ = os.RemoveAll(s.stagingFor(rec.ID))
+	s.renewLease(ctx, rec.ID) // the stalled-import finding counts from here
 	return ImportResponse{MoveID: rec.ID, Phase: movespec.TargetImported, TranscriptMode: mode}, nil
 }
 
@@ -444,6 +467,13 @@ func (s *Service) storedActivate(ctx context.Context, rec movespec.MoveRecord) (
 // Abort gives up a move that has not started. Only the caller that wins the phase CAS gets
 // the never-started attestation; a move that is activating or active refuses.
 func (s *Service) Abort(ctx context.Context, from movespec.HostID, req AbortRequest) (AbortResponse, error) {
+	return s.abortTarget(ctx, from, req.MoveID, nil)
+}
+
+// abortTarget is Abort; with lapsedAt set it aborts only a record whose deadline passed by then,
+// so the lease reaper never beats a renewal.
+func (s *Service) abortTarget(ctx context.Context, from movespec.HostID, id movespec.MoveID, lapsedAt *time.Time) (AbortResponse, error) {
+	req := AbortRequest{MoveID: id}
 	if !s.Enabled() {
 		return AbortResponse{}, newErr(http.StatusNotFound, CodeNotFound, "not found")
 	}
@@ -459,7 +489,7 @@ func (s *Service) Abort(ctx context.Context, from movespec.HostID, req AbortRequ
 	case movespec.TargetPrepared, movespec.TargetReceiving, movespec.TargetReceived, movespec.TargetImported:
 	}
 	hadRecord := rec.TargetPhase() == movespec.TargetImported
-	if _, err := s.advanceTarget(ctx, rec, movespec.TargetEventAbort); err != nil {
+	if _, err := s.advanceTargetIfLapsed(ctx, rec, movespec.TargetEventAbort, lapsedAt); err != nil {
 		if errors.Is(err, movespec.ErrStalePhase) {
 			return AbortResponse{}, newErr(http.StatusConflict, CodeWrongPhase, "move changed phase; retry")
 		}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
@@ -56,6 +57,13 @@ type Service struct {
 	// OnStepError, when set, is told every step failure that stops a move (source Drive) or
 	// fails a peer endpoint (target); the composition root logs it.
 	OnStepError func(StepFailure)
+	// beforeExpireAbort and beforeStageDir are test seams: they run between the expiry re-read
+	// and its abort, and right before a chunk's staging directory is made.
+	beforeExpireAbort func()
+	beforeStageDir    func()
+	// notices is the in-memory retry state of abort notices and stalled-import findings.
+	notices noticeLedger
+
 	// OnWarning, when set, is told every non-fatal degradation of a move (for example a session
 	// that will restart from the summary); the composition root logs it.
 	OnWarning func(MoveWarning)
@@ -120,21 +128,36 @@ func (s *Service) targetLease() time.Duration {
 	return DefaultTargetLease
 }
 
+// preUploadLease covers the source's quiesce, code staging and bundle build between Prepare and
+// the first chunk, during which the target hears nothing; it is twice the lease.
+func (s *Service) preUploadLease() time.Duration { return 2 * s.targetLease() }
+
 // renewLease pushes a live target record's deadline out by one lease. A failure is logged and
 // otherwise ignored: the transfer in hand matters more than the bookkeeping.
 func (s *Service) renewLease(ctx context.Context, id movespec.MoveID) {
-	if err := s.Store.ExtendDeadline(ctx, id, s.now().Add(s.targetLease())); err != nil {
+	s.renewLeaseFor(ctx, id, s.targetLease())
+}
+
+func (s *Service) renewLeaseFor(ctx context.Context, id movespec.MoveID, d time.Duration) {
+	if err := s.Store.ExtendDeadline(ctx, id, s.now().Add(d)); err != nil {
 		s.warn(id, "lease_renew_failed", err.Error())
 	}
 }
 
-// keepLeaseAlive renews the lease every third of its length until the returned stop is called,
-// so a long import is not mistaken for a stalled move.
+// minLeaseTick floors the heartbeat interval so a tiny TargetLease cannot panic the ticker.
+const minLeaseTick = time.Millisecond
+
+// keepLeaseAlive renews the lease every third of its length until stop is called, so a long
+// import is not mistaken for a stalled move. stop waits for the heartbeat to exit: no renewal
+// runs after it returns. Defer it, so a panic cannot leave the heartbeat renewing forever.
 func (s *Service) keepLeaseAlive(ctx context.Context, id movespec.MoveID) (stop func()) {
 	done := make(chan struct{})
+	exited := make(chan struct{})
 	ctx = context.WithoutCancel(ctx)
+	s.renewLease(ctx, id)
 	go func() {
-		t := time.NewTicker(s.targetLease() / 3)
+		defer close(exited)
+		t := time.NewTicker(max(s.targetLease()/3, minLeaseTick))
 		defer t.Stop()
 		for {
 			select {
@@ -145,7 +168,11 @@ func (s *Service) keepLeaseAlive(ctx context.Context, id movespec.MoveID) (stop 
 			}
 		}
 	}()
-	return func() { close(done) }
+	var once sync.Once
+	return func() {
+		once.Do(func() { close(done) })
+		<-exited
+	}
 }
 
 func (s *Service) limits() movebundle.Limits {
@@ -211,11 +238,22 @@ func (s *Service) advanceSource(ctx context.Context, rec movespec.MoveRecord, ev
 }
 
 func (s *Service) advanceTarget(ctx context.Context, rec movespec.MoveRecord, ev movespec.TargetEvent) (movespec.MoveRecord, error) {
+	return s.advanceTargetIfLapsed(ctx, rec, ev, nil)
+}
+
+// advanceTargetIfLapsed is advanceTarget that, when lapsedAt is set, also requires the record's
+// deadline to have passed at that time (see Store.AdvanceMoveIfLapsed).
+func (s *Service) advanceTargetIfLapsed(ctx context.Context, rec movespec.MoveRecord, ev movespec.TargetEvent, lapsedAt *time.Time) (movespec.MoveRecord, error) {
 	next, err := movespec.ApplyTarget(rec.TargetPhase(), ev)
 	if err != nil {
 		return rec, err
 	}
-	out, err := s.Store.AdvanceMove(ctx, rec.ID, rec.Phase, string(next))
+	var out movespec.MoveRecord
+	if lapsedAt != nil {
+		out, err = s.Store.AdvanceMoveIfLapsed(ctx, rec.ID, rec.Phase, string(next), *lapsedAt)
+	} else {
+		out, err = s.Store.AdvanceMove(ctx, rec.ID, rec.Phase, string(next))
+	}
 	s.observe("target", string(next), err)
 	return out, err
 }
@@ -223,4 +261,65 @@ func (s *Service) advanceTarget(ctx context.Context, rec movespec.MoveRecord, ev
 func isCode(err error, code string) bool {
 	var pe *Error
 	return errors.As(err, &pe) && pe.Code == code
+}
+
+// Retry bounds for abort notices (in memory: a restart resets the backoff, never the ledger).
+const (
+	maxNoticeAttempts = 8
+	noticeBackoffBase = time.Minute
+	noticeBackoffCap  = time.Hour
+	maxNoticesPerPass = 20
+)
+
+type noticeTry struct {
+	attempts int
+	next     time.Time
+}
+
+// noticeLedger holds per-move retry state for undelivered abort notices and the set of moves
+// already reported as stalled.
+type noticeLedger struct {
+	mu      sync.Mutex
+	tries   map[movespec.MoveID]noticeTry
+	stalled map[movespec.MoveID]bool
+}
+
+func (l *noticeLedger) due(id movespec.MoveID, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !now.Before(l.tries[id].next)
+}
+
+// failed records one failed attempt, schedules the next with exponential backoff and returns the count.
+func (l *noticeLedger) failed(id movespec.MoveID, now time.Time) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.tries == nil {
+		l.tries = map[movespec.MoveID]noticeTry{}
+	}
+	t := l.tries[id]
+	t.attempts++
+	t.next = now.Add(min(noticeBackoffBase<<min(t.attempts-1, 10), noticeBackoffCap))
+	l.tries[id] = t
+	return t.attempts
+}
+
+func (l *noticeLedger) forget(id movespec.MoveID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.tries, id)
+}
+
+// firstStall reports true once per move per process.
+func (l *noticeLedger) firstStall(id movespec.MoveID) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stalled[id] {
+		return false
+	}
+	if l.stalled == nil {
+		l.stalled = map[movespec.MoveID]bool{}
+	}
+	l.stalled[id] = true
+	return true
 }

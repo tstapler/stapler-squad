@@ -99,6 +99,11 @@ func (h *SessionHealthChecker) logMoveSkip(title, uuid string) {
 		if h.moveSkipLogged == nil {
 			h.moveSkipLogged = map[string]time.Time{}
 		}
+		for id, at := range h.moveSkipLogged { // drop sessions whose move ended: bounded by the live moves
+			if now.Sub(at) >= moveSkipLogInterval {
+				delete(h.moveSkipLogged, id)
+			}
+		}
 		h.moveSkipLogged[uuid] = now
 	}
 	h.moveSkipLoggedMu.Unlock()

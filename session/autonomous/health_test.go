@@ -817,3 +817,21 @@ func TestHealthChecker_should_NotLogMoveSkip_When_NoMoveHoldsTheSession(t *testi
 	inst := instance.NewWithData(fields.Data{Title: "no-move-log", UUID: "u-no-move-log", Status: domain.Active})
 	checker.checkSingleSession(inst, nil)
 }
+
+func TestHealthChecker_should_PruneMoveSkipEntries_When_TheirIntervalPassed(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	checker := NewSessionHealthChecker(nil, WithMoveGuard(func(string) bool { return true }))
+	checker.clock = func() time.Time { return now }
+	checker.emitMoveSkip = func(string, string) {}
+	old := instance.NewWithData(fields.Data{Title: "prune-old", UUID: "u-prune-old", Status: domain.Active})
+	fresh := instance.NewWithData(fields.Data{Title: "prune-new", UUID: "u-prune-new", Status: domain.Active})
+	checker.checkSingleSession(old, nil)
+
+	now = now.Add(moveSkipLogInterval)
+	checker.checkSingleSession(fresh, nil)
+
+	if _, kept := checker.moveSkipLogged["u-prune-old"]; kept {
+		t.Errorf("entry for a session whose move ended was kept: %v", checker.moveSkipLogged)
+	}
+}

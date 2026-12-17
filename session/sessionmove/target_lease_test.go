@@ -66,6 +66,9 @@ func (p *tunnelPeer) Abort(ctx context.Context, to movespec.HostID, req AbortReq
 	return p.PeerClient.Abort(ctx, to, req)
 }
 
+// initialLease is the deadline a fresh Prepare gets: it covers the source's pre-upload work.
+const initialLease = 2 * DefaultTargetLease
+
 func leaseHost(t *testing.T) (a, b *host, clock *fakeClock) {
 	t.Helper()
 	a, b = movePair(t, nil)
@@ -102,7 +105,7 @@ func TestPrepare_should_GiveTheTargetRecordALease(t *testing.T) {
 	id := prepareOn(t, a, b, 1)
 	rec := mustMove(t, b, id)
 	require.NotNil(t, rec.DeadlineAt)
-	assert.Equal(t, clock.now().Add(DefaultTargetLease), *rec.DeadlineAt)
+	assert.Equal(t, clock.now().Add(initialLease), *rec.DeadlineAt)
 }
 
 func TestReconcile_should_AbortAndCleanTargetMove_When_LeaseLapsedWithoutProgress(t *testing.T) {
@@ -112,7 +115,7 @@ func TestReconcile_should_AbortAndCleanTargetMove_When_LeaseLapsedWithoutProgres
 	require.NoError(t, os.MkdirAll(b.svc.stagingFor(id), 0o700))
 
 	assert.Empty(t, runReconciler(t, b), "a live lease is left alone")
-	clock.advance(DefaultTargetLease + time.Second)
+	clock.advance(initialLease + time.Second)
 	fs := runReconciler(t, b)
 
 	require.Equal(t, []string{FindingTargetExpired}, kinds(fs))
@@ -210,7 +213,7 @@ func TestPrepare_should_RefuseToSupersede_When_TheClaimDoesNotMatchTheLiveMove(t
 		require.ErrorAs(t, err, &pe, name)
 		assert.Equal(t, CodeWrongPhase, pe.Code, name)
 		assert.Contains(t, pe.Msg, string(stale), name+": the error names the blocking move")
-		assert.Contains(t, pe.Msg, clock.now().Add(DefaultTargetLease).Format(time.RFC3339), name+": and when its lease expires")
+		assert.Contains(t, pe.Msg, clock.now().Add(initialLease).Format(time.RFC3339), name+": and when its lease expires")
 		assert.Equal(t, string(movespec.TargetPrepared), mustMove(t, b, stale).Phase, name+": the live move is untouched")
 	}
 }
@@ -266,6 +269,8 @@ func TestReconcile_should_ResendAnUndeliveredAbortNoticeOnce(t *testing.T) {
 	a, b := movePair(t, []byte("conversation"))
 	tp := &tunnelPeer{PeerClient: a.svc.Peers}
 	a.svc.Peers = tp
+	clock := newFakeClock()
+	a.svc.Now = clock.now
 	tp.down.Store(true)
 	first, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
 	require.Error(t, err)
@@ -273,6 +278,8 @@ func TestReconcile_should_ResendAnUndeliveredAbortNoticeOnce(t *testing.T) {
 	assert.Equal(t, string(movespec.TargetPrepared), mustMove(t, b, first).Phase)
 
 	tp.down.Store(false)
+	assert.Empty(t, kinds(runReconciler(t, a)), "a failed notice backs off before the next attempt")
+	clock.advance(noticeBackoffBase)
 	assert.Contains(t, kinds(runReconciler(t, a)), FindingAbortNoticed)
 	assert.Equal(t, string(movespec.TargetAborted), mustMove(t, b, first).Phase)
 	sent := tp.aborts.Load()
@@ -305,7 +312,7 @@ func TestPrepare_should_RenewTheLease_When_TheSourceResumesTheSameMove(t *testin
 	_, err = b.svc.Prepare(context.Background(), a.id, req)
 	require.NoError(t, err)
 
-	assert.Equal(t, clock.now().Add(DefaultTargetLease), *mustMove(t, b, id).DeadlineAt)
+	assert.Equal(t, clock.now().Add(initialLease), *mustMove(t, b, id).DeadlineAt)
 }
 
 func TestExpireTargetMove_should_LeaveARecordAlone_When_ItWasRenewedAfterTheListing(t *testing.T) {
@@ -372,3 +379,12 @@ func TestReconcile_should_KeepRetryingAbortNotice_When_TheTargetAnswersWithAServ
 	require.NoError(t, err)
 	assert.False(t, delivered, "so it stays queued for the next pass")
 }
+
+func sha256sum(data string) string {
+	sum := sha256.Sum256([]byte(data))
+	return hex.EncodeToString(sum[:])
+}
+
+func stringsReader(s string) io.Reader { return strings.NewReader(s) }
+
+func prepareOnNew(t *testing.T, a, b *host) movespec.MoveID { return prepareOn(t, a, b, 1) }
