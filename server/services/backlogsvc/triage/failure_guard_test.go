@@ -103,7 +103,12 @@ func TestTripTriageCircuit_OpensStuckRowAndNotifiesAtTripTime(t *testing.T) {
 	_, ok, err := storage.OpenStuckState(t.Context(), item.ID, domain.StuckReasonOrphanedTriage)
 	require.NoError(t, err)
 	assert.True(t, ok, "orphaned_triage row opened immediately")
-	n := <-ch
+	var n *events.Event
+	select {
+	case n = <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no trip notification published")
+	}
 	assert.Equal(t, int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR), n.NotificationType)
 	assert.Contains(t, n.NotificationMessage, "my item")
 	assert.Contains(t, n.NotificationMessage, "could not be parsed")

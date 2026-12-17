@@ -113,20 +113,20 @@ func (g *dequeueSpawnGuard) held(itemID string) bool {
 }
 
 func (g *dequeueSpawnGuard) hold(itemID string, d time.Duration) {
+	g.holdFor(itemID, d)
+}
+
+// holdFor is hold that also returns the expiry it set, in one critical section so a
+// concurrent writer cannot change it before releaseIfUnchanged compares.
+func (g *dequeueSpawnGuard) holdFor(itemID string, d time.Duration) time.Time {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.holds == nil {
 		g.holds = map[string]time.Time{}
 	}
-	g.holds[itemID] = g.clock().Add(d)
-}
-
-// holdFor is hold that also returns the expiry it set.
-func (g *dequeueSpawnGuard) holdFor(itemID string, d time.Duration) time.Time {
-	g.hold(itemID, d)
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.holds[itemID]
+	until := g.clock().Add(d)
+	g.holds[itemID] = until
+	return until
 }
 
 // releaseIfUnchanged drops itemID's hold only if it still expires at until, so a hold set
