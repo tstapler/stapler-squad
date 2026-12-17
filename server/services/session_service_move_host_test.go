@@ -183,7 +183,7 @@ func TestMoveHost_TargetPaths_should_UseTheRepoThatOwnsTheHeldCopy_When_OtherClo
 	crowded := filepath.Join(root, "crowded")
 	require.NoError(t, os.Mkdir(crowded, 0o750))
 	moveGit(t, crowded, "init", "-q", "-b", "main")
-	var crowd []*instance.Instance
+	crowd := make([]*instance.Instance, 0, 3)
 	for _, id := range []string{"c1", "c2", "c3"} {
 		crowd = append(crowd, instance.NewWithData(fields.Data{Title: id, UUID: "uuid-" + id, Path: crowded, Status: domain.Paused, GitHubOwner: "acme", GitHubRepo: "widgets"}))
 	}
