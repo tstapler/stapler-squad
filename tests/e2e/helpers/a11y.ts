@@ -175,5 +175,10 @@ export async function touchTargetProblems(...targets: import("@playwright/test")
 
 /** Asserts the mobile precondition shared by every *-mobile spec: coarse pointer, touch points and a mobile UA. */
 export async function mobilePreconditionFacts(page: Page): Promise<{ coarse: boolean; touchPoints: number; ua: string }> {
-  return page.evaluate(() => ({ coarse: matchMedia("(pointer: coarse)").matches, touchPoints: navigator.maxTouchPoints, ua: navigator.userAgent }));
+  // Playwright's WebKit reports maxTouchPoints 0 even with hasTouch (ontouchstart is present), so count either signal.
+  return page.evaluate(() => ({
+    coarse: matchMedia("(pointer: coarse)").matches,
+    touchPoints: Math.max(navigator.maxTouchPoints, "ontouchstart" in window ? 1 : 0),
+    ua: navigator.userAgent,
+  }));
 }
