@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -24,7 +25,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/testutil"
-	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
 // newTestHandler creates an ApprovalHandler wired with real in-memory dependencies
@@ -639,42 +639,45 @@ func (s *spyStamper) GetByID(id string) (*notifications.NotificationRecord, bool
 // clients can remove the toast immediately.
 func TestHandlePermissionRequest_TimeoutPublishesApprovalResponseEvent(t *testing.T) {
 	t.Parallel()
-	store := approvalkit.NewApprovalStore("")
-	bus := events.NewEventBus(10)
-	h := NewApprovalHandler(store, nil, bus)
-	h.timeout = 10 * time.Millisecond
+	// Fake clock: real 500ms ceilings on handler goroutines flaked under CPU load.
+	synctest.Test(t, func(t *testing.T) {
+		store := approvalkit.NewApprovalStore("")
+		bus := events.NewEventBus(10)
+		h := NewApprovalHandler(store, nil, bus)
+		h.timeout = 10 * time.Millisecond
 
-	ch, _ := bus.Subscribe(t.Context())
+		ch, _ := bus.Subscribe(t.Context())
 
-	go func() {
-		payload := map[string]interface{}{
-			"tool_name":  "Bash",
-			"tool_input": map[string]interface{}{},
-			"cwd":        "/tmp",
-		}
-		body, _ := json.Marshal(payload)
-		req := httptest.NewRequest(http.MethodPost, "/api/hooks/permission-request", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-CS-Session-ID", "test-session")
-		rr := httptest.NewRecorder()
-		h.HandlePermissionRequest(rr, req)
-	}()
-
-	// Drain notification events and wait for the approval response event
-	deadline := time.After(500 * time.Millisecond)
-	for {
-		select {
-		case event := <-ch:
-			if event.Type == pkgevents.EventApprovalResponse {
-				assert.Equal(t, "test-session", event.SessionID)
-				assert.False(t, event.Approved)
-				assert.NotEmpty(t, event.Context) // approval ID
-				return
+		go func() {
+			payload := map[string]interface{}{
+				"tool_name":  "Bash",
+				"tool_input": map[string]interface{}{},
+				"cwd":        "/tmp",
 			}
-		case <-deadline:
-			t.Fatal("expected EventApprovalResponse within 500ms after 10ms timeout")
+			body, _ := json.Marshal(payload)
+			req := httptest.NewRequest(http.MethodPost, "/api/hooks/permission-request", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-CS-Session-ID", "test-session")
+			rr := httptest.NewRecorder()
+			h.HandlePermissionRequest(rr, req)
+		}()
+
+		// Drain notification events and wait for the approval response event
+		deadline := time.After(500 * time.Millisecond)
+		for {
+			select {
+			case event := <-ch:
+				if event.Type == pkgevents.EventApprovalResponse {
+					assert.Equal(t, "test-session", event.SessionID)
+					assert.False(t, event.Approved)
+					assert.NotEmpty(t, event.Context) // approval ID
+					return
+				}
+			case <-deadline:
+				t.Fatal("expected EventApprovalResponse within 500ms after 10ms timeout")
+			}
 		}
-	}
+	})
 }
 
 // TestHandlePermissionRequest_PiSource_TimeoutDeniesExplicitly covers
@@ -738,49 +741,51 @@ func TestHandlePermissionRequest_ClaudeSource_TimeoutStaysEmptyBody(t *testing.T
 // that when a client disconnects, an EventApprovalResponse is broadcast to other clients.
 func TestHandlePermissionRequest_ContextCancelPublishesApprovalResponseEvent(t *testing.T) {
 	t.Parallel()
-	store := approvalkit.NewApprovalStore("")
-	bus := events.NewEventBus(10)
-	h := NewApprovalHandler(store, nil, bus)
-	h.timeout = 30 * time.Second // long timeout so cancel fires first
+	// Fake clock: real 500ms ceilings on handler goroutines flaked under CPU load.
+	synctest.Test(t, func(t *testing.T) {
+		store := approvalkit.NewApprovalStore("")
+		bus := events.NewEventBus(10)
+		h := NewApprovalHandler(store, nil, bus)
+		h.timeout = 30 * time.Second // long timeout so cancel fires first
 
-	ch, _ := bus.Subscribe(t.Context())
+		ch, _ := bus.Subscribe(t.Context())
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		payload := map[string]interface{}{
-			"tool_name":  "Bash",
-			"tool_input": map[string]interface{}{},
-			"cwd":        "/tmp",
-		}
-		body, _ := json.Marshal(payload)
-		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/hooks/permission-request", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-CS-Session-ID", "cancel-session")
-		rr := httptest.NewRecorder()
-		h.HandlePermissionRequest(rr, req)
-	}()
-
-	// Wait for approval to appear, then cancel
-	wait.RequireEventually(t, func() bool {
-		return len(store.ListAll()) > 0
-	}, 500*time.Millisecond, 5*time.Millisecond)
-
-	cancel()
-
-	// Drain notification events and wait for the approval response event
-	deadline := time.After(500 * time.Millisecond)
-	for {
-		select {
-		case event := <-ch:
-			if event.Type == pkgevents.EventApprovalResponse {
-				assert.Equal(t, "cancel-session", event.SessionID)
-				assert.False(t, event.Approved)
-				return
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			payload := map[string]interface{}{
+				"tool_name":  "Bash",
+				"tool_input": map[string]interface{}{},
+				"cwd":        "/tmp",
 			}
-		case <-deadline:
-			t.Fatal("expected EventApprovalResponse within 500ms after context cancel")
+			body, _ := json.Marshal(payload)
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/hooks/permission-request", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-CS-Session-ID", "cancel-session")
+			rr := httptest.NewRecorder()
+			h.HandlePermissionRequest(rr, req)
+		}()
+
+		// Wait for approval to appear, then cancel
+		synctest.Wait() // the handler has registered its approval and is parked on its select
+		require.NotEmpty(t, store.ListAll())
+
+		cancel()
+
+		// Drain notification events and wait for the approval response event
+		deadline := time.After(500 * time.Millisecond)
+		for {
+			select {
+			case event := <-ch:
+				if event.Type == pkgevents.EventApprovalResponse {
+					assert.Equal(t, "cancel-session", event.SessionID)
+					assert.False(t, event.Approved)
+					return
+				}
+			case <-deadline:
+				t.Fatal("expected EventApprovalResponse within 500ms after context cancel")
+			}
 		}
-	}
+	})
 }
 
 // TestHandlePermissionRequest_TimeoutMarksRead verifies that MarkRead is called on
@@ -852,91 +857,95 @@ func TestHandlePermissionRequest_TimeoutDoesNotPublishWhenSessionUnknown(t *test
 // when a client disconnects (context cancel).
 func TestHandlePermissionRequest_ContextCancelMarksRead(t *testing.T) {
 	t.Parallel()
-	store := approvalkit.NewApprovalStore("")
-	bus := events.NewEventBus(10)
-	spy := &spyStamper{}
-	h := NewApprovalHandler(store, nil, bus)
-	h.timeout = 30 * time.Second
-	h.SetNotificationStamper(spy)
+	// Fake clock: real 500ms ceilings on handler goroutines flaked under CPU load.
+	synctest.Test(t, func(t *testing.T) {
+		store := approvalkit.NewApprovalStore("")
+		bus := events.NewEventBus(10)
+		spy := &spyStamper{}
+		h := NewApprovalHandler(store, nil, bus)
+		h.timeout = 30 * time.Second
+		h.SetNotificationStamper(spy)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		payload := map[string]interface{}{
-			"tool_name":  "Bash",
-			"tool_input": map[string]interface{}{},
-			"cwd":        "/tmp",
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			payload := map[string]interface{}{
+				"tool_name":  "Bash",
+				"tool_input": map[string]interface{}{},
+				"cwd":        "/tmp",
+			}
+			body, _ := json.Marshal(payload)
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/hooks/permission-request", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-CS-Session-ID", "cancel-mark-session")
+			rr := httptest.NewRecorder()
+			h.HandlePermissionRequest(rr, req)
+		}()
+
+		synctest.Wait() // the handler has registered its approval and is parked on its select
+		require.NotEmpty(t, store.ListAll())
+
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("handler did not return after context cancel")
 		}
-		body, _ := json.Marshal(payload)
-		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/hooks/permission-request", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-CS-Session-ID", "cancel-mark-session")
-		rr := httptest.NewRecorder()
-		h.HandlePermissionRequest(rr, req)
-	}()
 
-	wait.RequireEventually(t, func() bool {
-		return len(store.ListAll()) > 0
-	}, 500*time.Millisecond, 5*time.Millisecond)
-
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("handler did not return after context cancel")
-	}
-
-	require.NotEmpty(t, spy.markReadCalls, "MarkRead should have been called on context cancel")
+		require.NotEmpty(t, spy.markReadCalls, "MarkRead should have been called on context cancel")
+	})
 }
 
 // TestHandlePermissionRequest_ContextCancelStampsMetadata verifies that
 // SetMetadata is called with approval_decision=canceled on context cancel.
 func TestHandlePermissionRequest_ContextCancelStampsMetadata(t *testing.T) {
 	t.Parallel()
-	store := approvalkit.NewApprovalStore("")
-	bus := events.NewEventBus(10)
-	spy := &spyStamper{}
-	h := NewApprovalHandler(store, nil, bus)
-	h.timeout = 30 * time.Second
-	h.SetNotificationStamper(spy)
+	// Fake clock: real 500ms ceilings on handler goroutines flaked under CPU load.
+	synctest.Test(t, func(t *testing.T) {
+		store := approvalkit.NewApprovalStore("")
+		bus := events.NewEventBus(10)
+		spy := &spyStamper{}
+		h := NewApprovalHandler(store, nil, bus)
+		h.timeout = 30 * time.Second
+		h.SetNotificationStamper(spy)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		payload := map[string]interface{}{
-			"tool_name":  "Bash",
-			"tool_input": map[string]interface{}{},
-			"cwd":        "/tmp",
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			payload := map[string]interface{}{
+				"tool_name":  "Bash",
+				"tool_input": map[string]interface{}{},
+				"cwd":        "/tmp",
+			}
+			body, _ := json.Marshal(payload)
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/hooks/permission-request", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-CS-Session-ID", "cancel-stamp-session")
+			rr := httptest.NewRecorder()
+			h.HandlePermissionRequest(rr, req)
+		}()
+
+		synctest.Wait() // the handler has registered its approval and is parked on its select
+		require.NotEmpty(t, store.ListAll())
+
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("handler did not return after context cancel")
 		}
-		body, _ := json.Marshal(payload)
-		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/hooks/permission-request", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-CS-Session-ID", "cancel-stamp-session")
-		rr := httptest.NewRecorder()
-		h.HandlePermissionRequest(rr, req)
-	}()
 
-	wait.RequireEventually(t, func() bool {
-		return len(store.ListAll()) > 0
-	}, 500*time.Millisecond, 5*time.Millisecond)
-
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("handler did not return after context cancel")
-	}
-
-	found := false
-	for _, call := range spy.setMetadataCalls {
-		if call.key == "approval_decision" && call.val == "canceled" {
-			found = true
-			break
+		found := false
+		for _, call := range spy.setMetadataCalls {
+			if call.key == "approval_decision" && call.val == "canceled" {
+				found = true
+				break
+			}
 		}
-	}
-	assert.True(t, found, "expected SetMetadata called with approval_decision=canceled")
+		assert.True(t, found, "expected SetMetadata called with approval_decision=canceled")
+	})
 }
 
 // TestHandlePermissionRequest_NotificationUsesUUID verifies end-to-end that

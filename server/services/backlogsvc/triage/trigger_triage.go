@@ -662,6 +662,15 @@ func (h *TriageHandlers) TriggerTriage(
 			return
 		}
 
+		if isMidTaskStatus(raw) {
+			var contCost float64
+			raw, contCost = h.continueTriageAfterStatus(triageCaller, itemID, triagePrompt, triageResolvedModel, triageWorkDir, raw)
+			if contCost > 0 {
+				triageCostUSD += contCost
+				_ = h.storage.UpdateItemSessionCost(cleanupCtx, isID, triageCostUSD, triageCostPriced)
+			}
+		}
+
 		result, parseErr := pipeline.ParseHeadlessTriageResult(raw)
 		if parseErr != nil {
 			capturePath := h.captureHeadlessFailure(triageSessionUUID, raw)

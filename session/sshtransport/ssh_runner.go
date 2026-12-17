@@ -263,7 +263,7 @@ func DialFresh(ctx context.Context, target SSHTarget, config ssh.ClientConfig) (
 	dialCtx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 
-	client, err := dialSSHContext(dialCtx, target.Addr, &cfg)
+	client, err := dialSSHContext(dialCtx, target, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("ssh: dial %s (%s): %w", target.Name, target.Addr, err)
 	}

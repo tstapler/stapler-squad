@@ -113,7 +113,7 @@ func TestCreateDeps_ShouldReadTheServiceFieldsAtCallTime_When_SettersRunLater(t 
 
 	assert.Same(t, svc.AutonomousSvc, deps.Autonomy())
 	assert.NotNil(t, deps.DriverClient())
-	assert.Same(t, svc.sshClientPool(), deps.SSHClientPool())
+	assert.Same(t, svc.RemoteRegistry(), deps.Remotes())
 	assert.Equal(t, svc.gitBackendOrDefault(), deps.GitBackend())
 	assert.Equal(t, sessioncreate.DefaultResolutionTimeout, deps.ResolutionTimeout())
 	svc.creationResolutionTimeout = time.Second
@@ -135,7 +135,7 @@ func TestCreateDeps_ShouldCallTheNamedServiceMethods(t *testing.T) {
 	deps := svc.createDeps()
 	for method, fn := range map[string]any{
 		"GetStorage":              deps.ConcreteStorage,
-		"sshClientPool":           deps.SSHClientPool,
+		"RemoteRegistry":          deps.Remotes,
 		"gitBackendOrDefault":     deps.GitBackend,
 		"resolveMCPServerURL":     deps.MCPServerURL,
 		"workflowNames":           deps.WorkflowNames,

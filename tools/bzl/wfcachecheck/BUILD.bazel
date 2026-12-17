@@ -18,7 +18,7 @@ go_binary(
 go_test(
     name = "wfcachecheck_test",
     srcs = ["main_test.go"],
-    data = glob(["testdata/**"]),  # keep
+    data = glob(["testdata/**"]) + ["//.github:workflows"],  # keep
     embed = [":wfcachecheck_lib"],
 )
 

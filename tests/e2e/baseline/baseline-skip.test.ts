@@ -1,5 +1,5 @@
 import * as fs from "fs";
-import { countListed, failRows, grepInvertFor, summaryFor, BaselineRow } from "../scripts/baseline-skip";
+import { SERIAL_SPECS, countListed, failRows, grepInvertFor, summaryFor, BaselineRow } from "../scripts/baseline-skip";
 
 const rows: BaselineRow[] = [
   { spec: "a.spec.ts", project: "chromium", title: "Suite > does (x) [y]", class: "fail" },
@@ -12,6 +12,19 @@ const rows: BaselineRow[] = [
 const hit = (re: string, s: string) => new RegExp(re, "i").test(s);
 
 describe("baseline-skip", () => {
+  test("BS0: a skipped follower of a failing test in a serial spec is skipped too", () => {
+    SERIAL_SPECS.has("s.spec.ts") || (SERIAL_SPECS as Set<string>).add("s.spec.ts");
+    const r: BaselineRow[] = [
+      { spec: "s.spec.ts", project: "chromium", title: "first", class: "fail" },
+      { spec: "s.spec.ts", project: "chromium", title: "second", class: "skipped" },
+      { spec: "s.spec.ts", project: "chromium-dom", title: "second", class: "skipped" }, // no failing sibling there
+      { spec: "t.spec.ts", project: "chromium", title: "cond", class: "skipped" },
+      { spec: "t.spec.ts", project: "chromium", title: "broken", class: "fail" }, // not serial: its skipped sibling keeps running
+    ];
+    expect(failRows(r).map((x) => x.title)).toEqual(["first", "second", "broken"]);
+    expect(failRows(r, new Set(["s.spec.ts"])).map((x) => x.title)).toEqual(["broken"]);
+  });
+
   test("BS1: only class fail rows are skipped", () => {
     expect(failRows(rows).map((r) => r.title)).toEqual(["Suite > does (x) [y]", "plain.title"]);
   });

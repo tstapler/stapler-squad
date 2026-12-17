@@ -20,7 +20,7 @@ export const dialog = style({
   padding: vars.space[6],
   maxWidth: "520px",
   width: "calc(100% - 2rem)",
-  maxHeight: "90vh",
+  maxHeight: "90dvh",
   overflowY: "auto",
   display: "flex",
   flexDirection: "column",
@@ -50,6 +50,7 @@ export const egressCheckboxRow = style({
   display: "flex",
   alignItems: "center",
   gap: vars.space[2],
+  minHeight: "44px",
 });
 
 export const field = style({
@@ -70,7 +71,8 @@ export const input = style({
   border: `1px solid ${vars.color.inputBorder}`,
   borderRadius: vars.radii.sm,
   color: vars.color.inputText,
-  fontSize: vars.fontSize.sm,
+  // Below 16px iOS zooms the page on focus.
+  fontSize: "16px",
   selectors: {
     "&:focus": {
       outline: "none",
@@ -91,6 +93,16 @@ export const textarea = style([
 export const hint = style({
   color: vars.color.textMuted,
   fontSize: vars.fontSize.xs,
+  margin: 0,
+});
+
+export const callout = style({
+  overflowWrap: "anywhere",
+  color: vars.color.textSecondary,
+  border: `1px solid ${vars.color.inputBorder}`,
+  borderRadius: vars.radii.sm,
+  padding: `${vars.space[2]} ${vars.space[3]}`,
+  fontSize: vars.fontSize.sm,
   margin: 0,
 });
 

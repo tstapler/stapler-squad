@@ -11,6 +11,7 @@ go_library(
         "feature_flag_specs.go",
         "feature_flags_attention.go",
         "feature_flags_notification_actions.go",
+        "feature_flags_session_move.go",
         "feature_flags_session_multi_pr.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/server/services/flagsvc",
@@ -49,6 +50,7 @@ go_test(
     srcs = [
         "branches_test.go",
         "feature_flag_results_panels_test.go",
+        "feature_flag_specs_test.go",
         "feature_flags_attention_test.go",
         "feature_flags_matrix_test.go",
         "feature_flags_reader_injected_registry_test.go",

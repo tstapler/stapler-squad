@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -497,71 +498,75 @@ func TestAutonomousDriver_run_should_sendBoth_When_NextMessagesDiffer(t *testing
 // NEXT_MESSAGE twice must only trigger SendKeys once — the second turn's
 // pane-unchanged + text-repeat combination must hit the suppression branch.
 func TestAutonomousDriver_SuppressesDuplicateNudge_When_PaneUnchanged(t *testing.T) {
-	pool := &fakeHeadlessPool{responses: []string{
-		"NEXT_MESSAGE: keep going",
-		"NEXT_MESSAGE: keep going",
-		"DONE: finished",
-	}}
+	// Fake clock: the idle-settle window, pane-settle polls and the idle pump are
+	// all timers, so under CPU load their real-time sum blew the 10s ceiling.
+	synctest.Test(t, func(t *testing.T) {
+		pool := &fakeHeadlessPool{responses: []string{
+			"NEXT_MESSAGE: keep going",
+			"NEXT_MESSAGE: keep going",
+			"DONE: finished",
+		}}
 
-	inst := instance.NewWithData(fields.Data{Title: "test-suppress-pane-unchanged", UUID: "abcdefgh-punc"})
-	cc, _ := claudectl.NewClaudeController(inst)
-	inst.SetControllerForTest(cc)
+		inst := instance.NewWithData(fields.Data{Title: "test-suppress-pane-unchanged", UUID: "abcdefgh-punc"})
+		cc, _ := claudectl.NewClaudeController(inst)
+		inst.SetControllerForTest(cc)
 
-	fakePM := &fakeSendKeysProcessManager{}
-	inst.SetProcessManagerForTest(fakePM)
-	inst.MarkStarted()
+		fakePM := &fakeSendKeysProcessManager{}
+		inst.SetProcessManagerForTest(fakePM)
+		inst.MarkStarted()
 
-	// Every Preview() call (pre-call tail, post-SendKeys delivery capture,
-	// and the DONE-branch capture) returns identical content, simulating a
-	// session with no new pane activity across the whole run.
-	preview := &fakePanePreviewer{snapshots: []string{"unchanged pane content"}}
+		// Every Preview() call (pre-call tail, post-SendKeys delivery capture,
+		// and the DONE-branch capture) returns identical content, simulating a
+		// session with no new pane activity across the whole run.
+		preview := &fakePanePreviewer{snapshots: []string{"unchanged pane content"}}
 
-	driver := &AutonomousDriver{
-		inst:                   inst,
-		controller:             cc,
-		headlessPool:           pool,
-		goal:                   "fix everything",
-		maxTurns:               10,
-		previewer:              preview,
-		idleSettlePollInterval: testIdleSettlePollInterval,
-		idleSettleWindow:       testIdleSettleWindow,
-		paneSettlePollInterval: testPaneSettlePollInterval,
-		paneSettleMaxWait:      testPaneSettleMaxWait,
-	}
+		driver := &AutonomousDriver{
+			inst:                   inst,
+			controller:             cc,
+			headlessPool:           pool,
+			goal:                   "fix everything",
+			maxTurns:               10,
+			previewer:              preview,
+			idleSettlePollInterval: testIdleSettlePollInterval,
+			idleSettleWindow:       testIdleSettleWindow,
+			paneSettlePollInterval: testPaneSettlePollInterval,
+			paneSettleMaxWait:      testPaneSettleMaxWait,
+		}
 
-	doneCh := make(chan AutonomousDriverOutcome, 1)
-	driver.RegisterCompletionCallback(func(_ string, outcome AutonomousDriverOutcome) {
-		doneCh <- outcome
+		doneCh := make(chan AutonomousDriverOutcome, 1)
+		driver.RegisterCompletionCallback(func(_ string, outcome AutonomousDriverOutcome) {
+			doneCh <- outcome
+		})
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		go pumpIdleSignals(ctx, cc)
+
+		if err := driver.Start(ctx); err != nil {
+			t.Fatalf("Start() failed: %v", err)
+		}
+
+		select {
+		case outcome := <-doneCh:
+			if outcome.Stuck {
+				t.Errorf("expected DONE completion, got Stuck: %+v", outcome)
+			}
+		case <-ctx.Done():
+			t.Fatal("test timed out waiting for driver completion")
+		}
+
+		sent := fakePM.recorded()
+		msgSends := 0
+		for _, s := range sent {
+			if s == "keep going" {
+				msgSends++
+			}
+		}
+		if msgSends != 1 {
+			t.Errorf("expected exactly 1 SendKeys call for the repeated message content with an unchanged pane, got %d (all sends: %v)", msgSends, sent)
+		}
 	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	go pumpIdleSignals(ctx, cc)
-
-	if err := driver.Start(ctx); err != nil {
-		t.Fatalf("Start() failed: %v", err)
-	}
-
-	select {
-	case outcome := <-doneCh:
-		if outcome.Stuck {
-			t.Errorf("expected DONE completion, got Stuck: %+v", outcome)
-		}
-	case <-ctx.Done():
-		t.Fatal("test timed out waiting for driver completion")
-	}
-
-	sent := fakePM.recorded()
-	msgSends := 0
-	for _, s := range sent {
-		if s == "keep going" {
-			msgSends++
-		}
-	}
-	if msgSends != 1 {
-		t.Errorf("expected exactly 1 SendKeys call for the repeated message content with an unchanged pane, got %d (all sends: %v)", msgSends, sent)
-	}
 }
 
 // TestAutonomousDriver_run_should_useDeliveryTimeSnapshot_When_PaneChangesDuringRoundTrip
@@ -580,77 +585,81 @@ func TestAutonomousDriver_SuppressesDuplicateNudge_When_PaneUnchanged(t *testing
 // fix, turn 2 compares against the correct post-delivery snapshot, finds no
 // new activity, and suppresses — so SendKeys must fire only once.
 func TestAutonomousDriver_run_should_useDeliveryTimeSnapshot_When_PaneChangesDuringRoundTrip(t *testing.T) {
-	pool := &fakeHeadlessPool{responses: []string{
-		"NEXT_MESSAGE: keep going",
-		"NEXT_MESSAGE: keep going",
-		"DONE: finished",
-	}}
+	// Fake clock: the idle-settle window, pane-settle polls and the idle pump are
+	// all timers, so under CPU load their real-time sum blew the 10s ceiling.
+	synctest.Test(t, func(t *testing.T) {
+		pool := &fakeHeadlessPool{responses: []string{
+			"NEXT_MESSAGE: keep going",
+			"NEXT_MESSAGE: keep going",
+			"DONE: finished",
+		}}
 
-	inst := instance.NewWithData(fields.Data{Title: "test-delivery-snapshot", UUID: "abcdefgh-dsnap"})
-	cc, _ := claudectl.NewClaudeController(inst)
-	inst.SetControllerForTest(cc)
+		inst := instance.NewWithData(fields.Data{Title: "test-delivery-snapshot", UUID: "abcdefgh-dsnap"})
+		cc, _ := claudectl.NewClaudeController(inst)
+		inst.SetControllerForTest(cc)
 
-	fakePM := &fakeSendKeysProcessManager{}
-	inst.SetProcessManagerForTest(fakePM)
-	inst.MarkStarted()
+		fakePM := &fakeSendKeysProcessManager{}
+		inst.SetProcessManagerForTest(fakePM)
+		inst.MarkStarted()
 
-	// Preview() call order within run(): turn1 pre-call tail, turn1
-	// post-SendKeys delivery capture, turn2 pre-call tail, (DONE branch
-	// capture on turn3 if reached).
-	preview := &fakePanePreviewer{snapshots: []string{
-		"pane-before-turn1", // turn 1 pre-call tail
-		"pane-after-turn1",  // turn 1 post-SendKeys delivery capture — pane changed mid-round-trip
-		"pane-after-turn1",  // turn 2 pre-call tail — no further activity since delivery
-		"pane-after-turn1",  // DONE-branch capture, if reached
-	}}
+		// Preview() call order within run(): turn1 pre-call tail, turn1
+		// post-SendKeys delivery capture, turn2 pre-call tail, (DONE branch
+		// capture on turn3 if reached).
+		preview := &fakePanePreviewer{snapshots: []string{
+			"pane-before-turn1", // turn 1 pre-call tail
+			"pane-after-turn1",  // turn 1 post-SendKeys delivery capture — pane changed mid-round-trip
+			"pane-after-turn1",  // turn 2 pre-call tail — no further activity since delivery
+			"pane-after-turn1",  // DONE-branch capture, if reached
+		}}
 
-	driver := &AutonomousDriver{
-		inst:                   inst,
-		controller:             cc,
-		headlessPool:           pool,
-		goal:                   "fix everything",
-		maxTurns:               10,
-		previewer:              preview,
-		idleSettlePollInterval: testIdleSettlePollInterval,
-		idleSettleWindow:       testIdleSettleWindow,
-		paneSettlePollInterval: testPaneSettlePollInterval,
-		paneSettleMaxWait:      testPaneSettleMaxWait,
-	}
+		driver := &AutonomousDriver{
+			inst:                   inst,
+			controller:             cc,
+			headlessPool:           pool,
+			goal:                   "fix everything",
+			maxTurns:               10,
+			previewer:              preview,
+			idleSettlePollInterval: testIdleSettlePollInterval,
+			idleSettleWindow:       testIdleSettleWindow,
+			paneSettlePollInterval: testPaneSettlePollInterval,
+			paneSettleMaxWait:      testPaneSettleMaxWait,
+		}
 
-	doneCh := make(chan AutonomousDriverOutcome, 1)
-	driver.RegisterCompletionCallback(func(_ string, outcome AutonomousDriverOutcome) {
-		doneCh <- outcome
+		doneCh := make(chan AutonomousDriverOutcome, 1)
+		driver.RegisterCompletionCallback(func(_ string, outcome AutonomousDriverOutcome) {
+			doneCh <- outcome
+		})
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		go pumpIdleSignals(ctx, cc)
+
+		if err := driver.Start(ctx); err != nil {
+			t.Fatalf("Start() failed: %v", err)
+		}
+
+		select {
+		case outcome := <-doneCh:
+			if outcome.Stuck {
+				t.Errorf("expected DONE completion, got Stuck: %+v", outcome)
+			}
+		case <-ctx.Done():
+			t.Fatal("test timed out waiting for driver completion")
+		}
+
+		sent := fakePM.recorded()
+		msgSends := 0
+		for _, s := range sent {
+			if s == "keep going" {
+				msgSends++
+			}
+		}
+		if msgSends != 1 {
+			t.Errorf("expected exactly 1 SendKeys call — turn 2 should be suppressed against the "+
+				"post-delivery pane snapshot, not the stale pre-call tail; got %d (all sends: %v)", msgSends, sent)
+		}
 	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	go pumpIdleSignals(ctx, cc)
-
-	if err := driver.Start(ctx); err != nil {
-		t.Fatalf("Start() failed: %v", err)
-	}
-
-	select {
-	case outcome := <-doneCh:
-		if outcome.Stuck {
-			t.Errorf("expected DONE completion, got Stuck: %+v", outcome)
-		}
-	case <-ctx.Done():
-		t.Fatal("test timed out waiting for driver completion")
-	}
-
-	sent := fakePM.recorded()
-	msgSends := 0
-	for _, s := range sent {
-		if s == "keep going" {
-			msgSends++
-		}
-	}
-	if msgSends != 1 {
-		t.Errorf("expected exactly 1 SendKeys call — turn 2 should be suppressed against the "+
-			"post-delivery pane snapshot, not the stale pre-call tail; got %d (all sends: %v)", msgSends, sent)
-	}
 }
 
 func TestAutonomousDriver_MaxTurnsLimit(t *testing.T) {
@@ -899,8 +908,8 @@ func TestAutonomousDriver_Stop_CancelsLoop(t *testing.T) {
 // nudge-suppression wait is ctx-aware, not a bare time.Sleep(nudgeCooldown)
 // (production nudgeCooldown is 3 minutes). The driver is driven into the
 // suppression branch via a WAIT directive on the first turn, then Stop() is
-// called shortly after — the run loop must return within the 2s test
-// deadline, not block for the full cooldown.
+// called shortly after — the run loop must return well before the
+// cooldown elapses, not block for the full cooldown.
 func TestAutonomousDriver_Stop_CancelsLoop_DuringNudgeSuppression(t *testing.T) {
 	pool := &fakeHeadlessPool{
 		responses:   []string{"WAIT: agent already acknowledged the plan"},
@@ -921,7 +930,7 @@ func TestAutonomousDriver_Stop_CancelsLoop_DuringNudgeSuppression(t *testing.T) 
 		idleSettleWindow:       testIdleSettleWindow,
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	go pumpIdleSignals(ctx, cc)
@@ -932,20 +941,19 @@ func TestAutonomousDriver_Stop_CancelsLoop_DuringNudgeSuppression(t *testing.T) 
 
 	// Wait for the driver to actually reach its first LLM call (and, given
 	// the sole scripted response is WAIT, the suppression branch that
-	// follows) rather than guessing a sleep duration — deterministic and not
-	// a flake risk on a slow CI runner.
-	select {
-	case <-pool.firstCallCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for driver to reach its first LLM call")
-	}
+	// follows). No wall-clock bound: how long the settle window takes under a
+	// loaded -race run is not what this test checks, and a real hang is
+	// reported by go test's own timeout with a goroutine dump.
+	<-pool.firstCallCh
 	stopStart := time.Now()
 	driver.Stop()
 
-	waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// The contract is "does not block for the cooldown", so the deadline is half of it
+	// rather than an absolute number a loaded machine can miss.
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), nudgeCooldown/2)
 	defer waitCancel()
 	if !driver.Wait(waitCtx) {
-		t.Fatal("driver did not stop within 2s after Stop() while suppressing a nudge — suggests the suppression wait is not ctx-aware")
+		t.Fatal("driver did not stop within half the nudge cooldown after Stop() while suppressing a nudge — suggests the suppression wait is not ctx-aware")
 	}
 	if elapsed := time.Since(stopStart); elapsed >= nudgeCooldown {
 		t.Fatalf("driver took %v to stop — appears to have blocked on the full nudgeCooldown instead of returning promptly", elapsed)

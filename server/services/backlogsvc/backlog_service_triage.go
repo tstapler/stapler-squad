@@ -557,6 +557,57 @@ func (s *BacklogService) SpawnSessionFromItem(
 	return s.spawnSessionAfterGates(ctx, item, isReopen, req.Msg.Autonomous)
 }
 
+// CheckStartable reports why an operator start of item would be refused. Jules
+// dispatch asks before it creates anything, because its own transition runs
+// after the billed call. A refusal can leave a stuck record and notification
+// (epic hold, rework cap). in_progress items need no transition.
+func (s *BacklogService) CheckStartable(ctx context.Context, item *backlogdto.BacklogItemData) error {
+	if item.ItemType == epicplan.ItemTypeEpic {
+		return fmt.Errorf("item is an epic: dispatch one of its children instead")
+	}
+	from := domain.BacklogStatus(item.Status)
+	if from != domain.BacklogStatusReady && from != domain.BacklogStatusInProgress {
+		return fmt.Errorf("item is %q; mark it Ready before dispatching to Jules", from)
+	}
+	if hold := s.holdIfEpicChildMustWait(ctx, item); hold != nil {
+		return fmt.Errorf("%w: %s", domain.ErrUnresolvedBlockers, hold.message)
+	}
+	if from == domain.BacklogStatusInProgress {
+		sessions, err := s.storage.ListItemSessions(ctx, item.ID)
+		if err != nil {
+			return fmt.Errorf("listing sessions of item %s: %w", item.ID, err)
+		}
+		return s.admitReopen(ctx, item, sessions)
+	}
+	input := backlogdto.NewBacklogItemTransitionInput(item, from)
+	input.PlanArtifactsPathMissing = backlogkernel.PlanArtifactsPathMissing(item, domain.BacklogStatusInProgress)
+	return domain.TransitionGuard(input, domain.BacklogStatusInProgress)
+}
+
+// ReserveStart takes the locks SpawnSessionFromItem takes, in its order, so no
+// local session starts on item while Jules dispatch is under way.
+func (s *BacklogService) ReserveStart(item *backlogdto.BacklogItemData) (release func(), err error) {
+	unlockEpic := s.lockEpicSpawn(item.ParentID)
+	releaseSpawn, ok := s.trySpawnSlot(item.ID)
+	if !ok {
+		unlockEpic()
+		return nil, fmt.Errorf("a session spawn is already in progress for item %s", item.ID)
+	}
+	return func() {
+		releaseSpawn()
+		unlockEpic()
+	}, nil
+}
+
+// trySpawnSlot claims itemID's spawnInFlight entry, which every path that puts
+// an agent on an item must hold.
+func (s *BacklogService) trySpawnSlot(itemID string) (release func(), ok bool) {
+	if _, busy := s.spawnInFlight.LoadOrStore(itemID, struct{}{}); busy {
+		return nil, false
+	}
+	return func() { s.spawnInFlight.Delete(itemID) }, true
+}
+
 // transitionWithGuard runs the domain transition-guard checks — structural
 // CanTransition plus the business-rule ValidateGates (e.g. ErrPlanRequired for
 // queued->in_progress) — before delegating to storage.TransitionBacklogItemStatus.
@@ -797,7 +848,18 @@ func (s *BacklogService) DequeueNextQueuedItems(ctx context.Context) error {
 // claimUnlessEpicHeld claims and spawns a candidate, first applying its epic's holds under the
 // epic's spawn lock. An item with unresolved blockers goes to the claim, which reports that.
 func (s *BacklogService) claimUnlessEpicHeld(ctx context.Context, item backlogdto.BacklogItemData, hasUnresolvedBlockers bool, cache epicSweepCache) bool {
-	defer s.lockEpicSpawn(item.ParentID)()
+	// A busy epic or item is left for the next sweep: waiting would stall every
+	// queued item behind one slow Jules dispatch.
+	unlockEpic, ok := s.tryLockEpicSpawn(item.ParentID)
+	if !ok {
+		return false
+	}
+	defer unlockEpic()
+	releaseSpawn, ok := s.trySpawnSlot(item.ID)
+	if !ok {
+		return false
+	}
+	defer releaseSpawn()
 	if !hasUnresolvedBlockers {
 		if hold := s.epicDispatchHold(ctx, &item, cache); hold != nil {
 			s.holdEpicChild(ctx, &item, hold)

@@ -7,6 +7,41 @@ import (
 	"testing"
 )
 
+func TestIsTmuxExecutableName(t *testing.T) {
+	t.Parallel()
+	cases := map[string]bool{
+		"tmux":                        true,
+		"tmux-bfeccb0d8d7a":           true,
+		"tmux-":                       false,
+		"tmux-sessionizer":            false,
+		"tmux-mem-cpu-load":           false,
+		"tmux-bfeccb0d8d7a.sh":        false,
+		"tmux-bfeccb0d8d7a (deleted)": false,
+		"tmuxd":                       false,
+		"tymuxd":                      false,
+		"bash":                        false,
+		"":                            false,
+	}
+	for name, want := range cases {
+		if got := isTmuxExecutableName(name); got != want {
+			t.Errorf("isTmuxExecutableName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// The extracted embedded binary's name must stay recognised, or the client
+// silently falls back to a mismatched tmux.
+func TestIsTmuxExecutableName_AcceptsExtractBinaryOutput(t *testing.T) {
+	t.Parallel()
+	path, err := extractBinary(t.TempDir(), []byte("fake tmux"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isTmuxExecutableName(filepath.Base(path)) {
+		t.Errorf("isTmuxExecutableName rejects extractBinary's own %q", filepath.Base(path))
+	}
+}
+
 func TestTmuxSocketFilePath_EmptySocket_UsesDefaultName(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", "")
 	path, err := tmuxSocketFilePath("")
@@ -67,20 +102,5 @@ func TestResolveClientForSocket_TestMode_SkipsOSLookup(t *testing.T) {
 	got := ResolveClientForSocket("some-socket-name-nothing-listens-on")
 	if got != Binary() {
 		t.Errorf("ResolveClientForSocket() under test mode = %q, want Binary() = %q", got, Binary())
-	}
-}
-
-func TestIsTmuxExecutableName(t *testing.T) {
-	for name, want := range map[string]bool{
-		"tmux":              true,
-		"tmux-bfeccb0d8d7a": true,
-		"tmuxd":             false,
-		"ssq-mux":           false,
-		"zsh":               false,
-		"":                  false,
-	} {
-		if got := isTmuxExecutableName(name); got != want {
-			t.Errorf("isTmuxExecutableName(%q) = %v, want %v", name, got, want)
-		}
 	}
 }

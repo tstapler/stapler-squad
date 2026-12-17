@@ -39,6 +39,7 @@ navContract({
   name: "impl.router",
   impl: routerImpl,
   mount,
+  traverse,
   watchAssign() {
     const spy = jest.spyOn(browserNavigation, "assign").mockImplementation(() => undefined);
     return { paths: () => spy.mock.calls.map(([path]) => path), stop: () => spy.mockRestore() };

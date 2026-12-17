@@ -53,6 +53,28 @@ func (s *BacklogService) admitSpawn(ctx context.Context, a *spawnAdmission) erro
 	return nil
 }
 
+// reopenAdmissionSteps are the spawn steps that also bind a Jules dispatch of an
+// in_progress item. None of them touches a session or pane.
+// admitNoConfirmedLiveWork is left out: a local respawn runs it only after
+// killing ended rounds' panes, so without the kill it refuses idle ones.
+var reopenAdmissionSteps = []spawnAdmissionStep{
+	(*BacklogService).admitPlanningGate,
+	(*BacklogService).admitNoopLoopGate,
+	(*BacklogService).admitNoActiveWork,
+	(*BacklogService).admitReworkCap,
+}
+
+// admitReopen applies reopenAdmissionSteps to item.
+func (s *BacklogService) admitReopen(ctx context.Context, item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) error {
+	a := &spawnAdmission{item: item, isReopen: true, priorSessions: sessions}
+	for _, step := range reopenAdmissionSteps {
+		if err := step(s, ctx, a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *BacklogService) admitPlanningGate(ctx context.Context, a *spawnAdmission) error {
 	item, autonomous := a.item, a.autonomous
 	// 4b. Planning-gate defense-in-depth (PR #199 review F2/F3). SpawnSessionFromItem's

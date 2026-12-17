@@ -112,7 +112,6 @@ func tcpAnswering(t *testing.T) string {
 }
 
 func TestProbeDaemon_SocketAccessDenied_IsItsOwnAliveResult_AndWarnsWithThePath(t *testing.T) {
-	shrinkProbeTimeouts(t)
 	logs := captureTymuxLogs(t)
 	cfg := DaemonConfig{Addr: tcpAnswering(t), SocketPath: deniedSocket(t)}
 
@@ -123,7 +122,6 @@ func TestProbeDaemon_SocketAccessDenied_IsItsOwnAliveResult_AndWarnsWithThePath(
 }
 
 func TestProbeDaemon_AccessDeniedWarnsOncePerEpisode(t *testing.T) {
-	shrinkProbeTimeouts(t)
 	logs := captureTymuxLogs(t)
 	cfg := DaemonConfig{Addr: closedAddr(t), SocketPath: deniedSocket(t)}
 
@@ -134,7 +132,6 @@ func TestProbeDaemon_AccessDeniedWarnsOncePerEpisode(t *testing.T) {
 }
 
 func TestProbeEndpoint_UnauthenticatedOrPermissionDeniedReply_IsAccessDenied(t *testing.T) {
-	shrinkProbeTimeouts(t)
 	for name, code := range map[string]connect.Code{"unauthenticated": connect.CodeUnauthenticated, "permission denied": connect.CodePermissionDenied} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureTymuxLogs(t)
@@ -159,7 +156,6 @@ func TestWedgeTracker_AccessDeniedIsNeverReportedAsWedged(t *testing.T) {
 }
 
 func TestEnsureDaemonRunning_SocketAccessDenied_ReusesWithoutSpawningOrStopping(t *testing.T) {
-	shrinkProbeTimeouts(t)
 	cfg := DaemonConfig{Addr: closedAddr(t), SocketPath: deniedSocket(t)}
 	stop, spawn := neverCalled(t)
 	defer stubStopTymuxd(stop)()
@@ -172,7 +168,6 @@ func TestEnsureDaemonRunning_SocketAccessDenied_ReusesWithoutSpawningOrStopping(
 }
 
 func TestProbeDaemon_NoSocketFile_TCPAnswering_IsHealthyNotDegraded_OlderDaemon(t *testing.T) {
-	shrinkProbeTimeouts(t)
 	logs := captureTymuxLogs(t)
 	cfg := DaemonConfig{Addr: tcpAnswering(t), SocketPath: missingSocketPath(t)}
 
@@ -184,14 +179,12 @@ func TestProbeDaemon_NoSocketFile_TCPAnswering_IsHealthyNotDegraded_OlderDaemon(
 }
 
 func TestProbeDaemon_StaleSocketFile_TCPAnswering_IsDegraded(t *testing.T) {
-	shrinkProbeTimeouts(t)
 	cfg := DaemonConfig{Addr: tcpAnswering(t), SocketPath: staleSocketFile(t)}
 
 	require.Equal(t, daemonProbeDegraded, probeDaemon(context.Background(), cfg), "ECONNREFUSED on an existing socket file: the control socket died")
 }
 
 func TestProbeDaemon_NoSocketFile_TCPDead_IsNotListening(t *testing.T) {
-	shrinkProbeTimeouts(t)
 	cfg := DaemonConfig{Addr: closedAddr(t), SocketPath: missingSocketPath(t)}
 
 	require.Equal(t, daemonProbeNotListening, probeDaemon(context.Background(), cfg))

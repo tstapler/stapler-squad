@@ -26,9 +26,15 @@ func TestViolations(t *testing.T) {
 }
 
 func TestRepoWorkflowsAreClean(t *testing.T) {
-	files, _ := filepath.Glob("../../../.github/workflows/bazel-e2e.yml")
+	files, err := filepath.Glob("../../../.github/workflows/bazel-e2e.yml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("found no workflow to check (err %v); the guard would pass vacuously", err)
+	}
 	for _, f := range files {
-		b, _ := os.ReadFile(f)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if v, err := violations(f, b); err != nil || len(v) != 0 {
 			t.Errorf("%v %v", v, err)
 		}

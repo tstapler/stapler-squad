@@ -173,3 +173,49 @@ func TestNoACVerdictReasonAbsentInWindow(t *testing.T) {
 		30*time.Second, 50*time.Millisecond)
 	assert.Empty(t, noACLogLinesFor(sink.String(), derivable.ID), "a derivable item must never log reason=no_acceptance_criteria")
 }
+
+const waitingStatus = "Both reviewers running. Waiting for them to complete."
+
+func TestTriggerTriage_WaitingForAgents_ContinuationCallSucceeds(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	pool := &fakeHeadlessPool{responses: []string{waitingStatus, validTriageJSON()}}
+	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
+	svc.SetHeadlessPool(pool)
+	item, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{
+		Title: "waiting item", Status: string(domain.BacklogStatusIdea), Priority: 3, RepoPath: t.TempDir(),
+		AcceptanceCriteria: `[{"index":0,"text":"x","status":"pending"}]`,
+	})
+	require.NoError(t, err)
+
+	_, err = svc.TriggerTriage(t.Context(), connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: item.ID}))
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		u, loadErr := storage.GetBacklogItem(t.Context(), item.ID)
+		return loadErr == nil && u.Status == string(domain.BacklogStatusReady)
+	}, 30*time.Second, 50*time.Millisecond)
+	assert.Equal(t, 2, pool.callCount())
+	assert.Contains(t, pool.calls[1].userPrompt, "Do NOT launch any subagents")
+}
+
+func TestTriggerTriage_WaitingTwice_RecordsParseErrorAfterTwoCalls(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	pool := &fakeHeadlessPool{responses: []string{waitingStatus, waitingStatus, waitingStatus}}
+	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
+	svc.SetHeadlessPool(pool)
+	item := newNoAcItem(t, storage)
+
+	_, err := svc.TriggerTriage(t.Context(), connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: item.ID}))
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		sessions, listErr := storage.ListItemSessions(t.Context(), item.ID)
+		return listErr == nil && len(sessions) == 1 && sessions[0].EndReason == "parse_error"
+	}, 30*time.Second, 50*time.Millisecond)
+	assert.Equal(t, 2, pool.callCount(), "initial call plus exactly one continuation")
+	u, err := storage.GetBacklogItem(t.Context(), item.ID)
+	require.NoError(t, err)
+	assert.Equal(t, string(domain.BacklogStatusIdea), u.Status)
+}

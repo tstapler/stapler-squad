@@ -44,6 +44,20 @@ func getWorktreeDirectory() (string, error) {
 	return resolved, nil
 }
 
+var lastWorktreeStamp atomic.Int64
+
+// uniqueWorktreeSuffix returns now in hex, bumped past the last value handed out. The clock
+// can repeat, and two repos sharing one worktree path check out into each other.
+func uniqueWorktreeSuffix(now time.Time) string {
+	for {
+		last := lastWorktreeStamp.Load()
+		next := max(now.UnixNano(), last+1)
+		if lastWorktreeStamp.CompareAndSwap(last, next) {
+			return fmt.Sprintf("%x", next)
+		}
+	}
+}
+
 // IsDirtyCacheTTL is the duration for which a dirty (has changes) result is considered fresh.
 // 30s keeps the review queue responsive when uncommitted changes are present.
 // InvalidateDirtyCache() is called after commits/pushes so critical paths remain snappy.
@@ -202,7 +216,7 @@ func NewGitWorktreeFromCommitSHA(repoPath, sessionName, branchName, commitSHA st
 	if err != nil {
 		return nil, "", err
 	}
-	worktreePath = worktreePath + "_" + fmt.Sprintf("%x", time.Now().UnixNano())
+	worktreePath = worktreePath + "_" + uniqueWorktreeSuffix(time.Now())
 
 	g := &GitWorktree{
 		repoPath:      resolvedRepoPath,
@@ -343,7 +357,7 @@ func NewGitWorktreeWithBranchAndExecutor(repoPath string, sessionName string, cu
 	if err != nil {
 		return nil, "", err
 	}
-	worktreePath = worktreePath + "_" + fmt.Sprintf("%x", time.Now().UnixNano())
+	worktreePath = worktreePath + "_" + uniqueWorktreeSuffix(time.Now())
 
 	g := &GitWorktree{
 		repoPath:     repoPath,

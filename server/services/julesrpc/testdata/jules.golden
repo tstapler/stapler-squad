@@ -36,11 +36,11 @@ revoke /r/a {"egressAcknowledgedRepos":["/r/b"]}
 revoke /r/b {"egressAcknowledgedRepos":[]}
 get-after {"config":{"enabled":true,"hasApiKey":true,"egressAcknowledgedRepos":[],"maxConcurrentJulesSessions":3,"maxJulesSessionsPerDay":9,"authReconnectRequired":true,"usage":{"sessionDispatched":"1","sessionCompleted":"2","sessionFailed":"1","apiRateLimited":"1","apiError":"1"}}}
 === dispatch
-request ["" "main" "p"] -> {ItemID: Branch: Prompt:} err=jules: item id must not be empty
-request ["id" "" "p"] -> {ItemID: Branch: Prompt:} err=jules: branch ref must not be empty
-request ["id" "bad branch" "p"] -> {ItemID:id Branch:bad branch Prompt:p} err=<nil>
-request ["id" "main" ""] -> {ItemID: Branch: Prompt:} err=jules: prompt must not be empty
-request ["id" "main" "p"] -> {ItemID:id Branch:main Prompt:p} err=<nil>
+request ["" "main" "p"] -> {ItemID: Branch: Prompt: CreateBranchIfMissing:false} err=jules: item id must not be empty
+request ["id" "" "p"] -> {ItemID: Branch: Prompt: CreateBranchIfMissing:false} err=jules: branch ref must not be empty
+request ["id" "bad branch" "p"] -> {ItemID:id Branch:bad branch Prompt:p CreateBranchIfMissing:false} err=<nil>
+request ["id" "main" ""] -> {ItemID: Branch: Prompt: CreateBranchIfMissing:false} err=jules: prompt must not be empty
+request ["id" "main" "p"] -> {ItemID:id Branch:main Prompt:p CreateBranchIfMissing:false} err=<nil>
 nil-config name="" err=jules dispatch is not enabled: jules: not configured (invalid or missing API key) inFlight=false egress=false calls=0 open=0 usage={SessionDispatched:0 SessionCompleted:0 SessionFailed:0 APIRateLimited:0 APIError:0}
 disabled name="" err=jules dispatch is not enabled: jules: not configured (invalid or missing API key) inFlight=false egress=false calls=0 open=0 usage={SessionDispatched:0 SessionCompleted:0 SessionFailed:0 APIRateLimited:0 APIError:0}
 no-consent name="" err=the contents of tstapler/stapler-squad have not been acknowledged for Jules dispatch — dispatching would send its contents to Google's cloud VM to run this session; confirm this in the Jules dispatch dialog before continuing: egress consent not acknowledged for this repository inFlight=false egress=true calls=0 open=0 usage={SessionDispatched:0 SessionCompleted:0 SessionFailed:0 APIRateLimited:0 APIError:0}

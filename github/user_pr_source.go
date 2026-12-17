@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,8 +55,9 @@ const userPRSourcesFileName = "user-pr-sources.json"
 //
 //	{"ghe.example.com": {"command": ["/path/to/prog", "--flag"]}}
 //
-// Arguments may reference environment variables ($HOME/...). The program receives STAPLER_SQUAD_PR_HOST and STAPLER_SQUAD_PR_LOGIN in its
-// environment and prints a JSON array of UserPR objects on stdout. It never
+// Arguments may reference set environment variables ($HOME/...); references
+// to unset ones are passed through. The program receives STAPLER_SQUAD_PR_HOST
+// and STAPLER_SQUAD_PR_LOGIN in its environment and prints a JSON array of UserPR objects on stdout. It never
 // receives a GitHub token.
 type externalSourceConfig struct {
 	Command []string `json:"command"`
@@ -77,12 +80,25 @@ func externalUserPRSourceFor(host string) (UserPRSource, bool) {
 		if domain.NormalizeHost(h) == host && len(c.Command) > 0 {
 			cmd := make([]string, len(c.Command))
 			for i, a := range c.Command {
-				cmd[i] = os.ExpandEnv(a) // lets a shared file say $HOME/bin/prog
+				cmd[i] = expandSetEnv(a) // lets a shared file say $HOME/bin/prog
 			}
 			return execUserPRSource{command: cmd}, true
 		}
 	}
 	return nil, false
+}
+
+var envRef = regexp.MustCompile(`\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)`)
+
+// expandSetEnv is os.ExpandEnv that leaves unset references alone, so
+// `sh -c '... $STAPLER_SQUAD_PR_LOGIN'` still resolves in the child.
+func expandSetEnv(s string) string {
+	return envRef.ReplaceAllStringFunc(s, func(ref string) string {
+		if v, ok := os.LookupEnv(strings.Trim(ref, "${}")); ok {
+			return v
+		}
+		return ref
+	})
 }
 
 const execSourceMaxStdout = 8 << 20

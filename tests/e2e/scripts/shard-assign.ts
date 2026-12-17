@@ -3,7 +3,8 @@
 // This assigns whole spec files to shards by recorded duration (longest first onto the least-loaded shard).
 //
 //   bun scripts/shard-assign.ts assign --shard 4 --total 5 [--timings shard-timings.json] < files.txt
-//       prints the "tests/e2e/<file>$" filter for each file of that shard (files.txt: one spec path per line)
+//       prints the "tests/e2e/<file>$" filter for each file of that shard (files.txt: one spec path per line);
+//       --raw prints the paths unchanged
 //   bun scripts/shard-assign.ts drift --report merged-report.json --total 5   (is the committed plan still balanced?)
 //   bun scripts/shard-assign.ts timings --report merged-report.json --out shard-timings.json
 //       rebuilds the timings file from a merged Playwright JSON report (refresh when the suite shifts)
@@ -82,6 +83,11 @@ export function fileFilter(file: string): string {
   return `tests/e2e/${escapeRegExp(file)}$`;
 }
 
+/** The lines `assign` prints for one shard's files: Playwright filters, or the paths unchanged when raw. */
+export function shardLines(files: string[], raw: boolean): string[] {
+  return raw ? files : files.map(fileFilter);
+}
+
 function arg(argv: string[], name: string, fallback?: string): string {
   const i = argv.indexOf(`--${name}`);
   const v = i >= 0 ? argv[i + 1] : fallback;
@@ -99,7 +105,7 @@ if (require.main === module) {
     const assigned = assignShards(files, timings, total);
     const loads = shardLoads(files, timings, total);
     console.error(`shard-assign: shard ${shard}/${total}: ${assigned[shard - 1].length} files, estimated ${loads[shard - 1]}s of test time (all shards: ${loads.join("s, ")}s)`);
-    for (const f of assigned[shard - 1]) console.log(fileFilter(f));
+    for (const line of shardLines(assigned[shard - 1], rest.includes("--raw"))) console.log(line);
   } else if (cmd === "drift") {
     const committed = JSON.parse(fs.readFileSync(arg(rest, "timings", `${__dirname}/../shard-timings.json`), "utf8")) as Timings;
     const fresh = timingsFromReport(JSON.parse(fs.readFileSync(arg(rest, "report"), "utf8")) as Report);

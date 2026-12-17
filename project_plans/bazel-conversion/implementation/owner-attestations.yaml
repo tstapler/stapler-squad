@@ -103,6 +103,7 @@ defaults:
     go_mod_bump_to_bazel_resolved_versions: allowed
 adr_009_e2e:
   decision: Full e2e run
+  superseded_by: ci_cutover_2026_11_11
   date: 2026-11-05
   status: recorded
   spikes: [S14]
@@ -129,3 +130,45 @@ economic_gate_waivers:
     reason: 'owner decision 2026-11-06 (in-session): waive EG1/EG2 because S10 (remote cache) is deferred, disk cache first (remote_cache_s10)'
     granted: 2026-11-06
     expires: 2027-02-04
+# CI cutover to Bazel (implementation/ci-cutover-plan.md, stage S0). Waives an evidence gate, not a test.
+ci_cutover_2026_11_11:
+  decision: >-
+    The Bazel job is the authoritative blocking signal; fewer discrete checks; one PR e2e check, with the
+    full 5-shard run on push to main and nightly.
+  waives: >-
+    Story 7.6 N=30 / K=10 / PARITY: PASS, the P10 cold row, and the e2e_escapes=0 and T8 precondition of
+    Task 12.6a
+  reason: >-
+    owner decision 2026-11-11: move CI onto the Bazel build as the authoritative blocking signal and waive
+    the Story 7.6 soak gate with a one-line rollback
+  granted: 2026-11-11
+  expires: 2027-02-09
+  soak_ledger_rows_at_waiver: 1
+  not_covered: no 30-run soak evidence, no parity verdict, e2e escapes unmeasured
+  rollback: go run ./tools/ci/legacy-ci on
+# CI cutover S6 (implementation/ci-cutover-plan.md). Waives PR-time make-path parity (Story 8.5 AC, plan.md:2117); not a test.
+ci_cutover_s6_fallback_canary:
+  decision: >-
+    The fallback canary no longer runs on pull requests; it keeps its weekly schedule and manual dispatch.
+    PR-time make-path rot detection and the test-set-diff parity check are waived.
+  waives: Story 8.5 AC (plan.md:2117), PR-time make-path parity
+  reason: >-
+    owner instruction 2026-12-15: "continue with S4b, S6 and branch protection"; S6 is the stage that retires
+    the canary pull_request trigger, with make-path rot allowed to persist up to a week
+  granted: 2026-12-15
+  expires: 2027-03-15
+  not_covered: make-path rot between weekly runs; the make-e2e PR-time shard; the test-set-diff check was dormant (BAZEL_FLIPPED unset)
+  rollback: go run ./tools/ci/legacy-ci on
+# CI cutover S9 (implementation/ci-cutover-plan.md). Accepted coverage changes; not a test.
+ci_cutover_s9_accepted_coverage_changes:
+  decision: >-
+    PR e2e = targeted specs + rotating fifth (PR number % 5 + 1) + accessibility.spec.ts on Axe paths; other
+    fifths run on later PRs, main push and nightly. Lighthouse and Claude screenshot analysis: label
+    run-ux-analysis, nightly and push to main only. PTY stress (go-guards): push and nightly only. tymux
+    fidelity oracle / pinned tmux 3.8: push/nightly only; PR race scoped to //server/... and //session/...;
+    test-affected advisory coverage reports dropped.
+  reason: >-
+    owner instruction 2026-12-16: "continue with S8b and S9"; accepted at the owner's Commit-as-me answer
+    recorded under the owner identity
+  granted: 2026-12-16
+  expires: 2027-03-16

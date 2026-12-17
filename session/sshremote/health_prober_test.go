@@ -165,22 +165,21 @@ func TestNewRemoteHealthProber_ValidatesArgs(t *testing.T) {
 	pool := newHealthProberTestPool(t)
 	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "r", Addr: "unused:22"}, ssh.ClientConfig{}, sshtransport.WithSSHClientPool(pool))
 	publisher := newFakeHealthPublisher()
+	transport := sshtransport.NewSSHAdapter(pool, runner, "r")
 
 	tests := []struct {
 		name       string
-		pool       *sshtransport.SSHClientPool
-		runner     *sshtransport.SSHRunner
+		transport  LivenessTransport
 		remoteName string
 		publisher  HealthEventPublisher
 	}{
-		{"nil pool", nil, runner, "r", publisher},
-		{"nil runner", pool, nil, "r", publisher},
-		{"empty remoteName", pool, runner, "", publisher},
-		{"nil publisher", pool, runner, "r", nil},
+		{"nil transport", nil, "r", publisher},
+		{"empty remoteName", transport, "", publisher},
+		{"nil publisher", transport, "r", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := NewRemoteHealthProber(tt.pool, tt.runner, tt.remoteName, tt.publisher); err == nil {
+			if _, err := NewRemoteHealthProber(tt.transport, tt.remoteName, tt.publisher); err == nil {
 				t.Error("NewRemoteHealthProber() error = nil, want a validation error")
 			}
 		})
@@ -207,7 +206,7 @@ func TestRemoteHealthProber_PublishesConnectedWhenAlreadyPooled(t *testing.T) {
 
 	runner := sshtransport.NewSSHRunner(target, cfg, sshtransport.WithSSHClientPool(pool))
 	publisher := newFakeHealthPublisher()
-	prober, err := NewRemoteHealthProber(pool, runner, target.Name, publisher, withLivenessCheckInterval(time.Hour))
+	prober, err := NewRemoteHealthProber(sshtransport.NewSSHAdapter(pool, runner, target.Name), target.Name, publisher, withLivenessCheckInterval(time.Hour))
 	if err != nil {
 		t.Fatalf("NewRemoteHealthProber() error: %v", err)
 	}
@@ -252,7 +251,7 @@ func TestRemoteHealthProber_DisconnectTriggersEventWithinOneTick(t *testing.T) {
 	// A liveness interval far longer than this test's own timeout budget:
 	// if a disconnected event arrives anyway, it can only have come from
 	// the Wait()-driven watchClientDeath path, not runLivenessLoop's ticker.
-	prober, err := NewRemoteHealthProber(pool, runner, target.Name, publisher, withLivenessCheckInterval(time.Hour))
+	prober, err := NewRemoteHealthProber(sshtransport.NewSSHAdapter(pool, runner, target.Name), target.Name, publisher, withLivenessCheckInterval(time.Hour))
 	if err != nil {
 		t.Fatalf("NewRemoteHealthProber() error: %v", err)
 	}
@@ -294,7 +293,7 @@ func TestRemoteHealthProber_ReconnectAfterHardDisconnectRestoresConnected(t *tes
 
 	runner := sshtransport.NewSSHRunner(target, cfg, sshtransport.WithSSHClientPool(pool))
 	publisher := newFakeHealthPublisher()
-	prober, err := NewRemoteHealthProber(pool, runner, target.Name, publisher, withLivenessCheckInterval(time.Hour))
+	prober, err := NewRemoteHealthProber(sshtransport.NewSSHAdapter(pool, runner, target.Name), target.Name, publisher, withLivenessCheckInterval(time.Hour))
 	if err != nil {
 		t.Fatalf("NewRemoteHealthProber() error: %v", err)
 	}
@@ -344,7 +343,7 @@ func TestRemoteHealthProber_LivenessFailureTransitionsToReconnecting(t *testing.
 	runner := sshtransport.NewSSHRunner(target, cfg, sshtransport.WithSSHClientPool(pool))
 	publisher := newFakeHealthPublisher()
 	prober, err := NewRemoteHealthProber(
-		pool, runner, target.Name, publisher,
+		sshtransport.NewSSHAdapter(pool, runner, target.Name), target.Name, publisher,
 		withLivenessCheckInterval(20*time.Millisecond),
 		withLivenessCheckTimeout(2*time.Second),
 	)
@@ -382,7 +381,7 @@ func TestRemoteHealthProber_StopIsIdempotentAndReturnsPromptly(t *testing.T) {
 
 	runner := sshtransport.NewSSHRunner(target, cfg, sshtransport.WithSSHClientPool(pool))
 	publisher := newFakeHealthPublisher()
-	prober, err := NewRemoteHealthProber(pool, runner, target.Name, publisher, withLivenessCheckInterval(time.Hour))
+	prober, err := NewRemoteHealthProber(sshtransport.NewSSHAdapter(pool, runner, target.Name), target.Name, publisher, withLivenessCheckInterval(time.Hour))
 	if err != nil {
 		t.Fatalf("NewRemoteHealthProber() error: %v", err)
 	}
@@ -423,7 +422,7 @@ func TestRemoteHealthProber_NoOpTransitionDoesNotRepublish(t *testing.T) {
 	runner := sshtransport.NewSSHRunner(target, cfg, sshtransport.WithSSHClientPool(pool))
 	publisher := newFakeHealthPublisher()
 	prober, err := NewRemoteHealthProber(
-		pool, runner, target.Name, publisher,
+		sshtransport.NewSSHAdapter(pool, runner, target.Name), target.Name, publisher,
 		withLivenessCheckInterval(10*time.Millisecond),
 		withLivenessCheckTimeout(2*time.Second),
 	)
@@ -469,7 +468,7 @@ func TestRemoteHealthProber_CheckLiveness_NoOpAfterCtxCancelled(t *testing.T) {
 	runner := sshtransport.NewSSHRunner(target, cfg, sshtransport.WithSSHClientPool(pool))
 	publisher := newFakeHealthPublisher()
 	prober, err := NewRemoteHealthProber(
-		pool, runner, target.Name, publisher,
+		sshtransport.NewSSHAdapter(pool, runner, target.Name), target.Name, publisher,
 		// Long enough that the loop never fires on its own during this test.
 		withLivenessCheckInterval(1*time.Hour),
 	)

@@ -32,6 +32,7 @@ var pinnedCallers = map[string]callerRow{
 	"server/services:SessionService.askFixDeliver":                                  {kind: kindChain, reason: "AskSessionToFixPullRequest delivery through SteerInstanceGuarded; refuses a hidden target in askFixTarget"},
 	"server/services/githubrpc:GitHubUserService.deliver":                           {kind: kindChain, reason: "NudgeSessionForPR delivery through SteerInstanceGuarded; refuses a hidden target in resolveSession"},
 	"server/services/capacity:NewCapacityMonitor.func1":                             {kind: kindAcquirer, reason: "default compactor: takes the lease once for the /compact write"},
+	"server/services:MoveHost.Interrupt":                                            {kind: kindLifecycle, reason: "one Ctrl-C into the pane of a session being moved, so the agent stops before the worktree is bundled; reached only from the move engine behind session_move and peer_write_channel"},
 	"server/services:SessionService.SteerActiveSession":                             {kind: kindChain, reason: "internal steer of a live session by UUID; callers are the pinned backlog steers"},
 	"server/services:SessionService.SteerInstanceGuarded":                           {kind: kindChain, reason: "guarded steer behind the nudge guard; writes through steerInternal"},
 	"server/services:SessionService.SteerSessionGuarded":                            {kind: kindChain, reason: "UUID-only wrapper of SteerInstanceGuarded for the PR-fix auto-steer"},

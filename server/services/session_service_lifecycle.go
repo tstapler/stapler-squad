@@ -703,6 +703,9 @@ func (s *SessionService) UnarchiveSession(
 	if inst == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("session not found: %s", req.Msg.SessionId))
 	}
+	if err := s.refuseIfMoved(ctx, inst.Snapshot().UUID); err != nil {
+		return nil, err
+	}
 	inst.SetArchivedAt(nil)
 	// Tell watchers (terminal streams that attached read-only while archived) before saving.
 	s.eventBus.Publish(events.NewSessionUpdatedEvent(inst, []string{"archived_at"}))

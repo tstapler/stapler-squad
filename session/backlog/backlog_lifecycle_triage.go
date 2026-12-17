@@ -3,6 +3,7 @@ package backlog
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -90,6 +91,34 @@ const ReviewEndReasonCapabilitySelfCheckFailed = "capability_self_check_failed"
 // ReviewEndReasonCodebaseDirMissing is the end_reason of a review spawn refused because
 // no diff could be computed and the codebase-read directory does not exist on disk.
 const ReviewEndReasonCodebaseDirMissing = "codebase_dir_missing"
+
+// TriageEndReasonParseError is the end_reason when the triage call returned but its
+// output held no parseable result.
+const TriageEndReasonParseError = "parse_error"
+
+// MaxConsecutiveTriageParseErrors is how many back-to-back parse_error triage sessions
+// stop auto-respawn; a manual TriggerTriage is unaffected.
+const MaxConsecutiveTriageParseErrors = 2
+
+// consecutiveTriageParseErrors counts the newest triage sessions, back to the first one
+// that did not end in parse_error.
+func consecutiveTriageParseErrors(sessions []backlogdto.ItemSessionSummary) int {
+	var triage []backlogdto.ItemSessionSummary
+	for _, s := range sessions {
+		if s.Role == instance.SessionRoleTriage {
+			triage = append(triage, s)
+		}
+	}
+	sort.Slice(triage, func(i, j int) bool { return triage[i].CreatedAt.After(triage[j].CreatedAt) })
+	n := 0
+	for _, s := range triage {
+		if s.EndReason != TriageEndReasonParseError {
+			break
+		}
+		n++
+	}
+	return n
+}
 
 // TriageEndReasonOther is the catch-all end_reason for unclassified headless failures;
 // only this bucket carries ItemSession.ErrorDetail.
@@ -483,6 +512,10 @@ func (l *BacklogLifecycleListener) retryOrphanedTriageWithBackoffGate(ctx contex
 			log.Info("[BacklogLifecycle] retryOrphanedTriageWithBackoffGate: latest triage hit a spend/fan-out ceiling, not auto-retrying", "item", itemID, "endReason", latest.EndReason)
 			return
 		}
+		if n := consecutiveTriageParseErrors(sessions); n >= MaxConsecutiveTriageParseErrors {
+			l.skipRetryAfterParseErrors(itemID, itemTitle, n, sessions)
+			return
+		}
 	}
 
 	// A content-unchanged skip is just as deterministic as the ceiling abort
@@ -529,4 +562,21 @@ func (l *BacklogLifecycleListener) retryOrphanedTriageWithBackoffGate(ctx contex
 			log.Warn("[BacklogLifecycle] retryOrphanedTriageWithBackoffGate AutoRespawnTriage failed", "item", itemID, "error", err)
 		}
 	}()
+}
+
+// skipRetryAfterParseErrors leaves an item whose triage keeps ending in parse_error for a
+// human (the output is deterministic evidence a retry repeats it), notifying once per
+// latest failing session.
+func (l *BacklogLifecycleListener) skipRetryAfterParseErrors(itemID, itemTitle string, n int, sessions []backlogdto.ItemSessionSummary) {
+	latest := latestTriageSession(sessions)
+	log.Info("[BacklogLifecycle] retryOrphanedTriageWithBackoffGate: consecutive triage parse_error cap reached, not auto-retrying", "item", itemID, "consecutive", n)
+	if _, seen := l.parseErrorCapNotified.LoadOrStore(latest.ID, struct{}{}); seen {
+		return
+	}
+	l.notify(itemID,
+		"Auto-triage stopped",
+		fmt.Sprintf("%s: triage ended with unparseable output %d times in a row, so automatic retries stopped. Trigger triage manually once the cause is fixed.", itemTitle, n),
+		8,          // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
+		true, true, // urgent, important
+	)
 }

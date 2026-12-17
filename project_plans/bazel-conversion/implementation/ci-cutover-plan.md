@@ -17,6 +17,36 @@ Output of the `ci-bazel-cutover-design` workflow (64 agents: three analysts, two
 
 By tools/ci/count-pr-checks.py (which counts a fromJSON matrix as 1), a code PR touching every filtered path goes from 31 checks to 12, and a docs-only PR from 5 to 2. Real runtime checks per PR were higher (PR #1583 had 25, #1585 had 24, because the 5 e2e shards expand). A typical Go PR goes to 5 (bazel, pr-guards, autofix, gates, e2e), plus goreleaser when go.mod or release config changes. A web-only PR goes to 4. The 12 worst case is those 5 plus goreleaser, ghostty-wasm, css-differential, website-ci and 3 bazel-cache-proxy-trial. Stage-by-stage counts, to re-run with the script at each stage: S0-S4b 31/5, S5 29/3, S6 25/2, S7 25/2, S8a 22/2, S9 12/2. Bazel becomes the authoritative blocking signal at S3 and absorbs the legacy PR-only coverage by S4b (race, sinkguard, gitoracle, MCP integration, scanner, release smoke). Nothing is deleted from the repo. Retired jobs sit behind a `ci-legacy-off` branch sentinel, so one command (`tools/ci/legacy-ci on`) restores them. `gh variable set BAZEL_ADVISORY --body true` makes Bazel advisory again.
 
+## Status (2026-12-16): S0-S9 merged
+
+Stage, PR, merged date (all 2026-12 on `main`):
+
+| Stage | PR | Merged | Measured outcome |
+|---|---|---|---|
+| S0 owner waiver | [#2026](https://github.com/tstapler/stapler-squad/pull/2026) | 12-11 | Paperwork only |
+| S1, S2 rollback switch, hardened job | [#2019](https://github.com/tstapler/stapler-squad/pull/2019) | 12-11 | `legacy-ci` toggle, `BAZEL_ADVISORY` lever |
+| S4a measured coverage steps | [#2021](https://github.com/tstapler/stapler-squad/pull/2021), measurements [#2042](https://github.com/tstapler/stapler-squad/pull/2042) | 12-11, 12-14 | Numbers in `docs/reference/ci-job-budget.md` |
+| S8a advisory `e2e` job | [#2023](https://github.com/tstapler/stapler-squad/pull/2023) | 12-11 | Replaced four shadow jobs |
+| S3 `bazel` blocking | [#2030](https://github.com/tstapler/stapler-squad/pull/2030) | 12-12 | |
+| S5 `pr-guards` | [#2039](https://github.com/tstapler/stapler-squad/pull/2039) | 12-13 | |
+| S7 `gates` | [#2038](https://github.com/tstapler/stapler-squad/pull/2038) | 12-13 | |
+| Affected-only PR tests | [#2055](https://github.com/tstapler/stapler-squad/pull/2055) | 12-14 | Not a plan stage |
+| S4b `bazel-coverage` blocking | [#2070](https://github.com/tstapler/stapler-squad/pull/2070) | 12-16 | |
+| S6 retire triggers | [#2073](https://github.com/tstapler/stapler-squad/pull/2073) | 12-16 | |
+| S8b main e2e verdict | [#2076](https://github.com/tstapler/stapler-squad/pull/2076) | 12-16 | |
+| S9 e2e swap | [#2077](https://github.com/tstapler/stapler-squad/pull/2077) | 12-16 | Nightly artifact collision fixed in [#2080](https://github.com/tstapler/stapler-squad/pull/2080) |
+
+**Check counts** (`tools/ci/count-pr-checks.py`, re-run 2026-12-16): 13 on a code PR touching every filtered path and 3 on a docs-only PR. The plan targeted 12 and 2; the difference is `bazel-coverage`, which the plan folded into `bazel` but which shipped as its own check.
+
+**Deviations.**
+- S4b promoted the race step to blocking although it failed 3 of 16 times before promotion (one `-race` timeout in `server_test`, one 25-minute overrun). Causes are to be fixed, not waived.
+- S6: retiring the MCP integration and goreleaser PR triggers needed Bazel-side additions first (a Services integration step and an `--mcp` smoke).
+- S6 and S9 owner attestations are in [#2092](https://github.com/tstapler/stapler-squad/pull/2092) (open at time of writing). `bazel-parity.yml` rejects agent-authored commits to `owner-attestations.yaml`, so the owner commits them.
+
+**Branch protection** on `main`: required checks `bazel`, `bazel-coverage`, `pr-guards`; `strict` false; `enforce_admins` false. `gates` and `e2e` are path-filtered and not required. Rollback: `gh api -X DELETE repos/tstapler/stapler-squad/branches/main/protection`. The "no branch protection" statements below describe the plan's starting state.
+
+**Unverified.** A go.mod-only PR still triggers goreleaser. Real job times in subset mode for #2055 are not measured. The `BAZEL_ADVISORY` lever has not been exercised since S9.
+
 ## Stages
 
 ### S0: Record the dated owner waiver of the Story 7.6 soak gate and the D-PROTECT-MERGE decision. Paperwork only, no CI behaviour change.
@@ -183,7 +213,7 @@ Prerequisites:
 
 Edits:
 - .github/workflows/backlog-scaffolding-guard.yml: delete job `guard`. Rename job `promo-guards` to `pr-guards`. Keep the `scope` step first (website/tests/unit/workflow-yaml.test.ts asserts steps[0].id === 'scope'). Directly after it add the two cheap gh-api steps ('Check PR diff for backlog scaffolding files' and 'Check PR diff for committed generated protobuf files') with `if: ${{ !cancelled() && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}`. Add `if: ${{ !cancelled() && ... }}` to every existing promo step (they currently lack it and would silently skip after an earlier failure). Keep the job-level `if` that lets the allow-media label event through.
-- Same file: add an unconditional checkout (blobless, fetch-depth 0), Setup Bazelisk, and the steps moved verbatim from bazel.yml `bazel-guards`: 'Guard scripts', 'Skill, docs and reviewability guards', 'Gazelle directive changes need owner review', 'Dependency changes' (annotation only, written to $GITHUB_STEP_SUMMARY and ::notice; the sticky PR comment is dropped so the job stays contents: read and pull-requests: read), 'First-error legibility', and 'PR title is a Conventional Commit'. Add `edited` to pull_request.types so a fixed title re-runs the check. `timeout-minutes: 12 -> 20`. The job has no `paths:` filter, so it reports on every PR including docs-only.
+- Same file: add an unconditional checkout (as implemented: the existing depth-2 merge-ref checkout made unconditional, no blob filter, because docscoverage reads the base tree through go-git, which cannot fetch blobs lazily; a `git fetch --depth=1` of the payload base/head SHAs serves the Gazelle-directive and dependency diffs), Setup Bazelisk, and the steps moved verbatim from bazel.yml `bazel-guards`: 'Guard scripts', 'Skill, docs and reviewability guards', 'Gazelle directive changes need owner review', 'Dependency changes' (annotation only, written to $GITHUB_STEP_SUMMARY and ::notice; the sticky PR comment is dropped so the job stays contents: read and pull-requests: read), 'First-error legibility', and 'PR title is a Conventional Commit'. Add `edited` to pull_request.types so a fixed title re-runs the check. `timeout-minutes: 12 -> 20`. The job has no `paths:` filter, so it reports on every PR including docs-only.
 - Fix the stale baseline comments ('avg 4m / max 10.1m'). Measured median is about 4 s, from `gh run` data on the last 38 runs.
 - .github/workflows/bazel.yml: delete job `bazel-guards`.
 - Update website/tests/unit/workflow-yaml.test.ts: drop `guard` from the permissions loop and move the label-event assertion onto the moved steps' `if`.
@@ -307,6 +337,7 @@ Verify:
 Checks before/after: Code 22 -> 12 by the counter method (bazel, pr-guards, autofix, gates, e2e, goreleaser, ghostty-wasm, css-differential, website-ci, bazel-cache-proxy-trial x3). build.yml's 9 PR jobs and ux-analysis drop out. Typical Go PR 5 (+goreleaser on go.mod); web-only PR 4; docs-only PR 2 (bazel, pr-guards). Overall 31 -> 12 worst case, 5 typical, 2 docs-only (from 5).
 
 Prerequisites:
+- Done: the `e2e` job fails on any test that still fails after retries and the baseline skip (`assert-e2e-report.mjs --fail-on-unexpected`), so the Axe spec can fail it. Before it blocks, check its flake rate over the advisory runs.
 - S4b, S6, S7, S8a merged. S8b green (or the owner explicitly accepts a red nightly).
 - S8a dry-run evidence for both modes is attached. If the dry run shows the host-install Playwright renders differ, the docker variant is in place.
 - Owner confirms the coverage trade: a mode-all PR runs targeted specs plus a rotating fifth (about 20% of 206 specs / 21,200 spec-seconds) instead of 100%, and regressions in the other four fifths are found on the next global-input PR, main push or nightly.

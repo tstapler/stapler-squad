@@ -10,6 +10,7 @@ import {
   statusConnected,
   statusReconnecting,
   statusDisconnected,
+  statusNeedsTrust,
   dots,
   spinner,
   ariaLiveRegion,
@@ -28,6 +29,7 @@ const STATE_LABEL: Record<RemoteConnectionState, string> = {
   [RemoteConnectionState.CONNECTED]: "Connected",
   [RemoteConnectionState.RECONNECTING]: "Reconnecting…",
   [RemoteConnectionState.DISCONNECTED]: "Disconnected",
+  [RemoteConnectionState.NEEDS_TRUST]: "Needs trust",
 };
 
 // Announcement text for the persistent aria-live="polite" region. DISCONNECTED
@@ -48,6 +50,7 @@ const STATE_CLASS: Record<RemoteConnectionState, string> = {
   [RemoteConnectionState.CONNECTED]: statusConnected,
   [RemoteConnectionState.RECONNECTING]: statusReconnecting,
   [RemoteConnectionState.DISCONNECTED]: statusDisconnected,
+  [RemoteConnectionState.NEEDS_TRUST]: statusNeedsTrust,
 };
 
 const DOT_CLASS: Record<RemoteConnectionState, string | undefined> = {
@@ -55,6 +58,7 @@ const DOT_CLASS: Record<RemoteConnectionState, string | undefined> = {
   [RemoteConnectionState.CONNECTED]: dots.connected,
   [RemoteConnectionState.RECONNECTING]: dots.reconnecting,
   [RemoteConnectionState.DISCONNECTED]: dots.disconnected,
+  [RemoteConnectionState.NEEDS_TRUST]: dots.needsTrust,
 };
 
 interface RemoteConnectionIndicatorProps {

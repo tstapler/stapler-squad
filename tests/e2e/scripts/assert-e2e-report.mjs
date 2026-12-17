@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 /**
  * CI guard for a Playwright JSON report (one shard's, or the merged one): fail when the run did not
- * actually execute tests. Raw test failures are NOT a failure here (the suite is report-only, the
- * baseline comparator judges them); a server that never started, a global-setup error, or zero
- * executed tests is — each of those once produced a green shard that ran nothing.
+ * actually execute tests: a server that never started, a global-setup error, or zero executed tests
+ * each once produced a green shard that ran nothing. Raw test failures are not a failure by default
+ * (build.yml's shards are report-only; the baseline comparator judges them). A caller with no
+ * comparator passes --fail-on-unexpected; flaky tests (passed on retry) still pass.
  *
- *   node assert-e2e-report.mjs <report.json> [--label "<name>"]
+ *   node assert-e2e-report.mjs <report.json> [--label "<name>"] [--fail-on-unexpected]
  */
 import fs from 'node:fs';
 
-function checkReport(report) {
+function checkReport(report, failOnUnexpected) {
   const problems = [];
   const stats = report?.stats ?? {};
   const executed = (stats.expected ?? 0) + (stats.unexpected ?? 0) + (stats.flaky ?? 0);
   if (executed === 0) problems.push('zero tests executed');
+  if (failOnUnexpected && (stats.unexpected ?? 0) > 0) problems.push(`${stats.unexpected} test(s) failed`);
   // Playwright reports a --global-timeout cut-off as these two runner errors (see run-ci-shard.sh).
   const cutOff = /Timed out waiting \d+s for the (teardown for )?test suite to run/;
   for (const err of report?.errors ?? []) {
@@ -37,7 +39,7 @@ function main(argv) {
     console.error(`::error::${label}: Playwright JSON report unreadable (${err.message})`);
     return 1;
   }
-  const { executed, stats, problems } = checkReport(report);
+  const { executed, stats, problems } = checkReport(report, argv.includes('--fail-on-unexpected'));
   const summary = `${label}: executed=${executed} expected=${stats.expected ?? 0} unexpected=${stats.unexpected ?? 0} flaky=${stats.flaky ?? 0} skipped=${stats.skipped ?? 0}`;
   if (problems.length > 0) {
     console.error(`::error::${summary}; ${problems.join('; ')}`);

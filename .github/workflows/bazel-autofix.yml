@@ -6,6 +6,13 @@ name: Bazel autofix
 on:
   pull_request:
     types: [ opened, synchronize ]
+    # Never a gating check; the `bazel` job's freshness steps are the backstop for an input not listed here.
+    paths-ignore:
+      - 'docs/**'
+      - 'project_plans/**'
+      - 'website/**'
+      - 'web-app/**'
+      - 'tests/e2e/**'
 
 permissions:
   contents: write

@@ -123,3 +123,30 @@ describe("e2e-confirm merge through the comparator", () => {
     expect(JSON.stringify(r.bunReport)).toBe(before);
   });
 });
+
+// Where CI runs the confirmation rerun (not on pull_request, see build.yml), one failing Bun run of a baseline
+// 'flaky' test that hard-fails on every attempt blocks only if the rerun does not clear it, or there are
+// over MAX_CONFIRM_TESTS candidates. Attempts like passed,failed (last failed, not all failed) gate without a rerun.
+describe("e2e-confirm and baseline 'flaky' tests", () => {
+  const failOnce = () => {
+    const input = { baseline: { specs: [{ spec: FILE, project: "chromium", title: "t", class: "flaky" as const }] }, expectedDiff: { entries: [] }, nextReport: null };
+    const bunReport = report({ t: HARD });
+    const selection = selectCandidates(compare({ ...input, bunReports: [bunReport] }).findings, bunReport);
+    return { input, bunReport, selection };
+  };
+
+  test("FC1: a single hard failure is selected for the rerun", () => {
+    expect(failOnce().selection.candidates.map((c) => c.title)).toEqual(["t"]);
+  });
+
+  test.each<[string, Record<string, Att>, number]>([
+    ["passes", { t: PASS }, 0],
+    ["fails again", { t: HARD }, 1],
+    ["never reaches it", {}, 1],
+  ])("FC2: when the rerun %s, the gate exit code follows", (_, rerun, exitCode) => {
+    const r = failOnce();
+    expect(compare({ ...r.input, bunReports: [r.bunReport] }).exitCode).toBe(1);
+    const merged = mergeConfirmation(r.bunReport, [report(rerun)], r.selection);
+    expect(compare({ ...r.input, bunReports: [merged.report] }).exitCode).toBe(exitCode);
+  });
+});

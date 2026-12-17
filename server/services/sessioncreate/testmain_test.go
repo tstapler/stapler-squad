@@ -7,9 +7,13 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 )
 
-// TestMain gives this binary a temp HOME, so config and state stay out of the
+// TestMain also doubles as the fake stdio wrapper (see remote_command_integration_test.go).
+// It gives this binary a temp HOME, so config and state stay out of the
 // developer's, and server/services' driver-leak check.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == stdioHelperArg {
+		os.Exit(runStdioRelay(os.Args[2:]))
+	}
 	cleanup, err := svctest.UseTempHome()
 	if err != nil {
 		panic(err)

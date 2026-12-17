@@ -481,6 +481,25 @@ func driverTickGate(inst *instance.Instance, stop <-chan struct{}, ticker *time.
 	return st, detectedSt, false
 }
 
+// moveGuard reports a session a move holds; see SetMoveGuard.
+var moveGuard atomic.Pointer[func(sessionUUID string) bool]
+
+// SetMoveGuard installs the check that keeps automated restarts away from a session a move is
+// quiescing: the pane kill looks like a crash, and a restart mid-move aborts it. The guard must
+// answer true when it cannot tell. Install it once at the composition root; nil removes it.
+func SetMoveGuard(g func(sessionUUID string) bool) {
+	if g == nil {
+		moveGuard.Store(nil)
+		return
+	}
+	moveGuard.Store(&g)
+}
+
+func heldByMove(inst *instance.Instance) bool {
+	g := moveGuard.Load()
+	return g != nil && (*g)(inst.Snapshot().UUID)
+}
+
 // handleRetryPendingTick checks for, and applies, a pending backoff-scheduled
 // retry (see runSessionDriverWithPrompt's call site for why this must be
 // checked before st == Stopped re-enters handleStoppedStatus's re-evaluation
@@ -495,7 +514,7 @@ func handleRetryPendingTick(inst *instance.Instance, allowedPath string, policy 
 	if !pending {
 		return false, false
 	}
-	if !elapsed {
+	if !elapsed || heldByMove(inst) {
 		return true, false
 	}
 	// A retry scheduled before the archive landed must be dropped, not fired
@@ -1042,6 +1061,9 @@ func handleDriverFailure(inst *instance.Instance, allowedPath string, policy ret
 	if inst.IsArchived() {
 		log.Info("SessionDriver: session is archived; not retrying", "session", inst.Title, "reason", reason)
 		return false, true
+	}
+	if heldByMove(inst) {
+		return true, false
 	}
 
 	now := time.Now()

@@ -304,7 +304,7 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
   // own doc comment for the precedence order. Extracted to
   // lib/backlog/julesDispatchGate.ts (mirrors derivePlanReviewStatus) so it
   // is unit-testable without rendering this whole component.
-  const julesDispatchGate = resolveJulesDispatchGate(julesConfig, item?.linkedSessions ?? []);
+  const julesDispatchGate = resolveJulesDispatchGate(julesConfig, item?.linkedSessions ?? [], item);
 
   const { data: vcsStatus } = useVcsStatus(latestWorkSession?.sessionId ?? "", getApiBaseUrl());
   // Fallback for once the live session's worktree has been cleaned up (the normal
@@ -1811,6 +1811,8 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
             acCriteria={item.acCriteria}
             repoPath={item.repoPath ?? ""}
             initialBranch={julesDispatchGate?.branch ?? ""}
+            needsBranchCreation={julesDispatchGate?.needsBranchCreation ?? false}
+            blockedReason={julesDispatchGate?.blockedReason}
             egressAcknowledged={julesConfig.egressAcknowledgedRepos.includes(item.repoPath ?? "")}
             onClose={() => setShowJulesDispatch(false)}
             triggerRef={julesDispatchTriggerRef}

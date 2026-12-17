@@ -99,6 +99,7 @@ go_test(
         "hub_controller_test.go",
         "input_order_gate_test.go",
         "input_priority_test.go",
+        "remote_restore_test.go",
         "resync_flags_injected_registry_test.go",
         "scroll_default_gate_test.go",
         "scrollback_response_test.go",

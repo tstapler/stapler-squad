@@ -31,7 +31,7 @@ describe('astro.config.mjs sidebar', () => {
 		const troubleshootingSlugs = extractSidebarGroupSlugs(configSource, 'Troubleshooting');
 
 		expect(guideSlugs).toHaveLength(4);
-		expect(troubleshootingSlugs).toHaveLength(11);
+		expect(troubleshootingSlugs).toHaveLength(12);
 		expect([...guideSlugs, ...troubleshootingSlugs].sort()).toEqual(await realCuratedDocSlugs());
 	});
 

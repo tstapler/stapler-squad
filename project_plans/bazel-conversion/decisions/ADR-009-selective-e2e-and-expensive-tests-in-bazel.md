@@ -84,3 +84,10 @@ ADR-005 does not list Playwright in its exception table; the plan's actual posit
 - Allowed: PR runs (`pull_request` only) may select specs with `select-specs.ts`. Not changed: `main` and `workflow_dispatch` run the full suite, and nightly keeps the full matrix. Epic 12 stays unreleased and the Bazel-slice parts of the Decision remain not adopted.
 - Rationale: the PR gate already ignores per-test failures and the goal is runner-minutes, so selection only removes runtime that cannot change a PR verdict, while the full runs on main and nightly keep the safety net.
 - Related owner decisions (D2 baseline-fail skip on PRs, D3 renderer-project choice, D5 runner-minutes as the metric) are recorded in the plan.
+
+## Update (2026-11-11)
+
+Owner decision (owner-attestations.yaml, `ci_cutover_2026_11_11`) supersedes "Full e2e run": pull requests get one
+`e2e` check, and the full suite runs on push to `main` and nightly. S14 stays Fail, so the interim PR selection is the
+legacy rule selection plus a rotating fifth of the suite (cutover stage S8a), not slice selection. Epic 12 stories
+12.1-12.5 remain the path to real selection.

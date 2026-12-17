@@ -35,6 +35,12 @@ export const statusDisconnected = style({
   border: `1px solid ${vars.color.error}`,
 });
 
+export const statusNeedsTrust = style({
+  background: vars.color.warningBg,
+  color: vars.color.warningText,
+  border: `1px solid ${vars.color.warning}`,
+});
+
 const dotBase = style({
   width: 8,
   height: 8,
@@ -47,6 +53,7 @@ export const dots = styleVariants({
   connected: [dotBase, { background: vars.color.success }],
   reconnecting: [dotBase, { background: vars.color.warning }],
   disconnected: [dotBase, { background: vars.color.error }],
+  needsTrust: [dotBase, { background: vars.color.warning }],
 });
 
 // Spinner shown in place of the static dot while reconnecting -- mirrors

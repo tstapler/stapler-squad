@@ -106,6 +106,21 @@ func TestExternalUserPRSource_should_RunCommandFromConfigFile(t *testing.T) {
 	}
 }
 
+func TestExpandSetEnv_should_LeaveUnsetReferencesAlone(t *testing.T) {
+	t.Setenv("SSQ_TEST_SET", "/x")
+	for in, want := range map[string]string{
+		"$SSQ_TEST_SET/bin":            "/x/bin",
+		"${SSQ_TEST_SET}/bin":          "/x/bin",
+		"echo $SSQ_TEST_UNSET_VAR":     "echo $SSQ_TEST_UNSET_VAR",
+		"echo ${SSQ_TEST_UNSET_VAR}":   "echo ${SSQ_TEST_UNSET_VAR}",
+		`awk '{print $1}' "$$" cost $`: `awk '{print $1}' "$$" cost $`,
+	} {
+		if got := expandSetEnv(in); got != want {
+			t.Errorf("expandSetEnv(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func configDirForTest() (string, error) {
 	dir, err := config.GetConfigDir()
 	if err == nil {

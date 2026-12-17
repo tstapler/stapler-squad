@@ -128,8 +128,13 @@ func TestConfigResolveDefaultConfigDir_MatchesSharedWorkspacepathFunc(t *testing
 		if got != want {
 			t.Errorf("config.resolveDefaultConfigDir = %q, want %q (workspacepath.ResolveDefaultDir)", got, want)
 		}
-		if got != prefDir {
-			t.Errorf("resolved %q, want preferred workspace dir %q", got, prefDir)
+		// The resolver symlink-normalizes (macOS t.TempDir() is under /var -> /private/var).
+		wantPref, err := filepath.EvalSymlinks(prefDir)
+		if err != nil {
+			t.Fatalf("EvalSymlinks: %v", err)
+		}
+		if got != wantPref {
+			t.Errorf("resolved %q, want preferred workspace dir %q", got, wantPref)
 		}
 	})
 }

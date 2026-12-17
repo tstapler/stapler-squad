@@ -12,6 +12,7 @@ go_library(
         "intent.go",
         "planner_run.go",
         "triage_ac.go",
+        "triage_continuation.go",
         "triage_skip.go",
         "trigger_triage.go",
     ],

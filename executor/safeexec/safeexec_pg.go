@@ -7,7 +7,9 @@ package safeexec
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"os"
 	"os/exec"
 	"syscall"
 	"time"
@@ -43,7 +45,15 @@ func CommandContextPG(ctx context.Context, name string, arg ...string) *exec.Cmd
 		// whole group rather than just this one process.
 		leaderPid := cmd.Process.Pid
 		err := syscall.Kill(-leaderPid, syscall.SIGTERM)
+		if errors.Is(err, syscall.ESRCH) {
+			// Already reaped: report it as exec does, so a call that finished cleanly keeps its
+			// result, and arm no SIGKILL against a pgid that may be reused.
+			return os.ErrProcessDone
+		}
 		slog.Debug("safeexec: sent SIGTERM to process group", "pgid", leaderPid, "err", err)
+		// A member stopped by SIGTTIN (tty read from a background group) holds SIGTERM pending
+		// until continued.
+		_ = syscall.Kill(-leaderPid, syscall.SIGCONT)
 		// Captured once, not re-read inside the AfterFunc below: sigkillGrace
 		// is test-overridable, and a test restoring it on cleanup while this
 		// timer is still pending would otherwise race with that write.

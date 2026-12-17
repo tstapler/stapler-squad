@@ -51,8 +51,9 @@ async function showOnlyUrl(term: TerminalPage) {
 const clearClipboard = (page: Page) => page.evaluate(() => navigator.clipboard.writeText(''));
 
 /**
- * Drags from the bottom-right of the grid up to its top-left, selecting every visible row like a user would.
- * It starts at the bottom so the pointerdown misses the connection toolbar that overlays the grid's top edge.
+ * Drags from near the bottom-right of the grid up to its top-left, selecting every row with text like a user would.
+ * It starts low to miss the connection toolbar over the grid's top edge, but 48px above the bottom edge to
+ * miss the floating "Keyboard shortcuts (?)" button over its bottom-right corner; the rows below are empty.
  */
 async function selectVisibleText(page: Page, term: TerminalPage, renderer: RendererKind) {
   if (renderer === 'xterm') {
@@ -65,11 +66,22 @@ async function selectVisibleText(page: Page, term: TerminalPage, renderer: Rende
   }
   const box = await term.surface().locator('canvas, .xterm-screen').first().boundingBox();
   if (!box) throw new Error('terminal grid has no bounding box');
-  await page.mouse.move(box.x + box.width - 2, box.y + box.height - 2);
+  await page.mouse.move(box.x + box.width - 2, box.y + box.height - 48);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
   await page.mouse.move(box.x + 1, box.y + 1, { steps: 8 });
   await page.mouse.up();
+}
+
+/**
+ * Selects the visible text until the popover shows `button`. A single drag is not reliable on a loaded
+ * runner: ghostty can drop the pointer events or clear the selection on a redraw, so the drag is retried.
+ */
+async function selectUrl(page: Page, term: TerminalPage, renderer: RendererKind, button = 'Open link') {
+  await expect(async () => {
+    await selectVisibleText(page, term, renderer);
+    await expect(page.getByTestId('terminal-selection-popover').getByRole('button', { name: button })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
 }
 
 for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
@@ -94,10 +106,7 @@ for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
       const popover = page.getByTestId('terminal-selection-popover');
 
       // Retried: the browser terminal can still be drawing what the tmux pane already shows.
-      await expect(async () => {
-        await selectVisibleText(page, term, renderer);
-        await expect(popover.getByRole('button', { name: 'Open link' })).toBeVisible({ timeout: 1_000 });
-      }).toPass({ timeout: 20_000 });
+      await selectUrl(page, term, renderer);
       await expect(popover).toHaveCount(1);
       await expect(popover.getByRole('button', { name: 'Copy link' })).toBeVisible();
       await expect(popover.getByRole('button', { name: 'Copy selected text' })).toBeVisible();
@@ -107,18 +116,19 @@ for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(URL_IN_PANE);
       await expect(popover).toHaveCount(0);
 
-      await selectVisibleText(page, term, renderer);
+      await selectUrl(page, term, renderer);
       await popover.getByRole('button', { name: 'Open link' }).click();
       const opened = await page.evaluate(() => (window as unknown as { __opened: unknown[][] }).__opened);
       expect(opened).toEqual([[`${URL_IN_PANE}`, '_blank', 'noopener,noreferrer']]);
       await expect(popover).toHaveCount(0);
 
-      await selectVisibleText(page, term, renderer);
+      await selectUrl(page, term, renderer);
       await expect(popover).toHaveCount(1);
       await page.keyboard.press('Escape');
       await expect(popover).toHaveCount(0);
 
-      await selectVisibleText(page, term, renderer);
+      // Escape reaches the shell and echoes "^[", so this selection is no longer a bare URL: no Open link.
+      await selectUrl(page, term, renderer, 'Copy selected text');
       await expect(popover).toHaveCount(1);
       await page.mouse.click(2, 2);
       await expect(popover).toHaveCount(0);

@@ -23,6 +23,7 @@ const (
 	OpIsDirty                      OperationName = "IsDirty"                      // status --porcelain
 	OpStatus                       OperationName = "Status"                       // status --porcelain=v2
 	OpListUntracked                OperationName = "ListUntracked"                // ls-files --others
+	OpListSubmodules               OperationName = "ListSubmodules"               // ls-files --stage (gitlinks)
 	OpDiff                         OperationName = "Diff"                         // diff
 	OpDiffNumstat                  OperationName = "DiffNumstat"                  // diff --numstat
 	OpListBranches                 OperationName = "ListBranches"                 // branch --list / --contains
@@ -56,7 +57,7 @@ const (
 var allOperations = []OperationName{
 	OpCurrentBranch, OpHeadRef, OpResolveRef, OpRefExists, OpRepoRoot, OpGitDir, OpCommonDir,
 	OpListRefs, OpMergeBase, OpCountCommits, OpLog, OpGetConfig, OpSetConfig, OpSetRemoteURL,
-	OpIsDirty, OpStatus, OpListUntracked, OpDiff, OpDiffNumstat, OpListBranches, OpCreateBranch,
+	OpIsDirty, OpStatus, OpListUntracked, OpListSubmodules, OpDiff, OpDiffNumstat, OpListBranches, OpCreateBranch,
 	OpRenameCurrentBranch, OpSwitchBranch, OpDiscardChanges, OpStashPush, OpStashPop, OpAdd,
 	OpRestore, OpReset, OpDeleteBranch, OpSetUpstream, OpCheckoutCommit, OpListRemote, OpRemoveFiles, OpMoveFile, OpCommit, OpFetch, OpPull, OpPush, OpClone, OpListWorktrees,
 	OpAddWorktree, OpAddWorktreeForExistingBranch, OpRemoveWorktree, OpPruneWorktrees,

@@ -2,7 +2,7 @@
  * RedrawThrottler - Coalesces rapid full-screen redraws to max 30 FPS.
  *
  * Claude performs complete screen redraws at 12-25 FPS, causing visible flicker.
- * This throttler holds rapid redraws and flushes the latest one at a capped rate.
+ * This throttler holds rapid redraws and flushes the batched frames (all bytes, in order) at a capped rate.
  *
  * Split out of TerminalStreamManager.ts (which still owns the one instance per
  * manager) — it has no dependency on TerminalStreamManager's internals, only
@@ -48,7 +48,9 @@ export class RedrawThrottler {
       this.flushPending();
     }
 
-    this.pendingRedraw = chunk;
+    // Append, never replace: TUI frames are differential (a later frame assumes earlier ones landed),
+    // so dropping one leaves stale cells. One batched write still gives the flicker suppression.
+    this.pendingRedraw = (this.pendingRedraw ?? "") + chunk;
     this.pendingRedrawUpCount = upCount;
 
     if (!this.throttleTimer) {

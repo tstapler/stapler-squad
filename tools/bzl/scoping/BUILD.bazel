@@ -52,9 +52,9 @@ go_test(
         "services_cap_test.go",
         "touch_test.go",
     ],
-    # services_cap_test.go pins the CI steps in bazel.yml and lint.yml.
+    # services_cap_test.go pins the CI steps in backlog-scaffolding-guard.yml and lint.yml.
     data = [
-        "//.github:workflows/bazel.yml",
+        "//.github:workflows/backlog-scaffolding-guard.yml",
         "//.github:workflows/lint.yml",
         "//:go.mod",
     ],
