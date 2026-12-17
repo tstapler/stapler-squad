@@ -68,6 +68,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/driver"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/importer"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -359,7 +360,13 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// checker was constructed only in tests and never actually started in
 	// production -- see session/autonomous/health.go.
 	if deps.Storage != nil {
-		healthChecker := autonomous.NewSessionHealthChecker(deps.Storage, autonomous.WithDeadPaneRecorder(deps.SessionService.DeadPaneRecorder()), autonomous.WithContext(serverCtx))
+		healthOpts := []autonomous.HealthCheckerOption{autonomous.WithDeadPaneRecorder(deps.SessionService.DeadPaneRecorder()), autonomous.WithContext(serverCtx)}
+		if repo := deps.Storage.Repository(); repo != nil {
+			guard := moveHoldsSession(repo)
+			healthOpts = append(healthOpts, autonomous.WithMoveGuard(guard))
+			driver.SetMoveGuard(guard)
+		}
+		healthChecker := autonomous.NewSessionHealthChecker(deps.Storage, healthOpts...)
 		srv.goBackground(func() {
 			healthChecker.ScheduledHealthCheck(sessionHealthCheckInterval, serverCtx.Done())
 		})

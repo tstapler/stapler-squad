@@ -166,6 +166,16 @@ func (m *Moves) ListNonTerminalMoves(ctx context.Context) ([]movespec.MoveRecord
 	return out, nil
 }
 
+// HasInFlightMove reports whether a non-terminal move, in either role, names the session. Automated
+// start, revive and retry paths use it to leave a session alone while a move quiesces or finalizes it.
+func (m *Moves) HasInFlightMove(ctx context.Context, sessionUUID string) (bool, error) {
+	ok, err := m.client.SessionMove.Query().Where(sessionmove.SessionUUID(sessionUUID), sessionmove.Terminal(false)).Exist(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read in-flight move %s: %w", sessionUUID, err)
+	}
+	return ok, nil
+}
+
 // ListTerminalMoves returns the terminal moves of role last updated at or after since, oldest
 // first; the reconciler retries ref cleanup for them.
 func (m *Moves) ListTerminalMoves(ctx context.Context, role movespec.MoveRole, since time.Time) ([]movespec.MoveRecord, error) {

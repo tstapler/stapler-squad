@@ -117,7 +117,7 @@ func TestRequestHelp_should_WithdrawTheRow_When_TheAnswerWakeIsRefused(t *testin
 	assert.Empty(t, r.openPeerRows("A"), "the request was withdrawn, not left dangling")
 }
 
-func TestRequestHelp_should_SucceedWithoutRePrompting_When_ARepeatAskCannotReArm(t *testing.T) {
+func TestRequestHelp_should_RePromptPeer_When_ARepeatAskCannotReArm(t *testing.T) {
 	t.Parallel()
 	r := newToolRig(t)
 	r.owners.facts["A"], r.owners.facts["B"] = liveOwner(), liveOwner()
@@ -125,15 +125,38 @@ func TestRequestHelp_should_SucceedWithoutRePrompting_When_ARepeatAskCannotReArm
 	require.True(t, first["success"].(bool), "%v", first)
 	armed := r.backend.scheduleCalls()[0]
 	r.backend.live = []*domain.WakeTriggerData{{OwnerSessionUUID: "A", Spec: armed.Spec, Status: domain.WakeStatusPending}}
-	r.backend.scheduleErr = func(int, wakes.ScheduleRequest) error { return errors.New("store down") }
+	r.backend.scheduleErr = func(call int, _ wakes.ScheduleRequest) error {
+		if call == 3 { // the first ask made calls 1-2; the repeat's re-arm fails, its peer prompt succeeds
+			return errors.New("store down")
+		}
+		return nil
+	}
 	before := len(r.backend.scheduleCalls())
 
 	again := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs("B"))
 
 	require.True(t, again["success"].(bool), "%v", again)
 	assert.Equal(t, first["request_id"], again["request_id"])
-	assert.Len(t, r.backend.scheduleCalls(), before+1, "only the answer wake is retried, the peer is not prompted again")
+	assert.Len(t, r.backend.scheduleCalls(), before+2, "the answer wake is retried and the peer is prompted again")
+	assert.NotEmpty(t, again["delivery"], "the repeat ask reports whether the peer was prompted")
 	assert.Len(t, r.openPeerRows("A"), 1)
+}
+
+func TestRequestHelp_should_NotPromptHuman_When_ARepeatAskCannotReArm(t *testing.T) {
+	t.Parallel()
+	r := newToolRig(t)
+	first := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs("human"))
+	require.True(t, first["success"].(bool), "%v", first)
+	armed := r.backend.scheduleCalls()[0]
+	r.backend.live = []*domain.WakeTriggerData{{OwnerSessionUUID: "A", Spec: armed.Spec, Status: domain.WakeStatusPending}}
+	r.backend.scheduleErr = func(int, wakes.ScheduleRequest) error { return errors.New("store down") }
+	before := len(r.backend.scheduleCalls())
+
+	again := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs("human"))
+
+	require.True(t, again["success"].(bool), "%v", again)
+	assert.Len(t, r.backend.scheduleCalls(), before+1, "only the answer wake is retried; a human has no session to prompt")
+	assert.Empty(t, again["delivery"])
 }
 
 func TestRequestHelp_should_StillSucceed_And_ReportNotSent_When_PeerPromptCannotBeQueued(t *testing.T) {

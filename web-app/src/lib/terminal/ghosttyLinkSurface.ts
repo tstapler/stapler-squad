@@ -1,5 +1,6 @@
 import type { Terminal as GhosttyWebTerminal } from "ghostty-web";
-import { urlInBufferAt, type LinkBuffer, type TerminalLinkSurface } from "./terminalLinkSurface";
+import type { TerminalLinkSurface } from "./terminalLinkSurface";
+import { OWN_LINK, webLinkAt, type BufferLike } from "./ghosttyWebLinks";
 import { parseSafeHttpUrl } from "./selectionLinks";
 import { openLinkInNewWindow } from "./terminalLinks";
 
@@ -46,10 +47,10 @@ export function ghosttyLinkSurface(term: GhosttyWebTerminal): TerminalLinkSurfac
         const top = Math.max(0, Math.floor(term.getViewportY()));
         const row = top > 0 ? (viewRow < top ? scrollback - top + viewRow : scrollback + (viewRow - top)) : scrollback + viewRow;
 
-        // ghostty's own regex provider reads one row, so it truncates a soft-wrapped URL; the buffer scan joins the
-        // rows. Its detector still answers what the scan cannot see, notably OSC 8 hyperlinks whose text is not a URL.
-        const scanned = term.buffer?.active ? urlInBufferAt(term.buffer.active as LinkBuffer, col, row) : undefined;
-        if (scanned) return scanned;
+        // The same detector GhosttyWebLinksAddon registers (xterm's web-links rules, wrapped rows joined). The private
+        // link detector still answers what a text scan cannot see: OSC 8 hyperlinks whose text is not a URL.
+        const scanned = term.buffer?.active ? webLinkAt(term.buffer.active as BufferLike, col, row) : undefined;
+        if (scanned) return scanned.text;
 
         const detect = internals.linkDetector?.getLinkAt;
         if (!detect) {
@@ -88,9 +89,10 @@ function activateGhosttyLink(term: GhosttyWebTerminal, event: MouseEvent, uri: s
 }
 
 /**
- * ghostty-web opens a Ctrl/Cmd+clicked link itself with window.open on the raw URI, whatever its scheme (an OSC 8
- * hyperlink can carry file:, data: or javascript:). Wrap its detector so a non-http(s) link is not offered at all and
- * an http(s) one activates through the same allow-listed opener the touch menu uses, on a plain click. Feature-detected like the rest.
+ * ghostty-web opens a Ctrl/Cmd+clicked OSC 8 hyperlink itself with window.open on the raw URI, whatever its scheme
+ * (file:, data: or javascript:). Wrap its detector so a non-http(s) link is not offered at all and an http(s) one
+ * activates through the allow-listed opener on a plain click. Links from GhosttyWebLinksAddon pass through untouched.
+ * The wrapped object is cached per original link so ghostty's hover bookkeeping sees a stable identity. Feature-detected.
  * Returns whether the guard could be installed.
  */
 export function guardGhosttyLinkActivation(term: GhosttyWebTerminal): boolean {
@@ -102,10 +104,17 @@ export function guardGhosttyLinkActivation(term: GhosttyWebTerminal): boolean {
     warnOnce("guard-detector-missing", "term.linkDetector is gone, so ghostty's own link clicks are not guarded");
     return false;
   }
+  const wrapped = new WeakMap<object, ActivatableLink>();
   detector.getLinkAt = async (col, row) => {
     const link = await original.call(detector, col, row);
-    if (!link || !parseSafeHttpUrl(link.text)) return undefined;
-    return { ...link, activate: (event) => activateGhosttyLink(term, event, link.text) };
+    if (!link || (link as unknown as Record<symbol, unknown>)[OWN_LINK]) return link;
+    if (!parseSafeHttpUrl(link.text)) return undefined;
+    let safe = wrapped.get(link);
+    if (!safe) {
+      safe = { ...link, activate: (event) => activateGhosttyLink(term, event, link.text) };
+      wrapped.set(link, safe);
+    }
+    return safe;
   };
   return true;
 }

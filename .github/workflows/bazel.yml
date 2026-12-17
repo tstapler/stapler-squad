@@ -258,11 +258,23 @@ jobs:
   # The coverage steps (S4a, blocking since S4b) run beside the `bazel` job, not behind it: they were 5-25 minutes of the
   # job's wall time on a typical PR. Each is skipped when the selection does not touch what it exercises (pull requests
   # only; push runs every one). Same lever as `bazel`: BAZEL_ADVISORY=true makes the whole job non-blocking again.
-  bazel-coverage:
-    name: bazel-coverage
+  coverage:
+    # Shards run in parallel on separate runners (the serial job was 52 min on a PR); the `bazel-coverage` job below is the
+    # required check and aggregates them.
+    name: coverage (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 75  # measured PR wall p50 34 / p95 50 / max 51 min (docs/reference/ci-job-budget.md, S4b)
+    timeout-minutes: 45
     continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: race
+            parts: race
+          - shard: integration
+            parts: mcp services
+          - shard: guards
+            parts: guards oracle scanner smoke
     permissions:
       contents: read
       pull-requests: read  # the scope step lists the PR's files
@@ -363,7 +375,7 @@ jobs:
       # against Bazel-generated code (the web UI embed only needs to exist).
       - name: Generate code for the native tests
         id: gen
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && (steps.select.outputs.guards != 'false' || steps.select.outputs.mcp != 'false' || steps.select.outputs.oracle != 'false') }}
+        if: ${{ !cancelled() && (contains(matrix.parts, 'mcp') || contains(matrix.parts, 'guards') || contains(matrix.parts, 'oracle')) && steps.scope.outputs.code == 'true' && (steps.select.outputs.guards != 'false' || steps.select.outputs.mcp != 'false' || steps.select.outputs.oracle != 'false') }}
         timeout-minutes: 10
         run: |
           bazel run //:sync-gen
@@ -372,7 +384,7 @@ jobs:
 
       - name: Delivery guards
         id: guards
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.guards != 'false' }}
+        if: ${{ !cancelled() && contains(matrix.parts, 'guards') && steps.scope.outputs.code == 'true' && steps.select.outputs.guards != 'false' }}
         timeout-minutes: 12
         shell: bash
         run: |
@@ -386,7 +398,7 @@ jobs:
 
       - name: Git oracle
         id: oracle
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.oracle != 'false' }}
+        if: ${{ !cancelled() && contains(matrix.parts, 'oracle') && steps.scope.outputs.code == 'true' && steps.select.outputs.oracle != 'false' }}
         timeout-minutes: 14
         shell: bash
         run: |
@@ -400,7 +412,7 @@ jobs:
 
       - name: Race on affected targets
         id: race
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.scope.outputs.code == 'true' && steps.select.outputs.mode != 'none' }}
+        if: ${{ !cancelled() && contains(matrix.parts, 'race') && github.event_name == 'pull_request' && steps.scope.outputs.code == 'true' && steps.select.outputs.mode != 'none' }}
         timeout-minutes: 27
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -420,6 +432,8 @@ jobs:
           out=$(bazel query "kind(go_test, ($expr) intersect (//server/... + //session/...)) except attr(tags, manual, $expr)") || { echo "::error::bazel query failed"; exit 1; }
           mapfile -t sel <<<"$out"; [ -n "$out" ] || sel=()
           [ "${#sel[@]}" -gt 0 ] || { echo "no server/ or session/ Go tests affected"; exit 0; }
+          # Measured on PR runs: 127 targets took 19.9 min, 168 took 22.4 min, 245 overran 25 min; the cap leaves margin.
+          if [ "${#sel[@]}" -gt 130 ]; then echo "::notice title=Race skipped::${#sel[@]} server/session Go tests affected (cap 130); full -race runs on main"; exit 0; fi
           echo "racing ${#sel[@]} Go test target(s)"
           rc=0
           bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets --test_arg=-test.short "${sel[@]}" || rc=$?
@@ -431,7 +445,7 @@ jobs:
 
       - name: MCP integration
         id: mcp
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.mcp != 'false' }}
+        if: ${{ !cancelled() && contains(matrix.parts, 'mcp') && steps.scope.outputs.code == 'true' && steps.select.outputs.mcp != 'false' }}
         timeout-minutes: 27
         shell: bash
         run: |
@@ -450,7 +464,7 @@ jobs:
       # Replaces mcp-integration.yml's second suite (`go test -tags integration ./server/services/...`, no race).
       - name: Services integration
         id: services
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.services != 'false' }}
+        if: ${{ !cancelled() && contains(matrix.parts, 'services') && steps.scope.outputs.code == 'true' && steps.select.outputs.services != 'false' }}
         timeout-minutes: 22
         shell: bash
         run: |
@@ -461,7 +475,7 @@ jobs:
 
       - name: Scanner tests
         id: scanner
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.scanner != 'false' }}
+        if: ${{ !cancelled() && contains(matrix.parts, 'scanner') && steps.scope.outputs.code == 'true' && steps.select.outputs.scanner != 'false' }}
         timeout-minutes: 7
         shell: bash
         run: |
@@ -475,7 +489,7 @@ jobs:
 
       - name: Release-shaped smoke
         id: smoke
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && steps.select.outputs.smoke != 'false' }}
+        if: ${{ !cancelled() && contains(matrix.parts, 'smoke') && steps.scope.outputs.code == 'true' && steps.select.outputs.smoke != 'false' }}
         timeout-minutes: 12
         shell: bash
         run: |
@@ -511,3 +525,19 @@ jobs:
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
           echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE mcp=$MCP services=$SERVICES scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The required check. Keeps the name `bazel-coverage` that branch protection names, whatever the shard layout is.
+  bazel-coverage:
+    name: bazel-coverage
+    needs: coverage
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
+    steps:
+      - name: All coverage shards passed
+        env:
+          RESULT: ${{ needs.coverage.result }}
+        run: |
+          echo "coverage shards: $RESULT"
+          [ "$RESULT" = "success" ]
