@@ -192,7 +192,7 @@ Efficiency and layout
 
 Row content
 - UX-8. Every row shows reason, a one-line ask (or the placeholder "needs AskSnippet" in mockups, and a context fallback in code), time in queue and severity as text plus icon.
-- UX-9. An item with empty `risk_level` shows "Severity not recorded" (never Low).
+- UX-9. An item with empty `risk_level` shows "Severity not recorded" (never Low). On dense rows (phone) the visible form may be the short token "? No severity"; the accessible name and the detail view carry the full text "Severity not recorded" (R3 round 3: the omit-when-absent variant was rejected because it made the second line vary).
 - UX-10. Full path, program, branch and tags are not on the row but are reachable in the detail view in one tap.
 
 Controls and gestures

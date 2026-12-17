@@ -129,3 +129,46 @@ Files regenerated: `v2-mobile.html`, `v2-desktop.html`, `v3-mobile.html`, `v3-de
 Owner-reported subtle issues: V3 mobile terminal now drawn; V2 mobile strip no longer truncates to "need yo..."; "Severity not recorded" is omitted when absent (accessible name omits it too); the A/?/P badge and the kind word are merged into one bordered kind label; V2 target row has a 6 px bar, 2 px ring and underlined title, and a "Acting on: <title>" chip floats above the tray (tray stays 56 px); bottom chrome is 56 + 64 = 120 px (was 136), and 64 px when no row is selected (`?sel=none`, tray hidden). Trade-off: one extra tap to select before acting, in exchange for 56 px more list; the chip overlaps the bottom row's text slightly.
 
 Open: plan/owner "Open in backlog" behaviour, real-device thumb reach, and whether lanes should replace the picker on phones remain owner/R3 calls.
+
+## Round 3 fixes
+
+All 42 findings in `review-round3.md` (1 BLOCKER, 13 MAJOR, 17 MINOR, 11 NIT) were applied to `v2-mobile.html`, `v2-desktop.html`, `v3-mobile.html`, `v3-desktop.html` (regenerated from one shared source, so the four stay consistent). Every state is reachable by a link in the "State index" under each page's notes (`?state=`, `?ui=`, `?term=`, `?theme=dark`, `?sel=`).
+
+| Finding | Fix |
+|---|---|
+| B1 offline enabled | Offline and "stale 6m" set `disabled` + `aria-disabled` on Approve, Deny, Answer, Nudge, Commit; tray/dock line reads "Needs connection"; band has Retry (restores). Skip, Prev, Next stay. Stale 2m stays enabled with "Data 2m old" (threshold 5 min is a proposal for R3 sign-off). |
+| M1 modal | v2-desktop modal: focus moves to the close button, siblings `inert`, Esc and close `<button>` return focus to the originating row, hash cleaned, actions wired to the selected row. |
+| M2 200% zoom | Strip and tray wrap below 260 px, BottomNav collapses to Review + More, tray buttons `min-width:max-content`. 195 and 160 px: no horizontal overflow, all targets 44 px or more. |
+| M3 oldest age | Count and oldest age always in the strip ("14 need you 31m"; "oldest" label from 441 px). Status states moved to a band under the strip so they never displace it. |
+| M4 "Acting on" chip | Removed as an overlay. The target line is part of the tray (22 px, in flow); V3 detail has no target line (header names the item). |
+| M5 status slot | Band is a real `<button>`: "Offline. Retry", "Showing data from 2m ago. Retry", "3 new, tap to show" (accept reveals three rows, counts update, live announcement); accessible name matches text. |
+| M6 desktop feedback/Undo | Toast with working Undo on desktop and mobile (restores the row and selection, `z` shortcut); live announcement "Approved: X. N remaining." |
+| M7 preloaded terminals | Five states with one copy set ("Live", "Snapshot, going live", "Connecting...", "Terminal unavailable" + Retry, "Session ended"), `role=status` pill, labelled terminal region, "Next ready/loading" text and a filled/hollow dot on the chevrons; V2 mobile detail frame added; terminal transcript now generated per item so it matches the ask. |
+| M8 missing states | Loading skeleton, All clear, never had items, hidden by filter, first-load failure, resolved elsewhere (toast), already handled, action failed, terminal states, Skip all confirm, filter/sort sheet, overflow menu, desktop shortcut help. |
+| M9 landscape | 844x390: BottomNav becomes a left rail, tray is one row, frame is `100dvh`. |
+| M10 lane sheet | Done button, `aria-modal`, focus to the pressed option and back to the picker, filtering works, picker text and `aria-pressed` update, Working separated and de-emphasised. |
+| M11 severity | Muted "? No severity" token (full "Severity not recorded" in the name and detail); `ux.md` UX-9 amended with a one-line rationale. |
+| M12 Open in backlog | Visible "Open in backlog" with an external-link glyph; "Open session" for Error and Idle. |
+| M13 desktop nav | Real links and a Help button with labels, titles and `aria-keyshortcuts`; V3 gets a key-hint bar with a Shortcuts button. |
+| m1 | Keyboard focus is a dashed outline inside the solid selection ring. |
+| m2 | Fixed 90 px rows (placeholder tag moved to the meta line, ask clamps at 2 lines). |
+| m3 | V3 tray has Prev/Next; header keeps back and position. |
+| m4 | Confirm auto-reverts after 4 s or on Esc/selection change, is navy (not Deny red), announced in the target line and live region. |
+| m5 | V3 pane under 960 px is a modal overlay (scrim, focus move, Esc, list inert) and starts closed. |
+| m6 | Lane chips fade at the clipped edge when they overflow (verified 640: true; 900 and 1280: false). |
+| m7 | Auto-advance is a toggle with `aria-pressed`, visible "Auto-advance" ("Auto" under 1041 px) and a check glyph. |
+| m8 | Picker name "All 20, change lane", `aria-expanded` maintained. |
+| m9 | Row links have `aria-describedby` pointing at the ask line. |
+| m10 | Tray and dock are `role="group"`, not toolbar. |
+| m11 | Terminal is `role="region"` with a label; detail body is a labelled region. |
+| m12 | `<main>` wraps each page; frames labelled groups; BottomNav labels unique per frame. |
+| m13 | `viewport-fit=cover`, safe-area padding, `prefers-color-scheme` dark tokens (plus `?theme=dark`), forced-colors rules. |
+| m14 | Filter sheet, overflow menu (arrow keys, Esc, focus return), Skip all confirm are real. |
+| m15 | One verb rule stated in the notes: Dismiss for informational items, Skip for items that need you. |
+| m16 | Prev/Next chevrons stay at every width (44 px icon buttons). |
+| m17 | BottomNav `aria-label` "Review N need you"; position reads "1 of 20 in All". |
+| n1-n11 | "31 min" durations, one age format ("14m", "oldest 31m"), lane renamed Approval and Other has a tooltip and sub-label, type scale 12/14/16, strip heading kept as a visually hidden h3 (noted), sheet title 16 px, Plan/Owner titles no longer repeat the kind, desktop age sits next to the title and the body is max 760 px, Filter badge has a title, SVG chevrons, frame labels are h2. |
+
+Also fixed while verifying: oldest need-you age contradiction (a 45m Stuck row made "31m" wrong; the row is now 28m); a click handler bug where tray buttons were treated as Prev/Next; focus restoration after the action bar re-renders.
+
+Deliberately declined or unverified: none declined. Not verified in a browser: forced-colors rules and `env(safe-area-inset-*)` (written, no emulation available), real device reach, screen reader output. The stale threshold (5 min) and the "accept 3 new reveals three rows" behaviour are mock decisions for R3 sign-off. axe `target-size` (WCAG 2.2) flags the overflow-menu popover when it overlaps chips or a chevron (3 variants, `?ui=more` at 900 and 1024 px); it is a transient overlap, accepted.
