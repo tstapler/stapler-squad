@@ -172,3 +172,62 @@ All 42 findings in `review-round3.md` (1 BLOCKER, 13 MAJOR, 17 MINOR, 11 NIT) we
 Also fixed while verifying: oldest need-you age contradiction (a 45m Stuck row made "31m" wrong; the row is now 28m); a click handler bug where tray buttons were treated as Prev/Next; focus restoration after the action bar re-renders.
 
 Deliberately declined or unverified: none declined. Not verified in a browser: forced-colors rules and `env(safe-area-inset-*)` (written, no emulation available), real device reach, screen reader output. The stale threshold (5 min) and the "accept 3 new reveals three rows" behaviour are mock decisions for R3 sign-off. axe `target-size` (WCAG 2.2) flags the overflow-menu popover when it overlaps chips or a chevron (3 variants, `?ui=more` at 900 and 1024 px); it is a transient overlap, accepted.
+
+## Round 4 fixes
+
+All 35 findings in `review-round4.md` (0 BLOCKER, 11 MAJOR, 16 MINOR, 8 NIT) were applied to the four files (regenerated from one shared source, so V2 and V3, mobile and desktop, behave the same). The mock is now stateful: filters, search, sort, lane and removed rows drive one shared state, so counts, chips, picker, list and panels cannot disagree.
+
+| Finding | Fix |
+|---|---|
+| M1 Working chip 1.16:1 | `.chip.work[aria-pressed=true]` takes the on-primary colour and a solid border; axe `color-contrast` is clean in `?lane=working`, light and dark, at 1280. |
+| M2 Critical double tap | Approve turns into Cancel and Confirm (Confirm in a different place from Approve, Cancel beside it). Confirm ignores input for 0.5 s after arming (verified: two clicks 30 ms apart leave the row unapproved), and the 4 s auto-revert is gone: it stays armed until Cancel, Esc or a change of selection. Focus lands on Confirm, returns to Approve on cancel. |
+| M3 Undo semantics | Approve, Deny and Answer are final: the toast reads "Approval sent: X. 13 remaining." with Close, not Undo; `z` does nothing for them. Skip, Dismiss and Skip all keep a 6 s Undo that really restores. Help and notes say so. `ux.md` UX-13 amended. |
+| M4 Uncommitted | One class: needs-you (it carries a Commit action). Strip 14 and chips unchanged; the verb is Skip, not Dismiss; Skip all and the filter sheet say "Idle and Complete" (6, matches the button); "Other 7" is a lane, not a class. Row note reads "Needs you: commit it, or skip." |
+| M5 filter and sort | The sheet is real: Hide informational, This workspace only, High and Critical only, Has an open PR, Diverged only, Search and two sorts all drive the list and every count. Default is no filters (badge hidden, label "Filter") and "Oldest first" with the list ordered by age (31m is row 1). |
+| M6 empty and filtered | Chips, picker, BottomNav and strip read 0 in empty and filtered; filtered says "Filters hide all 20 items" with the badge at 3; the V3 pane closes and the detail frames and trays show "No item selected" with no actions; empty has no filter badge; loading and error show a dash. |
+| M7 V3 disabled reasons | A reason line now sits in the V3 tray (mobile) and the pane or modal (desktop) and in the V2 detail tray, and every disabled button has `aria-describedby` to it (verified in all four files: "Needs connection", "Needs fresh data", "Session ended", "Already handled elsewhere"). |
+| M8 terminal progression | One vocabulary: dot = pill (filled Live, half Snapshot, hollow Loading, diamond Unavailable), accessible name "Next item, terminal live". Stepping to a neighbour arrives Live and starts loading the one beyond it; an item not preloaded shows Snapshot then Live; the thead reads "Next Live · Previous Live"; `?next=loading` and `?next=failed` show on the dot. |
+| M9 ended session | `?term=ended` disables Approve, Deny, Answer and Nudge with the reason "Session ended"; Skip and Open session stay. |
+| M10 answer flow | New answer sheet in both variants and all four files (`?ui=answer`, `?ui=answerkb`): question as title, options as 48 px radios, "Other" reveals a 16 px textarea, Send (48 px) is pinned above a simulated keyboard (`min(300px,40vh)`), disabled until valid, final on send ("Answer sent"), Esc/Cancel return focus. `visualViewport` itself is not mocked (simulated keyboard only). |
+| M11 200% zoom | At <= 260 px container width the BottomNav is hidden (Sessions, Backlog and Rules move into the More menu), the tray is two compact rows, the detail header is one row with an icon-only Back, the target line shows only for warnings. Chrome at 195x422 is about 50% (was about 73%). |
+| m1 | Skip-all item is one text span, "Skip all informational (6)". |
+| m2 | Filter sheet focus goes to the dialog title, not the first pressed option. |
+| m3 | `?snack=1` performs a real Skip (row gone, 13 remaining, Undo); V3 list frame has a toast dock; `?state=handled` disables Approve/Deny with the reason and removes the row after 5 s. |
+| m4 | "Recent" is now "Dismiss" (a recent list is not mocked; UX-17 note below). |
+| m5 | After acting, selection moves to the neighbouring row (no jump to row 1). |
+| m6 | Stepping and selecting give one debounced announcement ("Item 5 of 20: ..."); accepting "3 new" focuses the current row. |
+| m7 | Loading has a visually hidden status and a live announcement. |
+| m8 | At <= 440 px the age reads "31m old". |
+| m9 | Skip and Dismiss are disabled offline and at 6 min stale, with the reason (decision below). |
+| m10 | Prev/Next are 16 px from Deny and Skip above 360 px (12 px at 360 and below). |
+| m11 | Landscape: unchanged, accepted for R1; the terminal height is an R3 layout question. |
+| m12 | Working lane shows a read-only list of four sessions with Open session links and Back to All. |
+| m13 | Desktop filter is a popover anchored under the strip with the same controls as the sheet (search, three scope toggles, PR, diverged, sort). Reason, program, tag and grouping from ux.md S3 are not mocked (declined: no sample data to make them work). |
+| m14 | Strip, tray and sheets pad for top, right, left and bottom safe-area insets (code-read, not emulated). |
+| m15 | Help lists the real rules (a/d Approval rows only, z only undoes skips) and no longer carries the draft line. |
+| m16 | The desktop toggle reads "Auto-advance" down to 721 px, "Auto" only below. |
+| n1 | Error panel spacing matches the others; the destination reads "Go to sessions" everywhere. |
+| n2 | The ask `pre` has a 1 px border so it separates from the card in dark mode. |
+| n3 | Readiness dot is 9 px in the corner, clear of the chevron. |
+| n4 | Toast timer pauses on hover and focus. |
+| n5 | Not a mock defect (production supplies the h1); no change. |
+| n6 | `--line` darkened to `#737d8d` (3.29:1 on the selected tint). |
+| n7 | Page-chrome links are 44 px tall. |
+| n8 | Resolved by M5 (age order). |
+
+### Decisions for the owner (overturn any of these)
+
+1. **No Undo for Approve, Deny and Answer.** They are sent to the agent at once and cannot be recalled. Alternative: hold the decision for the Undo window and show "Approving in 6 s". Chosen because it never promises a reversal the system cannot do.
+2. **Uncommitted is a "needs you" item.** It has a Commit action, so the count stays 14 and the verb is Skip. Alternative: informational (13 need you, 7 informational, Dismiss).
+3. **Critical confirm.** Cancel and Confirm replace Approve (Confirm in a different place), with a 0.5 s guard and no timeout. Alternative: a second tap in the same place after a longer delay.
+4. **Skip and Dismiss are queue writes**, so they are disabled offline and when data is 5 min or more stale (Prev and Next stay). Alternative: allow a device-local hide with Undo.
+5. **Ended sessions** disable Approve, Deny, Answer and Nudge; Skip and Open session stay.
+6. **At 200% zoom** the BottomNav is hidden and its destinations move into More.
+7. **Answer is final** (no Undo), like Approve and Deny.
+8. **Auto-advance** is a visual toggle only in the mock (its effect is described, not simulated).
+
+### Declined or unverified
+
+- Declined: m13's reason, program, tag and grouping controls; m11 landscape tuning (R3); n5 (production h1).
+- Not verified: forced-colors, `prefers-reduced-motion`, real safe-area insets, the real iOS keyboard and `visualViewport`, real device touch. axe `target-size` flags the Working chip at 900 px only while the overflow menu is open on top of it (the menu is meant to overlap).
+- `decision.md` still reads "Owner pick: PENDING".

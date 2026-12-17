@@ -198,11 +198,11 @@ Row content
 Controls and gestures
 - UX-11. Every swipe action has a visible tap equivalent that does the same thing, and swipe is never the only path (WCAG 2.5.1).
 - UX-12. Approve and Deny cannot be triggered by a single accidental tap on adjacent controls: they are separated by spacing or confirmed, per the R3 decision.
-- UX-13. Skip and Skip all have Undo for at least 5 seconds; Skip all shows a confirm with the item count first.
+- UX-13. Skip and Skip all have Undo for at least 5 seconds; Skip all shows a confirm with the item count first. Approve, Deny and Answer are written to the agent at once and are not undoable: their toast says "sent" and has no Undo (R1 round 4 decision, so the toast never promises a reversal the system cannot do; a Critical approval needs Cancel/Confirm first).
 - UX-14. Filters live in one sheet/popover reached from one button; the active-filter count is visible on the button; Clear all is one tap.
 
 Error states and exits ("no dead ends")
-- UX-15. Offline: the strip says "Offline", approve/deny are disabled with the reason "Needs connection", and Retry is offered; the list remains browsable.
+- UX-15. Offline: the strip says "Offline", approve/deny (and every other queue write, including Skip) are disabled with the reason "Needs connection" shown next to the buttons, and Retry is offered; the list remains browsable and Prev/Next work (R1 round 4: Skip is a queue write, so offline never silently queues it).
 - UX-16. Stale data: the strip shows age of the data ("Showing data from Nm ago") and a Retry action.
 - UX-17. Item resolved elsewhere while selected: toast "Resolved elsewhere", auto-advance to the next item, focus on the next row, and an Undo or recent-list exit.
 - UX-18. Action on an already-handled item shows "Already handled" and removes the row; no raw error text.
