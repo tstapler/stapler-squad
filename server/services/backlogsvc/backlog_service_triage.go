@@ -2832,6 +2832,9 @@ func (s *BacklogService) MaybeTriggerTriage(ctx context.Context, itemID string, 
 	if s.storage != nil && s.triageHeldByDenial(ctx, itemID) {
 		return false
 	}
+	if s.TriageHeld(itemID) {
+		return false
+	}
 	if s.storage != nil && s.skipTriageForNewItem(ctx, itemID) {
 		return false
 	}

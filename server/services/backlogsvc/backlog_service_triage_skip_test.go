@@ -1,6 +1,7 @@
 package backlogsvc
 
 import (
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -228,4 +230,24 @@ func TestTriageCallUsesConfiguredModel(t *testing.T) {
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
 	assert.Equal(t, workflows.DefaultModelFamilies()["haiku"], pool.calls[0].model)
+}
+
+// A pool_saturated triage failure sets the in-memory hold; MaybeTriggerTriage must honor it
+// instead of re-calling the pool for the same item.
+func TestMaybeTriggerTriage_HonorsPoolSaturatedHold(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	pool := &fakeHeadlessPool{err: fmt.Errorf("headless pool: %w", headless.ErrPoolSaturated)}
+	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
+	svc.SetHeadlessPool(pool)
+	item, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{
+		Title: "saturated", Status: string(domain.BacklogStatusIdea), Priority: 3, RepoPath: t.TempDir(),
+	})
+	require.NoError(t, err)
+
+	require.True(t, svc.MaybeTriggerTriage(t.Context(), item.ID, false, item.RepoPath))
+	wait.RequireEventually(t, func() bool { return svc.TriageHeld(item.ID) }, 5*time.Second, 20*time.Millisecond, "pool_saturated failure sets the hold")
+
+	assert.False(t, svc.MaybeTriggerTriage(t.Context(), item.ID, false, item.RepoPath))
+	assert.Equal(t, 1, pool.callCount(), "held item is not sent to the pool again")
 }
