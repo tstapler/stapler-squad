@@ -223,3 +223,40 @@ func TestBuildMovePackNegotiated_should_FallBack_When_TheNegotiatedPackIsTruncat
 	assert.Contains(t, res.FallbackReason, "trailer")
 	assert.Equal(t, mpRevListObjects(t, src, tip, base), mpPackSet(t, pack.Bytes()))
 }
+
+type failAfterWriter struct {
+	left   int
+	writes int
+}
+
+func (f *failAfterWriter) Write(p []byte) (int, error) {
+	f.writes++
+	if len(p) > f.left {
+		n := f.left
+		f.left = 0
+		return n, errors.New("disk full")
+	}
+	f.left -= len(p)
+	return len(p), nil
+}
+
+func TestBuildMovePackNegotiated_should_NotFallBack_When_TheDestinationWriteFails(t *testing.T) {
+	t.Parallel()
+	skipIfStock(t)
+	src, base, _, tip := mpHistory(t)
+	w := &failAfterWriter{left: 20}
+	_, err := BuildMovePackNegotiated(context.Background(), src, tip, []backend.CommitSHA{base}, w, 1<<30)
+	require.ErrorIs(t, err, errWriteDest)
+	assert.Equal(t, 1, w.writes, "no second attempt may append to a partly written destination")
+}
+
+func TestBuildMovePackNegotiated_should_SendAnEmptyPack_When_TheTipIsAlreadyCovered(t *testing.T) {
+	t.Parallel()
+	skipIfStock(t)
+	src, _, _, tip := mpHistory(t)
+	var pack bytes.Buffer
+	res, err := BuildMovePackNegotiated(context.Background(), src, tip, []backend.CommitSHA{tip}, &pack, 1<<30)
+	require.NoError(t, err)
+	assert.Zero(t, res.Objects, "fallback reason: %q", res.FallbackReason)
+	assert.Empty(t, mpPackSet(t, pack.Bytes()))
+}

@@ -17,6 +17,8 @@ import (
 )
 
 // errNegotiationUnavailable means this build has no stream transport (built with -tags ssqstock).
+var errWriteDest = errors.New("git: write pack to destination")
+
 var errNegotiationUnavailable = errors.New("git: pack negotiation needs the go-git fork's stream transport")
 
 // negotiator produces the pack of tip minus haves into w and returns the bytes written.
@@ -36,7 +38,7 @@ func buildMovePackNegotiated(ctx context.Context, repoDir string, tip backend.Co
 	if err == nil {
 		return res, nil
 	}
-	if errors.Is(err, ErrPackTooLarge) || ctx.Err() != nil {
+	if errors.Is(err, ErrPackTooLarge) || errors.Is(err, errWriteDest) || ctx.Err() != nil {
 		return MovePackResult{}, err
 	}
 	if !errors.Is(err, errNegotiationUnavailable) {
@@ -70,7 +72,7 @@ func negotiateToWriter(ctx context.Context, repoDir string, tip backend.CommitSH
 		return MovePackResult{}, err
 	}
 	if _, err := io.Copy(w, spool); err != nil {
-		return MovePackResult{}, fmt.Errorf("git: copy negotiated pack: %w", err)
+		return MovePackResult{}, fmt.Errorf("%w: %w", errWriteDest, err)
 	}
 	return MovePackResult{Objects: int(binary.BigEndian.Uint32(hdr[8:12])), Bytes: cw.n, Haves: countKnownHaves(repoDir, haves), Negotiated: true}, nil
 }
