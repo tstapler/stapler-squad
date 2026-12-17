@@ -18,21 +18,40 @@ describe("guardGhosttyLinkActivation", () => {
     expect(await detector.getLinkAt(1, 1)).toBeUndefined();
   });
 
-  it("routes an http(s) link through the allow-listed opener, only on Ctrl/Cmd+click", async () => {
-    const original = jest.fn();
+  function guardedLink(hasSelection: boolean) {
     const popup = { opener: {} as unknown, location: { href: "" } };
     const open = jest.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+    const original = jest.fn();
     const { term, detector } = termWith({ text: "https://example.com/x", range: "r", activate: original });
+    (term as unknown as { hasSelection: () => boolean }).hasSelection = () => hasSelection;
     guardGhosttyLinkActivation(term);
+    return { open, popup, original, detector };
+  }
+  const click = (over: Partial<MouseEvent>) => ({ button: 0, ctrlKey: false, metaKey: false, ...over }) as MouseEvent;
 
+  it("opens an http(s) link on a plain click through the allow-listed opener", async () => {
+    const { open, popup, original, detector } = guardedLink(false);
     const link = await detector.getLinkAt(1, 1);
-    link?.activate({ ctrlKey: false, metaKey: false } as MouseEvent);
-    expect(open).not.toHaveBeenCalled();
-    link?.activate({ ctrlKey: true, metaKey: false } as MouseEvent);
+    link?.activate(click({}));
     expect(open).toHaveBeenCalledTimes(1);
     expect(popup.location.href).toBe("https://example.com/x");
     expect(original).not.toHaveBeenCalled();
     expect(link?.range).toBe("r");
+  });
+
+  it("opens on Ctrl/Cmd+click even with a selection, but not on a plain click ending a selection drag", async () => {
+    const { open, detector } = guardedLink(true);
+    const link = await detector.getLinkAt(1, 1);
+    link?.activate(click({}));
+    expect(open).not.toHaveBeenCalled();
+    link?.activate(click({ ctrlKey: true }));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores non-primary buttons", async () => {
+    const { open, detector } = guardedLink(false);
+    (await detector.getLinkAt(1, 1))?.activate(click({ button: 2 }));
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("passes through a miss", async () => {

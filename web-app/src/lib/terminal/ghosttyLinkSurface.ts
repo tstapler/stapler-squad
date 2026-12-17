@@ -77,9 +77,20 @@ interface ActivatableLink {
 }
 
 /**
+ * A plain click opens the link, matching xterm's web-links addon (ghostty-web alone required Ctrl/Cmd, so a styled link
+ * looked dead). A click that ends a drag-selection is not a link click, so it is ignored unless Ctrl/Cmd is held.
+ */
+function activateGhosttyLink(term: GhosttyWebTerminal, event: MouseEvent, uri: string): void {
+  if (event.button > 0) return;
+  const modified = event.ctrlKey || event.metaKey;
+  if (!modified && term.hasSelection?.()) return;
+  openLinkInNewWindow(uri);
+}
+
+/**
  * ghostty-web opens a Ctrl/Cmd+clicked link itself with window.open on the raw URI, whatever its scheme (an OSC 8
  * hyperlink can carry file:, data: or javascript:). Wrap its detector so a non-http(s) link is not offered at all and
- * an http(s) one activates through the same allow-listed opener the touch menu uses. Feature-detected like the rest.
+ * an http(s) one activates through the same allow-listed opener the touch menu uses, on a plain click. Feature-detected like the rest.
  * Returns whether the guard could be installed.
  */
 export function guardGhosttyLinkActivation(term: GhosttyWebTerminal): boolean {
@@ -94,7 +105,7 @@ export function guardGhosttyLinkActivation(term: GhosttyWebTerminal): boolean {
   detector.getLinkAt = async (col, row) => {
     const link = await original.call(detector, col, row);
     if (!link || !parseSafeHttpUrl(link.text)) return undefined;
-    return { ...link, activate: (event) => (event.ctrlKey || event.metaKey) && openLinkInNewWindow(link.text) };
+    return { ...link, activate: (event) => activateGhosttyLink(term, event, link.text) };
   };
   return true;
 }
