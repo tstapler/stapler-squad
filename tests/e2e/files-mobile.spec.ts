@@ -56,7 +56,7 @@ test.describe("phone 390x844", () => {
     await expect(hit).toBeVisible();
   });
 
-  test("filesMobile_should_PopEditorResultsFilesInOrder_And_KeepDeepLink_When_BackTwice", async ({ page }) => {
+  test("filesMobile_should_PopEditorResultsFilesInOrder_And_KeepDeepLink_When_BackTwice", async ({ page, browserName }) => {
     const files = await FilesTabView.create(page, seedSearchFixture);
     await files.goto();
     const sessionUrl = new URL(page.url());
@@ -73,8 +73,8 @@ test.describe("phone 390x844", () => {
     expect(new URL(page.url()).searchParams.get("session")).toBe(sessionUrl.searchParams.get("session"));
 
     // WebKit crashes ("Page crashed") on a document navigation straight after history traversal (observed
-    // deterministically on Playwright's WebKit; the same hop through about:blank loads fine), so load the deep link fresh.
-    await page.goto("about:blank");
+    // deterministically on Playwright's WebKit; a hop through about:blank loads fine). Root cause not established.
+    if (browserName === "webkit") await page.goto("about:blank");
     await files.goto("&file=pkg/a.go&line=12");
     await expect.poll(() => files.activeLineText()).toContain("needle_fn");
     await page.goBack();
