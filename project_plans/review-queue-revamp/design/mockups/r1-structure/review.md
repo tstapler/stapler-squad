@@ -219,12 +219,43 @@ All 35 findings in `review-round4.md` (0 BLOCKER, 11 MAJOR, 16 MINOR, 8 NIT) wer
 
 1. **No Undo for Approve, Deny and Answer.** They are sent to the agent at once and cannot be recalled. Alternative: hold the decision for the Undo window and show "Approving in 6 s". Chosen because it never promises a reversal the system cannot do.
 2. **Uncommitted is a "needs you" item.** It has a Commit action, so the count stays 14 and the verb is Skip. Alternative: informational (13 need you, 7 informational, Dismiss).
-3. **Critical confirm.** Cancel and Confirm replace Approve (Confirm in a different place), with a 0.5 s guard and no timeout. Alternative: a second tap in the same place after a longer delay.
+3. **Critical confirm.** Cancel and Confirm replace Approve (Confirm in a different place), with a 0.5 s guard and no timeout. Alternative: a second tap in the same place after a longer delay. Refined in round 5 (M1): only a tap or Enter on Confirm sends a Critical approval (`a`, `d`, `s` do nothing while armed), and the 0.5 s guard is joined by a 0.4 s settle after any write and a key-repeat ignore (see Round 5 fixes).
 4. **Skip and Dismiss are queue writes**, so they are disabled offline and when data is 5 min or more stale (Prev and Next stay). Alternative: allow a device-local hide with Undo.
 5. **Ended sessions** disable Approve, Deny, Answer and Nudge; Skip and Open session stay.
 6. **At 200% zoom** the BottomNav is hidden and its destinations move into More.
 7. **Answer is final** (no Undo), like Approve and Deny.
 8. **Auto-advance** is a visual toggle only in the mock (its effect is described, not simulated).
+
+## Round 5 fixes
+
+All 17 findings in `review-round5.md` (0 BLOCKER, 4 MAJOR, 6 MINOR, 7 NIT) were applied through the shared generator, so all four files (V2 and V3, mobile and desktop) behave the same. Checked by scripted events and measurement in a headless browser (see Verification below).
+
+| Finding | Fix |
+|---|---|
+| M1 rapid input approves unseen items | Key repeat is ignored for `a`, `d`, `s` and for held Enter or Space on a tray, pane or toast button. After any approve, deny, skip or answer the write buttons ignore input for 0.4 s (they look dimmed and carry `aria-disabled`, focus is kept). While a Critical approval is armed, `a`, `d`, `s` do nothing, so only a tap or Enter on Confirm sends it; a held `a` can no longer reach or confirm the Critical item. Two skips inside the Undo window now share one Undo ("Skipped 2 items", Undo restores both) instead of losing the first. **Decision 3 refined** (recorded above): the guard on the tap path stays 0.5 s; the keyboard path and double taps on ordinary items now have the settle and repeat rules. |
+| M2 emptied lane says "All clear" | When the active lane is empty but the queue is not, the panel reads "No plan items. 12 need you in other lanes." with a primary "Show all" (focus moves to it); "All clear / Show working" is kept for a truly empty queue. |
+| M3 ask line clipped | `.l3` is a fixed 36 px box (18 px line height, `flex:none`) and the row is 96 px (100 at 260 px and below, 80 in landscape), so two lines and descenders fit; a third line ends in an ellipsis. Measured at 195, 320, 360, 375, 390: 0 clipped lines. |
+| M4 axe label-content-name-mismatch | The band button has no `aria-label` (its visible text is its name) and a space between its spans; axe is clean in offline, stale, stalelong and new, both themes. |
+| m1 bare count at <= 360 | "need you" stays; the age shows as "· 31m" (accessible name still "oldest 31m"); at 375 and above it reads "31m old". |
+| m2 actfail reason | "Approve didn't send. Retry or skip." now appears in the target or reason line of the detail frame, tray, pane or dock, as well as on the row. |
+| m3 two vocabularies | Dots, chevron names and the thead use "Connecting" (was "Loading"); the note says they share state names and the pill adds detail. |
+| m4 V2 dock narrow | Below 760 px the dock wraps: the target line keeps a full row, buttons wrap under it (no clipping at 760, 640, 420). At <= 520 px the desktop strip drops its title and "Filter" label so Filter and More stay inside the frame. |
+| m5 nav badge follows a filter | The BottomNav badge always shows the unfiltered need-you count; the strip, chips, picker and list stay filtered (page note says so). This changes the earlier "every count obeys the filter" wording only for the badge. |
+| m6 double announcement | The toast is no longer a live region; `#live` is the single announcer. |
+| n1 | "Open terminal" is removed from the V3 pane and V2 modal (the terminal is already visible there); V2 keeps "Details" in the dock for opening the modal. |
+| n2 | The terminal-state gallery is `inert` (no tab stops, no live Retry). |
+| n3 | Both desktop hint bars read the same: "j/k move · Enter opens detail · a/d approve/deny · s skip · z undo · ? help". |
+| n4 | The list scrolls only as far as needed to reveal the selected row (no centring), and not at all for `?sel=none`; mobile defaults to scrollTop 0 so the oldest rows are visible. |
+| n5 | A `wbr` follows every `/` in the ask and terminal text and wrapping is `break-word`, so paths break at separators and the bullet no longer sits alone. |
+| n6 | `decision.md` wording corrected ("All 20" picker; V3 phone has no tray on the list). |
+| n7 | `.desk` min-height 520 -> 380 px so the dock stays above the fold at 640x450. |
+
+### Verification (round 5, scripted)
+
+- M1 repro: three rapid clicks on Approve approve one item in all four files (title Rework -> Add flags, then unchanged); after 600 ms the next approval is accepted. Held `a` (repeat events, even 1.5 s later) approves nothing extra. Critical: `a` arms, repeated `a` leaves it armed, Confirm tap after the guard sends it. Held Enter repeat is default-prevented, first Enter is not.
+- M2: `?lane=plan`, two skips: panel text and Show all verified in all four files; Show all restores 18 rows.
+- axe-core, wcag2a/aa/2.1/2.2 and best-practice, no `region`: 256 frames (4 files x 32 params x 2 themes, 390 and 1280) plus 260 frames (5 params x 2 themes, phone 160-430, desktop 420-1440): zero violations except `page-has-heading-one`, an artifact of the `solo` test mode that hides the page header. Zero JS errors (injected error hook). No horizontal overflow at any width. No interactive control under 44x44 at 160-390 phone and 420-1280 desktop.
+- Not re-verified in a real browser: forced-colors, reduced motion, safe-area insets, screen reader behaviour of the single announcer (m6, INFERRED).
 
 ### Declined or unverified
 

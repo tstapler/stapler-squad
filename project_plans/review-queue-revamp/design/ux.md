@@ -197,7 +197,7 @@ Row content
 
 Controls and gestures
 - UX-11. Every swipe action has a visible tap equivalent that does the same thing, and swipe is never the only path (WCAG 2.5.1).
-- UX-12. Approve and Deny cannot be triggered by a single accidental tap on adjacent controls: they are separated by spacing or confirmed, per the R3 decision.
+- UX-12. Approve and Deny cannot be triggered by a single accidental tap on adjacent controls: they are separated by spacing or confirmed, per the R3 decision. A double tap or held key must not act on the next item before it is read: key repeat is ignored for approve, deny and skip, and write actions are ignored for 0.4 s after any advance (R1 round 5).
 - UX-13. Skip and Skip all have Undo for at least 5 seconds; Skip all shows a confirm with the item count first. Approve, Deny and Answer are written to the agent at once and are not undoable: their toast says "sent" and has no Undo (R1 round 4 decision, so the toast never promises a reversal the system cannot do; a Critical approval needs Cancel/Confirm first).
 - UX-14. Filters live in one sheet/popover reached from one button; the active-filter count is visible on the button; Clear all is one tap.
 
@@ -208,7 +208,7 @@ Error states and exits ("no dead ends")
 - UX-18. Action on an already-handled item shows "Already handled" and removes the row; no raw error text.
 - UX-19. Action failure shows an inline message on the row with Retry, and the row remains actionable.
 - UX-20. Terminal connecting or failed: the ask panel and actions stay usable; the terminal region shows "Connecting..." then, on failure, "Terminal unavailable" with Retry.
-- UX-21. Empty queue shows "All clear" with working-agent count and last-checked time and an exit to the Working list; never a blank panel.
+- UX-21. Empty queue shows "All clear" with working-agent count and last-checked time and an exit to the Working list; never a blank panel. An emptied lane while other lanes still need the operator says so ("No plan items. 12 need you in other lanes.") and offers Show all (R1 round 5).
 - UX-22. First-load failure shows an error with Retry and a link to the session list.
 - UX-23. Every banner, toast, sheet and modal has a close or exit action reachable by keyboard and touch.
 

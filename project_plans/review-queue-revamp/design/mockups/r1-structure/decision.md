@@ -7,8 +7,8 @@ Mockups (open at the stated viewport; each `*-mobile.html` measures its own top 
 | Variant | Desktop | Mobile 390x844 | Summary |
 |---|---|---|---|
 | V1 | `v1-desktop.html` | `v1-mobile.html` | Single sticky QueueStrip (52 px) + LaneChip row (44 px); focused row expands in place with actions; detail is a modal. Top chrome measured 96 px (11.4% of 844). |
-| V2 | `v2-desktop.html` | `v2-mobile.html` | Strip only (52 px, lanes behind an "All 14" picker) + bottom action tray above BottomNav (64 px). Top chrome 52 px (6.2%). |
-| V3 | `v3-desktop.html` | `v3-mobile.html` | Desktop master-detail (list stays visible, ask panel + terminal in a right pane); phone degrades to list -> full-screen detail with the V2 tray. |
+| V2 | `v2-desktop.html` | `v2-mobile.html` | Strip only (52 px, lanes behind an "All 20" picker) + bottom action tray above BottomNav (64 px). Top chrome 52 px (6.2%). |
+| V3 | `v3-desktop.html` | `v3-mobile.html` | Desktop master-detail (list stays visible, ask panel + terminal in a right pane); phone degrades to a list (no tray, BottomNav only) -> full-screen detail with its own 56 px tray. |
 
 Review: see `review.md` (ux-expert findings). Hypotheses under test: H1, H6, H7, H8 (design/ux.md section 4).
 
