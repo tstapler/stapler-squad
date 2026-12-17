@@ -197,7 +197,7 @@ func (r Reconciler) sendNotice(ctx context.Context, m movespec.MoveRecord, now t
 			return nil
 		}
 		r.Svc.recordNoticeOutcome(ctx, m.ID, noticeAbandoned)
-		f.Kind, f.Detail = FindingAbortAbandoned, "no answer after repeated attempts; the target's lease will expire the record"
+		f.Kind, f.Detail = FindingAbortAbandoned, "no answer after repeated attempts; the target's lease expires a pre-import record, and the next Prepare supersedes an imported one"
 	}
 	return []Finding{f}
 }

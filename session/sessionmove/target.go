@@ -74,7 +74,13 @@ func (s *Service) Prepare(ctx context.Context, from movespec.HostID, req Prepare
 			if rec.Terminal {
 				return PrepareResponse{}, newErr(http.StatusForbidden, CodeAborted, "move %s already ended (%s); start a new move", rec.ID, rec.Phase)
 			}
-			s.renewLeaseFor(ctx, rec.ID, s.preUploadLease()) // a replay means the source is still in its pre-upload work
+			if s.beforeReplayRenew != nil {
+				s.beforeReplayRenew()
+			}
+			s.renewLeaseFor(ctx, rec.ID, s.preUploadLease())                          // a replay means the source is still in its pre-upload work
+			if cur, err := s.Store.GetMove(ctx, rec.ID); err == nil && cur.Terminal { // the reaper won the race with the renewal
+				return PrepareResponse{}, newErr(http.StatusForbidden, CodeAborted, "move %s was aborted; start a new move", rec.ID)
+			}
 			return PrepareResponse{MoveID: rec.ID, OK: true, ExpectedEpoch: rec.Epoch, Checks: []Check{{ID: "resumed", Status: CheckPass}}, Offers: s.offersFor(ctx, req)}, nil
 		}
 	}

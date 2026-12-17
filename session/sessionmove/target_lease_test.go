@@ -232,7 +232,9 @@ func TestPrepare_should_RefuseToSupersede_When_TheCallerIsNotTheMovesSource(t *t
 	assert.NotContains(t, err.Error(), string(stale), "the stale id is only revealed to its own source")
 }
 
-func TestPrepare_should_NotSupersedeAnImportedMove(t *testing.T) {
+// A source only claims a move it holds ABORTED, which it can no longer fence, so the claim may
+// retire an IMPORTED target copy whose abort notice never arrived.
+func TestPrepare_should_SupersedeAnImportedMove_When_TheSourceClaimsItAborted(t *testing.T) {
 	t.Parallel()
 	a, b := movePair(t, []byte("conversation"))
 	stale := fencedMove(t, a, b)
@@ -241,8 +243,8 @@ func TestPrepare_should_NotSupersedeAnImportedMove(t *testing.T) {
 
 	_, err := b.svc.Prepare(context.Background(), a.id, req)
 
-	require.Error(t, err)
-	assert.Equal(t, string(movespec.TargetImported), mustMove(t, b, stale).Phase)
+	require.NoError(t, err)
+	assert.Equal(t, string(movespec.TargetAborted), mustMove(t, b, stale).Phase)
 }
 
 func TestStartMove_should_RetryAtOnce_When_ADeadTunnelLeftAPreparedTargetRecord(t *testing.T) {

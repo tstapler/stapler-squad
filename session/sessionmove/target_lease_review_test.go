@@ -354,3 +354,20 @@ func TestReconcile_should_AbandonAnAbortNotice_AfterRepeatedFailures(t *testing.
 	require.NoError(t, err)
 	assert.True(t, found)
 }
+
+func TestPrepare_should_RefuseAReplay_When_TheReaperAbortedItBetweenReadAndRenew(t *testing.T) {
+	t.Parallel()
+	a, b, clock := leaseHost(t)
+	id := mintID(t, a)
+	req := prepareRequestFor(id, a.session.info, 1, false)
+	_, err := b.svc.Prepare(context.Background(), a.id, req)
+	require.NoError(t, err)
+	clock.advance(initialLease + time.Second)
+	// the reaper ends the record after the replay read it as live
+	b.svc.beforeReplayRenew = func() { _ = runReconciler(t, b) }
+
+	_, err = b.svc.Prepare(context.Background(), a.id, req)
+
+	require.Error(t, err)
+	assert.True(t, isCode(err, CodeAborted))
+}

@@ -58,8 +58,10 @@ func (s *Service) supersedeBlocker(ctx context.Context, from movespec.HostID, re
 }
 
 func claimsSupersede(stale movespec.MoveRecord, from movespec.HostID, req PrepareRequest) bool {
+	// A claim only comes from a source holding that move ABORTED, which it never reaches once it
+	// fenced, so an IMPORTED record may be superseded; ACTIVATING and ACTIVE never.
 	if stale.Role != movespec.RoleTarget || stale.PeerHostID != from || stale.ID == req.MoveID ||
-		!leaseExpirable(stale.TargetPhase()) || req.EpochNext < stale.Epoch {
+		!leaseExpirable(stale.TargetPhase()) && stale.TargetPhase() != movespec.TargetImported || req.EpochNext < stale.Epoch {
 		return false
 	}
 	for _, c := range req.Supersedes {

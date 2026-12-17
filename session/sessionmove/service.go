@@ -61,6 +61,7 @@ type Service struct {
 	// and its abort, and right before a chunk's staging directory is made.
 	beforeExpireAbort func()
 	beforeStageDir    func()
+	beforeReplayRenew func()
 	// notices is the in-memory retry state of abort notices and stalled-import findings.
 	notices noticeLedger
 

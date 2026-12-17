@@ -151,7 +151,7 @@ notice cannot block the session:
 - A new `Prepare` after an abort sends the earlier aborted moves as signed `supersedes` claims, but
   only when the plain `Prepare` was refused as blocked, so an older target that does not know the
   field still accepts normal moves. The target honors a claim only from the host that owns the
-  blocking record, with that record's exact move id and epoch, before the import.
+  blocking record, with that record's exact move id and epoch, before activation.
 
 So `wrong_phase: another move of this session is in progress` now clears itself: the retry
 supersedes the stale record at once, or the lease expires within 15-30 minutes. When a record
