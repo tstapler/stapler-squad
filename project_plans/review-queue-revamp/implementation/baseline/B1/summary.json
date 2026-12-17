@@ -1,0 +1,495 @@
+{
+ "meta": {
+  "label": "B1",
+  "startedAt": "2026-12-17T18:30:36.980Z",
+  "finishedAt": "2026-12-17T18:47:37.434Z",
+  "base": "http://localhost:62871",
+  "sessions": 12,
+  "targetSamplesPerCell": 60,
+  "hubwarmSamples": 30,
+  "flagsBefore": {
+   "terminal_ws_pool": false,
+   "ghostty_renderer": false,
+   "mobile_input_layer": true,
+   "review_queue_dense_layout": false,
+   "review_queue_prefetch": false,
+   "review_queue_snapshot_first": false
+  },
+  "flagsApplied": {
+   "terminal_ws_pool": false,
+   "ghostty_renderer": false,
+   "mobile_input_layer": true,
+   "review_queue_dense_layout": false,
+   "review_queue_prefetch": false,
+   "review_queue_snapshot_first": false
+  },
+  "transcriptLines": 1500,
+  "tmuxScrollbackLinesSample": {
+   "rq-seed-01": 1552,
+   "rq-seed-02": 1552,
+   "rq-seed-03": 1552
+  },
+  "chromePath": "/home/tstapler/.cache/puppeteer/chrome/linux-150.0.7871.24/chrome-linux64/chrome",
+  "host": {
+   "cpus": 24,
+   "loadavgEnd": [
+    1.69,
+    1.81,
+    1.75
+   ]
+  },
+  "notes": {
+   "chrome": {
+    "desktop": {
+     "viewport": "desktop",
+     "innerWidth": 1440,
+     "innerHeight": 900,
+     "globalHeaderPresent": false,
+     "headers": [],
+     "aboveFirstRow": [
+      {
+       "testid": "review-queue-badge",
+       "top": 127,
+       "height": 20
+      },
+      {
+       "testid": "working-sessions-section",
+       "top": 32,
+       "height": 196
+      },
+      {
+       "testid": "review-queue-badge",
+       "top": 276,
+       "height": 24
+      },
+      {
+       "testid": "queue-statistics",
+       "top": 319,
+       "height": 17
+      },
+      {
+       "testid": "review-queue-badge",
+       "top": 0,
+       "height": 0
+      }
+     ],
+     "firstRowTopPx": 433,
+     "firstRowTopPct": 48.1,
+     "bottomChromePx": 0,
+     "bottomFixed": [],
+     "rowsAboveFold": 1,
+     "rowsPartlyVisible": 2,
+     "rowHeights": [
+      331,
+      331,
+      331,
+      331,
+      331
+     ],
+     "pageHeightCss": "836px"
+    },
+    "mobile": {
+     "viewport": "mobile",
+     "innerWidth": 390,
+     "innerHeight": 844,
+     "globalHeaderPresent": false,
+     "headers": [],
+     "aboveFirstRow": [
+      {
+       "testid": "review-queue-badge",
+       "top": 0,
+       "height": 0
+      },
+      {
+       "testid": "working-sessions-section",
+       "top": 16,
+       "height": 196
+      },
+      {
+       "testid": "review-queue-badge",
+       "top": 282,
+       "height": 24
+      },
+      {
+       "testid": "queue-statistics",
+       "top": 319,
+       "height": 17
+      },
+      {
+       "testid": "review-queue-badge",
+       "top": 787,
+       "height": 20
+      }
+     ],
+     "firstRowTopPx": 447,
+     "firstRowTopPct": 53,
+     "bottomChromePx": 75,
+     "bottomFixed": [
+      {
+       "tag": "NAV",
+       "testid": null,
+       "height": 75
+      }
+     ],
+     "rowsAboveFold": 0,
+     "rowsPartlyVisible": 1,
+     "rowHeights": [
+      413,
+      413,
+      413,
+      413,
+      413
+     ],
+     "pageHeightCss": "769px"
+    }
+   },
+   "errors": [
+    "desktop phase2 rq-seed-04: TimeoutError: click: Timeout 5000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('[role=\"dialog\"] button[aria-label=\"Close\"]').first()\u001b[22m\n",
+    "mobile phase1 rq-seed-10: TimeoutError: click: Timeout 8000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('[data-testid=\"review-item-rq-seed-10\"][role=\"button\"]').first()\u001b[22m\n",
+    "mobile phase2 rq-seed-03: TimeoutError: click: Timeout 8000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('[data-testid=\"review-item-rq-seed-03\"][role=\"button\"]').first()\u001b[22m\n"
+   ],
+   "beaconJoin": {
+    "desktop": {
+     "consoleSamples": 154,
+     "beaconGroups": 154
+    },
+    "mobile": {
+     "consoleSamples": 153,
+     "beaconGroups": 153
+    }
+   },
+   "wsPaths": {
+    "desktop": [
+     "/api/session.v1.UnfinishedWorkService/WatchUnfinishedWork",
+     "/api/session.v1.SessionService/WatchReviewQueue",
+     "/api/session.v1.SessionService/WatchWorkflows",
+     "/api/session.v1.SessionService/WatchSessions",
+     "/api/session.v1.BacklogService/WatchBacklogItems",
+     "/api/session.v1.SessionService/StreamTerminal"
+    ],
+    "mobile": [
+     "/api/session.v1.SessionService/WatchReviewQueue",
+     "/api/session.v1.SessionService/WatchWorkflows",
+     "/api/session.v1.UnfinishedWorkService/WatchUnfinishedWork",
+     "/api/session.v1.SessionService/WatchSessions",
+     "/api/session.v1.BacklogService/WatchBacklogItems",
+     "/api/session.v1.SessionService/StreamTerminal"
+    ]
+   },
+   "load": {
+    "desktop": {
+     "start": 1.44,
+     "end": 1.73
+    },
+    "mobile": {
+     "start": 1.59,
+     "end": 1.69
+    }
+   },
+   "counts": {
+    "desktop": {
+     "cold": 60,
+     "snapshot_then_live": 64,
+     "warm_hit": 0,
+     "cold_hubwarm": 30
+    },
+    "mobile": {
+     "cold": 61,
+     "snapshot_then_live": 62,
+     "warm_hit": 0,
+     "cold_hubwarm": 30
+    }
+   }
+  }
+ },
+ "summary": {
+  "desktop": {
+   "cold": {
+    "total_console": {
+     "n": 60,
+     "p50": 418,
+     "p95": 484,
+     "min": 188,
+     "max": 1449,
+     "mean": 431.78333333333336
+    },
+    "select_ready_cold": {
+     "n": 60,
+     "p50": 418,
+     "p95": 484,
+     "min": 188,
+     "max": 1449,
+     "mean": 431.78333333333336
+    },
+    "select_to_mount": {
+     "n": 60,
+     "p50": 7,
+     "p95": 9,
+     "min": 7,
+     "max": 325,
+     "mean": 12.8
+    },
+    "mount_to_connect": {
+     "n": 60,
+     "p50": 123,
+     "p95": 167,
+     "min": 103,
+     "max": 817,
+     "mean": 139.38333333333333
+    },
+    "connect_to_first_data": {
+     "n": 60,
+     "p50": 209,
+     "p95": 212,
+     "min": 4,
+     "max": 214,
+     "mean": 191.91666666666666
+    },
+    "first_data_to_paint": {
+     "n": 60,
+     "p50": 85,
+     "p95": 112,
+     "min": 53,
+     "max": 153,
+     "mean": 87.83333333333333
+    },
+    "terminal_create_build": {
+     "n": 60,
+     "p50": 3,
+     "p95": 7,
+     "min": 2,
+     "max": 15,
+     "mean": 3.316666666666667
+    }
+   },
+   "snapshot_then_live": {
+    "total_console": {
+     "n": 64,
+     "p50": 336,
+     "p95": 359,
+     "min": 124,
+     "max": 391,
+     "mean": 326.484375
+    },
+    "select_ready_snapshot": {
+     "n": 64,
+     "p50": 336,
+     "p95": 359,
+     "min": 124,
+     "max": 391,
+     "mean": 326.484375
+    },
+    "terminal_create_build": {
+     "n": 63,
+     "p50": 3,
+     "p95": 7,
+     "min": 2,
+     "max": 15,
+     "mean": 3.3492063492063493
+    }
+   },
+   "cold_hubwarm": {
+    "total_console": {
+     "n": 30,
+     "p50": 444,
+     "p95": 512,
+     "min": 220,
+     "max": 523,
+     "mean": 404.9
+    },
+    "select_ready_cold": {
+     "n": 30,
+     "p50": 444,
+     "p95": 512,
+     "min": 220,
+     "max": 523,
+     "mean": 404.9
+    },
+    "select_to_mount": {
+     "n": 30,
+     "p50": 8,
+     "p95": 9,
+     "min": 7,
+     "max": 10,
+     "mean": 8.266666666666667
+    },
+    "mount_to_connect": {
+     "n": 30,
+     "p50": 145,
+     "p95": 179,
+     "min": 97,
+     "max": 186,
+     "mean": 145.9
+    },
+    "connect_to_first_data": {
+     "n": 30,
+     "p50": 204,
+     "p95": 214,
+     "min": 0,
+     "max": 220,
+     "mean": 153.63333333333333
+    },
+    "first_data_to_paint": {
+     "n": 30,
+     "p50": 93,
+     "p95": 124,
+     "min": 73,
+     "max": 150,
+     "mean": 97.23333333333333
+    },
+    "terminal_create_build": {
+     "n": 30,
+     "p50": 3,
+     "p95": 4,
+     "min": 3,
+     "max": 10,
+     "mean": 3.466666666666667
+    }
+   }
+  },
+  "mobile": {
+   "cold": {
+    "total_console": {
+     "n": 61,
+     "p50": 388,
+     "p95": 424,
+     "min": 172,
+     "max": 1293,
+     "mean": 389.4590163934426
+    },
+    "select_ready_cold": {
+     "n": 61,
+     "p50": 388,
+     "p95": 424,
+     "min": 172,
+     "max": 1293,
+     "mean": 389.4590163934426
+    },
+    "select_to_mount": {
+     "n": 61,
+     "p50": 7,
+     "p95": 8,
+     "min": 6,
+     "max": 321,
+     "mean": 12.229508196721312
+    },
+    "mount_to_connect": {
+     "n": 61,
+     "p50": 124,
+     "p95": 151,
+     "min": 109,
+     "max": 713,
+     "mean": 134.7377049180328
+    },
+    "connect_to_first_data": {
+     "n": 61,
+     "p50": 212,
+     "p95": 214,
+     "min": 11,
+     "max": 215,
+     "mean": 195.65573770491804
+    },
+    "first_data_to_paint": {
+     "n": 61,
+     "p50": 47,
+     "p95": 57,
+     "min": 17,
+     "max": 63,
+     "mean": 47.18032786885246
+    },
+    "terminal_create_build": {
+     "n": 61,
+     "p50": 2,
+     "p95": 6,
+     "min": 2,
+     "max": 11,
+     "mean": 2.8360655737704916
+    }
+   },
+   "snapshot_then_live": {
+    "total_console": {
+     "n": 62,
+     "p50": 265,
+     "p95": 289,
+     "min": 49,
+     "max": 290,
+     "mean": 202.51612903225808
+    },
+    "select_ready_snapshot": {
+     "n": 62,
+     "p50": 265,
+     "p95": 289,
+     "min": 49,
+     "max": 290,
+     "mean": 202.51612903225808
+    },
+    "terminal_create_build": {
+     "n": 62,
+     "p50": 2,
+     "p95": 6,
+     "min": 2,
+     "max": 11,
+     "mean": 2.8225806451612905
+    }
+   },
+   "cold_hubwarm": {
+    "total_console": {
+     "n": 30,
+     "p50": 430,
+     "p95": 464,
+     "min": 186,
+     "max": 490,
+     "mean": 415.8333333333333
+    },
+    "select_ready_cold": {
+     "n": 30,
+     "p50": 430,
+     "p95": 464,
+     "min": 186,
+     "max": 490,
+     "mean": 415.8333333333333
+    },
+    "select_to_mount": {
+     "n": 30,
+     "p50": 8,
+     "p95": 9,
+     "min": 7,
+     "max": 10,
+     "mean": 8.133333333333333
+    },
+    "mount_to_connect": {
+     "n": 30,
+     "p50": 154,
+     "p95": 180,
+     "min": 119,
+     "max": 190,
+     "mean": 154.6
+    },
+    "connect_to_first_data": {
+     "n": 30,
+     "p50": 216,
+     "p95": 218,
+     "min": 0,
+     "max": 219,
+     "mean": 194.93333333333334
+    },
+    "first_data_to_paint": {
+     "n": 30,
+     "p50": 57,
+     "p95": 72,
+     "min": 41,
+     "max": 75,
+     "mean": 58.4
+    },
+    "terminal_create_build": {
+     "n": 30,
+     "p50": 3,
+     "p95": 5,
+     "min": 2,
+     "max": 11,
+     "mean": 3.566666666666667
+    }
+   }
+  }
+ }
+}

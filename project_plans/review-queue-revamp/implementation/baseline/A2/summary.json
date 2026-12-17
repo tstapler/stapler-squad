@@ -1,0 +1,543 @@
+{
+ "meta": {
+  "label": "A2",
+  "startedAt": "2026-12-17T18:10:43.117Z",
+  "finishedAt": "2026-12-17T18:26:54.404Z",
+  "base": "http://localhost:62871",
+  "sessions": 12,
+  "targetSamplesPerCell": 60,
+  "hubwarmSamples": 30,
+  "flagsBefore": {
+   "terminal_ws_pool": true,
+   "ghostty_renderer": true,
+   "mobile_input_layer": true,
+   "review_queue_dense_layout": false,
+   "review_queue_prefetch": false,
+   "review_queue_snapshot_first": false
+  },
+  "flagsApplied": {
+   "terminal_ws_pool": true,
+   "ghostty_renderer": true,
+   "mobile_input_layer": true,
+   "review_queue_dense_layout": false,
+   "review_queue_prefetch": false,
+   "review_queue_snapshot_first": false
+  },
+  "transcriptLines": 1500,
+  "tmuxScrollbackLinesSample": {
+   "rq-seed-01": 1552,
+   "rq-seed-02": 1552,
+   "rq-seed-03": 1552
+  },
+  "chromePath": "/home/tstapler/.cache/puppeteer/chrome/linux-150.0.7871.24/chrome-linux64/chrome",
+  "host": {
+   "cpus": 24,
+   "loadavgEnd": [
+    1.33,
+    1.12,
+    1.03
+   ]
+  },
+  "notes": {
+   "chrome": {
+    "desktop": {
+     "viewport": "desktop",
+     "innerWidth": 1440,
+     "innerHeight": 900,
+     "globalHeaderPresent": false,
+     "headers": [],
+     "aboveFirstRow": [
+      {
+       "testid": "review-queue-badge",
+       "top": 127,
+       "height": 20
+      },
+      {
+       "testid": "working-sessions-section",
+       "top": 32,
+       "height": 196
+      },
+      {
+       "testid": "review-queue-badge",
+       "top": 276,
+       "height": 24
+      },
+      {
+       "testid": "queue-statistics",
+       "top": 319,
+       "height": 17
+      },
+      {
+       "testid": "review-queue-badge",
+       "top": 0,
+       "height": 0
+      }
+     ],
+     "firstRowTopPx": 433,
+     "firstRowTopPct": 48.1,
+     "bottomChromePx": 0,
+     "bottomFixed": [],
+     "rowsAboveFold": 1,
+     "rowsPartlyVisible": 2,
+     "rowHeights": [
+      331,
+      331,
+      331,
+      331,
+      331
+     ],
+     "pageHeightCss": "836px"
+    },
+    "mobile": {
+     "viewport": "mobile",
+     "innerWidth": 390,
+     "innerHeight": 844,
+     "globalHeaderPresent": false,
+     "headers": [],
+     "aboveFirstRow": [
+      {
+       "testid": "review-queue-badge",
+       "top": 0,
+       "height": 0
+      },
+      {
+       "testid": "working-sessions-section",
+       "top": 16,
+       "height": 196
+      },
+      {
+       "testid": "review-queue-badge",
+       "top": 282,
+       "height": 24
+      },
+      {
+       "testid": "queue-statistics",
+       "top": 319,
+       "height": 17
+      },
+      {
+       "testid": "review-queue-badge",
+       "top": 787,
+       "height": 20
+      }
+     ],
+     "firstRowTopPx": 447,
+     "firstRowTopPct": 53,
+     "bottomChromePx": 75,
+     "bottomFixed": [
+      {
+       "tag": "NAV",
+       "testid": null,
+       "height": 75
+      }
+     ],
+     "rowsAboveFold": 0,
+     "rowsPartlyVisible": 1,
+     "rowHeights": [
+      413,
+      413,
+      413,
+      413,
+      413
+     ],
+     "pageHeightCss": "769px"
+    }
+   },
+   "errors": [
+    "desktop phase2 rq-seed-12: TimeoutError: click: Timeout 8000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('[data-testid=\"review-item-rq-seed-12\"][role=\"button\"]').first()\u001b[22m\n",
+    "mobile phase1 rq-seed-08: TimeoutError: click: Timeout 5000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('[role=\"dialog\"] button[aria-label^=\"Next session\"]').first()\u001b[22m\n",
+    "mobile phase2 rq-seed-06: TimeoutError: forSelector: Timeout 15000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('[role=\"dialog\"]') to be visible\u001b[22m\n"
+   ],
+   "beaconJoin": {
+    "desktop": {
+     "consoleSamples": 154,
+     "beaconGroups": 154
+    },
+    "mobile": {
+     "consoleSamples": 155,
+     "beaconGroups": 155
+    }
+   },
+   "wsPaths": {
+    "desktop": [
+     "/api/session.v1.UnfinishedWorkService/WatchUnfinishedWork",
+     "/api/session.v1.SessionService/WatchReviewQueue",
+     "/api/session.v1.SessionService/WatchWorkflows",
+     "/api/session.v1.SessionService/WatchSessions",
+     "/api/session.v1.BacklogService/WatchBacklogItems",
+     "/api/ws/terminal-mux"
+    ],
+    "mobile": [
+     "/api/session.v1.SessionService/WatchReviewQueue",
+     "/api/session.v1.SessionService/WatchWorkflows",
+     "/api/session.v1.UnfinishedWorkService/WatchUnfinishedWork",
+     "/api/session.v1.SessionService/WatchSessions",
+     "/api/session.v1.BacklogService/WatchBacklogItems",
+     "/api/ws/terminal-mux"
+    ]
+   },
+   "load": {
+    "desktop": {
+     "start": 1.48,
+     "end": 0.38
+    },
+    "mobile": {
+     "start": 0.35,
+     "end": 1.33
+    }
+   },
+   "counts": {
+    "desktop": {
+     "cold": 60,
+     "snapshot_then_live": 64,
+     "warm_hit": 0,
+     "cold_hubwarm": 30
+    },
+    "mobile": {
+     "cold": 61,
+     "snapshot_then_live": 64,
+     "warm_hit": 0,
+     "cold_hubwarm": 30
+    }
+   }
+  }
+ },
+ "summary": {
+  "desktop": {
+   "cold": {
+    "total_console": {
+     "n": 60,
+     "p50": 128,
+     "p95": 470,
+     "min": 110,
+     "max": 1325,
+     "mean": 206.73333333333332
+    },
+    "select_ready_cold": {
+     "n": 60,
+     "p50": 128,
+     "p95": 470,
+     "min": 110,
+     "max": 1325,
+     "mean": 206.73333333333332
+    },
+    "select_to_mount": {
+     "n": 60,
+     "p50": 6,
+     "p95": 8,
+     "min": 5,
+     "max": 325,
+     "mean": 11.616666666666667
+    },
+    "mount_to_connect": {
+     "n": 60,
+     "p50": 87,
+     "p95": 184,
+     "min": 73,
+     "max": 724,
+     "mean": 111.71666666666667
+    },
+    "connect_to_first_data": {
+     "n": 60,
+     "p50": 0,
+     "p95": 212,
+     "min": 0,
+     "max": 212,
+     "mean": 38.833333333333336
+    },
+    "first_data_to_paint": {
+     "n": 60,
+     "p50": 36,
+     "p95": 85,
+     "min": 21,
+     "max": 92,
+     "mean": 44.766666666666666
+    },
+    "terminal_create_build": {
+     "n": 60,
+     "p50": 3,
+     "p95": 3,
+     "min": 2,
+     "max": 10,
+     "mean": 3.0166666666666666
+    },
+    "terminal_create_load": {
+     "n": 60,
+     "p50": 49,
+     "p95": 54,
+     "min": 0,
+     "max": 57,
+     "mean": 42.583333333333336
+    }
+   },
+   "snapshot_then_live": {
+    "total_console": {
+     "n": 64,
+     "p50": 63,
+     "p95": 116,
+     "min": 49,
+     "max": 135,
+     "mean": 74.3125
+    },
+    "select_ready_snapshot": {
+     "n": 64,
+     "p50": 63,
+     "p95": 116,
+     "min": 49,
+     "max": 135,
+     "mean": 74.3125
+    },
+    "terminal_create_build": {
+     "n": 63,
+     "p50": 3,
+     "p95": 3,
+     "min": 2,
+     "max": 10,
+     "mean": 2.984126984126984
+    },
+    "terminal_create_load": {
+     "n": 63,
+     "p50": 48,
+     "p95": 53,
+     "min": 0,
+     "max": 57,
+     "mean": 43.44444444444444
+    }
+   },
+   "cold_hubwarm": {
+    "total_console": {
+     "n": 30,
+     "p50": 144,
+     "p95": 201,
+     "min": 113,
+     "max": 204,
+     "mean": 150.73333333333332
+    },
+    "select_ready_cold": {
+     "n": 30,
+     "p50": 144,
+     "p95": 201,
+     "min": 113,
+     "max": 204,
+     "mean": 150.73333333333332
+    },
+    "select_to_mount": {
+     "n": 30,
+     "p50": 7,
+     "p95": 9,
+     "min": 6,
+     "max": 9,
+     "mean": 6.933333333333334
+    },
+    "mount_to_connect": {
+     "n": 30,
+     "p50": 96,
+     "p95": 105,
+     "min": 61,
+     "max": 109,
+     "mean": 92.96666666666667
+    },
+    "connect_to_first_data": {
+     "n": 30,
+     "p50": 0,
+     "p95": 0,
+     "min": 0,
+     "max": 0,
+     "mean": 0
+    },
+    "first_data_to_paint": {
+     "n": 30,
+     "p50": 41,
+     "p95": 99,
+     "min": 24,
+     "max": 100,
+     "mean": 50.9
+    },
+    "terminal_create_build": {
+     "n": 30,
+     "p50": 3,
+     "p95": 4,
+     "min": 3,
+     "max": 4,
+     "mean": 3.066666666666667
+    },
+    "terminal_create_load": {
+     "n": 30,
+     "p50": 56,
+     "p95": 60,
+     "min": 26,
+     "max": 60,
+     "mean": 52.13333333333333
+    }
+   }
+  },
+  "mobile": {
+   "cold": {
+    "total_console": {
+     "n": 61,
+     "p50": 148,
+     "p95": 414,
+     "min": 131,
+     "max": 1264,
+     "mean": 200.24590163934425
+    },
+    "select_ready_cold": {
+     "n": 61,
+     "p50": 148,
+     "p95": 414,
+     "min": 131,
+     "max": 1264,
+     "mean": 200.24590163934425
+    },
+    "select_to_mount": {
+     "n": 61,
+     "p50": 6,
+     "p95": 7,
+     "min": 5,
+     "max": 321,
+     "mean": 11.21311475409836
+    },
+    "mount_to_connect": {
+     "n": 61,
+     "p50": 128,
+     "p95": 177,
+     "min": 93,
+     "max": 698,
+     "mean": 135.4262295081967
+    },
+    "connect_to_first_data": {
+     "n": 61,
+     "p50": 0,
+     "p95": 213,
+     "min": 0,
+     "max": 215,
+     "mean": 38.557377049180324
+    },
+    "first_data_to_paint": {
+     "n": 61,
+     "p50": 15,
+     "p95": 23,
+     "min": 7,
+     "max": 30,
+     "mean": 15.19672131147541
+    },
+    "terminal_create_build": {
+     "n": 61,
+     "p50": 4,
+     "p95": 4,
+     "min": 3,
+     "max": 11,
+     "mean": 4.098360655737705
+    },
+    "terminal_create_load": {
+     "n": 61,
+     "p50": 87,
+     "p95": 94,
+     "min": 0,
+     "max": 98,
+     "mean": 75.85245901639344
+    }
+   },
+   "snapshot_then_live": {
+    "total_console": {
+     "n": 64,
+     "p50": 48,
+     "p95": 48,
+     "min": 47,
+     "max": 65,
+     "mean": 48.4375
+    },
+    "select_ready_snapshot": {
+     "n": 64,
+     "p50": 48,
+     "p95": 48,
+     "min": 47,
+     "max": 65,
+     "mean": 48.4375
+    },
+    "terminal_create_build": {
+     "n": 63,
+     "p50": 4,
+     "p95": 4,
+     "min": 3,
+     "max": 11,
+     "mean": 4.095238095238095
+    },
+    "terminal_create_load": {
+     "n": 63,
+     "p50": 87,
+     "p95": 94,
+     "min": 0,
+     "max": 98,
+     "mean": 75.80952380952381
+    }
+   },
+   "cold_hubwarm": {
+    "total_console": {
+     "n": 30,
+     "p50": 164,
+     "p95": 168,
+     "min": 98,
+     "max": 181,
+     "mean": 156.16666666666666
+    },
+    "select_ready_cold": {
+     "n": 30,
+     "p50": 164,
+     "p95": 168,
+     "min": 98,
+     "max": 181,
+     "mean": 156.16666666666666
+    },
+    "select_to_mount": {
+     "n": 30,
+     "p50": 6,
+     "p95": 9,
+     "min": 5,
+     "max": 9,
+     "mean": 6.666666666666667
+    },
+    "mount_to_connect": {
+     "n": 30,
+     "p50": 138,
+     "p95": 146,
+     "min": 78,
+     "max": 148,
+     "mean": 130.36666666666667
+    },
+    "connect_to_first_data": {
+     "n": 30,
+     "p50": 0,
+     "p95": 0,
+     "min": 0,
+     "max": 0,
+     "mean": 0
+    },
+    "first_data_to_paint": {
+     "n": 30,
+     "p50": 18,
+     "p95": 30,
+     "min": 11,
+     "max": 31,
+     "mean": 19.233333333333334
+    },
+    "terminal_create_build": {
+     "n": 30,
+     "p50": 4,
+     "p95": 4,
+     "min": 4,
+     "max": 5,
+     "mean": 4.033333333333333
+    },
+    "terminal_create_load": {
+     "n": 30,
+     "p50": 96,
+     "p95": 103,
+     "min": 42,
+     "max": 105,
+     "mean": 89.73333333333333
+    }
+   }
+  }
+ }
+}
