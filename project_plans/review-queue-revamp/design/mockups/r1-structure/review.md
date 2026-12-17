@@ -337,3 +337,14 @@ Source: `review-round7.md` (0 BLOCKER, 0 MAJOR, 3 MINOR, 2 NIT). Mockups are reg
 - Screenshots (scratchpad): `r7/sh7-narrow.png` (195, 260, 390, 160 px), `r7/sh7-landscape.png` (844x390).
 - Not verifiable here: screen reader output, forced-colors, safe-area insets, iOS keyboard.
 - `decision.md` still reads "Owner pick: PENDING".
+
+## Round 8 fixes
+
+Round 8 (fresh seeds 5000-5399, 64,000 fuzz steps, axe on ~330 loads per file) found 0 BLOCKER, 0 MAJOR, 0 MINOR, 2 NIT; see `review-round8.md`.
+
+| Finding | Fix |
+|---|---|
+| n1: list `aria-label` counted the whole queue when a lane was selected | With a lane selected the label is now "Review queue, <Lane> lane, N items"; the All label is unchanged. Verified in all four files with `?lane=question` (3 rows, label says 3). |
+| n2: page header said "round 6" | Round number removed from titles and subtitles. |
+
+Regression check after the change: fuzz seeds 6000-6059 x 30 steps on all four files, zero findings, zero JS errors.
