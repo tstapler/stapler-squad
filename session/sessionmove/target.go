@@ -169,6 +169,10 @@ func (s *Service) UploadChunk(ctx context.Context, from movespec.HostID, id move
 	if err := f.Close(); err != nil {
 		return size, err
 	}
+	if cur, err := s.Store.GetMove(ctx, id); err == nil && cur.Terminal {
+		_ = os.RemoveAll(dir) // an abort landed while the chunk was being written
+		return size, newErr(http.StatusForbidden, CodeAborted, "move was aborted")
+	}
 	if rec.TargetPhase() == movespec.TargetPrepared {
 		if _, err := s.advanceTarget(ctx, rec, movespec.TargetEventChunkReceived); err != nil && !errors.Is(err, movespec.ErrStalePhase) {
 			return size, err
@@ -199,8 +203,9 @@ func (s *Service) Import(ctx context.Context, from movespec.HostID, req ImportRe
 	case movespec.TargetPrepared, movespec.TargetReceived:
 		return ImportResponse{}, newErr(http.StatusConflict, CodeWrongPhase, "move is %s", rec.TargetPhase())
 	}
-	s.renewLease(ctx, rec.ID)
+	stopLease := s.keepLeaseAlive(ctx, rec.ID)
 	mode, err := s.importBundle(ctx, rec, req)
+	stopLease()
 	if err != nil {
 		s.discardImport(ctx, rec)
 		return ImportResponse{}, err

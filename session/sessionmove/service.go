@@ -128,6 +128,26 @@ func (s *Service) renewLease(ctx context.Context, id movespec.MoveID) {
 	}
 }
 
+// keepLeaseAlive renews the lease every third of its length until the returned stop is called,
+// so a long import is not mistaken for a stalled move.
+func (s *Service) keepLeaseAlive(ctx context.Context, id movespec.MoveID) (stop func()) {
+	done := make(chan struct{})
+	ctx = context.WithoutCancel(ctx)
+	go func() {
+		t := time.NewTicker(s.targetLease() / 3)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				s.renewLease(ctx, id)
+			}
+		}
+	}()
+	return func() { close(done) }
+}
+
 func (s *Service) limits() movebundle.Limits {
 	if s.Limits == (movebundle.Limits{}) {
 		return movebundle.DefaultLimits()

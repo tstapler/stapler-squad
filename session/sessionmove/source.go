@@ -583,7 +583,7 @@ func (s *Service) recordRefCleaned(ctx context.Context, id movespec.MoveID) erro
 // the row to ABORTED, then make the source session live again and drop the ref.
 func (s *Service) abortPreCommit(ctx context.Context, rec movespec.MoveRecord) {
 	if rec.SourcePhase() != movespec.PhasePreparing {
-		s.noticeAbort(ctx, rec)
+		s.noticeAbort(context.WithoutCancel(ctx), rec) // the caller's context is often the one that was cancelled
 	}
 	if _, err := s.advanceSource(ctx, rec, movespec.EventAbortRequested); err != nil {
 		return
@@ -598,14 +598,14 @@ func (s *Service) abortPreCommit(ctx context.Context, rec movespec.MoveRecord) {
 const abortNoticeTimeout = 30 * time.Second
 
 // noticeAbort tells the target an aborted move is over and records that it answered, so the
-// notice is sent until delivered. A protocol answer, even a refusal or an unknown move, ends the
-// retries: asking again cannot change it. The target's Abort is idempotent.
+// notice is sent until delivered. Only success, an unknown move or an already aborted one count
+// as delivered; transport errors, 5xx, auth failures and "retry" answers are retried. The
+// target's Abort is idempotent.
 func (s *Service) noticeAbort(ctx context.Context, rec movespec.MoveRecord) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortNoticeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, abortNoticeTimeout)
 	defer cancel()
 	_, err := s.Peers.Abort(ctx, rec.PeerHostID, AbortRequest{MoveID: rec.ID})
-	var protoErr *Error
-	if err != nil && !errors.As(err, &protoErr) {
+	if err != nil && !isCode(err, CodeNotFound) && !isCode(err, CodeAborted) {
 		return false
 	}
 	_, _, err = s.Store.RecordStepWith(ctx, movespec.StepRecord{

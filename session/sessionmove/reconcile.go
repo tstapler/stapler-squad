@@ -127,8 +127,12 @@ func (r Reconciler) retryAbortNotices(ctx context.Context) []Finding {
 		return []Finding{{Kind: FindingFault, Detail: "list ended moves: " + err.Error()}}
 	}
 	var out []Finding
+	unreachable := map[movespec.HostID]bool{} // one failed notice per peer per pass: the rest would stall behind it
 	for _, m := range ended {
-		if m.SourcePhase() != movespec.PhaseAborted {
+		if ctx.Err() != nil {
+			break
+		}
+		if m.SourcePhase() != movespec.PhaseAborted || unreachable[m.PeerHostID] {
 			continue
 		}
 		if _, done, err := r.Svc.Store.GetStep(ctx, m.ID, stepAbortNotified); err != nil {
@@ -138,6 +142,7 @@ func (r Reconciler) retryAbortNotices(ctx context.Context) []Finding {
 			continue
 		}
 		if !r.Svc.noticeAbort(ctx, m) {
+			unreachable[m.PeerHostID] = true
 			continue
 		}
 		out = append(out, Finding{Kind: FindingAbortNoticed, Session: m.SessionUUID, MoveID: m.ID})

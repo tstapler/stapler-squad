@@ -44,6 +44,8 @@ type tunnelPeer struct {
 	PeerClient
 	down   atomic.Bool
 	aborts atomic.Int32
+	// abortErr, when set, is what Abort returns while the tunnel is down.
+	abortErr error
 }
 
 func (p *tunnelPeer) Upload(ctx context.Context, to movespec.HostID, id movespec.MoveID, b io.ReaderAt, size int64) error {
@@ -55,6 +57,9 @@ func (p *tunnelPeer) Upload(ctx context.Context, to movespec.HostID, id movespec
 
 func (p *tunnelPeer) Abort(ctx context.Context, to movespec.HostID, req AbortRequest) (AbortResponse, error) {
 	if p.down.Load() {
+		if p.abortErr != nil {
+			return AbortResponse{}, p.abortErr
+		}
 		return AbortResponse{}, errors.New("tunnel down")
 	}
 	p.aborts.Add(1)
@@ -329,4 +334,32 @@ func TestReconcile_should_NotSendAbortNotices_When_TheMoveFinished(t *testing.T)
 
 	assert.NotContains(t, kinds(runReconciler(t, a)), FindingAbortNoticed)
 	assert.Zero(t, tp.aborts.Load(), "a finished move is never told it was aborted")
+}
+
+func TestImport_should_KeepTheLeaseAlive_While_TheBundleLands(t *testing.T) {
+	t.Parallel()
+	a, b := movePair(t, []byte("conversation"))
+	b.svc.TargetLease = 30 * time.Millisecond
+	b.code.fetchHook = func() { time.Sleep(150 * time.Millisecond) }
+	id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, string(movespec.TargetActive), mustMove(t, b, id).Phase)
+	rec := mustMove(t, b, id)
+	require.NotNil(t, rec.DeadlineAt)
+	assert.True(t, rec.DeadlineAt.After(rec.IntentAt.Add(100*time.Millisecond)), "the lease was renewed during the slow fetch")
+}
+
+func TestReconcile_should_KeepRetryingAbortNotice_When_TheTargetAnswersWithAServerError(t *testing.T) {
+	t.Parallel()
+	a, b := movePair(t, []byte("conversation"))
+	tp := &tunnelPeer{PeerClient: a.svc.Peers, abortErr: newErr(503, CodeInternal, "busy")}
+	a.svc.Peers = tp
+	tp.down.Store(true)
+	id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
+	require.Error(t, err)
+
+	assert.Empty(t, kinds(runReconciler(t, a)), "a 5xx answer is not a delivered notice")
+	_, delivered, err := a.store.GetStep(context.Background(), id, stepAbortNotified)
+	require.NoError(t, err)
+	assert.False(t, delivered, "so it stays queued for the next pass")
 }
