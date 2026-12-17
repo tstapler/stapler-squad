@@ -748,3 +748,38 @@ func TestHealthCheckerRecovery_ArchivedInstance_SkippedNotAutoRestarted(t *testi
 		})
 	}
 }
+
+// A move quiesces the pane and then asserts it is gone; a recovery restart in between aborts the
+// move with "the session pane is still alive".
+func TestHealthCheckerRecovery_InFlightMove_SkippedNotAutoRestarted(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name         string
+		guard        MoveGuard
+		wantRecovery bool
+	}{
+		{name: "move_in_flight", guard: func(string) bool { return true }},
+		{name: "no_move_control", guard: func(string) bool { return false }, wantRecovery: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			checker := NewSessionHealthChecker(nil, WithMoveGuard(tt.guard))
+			mock := &mockTmuxManager{hasSessionReturn: false}
+			inst := instance.NewWithData(fields.Data{Title: "move-health-" + tt.name, UUID: "u-" + tt.name, Status: domain.Active})
+			inst.MarkStarted()
+			inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
+
+			var last HealthCheckResult
+			for i := 0; i < 2; i++ {
+				last = checker.checkSingleSession(inst, nil)
+			}
+
+			if last.RecoveryAttempted != tt.wantRecovery {
+				t.Errorf("RecoveryAttempted = %v, want %v (actions: %v)", last.RecoveryAttempted, tt.wantRecovery, last.Actions)
+			}
+			if !tt.wantRecovery && mock.startCalls != 0 {
+				t.Errorf("Start() called %d times for a session mid-move", mock.startCalls)
+			}
+		})
+	}
+}

@@ -110,6 +110,13 @@ type CodePort interface {
 	CleanupRef(ctx context.Context, moveID movespec.MoveID) error
 }
 
+// FetchDiscarder is optionally implemented by a CodePort. DiscardFetched undoes what
+// FetchIntoWorktree left on the target for the session (worktree, its git registration, a branch
+// the move created); it is idempotent and does nothing when nothing was fetched.
+type FetchDiscarder interface {
+	DiscardFetched(ctx context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) error
+}
+
 // PeerClient is the source's signed channel to a target.
 type PeerClient interface {
 	Prepare(ctx context.Context, to movespec.HostID, req PrepareRequest) (PrepareResponse, error)

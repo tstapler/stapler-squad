@@ -86,6 +86,7 @@ type fakeSession struct {
 	activateFn func(*movespec.ActivationToken) (string, error)
 	fenceErr   error
 	onQuiesce  func() // runs inside Quiesce, e.g. to cancel the caller's context
+	createErr  error  // CreateImported fails with it, after the code was fetched
 }
 
 func newFakeSession(log *callLog) *fakeSession {
@@ -145,6 +146,9 @@ func (f *fakeSession) CreateImported(_ context.Context, in ImportedSession) (mov
 	f.log.add("create-imported %s worktree=%s", in.Projection.SessionUUID, in.WorktreePath)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return "", f.createErr
+	}
 	f.imported[in.Projection.SessionUUID] = in
 	if in.TranscriptPath != "" {
 		raw, err := os.ReadFile(in.TranscriptPath)
@@ -239,6 +243,11 @@ func (c *fakeCode) FetchIntoWorktree(_ context.Context, req FetchRequest) (strin
 	}
 	dir := filepath.Join(c.root, "wt-"+string(req.SessionUUID))
 	return dir, os.MkdirAll(dir, 0o700)
+}
+
+func (c *fakeCode) DiscardFetched(_ context.Context, uuid movespec.SessionUUID, _ movespec.MoveID) error {
+	c.log.add("discard-fetched %s", uuid)
+	return nil
 }
 
 func (c *fakeCode) CleanupRef(_ context.Context, id movespec.MoveID) error {

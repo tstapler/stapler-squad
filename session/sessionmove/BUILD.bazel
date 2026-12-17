@@ -38,6 +38,7 @@ go_test(
     name = "sessionmove_test",
     srcs = [
         "caller_cancel_test.go",
+        "fetched_discard_test.go",
         "harness_test.go",
         "move_e2e_test.go",
         "observe_test.go",
