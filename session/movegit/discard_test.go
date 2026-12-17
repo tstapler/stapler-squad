@@ -73,7 +73,7 @@ func TestDiscardFetched_should_KeepTheBranch_When_CheckedOutElsewhere(t *testing
 	rawGit(t, target, "worktree", "remove", "--force", wt)
 	other := filepath.Join(t.TempDir(), "other")
 	rawGit(t, target, "worktree", "add", "-q", other, discardBranch) // someone checks the branch out
-	require.NoError(t, os.MkdirAll(wt, 0o700))                        // and our worktree dir is a leftover
+	require.NoError(t, os.MkdirAll(wt, 0o700))                       // and our worktree dir is a leftover
 
 	require.NoError(t, r.g.DiscardFetched(ctx, wt, testMoveID))
 
