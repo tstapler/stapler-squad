@@ -191,11 +191,12 @@ type sharedRemote struct {
 
 // fakeCode implements CodePort over a sharedRemote.
 type fakeCode struct {
-	log      *callLog
-	remote   *sharedRemote
-	root     string
-	fetchErr error
-	pubErr   error
+	log       *callLog
+	remote    *sharedRemote
+	root      string
+	fetchErr  error
+	fetchHook func() // runs inside FetchIntoWorktree, e.g. to make it slow
+	pubErr    error
 
 	cleanMu    sync.Mutex
 	cleanupErr error
@@ -223,6 +224,9 @@ func (c *fakeCode) PublishRef(_ context.Context, id movespec.MoveID, _ movespec.
 
 func (c *fakeCode) FetchIntoWorktree(_ context.Context, req FetchRequest) (string, error) {
 	c.log.add("fetch %s", req.MoveID)
+	if c.fetchHook != nil {
+		c.fetchHook()
+	}
 	if c.fetchErr != nil {
 		return "", c.fetchErr
 	}

@@ -101,9 +101,10 @@ func TestReconcile_should_FlagOverdueMove_When_DeadlinePassed(t *testing.T) {
 	r, h := newReconciler(t, fakeInventory{})
 	past := time.Now().Add(-time.Hour)
 	id := mintID(t, h)
+	// A source row: target rows have their own lease handling and never report move_overdue.
 	require.NoError(t, h.store.CreateMove(context.Background(), movespec.MoveRecord{
-		ID: id, SessionUUID: testUUID, Role: movespec.RoleTarget, PeerHostID: "p",
-		Phase: string(movespec.TargetPrepared), Epoch: 4, IntentAt: time.Now(), DeadlineAt: &past,
+		ID: id, SessionUUID: testUUID, Role: movespec.RoleSource, PeerHostID: "p",
+		Phase: string(movespec.PhaseTransferring), Epoch: 4, IntentAt: time.Now(), DeadlineAt: &past,
 	}))
 	fs, err := r.Run(context.Background())
 	require.NoError(t, err)
