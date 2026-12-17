@@ -1,0 +1,205 @@
+package git
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/git/backend"
+)
+
+func mpPackSet(t *testing.T, pack []byte) []string {
+	t.Helper()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "x.pack")
+	require.NoError(t, os.WriteFile(p, pack, 0o600))
+	mpGit(t, dir, "index-pack", p)
+	var set []string
+	for _, l := range strings.Split(mpGit(t, dir, "verify-pack", "-v", p), "\n") {
+		if f := strings.Fields(l); len(f) >= 5 && len(f[0]) == 40 {
+			set = append(set, f[0])
+		}
+	}
+	sort.Strings(set)
+	return set
+}
+
+// mpRevListObjects is git's own answer to "objects of tip not reachable from have".
+func mpRevListObjects(t *testing.T, repo string, tip backend.CommitSHA, haves ...backend.CommitSHA) []string {
+	t.Helper()
+	args := []string{"rev-list", "--objects", string(tip)}
+	for _, h := range haves {
+		args = append(args, "^"+string(h))
+	}
+	var set []string
+	for _, l := range strings.Split(mpGit(t, repo, args...), "\n") {
+		if f := strings.Fields(l); len(f) > 0 {
+			set = append(set, f[0])
+		}
+	}
+	sort.Strings(set)
+	return set
+}
+
+func mpHistory(t *testing.T) (src string, base, mid, tip backend.CommitSHA) {
+	t.Helper()
+	src = mpRepo(t)
+	base = mpCommit(t, src, "a.txt", strings.Repeat("base\n", 200))
+	mid = mpCommit(t, src, "b.txt", "mid\n")
+	mpGit(t, src, "checkout", "-q", "-b", "side", string(base))
+	mpCommit(t, src, "s.txt", "side\n")
+	mpGit(t, src, "checkout", "-q", "main")
+	mpGit(t, src, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+	tip = mpCommit(t, src, "c.txt", "tip\n")
+	return src, base, mid, tip
+}
+
+func skipIfStock(t *testing.T) {
+	t.Helper()
+	if !negotiationAvailable {
+		t.Skip("built with -tags ssqstock")
+	}
+}
+
+func TestBuildMovePackNegotiated_should_MatchGitRevList_When_TargetAdvertisesAnAncestor(t *testing.T) {
+	t.Parallel()
+	skipIfStock(t)
+	src, base, _, tip := mpHistory(t)
+	var pack bytes.Buffer
+	res, err := BuildMovePackNegotiated(context.Background(), src, tip, []backend.CommitSHA{base}, &pack, 1<<30)
+	require.NoError(t, err)
+
+	assert.True(t, res.Negotiated, "fallback reason: %q", res.FallbackReason)
+	assert.Equal(t, 1, res.Haves)
+	got := mpPackSet(t, pack.Bytes())
+	assert.Equal(t, mpRevListObjects(t, src, tip, base), got, "pack objects must equal git rev-list --objects tip ^have")
+	assert.Equal(t, len(got), res.Objects)
+	full := mpRevListObjects(t, src, tip)
+	assert.Less(t, len(got), len(full), "the base history must not be re-sent")
+}
+
+func TestBuildMovePackNegotiated_should_SendFullHistory_When_HavesAreUnknownToTheSource(t *testing.T) {
+	t.Parallel()
+	skipIfStock(t)
+	src, _, _, tip := mpHistory(t)
+	var pack bytes.Buffer
+	res, err := BuildMovePackNegotiated(context.Background(), src, tip, []backend.CommitSHA{backend.CommitSHA(strings.Repeat("1", 40))}, &pack, 1<<30)
+	require.NoError(t, err)
+	assert.True(t, res.Negotiated, "fallback reason: %q", res.FallbackReason)
+	assert.Equal(t, 0, res.Haves)
+	assert.Equal(t, mpRevListObjects(t, src, tip), mpPackSet(t, pack.Bytes()))
+}
+
+func TestBuildMovePackNegotiated_should_ProduceAPackTheTargetCanApply_When_ItHoldsTheBase(t *testing.T) {
+	t.Parallel()
+	skipIfStock(t)
+	src, _, mid, tip := mpHistory(t)
+	mpGit(t, src, "update-ref", "refs/heads/old", string(mid))
+	dstRepo := mpRepo(t)
+	mpGit(t, dstRepo, "fetch", "-q", src, "refs/heads/old:refs/heads/old")
+	haves, err := ListMoveHaves(context.Background(), dstRepo, 16)
+	require.NoError(t, err)
+
+	var pack bytes.Buffer
+	res, err := BuildMovePackNegotiated(context.Background(), src, tip, haves, &pack, 1<<30)
+	require.NoError(t, err)
+	require.True(t, res.Negotiated, res.FallbackReason)
+	_, err = ApplyMovePack(context.Background(), dstRepo, bytes.NewReader(pack.Bytes()), MovePackLimits{MaxBytes: 1 << 30}, tip, haves)
+	require.NoError(t, err)
+	require.NoError(t, SetMoveBranch(dstRepo, "feat/x", tip))
+	assert.Equal(t, string(tip), mpGit(t, dstRepo, "rev-parse", "refs/heads/feat/x"))
+	mpGit(t, dstRepo, "fsck", "--strict")
+}
+
+func TestBuildMovePackNegotiated_should_FallBackWithoutCorruptingTheOutput_When_NegotiationFailsMidStream(t *testing.T) {
+	t.Parallel()
+	src, base, _, tip := mpHistory(t)
+	failing := func(_ context.Context, _ string, _ backend.CommitSHA, _ []backend.CommitSHA, w io.Writer) (int64, error) {
+		_, _ = w.Write([]byte("PACK-partial-garbage"))
+		return 0, errors.New("peer stream reset")
+	}
+	var pack bytes.Buffer
+	res, err := buildMovePackNegotiated(context.Background(), src, tip, []backend.CommitSHA{base}, &pack, 1<<30, failing)
+	require.NoError(t, err)
+
+	assert.False(t, res.Negotiated)
+	assert.Contains(t, res.FallbackReason, "peer stream reset")
+	assert.Equal(t, mpRevListObjects(t, src, tip, base), mpPackSet(t, pack.Bytes()), "the fallback pack is complete and carries no bytes of the failed attempt")
+}
+
+func TestBuildMovePackNegotiated_should_FallBack_When_NegotiationReturnsNoPackfile(t *testing.T) {
+	t.Parallel()
+	src, _, _, tip := mpHistory(t)
+	empty := func(context.Context, string, backend.CommitSHA, []backend.CommitSHA, io.Writer) (int64, error) {
+		return 0, nil
+	}
+	var pack bytes.Buffer
+	res, err := buildMovePackNegotiated(context.Background(), src, tip, nil, &pack, 1<<30, empty)
+	require.NoError(t, err)
+	assert.False(t, res.Negotiated)
+	assert.Contains(t, res.FallbackReason, "no packfile")
+	assert.Equal(t, mpRevListObjects(t, src, tip), mpPackSet(t, pack.Bytes()))
+}
+
+func TestBuildMovePackNegotiated_should_NotFallBack_When_PackExceedsTheCap(t *testing.T) {
+	t.Parallel()
+	skipIfStock(t)
+	src, _, _, tip := mpHistory(t)
+	var calls int
+	counting := func(ctx context.Context, d string, tp backend.CommitSHA, h []backend.CommitSHA, w io.Writer) (int64, error) {
+		calls++
+		return negotiatePack(ctx, d, tp, h, w)
+	}
+	var pack bytes.Buffer
+	_, err := buildMovePackNegotiated(context.Background(), src, tip, nil, &pack, 64, counting)
+	require.ErrorIs(t, err, ErrPackTooLarge)
+	assert.Equal(t, 1, calls)
+	assert.Zero(t, pack.Len(), "nothing reaches the destination when the cap is hit")
+}
+
+func TestBuildMovePackNegotiated_should_NotFallBack_When_ContextIsCancelled(t *testing.T) {
+	t.Parallel()
+	src, _, _, tip := mpHistory(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	failing := func(context.Context, string, backend.CommitSHA, []backend.CommitSHA, io.Writer) (int64, error) {
+		return 0, context.Canceled
+	}
+	_, err := buildMovePackNegotiated(ctx, src, tip, nil, &bytes.Buffer{}, 1<<30, failing)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestBuildMovePackNegotiated_should_BuildDirectly_When_StreamTransportIsUnavailable(t *testing.T) {
+	t.Parallel()
+	src, base, _, tip := mpHistory(t)
+	unavailable := func(context.Context, string, backend.CommitSHA, []backend.CommitSHA, io.Writer) (int64, error) {
+		return 0, errNegotiationUnavailable
+	}
+	var pack bytes.Buffer
+	res, err := buildMovePackNegotiated(context.Background(), src, tip, []backend.CommitSHA{base}, &pack, 1<<30, unavailable)
+	require.NoError(t, err)
+	assert.False(t, res.Negotiated)
+	assert.Equal(t, mpRevListObjects(t, src, tip, base), mpPackSet(t, pack.Bytes()))
+}
+
+func TestBuildMovePackNegotiated_should_NegotiateFromALinkedWorktree_When_SourceDirIsAWorktree(t *testing.T) {
+	t.Parallel()
+	skipIfStock(t)
+	src, base, _, tip := mpHistory(t)
+	wt := filepath.Join(t.TempDir(), "wt")
+	mpGit(t, src, "worktree", "add", "-q", "-b", "feat", wt, string(tip))
+	var pack bytes.Buffer
+	res, err := BuildMovePackNegotiated(context.Background(), wt, tip, []backend.CommitSHA{base}, &pack, 1<<30)
+	require.NoError(t, err)
+	assert.True(t, res.Negotiated, "fallback reason: %q", res.FallbackReason)
+	assert.Equal(t, mpRevListObjects(t, src, tip, base), mpPackSet(t, pack.Bytes()))
+}
