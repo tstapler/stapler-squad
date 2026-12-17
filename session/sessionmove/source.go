@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -27,6 +28,9 @@ const (
 	// stepRefCleaned marks a move whose ref is deleted from the remote; it is what the
 	// reconciler checks before retrying a cleanup.
 	stepRefCleaned = "ref_cleaned"
+	// stepAbortNotified marks an aborted move whose abort notice the target answered; the
+	// reconciler re-sends the notice of every aborted move without it.
+	stepAbortNotified = "abort_notified"
 )
 
 // StartOptions are the operator's choices for one move.
@@ -248,7 +252,9 @@ func (s *Service) stepPrepare(ctx context.Context, rec movespec.MoveRecord) erro
 	if err != nil {
 		return err
 	}
-	resp, err := s.Peers.Prepare(ctx, rec.PeerHostID, prepareRequestFor(rec.ID, info, rec.Epoch, false, names...))
+	req := prepareRequestFor(rec.ID, info, rec.Epoch, false, names...)
+	req.Supersedes = s.supersedeClaims(ctx, rec)
+	resp, err := s.Peers.Prepare(ctx, rec.PeerHostID, req)
 	if err != nil {
 		return err
 	}
@@ -577,7 +583,7 @@ func (s *Service) recordRefCleaned(ctx context.Context, id movespec.MoveID) erro
 // the row to ABORTED, then make the source session live again and drop the ref.
 func (s *Service) abortPreCommit(ctx context.Context, rec movespec.MoveRecord) {
 	if rec.SourcePhase() != movespec.PhasePreparing {
-		_, _ = s.Peers.Abort(ctx, rec.PeerHostID, AbortRequest{MoveID: rec.ID})
+		s.noticeAbort(ctx, rec)
 	}
 	if _, err := s.advanceSource(ctx, rec, movespec.EventAbortRequested); err != nil {
 		return
@@ -587,6 +593,50 @@ func (s *Service) abortPreCommit(ctx context.Context, rec movespec.MoveRecord) {
 	}
 	s.cleanup(ctx, rec.ID)
 }
+
+// abortNoticeTimeout bounds one abort notice so a dead tunnel cannot stall the caller.
+const abortNoticeTimeout = 30 * time.Second
+
+// noticeAbort tells the target an aborted move is over and records that it answered, so the
+// notice is sent until delivered. A protocol answer, even a refusal or an unknown move, ends the
+// retries: asking again cannot change it. The target's Abort is idempotent.
+func (s *Service) noticeAbort(ctx context.Context, rec movespec.MoveRecord) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortNoticeTimeout)
+	defer cancel()
+	_, err := s.Peers.Abort(ctx, rec.PeerHostID, AbortRequest{MoveID: rec.ID})
+	var protoErr *Error
+	if err != nil && !errors.As(err, &protoErr) {
+		return false
+	}
+	_, _, err = s.Store.RecordStepWith(ctx, movespec.StepRecord{
+		MoveID: rec.ID, Step: stepAbortNotified, RequestSHA256: stepKey(rec.ID, stepAbortNotified), Status: 200,
+	}, nil)
+	return err == nil
+}
+
+// supersedeClaims lists the recently aborted moves of rec's session to the same peer, newest
+// first and capped, for the target to abandon if its abort notice never arrived.
+func (s *Service) supersedeClaims(ctx context.Context, rec movespec.MoveRecord) []Supersede {
+	ended, err := s.Store.ListTerminalMoves(ctx, movespec.RoleSource, s.now().Add(-RefCleanupWindow))
+	if err != nil {
+		return nil
+	}
+	var mine []movespec.MoveRecord
+	for _, m := range ended {
+		if m.ID != rec.ID && m.SessionUUID == rec.SessionUUID && m.PeerHostID == rec.PeerHostID && m.SourcePhase() == movespec.PhaseAborted {
+			mine = append(mine, m)
+		}
+	}
+	sort.Slice(mine, func(i, j int) bool { return mine[i].UpdatedAt.After(mine[j].UpdatedAt) })
+	out := make([]Supersede, 0, min(len(mine), maxSupersedeClaims))
+	for _, m := range mine[:min(len(mine), maxSupersedeClaims)] {
+		out = append(out, Supersede{MoveID: m.ID, Epoch: m.Epoch})
+	}
+	return out
+}
+
+// maxSupersedeClaims caps the claims one Prepare carries.
+const maxSupersedeClaims = 8
 
 // CancelMove aborts a move that has not reached the commit point; on the target it aborts a
 // move that has not activated.

@@ -44,6 +44,13 @@ type SessionHealthChecker struct {
 	// moveInFlight, when set, reports a session a move is quiescing or finalizing; recovery leaves it alone.
 	moveInFlight MoveGuard
 
+	// moveSkipLogged is when each session's move skip was last logged (see logMoveSkip);
+	// emitMoveSkip and clock are replaced in tests.
+	moveSkipLogged   map[string]time.Time
+	moveSkipLoggedMu deadlock.Mutex
+	emitMoveSkip     func(title, uuid string)
+	clock            func() time.Time
+
 	// beforeStart, when set, runs between the last state check and a recovery's pane start (tests only).
 	beforeStart func()
 }
@@ -72,6 +79,37 @@ func WithDeadPaneRecorder(r DeadPaneRecorder) HealthCheckerOption {
 // WithContext bounds the checker's remote probes by ctx, so shutdown cancels an in-flight probe.
 func WithContext(ctx context.Context) HealthCheckerOption {
 	return func(h *SessionHealthChecker) { h.ctx = ctx }
+}
+
+// moveSkipLogInterval spaces the per-session log line for a skipped health check, so a long move
+// logs a heartbeat instead of one line per tick.
+const moveSkipLogInterval = 10 * time.Minute
+
+// logMoveSkip is the positive proof that the move guard fired: without it a skipped tick leaves
+// no trace, and "never observed" cannot be told from "never happened".
+func (h *SessionHealthChecker) logMoveSkip(title, uuid string) {
+	now := time.Now()
+	if h.clock != nil {
+		now = h.clock()
+	}
+	h.moveSkipLoggedMu.Lock()
+	last, seen := h.moveSkipLogged[uuid]
+	due := !seen || now.Sub(last) >= moveSkipLogInterval
+	if due {
+		if h.moveSkipLogged == nil {
+			h.moveSkipLogged = map[string]time.Time{}
+		}
+		h.moveSkipLogged[uuid] = now
+	}
+	h.moveSkipLoggedMu.Unlock()
+	if !due {
+		return
+	}
+	if h.emitMoveSkip != nil {
+		h.emitMoveSkip(title, uuid)
+		return
+	}
+	log.ForSession(title).Info("health check skipped: session is being moved", "uuid", uuid)
 }
 
 // failureThreshold is the number of consecutive failed health checks before
@@ -414,6 +452,7 @@ func (h *SessionHealthChecker) checkSingleSession(instance *instance.Instance, p
 	}
 	if h.moveInFlight != nil && h.moveInFlight(instance.Snapshot().UUID) {
 		result.Actions = append(result.Actions, "Skipped (session is being moved)")
+		h.logMoveSkip(instance.Title, instance.Snapshot().UUID)
 		return result
 	}
 

@@ -18,6 +18,10 @@ import (
 // DefaultGrantSkew is the clock tolerance when verifying a grant (matches the v2 request window).
 const DefaultGrantSkew = 30 * time.Second
 
+// DefaultTargetLease is how long a target-side record may go without progress before the
+// reconciler abandons it. Every accepted upload chunk and the import renew it.
+const DefaultTargetLease = 15 * time.Minute
+
 // Service is one instance's move engine: it drives moves it starts (source) and answers
 // the peer endpoints for moves started elsewhere (target).
 type Service struct {
@@ -42,8 +46,11 @@ type Service struct {
 	StagingDir string
 	Limits     movebundle.Limits
 	GrantTTL   time.Duration
-	Now        func() time.Time
-	Entropy    io.Reader
+	// TargetLease is how long a target-side record may go without progress before the
+	// reconciler abandons it; zero means DefaultTargetLease.
+	TargetLease time.Duration
+	Now         func() time.Time
+	Entropy     io.Reader
 	// Observe, when set, is told every phase change (side "source" or "target"); err is the store result.
 	Observe func(side, phase string, err error)
 	// OnStepError, when set, is told every step failure that stops a move (source Drive) or
@@ -104,6 +111,21 @@ func (s *Service) grantTTL() time.Duration {
 		return s.GrantTTL
 	}
 	return movespec.DefaultGrantTTL
+}
+
+func (s *Service) targetLease() time.Duration {
+	if s.TargetLease > 0 {
+		return s.TargetLease
+	}
+	return DefaultTargetLease
+}
+
+// renewLease pushes a live target record's deadline out by one lease. A failure is logged and
+// otherwise ignored: the transfer in hand matters more than the bookkeeping.
+func (s *Service) renewLease(ctx context.Context, id movespec.MoveID) {
+	if err := s.Store.ExtendDeadline(ctx, id, s.now().Add(s.targetLease())); err != nil {
+		s.warn(id, "lease_renew_failed", err.Error())
+	}
 }
 
 func (s *Service) limits() movebundle.Limits {

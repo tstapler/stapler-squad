@@ -2,6 +2,7 @@ package autonomous
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -782,4 +783,37 @@ func TestHealthCheckerRecovery_InFlightMove_SkippedNotAutoRestarted(t *testing.T
 			}
 		})
 	}
+}
+
+func TestHealthChecker_should_LogMoveSkipOncePerInterval_When_TheMoveGuardFires(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	var logged []string
+	checker := NewSessionHealthChecker(nil, WithMoveGuard(func(string) bool { return true }))
+	checker.clock = func() time.Time { return now }
+	checker.emitMoveSkip = func(title, uuid string) { logged = append(logged, title+"/"+uuid) }
+	inst := instance.NewWithData(fields.Data{Title: "move-log", UUID: "u-move-log", Status: domain.Active})
+	other := instance.NewWithData(fields.Data{Title: "move-log-2", UUID: "u-move-log-2", Status: domain.Active})
+
+	for range 3 {
+		checker.checkSingleSession(inst, nil)
+	}
+	checker.checkSingleSession(other, nil)
+	if want := []string{"move-log/u-move-log", "move-log-2/u-move-log-2"}; !slices.Equal(logged, want) {
+		t.Fatalf("logged %v, want %v (once per session, not once per tick)", logged, want)
+	}
+
+	now = now.Add(moveSkipLogInterval)
+	checker.checkSingleSession(inst, nil)
+	if len(logged) != 3 {
+		t.Fatalf("logged %v, want a heartbeat after the interval", logged)
+	}
+}
+
+func TestHealthChecker_should_NotLogMoveSkip_When_NoMoveHoldsTheSession(t *testing.T) {
+	t.Parallel()
+	checker := NewSessionHealthChecker(nil, WithMoveGuard(func(string) bool { return false }))
+	checker.emitMoveSkip = func(string, string) { t.Error("logged a move skip for a session no move holds") }
+	inst := instance.NewWithData(fields.Data{Title: "no-move-log", UUID: "u-no-move-log", Status: domain.Active})
+	checker.checkSingleSession(inst, nil)
 }

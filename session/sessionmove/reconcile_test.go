@@ -103,7 +103,7 @@ func TestReconcile_should_FlagOverdueMove_When_DeadlinePassed(t *testing.T) {
 	id := mintID(t, h)
 	require.NoError(t, h.store.CreateMove(context.Background(), movespec.MoveRecord{
 		ID: id, SessionUUID: testUUID, Role: movespec.RoleTarget, PeerHostID: "p",
-		Phase: string(movespec.TargetPrepared), Epoch: 4, IntentAt: time.Now(), DeadlineAt: &past,
+		Phase: string(movespec.TargetImported), Epoch: 4, IntentAt: time.Now(), DeadlineAt: &past,
 	}))
 	fs, err := r.Run(context.Background())
 	require.NoError(t, err)

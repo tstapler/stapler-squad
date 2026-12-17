@@ -66,6 +66,7 @@ func (s *Service) Prepare(ctx context.Context, from movespec.HostID, req Prepare
 			if rec.Role != movespec.RoleTarget || rec.PeerHostID != from || rec.SessionUUID != req.SessionUUID {
 				return PrepareResponse{}, newErr(http.StatusConflict, CodeWrongPhase, "move id already in use")
 			}
+			s.renewLease(ctx, rec.ID)
 			return PrepareResponse{MoveID: rec.ID, OK: true, ExpectedEpoch: rec.Epoch, Checks: []Check{{ID: "resumed", Status: CheckPass}}, Offers: s.offersFor(ctx, req)}, nil
 		}
 	}
@@ -85,14 +86,33 @@ func (s *Service) Prepare(ctx context.Context, from movespec.HostID, req Prepare
 		}
 		return resp, nil
 	}
-	err := s.Store.CreateMove(ctx, movespec.MoveRecord{
-		ID: req.MoveID, SessionUUID: req.SessionUUID, Role: movespec.RoleTarget, PeerHostID: from,
-		Phase: string(movespec.TargetPrepared), Epoch: req.EpochNext, IntentAt: s.now(),
-	})
-	if errors.Is(err, movespec.ErrMoveInProgress) {
-		return PrepareResponse{}, newErr(http.StatusConflict, CodeWrongPhase, "another move of this session is in progress")
+	if err := s.createTargetMove(ctx, from, req); err != nil {
+		return PrepareResponse{}, err
 	}
-	return resp, err
+	return resp, nil
+}
+
+// createTargetMove records the target side of a move with a lease. A stale record of an earlier
+// move of the session blocks it unless the source claims that move terminal.
+func (s *Service) createTargetMove(ctx context.Context, from movespec.HostID, req PrepareRequest) error {
+	deadline := s.now().Add(s.targetLease())
+	rec := movespec.MoveRecord{
+		ID: req.MoveID, SessionUUID: req.SessionUUID, Role: movespec.RoleTarget, PeerHostID: from,
+		Phase: string(movespec.TargetPrepared), Epoch: req.EpochNext, IntentAt: s.now(), DeadlineAt: &deadline,
+	}
+	err := s.Store.CreateMove(ctx, rec)
+	if !errors.Is(err, movespec.ErrMoveInProgress) {
+		return err
+	}
+	if err := s.supersedeBlocker(ctx, from, req); err != nil {
+		return err
+	}
+	if err := s.Store.CreateMove(ctx, rec); errors.Is(err, movespec.ErrMoveInProgress) {
+		return newErr(http.StatusConflict, CodeWrongPhase, "another move of this session is in progress")
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 // UploadChunk appends one verified chunk at offset and returns the staged size. A replay of an
@@ -119,6 +139,7 @@ func (s *Service) UploadChunk(ctx context.Context, from movespec.HostID, id move
 	if hex.EncodeToString(sum[:]) != wantSHA {
 		return 0, newErr(http.StatusBadRequest, CodeHashMismatch, "chunk hash differs from the signed hash")
 	}
+	s.renewLease(ctx, id)
 	dir := s.stagingFor(id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
@@ -178,6 +199,7 @@ func (s *Service) Import(ctx context.Context, from movespec.HostID, req ImportRe
 	case movespec.TargetPrepared, movespec.TargetReceived:
 		return ImportResponse{}, newErr(http.StatusConflict, CodeWrongPhase, "move is %s", rec.TargetPhase())
 	}
+	s.renewLease(ctx, rec.ID)
 	mode, err := s.importBundle(ctx, rec, req)
 	if err != nil {
 		s.discardImport(ctx, rec)

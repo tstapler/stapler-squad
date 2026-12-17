@@ -17,6 +17,10 @@ const (
 	FindingMoveOverdue = "move_overdue"
 	FindingFault       = "reconcile_fault"
 	FindingRefCleaned  = "move_ref_cleaned"
+	// FindingTargetExpired reports a target-side record the reconciler aborted because its lease lapsed without progress.
+	FindingTargetExpired = "target_move_expired"
+	// FindingAbortNoticed reports an abort notice that reached the target on a retry.
+	FindingAbortNoticed = "abort_notice_delivered"
 )
 
 // RefCleanupWindow bounds how long after a move ends the reconciler keeps retrying its ref delete.
@@ -59,6 +63,10 @@ func (r Reconciler) Run(ctx context.Context) ([]Finding, error) {
 	now := r.Svc.now()
 	for _, m := range moves {
 		busy[m.SessionUUID] = true
+		if m.Role == movespec.RoleTarget && leaseExpirable(m.TargetPhase()) {
+			out = append(out, r.checkLease(ctx, m, now)...)
+			continue
+		}
 		if m.DeadlineAt != nil && now.After(*m.DeadlineAt) {
 			out = append(out, Finding{Kind: FindingMoveOverdue, Session: m.SessionUUID, MoveID: m.ID, Detail: m.Phase})
 		}
@@ -83,7 +91,58 @@ func (r Reconciler) Run(ctx context.Context) ([]Finding, error) {
 		}
 		out = append(out, r.sweep(ctx, uuid)...)
 	}
-	return append(out, r.retryRefCleanup(ctx)...), nil
+	out = append(out, r.retryRefCleanup(ctx)...)
+	return append(out, r.retryAbortNotices(ctx)...), nil
+}
+
+// checkLease expires a target record whose lease lapsed without progress, or gives a record
+// that predates leases its first lease. A source that died mid-move leaves such a record, and
+// it would otherwise refuse every later move of the session.
+func (r Reconciler) checkLease(ctx context.Context, m movespec.MoveRecord, now time.Time) []Finding {
+	if m.DeadlineAt == nil {
+		r.Svc.renewLease(ctx, m.ID)
+		return nil
+	}
+	if !now.After(*m.DeadlineAt) {
+		return nil
+	}
+	expired, err := r.Svc.expireTargetMove(ctx, m)
+	switch {
+	case err != nil:
+		return []Finding{{Kind: FindingFault, Session: m.SessionUUID, MoveID: m.ID, Detail: "expire target move: " + err.Error()}}
+	case expired:
+		return []Finding{{Kind: FindingTargetExpired, Session: m.SessionUUID, MoveID: m.ID, Detail: m.Phase}}
+	}
+	return nil
+}
+
+// retryAbortNotices re-sends the abort notice of every recently aborted source move whose notice
+// never reached the target, for example because the tunnel died with the move.
+func (r Reconciler) retryAbortNotices(ctx context.Context) []Finding {
+	if r.Svc.Peers == nil {
+		return nil
+	}
+	ended, err := r.Svc.Store.ListTerminalMoves(ctx, movespec.RoleSource, r.Svc.now().Add(-RefCleanupWindow))
+	if err != nil {
+		return []Finding{{Kind: FindingFault, Detail: "list ended moves: " + err.Error()}}
+	}
+	var out []Finding
+	for _, m := range ended {
+		if m.SourcePhase() != movespec.PhaseAborted {
+			continue
+		}
+		if _, done, err := r.Svc.Store.GetStep(ctx, m.ID, stepAbortNotified); err != nil {
+			out = append(out, Finding{Kind: FindingFault, Session: m.SessionUUID, MoveID: m.ID, Detail: "read abort notice: " + err.Error()})
+			continue
+		} else if done {
+			continue
+		}
+		if !r.Svc.noticeAbort(ctx, m) {
+			continue
+		}
+		out = append(out, Finding{Kind: FindingAbortNoticed, Session: m.SessionUUID, MoveID: m.ID})
+	}
+	return out
 }
 
 // retryRefCleanup deletes the remote ref of every recently ended source move whose cleanup did

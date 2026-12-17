@@ -140,6 +140,19 @@ func advanceTx(ctx context.Context, tx *ent.Tx, id movespec.MoveID, from, to str
 	return moveToRecord(updated), nil
 }
 
+// ExtendDeadline sets the deadline of a non-terminal move, so a lease renews on progress. A
+// terminal or unknown move is left alone and reports no error: a late renewal races its end.
+func (m *Moves) ExtendDeadline(ctx context.Context, id movespec.MoveID, deadline time.Time) error {
+	_, err := m.client.SessionMove.Update().
+		Where(sessionmove.ID(string(id)), sessionmove.Terminal(false)).
+		SetDeadlineAt(deadline.UTC()).SetUpdatedAt(time.Now().UTC()).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("extend deadline of move %s: %w", id, err)
+	}
+	return nil
+}
+
 // RecordMoveFallback stores why the move's session will restart from the summary. It is idempotent.
 func (m *Moves) RecordMoveFallback(ctx context.Context, id movespec.MoveID, reason movespec.FallbackReason) error {
 	n, err := m.client.SessionMove.Update().Where(sessionmove.ID(string(id))).
