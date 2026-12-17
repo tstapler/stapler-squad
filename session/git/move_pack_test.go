@@ -326,13 +326,13 @@ func TestListMoveHaves_should_AdvertiseNothing_When_TheRepositoryIsShallow(t *te
 func TestApplyMovePack_should_LandACompleteHistory_When_TheTargetIsAShallowClone(t *testing.T) {
 	t.Parallel()
 	src, target, tip := shallowMergeFixture(t)
-	haves, err := ListMoveHaves(context.Background(), target, MaxHavesForTest)
+	haves, err := ListMoveHaves(context.Background(), target, maxHavesForTest)
 	require.NoError(t, err)
 
 	var pack bytes.Buffer
 	_, err = BuildMovePack(context.Background(), src, tip, haves, &pack, 1<<30)
 	require.NoError(t, err)
-	landing, err := ListMoveHaves(context.Background(), target, MaxHavesForTest)
+	landing, err := ListMoveHaves(context.Background(), target, maxHavesForTest)
 	require.NoError(t, err)
 	_, err = mpApply(target, pack.Bytes(), 1<<30, tip, landing)
 	require.NoError(t, err)
@@ -354,4 +354,4 @@ func TestApplyMovePack_should_NameTheShallowClone_When_APackThinnedAgainstItsTip
 	assert.Contains(t, err.Error(), "shallow")
 }
 
-const MaxHavesForTest = 256
+const maxHavesForTest = 256

@@ -83,12 +83,16 @@ func (h *MoveHost) repoRootFromSessions(req sessionmove.PrepareRequest) (string,
 	if req.RepoOwner == "" || req.RepoName == "" {
 		return "", false
 	}
-	sessions := map[string]int{}
+	byPath := map[string]int{}
 	for _, inst := range h.instances() {
 		snap := inst.Snapshot()
 		if snap.GitHub.GitHubOwner == req.RepoOwner && snap.GitHub.GitHubRepo == req.RepoName && snap.Path != "" {
-			sessions[mainRepoRootOrSelf(snap.Path)]++
+			byPath[snap.Path]++
 		}
+	}
+	sessions := map[string]int{} // resolving a path spawns git, so resolve each distinct path once
+	for path, n := range byPath {
+		sessions[mainRepoRootOrSelf(path)] += n
 	}
 	type clone struct {
 		root     string
