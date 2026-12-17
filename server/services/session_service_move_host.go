@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/movespec"
+	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
 )
@@ -72,19 +73,52 @@ func (h *MoveHost) Exists(uuid movespec.SessionUUID) bool {
 	return ok
 }
 
-// repoRootFromSessions treats a repository as known when a session here already works in it. An
-// empty owner or name never matches: it would otherwise equal every session without a GitHub identity.
+// repoRootFromSessions treats a repository as known when a session here already works in it, and
+// returns that session's clone. Sessions of one repository sit in many places (the main clone, linked
+// worktrees, scratch clones, deleted directories), so candidates resolve to their main repository
+// root and the choice is deterministic: a usable clone (opens, not shallow) beats an unusable one,
+// then the clone most sessions share, then the lowest path. An empty owner or name never matches: it
+// would otherwise equal every session without a GitHub identity.
 func (h *MoveHost) repoRootFromSessions(req sessionmove.PrepareRequest) (string, bool) {
 	if req.RepoOwner == "" || req.RepoName == "" {
 		return "", false
 	}
+	sessions := map[string]int{}
 	for _, inst := range h.instances() {
 		snap := inst.Snapshot()
 		if snap.GitHub.GitHubOwner == req.RepoOwner && snap.GitHub.GitHubRepo == req.RepoName && snap.Path != "" {
-			return snap.Path, true
+			sessions[mainRepoRootOrSelf(snap.Path)]++
 		}
 	}
-	return "", false
+	type clone struct {
+		root     string
+		usable   bool
+		sessions int
+	}
+	better := func(a, b clone) bool { // a ranks above b
+		if a.usable != b.usable {
+			return a.usable
+		}
+		if a.sessions != b.sessions {
+			return a.sessions > b.sessions
+		}
+		return a.root < b.root
+	}
+	var best clone
+	for root, n := range sessions {
+		c := clone{root: root, usable: git.MoveCloneUsable(root), sessions: n}
+		if best.root == "" || better(c, best) {
+			best = c
+		}
+	}
+	return best.root, best.root != ""
+}
+
+func mainRepoRootOrSelf(path string) string {
+	if root, err := git.MainRepoRoot(path); err == nil && root != "" {
+		return root
+	}
+	return path
 }
 
 // RepoKnown reports whether the request's repository is available on this host.
@@ -284,7 +318,10 @@ func (h *MoveHost) MoveDir(ctx context.Context, moves moveLookup, id movespec.Mo
 // TargetPaths returns the target's clone and the worktree path a fetch creates, derived from the
 // session UUID so a retried import lands in the same place.
 func (h *MoveHost) TargetPaths(req sessionmove.FetchRequest) (repoDir, worktree string, err error) {
-	repoDir, ok := h.RepoRoot(sessionmove.PrepareRequest{RepoOwner: req.RepoOwner, RepoName: req.RepoName})
+	repoDir, ok := h.heldCopyRepo(req.SessionUUID)
+	if !ok {
+		repoDir, ok = h.RepoRoot(sessionmove.PrepareRequest{RepoOwner: req.RepoOwner, RepoName: req.RepoName})
+	}
 	if !ok {
 		return "", "", fmt.Errorf("repository %s/%s is not available on this host", req.RepoOwner, req.RepoName)
 	}
@@ -293,6 +330,21 @@ func (h *MoveHost) TargetPaths(req sessionmove.FetchRequest) (repoDir, worktree 
 		short = short[:8]
 	}
 	return repoDir, filepath.Join(h.WorktreeRoot, "move-"+short), nil
+}
+
+// heldCopyRepo returns the repository that owns the worktree of the archived copy of uuid, when this
+// host holds one. A revival must land in that repository (it holds the copy's branch), not in some
+// other clone of the same GitHub repository.
+func (h *MoveHost) heldCopyRepo(uuid movespec.SessionUUID) (string, bool) {
+	dir, ok := h.Dir(uuid)
+	if !ok {
+		return "", false
+	}
+	root, err := git.MainRepoRoot(dir)
+	if err != nil || root == "" {
+		return "", false
+	}
+	return root, true
 }
 
 // TranscriptPath returns the session's Claude conversation file, or "" when it has none.

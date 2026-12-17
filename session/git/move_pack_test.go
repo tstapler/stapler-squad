@@ -294,3 +294,64 @@ func TestApplyMovePack_should_RemoveStoredPack_When_DiscardIsCalled(t *testing.T
 	discard()
 	assert.Equal(t, before, mpPackFiles(t, dst), "discard removes only what this apply added")
 }
+
+// shallowMergeFixture builds the shape of a live return move that failed with "object not found":
+// the target is a depth-1 clone at c2, and the incoming tip is a merge whose second parent forks
+// from c1, an ancestor of c2 the shallow target does not hold.
+func shallowMergeFixture(t *testing.T) (src, target string, tip backend.CommitSHA) {
+	t.Helper()
+	src = mpRepo(t)
+	c1 := mpCommit(t, src, "a.txt", "1\n")
+	mpCommit(t, src, "b.txt", "2\n")
+	dst := t.TempDir()
+	mpGit(t, dst, "clone", "-q", "--depth", "1", "file://"+src, "clone")
+	target = filepath.Join(dst, "clone")
+	mpGit(t, src, "checkout", "-q", "-b", "side", string(c1))
+	mpCommit(t, src, "side.txt", "s\n")
+	mpGit(t, src, "checkout", "-q", "main")
+	mpCommit(t, src, "c.txt", "3\n")
+	mpGit(t, src, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+	return src, target, backend.CommitSHA(mpGit(t, src, "rev-parse", "HEAD"))
+}
+
+func TestListMoveHaves_should_AdvertiseNothing_When_TheRepositoryIsShallow(t *testing.T) {
+	t.Parallel()
+	_, target, _ := shallowMergeFixture(t)
+	require.Equal(t, "true", mpGit(t, target, "rev-parse", "--is-shallow-repository"))
+	got, err := ListMoveHaves(context.Background(), target, 10)
+	require.NoError(t, err)
+	assert.Empty(t, got, "a shallow clone's tips have no ancestry, so a pack must not be thinned against them")
+}
+
+func TestApplyMovePack_should_LandACompleteHistory_When_TheTargetIsAShallowClone(t *testing.T) {
+	t.Parallel()
+	src, target, tip := shallowMergeFixture(t)
+	haves, err := ListMoveHaves(context.Background(), target, MaxHavesForTest)
+	require.NoError(t, err)
+
+	var pack bytes.Buffer
+	_, err = BuildMovePack(context.Background(), src, tip, haves, &pack, 1<<30)
+	require.NoError(t, err)
+	landing, err := ListMoveHaves(context.Background(), target, MaxHavesForTest)
+	require.NoError(t, err)
+	_, err = mpApply(target, pack.Bytes(), 1<<30, tip, landing)
+	require.NoError(t, err)
+	require.NoError(t, SetMoveBranch(target, "feat/x", tip))
+	mpGit(t, target, "fsck", "--strict")
+	assert.Equal(t, string(tip), mpGit(t, target, "rev-parse", "refs/heads/feat/x"))
+}
+
+func TestApplyMovePack_should_NameTheShallowClone_When_APackThinnedAgainstItsTipsArrives(t *testing.T) {
+	t.Parallel()
+	src, target, tip := shallowMergeFixture(t)
+	head := backend.CommitSHA(mpGit(t, target, "rev-parse", "HEAD"))
+
+	var pack bytes.Buffer
+	_, err := BuildMovePack(context.Background(), src, tip, []backend.CommitSHA{head}, &pack, 1<<30)
+	require.NoError(t, err)
+	_, err = mpApply(target, pack.Bytes(), 1<<30, tip, []backend.CommitSHA{head})
+	require.ErrorIs(t, err, ErrPackNotConnected)
+	assert.Contains(t, err.Error(), "shallow")
+}
+
+const MaxHavesForTest = 256
