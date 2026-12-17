@@ -22,6 +22,7 @@ import { useKeyboard } from "@/lib/hooks/useKeyboard";
 import { KeyboardHints } from "@/components/ui/KeyboardHint";
 import * as styles from "./page.css";
 import { useTrayClearanceRef } from "@/lib/hooks/useTrayClearance";
+import { useSelectTiming } from "@/lib/hooks/useSelectTiming";
 
 // Stable reference — useWatchBacklogItems only reruns its connection effects when the
 // joined filter key changes, but a fresh array literal every render is still bad hygiene.
@@ -47,6 +48,7 @@ function ReviewQueueContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
+  const stampSelection = useSelectTiming();
   const [selectedTab, setSelectedTab] = useState<SessionDetailTab>("terminal");
   const [isSessionFullscreen, setIsSessionFullscreen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -149,10 +151,11 @@ function ReviewQueueContent() {
     const fromQueue = queueItems.find((i) => i.sessionId === sessionId);
     const session = fromSessions ?? (fromQueue ? sessionFromReviewItem(fromQueue) : undefined);
     if (session) {
+      if (selectedSessionRef.current?.id !== session.id) stampSelection(session.id, "deep_link");
       setSelectedSession(session);
       setSelectedTab("terminal");
     }
-  }, [searchParams, sessions, queueItems]);
+  }, [searchParams, sessions, queueItems, stampSelection]);
 
   const handleSessionClick = (sessionId: string) => {
     // Captured synchronously (before any state change) so it reflects the actual
@@ -165,6 +168,7 @@ function ReviewQueueContent() {
     const fromQueue = queueItems.find((i) => i.sessionId === sessionId);
     const session = fromSessions ?? (fromQueue ? sessionFromReviewItem(fromQueue) : undefined);
     if (session) {
+      stampSelection(session.id, "click");
       setSelectedSession(session);
       setSelectedTab("terminal");
     }
@@ -179,6 +183,7 @@ function ReviewQueueContent() {
     const nextIndex = (currentIndex + 1) % reviewQueueItems.length;
     const nextSession = reviewQueueItems[nextIndex];
 
+    stampSelection(nextSession.id, "step");
     setSelectedSession(nextSession);
     router.push(`/review-queue?session=${nextSession.id}`);
   };
@@ -191,6 +196,7 @@ function ReviewQueueContent() {
     const previousIndex = currentIndex === 0 ? reviewQueueItems.length - 1 : currentIndex - 1;
     const previousSession = reviewQueueItems[previousIndex];
 
+    stampSelection(previousSession.id, "step");
     setSelectedSession(previousSession);
     router.push(`/review-queue?session=${previousSession.id}`);
   };
@@ -249,6 +255,7 @@ function ReviewQueueContent() {
         // Current session is still in the queue; advance to the next one (circular)
         const nextIdx = (currentIdx + 1) % remainingItems.length;
         const next = remainingItems[nextIdx];
+        stampSelection(next.id, "auto_advance");
         setSelectedSession(next);
         router.push(`/review-queue?session=${next.id}`);
       } else {
@@ -258,11 +265,12 @@ function ReviewQueueContent() {
           : 0;
         const targetIdx = Math.min(Math.max(resolvedIdx, 0), remainingItems.length - 1);
         const next = remainingItems[targetIdx];
+        stampSelection(next.id, "auto_advance");
         setSelectedSession(next);
         router.push(`/review-queue?session=${next.id}`);
       }
     }, 300);
-  }, [router]);
+  }, [router, stampSelection]);
 
   // Called when the user acknowledges a session from the queue list while the modal is open.
   // Only triggers auto-advance if it's the currently selected session being dismissed.
