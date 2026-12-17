@@ -39,9 +39,10 @@ func (g *Git) Haves(ctx context.Context, dir string) ([]backend.CommitSHA, error
 }
 
 // BuildPack writes the objects of tip that the advertised haves lack to w. With no usable have it
-// writes the tip's full history.
+// writes the tip's full history. The haves go through a real upload-pack exchange; when that fails
+// the pack is built directly (git.BuildMovePackNegotiated).
 func (g *Git) BuildPack(ctx context.Context, dir string, tip backend.CommitSHA, haves []backend.CommitSHA, w io.Writer) (git.MovePackResult, error) {
-	res, err := git.BuildMovePack(ctx, dir, tip, haves, w, g.maxPackBytes())
+	res, err := git.BuildMovePackNegotiated(ctx, dir, tip, haves, w, g.maxPackBytes())
 	if err != nil {
 		return res, fmt.Errorf("movegit: build pack: %w", err)
 	}
