@@ -116,8 +116,12 @@ func (h *peerHelpHandlers) requestHelp(ctx context.Context, caller string, req m
 	}
 	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID, domain.PeerHelpTTL); err != nil {
 		if h.abortUnlessArmed(ctx, deps, caller, row.ID) {
-			// A repeat ask: the request stands, and the peer was prompted the first time.
-			return mcpkit.OkResult(RequestHelpResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, Peer: peer, State: peerStateWaiting}), nil
+			// A repeat ask: the request stands. Re-prompt, since the first prompt may not have been delivered.
+			out := RequestHelpResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, Peer: peer, State: peerStateWaiting}
+			if peer != peerHuman {
+				out.Delivery, out.DeliveryReason = h.promptPeer(ctx, deps, caller, peer, row.ID, question)
+			}
+			return mcpkit.OkResult(out), nil
 		}
 		return scheduleErrorResult(err), nil
 	}

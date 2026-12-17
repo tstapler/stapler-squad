@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -159,6 +158,6 @@ func TestRequestOwnerAction_should_ArmASevenDayWake_While_RequestHelpKeepsItsOwn
 
 	calls := r.backend.scheduleCalls()
 	require.Len(t, calls, 2)
-	assert.Equal(t, wakeToolsNow.Add(7*24*time.Hour), *calls[0].ExpiresAt, "an answer days later must still wake the asker")
+	assert.Equal(t, wakeToolsNow.Add(wakes.CeilingExpiresHorizon), *calls[0].ExpiresAt, "an answer days later must still wake the asker")
 	assert.Equal(t, wakeToolsNow.Add(domain.PeerHelpTTL), *calls[1].ExpiresAt)
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -16,6 +15,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
+	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/itemlink"
 )
@@ -23,8 +23,6 @@ import (
 const (
 	maxOwnerActionResponses = 8
 	maxOwnerActionQuestion  = 500
-	// ownerActionWakeTTL is the longest expiry the dispatcher accepts: an owner may take days to answer.
-	ownerActionWakeTTL = 7 * 24 * time.Hour
 )
 
 func mustJSONStrings(v []string) string {
@@ -105,7 +103,7 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create owner-action request: %v", err), ""), nil
 	}
 	ok := mcpkit.OkResult(RequestOwnerActionResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, ItemID: itemID})
-	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID, ownerActionWakeTTL); err != nil {
+	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID, wakes.CeilingExpiresHorizon); err != nil {
 		if h.abortUnlessArmed(ctx, deps, caller, row.ID) {
 			return ok, nil // a repeat ask: the first one's request and wake still stand
 		}
