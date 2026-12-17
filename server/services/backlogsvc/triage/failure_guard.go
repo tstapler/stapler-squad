@@ -46,6 +46,7 @@ func (g *triageFailureGuard) RecordParseError(itemID string, cfg config.BacklogC
 	if g.parseErrs == nil {
 		g.parseErrs = map[string]int{}
 	}
+	delete(g.satTimes, itemID) // a different failure kind breaks the pool_saturated streak
 	g.parseErrs[itemID]++
 	if g.parseErrs[itemID] >= cfg.TriageParseErrorCapOrDefault() {
 		delete(g.parseErrs, itemID)
@@ -63,6 +64,7 @@ func (g *triageFailureGuard) RecordPoolSaturated(itemID string, cfg config.Backl
 		g.satHolds = map[string]time.Time{}
 		g.satTimes = map[string][]time.Time{}
 	}
+	delete(g.parseErrs, itemID) // a different failure kind breaks the parse_error streak
 	now := g.clock()
 	kept := g.satTimes[itemID][:0]
 	for _, at := range g.satTimes[itemID] {

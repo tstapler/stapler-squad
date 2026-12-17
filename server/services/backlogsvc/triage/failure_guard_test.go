@@ -113,3 +113,14 @@ func TestTripTriageCircuit_OpensStuckRowAndNotifiesAtTripTime(t *testing.T) {
 	assert.Contains(t, n.NotificationMessage, "my item")
 	assert.Contains(t, n.NotificationMessage, "could not be parsed")
 }
+
+func TestTriageFailureGuard_DifferentFailureKindBreaksTheStreak(t *testing.T) {
+	t.Parallel()
+	cfg := config.BacklogCircuitBreakerConfig{TriageParseErrorCap: 2, TriagePoolSaturatedCap: 2}
+	g := &triageFailureGuard{now: func() time.Time { return time.Unix(1000, 0) }}
+
+	assert.False(t, g.RecordParseError("a", cfg))
+	assert.False(t, g.RecordPoolSaturated("a", cfg), "pool_saturated between parse_errors resets the parse_error streak")
+	assert.False(t, g.RecordParseError("a", cfg), "streak restarted, so one parse_error does not trip a cap of 2")
+	assert.False(t, g.RecordPoolSaturated("a", cfg), "parse_error between pool_saturated failures resets that streak")
+}
