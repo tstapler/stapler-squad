@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -152,30 +153,28 @@ func TestBuildMovePackNegotiated_should_FallBack_When_NegotiationReturnsNoPackfi
 
 func TestBuildMovePackNegotiated_should_NotFallBack_When_PackExceedsTheCap(t *testing.T) {
 	t.Parallel()
-	skipIfStock(t)
-	src, _, _, tip := mpHistory(t)
-	var calls int
-	counting := func(ctx context.Context, d string, tp backend.CommitSHA, h []backend.CommitSHA, w io.Writer) (int64, error) {
-		calls++
-		return negotiatePack(ctx, d, tp, h, w)
+	_, _, _, tip := mpHistory(t)
+	tooLarge := func(context.Context, string, backend.CommitSHA, []backend.CommitSHA, io.Writer) (int64, error) {
+		return 0, fmt.Errorf("negotiated: %w", ErrPackTooLarge)
 	}
+	// A nonexistent repoDir makes any fallback fail with a different error, so ErrorIs proves none ran.
 	var pack bytes.Buffer
-	_, err := buildMovePackNegotiated(context.Background(), src, tip, nil, &pack, 64, counting)
+	_, err := buildMovePackNegotiated(context.Background(), filepath.Join(t.TempDir(), "absent"), tip, nil, &pack, 64, tooLarge)
 	require.ErrorIs(t, err, ErrPackTooLarge)
-	assert.Equal(t, 1, calls)
 	assert.Zero(t, pack.Len(), "nothing reaches the destination when the cap is hit")
 }
 
 func TestBuildMovePackNegotiated_should_NotFallBack_When_ContextIsCancelled(t *testing.T) {
 	t.Parallel()
-	src, _, _, tip := mpHistory(t)
+	_, _, _, tip := mpHistory(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	failing := func(context.Context, string, backend.CommitSHA, []backend.CommitSHA, io.Writer) (int64, error) {
-		return 0, context.Canceled
+		return 0, errors.New("boom")
 	}
-	_, err := buildMovePackNegotiated(ctx, src, tip, nil, &bytes.Buffer{}, 1<<30, failing)
-	require.ErrorIs(t, err, context.Canceled)
+	_, err := buildMovePackNegotiated(ctx, filepath.Join(t.TempDir(), "absent"), tip, nil, &bytes.Buffer{}, 1<<30, failing)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "boom", "the negotiation error is returned as is; a fallback would report the open failure instead")
 }
 
 func TestBuildMovePackNegotiated_should_BuildDirectly_When_StreamTransportIsUnavailable(t *testing.T) {

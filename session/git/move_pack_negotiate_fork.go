@@ -22,6 +22,9 @@ import (
 // Build with -tags ssqstock to compile against stock go-git (see docs/how-to/roll-back-go-git-fork.md).
 const negotiationAvailable = true
 
+// maxNegotiatedHaves bounds the peer-supplied have list sent into upload-pack.
+const maxNegotiatedHaves = 256
+
 // repoLoader serves the one repository the source already opened, so a linked worktree (whose
 // .git is a file) works, which server.NewFilesystemLoader does not handle.
 type repoLoader struct{ st storer.Storer }
@@ -56,12 +59,17 @@ func negotiatePack(ctx context.Context, repoDir string, tip backend.CommitSHA, h
 		return 0, fmt.Errorf("git: open upload-pack stream: %w", err)
 	}
 	defer func() { _ = sess.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = sess.Close() })
+	defer stop()
 	if _, err := sess.AdvertisedReferencesContext(ctx); err != nil {
 		return 0, fmt.Errorf("git: advertisement: %w", err)
 	}
 
 	req := packp.NewUploadPackRequest()
 	req.Wants = []plumbing.Hash{plumbing.NewHash(string(tip))}
+	if len(haves) > maxNegotiatedHaves {
+		haves = haves[:maxNegotiatedHaves]
+	}
 	for _, h := range haves {
 		req.Haves = append(req.Haves, plumbing.NewHash(string(h)))
 	}
@@ -72,6 +80,7 @@ func negotiatePack(ctx context.Context, repoDir string, tip backend.CommitSHA, h
 	n, copyErr := io.Copy(w, resp)
 	_ = resp.Close()
 	cancel()
+	_ = sess.Close() // breaks the pipe so a server blocked on a write cannot hold <-srvDone
 	// The pack is complete (or not) by what the client read; the server's exit status after that
 	// is not evidence either way, and the caller checks the pack's trailer. Wait only so the
 	// serving goroutine cannot outlive this call.

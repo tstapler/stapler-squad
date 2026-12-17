@@ -16,9 +16,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/git/backend"
 )
 
-// errNegotiationUnavailable means this build has no stream transport (built with -tags ssqstock).
 var errWriteDest = errors.New("git: write pack to destination")
 
+// errNegotiationUnavailable means this build has no stream transport (built with -tags ssqstock).
 var errNegotiationUnavailable = errors.New("git: pack negotiation needs the go-git fork's stream transport")
 
 // negotiator produces the pack of tip minus haves into w and returns the bytes written.
