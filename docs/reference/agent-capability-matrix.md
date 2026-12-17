@@ -18,11 +18,11 @@ Line numbers are as of the commit that added this page; the symbol names are the
 
 ## Where each grant is set
 
-- **Triage call options** — `triageCallOptions` (`server/services/backlogsvc/triage/trigger_triage.go:987`) sets `WorkDir`, model, cost and turn caps only; no `AllowedTools`, no `PermissionMode`. The call site (`trigger_triage.go:575-588`) documents why `bypassPermissions` is deliberately not added.
+- **Triage call options** — `triageCallOptions` (`server/services/backlogsvc/triage/trigger_triage.go:1015`) sets `WorkDir`, model, cost and turn caps only; no `AllowedTools`, no `PermissionMode`. The call site (`trigger_triage.go:~599`) documents why `bypassPermissions` is deliberately not added.
 - **Review call options** — `BuildReviewCallOptions` (`session/backlog/pipeline/review.go:428`): empty diff gets `WorkDir=codebaseWorkDir`, `AllowedTools=headless.CodebaseReadAllowedTools` (`session/headless/features.go:210`, `Read,Grep,Glob`), `PermissionMode=bypassPermissions`, timeout `CodebaseReadCallTimeout` (`features.go:191`); a real diff gets zero-value `CallOptions{}`.
 - **Review gate session** — `SpawnReviewSession` (`server/services/sessioncreate/spawn.go:96`) goes through `CreateDirectorySession` (`spawn.go:169`): `PermissionModeAuto`, one-shot, hidden, no `AllowedTools`. The target directory comes from `reviewTargetFor` / `resolveReviewTarget` (`spawn.go:74`), falling back to the repo path.
 - **Diagnose session** — `SpawnDiagnosticSession` (`spawn.go:147`) passes `AllowedTools: DiagnosticSessionAllowedTools` (`spawn.go:129`).
-- **Work session** — created in `backlog_service_triage.go` via `CreateWorktreeSession` / `CreateDirectorySession` (`server/services/backlogsvc/backlog_service_triage.go:988-990`), `PermissionModeAuto`, not one-shot, not hidden.
+- **Work session** — created in `backlog_service_triage.go` via `CreateWorktreeSession` / `CreateDirectorySession` (`server/services/backlogsvc/backlog_service_triage.go:1095-1097`), `PermissionModeAuto`, not one-shot, not hidden.
 
 ## `AllowedTools` is not a security boundary
 

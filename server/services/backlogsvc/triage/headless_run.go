@@ -451,12 +451,10 @@ Do not modify the code. Only write the review verdict.
 
 		// Story 2.2.6c: before the FIRST real codebase-read call in this process's
 		// lifetime, verify the claude CLI/config actually grants WorkDir+AllowedTools+
-		// PermissionMode read access — shares headless.DefaultCapabilitySelfCheck (via
-		// h.capabilityCheck) with ReviewGateRunner so a failure discovered via either
-		// call site short-circuits the other. A failure here means every
-		// AllowedTools/PermissionMode-bearing call would silently produce zero real
-		// evidence, so skip the real call entirely and record UNVERIFIABLE directly —
-		// mirrors the codebase-read-timeout branch's shape below.
+		// PermissionMode read access — uses headless.DefaultCapabilitySelfCheck (via
+		// h.capabilityCheck). A failure means every AllowedTools/PermissionMode-bearing
+		// call would silently produce zero real evidence, so refuse the spawn loudly
+		// (failReviewSpawn) instead of recording an UNVERIFIABLE verdict.
 		if reviewPath == "codebase-read" && !h.capabilityCheck.Ensure(ctx, h.headlessPool) {
 			return nil, h.failReviewSpawn(ctx, item, domain.AcCriteriaJSON(acSnapshotJSON), backlog.ReviewEndReasonCapabilitySelfCheckFailed,
 				"codebase-read capability self-check failed: this process's claude CLI/config does not grant WorkDir+AllowedTools+PermissionMode read access")
