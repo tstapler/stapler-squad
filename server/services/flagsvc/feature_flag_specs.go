@@ -376,6 +376,18 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Name:        AttentionInboxConsolidationFlagName,
 		Description: "Attention inbox consolidation: show the unified Attention list in place of the separate review queue views. Applies at once; global only. Default: off.",
 	},
+	{
+		Name:        "review_queue_dense_layout",
+		Description: "Review queue dense layout: the compact row, strip and lane layout with the ask panel as the default tab. Turn off to restore the legacy queue. Read by the web client; applies on next page load. Default: off.",
+	},
+	{
+		Name:        "review_queue_prefetch",
+		Description: "Review queue prefetch: warm the terminals of the next one or two queue items after the current one is ready. Needs review_queue_snapshot_first; capped at one item when terminal_ws_pool is off. Read by the web client; applies on next page load. Default: off.",
+	},
+	{
+		Name:        "review_queue_snapshot_first",
+		Description: "Review queue snapshot first: paint a read-only snapshot of the terminal at once, then attach the live stream. Input stays blocked until the live attach. Read by the web client; applies on next page load. Default: off.",
+	},
 }
 
 // coreFlagSpecs returns a copy so callers cannot reorder or edit the table.
