@@ -41,10 +41,15 @@ type MovePackResult struct {
 
 // ListMoveHaves returns up to max commits at the tips of the branches and remote-tracking
 // refs of the repository, newest first. It is what the target advertises as "already here".
+// A shallow repository advertises none: a tip there holds no ancestry, so a pack thinned against
+// it would omit objects the repository lacks (e.g. the older fork point of a merged branch).
 func ListMoveHaves(ctx context.Context, repoDir string, max int) ([]backend.CommitSHA, error) {
 	repo, err := OpenRepo(repoDir)
 	if err != nil {
 		return nil, fmt.Errorf("git: open repo for haves: %w", err)
+	}
+	if repoIsShallow(repo) {
+		return nil, nil
 	}
 	refs, err := repo.References()
 	if err != nil {
@@ -299,14 +304,36 @@ func verifyPackConnected(repo *gogit.Repository, tip backend.CommitSHA, haves []
 	}
 	hashes, err := revlist.Objects(repo.Storer, []plumbing.Hash{tipHash}, ignore)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrPackNotConnected, err)
+		return notConnected(repo, err)
 	}
 	for _, h := range hashes {
 		if err := repo.Storer.HasEncodedObject(h); err != nil {
-			return fmt.Errorf("%w: object %s: %v", ErrPackNotConnected, h, err)
+			return notConnected(repo, fmt.Errorf("object %s: %w", h, err))
 		}
 	}
 	return nil
+}
+
+func notConnected(repo *gogit.Repository, cause error) error {
+	if repoIsShallow(repo) {
+		return fmt.Errorf("%w: %v (this repository is a shallow clone, which lacks the history the pack was thinned against)", ErrPackNotConnected, cause)
+	}
+	return fmt.Errorf("%w: %v", ErrPackNotConnected, cause)
+}
+
+// MoveCloneUsable reports whether dir is a repository a move can land code in and thin a pack
+// against: it opens and is not a shallow clone.
+func MoveCloneUsable(dir string) bool {
+	repo, err := OpenRepo(dir)
+	return err == nil && !repoIsShallow(repo)
+}
+
+// MainRepoRoot returns the main repository root of the repository or linked worktree at dir.
+func MainRepoRoot(dir string) (string, error) { return findMainRepoPathForWorktree(dir) }
+
+func repoIsShallow(repo *gogit.Repository) bool {
+	shallow, err := repo.Storer.Shallow()
+	return err == nil && len(shallow) > 0
 }
 
 type ctxReader struct {

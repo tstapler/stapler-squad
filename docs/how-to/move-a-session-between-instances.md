@@ -56,6 +56,11 @@ with a hint to use `origin`.
 
 Both hosts must run a version with transports: an older target rejects the new request fields,
 so use `origin` (or leave the transport unset, which sends none of them) until both are upgraded.
+A revival (a return move onto the archived copy) lands in the repository that owns the archived
+copy's worktree, and a fresh import uses the usable clone most of the target's sessions share. A
+shallow clone is never chosen when another clone exists and advertises no tips, so the source sends
+the full history (still bounded by the 200 MiB cap) instead of a pack thinned against history the
+clone does not have; landing such a pack used to fail with `object not found`.
 The haves are recomputed when the pack lands; if the target's branches changed between prepare
 and landing so that the pack no longer connects, the landing fails closed with a
 `not connected` error and the move can be retried.
