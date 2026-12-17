@@ -4,6 +4,7 @@ import { expect, type CDPSession, type Locator, type Page } from '@playwright/te
 import { baseUrl, tmuxSocket } from '../helpers/base-url';
 
 const run = promisify(execFile);
+const REDRAW_AFTER_MS = 4_000;
 
 export type RendererKind = 'xterm' | 'ghostty';
 
@@ -99,6 +100,32 @@ export class TerminalPage {
     const args = socket ? ['-L', socket] : [];
     const { stdout } = await run('tmux', [...args, 'capture-pane', '-p', '-t', await this.paneTarget()]);
     return stdout.replace(/\s+$/, '');
+  }
+
+  /**
+   * Waits until the browser's own terminal has drawn text satisfying `accept`, read through its "Copy all" button.
+   * paneText() only proves tmux has the bytes: under load the page can still show an older or blank screen, which
+   * is what the toolbar's Redraw button is for, so it is pressed (as a user would) if the text is slow to appear.
+   */
+  async waitForRenderedText(accept: (rendered: string) => boolean, message: string): Promise<void> {
+    await this.page.evaluate(() => navigator.clipboard.writeText(''));
+    const copyAll = this.page.getByRole('button', { name: 'Copy terminal scrollback to clipboard' });
+    const redraw = this.page.getByRole('button', { name: /Redraw terminal/ });
+    let waitingSince = Date.now();
+    await expect
+      .poll(
+        async () => {
+          await copyAll.dispatchEvent('pointerdown');
+          if (accept(await this.page.evaluate(() => navigator.clipboard.readText()))) return true;
+          if (Date.now() - waitingSince > REDRAW_AFTER_MS) {
+            waitingSince = Date.now();
+            await redraw.click();
+          }
+          return false;
+        },
+        { message, timeout: 30_000 },
+      )
+      .toBe(true);
   }
 
   /** The pane's last non-empty line, i.e. the prompt line with whatever was typed at it. */
