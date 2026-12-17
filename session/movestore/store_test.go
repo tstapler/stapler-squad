@@ -400,3 +400,27 @@ func TestListTerminalMoves_should_FilterByRoleTerminalAndWindow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none, "other role")
 }
+
+func TestHasInFlightMove_should_BeTrueOnlyWhileASessionMoveIsNonTerminal(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+
+	got, err := s.HasInFlightMove(ctx, testUUID)
+	require.NoError(t, err)
+	assert.False(t, got, "no move yet")
+
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+	got, err = s.HasInFlightMove(ctx, testUUID)
+	require.NoError(t, err)
+	assert.True(t, got)
+	other, err := s.HasInFlightMove(ctx, "other-session")
+	require.NoError(t, err)
+	assert.False(t, other, "another session's move is not this session's")
+
+	_, err = s.AdvanceMove(ctx, testMove, string(movespec.PhasePreparing), string(movespec.PhaseAborted))
+	require.NoError(t, err)
+	got, err = s.HasInFlightMove(ctx, testUUID)
+	require.NoError(t, err)
+	assert.False(t, got, "a terminal move no longer holds the session")
+}

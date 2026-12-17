@@ -204,6 +204,11 @@ The host registry refresh also rides the route; without that a tunnelled peer's
 entry expired 15 minutes after pairing and moves failed with
 `peer ... is not in the host registry`.
 
+A running server adopts a peer that `peer pair` or `workspace enroll` wrote from another
+process: a registry miss re-reads the registry file, at most once per second. The trust
+file is read on every check. The flags written by `peer enable-moves` are read at start,
+so that command still needs a restart.
+
 ## Verified live
 
 Three live runs (2026-12) moved a session between a laptop and a real dev workspace,

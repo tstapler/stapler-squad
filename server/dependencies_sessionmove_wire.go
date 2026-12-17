@@ -108,6 +108,8 @@ func WireSessionMove(ctx context.Context, mux *http.ServeMux, b SessionMoveBoot)
 		SourceDir:   host.Dir,
 		MoveDir:     func(c context.Context, id movespec.MoveID) (string, bool) { return host.MoveDir(c, moves, id) },
 		TargetPaths: host.TargetPaths,
+
+		FetchedWorktree: host.FetchedWorktree,
 	}
 	svc, err := RegisterSessionMove(mux, SessionMoveConfig{
 		ConfigDir: b.ConfigDir, Identity: b.Identity, Registry: b.Registry, Moves: moves,

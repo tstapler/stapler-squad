@@ -18,6 +18,7 @@ type fakeCodeOps struct {
 	cleaned   []string
 	fetched   []movegit.FetchInput
 	fetchErr  error
+	discarded []string
 }
 
 func (f *fakeCodeOps) PublishRef(_ context.Context, dir string, id movespec.MoveID, tip backend.CommitSHA) (backend.RefName, error) {
@@ -31,6 +32,11 @@ func (f *fakeCodeOps) CleanupRef(_ context.Context, dir string, _ movespec.MoveI
 func (f *fakeCodeOps) FetchIntoWorktree(_ context.Context, in movegit.FetchInput) error {
 	f.fetched = append(f.fetched, in)
 	return f.fetchErr
+}
+
+func (f *fakeCodeOps) DiscardFetched(_ context.Context, worktree string, _ movespec.MoveID) error {
+	f.discarded = append(f.discarded, worktree)
+	return nil
 }
 
 func newCodeFixture() (liveMoveCode, *fakeCodeOps) {
@@ -49,7 +55,8 @@ func newCodeFixture() (liveMoveCode, *fakeCodeOps) {
 			}
 			return "", false
 		},
-		TargetPaths: func(sessionmove.FetchRequest) (string, string, error) { return "/tgt/repo", "/tgt/wt", nil },
+		TargetPaths:     func(sessionmove.FetchRequest) (string, string, error) { return "/tgt/repo", "/tgt/wt", nil },
+		FetchedWorktree: func(u movespec.SessionUUID) string { return "/tgt/move-" + string(u) },
 	}, ops
 }
 
@@ -88,4 +95,13 @@ func TestLiveMoveCode_should_FailCleanup_When_MoveDirUnknown_So_NoLeakIsRecorded
 	assert.Empty(t, ops.cleaned)
 	require.NoError(t, c.CleanupRef(context.Background(), "known"))
 	assert.Equal(t, []string{"/src/wt"}, ops.cleaned)
+}
+
+func TestLiveMoveCode_should_DiscardTheWorktreeDerivedFromTheSession(t *testing.T) {
+	t.Parallel()
+	c, ops := newCodeFixture()
+	require.NoError(t, c.DiscardFetched(context.Background(), "u1", "m1"))
+	assert.Equal(t, []string{"/tgt/move-u1"}, ops.discarded)
+	c.FetchedWorktree = nil
+	require.NoError(t, c.DiscardFetched(context.Background(), "u1", "m1"), "no resolver, nothing to discard")
 }

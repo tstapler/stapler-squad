@@ -55,7 +55,21 @@ func (g *Git) FetchIntoWorktree(ctx context.Context, in FetchInput) error {
 	}
 	repo := localLoc(in.RepoDir)
 	branchRef := backend.RefName("refs/heads/" + in.Branch)
+	// An aborted earlier attempt of this move leaves its worktree behind; the path is derived from
+	// the session, so a retry lands on the same one.
+	if err := g.clearWorktree(ctx, repo, in.WorktreePath); err != nil {
+		return err
+	}
+	preexisting, err := g.Backend.RefExists(ctx, repo, branchRef)
+	if err != nil {
+		return fmt.Errorf("movegit: check local branch: %w", err)
+	}
 	if err := g.prepareBranch(ctx, repo, in, branchRef); err != nil {
+		return err
+	}
+	prior, _ := readMarker(in.WorktreePath)
+	retry := prior.MoveID == string(in.MoveID) // only a retry of this move inherits its creation record
+	if err := writeMarker(in.WorktreePath, fetchMarker{RepoDir: in.RepoDir, Branch: in.Branch, MoveID: string(in.MoveID), CreatedBranch: (retry && prior.CreatedBranch) || !preexisting}); err != nil {
 		return err
 	}
 	wt := backend.WorktreePath(in.WorktreePath)
