@@ -146,8 +146,8 @@ notice cannot block the session:
   source may be waiting to activate that copy. Roll back from the source, or run
   `cancel-session-move --move-id <id>` on the target.
 - The source retries the abort notice from its reconciler (newest first, at most 20 per pass,
-  with backoff, and it gives up after 8 attempts or a 403). Only a positive answer ends the
-  retries: success, "unknown move", or "already aborted".
+  with backoff, and it gives up after 8 attempts or a signed 403; the attempt count is in memory, so a restart resets it). Only a signed positive answer ends the
+  retries: success, "unknown move", or "already aborted"; an unsigned proxy answer never does.
 - A new `Prepare` after an abort sends the earlier aborted moves as signed `supersedes` claims, but
   only when the plain `Prepare` was refused as blocked, so an older target that does not know the
   field still accepts normal moves. The target honors a claim only from the host that owns the

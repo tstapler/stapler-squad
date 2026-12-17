@@ -65,6 +65,8 @@ func (r Reconciler) Run(ctx context.Context) ([]Finding, error) {
 		return nil, fmt.Errorf("list moves: %w", err)
 	}
 	busy := make(map[movespec.SessionUUID]bool, len(moves))
+	openImports := map[movespec.MoveID]bool{}
+	defer func() { r.Svc.notices.pruneStalled(openImports) }()
 	var out []Finding
 	now := r.Svc.now()
 	for _, m := range moves {
@@ -74,6 +76,7 @@ func (r Reconciler) Run(ctx context.Context) ([]Finding, error) {
 			continue
 		}
 		if m.Role == movespec.RoleTarget {
+			openImports[m.ID] = true
 			out = append(out, r.checkImportedStall(m, now)...)
 			continue
 		}
@@ -190,6 +193,7 @@ func (r Reconciler) sendNotice(ctx context.Context, m movespec.MoveRecord, now t
 		r.Svc.notices.forget(m.ID)
 		f.Kind = FindingAbortNoticed
 	case noticeAbandoned:
+		r.Svc.notices.forget(m.ID)
 		f.Kind, f.Detail = FindingAbortAbandoned, "the target refused the notice"
 	default:
 		unreachable[m.PeerHostID] = true
@@ -197,6 +201,7 @@ func (r Reconciler) sendNotice(ctx context.Context, m movespec.MoveRecord, now t
 			return nil
 		}
 		r.Svc.recordNoticeOutcome(ctx, m.ID, noticeAbandoned)
+		r.Svc.notices.forget(m.ID)
 		f.Kind, f.Detail = FindingAbortAbandoned, "no answer after repeated attempts; the target's lease expires a pre-import record, and the next Prepare supersedes an imported one"
 	}
 	return []Finding{f}

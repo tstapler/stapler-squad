@@ -298,18 +298,23 @@ func TestReconcile_should_ClassifyAbortNoticeAnswers(t *testing.T) {
 	cases := []struct {
 		name     string
 		err      error
+		signed   bool   // the answer carried a verified peer signature
 		wantKind string // reconciler finding on its first pass; the abort's own inline notice already settled the others
 		wantStep string // ledger step, "" when none
 	}{
-		{"refused outright", newErr(403, CodeUnauthenticated, "revoked"), "", stepAbortAbandoned},
-		{"flag off is not delivery", newErr(404, CodeNotFound, "not found"), "", ""},
-		{"server error is retried", newErr(503, CodeInternal, "busy"), "", ""},
-		{"unknown move is delivery", newErr(404, CodeNotFound, msgUnknownMove), "", stepAbortNotified},
+		{"signed refusal abandons", newErr(403, CodeUnauthenticated, "revoked"), true, "", stepAbortAbandoned},
+		{"unsigned 403 (proxy) stays queued", newErr(403, CodeUnauthenticated, "waf"), false, "", ""},
+		{"flag off is not delivery", newErr(404, CodeNotFound, "not found"), true, "", ""},
+		{"server error is retried", newErr(503, CodeInternal, "busy"), true, "", ""},
+		{"signed unknown move is delivery", newErr(404, CodeNotFound, msgUnknownMove), true, "", stepAbortNotified},
+		{"unsigned unknown-move text is not delivery", newErr(404, CodeNotFound, msgUnknownMove), false, "", ""},
+		{"unsigned proxy echo is not delivery", newErr(404, CodeNotFound, "peer rejected the request before the move handler: proxy says: unknown move"), false, "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a, b := movePair(t, []byte("conversation"))
+			tc.err.(*Error).Signed = tc.signed
 			tp := &tunnelPeer{PeerClient: a.svc.Peers, abortErr: tc.err}
 			a.svc.Peers = tp
 			tp.down.Store(true)
@@ -370,4 +375,113 @@ func TestPrepare_should_RefuseAReplay_When_TheReaperAbortedItBetweenReadAndRenew
 
 	require.Error(t, err)
 	assert.True(t, isCode(err, CodeAborted))
+}
+
+func TestUploadChunk_should_LeaveNoStagingDir_When_TheRequestContextIsCancelled(t *testing.T) {
+	t.Parallel()
+	a, b, _ := leaseHost(t)
+	id := prepareOn(t, a, b, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	b.svc.beforeStageDir = func() {
+		_, err := b.svc.Abort(context.Background(), a.id, AbortRequest{MoveID: id})
+		require.NoError(t, err)
+		cancel()
+	}
+
+	_, err := b.svc.UploadChunk(ctx, a.id, id, 0, sha256sum("abc"), stringsReader("abc"))
+
+	require.Error(t, err)
+	_, statErr := os.Stat(b.svc.stagingFor(id))
+	assert.True(t, os.IsNotExist(statErr), "cleanup must not ride the cancelled context")
+}
+
+func abortOnlyOpenMove(t *testing.T, b *host, from movespec.HostID) func() {
+	return func() {
+		moves, err := b.store.ListNonTerminalMoves(context.Background())
+		require.NoError(t, err)
+		require.Len(t, moves, 1)
+		_, err = b.svc.Abort(context.Background(), from, AbortRequest{MoveID: moves[0].ID})
+		require.NoError(t, err)
+	}
+}
+
+func TestImport_should_RefuseAndLeaveNothing_When_AnAbortLandsAroundIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		install    func(b *host, abort func())
+		wantImport bool // a copy was built, so it must be deleted again
+	}{
+		{"before the import starts", func(b *host, abort func()) { b.svc.afterImportLease = abort }, false},
+		{"while the bundle lands", func(b *host, abort func()) { b.svc.afterImportBundle = abort }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, b := movePair(t, []byte("conversation"))
+			tc.install(b, abortOnlyOpenMove(t, b, a.id))
+
+			id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
+
+			require.Error(t, err)
+			assert.Equal(t, string(movespec.TargetAborted), mustMove(t, b, id).Phase)
+			assert.Empty(t, b.session.imported, "no imported copy may survive an aborted move")
+			if tc.wantImport {
+				assert.Equal(t, 1, b.log.count("delete-imported"))
+			}
+		})
+	}
+}
+
+func TestPrepare_should_StopRenewingAReplay_When_NoChunkEverArrives(t *testing.T) {
+	t.Parallel()
+	a, b, clock := leaseHost(t)
+	id := mintID(t, a)
+	req := prepareRequestFor(id, a.session.info, 1, false)
+	_, err := b.svc.Prepare(context.Background(), a.id, req)
+	require.NoError(t, err)
+	before := *mustMove(t, b, id).DeadlineAt
+	clock.advance(time.Duration(maxPreparedLifetimeLeases)*DefaultTargetLease + time.Second)
+
+	_, err = b.svc.Prepare(context.Background(), a.id, req)
+
+	require.Error(t, err)
+	assert.True(t, isCode(err, CodeAborted))
+	assert.True(t, mustMove(t, b, id).DeadlineAt.Equal(before), "the refused replay did not extend the lease")
+}
+
+type panicStore struct{ Store }
+
+func (panicStore) ExtendDeadline(context.Context, movespec.MoveID, time.Time) error {
+	panic("store port exploded")
+}
+
+func TestKeepLeaseAlive_should_SurviveAPanickingStore(t *testing.T) {
+	t.Parallel()
+	_, b, _ := leaseHost(t)
+	warned := make(chan MoveWarning, 4)
+	b.svc.OnWarning = func(w MoveWarning) { warned <- w }
+	b.svc.Store = panicStore{b.svc.Store}
+	b.svc.TargetLease = 3 * time.Millisecond
+
+	stop := b.svc.keepLeaseAlive(context.Background(), "m") // the initial renewal panics in the caller's goroutine
+	require.Eventually(t, func() bool { return len(warned) >= 2 }, 5*time.Second, time.Millisecond, "heartbeat ticks panic too")
+	stop()
+	assert.Equal(t, "lease_renew_panic", (<-warned).Code)
+}
+
+func TestReconcile_should_ForgetNoticeAndStallState_When_TheyAreSettled(t *testing.T) {
+	t.Parallel()
+	a, b := movePair(t, []byte("conversation"))
+	clock := newFakeClock()
+	b.svc.Now = clock.now
+	id := fencedMove(t, a, b)
+	clock.advance(DefaultTargetLease + time.Hour)
+	require.Equal(t, []string{FindingImportedStalled}, kinds(runReconciler(t, b)))
+	require.NoError(t, b.svc.CancelMove(context.Background(), id))
+
+	_ = runReconciler(t, b)
+
+	b.svc.notices.mu.Lock()
+	defer b.svc.notices.mu.Unlock()
+	assert.Empty(t, b.svc.notices.stalled, "an ended move is not remembered")
 }

@@ -634,13 +634,15 @@ func (s *Service) noticeAbort(ctx context.Context, rec movespec.MoveRecord) noti
 func classifyNotice(err error) noticeOutcome {
 	var pe *Error
 	switch {
-	case err == nil, isCode(err, CodeAborted):
+	case err == nil:
 		return noticeDelivered
 	case !errors.As(err, &pe):
 		return noticeRetry
-	case pe.Code == CodeNotFound && strings.Contains(pe.Msg, msgUnknownMove):
+	case pe.Signed && pe.Code == CodeAborted:
 		return noticeDelivered
-	case pe.Status == http.StatusForbidden:
+	case pe.Signed && pe.Code == CodeNotFound && pe.Msg == msgUnknownMove:
+		return noticeDelivered
+	case pe.Signed && pe.Status == http.StatusForbidden:
 		return noticeAbandoned
 	}
 	return noticeRetry

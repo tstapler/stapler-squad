@@ -45,6 +45,10 @@ type Error struct {
 	Status int    `json:"-"`
 	Code   string `json:"code"`
 	Msg    string `json:"message,omitempty"`
+	// Signed is set by the client when the peer's response signature verified. An unsigned
+	// rejection (a proxy, a WAF, a pre-handler refusal) can echo attacker-chosen text, so nothing
+	// that ends a retry may rest on one.
+	Signed bool `json:"-"`
 }
 
 func (e *Error) Error() string {

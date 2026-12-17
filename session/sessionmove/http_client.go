@@ -96,7 +96,7 @@ func (c *HTTPClient) do(ctx context.Context, to movespec.HostID, method, path st
 		return err
 	}
 	if !httpStatusOK(resp.StatusCode) {
-		pe := &Error{Status: resp.StatusCode}
+		pe := &Error{Status: resp.StatusCode, Signed: true}
 		if jerr := json.Unmarshal(raw, pe); jerr != nil || pe.Code == "" {
 			pe.Code, pe.Msg = CodeInternal, string(raw)
 		}

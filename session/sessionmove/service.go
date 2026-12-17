@@ -62,6 +62,10 @@ type Service struct {
 	beforeExpireAbort func()
 	beforeStageDir    func()
 	beforeReplayRenew func()
+	// afterImportLease and afterImportBundle run inside Import, after its first renewal and
+	// after the bundle landed (tests only).
+	afterImportLease  func()
+	afterImportBundle func()
 	// notices is the in-memory retry state of abort notices and stalled-import findings.
 	notices noticeLedger
 
@@ -140,6 +144,11 @@ func (s *Service) renewLease(ctx context.Context, id movespec.MoveID) {
 }
 
 func (s *Service) renewLeaseFor(ctx context.Context, id movespec.MoveID, d time.Duration) {
+	defer func() { // a panicking store port must not take the process or the caller's request down
+		if r := recover(); r != nil {
+			s.warn(id, "lease_renew_panic", fmt.Sprint(r))
+		}
+	}()
 	if err := s.Store.ExtendDeadline(ctx, id, s.now().Add(d)); err != nil {
 		s.warn(id, "lease_renew_failed", err.Error())
 	}
@@ -264,7 +273,12 @@ func isCode(err error, code string) bool {
 	return errors.As(err, &pe) && pe.Code == code
 }
 
-// Retry bounds for abort notices (in memory: a restart resets the backoff, never the ledger).
+// maxPreparedLifetimeLeases bounds how long replayed Prepares may keep a record that never
+// received a chunk alive: past it the replay is refused and the lease lapses.
+const maxPreparedLifetimeLeases = 4
+
+// Retry bounds for abort notices. The attempt counts live in memory: a restart resets the
+// backoff and the cap (the delivered and abandoned outcomes are in the ledger and survive).
 const (
 	maxNoticeAttempts = 8
 	noticeBackoffBase = time.Minute
@@ -309,6 +323,17 @@ func (l *noticeLedger) forget(id movespec.MoveID) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.tries, id)
+}
+
+// pruneStalled forgets stalled moves that are no longer imported-and-open.
+func (l *noticeLedger) pruneStalled(open map[movespec.MoveID]bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id := range l.stalled {
+		if !open[id] {
+			delete(l.stalled, id)
+		}
+	}
 }
 
 // firstStall reports true once per move per process.

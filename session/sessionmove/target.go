@@ -74,6 +74,9 @@ func (s *Service) Prepare(ctx context.Context, from movespec.HostID, req Prepare
 			if rec.Terminal {
 				return PrepareResponse{}, newErr(http.StatusForbidden, CodeAborted, "move %s already ended (%s); start a new move", rec.ID, rec.Phase)
 			}
+			if rec.TargetPhase() == movespec.TargetPrepared && s.now().After(rec.IntentAt.Add(maxPreparedLifetimeLeases*s.targetLease())) {
+				return PrepareResponse{}, newErr(http.StatusForbidden, CodeAborted, "move %s has waited %d leases for its upload; start a new move", rec.ID, maxPreparedLifetimeLeases)
+			}
 			if s.beforeReplayRenew != nil {
 				s.beforeReplayRenew()
 			}
@@ -204,7 +207,8 @@ func (s *Service) UploadChunk(ctx context.Context, from movespec.HostID, id move
 // dropStagingIfEnded removes dir once the move is terminal, so a chunk that raced an abort's
 // cleanup does not leave an empty staging directory behind.
 func (s *Service) dropStagingIfEnded(ctx context.Context, id movespec.MoveID, dir string) {
-	if cur, err := s.Store.GetMove(ctx, id); err == nil && cur.Terminal {
+	// A cancelled request must still clean up: its context is often why the chunk stopped.
+	if cur, err := s.Store.GetMove(context.WithoutCancel(ctx), id); err == nil && cur.Terminal {
 		_ = os.RemoveAll(dir)
 	}
 }
@@ -233,10 +237,19 @@ func (s *Service) Import(ctx context.Context, from movespec.HostID, req ImportRe
 	}
 	stopLease := s.keepLeaseAlive(ctx, rec.ID)
 	defer stopLease()
+	if s.afterImportLease != nil {
+		s.afterImportLease()
+	}
+	if cur, err := s.Store.GetMove(ctx, rec.ID); err == nil && cur.Terminal {
+		return ImportResponse{}, newErr(http.StatusForbidden, CodeAborted, "move was aborted")
+	}
 	mode, err := s.importBundle(ctx, rec, req)
 	if err != nil {
 		s.discardImport(ctx, rec)
 		return ImportResponse{}, err
+	}
+	if s.afterImportBundle != nil {
+		s.afterImportBundle()
 	}
 	body, err := json.Marshal(importStored{TranscriptMode: mode})
 	if err != nil {
@@ -248,6 +261,10 @@ func (s *Service) Import(ctx context.Context, from movespec.HostID, req ImportRe
 		return ImportResponse{}, err
 	}
 	received, err := s.advanceTarget(ctx, rec, movespec.TargetEventUploadCommitted)
+	if errors.Is(err, movespec.ErrStalePhase) {
+		s.discardImport(ctx, rec) // an abort landed while the bundle was landing: leave no orphan copy
+		return ImportResponse{}, newErr(http.StatusForbidden, CodeAborted, "move was aborted")
+	}
 	if err != nil {
 		return ImportResponse{}, err
 	}
