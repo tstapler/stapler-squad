@@ -33,7 +33,7 @@ Paths are relative to the repo root; web-app source paths are written in full (`
 | `WarmTarget` | The session id(s) the prefetcher chooses, computed after selection and auto-advance have settled | Derived from `reviewQueueItems` snapshot order, the same order j/k traverses |
 | `StaleFrame` | Any snapshot-painted Terminal shown before the live stream attaches: a snapshot-first placeholder or a `PrewarmedEntry` | Visibly marked and read-only; never accepts input until live attach. Enforced per entry in `TerminalPool`, not per flag |
 | `QueueDensityMode` | Union `"legacy" \| "dense"` derived from flag `review_queue_dense_layout` | Sum type; exhaustive switch at the panel seam |
-| `QueueModeFrame` | Route-scoped compact chrome: mobile-only override of `--header-height` and layout vars (ADR-041); desktop keeps the shared Header | Does not edit `components/layout/Header.tsx`. Replaces the earlier name `QueueModeHeader` |
+| `QueueModeFrame` | Route-scoped compact chrome: wrapper-scoped `--header-height: 0px` at all widths, because no Header is mounted (ADR-041 amended) | Does not edit `components/layout/Header.tsx`. Replaces the earlier name `QueueModeHeader` |
 | `QueueStrip` | Single sticky ~48-56 px strip merging title, count, oldest age, filter chip and overflow menu | Replaces title row + stats + banners + filter row in dense mode |
 | `LaneChip` | Collapsed summary chip for Pending Questions / Plan Reviews / Currently Working | Replaces three stacked inline cards in dense mode |
 | `QueueRow` | The dense row component (`ReviewQueueRow`): state glyph + title + one-line ask + age; whole row is one >= 44 px target | One component for mobile and desktop (CSS variants), not two forks |
@@ -52,7 +52,7 @@ Paths are relative to the repo root; web-app source paths are written in full (`
 | Prefetch policy (`useReviewQueuePrefetch`) | Strategy over an existing pool + single owner of the cap | GoF / pitfalls A1 | Callers warming ad hoc | Bounded-set invariant must live in one place |
 | `TerminalPool.prewarm` | Extend existing LRU with a "prewarmed" protection class (Terminal + one snapshot frame only, no stream) | Keyed cache with pinning | New LRU lib; from-scratch pool | build-vs-buy.md: pool already has pin/dock/LRU semantics and tests |
 | Layout switch (legacy vs dense) | Branch by Abstraction at the panel seam, `QueueDensityMode` sum type | Fowler | Editing `ReviewQueuePanel.tsx` in place | File is 1961 lines, already past limits; legacy path must stay exact |
-| Compact header | Mobile-only route-scoped CSS variable override (`--header-height`); desktop keeps shared Header | ADR-041 | Collapse-on-scroll global header; editing `Header.tsx` | Shared header regressions (pitfalls B2); layout-shift/RO storms (A5) |
+| Compact header | Route-scoped `--header-height: 0px` wrapper override at all widths (no Header is mounted) | ADR-041 | Collapse-on-scroll global header; editing `Header.tsx` | Shared header regressions (pitfalls B2); layout-shift/RO storms (A5) |
 | Row | Presentational component with `recipe()` variants | vanilla-extract / css-architecture.md | Separate mobile and desktop rows | jscpd 0.14% gate; one component with CSS |
 | `WarmClass`, `SelectionOrigin`, `QueueDensityMode` | Sum types (string-literal unions + exhaustive `never` check) | type-driven-design | Booleans (`isWarm`) / free strings | Metric labels must be bounded and exhaustively handled |
 | Session id in metrics | Never a label | client-network-telemetry.md | Per-session label | Cardinality (pitfalls A7) |
@@ -548,7 +548,7 @@ Runs only if the audit shows no existing field carries an ask for a reason type 
 #### Story 4.4: Viewport fixes and queue-mode compact header (ADR-041)
 **As the** phone operator, **I want** chrome reduced and the page to use real viewport height, **so that** the first row and primary action are above the fold.
 **Acceptance Criteria**:
-- Queue-mode compaction is **mobile-only** (below the 900 px header-hide breakpoint, `web-app/src/components/layout/Header.css.ts:28`; the real Header is not rendered there. Note the separate `--header-height: 3.5rem` override at `web-app/src/app/globals.css:177-181` is `max-width: 1024px`, so 900-1024 px still renders the Header and is treated as desktop here; Story 2.1 confirms the computed values). Reason, verified: `components/layout/Header.css.ts:45,50` sizes the Header from `var(--header-height)` while it renders in the layout outside the page wrapper, so a wrapper-scoped override would change the content's height math but not the real Header on desktop (overlap or gap). On desktop (>= 900 px) the shared Header and its `--header-height` stay unchanged and the dense layout compacts only inside the page (strip, rows). The wrapper override therefore only corrects the height math where no Header exists. Revisit only if R1 demands a desktop header change, via a layout-level route-scoped var set and removed on unmount with a non-regression test.
+- Queue-mode compaction applies at **every width** (ADR-041 amended 2026-12-17): the shared `Header` is not mounted at any width (`design/measurements.md` section 3), yet `page.css.ts` subtracts `--header-height` (64 px; 56 px at max-width 1024 px). `QueueModeFrame` sets `--header-height: 0px` on its own wrapper so the page and modal fill the cockpit on desktop, the 900-1024 px band and phones. `Header.tsx` and the global var are untouched; other routes keep main's values. Flag off keeps the legacy calc. Story 1.3's run records a real-browser screenshot at 1440 and 390 confirming no header renders, before this story starts.
   - *Given* dense flag on and a 390x844 viewport, *When* the page renders, *Then* top chrome <= 25% of 844 px (<= 211 px) and the first `ReviewQueueRow` plus its primary action are in the first viewport.
   - *Given* routes `/`, `/rules`, `/triggers` at the same viewport, and the review-queue route at 1280x800, *When* computed `--header-height` is read, *Then* values equal main's.
 - Mobile height calc no longer subtracts an unrendered header (if Story 2.1 confirms the bug), and desktop/default `modalContent` uses `var(--viewport-height, 100dvh)` instead of raw `100dvh`.
@@ -811,7 +811,7 @@ Source: `architecture-review.md` (AR) and `adversarial-review.md` (ADV). F = fix
 | AR/ADV: three flags vs "two"/"own switch" | F: Pattern table, Risk Control, Story 3.2 (gated by dense flag) |
 | AR/ADV: flag registration in 3.1a and 4.1 | F: 3.1a removed; 4.1 is the only editor |
 | AR: `maxStreams` pressure signal | F: signal redefined (pool occupancy, saveData, hidden) in 3.4 |
-| AR: compact header wrapper override | F: mobile-only compaction, desktop keeps Header (Story 4.4, ADR-041) |
+| AR: compact header wrapper override | F: superseded 2026-12-17: compaction at all widths, Header not mounted (Story 4.4, ADR-041 amended) |
 | AR: `TerminalOutput.tsx` / `page.tsx` growth | F: line budgets and file order (Tech Debt, 4.3, 5.1) |
 | AR: 3.4 and 3.5 both rewrite the pool | F: policy in `warmPolicy.ts`; 3.5 flag-off keeps per-terminal path |
 | AR: typestate and `StaleFrame`/`SessionId` types | F: typestate recorder (1.1a), `StaleFrame` union (3.1), branded `SessionId` (3.4) |
@@ -846,6 +846,6 @@ Source: `pre-mortem.md` (PM), the consistency review (B/C/N items) and the archi
 | C1/C2/C4/N4 | F: `requirements.md` scope note (conditional backend work, desktop compaction scope, three-flag rationale); Story 4.8 marked optional polish |
 | N1: UX flows without stories | F: tasks with file lists under Epic 4: 4.3f filter sheet, 4.3g status slot, 4.5d offline/stale gating + toasts, 4.5e skip/undo, 4.6e owner-action/plan-review in the j/k sequence, 4.6f shortcut help + `a`/`d`/`s`/`z`, 4.7d mobile action tray |
 | N2/N3: Files lists and `page.tsx` wave list | F: 3.4 no longer lists `reviewQueueFlags.ts`; serialization list now includes 4.3d and `SessionDetailView.tsx`; `TerminalOutput.tsx` sequence qualified |
-| Architecture nit: breakpoint citation | F: Header hides below 900 px at `Header.css.ts:28`; `globals.css:177-181` is a separate 1024px `--header-height` override (Unresolved Questions, Story 4.4); desktop-wide treatment retained |
+| Architecture nit: breakpoint citation | F: Header hides below 900 px at `Header.css.ts:28`; `globals.css:177-181` is a separate 1024px `--header-height` override (Unresolved Questions, Story 4.4); desktop-wide treatment retained; superseded by the 2026-12-17 ADR-041 amendment |
 | Architecture nit: `warmRef` classification | F: checklist line in Task 3.4-0 |
 | Adversarial nits: Story 1.1 ACs, `terminalLatency.test.ts` | F: ACs reworded to `select_ready_*` beacons; test file added to Story 1.1 Files |
