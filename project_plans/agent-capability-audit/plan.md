@@ -60,3 +60,7 @@ Label values: bounded set from `classifyHeadlessCallError` + `parse_error` + `po
 - S task: ~1 LLM turn wave, low cost
 - M task: ~2-3 turn waves, medium cost
 - Total: ~6-8 LLM turns across the implementation
+
+## Scope Note (PR #2096)
+
+Delivered: Phase 1 (matrix) and a deliberate change to Phases 2 and 5: both headless review refusal paths now fail the spawn (`failReviewSpawn`, FailedPrecondition, named `end_reason`) instead of recording an UNVERIFIABLE verdict, with tests. Not delivered, left as follow-ups: Phase 3 (parse_error capture-path WARN in `trigger_triage.go`) and Phase 4 (`headless_session_ended_total{role,reason}` counter) with their tests.
