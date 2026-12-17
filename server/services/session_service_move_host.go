@@ -198,16 +198,32 @@ func (h *MoveHost) StartMoved(_ context.Context, uuid movespec.SessionUUID, sc s
 			h.modes.Store(uuid, movespec.TranscriptSummaryFallback)
 		},
 	})
-	inst.SetArchivedAt(nil)
 	inst.RecoverFromStopped()
+	if err := h.unarchiveDurably(inst); err != nil {
+		return "", err
+	}
 	//nolint:noarchivedrevival the activation grant was verified before StartMoved and the archive mark was cleared above
 	if err := inst.Start(true); err != nil {
 		return "", fmt.Errorf("start moved session: %w", err)
+	}
+	if err := h.svc.storage.SaveInstances([]*instance.Instance{inst}); err != nil {
+		log.Warn("moved session: persist after start", "move", sc.MoveID, "err", err)
 	}
 	if v, found := h.modes.Load(uuid); found {
 		mode = v.(movespec.TranscriptMode)
 	}
 	return mode, nil
+}
+
+// unarchiveDurably clears the archive mark in memory and in the row before the pane exists.
+// The archived reaper reads rows, so a pane started over an archived row dies on its next tick.
+// AddInstance rather than SaveInstances: the import is not started yet and saves skip those.
+func (h *MoveHost) unarchiveDurably(inst *instance.Instance) error {
+	inst.SetArchivedAt(nil)
+	if err := h.svc.storage.AddInstance(inst); err != nil {
+		return fmt.Errorf("persist unarchived moved session: %w", err)
+	}
+	return nil
 }
 
 // Interrupt sends Ctrl-C to the agent, best effort.
@@ -288,11 +304,17 @@ func (h *MoveHost) TargetPaths(req sessionmove.FetchRequest) (repoDir, worktree 
 	if !ok {
 		return "", "", fmt.Errorf("repository %s/%s is not available on this host", req.RepoOwner, req.RepoName)
 	}
-	short := string(req.SessionUUID)
+	return repoDir, h.FetchedWorktree(req.SessionUUID), nil
+}
+
+// FetchedWorktree is the worktree path a fetch for the session lands in, derived from the UUID so
+// a retried import lands in the same place and an abort can find what it left.
+func (h *MoveHost) FetchedWorktree(uuid movespec.SessionUUID) string {
+	short := string(uuid)
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	return repoDir, filepath.Join(h.WorktreeRoot, "move-"+short), nil
+	return filepath.Join(h.WorktreeRoot, "move-"+short)
 }
 
 // TranscriptPath returns the session's Claude conversation file, or "" when it has none.

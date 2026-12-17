@@ -16,6 +16,7 @@ type moveCodeOps interface {
 	PublishRef(ctx context.Context, dir string, id movespec.MoveID, tip backend.CommitSHA) (backend.RefName, error)
 	CleanupRef(ctx context.Context, dir string, id movespec.MoveID) error
 	FetchIntoWorktree(ctx context.Context, in movegit.FetchInput) error
+	DiscardFetched(ctx context.Context, worktree string) error
 }
 
 var _ moveCodeOps = (*movegit.Git)(nil)
@@ -33,6 +34,8 @@ type liveMoveCode struct {
 	MoveDir func(ctx context.Context, id movespec.MoveID) (string, bool)
 	// TargetPaths returns the target's clone and the new worktree path for a fetch.
 	TargetPaths func(req sessionmove.FetchRequest) (repoDir, worktree string, err error)
+	// FetchedWorktree returns the worktree path a fetch for the session lands in.
+	FetchedWorktree func(uuid movespec.SessionUUID) string
 }
 
 func (c liveMoveCode) PublishRef(ctx context.Context, id movespec.MoveID, uuid movespec.SessionUUID, tip string) error {
@@ -58,6 +61,14 @@ func (c liveMoveCode) FetchIntoWorktree(ctx context.Context, req sessionmove.Fet
 	return wt, nil
 }
 
+// DiscardFetched undoes an aborted fetch on the target; see sessionmove.FetchDiscarder.
+func (c liveMoveCode) DiscardFetched(ctx context.Context, uuid movespec.SessionUUID) error {
+	if c.FetchedWorktree == nil {
+		return nil
+	}
+	return c.Ops.DiscardFetched(ctx, c.FetchedWorktree(uuid))
+}
+
 // CleanupRef is idempotent. An unknown directory is an error, not a no-op: the engine only asks
 // once the move got far enough to publish, and reporting success would record a leaked ref as cleaned.
 func (c liveMoveCode) CleanupRef(ctx context.Context, id movespec.MoveID) error {
@@ -68,4 +79,7 @@ func (c liveMoveCode) CleanupRef(ctx context.Context, id movespec.MoveID) error 
 	return c.Ops.CleanupRef(ctx, dir, id)
 }
 
-var _ sessionmove.CodePort = liveMoveCode{}
+var (
+	_ sessionmove.CodePort       = liveMoveCode{}
+	_ sessionmove.FetchDiscarder = liveMoveCode{}
+)

@@ -161,7 +161,13 @@ type HostRegistry struct {
 	// instead of) the flock -- mirrors SuspendedProcessStore's mu.
 	mu      sync.Mutex
 	entries map[string]RegistryEntry // keyed by HostID.String()
+	// lastDiskReload throttles Lookup's reload-on-miss.
+	lastDiskReload time.Time
 }
+
+// registryReloadMinInterval bounds how often a Lookup miss re-reads the file: a miss is reachable
+// by unauthenticated requests naming unknown hosts.
+const registryReloadMinInterval = time.Second
 
 // NewHostRegistry creates a HostRegistry rooted at stateDir, using the real
 // wall clock and ttl for pruning. Existing persisted entries (if any) are
@@ -346,10 +352,35 @@ func (r *HostRegistry) RunPruneLoop(ctx context.Context, ticks <-chan time.Time)
 }
 
 // Lookup returns the RegistryEntry for id, if known.
+//
+// A miss re-reads the file (at most once per registryReloadMinInterval) and adopts entries it has
+// not seen, because the operator CLI enrolls peers from another process. Only entries absent from
+// memory are adopted, so an in-memory pin is never replaced by what the file says.
 func (r *HostRegistry) Lookup(id HostID) (RegistryEntry, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry, ok := r.entries[id.String()]
+	if ok {
+		return entry, true
+	}
+	now := r.clock.Now()
+	if !r.lastDiskReload.IsZero() && now.Sub(r.lastDiskReload) < registryReloadMinInterval {
+		return RegistryEntry{}, false
+	}
+	r.lastDiskReload = now
+	_ = r.withReadLock(func() error {
+		file, err := r.readWithoutLocking()
+		if err != nil {
+			return err
+		}
+		for _, e := range file.Entries {
+			if _, known := r.entries[e.HostID.String()]; !known {
+				r.entries[e.HostID.String()] = e
+			}
+		}
+		return nil
+	})
+	entry, ok = r.entries[id.String()]
 	return entry, ok
 }
 

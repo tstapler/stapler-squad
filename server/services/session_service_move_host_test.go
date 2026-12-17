@@ -146,3 +146,24 @@ func TestMoveHost_Holds_should_ReportTitleAndArchiveState(t *testing.T) {
 	_, _, found = h.Holds("nope")
 	assert.False(t, found)
 }
+
+func TestMoveHost_unarchiveDurably_should_PersistTheClearedArchiveMark_BeforeThePaneStarts(t *testing.T) {
+	t.Parallel()
+	fix := setupForkTestFixture(t)
+	const movedUUID = "7f3c2a10-1111-4222-8333-944455556677"
+	h := fix.svc.NewMoveHost(fakeImports{}, t.TempDir())
+	require.NoError(t, h.Create(context.Background(), sessionmove.ImportedSession{
+		Projection:   movespec.InstanceProjection{SessionUUID: movedUUID, Title: "moved-in-2", Branch: "b", ProgramKind: movespec.ProgramClaude},
+		WorktreePath: t.TempDir(),
+	}))
+	inst, ok := h.Find(movedUUID)
+	require.True(t, ok)
+
+	require.NoError(t, h.unarchiveDurably(inst))
+
+	assert.Nil(t, inst.Snapshot().ArchivedAt)
+	rows, err := fix.storage.ListInstanceData()
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Nil(t, rows[0].ArchivedAt, "the archived reaper reads rows: a started pane over an archived row is killed on the next tick")
+}

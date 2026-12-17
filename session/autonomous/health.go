@@ -41,6 +41,9 @@ type SessionHealthChecker struct {
 	// stopSourceFor builds the pane reader for a snapshot; nil means the live instance (tests inject fakes).
 	stopSourceFor func(*instance.Instance) stopSource
 
+	// moveInFlight, when set, reports a session a move is quiescing or finalizing; recovery leaves it alone.
+	moveInFlight MoveGuard
+
 	// beforeStart, when set, runs between the last state check and a recovery's pane start (tests only).
 	beforeStart func()
 }
@@ -48,6 +51,15 @@ type SessionHealthChecker struct {
 // DeadPaneRecorder is told, before a dead pane is respawned, what its snapshot held.
 // It must not block for long: it runs on the health-check goroutine.
 type DeadPaneRecorder func(sessionUUID, title string, snap domain.StopSnapshot, state domain.ObservedState)
+
+// MoveGuard reports whether a move holds the session. The implementation must answer true when it
+// cannot tell: a skipped tick is retried, a restart mid-move aborts the move.
+type MoveGuard func(sessionUUID string) bool
+
+// WithMoveGuard makes the checker skip sessions a move holds.
+func WithMoveGuard(g MoveGuard) HealthCheckerOption {
+	return func(h *SessionHealthChecker) { h.moveInFlight = g }
+}
 
 // HealthCheckerOption configures a SessionHealthChecker at construction.
 type HealthCheckerOption func(*SessionHealthChecker)
@@ -398,6 +410,10 @@ func (h *SessionHealthChecker) checkSingleSession(instance *instance.Instance, p
 
 	if reason, skip := healthCheckSkipReason(instance); skip {
 		result.Actions = append(result.Actions, reason)
+		return result
+	}
+	if h.moveInFlight != nil && h.moveInFlight(instance.Snapshot().UUID) {
+		result.Actions = append(result.Actions, "Skipped (session is being moved)")
 		return result
 	}
 

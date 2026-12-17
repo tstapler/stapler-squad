@@ -113,7 +113,21 @@ func (s *Service) discardImported(ctx context.Context, uuid movespec.SessionUUID
 			return true, nil
 		}
 	}
-	return false, s.Session.DeleteImported(ctx, uuid)
+	err = s.Session.DeleteImported(ctx, uuid)
+	s.discardFetched(ctx, uuid, moveID)
+	return false, err
+}
+
+// discardFetched undoes the code the target fetched for an import that was not kept. A failure is
+// logged, not returned: the next attempt of the move heals a leftover, and it must not block the abort.
+func (s *Service) discardFetched(ctx context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) {
+	d, ok := s.Code.(FetchDiscarder)
+	if !ok {
+		return
+	}
+	if err := d.DiscardFetched(ctx, uuid); err != nil {
+		s.warn(moveID, "discard_fetched_failed", err.Error())
+	}
 }
 
 // restoreKeptCopy writes the tombstone back over an import_pending row after discardImported kept

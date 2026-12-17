@@ -453,6 +453,11 @@ func (s *Service) Abort(ctx context.Context, from movespec.HostID, req AbortRequ
 		// A crash inside the revival leaves its marker while the phase is still before IMPORTED.
 		restored, err := s.Tomb.Rollback(ctx, rec.SessionUUID, rec.ID)
 		s.restoreKeptCopy(ctx, rec.SessionUUID, rec.ID, restored, err)
+		if !restored {
+			s.discardFetched(ctx, rec.SessionUUID, rec.ID)
+		}
+	default:
+		s.discardFetched(ctx, rec.SessionUUID, rec.ID)
 	}
 	_ = os.RemoveAll(s.stagingFor(rec.ID))
 	return AbortResponse{MoveID: rec.ID, NeverStarted: true}, nil

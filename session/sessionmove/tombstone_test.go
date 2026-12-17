@@ -357,6 +357,7 @@ func TestAbort_should_RollBackAMarkerLeftBeforeIMPORTED_And_IgnoreAnotherMovesMa
 	_, err := b.svc.Abort(ctx, a.id, AbortRequest{MoveID: id})
 	require.NoError(t, err)
 	assert.Zero(t, b.log.count("rollback-revival "), "another move's leftover is not this move's to undo")
+	assert.Equal(t, 1, b.log.count("discard-fetched "), "nothing was restored, so the move's own fetch goes")
 
 	id2 := mintID(t, b)
 	tomb.pending, tomb.pendingMove = true, id2
@@ -367,6 +368,7 @@ func TestAbort_should_RollBackAMarkerLeftBeforeIMPORTED_And_IgnoreAnotherMovesMa
 	_, err = b.svc.Abort(ctx, a.id, AbortRequest{MoveID: id2})
 	require.NoError(t, err)
 	assert.Equal(t, 1, b.log.count("rollback-revival "), "a crash inside the revival is undone by the abort")
+	assert.Equal(t, 1, b.log.count("discard-fetched "), "a restored copy is kept, so its worktree is not discarded")
 	assert.Zero(t, b.log.count("delete-imported"))
 }
 

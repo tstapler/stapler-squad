@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "movegit",
     srcs = [
+        "discard.go",
         "movegit.go",
         "pack.go",
         "preflight.go",
@@ -28,6 +29,7 @@ alias(
 go_test(
     name = "movegit_test",
     srcs = [
+        "discard_test.go",
         "movegit_test.go",
         "pack_test.go",
         "revive_test.go",
