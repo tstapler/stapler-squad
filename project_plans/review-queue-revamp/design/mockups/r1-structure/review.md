@@ -106,3 +106,26 @@ Prefer V3 on desktop with the V2 phone behaviour (the "V3 desktop + V2 phone" op
 10. [MINOR] Decide on one set of actions in V3 desktop (row or pane, not both); define what the pane's close button does; render 900, 1024 and 1100 px frames.
 11. [MINOR] Write a motion spec (row expand, tray, sheet, modal, auto-advance) with the reduced-motion replacement; run axe on the R2 mockups, in particular `target-size` for the row link (146x20 box with a 44 px `::after`).
 12. [NIT] Fix the `div`-in-`span` nesting, make "All 14" and the list count agree (or label informational rows), and disambiguate the `D`/`I`/`!` glyphs.
+
+## Round 2 fixes (V2 and V3 only; V1 untouched)
+
+Files regenerated: `v2-mobile.html`, `v2-desktop.html`, `v3-mobile.html`, `v3-desktop.html`. Verified by rendering in headless Chrome (320, 390 phone; 900, 1024, 1280 desktop) and measuring with script (all buttons, chips and icon buttons >= 44 px; nothing past its frame; tray inside frame; tray gaps 16 px; focus outline 3 px `#0b3bbd` present, `.ib` stays 44 px on focus). Not verified: screen reader, real device, 200% text, axe-core.
+
+| Must-fix item | Fix |
+|---|---|
+| 1 V3 mobile structure | Rewritten: list screen and detail screen drawn side by side, tray and BottomNav inside each `.phone`; detail header is one 56 px row (was 104 px); terminal region shows the read-only snapshot with its own "syncing" label. |
+| 2 320 px reflow | Phone is a true 320 px frame; tray holds 3 actions with 16 px gaps; prev/next chevrons hide at <= 360 px in V2 (rows are tappable, actions auto-advance) and live in the V3 detail header. Strip degrades by container width: "Review" title hides below 440 px, "oldest" text shortens to "31m old" then hides at <= 360 px, Filter loses its label. Count never lost. |
+| 3 Focus CSS bug | Selector list closed properly; 3 px ring, `outline-offset:2px` on `.ib/.chip/.btn/.bnav a`; row ring via `:has(.title:focus-visible)`. |
+| 4 Keyboard | Roving tabindex (one Tab stop in the list), j/k and arrows, Enter opens, a/d on Approval rows, Esc closes sheet/snackbar; toolbar and buttons carry the target name in `aria-label`. |
+| 5 Reason-aware actions | Tray/dock/pane rebuild per kind: Approval Deny/Approve/Skip; Question Answer; Plan/Owner Open (in backlog); Stuck Nudge; Error/Idle Open; Complete/Uncommitted Commit; informational rows say Dismiss. Try `?sel=4,6,8,10,11,13`. |
+| 6 Approve/Deny safety | Snackbar with Undo (6 s) after Approve/Deny/Skip; Critical rows need a second "Confirm" tap (`?sel=3`). |
+| 7 Strip at 390 and status slot | One `role=status` slot in the strip: normal "31m old"; `?state=offline`, `stale`, `new` replace it. Terminal's own snapshot label is a different thing (terminal state, not queue state). |
+| 8 Mis-tap gaps | All tray gaps are 16 px (was 8). |
+| 9 Border contrast | Chip/`.ib` borders `#7a8494` (3.7:1); row dividers kept light. |
+| 10 V3 desktop | Actions only in the pane; x closes the pane (list goes full width); pane is `clamp(420px, 52%, 640px)`; under 960 px it becomes an overlay. 900, 1024, 1280 rendered. |
+| 11 Motion | Spec in each page note; reduced motion removes all animation/transition. axe not run. |
+| 12 Nesting / counts / glyphs | `.body` is a div (no div-in-span); lane chips and list count both 20 (14 need you + 6 informational, stated); letter glyphs removed. |
+
+Owner-reported subtle issues: V3 mobile terminal now drawn; V2 mobile strip no longer truncates to "need yo..."; "Severity not recorded" is omitted when absent (accessible name omits it too); the A/?/P badge and the kind word are merged into one bordered kind label; V2 target row has a 6 px bar, 2 px ring and underlined title, and a "Acting on: <title>" chip floats above the tray (tray stays 56 px); bottom chrome is 56 + 64 = 120 px (was 136), and 64 px when no row is selected (`?sel=none`, tray hidden). Trade-off: one extra tap to select before acting, in exchange for 56 px more list; the chip overlaps the bottom row's text slightly.
+
+Open: plan/owner "Open in backlog" behaviour, real-device thumb reach, and whether lanes should replace the picker on phones remain owner/R3 calls.

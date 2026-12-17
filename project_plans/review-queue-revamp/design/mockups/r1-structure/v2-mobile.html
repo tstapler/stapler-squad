@@ -1,153 +1,163 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>R1 V2 mobile 390x844</title><style>
-:root{--bg:#f6f7f9;--fg:#14171c;--mut:#4a5360;--line:#c4cad3;--card:#fff;--pri:#1d4ed8;--priT:#fff;--warn:#8a3b00;--sel:#e8efff}
-*{box-sizing:border-box}html,body{margin:0}body{font:15px/1.35 system-ui,sans-serif;color:var(--fg);background:#cfd4dc}
+:root{--bg:#f6f7f9;--fg:#14171c;--mut:#4a5360;--line:#7a8494;--div:#d5dae1;--card:#fff;--pri:#1d4ed8;--warn:#8a3b00;--sel:#d9e5ff;--ring:#0b3bbd}
+*{box-sizing:border-box}html,body{margin:0}html{scrollbar-width:none}
+body{font:15px/1.35 system-ui,sans-serif;color:var(--fg);background:#cfd4dc}
 button{font:inherit;color:inherit}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .note{max-width:420px;padding:12px;font-size:13px;color:#222}
-.note h1{font-size:15px;margin:0 0 6px}.note code{background:#fff;padding:0 3px}
+.note h1{font-size:15px;margin:0 0 6px}.note p{margin:0 0 8px}
 .ok{color:#0b5d1e;font-weight:600}
 .stage{display:flex;gap:24px;align-items:flex-start;justify-content:center;padding:16px;flex-wrap:wrap}
-.phone{width:390px;height:844px;background:var(--bg);position:relative;overflow:hidden;border:1px solid #888;display:flex;flex-direction:column}
-.phone .app{height:calc(844px - 72px);display:flex;flex-direction:column;overflow:hidden;position:relative}
-.bnav{position:absolute;left:0;right:0;bottom:0;height:72px;background:#fff;border-top:1px solid var(--line);display:flex;padding-bottom:8px}
-.bnav a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:64px;font-size:12px;color:var(--mut);text-decoration:none}
+.phone{--h:844px;--bn:64px;--tr:56px;width:390px;height:var(--h);background:var(--bg);position:relative;overflow:hidden;border:1px solid #888;container-type:inline-size;container-name:ph}
+.app{position:absolute;inset:0 0 var(--bn) 0;display:flex;flex-direction:column;overflow:hidden}
+.bnav{position:absolute;left:0;right:0;bottom:0;height:var(--bn);background:#fff;border-top:1px solid var(--div);display:flex;padding-bottom:8px;z-index:4}
+.bnav a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:48px;font-size:12px;color:var(--mut);text-decoration:none}
 .bnav a.on{color:var(--pri);font-weight:700}
-.strip{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+.strip{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;background:#fff;border-bottom:1px solid var(--div);z-index:2;min-width:0}
 .strip h1{font-size:16px;margin:0;white-space:nowrap}
-.strip .cnt{font-weight:700}.strip .old{color:var(--mut);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
-.ib{min-width:44px;height:44px;border:1px solid var(--line);background:#fff;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:0 10px;cursor:pointer}
-.ib:focus-visible,.chip:focus-visible,.btn:focus-visible,
+.cnt{font-weight:700;white-space:nowrap}.cnt .nu{display:none;font-weight:400}
+.old{color:var(--mut);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.old .long{display:none}.old.st{color:#8a3b00;font-weight:700}
+.ib{min-width:44px;height:44px;border:1px solid var(--line);background:#fff;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:0 10px;cursor:pointer;flex:none}
+.ib.pick{border:2px solid var(--pri);color:var(--pri);font-weight:700}
+.ib svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
+.badge{font-weight:700}
+.ib:focus-visible,.chip:focus-visible,.btn:focus-visible,.bnav a:focus-visible{outline:3px solid var(--ring);outline-offset:2px}
 .slot{height:0}
-.lanes{height:44px;flex:none;display:flex;gap:6px;overflow-x:auto;padding:0 8px;align-items:center;background:var(--bg);scrollbar-width:none;mask-image:linear-gradient(90deg,#000 92%,transparent)}
+.lanes{height:48px;flex:none;display:flex;gap:8px;overflow-x:auto;padding:0 8px;align-items:center;background:var(--bg);scrollbar-width:none}
 .chip{flex:none;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:22px;background:#fff;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
 .chip[aria-pressed=true]{background:var(--pri);color:#fff;border-color:var(--pri);font-weight:700}
 .chip.work{border-style:dashed;color:var(--mut)}
-.list{list-style:none;margin:0;padding:0;overflow-y:auto;flex:1}
-.row{position:relative;display:flex;gap:10px;padding:8px 12px;min-height:64px;background:var(--card);border-bottom:1px solid var(--line);cursor:pointer;width:100%;text-align:left}
-.row.cur{background:var(--sel);box-shadow:inset 4px 0 0 var(--pri)}
-.glyph{flex:none;width:44px;height:44px;border-radius:10px;border:2px solid var(--fg);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;background:#fff}
-.k-approval{border-color:#7a2e00}.k-question{border-color:#5b21b6}.k-stuck,.k-error{border-color:#9b1c1c;border-style:double}.k-idle,.k-done,.k-commit{border-color:#4a5360;border-style:dashed}.k-plan,.k-owner{border-color:#0b5d6b}
-.body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
-.l1{display:flex;justify-content:space-between;gap:8px}.title{color:inherit;text-decoration:none;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.age{color:var(--mut);font-size:13px;white-space:nowrap}
-.l2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;color:#222}
-.reason{font-weight:700}.needs{font-size:11px;border:1px dashed #8a3b00;color:var(--warn);padding:0 4px;border-radius:3px;white-space:nowrap}.gap{color:#333}
-.l3{display:flex;gap:10px;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden}
-.sev{font-weight:600;color:var(--fg)}.sev-critical{color:#8b0000}
-.title::after{content:'';position:absolute;inset:0}.title:focus-visible{outline:none}.row:has(.title:focus-visible){outline:3px solid #0b3bbd;outline-offset:-3px}.acts{position:relative;z-index:1;display:flex;gap:8px;margin-top:8px;align-items:center}
-.btn{min-height:44px;padding:0 16px;border:1px solid var(--fg);background:#fff;border-radius:8px;cursor:pointer;font-weight:600}
+.list{list-style:none;margin:0;padding:0;overflow-y:auto;flex:1;min-height:0}
+.row{position:relative;display:flex;gap:10px;padding:8px 12px;min-height:76px;background:var(--card);border-bottom:1px solid var(--div);cursor:pointer;width:100%;text-align:left}
+.row.cur{background:var(--sel);box-shadow:inset 6px 0 0 var(--pri),inset 0 0 0 2px var(--pri)}
+.row.cur .title{text-decoration:underline;text-decoration-thickness:2px}
+.body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.l1{display:flex;justify-content:space-between;gap:8px}
+.title{color:inherit;text-decoration:none;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.age{color:var(--mut);font-size:13px;white-space:nowrap}
+.l2{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden}
+.kind{font-weight:700;font-size:12px;border:2px solid var(--fg);border-radius:6px;padding:0 6px;color:var(--fg);background:#fff;flex:none;line-height:18px}
+.k-approval{border-color:#7a2e00}.k-question{border-color:#5b21b6}.k-stuck,.k-error{border-color:#9b1c1c;border-style:double;border-width:3px}.k-idle,.k-done,.k-commit{border-color:#4a5360;border-style:dashed}.k-plan,.k-owner{border-color:#0b5d6b}
+.sev{font-weight:600;color:var(--fg);flex:none}.sev-critical{color:#8b0000}
+.repo{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.l3{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;color:#222}
+.needs{font-size:11px;border:1px dashed #8a3b00;color:var(--warn);padding:0 4px;border-radius:3px;white-space:nowrap}.gap{color:#333}
+.title::after{content:'';position:absolute;inset:0}.title:focus-visible{outline:none}.row:has(.title:focus-visible){outline:3px solid var(--ring);outline-offset:-3px}
+.btn{min-height:44px;padding:0 16px;border:1px solid var(--fg);background:#fff;border-radius:8px;cursor:pointer;font-weight:600;white-space:nowrap}
 .btn.pri{background:var(--pri);color:#fff;border-color:var(--pri)}.btn.deny{border-color:#9b1c1c;color:#8b0000}
-.gapx{width:20px}.hint{font-size:12px;color:var(--mut)}
-.tray{position:absolute;left:0;right:0;bottom:72px;height:64px;background:#fff;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 8px;z-index:3}
-.tray .btn{flex:1;padding:0 6px}.tray .btn.pri{flex:1.5}.tray .nav{flex:none;min-width:44px;padding:0}
-.tray .gapx{width:12px;flex:none}
-.sheetcue{font-size:11px;color:var(--mut)}
+.btn.armed{background:#8b0000;border-color:#8b0000;color:#fff}
+.hint{font-size:12px;color:var(--mut)}
+.bx{display:contents}
+.tray{position:absolute;left:0;right:0;bottom:var(--bn);height:var(--tr);background:#fff;border-top:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 8px;z-index:3}
+.tray .btn{flex:1;padding:0 4px;min-width:44px}.tray .btn.pri{flex:1.4}.tray .btn.nav{flex:none;min-width:44px;padding:0;font-size:22px;line-height:1}
+.tray .tgt{position:absolute;left:8px;bottom:calc(100% + 4px);max-width:calc(100% - 16px);background:#fff;border:1px solid var(--line);border-radius:12px;padding:1px 10px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.phone.nosel .tray{display:none}.phone.nosel{--tr:0px}
+.snack{position:absolute;left:8px;right:8px;bottom:calc(var(--bn) + var(--tr) + 32px);min-height:48px;background:#14171c;color:#fff;border-radius:8px;display:none;align-items:center;gap:8px;padding:2px 4px 2px 12px;z-index:5;font-size:14px}
+.snack.on{display:flex}.snack span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.snack button{min-height:44px;min-width:56px;background:none;border:0;color:#9db8ff;font-weight:700;cursor:pointer;padding:0 12px}
+.snack button:focus-visible{outline:3px solid #fff;outline-offset:-3px}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;z-index:8}
+.scrim.on{display:flex}
+.sheet{background:#fff;width:100%;border-radius:14px 14px 0 0;padding:8px 8px 16px}
+.sheet h2{font-size:14px;margin:4px 8px 6px;color:var(--mut)}
+.sheet button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:48px;border:0;background:none;padding:0 12px;font-size:16px;text-align:left;cursor:pointer;border-radius:8px}
+.sheet button[aria-pressed=true]{background:var(--sel);font-weight:700}
+.sheet button:focus-visible{outline:3px solid var(--ring);outline-offset:-3px}
 .annot{margin-top:10px;font-size:12px;line-height:1.4}
 .annot table{border-collapse:collapse;background:#fff}.annot td,.annot th{border:1px solid #999;padding:2px 6px;text-align:left}
+/* container rules for the phone */
+@container ph (min-width:440px){.old .short{display:none}.old .long{display:inline}}
+@container ph (max-width:440px){.strip h1{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.cnt .nu{display:inline}.ib .lbl{display:none}}
+@container ph (max-width:360px){.old:not(.st){display:none}.st-on .cnt .nu{display:none}.l2 .repo{display:none}.tray .nav{display:none}.ib{padding:0 8px}.strip{gap:6px;padding:0 6px 0 10px}.tray .tgt .n{display:none}.bnav a{font-size:11px;white-space:nowrap}}
+@media (max-width:420px){.stage{padding:0;gap:0}.phone{width:100%;border:0}.note{padding:8px}.col{width:100%}}
+@media (max-width:360px){.phone{--h:640px}}
+.col{display:flex;flex-direction:column;gap:6px;width:390px;max-width:100%}.phone{flex:none}
 /* desktop */
-.desk{width:1280px;height:800px;background:var(--bg);border:1px solid #888;position:relative;display:grid;grid-template-columns:64px 1fr;overflow:hidden}
+.stage.d{display:block;padding:0}
+.desk{width:100%;max-width:1280px;height:800px;background:var(--bg);border:1px solid #888;position:relative;display:grid;grid-template-columns:64px 1fr;overflow:hidden;margin:0 auto}
 .drawer{background:#1b2230;color:#fff;display:flex;flex-direction:column;align-items:center;gap:14px;padding-top:14px;font-size:11px}
 .drawer span{width:40px;height:40px;border-radius:8px;background:#2b3547;display:flex;align-items:center;justify-content:center}
 .drawer .on{background:var(--pri)}
 .dmain{display:flex;flex-direction:column;overflow:hidden;position:relative;min-width:0}
-.desk .strip{height:56px;padding:0 16px}.desk .lanes{height:48px;padding:0 16px;mask-image:none}
-.desk .row{min-height:72px;padding:10px 16px}
-.cols{display:flex;flex:1;min-height:0}
-.cols .list{flex:1}
-.detail{width:640px;border-left:1px solid var(--line);background:#fff;display:flex;flex-direction:column}
-.dh{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line);min-height:56px}
+.desk .strip{height:56px;padding:0 16px}.desk .old .short{display:none}.desk .old .long{display:inline}
+.desk .row{min-height:80px;padding:10px 16px}
+.cols{display:flex;flex:1;min-height:0;position:relative}
+.cols .list{flex:1;min-width:0}
+.detail{width:clamp(420px,52%,640px);border-left:1px solid var(--div);background:#fff;display:flex;flex-direction:column;min-width:0}
+.dh{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--div);min-height:56px;flex:none}
 .dh h2{margin:0;font-size:16px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ask{padding:16px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line)}
+.ask{padding:16px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--div);flex:none}
 .ask pre{margin:0;background:#101521;color:#e8edf6;padding:10px;border-radius:6px;white-space:pre-wrap;font-size:13px}
-.term{flex:1;background:#101521;color:#9fb0c8;padding:12px;font:13px/1.4 ui-monospace,monospace;display:flex;flex-direction:column;gap:6px}
-.stale{align-self:flex-start;font:12px system-ui;background:#fff;color:#14171c;border-radius:4px;padding:2px 6px}
+.ask .acts{display:flex;flex-wrap:wrap;gap:16px;margin-top:4px}
+.term{flex:1;min-height:96px;background:#101521;color:#9fb0c8;padding:12px;font:13px/1.4 ui-monospace,monospace;display:flex;flex-direction:column;gap:4px;overflow:hidden}
+.stale{align-self:flex-start;font:12px system-ui;background:#fff;color:#14171c;border-radius:4px;padding:2px 6px;margin-bottom:4px}
 .modal{position:absolute;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:9}
-.modal:target{display:flex}.modal .detail{width:760px;height:680px;border:1px solid var(--line);border-radius:8px}
-.tfoot{position:absolute;left:0;right:0;bottom:0;height:64px;background:#fff;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 16px;z-index:3}
-@media (max-width:360px){.phone,.desk{width:100%}.strip .old{display:none}.l3 .repo{display:none}}
+.modal:target{display:flex}.modal .detail{width:min(760px,96%);height:min(680px,96%);border:1px solid var(--line);border-radius:8px}
+.tfoot{position:absolute;left:0;right:0;bottom:0;height:64px;background:#fff;border-top:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 16px;z-index:3;min-width:0}
+.tfoot .btn{flex:none;min-width:44px}.tfoot .btn.nav{padding:0;font-size:22px;line-height:1}.tfoot .tgt{font-size:13px;min-width:0;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tfoot .hint{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.cols.closed .detail{display:none}
+@media (max-width:1040px){.tfoot .hint{display:none}.tfoot .tgt{flex:1;max-width:none}}
+@media (max-width:960px){.detail{position:absolute;right:0;top:0;bottom:0;width:min(440px,100%);box-shadow:-8px 0 24px rgba(0,0,0,.25);z-index:5}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
-@media (prefers-reduced-motion:no-preference){.row{transition:background .15s}}
-</style></head><body><div class="stage"><div class="phone"><div class="app"><header class="strip" id="strip"><h1>Review</h1><span class="cnt">14</span><span class="old">need you &middot; oldest 31m</span><button class="ib" aria-label="Lane: All, 14">All 14 &#9662;</button>
-<button class="ib" aria-label="Filter, 2 active">Filter 2</button><button class="ib" aria-label="More actions">&#8943;</button></header><ul class="list" aria-label="Review queue, 20 items"><li><div class="row cur">
-<span class="glyph k-approval" aria-hidden="true">A</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-current="true" aria-label="Approval, High, 14m in queue, Rework queue strip">Rework queue strip</a><span class="age">14m</span></span>
-<span class="l2"><b class="reason">Approval</b> Bash: git push --force-with-lease origin feat/queue-strip</span>
-<span class="l3"><span class="sev sev-high"><span aria-hidden="true">▲</span> High</span><span class="repo">ssq / feat/queue-strip</span></span></span></div></li><li><div class="row">
-<span class="glyph k-approval" aria-hidden="true">A</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Approval, Medium, 11m in queue, Add review_queue flags">Add review_queue flags</a><span class="age">11m</span></span>
-<span class="l2"><b class="reason">Approval</b> Edit: server/services/flagsvc/feature_flag_specs.go</span>
-<span class="l3"><span class="sev sev-medium"><span aria-hidden="true">■</span> Medium</span><span class="repo">ssq / feat/flags</span></span></span></div></li><li><div class="row">
-<span class="glyph k-approval" aria-hidden="true">A</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Approval, Critical, 9m in queue, Clean build cache">Clean build cache</a><span class="age">9m</span></span>
-<span class="l2"><b class="reason">Approval</b> Bash: rm -rf node_modules/.cache web-app/dist</span>
-<span class="l3"><span class="sev sev-critical"><span aria-hidden="true">▲▲</span> Critical</span><span class="repo">ssq / chore/cache</span></span></span></div></li><li><div class="row">
-<span class="glyph k-question" aria-hidden="true">?</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Question, Severity not recorded, 8m in queue, Pick migration strategy">Pick migration strategy</a><span class="age">8m</span></span>
-<span class="l2"><b class="reason">Question</b> <span class="gap">Which migration strategy? 3 options</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-not"><span aria-hidden="true">?</span> Severity not recorded</span><span class="repo">ssq / feat/ent-split</span></span></span></div></li><li><div class="row">
-<span class="glyph k-question" aria-hidden="true">?</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Question, Severity not recorded, 7m in queue, Name the new package">Name the new package</a><span class="age">7m</span></span>
-<span class="l2"><b class="reason">Question</b> <span class="gap">Package name? 2 options</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-not"><span aria-hidden="true">?</span> Severity not recorded</span><span class="repo">dotfiles / main</span></span></span></div></li><li><div class="row">
-<span class="glyph k-plan" aria-hidden="true">P</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Plan review, Severity not recorded, 22m in queue, Plan: split session hub">Plan: split session hub</a><span class="age">22m</span></span>
-<span class="l2"><b class="reason">Plan review</b> Plan awaiting approval (approve_plan)</span>
-<span class="l3"><span class="sev sev-not"><span aria-hidden="true">?</span> Severity not recorded</span><span class="repo">backlog item BL-412</span></span></span></div></li><li><div class="row">
-<span class="glyph k-owner" aria-hidden="true">O</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Owner action, Severity not recorded, 19m in queue, Owner action: license header">Owner action: license header</a><span class="age">19m</span></span>
-<span class="l2"><b class="reason">Owner action</b> Waiting for your decision (guidance request)</span>
-<span class="l3"><span class="sev sev-not"><span aria-hidden="true">?</span> Severity not recorded</span><span class="repo">backlog item BL-398</span></span></span></div></li><li><div class="row">
-<span class="glyph k-stuck" aria-hidden="true">!</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Stuck, Medium, 31m in queue, Refactor streamhub">Refactor streamhub</a><span class="age">31m</span></span>
-<span class="l2"><b class="reason">Stuck</b> No activity for 31m0s - session may be stuck or waiting</span>
-<span class="l3"><span class="sev sev-medium"><span aria-hidden="true">■</span> Medium</span><span class="repo">ssq / refactor/hub</span></span></span></div></li><li><div class="row">
-<span class="glyph k-stuck" aria-hidden="true">!</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Stuck, Low, 18m in queue, Fix flaky e2e">Fix flaky e2e</a><span class="age">18m</span></span>
-<span class="l2"><b class="reason">Stuck</b> No activity for 18m0s - session may be stuck or waiting</span>
-<span class="l3"><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / fix/e2e-flake</span></span></span></div></li><li><div class="row">
-<span class="glyph k-error" aria-hidden="true">E</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Error, High, 5m in queue, Bazel cutover step S3">Bazel cutover step S3</a><span class="age">5m</span></span>
-<span class="l2"><b class="reason">Error</b> <span class="gap">Error state detected</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-high"><span aria-hidden="true">▲</span> High</span><span class="repo">ssq / chore/bazel-s3</span></span></span></div></li><li><div class="row">
-<span class="glyph k-idle" aria-hidden="true">I</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Idle, Low, 4m in queue, Docs coverage sweep">Docs coverage sweep</a><span class="age">4m</span></span>
-<span class="l2"><b class="reason">Idle</b> <span class="gap">Session idle - ready for next task</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / docs/coverage</span></span></span></div></li><li><div class="row">
-<span class="glyph k-idle" aria-hidden="true">I</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Idle, Low, 3m in queue, Mobile input audit">Mobile input audit</a><span class="age">3m</span></span>
-<span class="l2"><b class="reason">Idle</b> <span class="gap">Session idle - ready for next task</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / fix/mobile-input</span></span></span></div></li><li><div class="row">
-<span class="glyph k-done" aria-hidden="true">D</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Complete, Low, 3m in queue, Ship PR #2091">Ship PR #2091</a><span class="age">3m</span></span>
-<span class="l2"><b class="reason">Complete</b> <span class="gap">Task completed; PR #2091 open, diverged from main</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / fix/ghostty-links</span></span></span></div></li><li><div class="row">
-<span class="glyph k-done" aria-hidden="true">D</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Complete, Low, 2m in queue, Rename flagsvc helper">Rename flagsvc helper</a><span class="age">2m</span></span>
-<span class="l2"><b class="reason">Complete</b> <span class="gap">Task completed successfully</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / refactor/flagsvc</span></span></span></div></li><li><div class="row">
-<span class="glyph k-approval" aria-hidden="true">A</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Approval, Severity not recorded, 3m in queue, Run go test ./session/...">Run go test ./session/...</a><span class="age">3m</span></span>
-<span class="l2"><b class="reason">Approval</b> Bash: go test ./session/... -count=1</span>
-<span class="l3"><span class="sev sev-not"><span aria-hidden="true">?</span> Severity not recorded</span><span class="repo">ssq / test/session</span></span></span></div></li><li><div class="row">
-<span class="glyph k-question" aria-hidden="true">?</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Question, Severity not recorded, 2m in queue, Which port block?">Which port block?</a><span class="age">2m</span></span>
-<span class="l2"><b class="reason">Question</b> <span class="gap">Port block? 2 options</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-not"><span aria-hidden="true">?</span> Severity not recorded</span><span class="repo">ssq / chore/ports</span></span></span></div></li><li><div class="row">
-<span class="glyph k-idle" aria-hidden="true">I</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Idle, Low, 2m in queue, Review PR comments">Review PR comments</a><span class="age">2m</span></span>
-<span class="l2"><b class="reason">Idle</b> <span class="gap">Session idle - ready for next task</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / fix/pr-comments</span></span></span></div></li><li><div class="row">
-<span class="glyph k-commit" aria-hidden="true">C</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Uncommitted, Low, 1m in queue, Update dashboards">Update dashboards</a><span class="age">1m</span></span>
-<span class="l2"><b class="reason">Uncommitted</b> <span class="gap">Uncommitted changes ready to commit</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / chore/dash</span></span></span></div></li><li><div class="row">
-<span class="glyph k-done" aria-hidden="true">D</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Complete, Low, 1m in queue, Backfill registry">Backfill registry</a><span class="age">1m</span></span>
-<span class="l2"><b class="reason">Complete</b> <span class="gap">Task completed successfully</span> <span class="needs">needs AskSnippet (Story 4.2)</span></span>
-<span class="l3"><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / chore/registry</span></span></span></div></li><li><div class="row">
-<span class="glyph k-stuck" aria-hidden="true">!</span>
-<span class="body"><span class="l1"><a class="title" href="#detail"  aria-label="Stuck, Medium, 45m in queue, Waiting on CI helper">Waiting on CI helper</a><span class="age">45m</span></span>
-<span class="l2"><b class="reason">Stuck</b> No activity for 45m0s - session may be stuck or waiting</span>
-<span class="l3"><span class="sev sev-medium"><span aria-hidden="true">■</span> Medium</span><span class="repo">ssq / ci/helper</span></span></span></div></li></ul></div><div class="tray" role="toolbar" aria-label="Actions for the selected item"><button class="btn nav" aria-label="Previous item">&lsaquo;</button><button class="btn deny">Deny</button><span class="gapx"></span><button class="btn pri">Approve</button><button class="btn">Skip</button><button class="btn nav" aria-label="Next item">&rsaquo;</button></div><nav class="bnav" aria-label="Primary"><a>Sessions</a><a class="on" aria-current="page">Review 14</a><a>Backlog</a><a>Rules</a><a>More</a></nav></div><div class="note"><h1>R1 V2 mobile 390x844</h1><p>V2: strip only (52px); lanes collapse into the "All 14" lane picker inside the strip (opens a sheet, not drawn). Primary actions live in a bottom tray (64px) directly above BottomNav for the selected row; Deny and Approve separated by a 12px gap, prev/next at the edges.</p><p class="ok" id="measured">(measured at load)</p>
-<div class="annot"><table><tr><th>Item</th><th>px</th></tr><tr><td>QueueStrip</td><td>52</td></tr><tr><td>Bottom tray</td><td>64 (above BottomNav 72)</td></tr><tr><td>Row min height</td><td>64 (whole row one target)</td></tr><tr><td>Buttons / chips / icon buttons</td><td>&ge; 44</td></tr></table>
-<p>Fields: title, repo/branch, age (time in queue), reason label, severity text + icon (never colour only; unknown shows "Severity not recorded"). Dashed amber tags mark ask lines that do not exist in data today: <b>needs AskSnippet (Story 4.2)</b>. Placeholder ask text shown is the current `context` pattern label.</p>
-<p>Data source note: list is the 14 needs-you items plus 6 informational shown in one ordered sequence (20 rows); plan-review and owner-action rows are in the same list and their expanded action reads "Open in backlog" (not drawn expanded) because they cannot act in place yet.</p></div></div><script>(function(){var s=document.getElementById('strip'),l=document.querySelector('.lanes'),f=document.querySelector('.row'),a=document.querySelector('.phone .app');if(!s||!f)return;var top=(l?l.getBoundingClientRect().bottom:s.getBoundingClientRect().bottom)-a.getBoundingClientRect().top;var r=f.getBoundingClientRect(),ar=document.querySelector('.cur .acts .pri,.tray .pri'),ab=ar?ar.getBoundingClientRect().bottom:0;var rows=[].filter.call(document.querySelectorAll('.list .row'),function(x){var b=x.getBoundingClientRect();return b.bottom<=document.querySelector('.list').getBoundingClientRect().bottom+1}).length;var o=document.getElementById('measured');if(o)o.textContent='top chrome '+Math.round(top)+'px ('+(top/844*100).toFixed(1)+'% of 844, budget 211); first row top '+Math.round(r.top-a.getBoundingClientRect().top)+'px; primary action bottom '+Math.round(ab)+'px; fully visible rows '+rows;})()</script></div></body></html>
+@media (prefers-reduced-motion:no-preference){.row{transition:background .15s}.snack.on{animation:up .18s ease-out}.sheet{animation:up .2s ease-out}@keyframes up{from{transform:translateY(12px);opacity:0}}.detail{transition:width .18s}}
+</style></head><body><div class="stage"><div class="phone" id="phone"><div class="app"><header class="strip" id="strip"><h1>Review</h1><span class="cnt"><b>14</b><span class="nu"> need you</span></span><span class="old" id="slot" role="status" aria-label="Oldest item 31 minutes"><span class="short">31m old</span><span class="long">need you &middot; oldest 31m</span></span><button class="ib pick" id="pick" aria-haspopup="dialog" aria-label="Lane: All, 20 items. Change lane">All 20 &#9662;</button><button class="ib" aria-label="Filter, 2 active"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 2h14L9.5 8.5V14l-3-1.5V8.5z"/></svg><span class="lbl">Filter</span> <span class="badge">2</span></button><button class="ib" aria-label="More actions">&#8943;</button></header><ul class="list" aria-label="Review queue, 20 items: 14 need you, 6 informational" style="padding-bottom:36px"><li><div class="row cur" data-kind="approval" data-sev="high"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="0" aria-current="true" aria-label="Approval, High, 14m in queue, Rework queue strip">Rework queue strip</a><span class="age">14m</span></div><div class="l2"><span class="kind k-approval">Approval</span><span class="sev sev-high"><span aria-hidden="true">▲</span> High</span><span class="repo">ssq / feat/queue-strip</span></div><div class="l3">Bash: git push --force-with-lease origin feat/queue-strip</div></div></div></li><li><div class="row" data-kind="approval" data-sev="medium"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Approval, Medium, 11m in queue, Add review_queue flags">Add review_queue flags</a><span class="age">11m</span></div><div class="l2"><span class="kind k-approval">Approval</span><span class="sev sev-medium"><span aria-hidden="true">■</span> Medium</span><span class="repo">ssq / feat/flags</span></div><div class="l3">Edit: server/services/flagsvc/feature_flag_specs.go</div></div></div></li><li><div class="row" data-kind="approval" data-sev="critical"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Approval, Critical, 9m in queue, Clean build cache">Clean build cache</a><span class="age">9m</span></div><div class="l2"><span class="kind k-approval">Approval</span><span class="sev sev-critical"><span aria-hidden="true">▲▲</span> Critical</span><span class="repo">ssq / chore/cache</span></div><div class="l3">Bash: rm -rf node_modules/.cache web-app/dist</div></div></div></li><li><div class="row" data-kind="question" data-sev=""><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Question, 8m in queue, Pick migration strategy">Pick migration strategy</a><span class="age">8m</span></div><div class="l2"><span class="kind k-question">Question</span><span class="repo">ssq / feat/ent-split</span></div><div class="l3"><span class="gap">Which migration strategy? 3 options</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="question" data-sev=""><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Question, 7m in queue, Name the new package">Name the new package</a><span class="age">7m</span></div><div class="l2"><span class="kind k-question">Question</span><span class="repo">dotfiles / main</span></div><div class="l3"><span class="gap">Package name? 2 options</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="plan" data-sev=""><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Plan review, 22m in queue, Plan: split session hub">Plan: split session hub</a><span class="age">22m</span></div><div class="l2"><span class="kind k-plan">Plan review</span><span class="repo">backlog item BL-412</span></div><div class="l3">Plan awaiting approval (approve_plan)</div></div></div></li><li><div class="row" data-kind="owner" data-sev=""><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Owner action, 19m in queue, Owner action: license header">Owner action: license header</a><span class="age">19m</span></div><div class="l2"><span class="kind k-owner">Owner action</span><span class="repo">backlog item BL-398</span></div><div class="l3">Waiting for your decision (guidance request)</div></div></div></li><li><div class="row" data-kind="stuck" data-sev="medium"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Stuck, Medium, 31m in queue, Refactor streamhub">Refactor streamhub</a><span class="age">31m</span></div><div class="l2"><span class="kind k-stuck">Stuck</span><span class="sev sev-medium"><span aria-hidden="true">■</span> Medium</span><span class="repo">ssq / refactor/hub</span></div><div class="l3">No activity for 31m0s - session may be stuck or waiting</div></div></div></li><li><div class="row" data-kind="stuck" data-sev="low"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Stuck, Low, 18m in queue, Fix flaky e2e">Fix flaky e2e</a><span class="age">18m</span></div><div class="l2"><span class="kind k-stuck">Stuck</span><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / fix/e2e-flake</span></div><div class="l3">No activity for 18m0s - session may be stuck or waiting</div></div></div></li><li><div class="row" data-kind="error" data-sev="high"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Error, High, 5m in queue, Bazel cutover step S3">Bazel cutover step S3</a><span class="age">5m</span></div><div class="l2"><span class="kind k-error">Error</span><span class="sev sev-high"><span aria-hidden="true">▲</span> High</span><span class="repo">ssq / chore/bazel-s3</span></div><div class="l3"><span class="gap">Error state detected</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="idle" data-sev="low"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Idle, Low, 4m in queue, Docs coverage sweep">Docs coverage sweep</a><span class="age">4m</span></div><div class="l2"><span class="kind k-idle">Idle</span><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / docs/coverage</span></div><div class="l3"><span class="gap">Session idle - ready for next task</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="idle" data-sev="low"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Idle, Low, 3m in queue, Mobile input audit">Mobile input audit</a><span class="age">3m</span></div><div class="l2"><span class="kind k-idle">Idle</span><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / fix/mobile-input</span></div><div class="l3"><span class="gap">Session idle - ready for next task</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="done" data-sev="low"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Complete, Low, 3m in queue, Ship PR #2091">Ship PR #2091</a><span class="age">3m</span></div><div class="l2"><span class="kind k-done">Complete</span><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / fix/ghostty-links</span></div><div class="l3"><span class="gap">Task completed; PR #2091 open, diverged from main</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="done" data-sev="low"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Complete, Low, 2m in queue, Rename flagsvc helper">Rename flagsvc helper</a><span class="age">2m</span></div><div class="l2"><span class="kind k-done">Complete</span><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / refactor/flagsvc</span></div><div class="l3"><span class="gap">Task completed successfully</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="approval" data-sev=""><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Approval, 3m in queue, Run go test ./session/...">Run go test ./session/...</a><span class="age">3m</span></div><div class="l2"><span class="kind k-approval">Approval</span><span class="repo">ssq / test/session</span></div><div class="l3">Bash: go test ./session/... -count=1</div></div></div></li><li><div class="row" data-kind="question" data-sev=""><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Question, 2m in queue, Which port block?">Which port block?</a><span class="age">2m</span></div><div class="l2"><span class="kind k-question">Question</span><span class="repo">ssq / chore/ports</span></div><div class="l3"><span class="gap">Port block? 2 options</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="idle" data-sev="low"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Idle, Low, 2m in queue, Review PR comments">Review PR comments</a><span class="age">2m</span></div><div class="l2"><span class="kind k-idle">Idle</span><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / fix/pr-comments</span></div><div class="l3"><span class="gap">Session idle - ready for next task</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="commit" data-sev="low"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Uncommitted, Low, 1m in queue, Update dashboards">Update dashboards</a><span class="age">1m</span></div><div class="l2"><span class="kind k-commit">Uncommitted</span><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / chore/dash</span></div><div class="l3"><span class="gap">Uncommitted changes ready to commit</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="done" data-sev="low"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Complete, Low, 1m in queue, Backfill registry">Backfill registry</a><span class="age">1m</span></div><div class="l2"><span class="kind k-done">Complete</span><span class="sev sev-low"><span aria-hidden="true">●</span> Low</span><span class="repo">ssq / chore/registry</span></div><div class="l3"><span class="gap">Task completed successfully</span> <span class="needs">needs AskSnippet (Story 4.2)</span></div></div></div></li><li><div class="row" data-kind="stuck" data-sev="medium"><div class="body"><div class="l1"><a class="title" href="#detail" tabindex="-1" aria-label="Stuck, Medium, 45m in queue, Waiting on CI helper">Waiting on CI helper</a><span class="age">45m</span></div><div class="l2"><span class="kind k-stuck">Stuck</span><span class="sev sev-medium"><span aria-hidden="true">■</span> Medium</span><span class="repo">ssq / ci/helper</span></div><div class="l3">No activity for 45m0s - session may be stuck or waiting</div></div></div></li></ul></div><div class="tray" role="toolbar" aria-label="Actions for Rework queue strip" data-acts="tray" data-nav="1"><span class="tgt" id="tgt">Acting on: Rework queue strip<span class="n"> &middot; 1 of 20</span></span><span class="bx"></span></div><div class="snack" id="snack" role="status"><span id="snackmsg"></span><button id="undo">Undo</button></div><nav class="bnav" aria-label="Primary"><a href="#" >Sessions</a><a class="on" aria-current="page" href="#">Review 14</a><a href="#">Backlog</a><a href="#">Rules</a><a href="#">More</a></nav><div class="scrim" id="scrim"><div class="sheet" role="dialog" aria-label="Choose lane"><h2>Lane</h2><button aria-pressed="true"><span>All</span><b>20</b></button><button aria-pressed="false"><span>Approve</span><b>4</b></button><button aria-pressed="false"><span>Question</span><b>3</b></button><button aria-pressed="false"><span>Plan</span><b>2</b></button><button aria-pressed="false"><span>Stuck</span><b>4</b></button><button aria-pressed="false"><span>Other</span><b>7</b></button><button><span>Working (read-only)</span><b>4</b></button></div></div></div><div class="note"><h1>R1 V2 mobile 390x844 (round 2)</h1><p>V2: strip only (52px). Lanes collapse into the outlined "All 20 &#9662;" picker (opens the lane sheet; <code>?lanes=1</code>). Actions live in a 56px reason-aware tray above a 64px BottomNav. A target chip floating above the tray names what it acts on ("Acting on: ...") without growing the tray; the selected row has a 6px bar plus 2px ring and underlined title.</p><p><b>Bottom chrome:</b> tray 56 + BottomNav 64 = 120px (was 136). With <code>?sel=none</code> the tray is removed and only the 64px BottomNav remains; trade-off: one extra tap (select a row) before acting, in exchange for 56px more list when browsing. Prev/next chevrons hide at &le;360px (rows are tappable and Skip/Approve auto-advance).</p><p>Row: one kind label (word, bordered per kind; the old letter badge is gone), severity only when recorded, repo/branch truncates first. <b>14 need you</b> = Approve 4 + Question 3 + Plan/owner 2 + Stuck/error 4 + uncommitted 1; the other 6 (Idle, Complete) are informational, so lane All = 20.</p><p><b>Keyboard (R2):</b> roving tabindex: only the selected row link is a Tab stop, so one Tab from the list reaches the action toolbar. j/k or arrows move the selection, Enter opens detail, a/d approve/deny an Approval row (Critical asks for a second "Confirm" tap), Esc closes sheet or snackbar. Try <code>?sel=4</code> (Question), <code>?sel=6</code> (Plan), <code>?sel=8</code> (Stuck), <code>?sel=10</code> (Error), <code>?sel=11</code> (Idle), <code>?sel=13</code> (Complete), <code>?sel=3</code> (Critical), <code>?sel=none</code>, <code>?state=offline|stale|new</code>, <code>?snack=1</code>, <code>?lanes=1</code>.</p><p><b>Motion spec (R2):</b> row selection 150 ms background fade; snackbar and lane sheet rise 12 px over 180-200 ms; desktop pane width 180 ms; auto-advance after Approve/Deny/Skip moves selection with no scroll animation. <code>prefers-reduced-motion</code> removes every animation and transition (state changes are instant).</p><p class="ok" id="measured">(measured at load)</p><p>Dashed amber tags mark ask lines not in data today: <b>needs AskSnippet (Story 4.2)</b>. Plan and owner rows act via "Open" (in backlog).</p></div></div><script>
+(function(){
+var Q=new URLSearchParams(location.search),$=function(s,c){return(c||document).querySelector(s)},$$=function(s,c){return[].slice.call((c||document).querySelectorAll(s))};
+var rows=$$('.list .row'),cur=0,ph=$('.phone'),sn=$('#snack'),tm;
+var ACTS={approval:[['Deny','deny','deny'],['Approve','pri','approve'],['Skip','','skip']],question:[['Skip','','skip'],['Answer','pri','answer']],plan:[['Skip','','skip'],['Open','pri','open','Open in backlog']],owner:[['Skip','','skip'],['Open','pri','open','Open in backlog']],stuck:[['Skip','','skip'],['Nudge','pri','nudge']],error:[['Skip','','skip'],['Open','pri','open','Open session']],idle:[['Dismiss','','skip'],['Open','pri','open','Open session']],done:[['Dismiss','','skip'],['Commit','pri','commit','Commit or open PR']],commit:[['Dismiss','','skip'],['Commit','pri','commit']]};
+var S=window.SSQ_STATIC||{title:'Rework queue strip',kind:'approval',sev:'high'};
+if(window.SSQ_STATIC)rows=[];
+function info(){if(rows.length){var r=rows[cur];return{title:$('.title',r).textContent,kind:r.dataset.kind,sev:r.dataset.sev,n:cur+1}}return{title:S.title,kind:S.kind,sev:S.sev,n:1}}
+function render(){
+ var i=info();
+ var ns=ph&&ph.classList.contains('nosel');rows.forEach(function(x,j){x.classList.toggle('cur',j==cur&&!ns);var a=$('.title',x);a.tabIndex=j==cur?0:-1;if(j==cur)a.setAttribute('aria-current','true');else a.removeAttribute('aria-current')});
+ $$('[data-acts]').forEach(function(box){
+  var bx=$('.bx',box),h='';if(box.dataset.nav)h+='<button class="btn nav" aria-label="Previous item" data-nav="-1">&lsaquo;</button>';
+  (ACTS[i.kind]||ACTS.approval).forEach(function(a){h+='<button class="btn '+a[1]+'" data-act="'+a[2]+'" aria-label="'+(a[3]||a[0])+': '+i.title+'">'+a[0]+'</button>'});
+  if(box.dataset.nav)h+='<button class="btn nav" aria-label="Next item" data-nav="1">&rsaquo;</button>';
+  bx.innerHTML=h;box.setAttribute('aria-label','Actions for '+i.title);
+  var t=$('.tgt',box);if(t)t.innerHTML='Acting on: '+i.title+'<span class="n"> \u00b7 '+i.n+' of 20</span>';
+ });
+ var h2=$('.detail h2');if(h2&&rows.length)h2.textContent=i.title;
+ var cl=$('.cols');
+}
+function snack(msg){if(!sn)return;$('#snackmsg').textContent=msg;sn.classList.add('on');clearTimeout(tm);if(!Q.get('snack'))tm=setTimeout(function(){sn.classList.remove('on')},6000)}
+function move(d){cur=Math.max(0,Math.min(rows.length-1,cur+d));render();rows[cur]&&$('.title',rows[cur]).focus()}
+document.addEventListener('click',function(e){
+ var b=e.target.closest('[data-act],[data-nav]');
+ if(b){if(b.dataset.nav){move(+b.dataset.nav);return}
+  var i=info(),a=b.dataset.act;
+  if(a==='approve'&&i.sev==='critical'&&!b.classList.contains('armed')){b.classList.add('armed');b.textContent='Confirm';b.setAttribute('aria-label','Confirm approve: '+i.title+' (Critical)');return}
+  var verb={approve:'Approved',deny:'Denied',skip:'Skipped',nudge:'Nudged',answer:'Answering',open:'Opened',commit:'Committing'}[a];
+  snack(verb+': '+i.title);if(a==='skip'||a==='approve'||a==='deny'){if(rows.length)move(1)}return}
+ if(e.target.id==='undo'){sn.classList.remove('on');return}
+ var row=e.target.closest('.row');
+ if(row&&rows.length){e.preventDefault();cur=rows.indexOf(row);render()}
+ var pk=e.target.closest('#pick');if(pk)$('#scrim').classList.add('on');
+ else if(e.target.id==='scrim'||e.target.closest('.sheet button'))$('#scrim')&&$('#scrim').classList.remove('on');
+ if(e.target.closest('[data-close]')){e.preventDefault();$('.cols').classList.toggle('closed')}
+});
+document.addEventListener('keydown',function(e){
+ if(e.target.closest&&e.target.closest('input,textarea'))return;
+ if(e.key==='Escape'){$('#scrim')&&$('#scrim').classList.remove('on');sn&&sn.classList.remove('on')}
+ if(!rows.length)return;
+ if(e.key==='j'||e.key==='ArrowDown'){e.preventDefault();move(1)}
+ if(e.key==='k'||e.key==='ArrowUp'){e.preventDefault();move(-1)}
+ if(e.key==='Enter'&&e.target.classList.contains('title')&&$('.modal')){location.hash='detail'}
+ var i=info();if(e.key==='a'&&i.kind==='approval'){var p=$('[data-act=approve]');p&&p.click()}
+ if(e.key==='d'&&i.kind==='approval'){var d=$('[data-act=deny]');d&&d.click()}
+});
+var sel=Q.get('sel');if(sel==='none'&&ph)ph.classList.add('nosel');else if(sel&&rows[+sel-1])cur=+sel-1;
+var st=Q.get('state'),slot=$('#slot');
+if(st&&slot){var m={offline:'Offline',stale:'Stale 2m',new:'3 new \u25b4'}[st];if(m){slot.classList.add('st');slot.innerHTML=m;$('#strip').classList.add('st-on')}}
+if(Q.get('snack'))snack('Approved: Rework queue strip');
+if(Q.get('lanes')&&$('#scrim'))$('#scrim').classList.add('on');
+render();
+if(rows.length){var L=$('.list');var c=rows[cur];if(cur>2)L.scrollTop=c.offsetTop-L.offsetTop-80}
+var s=$('#strip'),a=$('.app'),o=$('#measured');
+if(o&&s){var tp=s.getBoundingClientRect().bottom-a.getBoundingClientRect().top;var ap=$('.tray .pri');o.textContent='top chrome '+Math.round(tp)+'px ('+(tp/844*100).toFixed(1)+'% of 844, budget 211); bottom chrome '+(ph.classList.contains('nosel')?'64':'120')+'px; primary action bottom '+(ap?Math.round(ap.getBoundingClientRect().bottom-ph.getBoundingClientRect().top):0)+'px'}
+})();
+</script></body></html>
