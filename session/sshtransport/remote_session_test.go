@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,7 +104,10 @@ func TestEnsureRemoteSession_RetryAfterConnectionDrop_DoesNotDuplicate(t *testin
 	cfg := newTestClientConfig(t, srv.HostKey)
 	pool := NewSSHClientPool()
 	target := SSHTarget{Name: "ensure-remote-retry", Addr: srv.Addr}
-	runner := newTestSSHRunner(t, target.Name, target.Addr, cfg, WithSSHClientPool(pool))
+	runner := &newSessionSignalRunner{
+		CommandRunner: newTestSSHRunner(t, target.Name, target.Addr, cfg, WithSSHClientPool(pool)),
+		newSessionRan: make(chan struct{}),
+	}
 
 	sess, socket := newRemoteTestTmuxSession(t, "ensure-remote-retry-session", runner)
 	workDir := t.TempDir()
@@ -121,28 +125,21 @@ func TestEnsureRemoteSession_RetryAfterConnectionDrop_DoesNotDuplicate(t *testin
 	go func() {
 		firstErrCh <- sess.EnsureRemoteSession(ctx, workDir)
 	}()
-	// 20s, not 5s: this spins up a real sshd plus a real tmux subprocess, and
-	// under -race with the full session/tmux package running concurrently
-	// (as in `go test ./session/tmux/... -race`) that setup can take longer
-	// than 5s purely from scheduler/CPU contention, not from any bug --
-	// confirmed by this test passing 3/3 in isolation (`-run` this test
-	// alone) while intermittently missing a 5s deadline under full-package
-	// -race load.
-	deadline := time.Now().Add(20 * time.Second)
-	sessionTick := time.NewTicker(2 * time.Millisecond)
-	defer sessionTick.Stop()
-	for remoteSessionCount(t, socket, sess.GetSanitizedName()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for the first EnsureRemoteSession attempt to create the remote session")
-		}
-		<-sessionTick.C
+	// Wait on the runner's signal, not on polling tmux from the test: each poll forks a tmux
+	// process from this race-instrumented binary, which starves the dial it is waiting for.
+	select {
+	case <-runner.newSessionRan:
+	case err := <-firstErrCh:
+		t.Fatalf("first EnsureRemoteSession attempt returned (err = %v) before its new-session ran", err)
 	}
 	if client, ok := pool.Peek(target.Name); ok {
 		if err := client.Close(); err != nil {
 			t.Logf("closing pooled ssh client: %v", err)
 		}
 	}
-	<-firstErrCh // don't care whether this attempt reported success or failure -- the point is the remote session already exists despite it
+	{
+		<-firstErrCh // don't care whether this attempt reported success or failure -- the point is the remote session already exists despite it
+	}
 
 	// Retry: the pool redials (Peek found nothing, or a dead entry gets
 	// evicted by its Client.Wait() watcher shortly after Close()), then
@@ -200,6 +197,22 @@ func TestNewSessionA_AgainstExistingSession_FailsOverNonPTYChannel(t *testing.T)
 		t.Fatalf("new-session -A against an already-existing session succeeded over a non-PTY channel (out: %s) -- expected it to fail with something like \"open terminal failed: not a terminal\"; if SSHRunner now requests a PTY, EnsureRemoteSession's doc comment and recovery logic need updating alongside this test", out)
 	}
 	t.Logf("new-session -A against existing session failed as expected: %v (output: %s)", err, out)
+}
+
+// newSessionSignalRunner closes newSessionRan once a new-session command has returned, so a test
+// can sever the connection at exactly that point without polling the remote tmux server.
+type newSessionSignalRunner struct {
+	tmux.CommandRunner
+	newSessionRan chan struct{}
+	once          sync.Once
+}
+
+func (r *newSessionSignalRunner) Run(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	out, err := r.CommandRunner.Run(ctx, dir, name, args...)
+	if slices.Contains(args, "new-session") {
+		r.once.Do(func() { close(r.newSessionRan) })
+	}
+	return out, err
 }
 
 // concurrentCreatorRunner creates the session out-of-band right after the first

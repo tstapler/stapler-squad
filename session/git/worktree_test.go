@@ -4,10 +4,18 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestUniqueWorktreeSuffix_should_Differ_When_TheClockRepeats(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+
+	assert.NotEqual(t, uniqueWorktreeSuffix(now), uniqueWorktreeSuffix(now))
+}
 
 // TestPreviewWorktreePath_ReturnsPrefixWithoutRandomSuffix verifies the preview matches
 // the deterministic prefix NewGitWorktreeWithBranchAndExecutor computes, without the

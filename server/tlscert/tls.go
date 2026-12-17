@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -154,19 +155,65 @@ func (s *NetworkCertStore) Load() map[string]*NetworkCert {
 // without restarting the listener.
 func GetCertificateByLocalAddr(store *NetworkCertStore) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	return func(chi *tls.ClientHelloInfo) (*tls.Certificate, error) {
-		certs := store.Load()
+		host := ""
 		if chi.Conn != nil {
-			if host, _, err := net.SplitHostPort(chi.Conn.LocalAddr().String()); err == nil {
-				if nc, ok := certs[host]; ok {
-					return &nc.Cert, nil
-				}
-			}
+			host = localHost(chi.Conn.LocalAddr())
 		}
-		for _, nc := range certs {
-			return &nc.Cert, nil
+		nc, ok := selectNetworkCert(store.Load(), host)
+		if !ok {
+			return nil, fmt.Errorf("no TLS certificate available")
 		}
-		return nil, fmt.Errorf("no TLS certificate available")
+		return &nc.Cert, nil
 	}
+}
+
+// LeafPinForRequest returns the SPKI pin of the leaf GetCertificateByLocalAddr serves on the
+// connection that carried r, so a pin reported over a connection is the one that connection saw
+// (a loopback tunnel is served the loopback leaf, not the primary LAN leaf). "" when unknown.
+func LeafPinForRequest(store *NetworkCertStore) func(*http.Request) string {
+	return func(r *http.Request) string {
+		host := ""
+		if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			host = localHost(addr)
+		}
+		nc, ok := selectNetworkCert(store.Load(), host)
+		if !ok {
+			return ""
+		}
+		pin, err := LeafSPKIPin(nc.Cert)
+		if err != nil {
+			return ""
+		}
+		return pin
+	}
+}
+
+func localHost(addr net.Addr) string {
+	if addr == nil {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return ""
+	}
+	return host
+}
+
+// selectNetworkCert picks the cert for the local host a connection was accepted on, falling back
+// to the lexically first network so the choice is stable across calls.
+func selectNetworkCert(certs map[string]*NetworkCert, host string) (*NetworkCert, bool) {
+	if nc, ok := certs[host]; ok {
+		return nc, true
+	}
+	if len(certs) == 0 {
+		return nil, false
+	}
+	keys := make([]string, 0, len(certs))
+	for k := range certs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return certs[keys[0]], true
 }
 
 // ensureCA loads the CA from disk if it exists and is not nearing expiry.

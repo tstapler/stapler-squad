@@ -6,37 +6,22 @@
  * SelectionManager stays the single owner of selection state.
  */
 import type { Terminal as GhosttyWebTerminal } from "ghostty-web";
+import { ghosttyLinkSurface } from "./ghosttyLinkSurface";
+import type { TerminalLinkSurface } from "./terminalLinkSurface";
 
 export const LONG_PRESS_MS = 450;
 export const TOUCH_SLOP_PX = 10;
 const CONTEXT_MENU_SUPPRESS_MS = 800;
 
-interface GhosttyInternals {
-  getScrollbackLength(): number;
-  getViewportY(): number;
-  linkDetector?: { getLinkAt(col: number, row: number): Promise<{ text: string } | undefined> };
-  renderer?: { charWidth: number; charHeight: number };
-}
-
-/** The URI under a viewport point, using ghostty's own link providers (OSC 8 and URL regex). Same row math as its click handler. */
-export async function linkUriAt(term: GhosttyWebTerminal, clientX: number, clientY: number): Promise<string | undefined> {
-  const t = term as unknown as GhosttyInternals;
-  const canvas = term.element?.querySelector("canvas");
-  if (!canvas || !t.renderer || !t.linkDetector) return undefined;
-  const rect = canvas.getBoundingClientRect();
-  const col = Math.floor((clientX - rect.left) / t.renderer.charWidth);
-  const viewRow = Math.floor((clientY - rect.top) / t.renderer.charHeight);
-  const scrollback = t.getScrollbackLength();
-  const top = Math.max(0, Math.floor(t.getViewportY()));
-  const row = top > 0 ? (viewRow < top ? scrollback - top + viewRow : scrollback + (viewRow - top)) : scrollback + viewRow;
-  return (await t.linkDetector.getLinkAt(col, row))?.text;
-}
-
 export interface GhosttyTouchOptions {
   onLink: (uri: string, x: number, y: number) => void;
+  /** Resolves the link under a tap; defaults to the ghostty adapter. Tests and other renderers inject their own. */
+  links?: TerminalLinkSurface;
+  /** Called when a new touch begins, so the caller can dismiss a link menu (ghostty swallows touchend, so no mouse event does). */
+  onGestureStart?: () => void;
 }
 
-export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink }: GhosttyTouchOptions): () => void {
+export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink, links = ghosttyLinkSurface(term), onGestureStart }: GhosttyTouchOptions): () => void {
   const el = term.element;
   if (!el) return () => {};
 
@@ -46,6 +31,10 @@ export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink }: Ghostty
   let selecting = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let suppressContextMenuUntil = 0;
+  let disposed = false;
+  let last = { x: 0, y: 0 };
+  // Bumped by every gesture start; a link lookup that outlives its gesture (a new touch began, or we were disposed) is dropped.
+  let gesture = 0;
 
   const canvas = () => el.querySelector("canvas");
   const mouse = (type: string, x: number, y: number) =>
@@ -58,11 +47,27 @@ export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink }: Ghostty
     selecting = false;
   };
 
-  const onTouchStart = (e: TouchEvent) => {
+  // Ends a drag selection ghostty is still waiting to see finish: without the mouseup its SelectionManager keeps
+  // isSelecting set and never emits the selection change that shows the Copy popover.
+  const cancelSelection = () => {
+    if (!selecting) return;
+    selecting = false;
+    replay("mouseup", last.x, last.y, document);
+  };
+  const abort = () => {
+    cancelSelection();
     reset();
+  };
+
+  const onTouchStart = (e: TouchEvent) => {
+    cancelSelection();
+    reset();
+    gesture++;
+    onGestureStart?.();
     if (e.touches.length !== 1 || e.target !== canvas()) return;
     const { clientX: x, clientY: y } = e.touches[0];
     start = { x, y, at: Date.now() };
+    last = { x, y };
     lastY = y;
     timer = setTimeout(() => {
       selecting = true;
@@ -73,8 +78,10 @@ export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink }: Ghostty
   };
 
   const onTouchMove = (e: TouchEvent) => {
-    if (!start) return;
-    const { clientX: x, clientY: y } = e.touches[0];
+    const point = e.touches[0];
+    if (!start || !point) return;
+    const { clientX: x, clientY: y } = point;
+    last = { x, y };
     if (Math.hypot(x - start.x, y - start.y) > TOUCH_SLOP_PX) {
       moved = true;
       if (!selecting) clearTimeout(timer);
@@ -105,7 +112,10 @@ export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink }: Ghostty
     }
     if (cancelled || wasMoved) return;
     if (term.hasSelection()) term.clearSelection();
-    void linkUriAt(term, s.x, s.y).then((uri) => uri && onLink(uri, s.x, s.y));
+    const mine = gesture;
+    void links.linkAt(s.x, s.y).then((uri) => {
+      if (uri && !disposed && mine === gesture) onLink(uri, s.x, s.y);
+    });
   };
   const onTouchEnd = (e: TouchEvent) => finish(e, false);
   const onTouchCancel = (e: TouchEvent) => finish(e, true);
@@ -117,13 +127,21 @@ export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink }: Ghostty
     e.stopImmediatePropagation();
   };
 
+  // A hidden pane or backgrounded tab may never deliver touchend/touchcancel.
+  const onHidden = () => document.hidden && abort();
+  document.addEventListener("visibilitychange", onHidden);
+  window.addEventListener("blur", abort);
+
   el.addEventListener("touchstart", onTouchStart, { passive: true });
   el.addEventListener("touchmove", onTouchMove, { passive: false });
   el.addEventListener("touchend", onTouchEnd);
   el.addEventListener("touchcancel", onTouchCancel);
   el.addEventListener("contextmenu", onContextMenu, true);
   return () => {
-    reset();
+    disposed = true;
+    abort();
+    document.removeEventListener("visibilitychange", onHidden);
+    window.removeEventListener("blur", abort);
     el.removeEventListener("touchstart", onTouchStart);
     el.removeEventListener("touchmove", onTouchMove);
     el.removeEventListener("touchend", onTouchEnd);

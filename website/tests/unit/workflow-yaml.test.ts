@@ -404,7 +404,7 @@ test('deployWorkflow_should_PlanEveryRecordableId_When_ShardPlanRuns', () => {
 
 // docscoverage must never fall back to its merge-base default in CI: each event names its base
 // (Task 4.1.4a). github.event.before is the push base here; pull requests run it in the always-run
-// promo-guards job with HEAD^1 (see the guard-workflow tests below).
+// pr-guards job with HEAD^1 (see the guard-workflow tests below).
 test('buildWorkflow_should_PassExplicitBasePerEvent_When_DocsCoverageStepParsed', () => {
   const build = yaml.load(readFileSync(path.join(repoRoot, '.github/workflows/build.yml'), UTF8)) as Workflow;
   const steps = Object.values(build.jobs).flatMap((job) => job.steps ?? []);
@@ -412,8 +412,8 @@ test('buildWorkflow_should_PassExplicitBasePerEvent_When_DocsCoverageStepParsed'
   assert.ok(step, 'build.yml has a Docs coverage step');
   const run = String((step as Step & { run?: string }).run);
 
-  assert.equal(step.if, "${{ github.event_name != 'pull_request' }}", 'PRs run docs coverage in promo-guards, not build.yml');
-  assert.ok(!/pull_request\)/.test(run), 'no pull_request arm: that case lives in promo-guards');
+  assert.equal(step.if, "${{ github.event_name != 'pull_request' }}", 'PRs run docs coverage in pr-guards, not build.yml');
+  assert.ok(!/pull_request\)/.test(run), 'no pull_request arm: that case lives in pr-guards');
   assert.match(run, /push\)\s*BASE="\$EVENT_BEFORE"/);
   assert.match(run, /\*\)\s*BASE=none/);
   assert.match(run, /docscoverage -base "\$BASE"/);
@@ -441,8 +441,8 @@ test('workflows_should_ProduceAndConsumeDocsCoverageTrend_When_YamlParsed', () =
 // backlog-scaffolding-guard.yml: the always-run PR guard workflow (Tasks 1.1.4b0, 1.1.4b, 2.1.1b, 2.1.1c).
 
 const GUARD_WORKFLOW_PATH = path.join(repoRoot, '.github/workflows/backlog-scaffolding-guard.yml');
-// Task 1.1.4b0 hard gate chose a separate job (decision and numbers: spike-notes.md, ADR-003).
-const PROMO_GUARD_JOB_ID = 'promo-guards';
+// One job holds the diff guards, the promo guards and the Bazel guards (ci-cutover-plan.md S5).
+const PROMO_GUARD_JOB_ID = 'pr-guards';
 const loadGuard = (): Workflow => yaml.load(readFileSync(GUARD_WORKFLOW_PATH, UTF8)) as Workflow;
 const runOf = (step: Step): string => String((step as Step & { run?: string }).run ?? '');
 
@@ -452,29 +452,41 @@ test('guardWorkflow_should_HaveNoPathFilterAndNeverUsePullRequestTarget_When_Par
   assert.ok(pr, 'runs on pull_request');
   assert.ok(!('paths' in pr) && !('paths-ignore' in pr), 'a path filter would leave a docs-only PR with no result');
   assert.ok(!/^[^#\n]*pull_request_target/m.test(text), 'pull_request_target would run PR code with write-scoped secrets');
-  assert.deepEqual(pr.types, ['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled']);
+  assert.deepEqual(pr.types, ['opened', 'synchronize', 'reopened', 'edited', 'labeled', 'unlabeled']);
   assert.equal(loadGuard().on.pull_request_target, undefined);
 });
 
-test('guardWorkflow_should_GiveBothJobsReadOnlyPermissions_When_Parsed', () => {
+test('guardWorkflow_should_GiveTheJobReadOnlyPermissionsAndNoOtherJobs_When_Parsed', () => {
   const doc = loadGuard();
-  for (const id of ['guard', PROMO_GUARD_JOB_ID]) {
-    assert.deepEqual(doc.jobs[id]?.permissions, { contents: 'read', 'pull-requests': 'read', issues: 'read' }, `${id} permissions`);
-  }
+  assert.deepEqual(Object.keys(doc.jobs), [PROMO_GUARD_JOB_ID], 'pr-guards is the only job');
+  assert.deepEqual(doc.jobs[PROMO_GUARD_JOB_ID]?.permissions, { contents: 'read', 'pull-requests': 'read', issues: 'read' });
 });
 
 test('guardWorkflow_should_NotRerunScaffoldingChecksOnUnrelatedLabelEvents_When_Parsed', () => {
-  const doc = loadGuard();
-  assert.match(String(doc.jobs.guard.if), /action != 'labeled' && github\.event\.action != 'unlabeled'/);
-  assert.match(String(doc.jobs[PROMO_GUARD_JOB_ID].if), /github\.event\.label\.name == 'allow-media'/);
+  const job = loadGuard().jobs[PROMO_GUARD_JOB_ID];
+  assert.match(String(job.if), /github\.event\.label\.name == 'allow-media'/);
+  for (const name of ['Check PR diff for backlog scaffolding files', 'Check PR diff for committed generated protobuf files', 'PR title is a Conventional Commit']) {
+    const step = job.steps.find((candidate) => candidate.name === name);
+    assert.ok(step, `${name} exists`);
+    assert.match(String(step.if), /^\$\{\{ !cancelled\(\) && github\.event\.action != 'labeled' && github\.event\.action != 'unlabeled' \}\}$/, name);
+  }
+});
+
+test('guardWorkflow_should_RunEveryStepAfterAnEarlierFailure_When_Parsed', () => {
+  const job = loadGuard().jobs[PROMO_GUARD_JOB_ID];
+  for (const step of job.steps.slice(1)) {
+    if (step.uses || /^(Fetch base and head)/.test(step.name ?? '')) continue; // setup steps: a failure there fails the job anyway
+    assert.match(String(step.if), /!cancelled\(\)/, `${step.name} must not skip after an earlier failure`);
+  }
 });
 
 test('guardWorkflow_should_BuildAPrebuiltBinaryOnADepthTwoCheckout_When_PromoGuardsParsed', () => {
   const job = loadGuard().jobs[PROMO_GUARD_JOB_ID];
   assert.ok(job, `job ${PROMO_GUARD_JOB_ID} exists`);
-  assert.ok(job['timeout-minutes'] && job['timeout-minutes'] >= 8, 'timeout is set and at least the prior guard budget');
+  assert.ok(job['timeout-minutes'] && job['timeout-minutes'] >= 20, 'timeout covers the Bazel analysis step');
   const checkout = job.steps.find((step) => step.uses?.includes('actions/checkout'));
   assert.equal(checkout?.with?.['fetch-depth'], 2, 'depth 2 from the start: merge commit plus its base parent');
+  assert.equal(checkout?.if, undefined, 'unconditional: the Bazel guards need the tree on every PR');
   assert.ok(job.steps.some((step) => step.uses?.includes('setup-go-cached')), 'Go module and build cache restore');
   const build = job.steps.find((step) => runOf(step).includes('go build -o'));
   assert.match(runOf(build as Step), /promoguard/);

@@ -261,18 +261,13 @@ func TestIntegration_EnsureDaemonRunning_ReuseCase_DoesNotRespawnHealthyRealTymu
 }
 
 // TestIntegration_EnsureDaemonRunning_RecoversFromStuckAliveDaemon is
-// BUG-110's integration-level regression test, reproducing the exact
-// production incident this session root-caused: a tymuxd process survives
-// while its TCP listener has died (simulated here as a real tymuxd bound to
-// the WRONG TYMUXD_ADDR but holding the RIGHT TYMUXD_SOCKET_PATH — from
-// EnsureDaemonRunning's caller's perspective, checkDaemonHealthyFn against
-// the real cfg.Addr fails exactly the same way a dead listener would).
-// Before BUG-110's fix, EnsureDaemonRunning's own spawn attempt would
-// collide with this process's held socket lock, die within milliseconds,
-// and leave the actual stuck process untouched forever. After the fix, it
-// must be killed before the replacement is spawned.
+// BUG-110's regression test against a real process: tymuxd is alive but
+// reachable on neither listener (TCP bound to the wrong address, Unix socket
+// file gone), so the recorded PID must be killed before a replacement spawns.
+// A daemon whose socket still answers is reused, never killed.
 func TestIntegration_EnsureDaemonRunning_RecoversFromStuckAliveDaemon(t *testing.T) {
 	bin := findTymuxdBinary(t)
+	t.Setenv("TYMUXD_BIN", bin) // StopTymuxd only kills a PID whose executable matches TymuxdBinary()
 	envtest.NewIsolatedStateDir(t)
 	withFastRetryBounds(t, 8, 50*time.Millisecond, 300*time.Millisecond)
 
@@ -280,6 +275,12 @@ func TestIntegration_EnsureDaemonRunning_RecoversFromStuckAliveDaemon(t *testing
 	wrongAddr := reserveLoopbackAddr(t)
 	stuck := spawnDecoyTymuxd(t, bin, decoyTymuxdOpts{addr: wrongAddr, socketPath: socketPath, waitAddr: wrongAddr})
 	require.NoError(t, writeTymuxdPIDFile(stuck.cmd.Process.Pid), "seed the PID file as if startDaemonAttempt had spawned this process")
+	// The socket binds separately from TCP: wait for it before removing it.
+	wait.RequireEventually(t, func() bool {
+		_, statErr := os.Stat(socketPath)
+		return statErr == nil
+	}, 5*time.Second, 50*time.Millisecond, "decoy tymuxd never created its control socket")
+	require.NoError(t, os.Remove(socketPath))
 
 	rightAddr := "http://" + reserveLoopbackAddr(t)
 	cfg := DaemonConfig{Addr: rightAddr, BinaryPath: bin, SocketPath: socketPath}
@@ -294,12 +295,10 @@ func TestIntegration_EnsureDaemonRunning_RecoversFromStuckAliveDaemon(t *testing
 }
 
 // TestIntegration_EnsureDaemonRunning_PortSquatted_FailsLoudly reproduces
-// Task 2.1.2d's contract against a REAL non-gRPC listener (a plain TCP
-// accept-and-hang), not the injected portListeningFn=true fake
-// TestEnsureDaemonRunning_PortSquattedFailsLoudly in supervise_test.go
-// uses. Confirms checkDaemonHealthy's real gRPC ListSessions call actually
-// fails against a non-tymuxd listener, and portListening's real raw TCP
-// dial actually succeeds against it.
+// Task 2.1.2d's contract against a REAL non-gRPC listener, not the injected
+// portListeningFn=true fake in supervise_test.go. The squatter hangs up on
+// every connection: one that stays silent is classified busy (assumed to be a
+// loaded tymuxd), not squatting.
 func TestIntegration_EnsureDaemonRunning_PortSquatted_FailsLoudly(t *testing.T) {
 	bin := findTymuxdBinary(t)
 	envtest.NewIsolatedStateDir(t)
@@ -314,7 +313,7 @@ func TestIntegration_EnsureDaemonRunning_PortSquatted_FailsLoudly(t *testing.T) 
 			if acceptErr != nil {
 				return
 			}
-			_ = conn // accept and hold open; never speaks gRPC
+			_ = conn.Close() // answers, but never as tymuxd
 		}
 	}()
 

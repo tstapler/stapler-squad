@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -113,8 +114,11 @@ func (h *peerHelpHandlers) requestHelp(ctx context.Context, caller string, req m
 	if err != nil {
 		return h.createErrorResult(err), nil
 	}
-	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID); err != nil {
-		h.abort(ctx, row.ID)
+	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID, domain.PeerHelpTTL); err != nil {
+		if h.abortUnlessArmed(ctx, deps, caller, row.ID) {
+			// A repeat ask: the request stands, and the peer was prompted the first time.
+			return mcpkit.OkResult(RequestHelpResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, Peer: peer, State: peerStateWaiting}), nil
+		}
 		return scheduleErrorResult(err), nil
 	}
 	h.gate.Metrics.Inc(wakes.MetricPeerHelp, peerStateWaiting)
@@ -187,7 +191,7 @@ func (h *peerHelpHandlers) createErrorResult(err error) *mcpgo.CallToolResult {
 
 // scheduleAnswerWake arms the asker's implicit guidance_answered wake, so it is
 // prompted when the request is answered instead of polling.
-func (h *peerHelpHandlers) scheduleAnswerWake(ctx context.Context, deps *WakeToolDeps, asker, requestID string) error {
+func (h *peerHelpHandlers) scheduleAnswerWake(ctx context.Context, deps *WakeToolDeps, asker, requestID string, ttl time.Duration) error {
 	action, err := domain.NewWakeAction(domain.WakeActionSteerText, "Your help request "+requestID+" has been answered. Read the answer below and continue.")
 	if err != nil {
 		return err
@@ -196,12 +200,33 @@ func (h *peerHelpHandlers) scheduleAnswerWake(ctx context.Context, deps *WakeToo
 	if err != nil {
 		return err
 	}
-	expires := h.now().Add(domain.PeerHelpTTL)
+	expires := h.now().Add(ttl)
 	_, _, err = deps.Backend.Schedule(ctx, wakes.ScheduleRequest{
 		Owner: asker, Spec: domain.GuidanceAnsweredSpec{GuidanceRequestID: requestID}, Action: action,
 		ExpiresAt: &expires, Generation: gen,
 	})
 	return err
+}
+
+// abortUnlessArmed handles a failed wake arm: a repeat ask resolves to the open
+// row, so it is withdrawn only when the asker verifiably has no live wake for it.
+// It reports whether a live wake was found.
+func (h *peerHelpHandlers) abortUnlessArmed(ctx context.Context, deps *WakeToolDeps, asker, requestID string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	rows, err := deps.Backend.ListByOwner(ctx, asker)
+	if err != nil {
+		log.Warn("kept request: could not check for an armed wake", "request_id", requestID, "error", err)
+		return false
+	}
+	want := domain.GuidanceAnsweredSpec{GuidanceRequestID: requestID}
+	armed := slices.ContainsFunc(rows, func(w *domain.WakeTriggerData) bool {
+		return w.Spec == want && !w.Status.IsTerminal()
+	})
+	if !armed {
+		h.abort(ctx, requestID)
+	}
+	return armed
 }
 
 // abort withdraws a request whose answer wake could not be armed, so the

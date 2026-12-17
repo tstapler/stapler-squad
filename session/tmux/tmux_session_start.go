@@ -428,7 +428,11 @@ func (t *TmuxSession) EnsureRemoteSession(ctx context.Context, workDir string) e
 		return fmt.Errorf("%w (session %q)", ErrEnsureRemoteSessionRequiresRemoteRunner, t.sanitizedName)
 	}
 
-	if t.remoteHasSession(ctx, runner) {
+	exists, probeErr := t.remoteSessionState(ctx, runner)
+	if probeErr != nil {
+		return fmt.Errorf("cannot ensure remote tmux session %s: %w", t.sanitizedName, probeErr)
+	}
+	if exists {
 		log.Info("remote tmux session already exists, reusing", "session", t.sanitizedName)
 		return nil
 	}
@@ -452,6 +456,9 @@ func (t *TmuxSession) EnsureRemoteSession(ctx context.Context, workDir string) e
 	existsCtx, existsCancel := context.WithTimeout(ctx, ExistenceCheckTimeout)
 	defer existsCancel()
 	if out, err := runner.Run(existsCtx, "", "test", "-d", workDir); err != nil {
+		if !hasExitStatus(err) {
+			return fmt.Errorf("cannot check working directory %q on remote host for session %s: %w: %w", workDir, t.sanitizedName, ErrRemoteUnreachable, err)
+		}
 		return fmt.Errorf("cannot start remote tmux session %s: working directory %q is not accessible on remote host: %w: %s",
 			t.sanitizedName, workDir, ErrWorkDirMissing, strings.TrimSpace(string(out)))
 	}
@@ -468,7 +475,7 @@ func (t *TmuxSession) EnsureRemoteSession(ctx context.Context, workDir string) e
 // silently attaching, and that specific failure must not be reported as
 // "session creation failed" when the session in fact exists.
 func (t *TmuxSession) createRemoteSession(ctx context.Context, runner CommandRunner, workDir string) error {
-	newArgs := []string{"new-session", "-A", "-d", "-s", t.sanitizedName, "-c", StartDirArg(workDir), t.program}
+	newArgs := []string{"new-session", "-A", "-d", "-s", t.sanitizedName, "-c", StartDirArg(workDir), t.launchProgram()}
 	newArgs = Socket(t.serverSocket).Args(newArgs...)
 	newName, newArgs := wrapRemoteCommand(Binary(), newArgs)
 	newCtx, newCancel := context.WithTimeout(ctx, LongRunningCommandTimeout)
@@ -492,12 +499,49 @@ func (t *TmuxSession) createRemoteSession(ctx context.Context, runner CommandRun
 // ExistenceCheckTimeout nested inside ctx, and reports whether it succeeded
 // (the session exists).
 func (t *TmuxSession) remoteHasSession(ctx context.Context, runner CommandRunner) bool {
+	exists, _ := t.remoteSessionState(ctx, runner)
+	return exists
+}
+
+// ErrRemoteUnreachable means the remote host did not answer (connection, timeout or transport
+// failure), as opposed to answering that something is absent. Callers must not read it as
+// "session missing" or "directory missing".
+var ErrRemoteUnreachable = errors.New("remote host unreachable")
+
+// hasExitStatus reports whether err is a command that ran and exited non-zero (local ExitCode or
+// SSH ExitStatus), i.e. the host answered.
+func hasExitStatus(err error) bool {
+	var ec interface{ ExitCode() int }
+	var es interface{ ExitStatus() int }
+	return errors.As(err, &ec) || errors.As(err, &es)
+}
+
+// remoteSessionState asks the remote tmux whether the session exists: (false, nil) when the host
+// answered that it does not, an ErrRemoteUnreachable error when it could not be asked.
+func (t *TmuxSession) remoteSessionState(ctx context.Context, runner CommandRunner) (bool, error) {
 	hasArgs := Socket(t.serverSocket).Args("has-session", "-t", t.sanitizedName)
 	hasName, hasArgs := wrapRemoteCommand(Binary(), hasArgs)
 	hasCtx, hasCancel := context.WithTimeout(ctx, ExistenceCheckTimeout)
 	defer hasCancel()
 	_, err := runner.Run(hasCtx, "", hasName, hasArgs...)
-	return err == nil
+	switch {
+	case err == nil:
+		return true, nil
+	case hasExitStatus(err):
+		return false, nil
+	default:
+		return false, fmt.Errorf("%w: has-session %s: %w", ErrRemoteUnreachable, t.sanitizedName, err)
+	}
+}
+
+// ProbeRemoteSession reports whether the remote tmux session exists, with an
+// ErrRemoteUnreachable error (not "false") when the host could not be asked.
+func (t *TmuxSession) ProbeRemoteSession(ctx context.Context) (bool, error) {
+	runner := t.commandRunner()
+	if !runner.IsRemote() {
+		return false, fmt.Errorf("%w (session %q)", ErrEnsureRemoteSessionRequiresRemoteRunner, t.sanitizedName)
+	}
+	return t.remoteSessionState(ctx, runner)
 }
 
 // Restore attaches to an existing session and restores the window size
@@ -506,6 +550,13 @@ func (t *TmuxSession) Restore() error {
 }
 
 func (t *TmuxSession) RestoreWithWorkDir(workDir string) error {
+	// A remote session has no local PTY to reattach and its directory exists only on the remote
+	// host: ensuring it through the runner is the whole restore.
+	if runner := t.commandRunner(); runner.IsRemote() {
+		ctx, cancel := context.WithTimeout(context.Background(), LongRunningCommandTimeout)
+		defer cancel()
+		return t.EnsureRemoteSession(ctx, workDir)
+	}
 	// recreateMu serializes the existence-check-then-maybe-create section
 	// below across concurrent callers (see its doc comment) -- released
 	// before the PTY-attach section, which has its own concurrency-safe

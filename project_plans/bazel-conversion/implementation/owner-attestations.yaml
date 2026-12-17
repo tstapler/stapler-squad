@@ -103,6 +103,7 @@ defaults:
     go_mod_bump_to_bazel_resolved_versions: allowed
 adr_009_e2e:
   decision: Full e2e run
+  superseded_by: ci_cutover_2026_11_11
   date: 2026-11-05
   status: recorded
   spikes: [S14]
@@ -129,3 +130,19 @@ economic_gate_waivers:
     reason: 'owner decision 2026-11-06 (in-session): waive EG1/EG2 because S10 (remote cache) is deferred, disk cache first (remote_cache_s10)'
     granted: 2026-11-06
     expires: 2027-02-04
+# CI cutover to Bazel (implementation/ci-cutover-plan.md, stage S0). Waives an evidence gate, not a test.
+ci_cutover_2026_11_11:
+  decision: >-
+    The Bazel job is the authoritative blocking signal; fewer discrete checks; one PR e2e check, with the
+    full 5-shard run on push to main and nightly.
+  waives: >-
+    Story 7.6 N=30 / K=10 / PARITY: PASS, the P10 cold row, and the e2e_escapes=0 and T8 precondition of
+    Task 12.6a
+  reason: >-
+    owner decision 2026-11-11: move CI onto the Bazel build as the authoritative blocking signal and waive
+    the Story 7.6 soak gate with a one-line rollback
+  granted: 2026-11-11
+  expires: 2027-02-09
+  soak_ledger_rows_at_waiver: 1
+  not_covered: no 30-run soak evidence, no parity verdict, e2e escapes unmeasured
+  rollback: go run ./tools/ci/legacy-ci on

@@ -54,6 +54,27 @@ func TestBudgetFixtureFailsWhenAPackageGrows(t *testing.T) {
 	}
 }
 
+// TestMeasure_should_CountLinuxFilesOnly_When_RunOnAnyHostOS pins the CI platform: a darwin- or
+// windows-only file must not count, or a laptop reads over budget where Linux CI passes.
+func TestMeasure_should_CountLinuxFilesOnly_When_RunOnAnyHostOS(t *testing.T) {
+	if os.Getenv("TEST_TMPDIR") != "" {
+		t.Skip("needs the host go toolchain, unavailable in the Bazel sandbox")
+	}
+	root := t.TempDir()
+	write(t, root, "go.mod", "module "+modulePath+"\n\ngo 1.21\n")
+	write(t, root, "pkg/a.go", "package pkg\n")
+	write(t, root, "pkg/a_linux.go", "package pkg\n\nvar _ = 1\n")
+	write(t, root, "pkg/a_darwin.go", "package pkg\n\nvar _ = 1\nvar _ = 2\nvar _ = 3\n")
+	write(t, root, "pkg/a_windows.go", "package pkg\n\nvar _ = 1\nvar _ = 2\n")
+	got, err := Measure(root, []string{"pkg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := got["pkg"]; b.Files != 2 || b.LOC != 4 {
+		t.Fatalf("want 2 linux files and 4 LOC (a.go + a_linux.go), got files=%d loc=%d", b.Files, b.LOC)
+	}
+}
+
 func TestBudgetRaiseNeedsCommitLine(t *testing.T) {
 	if os.Getenv("TEST_TMPDIR") != "" {
 		t.Skip("needs the host git toolchain, unavailable in the Bazel sandbox")

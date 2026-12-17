@@ -34,7 +34,7 @@ func oracleEnv(sandbox string) []string {
 // realGit runs the real git in the scrubbed sandbox, with extra environment entries appended.
 func realGit(t *testing.T, sandbox string, extra []string, args ...string) (string, error) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", args...) //nolint:norawexec test helper runs real git to completion; no long-running child to reap
 	cmd.Dir = sandbox
 	cmd.Env = append(oracleEnv(sandbox), extra...)
 	var out bytes.Buffer

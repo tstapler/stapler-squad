@@ -9,7 +9,7 @@ on:
     - cron: '17 5 * * 1'  # weekly, Monday 05:17 UTC
   workflow_dispatch:
   pull_request:
-    branches: [ main ]
+    branches: [ ci-legacy-off ]  # retired at S6 (weekly cron stays); `go run ./tools/ci/legacy-ci on` restores it
     paths:
       - 'Makefile'
       - 'make/**'
@@ -157,6 +157,12 @@ jobs:
         run: |
           curl -sSL "https://github.com/bufbuild/buf/releases/download/v1.41.0/buf-Linux-x86_64" -o /usr/local/bin/buf
           chmod +x /usr/local/bin/buf
+
+      # make build embeds tmux, built from the submodule; same deps as make-only.
+      - name: Install tmux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y automake libevent-dev libncurses-dev pkg-config
 
       # The e2e server and some specs commit in scratch repos.
       - name: Configure git identity

@@ -19,15 +19,16 @@ import (
 // GuidanceRequest repository (ADR-003): coalescing keys, the extra columns on
 // create, guarded delivery transitions and queries by asker.
 
-// coalescePredicates selects the existing row a create resolves to instead of
-// inserting. agent_mcp keeps the legacy open-row (scope, scope_key,
-// question_text) match. A hook or peer source matches on (asker_session_uuid,
-// hook_call_id) with any status, because a tool_use_id names exactly one call
-// and a resolved row must not be recreated; without a call id it falls back to
-// the same payload (or text) among open rows only.
+// coalescePredicates picks the existing row a create reuses. agent_mcp matches open
+// rows on (scope, scope_key, question_text, asker if given), because a row shared by two
+// askers fails the second's wake check and gets cancelled. Hook and peer rows
+// match (asker, hook_call_id) in any status, else payload or text while open.
 func coalescePredicates(in domain.CreateGuidanceRequestInput, scopeKey string) []predicate.GuidanceRequest {
 	open := []predicate.GuidanceRequest{guidancerequest.AnsweredAtIsNil(), guidancerequest.CancelledAtIsNil()}
 	if in.Mirror == nil || in.Mirror.Source == domain.QuestionSourceAgentMCP {
+		if in.AskerSessionUUID != "" {
+			open = append(open, guidancerequest.AskerSessionUUID(in.AskerSessionUUID))
+		}
 		return append([]predicate.GuidanceRequest{
 			guidancerequest.Scope(string(in.Scope)),
 			guidancerequest.ScopeKey(scopeKey),

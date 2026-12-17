@@ -520,6 +520,10 @@ type Config struct {
 	// github.com) with their own OAuth App client IDs, enabling device-flow login,
 	// PR polling, and link detection against those hosts. Empty means github.com only.
 	GitHubEnterpriseHosts []GitHubEnterpriseHost `json:"github_enterprise_hosts,omitempty"`
+	// GitHubHostAliases maps an alternate hostname of a GitHub Enterprise instance to
+	// its canonical one, e.g. {"github.example.com": "git.example.com"}, so pasted
+	// links on either name resolve to the account stored under the canonical host.
+	GitHubHostAliases map[string]string `json:"github_host_aliases,omitempty"`
 
 	// StreamHubSessionOverrides forces the terminal-multi-connection-streaming
 	// project's PathHubOwned resolution for specific named tmux sessions,

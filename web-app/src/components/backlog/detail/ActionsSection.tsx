@@ -226,7 +226,7 @@ export function ActionsSection({
             BacklogItemDetail.tsx's resolveJulesDispatchGate over
             GetJulesConfig + the item's already-loaded sessions (ux.md §3.1)
             — feature off (hidden) -> no key -> Jules session already open
-            -> no known branch -> enabled. Never rendered at all when
+            -> enabled. Never rendered at all when
             hidden, matching the "no dead button" wireframe note. */}
         {julesDispatchGate && !julesDispatchGate.hidden && (
           <>

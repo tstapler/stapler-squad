@@ -80,6 +80,8 @@ test.describe('Accessibility (WCAG 2.1 AA)', () => {
   });
 
   test('IT-5.1: Secondary routes are accessible', async ({ page }) => {
+    // The empty state fades in over 0.4s; axe run mid-fade sees a blended, too-low contrast.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     // Navigate to review queue page
     await page.goto(`${BASE_URL}/review-queue`, { waitUntil: 'load' });
     // See the main-page test above for why this doesn't use networkidle.

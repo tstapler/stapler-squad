@@ -23,6 +23,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/fsops"
 	"github.com/tstapler/stapler-squad/server/services/julesrpc"
 	"github.com/tstapler/stapler-squad/server/services/notify"
+	remotesvc "github.com/tstapler/stapler-squad/server/services/remote"
+	"github.com/tstapler/stapler-squad/server/services/remoteregistry"
 	"github.com/tstapler/stapler-squad/server/services/reviewqueuerpc"
 	"github.com/tstapler/stapler-squad/server/services/rules"
 	"github.com/tstapler/stapler-squad/server/services/sessionports"
@@ -34,9 +36,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/importer"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/sweeper"
@@ -483,16 +487,58 @@ func (s *SessionService) SetReviewQueuePoller(poller *session.ReviewQueuePoller)
 	}
 }
 
-// SetRemoteDeps wires the SSH-identity and host-key-trust stores CreateSession's
-// remote-target mode-specific block needs (ssh-remote-workspaces Phase 4, Epic
-// 4.2). server.go passes the same *sshremote.KeyStore/*sshremote.KnownHostsStore
-// instances used to construct RemoteService, so a remote trusted/given an
-// identity via Settings' TOFU flow is immediately usable by CreateSession with
-// no separate wiring step. Until called, CreateSession rejects any request
-// naming a remote with CodeFailedPrecondition.
+// SetRemoteWiring installs the process's single remote registry and the identity and host-key
+// stores behind it. The composition root builds it once and shares it with RemoteService and the
+// health probers, so a trust decision made through RemoteService is the one CreateSession and
+// restored sessions see. Call it before InstallRemoteTargetResolver and LoadInstances.
+// A wiring it replaces (a placeholder, or a test's earlier one) has its registry closed so its
+// cached transports do not leak.
+func (s *SessionService) SetRemoteWiring(w *remotesvc.Wiring) {
+	old := s.remoteWiring.Swap(w)
+	if old == nil || old == w || old.Registry == nil || (w != nil && old.Registry == w.Registry) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), remoteregistry.DefaultCloseAllTimeout*2)
+	defer cancel()
+	if err := old.Registry.CloseAll(ctx); err != nil {
+		log.Warn("close replaced remote registry", "err", err)
+	}
+}
+
+// RemoteSSHPool is the SSH pool this service's remote sessions use: the isolated pool under test,
+// nil (meaning the process-wide default) otherwise. The composition root passes it to OpenWiring.
+func (s *SessionService) RemoteSSHPool() *sshtransport.SSHClientPool { return s.testSSHClientPool }
+
+// SetRemoteDeps installs a wiring over the given stores and this service's SSH pool, for callers
+// that own only the stores (tests). The composition root uses SetRemoteWiring.
 func (s *SessionService) SetRemoteDeps(keyStore *sshremote.KeyStore, knownHosts *sshremote.KnownHostsStore) {
-	s.remoteKeyStore = keyStore
-	s.remoteKnownHosts = knownHosts
+	s.SetRemoteWiring(remotesvc.NewWiring(s.testSSHClientPool, keyStore, knownHosts))
+}
+
+// remoteStores returns the installed identity and host-key stores, nil before SetRemoteWiring.
+func (s *SessionService) remoteStores() (*sshremote.KeyStore, *sshremote.KnownHostsStore) {
+	if w := s.remoteWiring.Load(); w != nil {
+		return w.KeyStore, w.KnownHosts
+	}
+	return nil, nil
+}
+
+// InstallRemoteTargetResolver lets sessions restored from storage reach the remote they run on:
+// each looks its transport up by name in the installed registry on every command. Call it after
+// SetRemoteWiring and before LoadInstances; without a wiring restored remote sessions cannot reach
+// their host.
+func (s *SessionService) InstallRemoteTargetResolver() {
+	if s.remoteWiring.Load() == nil {
+		log.Error("remote wiring not installed, restored remote sessions cannot reach their host")
+		return
+	}
+	instance.SetRemoteTransportResolver(func(name string) (proccontract.RemoteTransport, error) {
+		tr, err := s.RemoteRegistry().Transport(name)
+		if err != nil {
+			return nil, err
+		}
+		return tr, nil
+	})
 }
 
 // SetPermissionRequestHandler wires the handler every remote session's

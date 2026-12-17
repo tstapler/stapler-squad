@@ -37,12 +37,21 @@ type fakeJulesTransitionGuard struct {
 	mu              sync.Mutex
 	hasBlockers     bool
 	hasBlockersErr  error
+	startableErr    error
 	transitionErr   error
 	transitionCalls []fakeJulesTransitionCall
 }
 
 func (f *fakeJulesTransitionGuard) HasUnresolvedBlockers(_ context.Context, _ string) (bool, error) {
 	return f.hasBlockers, f.hasBlockersErr
+}
+
+func (f *fakeJulesTransitionGuard) ReserveStart(*backlogdto.BacklogItemData) (func(), error) {
+	return func() {}, nil
+}
+
+func (f *fakeJulesTransitionGuard) CheckStartable(_ context.Context, _ *backlogdto.BacklogItemData) error {
+	return f.startableErr
 }
 
 func (f *fakeJulesTransitionGuard) TransitionWithGuard(_ context.Context, item *backlogdto.BacklogItemData, to domain.BacklogStatus, _ *backlogdto.BacklogItemPrecondition, triggeredBy string, hasUnresolvedBlockers bool) (*backlogdto.BacklogItemData, error) {
@@ -86,7 +95,8 @@ func TestJulesDispatchService_DispatchToJules_should_ReserveCreateConfirmAndTran
 	req, err := NewJulesDispatchRequest(item.ID, "backlog/item-1", "Fix the flaky poller test")
 	require.NoError(t, err)
 
-	name, err := svc.DispatchToJules(ctx, item, req)
+	result, err := svc.DispatchToJules(ctx, item, req)
+	name := result.SessionName
 	require.NoError(t, err)
 	assert.Equal(t, jules.JulesSessionName("sessions/xyz"), name)
 	assert.Equal(t, 1, client.CallCount(), "CreateSession must be called exactly once")
@@ -497,7 +507,8 @@ func TestJulesDispatchService_DispatchToJules_should_ObserveConfigWriteOnVeryNex
 	_, err = configSvc.ConfirmEgressConsent(ctx, connect.NewRequest(&sessionv1.ConfirmEgressConsentRequest{RepoPath: item.RepoPath}))
 	require.NoError(t, err)
 
-	name, err := dispatchSvc.DispatchToJules(ctx, item, req)
+	result, err := dispatchSvc.DispatchToJules(ctx, item, req)
+	name := result.SessionName
 	require.NoError(t, err, "the very next dispatch call, in the same process, must see ConfirmEgressConsent's write with no restart")
 	assert.Equal(t, jules.JulesSessionName("sessions/xyz"), name)
 	assert.Equal(t, 1, client.CallCount())

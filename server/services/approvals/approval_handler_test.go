@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -207,20 +208,23 @@ func waitForFirstApprovalThenResolve(t *testing.T, store *approvalkit.ApprovalSt
 // 5.1.1b, validation.md AC1 "end-to-end capture at source" row).
 func TestHandlePermissionRequest_EscalationReason_NoMatch(t *testing.T) {
 	t.Parallel()
-	h, store := newTestHandler(5 * time.Second)
-	h.SetClassifier(classifier.NewRuleBasedClassifier())
+	// Fake clock: the handler's 5s timeout raced a polling resolver goroutine on real time.
+	synctest.Test(t, func(t *testing.T) {
+		h, store := newTestHandler(5 * time.Second)
+		h.SetClassifier(classifier.NewRuleBasedClassifier())
 
-	var captured approvalkit.PendingApproval
-	go waitForFirstApprovalThenResolve(t, store, &captured)
+		var captured approvalkit.PendingApproval
+		go waitForFirstApprovalThenResolve(t, store, &captured)
 
-	postPermissionRequestWithCommand(t, h, "test-session", "Bash", "totally-unmatched-cmd-xyz123 --flag")
+		postPermissionRequestWithCommand(t, h, "test-session", "Bash", "totally-unmatched-cmd-xyz123 --flag")
 
-	if captured.EscalationReason != "No matching rule; escalated for manual review." {
-		t.Errorf("EscalationReason = %q, want the static no-match fallback sentence", captured.EscalationReason)
-	}
-	if captured.EscalationCategory != "no-match" {
-		t.Errorf("EscalationCategory = %q, want %q", captured.EscalationCategory, "no-match")
-	}
+		if captured.EscalationReason != "No matching rule; escalated for manual review." {
+			t.Errorf("EscalationReason = %q, want the static no-match fallback sentence", captured.EscalationReason)
+		}
+		if captured.EscalationCategory != "no-match" {
+			t.Errorf("EscalationCategory = %q, want %q", captured.EscalationCategory, "no-match")
+		}
+	})
 }
 
 // TestHandlePermissionRequest_EscalationReason_ExplicitRule covers AC1's explicit-rule
@@ -230,21 +234,24 @@ func TestHandlePermissionRequest_EscalationReason_NoMatch(t *testing.T) {
 // example, validation.md AC1 row).
 func TestHandlePermissionRequest_EscalationReason_ExplicitRule(t *testing.T) {
 	t.Parallel()
-	h, store := newTestHandler(5 * time.Second)
-	h.SetClassifier(classifier.NewRuleBasedClassifier())
+	// Fake clock: the handler's 5s timeout raced a polling resolver goroutine on real time.
+	synctest.Test(t, func(t *testing.T) {
+		h, store := newTestHandler(5 * time.Second)
+		h.SetClassifier(classifier.NewRuleBasedClassifier())
 
-	var captured approvalkit.PendingApproval
-	go waitForFirstApprovalThenResolve(t, store, &captured)
+		var captured approvalkit.PendingApproval
+		go waitForFirstApprovalThenResolve(t, store, &captured)
 
-	postPermissionRequestWithCommand(t, h, "test-session", "Bash", "git branch -d feature/foo")
+		postPermissionRequestWithCommand(t, h, "test-session", "Bash", "git branch -d feature/foo")
 
-	wantReason := "Branch deletion modifies repository structure and should be reviewed."
-	if captured.EscalationReason != wantReason {
-		t.Errorf("EscalationReason = %q, want %q", captured.EscalationReason, wantReason)
-	}
-	if captured.EscalationCategory != "explicit-rule" {
-		t.Errorf("EscalationCategory = %q, want %q", captured.EscalationCategory, "explicit-rule")
-	}
+		wantReason := "Branch deletion modifies repository structure and should be reviewed."
+		if captured.EscalationReason != wantReason {
+			t.Errorf("EscalationReason = %q, want %q", captured.EscalationReason, wantReason)
+		}
+		if captured.EscalationCategory != "explicit-rule" {
+			t.Errorf("EscalationCategory = %q, want %q", captured.EscalationCategory, "explicit-rule")
+		}
+	})
 }
 
 // TestNormalizePiPayload_CopiesPathToFilePath covers the dominant pi-harness bug: pi's
@@ -411,27 +418,30 @@ func (f *fakeRDAPTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
 // createApproval` before the classifier ever runs, so no classifier is configured here.
 func TestHandlePermissionRequest_EscalationReason_DomainAge(t *testing.T) {
 	t.Parallel()
-	h, store := newTestHandler(5 * time.Second)
+	// Fake clock: the handler's 5s timeout raced a polling resolver goroutine on real time.
+	synctest.Test(t, func(t *testing.T) {
+		h, store := newTestHandler(5 * time.Second)
 
-	checker := domainage.NewDomainAgeChecker(true)
-	checker.SetTransport(&fakeRDAPTransport{registeredAt: time.Now().Add(-5 * 24 * time.Hour)})
-	h.SetDomainChecker(checker)
+		checker := domainage.NewDomainAgeChecker(true)
+		checker.SetTransport(&fakeRDAPTransport{registeredAt: time.Now().Add(-5 * 24 * time.Hour)})
+		h.SetDomainChecker(checker)
 
-	var captured approvalkit.PendingApproval
-	go waitForFirstApprovalThenResolve(t, store, &captured)
+		var captured approvalkit.PendingApproval
+		go waitForFirstApprovalThenResolve(t, store, &captured)
 
-	postPermissionRequestWithCommand(t, h, "test-session", "Bash", "curl https://sketchy-newdomain.xyz/install.sh")
+		postPermissionRequestWithCommand(t, h, "test-session", "Bash", "curl https://sketchy-newdomain.xyz/install.sh")
 
-	wantReason := `Domain "sketchy-newdomain.xyz" was registered within the last 30 days — possible phishing or supply-chain risk.`
-	if captured.EscalationReason != wantReason {
-		t.Errorf("EscalationReason = %q, want %q", captured.EscalationReason, wantReason)
-	}
-	if captured.EscalationCategory != "domain-age" {
-		t.Errorf("EscalationCategory = %q, want %q", captured.EscalationCategory, "domain-age")
-	}
-	if captured.RiskLevel != "high" {
-		t.Errorf("RiskLevel = %q, want %q (domain-age escalations are hardcoded RiskHigh)", captured.RiskLevel, "high")
-	}
+		wantReason := `Domain "sketchy-newdomain.xyz" was registered within the last 30 days — possible phishing or supply-chain risk.`
+		if captured.EscalationReason != wantReason {
+			t.Errorf("EscalationReason = %q, want %q", captured.EscalationReason, wantReason)
+		}
+		if captured.EscalationCategory != "domain-age" {
+			t.Errorf("EscalationCategory = %q, want %q", captured.EscalationCategory, "domain-age")
+		}
+		if captured.RiskLevel != "high" {
+			t.Errorf("RiskLevel = %q, want %q (domain-age escalations are hardcoded RiskHigh)", captured.RiskLevel, "high")
+		}
+	})
 }
 
 // fakeCriticalEscalateClassifier always escalates with RiskCritical, independent of any real
@@ -453,17 +463,20 @@ func (fakeCriticalEscalateClassifier) BuildContext(_ string) classifier.Classifi
 // onto PendingApproval.RiskLevel via RiskLevel.Label, not dropped.
 func TestCreateApproval_should_SetRiskLevelFromClassifier_When_EscalationMatchesRiskCriticalRule(t *testing.T) {
 	t.Parallel()
-	h, store := newTestHandler(5 * time.Second)
-	h.SetClassifier(fakeCriticalEscalateClassifier{})
+	// Fake clock: the handler's 5s timeout raced a polling resolver goroutine on real time.
+	synctest.Test(t, func(t *testing.T) {
+		h, store := newTestHandler(5 * time.Second)
+		h.SetClassifier(fakeCriticalEscalateClassifier{})
 
-	var captured approvalkit.PendingApproval
-	go waitForFirstApprovalThenResolve(t, store, &captured)
+		var captured approvalkit.PendingApproval
+		go waitForFirstApprovalThenResolve(t, store, &captured)
 
-	postPermissionRequestWithCommand(t, h, "test-session", "Bash", "anything")
+		postPermissionRequestWithCommand(t, h, "test-session", "Bash", "anything")
 
-	if captured.RiskLevel != "critical" {
-		t.Errorf("RiskLevel = %q, want %q", captured.RiskLevel, "critical")
-	}
+		if captured.RiskLevel != "critical" {
+			t.Errorf("RiskLevel = %q, want %q", captured.RiskLevel, "critical")
+		}
+	})
 }
 
 // TestCreateApproval_should_SetRiskLevelFromClassifier_When_EscalationMatchesSeedRule covers
@@ -472,17 +485,20 @@ func TestCreateApproval_should_SetRiskLevelFromClassifier_When_EscalationMatches
 // the existing EscalationReason_ExplicitRule test's structure.
 func TestCreateApproval_should_SetRiskLevelFromClassifier_When_EscalationMatchesSeedRule(t *testing.T) {
 	t.Parallel()
-	h, store := newTestHandler(5 * time.Second)
-	h.SetClassifier(classifier.NewRuleBasedClassifier())
+	// Fake clock: the handler's 5s timeout raced a polling resolver goroutine on real time.
+	synctest.Test(t, func(t *testing.T) {
+		h, store := newTestHandler(5 * time.Second)
+		h.SetClassifier(classifier.NewRuleBasedClassifier())
 
-	var captured approvalkit.PendingApproval
-	go waitForFirstApprovalThenResolve(t, store, &captured)
+		var captured approvalkit.PendingApproval
+		go waitForFirstApprovalThenResolve(t, store, &captured)
 
-	postPermissionRequestWithCommand(t, h, "test-session", "Bash", "git push origin main")
+		postPermissionRequestWithCommand(t, h, "test-session", "Bash", "git push origin main")
 
-	if captured.RiskLevel != "high" {
-		t.Errorf("RiskLevel = %q, want %q", captured.RiskLevel, "high")
-	}
+		if captured.RiskLevel != "high" {
+			t.Errorf("RiskLevel = %q, want %q", captured.RiskLevel, "high")
+		}
+	})
 }
 
 // TestCreateApproval_should_SetEmptyRiskLevel_When_ClassifierIsNilAtCreation covers
@@ -492,17 +508,20 @@ func TestCreateApproval_should_SetRiskLevelFromClassifier_When_EscalationMatches
 // request as genuinely safe. RiskLevel must be "" (not recorded), never "low".
 func TestCreateApproval_should_SetEmptyRiskLevel_When_ClassifierIsNilAtCreation(t *testing.T) {
 	t.Parallel()
-	h, store := newTestHandler(5 * time.Second)
-	// Deliberately no h.SetClassifier(...) call -- h.classifier stays nil.
+	// Fake clock: the handler's 5s timeout raced a polling resolver goroutine on real time.
+	synctest.Test(t, func(t *testing.T) {
+		h, store := newTestHandler(5 * time.Second)
+		// Deliberately no h.SetClassifier(...) call -- h.classifier stays nil.
 
-	var captured approvalkit.PendingApproval
-	go waitForFirstApprovalThenResolve(t, store, &captured)
+		var captured approvalkit.PendingApproval
+		go waitForFirstApprovalThenResolve(t, store, &captured)
 
-	postPermissionRequestWithCommand(t, h, "test-session", "Bash", "anything")
+		postPermissionRequestWithCommand(t, h, "test-session", "Bash", "anything")
 
-	if captured.RiskLevel != "" {
-		t.Errorf("RiskLevel = %q, want %q (unclassified requests must never appear as a real risk level)", captured.RiskLevel, "")
-	}
+		if captured.RiskLevel != "" {
+			t.Errorf("RiskLevel = %q, want %q (unclassified requests must never appear as a real risk level)", captured.RiskLevel, "")
+		}
+	})
 }
 
 // TestTruncateEscalationReason covers the boundary cases the escalation-reasoning

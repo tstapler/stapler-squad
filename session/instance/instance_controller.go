@@ -31,6 +31,13 @@ func (i *Instance) StartController() error {
 		}
 	}
 
+	// The controller reads a local PTY; a remote session streams through its remote PTY factory and
+	// has none, so starting one only fails with "PTY not initialized".
+	if i.executionTarget().IsRemote() {
+		log.Debug("remote session has no local PTY, skipping controller", "session", i.Title)
+		return nil
+	}
+
 	// Check preconditions under lock
 	i.mu().Lock()
 

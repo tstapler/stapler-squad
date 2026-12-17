@@ -13,6 +13,8 @@ import {
   ListRemotesRequestSchema,
   CreateRemoteRequestSchema,
   DeleteRemoteRequestSchema,
+  UpdateRemoteRequestSchema,
+  type ProbeReportProto,
   type RemoteConfigProto,
 } from "@/gen/session/v1/remote_pb";
 import { getConnectTransport } from "@/lib/api/transport";
@@ -39,6 +41,8 @@ export interface TestConnectionResult {
   hostKeyUnknown: boolean;
   fingerprint: string;
   errorMessage: string;
+  /** Structured per-step result; present for a saved command-bearing remote. */
+  report?: ProbeReportProto;
 }
 
 export interface TrustHostKeyResult {
@@ -58,6 +62,30 @@ export interface CreateRemoteInput {
   /** 0 = default (22). */
   port: number;
   basePath: string;
+  /** "ssh" or empty is a direct remote; "stdio" runs `command` and speaks SSH over its stdin/stdout. */
+  kind?: string;
+  command?: string[];
+  target?: string;
+  envPassthrough?: string[];
+  /** UX contract only: must be true for command-bearing kinds; never treated as authorization. */
+  acknowledgeTrust?: boolean;
+}
+
+/** Per-call options for an RPC that can be cancelled. */
+export interface CallOptions {
+  signal?: AbortSignal;
+}
+
+/** Command-bearing fields, spread into a request only for kinds that carry them. */
+function commandFields(input: CreateRemoteInput) {
+  if (!input.kind || input.kind === "ssh") return {};
+  return {
+    kind: input.kind,
+    command: input.command ?? [],
+    target: input.target ?? "",
+    envPassthrough: input.envPassthrough ?? [],
+    acknowledgeTrust: input.acknowledgeTrust ?? false,
+  };
 }
 
 /**
@@ -103,6 +131,7 @@ export function useRemotesService() {
           user: input.user,
           port: input.port,
           basePath: input.basePath,
+          ...commandFields(input),
         }),
       );
       if (!resp.remote) {
@@ -110,6 +139,25 @@ export function useRemotesService() {
         // surfaces as a thrown ConnectError instead) -- this only guards
         // against a future contract drift silently producing a null remote.
         throw new Error("CreateRemote succeeded but returned no remote");
+      }
+      return resp.remote;
+    };
+
+    const updateRemote = async (
+      input: CreateRemoteInput,
+    ): Promise<RemoteConfigInfo> => {
+      const resp = await client.updateRemote(
+        create(UpdateRemoteRequestSchema, {
+          name: input.name,
+          host: input.host,
+          user: input.user,
+          port: input.port,
+          basePath: input.basePath,
+          ...commandFields(input),
+        }),
+      );
+      if (!resp.remote) {
+        throw new Error("UpdateRemote succeeded but returned no remote");
       }
       return resp.remote;
     };
@@ -156,15 +204,18 @@ export function useRemotesService() {
 
     const testRemoteConnectionSaved = async (
       remoteName: string,
+      options?: CallOptions,
     ): Promise<TestConnectionResult> => {
       const resp = await client.testRemoteConnection(
         create(TestRemoteConnectionRequestSchema, { remoteName }),
+        options?.signal ? { signal: options.signal } : undefined,
       );
       return {
         success: resp.success,
         hostKeyUnknown: resp.hostKeyUnknown,
         fingerprint: resp.fingerprint,
         errorMessage: resp.errorMessage,
+        report: resp.report,
       };
     };
 
@@ -194,6 +245,7 @@ export function useRemotesService() {
     return {
       listRemotes,
       createRemote,
+      updateRemote,
       deleteRemote,
       generateRemoteIdentity,
       testRemoteConnectionDraft,

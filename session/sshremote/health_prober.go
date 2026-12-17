@@ -3,13 +3,12 @@ package sshremote
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session/sshtransport"
 )
 
 // RemoteConnectionState identifies where a configured remote's SSH
@@ -45,6 +44,10 @@ const (
 	// network path, or the remote host rejecting new channels while the
 	// underlying transport connection is still technically up.
 	RemoteConnectionStateReconnecting RemoteConnectionState = "reconnecting"
+	// RemoteConnectionStateNeedsTrust means the remote's kind requires a trusted host key and the
+	// known-hosts store has none for it. The prober starts no wrapper in this state; an entry
+	// appearing in the store (written by the RPC or by `remote trust`) ends it on the next tick.
+	RemoteConnectionStateNeedsTrust RemoteConnectionState = "needs_trust"
 )
 
 // HealthEventPublisher is anything that can be notified of a remote's
@@ -88,28 +91,32 @@ const defaultLivenessCheckTimeout = 10 * time.Second
 // and publishes push-driven connected/reconnecting/disconnected state
 // transitions via HealthEventPublisher, per Epic 6.4 / Story 6.4.1.
 //
-// It never dials a dedicated connection of its own: runner must be
-// constructed against the SAME SSHClientPool passed as pool (and the same
-// SSHTarget.Name as remoteName), so both this prober's liveness checks and
-// any session's own SSHRunner/RemoteApprovalRelay for the same remote share
-// exactly one dialed *ssh.Client (see sshtransport.SSHRunner.Dial's doc comment,
-// which names RemoteHealthProber as its reuse case). Disconnect detection
-// is driven primarily by that shared client's Wait() -- a push/blocking
-// signal, not a poll loop -- with a periodic lightweight liveness check
-// (SSHRunner.Run(ctx, "", "true")) filling the gap Wait() alone can't see:
-// a connection that hasn't hard-failed yet but also isn't currently
-// answering commands.
+// It never dials its own connection: transport must be bound to the same remote as remoteName, so
+// liveness checks and the session runners share one connection. Disconnects are push-driven when
+// transport implements disconnectNotifier, plus a periodic `true` probe for a connection that is up
+// but not answering. Redialing is the transport's job; the prober has no Reset.
 type RemoteHealthProber struct {
-	pool       *sshtransport.SSHClientPool
-	runner     *sshtransport.SSHRunner
+	transport  LivenessTransport
 	remoteName string
 	publisher  HealthEventPublisher
 
 	livenessInterval time.Duration
 	livenessTimeout  time.Duration
 
-	stateMu sync.Mutex
-	state   RemoteConnectionState
+	// cost is non-nil only for kinds whose probe starts a wrapper process; it replaces the fixed
+	// livenessInterval with a backed-off, start-capped schedule. nil keeps the direct-remote behavior.
+	cost         *CostPolicy
+	trustCheck   func() (bool, error) // nil: the remote's kind needs no host-key trust
+	onStart      func()
+	clock        proberClock
+	onParked     func() // test seam: called once the loop is waiting for its next tick
+	startsMu     sync.Mutex
+	starts       []time.Time // scheduled-probe starts inside the last hour (cap bookkeeping)
+	probeMu      sync.Mutex  // serializes scheduled and explicit probes: never two at once
+	stateMu      sync.Mutex
+	state        RemoteConnectionState
+	failures     int // consecutive failed probes; drives backoff
+	lastProbeErr error
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -137,24 +144,109 @@ func withLivenessCheckTimeout(d time.Duration) RemoteHealthProberOption {
 	return func(p *RemoteHealthProber) { p.livenessTimeout = d }
 }
 
+// CostPolicy bounds how often a prober may start a remote-spawned wrapper process. A direct SSH
+// remote has no such cost and does not use it; the caller opts in for kinds whose
+// remotespec.Capabilities(kind).SpawnsProcess is true. Zero fields take the default.
+type CostPolicy struct {
+	MinInterval      time.Duration // spacing between probes while healthy
+	MaxBackoff       time.Duration // ceiling for the doubled interval after consecutive failures
+	ProbeTimeout     time.Duration // a probe still running at this age is cancelled
+	MaxStartsPerHour int           // scheduled probes allowed in any rolling hour
+}
+
+// DefaultWrapperCostPolicy is the policy for process-spawning kinds: 60 s apart, doubling to 15 min
+// on failure, 30 s per probe, at most 20 wrapper starts per hour.
+func DefaultWrapperCostPolicy() CostPolicy {
+	return CostPolicy{MinInterval: time.Minute, MaxBackoff: 15 * time.Minute, ProbeTimeout: 30 * time.Second, MaxStartsPerHour: 20}
+}
+
+func (c CostPolicy) withDefaults() CostPolicy {
+	d := DefaultWrapperCostPolicy()
+	if c.MinInterval <= 0 {
+		c.MinInterval = d.MinInterval
+	}
+	if c.MaxBackoff < c.MinInterval {
+		c.MaxBackoff = max(d.MaxBackoff, c.MinInterval)
+	}
+	if c.ProbeTimeout <= 0 {
+		c.ProbeTimeout = d.ProbeTimeout
+	}
+	if c.MaxStartsPerHour <= 0 {
+		c.MaxStartsPerHour = d.MaxStartsPerHour
+	}
+	return c
+}
+
+// ErrProbeTimeout marks a liveness probe cancelled because it outlived its timeout.
+var ErrProbeTimeout = errors.New("sshremote: liveness probe timed out")
+
+// ErrProbeStartCapReached is the cause reported while the hourly wrapper-start cap is exhausted.
+var ErrProbeStartCapReached = errors.New("sshremote: hourly liveness-probe start cap reached")
+
+// WithCostPolicy makes the prober schedule probes under p (see CostPolicy).
+func WithCostPolicy(p CostPolicy) RemoteHealthProberOption {
+	return func(h *RemoteHealthProber) {
+		c := p.withDefaults()
+		h.cost = &c
+	}
+}
+
+// ErrNeedsTrust is the cause reported while the remote has no trusted host key.
+var ErrNeedsTrust = errors.New("sshremote: remote has no trusted host key; run `stapler-squad remote trust <name>`")
+
+// WithTrustCheck makes the prober consult check before every scheduled dial and start no wrapper
+// while it reports false: the remote then reads NeedsTrust. check must re-read the known-hosts
+// file on each call (the trust CLI runs in another process) and spawn nothing. A check error is
+// treated as untrusted. The caller opts in for kinds whose capability row has RequiresHostKeyTrust.
+func WithTrustCheck(check func() (bool, error)) RemoteHealthProberOption {
+	return func(h *RemoteHealthProber) { h.trustCheck = check }
+}
+
+// WithProcessStartHook registers f to run once for every probe that starts a wrapper, scheduled or
+// explicit, so a metric can count starts.
+func WithProcessStartHook(f func()) RemoteHealthProberOption {
+	return func(h *RemoteHealthProber) { h.onStart = f }
+}
+
+// proberClock is the time source for the probe schedule, so tests advance it without sleeping.
+type proberClock interface {
+	Now() time.Time
+	NewTimer(d time.Duration) proberTimer
+	AfterFunc(d time.Duration, f func()) proberTimer
+}
+
+type proberTimer interface {
+	C() <-chan time.Time
+	Stop() bool
+}
+
+type realProberClock struct{}
+
+type realProberTimer struct{ *time.Timer }
+
+func (t realProberTimer) C() <-chan time.Time { return t.Timer.C }
+
+func (realProberClock) Now() time.Time { return time.Now() }
+func (realProberClock) NewTimer(d time.Duration) proberTimer {
+	return realProberTimer{time.NewTimer(d)}
+}
+func (realProberClock) AfterFunc(d time.Duration, f func()) proberTimer {
+	return realProberTimer{time.AfterFunc(d, f)}
+}
+
 // NewRemoteHealthProber constructs a RemoteHealthProber for a single
-// configured remote: pool is the shared SSH connection pool remoteName is
-// dialed/pooled under; runner is used for this prober's periodic liveness
-// checks and MUST be constructed against the same pool and the same
-// SSHTarget.Name as remoteName (see this type's doc comment); publisher
-// receives every actual state transition.
+// configured remote: transport runs this prober's periodic liveness checks
+// and signals reconnects; it MUST be bound to the same remote as remoteName
+// (see this type's doc comment) and, like a UnixDialer, has a single reader of
+// its channels; publisher receives every actual state transition.
 func NewRemoteHealthProber(
-	pool *sshtransport.SSHClientPool,
-	runner *sshtransport.SSHRunner,
+	transport LivenessTransport,
 	remoteName string,
 	publisher HealthEventPublisher,
 	opts ...RemoteHealthProberOption,
 ) (*RemoteHealthProber, error) {
-	if pool == nil {
-		return nil, errors.New("sshremote: NewRemoteHealthProber: pool must not be nil")
-	}
-	if runner == nil {
-		return nil, errors.New("sshremote: NewRemoteHealthProber: runner must not be nil")
+	if transport == nil {
+		return nil, errors.New("sshremote: NewRemoteHealthProber: transport must not be nil")
 	}
 	if remoteName == "" {
 		return nil, errors.New("sshremote: NewRemoteHealthProber: remoteName must not be empty")
@@ -164,13 +256,13 @@ func NewRemoteHealthProber(
 	}
 
 	p := &RemoteHealthProber{
-		pool:             pool,
-		runner:           runner,
+		transport:        transport,
 		remoteName:       remoteName,
 		publisher:        publisher,
 		livenessInterval: defaultLivenessCheckInterval,
 		livenessTimeout:  defaultLivenessCheckTimeout,
 		state:            RemoteConnectionStateDisconnected,
+		clock:            realProberClock{},
 	}
 	for _, opt := range opts {
 		opt(p)
@@ -187,8 +279,18 @@ func (p *RemoteHealthProber) State() RemoteConnectionState {
 	return p.state
 }
 
-// Start begins the prober's two background loops: watchReconnects (the
-// push-driven path, subscribed to pool's reconnect signal for remoteName)
+// NextProbeDelay is the wait before the next scheduled probe given the current failure streak:
+// the fixed liveness interval for a direct remote, the backed-off interval under a CostPolicy.
+func (p *RemoteHealthProber) NextProbeDelay() time.Duration { return p.nextDelay() }
+
+// HasCostPolicy reports whether probes are scheduled under a CostPolicy.
+func (p *RemoteHealthProber) HasCostPolicy() bool { return p.cost != nil }
+
+// GatesOnTrust reports whether the prober starts no wrapper until the host key is trusted.
+func (p *RemoteHealthProber) GatesOnTrust() bool { return p.trustCheck != nil }
+
+// Start begins the prober's two background loops: watchConnection (the
+// push-driven path, subscribed to the transport's reconnect signal)
 // and runLivenessLoop (the periodic soft-degradation/reconnect-attempt
 // path). Safe to call at most once per RemoteHealthProber; later calls are
 // a no-op.
@@ -196,9 +298,12 @@ func (p *RemoteHealthProber) Start(ctx context.Context) {
 	p.startOnce.Do(func() {
 		p.ctx, p.cancel = context.WithCancel(ctx)
 
-		ch, unsubscribe := p.pool.Subscribe(p.remoteName)
+		var disconnects <-chan struct{} // nil blocks forever when the transport has no push signal
+		if n, ok := p.transport.(disconnectNotifier); ok {
+			disconnects = n.Disconnects()
+		}
 		p.wg.Add(2)
-		go p.watchReconnects(ch, unsubscribe)
+		go p.watchConnection(p.transport.Reconnects(), disconnects)
 		go p.runLivenessLoop()
 
 		log.Info("remote health prober started", "remote", p.remoteName)
@@ -209,145 +314,216 @@ func (p *RemoteHealthProber) Start(ctx context.Context) {
 // and waits for both to exit. Safe to call multiple times, or without a
 // prior Start.
 //
-// Stop does NOT wait for any in-flight watchClientDeath goroutine (see its
-// doc comment for why: it blocks on the pooled *ssh.Client's own Wait(),
-// which has no relationship to this prober's ctx and may not return for as
-// long as the underlying connection stays alive -- exactly the same
-// unbounded-lifetime shape session/sshtransport/ssh_pool.go's own internal
-// Client.Wait() eviction watcher already has, and for the same reason: the
-// shared client can legitimately outlive any single consumer). Those
-// goroutines check p.ctx.Done() before publishing, so a stale post-Stop
-// disconnect signal is dropped rather than delivered.
+// Stop also closes the transport if it implements io.Closer (releasing its
+// reconnect subscription). The SSH adapter's own death watcher is not joined
+// by that Close and drops a stale post-Stop disconnect signal.
 func (p *RemoteHealthProber) Stop() {
 	p.stopOnce.Do(func() {
 		if p.cancel != nil {
 			p.cancel()
 		}
 		p.wg.Wait()
+		if c, ok := p.transport.(io.Closer); ok {
+			_ = c.Close()
+		}
 		log.Info("remote health prober stopped", "remote", p.remoteName)
 	})
 }
 
-// watchReconnects consumes pool's reconnect-notification channel for
-// remoteName for as long as the prober is running -- both the initial
-// priming value (if a client is already pooled when Start is called) and
-// every subsequent redial. Each delivered client is treated as "now
-// connected" and gets its own watchClientDeath watcher.
-func (p *RemoteHealthProber) watchReconnects(ch <-chan *ssh.Client, unsubscribe func()) {
+// watchConnection consumes the transport's reconnect (and, when present,
+// disconnect) channels for as long as the prober is running. Each reconnect --
+// including the priming one if a connection already exists when Start is
+// called -- means "now connected"; each disconnect means the live connection
+// died and was evicted.
+func (p *RemoteHealthProber) watchConnection(reconnects, disconnects <-chan struct{}) {
 	defer p.wg.Done()
-	defer unsubscribe()
 	for {
 		select {
 		case <-p.ctx.Done():
 			return
-		case client, ok := <-ch:
+		case _, ok := <-reconnects:
 			if !ok {
 				return
 			}
 			p.transition(RemoteConnectionStateConnected)
-			go p.watchClientDeath(client)
+		case _, ok := <-disconnects:
+			if !ok {
+				disconnects = nil
+				continue
+			}
+			p.transition(RemoteConnectionStateDisconnected)
 		}
 	}
 }
 
-// watchClientDeath blocks on client.Wait() -- the push/blocking hard-
-// disconnect signal Story 6.4.1's acceptance criteria calls for. Safe to
-// run alongside session/sshtransport/ssh_pool.go's OWN internal Client.Wait()-based
-// eviction watcher (SSHClientPool.register spawns one per dial too):
-// golang.org/x/crypto/ssh's mux.Wait() blocks on a sync.Cond and the
-// connection's read loop calls Broadcast (not Signal) once on close
-// (verified against the vendored golang.org/x/crypto v0.53.0 source), so
-// every concurrent Wait() caller wakes independently rather than racing to
-// "win" a single wakeup.
-//
-// Once Wait() returns, this evicts client from pool itself (Evict is a
-// no-op if pool's own internal Client.Wait() watcher -- ssh_pool.go's
-// register -- already beat it to it, or if a fresher reconnect already
-// replaced the entry) before transitioning to disconnected, rather than
-// relying on that other watcher to eventually run: both watchers wake
-// independently off the same Wait() broadcast with no ordering between
-// them, so publishing disconnected first can otherwise race a caller's
-// immediate post-disconnect GetOrDial against eviction it hasn't happened
-// yet, handing back the dead client instead of redialing. Evicting here
-// makes eviction provably complete before the state transition -- and
-// therefore before any waiter on that transition -- observes it. The
-// current-check after Evict (mirrors ssh_pool.go's `e.client != client`
-// idiom) still guards against a stale death signal for an already-replaced
-// connection clobbering a fresher reconnect's own connected transition.
-// Deliberately not tracked by p.wg (see Stop's doc comment).
-func (p *RemoteHealthProber) watchClientDeath(client *ssh.Client) {
-	_ = client.Wait()
-
-	select {
-	case <-p.ctx.Done():
-		return
-	default:
-	}
-
-	p.pool.Evict(p.remoteName, client)
-
-	if current, ok := p.pool.Peek(p.remoteName); ok && current != client {
-		return
-	}
-	p.transition(RemoteConnectionStateDisconnected)
-}
-
-// runLivenessLoop periodically calls checkLiveness until the prober is
-// stopped.
+// runLivenessLoop probes on a schedule until the prober is stopped. The next wait starts only after
+// the current probe returns, so probes never overlap.
 func (p *RemoteHealthProber) runLivenessLoop() {
 	defer p.wg.Done()
 
-	ticker := time.NewTicker(p.livenessInterval)
-	defer ticker.Stop()
-
 	for {
+		t := p.clock.NewTimer(p.nextDelay())
+		if p.onParked != nil {
+			p.onParked()
+		}
 		select {
 		case <-p.ctx.Done():
+			t.Stop()
 			return
-		case <-ticker.C:
-			p.checkLiveness()
+		case <-t.C():
+			p.scheduledProbe()
 		}
 	}
 }
 
-// checkLiveness exercises the shared pooled connection with a trivial
-// no-op remote command (SSHRunner.Run(ctx, "", "true")), bounded by
-// p.livenessTimeout. A failure while currently connected is exactly the
-// RemoteConnectionStateReconnecting soft-degradation signal a Wait()-only
-// disconnect check can't see on its own (Task 6.4.1b); a failure while
-// already disconnected or reconnecting is a no-op transition (no re-
-// publish -- see transition's doc comment) rather than a repeated signal,
-// so a remote that's down for an extended period doesn't flood the event
-// bus with one event per tick. A success always converges the state to
-// connected, whether recovering from Reconnecting (the expected path) or
-// from Disconnected (e.g. this check's own reconnect attempt won the race
-// against watchReconnects's Subscribe notification).
-func (p *RemoteHealthProber) checkLiveness() {
-	ctx, cancel := context.WithTimeout(p.ctx, p.livenessTimeout)
-	defer cancel()
+// nextDelay is the fixed liveness interval for a direct remote, and for a process-spawning kind
+// MinInterval doubled once per consecutive failure up to MaxBackoff.
+func (p *RemoteHealthProber) nextDelay() time.Duration {
+	if p.cost == nil {
+		return p.livenessInterval
+	}
+	p.stateMu.Lock()
+	n := p.failures
+	p.stateMu.Unlock()
+	d := p.cost.MinInterval
+	for i := 0; i < n && d < p.cost.MaxBackoff; i++ {
+		d *= 2
+	}
+	return min(d, p.cost.MaxBackoff)
+}
 
-	_, err := p.runner.Run(ctx, "", "true")
-
-	// Stop() cancelling p.ctx while this check is in flight surfaces here as a
-	// context.Canceled-wrapping error from runner.Run, indistinguishable in shape
-	// from a genuine liveness failure -- without this guard, a prober with a
-	// check in flight at shutdown would publish a spurious connected->reconnecting
-	// transition on every stop (e.g. every service restart), exactly the "publish
-	// on every tick" noise this type exists to avoid. Mirrors watchClientDeath's
-	// identical guard.
-	select {
-	case <-p.ctx.Done():
+// scheduledProbe runs one tick's probe, unless the hourly start cap is spent.
+func (p *RemoteHealthProber) scheduledProbe() {
+	if !p.trustedForScheduledProbe() {
 		return
-	default:
+	}
+	if p.cost != nil && !p.reserveStart() {
+		p.stateMu.Lock()
+		p.lastProbeErr = ErrProbeStartCapReached
+		p.stateMu.Unlock()
+		p.transition(RemoteConnectionStateDisconnected)
+		return
+	}
+	_ = p.runProbe(p.ctx, p.probeTimeout())
+}
+
+// trustedForScheduledProbe is the pre-dial gate: an untrusted remote reads NeedsTrust and costs no
+// wrapper start and no hourly-cap slot. It is a file read, never a spawn.
+func (p *RemoteHealthProber) trustedForScheduledProbe() bool {
+	if p.hostTrusted() {
+		return true
+	}
+	p.stateMu.Lock()
+	p.lastProbeErr = ErrNeedsTrust
+	p.stateMu.Unlock()
+	p.transition(RemoteConnectionStateNeedsTrust)
+	return false
+}
+
+// hostTrusted reports whether the remote may be dialed; a prober with no trust check always may.
+func (p *RemoteHealthProber) hostTrusted() bool {
+	if p.trustCheck == nil {
+		return true
+	}
+	ok, err := p.trustCheck()
+	return err == nil && ok
+}
+
+// checkLiveness runs one probe at the liveness timeout; kept as the direct-drive entry for tests.
+func (p *RemoteHealthProber) checkLiveness() {
+	_ = p.runProbe(p.ctx, p.livenessTimeout)
+}
+
+func (p *RemoteHealthProber) probeTimeout() time.Duration {
+	if p.cost != nil {
+		return p.cost.ProbeTimeout
+	}
+	return p.livenessTimeout
+}
+
+// reserveStart claims one of the rolling hour's scheduled-start slots.
+func (p *RemoteHealthProber) reserveStart() bool {
+	now := p.clock.Now()
+	p.startsMu.Lock()
+	defer p.startsMu.Unlock()
+	kept := p.starts[:0]
+	for _, t := range p.starts {
+		if now.Sub(t) < time.Hour {
+			kept = append(kept, t)
+		}
+	}
+	p.starts = kept
+	if len(p.starts) >= p.cost.MaxStartsPerHour {
+		return false
+	}
+	p.starts = append(p.starts, now)
+	return true
+}
+
+// ProbeNow runs one probe immediately, outside the schedule and exempt from the hourly start cap
+// and from the needs-trust gate: an explicit operator Test or trust action. It still honors the per-probe timeout and updates
+// state, and is serialized with scheduled probes.
+func (p *RemoteHealthProber) ProbeNow(ctx context.Context) error {
+	return p.runProbe(ctx, p.probeTimeout())
+}
+
+// LastProbeError returns the cause of the latest failed or skipped probe, nil after a success.
+func (p *RemoteHealthProber) LastProbeError() error {
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
+	return p.lastProbeErr
+}
+
+// runProbe runs a no-op remote command (transport.Run(ctx, "", "true")) bounded by timeout. A
+// failure while connected is the Reconnecting signal a Wait()-only check cannot see; a failure
+// while already down is a no-op transition, so a long outage does not flood the event bus.
+func (p *RemoteHealthProber) runProbe(ctx context.Context, timeout time.Duration) error {
+	p.probeMu.Lock()
+	defer p.probeMu.Unlock()
+
+	pctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	timer := p.clock.AfterFunc(timeout, cancel)
+	defer timer.Stop()
+
+	if p.onStart != nil {
+		p.onStart()
+	}
+	_, err := p.transport.Run(pctx, "", "true")
+
+	// Stop() cancelling ctx while a probe is in flight surfaces as a context.Canceled-wrapping error,
+	// indistinguishable from a genuine failure; without this guard every service restart would publish
+	// a spurious connected->reconnecting transition. Mirrors watchClientDeath's identical guard.
+	if ctx.Err() != nil {
+		return err
 	}
 
 	if err != nil {
-		if p.State() == RemoteConnectionStateConnected {
-			p.transition(RemoteConnectionStateReconnecting)
+		if pctx.Err() != nil {
+			err = fmt.Errorf("%w after %s: %w", ErrProbeTimeout, timeout, err)
 		}
-		return
+		p.stateMu.Lock()
+		p.failures++
+		p.lastProbeErr = err
+		p.stateMu.Unlock()
+		switch p.State() {
+		case RemoteConnectionStateConnected:
+			p.transition(RemoteConnectionStateReconnecting)
+		case RemoteConnectionStateNeedsTrust:
+			// Trusted now but the dial failed: no longer a trust problem. An explicit probe of a
+			// still-untrusted remote stays NeedsTrust.
+			if p.hostTrusted() {
+				p.transition(RemoteConnectionStateDisconnected)
+			}
+		}
+		return err
 	}
+	p.stateMu.Lock()
+	p.failures = 0
+	p.lastProbeErr = nil
+	p.stateMu.Unlock()
 	p.transition(RemoteConnectionStateConnected)
+	return nil
 }
 
 // transition atomically compares-and-sets p.state, publishing via

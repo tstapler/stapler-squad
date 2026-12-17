@@ -10,7 +10,6 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/proccontract"
-	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/writelease"
@@ -38,7 +37,7 @@ func (t Terminal) RestoredPTY() (*os.File, error) {
 // tmux.PtySession: *os.File has Read/Write/Close, and localPTYSession below
 // adds Resize via pty.Setsize). For a remote instance (IsRemote()) it opens
 // a fresh SSH-backed PTY attached to the SAME remote tmux session via
-// sshtransport.SSHPtyFactory (RequestPty + "tmux ... attach-session ..."), so a
+// the target's RemotePtyFactory (RequestPty + "tmux ... attach-session ..."), so a
 // remote session's raw-PTY consumers see byte-identical behavior to a local
 // one, differing only in transport underneath -- matching Story 4.4.1's
 // acceptance criteria for streamViaControlMode, applied here to this
@@ -60,23 +59,10 @@ func (t Terminal) GetPTYSession(ctx context.Context, cols, rows int) (tmux.PtySe
 	if !ok {
 		return nil, fmt.Errorf("session: IsRemote() true but ExecutionTarget is %T, not RemoteExecutionTarget", t.host.ExecutionTarget())
 	}
-	sshRunner, ok := remote.Runner().(*sshtransport.SSHRunner)
-	if !ok {
-		return nil, fmt.Errorf("session: remote target's CommandRunner is %T, not *sshtransport.SSHRunner", remote.Runner())
-	}
 	tmuxSession := t.GetTmuxSession()
 	if tmuxSession == nil {
 		return nil, fmt.Errorf("session: no tmux session to attach to")
 	}
-
-	// Declared as the tmux.RemotePtyFactory interface (not the concrete
-	// *sshtransport.SSHPtyFactory NewSSHPtyFactory returns) so this call site is
-	// actually written against the interface, matching how PtyFactory
-	// itself is consumed elsewhere in this codebase (TmuxSession's
-	// ptyFactory field is PtyFactory-typed despite Pty{} being its only real
-	// implementation) -- see RemotePtyFactory's doc comment in
-	// session/tmux/pty.go for why the interface exists at all.
-	var factory tmux.RemotePtyFactory = sshtransport.NewSSHPtyFactory(sshRunner)
 
 	// WrapRemoteCommand applies the same $TMUX-unset/$TERM-forced treatment
 	// startRemoteControlMode applies to the remote "tmux -C attach-session"
@@ -85,7 +71,7 @@ func (t Terminal) GetPTYSession(ctx context.Context, cols, rows int) (tmux.PtySe
 	// unlike control mode's structured text protocol).
 	runName, runArgs := tmux.WrapRemoteCommand(tmux.Binary(), tmuxSession.AttachArgs())
 	ws := &ptyPkg.Winsize{Rows: tmux.ClampWinsizeDim(rows), Cols: tmux.ClampWinsizeDim(cols)}
-	return factory.StartPty(ctx, ws, "", runName, runArgs...)
+	return remote.PtyFactory().StartPty(ctx, ws, "", runName, runArgs...)
 }
 
 // localPTYSession adapts *os.File to tmux.PtySession for GetPTYSession's

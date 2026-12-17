@@ -445,3 +445,30 @@ func TestFiles_ShouldNotReuseAWalkOlderThanTheSeedAge(t *testing.T) {
 		t.Error("a walk older than the seed age must be read again")
 	}
 }
+
+func TestStopAll_ShouldEndWalksInFlightAndLeaveNothingRunning(t *testing.T) {
+	dir := t.TempDir()
+	gate := make(chan struct{}) // never opened: the walk is parked before reading anything
+	held := startFiles([]string{dir}, nil, Options{Gate: gate})
+
+	stopped := make(chan struct{})
+	go func() { StopAll(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("StopAll did not return: a walk goroutine outlives it")
+	}
+	select {
+	case <-held.done:
+	default:
+		t.Fatal("the held walk was not finished by StopAll")
+	}
+	if held.complete {
+		t.Error("a walk that was stopped must not claim to be complete")
+	}
+
+	after := startFiles([]string{dir}, nil, Options{})
+	if !after.Ready(5 * time.Second) {
+		t.Error("a walk started after StopAll did not complete")
+	}
+}

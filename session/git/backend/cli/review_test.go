@@ -104,6 +104,12 @@ func TestCombinedRunnerNulOutputNeverSilentlyWrong(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []backend.RepoPath{"a", "b c"}, got)
 	})
+	t.Run("list submodules keeps only gitlink entries", func(t *testing.T) {
+		fake := newFake().on("ls-files --stage -z", "100644 "+strings.Repeat("a", 40)+" 0\tf.txt\x00160000 "+strings.Repeat("b", 40)+" 0\tvendor dir\x00", nil)
+		got, err := b.ListSubmodules(ctx, remoteAt(fake))
+		require.NoError(t, err)
+		assert.Equal(t, []backend.RepoPath{"vendor dir"}, got)
+	})
 	t.Run("status skips banner before first record", func(t *testing.T) {
 		fake := newFake().on("status --porcelain=v2 --branch -z --untracked-files=all",
 			"hint: x\n# branch.oid (initial)\x00# branch.head main\x00? u\x00", nil)

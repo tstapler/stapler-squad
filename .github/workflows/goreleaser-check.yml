@@ -18,6 +18,8 @@ on:
       - 'Formula/**'
       - 'tools/bzl/checkformula/**'
       - '.github/workflows/goreleaser-check.yml'
+      - 'scripts/goreleaser-go-tool.sh'
+      - 'scripts/otel-auto-build.sh'
       - '**.go'
       - 'go.mod'
       - 'go.sum'
@@ -28,9 +30,13 @@ on:
       - 'Formula/**'
       - 'tools/bzl/checkformula/**'
       - '.github/workflows/goreleaser-check.yml'
-      - '**.go'
+      - 'scripts/goreleaser-go-tool.sh'
+      - 'scripts/otel-auto-build.sh'
       - 'go.mod'
       - 'go.sum'
+  # Weekly net for the CGO_ENABLED=0 release build now that Go-only PRs no longer run it (cutover S6).
+  schedule:
+    - cron: '41 5 * * 1'
   workflow_dispatch:
 
 concurrency:
@@ -129,7 +135,8 @@ jobs:
           INIT_REQUEST='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke-test","version":"0.0.0"}}}'
           LIST_REQUEST='{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
           set +e
-          RESPONSE=$(printf '%s\n%s\n' "$INIT_REQUEST" "$LIST_REQUEST" | timeout 15 "$BIN" --mcp 2>/tmp/mcp-stderr.log)
+          # Cold-runner startup (DB migration) took 21 s in run 49127262666, so 15 s killed a healthy server.
+          RESPONSE=$(printf '%s\n%s\n' "$INIT_REQUEST" "$LIST_REQUEST" | timeout 60 "$BIN" --mcp 2>/tmp/mcp-stderr.log)
           STATUS=$?
           set -e
           echo "--- stdout ---"
@@ -155,7 +162,24 @@ jobs:
       # Task 3.7c: the Homebrew formula is goreleaser-owned (ADR-005). Render it
       # from a snapshot release and assert its asset names, URLs and sha256
       # values equal the release assets of that same snapshot.
+      # The dry run builds every OS/arch serially (~23 min), so a PR runs it only when it touches the release
+      # config or dependencies; every push to main still runs it. A failed or truncated (>3000 files)
+      # file listing runs it too.
+      - name: Does this change need the formula dry run?
+        id: formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
+        run: |
+          run=true
+          if [ -n "$PR" ] && [ "${CHANGED:-0}" -le 3000 ] && files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)'); then
+            grep -qE '^(go\.mod$|go\.sum$|\.goreleaser\.yaml|Formula/|tools/bzl/checkformula/|\.github/workflows/goreleaser-check\.yml|scripts/goreleaser-go-tool\.sh|scripts/otel-auto-build\.sh)' <<<"$files" || run=false
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
       - name: "Formula dry run: render snapshot formula and check it against the release assets"
+        if: steps.formula.outputs.run == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}

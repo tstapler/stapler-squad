@@ -24,6 +24,13 @@ var ErrUncommittedAfterCommit = errors.New("worktree still holds uncommitted con
 // CommitForRemoval commits the worktree and then confirms that removing it loses nothing,
 // first saving aside any settings that git ignores.
 func (g *GitWorktree) CommitForRemoval(commitMessage string) error {
+	if g.IsRemote() {
+		return g.remoteCommitForRemoval(commitMessage)
+	}
+	return g.localCommitForRemoval(commitMessage)
+}
+
+func (g *GitWorktree) localCommitForRemoval(commitMessage string) error {
 	if err := g.CommitChanges(commitMessage); err != nil {
 		return err
 	}
@@ -64,6 +71,9 @@ func (g *GitWorktree) CommitForRemoval(commitMessage string) error {
 // that is on no remote. A clean worktree can still hold one, in a submodule it no longer
 // checks out.
 func (g *GitWorktree) CheckSubmoduleGitDirs() error {
+	if g.IsRemote() {
+		return g.remoteCheckSubmoduleGitDirs()
+	}
 	if err := verifyModuleGitDirs(g.GetWorktreePath()); err != nil {
 		return fmt.Errorf("check submodules in %s: %w", g.GetWorktreePath(), err)
 	}

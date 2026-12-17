@@ -21,9 +21,14 @@ func (r *toolRig) linkedItem(sessionUUID string) string {
 	ctx := context.Background()
 	item, err := r.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "owner action", Status: string(domain.BacklogStatusInProgress)})
 	require.NoError(r.t, err)
-	_, err = r.storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: sessionUUID, SessionRole: instance.SessionRoleWork})
-	require.NoError(r.t, err)
+	r.linkSession(item.ID, sessionUUID)
 	return item.ID
+}
+
+func (r *toolRig) linkSession(itemID, sessionUUID string) {
+	r.t.Helper()
+	_, err := r.storage.CreateItemSession(context.Background(), backlogdto.ItemSessionData{ItemID: itemID, SessionUUID: sessionUUID, SessionRole: instance.SessionRoleWork})
+	require.NoError(r.t, err)
 }
 
 func ownerActionArgs(itemID string) map[string]any {
@@ -85,6 +90,12 @@ func TestRequestOwnerAction_should_ReturnCapExceeded_AtFivthPendingRequest(t *te
 	args := ownerActionArgs(itemID)
 	args["question"] = "one too many"
 	assert.Equal(t, mcpkit.ErrPendingCapExceeded, mcptest.ResultCode(r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)))
+
+	// The cap stays per item: another session's call is rejected too.
+	other := uuid.New().String()
+	r.linkSession(itemID, other)
+	args["question"] = "from another session"
+	assert.Equal(t, mcpkit.ErrPendingCapExceeded, mcptest.ResultCode(r.call(as(other), mcpkit.ToolRequestOwnerAction, args)))
 }
 
 func TestRequestOwnerAction_ToolDescription_should_DistinguishItFromTheNeighbouringTools(t *testing.T) {

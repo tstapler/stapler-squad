@@ -169,6 +169,10 @@ Within approach A, the sequence follows the owner's strangler path: foundations/
 - **Never**: commit generated code; use npm/pnpm/yarn; force-push; run `make install-service` or `bazel run //:stapler-squad` to try changes.
 
 ## Unresolved Questions
+
+Closed 2026-11-11 by the owner's cutover decision (owner-attestations.yaml `ci_cutover_2026_11_11`): soak N and K and
+the waiver policy (soak gate waived), ADR-009 (see its 2026-11-11 update), and D-PROTECT-MERGE (option b, convention;
+docs/how-to/build-with-bazel.md). Task 10.2c must not delete any legacy job, or the legacy-ci switch, while the switch exists.
 - [ ] Remote-cache reachability from GitHub runners: Tailscale ephemeral-key action (preferred) versus a TLS public path — blocks Story 7.4 (selected by spike 0.12) — owner: Tyler (approves exposure; supplies auth keys)
 - [ ] Deploy `bazel-remote` on `onyx` bound to loopback, with the two proxy listeners (read-only and read-write) and Tailscale ACL tags from ADR-004; create the GitHub environment `bazel-cache-write` restricted to `main` with the owner as required reviewer (Task 0.12e) — blocks Task 0.12b and Story 7.4 — owner: Tyler
 - [ ] Soak parameters N and K (rule defined in Story 7.6; proposal N=30 PR runs, K=10) — owner fixes both before Epic 7 starts, blocks Task 7.6a — owner: Tyler
@@ -1008,7 +1012,7 @@ Serialising shared files: `Makefile` (8.x, 2.4b, 3.6a, 5.2a, 9.1a), `.bazelrc` (
 **As the** owner, **I want** a Bazel job on every PR that cannot block merges, **so that** the soak accumulates evidence.
 **Acceptance Criteria**:
 - Job runs and cannot block.
-  - *Given* a PR touching `session/health.go`, *When* CI runs, *Then* a `bazel (non-blocking)` check appears, uses `bazel-contrib/setup-bazel` with disk and repository cache, and its failure leaves the PR mergeable (`continue-on-error: true`, not a required check).
+  - *Given* a PR touching `session/health.go`, *When* CI runs, *Then* a `bazel` check appears, uses `bazel-contrib/setup-bazel` with disk and repository cache, and its failure leaves the PR mergeable (`continue-on-error: true`, not a required check).
 - Artifacts uploaded.
   - *Given* a finished run, *When* its artifacts are listed, *Then* `bep.json` and `profile.gz` exist.
 **Files**: `.github/workflows/bazel.yml`
@@ -1057,9 +1061,9 @@ Serialising shared files: `Makefile` (8.x, 2.4b, 3.6a, 5.2a, 9.1a), `.bazelrc` (
 - Verify: `BUILD_SYSTEM=nix make -n help; echo $?` prints the message and `2`; `PATH=$(dirname $(command -v make)):/usr/bin make -n ready | grep -cE '(^|[[:space:]/])(bazel|bazelisk)[[:space:]]'` prints `0` when `BUILD_SYSTEM=make` (the pattern matches a Bazel invocation, not the `check-bazelrc.sh` name that Task 1.5b adds to `ready`); `make -n gazelle; echo $?` and `make -n sync; echo $?` each print `0`.
 
 ##### Task 1.5b: Wire the Epic 0 guard scripts into `make ready` and `bazel.yml` (cost S)
-- Epic 0 created four guard scripts and described them as running in `make ready` and `bazel.yml`, but no task added the calls. Add a `ready-bazel-guards` target in `make/bazel.mk`, a prerequisite of `ready`, that runs `tools/bzl/check-build-paths.sh` (Task 0.2e), `tools/bzl/check-no-force-push.sh` (Task 0.2h), `tools/bzl/check-bazelrc.sh` (Task 0.2g) and `tools/bzl/check-bazelignore.sh` (Task 0.2a). All four need only a shell and `git`, so they run under both `BUILD_SYSTEM` values, except `check-bazelrc.sh`'s `bazel help` flag validation, which prints `skipped: BUILD_SYSTEM=make` and exits 0 when no `bazel`/`bazelisk` is on `PATH`. In `.github/workflows/bazel.yml` (Task 1.3a) add one early step that runs the same four scripts without `continue-on-error`, and a `pull_request`-only step that runs `bash tools/bzl/check-pr-title.sh "$PR_TITLE"` with the title passed through an `env:` entry, never interpolated into the shell line. Guard failures must not be masked by the job's non-blocking setting (Task 1.3a): the guard step is a separate job `bazel-guards` (it sets up Bazelisk like the build job so `check-bazelrc.sh` validates flags for real), a required-check candidate for Task 7.6.
+- Epic 0 created four guard scripts and described them as running in `make ready` and `bazel.yml`, but no task added the calls. Add a `ready-bazel-guards` target in `make/bazel.mk`, a prerequisite of `ready`, that runs `tools/bzl/check-build-paths.sh` (Task 0.2e), `tools/bzl/check-no-force-push.sh` (Task 0.2h), `tools/bzl/check-bazelrc.sh` (Task 0.2g) and `tools/bzl/check-bazelignore.sh` (Task 0.2a). All four need only a shell and `git`, so they run under both `BUILD_SYSTEM` values, except `check-bazelrc.sh`'s `bazel help` flag validation, which prints `skipped: BUILD_SYSTEM=make` and exits 0 when no `bazel`/`bazelisk` is on `PATH`. In `.github/workflows/backlog-scaffolding-guard.yml` (Task 1.3a) add one early step that runs the same four scripts without `continue-on-error`, and a `pull_request`-only step that runs `bash tools/bzl/check-pr-title.sh "$PR_TITLE"` with the title passed through an `env:` entry, never interpolated into the shell line. Guard failures must not be masked by the job's non-blocking setting (Task 1.3a): the guard step is a separate job `bazel-guards` (it sets up Bazelisk like the build job so `check-bazelrc.sh` validates flags for real), a required-check candidate for Task 7.6. (S5 moved these steps from `bazel.yml`'s `bazel-guards` into `backlog-scaffolding-guard.yml`'s `pr-guards`.)
 - Files: `make/bazel.mk`, `Makefile`, `.github/workflows/bazel.yml`
-- Verify: `make -n ready | grep -c 'check-build-paths.sh'`, `make -n ready | grep -c 'check-no-force-push.sh'`, `make -n ready | grep -c 'check-bazelrc.sh'` and `make -n ready | grep -c 'check-bazelignore.sh'` each print at least `1`; `yq -e '.jobs."bazel-guards".steps | map(.run // "") | join(" ") | test("check-build-paths.sh") and test("check-bazelrc.sh") and test("check-no-force-push.sh") and test("check-pr-title.sh")' .github/workflows/bazel.yml` prints `true`; `yq -e '.jobs."bazel-guards" | has("continue-on-error") | not' .github/workflows/bazel.yml` prints `true`; `actionlint .github/workflows/bazel.yml` exits 0; with a seeded violation (`touch WORKSPACE`) `make ready-bazel-guards; echo $?` prints a non-zero value and `rm WORKSPACE` restores `0`.
+- Verify: `make -n ready | grep -c 'check-build-paths.sh'`, `make -n ready | grep -c 'check-no-force-push.sh'`, `make -n ready | grep -c 'check-bazelrc.sh'` and `make -n ready | grep -c 'check-bazelignore.sh'` each print at least `1`; `yq -e '.jobs."pr-guards".steps | map(.run // "") | join(" ") | test("check-build-paths.sh") and test("check-bazelrc.sh") and test("check-no-force-push.sh") and test("check-pr-title.sh")' .github/workflows/backlog-scaffolding-guard.yml` prints `true`; `yq -e '.jobs."pr-guards" | has("continue-on-error") | not' .github/workflows/backlog-scaffolding-guard.yml` prints `true`; `actionlint .github/workflows/backlog-scaffolding-guard.yml` exits 0; with a seeded violation (`touch WORKSPACE`) `make ready-bazel-guards; echo $?` prints a non-zero value and `rm WORKSPACE` restores `0`.
 
 ---
 
@@ -1871,6 +1875,7 @@ Serialising shared files: `Makefile` (8.x, 2.4b, 3.6a, 5.2a, 9.1a), `.bazelrc` (
 - Verify: `bash tools/bzl/parity/improvement.sh | grep -cE '^T[1-8]: (PASS|FAIL|UNMEASURED)$'` prints `8`; `bash tools/bzl/parity/improvement.sh --fixture tools/bzl/parity/testdata/improvement-fail.json; echo $?` prints `1`.
 
 #### Story 7.6: Soak and per-job cutover
+- Waived by owner 2026-11-11, see owner-attestations.yaml `ci_cutover_2026_11_11`.
 **As the** owner, **I want** each CI job flipped separately after evidence, **so that** any regression is one revert.
 **Acceptance Criteria**:
 - Soak met, by one rule.
@@ -1882,16 +1887,19 @@ Serialising shared files: `Makefile` (8.x, 2.4b, 3.6a, 5.2a, 9.1a), `.bazelrc` (
 **Files**: `.github/workflows/build.yml`, `.github/workflows/mcp-integration.yml`, `.github/workflows/_prepare.yml`, `project_plans/bazel-conversion/implementation/soak-ledger.yaml`
 
 ##### Task 7.6a: Flip Go build/test job to Bazel (cost M) (blocked on soak and on the P10 cold row)
+- Waived by owner 2026-11-11, see owner-attestations.yaml `ci_cutover_2026_11_11`.
 - Add the Bazel build/test job using `affected-targets.sh` (and `//...` on `main`) without `continue-on-error`. Keep the old `prepare`/`test-affected`/`go-guards` jobs renamed `legacy-*`, running unconditionally (full, no path selection, so the regex is not needed) on every PR during the retention window: they are the PR-time guard that the make path still works (see Story 10.1).
 - Files: `.github/workflows/build.yml`, `.github/workflows/_prepare.yml`
 - Verify: `actionlint` exits 0; `PR=$(gh pr view --json number --jq .number); gh pr checks $PR --json name,state --jq '[.[]|select(.name|test("^(bazel-|legacy-)"))|.state]|(length>=2) and all(.=="SUCCESS")'` prints `true`.
 
 ##### Task 7.6b: Flip e2e jobs to the Bazel binary (cost M)
+- Waived by owner 2026-11-11, see owner-attestations.yaml `ci_cutover_2026_11_11`.
 - `e2e-binary-*` jobs build `//:stapler-squad` via Bazel and set `TEST_SERVER_BINARY`. This keeps the full legacy Playwright runner; selective execution on PRs is Epic 12 (ADR-009), which supersedes the unconditional full PR run at Task 12.6a.
 - Files: `.github/workflows/build.yml`
 - Verify: `actionlint` exits 0; `PR=$(gh pr view --json number --jq .number); gh pr checks $PR --json name,state --jq '[.[]|select(.name|test("e2e"))|.state]|(length>=1) and all(.=="SUCCESS")'` prints `true`.
 
 ##### Task 7.6c: Flip mcp-integration and lint jobs (cost M)
+- Waived by owner 2026-11-11, see owner-attestations.yaml `ci_cutover_2026_11_11`.
 - `mcp-integration.yml` selects via AffectedSet (its native `paths:` filters are replaced or kept per the 7.3c inventory); `lint.yml` runs wrappers after `make sync`.
 - Files: `.github/workflows/mcp-integration.yml`, `.github/workflows/lint.yml`
 - Verify: `actionlint` exits 0; `PR=$(gh pr view --json number --jq .number); gh pr checks $PR --json state --jq 'all(.state=="SUCCESS" or .state=="SKIPPED")'` prints `true`.
@@ -2444,6 +2452,7 @@ Serialising shared files: `Makefile` (8.x, 2.4b, 3.6a, 5.2a, 9.1a), `.bazelrc` (
 **Files**: `.github/workflows/build.yml`, `.github/workflows/bazel-e2e.yml`
 
 ##### Task 12.6a: Flip PR e2e to selected targets (cost S) (blocked on soak and `e2e_escapes = 0`)
+- Waived by owner 2026-11-11, see owner-attestations.yaml `ci_cutover_2026_11_11`.
 - On `pull_request`, `build.yml`'s `e2e-bun-shard` matrix is replaced by the `bazel-e2e.yml` planner's matrix (selected targets only); `continue-on-error` removed from `bazel-e2e.yml`; the legacy full job runs on `main` push and `workflow_dispatch` only. The owner records the flip in `owner-attestations.yaml`.
 - Files: `.github/workflows/build.yml`, `.github/workflows/bazel-e2e.yml`
 - Verify: `actionlint .github/workflows/build.yml .github/workflows/bazel-e2e.yml; echo $?` prints `0`; `grep -c 'continue-on-error: true' .github/workflows/bazel-e2e.yml` prints `0`.
