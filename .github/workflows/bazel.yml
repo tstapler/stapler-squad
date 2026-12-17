@@ -432,6 +432,8 @@ jobs:
           out=$(bazel query "kind(go_test, ($expr) intersect (//server/... + //session/...)) except attr(tags, manual, $expr)") || { echo "::error::bazel query failed"; exit 1; }
           mapfile -t sel <<<"$out"; [ -n "$out" ] || sel=()
           [ "${#sel[@]}" -gt 0 ] || { echo "no server/ or session/ Go tests affected"; exit 0; }
+          # Measured on PR runs: 127 targets took 19.9 min, 168 took 22.4 min, 245 overran 25 min; the cap leaves margin.
+          if [ "${#sel[@]}" -gt 130 ]; then echo "::notice title=Race skipped::${#sel[@]} server/session Go tests affected (cap 130); full -race runs on main"; exit 0; fi
           echo "racing ${#sel[@]} Go test target(s)"
           rc=0
           bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets --test_arg=-test.short "${sel[@]}" || rc=$?
