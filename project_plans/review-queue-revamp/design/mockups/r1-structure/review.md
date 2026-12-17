@@ -262,3 +262,57 @@ All 17 findings in `review-round5.md` (0 BLOCKER, 4 MAJOR, 6 MINOR, 7 NIT) were 
 - Declined: m13's reason, program, tag and grouping controls; m11 landscape tuning (R3); n5 (production h1).
 - Not verified: forced-colors, `prefers-reduced-motion`, real safe-area insets, the real iOS keyboard and `visualViewport`, real device touch. axe `target-size` flags the Working chip at 900 px only while the overflow menu is open on top of it (the menu is meant to overlap).
 - `decision.md` still reads "Owner pick: PENDING".
+
+## Round 6 fixes
+
+Source: `review-round6.md` (0 BLOCKER, 6 MAJOR, 12 MINOR, 9 NIT). All findings resolved or declined below. Root cause across rounds 3 to 6 was ad-hoc focus and state handling in the prototype JS, so four central mechanisms replaced the per-finding patches:
+
+1. **Focus manager** (`capLoc`/`restoreLoc`/`fallbackEl`/`settle`, wrapped around every click and key handler and the end of `render()`): focus is captured before any re-render and restored to the same control, else to its neighbour (never a write action for a nav button), else to the top overlay's first control, the current row, the panel button, the lane picker or More. A fallback also opens the 0.4 s write guard. Focus never lands on `body`.
+2. **Armed-Critical reset** (`armedFor`, `resetArmed`, `armedNow`): the confirm state is bound to the item it was armed on and ends on any change of selection, lane, filter, search, sort or layer, and the Confirm branch renders only for a Critical item.
+3. **Overlay manager** (`syncInert`, `topOverlay`): one function recomputes what is inert from the overlay stack (sheets, V2 modal, V3 pane at 960 px and below); everything outside the top overlay is inert except the toast. The toast is now a child of the frame, z-index 12, above every sheet, modal and pane (top of a phone frame, bottom of a desktop frame while an overlay is open).
+4. **Undo stack** (`ustack`, `pushU`, `liveU`): each skip keeps its own 6 s window; a later Approve or Deny no longer discards it (the toast offers "Undo skip"); `z` also works inside the modal and pane; when the last window ends the toast says "Undo expired".
+
+| Finding | Fix |
+|---|---|
+| M1 | Focus manager: a disabled Prev or Next hands focus to the other nav button, never to Skip or Deny; guard window opens on any fallback. |
+| M2 | Armed state bound to the armed item and reset by selection, lane, filter, search, sort and layer changes; Confirm renders only when armed on a Critical row. |
+| M3 | `settle` after every handler: Show all, Clear filters, Retry, Show working, band Retry and "3 new" end on a row or the panel's control, never `body`. |
+| M4 | Focus captured before `renderDetail` replaces the action row, restored after; `unlayer` falls back to the current row when the opener is hidden. Terminal retry keeps focus too. |
+| M5 | Toast moved out of the dock/dmain into the frame (z 12), outside the inert subtree; `z` allowed with the modal or pane open. Hit-tested at 1280, 900, 640 and 520 px. |
+| M6 | Overlay manager makes the strip, chips, drawer, list, hint bar and panels inert behind the 960 px pane; pane also reopens when the window is widened. |
+| m1 | Undo stack plus "Undo skip" toast and "Undo expired" message. |
+| m2 | "Clear all filters" row in the filter sheet and popover (disabled at 0 filters, keeps the lane). |
+| m3 | Dock hint wraps instead of clipping; target line wraps to two lines; dock wraps at 900 px instead of 760. |
+| m4 | `ended` added to the state-name, dot-name and dot maps; square dot. |
+| m5 | Scrim tap ignored while the answer textarea has text; hint says to use Cancel. |
+| m6 | Wrapped dock puts Prev and Next on the target row, actions on the second row (103 px, was 129); 480 px and below trims button padding and hides the position count. |
+| m7 | "No severity" ranks between High and Medium; sort option says so. |
+| m8 | Clipped asks get a middle ellipsis that keeps the tail (file name, command target); full text stays in the accessible description. |
+| m9 | `.acts` has `role="group"`. |
+| m10 | One rule: a, d and s act on the visible action buttons (the modal's while it is open, the pane's when open); with the V3 pane closed they do nothing and announce "Open the detail pane with Enter". |
+| m11 | More menu closes when focus leaves it. |
+| m12 | `live()` announces the failure once; the tray repeats it only where the row is not visible (mobile detail, modal). |
+| n1 | "1 minute", "under a minute", "1 filter active". |
+| n2 | Loading and error frames hide the count and age; empty and never hide the age (no stray dashes). |
+| n3 | "? Shortcuts" always right-aligned. |
+| n4 | Lanes renamed Plan/owner and Stuck/error, sub-labels in the lane sheet. |
+| n5 | Panel buttons wrap and stay inside the frame at 160 px. |
+| n6 | Desktop strip at 520 px and below uses "31m old", so the age is not truncated. |
+| n7 | Switch state text is `aria-hidden`, so the name no longer repeats it. |
+| n8 | Page note no longer claims a pane width animation (rule removed too); terminal dots enlarged to 11 px. |
+| n9 | Selected-row scroll snaps to whole rows (no clipped half row under the chip bar). |
+
+### Verification
+
+Regression harness (kept in the scratchpad, not the repo): 160+ scripted focus and state checks over all four files, run after every change (M1 end-of-list focus at both ends, M2 re-arm via lane, filter, sort and search, M3 six exits, M4 modal and pane, M5 toast hit-test and `z` at four widths, M6 nothing tabbable outside the overlay at four widths, m1 undo stack and expiry, m2, m4, m5, m7, m9 to m12, n1, n2, n7, dock layout at 13 widths, ask clipping at five phone widths) plus a layout sweep (overflow and targets under 44 px, 8 states x 7-8 widths x 4 files). axe-core: 232 frames (4 files x 29 params x 2 themes) with zero violations; `incomplete` items are glyph-only buttons. Zero JS errors.
+
+### Changed decisions
+
+- Pane closed below 960 px now reopens on widening (it stayed closed, leaving V3 with no visible Approve).
+- Lane names changed (n4) and unrated items rank after High (m7); both follow the finding's own evidence.
+- Desktop toast sits at the bottom of the frame while an overlay is open (top placement covered the modal title).
+
+### Declined
+
+- None. Esc discarding a typed answer reply stays as is (round 6 judged it acceptable).
+- Not verifiable here: screen reader output, forced-colors, safe-area insets, iOS keyboard.
