@@ -352,6 +352,26 @@ func TestTermLatencyAcceptsTheBrowserDecompositionStages(t *testing.T) {
 	}
 }
 
+func TestTermLatencyAcceptsSelectReadyStagesWithinCapAndRejectsServerStages(t *testing.T) {
+	cm, _ := newTestClientMetrics(t)
+	for _, stage := range []string{
+		termlat.StageSelectReadyCold, termlat.StageSelectReadySnapshot, termlat.StageSelectReadyWarm,
+		termlat.StageSelectToMount, termlat.StageMountToConnect, termlat.StageConnectToFirstData, termlat.StageFirstDataToPaint,
+	} {
+		before := termTotal(stage, "unknown", "local")
+		assert.True(t, cm.observe(context.Background(), Event{EventName: eventTermLatency, DurationMs: ms(295),
+			Labels: map[string]string{"stage": stage, "listener": "local"}}), stage)
+		assert.Equal(t, before+1, termTotal(stage, "unknown", "local"), stage)
+	}
+	before := termTotal(termlat.StageSelectReadyCold, "unknown", "local")
+	cm.observe(context.Background(), Event{EventName: eventTermLatency, DurationMs: ms(maxTermLatencyMs + 1),
+		Labels: map[string]string{"stage": termlat.StageSelectReadyCold, "listener": "local"}})
+	assert.Equal(t, before, termTotal(termlat.StageSelectReadyCold, "unknown", "local"), "over the cap is rejected")
+	cm.observe(context.Background(), Event{EventName: eventTermLatency, DurationMs: ms(5),
+		Labels: map[string]string{"stage": "echo_server", "listener": "local"}})
+	assert.Equal(t, uint64(0), termTotal(termlat.StageEchoServer, "unknown", "local"), "server stage still rejected")
+}
+
 func TestTermResyncEventIsCountedByBoundedReason(t *testing.T) {
 	cm, _ := newTestClientMetrics(t)
 	count := func() uint64 {

@@ -423,6 +423,9 @@ var clientTermStages = map[string]bool{
 	termlat.StageEchoArrive: true, termlat.StageEchoPaint: true, termlat.StageResyncQueue: true,
 	termlat.StageTTFPConnect: true, termlat.StageTTFPFirstData: true, termlat.StageTTFPFirstPaint: true,
 	termlat.StageInputQueue: true, termlat.StageEchoRender: true, termlat.StageWSBufferedKiB: true, termlat.StageEventLoopLag: true,
+	termlat.StageSelectReadyCold: true, termlat.StageSelectReadySnapshot: true, termlat.StageSelectReadyWarm: true,
+	termlat.StageSelectToMount: true, termlat.StageMountToConnect: true, termlat.StageConnectToFirstData: true,
+	termlat.StageFirstDataToPaint: true,
 }
 
 // observeTermLatency feeds a browser-measured terminal stage (keystroke echo, time to first

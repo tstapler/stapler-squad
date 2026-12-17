@@ -19,7 +19,14 @@ export type TermLatencyStage =
   | "eventloop_lag"
   | "ttfp_connect"
   | "ttfp_first_data"
-  | "ttfp_first_paint";
+  | "ttfp_first_paint"
+  | "select_ready_cold"
+  | "select_ready_snapshot"
+  | "select_ready_warm"
+  | "select_to_mount"
+  | "mount_to_connect"
+  | "connect_to_first_data"
+  | "first_data_to_paint";
 
 export interface TerminalLatencyProbe {
   /** A keystroke or paste is being sent to the session. */
@@ -43,13 +50,13 @@ export interface TerminalLatencyProbeOptions {
   isVisible?: () => boolean;
 }
 
-function defaultListener(): string {
+export function defaultListener(): string {
   if (typeof window === "undefined") return "unknown";
   const h = window.location.hostname;
   return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1" ? "local" : "remote";
 }
 
-function defaultIsVisible(): boolean {
+export function defaultIsVisible(): boolean {
   return typeof document === "undefined" || document.visibilityState === "visible";
 }
 
