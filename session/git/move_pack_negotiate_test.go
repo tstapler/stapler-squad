@@ -37,12 +37,14 @@ func mpPackSet(t *testing.T, pack []byte) []string {
 // mpRevListObjects is git's own answer to "objects of tip not reachable from have".
 func mpRevListObjects(t *testing.T, repo string, tip backend.CommitSHA, haves ...backend.CommitSHA) []string {
 	t.Helper()
-	args := []string{"rev-list", "--objects", string(tip)}
+	args := make([]string, 0, 3+len(haves))
+	args = append(args, "rev-list", "--objects", string(tip))
 	for _, h := range haves {
 		args = append(args, "^"+string(h))
 	}
-	var set []string
-	for _, l := range strings.Split(mpGit(t, repo, args...), "\n") {
+	lines := strings.Split(mpGit(t, repo, args...), "\n")
+	set := make([]string, 0, len(lines))
+	for _, l := range lines {
 		if f := strings.Fields(l); len(f) > 0 {
 			set = append(set, f[0])
 		}
