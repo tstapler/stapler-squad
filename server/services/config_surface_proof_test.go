@@ -401,6 +401,15 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 	"flag:window_keep_alive": {
 		exempt: "client-only: no Go reader; the web client gates window keep-alive on it (client reader lands with the window keep-alive story via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
 	},
+	"flag:review_queue_dense_layout": {
+		exempt: "client-only: no Go reader; the web client picks the dense queue layout and default tab on it (web-app/src/lib/features/reviewQueueFlags.ts), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:review_queue_prefetch": {
+		exempt: "client-only: no Go reader; the web client warms the next queue terminals on it (web-app/src/lib/features/reviewQueueFlags.ts), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:review_queue_snapshot_first": {
+		exempt: "client-only: no Go reader; the web client paints a terminal snapshot before the live attach on it (web-app/src/lib/features/reviewQueueFlags.ts), and the server only persists and echoes the value through GetFeatureFlags",
+	},
 	"flag:review:block-approval-on-ci-failure": {
 		testName:   "TestConfigSurfaceProof_BlockApprovalOnCIFailure_ChangesResolveApproval",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
