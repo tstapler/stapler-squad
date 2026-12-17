@@ -1,0 +1,108 @@
+# R1 structure mockups: UX review (V1, V2, V3)
+
+Reviewer: ux-expert. Scope: the six files in this directory plus `decision.md`, checked against `design/ux.md` (P1-P10, UX-1..UX-39, H1-H9) and `design/measurements.md`. Advice only; the owner decides.
+
+## How this was checked
+
+- VERIFIED by running: headless Chrome (`--dump-dom` with a measuring script appended to scratch copies of each file, nothing in this directory was changed). Measured `getBoundingClientRect` for every button, chip, icon button, tray button and row; ran `:focus` on elements; computed WCAG contrast from the CSS hex values with the standard relative-luminance formula; screenshotted V1/V3 mobile and V3 desktop.
+- 320 px reflow: headless Chrome will not open a window narrower than about 500 px, so I rendered each file in a 320 px wide iframe. The iframe viewport reports `clientWidth` 305 because the classic scrollbar takes 15 px, so the phone frame measured 273 px instead of the 288 px it would have at a true 320. The clipping findings below still hold at 288 (the clipped buttons start past x=289 in iframe coordinates); exact numbers are for the 305 px viewport.
+- READ from source only: reduced motion, keyboard/tab order, ARIA names, dialog behaviour. The files are static, so there is no real JS behaviour to test.
+- NOT verified: a real phone or screen reader (VoiceOver/TalkBack/NVDA), real thumb reach (positions are computed from layout, not from a person), 200% text size, axe-core, desktop widths below 1280, dark mode, forced-colors, landscape, safe-area insets.
+
+## Findings shared by all three variants
+
+| Sev | File(s) | Finding | Evidence |
+|---|---|---|---|
+| [MAJOR] | all six (line 19 of each) | Broken CSS selector: `.ib:focus-visible,.chip:focus-visible,.btn:focus-visible,` is followed directly by `.slot{height:0}`, so the focus rule never got a body and its selector list merged into `.slot`'s rule. Effect: no authored focus style exists for buttons/chips (UA default outline only), and a focused `.ib` (Filter, More, Prev/Next, Close) collapses to `height:0`. | Measured: `.ib` height 44 -> 2 on `focus()` with `:focus-visible` true, in v1-mobile, v2-mobile, v3-desktop. `.chip`/`.btn` stay 44 because `min-height` wins. Fix it in R2 or every focus screenshot will mislead. |
+| [MAJOR] | v1/v2/v3 mobile + desktop | Visual focus order puts the action controls after the whole list in V2/V3 (tray/`tfoot` follow the `<ul>`), and each of the 20 rows contributes a Tab stop (the `a.title`). A keyboard or switch user must Tab through up to 20 links to reach Approve. No roving tabindex, no skip link, no `j/k` wiring is drawn; the desktop hint says `a/d` but "final map decided in R4". | DOM order read from source. In V1 the expanded row's buttons are adjacent to its link (good), but the same 20-stop traversal applies between rows. |
+| [MAJOR] | v1/v2/v3 mobile | Approve is a one-tap, no-confirm control on items like `rm -rf node_modules/.cache web-app/dist` (Critical) and `git push --force-with-lease`. P6 and UX-13 define Undo only for Skip; there is no Undo/confirm drawn for Approve/Deny. | Source. Decide in R2/R3: Undo snackbar for Approve/Deny, or confirm for Critical. |
+| [MINOR] | all | Non-text contrast: unselected chip and `.ib` borders use `--line` `#c4cad3`: 1.65:1 on white, 1.54:1 on `#f6f7f9`. WCAG 1.4.11 wants 3:1 for a component boundary when the boundary is what identifies it. The labels carry meaning, so this is a polish item, not a blocker. | Computed. |
+| [MINOR] | all | Selected-row state: tint `#e8efff` vs white is 1.15:1; the 4 px inset bar `#1d4ed8` on the tint is 5.82:1 so the state is perceivable. But `aria-current="true"` is only on row 1's link and nothing else says which row the tray/footer acts on. The tray's name is the generic "Actions for the selected item". | Source/computed. Name the item in the toolbar label or a live region. |
+| [MINOR] | all | Row title link: the `a.title` box is 146x20 px; the 44 px target is its `::after` (`position:absolute; inset:0`) covering the row. That works for pointers (rows are 64+ px, V1 expanded 143.5, V2 90.5), but an automated target-size check (axe, WCAG 2.2 2.5.8, 24 px) measures the element box, so it may flag it. UNVERIFIED: I did not run axe, and the repo's axe tag set is unknown. | Measured 146x20. |
+| [MINOR] | all | The `.acts` block is a `<div>` inside `<span class="body">` (invalid nesting), and the `::after` overlay makes row text unselectable. No nested interactive elements: the link and buttons are siblings and `.acts` is `z-index:1`, so buttons win hit-testing. The gap between buttons does not trigger the row link (dead zone, which is good). | Source plus measured positions. |
+| [MINOR] | all | Reduced motion: the `prefers-reduced-motion` block is correct but trivially so; the only motion defined is a 0.15 s background transition on `.row`. Row expansion, tray appearance, sheet/modal open, auto-advance and the lane-chip fade have no motion spec. UX-33 needs one for R2. Not emulated, read from source. | Source. |
+| [NIT] | all | Lane chips show "All 14" while the list aria-label says "20 items" (14 need-you plus 6 informational). Glyph letters: `D` for "Complete", `I` for Idle and `!` for Stuck are easy to confuse; Stuck and Error share the same double red border and differ only by the (aria-hidden) letter, so the visible reason word is the real discriminator. | Source. |
+| [OK] | all | Text contrast: every text pair passes 4.5:1 (see table below). Severity never relies on colour: `▲▲ Critical`, `▲ High`, `■ Medium`, `● Low`, `? Severity not recorded` are text plus shape; kind is a letter plus a text label ("Approval"). Row link has a good accessible name ("Approval, High, 14m in queue, Rework queue strip") and the visible text is contained in it (WCAG 2.5.3). | Computed below. |
+
+Contrast table (computed):
+
+| Pair | Ratio |
+|---|---|
+| `--fg` #14171c on `--bg` | 16.76 |
+| `--mut` #4a5360 on white / bg / selected tint | 7.79 / 7.26 / 6.76 |
+| `#222` ask text on white / tint | 15.91 / 13.81 |
+| `--warn` #8a3b00 ("needs AskSnippet") on white / tint | 7.76 / 6.73 |
+| Critical/deny #8b0000 on white / tint | 10.01 / 8.69 |
+| White on `--pri` #1d4ed8 (Approve, pressed chip) | 6.70 |
+| `--pri` on white (BottomNav active) | 6.70 |
+| Terminal text #9fb0c8 on #101521 | 8.27 |
+| Ask `pre` #e8edf6 on #101521 | 15.53 |
+| Focus ring #0b3bbd on white / tint | 8.84 / 7.67 |
+| Glyph borders approval / question / stuck / idle / plan (non-text) | 9.47 / 8.98 / 8.15 / 7.79 / 7.52 |
+| Chip/.ib border #c4cad3 on white (non-text) | 1.65 (fails 3:1) |
+
+## V1: one strip + lane chips, inline actions on the focused row, modal detail
+
+| Sev | Criterion | Finding | Evidence |
+|---|---|---|---|
+| [BLOCKER] | 3 reflow | At 320 the inline action row overflows the phone and `overflow:hidden` clips it: Skip (66 px wide, starts x=276) is almost entirely past the phone edge (~289). Skip is a core action, and there is no horizontal scroll to reach it. Fails UX-32. | 320 iframe: `BUTTON.btn L276 R341 w66` flagged; `.acts` has Deny 72 + 20 gap + Approve 96 + Skip 66 + 3x8 gaps, in a body that has 390 - 24 - 54 = ~312 px at 390 and ~228 at 320. |
+| [MAJOR] | 2 thumb reach | Primary action is in the top third. Approve occupies y ~187-231 of 844 (22-27% down), the hardest zone for a one-handed thumb, and it moves with the focused row as the operator steps. This contradicts H4 / S7 ("primary action in the bottom third"). | Measured: first-row Approve top 204 / bottom 248 in page coordinates, minus 17 px stage offset. |
+| [MINOR] | 2 mis-tap | Deny and Approve are 35.7 px apart (20 px spacer + 2x8 flex gap), good. Approve and Skip are only 8.7 px apart. | Measured: Deny R=172.3, Approve L=208; Approve R=304.3, Skip L=313. |
+| [OK] | 1 targets | All buttons 44 px high (Deny 72x44, Approve 96x44, Skip 66x44, Filter 70x44, More 44x44), chips 44 px high (widths 73/103/109/75/83/86/110), BottomNav links 78x64. Rows >= 64 px (collapsed 90.5, expanded 143.5). | Measured. |
+| [MINOR] | 1 / content | Chips: only about four of seven are visible at 390 (lanes scroll 691 vs 388 visible); Stuck, Other and Working depend on the fade mask, which is the only scroll cue (UX-32 says the scroll must be signalled). | Measured. |
+| [MINOR] | 5 a11y | Lane chips are `aria-pressed` toggle buttons in a `role=group` (fine), but "Working 4 >" is a navigation chip styled as a toggle (dashed). Desktop detail is a `role=dialog aria-modal`; focus trap and focus return on close can't be judged in a static file. | Source. |
+
+## V2: strip only, lane picker, bottom action tray above BottomNav
+
+| Sev | Criterion | Finding | Evidence |
+|---|---|---|---|
+| [MAJOR] | 3 reflow | At 320 the tray overflows: the Next chevron (44 px, starts x=295) lies fully outside the phone, so stepping forward is unreachable. Approve/Skip stay inside. Fails UX-32 for the stepping control. | 320 iframe: `BUTTON.btn nav L295 R339 w44`. |
+| [MAJOR] | 4 / content | At 390 the strip's "need you · oldest 31m" is truncated to 68 of 135 px (ellipsis) once the "All 14" picker is added, so the oldest-age signal is lost and there is no spare room for the H8 status slot. At <= 360 px the media query hides it entirely. | Measured: `.old` client 68, scroll 135. |
+| [MAJOR] | 6 / H6 | The tray is not reason-aware: it always shows Deny / Approve / Skip. For Question, Plan review, Owner action, Stuck, Idle and Complete rows the correct action is Answer / Open in backlog / Nudge / Commit etc. Only row 1 (an approval) is drawn, so "acts or deep-links explicitly" is not demonstrated. | Source. |
+| [MINOR] | 2 thumb reach | Approve sits in the bottom third: y ~717-761 of 844, x ~173-268 of 390 (centre-right); Deny at the left (x ~77-146), prev/next at the screen edges. Good for a right thumb; a left thumb reaches Deny easily and Approve across the middle. Reach was computed from layout, not tested. | Measured: tray buttons at top 734 (page coords). |
+| [MINOR] | 2 mis-tap | Deny to Approve 27.7 px (12 px spacer + 2x8 gap). Approve to Skip 8.6 px, Skip to Next 8 px: a slip from Skip lands on Next and silently moves on. | Measured: Deny R=162.3, Approve L=190; Approve R=285.4, Skip L=294; Skip R=362, Next L=370. |
+| [OK] | 1 targets | Tray buttons 44 px high (Deny 68x44, Approve 95x44, Skip 68x44, Prev/Next 44x44); strip buttons 44; rows 90.5; tray 64 px above a 72 px BottomNav. | Measured. |
+| [MINOR] | 5 | The persistent bottom stack (tray 64 + BottomNav 72 = 136) leaves a 656 px list viewport (V1: 676 minus the expanded row). With the on-screen keyboard open (question answering) this stack will compete with the Send button; UX §S7 expects `visualViewport` handling that the mock does not show. | Computed from CSS. |
+
+## V3: desktop master-detail; phone list -> full-screen detail with the V2 tray
+
+| Sev | Criterion | Finding | Evidence |
+|---|---|---|---|
+| [BLOCKER] | 1/2/3 mobile | `v3-mobile.html` is structurally broken: the tray and BottomNav end up outside `.phone`/`.app` (an extra closing `</div>` after the terminal block), so they are positioned against the page, not the phone. In a 900 px window the tray starts at x=8 and spans the page (Deny 210 px, Approve 308 px wide); at 460 px the Next chevron is cut off at the right edge. Its measurement script is also missing, so it prints no chrome numbers. Thumb-reach and 320 results for V3 phone cannot be trusted until it is fixed. | Measured in 900/460 px windows (tray left 8, bnav width 177 per link at 885 px); screenshot shows tray overflowing the phone frame. |
+| [MAJOR] | 3 reflow | At 320: page scrollWidth 378 vs 305, Next chevron R=322. Not a true layout verdict (see the BLOCKER above). Desktop V3 detail pane is a fixed 640 px beside a list capped at 520 px; at a 320 viewport the detail overflows (R=499). Desktop narrower than ~1100 px was not rendered. | 320 iframe measurements. |
+| [MAJOR] | 6 / content | V3 mobile draws only the detail, not the list -> detail step it claims. The phone shows the strip (52) plus a second header row (52): 104 px of chrome in the detail view, before the ask panel, on a screen whose purpose is the ask. | Measured structure: `.strip` 52 + `.dh` min-height 52. |
+| [MINOR] | desktop | Row actions (Deny / Approve / Skip) and the detail pane's own Deny / Approve / Skip are visible at once for the same item: two "Approve" buttons with the same name on one screen. Pick one location. The "x" close button in a non-modal pane has no defined meaning. Blank gap (about 47 px) to the right of the 640 px pane at 1280 wide. | Screenshot of `v3-desktop.html`. |
+| [OK] | 1 targets (desktop) | Same 44 px buttons; header icon buttons 44x44. | Measured. |
+
+## Hypotheses
+
+| ID | Verdict | Evidence and caveats |
+|---|---|---|
+| H1 (<= 25% top chrome, first row and action above the fold) | CONFIRMED on the static mocks for V1 and V2; not yet on the live app | V1 chrome 96 px (11.4%), first row top 96, Approve bottom ~231 (above the fold). V2 chrome 52 px (6.2%), action in the always-visible tray at y ~717-761. Budget 211. Both include none of: status slot, safe-area, real `--header-height` subtraction (measurements.md s3; Story 2.1 Task 2.1a is not measured). The hypothesis says "strip plus lane chips": V2 hides the chips, so it passes by testing something smaller. Totals including the BottomNav: V1 96+72 = 168 px, V2 52+136 = 188 px. |
+| H6 (folding cards into lanes, no item type lost) | NOT CONFIRMED (partly supported) | All reason types appear in one list (Approval, Question, Plan review, Owner action, Stuck, Error, Idle, Complete, Uncommitted), so off-page sections are gone. But only an approval row is shown actionable; plan/owner rows say they would read "Open in backlog" in a note that is not drawn; V2/V3's tray is reason-blind; lane "Plan 2" appears to carry both plan-review and owner-action items, which is a label risk. Test in R2 with one expanded row per reason type. |
+| H7 (desktop master-detail beats modal) | NOT DECIDABLE from R1; leans yes at 1280 | At 1280 the list stays visible beside the ask panel and terminal, and stepping needs no re-open (V1 needs Enter plus Esc). Untested: the stated refutation (split cost at 900-1100 px). The mock sets a 520 px list and a 640 px pane, which cannot both fit under about 1160 px of content width plus the 64 px drawer. Also the duplicated action buttons need resolving. |
+| H8 (one status slot is enough) | NOT TESTED in R1 (scheduled R3) | No variant draws a status slot or an edge state. Two warnings: (a) V2's strip has already lost the "oldest" text at 390, so a slot needs a layout decision; (b) every desktop mock puts a second status chip ("Last snapshot, syncing... read-only until live") in the terminal region, which already contradicts "one slot". |
+
+## Recommendation (for the owner)
+
+Prefer V3 on desktop with the V2 phone behaviour (the "V3 desktop + V2 phone" option), with these conditions:
+
+1. Phone: V2's bottom tray puts Approve in the bottom third (about 717-761 of 844) while V1's inline Approve sits at 187-231 and travels with the row. That is the main reason V1 loses. V2's costs (hidden lanes, truncated oldest-age text, reason-blind tray, clipped Next at 320) are fixable in R2; V1's top-third Approve is structural.
+2. Desktop: V3's list-stays-visible pane is the better stepping model, but only the 1280 case is shown. Keep it provisional until a 900-1100 px frame exists; keep V1's modal as the fallback if the pane cannot be kept at least about 420 px.
+3. If the owner wants the lanes visible (H6) while keeping the tray, test V1's 44 px chip row on top of V2's tray in R2: total top chrome would be 96 px (11.4%), still far under the 211 px budget.
+4. The default by the stop rule is V1. I would override that default: V1 has a reflow BLOCKER (Skip clipped) and an out-of-reach primary action.
+
+## Must fix in R2
+
+1. [BLOCKER] V3 mobile markup: close the tray and BottomNav inside `.phone`; add the measuring script; draw the list screen and the list-to-detail step. (`v3-mobile.html`)
+2. [BLOCKER] 320 px reflow: V1's Skip clipped; V2/V3's Next clipped. Allow the action row to wrap or switch to icon-only prev/next, then re-verify in a true 320 px viewport and with 200% text. (`v1-mobile.html`, `v2-mobile.html`, `v3-mobile.html`)
+3. [MAJOR] Fix the broken `.focus-visible` selector (line 19 of every file) and author a real, 3:1, non-colour-only focus ring for `.ib`, `.chip`, `.btn`; verify the `.ib` no longer collapses to 2 px.
+4. [MAJOR] Keyboard model: roving tabindex in the list, tray reachable in one Tab from the list, `j/k` and approve/deny keys decided and drawn, focus return after the dialog or step; name the selected item in the tray's accessible label.
+5. [MAJOR] Reason-aware actions: draw one selected row per reason type (Question answer, Plan/Owner "Open in backlog", Stuck nudge, Idle/Complete) so H6 can be judged.
+6. [MAJOR] Approve/Deny safety: show the Undo snackbar for Approve/Deny and a Critical-severity guard (P6, UX-13 only cover Skip).
+7. [MAJOR] Strip content at 390: restore the "oldest" text or decide to drop it; reserve a place for the single status slot (H8) and show the offline, stale and new states.
+8. [MINOR] Bump approve-skip and skip-next gaps to at least 16 px; consider moving Skip away from the Next chevron.
+9. [MINOR] Raise chip/`.ib` border contrast to 3:1 (for example `#7a8494` on white is about 3.7:1) or give the controls a filled background that meets it.
+10. [MINOR] Decide on one set of actions in V3 desktop (row or pane, not both); define what the pane's close button does; render 900, 1024 and 1100 px frames.
+11. [MINOR] Write a motion spec (row expand, tray, sheet, modal, auto-advance) with the reduced-motion replacement; run axe on the R2 mockups, in particular `target-size` for the row link (146x20 box with a 44 px `::after`).
+12. [NIT] Fix the `div`-in-`span` nesting, make "All 14" and the list count agree (or label informational rows), and disambiguate the `D`/`I`/`!` glyphs.
