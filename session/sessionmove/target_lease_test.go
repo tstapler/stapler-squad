@@ -340,13 +340,22 @@ func TestImport_should_KeepTheLeaseAlive_While_TheBundleLands(t *testing.T) {
 	t.Parallel()
 	a, b := movePair(t, []byte("conversation"))
 	b.svc.TargetLease = 30 * time.Millisecond
-	b.code.fetchHook = func() { time.Sleep(150 * time.Millisecond) }
+	var renewed atomic.Bool
+	b.code.fetchHook = func() {
+		moves, err := b.store.ListNonTerminalMoves(context.Background())
+		if err != nil || len(moves) != 1 || moves[0].DeadlineAt == nil {
+			return
+		}
+		first := *moves[0].DeadlineAt
+		renewed.Store(assert.Eventually(t, func() bool { // the import is held open until a heartbeat lands
+			cur, err := b.store.GetMove(context.Background(), moves[0].ID)
+			return err == nil && cur.DeadlineAt != nil && cur.DeadlineAt.After(first)
+		}, 5*time.Second, 5*time.Millisecond))
+	}
 	id, err := a.svc.StartMove(context.Background(), testUUID, b.id, StartOptions{})
 	require.NoError(t, err)
+	assert.True(t, renewed.Load(), "the lease was renewed during the slow fetch")
 	assert.Equal(t, string(movespec.TargetActive), mustMove(t, b, id).Phase)
-	rec := mustMove(t, b, id)
-	require.NotNil(t, rec.DeadlineAt)
-	assert.True(t, rec.DeadlineAt.After(rec.IntentAt.Add(100*time.Millisecond)), "the lease was renewed during the slow fetch")
 }
 
 func TestReconcile_should_KeepRetryingAbortNotice_When_TheTargetAnswersWithAServerError(t *testing.T) {
