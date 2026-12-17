@@ -33,16 +33,6 @@ export function parseSafeHttpUrl(text: string): URL | null {
   }
 }
 
-/** The http(s) URL in `text` that covers the character at `offset`, trailing punctuation excluded. */
-export function urlAtOffset(text: string, offset: number): string | undefined {
-  for (const match of text.matchAll(URL_CANDIDATE)) {
-    const start = match.index ?? 0;
-    const url = trimCandidate(match[0]);
-    if (offset >= start && offset < start + url.length && parseSafeHttpUrl(url)) return url;
-  }
-  return undefined;
-}
-
 /** http(s) URLs in a selection, in order and de-duplicated, with trailing punctuation removed. */
 export function extractHttpUrls(text: string): string[] {
   const found = new Set<string>();
