@@ -1,6 +1,6 @@
 # R1 decision: structure and chrome
 
-Round: R1 (plan Story 2.2). Status: **awaiting owner pick**.
+Round: R1 (plan Story 2.2). Status: **owner picked 2026-12-17: V3 on desktop, V2 tray on phone**.
 
 Mockups (open at the stated viewport; each `*-mobile.html` measures its own top chrome at load):
 
@@ -18,12 +18,12 @@ Non-response checkpoint (plan Epic 2 stop rule): 3 calendar days from presentati
 
 - [ ] V1 as drawn
 - [ ] V2 as drawn
-- [ ] V3 (desktop) with V1 or V2 behaviour on phone (state which)
+- [x] V3 (desktop) with V2 behaviour on phone (picked)
 - [ ] Merge: (describe, for example V1 strip + V2 tray)
 
-Owner pick: PENDING
+Owner pick: V3 on desktop (master-detail: list left, ask panel + terminal right pane, pane becomes a modal at 960 px and below); V2 on phone (52 px strip + bottom action tray above BottomNav, lanes behind the picker; act from the list without opening detail).
 
-Rationale: PENDING
+Rationale: owner choice after R8 (zero blocker/major/minor). V3 shows the terminal beside the list on desktop; V2 lets phone triage act in place with no extra tap per item, at the cost of 143 px bottom chrome (79 px tray + 64 px nav) vs V3's 64 px. Recorded from the owner's chat message; no further rationale given.
 
 Changes demanded for R2: PENDING
 
