@@ -17,7 +17,7 @@ import (
 const offBranch = "ci-legacy-off"
 
 // registry lists the retired workflows, relative to .github/workflows. Later cutover stages append to it.
-var registry = []string{}
+var registry = []string{"mcp-integration.yml", "fallback-canary.yml", "build.yml"}
 
 var branchesLine = regexp.MustCompile(`^(\s+branches:\s*\[\s*)(main|` + offBranch + `)(\s*\]\s*(#.*)?)$`)
 

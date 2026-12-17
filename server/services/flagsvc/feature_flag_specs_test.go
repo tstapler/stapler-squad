@@ -33,3 +33,18 @@ func TestUpdateFeatureFlag_should_ReturnPermissionDenied_When_TargetIsCommandOrC
 		}
 	}
 }
+
+func TestMoveFlags_should_BeConfigOnlyAndDefaultOff_When_Registered(t *testing.T) {
+	t.Parallel()
+	reg := testFlagRegistry()
+	svc := NewFeatureFlagServiceWithRegistry(reg)
+	for _, name := range []string{featureflags.SessionMoveFlagName, featureflags.PeerWriteChannelFlagName} {
+		_, known := reg.Lookup(name)
+		require.True(t, known, "%s must be registered", name)
+		require.False(t, reg.Enabled(&config.Config{}, name), name)
+		for _, enabled := range []bool{true, false} {
+			err := flagUpdate(svc, name, enabled)
+			require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "%s enabled=%v", name, enabled)
+		}
+	}
+}

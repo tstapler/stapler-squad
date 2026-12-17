@@ -55,6 +55,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/searchrpc"
 	"github.com/tstapler/stapler-squad/server/services/sessionbundle"
 	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
+	"github.com/tstapler/stapler-squad/server/services/sessionmoverpc"
 	"github.com/tstapler/stapler-squad/server/services/sessionretention"
 	"github.com/tstapler/stapler-squad/server/services/sessionstream"
 	"github.com/tstapler/stapler-squad/server/services/summaryrpc"
@@ -103,6 +104,8 @@ import (
 
 // Server manages the HTTP server with ConnectRPC handlers.
 type Server struct {
+	// moveRPC serves SessionMoveService; its move service is bound late by BindSessionMove.
+	moveRPC *sessionmoverpc.Service
 	// addr holds the listen address. It starts as the requested address (e.g.
 	// "localhost:0") and is overwritten with the real OS-assigned address once
 	// Start()'s listener goroutine binds — read via GetAddr() from other
@@ -767,6 +770,15 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		tymuxRolloutAPIPath := "/api" + tymuxRolloutPath
 		srv.RegisterConnectHandler(tymuxRolloutAPIPath, http.StripPrefix("/api", tymuxRolloutHandler))
 		log.Info("Registered TymuxRolloutService handler", "path", tymuxRolloutAPIPath)
+	}
+
+	// SessionMoveService answers FAILED_PRECONDITION until BindSessionMove attaches the move
+	// service, and always while the config-only session_move flags are off.
+	{
+		srv.moveRPC = sessionmoverpc.New()
+		movePath, moveHandler := sessionv1connect.NewSessionMoveServiceHandler(srv.moveRPC, ConnectOptions(deps.ErrorRegistry)...)
+		srv.RegisterConnectHandler("/api"+movePath, http.StripPrefix("/api", moveHandler))
+		log.Info("Registered SessionMoveService handler", "path", "/api"+movePath)
 	}
 
 	// Register GuidanceRequestService handler (durable-guidance-request Phase
@@ -1550,8 +1562,19 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 
 	// Start session retention sweeper (deletes archived sessions past the retention
 	// window once they pass safety checks — see SessionRetentionSweeper doc comment).
+	var moveRepo *session.EntRepository
+	if deps.Storage != nil {
+		moveRepo = deps.Storage.Repository()
+	}
+	if moveRepo != nil && deps.SessionService != nil {
+		// A moved-source tombstone refuses unarchive/resume; with no ownership rows (the default) it is a no-op.
+		deps.SessionService.SetMoveTombstoneLookup(moveTombstoneAdapter{src: moveRepo})
+	}
 	if cfg.SessionRetention.EnabledOrDefault() {
 		retentionSweeper := sessionretention.NewSessionRetentionSweeper(deps.Storage, cfg, deps.SessionService)
+		if moveRepo != nil {
+			retentionSweeper.SetMoveHold(sessionretention.NewMoveHoldAdapter(moveRepo))
+		}
 		srv.goBackground(func() { retentionSweeper.Start(serverCtx) })
 		log.Info("Session retention sweeper started",
 			"retention_days", cfg.SessionRetention.RetentionDaysOrDefault())

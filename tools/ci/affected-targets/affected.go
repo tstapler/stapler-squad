@@ -310,10 +310,11 @@ const (
 
 // gatePrefixes maps each optional (advisory) CI step to the label prefixes whose rebuild it exercises.
 var gatePrefixes = map[string][]string{
-	"mcp":    {"//server/mcp:", "//server/mcp/"},
-	"guards": {"//server:", "//server/", "//session:", "//session/", "//cmd/", "//pkg/"},
-	"oracle": {"//testutil/gitoracle", "//session/git/", "//session/gitwiring"},
-	"smoke":  {"//:stapler-squad"},
+	"mcp":      {"//server/mcp:", "//server/mcp/"},
+	"services": {"//server/services:", "//server/services/"},
+	"guards":   {"//server:", "//server/", "//session:", "//session/", "//cmd/", "//pkg/"},
+	"oracle":   {"//testutil/gitoracle", "//session/git/", "//session/gitwiring"},
+	"smoke":    {"//:stapler-squad"},
 }
 
 // scannerPrefix is a separate Go module Bazel does not build, so it is gated on changed paths.

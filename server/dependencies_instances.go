@@ -35,6 +35,11 @@ import (
 func wireLoadedInstances(svc *ServiceDeps, instances []*instance.Instance, backlogLifecycleListener *backlog.BacklogLifecycleListener,
 	sessionSummaryGenerator *summaries.SessionSummaryGenerator, sessionTagPoller *tagpoller.SessionTagClassificationPoller) error {
 	storage, reviewQueue, statusManager, reviewQueuePoller, eventBus := svc.Storage, svc.ReviewQueue, svc.StatusManager, svc.ReviewQueuePoller, svc.EventBus
+	// Before any poller or listener sees the instances: a session fenced for a move must read
+	// as archived even if the process died between the commit and the live archive.
+	if repo := storage.Repository(); repo != nil {
+		applyMoveStateAtBoot(context.Background(), repo, instances)
+	}
 	// Step 5 (continued): wire dependencies to each instance
 	// inst.SetReviewQueue and inst.SetStatusManager are called per-instance in a loop;
 	// Warren is designed for named scalar setters, not loop iterations. Left unwrapped.

@@ -673,3 +673,35 @@ func TestRegistry_should_NotRetainEvictState_When_NoBuildIsInFlight(t *testing.T
 	defer reg.mu.Unlock()
 	require.Empty(t, reg.evictGen, "evict generations are kept only while a build for the name is in flight")
 }
+
+func TestRegistry_should_DrainLiveStreamsWithShortDeadline_When_KindFlagTurnsOff(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var on atomic.Bool
+		on.Store(true)
+		clock := &fakeClock{}
+		reg := NewRegistry(WithClock(clock), WithFlagEnabled(func(string) bool { return on.Load() }))
+		f := &fakeFactory{}
+		require.NoError(t, reg.Register(remotespec.KindStdio, f))
+		stdio := &config.RemoteConfig{Name: "r", Kind: "stdio", Command: []string{"/bin/w"}}
+		tr, err := reg.TransportFor(stdio)
+		require.NoError(t, err)
+		ft := f.transports()[0]
+		_, stdout, _, err := tr.Runner().Start(context.Background(), "", "tmux")
+		require.NoError(t, err)
+
+		on.Store(false)
+		_, err = reg.TransportFor(stdio)
+		require.ErrorIs(t, err, ErrKindDisabled)
+		synctest.Wait()
+		require.Equal(t, 1, clock.waiting(), "the drain deadline timer is armed")
+		require.False(t, ft.isClosed(), "a live stream is given the short grace first")
+
+		clock.Advance(DefaultCloseAllTimeout)
+		readErr := make(chan error, 1)
+		go func() { _, e := stdout.Read(make([]byte, 1)); readErr <- e }()
+		synctest.Wait()
+		require.Error(t, <-readErr, "the stream is force-closed at the short deadline")
+		require.True(t, ft.isClosed())
+	})
+}

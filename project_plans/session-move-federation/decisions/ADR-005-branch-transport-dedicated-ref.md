@@ -4,6 +4,8 @@
 **Date**: 2026-12-10
 **Related**: `research/pitfalls.md` G-1 to G-9, `research/stack.md` 4, `research/build-vs-buy.md` 3, `session/git/AGENTS.md`, requirements Open Question 2 and A-8.
 
+**Update (2026-12-16)**: item 7's bundle fallback is superseded by pure-Go peer transports that need no fork change and no owner opt-in: a go-git packfile carried in the move bundle (`peer-bundle`) or copied by rsync (`rsync`), selected per move; `origin` stays the default. See `docs/explanation/session-move-code-transports.md`.
+
 ## Context
 
 - Pause commits dirty work but does not push (`session/instance/instance.go:1429-1540`). A move needs the branch reachable on the target. `PushBranch` is `git push -u origin <branch>` with a fixed 60 s timeout (`session/git/worktree_git.go:151-157,596-603`).

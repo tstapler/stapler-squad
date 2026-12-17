@@ -1,8 +1,10 @@
 name: Bazel e2e
 
-# One advisory Playwright job against the Bazel-built binary (ci-cutover-plan.md, S8a). The full suite in
-# build.yml stays authoritative. It never writes the Bazel cache (tools/bzl/wfcachecheck enforces that).
-# Path-filtered: a docs-only PR gets no `e2e` status. Action pins are SHAs.
+# The one PR e2e check: targeted specs plus a rotating fifth of the suite, against the Bazel-built binary
+# (ci-cutover-plan.md, S8a/S9). Blocking unless the repo variable BAZEL_ADVISORY is 'true'. The full 5-shard
+# run is build.yml on push to main and nightly.yml. It never writes the Bazel cache (tools/bzl/wfcachecheck
+# enforces that). Path-filtered: a docs-only PR gets no `e2e` status, so never make it a required check
+# (a required check that never reports blocks the PR). Action pins are SHAs.
 on:
   pull_request:
     branches: [ main ]
@@ -12,6 +14,7 @@ on:
       - 'go.sum'
       - 'proto/**'
       - 'web-app/**'
+      - 'server/web/**'
       - 'tests/e2e/**'
       - 'Makefile'
       - 'install.sh'
@@ -52,7 +55,8 @@ jobs:
     name: e2e
     # Not ubuntu-latest: the pinned Playwright has no chromium build for ubuntu-26.04 (see ux-analysis.yml).
     runs-on: ubuntu-24.04
-    continue-on-error: true
+    # Blocking since S9. `gh variable set BAZEL_ADVISORY --body true` turns it back into an advisory job.
+    continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
