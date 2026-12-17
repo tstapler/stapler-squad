@@ -34,7 +34,7 @@ func (f *fakeCodeOps) FetchIntoWorktree(_ context.Context, in movegit.FetchInput
 	return f.fetchErr
 }
 
-func (f *fakeCodeOps) DiscardFetched(_ context.Context, worktree string) error {
+func (f *fakeCodeOps) DiscardFetched(_ context.Context, worktree string, _ movespec.MoveID) error {
 	f.discarded = append(f.discarded, worktree)
 	return nil
 }
@@ -100,8 +100,8 @@ func TestLiveMoveCode_should_FailCleanup_When_MoveDirUnknown_So_NoLeakIsRecorded
 func TestLiveMoveCode_should_DiscardTheWorktreeDerivedFromTheSession(t *testing.T) {
 	t.Parallel()
 	c, ops := newCodeFixture()
-	require.NoError(t, c.DiscardFetched(context.Background(), "u1"))
+	require.NoError(t, c.DiscardFetched(context.Background(), "u1", "m1"))
 	assert.Equal(t, []string{"/tgt/move-u1"}, ops.discarded)
 	c.FetchedWorktree = nil
-	require.NoError(t, c.DiscardFetched(context.Background(), "u1"), "no resolver, nothing to discard")
+	require.NoError(t, c.DiscardFetched(context.Background(), "u1", "m1"), "no resolver, nothing to discard")
 }

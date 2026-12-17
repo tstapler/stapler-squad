@@ -68,7 +68,8 @@ func (g *Git) FetchIntoWorktree(ctx context.Context, in FetchInput) error {
 		return err
 	}
 	prior, _ := readMarker(in.WorktreePath)
-	if err := writeMarker(in.WorktreePath, fetchMarker{RepoDir: in.RepoDir, Branch: in.Branch, CreatedBranch: prior.CreatedBranch || !preexisting}); err != nil {
+	retry := prior.MoveID == string(in.MoveID) // only a retry of this move inherits its creation record
+	if err := writeMarker(in.WorktreePath, fetchMarker{RepoDir: in.RepoDir, Branch: in.Branch, MoveID: string(in.MoveID), CreatedBranch: (retry && prior.CreatedBranch) || !preexisting}); err != nil {
 		return err
 	}
 	wt := backend.WorktreePath(in.WorktreePath)

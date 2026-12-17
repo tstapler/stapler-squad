@@ -114,7 +114,7 @@ type CodePort interface {
 // FetchIntoWorktree left on the target for the session (worktree, its git registration, a branch
 // the move created); it is idempotent and does nothing when nothing was fetched.
 type FetchDiscarder interface {
-	DiscardFetched(ctx context.Context, uuid movespec.SessionUUID) error
+	DiscardFetched(ctx context.Context, uuid movespec.SessionUUID, moveID movespec.MoveID) error
 }
 
 // PeerClient is the source's signed channel to a target.

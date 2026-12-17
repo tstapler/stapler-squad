@@ -40,12 +40,12 @@ func TestDiscardFetched_should_RemoveWorktreeRegistrationAndTheBranchTheMoveCrea
 	require.NoError(t, r.g.FetchIntoWorktree(ctx, fetchInput(r, target, wt)))
 	require.True(t, branchExists(t, r, target))
 
-	require.NoError(t, r.g.DiscardFetched(ctx, wt))
+	require.NoError(t, r.g.DiscardFetched(ctx, wt, testMoveID))
 
 	require.NoDirExists(t, wt)
 	require.NotContains(t, rawGit(t, target, "worktree", "list", "--porcelain"), wt, "registration pruned")
 	require.False(t, branchExists(t, r, target), "the move created the branch, so it goes")
-	require.NoError(t, r.g.DiscardFetched(ctx, wt), "idempotent")
+	require.NoError(t, r.g.DiscardFetched(ctx, wt, testMoveID), "idempotent")
 }
 
 func TestDiscardFetched_should_KeepABranchTheMoveDidNotCreate(t *testing.T) {
@@ -57,7 +57,7 @@ func TestDiscardFetched_should_KeepABranchTheMoveDidNotCreate(t *testing.T) {
 	wt := filepath.Join(t.TempDir(), "move-bbbb")
 	require.NoError(t, r.g.FetchIntoWorktree(ctx, fetchInput(r, target, wt)))
 
-	require.NoError(t, r.g.DiscardFetched(ctx, wt))
+	require.NoError(t, r.g.DiscardFetched(ctx, wt, testMoveID))
 
 	require.NoDirExists(t, wt)
 	require.True(t, branchExists(t, r, target), "a pre-existing branch is not ours to delete")
@@ -75,7 +75,7 @@ func TestDiscardFetched_should_KeepTheBranch_When_CheckedOutElsewhere(t *testing
 	rawGit(t, target, "worktree", "add", "-q", other, discardBranch) // someone checks the branch out
 	require.NoError(t, os.MkdirAll(wt, 0o700))                        // and our worktree dir is a leftover
 
-	require.NoError(t, r.g.DiscardFetched(ctx, wt))
+	require.NoError(t, r.g.DiscardFetched(ctx, wt, testMoveID))
 
 	require.True(t, branchExists(t, r, target))
 	require.DirExists(t, other)
@@ -104,8 +104,38 @@ func TestFetchIntoWorktree_should_SelfHeal_When_APriorAbortedAttemptLeftItsWorkt
 			require.NoError(t, r.g.FetchIntoWorktree(ctx, fetchInput(r, target, wt)), "the retry must not trip over the leftover")
 
 			require.Equal(t, string(r.tipB), strings.TrimSpace(rawGit(t, wt, "rev-parse", "HEAD")))
-			require.NoError(t, r.g.DiscardFetched(ctx, wt))
+			require.NoError(t, r.g.DiscardFetched(ctx, wt, testMoveID))
 			require.False(t, branchExists(t, r, target), "a retry keeps the first attempt's creation record")
 		})
 	}
+}
+
+func TestDiscardFetched_should_IgnoreARecordLeftByAnotherMove(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, discardBranch)
+	ctx := context.Background()
+	target := publishedTarget(t, r)
+	wt := filepath.Join(t.TempDir(), "move-eeee")
+	require.NoError(t, r.g.FetchIntoWorktree(ctx, fetchInput(r, target, wt))) // marker: created, testMoveID
+
+	require.NoError(t, r.g.DiscardFetched(ctx, wt, "01J5OTHERMOVE00000000000000"))
+
+	require.DirExists(t, wt, "a stale record of an earlier move must not delete the session's worktree")
+	require.True(t, branchExists(t, r, target))
+}
+
+func TestFetchIntoWorktree_should_NotInheritCreationFromAnotherMovesRecord(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, discardBranch)
+	ctx := context.Background()
+	target := publishedTarget(t, r)
+	wt := filepath.Join(t.TempDir(), "move-ffff")
+	require.NoError(t, r.g.FetchIntoWorktree(ctx, fetchInput(r, target, wt))) // earlier move created the branch
+	second := fetchInput(r, target, wt)
+	second.MoveID = "01J5OTHERMOVE00000000000000"
+	require.NoError(t, r.g.FetchIntoWorktree(ctx, second)) // the branch is now the user's
+
+	require.NoError(t, r.g.DiscardFetched(ctx, wt, second.MoveID))
+
+	require.True(t, branchExists(t, r, target), "the later move did not create the branch")
 }

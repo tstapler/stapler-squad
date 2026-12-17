@@ -125,7 +125,7 @@ func (s *Service) discardFetched(ctx context.Context, uuid movespec.SessionUUID,
 	if !ok {
 		return
 	}
-	if err := d.DiscardFetched(ctx, uuid); err != nil {
+	if err := d.DiscardFetched(ctx, uuid, moveID); err != nil {
 		s.warn(moveID, "discard_fetched_failed", err.Error())
 	}
 }

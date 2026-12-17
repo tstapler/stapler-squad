@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tstapler/stapler-squad/session/domain/movespec"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 )
 
@@ -22,6 +23,8 @@ const movedWorktreePrefix = "move-"
 type fetchMarker struct {
 	RepoDir string `json:"repo_dir"`
 	Branch  string `json:"branch"`
+	// MoveID ties the record to the move that wrote it, so a leftover of an earlier move is never acted on.
+	MoveID string `json:"move_id"`
 	// CreatedBranch is true when the move, not the user, made the local branch.
 	CreatedBranch bool `json:"created_branch"`
 }
@@ -97,10 +100,10 @@ func (g *Git) clearWorktree(ctx context.Context, repo backend.RepoLocation, path
 
 // DiscardFetched undoes FetchIntoWorktree for an aborted move: the worktree directory, its
 // registration, and the branch when the move created it and nothing else has it checked out.
-// With no record of a fetch at worktree it does nothing. It is idempotent.
-func (g *Git) DiscardFetched(ctx context.Context, worktree string) error {
+// With no record of this move's fetch at worktree (a stale record of an earlier move counts as none) it does nothing. It is idempotent.
+func (g *Git) DiscardFetched(ctx context.Context, worktree string, id movespec.MoveID) error {
 	m, ok := readMarker(worktree)
-	if !ok {
+	if !ok || m.MoveID != string(id) {
 		return nil
 	}
 	repo := localLoc(m.RepoDir)

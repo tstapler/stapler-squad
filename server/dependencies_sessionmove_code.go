@@ -16,7 +16,7 @@ type moveCodeOps interface {
 	PublishRef(ctx context.Context, dir string, id movespec.MoveID, tip backend.CommitSHA) (backend.RefName, error)
 	CleanupRef(ctx context.Context, dir string, id movespec.MoveID) error
 	FetchIntoWorktree(ctx context.Context, in movegit.FetchInput) error
-	DiscardFetched(ctx context.Context, worktree string) error
+	DiscardFetched(ctx context.Context, worktree string, id movespec.MoveID) error
 }
 
 var _ moveCodeOps = (*movegit.Git)(nil)
@@ -62,11 +62,11 @@ func (c liveMoveCode) FetchIntoWorktree(ctx context.Context, req sessionmove.Fet
 }
 
 // DiscardFetched undoes an aborted fetch on the target; see sessionmove.FetchDiscarder.
-func (c liveMoveCode) DiscardFetched(ctx context.Context, uuid movespec.SessionUUID) error {
+func (c liveMoveCode) DiscardFetched(ctx context.Context, uuid movespec.SessionUUID, id movespec.MoveID) error {
 	if c.FetchedWorktree == nil {
 		return nil
 	}
-	return c.Ops.DiscardFetched(ctx, c.FetchedWorktree(uuid))
+	return c.Ops.DiscardFetched(ctx, c.FetchedWorktree(uuid), id)
 }
 
 // CleanupRef is idempotent. An unknown directory is an error, not a no-op: the engine only asks

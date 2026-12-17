@@ -245,7 +245,7 @@ func (c *fakeCode) FetchIntoWorktree(_ context.Context, req FetchRequest) (strin
 	return dir, os.MkdirAll(dir, 0o700)
 }
 
-func (c *fakeCode) DiscardFetched(_ context.Context, uuid movespec.SessionUUID) error {
+func (c *fakeCode) DiscardFetched(_ context.Context, uuid movespec.SessionUUID, _ movespec.MoveID) error {
 	c.log.add("discard-fetched %s", uuid)
 	return nil
 }
