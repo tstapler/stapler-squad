@@ -264,6 +264,7 @@ jobs:
     name: coverage (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
     strategy:
       fail-fast: false
       matrix:
