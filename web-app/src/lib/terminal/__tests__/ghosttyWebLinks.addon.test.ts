@@ -69,7 +69,7 @@ describe("GhosttyWebLinksAddon", () => {
     new GhosttyWebLinksAddon().activate(term);
     const p = providers[0] as Provider;
     expect(find(p, 1)).toBeUndefined();
-    const found = find(p, 0)!;
+    const found = find(p, 0) ?? [];
     expect(found[0].text).toBe("https://example.com/a");
     expect(found[0][OWN_LINK]).toBe(true);
     expect(found[0].range).toEqual({ start: { x: 3, y: 0 }, end: { x: 23, y: 0 } });
@@ -78,7 +78,7 @@ describe("GhosttyWebLinksAddon", () => {
   it("opens the link on a plain click through the default handler", () => {
     const { term, providers } = makeTerm(rows());
     new GhosttyWebLinksAddon().activate(term);
-    find(providers[0] as Provider, 0)![0].activate(click());
+    find(providers[0] as Provider, 0)?.[0].activate(click());
     expect(open).toHaveBeenCalledWith("https://example.com/a");
   });
 
@@ -87,7 +87,7 @@ describe("GhosttyWebLinksAddon", () => {
     const { term, providers } = makeTerm(rows());
     new GhosttyWebLinksAddon(handler).activate(term);
     const ev = click();
-    find(providers[0] as Provider, 0)![0].activate(ev);
+    find(providers[0] as Provider, 0)?.[0].activate(ev);
     expect(handler).toHaveBeenCalledWith(ev, "https://example.com/a");
     expect(open).not.toHaveBeenCalled();
   });
@@ -99,14 +99,14 @@ describe("GhosttyWebLinksAddon", () => {
   ])("does not activate on %s", (_n, init, opts) => {
     const { term, providers } = makeTerm(rows(), opts);
     new GhosttyWebLinksAddon().activate(term);
-    find(providers[0] as Provider, 0)![0].activate(click(init));
+    find(providers[0] as Provider, 0)?.[0].activate(click(init));
     expect(open).not.toHaveBeenCalled();
   });
 
   it("activates under mouse tracking with Ctrl or Cmd", () => {
     const { term, providers } = makeTerm(rows(), { tracking: true });
     new GhosttyWebLinksAddon().activate(term);
-    const link = find(providers[0] as Provider, 0)![0];
+    const link = find(providers[0] as Provider, 0)?.[0];
     link.activate(click({ ctrlKey: true }));
     link.activate(click({ metaKey: true }));
     expect(open).toHaveBeenCalledTimes(2);
@@ -116,17 +116,17 @@ describe("GhosttyWebLinksAddon", () => {
     const { term, providers, el } = makeTerm(rows());
     new GhosttyWebLinksAddon().activate(term);
     el.dispatchEvent(new MouseEvent("mousedown", { clientX: 10, clientY: 10 }));
-    find(providers[0] as Provider, 0)![0].activate(click({ clientX: 40, clientY: 10 }));
+    find(providers[0] as Provider, 0)?.[0].activate(click({ clientX: 40, clientY: 10 }));
     expect(open).not.toHaveBeenCalled();
     el.dispatchEvent(new MouseEvent("mousedown", { clientX: 10, clientY: 10 }));
-    find(providers[0] as Provider, 0)![0].activate(click({ clientX: 12, clientY: 11 }));
+    find(providers[0] as Provider, 0)?.[0].activate(click({ clientX: 12, clientY: 11 }));
     expect(open).toHaveBeenCalledTimes(1);
   });
 
   it("treats a move of exactly the slop as a click and just past it as a drag", () => {
     const { term, providers, el } = makeTerm(rows());
     new GhosttyWebLinksAddon().activate(term);
-    const link = () => find(providers[0] as Provider, 0)![0];
+    const link = () => find(providers[0] as Provider, 0)?.[0];
     el.dispatchEvent(new MouseEvent("mousedown", { clientX: 0, clientY: 0 }));
     link().activate(click({ clientX: 4, clientY: 0 }));
     expect(open).toHaveBeenCalledTimes(1);
@@ -139,7 +139,7 @@ describe("GhosttyWebLinksAddon", () => {
     new GhosttyWebLinksAddon().activate(term);
     el.addEventListener("mousedown", (e) => e.stopPropagation());
     el.dispatchEvent(new MouseEvent("mousedown", { clientX: 0, clientY: 0 }));
-    find(providers[0] as Provider, 0)![0].activate(click({ clientX: 50, clientY: 0 }));
+    find(providers[0] as Provider, 0)?.[0].activate(click({ clientX: 50, clientY: 0 }));
     expect(open).not.toHaveBeenCalled();
   });
 
@@ -148,7 +148,7 @@ describe("GhosttyWebLinksAddon", () => {
     const leave = jest.fn();
     const { term, providers, el } = makeTerm(rows());
     new GhosttyWebLinksAddon(undefined, { hover, leave }).activate(term);
-    const link = find(providers[0] as Provider, 0)![0];
+    const link = find(providers[0] as Provider, 0)?.[0];
     link.hover(true);
     expect(hover).not.toHaveBeenCalled();
     const move = new MouseEvent("mousemove");
@@ -162,7 +162,7 @@ describe("GhosttyWebLinksAddon", () => {
   it("honours a custom urlRegex", () => {
     const { term, providers } = makeTerm(screen(["see ftp://x.org/a ok", false]));
     new GhosttyWebLinksAddon(undefined, { urlRegex: /ftp:\/\/\S+/ }).activate(term);
-    expect(find(providers[0] as Provider, 0)![0].text).toBe("ftp://x.org/a");
+    expect(find(providers[0] as Provider, 0)?.[0].text).toBe("ftp://x.org/a");
   });
 
   it("drops ghostty's link cache on resize and stops after dispose", () => {
@@ -181,7 +181,7 @@ describe("GhosttyWebLinksAddon", () => {
     const { term, providers } = makeTerm(rows());
     const addon = new GhosttyWebLinksAddon(handler);
     addon.activate(term);
-    const link = find(providers[0] as Provider, 0)![0];
+    const link = find(providers[0] as Provider, 0)?.[0];
     addon.dispose();
     link.activate(click());
     expect(handler).not.toHaveBeenCalled();
@@ -190,7 +190,7 @@ describe("GhosttyWebLinksAddon", () => {
   it("accepts a urlRegex that already has the g flag", () => {
     const { term, providers } = makeTerm(screen(["see ftp://x.org/a ok", false]));
     new GhosttyWebLinksAddon(undefined, { urlRegex: /ftp:\/\/\S+/g }).activate(term);
-    expect(find(providers[0] as Provider, 0)![0].text).toBe("ftp://x.org/a");
+    expect(find(providers[0] as Provider, 0)?.[0].text).toBe("ftp://x.org/a");
   });
 
   it("ignores a click that lands after the terminal was disposed", () => {
@@ -200,7 +200,7 @@ describe("GhosttyWebLinksAddon", () => {
     term.hasSelection = () => {
       throw new Error("terminal is not open");
     };
-    expect(() => find(providers[0] as Provider, 0)![0].activate(click())).not.toThrow();
+    expect(() => find(providers[0] as Provider, 0)?.[0].activate(click())).not.toThrow();
     expect(handler).not.toHaveBeenCalled();
   });
 
@@ -208,7 +208,7 @@ describe("GhosttyWebLinksAddon", () => {
     const { term, providers, el } = makeTerm(rows());
     const addon = new GhosttyWebLinksAddon();
     addon.activate(term);
-    const link = find(providers[0] as Provider, 0)![0];
+    const link = find(providers[0] as Provider, 0)?.[0];
     addon.dispose();
     expect(providers).toHaveLength(0);
     expect(term.linkDetector.invalidateCache).toHaveBeenCalled();
@@ -216,7 +216,7 @@ describe("GhosttyWebLinksAddon", () => {
     const probe = new GhosttyWebLinksAddon(undefined, { hover });
     const t2 = makeTerm(rows());
     probe.activate(t2.term);
-    const l2 = find(t2.providers[0] as Provider, 0)![0];
+    const l2 = find(t2.providers[0] as Provider, 0)?.[0];
     probe.dispose();
     t2.el.dispatchEvent(new MouseEvent("mousemove"));
     l2.hover(true);
