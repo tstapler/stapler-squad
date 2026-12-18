@@ -49,6 +49,7 @@ import { useEffectiveScrollMode, useScrollSettings } from "@/lib/hooks/useEffect
 import { useAnalytics } from "@/lib/contexts/AnalyticsContext";
 import { ScrollbackPager } from "@/lib/terminal/scrollbackPager";
 import { createTerminalLatencyProbe } from "@/lib/telemetry/terminalLatency";
+import { marksForPane, selectToReady } from "@/lib/telemetry/selectToReady";
 import { terminalInputTimer } from "@/lib/telemetry/terminalInputTiming";
 import { useApprovalsContext } from "@/lib/contexts/ApprovalsContext";
 import { useViewport } from "@/components/providers/ViewportProvider";
@@ -178,6 +179,9 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // prior mount) skips the loading overlay entirely; only a genuinely cold
   // entry starts in the loading state. See PoolEntry.warmRef's doc comment.
   const [isLoadingInitialContent, setIsLoadingInitialContent] = useState(() => !warmRef.current);
+  const [selectMarks] = useState(() =>
+    marksForPane(selectToReady, { sessionId, shellId }, warmRef.current ? "snapshot_then_live" : "cold"),
+  );
   // Stream dropped before first output: the placeholder must not spin while it reconnects.
   const [droppedBeforeFirstOutput, setDroppedBeforeFirstOutput] = useState(false);
   const previousConnectionStateRef = useRef(false);
@@ -607,6 +611,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
           : totalLoadTime;
         track({ name: "stream_terminal_first_byte", category: "performance", durationMs: connectionDuration, sessionId });
         setIsLoadingInitialContent(false);
+        selectMarks.firstData();
         // Story 3 (Task 3.4) — mark this pool entry warm so a future
         // TerminalOutput remount for the same session skips the loading
         // overlay (see isLoadingInitialContent's lazy initializer above).
@@ -619,7 +624,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
     streamManagerRef.current = manager;
     return manager;
-  }, [logTerminalMetrics, sessionId, track, resetScrollbackPaging, bumpConnectionEpoch, xtermRef, warmRef, echoGuard]);
+  }, [logTerminalMetrics, sessionId, track, resetScrollbackPaging, bumpConnectionEpoch, xtermRef, warmRef, echoGuard, selectMarks]);
 
   const handleAppScrollbackFrame = useCallback((frame: AppScrollbackFrame) => {
     // Task 1.4.5b — the pill never persists past outcome delivery.
@@ -1284,6 +1289,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
     if (!wasConnected && isConnected) {
       latencyProbe.noteConnected();
+      selectMarks.connected();
       if (metricsRef.current.connectedTime === null) {
         metricsRef.current.connectedTime = performance.now();
       }
@@ -1341,7 +1347,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     // showReconnectBanner is a pre-existing missing dependency: adding it would re-run
     // this effect on every banner toggle. Left alone rather than fixed as a drive-by.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isConnected, resize, xtermRef, latencyProbe]);
+  }, [isConnected, resize, xtermRef, latencyProbe, selectMarks]);
 
   // Story 3.2.1 — reconnecting banner: show after 2s of disconnection (if was ever connected)
   useEffect(() => {

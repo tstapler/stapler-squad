@@ -26,6 +26,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { openLinkInNewWindow } from "@/lib/terminal/terminalLinks";
 import { isTouchPrimary } from "@/lib/terminal/mobileInput/platform";
 import { TerminalLinkMenu } from "./TerminalLinkMenu";
+import { logTerminalCreate } from "@/lib/telemetry/terminalCreateMark";
 
 /** Adapts a ghostty-web terminal to what the wheel forwarder reads; `renderer` is private in its typings. */
 function ghosttyWheelTerminal(term: XtermWebTerminal | GhosttyWebTerminal): WheelTerminal {
@@ -132,8 +133,10 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
     let webLinks: GhosttyWebLinksAddon | undefined;
     let detachRenderGate: (() => void) | null = null;
 
+    const loadStartedAt = performance.now();
     void loadGhostty().then(({ Terminal, FitAddon }) => {
       if (disposed) return;
+      const buildStartedAt = performance.now();
       term = new Terminal({
         fontSize,
         fontFamily,
@@ -145,6 +148,7 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(container);
+      logTerminalCreate("ghostty", performance.now() - buildStartedAt, buildStartedAt - loadStartedAt);
       // The same behaviour as XtermTerminal's WebLinksAddon: a click opens the link, but on a touch-primary device it
       // offers the menu first so the URL can be copied.
       webLinks = new GhosttyWebLinksAddon(

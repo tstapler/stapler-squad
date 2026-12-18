@@ -31,6 +31,12 @@ since process start, and an `alerting` list.
 | `echo_arrive` | browser | keystroke sent -> next output frame reached the component |
 | `echo_paint` | browser | keystroke sent -> echo painted (two animation frames after arrival): input-to-paint |
 | `ttfp_connect`, `ttfp_first_data`, `ttfp_first_paint` | browser | terminal mounted -> stream open / first output / first paint |
+| `select_ready_cold`, `select_ready_snapshot`, `select_ready_warm` | browser | operator selection event (click, step, auto-advance, deep link) -> first correct paint of that session's terminal; the stage name is the warm class: `cold`, `snapshot_then_live` (earlier pool entry or snapshot placeholder), `warm_hit` (prewarmed pool entry; not emitted until the prewarm story ships, so `select_ready_warm` has no samples yet) |
+| `select_to_mount`, `mount_to_connect`, `connect_to_first_data`, `first_data_to_paint` | browser | the four splits of a cold `select_ready_cold` sample (they sum to it within 5 ms) |
+
+The select-to-ready stages add no label dimension: `origin`, `renderer`, `ws_pool` and `viewport`
+are not labels, only fields of the browser console debug line (`[select_to_ready]`) and of the
+baseline harness output. Series growth is the seven stages x the existing `backend`/`listener` values.
 
 Browser stages arrive as `cm.term_latency` analytics events (`lib/telemetry/terminalLatency.ts`),
 at most one echo sample per 250 ms and 300 events per minute per mounted terminal (the event-loop sampler reports at most one event per 5 s and is outside that cap), carrying only a stage name,

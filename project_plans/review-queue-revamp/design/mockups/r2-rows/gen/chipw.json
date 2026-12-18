@@ -1,0 +1,13 @@
+{
+ "approval": 74,
+ "question": 76,
+ "plan": 91,
+ "owner": 104,
+ "idle": 41,
+ "stuck": 55,
+ "error": 51,
+ "done": 79,
+ "commit": 106,
+ "working": 71,
+ "ended": 56
+}

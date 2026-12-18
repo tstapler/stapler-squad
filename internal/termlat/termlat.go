@@ -76,6 +76,19 @@ const (
 	StageEventLoopLag  = "eventloop_lag"   // worst timer drift in a 5 s window
 )
 
+// Select-to-ready stages (browser): selection event -> first correct paint. The three
+// select_ready_* totals encode the warm class (cold / snapshot_then_live / warm_hit); the
+// other four split the cold total. No new label dimensions.
+const (
+	StageSelectReadyCold     = "select_ready_cold"
+	StageSelectReadySnapshot = "select_ready_snapshot"
+	StageSelectReadyWarm     = "select_ready_warm"
+	StageSelectToMount       = "select_to_mount"
+	StageMountToConnect      = "mount_to_connect"
+	StageConnectToFirstData  = "connect_to_first_data"
+	StageFirstDataToPaint    = "first_data_to_paint"
+)
+
 const unknown = "unknown"
 
 // NormalizeStage returns s if it is a known stage, else "unknown".
@@ -89,7 +102,9 @@ func NormalizeStage(s string) string {
 		StageOutputQueueWait, StageFanoutWait, StageFanoutDepth, StageFrameHandle, StagePTYWrite,
 		StageCaptureRender, StageCaptureRevive, StageStreamLockWait, StageStreamSend, StagePMLockWait,
 		StageInputQueue, StageEchoRender, StageWSBufferedKiB, StageEventLoopLag,
-		StageEchoDaemon, StageOutputTransit:
+		StageEchoDaemon, StageOutputTransit,
+		StageSelectReadyCold, StageSelectReadySnapshot, StageSelectReadyWarm, StageSelectToMount,
+		StageMountToConnect, StageConnectToFirstData, StageFirstDataToPaint:
 		return s
 	}
 	return unknown
