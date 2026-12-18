@@ -74,10 +74,33 @@ jobs:
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
-          disk-cache: ${{ github.workflow }}
+          # BAZEL_REMOTE_ONLY=true (repo variable) drops the ~6 GB disk-cache restore/save; the GitHub-Actions-cache-backed
+          # remote cache below carries the action cache instead.
+          disk-cache: ${{ vars.BAZEL_REMOTE_ONLY == 'true' && 'false' || github.workflow }}
           repository-cache: true
           # Only main saves: a PR-scoped 6 GB save evicts main's cache from the 10 GB repo quota, so every PR ran cold.
           cache-save: ${{ github.ref == 'refs/heads/main' }}
+
+      # Remote cache in the repo's own GitHub Actions cache (tstapler/bazel-cache-proxy). Main writes, PRs only read (the
+      # start action's upload=auto), so a PR never evicts main's blobs. A proxy that fails to start leaves the build on the
+      # disk cache alone.
+      - name: Start the remote cache proxy
+        id: proxy
+        if: steps.scope.outputs.code == 'true'
+        uses: ./.github/actions/bazel-cache-proxy/start
+        with:
+          prefix: bazel-main
+      - name: Remote cache flags
+        if: steps.scope.outputs.code == 'true'
+        run: |
+          if curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1; then
+            cfg=ci-cache-read; upload=false
+            if [ "$GITHUB_EVENT_NAME" != pull_request ]; then cfg=ci-cache-write; upload=true; fi
+            echo "REMOTE_CACHE_FLAGS=--remote_cache=http://127.0.0.1:9090/cache --config=$cfg --remote_upload_local_results=$upload" >> "$GITHUB_ENV"
+          else
+            echo "::warning::remote cache proxy is not healthy; building without it"
+            echo "REMOTE_CACHE_FLAGS=--remote_upload_local_results=false" >> "$GITHUB_ENV"
+          fi
 
       # Gate logic lives in tools/ci/bazel-gates (offline-testable); each failure prints its remedy command.
       # Run the built binary, not `bazel run`: the gazelle gate itself calls bazel and would wait on the server lock.
@@ -134,7 +157,8 @@ jobs:
           fi
           # The CI-BUDGET-EXCEEDED prefix is read by ciBudgetExceededMarker (webhooktrigger/github_webhook_pr_fix.go).
           rc=0
-          timeout --signal=INT --kill-after=2m 60m bazel test --config=ci --lockfile_mode=error --remote_upload_local_results=false \
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          timeout --signal=INT --kill-after=2m 60m bazel test --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS \
             --keep_going --build_event_json_file=bep.json --profile=profile.gz \
             --test_env=HOME="$RUNNER_TEMP/home" --sandbox_writable_path="$RUNNER_TEMP/home" \
             --test_env=GO_TEST_WRAP_TESTV=1 "${targets[@]}" 2>&1 | tee "$RUNNER_TEMP/bazel-test.log" || rc=$?
@@ -247,8 +271,13 @@ jobs:
       # setup-bazel tars the disk cache in its post step. A live server (disk-cache GC, .bazelrc) mutates it
       # mid-tar (tar exit 1), and on main, which also cross-compiles Windows, the output base leaves no room
       # for the archive (tar exit 2, ENOSPC). `clean --expunge` drops the output base and stops the server.
+      - name: Publish and report the remote cache
+        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        uses: ./.github/actions/bazel-cache-proxy/flush
+
+      # PRs never save the disk cache, so only main needs the output base gone.
       - name: Free disk and stop Bazel before the cache save
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
         run: |
           df -h /
           bazel clean --expunge
