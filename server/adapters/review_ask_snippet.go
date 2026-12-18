@@ -28,7 +28,9 @@ func askSnippet(item *queue.ReviewItem, metadata map[string]string) string {
 		raw = item.Context
 	case queue.ReasonIdle, queue.ReasonIdleTimeout, queue.ReasonTaskComplete, queue.ReasonInputRequired, queue.ReasonWaitingForUser:
 		// Only the agent's own words; the detector Context is a pattern label and stays out.
-		clean := secretscan.RedactForModel(oneLine(secretscan.RedactForModel(item.LastMessage)))
+		// Redact after sanitizing only: the tail is up to thousands of runes, and the redaction rules
+		// already span newlines, so a pre-pass catches nothing the post-pass misses.
+		clean := secretscan.RedactForModel(oneLine(item.LastMessage))
 		return truncateTailRunes(clean, lastMessageMaxRunes)
 	}
 	// Redact on both sides of sanitizing: a secret hidden by an inserted control rune only becomes

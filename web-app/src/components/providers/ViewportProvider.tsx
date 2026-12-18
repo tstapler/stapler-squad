@@ -50,7 +50,9 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       requestAnimationFrame(() => {
         // Must listen to both resize AND scroll events on iOS Safari —
         // scroll fires during keyboard transitions alongside resize.
-        const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+        // Pinch zoom also shrinks the visual viewport; that is not a keyboard, so it reads as closed.
+        const zoomed = (vv.scale ?? 1) > 1.01;
+        const kb = zoomed ? 0 : Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
         document.documentElement.style.setProperty('--keyboard-height', `${kb}px`);
         document.documentElement.style.setProperty('--viewport-height', `${vv.height}px`);
         // A fixed full-screen layer is laid out in the layout viewport, so it needs the visual viewport's offset
@@ -79,6 +81,8 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       vv.removeEventListener('scroll', onScroll);
       vv.removeEventListener('resize', update);
       vv.removeEventListener('scroll', update);
+      document.documentElement.style.removeProperty('--nav-clearance');
+      delete document.documentElement.dataset.vkb;
     };
   }, []);
 

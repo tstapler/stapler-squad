@@ -106,7 +106,8 @@ test.describe("review-queue phone detail screenshots", () => {
   test.use({ ...phone, viewport: VIEWPORT });
   for (const scheme of ["light", "dark"] as const) {
     test(`records the detail with the soft keyboard open (${scheme})`, async ({ page }) => {
-      if (scheme === "light") await page.addInitScript(() => localStorage.setItem("stapler-theme", "clean"));
+      // "clean" is the default theme and renders dark, so each scheme names its real theme.
+      await page.addInitScript((theme) => localStorage.setItem("stapler-theme", theme), scheme);
       await page.addInitScript(() => localStorage.setItem("stapler-squad-mobile-keyboard-visible-s-done", "true"));
       await openDetail(page, "s-done", [ITEMS[0]]);
       await expect(page.getByTestId("queue-ask-panel")).toBeVisible();
@@ -114,7 +115,14 @@ test.describe("review-queue phone detail screenshots", () => {
       await openSoftKeyboard(page, KEYBOARD_VISIBLE);
       await page.screenshot({ path: test.info().outputPath(`detail-${scheme}-open-keyboard.png`) });
       const terminal = await page.getByTestId("terminal-drop-zone").boundingBox();
-      test.info().annotations.push({ type: "terminal-share", description: `${scheme}: ${((terminal?.height ?? 0) / KEYBOARD_VISIBLE).toFixed(2)} of ${KEYBOARD_VISIBLE}px` });
+      const share = (terminal?.height ?? 0) / KEYBOARD_VISIBLE;
+      test.info().annotations.push({ type: "terminal-share", description: `${scheme}: ${share.toFixed(2)} of ${KEYBOARD_VISIBLE}px` });
+      expect(share).toBeGreaterThanOrEqual(0.2);
+      const bg = await page.getByTestId("queue-action-tray").evaluate((el) => getComputedStyle(el).backgroundColor);
+      const [r, g, b] = bg.match(/\d+/g)!.map(Number);
+      const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+      if (scheme === "light") expect(luminance, `light theme rendered ${bg}`).toBeGreaterThan(0.85);
+      else expect(luminance, `dark theme rendered ${bg}`).toBeLessThan(0.3);
     });
   }
 });

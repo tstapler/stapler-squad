@@ -6,7 +6,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { NotificationProvider, useNotifications } from "@/lib/contexts/NotificationContext";
 import { DeckViewportContext } from "@/lib/contexts/deckViewportContext";
 import { markSessionViewed } from "@/lib/utils/viewedSessions";
-import { setStackTopOffset } from "@/lib/utils/toastDock";
+import { notifyQueueTrayHeightChanged, setStackTopOffset } from "@/lib/utils/toastDock";
 import { registerTerminalCursorSource } from "@/lib/terminal/cursorRect";
 import { GESTURE_IGNORE_SELECTOR } from "@/lib/hooks/useTerminalGestures";
 import { useSessionNotifications } from "@/lib/hooks/useSessionNotifications";
@@ -405,6 +405,18 @@ describe("Mobile and keyboard positioning (Story 3.7)", () => {
     act(() => setStackTopOffset(120));
     expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileTop");
     expect(document.documentElement.style.getPropertyValue("--mobile-stack-top-offset")).toBe("120px");
+  });
+
+  it("docks above the queue action tray whenever one is mounted, even with a tab row published, and returns when it unmounts", () => {
+    setPhone();
+    mount();
+    addMany(3);
+    act(() => setStackTopOffset(120));
+    expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileTop");
+    act(() => { document.documentElement.style.setProperty("--queue-tray-height", "82px"); notifyQueueTrayHeightChanged(); });
+    expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileAboveTray");
+    act(() => { document.documentElement.style.removeProperty("--queue-tray-height"); notifyQueueTrayHeightChanged(); });
+    expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileTop");
   });
 
   it("shows one strip 'Open tray - 1 needs you' with the keyboard open, no card and no Move all", () => {

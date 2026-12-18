@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { ReviewItem } from "@/gen/session/v1/types_pb";
 import { Button } from "@/components/ui/Button";
 import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
+import { notifyQueueTrayHeightChanged } from "@/lib/utils/toastDock";
 import { QueueDecisionActions } from "./QueueDecisionActions";
 import { itemPositionLabel } from "./queueCounting";
 import { selectRowFields } from "./reviewRowFields";
@@ -15,7 +16,7 @@ import * as styles from "./QueueListTray.css";
 /** The phone layout (R1 V2): the tray replaces the in-row actions at this width and below. */
 export const PHONE_LIST_QUERY = "(max-width: 899px)";
 
-/** Publishes the tray's height so the phone toast dock (`mobileBottom`) docks above it instead of over Approve/Deny. */
+/** Publishes the tray's outer box height so the phone toast deck (`mobileAboveTray`) docks above it instead of over Approve/Deny. */
 export function usePublishTrayHeight() {
   const observer = useRef<ResizeObserver | null>(null);
   // The list tray and the detail tray can both be mounted (the detail is a modal over the list): the later one
@@ -29,10 +30,14 @@ export function usePublishTrayHeight() {
       if (previous.current) root.style.setProperty("--queue-tray-height", previous.current);
       else root.style.removeProperty("--queue-tray-height");
       previous.current = "";
+      notifyQueueTrayHeightChanged();
       return;
     }
     previous.current = root.style.getPropertyValue("--queue-tray-height");
-    const update = () => root.style.setProperty("--queue-tray-height", `${el.offsetHeight}px`);
+    const update = () => {
+      root.style.setProperty("--queue-tray-height", `${el.offsetHeight}px`);
+      notifyQueueTrayHeightChanged();
+    };
     update();
     if (typeof ResizeObserver === "undefined") return;
     observer.current = new ResizeObserver(update);

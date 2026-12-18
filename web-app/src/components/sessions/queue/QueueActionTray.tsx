@@ -24,8 +24,8 @@ interface QueueActionTrayProps {
 export function QueueActionTray({ item, api, position, total, nextTitle, onPrevious, onNext }: QueueActionTrayProps) {
   const trayRef = usePublishTrayHeight(); // the toast dock reads --queue-tray-height so it sits above the tray, never over the terminal keys
   return (
-    <div className={styles.tray} data-testid="queue-action-tray">
-      <div ref={trayRef} className={styles.trayBody}>
+    <div ref={trayRef} className={styles.tray} data-testid="queue-action-tray">
+      <div className={styles.trayBody}>
       <div className={styles.stepper}>
         <button type="button" className={styles.step} onClick={onPrevious} aria-label="Previous item" data-testid="queue-tray-prev">{/* analytics-exempt */}‹</button>
         <span className={styles.stepLabel}>

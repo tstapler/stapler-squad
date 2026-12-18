@@ -1,31 +1,71 @@
 package claudeproc
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 )
 
-// lastAssistantScanMessages bounds how many trailing user/assistant entries are parsed. Tool-result
-// entries count too, so a tool-heavy turn still reaches its final text within this window.
-const lastAssistantScanMessages = 24
+// lastAssistantScanBytes caps how much of the transcript tail is read. A turn that ends in a single line
+// larger than this (a pasted blob) yields "" rather than stalling the poller goroutine.
+const lastAssistantScanBytes = 2 << 20
 
-// LastAssistantText returns the text of the newest assistant turn in the JSONL transcript at path that has
-// any text (tool-use-only turns are skipped), trimmed. It returns "" when the file is missing, unreadable or
-// holds no such turn. Reads run backwards in 64 KiB chunks, so cost tracks the tail, not the file size.
+// noResponseText is the placeholder Claude records when a turn was interrupted before it said anything.
+const noResponseText = "No response requested."
+
+// LastAssistantText returns the text of the newest main-thread assistant turn in the JSONL transcript at
+// path that has any text, trimmed. Tool-use-only turns, subagent (sidechain) entries and synthetic API-error
+// or "No response requested." records are skipped. It returns "" when the file is missing, unreadable or
+// holds no such turn. Only the last lastAssistantScanBytes of the file are read.
 func LastAssistantText(path string) string {
-	msgs, err := ReadLastNMessagesFromFile(path, lastAssistantScanMessages)
+	f, err := os.Open(path) // #nosec G304 -- path comes from ConversationFilePath, which only admits [A-Za-z0-9-] ids
 	if err != nil {
 		return ""
 	}
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role != "assistant" {
-			continue
+	defer f.Close() //nolint:errcheck
+	st, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	start := max(st.Size()-lastAssistantScanBytes, 0)
+	buf := make([]byte, st.Size()-start)
+	if n, err := f.ReadAt(buf, start); err != nil && n != len(buf) {
+		return ""
+	}
+	if start > 0 { // the window opens mid-line: drop that partial line
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			return ""
 		}
-		if text := strings.TrimSpace(msgs[i].Content); text != "" {
+		buf = buf[i+1:]
+	}
+	for len(buf) > 0 {
+		i := bytes.LastIndexByte(buf, '\n')
+		line := bytes.TrimSpace(buf[i+1:])
+		buf = buf[:max(i, 0)]
+		if text := mainThreadAssistantText(line); text != "" {
 			return text
 		}
 	}
 	return ""
+}
+
+func mainThreadAssistantText(line []byte) string {
+	var raw ConversationMessage
+	if json.Unmarshal(line, &raw) != nil || raw.Type != "assistant" || raw.IsSidechain || raw.IsAPIError {
+		return ""
+	}
+	msg, ok := ExtractMsgContent(raw)
+	if !ok || msg.Role != "assistant" {
+		return ""
+	}
+	text := strings.TrimSpace(msg.Content)
+	if text == noResponseText {
+		return ""
+	}
+	return text
 }
 
 // ConversationFilePath is the transcript path Claude uses for a conversation started in workspace:

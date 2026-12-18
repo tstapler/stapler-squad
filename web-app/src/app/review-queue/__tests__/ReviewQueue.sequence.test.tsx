@@ -167,4 +167,15 @@ describe("dense one-sequence stepping", () => {
     expect(lane).toHaveTextContent("busy");
     expect(lane).not.toHaveTextContent("needs-you");
   });
+
+  it("keeps a queued session out of the Working lane while a queue filter hides it from the list", () => {
+    mockDensity = "legacy";
+    const q = [item("needs-you")];
+    const s1 = { ...session("uuid-1"), title: "needs-you", status: SessionStatus.ACTIVE } as unknown as Session;
+    (useReviewQueueContext as jest.Mock).mockReturnValue({ items: q, loading: false, error: null, lastUpdatedAt: Date.now(), acknowledgeSession: jest.fn() });
+    (useSessionServiceContext as jest.Mock).mockReturnValue({ sessions: [s1], loading: false, error: null, connectionState: "connected", systemMemoryPct: 0 });
+    const { queryByTestId } = render(<ReviewQueuePage />);
+    act(() => onItemsChange?.([])); // the panel's filters emit nothing
+    expect(queryByTestId("working-sessions-section")).toBeNull();
+  });
 });

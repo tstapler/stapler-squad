@@ -45,7 +45,8 @@ export function resolveReviewQueueFlags(flags: FeatureFlag[] | null | undefined)
  */
 export function useReviewQueueFlags(holdDensity = false): ReviewQueueFlags {
   const [value, setValue] = useState<ReviewQueueFlags>(() => resolveReviewQueueFlags(peekFlags()));
-  const held = useRef(value.density);
+  // The density to keep showing while `holdDensity` is set; null while not holding.
+  const [frozen, setFrozen] = useState<ReviewQueueFlags["density"] | null>(null);
   const loadedOnce = useRef(peekFlags() !== null);
 
   useEffect(() => {
@@ -54,7 +55,7 @@ export function useReviewQueueFlags(holdDensity = false): ReviewQueueFlags {
       if (!live) return;
       const next = resolveReviewQueueFlags(flags);
       // The first real read is never held back: only a later flip waits for the detail to close.
-      if (!loadedOnce.current) { loadedOnce.current = true; held.current = next.density; }
+      if (!loadedOnce.current) { loadedOnce.current = true; setFrozen(null); }
       setValue(next);
     };
     const read = (force = false) => void loadFlags(Date.now, force ? { force: true } : undefined).then(apply).catch(() => {});
@@ -77,6 +78,9 @@ export function useReviewQueueFlags(holdDensity = false): ReviewQueueFlags {
     };
   }, []);
 
-  if (!holdDensity) held.current = value.density;
-  return held.current === value.density ? value : { ...value, density: held.current };
+  // Adjusting state during render (React's derived-state pattern) keeps this pure, unlike writing a ref.
+  if (holdDensity && frozen === null) setFrozen(value.density);
+  if (!holdDensity && frozen !== null) setFrozen(null);
+  const shown = holdDensity && frozen !== null ? frozen : value.density;
+  return shown === value.density ? value : { ...value, density: shown };
 }

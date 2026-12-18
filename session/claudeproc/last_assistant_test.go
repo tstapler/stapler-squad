@@ -2,6 +2,7 @@ package claudeproc
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +41,36 @@ func TestConversationFilePath_should_RejectTraversal_And_EncodeWorkspace(t *test
 	want := filepath.Join("/h", ".claude", "projects", "-w-a-b", "abc-1.jsonl")
 	if got := ConversationFilePath("/h", "/w/a.b", "abc-1"); got != want {
 		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func asstLine(extra, text string) string {
+	return `{"type":"assistant",` + extra + `"message":{"role":"assistant","content":[{"type":"text","text":"` + text + `"}]}}`
+}
+
+func TestLastAssistantText_should_SkipSidechainSyntheticAndNoResponse(t *testing.T) {
+	t.Parallel()
+	p := writeJSONL(t,
+		asstLine("", "the real final answer"),
+		asstLine(`"isSidechain":true,`, "subagent chatter"),
+		asstLine(`"isApiErrorMessage":true,`, "API Error: 500"),
+		asstLine("", "No response requested."),
+	)
+	if got := LastAssistantText(p); got != "the real final answer" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestLastAssistantText_should_BoundTheRead_When_TailLineIsHuge(t *testing.T) {
+	t.Parallel()
+	huge := asstLine("", strings.Repeat("x", lastAssistantScanBytes+10))
+	p := writeJSONL(t, asstLine("", "older"), huge)
+	if got := LastAssistantText(p); got != "" {
+		t.Fatalf("oversized tail line must not be read, got %d bytes", len(got))
+	}
+	// A big line before the newest entry is outside the window but the newest entry still wins.
+	p = writeJSONL(t, huge, asstLine("", "newest"))
+	if got := LastAssistantText(p); got != "newest" {
+		t.Fatalf("got %q", got)
 	}
 }

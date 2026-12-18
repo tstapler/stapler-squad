@@ -1,4 +1,5 @@
 import { globalStyle, style } from "@vanilla-extract/css";
+import { PHONE_MODAL_QUERY } from "./phoneModalQuery";
 import { mobileKey, mobileKeyRow, mobileKeyboard } from "@/components/sessions/TerminalOutput.css";
 
 // `display: contents` adds no box, so wrapping the page cannot change any container height; only the
@@ -16,7 +17,7 @@ export const frame = style({
   "@media": {
     // Phone modal (page.css.ts breakpoint): pinned to the visual viewport, top-aligned and offset by its scroll,
     // not centered in the layout viewport, which stays full height behind the soft keyboard (a dead band above the panel).
-    "screen and (max-width: 768px)": {
+    [PHONE_MODAL_QUERY]: {
       vars: {
         "--rq-modal-top": "var(--viewport-offset-top, 0px)",
         "--rq-modal-bottom": "auto",

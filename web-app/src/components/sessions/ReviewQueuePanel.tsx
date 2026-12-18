@@ -1270,7 +1270,7 @@ export function ReviewQueuePanel({
           const itemPr = reviewItemPr(queueItem, liveSessionByItemId.get(queueItem.sessionId), multiPrUi);
           const prNumber = itemPr ? (itemPr.number ?? parseGitHubRef(itemPr.url, enterpriseHosts)?.prNumber) : undefined;
           return (
-            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", justifyContent: "flex-end", minWidth: 0 }}>
               {queueItem.branchDivergedFromBase && (
                 <span className={divergedBadge}>
                   ⚠ Diverged from main

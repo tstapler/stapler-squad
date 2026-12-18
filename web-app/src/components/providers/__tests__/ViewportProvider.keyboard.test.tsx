@@ -4,10 +4,10 @@ import { ViewportProvider } from "../ViewportProvider";
 
 type Listener = () => void;
 
-function stubVisualViewport(height: number, offsetTop: number) {
+function stubVisualViewport(height: number, offsetTop: number, scale = 1) {
   const listeners = new Set<Listener>();
   const vv = {
-    height, offsetTop,
+    height, offsetTop, scale,
     addEventListener: (_: string, l: Listener) => listeners.add(l),
     removeEventListener: (_: string, l: Listener) => listeners.delete(l),
   };
@@ -47,5 +47,26 @@ describe("ViewportProvider soft keyboard publication", () => {
     const root = document.documentElement;
     expect(root.style.getPropertyValue("--nav-clearance")).toBe("");
     expect(root.dataset.vkb).toBeUndefined();
+  });
+
+  it("does not read a pinch zoom (smaller visual viewport, scale above 1) as an open keyboard", async () => {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    stubVisualViewport(420, 0, 2);
+    render(<ViewportProvider />);
+    await flushFrame();
+    const root = document.documentElement;
+    expect(root.dataset.vkb).toBeUndefined();
+    expect(root.style.getPropertyValue("--nav-clearance")).toBe("");
+    expect(root.style.getPropertyValue("--keyboard-height")).toBe("0px");
+  });
+
+  it("removes data-vkb and the nav clearance on unmount", async () => {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    stubVisualViewport(420, 0);
+    const view = render(<ViewportProvider />);
+    await flushFrame();
+    view.unmount();
+    expect(document.documentElement.dataset.vkb).toBeUndefined();
+    expect(document.documentElement.style.getPropertyValue("--nav-clearance")).toBe("");
   });
 });

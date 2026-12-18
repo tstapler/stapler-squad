@@ -6,7 +6,6 @@ import { ReviewQueueNavBadge } from "../ReviewQueueNavBadge";
 let mockItems: { priority: Priority }[] = [];
 jest.mock("@/lib/nav", () => ({ ...jest.requireActual("@/lib/nav/impl.memory"), useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("@/lib/contexts/ReviewQueueContext", () => ({ useReviewQueueContext: () => ({ items: mockItems }) }));
-jest.mock("@/lib/hooks/useReviewQueueNotifications", () => ({ useReviewQueueNotifications: jest.fn() }));
 
 describe("ReviewQueueNavBadge counting", () => {
   test("shows 0 and says so when only informational items exist", () => {

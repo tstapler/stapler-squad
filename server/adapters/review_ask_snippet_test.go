@@ -149,3 +149,25 @@ func TestAskSnippet_should_IgnoreLastMessage_When_ReasonIsNotMessageBased(t *tes
 	item := &queuepkg.ReviewItem{Reason: queuepkg.ReasonErrorState, LastMessage: "hello"}
 	assert.Empty(t, askSnippet(item, nil))
 }
+
+func TestAskSnippet_should_RedactSecretsInLastMessage_AndKeepTheEnd(t *testing.T) {
+	t.Parallel()
+	msg := strings.Repeat("filler words. ", 800) + "set password: hunter2hunter2 then curl -H 'Authorization: Bearer abcDEF0123456789abcdef012' ok?"
+	item := &queuepkg.ReviewItem{Reason: queuepkg.ReasonIdle, LastMessage: msg}
+	got := askSnippet(item, nil)
+	for _, leak := range []string{"hunter2hunter2", "abcDEF0123456789abcdef012"} {
+		assert.NotContains(t, got, leak)
+	}
+	assert.True(t, strings.HasSuffix(got, "ok?"), got)
+}
+
+// A secret split by a zero-width rune only becomes contiguous once oneLine strips it, so the message
+// path must redact again after sanitizing.
+func TestAskSnippet_should_RedactAfterSanitizing_When_SecretIsSplitByZeroWidth(t *testing.T) {
+	t.Parallel()
+	tok := "ghp_" + "abcdefghij\u200bklmnopqrstuvwxyz0123"
+	item := &queuepkg.ReviewItem{Reason: queuepkg.ReasonTaskComplete, LastMessage: "done " + tok}
+	got := askSnippet(item, nil)
+	assert.NotContains(t, got, "klmnopqrstuvwxyz0123")
+	assert.NotContains(t, got, "abcdefghij")
+}

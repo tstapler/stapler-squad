@@ -3,6 +3,7 @@ package session
 import (
 	"os"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
@@ -10,8 +11,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/queue"
 )
 
-// lastMessageMaxRunes caps the raw tail held on a queue item; the adapter trims it further for the wire.
-const lastMessageMaxRunes = 600
+// lastMessageMaxRunes caps the raw tail held on a queue item. It is far larger than the ~240 runes the wire
+// carries so the adapter redacts the whole tail before keeping its end: a cut that lands after "password:" or
+// "Bearer" then sits thousands of runes away from anything shown.
+const lastMessageMaxRunes = 8000
 
 // wantsLastMessage reports whether a row's useful text is what the agent last said: the reasons whose
 // detector Context is only a pattern label.
@@ -43,9 +46,32 @@ func resolveLastMessage(item, prior *queue.ReviewItem, inst *instance.Instance) 
 	if err != nil {
 		return
 	}
-	path := claudeproc.ConversationFilePath(home, inst.ActiveDir(), inst.GetClaudeConversationUUID())
+	lookupLastMessage(item, home, inst.ActiveDir(), inst.GetClaudeConversationUUID())
+}
+
+func lookupLastMessage(item *queue.ReviewItem, home, workspace, conversationUUID string) {
+	path := claudeproc.ConversationFilePath(home, workspace, conversationUUID)
 	if path == "" {
 		item.LastMessageChecked = false // no conversation linked yet: try again on a later poll
+		return
+	}
+	fillLastMessageFromFile(item, path)
+}
+
+// transcriptStaleSlack is how far the transcript may trail the session's last terminal activity before it
+// is treated as not yet holding this turn (a lagging flush, or a /clear whose new UUID is not linked yet).
+const transcriptStaleSlack = 30 * time.Second
+
+// fillLastMessageFromFile reads the transcript tail into item. A transcript that stopped being written well
+// before the session's last activity is not trusted: the row shows no message and the lookup is retried on a
+// later poll instead of caching the previous turn's text for the whole episode.
+func fillLastMessageFromFile(item *queue.ReviewItem, path string) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	if !item.LastActivity.IsZero() && st.ModTime().Add(transcriptStaleSlack).Before(item.LastActivity) {
+		item.LastMessageChecked = false
 		return
 	}
 	item.LastMessage = tailRunes(claudeproc.LastAssistantText(path), lastMessageMaxRunes)

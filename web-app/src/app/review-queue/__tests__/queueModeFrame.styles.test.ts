@@ -51,3 +51,12 @@ describe("queue-mode viewport contract (ADR-041)", () => {
     ]);
   });
 });
+
+describe("landscape phone modal", () => {
+  it("pins the modal to the visual viewport for a short coarse-pointer screen too, in both the frame and the page", () => {
+    const query = read("../../../components/sessions/queue/phoneModalQuery.ts");
+    expect(query).toContain("(max-height: 500px) and (pointer: coarse)");
+    expect(frameCss).toContain("[PHONE_MODAL_QUERY]");
+    expect(pageCss.match(/\[PHONE_MODAL_QUERY\]/g)).toHaveLength(2);
+  });
+});

@@ -1,5 +1,6 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
+import { PHONE_MODAL_QUERY } from "@/components/sessions/queue/phoneModalQuery";
 
 export const page = style({
   display: "flex",
@@ -47,7 +48,7 @@ export const modal = style({
   zIndex: 1000,
   backdropFilter: "blur(4px)",
   "@media": {
-    "screen and (max-width: 768px)": {
+    [PHONE_MODAL_QUERY]: {
       padding: "0",
       paddingTop: "var(--header-height)",
       paddingBottom: "var(--rq-modal-pad-bottom, 0px)",
@@ -67,7 +68,7 @@ export const modalContent = style({
   borderRadius: "0.5rem",
   border: `1px solid ${vars.color.borderColor}`,
   "@media": {
-    "screen and (max-width: 768px)": {
+    [PHONE_MODAL_QUERY]: {
       maxWidth: "100vw",
       width: "100vw",
       maxHeight: "var(--rq-modal-content-height, calc(var(--viewport-height, 100dvh) - var(--header-height)))",

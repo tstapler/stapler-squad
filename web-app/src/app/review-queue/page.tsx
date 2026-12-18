@@ -122,9 +122,10 @@ function ReviewQueueContent() {
   // separately so "needs you" (the queue below) and "still working, leave it" don't blur
   // together into one undifferentiated list.
   // A queue item's sessionId is the session's title for live sessions, not its uuid, so match both.
+  // Built from the unfiltered pool: a session hidden by a queue filter still needs you, so it is not "working".
   const attentionSessionIds = useMemo(
-    () => new Set(queueItems.map((i) => i.sessionId)),
-    [queueItems]
+    () => new Set(allQueueItems.map((i) => i.sessionId)),
+    [allQueueItems]
   );
   const workingSessions = useMemo(
     () =>
