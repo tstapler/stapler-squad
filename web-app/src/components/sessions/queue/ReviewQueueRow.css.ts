@@ -13,13 +13,13 @@ export const row = recipe({
   base: {
     display: "grid",
     gridTemplateColumns: "92px minmax(0, 1fr)",
-    gridTemplateRows: "22px 36px",
+    gridTemplateRows: "auto auto",
     gridTemplateAreas: '"age title" "sev ask"',
     rowGap: "2px",
     alignItems: "start",
     width: "100%",
-    height: "76px",
-    minHeight: "44px",
+    // minHeight, not height: text scaled up by the user must grow the row rather than clip.
+    minHeight: "76px",
     padding: "6px 12px 6px 4px",
     boxSizing: "border-box",
     overflow: "hidden",
@@ -39,7 +39,11 @@ export const row = recipe({
   },
   variants: {
     current: {
-      true: { background: vars.color.accentBg, boxShadow: `inset 6px 0 0 ${vars.color.primary}` },
+      true: {
+        background: vars.color.accentBg,
+        boxShadow: `inset 6px 0 0 ${vars.color.primary}`,
+        "@media": { "(forced-colors: active)": { borderLeft: "6px solid Highlight" } },
+      },
       false: {},
     },
     dimmed: {
@@ -55,7 +59,7 @@ export const age = style({
   paddingLeft: "8px",
   fontSize: vars.fontSize.lg,
   fontWeight: vars.fontWeight.bold,
-  lineHeight: "22px",
+  lineHeight: 1.4,
   fontVariantNumeric: "tabular-nums",
 });
 
@@ -63,7 +67,7 @@ export const title = style({
   gridArea: "title",
   fontSize: vars.fontSize.lg,
   fontWeight: vars.fontWeight.bold,
-  lineHeight: "22px",
+  lineHeight: 1.4,
   whiteSpace: "nowrap",
   overflow: "hidden",
   textOverflow: "ellipsis",
@@ -73,7 +77,7 @@ export const severity = style({
   gridArea: "sev",
   paddingLeft: "8px",
   fontSize: vars.fontSize.xs,
-  lineHeight: "15px",
+  lineHeight: 1.25,
   color: vars.color.textSecondary,
 });
 
@@ -85,8 +89,8 @@ export const ask = style({
   overflow: "hidden",
   overflowWrap: "anywhere",
   fontSize: vars.fontSize.sm,
-  lineHeight: "18px",
-  height: "36px",
+  lineHeight: 1.3,
+  maxHeight: "2.6em",
 });
 
 export const kindChip = style({

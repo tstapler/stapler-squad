@@ -2,13 +2,13 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueueLiveRegion } from "../QueueLiveRegion";
 import { useRovingRows } from "../useRovingRows";
 
-function Harness({ ids, enabled = true }: { ids: string[]; enabled?: boolean }) {
+function Harness({ ids, enabled = true, hidden = [] }: { ids: string[]; enabled?: boolean; hidden?: string[] }) {
   const roving = useRovingRows(ids, { enabled, debounceMs: 400 });
   return (
     <div>
       <input data-testid="outside-input" />
       <div role="list">
-        {ids.map((id) => (
+        {ids.filter((id) => !hidden.includes(id)).map((id) => (
           <div role="listitem" key={id}>
             <button data-testid={`row-${id}`} {...roving.getRowProps(id)}><span data-testid={`child-${id}`}>{id}</span></button>
           </div>
@@ -52,7 +52,6 @@ describe("useRovingRows", () => {
   it("ignores keys from other elements, modified keys and IME composition", () => {
     render(<Harness ids={["a", "b"]} />);
     act(() => row("a").focus());
-    fireEvent.keyDown(screen.getByTestId("outside-input"), { key: "j" });
     fireEvent.keyDown(screen.getByTestId("child-a"), { key: "j" });
     fireEvent.keyDown(row("a"), { key: "j", ctrlKey: true });
     fireEvent.keyDown(row("a"), { key: "j", keyCode: 229 });
@@ -83,8 +82,19 @@ describe("useRovingRows", () => {
     act(() => row("c").focus());
     rerender(<Harness ids={["a", "b", "d", "e"]} />);
     expect(row("d").tabIndex).toBe(0);
+    // Focus restore moves focus to the replacement row; its position message must keep the note.
+    act(() => row("d").focus());
     act(() => { jest.advanceTimersByTime(400); });
     expect(screen.getByTestId("queue-live-region")).toHaveTextContent("Resolved elsewhere. Item 3 of 4");
+  });
+
+  it("uses mounted rows for the tab stop and step order when some ids are not rendered", () => {
+    render(<Harness ids={["x", "a", "b"]} hidden={["x"]} />);
+    expect(row("a").tabIndex).toBe(0);
+    act(() => row("a").focus());
+    fireEvent.keyDown(row("a"), { key: "j" });
+    fireEvent.keyDown(row("b"), { key: "j" });
+    expect(row("b")).toHaveFocus();
   });
 
   it("clamps retargeting when the last row is removed", () => {

@@ -36,6 +36,7 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
   const [announcement, setAnnouncement] = useState("");
   const elements = useRef(new Map<string, HTMLElement>());
   const previousIds = useRef<readonly string[]>(ids);
+  const resolvedNote = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const announce = useCallback(
@@ -55,15 +56,29 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
     if (activeId === null || ids.includes(activeId) || ids.length === 0) return;
     const position = Math.min(Math.max(before.indexOf(activeId), 0), ids.length - 1);
     setActiveId(ids[position]);
-    announce(`Resolved elsewhere. Item ${position + 1} of ${ids.length}`);
+    const active = document.activeElement;
+    const focusInList = !active || active === document.body || [...elements.current.values()].includes(active as HTMLElement);
+    if (focusInList) {
+      resolvedNote.current = true;
+      announce(`Resolved elsewhere. Item ${position + 1} of ${ids.length}`);
+    }
   }, [ids, activeId, enabled, announce]);
 
-  const tabStop = activeId !== null && ids.includes(activeId) ? activeId : ids[0];
+  // Order and membership come from the mounted rows: tiers can be collapsed and grouping reorders rows.
+  const mountedInDomOrder = () =>
+    [...elements.current.entries()]
+      .sort(([, a], [, b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+      .map(([id]) => id);
 
-  const focusIndex = useCallback((index: number) => {
-    const id = ids[index];
-    if (id !== undefined) elements.current.get(id)?.focus();
-  }, [ids]);
+  const [tabStop, setTabStop] = useState<string | undefined>(undefined);
+  // Runs every commit on purpose: row mounts (tier expand, regroup) change DOM order without changing state.
+  // The setState is guarded, so it converges in one pass.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!enabled) return;
+    const desired = activeId !== null && elements.current.has(activeId) ? activeId : mountedInDomOrder()[0];
+    if (desired !== tabStop) setTabStop(desired);
+  });
 
   const getRowProps = (id: string): RovingRowProps => ({
     ref: (el) => { if (el) elements.current.set(id, el); else elements.current.delete(id); },
@@ -71,7 +86,10 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
     onFocus: () => {
       if (!enabled) return;
       setActiveId(id);
-      announce(`Item ${ids.indexOf(id) + 1} of ${ids.length}`);
+      const order = mountedInDomOrder();
+      const prefix = resolvedNote.current ? "Resolved elsewhere. " : "";
+      resolvedNote.current = false;
+      announce(`${prefix}Item ${order.indexOf(id) + 1} of ${order.length}`);
     },
     onKeyDown: (e) => {
       if (!enabled || e.target !== e.currentTarget) return;
@@ -80,11 +98,12 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
       const move = MOVES[e.key];
       if (!move) return;
       e.preventDefault();
-      const index = ids.indexOf(id);
-      const target = { next: index + 1, prev: index - 1, first: 0, last: ids.length - 1 }[move];
-      focusIndex(Math.min(Math.max(target, 0), ids.length - 1));
+      const order = mountedInDomOrder();
+      const index = order.indexOf(id);
+      const target = { next: index + 1, prev: index - 1, first: 0, last: order.length - 1 }[move];
+      elements.current.get(order[Math.min(Math.max(target, 0), order.length - 1)])?.focus();
     },
-    "aria-keyshortcuts": "ArrowDown ArrowUp j k",
+    "aria-keyshortcuts": "ArrowDown ArrowUp Home End j k",
   });
 
   return { getRowProps, announcement };

@@ -43,9 +43,10 @@ export function formatWaiting(seconds: number): string {
 
 function selectAsk(item: ReviewItem): RowFields["ask"] {
   const meta = item.metadata ?? {};
+  // The server snippet is redacted; raw hook metadata is only a fallback for servers that predate it.
+  if (item.askSnippet) return { text: item.askSnippet, source: item.metadata?.["pending_approval_id"] ? "command" : "snippet" };
   const command = meta["tool_input_command"] || meta["tool_input_file"];
   if (command) return { text: command, source: "command" };
-  if (item.askSnippet) return { text: item.askSnippet, source: "snippet" };
   // Context is a detector pattern label for most reasons; it is still the only text left.
   if (item.context) return { text: item.context, source: "context" };
   return { text: "", source: "none" };

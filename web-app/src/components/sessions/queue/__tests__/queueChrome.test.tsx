@@ -33,7 +33,7 @@ describe("QueueStrip", () => {
 
   it("renders no status slot when there is nothing to say", () => {
     render(<QueueStrip count={0} activeFilterCount={0} onOpenFilters={jest.fn()} status={null} />);
-    expect(screen.queryByTestId("queue-status-slot")).toBeNull();
+    expect(screen.getByTestId("queue-status-slot")).toBeEmptyDOMElement();
     expect(screen.getByTestId("queue-strip-filter")).toHaveTextContent(/^Filter$/);
   });
 });
@@ -80,7 +80,7 @@ describe("QueueDenseChrome", () => {
     expect(screen.queryByTestId("lane-chip-plans")).toBeNull();
     expect(screen.getByTestId("lane-chip-questions")).toHaveTextContent("Questions 1");
     fireEvent.click(screen.getByTestId("lane-chip-questions"));
-    expect(screen.getByTestId("lane-chip-questions")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("lane-chip-questions")).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(screen.getByTestId("owner-action-item-g1"));
     expect(onOpenBacklogItem).toHaveBeenCalledWith("item-1");
     fireEvent.click(screen.getByTestId("lane-chip-working"));

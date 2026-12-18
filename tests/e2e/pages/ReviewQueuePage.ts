@@ -53,6 +53,7 @@ export class ReviewQueuePage {
   readonly frame = () => this.page.getByTestId("queue-mode-frame");
   readonly row = (sessionId: string): Locator => this.page.getByTestId(`review-item-${sessionId}`);
   readonly approve = (sessionId: string): Locator => this.page.getByTestId(`approve-${sessionId}`);
+  readonly tabStops = (): Locator => this.page.locator('[data-testid^="review-item-"][tabindex="0"]');
   readonly rows = (): Locator => this.page.locator('[data-testid^="review-item-"]');
 
   async mockQueue(items: QueueFixtureItem[]): Promise<void> {

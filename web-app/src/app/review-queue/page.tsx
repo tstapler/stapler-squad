@@ -391,7 +391,7 @@ function ReviewQueueContent() {
 
         {density === "dense" && (
           <QueueDenseChrome ownerActionRequests={ownerActionRequests} planReviewItems={planReviewItems} workingSessions={workingSessions}
-            onOpenBacklogItem={(id) => router.push(`/backlog?item=${id}`)} onOpenSession={handleSessionClick} />
+            onOpenBacklogItem={(id) => router.push(`/backlog?item=${encodeURIComponent(id)}`)} onOpenSession={handleSessionClick} />
         )}
 
         <ReviewQueuePanel

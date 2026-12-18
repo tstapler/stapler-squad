@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/tstapler/stapler-squad/server/services/secretscan"
@@ -34,8 +35,20 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// oneLine collapses every whitespace run, including newlines, to a single space.
+// oneLine collapses every whitespace run, including newlines, to a single space. Control and format
+// runes (ESC, bidi overrides, zero-width) are dropped so the row cannot be visually spoofed, and
+// invalid UTF-8 is replaced so the proto string stays marshalable.
 func oneLine(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return r
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
 	return strings.Join(strings.Fields(s), " ")
 }
 

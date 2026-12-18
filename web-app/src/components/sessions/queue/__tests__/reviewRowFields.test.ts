@@ -11,6 +11,11 @@ describe("selectRowFields", () => {
     expect(f.ageLabel).toBe("7m");
   });
 
+  it("prefers the redacted server snippet over raw hook metadata", () => {
+    const f = selectRowFields(makeApprovalItem("s9", {}, { askSnippet: "git push [redacted]" }), NOW_MS);
+    expect(f.ask.text).toBe("git push [redacted]");
+  });
+
   it("never renders unknown severity as Low", () => {
     const f = selectRowFields(makeApprovalItem("s9", { risk_level: "" }), NOW_MS);
     expect(f.severity?.label).toBe("Severity not recorded");

@@ -31,16 +31,18 @@ export function QueueStrip({ count, oldestLabel, activeFilterCount, onOpenFilter
         </button>
         {children}
       </header>
-      {status && (
-        <div className={styles.statusSlot} role="status" data-testid="queue-status-slot" data-kind={status.kind}>
-          <span>{status.text}</span>
-          {"action" in status && (
-            <button type="button" className={styles.touchButton} onClick={() => onStatusAction?.(status.action)}>{/* analytics-exempt */}
-              {status.action === "retry" ? "Retry" : "Show"}
-            </button>
-          )}
-        </div>
-      )}
+      <div role="status" data-testid="queue-status-slot" data-kind={status?.kind}>
+        {status && (
+          <div className={styles.statusSlot}>
+            <span>{status.text}</span>
+            {"action" in status && (
+              <button type="button" className={styles.touchButton} onClick={() => onStatusAction?.(status.action)}>{/* analytics-exempt */}
+                {status.action === "retry" ? "Retry" : "Show"}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </>
   );
 }

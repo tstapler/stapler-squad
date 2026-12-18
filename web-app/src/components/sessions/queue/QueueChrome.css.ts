@@ -29,7 +29,7 @@ export const touchButton = style({
   cursor: "pointer",
   selectors: {
     "&:focus-visible": { outline: `3px solid ${vars.color.primary}`, outlineOffset: "2px" },
-    "&[aria-pressed='true']": { background: vars.color.primary, color: vars.color.primaryText },
+    "&[aria-pressed='true'], &[aria-expanded='true']": { background: vars.color.primary, color: vars.color.primaryText },
     "&:disabled": { color: vars.color.textDisabled, cursor: "not-allowed" },
   },
 });
@@ -41,7 +41,7 @@ export const laneRow = style({
   overflowX: "auto",
 });
 
-export const lanePanel = style({ display: "flex", flexDirection: "column", padding: "0 12px 8px" });
+export const lanePanel = style({ display: "flex", flexDirection: "column", gap: "8px", padding: "0 12px 8px" });
 
 export const laneEntry = style({
   display: "flex",
@@ -57,7 +57,10 @@ export const laneEntry = style({
   border: "none",
   borderRadius: vars.radii.md,
   cursor: "pointer",
-  selectors: { "&:hover": { background: vars.color.hoverBackground } },
+  selectors: {
+    "&:hover": { background: vars.color.hoverBackground },
+    "&:focus-visible": { outline: `3px solid ${vars.color.primary}`, outlineOffset: "2px" },
+  },
 });
 
 export const statusSlot = style({

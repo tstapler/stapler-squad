@@ -34,7 +34,8 @@ test.describe("review-queue dense layout", () => {
     await expect(page.getByRole("list", { name: "Review queue items" }).first()).toBeVisible();
     await expect(queue.row("s-approve")).toContainText("rm -rf build/");
     await expect(queue.row("s-approve")).toContainText("Waiting 7m");
-    await expect(page.locator('[data-testid^="review-item-"][tabindex="0"]')).toHaveCount(1);
+    await expect(queue.rows()).toHaveCount(2);
+    await expect(queue.tabStops()).toHaveCount(1);
   });
 
   test("flag on moves focus with j/k and arrows only from a focused row", async ({ page }) => {
@@ -51,10 +52,10 @@ test.describe("review-queue dense layout", () => {
 });
 
 // defaultBrowserType cannot be set inside a describe group, so only the layout-relevant fields are used.
-const { defaultBrowserType: _browserType, ...pixel7 } = devices["Pixel 7"];
+const { defaultBrowserType: _browserType, ...phone } = devices["iPhone 13"];
 
 test.describe("review-queue dense layout on a phone viewport", () => {
-  test.use(pixel7);
+  test.use(phone);
 
   test("first row and the current row's Approve are in the first viewport", async ({ page }) => {
     const queue = new ReviewQueuePage(page);
@@ -63,5 +64,9 @@ test.describe("review-queue dense layout on a phone viewport", () => {
     await queue.open();
     await expect(queue.row("s-approve")).toBeInViewport();
     await expect(queue.approve("s-approve")).toBeInViewport();
+    // Chrome above the first row stays within 25% of the 844 px viewport (plan Story 4.4).
+    const box = await queue.row("s-approve").boundingBox();
+    expect(box?.y ?? Infinity).toBeLessThanOrEqual(0.25 * 844);
+    await expect(queue.frame()).toHaveCSS("display", "contents");
   });
 });

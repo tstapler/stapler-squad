@@ -81,3 +81,10 @@ func TestReviewItemToProto_should_PopulateAskSnippetWithoutChangingMembershipFie
 	assert.Equal(t, "label", p.Context)
 	assert.Equal(t, "s", p.SessionId)
 }
+
+func TestAskSnippet_should_StripControlAndBidiRunesAndFixInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	cmd := "ls \x1b[31m\u202erm\u200b -rf \xff"
+	got := askSnippet(&queuepkg.ReviewItem{Reason: queuepkg.ReasonApprovalPending}, map[string]string{"tool_input_command": cmd})
+	assert.Equal(t, "ls [31mrm -rf \uFFFD", got)
+}

@@ -63,7 +63,8 @@ describe("ReviewQueuePanel density seam", () => {
   it("dense renders rows in a list with the legacy testids", () => {
     render(<ReviewQueuePanel density="dense" />);
     const list = screen.getAllByRole("list")[0];
-    expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(0);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByTestId("review-item-sess-9")).toHaveAttribute("aria-keyshortcuts", expect.stringContaining("Home"));
     expect(screen.getByTestId("review-item-sess-9")).toBeInTheDocument();
     expect(screen.getByTestId("review-item-sess-2")).toBeInTheDocument();
     expect(screen.getByTestId("queue-live-region")).toBeInTheDocument();

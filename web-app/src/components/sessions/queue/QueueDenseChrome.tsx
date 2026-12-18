@@ -76,12 +76,13 @@ export function QueueDenseChrome({
             label={lane.label}
             count={lane.entries.length}
             pressed={openLane === lane.key}
+            panelId={`lane-panel-${lane.key}`}
             onToggle={() => setOpenLane(openLane === lane.key ? null : lane.key)}
           />
         ))}
       </div>
       {open && (
-        <div className={styles.lanePanel} data-testid={`lane-panel-${open.key}`}>
+        <div className={styles.lanePanel} id={`lane-panel-${open.key}`} data-testid={`lane-panel-${open.key}`}>
           {open.entries.map((e) => (
             <button key={e.id} type="button" className={styles.laneEntry} onClick={e.open} data-testid={e.testId}>{/* analytics-exempt */}
               <span>{e.label}</span>
