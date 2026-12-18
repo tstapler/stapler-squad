@@ -34,8 +34,10 @@ export function selectWriteGate({ online, staleSeconds }: GateInputs): WriteGate
 /** An RPC error that means somebody else already decided the item; shown calmly, not as a failure. */
 export function isAlreadyHandled(err: unknown): boolean {
   // By code, not message text: a proxy "not found" or a DNS "could not be resolved" must stay a failure.
-  const code = ConnectError.from(err).code;
-  return code === Code.NotFound || code === Code.AlreadyExists || code === Code.FailedPrecondition;
+  const e = ConnectError.from(err);
+  // The CI-failing block is also FailedPrecondition, but nobody else decided: it must surface as a failure.
+  if (e.code === Code.FailedPrecondition) return !e.rawMessage.startsWith("Approval blocked");
+  return e.code === Code.NotFound || e.code === Code.AlreadyExists;
 }
 
 const RESOLVED_HERE_TTL_MS = 30_000;

@@ -20,7 +20,8 @@ import reviewQueueReducer, {
   selectReviewQueueError,
   selectReviewQueueItemsWithLiveStatus,
 } from "../reviewQueueSlice";
-import { ReviewQueue, ReviewItem, ReviewItemSchema, ReviewQueueSchema, DetectedStatus, SubStatus, WorkingState } from "@/gen/session/v1/types_pb";
+import type { ReviewQueue, ReviewItem} from "@/gen/session/v1/types_pb";
+import { ReviewItemSchema, ReviewQueueSchema, DetectedStatus, SubStatus, WorkingState } from "@/gen/session/v1/types_pb";
 import { create } from "@bufbuild/protobuf";
 import { upsertSession } from "../sessionsSlice";
 import { Session, SessionSchema, SessionStatus } from "@/gen/session/v1/types_pb";
@@ -100,7 +101,7 @@ describe("reviewQueueSlice", () => {
       );
       store.dispatch(removeItem("s1"));
       const state = store.getState() as any;
-      expect(selectReviewQueue(state)!.totalItems).toBe(1);
+      expect(selectReviewQueue(state)?.totalItems).toBe(1);
       expect(selectReviewQueueStats(state).totalItems).toBe(1);
     });
 
@@ -187,7 +188,7 @@ describe("reviewQueueSlice", () => {
       store.dispatch(addItem(makeReviewItem("sess-new")));
       const state = store.getState() as any;
       expect(selectReviewQueueItems(state)).toHaveLength(1);
-      expect(selectReviewQueue(state)!.totalItems).toBe(1);
+      expect(selectReviewQueue(state)?.totalItems).toBe(1);
     });
 
     it("Test B — is idempotent: duplicate sessionId is not inserted", () => {
@@ -196,7 +197,14 @@ describe("reviewQueueSlice", () => {
       store.dispatch(addItem(makeReviewItem("sess-1")));
       const state = store.getState() as any;
       expect(selectReviewQueueItems(state)).toHaveLength(1);
-      expect(selectReviewQueue(state)!.totalItems).toBe(1);
+      expect(selectReviewQueue(state)?.totalItems).toBe(1);
+    });
+
+    it("replaces the fields of an existing session instead of ignoring the add (reconnect snapshot)", () => {
+      const store = makeStore();
+      store.dispatch(setReviewQueue(makeQueue([makeReviewItem("sess-1")])));
+      store.dispatch(addItem({ ...makeReviewItem("sess-1"), context: "now asking" }));
+      expect(selectReviewQueueItems(store.getState() as any)[0].context).toBe("now asking");
     });
 
     it("is a no-op when queue is null", () => {
