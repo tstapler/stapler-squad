@@ -68,6 +68,12 @@ export class ReviewQueuePage {
     await this.page.route("**/api/session.v1.SessionService/WatchReviewQueue", (route) => route.abort());
   }
 
+  /** Answers ListAllPendingGuidanceRequests with `request_owner_action` questions, each tied to a backlog item. */
+  async mockOwnerActions(questions: { id: string; itemId: string; text: string }[]): Promise<void> {
+    await this.page.route("**/ListAllPendingGuidanceRequests", (route) =>
+      route.fulfill({ json: { requests: questions.map((q) => ({ id: q.id, scope: "backlog-item", itemId: q.itemId, questionText: `[Owner action] ${q.text}` })) } }));
+  }
+
   /** Answers GetFeatureFlags with the server's real flags, overriding review_queue_dense_layout. */
   async forceDenseFlag(enabled: boolean): Promise<void> {
     await this.page.route("**/api/session.v1.SessionService/GetFeatureFlags", async (route) => {

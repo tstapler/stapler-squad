@@ -280,6 +280,7 @@ export class ShortcutRegistry {
   private dispatch(event: KeyboardEvent): void {
     // Skip IME composition for single-character shortcuts
     if (event.isComposing) return;
+    if (claimedEvents.has(event)) return;
 
     // Skip if target is an input/textarea/select/contenteditable
     // (unless the shortcut explicitly uses a modifier)
@@ -343,6 +344,16 @@ export function isInputElement(target: EventTarget | null): boolean {
  */
 function keepsShortcuts(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement && target.type === "checkbox" && target.dataset.shortcuts === "keep";
+}
+
+const claimedEvents = new WeakSet<KeyboardEvent>();
+
+/**
+ * A page that handles a key itself (in a window capture listener) claims the event so the global registry
+ * does not also fire for it; scoped to that one event, so every other route and key is unaffected.
+ */
+export function claimKeyEvent(event: KeyboardEvent): void {
+  claimedEvents.add(event);
 }
 
 /** Singleton registry — import this in components and hooks. */

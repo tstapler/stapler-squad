@@ -193,6 +193,56 @@ test.describe("review-queue dense layout on a desktop viewport", () => {
     await expect(queue.detailPane()).toContainText("Select an item to review");
   });
 
+  test("? opens exactly one overlay with the real key map, and [ never toggles the nav drawer", async ({ page }) => {
+    const queue = new ReviewQueuePage(page);
+    await queue.mockQueue(ITEMS);
+    await queue.forceDenseFlag(true);
+    await queue.open();
+    const drawer = page.getByTestId("drawer-nav");
+    const before = (await drawer.boundingBox())?.width;
+    await queue.row("s-approve").focus();
+    await page.keyboard.press("?");
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    const help = page.getByRole("dialog", { name: "Keyboard Shortcuts" });
+    await expect(help).toContainText("Next / previous item");
+    await expect(help).not.toContainText("Approve pending request");
+    await expect(help).not.toContainText("Deny pending request");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.keyboard.press("[");
+    await page.keyboard.press("]");
+    await expect(drawer).toBeVisible();
+    expect((await drawer.boundingBox())?.width).toBe(before);
+  });
+
+  test("a, d, s and z on a focused row do nothing: single letters stay unbound", async ({ page }) => {
+    const queue = new ReviewQueuePage(page);
+    await queue.mockQueue(ITEMS);
+    await queue.forceDenseFlag(true);
+    await queue.open();
+    await queue.row("s-approve").focus();
+    for (const key of ["a", "d", "s", "z"]) await page.keyboard.press(key);
+    await expect(queue.rows()).toHaveCount(2);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(queue.detailPane()).toContainText("Select an item to review");
+  });
+
+  test("] steps through the queue then the owner-action question, counting all of them in 'Item N of M'", async ({ page }) => {
+    const queue = new ReviewQueuePage(page);
+    await queue.mockQueue(ITEMS);
+    await queue.mockOwnerActions([{ id: "g1", itemId: "item-1", text: "approve the waiver?" }]);
+    await queue.forceDenseFlag(true);
+    await queue.open();
+    await queue.row("s-approve").focus();
+    await page.keyboard.press("Enter");
+    await expect(queue.detailPane().getByText("Item 1 of 3")).toBeVisible();
+    await page.keyboard.press("]");
+    await expect(queue.detailPane().getByRole("region", { name: "Stuck session" })).toBeVisible();
+    await expect(queue.detailPane().getByText("Item 2 of 3")).toBeVisible();
+    await page.keyboard.press("]");
+    await expect(page).toHaveURL(/\/backlog\?item=item-1/);
+  });
+
   test("chrome is recorded for dense and legacy", async ({ page }) => {
     const queue = new ReviewQueuePage(page);
     await queue.mockQueue(ITEMS);

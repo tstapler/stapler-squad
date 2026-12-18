@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueueLiveRegion } from "../QueueLiveRegion";
 import { useRovingRows } from "../useRovingRows";
 
-function Harness({ ids, enabled = true, hidden = [], acted }: { ids: string[]; enabled?: boolean; hidden?: string[]; acted?: (id: string) => boolean }) {
-  const roving = useRovingRows(ids, { enabled, debounceMs: 400, actedOnHere: acted });
+function Harness({ ids, enabled = true, hidden = [], acted, total }: { ids: string[]; enabled?: boolean; hidden?: string[]; acted?: (id: string) => boolean; total?: number }) {
+  const roving = useRovingRows(ids, { enabled, debounceMs: 400, actedOnHere: acted, total });
   return (
     <div>
       <input data-testid="outside-input" />
@@ -65,6 +65,13 @@ describe("useRovingRows", () => {
     fireEvent.keyDown(row("a"), { key: "j" });
     expect(row("a")).toHaveFocus();
     expect(row("b").tabIndex).toBe(0);
+  });
+
+  it("announces against the sequence total when questions and plans follow the rows", () => {
+    render(<Harness ids={["a", "b"]} total={5} />);
+    act(() => row("b").focus());
+    act(() => { jest.advanceTimersByTime(400); });
+    expect(screen.getByTestId("queue-live-region")).toHaveTextContent("Item 2 of 5");
   });
 
   it("announces once after a burst of steps", () => {

@@ -30,6 +30,9 @@ import { WIDE_DETAIL_QUERY } from "@/components/sessions/queue/queueDetailMode";
 import { usePaneEscape } from "@/components/sessions/queue/usePaneEscape";
 import { QueueModeFrame } from "@/components/sessions/queue/QueueModeFrame";
 import { QueueDenseChrome } from "@/components/sessions/queue/QueueDenseChrome";
+import { QueueShortcutHelp } from "@/components/sessions/queue/QueueShortcutHelp";
+import { useQueueSequence } from "@/components/sessions/queue/useQueueSequence";
+import { useQueueDenseKeys } from "@/components/sessions/queue/useQueueDenseKeys";
 import { useOpensAskFirst, useQueueDetail } from "@/components/sessions/queue/useQueueDetail";
 import type { SelectionOrigin } from "@/lib/telemetry/selectToReady";
 
@@ -186,7 +189,7 @@ function ReviewQueueContent() {
 
   // Global keyboard shortcuts for this page
   useKeyboard({
-    "?": () => setIsHelpOpen((v) => !v),
+    ...(dense ? {} : { "?": () => setIsHelpOpen((v) => !v) }), // dense: useQueueDenseKeys owns ?, [ and ]
     Escape: () => {
       if (dense && !isHelpOpen) return; // dense: usePaneEscape closes the detail; both firing would navigate twice
       if (isHelpOpen) {
@@ -237,31 +240,32 @@ function ReviewQueueContent() {
     router.push(`/review-queue?session=${sessionId}`);
   };
 
-  // Navigate to next session in review queue
-  const handleNextSession = () => {
+  // Dense steps the one sequence (sessions, questions, plans); a non-session hop opens the backlog item, as the lanes do.
+  const sequence = useQueueSequence({
+    sessions: reviewQueueItems, ownerActionRequests, planReviewItems, selectedId: selectedSession?.id ?? null,
+  });
+  const stepBy = (dir: 1 | -1) => {
+    if (dense) {
+      const hop = sequence.resolveStep(dir);
+      if (hop?.kind === "backlog") { router.push(`/backlog?item=${encodeURIComponent(hop.itemId)}`); return; }
+      const target = hop && reviewQueueItems.find((s) => s.id === hop.id);
+      if (!target) return;
+      if (!selectedSession) { handleSessionClick(target.id); return; }
+      stampSelection(target.id, "step");
+      setSelectedSession(target);
+      stepTo(target.id);
+      return;
+    }
     if (!selectedSession || reviewQueueItems.length === 0) return;
-
     const currentIndex = reviewQueueItems.findIndex((s) => s.id === selectedSession.id);
-    const nextIndex = (currentIndex + 1) % reviewQueueItems.length;
-    const nextSession = reviewQueueItems[nextIndex];
-
-    stampSelection(nextSession.id, "step");
-    setSelectedSession(nextSession);
-    stepTo(nextSession.id);
+    const target = reviewQueueItems[dir === 1 ? (currentIndex + 1) % reviewQueueItems.length : currentIndex === 0 ? reviewQueueItems.length - 1 : currentIndex - 1];
+    stampSelection(target.id, "step");
+    setSelectedSession(target);
+    stepTo(target.id);
   };
-
-  // Navigate to previous session in review queue
-  const handlePreviousSession = () => {
-    if (!selectedSession || reviewQueueItems.length === 0) return;
-
-    const currentIndex = reviewQueueItems.findIndex((s) => s.id === selectedSession.id);
-    const previousIndex = currentIndex === 0 ? reviewQueueItems.length - 1 : currentIndex - 1;
-    const previousSession = reviewQueueItems[previousIndex];
-
-    stampSelection(previousSession.id, "step");
-    setSelectedSession(previousSession);
-    stepTo(previousSession.id);
-  };
+  const handleNextSession = () => stepBy(1);
+  const handlePreviousSession = () => stepBy(-1);
+  useQueueDenseKeys({ enabled: dense, blocked: isHelpOpen, onStep: stepBy, onToggleHelp: () => setIsHelpOpen((v) => !v) });
 
   const handleCloseSessionDetail = () => {
     leaveDetail();
@@ -380,7 +384,7 @@ function ReviewQueueContent() {
   }, [reviewQueueItems]);
 
   const selectedQueueItem = selectedSession ? queueItems.find((i) => i.sessionId === selectedSession.id) : undefined;
-  const nextQueueTitle = selectedSession && reviewQueueItems.length > 1
+  const nextQueueTitle = dense ? sequence.nextLabel : selectedSession && reviewQueueItems.length > 1
     ? reviewQueueItems[(reviewQueueItems.findIndex((s) => s.id === selectedSession.id) + 1) % reviewQueueItems.length]?.title
     : undefined;
   const openTerminalFromAsk = useCallback((id: string) => stampNewSelection(id, "click"), [stampNewSelection]);
@@ -390,10 +394,10 @@ function ReviewQueueContent() {
   });
 
   // Queue position for the header badge ("2 of 5")
-  const queuePosition = selectedSession
+  const queuePosition = dense ? sequence.position : selectedSession
     ? reviewQueueItems.findIndex((s) => s.id === selectedSession.id) + 1
     : 0;
-  const queueTotal = reviewQueueItems.length;
+  const queueTotal = dense ? sequence.total : reviewQueueItems.length;
   const selectedSessionBacklogEntry = selectedSession ? backlogSessionIndex.get(selectedSession.id) : undefined;
 
   const detailView = selectedSession && (
@@ -403,7 +407,7 @@ function ReviewQueueContent() {
       onClose={handleCloseSessionDetail}
       onFullscreenChange={setIsSessionFullscreen}
       initialTab="terminal"
-      showNavigation={reviewQueueItems.length > 1}
+      showNavigation={queueTotal > 1}
       onNext={handleNextSession}
       onPrevious={handlePreviousSession}
       onApprovalResolved={() => handleAutoAdvance(selectedSession.id)}
@@ -490,7 +494,7 @@ function ReviewQueueContent() {
 
         <ReviewQueuePanel
           density={density}
-          denseChrome={dense ? { onShowShortcuts: () => setIsHelpOpen(true), lanes: (
+          denseChrome={dense ? { onShowShortcuts: () => setIsHelpOpen(true), sequenceTotal: sequence.total, lanes: (
             <QueueDenseChrome ownerActionRequests={ownerActionRequests} planReviewItems={planReviewItems} workingSessions={workingSessions}
               onOpenBacklogItem={(id) => router.push(`/backlog?item=${encodeURIComponent(id)}`)} onOpenSession={handleSessionClick} />
           ) } : undefined}
@@ -549,7 +553,7 @@ function ReviewQueueContent() {
                 ✕
               </button>
             </div>
-            <KeyboardHints
+            {dense ? <QueueShortcutHelp /> : <KeyboardHints
               hints={[
                 { keys: "?", description: "Show / hide this help" },
                 { keys: "Escape", description: "Close dialog or modal" },
@@ -560,7 +564,7 @@ function ReviewQueueContent() {
                 { keys: ["Shift", "→"], description: "Next session (in modal)" },
                 { keys: ["Shift", "←"], description: "Previous session (in modal)" },
               ]}
-            />
+            />}
           </div>
         </div>
       )}
