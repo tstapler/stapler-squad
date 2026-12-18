@@ -35,7 +35,8 @@ import { QueueUndoSnackbar } from "./queue/QueueUndoSnackbar";
 import { QueueDecisionNote } from "./queue/QueueDecisionActions";
 import { QueueDenseHeader, QueueFilterShell } from "./queue/QueueDenseHeader";
 import { QueueListTray } from "./queue/QueueListTray";
-import { densePanel } from "./queue/QueueChrome.css";
+import { useInlineRowActions } from "./queue/useInlineRowActions";
+import { denseItemActions, densePanel } from "./queue/QueueChrome.css";
 import { useQueueWriteGate } from "./queue/useQueueWriteGate";
 import { decisionKey, useDecisionRunner } from "./queue/useDecisionRunner";
 import { askKey, selectRowFields } from "./queue/reviewRowFields";
@@ -262,6 +263,9 @@ export function isCreateRuleEligibleCategory(category: string | undefined): bool
   }
   return !CREATE_RULE_INELIGIBLE_CATEGORIES[category];
 }
+
+/** Row actions that have no other home on a phone or beside the pane: Create Rule and the PR controls. */
+const rowHasExtras = (q: ReviewItem) => q.reason === AttentionReason.TASK_COMPLETE || (!!q.metadata?.["pending_approval_id"] && !!q.metadata?.["tool_input_command"] && isCreateRuleEligibleCategory(q.metadata?.["escalation_reason_category"]));
 
 function joinSet(set: Set<string> | Set<number>): string | undefined {
   return set.size > 0 ? [...set].join(",") : undefined;
@@ -713,6 +717,7 @@ export function ReviewQueuePanel({
     isQueued: (id) => allItems.some((i) => i.sessionId === id),
   });
   const dense = density === "dense";
+  const inlineActions = useInlineRowActions();
   const hiddenIds = dense ? skipUndo.hiddenIds : NO_IDS;
 
   // Items that are in the snapshot (stable ordered list for the main queue)
@@ -1170,7 +1175,7 @@ export function ReviewQueuePanel({
     const blockedAttrs = { ...(dense ? { "data-decision": "" } : {}), ...(decisionBlocked ? { "aria-disabled": true as const, "aria-describedby": `row-decision-note-${queueItem.sessionId}` } : {}) };
     return (
       <>
-      <div className={itemActions} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+      <div className={dense ? denseItemActions : itemActions} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
         {approvalId && (
           <>
             <Button
@@ -1298,10 +1303,10 @@ export function ReviewQueuePanel({
         })()}
       </div>
       {dense && approvalId && selectRowFields(queueItem, Date.now()).ask.text.endsWith("…") && (
-        <p role="note" data-testid={`row-ask-truncated-${queueItem.sessionId}`}>Command cut off. Open the session to read all of it before approving.</p>
+        <p role="note" data-decision="" data-testid={`row-ask-truncated-${queueItem.sessionId}`}>Command cut off. Open the session to read all of it before approving.</p>
       )}
       {dense && approvalId && (
-        <QueueDecisionNote gate={writeGate} phase={phase} id={`row-decision-note-${queueItem.sessionId}`} onRetry={() => decisions.retry(decisionKey(queueItem.sessionId, approvalId))} />
+        <QueueDecisionNote gate={writeGate} phase={phase} id={`row-decision-note-${queueItem.sessionId}`} onRetry={() => decisions.retry(decisionKey(queueItem.sessionId, approvalId))} rowOnly />
       )}
       </>
     );
@@ -1322,7 +1327,7 @@ export function ReviewQueuePanel({
           onOpen={() => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(queueItem.sessionId); }}
           roving={roving.getRowProps(queueItem.sessionId)} autoResolvedRule={autoResolvedRuleName}
           focusedIdRef={focusedSessionIdRef}
-          actions={renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId)} />
+          actions={inlineActions || rowHasExtras(queueItem) ? renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId) : undefined} />
       );
     }
 
@@ -1734,7 +1739,7 @@ export function ReviewQueuePanel({
                     title={isExcluded ? "Excluded — click to clear" : "Click to include, click again to exclude"}
                   >
                     {isExcluded ? "🚫 " : ""}
-                    {getReasonLabel(reason)} ({reasonCount})
+                    {dense && reason === AttentionReason.IDLE_TIMEOUT ? "Idle timeout" : getReasonLabel(reason)} ({reasonCount})
                   </button>
                 );
               })}

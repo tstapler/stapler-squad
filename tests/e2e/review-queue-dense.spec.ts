@@ -125,6 +125,17 @@ test.describe("review-queue dense layout on a phone viewport", () => {
     await expect(queue.filterButton()).toBeFocused();
   });
 
+  test("tapping a row opens the detail dialog and Escape closes it without clicking inside first", async ({ page }) => {
+    const queue = new ReviewQueuePage(page);
+    await queue.mockQueue(ITEMS);
+    await queue.forceDenseFlag(true);
+    await queue.open();
+    await queue.row("s-approve").tap();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
   test("flag off: measured chrome is recorded (legacy layout untouched)", async ({ page }) => {
     const queue = new ReviewQueuePage(page);
     await queue.mockQueue(ITEMS);
@@ -155,6 +166,29 @@ test.describe("review-queue dense layout on a desktop viewport", () => {
     const list = await queue.row("s-approve").boundingBox();
     const pane = await queue.detailPane().boundingBox();
     expect((list?.x ?? 0) + (list?.width ?? 0)).toBeLessThanOrEqual(pane?.x ?? 0);
+    await page.keyboard.press("Escape");
+    await expect(queue.detailPane()).toContainText("Select an item to review");
+  });
+
+  test("opening a row with Enter keeps focus on the list: ] [ ? and Escape still reach the queue", async ({ page }) => {
+    const queue = new ReviewQueuePage(page);
+    await queue.mockQueue(ITEMS);
+    await queue.forceDenseFlag(true);
+    await queue.open();
+    await queue.row("s-approve").focus();
+    await page.keyboard.press("Enter");
+    await expect(queue.detailPane().getByRole("region", { name: "Approval session" })).toBeVisible();
+    await expect(queue.row("s-approve")).toBeFocused();
+    await expect(queue.approve("s-approve")).toBeHidden();
+    await page.keyboard.press("]");
+    await expect(queue.detailPane().getByRole("region", { name: "Stuck session" })).toBeVisible();
+    await page.keyboard.press("[");
+    await expect(queue.detailPane().getByRole("region", { name: "Approval session" })).toBeVisible();
+    await page.keyboard.press("?");
+    await expect(page.getByRole("dialog", { name: "Keyboard Shortcuts" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Keyboard Shortcuts" })).toHaveCount(0);
+    await expect(queue.detailPane().getByRole("region")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(queue.detailPane()).toContainText("Select an item to review");
   });

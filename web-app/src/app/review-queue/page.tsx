@@ -188,7 +188,7 @@ function ReviewQueueContent() {
   useKeyboard({
     "?": () => setIsHelpOpen((v) => !v),
     Escape: () => {
-      if (split && !isHelpOpen) return; // the pane's own listener (usePaneEscape) closes it; both firing would navigate twice
+      if (dense && !isHelpOpen) return; // dense: usePaneEscape closes the detail; both firing would navigate twice
       if (isHelpOpen) {
         setIsHelpOpen(false);
       } else if (selectedSession) {
@@ -269,7 +269,7 @@ function ReviewQueueContent() {
     setSelectedSession(null);
   };
   useEffect(() => { if (split) setIsSessionFullscreen(false); }, [split]);
-  usePaneEscape(split && !!selectedSession && !isHelpOpen, handleCloseSessionDetail);
+  usePaneEscape(dense && !!selectedSession && !isHelpOpen, handleCloseSessionDetail, modalContentRef);
 
   // Stable callback for ReviewQueuePanel to report items — avoids infinite render loop.
   // Separating the queueSessions computation into its own effect prevents a re-render

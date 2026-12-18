@@ -264,4 +264,15 @@ describe("dense desktop master-detail (R1 V3)", () => {
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(mockBack.mock.calls.length + mockReplace.mock.calls.length).toBe(1);
   });
+
+  it("closes the phone modal once on Escape from inside the dialog (focus on a control the page handler ignores)", () => {
+    setWide(false);
+    const view = mount();
+    act(() => onSessionClick?.("a"));
+    mockBack.mockClear();
+    mockReplace.mockClear();
+    fireEvent.keyDown(view.getByRole("dialog"), { key: "Escape" });
+    expect(mockBack.mock.calls.length + mockReplace.mock.calls.length).toBe(1);
+    expect(view.queryByRole("dialog")).toBeNull();
+  });
 });

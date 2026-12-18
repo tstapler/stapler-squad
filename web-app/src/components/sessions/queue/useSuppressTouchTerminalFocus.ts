@@ -5,7 +5,7 @@ import { useEffect, type RefObject } from "react";
 const TAP_WINDOW_MS = 1000;
 
 /**
- * Stops a terminal from taking focus (and raising the soft keyboard) when it was not tapped. The terminal
+ * Stops a terminal from taking focus (touch: the soft keyboard; desktop pane: the list's shortcuts) when it was not clicked. The terminal
  * focuses itself whenever it becomes visible, which on a phone pops the keyboard on every queue advance;
  * a tap inside the terminal within a second still focuses it.
  */
@@ -22,7 +22,10 @@ export function useSuppressTouchTerminalFocus(containerRef: RefObject<HTMLElemen
     const onFocus = (e: FocusEvent) => {
       const t = e.target;
       if (!(t instanceof HTMLElement) || t.tagName !== "TEXTAREA" || !inTerminal(t)) return;
-      if (performance.now() - lastTap > TAP_WINDOW_MS) t.blur();
+      if (performance.now() - lastTap <= TAP_WINDOW_MS) return;
+      t.blur();
+      // The row that opened the detail keeps focus, so ] [ ? and Escape still reach the queue.
+      if (e.relatedTarget instanceof HTMLElement && e.relatedTarget.isConnected) e.relatedTarget.focus();
     };
     root.addEventListener("pointerdown", onPointer, true);
     root.addEventListener("touchstart", onPointer, true);

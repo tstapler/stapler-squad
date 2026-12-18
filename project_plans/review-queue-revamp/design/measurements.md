@@ -70,14 +70,16 @@ Example (5 needs-decision + 3 informational, 2 of the 3 informational are ACTIVE
 
 ## 5. Wired chrome measurements (PR 4, 2026-12-17)
 
-Measured in real Chromium (Playwright, isolated test server, fabricated 2-item queue: one hook-backed approval, one stuck row; the server also seeds working sessions, so one "Working 5" lane chip is shown). "Chrome" is the y of the first queue row's top edge (`boundingBox().y`), asserted by `tests/e2e/review-queue-dense.spec.ts`. Screenshots: `design/screenshots/wired-*.png`.
+Measured in real Chromium (Playwright, isolated test server, fabricated 2-item queue: one hook-backed approval, one stuck row; the server also seeds working sessions, so one "Working 5" lane chip is shown). "Chrome" is the y of the first queue row's top edge (`boundingBox().y`), asserted by `tests/e2e/review-queue-dense.spec.ts`. Screenshots: the earlier `wired-*.png` set was removed as stale after the review fixes; use `design/screenshots/verify/` on branch `rqr-ux-verify-shots`.
 
 | Viewport | Flag off | Flag on | Budget |
 |---|---|---|---|
 | Phone, 390 px wide (iPhone 13 descriptor, viewport 390x664) | 447 px | 162 px | <= 211 px (25% of 844); guard tightened from 0.5x to 0.25x |
 | Desktop 1440x900 | 447 px | 162 px | <= 225 px (25% of 900) |
 
-What the 162 px is made of (flag on, phone): 16 px page padding, the 52 px strip, the 60 px lane-chip row (shown only because a lane has entries; without one the first row sits about 60 px higher), the "Needs a decision" group heading, and the 12 px gap. The earlier 382 px figure (plan session) was the unwired chrome with the legacy header block wrapping at 390 px; the 447 px legacy figure here is the legacy header block plus one inline card ("Currently Working", 5 sessions) on this server (see `wired-phone-legacy.png`); the server's global memory banner overlays the page and does not shift it. Both flag-off numbers are untouched-markup baselines, not targets.
+What the 162 px is made of (flag on, phone): 16 px page padding, the 52 px strip, the 60 px lane-chip row (shown only because a lane has entries; without one the first row sits about 60 px higher), the "Needs a decision" group heading, and the 12 px gap. The earlier 382 px figure (plan session) was the unwired chrome with the legacy header block wrapping at 390 px; the 447 px legacy figure here is the legacy header block plus one inline card ("Currently Working", 5 sessions) on this server; the server's global memory banner overlays the page and does not shift it. Both flag-off numbers are untouched-markup baselines, not targets.
+
+Review-fix pass (same day): the selected row no longer carries decision buttons on a phone or beside the pane, so the row is compact and chrome above the first row is unchanged by it (e2e chrome guards still pass at 0.25 x 844). The reviewer's real-device figures were 235 px flag off and 102 px flag on without the lane row (162 px with it); both sit under the 211 px budget.
 
 Other facts recorded by the same runs:
 - The tray sits above the BottomNav and its Approve is in the first viewport at 390x664 (`toBeInViewport`); the last list row scrolls clear of it (bounding-box assertion).

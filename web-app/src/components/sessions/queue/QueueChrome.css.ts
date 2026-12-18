@@ -168,3 +168,6 @@ export const lanesBar = style({ borderBottom: `1px solid ${vars.color.borderSubt
 export const densePanel = style({
   selectors: { "&&": { border: "none", borderRadius: 0, padding: 0 } },
 });
+
+// The row's own action group once decisions have moved to the tray or pane: a compact row, not the legacy side column.
+export const denseItemActions = style({ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" });

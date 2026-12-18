@@ -118,5 +118,5 @@ export const actions = style({
   background: vars.color.cardBackground,
 });
 
-// The phone list tray (QueueListTray) takes Approve, Deny and Skip; Create Rule, Create PR and the PR link stay in the row.
-globalStyle(`${actions} [data-decision]`, { "@media": { "(max-width: 900px)": { display: "none" } } });
+// The phone list tray (QueueListTray) takes Approve, Deny and Skip (phone) and the detail pane does (desktop); Create Rule, Create PR and the PR link stay in the row.
+globalStyle(`${actions} [data-decision]`, { "@media": { "(max-width: 900px), (min-width: 961px)": { display: "none" } } });

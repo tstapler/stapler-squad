@@ -494,6 +494,13 @@ describe("ReviewQueuePanel dense phone tray", () => {
     expect(screen.getByTestId("queue-list-tray")).toHaveTextContent("Auto-resolved by rule: allow-git");
   });
 
+  it("renders no in-row action group on a phone for a row with no extras (no stranded block)", () => {
+    matchPhone(true);
+    render(<ReviewQueuePanel density="dense" />);
+    fireEvent.focus(screen.getByTestId("review-item-sess-2"));
+    expect(screen.queryByTestId("acknowledge-sess-2")).toBeNull();
+  });
+
   it("marks only the decision buttons for hiding on a phone; extras stay in the row", () => {
     render(<ReviewQueuePanel density="dense" />);
     expect(screen.getByTestId("approve-sess-9")).toHaveAttribute("data-decision");
