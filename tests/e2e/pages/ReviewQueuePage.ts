@@ -6,7 +6,7 @@ const BASE_URL = baseUrl();
 export type QueueFixtureItem = {
   sessionId: string;
   sessionName: string;
-  /** Hook-backed approval when set; otherwise an idle row. */
+  /** Hook-backed approval when set; otherwise a stuck row (idle items are filtered from the queue by design). */
   command?: string;
   riskLevel?: string;
 };
@@ -18,10 +18,10 @@ function reviewQueueResponse(items: QueueFixtureItem[]) {
       items: items.map((it) => ({
         sessionId: it.sessionId,
         sessionName: it.sessionName,
-        reason: it.command ? "ATTENTION_REASON_APPROVAL_PENDING" : "ATTENTION_REASON_IDLE",
-        priority: it.command ? "PRIORITY_HIGH" : "PRIORITY_LOW",
+        reason: it.command ? "ATTENTION_REASON_APPROVAL_PENDING" : "ATTENTION_REASON_STALE",
+        priority: it.command ? "PRIORITY_HIGH" : "PRIORITY_MEDIUM",
         detectedAt: new Date(Date.now() - 7 * 60_000).toISOString(),
-        context: it.command ? "Claude Code file permission prompt" : "Session idle - ready for next task",
+        context: it.command ? "Claude Code file permission prompt" : "No activity for 14m0s - session may be stuck or waiting",
         program: "claude",
         branch: "main",
         path: slotTmp("e2e-repo"),
