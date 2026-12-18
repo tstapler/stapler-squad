@@ -1,6 +1,7 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { PHONE_MODAL_QUERY } from "@/components/sessions/queue/phoneModalQuery";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export const page = style({
   display: "flex",
@@ -170,8 +171,7 @@ export const helpButton = style({
 });
 
 export const helpOverlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: "rgba(0, 0, 0, 0.7)",
   display: "flex",
   alignItems: "center",

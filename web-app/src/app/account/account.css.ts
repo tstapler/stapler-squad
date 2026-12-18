@@ -1,5 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export const page = style({
   maxWidth: "700px",
@@ -119,8 +120,7 @@ export const ghostButton = style({
 
 // Modal overlay
 export const modalOverlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   zIndex: 1200,
   display: "flex",

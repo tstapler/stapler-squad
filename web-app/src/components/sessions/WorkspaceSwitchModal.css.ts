@@ -1,5 +1,6 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 const fadeIn = keyframes({
   from: { opacity: 0 },
@@ -12,8 +13,7 @@ const slideIn = keyframes({
 });
 
 export const modalOverlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   display: "flex",
   alignItems: "center",
@@ -29,7 +29,7 @@ export const modal = style({
   boxShadow: "0 20px 40px rgba(0, 0, 0, 0.3)",
   maxWidth: "600px",
   width: "90%",
-  maxHeight: "80vh",
+  maxHeight: visibleVh(80),
   overflow: "hidden",
   display: "flex",
   flexDirection: "column",

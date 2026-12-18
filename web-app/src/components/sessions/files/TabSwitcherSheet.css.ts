@@ -1,13 +1,14 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 const slideUp = keyframes({ from: { transform: "translateY(100%)" }, to: { transform: "translateY(0)" } });
 
-export const backdrop = style({ position: "fixed", inset: 0, zIndex: zIndex.dialog, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "flex-end" });
+export const backdrop = style({ ...viewportOverlay, zIndex: zIndex.dialog, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "flex-end" });
 
 export const sheet = style({
   width: "100%",
-  maxHeight: "80dvh",
+  maxHeight: visibleVh(80),
   display: "flex",
   flexDirection: "column",
   background: vars.color.modalBackground,

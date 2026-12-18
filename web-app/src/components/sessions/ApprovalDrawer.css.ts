@@ -11,7 +11,7 @@ export const drawer = style({
   position: "fixed",
   top: "var(--header-height, 60px)",
   right: 0,
-  bottom: 0,
+  bottom: "var(--keyboard-height, 0px)",
   width: 360,
   maxWidth: "100vw",
   background: vars.color.background,

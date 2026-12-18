@@ -1,10 +1,10 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { zIndex } from "@/styles/theme-contract.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export const overlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   zIndex: zIndex.modal,
   display: "flex",
   alignItems: "center",

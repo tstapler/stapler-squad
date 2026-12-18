@@ -1,11 +1,11 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 // Nothing here animates, so prefers-reduced-motion needs no special case.
 
 export const backdrop = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   zIndex: zIndex.dialog,
   display: "flex",
   alignItems: "center",

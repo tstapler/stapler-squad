@@ -1,5 +1,6 @@
 "use client";
 
+import { viewportOverlay } from "@/styles/viewportOverlay";
 import { createPortal } from "react-dom";
 import { zIndex } from "@/styles/theme.css";
 
@@ -24,8 +25,7 @@ export function PathConfirmDialog({
       aria-labelledby="path-confirm-title"
       data-testid="path-confirm-dialog"
       style={{
-        position: "fixed",
-        inset: 0,
+        ...viewportOverlay,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",

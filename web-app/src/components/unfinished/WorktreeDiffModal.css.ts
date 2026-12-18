@@ -1,10 +1,10 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { breakpoints, zIndex } from "@/styles/theme-contract.css";
+import { VV_HEIGHT, viewportOverlay } from "@/styles/viewportOverlay";
 
 export const overlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   display: "flex",
   alignItems: "stretch",
@@ -29,10 +29,9 @@ export const modal = style({
   overflow: "hidden",
   "@media": {
     [`(max-width: ${breakpoints.md})`]: {
-      position: "fixed",
-      inset: 0,
+      ...viewportOverlay,
       width: "100%",
-      maxHeight: "var(--viewport-height, 100dvh)",
+      maxHeight: VV_HEIGHT,
       borderRadius: 0,
       border: "none",
     },

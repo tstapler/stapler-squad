@@ -1,5 +1,6 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars, zIndex, breakpoints } from "@/styles/theme-contract.css";
+import { VV_HEIGHT, VV_TOP, viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 const fadeIn = keyframes({
   from: { opacity: 0 },
@@ -12,8 +13,7 @@ const scaleIn = keyframes({
 });
 
 export const backdrop = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: "rgba(0,0,0,0.6)",
   zIndex: zIndex.modal - 1,
   animation: `${fadeIn} 120ms ease`,
@@ -21,10 +21,10 @@ export const backdrop = style({
 
 export const modal = style({
   position: "fixed",
-  top: "3vh",
+  top: `calc(${VV_TOP} + ${visibleVh(3)})`,
   left: "3vw",
   right: "3vw",
-  bottom: "3vh",
+  height: visibleVh(94),
   zIndex: zIndex.modal,
   display: "flex",
   flexDirection: "column",
@@ -37,7 +37,10 @@ export const modal = style({
   "@media": {
     // Just under the fold breakpoint, matching ViewportProvider's isMobile (w < 600); fractional so 599.5px still matches.
     [`screen and (max-width: ${parseFloat(breakpoints.fold) - 0.02}px)`]: {
-      inset: 0,
+      top: VV_TOP,
+      left: 0,
+      right: 0,
+      height: VV_HEIGHT,
       borderRadius: 0,
     },
   },

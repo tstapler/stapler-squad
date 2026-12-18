@@ -1,9 +1,9 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 export const backdrop = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   zIndex: zIndex.modal,
   display: "flex",
@@ -25,7 +25,7 @@ export const dialog = style({
   borderRadius: vars.radii.lg,
   width: "100%",
   maxWidth: "640px",
-  maxHeight: "80vh",
+  maxHeight: visibleVh(80),
   display: "flex",
   flexDirection: "column",
   overflow: "hidden",

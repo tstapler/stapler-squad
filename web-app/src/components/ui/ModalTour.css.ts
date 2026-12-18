@@ -5,6 +5,7 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { zIndex } from "@/styles/theme-contract.css";
+import { VV_HEIGHT, VV_TOP, viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 const fadeIn = keyframes({
   from: { opacity: 0 },
@@ -17,8 +18,7 @@ const scaleIn = keyframes({
 });
 
 export const overlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   display: "flex",
   alignItems: "center",
@@ -29,7 +29,7 @@ export const overlay = style({
 
 export const content = style({
   position: "fixed",
-  top: "50%",
+  top: `calc(${VV_TOP} + ${VV_HEIGHT} / 2)`,
   left: "50%",
   transform: "translate(-50%, -50%)",
   background: vars.color.modalBackground,
@@ -38,7 +38,7 @@ export const content = style({
   padding: vars.space["6"],
   maxWidth: "520px",
   width: "90vw",
-  maxHeight: "85vh",
+  maxHeight: visibleVh(85),
   overflowY: "auto",
   zIndex: zIndex.modal,
   animation: `${scaleIn} ${vars.transition.base} forwards`,

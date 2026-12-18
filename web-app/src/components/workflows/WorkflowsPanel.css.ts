@@ -1,5 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 export const panel = style({
   display: "flex",
@@ -250,8 +251,7 @@ export const statusBadge = style({
 });
 
 export const formOverlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: "rgba(0,0,0,0.5)",
   zIndex: zIndex.modal,
   display: "flex",
@@ -266,7 +266,7 @@ export const formCard = style({
   padding: vars.space[6],
   width: "100%",
   maxWidth: "560px",
-  maxHeight: "90vh",
+  maxHeight: visibleVh(90),
   overflowY: "auto",
   boxShadow: vars.shadow.lg,
 });

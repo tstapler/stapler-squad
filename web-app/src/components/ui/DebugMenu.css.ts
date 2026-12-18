@@ -1,5 +1,6 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 const fadeIn = keyframes({
   from: { opacity: 0 },
@@ -16,11 +17,7 @@ const spin = keyframes({
 });
 
 export const overlay = style({
-  position: "fixed",
-  top: 0,
-  left: 0,
-  right: 0,
-  bottom: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   display: "flex",
   alignItems: "center",
@@ -36,7 +33,7 @@ export const menu = style({
   borderRadius: "8px",
   width: "90%",
   maxWidth: "600px",
-  maxHeight: "80vh",
+  maxHeight: visibleVh(80),
   display: "flex",
   flexDirection: "column",
   boxShadow: "0 10px 40px rgba(0, 0, 0, 0.3)",
