@@ -1062,22 +1062,58 @@ func isCheckInFlight(status, state string) bool {
 	return state == "PENDING" || state == "EXPECTED"
 }
 
+// prRollupCheck is one statusCheckRollup entry of gh pr view's JSON: a CheckRun or a StatusContext.
+type prRollupCheck struct {
+	Typename   string `json:"__typename"`
+	Name       string `json:"name"`
+	Context    string `json:"context"` // for StatusContext checks
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	State      string `json:"state"` // for StatusContext checks
+	DetailsURL string `json:"detailsUrl"`
+	TargetURL  string `json:"targetUrl"`
+}
+
+// recordCheck folds one CI check into the failing/pending signals.
+func (s *PRStatus) recordCheck(check prRollupCheck) {
+	name := check.Name
+	if name == "" {
+		name = check.Context
+	}
+	// Terminal failures: FAILURE conclusion or failed state.
+	conclusion := strings.ToUpper(check.Conclusion)
+	state := strings.ToUpper(check.State)
+	if conclusion == "FAILURE" || conclusion == "TIMED_OUT" || conclusion == "CANCELLED" ||
+		state == "FAILURE" || state == "ERROR" {
+		s.CIFailing = true
+		url := check.DetailsURL
+		if url == "" {
+			url = check.TargetURL
+		}
+		entry := name + " FAILED"
+		if url != "" {
+			entry += " (" + url + ")"
+		}
+		s.failedChecks = append(s.failedChecks, entry)
+		if id := extractActionsRunID(url); id == 0 {
+			s.nonActionsFailure = true
+		} else if !containsInt64(s.failedRunIDs, id) {
+			s.failedRunIDs = append(s.failedRunIDs, id)
+		}
+		return
+	}
+	if conclusion == "" && isCheckInFlight(strings.ToUpper(check.Status), state) {
+		s.CIPending = true
+	}
+}
+
 // parsePRStatusPayload parses gh pr view's combined JSON output, evaluates
 // all PR-status signals into structured fields, and renders FeedbackText
 // from them. It has no I/O dependency and is directly unit-testable.
 func parsePRStatusPayload(raw []byte) (*PRStatus, error) {
 	var payload struct {
-		StatusCheckRollup []struct {
-			Typename   string `json:"__typename"`
-			Name       string `json:"name"`
-			Context    string `json:"context"` // for StatusContext checks
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
-			State      string `json:"state"` // for StatusContext checks
-			DetailsURL string `json:"detailsUrl"`
-			TargetURL  string `json:"targetUrl"`
-		} `json:"statusCheckRollup"`
-		Reviews []struct {
+		StatusCheckRollup []prRollupCheck `json:"statusCheckRollup"`
+		Reviews           []struct {
 			State  string `json:"state"`
 			Body   string `json:"body"`
 			Author struct {
@@ -1120,37 +1156,8 @@ func parsePRStatusPayload(raw []byte) (*PRStatus, error) {
 		status.conflictMergeStateStatus = payload.MergeStateStatus
 	}
 
-	// Evaluate CI checks.
 	for _, check := range payload.StatusCheckRollup {
-		name := check.Name
-		if name == "" {
-			name = check.Context
-		}
-		// Terminal failures: FAILURE conclusion or failed state.
-		conclusion := strings.ToUpper(check.Conclusion)
-		state := strings.ToUpper(check.State)
-		if conclusion == "FAILURE" || conclusion == "TIMED_OUT" || conclusion == "CANCELLED" ||
-			state == "FAILURE" || state == "ERROR" {
-			status.CIFailing = true
-			url := check.DetailsURL
-			if url == "" {
-				url = check.TargetURL
-			}
-			entry := name + " FAILED"
-			if url != "" {
-				entry += " (" + url + ")"
-			}
-			status.failedChecks = append(status.failedChecks, entry)
-			if id := extractActionsRunID(url); id == 0 {
-				status.nonActionsFailure = true
-			} else if !containsInt64(status.failedRunIDs, id) {
-				status.failedRunIDs = append(status.failedRunIDs, id)
-			}
-			continue
-		}
-		if conclusion == "" && isCheckInFlight(strings.ToUpper(check.Status), state) {
-			status.CIPending = true
-		}
+		status.recordCheck(check)
 	}
 
 	// Evaluate reviews.

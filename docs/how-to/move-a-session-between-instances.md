@@ -55,11 +55,11 @@ falling back to the full history when none is known to the source. The source ru
 git upload-pack exchange for this (want the tip, have the target's tips, done), served in memory by the
 go-git fork's `plumbing/transport/stream`; no git executable and no network is involved. If the
 exchange fails for any reason other than the size cap or a cancelled move, the source builds the same
-pack directly and logs `negotiation failed, building the pack directly`. A build with `-tags ssqstock`
+pack directly and logs `negotiation failed, building the pack directly` (at info level when upload-pack simply sent no pack, at warning level otherwise). A build with `-tags ssqstock`
 (stock go-git, see [roll back the go-git fork](roll-back-go-git-fork.md)) always builds directly.
 The exchange is one round over the target's prepare-time tips, not an interactive multi-round
 negotiation: the signed upload carries one finished pack, with no live channel back to the target. A pack over 200 MiB is refused
-with a hint to use `origin`.
+with a hint to use `origin`. The source spools the negotiated pack in a private temporary directory, removed when the build returns, to verify its version and trailer before anything reaches the output, so a move near that cap briefly needs about twice the pack size in free disk.
 
 Both hosts must run a version with transports: an older target rejects the new request fields,
 so use `origin` (or leave the transport unset, which sends none of them) until both are upgraded.
