@@ -73,6 +73,12 @@ go_test(
     ],
 )
 
+# Read by web-app jest's reviewRowFields test (//web-app:jest repo_data).
+exports_files(
+    ["testdata/ask_sanitize_vectors.json"],
+    visibility = ["//web-app:__pkg__"],
+)
+
 # Read by session/legacy_pr_readers_test.go.
 exports_files(
     ["instance_adapter.go"],
