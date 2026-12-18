@@ -31,6 +31,7 @@ const VIEWPORTS = {
   mobile: { width: 390, height: 844, mobile: true },
 } as const;
 type ViewportName = keyof typeof VIEWPORTS;
+// warm_hit stays in the type for the beacon stage map, but the page emits it only after Story 3.4 prewarm; its cell is always 0 today.
 type WarmClass = "cold" | "snapshot_then_live" | "warm_hit";
 type Cell = WarmClass | "cold_hubwarm" | "walk_click" | "walk_step";
 
@@ -74,7 +75,7 @@ function parseArgs(argv: string[]): { cmd: string; rest: string[]; o: Opts } {
     flags,
     outDir: kv["out-dir"] ?? path.join(repoRoot, "project_plans/review-queue-revamp/implementation/baseline", label),
     seedDir: kv["seed-dir"] ?? path.join(os.homedir(), ".stapler-squad/rq-seed"),
-    socket: kv.socket ?? "ssq-manual-1",
+    socket: validateSocket(kv.socket ?? "ssq-manual-1"),
     maxSelections: Number(kv["max-selections"] ?? 900),
     chrome: kv.chrome ?? findChrome(),
     transcriptLines: Number(kv["transcript-lines"] ?? 1500),
@@ -97,9 +98,30 @@ function findChrome(): string {
   return ""; // let Playwright use its own managed browser
 }
 
-function refuseLive(base: string): void {
-  const port = new URL(base).port;
-  if (port === "8543" || port === "8444" || port === "") throw new Error(`refusing ${base}: this harness only targets a manual instance (ports 62871+)`);
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const MANUAL_PORT_MIN = 62871;
+const MANUAL_PORT_MAX = 62880;
+
+/** Allowlist, not denylist: only a loopback host on the manual dev port block (CLAUDE.md) is a legal target. */
+export function refuseLive(base: string): void {
+  const u = new URL(base);
+  const port = Number(u.port);
+  if (!LOOPBACK_HOSTS.has(u.hostname) || !(port >= MANUAL_PORT_MIN && port <= MANUAL_PORT_MAX)) {
+    throw new Error(`refusing ${base}: this harness only targets a loopback manual instance (ports ${MANUAL_PORT_MIN}-${MANUAL_PORT_MAX})`);
+  }
+}
+
+/** The private tmux socket must be a manual one, so --socket can never name the live service's server. */
+export function validateSocket(name: string): string {
+  if (!/^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/.test(name) || !name.startsWith("ssq-manual-")) {
+    throw new Error(`invalid --socket ${JSON.stringify(name)}: expected ssq-manual-<n> ([A-Za-z0-9._-], at most 64 chars)`);
+  }
+  return name;
+}
+
+/** Single-quote a string for a bash script. */
+export function shQuote(v: string): string {
+  return `'${v.replace(/'/g, `'\\''`)}'`;
 }
 
 // ---------- stats ----------
@@ -194,7 +216,7 @@ function writeSeedFiles(o: Opts): string {
   const transcript = path.join(o.seedDir, "transcript.txt");
   fs.writeFileSync(transcript, buildTranscript(o.transcriptLines, 41));
   const prog = path.join(o.seedDir, "bin", "claude");
-  fs.writeFileSync(prog, `#!/bin/bash\ncat ${JSON.stringify(transcript)}\necho\necho "  ? for shortcuts"\nexec sleep 1000000\n`, { mode: 0o755 });
+  fs.writeFileSync(prog, `#!/bin/bash\ncat ${shQuote(transcript)}\necho\necho "  ? for shortcuts"\nexec sleep 1000000\n`, { mode: 0o755 });
   if (!fs.existsSync(path.join(o.seedDir, ".git"))) spawnSync("git", ["init", "-q", o.seedDir]);
   return prog;
 }
@@ -211,16 +233,34 @@ async function seedSessions(o: Opts): Promise<Seeded[]> {
     if (have) { seeded.push({ id: have.id, title }); continue; }
     const res = await rpc<{ session: { id: string } }>(o.base, "CreateSession", { title, path: o.seedDir, program: prog });
     seeded.push({ id: res.session.id, title });
+    writeManifest(o, seeded);
   }
   return seeded;
 }
 
+// Records the sessions this harness created, so cleanup deletes and kills exactly those and nothing else.
+const manifestPath = (o: Opts) => path.join(o.seedDir, "created-sessions.json");
+function writeManifest(o: Opts, seeded: Seeded[]): void {
+  fs.writeFileSync(manifestPath(o), JSON.stringify({ base: o.base, socket: o.socket, sessions: seeded }));
+}
+function readManifest(o: Opts): Seeded[] {
+  try {
+    const m = JSON.parse(fs.readFileSync(manifestPath(o), "utf8"));
+    return m.base === o.base && m.socket === o.socket ? (m.sessions as Seeded[]).filter((s) => s.title.startsWith("rq-seed-")) : [];
+  } catch {
+    return [];
+  }
+}
+
 async function cleanupSessions(o: Opts): Promise<void> {
+  const created = readManifest(o);
   const existing = (await rpc<{ sessions?: { id: string; title: string }[] }>(o.base, "ListSessions")).sessions ?? [];
-  for (const s of existing.filter((x) => x.title.startsWith("rq-seed-"))) await rpc(o.base, "DeleteSession", { id: s.id, force: true });
-  // A leftover pane with the same name makes the recreate fail its owner check; kill only seed panes on the private socket.
+  const ids = new Set(created.map((c) => c.id));
+  for (const s of existing.filter((x) => ids.has(x.id) && x.title.startsWith("rq-seed-"))) await rpc(o.base, "DeleteSession", { id: s.id, force: true });
+  // A leftover pane with the same name makes the recreate fail its owner check; kill only panes of sessions this harness created.
+  const ours = new Set(created.map((c) => `staplersquad_${c.title}`));
   const ls = spawnSync("tmux", ["-L", o.socket, "list-sessions", "-F", "#{session_name}"], { encoding: "utf8" });
-  for (const name of (ls.stdout ?? "").split("\n").filter((n) => n.startsWith("staplersquad_rq-seed-"))) {
+  for (const name of (ls.stdout ?? "").split("\n").filter((n) => ours.has(n))) {
     spawnSync("tmux", ["-L", o.socket, "kill-session", "-t", name]);
   }
   await sleep(2000);
@@ -628,8 +668,20 @@ async function walk(o: Opts, dwellMs: number, walks: number): Promise<void> {
 
 async function run(o: Opts): Promise<void> {
   refuseLive(o.base);
-  fs.mkdirSync(o.outDir, { recursive: true });
   const flagsBefore = await getFlags(o.base);
+  try {
+    await runWithFlags(o, flagsBefore);
+  } finally {
+    const restore = Object.fromEntries(Object.keys(o.flags).filter((k) => k in flagsBefore).map((k) => [k, flagsBefore[k]]));
+    if (Object.keys(restore).length) {
+      await applyFlags(o.base, restore);
+      console.log(`restored flags: ${JSON.stringify(restore)}`);
+    }
+  }
+}
+
+async function runWithFlags(o: Opts, flagsBefore: Record<string, boolean>): Promise<void> {
+  fs.mkdirSync(o.outDir, { recursive: true });
   const flagsApplied = Object.keys(o.flags).length ? await applyFlags(o.base, o.flags) : flagsBefore;
   const seeded = await seedSessions(o);
   await sleep(4000);
@@ -660,11 +712,13 @@ async function run(o: Opts): Promise<void> {
 
   const meta = {
     label: o.label, startedAt, finishedAt: new Date().toISOString(), base: o.base, sessions: o.sessions, targetSamplesPerCell: o.samples, hubwarmSamples: o.hubwarmSamples,
-    flagsBefore, flagsApplied, transcriptLines: o.transcriptLines, tmuxScrollbackLinesSample: scrollback, chromePath: o.chrome || "playwright-managed",
+    flagsBefore, flagsApplied, transcriptLines: o.transcriptLines, tmuxScrollbackLinesSample: scrollback, chrome: o.chrome ? `${path.basename(path.dirname(path.dirname(o.chrome)))} (${path.basename(o.chrome)})` : "playwright-managed",
     host: { cpus: os.cpus().length, loadavgEnd: os.loadavg() }, notes,
   };
-  fs.writeFileSync(path.join(o.outDir, "raw.json"), JSON.stringify({ meta, samples, actuatorBefore, actuatorAfter }));
-  fs.writeFileSync(path.join(o.outDir, "summary.json"), JSON.stringify({ meta, summary: summarize(samples) }, null, 1));
+  // Committed artifacts must not carry the operator's absolute home path.
+  const scrub = (json: string) => json.split(os.homedir()).join("~");
+  fs.writeFileSync(path.join(o.outDir, "raw.json"), scrub(JSON.stringify({ meta, samples, actuatorBefore, actuatorAfter })));
+  fs.writeFileSync(path.join(o.outDir, "summary.json"), scrub(JSON.stringify({ meta, summary: summarize(samples) }, null, 1)));
   console.log(`wrote ${o.outDir}`);
   for (const [vp, cells] of Object.entries(summarize(samples))) for (const [cell, st] of Object.entries(cells)) console.log(vp, cell, "n=" + st.total_console.n, "p50=" + st.total_console.p50, "p95=" + st.total_console.p95);
 }

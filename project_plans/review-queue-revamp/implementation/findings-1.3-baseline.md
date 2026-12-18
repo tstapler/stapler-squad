@@ -128,7 +128,7 @@ Ghostty shares `TerminalPool`: TRUE (Story 1.2, `findings-1.2.md`, as given in t
 
 ## 7. Real-browser chrome measurement of the CURRENT legacy layout
 
-Measured in Chrome by DOM geometry (`measureChrome` in the harness, `raw.json` `notes.chrome`), page `/review-queue` with 12 queue items and the review_queue flags off (so this is the legacy layout). Screenshots: `baseline/A1/queue-1440x900.png`, `baseline/A1/queue-390x844.png`. VERIFIED.
+Measured in Chrome by DOM geometry (`measureChrome` in the harness, `raw.json` `notes.chrome`), page `/review-queue` with 12 queue items and the review_queue flags off (so this is the legacy layout). The harness writes `queue-<w>x<h>.png` screenshots per run; the A1 pair is not committed because it showed local home paths, so re-run `run --label A1` to regenerate them. VERIFIED.
 
 | | desktop 1440x900 | mobile 390x844 |
 |---|---|---|
