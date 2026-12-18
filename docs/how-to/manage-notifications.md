@@ -10,7 +10,7 @@ Use this when a burst of notifications covers the terminal and you want to know 
 
 ## Clear the screen without losing anything
 
-**Move all to tray (N)** takes every toast off the screen. It does not mark anything read, delete history or call the server, so every pending approval is still there. An undo bar (**Moved N to tray - Undo**) stays for 8 seconds; hover or focus on it holds it open. The other open tab drops the same toasts.
+**Move all to tray (N)** takes every toast off the screen. It does not mark anything read, delete history or call the server, so every pending approval is still there. An undo bar (**Moved N notifications to the tray - Undo**; Undo puts back exactly that batch) stays for 8 seconds; hover or focus on it holds it open. The other open tab drops the same toasts.
 
 To dismiss one toast, use its **x** (informational) or **Tray** (pinned) control, swipe it, or press Delete or Backspace while it is focused. Its history row stays.
 

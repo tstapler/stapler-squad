@@ -22,7 +22,8 @@ SHA until after the files are placed.
 `peer-bundle` is the primary non-origin transport. Git's own object negotiation is the closest
 thing to rsync's delta: the target advertises its branch and remote-tracking tips in the prepare
 response (capped at 256), the source packs only `reachable(tip) - reachable(haves)`, and falls
-back to full history when no advertised tip exists on the source. The pack rides in the move
+back to full history when no advertised tip exists on the source. A shallow target advertises
+none, because its tips carry no ancestry to thin against. The pack rides in the move
 bundle as a new closed member kind `git_pack`, so the bundle hash in the signed grant covers it
 and the existing resumable, size-capped, per-chunk-hashed upload is its transport. There is no new
 endpoint.

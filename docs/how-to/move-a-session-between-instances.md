@@ -51,11 +51,23 @@ ssq session-move start-session-move --session-uuid <uuid> --target-host-id <host
 The default for moves that name none is `STAPLER_SQUAD_MOVE_CODE_TRANSPORT` on the source
 (`origin` when unset). The pack holds only the objects the target lacks: the target lists its
 branch and remote-tracking tips in the prepare reply and the source packs the tip minus those,
-falling back to the full history when none is known to the source. A pack over 200 MiB is refused
-with a hint to use `origin`.
+falling back to the full history when none is known to the source. The source runs a real
+git upload-pack exchange for this (want the tip, have the target's tips, done), served in memory by the
+go-git fork's `plumbing/transport/stream`; no git executable and no network is involved. If the
+exchange fails for any reason other than the size cap or a cancelled move, the source builds the same
+pack directly and logs `negotiation failed, building the pack directly` (at info level when upload-pack simply sent no pack, at warning level otherwise). A build with `-tags ssqstock`
+(stock go-git, see [roll back the go-git fork](roll-back-go-git-fork.md)) always builds directly.
+The exchange is one round over the target's prepare-time tips, not an interactive multi-round
+negotiation: the signed upload carries one finished pack, with no live channel back to the target. A pack over 200 MiB is refused
+with a hint to use `origin`. The source spools the negotiated pack in a private temporary directory, removed when the build returns, to verify its version and trailer before anything reaches the output, so a move near that cap briefly needs about twice the pack size in free disk.
 
 Both hosts must run a version with transports: an older target rejects the new request fields,
 so use `origin` (or leave the transport unset, which sends none of them) until both are upgraded.
+A revival (a return move onto the archived copy) lands in the repository that owns the archived
+copy's worktree, and a fresh import uses the usable clone most of the target's sessions share. A
+shallow clone is never chosen when another clone exists and advertises no tips, so the source sends
+the full history (still bounded by the 200 MiB cap) instead of a pack thinned against history the
+clone does not have; landing such a pack used to fail with `object not found`.
 The haves are recomputed when the pack lands; if the target's branches changed between prepare
 and landing so that the pack no longer connects, the landing fails closed with a
 `not connected` error and the move can be retried.
@@ -123,6 +135,49 @@ it finalized, aborted or rolled back. A failed delete is logged
 reconciler retries it every minute for seven days after the move ended and
 records `ref_cleaned` on success. To check by hand:
 `git ls-remote origin 'refs/ssq/moves/*'`.
+
+## A dead tunnel and the target's lease
+
+A move whose tunnel dies leaves the source ABORTED, and the abort notice to the target travels the
+same tunnel. The target therefore keeps a lease on every record it holds for a move, so a lost
+notice cannot block the session:
+
+- The record gets a deadline when `Prepare` creates it: 30 minutes, to cover the source's quiesce
+  and bundle build, in which the target hears nothing. After that the lease is 15 minutes
+  (`Service.TargetLease`, set in code; there is no setting or environment variable for it).
+  Each accepted upload chunk, a replayed `Prepare` and a running import renew it.
+- The reconciler (every minute) aborts a PREPARED, RECEIVING or RECEIVED record whose lease
+  lapsed, and cleans its staged bundle, fetched code and revival state. Records from before this
+  change have no deadline; they get their first lease on the next pass.
+- IMPORTED and later records are never expired: the source imports before it fences, so a fenced
+  source may be waiting to activate that copy. Roll back from the source, or run
+  `cancel-session-move --move-id <id>` on the target.
+- The source retries the abort notice from its reconciler (newest first, at most 20 per pass,
+  with backoff, and it gives up after 8 attempts or a signed 403; the attempt count is in memory, so a restart resets it). Only a signed positive answer ends the
+  retries: success, "unknown move", or "already aborted"; an unsigned proxy answer never does.
+- A new `Prepare` after an abort sends the earlier aborted moves as signed `supersedes` claims, but
+  only when the plain `Prepare` was refused as blocked, so an older target that does not know the
+  field still accepts normal moves. The target honors a claim only from the host that owns the
+  blocking record, with that record's exact move id and epoch, before activation.
+
+So `wrong_phase: another move of this session is in progress` now clears itself: the retry
+supersedes the stale record at once, or the lease expires within 15-30 minutes. When a record
+blocks a move, the error names it: `move <id> is PREPARED on this host (lease expires <time>)`.
+Upgrade older targets before relying on the supersede path; until then a blocked move waits for
+the lease, or for `cancel-session-move`.
+
+Reconciler findings (logged as `session move reconcile finding`):
+
+| Kind | Meaning |
+|---|---|
+| `target_move_expired` | The target aborted a record whose lease lapsed. Nothing to do. |
+| `abort_notice_delivered` | A retried abort notice reached the target. |
+| `abort_notice_abandoned` | The reconciler gave up on a notice (403, or 8 failed attempts). The target's lease clears its record. |
+| `target_import_stalled` | An IMPORTED target record is past its lease; reported once per process. Run `cancel-session-move` on the target if the source is gone. |
+| `move_overdue` | A source move is past its deadline. |
+
+The health checker logs `health check skipped: session is being moved` at most once per 10
+minutes per session while a move holds it.
 
 ## Returning a session to a host that kept its copy
 

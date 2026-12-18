@@ -1,10 +1,11 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
+import { PHONE_MODAL_QUERY } from "@/components/sessions/queue/phoneModalQuery";
 
 export const page = style({
   display: "flex",
   flexDirection: "column",
-  height: "calc(var(--viewport-height, 100dvh) - var(--header-height))",
+  height: "var(--rq-page-height, calc(var(--viewport-height, 100dvh) - var(--header-height)))",
   overflow: "hidden",
   background: vars.color.background,
 });
@@ -32,22 +33,25 @@ export const main = style({
 
 export const modal = style({
   position: "fixed",
-  top: 0,
+  top: "var(--rq-modal-top, 0px)",
   left: 0,
   right: 0,
-  bottom: 0,
+  bottom: "var(--rq-modal-bottom, 0px)",
+  height: "var(--rq-modal-height, auto)",
+  boxSizing: "border-box",
   background: "rgba(0, 0, 0, 0.8)",
   display: "flex",
-  alignItems: "center",
+  alignItems: "var(--rq-modal-align, center)",
   justifyContent: "center",
   padding: "2rem",
   paddingTop: "var(--header-height)",
   zIndex: 1000,
   backdropFilter: "blur(4px)",
   "@media": {
-    "screen and (max-width: 768px)": {
+    [PHONE_MODAL_QUERY]: {
       padding: "0",
       paddingTop: "var(--header-height)",
+      paddingBottom: "var(--rq-modal-pad-bottom, 0px)",
     },
   },
 });
@@ -55,8 +59,8 @@ export const modal = style({
 export const modalContent = style({
   maxWidth: "90vw",
   width: "90vw",
-  maxHeight: "calc(100dvh - var(--header-height) - 4rem)",
-  height: "calc(100dvh - var(--header-height) - 4rem)",
+  maxHeight: "calc(var(--rq-vh, 100dvh) - var(--header-height) - 4rem)",
+  height: "calc(var(--rq-vh, 100dvh) - var(--header-height) - 4rem)",
   display: "flex",
   flexDirection: "column",
   overflow: "hidden",
@@ -64,11 +68,11 @@ export const modalContent = style({
   borderRadius: "0.5rem",
   border: `1px solid ${vars.color.borderColor}`,
   "@media": {
-    "screen and (max-width: 768px)": {
+    [PHONE_MODAL_QUERY]: {
       maxWidth: "100vw",
       width: "100vw",
-      maxHeight: "calc(var(--viewport-height, 100dvh) - var(--header-height))",
-      height: "calc(var(--viewport-height, 100dvh) - var(--header-height))",
+      maxHeight: "var(--rq-modal-content-height, calc(var(--viewport-height, 100dvh) - var(--header-height)))",
+      height: "var(--rq-modal-content-height, calc(var(--viewport-height, 100dvh) - var(--header-height)))",
       borderRadius: "0",
     },
   },
@@ -77,8 +81,8 @@ export const modalContent = style({
 export const modalContentFullscreen = style({
   maxWidth: "98vw",
   width: "98vw",
-  maxHeight: "calc(100dvh - var(--header-height))",
-  height: "calc(100dvh - var(--header-height))",
+  maxHeight: "calc(var(--rq-vh, 100dvh) - var(--header-height))",
+  height: "calc(var(--rq-vh, 100dvh) - var(--header-height))",
   borderRadius: "0",
   "@media": {
     "screen and (max-width: 768px)": {
@@ -269,4 +273,36 @@ export const helpOverlayCloseButton = style({
       color: vars.color.textPrimary,
     },
   },
+});
+
+// Dense desktop master-detail (R1 V3): the list stays on the left and the detail is a pane on the right
+// instead of a fixed overlay. At 960 px and below the same detail is the modal above.
+export const pageSplit = style({ flexDirection: "row" });
+
+export const mainSplit = style({
+  flex: "0 0 clamp(440px, 38%, 600px)",
+  minWidth: 0,
+  maxWidth: "none",
+  margin: 0,
+  padding: "1rem",
+  paddingRight: "1rem",
+  paddingLeft: "calc(var(--tray-clearance-left, 0px) + 1rem)",
+});
+
+export const pane = style({
+  flex: 1,
+  minWidth: 0,
+  display: "flex",
+  flexDirection: "column",
+  borderLeft: `1px solid ${vars.color.borderColor}`,
+  background: vars.color.cardBackground,
+});
+
+export const paneContent = style({ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" });
+
+export const panePlaceholder = style({
+  margin: "auto",
+  padding: "2rem",
+  color: vars.color.textSecondary,
+  textAlign: "center",
 });

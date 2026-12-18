@@ -34,7 +34,7 @@
     "test:stress:headed": "playwright test tests/e2e/terminal-stress --headed",
     "test:stress:debug": "playwright test tests/e2e/terminal-stress --debug",
     "test:report": "playwright show-report",
-    "size-limit": "size-limit",
+    "size-limit": "node --import ./build/size-limit-resolve.mjs node_modules/size-limit/bin.js",
     "test:benchmark": "playwright test tests/e2e/benchmarks/",
     "test:benchmark:throughput": "playwright test tests/e2e/benchmarks/terminal-throughput.spec.ts",
     "test:benchmark:latency": "playwright test tests/e2e/benchmarks/rpc-latency.spec.ts",

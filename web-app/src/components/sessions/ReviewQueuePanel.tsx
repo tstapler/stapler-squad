@@ -29,6 +29,23 @@ import { Priority, AttentionReason, WorkingState, SuggestionSource, SessionSchem
 import { deriveWorkingState } from "@/lib/utils/deriveWorkingState";
 import type { EscalationCategory } from "@/lib/sessions/escalationCategory";
 import { riskLevelRank } from "@/lib/sessions/riskLevel";
+import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
+import { ReviewQueueRow } from "./queue/ReviewQueueRow";
+import { QueueLiveRegion } from "./queue/QueueLiveRegion";
+import { attentionSummary, needsDecision, needsDecisionCount, orderNeedsFirst } from "./queue/queueCounting";
+import { useRovingRows } from "./queue/useRovingRows";
+import { QueueUndoSnackbar } from "./queue/QueueUndoSnackbar";
+import { QueueDecisionNote } from "./queue/QueueDecisionActions";
+import { QueueDenseHeader } from "./queue/QueueDenseHeader";
+import { QueueFilterShell } from "./queue/QueueFilterSheet";
+import { QueueListTray } from "./queue/QueueListTray";
+import { useInlineRowActions } from "./queue/useInlineRowActions";
+import { denseEmptyNote, denseItemActions, densePanel } from "./queue/QueueChrome.css";
+import { useQueueWriteGate } from "./queue/useQueueWriteGate";
+import { decisionKey, useDecisionRunner } from "./queue/useDecisionRunner";
+import { askKey, selectRowFields } from "./queue/reviewRowFields";
+import { useSkipUndo, type SkipNotice } from "./queue/useSkipUndo";
+import { consumeResolvedHere, type WriteGate } from "./queue/queueFeedback";
 import { SeverityBadge, getRiskLevelInfo } from "./SeverityBadge";
 import {
   panel,
@@ -103,6 +120,17 @@ import {
 import { Button } from "@/components/ui";
 import { CollapsibleSection } from "@/components/ui/Collapsible";
 
+function focusRowSoon(sessionId: string | undefined): void {
+  if (!sessionId) return;
+  const testId = `review-item-${sessionId}`;
+  requestAnimationFrame(() => {
+    const row = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="review-item-"]')).find((el) => el.dataset.testid === testId);
+    row?.focus();
+  });
+}
+
+const NO_IDS: ReadonlySet<string> = new Set();
+
 interface ReviewQueuePanelProps {
   onSessionClick?: (sessionId: string) => void;
   onSkipSession?: (sessionId: string) => Promise<void>;
@@ -112,6 +140,9 @@ interface ReviewQueuePanelProps {
   onAcknowledged?: (sessionId: string) => void; // Notifies parent when a session is acknowledged (for auto-advance)
   autoAdvance?: boolean;
   onAutoAdvanceChange?: (value: boolean) => void;
+  writeGate?: WriteGate; // dense: the page-level gate, so the list and the detail agree; computed locally when absent
+  density?: QueueDensityMode; // "dense" renders ReviewQueueRow (review_queue_dense_layout)
+  denseChrome?: { lanes?: React.ReactNode; onShowShortcuts?: () => void; sequenceTotal?: number }; // dense only: lane chips under the strip, the overflow menu's help entry
 }
 
 /**
@@ -238,6 +269,9 @@ export function isCreateRuleEligibleCategory(category: string | undefined): bool
   return !CREATE_RULE_INELIGIBLE_CATEGORIES[category];
 }
 
+/** Row actions that have no other home on a phone or beside the pane: Create Rule and the PR controls. */
+const rowHasExtras = (q: ReviewItem) => q.reason === AttentionReason.TASK_COMPLETE || (!!q.metadata?.["pending_approval_id"] && !!q.metadata?.["tool_input_command"] && isCreateRuleEligibleCategory(q.metadata?.["escalation_reason_category"]));
+
 function joinSet(set: Set<string> | Set<number>): string | undefined {
   return set.size > 0 ? [...set].join(",") : undefined;
 }
@@ -356,6 +390,9 @@ export function ReviewQueuePanel({
   onAcknowledged,
   autoAdvance,
   onAutoAdvanceChange,
+  density = "legacy",
+  writeGate: sharedWriteGate,
+  denseChrome,
 }: ReviewQueuePanelProps) {
   // Epic 2.4: Create PR modal state — holds the sessionId whose modal is open (null = closed),
   // mirroring SessionActionsOverflow.tsx's isCreatePrOpen/createPrTriggerRef pattern (Epic 2.3)
@@ -448,15 +485,8 @@ export function ReviewQueuePanel({
     }
   }, [allItems, reviewingIdsSnapshot]);
 
-  // Remove acknowledged/resolved items from snapshot (forward-only — no re-injection)
-  useEffect(() => {
-    if (reviewingIdsSnapshot === null) return;
-    const liveIds = new Set(allItems.map((item) => item.sessionId));
-    const pruned = new Set([...reviewingIdsSnapshot].filter((id) => liveIds.has(id)));
-    if (pruned.size !== reviewingIdsSnapshot.size) {
-      setReviewingIdsSnapshot(pruned);
-    }
-  }, [allItems, reviewingIdsSnapshot]);
+  // The snapshot is never pruned on removal: a session that left and came back (STALE, then a
+  // new approval) is the same row updating, not a "new" item to hide behind the banner.
 
   const refreshSnapshot = useCallback(() => {
     setReviewingIdsSnapshot(new Set(allItems.map((item) => item.sessionId)));
@@ -476,6 +506,7 @@ export function ReviewQueuePanel({
   // position, or the panel heading if none remain, instead of being dropped.
   // Shared with NotificationItem.tsx's NeedsDecisionSection via useFocusRestoreOnRemoval.
   const panelHeadingRef = useRef<HTMLHeadingElement>(null);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
   const allItemIds = useMemo(() => allItems.map((i) => i.sessionId), [allItems]);
   const resolveReviewItemElement = useCallback(
     (id: string) => document.querySelector<HTMLElement>(`[data-testid="review-item-${id}"]`),
@@ -652,11 +683,50 @@ export function ReviewQueuePanel({
   const availableCategories = useMemo(() => countByField(allItems, (i) => i.category), [allItems]);
   const availableTags = useMemo(() => countByField(allItems, (i) => i.tags), [allItems]);
 
+  // Single-item skip: routes through the onSkipSession prop override when given (e.g. the
+  // review page's own dismissal logic), otherwise the hook's acknowledgeSession. Shared by
+  // the per-row Skip button below so the onSkipSession-or-acknowledgeSession branch isn't
+  // copy-pasted at each call site.
+  const skipSession = useCallback(
+    (sessionId: string) =>
+      Promise.resolve(onSkipSession ? onSkipSession(sessionId) : acknowledgeSession(sessionId)).then(
+        () => onAcknowledged?.(sessionId)
+      ),
+    [onSkipSession, acknowledgeSession, onAcknowledged]
+  );
+
+  const ownWriteGate = useQueueWriteGate(!!error, lastUpdatedAt, density === "dense" && !sharedWriteGate);
+  const writeGate = sharedWriteGate ?? ownWriteGate;
+  const decisions = useDecisionRunner();
+  const locallyResolved = useRef(new Set<string>());
+  // The ask each skipped row had when Skip was pressed: acknowledging is by session, so a different ask
+  // that arrived during the Undo window must be left in the queue, not swallowed.
+  const skippedAsks = useRef(new Map<string, string>());
+  const liveItems = useRef(allItems);
+  liveItems.current = allItems;
+  const skipUndo = useSkipUndo({
+    commit: async (batch) => {
+      const current = new Map(allItems.map((i) => [i.sessionId, askKey(i)]));
+      const ids = batch.filter((id) => !current.has(id) || current.get(id) === skippedAsks.current.get(id));
+      // Marked before the write: the store may drop the row before the call resolves, and that is not "elsewhere".
+      const failed: string[] = [];
+      ids.forEach((id) => locallyResolved.current.add(id));
+      await Promise.all(ids.map((id) => skipSession(id).catch(() => { failed.push(id); locallyResolved.current.delete(id); })));
+      return { failed };
+    },
+    isQueued: (id) => allItems.some((i) => i.sessionId === id),
+  });
+  const dense = density === "dense";
+  const inlineActions = useInlineRowActions();
+  const hiddenIds = dense ? skipUndo.hiddenIds : NO_IDS;
+
   // Items that are in the snapshot (stable ordered list for the main queue)
   const items = useMemo(() => {
-    if (reviewingIdsSnapshot === null) return allFilteredItems;
-    return allFilteredItems.filter((item) => reviewingIdsSnapshot.has(item.sessionId));
-  }, [allFilteredItems, reviewingIdsSnapshot]);
+    const stillSkipped = (item: ReviewItem) => hiddenIds.has(item.sessionId) && skippedAsks.current.get(item.sessionId) === askKey(item);
+    const visible = hiddenIds.size === 0 ? allFilteredItems : allFilteredItems.filter((item) => !stillSkipped(item));
+    if (reviewingIdsSnapshot === null) return visible;
+    return visible.filter((item) => reviewingIdsSnapshot.has(item.sessionId));
+  }, [allFilteredItems, reviewingIdsSnapshot, hiddenIds]);
 
   // New items not yet in snapshot — shown in the refresh banner
   const newItemsCount = useMemo(() => {
@@ -690,13 +760,17 @@ export function ReviewQueuePanel({
   // tier, ahead of the existing groupingStrategy — which still applies *within* each tier
   // when selected (design/ux.md Surface 6/7), not instead of the tiering.
   const needsDecisionItems = useMemo(
-    () => items.filter((it) => it.priority !== Priority.LOW),
+    () => items.filter(needsDecision),
     [items]
   );
   const informationalItems = useMemo(
-    () => items.filter((it) => it.priority === Priority.LOW),
+    () => items.filter((it) => !needsDecision(it)),
     [items]
   );
+
+  // Dense layout: with nothing to decide, the informational items are the whole list, so they open by
+  // default instead of leaving a blank void above a collapsed header.
+  const informationalOpenByDefault = dense && needsDecisionItems.length === 0;
 
   // The unfiltered "needs a decision" count — over `allItems` (the pool before any of the
   // priority/reason/severity/program/category/tag/PR/diverged/search filters in
@@ -704,7 +778,7 @@ export function ReviewQueuePanel({
   // distinguish "genuinely zero urgent/high/medium items" from "some exist but the active
   // filter is hiding all of them" (Product Triad Review round-4 blocker fix, ux.md AC18).
   const allNeedsDecisionCount = useMemo(
-    () => allItems.filter((it) => it.priority !== Priority.LOW).length,
+    () => needsDecisionCount(allItems),
     [allItems]
   );
 
@@ -731,22 +805,16 @@ export function ReviewQueuePanel({
   );
   const [isBulkSkipping, setIsBulkSkipping] = useState(false);
 
-  // Single-item skip: routes through the onSkipSession prop override when given (e.g. the
-  // review page's own dismissal logic), otherwise the hook's acknowledgeSession. Shared by
-  // the per-row Skip button below so the onSkipSession-or-acknowledgeSession branch isn't
-  // copy-pasted at each call site.
-  const skipSession = useCallback(
-    (sessionId: string) =>
-      Promise.resolve(onSkipSession ? onSkipSession(sessionId) : acknowledgeSession(sessionId)).then(
-        () => onAcknowledged?.(sessionId)
-      ),
-    [onSkipSession, acknowledgeSession, onAcknowledged]
-  );
-
   const handleSkipAllVisible = useCallback(async () => {
     if (skippableItems.length === 0 || isBulkSkipping) return;
     const count = skippableItems.length;
     if (!window.confirm(`Skip all ${count} visible item${count === 1 ? "" : "s"}? This removes ${count === 1 ? "it" : "them"} from the review queue.`)) {
+      return;
+    }
+    if (dense) {
+      // One batch with one Undo; partial failures come back as a single "N could not be skipped".
+      skippableItems.forEach((it) => skippedAsks.current.set(it.sessionId, askKey(it)));
+      skipUndo.skip(skippableItems.map((it) => it.sessionId));
       return;
     }
     setIsBulkSkipping(true);
@@ -776,7 +844,7 @@ export function ReviewQueuePanel({
     } finally {
       setIsBulkSkipping(false);
     }
-  }, [skippableItems, isBulkSkipping, onSkipSession, acknowledgeSessions, onAcknowledged]);
+  }, [skippableItems, isBulkSkipping, onSkipSession, acknowledgeSessions, onAcknowledged, dense, skipUndo]);
 
   // Approval actions for APPROVAL_PENDING items
   const { approve: approveRequest, deny: denyRequest } = useApprovalsContext();
@@ -796,6 +864,26 @@ export function ReviewQueuePanel({
     [acknowledgeSession, onAcknowledged]
   );
 
+  // Items that leave the queue without this window acting on them were handled elsewhere; say so once.
+  const knownIds = useRef<Set<string> | null>(null);
+  const [elsewhere, setElsewhere] = useState<SkipNotice | null>(null);
+  useEffect(() => {
+    if (density !== "dense") return;
+    const now = new Set(allItems.map((i) => i.sessionId));
+    const before = knownIds.current;
+    knownIds.current = now;
+    if (!before) return;
+    const gone = [...before].filter((id) => !now.has(id) && !locallyResolved.current.has(id) && !consumeResolvedHere(id));
+    for (const id of before) if (!now.has(id)) locallyResolved.current.delete(id);
+    if (gone.length > 0) setElsewhere({ kind: "elsewhere", count: gone.length });
+  }, [allItems, density]);
+  useEffect(() => {
+    if (!elsewhere) return;
+    const t = setTimeout(() => setElsewhere(null), 6000);
+    return () => clearTimeout(t);
+  }, [elsewhere]);
+
+  const roving = useRovingRows(useMemo(() => items.map((i) => i.sessionId), [items]), { enabled: density === "dense", total: denseChrome?.sequenceTotal, actedOnHere: (id) => skipUndo.hiddenIds.has(id) || locallyResolved.current.has(id) });
   // Keyboard navigation
   const { currentIndex, goToNext, goToPrevious } = useReviewQueueNavigation({
     items,
@@ -803,13 +891,14 @@ export function ReviewQueuePanel({
       // Navigate to the selected session
       onSessionClick?.(item.sessionId);
     },
-    enableKeyboardShortcuts: true,
+    enableKeyboardShortcuts: density !== "dense", // dense: the page owns [ and ] over the one sequence
   });
 
   // Notify parent component when queue items change (for navigation)
   useEffect(() => {
     if (onItemsChange) {
-      onItemsChange(items);
+      // Stepping and auto-advance walk what needs a decision before the informational tail.
+      onItemsChange(orderNeedsFirst(items));
     }
   }, [items, onItemsChange]);
 
@@ -820,6 +909,7 @@ export function ReviewQueuePanel({
     }
   }, [items.length]);
 
+  const attentionText = useMemo(() => attentionSummary(items), [items]);
   // Update live announcement for screen readers when queue changes
   useEffect(() => {
     if (loading) return;
@@ -830,9 +920,9 @@ export function ReviewQueuePanel({
     if (items.length === 0 && hadItems) {
       setLiveAnnouncement('Queue cleared. All items reviewed.');
     } else if (items.length > 0) {
-      setLiveAnnouncement(`${items.length} ${items.length === 1 ? 'item' : 'items'} need attention.`);
+      setLiveAnnouncement(`${attentionText}.`);
     }
-  }, [items.length, hadItems, loading]);
+  }, [items.length, attentionText, hadItems, loading]);
 
   // Format duration in seconds (e.g., averageAgeSeconds, oldestAgeSeconds)
   const formatDuration = (durationSeconds: bigint): string => {
@@ -1066,6 +1156,168 @@ export function ReviewQueuePanel({
 
   const hasActiveFilter = activeFilterCount > 0;
 
+  const runDecision = (sessionId: string, approvalId: string, op: () => Promise<void>) =>
+    decisions.run(decisionKey(sessionId, approvalId), async () => {
+      locallyResolved.current.add(sessionId);
+      await op().catch((err: unknown) => { locallyResolved.current.delete(sessionId); throw err; });
+    }, () => {
+      // A newer approval raised on this session meanwhile is a different ask; this decision must not acknowledge it away.
+      const now = liveItems.current.find((i) => i.sessionId === sessionId)?.metadata?.["pending_approval_id"];
+      if (now && now !== approvalId) return;
+      void acknowledgeSession(sessionId);
+      onAcknowledged?.(sessionId);
+    });
+  // The Skip button unmounts with its row, so hand focus to the neighbour before the row leaves.
+  const skipDenseRow = (queueItem: ReviewItem) => {
+    const at = items.findIndex((i) => i.sessionId === queueItem.sessionId);
+    focusRowSoon((items[at + 1] ?? items[at - 1])?.sessionId);
+    skippedAsks.current.set(queueItem.sessionId, askKey(queueItem));
+    skipUndo.skip([queueItem.sessionId]);
+  };
+  const renderItemActions = (queueItem: ReviewItem, isAutoResolved: boolean, autoResolvedRuleName?: string, approvalId?: string) => {
+    const phase = decisions.phaseFor(decisionKey(queueItem.sessionId, approvalId));
+    const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending" || phase.phase === "sent" || phase.phase === "handled");
+    // aria-disabled keeps the button focusable so the reason in the note below is reachable by keyboard.
+    const blockedAttrs = { ...(dense ? { "data-decision": "" } : {}), ...(decisionBlocked ? { "aria-disabled": true as const, "aria-describedby": `row-decision-note-${queueItem.sessionId}` } : {}) };
+    return (
+      <>
+      <div className={dense ? denseItemActions : itemActions} style={dense ? undefined : { display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        {approvalId && (
+          <>
+            <Button
+              intent="primary"
+              size="lg"
+              disabled={isAutoResolved}
+              {...blockedAttrs}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (decisionBlocked) return;
+                if (dense) runDecision(queueItem.sessionId, approvalId, () => approveRequest(approvalId));
+                else acknowledgeOnSuccess(approveRequest(approvalId), queueItem.sessionId);
+              }}
+              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Approve this tool-use request"}
+              aria-label="Approve"
+              data-testid={`approve-${queueItem.sessionId}`}
+            >
+              ✓ Approve
+            </Button>
+            <Button
+              intent="danger"
+              size="lg"
+              disabled={isAutoResolved}
+              {...blockedAttrs}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (decisionBlocked) return;
+                if (dense) runDecision(queueItem.sessionId, approvalId, () => denyRequest(approvalId));
+                else acknowledgeOnSuccess(denyRequest(approvalId), queueItem.sessionId);
+              }}
+              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Deny this tool-use request"}
+              aria-label="Deny"
+              data-testid={`deny-${queueItem.sessionId}`}
+            >
+              ✗ Deny
+            </Button>
+            {queueItem.metadata?.["tool_input_command"] &&
+              isCreateRuleEligibleCategory(queueItem.metadata?.["escalation_reason_category"]) && (
+              <Button
+                intent="secondary"
+                size="md"
+                disabled={isAutoResolved}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRuleSaved(false);
+                  setActiveRuleItemId(queueItem.sessionId);
+                  void generateRule({
+                    source: SuggestionSource.COMMAND_SAMPLE,
+                    commandSample: queueItem.metadata["tool_input_command"] ?? "",
+                    toolNameFilter: queueItem.metadata?.["tool_name"] ?? "",
+                  });
+                }}
+                title="Generate an auto-approval rule from this command"
+                aria-label="Create Rule"
+                data-testid={`create-rule-${queueItem.sessionId}`}
+              >
+                {dense ? "✦ Rule" : "✦ Create Rule"}
+              </Button>
+            )}
+          </>
+        )}
+        {/* Skip button: only shown for non-approval items.
+            Approval items already have explicit ✓ Approve / ✗ Deny buttons above. */}
+        {!queueItem.metadata?.["pending_approval_id"] && (
+          <Button
+            intent="ghost"
+            size="md"
+            data-decision={dense ? "" : undefined}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (dense) skipDenseRow(queueItem);
+              else void skipSession(queueItem.sessionId);
+            }}
+            title="Acknowledge session (remove from queue)"
+            aria-label="Acknowledge session"
+            data-testid={`acknowledge-${queueItem.sessionId}`}
+          >
+            ⏭ Skip
+          </Button>
+        )}
+        {/* Epic 2.4: Create PR trigger — same 3-state machine as SessionActionsOverflow.tsx's
+            (ux.md Surface 1 & 2): State A (enabled, opens CreatePullRequestModal), State B
+            (disabled, no commits ahead), State C (existing PR — link, never reopens the modal). */}
+        {queueItem.reason === AttentionReason.TASK_COMPLETE && (() => {
+          const hasCommitsAhead = queueItem.hasCommitsAhead;
+          const itemPr = reviewItemPr(queueItem, liveSessionByItemId.get(queueItem.sessionId), multiPrUi);
+          const prNumber = itemPr ? (itemPr.number ?? parseGitHubRef(itemPr.url, enterpriseHosts)?.prNumber) : undefined;
+          return (
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", justifyContent: "flex-end", minWidth: 0 }}>
+              {queueItem.branchDivergedFromBase && (
+                <span className={divergedBadge}>
+                  ⚠ Diverged from main
+                </span>
+              )}
+              {itemPr ? (
+                <a
+                  href={itemPr.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => { e.stopPropagation(); track(reviewQueueEvent("review_queue_pr_link_opened")); }}
+                  aria-label={prNumber ? `PR #${prNumber}: ${queueItem.sessionName}` : `View PR: ${queueItem.sessionName}`}
+                  data-testid="github-pr-link"
+                >
+                  {prNumber ? `✅ View PR #${prNumber}` : "✅ View PR"}
+                </a>
+              ) : (
+                <Button
+                  intent="primary"
+                  size="md"
+                  disabled={!hasCommitsAhead}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    createPrTriggerRef.current = e.currentTarget;
+                    setIsCreatePrOpen(queueItem.sessionId);
+                  }}
+                  title={hasCommitsAhead ? "Create a pull request for this session" : "No commits ahead of main yet"}
+                  aria-label="Create PR"
+                  data-testid={`create-pr-trigger-${queueItem.sessionId}`}
+                >
+                  🔀 Create PR
+                </Button>
+              )}
+            </div>
+          );
+        })()}
+      </div>
+      {dense && approvalId && selectRowFields(queueItem, Date.now()).ask.text.endsWith("…") && (
+        <p role="note" data-decision="" data-testid={`row-ask-truncated-${queueItem.sessionId}`}>Command cut off. Open the session to read all of it before approving.</p>
+      )}
+      {dense && approvalId && (
+        <QueueDecisionNote gate={writeGate} phase={phase} id={`row-decision-note-${queueItem.sessionId}`} onRetry={() => decisions.retry(decisionKey(queueItem.sessionId, approvalId))} rowOnly />
+      )}
+      </>
+    );
+  };
+
   const renderQueueItem = (queueItem: ReviewItem, index: number) => {
     // Epic 2.3.2 / ux.md Surface 9: an item reconciled while visible is disabled
     // in place (dimmed, actions disabled, named banner) for its ~5s display
@@ -1074,6 +1326,16 @@ export function ReviewQueuePanel({
     const autoResolvedRuleName = autoResolvedRules[queueItem.sessionId];
     const isAutoResolved = !!autoResolvedRuleName;
     const approvalId = queueItem.metadata?.["pending_approval_id"];
+
+    if (density === "dense") {
+      return (
+        <ReviewQueueRow key={queueItem.sessionId} item={queueItem} current={roving.activeId !== null ? roving.activeId === queueItem.sessionId : index === currentIndex}
+          onOpen={() => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(queueItem.sessionId); }}
+          roving={roving.getRowProps(queueItem.sessionId)} autoResolvedRule={autoResolvedRuleName}
+          focusedIdRef={focusedSessionIdRef}
+          actions={inlineActions || rowHasExtras(queueItem) ? renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId) : undefined} />
+      );
+    }
 
     return (
     <div
@@ -1210,125 +1472,7 @@ export function ReviewQueuePanel({
           )}
         </div>
       </div>
-      <div className={itemActions} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-        {approvalId && (
-          <>
-            <Button
-              intent="primary"
-              size="lg"
-              disabled={isAutoResolved}
-              onClick={(e) => {
-                e.stopPropagation();
-                acknowledgeOnSuccess(approveRequest(approvalId), queueItem.sessionId);
-              }}
-              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Approve this tool-use request"}
-              aria-label="Approve"
-              data-testid={`approve-${queueItem.sessionId}`}
-            >
-              ✓ Approve
-            </Button>
-            <Button
-              intent="danger"
-              size="lg"
-              disabled={isAutoResolved}
-              onClick={(e) => {
-                e.stopPropagation();
-                acknowledgeOnSuccess(denyRequest(approvalId), queueItem.sessionId);
-              }}
-              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Deny this tool-use request"}
-              aria-label="Deny"
-              data-testid={`deny-${queueItem.sessionId}`}
-            >
-              ✗ Deny
-            </Button>
-            {queueItem.metadata?.["tool_input_command"] &&
-              isCreateRuleEligibleCategory(queueItem.metadata?.["escalation_reason_category"]) && (
-              <Button
-                intent="secondary"
-                size="md"
-                disabled={isAutoResolved}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRuleSaved(false);
-                  setActiveRuleItemId(queueItem.sessionId);
-                  void generateRule({
-                    source: SuggestionSource.COMMAND_SAMPLE,
-                    commandSample: queueItem.metadata["tool_input_command"] ?? "",
-                    toolNameFilter: queueItem.metadata?.["tool_name"] ?? "",
-                  });
-                }}
-                title="Generate an auto-approval rule from this command"
-                aria-label="Create Rule"
-                data-testid={`create-rule-${queueItem.sessionId}`}
-              >
-                ✦ Create Rule
-              </Button>
-            )}
-          </>
-        )}
-        {/* Skip button: only shown for non-approval items.
-            Approval items already have explicit ✓ Approve / ✗ Deny buttons above. */}
-        {!queueItem.metadata?.["pending_approval_id"] && (
-          <Button
-            intent="ghost"
-            size="md"
-            onClick={(e) => {
-              e.stopPropagation();
-              void skipSession(queueItem.sessionId);
-            }}
-            title="Acknowledge session (remove from queue)"
-            aria-label="Acknowledge session"
-            data-testid={`acknowledge-${queueItem.sessionId}`}
-          >
-            ⏭ Skip
-          </Button>
-        )}
-        {/* Epic 2.4: Create PR trigger — same 3-state machine as SessionActionsOverflow.tsx's
-            (ux.md Surface 1 & 2): State A (enabled, opens CreatePullRequestModal), State B
-            (disabled, no commits ahead), State C (existing PR — link, never reopens the modal). */}
-        {queueItem.reason === AttentionReason.TASK_COMPLETE && (() => {
-          const hasCommitsAhead = queueItem.hasCommitsAhead;
-          const itemPr = reviewItemPr(queueItem, liveSessionByItemId.get(queueItem.sessionId), multiPrUi);
-          const prNumber = itemPr ? (itemPr.number ?? parseGitHubRef(itemPr.url, enterpriseHosts)?.prNumber) : undefined;
-          return (
-            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-              {queueItem.branchDivergedFromBase && (
-                <span className={divergedBadge}>
-                  ⚠ Diverged from main
-                </span>
-              )}
-              {itemPr ? (
-                <a
-                  href={itemPr.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => { e.stopPropagation(); track(reviewQueueEvent("review_queue_pr_link_opened")); }}
-                  aria-label={prNumber ? `PR #${prNumber}: ${queueItem.sessionName}` : `View PR: ${queueItem.sessionName}`}
-                  data-testid="github-pr-link"
-                >
-                  {prNumber ? `✅ View PR #${prNumber}` : "✅ View PR"}
-                </a>
-              ) : (
-                <Button
-                  intent="primary"
-                  size="md"
-                  disabled={!hasCommitsAhead}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    createPrTriggerRef.current = e.currentTarget;
-                    setIsCreatePrOpen(queueItem.sessionId);
-                  }}
-                  title={hasCommitsAhead ? "Create a pull request for this session" : "No commits ahead of main yet"}
-                  aria-label="Create PR"
-                  data-testid={`create-pr-trigger-${queueItem.sessionId}`}
-                >
-                  🔀 Create PR
-                </Button>
-              )}
-            </div>
-          );
-        })()}
-      </div>
+      {renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId)}
     </div>
     );
   };
@@ -1338,9 +1482,14 @@ export function ReviewQueuePanel({
   // Always resolves the render index via `indexById` (position within the flat, whole-queue
   // `items` array) rather than a tier-local loop index, so keyboard-nav "current item"
   // highlighting stays correct regardless of which tier an item landed in.
+  // Each list gets a distinct name (tier, then group) so a screen reader's list menu is not N identical entries.
+  const denseList = (rows: React.ReactNode, label: string, count: number) =>
+    density === "dense" ? <div role="list" aria-label={`${label}, ${count} ${count === 1 ? "item" : "items"}`}>{rows}</div> : <>{rows}</>;
+
   const renderTierItems = (
     tierItems: ReviewItem[],
-    grouped: ReturnType<typeof groupTierItems>
+    grouped: ReturnType<typeof groupTierItems>,
+    tierName: string,
   ) =>
     grouped ? (
       <>
@@ -1349,17 +1498,17 @@ export function ReviewQueuePanel({
             <h4 className={groupHeading}>
               {group.displayName} ({group.items.length})
             </h4>
-            {group.items.map((queueItem) =>
+            {denseList(group.items.map((queueItem) =>
               renderQueueItem(queueItem, indexById.get(queueItem.sessionId) ?? -1)
-            )}
+            ), `${tierName}: ${group.displayName}`, group.items.length)}
           </div>
         ))}
       </>
     ) : (
       <>
-        {tierItems.map((queueItem) =>
+        {denseList(tierItems.map((queueItem) =>
           renderQueueItem(queueItem, indexById.get(queueItem.sessionId) ?? -1)
-        )}
+        ), tierName, tierItems.length)}
       </>
     );
 
@@ -1387,7 +1536,7 @@ export function ReviewQueuePanel({
     : null;
 
   return (
-    <div className={panel} data-testid="review-queue">
+    <div className={dense ? `${panel} ${densePanel}` : panel} data-testid="review-queue">
       {/* Signals the initial fetch has resolved, independent of whether the
           queue ended up empty — tests and other consumers use this to know
           when it's safe to make assertions about queue contents. */}
@@ -1396,6 +1545,20 @@ export function ReviewQueuePanel({
       <div aria-live="polite" aria-atomic="true" className={visuallyHidden}>
         {liveAnnouncement}
       </div>
+      {density === "dense" && <QueueLiveRegion message={roving.announcement} version={roving.announcementVersion} />}
+      {density === "dense" && (
+        <QueueUndoSnackbar notice={skipUndo.notice ?? elsewhere} canUndo={skipUndo.canUndo} onUndo={() => focusRowSoon(skipUndo.undo()[0])}
+          onDismiss={() => { skipUndo.dismiss(); setElsewhere(null); }} />
+      )}
+      {dense ? (
+        <QueueDenseHeader count={needsDecisionItems.length} infoCount={informationalItems.length} oldestSeconds={oldestAgeSeconds} headingRef={panelHeadingRef}
+          filter={{ count: activeFilterCount, open: isFiltersOpen, buttonRef: filterButtonRef, onOpen: () => { track(reviewQueueEvent("review_queue_filters_toggled", { open: String(!isFiltersOpen) })); setIsFiltersOpen((o) => !o); } }}
+          refresh={{ failing: showStalenessIndicator, lastUpdatedAt, newCount: newItemsCount, busy: loading, onRefresh: () => refreshFrom("button"), onShowNew: () => refreshFrom("new_items_banner"),
+            onRetry: () => { track(reviewQueueEvent("review_queue_refresh_retried")); refresh(); } }}
+          autoAdvance={onAutoAdvanceChange ? { value: autoAdvance ?? true, onChange: onAutoAdvanceChange } : undefined}
+          skipAll={skippableItems.length > 0 || isBulkSkipping ? { count: skippableItems.length, busy: isBulkSkipping, onSkipAll: handleSkipAllVisible } : null}
+          onShowShortcuts={denseChrome?.onShowShortcuts} lanes={denseChrome?.lanes} />
+      ) : (<>
       <div className={header}>
         <div className={titleRow}>
           <h2 className={title} ref={panelHeadingRef} tabIndex={-1}>
@@ -1511,7 +1674,9 @@ export function ReviewQueuePanel({
           )}
         </div>
       )}
+      </>)}
 
+      <QueueFilterShell dense={dense} open={isFiltersOpen} activeCount={activeFilterCount} onClear={() => { track(reviewQueueEvent("review_queue_filters_cleared")); clearAllFilters(); }} onClose={() => { track(reviewQueueEvent("review_queue_filters_toggled", { open: "false" })); setIsFiltersOpen(false); }} returnFocusRef={filterButtonRef}>
       {isFiltersOpen && (
         <div id="review-queue-filters" className={filters}>
           <div className={filterGroup}>
@@ -1580,7 +1745,7 @@ export function ReviewQueuePanel({
                     title={isExcluded ? "Excluded — click to clear" : "Click to include, click again to exclude"}
                   >
                     {isExcluded ? "🚫 " : ""}
-                    {getReasonLabel(reason)} ({reasonCount})
+                    {dense && reason === AttentionReason.IDLE_TIMEOUT ? "Idle timeout" : getReasonLabel(reason)} ({reasonCount})
                   </button>
                 );
               })}
@@ -1752,6 +1917,7 @@ export function ReviewQueuePanel({
           </div>
         </div>
       )}
+      </QueueFilterShell>
 
       <div className={itemsClass}>
         {loading && items.length === 0 ? (
@@ -1778,10 +1944,12 @@ export function ReviewQueuePanel({
             </div>
             {informationalItems.length > 0 && (
               <CollapsibleSection
+                key={informationalOpenByDefault ? "open" : "closed"}
                 sectionKey="review-queue-informational"
                 title={`Informational (${informationalItems.length})`}
+                defaultExpanded={informationalOpenByDefault}
               >
-                {renderTierItems(informationalItems, groupedInformationalItems)}
+                {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
               </CollapsibleSection>
             )}
           </>
@@ -1830,25 +1998,33 @@ export function ReviewQueuePanel({
             <div className={groupSection}>
               <h3 className={groupHeading}>Needs a decision</h3>
               {needsDecisionItems.length === 0 ? (
-                <div className={`${emptyClass} ${completionState}`} data-testid="needs-decision-empty">
-                  <p className={completionIcon}>✓</p>
-                  <p>All caught up</p>
-                  <p className={emptySubtext}>Nothing needs your attention right now</p>
-                </div>
+                dense && informationalItems.length > 0 ? (
+                  <p className={denseEmptyNote} data-testid="needs-decision-empty">✓ Nothing needs a decision. Informational items are below.</p>
+                ) : (
+                  <div className={`${emptyClass} ${completionState}`} data-testid="needs-decision-empty">
+                    <p className={completionIcon}>✓</p>
+                    <p>All caught up</p>
+                    <p className={emptySubtext}>Nothing needs your attention right now</p>
+                  </div>
+                )
               ) : (
-                renderTierItems(needsDecisionItems, groupedNeedsDecisionItems)
+                renderTierItems(needsDecisionItems, groupedNeedsDecisionItems, "Needs a decision")
               )}
             </div>
             {informationalItems.length > 0 && (
               <CollapsibleSection
+                key={informationalOpenByDefault ? "open" : "closed"}
                 sectionKey="review-queue-informational"
                 title={`Informational (${informationalItems.length})`}
+                defaultExpanded={informationalOpenByDefault}
               >
-                {renderTierItems(informationalItems, groupedInformationalItems)}
+                {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
               </CollapsibleSection>
             )}
           </>
         )}
+        {dense && <QueueListTray items={items} activeId={roving.activeId ?? items[currentIndex]?.sessionId} gate={writeGate} decisions={decisions} onSkip={skipDenseRow}
+          onDecide={(it, id, v) => runDecision(it.sessionId, id, () => (v === "approve" ? approveRequest(id) : denyRequest(id)))} onOpen={(id) => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(id); }} onMove={focusRowSoon} autoResolvedRule={(id) => autoResolvedRules[id]} />}
       </div>
 
       {/* Epic 2.4: shared Create Pull Request modal — same component + behavior as

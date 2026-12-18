@@ -398,7 +398,7 @@ func (h *spendBudgetAfterCreate) Push(ctx context.Context, loc backend.RepoLocat
 func TestPreflightCreateMoveRef_should_DeleteProbe_When_ProbeBudgetIsSpent(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, "claudesquad/fix")
-	r.g.RemoteTimeout = 2 * time.Second // ample for the pre-push git calls, so the create is reached
+	r.g.RemoteTimeout = 10 * time.Second // the pre-push git calls took over 2s on a loaded CI runner, so the create was never reached; the hook waits out this budget
 	hook := &spendBudgetAfterCreate{Backend: r.g.Backend}
 	r.g.Backend = hook
 

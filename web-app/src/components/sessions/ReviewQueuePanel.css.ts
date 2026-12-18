@@ -697,7 +697,8 @@ export const divergedBadge = style({
   fontSize: vars.fontSize.xs,
   padding: `2px 6px`,
   background: vars.color.warningBg,
-  color: vars.color.warning,
+  color: vars.color.warningText, // warning on warningBg is 1.9:1 in the light theme; this pair is the AA one
   borderRadius: vars.radii.sm,
   whiteSpace: "nowrap",
+  pointerEvents: "none", // a label, not a control: a tap on it belongs to the row beneath
 });

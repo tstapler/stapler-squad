@@ -21,7 +21,10 @@ alias(
 
 go_test(
     name = "queue_test",
-    srcs = ["queue_bench_test.go"],
+    srcs = [
+        "queue_bench_test.go",
+        "queue_last_message_test.go",
+    ],
     deps = [":queue"],
 )
 

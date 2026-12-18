@@ -291,6 +291,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: make vet-tags
 
+      # Rollback guard for the go-git fork pin: the pack-move packages must still build and pass
+      # on stock go-git (-tags ssqstock, fork replace dropped via a temp -modfile).
+      - name: Build and test against stock go-git (-tags ssqstock)
+        if: ${{ !cancelled() }}
+        run: make test-ssqstock
+
       - name: Check formatting (PR-changed files only)
         if: ${{ !cancelled() }}
         run: |

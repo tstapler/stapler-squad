@@ -14,6 +14,8 @@ import (
 
 // DefaultMaxPackBytes caps a peer-carried pack in both directions. It sits below the move bundle's
 // 256 MiB compressed-total cap because a pack is already compressed and the bundle adds framing.
+// Building a negotiated pack spools it once in a private temp dir before copying it out, so a move
+// at this cap briefly needs about twice that in free disk (git.BuildMovePackNegotiated).
 const DefaultMaxPackBytes int64 = 200 << 20
 
 // MaxAdvertisedHaves bounds how many target tips the prepare reply advertises.
@@ -39,9 +41,10 @@ func (g *Git) Haves(ctx context.Context, dir string) ([]backend.CommitSHA, error
 }
 
 // BuildPack writes the objects of tip that the advertised haves lack to w. With no usable have it
-// writes the tip's full history.
+// writes the tip's full history. The haves go through a real upload-pack exchange; when that fails
+// the pack is built directly (git.BuildMovePackNegotiated).
 func (g *Git) BuildPack(ctx context.Context, dir string, tip backend.CommitSHA, haves []backend.CommitSHA, w io.Writer) (git.MovePackResult, error) {
-	res, err := git.BuildMovePack(ctx, dir, tip, haves, w, g.maxPackBytes())
+	res, err := git.BuildMovePackNegotiated(ctx, dir, tip, haves, w, g.maxPackBytes())
 	if err != nil {
 		return res, fmt.Errorf("movegit: build pack: %w", err)
 	}

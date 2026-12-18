@@ -94,7 +94,7 @@ async function archiveBacklogItemViaApi(request: APIRequestContext, id: string) 
   await request
     .post(`${BASE_URL}/api/session.v1.BacklogService/ArchiveBacklogItem`, {
       headers: { "Content-Type": "application/json" },
-      data: { id },
+      data: { itemId: id },
     })
     .catch(() => {
       // Best-effort cleanup — do not fail the test on cleanup errors.
