@@ -1027,14 +1027,7 @@ func (h *ConnectRPCWebSocketHandler) serveTimedTerminalStream(conn streamConn, m
 	err := h.streamTerminal(stream)
 	streamDone()
 	if err != nil {
-		recordTerminalClose(closeCauseError)
-		if errors.Is(err, errSessionGone) {
-			log.Debug("StreamTerminal ended: session gone", "err", err) // already logged, throttled, at the capture site
-		} else if errors.Is(err, errMuxSocketClosed) {
-			log.Debug("StreamTerminal ended: mux socket closed", "err", err) // the socket logs once: "terminal mux socket closed"
-		} else {
-			log.Error("StreamTerminal error", "err", err)
-		}
+		recordStreamTerminalError(err)
 		sendEndStreamError(stream, err)
 		return
 	}
@@ -1044,6 +1037,23 @@ func (h *ConnectRPCWebSocketHandler) serveTimedTerminalStream(conn streamConn, m
 		recordTerminalClose(closeCauseClean)
 	}
 	sendEndStreamSuccess(stream)
+}
+
+// recordStreamTerminalError records and logs a failed StreamTerminal call at the level its cause deserves.
+func recordStreamTerminalError(err error) {
+	switch {
+	case errors.Is(err, errPrewarmSkipped):
+		recordTerminalClose(closeCauseClean) // a refused prewarm is an answer, not a failure
+		log.Debug("StreamTerminal prewarm skipped")
+		return
+	case errors.Is(err, errSessionGone):
+		log.Debug("StreamTerminal ended: session gone", "err", err) // already logged, throttled, at the capture site
+	case errors.Is(err, errMuxSocketClosed):
+		log.Debug("StreamTerminal ended: mux socket closed", "err", err) // the socket logs once: "terminal mux socket closed"
+	default:
+		log.Error("StreamTerminal error", "err", err)
+	}
+	recordTerminalClose(closeCauseError)
 }
 
 // negotiateConnectStream performs the ConnectRPC-over-WebSocket handshake:
@@ -1208,7 +1218,7 @@ func (h *ConnectRPCWebSocketHandler) streamTerminal(stream *connectWebSocketStre
 	// any session state. Shell, external and non-hub streams ignore the flag.
 	if req := terminalData.GetCurrentPaneRequest(); req.GetPrewarm() && shellID == "" && !isExternal {
 		stream.creation.End(false) // creation timing covers real attaches only
-		return h.prewarmTerminal(instance, req)
+		return h.servePrewarm(stream, instance, req)
 	}
 
 	releaseView, err := instance.AcquireTerminalView()
@@ -2481,6 +2491,7 @@ func (h *ConnectRPCWebSocketHandler) streamViaHub(stream *connectWebSocketStream
 	tmuxSessionName := streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix)
 
 	log.Info("[streamViaHub] starting", "session", sessionID, "tmux", tmuxSessionName, "backend", snap.Backend)
+	cancelPrewarm(tmuxSessionName) // a prewarm must never hold up this attach
 
 	instance.MarkViewed()
 	stream.latency.setBackend(snap.Backend)
@@ -4276,7 +4287,7 @@ func sendEndStreamSuccess(stream *connectWebSocketStream) {
 // sendEndStreamError as a pure function so this selection is unit-testable
 // without a real WebSocket stream.
 func endStreamErrorCode(err error) string {
-	if errors.Is(err, tmux.ErrWorkDirMissing) {
+	if errors.Is(err, tmux.ErrWorkDirMissing) || errors.Is(err, errPrewarmSkipped) {
 		return connect.CodeFailedPrecondition.String()
 	}
 	if errors.Is(err, errSessionGone) {

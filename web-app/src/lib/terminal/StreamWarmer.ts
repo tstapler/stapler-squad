@@ -11,9 +11,17 @@ export interface WarmSize {
   rows: number;
 }
 
-export type WarmOutcome = "warmed" | "cancelled" | "failed" | "skipped_hidden" | "skipped_recent";
+export type WarmOutcome = "warmed" | "cancelled" | "failed" | "skipped_hidden" | "skipped_recent" | "skipped_server";
 
-/** Resolves when the server has finished the prewarm; rejects on error; must reject (not hang) when `signal` aborts. */
+/** The server answered but did not warm (flag off, session not live, hub busy): nothing is warm, so nothing is remembered. */
+export class PrewarmSkippedError extends Error {
+  constructor() {
+    super("prewarm skipped by server");
+    this.name = "PrewarmSkippedError";
+  }
+}
+
+/** Resolves only when the hub holds the size; rejects with PrewarmSkippedError when the server declined, else on error; must reject (not hang) when `signal` aborts. */
 export type OpenWarmStream = (sessionId: string, size: WarmSize, signal: AbortSignal) => Promise<void>;
 
 export interface StreamWarmerOptions {
@@ -38,7 +46,7 @@ export class StreamWarmer {
   private wanted: { ids: string[]; size: WarmSize } | null = null;
   private inFlight: { id: string; abort: AbortController } | null = null;
   private pumping = false;
-  readonly counters: Record<WarmOutcome, number> = { warmed: 0, cancelled: 0, failed: 0, skipped_hidden: 0, skipped_recent: 0 };
+  readonly counters: Record<WarmOutcome, number> = { warmed: 0, cancelled: 0, failed: 0, skipped_hidden: 0, skipped_recent: 0, skipped_server: 0 };
 
   constructor(private readonly opts: StreamWarmerOptions) {
     this.now = opts.now ?? (() => Date.now());
@@ -114,9 +122,10 @@ export class StreamWarmer {
       await this.opts.open(id, size, abort.signal);
       this.warmedAt.set(this.key(id, size), this.now());
       this.record(id, "warmed");
-    } catch {
-      // Either the wanted set moved on (aborted) or the probe failed; neither is user-visible.
-      this.record(id, abort.signal.aborted && !timedOut ? "cancelled" : "failed");
+    } catch (err) {
+      // Either the wanted set moved on (aborted), the server declined, or the probe failed; none is user-visible.
+      const aborted = abort.signal.aborted && !timedOut;
+      this.record(id, aborted ? "cancelled" : err instanceof PrewarmSkippedError ? "skipped_server" : "failed");
       // A failed or cancelled item is dropped from this round so the loop cannot spin on it.
       if (this.wanted && this.wanted === wantedAtStart) this.wanted = { ...this.wanted, ids: this.wanted.ids.filter((x) => x !== id) };
     } finally {

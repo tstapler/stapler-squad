@@ -1,4 +1,4 @@
-import { StreamWarmer, type OpenWarmStream, type WarmOutcome } from "./StreamWarmer";
+import { PrewarmSkippedError, StreamWarmer, type OpenWarmStream, type WarmOutcome } from "./StreamWarmer";
 
 const SIZE = { cols: 120, rows: 40 };
 const VISIBLE = { hidden: false, saveData: false };
@@ -141,5 +141,55 @@ describe("StreamWarmer", () => {
     await flush();
     expect(pending[0].signal.aborted).toBe(true);
     expect(warmer.counters.cancelled).toBe(1);
+  });
+
+  it("warmer_should_ReportSkippedServerAndNotRemember_When_TheServerDeclines", async () => {
+    const { open, pending } = controlledOpen();
+    const { warmer, outcomes } = makeWarmer(open);
+    warmer.setTargets(["n1", "n2"], SIZE);
+    await flush();
+    pending[0].reject(new PrewarmSkippedError());
+    await flush();
+    expect(outcomes[0]).toEqual(["n1", "skipped_server"]);
+    expect(warmer.counters.warmed).toBe(0);
+    pending[1].resolve();
+    await flush();
+    warmer.setTargets(["n1"], SIZE);
+    await flush();
+    expect(pending.map((p) => p.id)).toEqual(["n1", "n2", "n1"]);
+  });
+
+  it("warmer_should_CountWarmedAndRemember_When_TheServerConfirms", async () => {
+    const { open, pending } = controlledOpen();
+    const { warmer, outcomes } = makeWarmer(open);
+    warmer.setTargets(["n1"], SIZE);
+    await flush();
+    pending[0].resolve();
+    await flush();
+    expect(outcomes).toEqual([["n1", "warmed"]]);
+    warmer.setTargets(["n1"], SIZE);
+    await flush();
+    expect(pending).toHaveLength(1);
+  });
+
+  it("warmer_should_DoNothing_When_TargetsAreEmpty", async () => {
+    const { open, pending } = controlledOpen();
+    const { warmer, outcomes } = makeWarmer(open);
+    warmer.setTargets([], SIZE);
+    await flush();
+    expect(pending).toHaveLength(0);
+    expect(outcomes).toEqual([]);
+  });
+
+  it("warmer_should_IgnoreALateAbortRejection_When_TheWarmAlreadySettled", async () => {
+    const { open, pending } = controlledOpen();
+    const { warmer, outcomes } = makeWarmer(open);
+    warmer.setTargets(["n1"], SIZE);
+    await flush();
+    pending[0].resolve();
+    await flush();
+    warmer.cancelAll();
+    await flush();
+    expect(outcomes).toEqual([["n1", "warmed"]]);
   });
 });

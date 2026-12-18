@@ -1,11 +1,11 @@
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { create } from "@bufbuild/protobuf";
 import { SessionService } from "@/gen/session/v1/session_pb";
 import { CurrentPaneRequestSchema, TerminalDataSchema } from "@/gen/session/v1/events_pb";
 import { createWebsocketBasedTransport } from "@/lib/transport/websocket-transport";
 import { createAuthInterceptor, getApiBaseUrl } from "@/lib/config";
 import { MessageQueue } from "./MessageQueue";
-import type { OpenWarmStream } from "./StreamWarmer";
+import { PrewarmSkippedError, type OpenWarmStream } from "./StreamWarmer";
 
 let client: ReturnType<typeof createClient<typeof SessionService>> | null = null;
 
@@ -26,8 +26,12 @@ export const openPrewarmStream: OpenWarmStream = async (sessionId, size, signal)
     },
   }));
   try {
-    // The server sends no output for a prewarm, so iteration ends when the stream does.
+    // A clean end means the server holds the size; it sends no output.
     for await (const _ of client.streamTerminal(queue, { signal })) void _;
+  } catch (err) {
+    // The server ends a prewarm it did not perform with FailedPrecondition; success is a clean end.
+    if (ConnectError.from(err).code === Code.FailedPrecondition) throw new PrewarmSkippedError();
+    throw err;
   } finally {
     queue.close();
   }

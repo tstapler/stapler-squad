@@ -2,10 +2,14 @@ package wsconn
 
 import (
 	"context"
+	"errors"
 	"os"
+	"sync"
 	"time"
 
+	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/streamhubrollout"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/streamhub"
@@ -23,59 +27,127 @@ type discardTransport struct{}
 func (discardTransport) Send([]byte) error { return nil }
 func (discardTransport) Close() error      { return nil }
 
+// errPrewarmSkipped ends a prewarm stream with an error so the client does not count it as warmed.
+var errPrewarmSkipped = errors.New("prewarm skipped")
+
+// prewarmEnabled reads review_queue_prefetch server-side: the prewarm path is reachable by any client,
+// so the flag cannot be a web-only switch. A handler without a registry fails closed.
+func (h *ConnectRPCWebSocketHandler) prewarmEnabled() bool {
+	return h.flags != nil && h.flags.Enabled(config.LoadConfig(), featureflags.ReviewQueuePrefetchFlagName)
+}
+
 // prewarmTerminal pays a live session's first-attach resize (the hub's resize and quiet-period wait,
 // ~200 ms) before anyone is looking at it, so the operator's real attach finds the size negotiated.
-// It never restores, starts or resumes a session, stamps no last-viewed time and sends no output: a
-// session that is not already live on the hub path is skipped silently. The hub keeps its negotiated
-// size after the last subscriber leaves, so a later attach at the same size skips the resize entirely.
-func (h *ConnectRPCWebSocketHandler) prewarmTerminal(inst *instance.Instance, req *sessionv1.CurrentPaneRequest) error {
+// It never restores, starts or resumes a session, stamps no last-viewed time and sends no output.
+// It returns nil only when the hub holds the requested size afterwards; every other outcome is
+// errPrewarmSkipped. ctx ends the work early (client gone); a real attach to the session cancels it too.
+func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *instance.Instance, req *sessionv1.CurrentPaneRequest) error {
+	if !h.prewarmEnabled() {
+		return errPrewarmSkipped
+	}
 	cols, rows, ok := handshakeSize(req)
 	if !ok {
-		return nil
+		return errPrewarmSkipped
 	}
 	size, err := streamhub.NewTerminalSize(cols, rows)
 	if err != nil {
-		return nil
+		return errPrewarmSkipped
 	}
 	snap := inst.Snapshot()
 	if !alreadyLive(inst) || !hubPathFor(inst) {
-		return nil
+		return errPrewarmSkipped
 	}
 	// A read-only attach casts no resize vote, so there is nothing to warm.
 	if writer, _ := h.writerDecision(inst); writer == nil {
-		return nil
+		return errPrewarmSkipped
 	}
 	select {
 	case prewarmSlots <- struct{}{}:
 		defer func() { <-prewarmSlots }()
 	default:
-		return nil // already warming the most we allow; the client retries on its next pass
+		return errPrewarmSkipped // already warming the most we allow; the client retries on its next pass
 	}
+	tmuxName := streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix)
+	ctx, cancel := context.WithTimeout(ctx, prewarmTimeout)
+	defer cancel()
+	if !registerPrewarm(tmuxName, cancel) {
+		return errPrewarmSkipped
+	}
+	defer unregisterPrewarm(tmuxName)
+
 	if err := inst.Terminal().StartControlMode(); err != nil {
-		return nil
+		return errPrewarmSkipped
 	}
 	defer func() { _ = inst.Terminal().StopControlMode() }()
 
-	tmuxName := streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix)
 	hub, err := HubRegistry.GetOrCreate(tmuxName, streamhub.TapName(snap.Title), newInstanceHubController(inst))
 	if err != nil {
-		return nil // ownership resolved to the legacy path: nothing to warm
+		return errPrewarmSkipped // ownership resolved to the legacy path: nothing to warm
 	}
-	if hubNeedsNoWarm(hub, size) {
+	if hub.SubscriberCount() > 0 {
+		return errPrewarmSkipped // a live viewer's pane must not be shrunk by a throwaway vote
+	}
+	if hub.NegotiatedSize() == size {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), prewarmTimeout)
-	defer cancel()
 	start := time.Now()
 	sizeHubAhead(ctx, hub, size)
+	if ctx.Err() != nil {
+		// A cut-short resize leaves the size recorded but the pane maybe not at it; make the next attach redo it.
+		hub.ForgetNegotiatedSizeIfIdle()
+		return errPrewarmSkipped
+	}
 	log.Info("[prewarm] hub sized ahead of attach", "session", snap.Title, "cols", cols, "rows", rows, "took_ms", time.Since(start).Milliseconds())
 	return nil
 }
 
-// hubNeedsNoWarm: a live viewer's pane must not be shrunk by a throwaway vote (detach does not
-// renegotiate), and an already-negotiated size has nothing left to pay.
-func hubNeedsNoWarm(hub *streamhub.StreamHub, size streamhub.TerminalSize) bool {
-	return hub.SubscriberCount() > 0 || hub.NegotiatedSize() == size
+// inflightPrewarms maps a hub's tmux name to the cancel of its running prewarm: one per session, and a
+// real attach cancels it so a prewarm never delays the attach it exists to speed up.
+var inflightPrewarms sync.Map
+
+func registerPrewarm(tmuxName string, cancel context.CancelFunc) bool {
+	_, loaded := inflightPrewarms.LoadOrStore(tmuxName, cancel)
+	return !loaded
+}
+
+func unregisterPrewarm(tmuxName string) { inflightPrewarms.Delete(tmuxName) }
+
+// cancelPrewarm stops the session's prewarm, if one is running; a real attach calls it before it attaches.
+func cancelPrewarm(tmuxName string) {
+	if cancel, ok := inflightPrewarms.Load(tmuxName); ok {
+		cancel.(context.CancelFunc)()
+	}
+}
+
+// watchClientGone returns a context that ends when the stream's client disconnects, and a stop func that
+// releases the watcher. The prewarm client sends one message and then only listens, so a read error is a disconnect.
+func watchClientGone(stream *connectWebSocketStream) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			if _, _, err := stream.conn.ReadMessage(); err != nil {
+				cancel()
+				return
+			}
+		}
+	}()
+	return ctx, func() {
+		_ = stream.conn.SetReadDeadline(time.Now()) // unblocks the reader
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
+		cancel()
+	}
+}
+
+// servePrewarm runs a prewarm stream; the stream sends no output.
+func (h *ConnectRPCWebSocketHandler) servePrewarm(stream *connectWebSocketStream, inst *instance.Instance, req *sessionv1.CurrentPaneRequest) error {
+	ctx, stop := watchClientGone(stream)
+	defer stop()
+	return h.prewarmTerminal(ctx, inst, req)
 }
 
 // prewarmSlots bounds concurrent prewarms process-wide; they bypass the attach limiter.

@@ -9,6 +9,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/streamhubrollout"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/procbackend"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 )
@@ -84,7 +89,7 @@ func TestPrewarmTerminal_should_NotStampLastViewedOrCreateAHub_When_BackendIsDea
 	cols, rows := int32(100), int32(30)
 	req.TargetCols, req.TargetRows = &cols, &rows
 
-	require.NoError(t, newFirstPaintHandler().prewarmTerminal(inst, req))
+	require.ErrorIs(t, newFirstPaintHandler().prewarmTerminal(context.Background(), inst, req), errPrewarmSkipped)
 
 	_, hubExists := HubRegistry.hubs.Load("first-paint")
 	assert.False(t, hubExists, "a dead session must not get a hub")
@@ -94,23 +99,133 @@ func TestPrewarmTerminal_should_NotStampLastViewedOrCreateAHub_When_BackendIsDea
 func TestPrewarmTerminal_should_IgnoreAHandshakeWithoutDimensions(t *testing.T) {
 	t.Parallel()
 	inst := firstPaintInstance(t, &paneFake{})
-	require.NoError(t, newFirstPaintHandler().prewarmTerminal(inst, &sessionv1.CurrentPaneRequest{Prewarm: true}))
+	require.ErrorIs(t, newFirstPaintHandler().prewarmTerminal(context.Background(), inst, &sessionv1.CurrentPaneRequest{Prewarm: true}), errPrewarmSkipped)
 	_, hubExists := HubRegistry.hubs.Load("first-paint")
 	assert.False(t, hubExists)
 }
 
-func TestHubNeedsNoWarm_should_SkipAViewedHubOrAnAlreadySizedOne(t *testing.T) {
+// prewarmPane is a live pane whose control mode and resizes are inert, so a prewarm runs end to end.
+type prewarmPane struct{ paneFake }
+
+func (*prewarmPane) GetSessionIdentifier() string                         { return "" }
+func (*prewarmPane) StartControlMode() error                              { return nil }
+func (*prewarmPane) StopControlMode() error                               { return nil }
+func (*prewarmPane) SetWindowSizeContext(context.Context, int, int) error { return nil }
+func (*prewarmPane) SetWindowSize(int, int) error                         { return nil }
+func (*prewarmPane) SubscribeToControlModeUpdates() (string, chan []byte) {
+	ch := make(chan []byte)
+	return "prewarm", ch
+}
+func (*prewarmPane) UnsubscribeFromControlModeUpdates(string) {}
+
+// prewarmFixture is a live hub-path session with the prefetch flag on.
+func prewarmFixture(t *testing.T, title string) (*ConnectRPCWebSocketHandler, *instance.Instance, *sessionv1.CurrentPaneRequest, string) {
+	t.Helper()
+	bkfFlagWriter(t)(featureflags.ReviewQueuePrefetchFlagName, true)
+	inst := instance.NewManagedStartedInstanceForTest(t, title, procbackend.NewTymuxBackend(&prewarmPane{}))
+	h := newFirstPaintHandler()
+	h.flags = defaultFlags()
+	cols, rows := int32(120), int32(40)
+	req := &sessionv1.CurrentPaneRequest{Prewarm: true, TargetCols: &cols, TargetRows: &rows}
+	snap := inst.Snapshot()
+	return h, inst, req, streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix)
+}
+
+func TestPrewarmTerminal_should_RefuseAndCreateNoHub_When_TheFlagIsOff(t *testing.T) {
+	bkfFlagWriter(t)(featureflags.ReviewQueuePrefetchFlagName, false)
+	inst := instance.NewStartedInstanceForTest(t, "prewarm-flag-off", procbackend.NewTymuxBackend(&prewarmPane{}))
+	h := newFirstPaintHandler()
+	h.flags = defaultFlags()
+	cols, rows := int32(120), int32(40)
+
+	err := h.prewarmTerminal(context.Background(), inst, &sessionv1.CurrentPaneRequest{Prewarm: true, TargetCols: &cols, TargetRows: &rows})
+
+	require.ErrorIs(t, err, errPrewarmSkipped)
+	snap := inst.Snapshot()
+	_, hubExists := HubRegistry.hubs.Load(streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix))
+	assert.False(t, hubExists)
+}
+
+func TestPrewarmTerminal_should_SizeTheHubWithoutStamping_And_SkipWhenAlreadySized(t *testing.T) {
+	h, inst, req, key := prewarmFixture(t, "prewarm-happy")
+	before := inst.Snapshot().LastViewed
+
+	require.NoError(t, h.prewarmTerminal(context.Background(), inst, req))
+
+	hub, ok := HubRegistry.hubs.Load(key)
+	require.True(t, ok)
+	got := hub
+	assert.Equal(t, mustHubSize(t, 120, 40), got.NegotiatedSize())
+	assert.Zero(t, got.SubscriberCount())
+	assert.Equal(t, before, inst.Snapshot().LastViewed)
+	require.NoError(t, h.prewarmTerminal(context.Background(), inst, req), "an already-sized hub is warm")
+}
+
+func TestPrewarmTerminal_should_NotRecordTheSize_When_ItsContextIsCancelled(t *testing.T) {
+	h, inst, req, key := prewarmFixture(t, "prewarm-cancelled")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.ErrorIs(t, h.prewarmTerminal(ctx, inst, req), errPrewarmSkipped)
+
+	hub, ok := HubRegistry.hubs.Load(key)
+	require.True(t, ok)
+	assert.Zero(t, hub.NegotiatedSize(), "a cut-short resize must be redone by the next attach")
+}
+
+func TestPrewarmTerminal_should_Skip_When_ASessionPrewarmIsAlreadyRunning(t *testing.T) {
+	h, inst, req, key := prewarmFixture(t, "prewarm-dup")
+	require.True(t, registerPrewarm(key, func() {}))
+	t.Cleanup(func() { unregisterPrewarm(key) })
+
+	require.ErrorIs(t, h.prewarmTerminal(context.Background(), inst, req), errPrewarmSkipped)
+}
+
+func TestCancelPrewarm_should_CancelTheRunningPrewarm_And_BeNoOpWithout(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cancelPrewarm("no-such-session")
+	require.True(t, registerPrewarm("cancel-me", cancel))
+	defer unregisterPrewarm("cancel-me")
+
+	cancelPrewarm("cancel-me")
+
+	assert.Error(t, ctx.Err())
+}
+
+func TestForgetNegotiatedSizeIfIdle_should_ClearOnlyAnIdleHub(t *testing.T) {
 	t.Parallel()
 	size := mustHubSize(t, 120, 40)
-	fresh := newPrewarmHub(t, &resizeCountingController{})
-	assert.False(t, hubNeedsNoWarm(fresh, size), "a never-sized, unviewed hub is the warm target")
-
-	sized := newPrewarmHub(t, &resizeCountingController{})
-	sizeHubAhead(context.Background(), sized, size)
-	assert.True(t, hubNeedsNoWarm(sized, size), "same size already negotiated")
-	assert.False(t, hubNeedsNoWarm(sized, mustHubSize(t, 80, 24)))
+	idle := newPrewarmHub(t, &resizeCountingController{})
+	sizeHubAhead(context.Background(), idle, size)
+	idle.ForgetNegotiatedSizeIfIdle()
+	assert.Zero(t, idle.NegotiatedSize())
 
 	viewed := newPrewarmHub(t, &resizeCountingController{})
+	sizeHubAhead(context.Background(), viewed, size)
 	viewed.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{CanResize: true, ManualFirstPaint: true})
-	assert.True(t, hubNeedsNoWarm(viewed, size), "a live viewer must not be shrunk")
+	viewed.ForgetNegotiatedSizeIfIdle()
+	assert.Equal(t, size, viewed.NegotiatedSize())
+}
+
+func TestWatchClientGone_should_CancelOnDisconnect_And_StopWithoutHanging(t *testing.T) {
+	t.Parallel()
+	stream, conn, cleanup := createTestWebSocketPair(t)
+	defer cleanup()
+	ctx, stop := watchClientGone(stream)
+	require.NoError(t, ctx.Err())
+	require.NoError(t, conn.Close())
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("client disconnect did not cancel the prewarm context")
+	}
+	stop()
+
+	stream2, _, cleanup2 := createTestWebSocketPair(t)
+	defer cleanup2()
+	ctx2, stop2 := watchClientGone(stream2)
+	stop2()
+	assert.Error(t, ctx2.Err(), "stop releases the watcher")
 }

@@ -6,12 +6,13 @@
 
 - Once the open item's terminal has painted, it warms the next two items and the previous one (the next one only when `terminal_ws_pool` is off). With no item open it warms the head of the queue and fetches the detail-view code at idle.
 - A warm is a short stream (`CurrentPaneRequest.prewarm`) that makes the server resize the neighbour's pane for your current terminal size and wait out the redraw. Your later attach finds the size already set and skips that wait (about 200 ms).
+- The server checks `review_queue_prefetch` itself: with it off, a prewarm stream is refused at once, whatever the client sends. Only one warm per session runs at a time, at most two run server-wide, and a real attach to a session cancels its running warm so it never waits on one.
 - A warm sends no output and changes no review state: it does not stamp last-viewed, and it never restores, starts or resumes a session. Read-only, hibernated, stopped and external sessions are skipped.
 - It is skipped in a hidden tab and under `saveData`. Any selection change cancels in-flight warms.
 
 ## Turn it on
 
-Settings, Features, `review_queue_prefetch`. It applies on the next page load. `terminal_ws_pool` on is recommended (cap 2 instead of 1).
+Settings, Features, `review_queue_prefetch`. The client reads it on the next page load; the server reads it on every prewarm. It does not need `review_queue_snapshot_first`, which is now a no-op. `terminal_ws_pool` on is recommended (cap 2 instead of 1).
 
 ## Check it
 
