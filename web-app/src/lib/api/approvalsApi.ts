@@ -1,5 +1,5 @@
 import { connectApi } from "./connectApi";
-import { createClient } from "@connectrpc/connect";
+import { ConnectError, createClient } from "@connectrpc/connect";
 import { SessionService } from "@/gen/session/v1/session_pb";
 import { create } from "@bufbuild/protobuf";
 import {
@@ -52,8 +52,9 @@ export const approvalsApi = connectApi.injectEndpoints({
           await client.resolveApproval(req);
           return { data: undefined };
         } catch (err) {
-          const msg = err instanceof Error ? err.message : "Failed to resolve approval";
-          return { error: { status: -1, error: msg } };
+          // Keep the Connect code: "not found" must read as "already handled", not as a send failure.
+          const ce = ConnectError.from(err);
+          return { error: { status: -1, error: ce.rawMessage || "Failed to resolve approval", code: ce.code } };
         }
       },
       invalidatesTags: ["Approvals"],

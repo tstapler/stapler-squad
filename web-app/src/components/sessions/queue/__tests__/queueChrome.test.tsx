@@ -8,8 +8,15 @@ import { QueueFilterSheet } from "../QueueFilterSheet";
 import { QueueModeFrame } from "../QueueModeFrame";
 import { QueueStrip } from "../QueueStrip";
 import { selectQueueStatus } from "../useQueueStatusSlot";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { isAlreadyHandled } from "../queueFeedback";
 
 describe("selectQueueStatus", () => {
+  it("says how old the data is while offline (UX-16)", () => {
+    expect(selectQueueStatus({ online: false, staleSeconds: 35, newCount: 0 })?.text).toBe("Offline: actions need a connection. Showing data from under a minute ago");
+    expect(selectQueueStatus({ online: false, staleSeconds: null, newCount: 0 })?.text).toBe("Offline: actions need a connection");
+  });
+
   it("prioritizes offline over stale over new", () => {
     expect(selectQueueStatus({ online: false, staleSeconds: 90, newCount: 3 })?.kind).toBe("offline");
     expect(selectQueueStatus({ online: true, staleSeconds: 90, newCount: 3 })).toMatchObject({ kind: "stale", text: "Showing data from 1m ago" });
@@ -105,5 +112,14 @@ describe("QueueModeFrame", () => {
   it("wraps children in one frame element at dense density", () => {
     render(<QueueModeFrame density="dense"><p data-testid="child" /></QueueModeFrame>);
     expect(screen.getByTestId("queue-mode-frame")).toContainElement(screen.getByTestId("child"));
+  });
+});
+
+describe("isAlreadyHandled", () => {
+  it("treats not-found and auto-resolved as handled but a CI block as a failure", () => {
+    expect(isAlreadyHandled(new ConnectError("approval not found", Code.NotFound))).toBe(true);
+    expect(isAlreadyHandled(new ConnectError("already auto-resolved by rule", Code.FailedPrecondition))).toBe(true);
+    expect(isAlreadyHandled(new ConnectError("Approval blocked: CI is failing on this branch", Code.FailedPrecondition))).toBe(false);
+    expect(isAlreadyHandled(new ConnectError("boom", Code.Unavailable))).toBe(false);
   });
 });
