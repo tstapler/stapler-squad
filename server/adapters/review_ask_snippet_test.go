@@ -88,3 +88,10 @@ func TestAskSnippet_should_StripControlAndBidiRunesAndFixInvalidUTF8(t *testing.
 	got := askSnippet(&queuepkg.ReviewItem{Reason: queuepkg.ReasonApprovalPending}, map[string]string{"tool_input_command": cmd})
 	assert.Equal(t, "ls [31mrm -rf \uFFFD", got)
 }
+
+func TestAskSnippet_should_RedactSecretSplitByControlRune(t *testing.T) {
+	t.Parallel()
+	token := "ghp_" + strings.Repeat("a1B2", 3) + "\u200b" + strings.Repeat("c3D4", 3)
+	got := askSnippet(&queuepkg.ReviewItem{Reason: queuepkg.ReasonApprovalPending}, map[string]string{"tool_input_command": "echo " + token})
+	assert.NotContains(t, got, "ghp_")
+}

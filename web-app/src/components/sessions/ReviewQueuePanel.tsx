@@ -1204,7 +1204,7 @@ export function ReviewQueuePanel({
 
     if (density === "dense") {
       return (
-        <ReviewQueueRow key={queueItem.sessionId} item={queueItem} current={index === currentIndex}
+        <ReviewQueueRow key={queueItem.sessionId} item={queueItem} current={roving.activeId !== null ? roving.activeId === queueItem.sessionId : index === currentIndex}
           onOpen={() => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(queueItem.sessionId); }}
           roving={roving.getRowProps(queueItem.sessionId)} autoResolvedRule={autoResolvedRuleName}
           focusedIdRef={focusedSessionIdRef}

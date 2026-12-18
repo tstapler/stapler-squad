@@ -79,6 +79,14 @@ describe("ReviewQueuePanel density seam", () => {
     expect(mockApprove).toHaveBeenCalledWith("appr-sess-9");
   });
 
+  it("dense moves the actions to the focused row", () => {
+    render(<ReviewQueuePanel density="dense" />);
+    expect(screen.getByTestId("approve-sess-9")).toBeInTheDocument();
+    fireEvent.focus(screen.getByTestId("review-item-sess-2"));
+    expect(screen.queryByTestId("approve-sess-9")).toBeNull();
+    expect(screen.getByTestId("acknowledge-sess-2")).toBeInTheDocument();
+  });
+
   it("dense opens a session when its row is clicked", () => {
     const onSessionClick = jest.fn();
     render(<ReviewQueuePanel density="dense" onSessionClick={onSessionClick} />);

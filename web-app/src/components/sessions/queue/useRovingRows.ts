@@ -106,5 +106,5 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
     "aria-keyshortcuts": "ArrowDown ArrowUp Home End j k",
   });
 
-  return { getRowProps, announcement };
+  return { getRowProps, announcement, activeId };
 }

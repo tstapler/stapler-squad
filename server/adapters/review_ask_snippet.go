@@ -23,7 +23,10 @@ func askSnippet(item *queue.ReviewItem, metadata map[string]string) string {
 	case queue.ReasonStale:
 		raw = item.Context
 	}
-	return truncateRunes(oneLine(secretscan.RedactForModel(raw)), askSnippetMaxRunes)
+	// Redact on both sides of sanitizing: a secret hidden by an inserted control rune only becomes
+	// contiguous once oneLine strips it.
+	clean := secretscan.RedactForModel(oneLine(secretscan.RedactForModel(raw)))
+	return truncateRunes(clean, askSnippetMaxRunes)
 }
 
 func firstNonEmpty(vals ...string) string {
