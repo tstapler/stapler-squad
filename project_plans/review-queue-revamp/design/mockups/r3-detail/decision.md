@@ -79,7 +79,7 @@ Stale rule (proposed, UX gap assigned to R3): stale after 60 s without an update
 Step navigation: [ ] `replace` (recommended)  [ ] `push`
 Prev/Next on phone: [ ] stepper (recommended)  [ ] flank  [ ] header
 
-Owner pick: PENDING
+Owner pick: PROVISIONAL, the recommendation below (DefaultTab: summary/ask panel on phone and desktop modal for approval, question, plan and owner-action items; terminal for stuck/error/idle/complete/uncommitted on phone until AskSnippet (Story 4.2) ships; split (D3) in the wide desktop pane; step navigation uses history replace with one push when opening detail from the list; "Resolved elsewhere" offers Show, not Undo). Recorded 2026-12-17 by stop rule under the owner's /goal "ship it, merge all PRs". Marked "provisional, default by stop rule"; the owner can override at any time and the layout stays behind `review_queue_dense_layout` (default off).
 
 Changes demanded for R4: PENDING
 
