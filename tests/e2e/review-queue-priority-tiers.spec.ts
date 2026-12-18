@@ -157,12 +157,11 @@ test.describe("review-queue-priority-tiers", () => {
     ]);
 
     await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
-    // Filtered by path, not title -- see idle-session-chip.spec.ts's identical
-    // note on why SessionRow.tsx's displayName may not render the title as a
-    // visible text node (its branch-column-visibility fallback).
+    // Matched by the row's aria-label (`Session <title>, status: ...`), not by path text: SessionRow's
+    // path line renders `existingDir`, which this fabricated session does not carry, so no path text exists.
     const sessionRow = page
       .locator('[data-testid="session-card"], [data-testid="session-row"]')
-      .filter({ hasText: slotTmp("e2e-idle-shared") });
+      .and(page.getByLabel(`Session ${title},`));
     await expect(sessionRow).toBeVisible({ timeout: 10000 });
     await expect(sessionRow.getByRole("status", { name: "Session is idle" })).toBeVisible();
 

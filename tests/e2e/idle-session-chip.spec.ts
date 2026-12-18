@@ -59,13 +59,11 @@ test.describe("idle-session-chip", () => {
 
     await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
 
-    // Filtered by the fixture's path, not its title: SessionRow.tsx's displayName
-    // falls back to session.branch when the branch column isn't visible (the
-    // default here), so the title text may not render as a visible text node at
-    // all -- the abbreviated path always does, regardless of column config.
+    // Matched by the row's aria-label (`Session <title>, status: ...`), not by path text: SessionRow's
+    // path line renders `existingDir`, which this fabricated session does not carry, so no path text exists.
     const row = page
       .locator('[data-testid="session-card"], [data-testid="session-row"]')
-      .filter({ hasText: slotTmp("e2e-idle-chip") });
+      .and(page.getByLabel(`Session ${title},`));
     await expect(row).toBeVisible({ timeout: 10000 });
 
     const chip = row.getByRole("status", { name: "Session is idle" });
