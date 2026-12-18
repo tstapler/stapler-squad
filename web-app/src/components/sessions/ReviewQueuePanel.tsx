@@ -33,6 +33,9 @@ import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
 import { ReviewQueueRow, QueueLiveRegion, useRovingRows } from "./queue";
 import { QueueUndoSnackbar } from "./queue/QueueUndoSnackbar";
 import { QueueDecisionNote } from "./queue/QueueDecisionActions";
+import { QueueDenseHeader, QueueFilterShell } from "./queue/QueueDenseHeader";
+import { QueueListTray } from "./queue/QueueListTray";
+import { densePanel } from "./queue/QueueChrome.css";
 import { useQueueWriteGate } from "./queue/useQueueWriteGate";
 import { decisionKey, useDecisionRunner } from "./queue/useDecisionRunner";
 import { askKey, selectRowFields } from "./queue/reviewRowFields";
@@ -133,6 +136,7 @@ interface ReviewQueuePanelProps {
   autoAdvance?: boolean;
   onAutoAdvanceChange?: (value: boolean) => void;
   density?: QueueDensityMode; // "dense" renders ReviewQueueRow (review_queue_dense_layout)
+  denseChrome?: { lanes?: React.ReactNode; onShowShortcuts?: () => void }; // dense only: lane chips under the strip, the overflow menu's help entry
 }
 
 /**
@@ -378,6 +382,7 @@ export function ReviewQueuePanel({
   autoAdvance,
   onAutoAdvanceChange,
   density = "legacy",
+  denseChrome,
 }: ReviewQueuePanelProps) {
   // Epic 2.4: Create PR modal state — holds the sessionId whose modal is open (null = closed),
   // mirroring SessionActionsOverflow.tsx's isCreatePrOpen/createPrTriggerRef pattern (Epic 2.3)
@@ -498,6 +503,7 @@ export function ReviewQueuePanel({
   // position, or the panel heading if none remain, instead of being dropped.
   // Shared with NotificationItem.tsx's NeedsDecisionSection via useFocusRestoreOnRemoval.
   const panelHeadingRef = useRef<HTMLHeadingElement>(null);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
   const allItemIds = useMemo(() => allItems.map((i) => i.sessionId), [allItems]);
   const resolveReviewItemElement = useCallback(
     (id: string) => document.querySelector<HTMLElement>(`[data-testid="review-item-${id}"]`),
@@ -1150,6 +1156,13 @@ export function ReviewQueuePanel({
       void acknowledgeSession(sessionId);
       onAcknowledged?.(sessionId);
     });
+  // The Skip button unmounts with its row, so hand focus to the neighbour before the row leaves.
+  const skipDenseRow = (queueItem: ReviewItem) => {
+    const at = items.findIndex((i) => i.sessionId === queueItem.sessionId);
+    focusRowSoon((items[at + 1] ?? items[at - 1])?.sessionId);
+    skippedAsks.current.set(queueItem.sessionId, askKey(queueItem));
+    skipUndo.skip([queueItem.sessionId]);
+  };
   const renderItemActions = (queueItem: ReviewItem, isAutoResolved: boolean, autoResolvedRuleName?: string, approvalId?: string) => {
     const phase = decisions.phaseFor(decisionKey(queueItem.sessionId, approvalId));
     const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending" || phase.phase === "sent" || phase.phase === "handled");
@@ -1227,13 +1240,7 @@ export function ReviewQueuePanel({
             size="md"
             onClick={(e) => {
               e.stopPropagation();
-              if (dense) {
-                // The Skip button unmounts with its row, so hand focus to the neighbour before the row leaves.
-                const at = items.findIndex((i) => i.sessionId === queueItem.sessionId);
-                focusRowSoon((items[at + 1] ?? items[at - 1])?.sessionId);
-                skippedAsks.current.set(queueItem.sessionId, askKey(queueItem));
-                skipUndo.skip([queueItem.sessionId]);
-              }
+              if (dense) skipDenseRow(queueItem);
               else void skipSession(queueItem.sessionId);
             }}
             title="Acknowledge session (remove from queue)"
@@ -1517,7 +1524,7 @@ export function ReviewQueuePanel({
     : null;
 
   return (
-    <div className={panel} data-testid="review-queue">
+    <div className={dense ? `${panel} ${densePanel}` : panel} data-testid="review-queue">
       {/* Signals the initial fetch has resolved, independent of whether the
           queue ended up empty — tests and other consumers use this to know
           when it's safe to make assertions about queue contents. */}
@@ -1531,6 +1538,15 @@ export function ReviewQueuePanel({
         <QueueUndoSnackbar notice={skipUndo.notice ?? elsewhere} canUndo={skipUndo.canUndo} onUndo={() => focusRowSoon(skipUndo.undo()[0])}
           onDismiss={() => { skipUndo.dismiss(); setElsewhere(null); }} />
       )}
+      {dense ? (
+        <QueueDenseHeader count={needsDecisionItems.length} oldestSeconds={oldestAgeSeconds} headingRef={panelHeadingRef}
+          filter={{ count: activeFilterCount, buttonRef: filterButtonRef, onOpen: () => { track(reviewQueueEvent("review_queue_filters_toggled", { open: String(!isFiltersOpen) })); setIsFiltersOpen((o) => !o); } }}
+          refresh={{ failing: showStalenessIndicator, lastUpdatedAt, newCount: newItemsCount, busy: loading, onRefresh: () => refreshFrom("button"), onShowNew: () => refreshFrom("new_items_banner"),
+            onRetry: () => { track(reviewQueueEvent("review_queue_refresh_retried")); refresh(); } }}
+          autoAdvance={onAutoAdvanceChange ? { value: autoAdvance ?? true, onChange: onAutoAdvanceChange } : undefined}
+          skipAll={skippableItems.length > 0 || isBulkSkipping ? { count: skippableItems.length, busy: isBulkSkipping, onSkipAll: handleSkipAllVisible } : null}
+          onShowShortcuts={denseChrome?.onShowShortcuts} lanes={denseChrome?.lanes} />
+      ) : (<>
       <div className={header}>
         <div className={titleRow}>
           <h2 className={title} ref={panelHeadingRef} tabIndex={-1}>
@@ -1646,7 +1662,9 @@ export function ReviewQueuePanel({
           )}
         </div>
       )}
+      </>)}
 
+      <QueueFilterShell dense={dense} open={isFiltersOpen} activeCount={activeFilterCount} onClear={() => { track(reviewQueueEvent("review_queue_filters_cleared")); clearAllFilters(); }} onClose={() => setIsFiltersOpen(false)} returnFocusRef={filterButtonRef}>
       {isFiltersOpen && (
         <div id="review-queue-filters" className={filters}>
           <div className={filterGroup}>
@@ -1887,6 +1905,7 @@ export function ReviewQueuePanel({
           </div>
         </div>
       )}
+      </QueueFilterShell>
 
       <div className={itemsClass}>
         {loading && items.length === 0 ? (
@@ -1984,6 +2003,8 @@ export function ReviewQueuePanel({
             )}
           </>
         )}
+        {dense && <QueueListTray items={items} activeId={roving.activeId ?? items[currentIndex]?.sessionId} gate={writeGate} decisions={decisions} onSkip={skipDenseRow}
+          onDecide={(it, id, v) => runDecision(it.sessionId, id, () => (v === "approve" ? approveRequest(id) : denyRequest(id)))} onOpen={(id) => onSessionClick?.(id)} onMove={focusRowSoon} />}
       </div>
 
       {/* Epic 2.4: shared Create Pull Request modal — same component + behavior as

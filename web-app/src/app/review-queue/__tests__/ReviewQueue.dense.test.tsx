@@ -3,7 +3,7 @@
  * the detail, and the ask-first detail starting no select-to-ready sample until the terminal is opened.
  */
 import React from "react";
-import { render, act } from "@testing-library/react";
+import { render, act, fireEvent } from "@testing-library/react";
 import { AttentionReason, type ReviewItem, type Session } from "@/gen/session/v1/types_pb";
 import type { QueueDetailConfig } from "@/components/sessions/queue/queueDetail";
 
@@ -190,5 +190,65 @@ describe("dense layout delayed auto-advance", () => {
     act(() => detail.onApprovalResolved?.());
     act(() => { jest.advanceTimersByTime(500); });
     expect(mockReplace).toHaveBeenCalledWith("/review-queue?session=b");
+  });
+});
+
+describe("dense desktop master-detail (R1 V3)", () => {
+  const setWide = (wide: boolean) => {
+    window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: wide && query.includes("min-width: 961px"), media: query, onchange: null,
+      addListener: jest.fn(), removeListener: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn(),
+    }));
+  };
+  afterEach(() => setWide(false));
+
+  it("renders the detail as a right pane beside the list, not a modal, and leaves focus in the list", () => {
+    setWide(true);
+    const view = mount();
+    expect(view.getByTestId("queue-detail-pane")).toHaveTextContent("Select an item to review");
+    act(() => onSessionClick?.("a"));
+    expect(view.getByTestId("queue-detail-pane")).toContainElement(view.getByTestId("session-detail"));
+    expect(view.queryByRole("dialog")).toBeNull();
+    const trap = (jest.requireMock("@/lib/hooks/useFocusTrap") as { useFocusTrap: jest.Mock }).useFocusTrap;
+    expect(trap).toHaveBeenLastCalledWith(expect.anything(), false, expect.anything());
+  });
+
+  it("keeps the modal at 960 px and below", () => {
+    setWide(false);
+    const view = mount();
+    act(() => onSessionClick?.("a"));
+    expect(view.queryByTestId("queue-detail-pane")).toBeNull();
+    expect(view.getByRole("dialog")).toContainElement(view.getByTestId("session-detail"));
+  });
+
+  it("keeps the modal on a wide screen with the flag off", () => {
+    setWide(true);
+    mockDensity = "legacy";
+    const view = mount();
+    act(() => onSessionClick?.("a"));
+    expect(view.queryByTestId("queue-detail-pane")).toBeNull();
+    expect(view.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("closing the pane clears the detail and returns the placeholder", () => {
+    setWide(true);
+    const view = mount();
+    act(() => onSessionClick?.("a"));
+    act(() => detail.onClose?.());
+    expect(view.queryByTestId("session-detail")).toBeNull();
+    expect(view.getByTestId("queue-detail-pane")).toHaveTextContent("Select an item to review");
+  });
+
+  it("Escape from the list closes the pane even though focus stays on a row button, but not from an editable target", () => {
+    setWide(true);
+    const view = mount();
+    act(() => onSessionClick?.("a"));
+    const box = document.createElement("textarea");
+    document.body.appendChild(box);
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(view.queryByTestId("session-detail")).not.toBeNull();
+    box.remove();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(view.queryByTestId("session-detail")).toBeNull();
   });
 });

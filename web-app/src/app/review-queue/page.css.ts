@@ -271,3 +271,35 @@ export const helpOverlayCloseButton = style({
     },
   },
 });
+
+// Dense desktop master-detail (R1 V3): the list stays on the left and the detail is a pane on the right
+// instead of a fixed overlay. At 960 px and below the same detail is the modal above.
+export const pageSplit = style({ flexDirection: "row" });
+
+export const mainSplit = style({
+  flex: "0 0 clamp(440px, 38%, 600px)",
+  minWidth: 0,
+  maxWidth: "none",
+  margin: 0,
+  padding: "1rem",
+  paddingRight: "1rem",
+  paddingLeft: "calc(var(--tray-clearance-left, 0px) + 1rem)",
+});
+
+export const pane = style({
+  flex: 1,
+  minWidth: 0,
+  display: "flex",
+  flexDirection: "column",
+  borderLeft: `1px solid ${vars.color.borderColor}`,
+  background: vars.color.cardBackground,
+});
+
+export const paneContent = style({ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" });
+
+export const panePlaceholder = style({
+  margin: "auto",
+  padding: "2rem",
+  color: vars.color.textSecondary,
+  textAlign: "center",
+});

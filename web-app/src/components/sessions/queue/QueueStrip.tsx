@@ -1,7 +1,7 @@
 "use client";
 // +feature: review-queue
 
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import type { QueueStatus } from "./useQueueStatusSlot";
 import * as styles from "./QueueChrome.css";
 
@@ -13,20 +13,24 @@ interface QueueStripProps {
   onOpenFilters: () => void;
   status: QueueStatus | null;
   onStatusAction?: (action: "retry" | "show") => void;
+  /** The filter sheet returns focus here on close. */
+  filterRef?: Ref<HTMLButtonElement>;
+  /** The panel's focus-restore target when the focused row disappears. */
+  headingRef?: Ref<HTMLHeadingElement>;
   /** Overflow menu trigger and anything else the final layout adds. */
   children?: ReactNode;
 }
 
 /** One sticky 52 px strip: title, one count, oldest age, filter button; status text in a single slot below. */
-export function QueueStrip({ count, oldestLabel, activeFilterCount, onOpenFilters, status, onStatusAction, children }: QueueStripProps) {
+export function QueueStrip({ count, oldestLabel, activeFilterCount, onOpenFilters, status, onStatusAction, filterRef, headingRef, children }: QueueStripProps) {
   return (
     <>
-      <header className={styles.strip} data-testid="queue-strip">
-        <h2 className={styles.stripTitle}>Review</h2>
+      <header className={`${styles.strip} ${styles.stripSticky}`} data-testid="queue-strip">
+        <h2 className={styles.stripTitle} ref={headingRef} tabIndex={-1}>Review</h2>
         <span className={styles.stripMeta} data-testid="queue-strip-count">{`${count} need you`}</span>
         {oldestLabel && <span className={styles.stripMeta}>{`oldest ${oldestLabel}`}</span>}
         <span className={styles.spacer} />
-        <button type="button" className={styles.touchButton} onClick={onOpenFilters} data-testid="queue-strip-filter">{/* analytics-exempt */}
+        <button type="button" ref={filterRef} className={styles.touchButton} onClick={onOpenFilters} data-testid="queue-strip-filter">{/* analytics-exempt */}
           {activeFilterCount > 0 ? `Filter (${activeFilterCount})` : "Filter"}
         </button>
         {children}

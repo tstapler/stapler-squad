@@ -25,6 +25,9 @@ import { useTrayClearanceRef } from "@/lib/hooks/useTrayClearance";
 import { useSelectTiming } from "@/lib/hooks/useSelectTiming";
 import { useReviewQueuePrefetch } from "@/lib/hooks/useReviewQueuePrefetch";
 import { useReviewQueueFlags } from "@/lib/features/reviewQueueFlags";
+import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
+import { WIDE_DETAIL_QUERY } from "@/components/sessions/queue/queueDetailMode";
+import { usePaneEscape } from "@/components/sessions/queue/usePaneEscape";
 import { QueueModeFrame } from "@/components/sessions/queue/QueueModeFrame";
 import { QueueDenseChrome } from "@/components/sessions/queue/QueueDenseChrome";
 import { useOpensAskFirst, useQueueDetail } from "@/components/sessions/queue/useQueueDetail";
@@ -153,6 +156,7 @@ function ReviewQueueContent() {
   // Dense layout history (R3): opening pushes one entry, stepping replaces it, closing returns to the list
   // entry, so Back leaves the detail instead of walking the queue. Legacy keeps a push per step.
   const dense = density === "dense";
+  const split = useMediaQuery(WIDE_DETAIL_QUERY) && dense; // V3: the detail is a right pane, not a modal
   const openedByPush = useRef(false);
   const stepTo = (id: string) => {
     const url = `/review-queue?session=${id}`;
@@ -178,7 +182,7 @@ function ReviewQueueContent() {
   }, [searchParams, dense]);
 
   // Trap focus inside the session-detail modal while it is open
-  useFocusTrap(modalContentRef, !!selectedSession, sessionTriggerRef);
+  useFocusTrap(modalContentRef, !!selectedSession && !split, sessionTriggerRef);
 
   // Global keyboard shortcuts for this page
   useKeyboard({
@@ -263,6 +267,7 @@ function ReviewQueueContent() {
     // Close the modal
     setSelectedSession(null);
   };
+  usePaneEscape(split && !!selectedSession && !isHelpOpen, handleCloseSessionDetail);
 
   // Stable callback for ReviewQueuePanel to report items — avoids infinite render loop.
   // Separating the queueSessions computation into its own effect prevents a re-render
@@ -389,10 +394,30 @@ function ReviewQueueContent() {
   const queueTotal = reviewQueueItems.length;
   const selectedSessionBacklogEntry = selectedSession ? backlogSessionIndex.get(selectedSession.id) : undefined;
 
+  const detailView = selectedSession && (
+    <SessionDetail
+      key={selectedSession.id}
+      session={selectedSession}
+      onClose={handleCloseSessionDetail}
+      onFullscreenChange={setIsSessionFullscreen}
+      initialTab="terminal"
+      showNavigation={reviewQueueItems.length > 1}
+      onNext={handleNextSession}
+      onPrevious={handlePreviousSession}
+      onApprovalResolved={() => handleAutoAdvance(selectedSession.id)}
+      onDismissFromQueue={handleDismissFromQueue}
+      queuePosition={queuePosition}
+      queueTotal={queueTotal}
+      backlogItemId={selectedSessionBacklogEntry?.itemId}
+      backlogEntry={selectedSessionBacklogEntry}
+      queueDetail={queueDetail}
+    />
+  );
+
   return (
     <QueueModeFrame density={density}>
-    <div className={styles.page}>
-      <div ref={trayClearanceRef} id="main-content" className={styles.main}>
+    <div className={split ? `${styles.page} ${styles.pageSplit}` : styles.page}>
+      <div ref={trayClearanceRef} id="main-content" className={split ? `${styles.main} ${styles.mainSplit}` : styles.main}>
         {density !== "dense" && ownerActionRequests.length > 0 && (
           <section className={styles.inlineSection} aria-label="Pending questions" data-testid="owner-action-section">
             <h3 className={styles.inlineSectionTitle}>
@@ -461,13 +486,12 @@ function ReviewQueueContent() {
           </section>
         )}
 
-        {density === "dense" && (
-          <QueueDenseChrome ownerActionRequests={ownerActionRequests} planReviewItems={planReviewItems} workingSessions={workingSessions}
-            onOpenBacklogItem={(id) => router.push(`/backlog?item=${encodeURIComponent(id)}`)} onOpenSession={handleSessionClick} />
-        )}
-
         <ReviewQueuePanel
           density={density}
+          denseChrome={dense ? { onShowShortcuts: () => setIsHelpOpen(true), lanes: (
+            <QueueDenseChrome ownerActionRequests={ownerActionRequests} planReviewItems={planReviewItems} workingSessions={workingSessions}
+              onOpenBacklogItem={(id) => router.push(`/backlog?item=${encodeURIComponent(id)}`)} onOpenSession={handleSessionClick} />
+          ) } : undefined}
           onSessionClick={handleSessionClick}
           onItemsChange={handleItemsChange}
           onAcknowledged={handleAcknowledged}
@@ -479,8 +503,16 @@ function ReviewQueueContent() {
         />
       </div>
 
-      {/* Session detail modal with terminal view */}
-      {selectedSession && (
+      {/* Session detail: a right pane beside the list in the dense desktop layout, otherwise the modal. */}
+      {split ? (
+        <aside className={styles.pane} aria-label="Selected item" data-testid="queue-detail-pane">
+          {selectedSession ? (
+            <div ref={modalContentRef} className={styles.paneContent} role="region" aria-label={selectedSession.title}>{detailView}</div>
+          ) : (
+            <p className={styles.panePlaceholder}>Select an item to review</p>
+          )}
+        </aside>
+      ) : selectedSession && (
         <div className={styles.modal} onClick={handleCloseSessionDetail}>
           <div
             ref={modalContentRef}
@@ -490,23 +522,7 @@ function ReviewQueueContent() {
             aria-modal="true"
             aria-label={selectedSession.title}
           >
-            <SessionDetail
-              key={selectedSession.id}
-              session={selectedSession}
-              onClose={handleCloseSessionDetail}
-              onFullscreenChange={setIsSessionFullscreen}
-              initialTab="terminal"
-              showNavigation={reviewQueueItems.length > 1}
-              onNext={handleNextSession}
-              onPrevious={handlePreviousSession}
-              onApprovalResolved={() => handleAutoAdvance(selectedSession.id)}
-              onDismissFromQueue={handleDismissFromQueue}
-              queuePosition={queuePosition}
-              queueTotal={queueTotal}
-              backlogItemId={selectedSessionBacklogEntry?.itemId}
-              backlogEntry={selectedSessionBacklogEntry}
-              queueDetail={queueDetail}
-            />
+            {detailView}
           </div>
         </div>
       )}

@@ -116,4 +116,8 @@ export const actions = style({
   gap: "8px",
   padding: "8px 12px",
   background: vars.color.cardBackground,
+  "@media": {
+    // The phone list tray (QueueListTray) acts on the highlighted row, so in-row buttons would be a second copy.
+    "(max-width: 900px)": { display: "none" },
+  },
 });

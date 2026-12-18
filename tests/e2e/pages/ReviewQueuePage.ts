@@ -53,6 +53,12 @@ export class ReviewQueuePage {
   readonly frame = () => this.page.getByTestId("queue-mode-frame");
   readonly row = (sessionId: string): Locator => this.page.getByTestId(`review-item-${sessionId}`);
   readonly approve = (sessionId: string): Locator => this.page.getByTestId(`approve-${sessionId}`);
+  readonly strip = (): Locator => this.page.getByTestId("queue-strip");
+  readonly tray = (): Locator => this.page.getByTestId("queue-list-tray");
+  readonly trayApprove = (sessionId: string): Locator => this.page.getByTestId(`queue-approve-${sessionId}`);
+  readonly filterButton = (): Locator => this.page.getByTestId("queue-strip-filter");
+  readonly filterSheet = (): Locator => this.page.getByTestId("queue-filter-sheet");
+  readonly detailPane = (): Locator => this.page.getByTestId("queue-detail-pane");
   readonly tabStops = (): Locator => this.page.locator('[data-testid^="review-item-"][tabindex="0"]');
   readonly rows = (): Locator => this.page.locator('[data-testid^="review-item-"]');
 
@@ -71,6 +77,13 @@ export class ReviewQueuePage {
       flags.push({ name: "review_queue_dense_layout", enabled, scopes: [] } as { name: string });
       await route.fulfill({ response, json: { ...body, flags } });
     });
+  }
+
+  /** Distance in CSS px from the top of the page to the first queue row: the chrome above it. */
+  async chromeAboveFirstRow(sessionId: string): Promise<number> {
+    const box = await this.row(sessionId).boundingBox();
+    if (!box) throw new Error(`row ${sessionId} has no box`);
+    return Math.round(box.y);
   }
 
   async open(): Promise<void> {

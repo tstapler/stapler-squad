@@ -13,6 +13,8 @@ export const strip = style({
   background: vars.color.background,
 });
 
+export const stripSticky = style({ position: "sticky", top: 0, zIndex: zIndex.raised });
+
 export const stripTitle = style({ margin: 0, fontSize: vars.fontSize.lg, fontWeight: vars.fontWeight.bold });
 export const stripMeta = style({ fontSize: vars.fontSize.sm, color: vars.color.textSecondary, whiteSpace: "nowrap" });
 export const spacer = style({ flex: 1 });
@@ -77,7 +79,8 @@ export const statusSlot = style({
 export const sheetBackdrop = style({
   position: "fixed",
   inset: 0,
-  zIndex: zIndex.modal,
+  // A full-page dialog: above the fixed BottomNav so the sheet's last controls are not covered by it.
+  zIndex: zIndex.dialog,
   display: "flex",
   alignItems: "flex-end",
   justifyContent: "center",
@@ -119,4 +122,49 @@ export const snackbar = style({
     // Clear the fixed BottomNav and the detail tray (about 110 px) on a phone.
     "(max-width: 900px)": { bottom: "calc(var(--bottom-nav-height, 72px) + 128px)" },
   },
+});
+
+export const menuAnchor = style({ position: "relative" });
+
+export const menu = style({
+  position: "absolute",
+  top: "100%",
+  right: 0,
+  zIndex: zIndex.dropdown,
+  display: "flex",
+  flexDirection: "column",
+  minWidth: "220px",
+  padding: "4px",
+  background: vars.color.modalBackground,
+  border: `1px solid ${vars.color.borderStrong}`,
+  borderRadius: vars.radii.md,
+  boxShadow: "0 8px 24px rgba(0, 0, 0, 0.3)",
+});
+
+export const menuItem = style({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: "12px",
+  minHeight: "44px",
+  padding: "0 12px",
+  font: "inherit",
+  textAlign: "left",
+  color: vars.color.textPrimary,
+  background: "none",
+  border: "none",
+  borderRadius: vars.radii.sm,
+  cursor: "pointer",
+  selectors: {
+    "&:hover": { background: vars.color.hoverBackground },
+    "&:focus-visible": { outline: `3px solid ${vars.color.primary}`, outlineOffset: "-3px" },
+    "&[aria-disabled='true']": { color: vars.color.textDisabled, cursor: "not-allowed" },
+  },
+});
+
+export const lanesBar = style({ borderBottom: `1px solid ${vars.color.borderSubtle}` });
+
+// Dense surface: the panel card's border and 20 px padding are chrome the phone cannot spare. `&&` outranks the legacy `panel` class.
+export const densePanel = style({
+  selectors: { "&&": { border: "none", borderRadius: 0, padding: 0 } },
 });
