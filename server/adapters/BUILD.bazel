@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "artifact_records.go",
         "instance_adapter.go",
+        "review_ask_snippet.go",
         "review_queue_adapter.go",
         "session_pull_requests.go",
         "stuck_reason.go",
@@ -15,6 +16,7 @@ go_library(
     deps = [
         "//log",
         "//proto/session/v1:sessionv1_go",
+        "//server/services/secretscan",
         "//session/cdp",
         "//session/detection",
         "//session/detection/ratelimit",
@@ -43,6 +45,7 @@ go_test(
         "artifact_records_utf8_test.go",
         "instance_adapter_test.go",
         "main_test.go",
+        "review_ask_snippet_test.go",
         "review_queue_adapter_test.go",
         "session_pull_requests_test.go",
         "stuck_reason_test.go",

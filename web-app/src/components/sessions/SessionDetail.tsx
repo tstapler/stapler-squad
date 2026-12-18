@@ -15,6 +15,7 @@ import { useFeatureFlag } from "@/lib/contexts/FeatureFlagsContext";
 import { pendingQuestionFor } from "@/lib/reply/replyQuestion";
 import { useStickyReplyQuestion } from "@/lib/hooks/useStickyReplyQuestion";
 import type { BacklogIndexEntry } from "@/lib/hooks/useBacklogService";
+import type { QueueDetailConfig } from "./queue/queueDetail";
 import { ReadOnlyBanner } from "./ReadOnlyBanner";
 import { ReplyCard } from "./ReplyCard";
 import { isReadOnlyRefusal, READ_ONLY_REFUSAL_TOAST } from "./readOnlyCopy";
@@ -69,6 +70,8 @@ interface SessionDetailProps extends SessionDetailNavigation {
   isActive?: boolean;
   /** Window is the visible one. Defaults to true. Gates polling, keys and measuring via useSessionDetailActivity. */
   windowActive?: boolean;
+  /** Review-queue dense layout only; see SessionDetailView. */
+  queueDetail?: QueueDetailConfig;
 }
 
 export function SessionDetail({
@@ -93,6 +96,7 @@ export function SessionDetail({
   backlogEntry,
   isActive,
   windowActive,
+  queueDetail,
 }: SessionDetailProps) {
   const { pollMode } = useSessionDetailActivity({ isFocused: isActive ?? true, windowActive: windowActive ?? true });
   const actions = useSessionActions(session.id);
@@ -150,6 +154,7 @@ export function SessionDetail({
       isActive={isActive}
       windowActive={windowActive}
       backlogEntry={backlogEntry}
+      queueDetail={queueDetail}
     />
   );
 

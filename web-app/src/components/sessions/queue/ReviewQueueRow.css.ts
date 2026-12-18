@@ -1,0 +1,119 @@
+import { style } from "@vanilla-extract/css";
+import { recipe } from "@vanilla-extract/recipes";
+import { vars } from "@/styles/theme.css";
+
+// Row E (R2 provisional pick): age column, title, severity text, one reason-led ask. Fixed height with
+// line-clamp so async fields never reflow the list.
+export const listItem = style({
+  borderBottom: `1px solid ${vars.color.borderSubtle}`,
+  listStyle: "none",
+});
+
+export const row = recipe({
+  base: {
+    display: "grid",
+    gridTemplateColumns: "92px minmax(0, 1fr)",
+    gridTemplateRows: "auto auto",
+    gridTemplateAreas: '"age title" "sev ask"',
+    rowGap: "2px",
+    alignItems: "start",
+    width: "100%",
+    // minHeight, not height: text scaled up by the user must grow the row rather than clip.
+    minHeight: "76px",
+    padding: "6px 12px 6px 4px",
+    boxSizing: "border-box",
+    overflow: "hidden",
+    textAlign: "left",
+    font: "inherit",
+    color: vars.color.textPrimary,
+    background: vars.color.cardBackground,
+    border: "none",
+    cursor: "pointer",
+    selectors: {
+      "&:hover": { background: vars.color.hoverBackground },
+      "&:focus-visible": { outline: `3px solid ${vars.color.primary}`, outlineOffset: "-3px" },
+    },
+    "@media": {
+      "(prefers-reduced-motion: no-preference)": { transition: "background 0.15s" },
+    },
+  },
+  variants: {
+    current: {
+      true: {
+        background: vars.color.accentBg,
+        boxShadow: `inset 6px 0 0 ${vars.color.primary}`,
+        "@media": { "(forced-colors: active)": { borderLeft: "6px solid Highlight" } },
+      },
+      false: {},
+    },
+    dimmed: {
+      true: { opacity: 0.6 },
+      false: {},
+    },
+  },
+  defaultVariants: { current: false, dimmed: false },
+});
+
+export const age = style({
+  gridArea: "age",
+  paddingLeft: "8px",
+  fontSize: vars.fontSize.lg,
+  fontWeight: vars.fontWeight.bold,
+  lineHeight: 1.4,
+  fontVariantNumeric: "tabular-nums",
+});
+
+export const title = style({
+  gridArea: "title",
+  fontSize: vars.fontSize.lg,
+  fontWeight: vars.fontWeight.bold,
+  lineHeight: 1.4,
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+});
+
+export const severity = style({
+  gridArea: "sev",
+  paddingLeft: "8px",
+  fontSize: vars.fontSize.xs,
+  lineHeight: 1.25,
+  color: vars.color.textSecondary,
+});
+
+export const ask = style({
+  gridArea: "ask",
+  display: "-webkit-box",
+  WebkitBoxOrient: "vertical",
+  WebkitLineClamp: 2,
+  overflow: "hidden",
+  overflowWrap: "anywhere",
+  fontSize: vars.fontSize.sm,
+  lineHeight: 1.3,
+  maxHeight: "2.6em",
+});
+
+export const kindChip = style({
+  display: "inline-block",
+  marginRight: "6px",
+  padding: "0 6px",
+  borderRadius: vars.radii.sm,
+  fontSize: vars.fontSize.xs,
+  fontWeight: vars.fontWeight.semibold,
+  border: `1px solid ${vars.color.borderStrong}`,
+  color: vars.color.textSecondary,
+});
+
+export const diffChip = style({
+  marginLeft: "6px",
+  fontSize: vars.fontSize.xs,
+  color: vars.color.textSecondary,
+});
+
+export const actions = style({
+  display: "flex",
+  flexWrap: "wrap",
+  gap: "8px",
+  padding: "8px 12px",
+  background: vars.color.cardBackground,
+});

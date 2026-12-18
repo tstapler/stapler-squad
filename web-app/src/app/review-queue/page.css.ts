@@ -4,7 +4,7 @@ import { vars } from "@/styles/theme.css";
 export const page = style({
   display: "flex",
   flexDirection: "column",
-  height: "calc(var(--viewport-height, 100dvh) - var(--header-height))",
+  height: "var(--rq-page-height, calc(var(--viewport-height, 100dvh) - var(--header-height)))",
   overflow: "hidden",
   background: vars.color.background,
 });
@@ -48,6 +48,7 @@ export const modal = style({
     "screen and (max-width: 768px)": {
       padding: "0",
       paddingTop: "var(--header-height)",
+      paddingBottom: "var(--rq-modal-pad-bottom, 0px)",
     },
   },
 });
@@ -55,8 +56,8 @@ export const modal = style({
 export const modalContent = style({
   maxWidth: "90vw",
   width: "90vw",
-  maxHeight: "calc(100dvh - var(--header-height) - 4rem)",
-  height: "calc(100dvh - var(--header-height) - 4rem)",
+  maxHeight: "calc(var(--rq-vh, 100dvh) - var(--header-height) - 4rem)",
+  height: "calc(var(--rq-vh, 100dvh) - var(--header-height) - 4rem)",
   display: "flex",
   flexDirection: "column",
   overflow: "hidden",
@@ -77,8 +78,8 @@ export const modalContent = style({
 export const modalContentFullscreen = style({
   maxWidth: "98vw",
   width: "98vw",
-  maxHeight: "calc(100dvh - var(--header-height))",
-  height: "calc(100dvh - var(--header-height))",
+  maxHeight: "calc(var(--rq-vh, 100dvh) - var(--header-height))",
+  height: "calc(var(--rq-vh, 100dvh) - var(--header-height))",
   borderRadius: "0",
   "@media": {
     "screen and (max-width: 768px)": {

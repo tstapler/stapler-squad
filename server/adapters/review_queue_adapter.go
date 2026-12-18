@@ -76,6 +76,7 @@ func ReviewItemToProto(item *queue.ReviewItem, extraMetadata map[string]string) 
 		LastActivity:    timestamppb.New(item.LastActivity),
 		SubStatus:       subStatusFromItem(item),
 		HasCommitsAhead: item.HasCommitsAhead,
+		AskSnippet:      askSnippet(item, metadata),
 	}
 
 	// Add diff stats if available

@@ -1,0 +1,37 @@
+# Roll out the dense review-queue layout
+
+The dense layout is behind `review_queue_dense_layout` (default off). With the flag off the page renders main's markup and styles; rollback is flipping the flag and reloading.
+
+## Flags
+
+| Flag | Default | Effect |
+|---|---|---|
+| `review_queue_dense_layout` | off | Dense rows, lane chips, viewport frame (this page) |
+| `review_queue_snapshot_first` | off | Snapshot-first terminal attach (separate rollout) |
+| `review_queue_prefetch` | off | Warm-set prefetch; has no effect unless snapshot-first is on |
+
+All three are live-settable in Settings -> Features. The web client reads them at page load, so reload every open tab after a flip. They are resolved in one place, `resolveReviewQueueFlags` (`web-app/src/lib/features/reviewQueueFlags.ts`).
+
+## What the dense flag changes today
+
+- `QueueModeFrame` sets `--header-height: 0px` on a `display: contents` wrapper at every width (the shared Header is mounted nowhere), reclaiming the 56-64 px the page used to subtract; other routes are untouched.
+- The detail modal sizes from `--viewport-height` (so the soft keyboard shrinks it) and pads its bottom by the safe-area inset on phones. On phones the page height also subtracts the fixed bottom nav.
+- `ReviewQueuePanel` renders `ReviewQueueRow` (row variant E, provisional) in an ARIA list with a single tab stop; `j`/`k`/arrows/Home/End move between rows. Actions appear on the current row only and use the legacy handlers.
+- The three inline cards (questions, plans, working) collapse into one lane-chip row.
+- `ReviewItem.ask_snippet` (server-populated, redacted, at most 160 runes) feeds the row's ask line when set.
+
+- Approve and Deny are disabled with "Needs connection" while offline and "Needs fresh data" once a failing refresh is more than 4 minutes old; a second tap while sending is ignored, a failure shows Retry, and an already-resolved approval reads "Already handled". Skip removes the row at once and writes after a 6 s window; `z` or Ctrl+Z (or the Undo button) takes it back, and Skip all uses one Undo.
+- Opening an item shows the queue detail: a compact header (Item N of M, Details to reveal the tab band, overflow for session actions), an ask panel that paints from row data, and on a phone an action tray with Prev/Next. Approval and question items open ask-first with no terminal until "Open terminal" (R3 provisional pick); other kinds open terminal-first; a wide pane shows both. A failed terminal reads "Terminal unavailable" with Retry while the ask stays usable.
+- Opening a detail pushes one history entry, stepping replaces it, so one Back leaves the detail. On a touch device the terminal no longer takes focus (and raises the keyboard) when an item opens or advances; tap it to type.
+
+Not built yet: the strip with filter sheet and status slot wired into the panel, swipe, the one ordered sequence (`buildQueueSequence`), the shortcut help overlay and the final key map. Those wait on the R4 design pick (`project_plans/review-queue-revamp/design/`). Items outside the queue (backlog plan reviews, owner actions, working sessions) still open in the legacy detail.
+
+## Roll out
+
+1. Run the device smoke checks in `project_plans/review-queue-revamp/design/device-checklist.md` on a phone against a manual instance (ports 62871/62872), never `:8543`.
+2. Enable `review_queue_dense_layout` in Settings -> Features and reload.
+3. Check `/review-queue` at 390 px and at 1440 px: first row visible without scrolling, no clipped bottom edge.
+
+## Roll back
+
+Disable the flag in Settings -> Features and reload. No data or schema changes are involved; `ask_snippet` is an additive proto field that older clients ignore.
