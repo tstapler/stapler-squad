@@ -1092,7 +1092,7 @@ vet-tags: ## go vet every opt-in feature build tag in one pass (needs gen/, sess
 # Rollback guard: with the fork's `replace` dropped, the ssqstock build of the pack-move packages must
 # still compile and pass (docs/how-to/roll-back-go-git-fork.md). A -modfile under .cache/ (git-ignored,
 # rewritten each run) keeps go.mod untouched; -mod=mod lets it record stock go-git's checksums in that
-# copy's go.sum only. Needs network for stock go-git, plus gen/ and session/ent like vet-tags.
+# copy's go.sum only. Needs network for stock go-git; neither package imports gen/ or session/ent, so no prerequisites.
 SSQSTOCK_DIR := .cache/ssqstock
 .PHONY: test-ssqstock
 test-ssqstock: ## build, vet and test ./session/git ./session/movegit with -tags ssqstock against stock go-git (no fork replace)
