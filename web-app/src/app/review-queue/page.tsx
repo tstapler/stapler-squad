@@ -525,6 +525,7 @@ function ReviewQueueContent() {
             className={`${styles.modalContent} ${isSessionFullscreen ? styles.modalContentFullscreen : ""}`}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
+            data-queue-owned=""
             aria-modal="true"
             aria-label={selectedSession.title}
           >
@@ -540,6 +541,7 @@ function ReviewQueueContent() {
             className={styles.helpOverlayContent}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
+            data-queue-owned=""
             aria-modal="true"
             aria-labelledby="review-queue-help-title"
           >

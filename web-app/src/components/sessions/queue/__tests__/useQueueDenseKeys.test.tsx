@@ -2,7 +2,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { useQueueDenseKeys } from "../useQueueDenseKeys";
 import { registry } from "@/lib/shortcuts/shortcutRegistry";
 
-function Harness(p: { enabled?: boolean; blocked?: boolean; onStep: (d: 1 | -1) => void; onToggleHelp: () => void; onCloseHelp?: () => void }) {
+function Harness(p: { enabled?: boolean; blocked?: boolean; onStep: (d: 1 | -1) => void; onToggleHelp: () => void; onCloseHelp?: () => void; foreign?: boolean }) {
   useQueueDenseKeys({ enabled: p.enabled ?? true, blocked: p.blocked ?? false, onStep: p.onStep, onToggleHelp: p.onToggleHelp, onCloseHelp: p.onCloseHelp ?? (() => undefined) });
   return (
     <div>
@@ -10,6 +10,11 @@ function Harness(p: { enabled?: boolean; blocked?: boolean; onStep: (d: 1 | -1) 
       <div className="xterm"><textarea data-testid="term" /></div>
       <div data-context="terminal"><button data-testid="term-button">t</button></div>
       <button data-testid="row">row</button>
+      <select data-testid="select"><option>x</option></select>
+      <div contentEditable suppressContentEditableWarning data-testid="editable" />
+      <div role="dialog" aria-modal="true" data-testid="foreign-dialog" hidden={!p.foreign}><button data-testid="in-dialog">ok</button></div>
+      <div role="dialog" data-queue-owned="" data-testid="owned-dialog"><button data-testid="in-owned">ok</button></div>
+      <div role="menu"><button data-testid="in-menu">m</button></div>
     </div>
   );
 }
@@ -52,6 +57,44 @@ describe("useQueueDenseKeys", () => {
     const idle = setup({ onCloseHelp });
     fireEvent.keyDown(idle.getByTestId("row"), { key: "Escape" });
     expect(onCloseHelp).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["select", "select"], ["contenteditable", "editable"]])("stays silent in a %s", (_n, id) => {
+    const { onStep, onToggleHelp, getByTestId } = setup();
+    fireEvent.keyDown(getByTestId(id), { key: "]" });
+    fireEvent.keyDown(getByTestId(id), { key: "?" });
+    expect(onStep).not.toHaveBeenCalled();
+    expect(onToggleHelp).not.toHaveBeenCalled();
+  });
+
+  it("stays silent on the keyCode 229 IME path", () => {
+    const { onStep, getByTestId } = setup();
+    fireEvent.keyDown(getByTestId("row"), { key: "]", keyCode: 229 });
+    expect(onStep).not.toHaveBeenCalled();
+  });
+
+  it("does not step, toggle help or claim while a foreign dialog (or the command bar) is open, even with a button inside focused", () => {
+    const drawer = jest.fn();
+    const off = registry.register("t:drawer3", { key: "[", context: "global", label: "drawer", action: drawer });
+    try {
+      const { onStep, onToggleHelp, getByTestId } = setup({ foreign: true });
+      for (const key of ["]", "[", "?"]) fireEvent.keyDown(getByTestId("in-dialog"), { key });
+      for (const key of ["]", "?"]) fireEvent.keyDown(getByTestId("row"), { key });
+      expect(onStep).not.toHaveBeenCalled();
+      expect(onToggleHelp).not.toHaveBeenCalled();
+      fireEvent.keyDown(getByTestId("in-dialog"), { key: "[" });
+      expect(drawer).toHaveBeenCalled(); // not claimed: the dialog's own owner decides
+    } finally {
+      off();
+    }
+  });
+
+  it("stays silent inside a menu, but keeps working inside the queue's own dialogs", () => {
+    const { onStep, getByTestId } = setup();
+    fireEvent.keyDown(getByTestId("in-menu"), { key: "]" });
+    expect(onStep).not.toHaveBeenCalled();
+    fireEvent.keyDown(getByTestId("in-owned"), { key: "]" });
+    expect(onStep).toHaveBeenCalledWith(1);
   });
 
   it("does nothing when disabled (legacy keeps its own handlers)", () => {

@@ -15,7 +15,19 @@ interface Options {
 }
 
 const isTypingTarget = (t: EventTarget | null) =>
-  t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest(".xterm, [data-context='terminal']"));
+  t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest(".xterm, [data-context='terminal'], [contenteditable]:not([contenteditable=false])"));
+
+const QUEUE_OWNED = "[data-queue-owned]"; // the detail modal and the help dialog: keys keep working inside them
+
+/** Another page's modal, menu or the command bar is up (same visibility rules as CommandBar's leader guard). */
+function foreignOverlayOpen(target: EventTarget | null): boolean {
+  if (target instanceof HTMLElement && target.closest("[role=menu], [role=listbox], [role=menuitem]")) return true;
+  return Array.from(document.querySelectorAll<HTMLElement>("[role=dialog], [role=alertdialog]")).some((d) => {
+    if (d.closest(QUEUE_OWNED) || d.hidden || d.getAttribute("data-state") === "closed") return false;
+    if (d.closest('[aria-hidden="true"], [inert]')) return false;
+    return typeof d.checkVisibility === "function" ? d.checkVisibility() : true;
+  });
+}
 
 /**
  * Dense-only window keys: `]` next, `[` previous, `?` help. Capture phase, and each handled event is claimed so
@@ -35,6 +47,7 @@ export function useQueueDenseKeys({ enabled, blocked, onStep, onToggleHelp, onCl
       }
       if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229 || isTypingTarget(e.target)) return;
       if (e.key !== "]" && e.key !== "[" && e.key !== "?") return;
+      if (foreignOverlayOpen(e.target)) return;
       claimKeyEvent(e);
       e.preventDefault();
       const { blocked: isBlocked, onStep: step, onToggleHelp: toggle } = latest.current;
