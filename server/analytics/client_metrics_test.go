@@ -352,6 +352,7 @@ func TestTermLatencyAcceptsTheBrowserDecompositionStages(t *testing.T) {
 	}
 }
 
+// Not parallel: it reads the process-global termlat.Default through termTotal, like its sibling tests.
 func TestTermLatencyAcceptsSelectReadyStagesWithinCapAndRejectsServerStages(t *testing.T) {
 	cm, _ := newTestClientMetrics(t)
 	for _, stage := range []string{
