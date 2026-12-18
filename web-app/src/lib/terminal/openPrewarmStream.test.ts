@@ -15,6 +15,20 @@ const SIZE = { cols: 120, rows: 40 };
 const run = () => openPrewarmStream("s1", SIZE, new AbortController().signal);
 
 describe("openPrewarmStream", () => {
+  it("prewarm_should_SendOnePrewarmRequestWithTheSize_And_PassTheSignal", async () => {
+    let first: any;
+    streamTerminal.mockImplementation((queue: AsyncIterable<any>) => (async function* () {
+      first = (await queue[Symbol.asyncIterator]().next()).value;
+    })());
+    const ac = new AbortController();
+    await openPrewarmStream("s1", SIZE, ac.signal);
+    const opts = streamTerminal.mock.calls[streamTerminal.mock.calls.length - 1][1];
+    expect(first.sessionId).toBe("s1");
+    expect(first.shellId).toBe("");
+    expect(first.data.value).toMatchObject({ prewarm: true, targetCols: 120, targetRows: 40 });
+    expect(opts.signal).toBe(ac.signal);
+  });
+
   it("prewarm_should_Resolve_When_TheServerEndsTheStreamCleanly", async () => {
     streamTerminal.mockReturnValue((async function* () { /* no frames */ })());
     await expect(run()).resolves.toBeUndefined();

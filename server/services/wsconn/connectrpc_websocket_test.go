@@ -1367,6 +1367,12 @@ func TestEndStreamErrorCode_should_UseFailedPrecondition_When_ErrIsErrWorkDirMis
 	require.Equal(t, "failed_precondition", endStreamErrorCode(wrapped))
 }
 
+func TestEndStreamErrorCode_should_UseFailedPrecondition_When_ThePrewarmWasSkipped(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "failed_precondition", endStreamErrorCode(errPrewarmSkipped))
+}
+
 func TestEndStreamErrorCode_should_UseInternal_When_ErrIsUnrelated(t *testing.T) {
 	t.Parallel()
 

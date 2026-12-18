@@ -348,7 +348,7 @@ message CurrentPaneRequest {
   // then end the stream. Sends no output and changes no review state (no
   // last-viewed stamp, no restore or start of a stopped or hibernated session),
   // so the real attach that follows finds the size already negotiated and skips
-  // the resize quiet-period wait. Ignored for shell, external and non-hub streams.
+  // the resize quiet-period wait. Refused (the stream ends with FailedPrecondition) for shell, external, federated and non-hub streams, and while review_queue_prefetch is off.
   bool prewarm = 8;
 }
 

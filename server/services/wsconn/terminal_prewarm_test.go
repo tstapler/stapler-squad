@@ -81,29 +81,6 @@ func TestAlreadyLive_should_BeFalse_When_TheBackendIsDead_And_TrueWhenAlive(t *t
 	assert.True(t, alreadyLive(firstPaintInstance(t, &paneFake{})))
 }
 
-func TestPrewarmTerminal_should_NotStampLastViewedOrCreateAHub_When_BackendIsDead(t *testing.T) {
-	t.Parallel()
-	inst := firstPaintInstance(t, &paneFake{dead: true})
-	before := inst.Snapshot().LastViewed
-	req := &sessionv1.CurrentPaneRequest{Prewarm: true}
-	cols, rows := int32(100), int32(30)
-	req.TargetCols, req.TargetRows = &cols, &rows
-
-	require.ErrorIs(t, newFirstPaintHandler().prewarmTerminal(context.Background(), inst, req), errPrewarmSkipped)
-
-	_, hubExists := HubRegistry.hubs.Load("first-paint")
-	assert.False(t, hubExists, "a dead session must not get a hub")
-	assert.Equal(t, before, inst.Snapshot().LastViewed, "a prewarm never stamps last-viewed")
-}
-
-func TestPrewarmTerminal_should_IgnoreAHandshakeWithoutDimensions(t *testing.T) {
-	t.Parallel()
-	inst := firstPaintInstance(t, &paneFake{})
-	require.ErrorIs(t, newFirstPaintHandler().prewarmTerminal(context.Background(), inst, &sessionv1.CurrentPaneRequest{Prewarm: true}), errPrewarmSkipped)
-	_, hubExists := HubRegistry.hubs.Load("first-paint")
-	assert.False(t, hubExists)
-}
-
 // prewarmPane is a live pane whose control mode and resizes are inert, so a prewarm runs end to end.
 type prewarmPane struct{ paneFake }
 
@@ -132,18 +109,54 @@ func prewarmFixture(t *testing.T, title string) (*ConnectRPCWebSocketHandler, *i
 }
 
 func TestPrewarmTerminal_should_RefuseAndCreateNoHub_When_TheFlagIsOff(t *testing.T) {
+	h, inst, req, key := prewarmFixture(t, "prewarm-flag-off")
 	bkfFlagWriter(t)(featureflags.ReviewQueuePrefetchFlagName, false)
-	inst := instance.NewStartedInstanceForTest(t, "prewarm-flag-off", procbackend.NewTymuxBackend(&prewarmPane{}))
-	h := newFirstPaintHandler()
-	h.flags = defaultFlags()
-	cols, rows := int32(120), int32(40)
 
-	err := h.prewarmTerminal(context.Background(), inst, &sessionv1.CurrentPaneRequest{Prewarm: true, TargetCols: &cols, TargetRows: &rows})
+	require.ErrorIs(t, h.prewarmTerminal(context.Background(), inst, req), errPrewarmSkipped)
 
-	require.ErrorIs(t, err, errPrewarmSkipped)
-	snap := inst.Snapshot()
-	_, hubExists := HubRegistry.hubs.Load(streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix))
+	_, hubExists := HubRegistry.hubs.Load(key)
 	assert.False(t, hubExists)
+}
+
+func TestPrewarmTerminal_should_Skip_When_TheBackendIsDeadOrNoSizeGiven_And_StampNothing(t *testing.T) {
+	h, inst, req, key := prewarmFixture(t, "prewarm-skips")
+	before := inst.Snapshot().LastViewed
+	require.ErrorIs(t, h.prewarmTerminal(context.Background(), inst, &sessionv1.CurrentPaneRequest{Prewarm: true}), errPrewarmSkipped, "no dimensions")
+
+	dead := instance.NewManagedStartedInstanceForTest(t, "prewarm-dead", procbackend.NewTymuxBackend(&prewarmPane{paneFake: paneFake{dead: true}}))
+	require.ErrorIs(t, h.prewarmTerminal(context.Background(), dead, req), errPrewarmSkipped, "dead backend")
+
+	_, hubExists := HubRegistry.hubs.Load(key)
+	assert.False(t, hubExists)
+	deadSnap := dead.Snapshot()
+	_, deadHub := HubRegistry.hubs.Load(streamhubrollout.StreamHubSessionKey(deadSnap.TmuxNameTitle(), deadSnap.TmuxPrefix))
+	assert.False(t, deadHub, "a dead session must not get a hub")
+	assert.Equal(t, before, inst.Snapshot().LastViewed)
+}
+
+func TestPrewarmTerminal_should_Skip_When_TheHubHasAViewer(t *testing.T) {
+	h, inst, req, key := prewarmFixture(t, "prewarm-viewed")
+	snap := inst.Snapshot()
+	hub, err := HubRegistry.GetOrCreate(key, streamhub.TapName(snap.Title), newInstanceHubController(inst))
+	require.NoError(t, err)
+	hub.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{})
+
+	require.ErrorIs(t, h.prewarmTerminal(context.Background(), inst, req), errPrewarmSkipped)
+	assert.Zero(t, hub.NegotiatedSize(), "a viewer's pane must not be resized")
+}
+
+func TestPrewarmTerminal_should_Skip_When_AllSlotsAreTaken(t *testing.T) {
+	h, inst, req, _ := prewarmFixture(t, "prewarm-slots")
+	for i := 0; i < cap(prewarmSlots); i++ {
+		prewarmSlots <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for i := 0; i < cap(prewarmSlots); i++ {
+			<-prewarmSlots
+		}
+	})
+
+	require.ErrorIs(t, h.prewarmTerminal(context.Background(), inst, req), errPrewarmSkipped)
 }
 
 func TestPrewarmTerminal_should_SizeTheHubWithoutStamping_And_SkipWhenAlreadySized(t *testing.T) {

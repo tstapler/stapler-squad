@@ -53,6 +53,13 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 	if err != nil {
 		return errPrewarmSkipped
 	}
+	// Before the liveness probe, which costs a backend round trip, so the cap bounds that too.
+	select {
+	case prewarmSlots <- struct{}{}:
+		defer func() { <-prewarmSlots }()
+	default:
+		return errPrewarmSkipped // already warming the most we allow; the client retries on its next pass
+	}
 	snap := inst.Snapshot()
 	if !alreadyLive(inst) || !hubPathFor(inst) {
 		return errPrewarmSkipped
@@ -60,12 +67,6 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 	// A read-only attach casts no resize vote, so there is nothing to warm.
 	if writer, _ := h.writerDecision(inst); writer == nil {
 		return errPrewarmSkipped
-	}
-	select {
-	case prewarmSlots <- struct{}{}:
-		defer func() { <-prewarmSlots }()
-	default:
-		return errPrewarmSkipped // already warming the most we allow; the client retries on its next pass
 	}
 	tmuxName := streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix)
 	ctx, cancel := context.WithTimeout(ctx, prewarmTimeout)

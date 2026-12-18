@@ -1203,6 +1203,9 @@ func (h *ConnectRPCWebSocketHandler) streamTerminal(stream *connectWebSocketStre
 	log.Info("StreamTerminal called", "session", sessionID, "shell", shellID)
 
 	if fid := hostclaim.ParseFederatedSessionID(sessionID); !fid.IsLocal() {
+		if terminalData.GetCurrentPaneRequest().GetPrewarm() {
+			return errPrewarmSkipped // a prewarm is never forwarded to a peer host
+		}
 		return h.streamFederatedTerminal(stream, fid, sessionID)
 	}
 
@@ -1215,8 +1218,11 @@ func (h *ConnectRPCWebSocketHandler) streamTerminal(stream *connectWebSocketStre
 	log.Debug("[streamTerminal] resolved session", "session", sessionID, "external", isExternal)
 
 	// Before AcquireTerminalView and the hibernation resume below: a prewarm must not change
-	// any session state. Shell, external and non-hub streams ignore the flag.
-	if req := terminalData.GetCurrentPaneRequest(); req.GetPrewarm() && shellID == "" && !isExternal {
+	// any session state, so shell and external streams refuse it instead of attaching.
+	if req := terminalData.GetCurrentPaneRequest(); req.GetPrewarm() {
+		if shellID != "" || isExternal {
+			return errPrewarmSkipped
+		}
 		stream.creation.End(false) // creation timing covers real attaches only
 		return h.servePrewarm(stream, instance, req)
 	}
