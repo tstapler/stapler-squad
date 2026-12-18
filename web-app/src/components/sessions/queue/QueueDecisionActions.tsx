@@ -29,7 +29,7 @@ interface Props {
 export function QueueDecisionActions({ item, api }: Props) {
   const { gate, phase, onApprove, onDeny, onSkip, onRetry } = api;
   const hasApproval = !!item.metadata?.["pending_approval_id"];
-  const busy = phase.phase === "pending";
+  const busy = phase.phase === "pending" || phase.phase === "sent";
   const writesOff = gate.blocked || busy;
   const reasonId = useId();
   // aria-disabled, not disabled: a natively disabled button leaves the tab order and hides the reason from keyboard users.
@@ -64,7 +64,7 @@ interface NoteProps {
 
 /** One status line under the decision buttons: why they are off, that a send is in flight, or the outcome. */
 export function QueueDecisionNote({ gate, phase, id, onRetry }: NoteProps) {
-  const text = phase.phase === "pending" ? "Sending…" : phase.phase === "failed" || phase.phase === "handled" ? phase.message : gate.reason ?? "";
+  const text = phase.phase === "pending" ? "Sending…" : phase.phase === "sent" ? "Sent" : phase.phase === "failed" || phase.phase === "handled" ? phase.message : gate.reason ?? "";
   return (
     <p className={styles.note} role="status" id={id} data-testid="queue-decision-note">
       {text}

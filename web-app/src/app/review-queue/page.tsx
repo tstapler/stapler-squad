@@ -213,10 +213,16 @@ function ReviewQueueContent() {
     const fromSessions = sessions.find((s) => s.id === sessionId);
     const fromQueue = queueItems.find((i) => i.sessionId === sessionId);
     const session = fromSessions ?? (fromQueue ? sessionFromReviewItem(fromQueue) : undefined);
+    const detailAlreadyOpen = !!selectedSessionRef.current;
     if (session) {
       stampSelection(session.id, "click");
       setSelectedSession(session);
       setSelectedTab("terminal");
+    }
+    // A click while a detail is open (the ] and [ shortcuts) is a step: replace, so Close still needs one Back.
+    if (dense && detailAlreadyOpen) {
+      stepTo(sessionId);
+      return;
     }
     openedByPush.current = true;
     router.push(`/review-queue?session=${sessionId}`);

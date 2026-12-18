@@ -157,6 +157,14 @@ describe("ReviewQueuePanel dense feedback and gating", () => {
     expect(mockApprove).toHaveBeenCalledTimes(1);
     await act(async () => { finish(); });
     expect(mockAcknowledge).toHaveBeenCalledWith("sess-9");
+    // Still on screen until the queue drops it: Deny must not be live for a second decision.
+    expect(screen.getByTestId("deny-sess-9")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("warns on the row when the approval command was cut off by the server cap", () => {
+    provide([makeApprovalItem("sess-9", {}, { askSnippet: `${"x".repeat(159)}…` })]);
+    render(<ReviewQueuePanel density="dense" />);
+    expect(screen.getByTestId("row-ask-truncated-sess-9")).toHaveTextContent("cut off");
   });
 
   it("keeps the item and offers Retry after a failed approval", async () => {

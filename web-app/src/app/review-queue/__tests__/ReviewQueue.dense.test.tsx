@@ -122,6 +122,16 @@ describe("dense layout history", () => {
     expect(view.queryByTestId("session-detail")).not.toBeNull();
   });
 
+  it("treats a click while a detail is open (] and [ shortcuts) as a replace, so Close returns to the list", () => {
+    mount();
+    act(() => onSessionClick?.("a"));
+    act(() => onSessionClick?.("b"));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith("/review-queue?session=b");
+    act(() => detail.onClose?.());
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
   it("legacy keeps a push per step and per close", () => {
     mockDensity = "legacy";
     mount();

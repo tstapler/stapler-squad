@@ -6,6 +6,8 @@ import { COPY, isAlreadyHandled } from "./queueFeedback";
 export type DecisionPhase =
   | { phase: "idle" }
   | { phase: "pending" }
+  /** Landed on the server; the row is about to leave, so the buttons stay off until it does. */
+  | { phase: "sent" }
   | { phase: "failed"; message: string }
   | { phase: "handled"; message: string };
 
@@ -50,7 +52,7 @@ export function useDecisionRunner() {
     setPhase(sessionId, { phase: "pending" });
     op().then(
       () => {
-        setPhase(sessionId, IDLE);
+        setPhase(sessionId, { phase: "sent" });
         onDone?.();
       },
       (err: unknown) => {

@@ -21,7 +21,7 @@ describe("useDecisionRunner", () => {
     expect(result.current.phaseFor("s1")).toEqual({ phase: "pending" });
     await act(async () => { d.resolve(); await d.promise; });
     expect(onDone).toHaveBeenCalledTimes(1);
-    expect(result.current.phaseFor("s1")).toEqual({ phase: "idle" });
+    expect(result.current.phaseFor("s1")).toEqual({ phase: "sent" });
   });
 
   it("keeps the item and offers retry after a failure, then succeeds on retry", async () => {
@@ -48,6 +48,7 @@ describe("useDecisionRunner", () => {
     const d = deferred();
     const { result } = renderHook(() => useDecisionRunner());
     act(() => { result.current.run("s1", () => d.promise); });
+    expect(result.current.phaseFor("s1")).toEqual({ phase: "pending" });
     expect(result.current.phaseFor("s2")).toEqual({ phase: "idle" });
     await act(async () => { d.resolve(); await d.promise; });
   });

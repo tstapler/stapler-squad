@@ -40,8 +40,8 @@ export function useQueueDetail({ enabled, item, nextTitle, onResolved, onSkip, o
   const decide = useCallback((send: (approvalId: string) => Promise<void>) => {
     const approvalId = item?.metadata?.["pending_approval_id"];
     if (!item || !approvalId) return;
-    markResolvedHere(item.sessionId);
     runner.run(decisionKey(item.sessionId, approvalId), () => send(approvalId), () => {
+      markResolvedHere(item.sessionId);
       // A newer approval on the same session (or a different open item) must not be acknowledged away by this one.
       const now = queueItems.current?.find((i) => i.sessionId === item.sessionId)?.metadata?.["pending_approval_id"];
       if (now && now !== approvalId) return;

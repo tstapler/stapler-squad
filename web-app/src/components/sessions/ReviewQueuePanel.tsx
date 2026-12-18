@@ -35,7 +35,7 @@ import { QueueUndoSnackbar } from "./queue/QueueUndoSnackbar";
 import { QueueDecisionNote } from "./queue/QueueDecisionActions";
 import { useQueueWriteGate } from "./queue/useQueueWriteGate";
 import { decisionKey, useDecisionRunner } from "./queue/useDecisionRunner";
-import { askKey } from "./queue/reviewRowFields";
+import { askKey, selectRowFields } from "./queue/reviewRowFields";
 import { useSkipUndo, type SkipNotice } from "./queue/useSkipUndo";
 import { consumeResolvedHere } from "./queue/queueFeedback";
 import { SeverityBadge, getRiskLevelInfo } from "./SeverityBadge";
@@ -1152,7 +1152,7 @@ export function ReviewQueuePanel({
     });
   const renderItemActions = (queueItem: ReviewItem, isAutoResolved: boolean, autoResolvedRuleName?: string, approvalId?: string) => {
     const phase = decisions.phaseFor(decisionKey(queueItem.sessionId, approvalId));
-    const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending");
+    const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending" || phase.phase === "sent");
     // aria-disabled keeps the button focusable so the reason in the note below is reachable by keyboard.
     const blockedAttrs = decisionBlocked ? { "aria-disabled": true as const, "aria-describedby": `row-decision-note-${queueItem.sessionId}` } : {};
     return (
@@ -1289,6 +1289,9 @@ export function ReviewQueuePanel({
           );
         })()}
       </div>
+      {dense && approvalId && selectRowFields(queueItem, Date.now()).ask.text.endsWith("…") && (
+        <p role="note" data-testid={`row-ask-truncated-${queueItem.sessionId}`}>Command cut off. Open the session to read all of it before approving.</p>
+      )}
       {dense && approvalId && (
         <QueueDecisionNote gate={writeGate} phase={phase} id={`row-decision-note-${queueItem.sessionId}`} onRetry={() => decisions.retry(decisionKey(queueItem.sessionId, approvalId))} />
       )}
