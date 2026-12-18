@@ -55,5 +55,9 @@ Disable the flag in Settings -> Features and reload. No data or schema changes a
 
 Create Rule sits beside the selected row as a compact "Rule" button (its accessible name stays "Create Rule"), so selecting a row never makes it taller. Create PR and the PR link share that slot on a completed row.
 
+## Counts (all surfaces, either layout)
+
+"Needs you" means priority above Low, and every surface uses that one number (`queueCounting.ts`): the strip, the Review badge in the header, bottom nav and drawer (so 46 informational items show a badge of 0 and the tooltip "Nothing needs you, 46 informational"), and the screen-reader announcement. Stepping and auto-advance visit needs-decision items first. The Working lane no longer lists sessions that are already in the queue.
+
 Known and left as is: the notification tray handle can overlap the terminal toolbar on desktop, the Alerts badge can overlap the bell, and the phone detail header truncates long titles. All three sit in shared notification and detail components outside this layout. Desktop Tab order still starts in the sidebar; a skip link or route-entry focus would change legacy focus behaviour, so it is not done here.
 

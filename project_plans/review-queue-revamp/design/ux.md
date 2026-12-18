@@ -254,9 +254,12 @@ Total: 39 UX acceptance criteria.
 Every flow has an exit path and error/edge handling. Gaps remaining are decisions, not omissions: the stale-data threshold at which approve is disabled, `DefaultTab`, Approve/Deny separation, virtualization, and the final key map, all assigned to R3/R4 in the plan.
 
 
-## Count rules (dense phone list)
+## Count rules
 
-- "N need you" in the strip counts needs-decision items (priority above Low). "M info" beside it counts the informational (Low) items, which are not in N.
-- The bottom-nav Review badge counts every queue item (N + M), so with "0 need you · 46 info" the badge reads 46. The lane chips (Plans, Working) count other lanes and are not part of the queue.
+One rule, implemented once in `web-app/src/components/sessions/queue/queueCounting.ts` (`needsDecision`, `needsDecisionCount`, `orderNeedsFirst`, `attentionSummary`): an item needs you when its priority is not Low; Low items are informational.
+
+- Strip "N need you", the nav badge (header, bottom nav, drawer), the badge's aria-label and title, and the screen-reader live region all show that same N. Informational items appear only as "M info" / "M informational".
+- Stepping (Prev/Next, `[` and `]`, "Item N of M") walks needs-decision items first, then informational ones, each group in list order. Auto-advance after a decision picks the next needs-decision item and falls back to an informational one only when nothing else needs you. "Item N of M" counts the whole stepping sequence, so M can exceed N when informational items exist.
+- The Working lane lists active sessions that are not in the queue at all (a queue item names its session by title, so both id and title are matched).
 - With nothing to decide the informational section opens by default and the empty state is one line, so the list never leaves a blank void under a collapsed header.
 - "Moved N notifications to the tray" is the notification toast deck's Move-all action, not a queue action; Undo restores exactly that batch of toasts and no queue item changes.

@@ -571,3 +571,15 @@ describe("dense layout with only informational items", () => {
     expect(screen.getByTestId("queue-strip-info")).toHaveTextContent("3 info");
   });
 });
+
+describe("stepping order handed to the page", () => {
+  it("lists what needs a decision before informational items", () => {
+    const low = makeReviewItem({ sessionId: "low1", sessionName: "Low", priority: Priority.LOW });
+    const high = makeReviewItem({ sessionId: "high1", sessionName: "High", priority: Priority.HIGH });
+    provide([low, high]);
+    const onItemsChange = jest.fn();
+    render(<ReviewQueuePanel density="dense" onItemsChange={onItemsChange} />);
+    const last = onItemsChange.mock.calls[onItemsChange.mock.calls.length - 1][0] as ReviewItem[];
+    expect(last.map((i) => i.sessionId)).toEqual(["high1", "low1"]);
+  });
+});

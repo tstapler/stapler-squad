@@ -26,6 +26,7 @@ import { useSelectTiming } from "@/lib/hooks/useSelectTiming";
 import { useReviewQueuePrefetch } from "@/lib/hooks/useReviewQueuePrefetch";
 import { useReviewQueueFlags } from "@/lib/features/reviewQueueFlags";
 import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
+import { needsDecision } from "@/components/sessions/queue/queueCounting";
 import { WIDE_DETAIL_QUERY } from "@/components/sessions/queue/queueDetailMode";
 import { usePaneEscape } from "@/components/sessions/queue/usePaneEscape";
 import { QueueModeFrame } from "@/components/sessions/queue/QueueModeFrame";
@@ -120,16 +121,17 @@ function ReviewQueueContent() {
   // Sessions that are simply busy (creating/active) rather than waiting on the user — shown
   // separately so "needs you" (the queue below) and "still working, leave it" don't blur
   // together into one undifferentiated list.
+  // A queue item's sessionId is the session's title for live sessions, not its uuid, so match both.
   const attentionSessionIds = useMemo(
-    () => new Set(reviewQueueItems.map((s) => s.id)),
-    [reviewQueueItems]
+    () => new Set(queueItems.map((i) => i.sessionId)),
+    [queueItems]
   );
   const workingSessions = useMemo(
     () =>
       sessions.filter(
         (s) =>
           (s.status === SessionStatus.ACTIVE || s.status === SessionStatus.CREATING) &&
-          !attentionSessionIds.has(s.id)
+          !attentionSessionIds.has(s.id) && !attentionSessionIds.has(s.title)
       ),
     [sessions, attentionSessionIds]
   );
@@ -319,15 +321,20 @@ function ReviewQueueContent() {
 
       if (!currentSelected) return;
 
+      // Advance among what still needs a decision; informational items are only a fallback when nothing does.
+      const infoIds = new Set(queueItemsRef.current.filter((i) => !needsDecision(i)).map((i) => i.sessionId));
+      const decisionRemaining = remainingItems.filter((s) => !infoIds.has(s.id));
+      const pool = decisionRemaining.length > 0 ? decisionRemaining : remainingItems;
+
       // The operator stepped to another item during the delay: leave them where they are.
       if (resolvedSessionId && currentSelected.id !== resolvedSessionId && remainingItems.some((s) => s.id === currentSelected.id)) return;
 
-      const currentIdx = remainingItems.findIndex((s) => s.id === currentSelected.id);
+      const currentIdx = pool.findIndex((s) => s.id === currentSelected.id);
 
       if (currentIdx !== -1) {
         // Current session is still in the queue; advance to the next one (circular)
-        const nextIdx = (currentIdx + 1) % remainingItems.length;
-        const next = remainingItems[nextIdx];
+        const nextIdx = (currentIdx + 1) % pool.length;
+        const next = pool[nextIdx];
         stampSelection(next.id, "auto_advance");
         setSelectedSession(next);
         stepTo(next.id);
@@ -336,8 +343,8 @@ function ReviewQueueContent() {
         const resolvedIdx = resolvedSessionId
           ? currentItems.findIndex((s) => s.id === resolvedSessionId)
           : 0;
-        const targetIdx = Math.min(Math.max(resolvedIdx, 0), remainingItems.length - 1);
-        const next = remainingItems[targetIdx];
+        const targetIdx = Math.min(Math.max(resolvedIdx, 0), pool.length - 1);
+        const next = pool[targetIdx];
         stampSelection(next.id, "auto_advance");
         setSelectedSession(next);
         stepTo(next.id);

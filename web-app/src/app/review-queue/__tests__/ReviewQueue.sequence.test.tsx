@@ -4,7 +4,7 @@
  */
 import React from "react";
 import { render, act, fireEvent } from "@testing-library/react";
-import { AttentionReason, type ReviewItem, type Session } from "@/gen/session/v1/types_pb";
+import { AttentionReason, SessionStatus, type ReviewItem, type Session } from "@/gen/session/v1/types_pb";
 import type { QueueDetailConfig } from "@/components/sessions/queue/queueDetail";
 
 const mockPush = jest.fn();
@@ -152,5 +152,19 @@ describe("dense one-sequence stepping", () => {
     expect(mockPush).not.toHaveBeenCalledWith(expect.stringContaining("/backlog"));
     fireEvent.keyDown(document.body, { key: "]" }); // the panel is mocked: no legacy hook, and the dense one is off
     expect(mockPush).not.toHaveBeenCalledWith(expect.stringContaining("/backlog"));
+  });
+
+  it("keeps queued sessions out of the Working lane even when the queue id is the session title", () => {
+    mockDensity = "legacy";
+    const q = [item("needs-you")];
+    const uuidSession = { ...session("uuid-1"), title: "needs-you", status: SessionStatus.ACTIVE } as unknown as Session;
+    const busy = { ...session("uuid-2"), title: "busy", status: SessionStatus.ACTIVE } as unknown as Session;
+    (useReviewQueueContext as jest.Mock).mockReturnValue({ items: q, loading: false, error: null, lastUpdatedAt: Date.now(), acknowledgeSession: jest.fn() });
+    (useSessionServiceContext as jest.Mock).mockReturnValue({ sessions: [uuidSession, busy], loading: false, error: null, connectionState: "connected", systemMemoryPct: 0 });
+    const { getByTestId } = render(<ReviewQueuePage />);
+    act(() => onItemsChange?.(q));
+    const lane = getByTestId("working-sessions-section");
+    expect(lane).toHaveTextContent("busy");
+    expect(lane).not.toHaveTextContent("needs-you");
   });
 });
