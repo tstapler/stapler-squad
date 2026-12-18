@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -126,6 +127,15 @@ type ReactiveQueueManager struct {
 	// the first run — which can take up to autoCreatePRRunTimeout — is still
 	// in flight and hasn't persisted GitHubPRURL yet. See maybeAutoCreatePR.
 	autoCreatePRInFlight sync.Map
+
+	// alertedReason is the reason each queued item was last alerted for, so an
+	// escalation (STALE -> INPUT_REQUIRED) alerts once and a repeat update does not.
+	alertedMu     sync.Mutex
+	alertedReason map[string]queue.AttentionReason
+
+	// retireNotifications marks unread notifications matching an id predicate read.
+	// Nil (tests, no history store) disables retirement.
+	retireNotifications func(match func(id string) bool)
 
 	// activityCh is sent to when EventApprovalResponse or EventUserInteraction arrives,
 	// causing the poll loop to snap back to its fast interval immediately.
@@ -436,11 +446,42 @@ func (rqm *ReactiveQueueManager) OnItemAdded(item *queue.ReviewItem) {
 	}
 	rqm.publishToClients(event)
 
+	resolvedID, linkedItemID := rqm.resolveItemIdentity(item)
+	notifType, _ := rqm.mapReviewItemToNotification(item)
+	metadata := events.SessionScopedMetadata(item.Metadata, linkedItemID)
+	rqm.alertForQueuedReason(item, resolvedID, metadata, "")
+
+	// Opt-in AutoCreatePR policy: if the backlog item behind this session has
+	// enabled it, automatically run the same one-shot PR-creation prompt a human
+	// would otherwise have to click "Create PR" + "Run" for manually. Runs async
+	// so a slow/failing LLM call never blocks queue-add notification delivery.
+	rqm.maybeAutoCreatePR(item)
+
+	// AC4-shaped on_queue_item_created callback (webhook-triggers Phase 5, FR7):
+	// Dispatch is itself non-blocking (bounded semaphore + go), so this adds no
+	// latency here. rqm.callbackDispatcher is nil-checked rather than relying on
+	// a nil *webhooks.CallbackDispatcher receiver, matching this file's existing
+	// nil-safety convention (e.g. oneShotRunner in maybeAutoCreatePR).
+	if rqm.callbackDispatcher != nil && rqm.allowQueueItem(deliverygate.ChannelWebhook, resolvedID, metadata, notifType) {
+		rqm.callbackDispatcher.Dispatch("queue_item_created", map[string]any{
+			"event":       "queue_item_created",
+			"session_id":  resolvedID,
+			"session":     item.SessionName,
+			"reason":      item.Reason.String(),
+			"item_id":     linkedItemID,
+			"occurred_at": time.Now(),
+		})
+	}
+}
+
+// resolveItemIdentity returns the stable session UUID and the linked backlog item ID
+// (empty when not backlog-linked) for a queue item.
+func (rqm *ReactiveQueueManager) resolveItemIdentity(item *queue.ReviewItem) (resolvedID, linkedItemID string) {
 	// item.SessionID is the session title (the queue key). Resolve it to the
 	// stable UUID so the web client can match the notification to a session.
 	// Hidden-session suppression is the delivery gate's job (the bus publish
 	// filter and allowQueueItem below), not decided here.
-	resolvedID := item.SessionID
+	resolvedID = item.SessionID
 	if rqm.poller != nil {
 		if inst := rqm.poller.FindInstance(item.SessionID); inst != nil {
 			resolvedID = inst.GetStableID()
@@ -452,7 +493,6 @@ func (rqm *ReactiveQueueManager) OnItemAdded(item *queue.ReviewItem) {
 	// never written into item.Metadata, which is a pointer shared unlocked with
 	// ReviewQueue.Add() and concurrently ranged over by WatchReviewQueue's
 	// ReviewItemToProto goroutine (a data race / potential crash if mutated here).
-	var linkedItemID string
 	if rqm.storage != nil {
 		lookupCtx, cancel := context.WithTimeout(rqm.baseContext(), itemSessionLookupTimeout)
 		itemSession, err := rqm.storage.GetItemSessionBySessionUUID(lookupCtx, resolvedID)
@@ -468,8 +508,28 @@ func (rqm *ReactiveQueueManager) OnItemAdded(item *queue.ReviewItem) {
 		}
 	}
 
+	return resolvedID, linkedItemID
+}
+
+// informationalReason reports reasons that only belong in the queue's Informational
+// tier: they never raise a notification, so Alerts stays equal to what needs a person.
+func informationalReason(r queue.AttentionReason) bool {
+	switch r {
+	case queue.ReasonIdle, queue.ReasonStale, queue.ReasonIdleTimeout:
+		return true
+	}
+	return false
+}
+
+// alertForQueuedReason raises the notification (and Slack message) for the item's
+// current reason, once per (item, reason) transition. idSuffix keeps an escalation's
+// notification id distinct from the entry notification of the same item.
+func (rqm *ReactiveQueueManager) alertForQueuedReason(item *queue.ReviewItem, resolvedID string, metadata map[string]string, idSuffix string) {
+	rqm.noteAlertedReason(item.SessionID, item.Reason)
+	if informationalReason(item.Reason) {
+		return
+	}
 	notifType, notifPriority := rqm.mapReviewItemToNotification(item)
-	metadata := events.SessionScopedMetadata(item.Metadata, linkedItemID)
 
 	// Publish an EventNotification to the EventBus so the notification history store
 	// captures this event — but skip APPROVAL_PENDING items. The ApprovalHandler already
@@ -477,7 +537,7 @@ func (rqm *ReactiveQueueManager) OnItemAdded(item *queue.ReviewItem) {
 	// when the HTTP hook fires. Publishing again here would create a duplicate card in the
 	// notification panel because APPROVAL_NEEDED records are never deduplicated server-side.
 	if rqm.eventBus != nil && item.Reason != queue.ReasonApprovalPending {
-		notifID := fmt.Sprintf("review-queue-%s-%d", item.SessionID, item.DetectedAt.UnixMilli())
+		notifID := fmt.Sprintf("review-queue-%s-%d%s", item.SessionID, item.DetectedAt.UnixMilli(), idSuffix)
 		title := fmt.Sprintf("%s: %s", item.Reason.String(), item.SessionName)
 		message := item.Context
 		if message == "" {
@@ -513,27 +573,57 @@ func (rqm *ReactiveQueueManager) OnItemAdded(item *queue.ReviewItem) {
 		}
 	}
 
-	// Opt-in AutoCreatePR policy: if the backlog item behind this session has
-	// enabled it, automatically run the same one-shot PR-creation prompt a human
-	// would otherwise have to click "Create PR" + "Run" for manually. Runs async
-	// so a slow/failing LLM call never blocks queue-add notification delivery.
-	rqm.maybeAutoCreatePR(item)
+}
 
-	// AC4-shaped on_queue_item_created callback (webhook-triggers Phase 5, FR7):
-	// Dispatch is itself non-blocking (bounded semaphore + go), so this adds no
-	// latency here. rqm.callbackDispatcher is nil-checked rather than relying on
-	// a nil *webhooks.CallbackDispatcher receiver, matching this file's existing
-	// nil-safety convention (e.g. oneShotRunner in maybeAutoCreatePR).
-	if rqm.callbackDispatcher != nil && rqm.allowQueueItem(deliverygate.ChannelWebhook, resolvedID, metadata, notifType) {
-		rqm.callbackDispatcher.Dispatch("queue_item_created", map[string]any{
-			"event":       "queue_item_created",
-			"session_id":  resolvedID,
-			"session":     item.SessionName,
-			"reason":      item.Reason.String(),
-			"item_id":     linkedItemID,
-			"occurred_at": time.Now(),
-		})
+// noteAlertedReason records the reason an item was last alerted (or deliberately not
+// alerted) for, and reports whether it differs from the previous one.
+func (rqm *ReactiveQueueManager) noteAlertedReason(sessionID string, r queue.AttentionReason) bool {
+	rqm.alertedMu.Lock()
+	defer rqm.alertedMu.Unlock()
+	if rqm.alertedReason == nil {
+		rqm.alertedReason = make(map[string]queue.AttentionReason)
 	}
+	prev, ok := rqm.alertedReason[sessionID]
+	rqm.alertedReason[sessionID] = r
+	return !ok || prev != r
+}
+
+// SetNotificationRetirer installs the history-store hook used to mark a queue
+// item's alerts read once the item leaves the queue or drops to informational.
+func (rqm *ReactiveQueueManager) SetNotificationRetirer(fn func(match func(id string) bool)) {
+	rqm.retireNotifications = fn
+}
+
+// retireItemNotifications marks the unread alerts raised for sessionID read, so the
+// Alerts badge never counts a decision that is no longer needed. Ids are
+// review-queue-<session>-<detectedMs>[-r-<reason>] (see alertForQueuedReason).
+func (rqm *ReactiveQueueManager) retireItemNotifications(sessionID string) {
+	if rqm.retireNotifications == nil {
+		return
+	}
+	prefix := "review-queue-" + sessionID + "-"
+	rqm.retireNotifications(func(id string) bool {
+		rest, ok := strings.CutPrefix(id, prefix)
+		if !ok {
+			return false
+		}
+		digits, _, _ := strings.Cut(rest, "-r-")
+		if digits == "" {
+			return false
+		}
+		for _, c := range digits {
+			if c < '0' || c > '9' {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+func (rqm *ReactiveQueueManager) forgetAlertedReason(sessionID string) {
+	rqm.alertedMu.Lock()
+	delete(rqm.alertedReason, sessionID)
+	rqm.alertedMu.Unlock()
 }
 
 // maybeAutoCreatePR implements the opt-in "auto-create PR on Complete" policy
@@ -644,6 +734,8 @@ func (rqm *ReactiveQueueManager) baseContext() context.Context {
 
 // OnItemRemoved is called when an item is removed from the queue.
 func (rqm *ReactiveQueueManager) OnItemRemoved(sessionID string, info queue.RemovalInfo) {
+	rqm.forgetAlertedReason(sessionID)
+	rqm.retireItemNotifications(sessionID)
 	itemRemoved := &sessionv1.ReviewQueueItemRemovedEvent{
 		SessionId: sessionID,
 		Reason:    info.Reason(),
@@ -663,6 +755,17 @@ func (rqm *ReactiveQueueManager) OnItemRemoved(sessionID string, info queue.Remo
 // OnItemUpdated pushes a queued item whose reason or pending approval changed, so browsers
 // do not keep stale Approve/Deny buttons until their fallback poll.
 func (rqm *ReactiveQueueManager) OnItemUpdated(item *queue.ReviewItem) {
+	if rqm.noteAlertedReason(item.SessionID, item.Reason) {
+		if informationalReason(item.Reason) {
+			// De-escalation: the decision the earlier alert asked for is gone.
+			rqm.retireItemNotifications(item.SessionID)
+		} else {
+			// Escalation of an already-queued item into a decision-needing reason: entry
+			// alerts only fire from OnItemAdded, so alert here once per reason transition.
+			resolvedID, linkedItemID := rqm.resolveItemIdentity(item)
+			rqm.alertForQueuedReason(item, resolvedID, events.SessionScopedMetadata(item.Metadata, linkedItemID), "-r-"+string(item.Reason))
+		}
+	}
 	rqm.publishToClients(&sessionv1.ReviewQueueEvent{
 		Timestamp: timestamppb.Now(),
 		Event: &sessionv1.ReviewQueueEvent_ItemUpdated{
