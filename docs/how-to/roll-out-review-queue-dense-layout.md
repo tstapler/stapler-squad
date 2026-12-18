@@ -7,8 +7,8 @@ The dense layout is behind `review_queue_dense_layout` (default off). With the f
 | Flag | Default | Effect |
 |---|---|---|
 | `review_queue_dense_layout` | off | Dense rows, lane chips, viewport frame (this page) |
-| `review_queue_snapshot_first` | off | Snapshot-first terminal attach (separate rollout) |
-| `review_queue_prefetch` | off | Warm-set prefetch; has no effect unless snapshot-first is on |
+| `review_queue_snapshot_first` | off | No effect (registered, nothing reads it; ADR-042) |
+| `review_queue_prefetch` | off | Sizes the next queue items' stream hubs ahead of time; works on its own, see use-review-queue-prefetch |
 
 All three are live-settable in Settings -> Features. The web client reads them at page load, so reload every open tab after a flip. They are resolved in one place, `resolveReviewQueueFlags` (`web-app/src/lib/features/reviewQueueFlags.ts`).
 

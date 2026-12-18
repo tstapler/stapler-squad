@@ -20,18 +20,18 @@ describe("review-queue flag matrix (pre-mortem P1 #2)", () => {
   describe.each(COMBINATIONS.map((on) => [on.join("+") || "all-off", on] as const))("%s", (_label, on) => {
     const resolved = resolveReviewQueueFlags(flags(on));
 
-    it("keeps prefetch at zero whenever snapshot-first is off", () => {
-      if (!on.includes(SNAP)) expect(resolved.prefetchCap).toBe(0);
+    it("keeps prefetch at zero whenever prefetch is off, whatever snapshot-first says (ADR-042)", () => {
+      if (!on.includes(PREFETCH)) expect(resolved.prefetchCap).toBe(0);
     });
 
     it("reads each flag independently of the other two", () => {
       expect(resolved.density).toBe(on.includes(DENSE) ? "dense" : "legacy");
       expect(resolved.snapshotFirst).toBe(on.includes(SNAP));
-      expect(resolved.prefetchCap > 0).toBe(on.includes(SNAP) && on.includes(PREFETCH));
+      expect(resolved.prefetchCap > 0).toBe(on.includes(PREFETCH));
     });
 
     it("caps prefetch at one without the terminal pool and two with it", () => {
-      if (!(on.includes(SNAP) && on.includes(PREFETCH))) return;
+      if (!on.includes(PREFETCH)) return;
       expect(resolved.prefetchCap).toBe(1);
       expect(resolveReviewQueueFlags(flags([...on, "terminal_ws_pool"])).prefetchCap).toBe(2);
     });
@@ -42,6 +42,5 @@ describe("review-queue flag matrix (pre-mortem P1 #2)", () => {
     expect(resolveReviewQueueFlags(null)).toEqual(REVIEW_QUEUE_FLAGS_OFF);
   });
 
-  // Needs Epic 3's TerminalPool prewarm and snapshot paths (worktree rq-lat); added with that merge.
-  it.todo("sends no input bytes to a prewarmed or placeholder Terminal until live attach, in every combination");
+  // Moot under ADR-042: the warm renders nothing, so there is no prewarmed or placeholder Terminal to guard.
 });

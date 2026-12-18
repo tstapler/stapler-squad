@@ -25,6 +25,20 @@ func (h *StreamHub) NegotiatedSize() TerminalSize {
 	return h.negotiatedSize
 }
 
+// ForgetNegotiatedSizeIfIdle clears the negotiated size of a hub nobody is attached to, so the next
+// attach renegotiates and resizes again. It is for a resize that was cut short (its caller went away),
+// which leaves the size recorded but the pane possibly not at it. A hub with subscribers is untouched.
+func (h *StreamHub) ForgetNegotiatedSizeIfIdle() {
+	h.resizeApplyMu.Lock()
+	defer h.resizeApplyMu.Unlock()
+	if h.SubscriberCount() > 0 {
+		return
+	}
+	h.resizeMu.Lock()
+	h.negotiatedSize = TerminalSize{}
+	h.resizeMu.Unlock()
+}
+
 // ResizeActivity returns the hub's current resize bookkeeping: resizing
 // reports whether applyNegotiatedSize is running right now, and generation
 // is a monotonically increasing counter incremented once per completed

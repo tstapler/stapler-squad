@@ -95,6 +95,7 @@ Omitted unless Story 4.2 triggers (proto field on `ReviewItem` is additive; no D
   - `review_queue_dense_layout` default **off** (new layout; legacy path exact).
   - `review_queue_prefetch` default **off** (Terminal-only warm set; off path is the exact current behavior).
   - `review_queue_snapshot_first` default **off** (snapshot-first paint and the `snapshot_then_live`/`warm_hit` classification; keeps latency steps individually reversible, ADR-040).
+  - **Superseded (ADR-042):** `prefetchCap` now depends on `review_queue_prefetch` and `terminal_ws_pool` only; `review_queue_snapshot_first` is a no-op. The rule below is the original design.
   - **Flag interaction rule**: `resolveReviewQueueFlags` returns `prefetchCap: 0` unless `snapshotFirst` is true, so prefetch can never run without snapshot-first; the stale/read-only guard is additionally a property of every snapshot-painted pool entry (Story 3.4a/3.1b), so no combination of the eight flag states exposes an input-accepting stale Terminal (matrix test in Story 5.1).
   - The lazy default tab (Story 3.2) has no flag of its own: it is part of the dense layout and gated by `review_queue_dense_layout`. Total flags: exactly three. All parsed once by `resolveReviewQueueFlags` (Story 4.1).
   - Metric instrumentation (Story 1.1) is ungated (observation only).
@@ -425,6 +426,7 @@ Mockup rules (all rounds): plain HTML/CSS using the ui-html-mockup skill, no fra
   - *Given* a `PrewarmedEntry` for `sess-43` while `sess-42` is active, *When* the window resizes, *Then* no backend resize RPC is sent for `sess-43`.
 - Eviction protection: a `PrewarmedEntry` in the `WarmSet` is not evicted by LRU before use, and is evicted when it leaves the `WarmSet`.
   - *Given* the pool at `maxSize=8` with 2 prewarmed entries, *When* 3 other sessions are visited, *Then* the 2 prewarmed entries remain until they leave the `WarmSet`.
+- Superseded by ADR-042: `snapshot_first` no longer gates `prefetchCap`; the cases below that depend on it are void.
 - Flag off = exact current behavior; `resolveReviewQueueFlags` yields `prefetchCap` (0 when `review_queue_prefetch` is off OR `review_queue_snapshot_first` is off; with `terminal_ws_pool` off the cap is 1, encoded once there, not in the hook).
   - *Given* `review_queue_prefetch=off`, *When* any selection occurs, *Then* no `prewarm` call is made; *Given* prefetch on, `snapshot_first` off, *Then* cap is 0; *Given* prefetch and `snapshot_first` on and `terminal_ws_pool=off`, *Then* cap is 1.
 - Stale/read-only guard on every `PrewarmedEntry` independent of flags: a prewarmed or snapshot-painted Terminal never accepts input until live attach, and each Terminal container carries a `data-session-id` equal to its pool key.

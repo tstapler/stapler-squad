@@ -33,6 +33,16 @@ func NewStartedInstanceForTest(tb testing.TB, title string, pm proccontract.Proc
 	return inst
 }
 
+// NewManagedStartedInstanceForTest is NewStartedInstanceForTest for a squad-managed session, the kind
+// a stream-hub attach serves.
+func NewManagedStartedInstanceForTest(tb testing.TB, title string, pm proccontract.ProcessManager) *Instance {
+	tb.Helper()
+	inst := NewWithData(fields.Data{Title: title, IsManaged: true})
+	inst.processManager = pm
+	inst.started().Store(true)
+	return inst
+}
+
 // NewScrollGateInstanceForTest returns an Instance whose AppScrollGate inputs are
 // fixed: program, alt-screen state, and a registered status controller reporting status.
 func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive bool, status detection.DetectedStatus) *Instance {

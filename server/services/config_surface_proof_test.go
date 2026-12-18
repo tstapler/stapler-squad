@@ -405,7 +405,8 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		exempt: "client-only: no Go reader; the web client picks the dense queue layout and default tab on it (web-app/src/lib/features/reviewQueueFlags.ts), and the server only persists and echoes the value through GetFeatureFlags",
 	},
 	"flag:review_queue_prefetch": {
-		exempt: "client-only: no Go reader; the web client warms the next queue terminals on it (web-app/src/lib/features/reviewQueueFlags.ts), and the server only persists and echoes the value through GetFeatureFlags",
+		testName:   "TestConfigSurfaceProof_ReviewQueuePrefetch_ChangesPrewarmAcceptance",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
 	"flag:review_queue_snapshot_first": {
 		exempt: "client-only: no Go reader; the web client paints a terminal snapshot before the live attach on it (web-app/src/lib/features/reviewQueueFlags.ts), and the server only persists and echoes the value through GetFeatureFlags",

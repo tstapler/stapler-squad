@@ -4,6 +4,8 @@
 **Date**: 2026-12-16
 **Project**: review-queue-revamp
 
+> **Amended by ADR-042 (2026-12-17):** decisions 2 and 3's Terminal-only warm and the rule that `prefetchCap` is 0 unless `review_queue_snapshot_first` is on no longer hold. The warm is a server hub prewarm that renders nothing, so `review_queue_prefetch` alone sets `prefetchCap` (2 with `terminal_ws_pool`, else 1) and `review_queue_snapshot_first` is a registered no-op. The server also refuses prewarm streams while `review_queue_prefetch` is off.
+
 ## Context
 Selecting a queue item remounts `SessionDetail` (`web-app/src/app/review-queue/page.tsx:403`, `key={selectedSession.id}`) and opens a terminal stream per selection. `TerminalPool` caches Terminals across selections (LRU 8) but deliberately not the stream (`web-app/src/lib/terminal/TerminalPool.tsx:20-37`). Prefetching multiplies WebSocket streams, server hubs and forced-redraw resizes (research/pitfalls.md A1-A6). The requirements ask for separate live-settable flags for layout and prefetch and an exact legacy off path.
 

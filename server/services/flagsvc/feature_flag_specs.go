@@ -381,8 +381,8 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Description: "Review queue dense layout: the compact row, strip and lane layout with the ask panel as the default tab. Turn off to restore the legacy queue. Read by the web client; applies on next page load. Default: off.",
 	},
 	{
-		Name:        "review_queue_prefetch",
-		Description: "Review queue prefetch: warm the terminals of the next one or two queue items after the current one is ready. Needs review_queue_snapshot_first; capped at one item when terminal_ws_pool is off. Read by the web client; applies on next page load. Default: off.",
+		Name:        featureflags.ReviewQueuePrefetchFlagName,
+		Description: "Review queue prefetch: size the stream hubs of the next one or two queue items after the current one is ready, so stepping to them skips the first-attach resize wait. Capped at one item when terminal_ws_pool is off. Read by the web client; applies on next page load. The server also refuses prewarm streams while it is off, at once. Default: off.",
 	},
 	{
 		Name:        "review_queue_snapshot_first",

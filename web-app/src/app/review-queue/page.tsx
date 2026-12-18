@@ -23,6 +23,7 @@ import { KeyboardHints } from "@/components/ui/KeyboardHint";
 import * as styles from "./page.css";
 import { useTrayClearanceRef } from "@/lib/hooks/useTrayClearance";
 import { useSelectTiming } from "@/lib/hooks/useSelectTiming";
+import { useReviewQueuePrefetch } from "@/lib/hooks/useReviewQueuePrefetch";
 import { useReviewQueueFlags } from "@/lib/features/reviewQueueFlags";
 import { QueueModeFrame } from "@/components/sessions/queue/QueueModeFrame";
 import { QueueDenseChrome } from "@/components/sessions/queue/QueueDenseChrome";
@@ -54,7 +55,7 @@ function ReviewQueueContent() {
   const router = useRouter();
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
   const stampNewSelection = useSelectTiming();
-  const { density } = useReviewQueueFlags();
+  const { density, prefetchCap } = useReviewQueueFlags();
   const [selectedTab, setSelectedTab] = useState<SessionDetailTab>("terminal");
   const [isSessionFullscreen, setIsSessionFullscreen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -125,6 +126,9 @@ function ReviewQueueContent() {
       ),
     [sessions, attentionSessionIds]
   );
+
+  const queueSessionIds = useMemo(() => reviewQueueItems.map((s) => s.id), [reviewQueueItems]);
+  useReviewQueuePrefetch({ sessionIds: queueSessionIds, selectedId: selectedSession?.id ?? null, cap: prefetchCap });
 
   // Refs to avoid stale closures inside setTimeout callbacks
   const reviewQueueItemsRef = useRef<Session[]>([]);

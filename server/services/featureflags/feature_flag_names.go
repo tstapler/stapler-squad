@@ -106,3 +106,7 @@ const SessionMoveFlagName = "session_move"
 // PeerWriteChannelFlagName gates the signed peer write channel: pairing and move endpoints answer 404
 // while it is off. Config file only (Spec.ConfigOnly), so no listener caller can turn it on.
 const PeerWriteChannelFlagName = "peer_write_channel"
+
+// ReviewQueuePrefetchFlagName gates the server's prewarm stream (CurrentPaneRequest.prewarm) as well
+// as the web client's neighbour warming, so a client cannot prewarm while the flag is off.
+const ReviewQueuePrefetchFlagName = "review_queue_prefetch"
