@@ -1,0 +1,71 @@
+"use client";
+// +feature: review-queue
+
+import type { ReviewItem } from "@/gen/session/v1/types_pb";
+import { Button } from "@/components/ui/Button";
+import type { DecisionPhase } from "./useDecisionRunner";
+import type { WriteGate } from "./queueFeedback";
+import * as styles from "./QueueDecision.css";
+
+export interface QueueDecisionApi {
+  gate: WriteGate;
+  phase: DecisionPhase;
+  onApprove: () => void;
+  onDeny: () => void;
+  onSkip: () => void;
+  onRetry: () => void;
+}
+
+interface Props {
+  item: Pick<ReviewItem, "sessionId" | "metadata">;
+  api: QueueDecisionApi;
+}
+
+/**
+ * The decision buttons shared by the ask panel (desktop) and the phone tray. Approve and Deny exist only for
+ * hook-backed approvals; everything else can be skipped. All targets are 44 px or taller (Button md).
+ */
+export function QueueDecisionActions({ item, api }: Props) {
+  const { gate, phase, onApprove, onDeny, onSkip, onRetry } = api;
+  const hasApproval = !!item.metadata?.["pending_approval_id"];
+  const busy = phase.phase === "pending";
+  const writesOff = gate.blocked || busy;
+  const reasonId = `decision-reason-${item.sessionId}`;
+  return (
+    <div className={styles.wrap}>
+      <div className={styles.row} role="group" aria-label="Actions">
+        {hasApproval ? (
+          <>
+            <Button intent="danger" size="md" disabled={writesOff} aria-describedby={gate.reason ? reasonId : undefined}
+              onClick={onDeny} data-testid={`queue-deny-${item.sessionId}`}>✗ Deny</Button>
+            <Button intent="primary" size="md" disabled={writesOff} aria-describedby={gate.reason ? reasonId : undefined}
+              onClick={onApprove} data-testid={`queue-approve-${item.sessionId}`}>✓ Approve</Button>
+          </>
+        ) : (
+          <Button intent="secondary" size="md" disabled={busy} onClick={onSkip} data-testid={`queue-skip-${item.sessionId}`}>⏭ Skip</Button>
+        )}
+      </div>
+      <QueueDecisionNote gate={gate} phase={phase} sessionId={item.sessionId} onRetry={onRetry} />
+    </div>
+  );
+}
+
+interface NoteProps {
+  gate: QueueDecisionApi["gate"];
+  phase: QueueDecisionApi["phase"];
+  sessionId: string;
+  onRetry: () => void;
+}
+
+/** One status line under the decision buttons: why they are off, that a send is in flight, or the outcome. */
+export function QueueDecisionNote({ gate, phase, sessionId, onRetry }: NoteProps) {
+  const text = phase.phase === "pending" ? "Sending…" : phase.phase === "failed" || phase.phase === "handled" ? phase.message : gate.reason ?? "";
+  return (
+    <p className={styles.note} role="status" id={`decision-reason-${sessionId}`} data-testid="queue-decision-note">
+      {text}
+      {phase.phase === "failed" && (
+        <button type="button" className={styles.retry} onClick={onRetry}>{/* analytics-exempt */}Retry</button>
+      )}
+    </p>
+  );
+}

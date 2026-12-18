@@ -48,7 +48,8 @@ export function ReviewQueueRow({
         data-current={current ? "true" : undefined}
         data-kind={f.kind}
         aria-current={current ? "true" : undefined}
-        onClick={onOpen}
+        aria-disabled={autoResolvedRule ? "true" : undefined}
+        onClick={autoResolvedRule ? undefined : onOpen}
         {...roving}
       >
         <span className={styles.age}>

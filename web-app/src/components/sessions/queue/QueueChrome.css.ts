@@ -97,3 +97,26 @@ export const sheet = style({
 });
 
 export const sheetHeader = style({ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });
+
+export const snackbar = style({
+  position: "fixed",
+  left: "50%",
+  bottom: "24px",
+  transform: "translateX(-50%)",
+  zIndex: zIndex.toast,
+  display: "flex",
+  alignItems: "center",
+  gap: "12px",
+  maxWidth: "min(480px, calc(100vw - 24px))",
+  padding: "6px 8px 6px 16px",
+  boxSizing: "border-box",
+  fontSize: vars.fontSize.sm,
+  color: vars.color.textPrimary,
+  background: vars.color.modalBackground,
+  border: `1px solid ${vars.color.borderStrong}`,
+  borderRadius: vars.radii.lg,
+  "@media": {
+    // Clear the fixed BottomNav and the detail tray (about 110 px) on a phone.
+    "(max-width: 900px)": { bottom: "calc(var(--bottom-nav-height, 72px) + 128px)" },
+  },
+});

@@ -33,6 +33,11 @@ const KINDS: Partial<Record<AttentionReason, { kind: RowKind; label: string }>> 
   [AttentionReason.UNCOMMITTED_CHANGES]: { kind: "commit", label: "Uncommitted" },
 };
 
+/** The row kind alone, for callers that need no clock. */
+export function rowKind(item: ReviewItem): RowKind {
+  return KINDS[item.reason]?.kind ?? "other";
+}
+
 export function formatWaiting(seconds: number): string {
   if (seconds < 60) return "<1m";
   const minutes = Math.floor(seconds / 60);

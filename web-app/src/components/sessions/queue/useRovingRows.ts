@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { itemPositionLabel } from "./queueCounting";
 
 export interface RovingRowProps {
   ref: (el: HTMLElement | null) => void;
@@ -33,7 +34,7 @@ const MOVES: Record<string, "next" | "prev" | "first" | "last"> = {
  */
 export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 400 }: Options) {
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [announcement, setAnnouncement] = useState("");
+  const [announced, setAnnounced] = useState({ message: "", version: 0 });
   const elements = useRef(new Map<string, HTMLElement>());
   const previousIds = useRef<readonly string[]>(ids);
   const resolvedNote = useRef(false);
@@ -42,7 +43,8 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
   const announce = useCallback(
     (message: string) => {
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setAnnouncement(message), debounceMs);
+      // A new version re-mounts the live text, so the same position announced twice in a row is still spoken.
+      timer.current = setTimeout(() => setAnnounced((prev) => ({ message, version: prev.version + 1 })), debounceMs);
     },
     [debounceMs]
   );
@@ -60,7 +62,7 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
     const focusInList = !active || active === document.body || [...elements.current.values()].includes(active as HTMLElement);
     if (focusInList) {
       resolvedNote.current = true;
-      announce(`Resolved elsewhere. Item ${position + 1} of ${ids.length}`);
+      announce(`Resolved elsewhere. ${itemPositionLabel(position + 1, ids.length)}`);
     }
   }, [ids, activeId, enabled, announce]);
 
@@ -86,10 +88,10 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
     onFocus: () => {
       if (!enabled) return;
       setActiveId(id);
-      const order = mountedInDomOrder();
       const prefix = resolvedNote.current ? "Resolved elsewhere. " : "";
       resolvedNote.current = false;
-      announce(`${prefix}Item ${order.indexOf(id) + 1} of ${order.length}`);
+      // Position counts the whole queue in the detail's own order, so "Item N of M" reads the same everywhere.
+      announce(`${prefix}${itemPositionLabel(ids.indexOf(id) + 1, ids.length)}`);
     },
     onKeyDown: (e) => {
       if (!enabled || e.target !== e.currentTarget) return;
@@ -106,5 +108,5 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
     "aria-keyshortcuts": "ArrowDown ArrowUp Home End j k",
   });
 
-  return { getRowProps, announcement, activeId };
+  return { getRowProps, announcement: announced.message, announcementVersion: announced.version, activeId };
 }

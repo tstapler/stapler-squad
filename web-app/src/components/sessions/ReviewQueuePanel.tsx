@@ -31,6 +31,11 @@ import type { EscalationCategory } from "@/lib/sessions/escalationCategory";
 import { riskLevelRank } from "@/lib/sessions/riskLevel";
 import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
 import { ReviewQueueRow, QueueLiveRegion, useRovingRows } from "./queue";
+import { QueueUndoSnackbar } from "./queue/QueueUndoSnackbar";
+import { QueueDecisionNote } from "./queue/QueueDecisionActions";
+import { useQueueWriteGate } from "./queue/useQueueWriteGate";
+import { useDecisionRunner } from "./queue/useDecisionRunner";
+import { useSkipUndo, type SkipNotice } from "./queue/useSkipUndo";
 import { SeverityBadge, getRiskLevelInfo } from "./SeverityBadge";
 import {
   panel,
@@ -104,6 +109,8 @@ import {
 } from "./ReviewQueuePanel.css";
 import { Button } from "@/components/ui";
 import { CollapsibleSection } from "@/components/ui/Collapsible";
+
+const NO_IDS: ReadonlySet<string> = new Set();
 
 interface ReviewQueuePanelProps {
   onSessionClick?: (sessionId: string) => void;
@@ -656,11 +663,39 @@ export function ReviewQueuePanel({
   const availableCategories = useMemo(() => countByField(allItems, (i) => i.category), [allItems]);
   const availableTags = useMemo(() => countByField(allItems, (i) => i.tags), [allItems]);
 
+  // Single-item skip: routes through the onSkipSession prop override when given (e.g. the
+  // review page's own dismissal logic), otherwise the hook's acknowledgeSession. Shared by
+  // the per-row Skip button below so the onSkipSession-or-acknowledgeSession branch isn't
+  // copy-pasted at each call site.
+  const skipSession = useCallback(
+    (sessionId: string) =>
+      Promise.resolve(onSkipSession ? onSkipSession(sessionId) : acknowledgeSession(sessionId)).then(
+        () => onAcknowledged?.(sessionId)
+      ),
+    [onSkipSession, acknowledgeSession, onAcknowledged]
+  );
+
+  const writeGate = useQueueWriteGate(!!error, lastUpdatedAt);
+  const decisions = useDecisionRunner();
+  const locallyResolved = useRef(new Set<string>());
+  const skipUndo = useSkipUndo({
+    commit: async (ids) => {
+      // Marked before the write: the store may drop the row before the call resolves, and that is not "elsewhere".
+      const failed: string[] = [];
+      ids.forEach((id) => locallyResolved.current.add(id));
+      await Promise.all(ids.map((id) => skipSession(id).catch(() => { failed.push(id); locallyResolved.current.delete(id); })));
+      return { failed };
+    },
+    isQueued: (id) => allItems.some((i) => i.sessionId === id),
+  });
+  const hiddenIds = density === "dense" ? skipUndo.hiddenIds : NO_IDS;
+
   // Items that are in the snapshot (stable ordered list for the main queue)
   const items = useMemo(() => {
-    if (reviewingIdsSnapshot === null) return allFilteredItems;
-    return allFilteredItems.filter((item) => reviewingIdsSnapshot.has(item.sessionId));
-  }, [allFilteredItems, reviewingIdsSnapshot]);
+    const visible = hiddenIds.size === 0 ? allFilteredItems : allFilteredItems.filter((item) => !hiddenIds.has(item.sessionId));
+    if (reviewingIdsSnapshot === null) return visible;
+    return visible.filter((item) => reviewingIdsSnapshot.has(item.sessionId));
+  }, [allFilteredItems, reviewingIdsSnapshot, hiddenIds]);
 
   // New items not yet in snapshot — shown in the refresh banner
   const newItemsCount = useMemo(() => {
@@ -735,18 +770,6 @@ export function ReviewQueuePanel({
   );
   const [isBulkSkipping, setIsBulkSkipping] = useState(false);
 
-  // Single-item skip: routes through the onSkipSession prop override when given (e.g. the
-  // review page's own dismissal logic), otherwise the hook's acknowledgeSession. Shared by
-  // the per-row Skip button below so the onSkipSession-or-acknowledgeSession branch isn't
-  // copy-pasted at each call site.
-  const skipSession = useCallback(
-    (sessionId: string) =>
-      Promise.resolve(onSkipSession ? onSkipSession(sessionId) : acknowledgeSession(sessionId)).then(
-        () => onAcknowledged?.(sessionId)
-      ),
-    [onSkipSession, acknowledgeSession, onAcknowledged]
-  );
-
   const handleSkipAllVisible = useCallback(async () => {
     if (skippableItems.length === 0 || isBulkSkipping) return;
     const count = skippableItems.length;
@@ -799,6 +822,25 @@ export function ReviewQueuePanel({
     },
     [acknowledgeSession, onAcknowledged]
   );
+
+  // Items that leave the queue without this window acting on them were handled elsewhere; say so once.
+  const knownIds = useRef<Set<string> | null>(null);
+  const [elsewhere, setElsewhere] = useState<SkipNotice | null>(null);
+  useEffect(() => {
+    if (density !== "dense") return;
+    const now = new Set(allItems.map((i) => i.sessionId));
+    const before = knownIds.current;
+    knownIds.current = now;
+    if (!before) return;
+    const gone = [...before].filter((id) => !now.has(id) && !locallyResolved.current.has(id));
+    for (const id of before) if (!now.has(id)) locallyResolved.current.delete(id);
+    if (gone.length > 0) setElsewhere({ kind: "elsewhere", count: gone.length });
+  }, [allItems, density]);
+  useEffect(() => {
+    if (!elsewhere) return;
+    const t = setTimeout(() => setElsewhere(null), 6000);
+    return () => clearTimeout(t);
+  }, [elsewhere]);
 
   const roving = useRovingRows(useMemo(() => items.map((i) => i.sessionId), [items]), { enabled: density === "dense" });
   // Keyboard navigation
@@ -1071,17 +1113,31 @@ export function ReviewQueuePanel({
 
   const hasActiveFilter = activeFilterCount > 0;
 
-  const renderItemActions = (queueItem: ReviewItem, isAutoResolved: boolean, autoResolvedRuleName?: string, approvalId?: string) => (
+  const dense = density === "dense";
+  const runDecision = (sessionId: string, op: () => Promise<void>) =>
+    decisions.run(sessionId, async () => {
+      locallyResolved.current.add(sessionId);
+      await op().catch((err: unknown) => { locallyResolved.current.delete(sessionId); throw err; });
+    }, () => {
+      void acknowledgeSession(sessionId);
+      onAcknowledged?.(sessionId);
+    });
+  const renderItemActions = (queueItem: ReviewItem, isAutoResolved: boolean, autoResolvedRuleName?: string, approvalId?: string) => {
+    const phase = decisions.phaseFor(queueItem.sessionId);
+    const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending");
+    return (
+      <>
       <div className={itemActions} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
         {approvalId && (
           <>
             <Button
               intent="primary"
               size="lg"
-              disabled={isAutoResolved}
+              disabled={isAutoResolved || decisionBlocked}
               onClick={(e) => {
                 e.stopPropagation();
-                acknowledgeOnSuccess(approveRequest(approvalId), queueItem.sessionId);
+                if (dense) runDecision(queueItem.sessionId, () => approveRequest(approvalId));
+                else acknowledgeOnSuccess(approveRequest(approvalId), queueItem.sessionId);
               }}
               title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Approve this tool-use request"}
               aria-label="Approve"
@@ -1092,10 +1148,11 @@ export function ReviewQueuePanel({
             <Button
               intent="danger"
               size="lg"
-              disabled={isAutoResolved}
+              disabled={isAutoResolved || decisionBlocked}
               onClick={(e) => {
                 e.stopPropagation();
-                acknowledgeOnSuccess(denyRequest(approvalId), queueItem.sessionId);
+                if (dense) runDecision(queueItem.sessionId, () => denyRequest(approvalId));
+                else acknowledgeOnSuccess(denyRequest(approvalId), queueItem.sessionId);
               }}
               title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Deny this tool-use request"}
               aria-label="Deny"
@@ -1136,7 +1193,8 @@ export function ReviewQueuePanel({
             size="md"
             onClick={(e) => {
               e.stopPropagation();
-              void skipSession(queueItem.sessionId);
+              if (dense) skipUndo.skip([queueItem.sessionId]);
+              else void skipSession(queueItem.sessionId);
             }}
             title="Acknowledge session (remove from queue)"
             aria-label="Acknowledge session"
@@ -1191,7 +1249,12 @@ export function ReviewQueuePanel({
           );
         })()}
       </div>
-  );
+      {dense && approvalId && (
+        <QueueDecisionNote gate={writeGate} phase={phase} sessionId={queueItem.sessionId} onRetry={() => decisions.retry(queueItem.sessionId)} />
+      )}
+      </>
+    );
+  };
 
   const renderQueueItem = (queueItem: ReviewItem, index: number) => {
     // Epic 2.3.2 / ux.md Surface 9: an item reconciled while visible is disabled
@@ -1357,12 +1420,14 @@ export function ReviewQueuePanel({
   // Always resolves the render index via `indexById` (position within the flat, whole-queue
   // `items` array) rather than a tier-local loop index, so keyboard-nav "current item"
   // highlighting stays correct regardless of which tier an item landed in.
-  const denseList = (rows: React.ReactNode) =>
-    density === "dense" ? <div role="list" aria-label="Review queue items">{rows}</div> : <>{rows}</>;
+  // Each list gets a distinct name (tier, then group) so a screen reader's list menu is not N identical entries.
+  const denseList = (rows: React.ReactNode, label: string, count: number) =>
+    density === "dense" ? <div role="list" aria-label={`${label}, ${count} ${count === 1 ? "item" : "items"}`}>{rows}</div> : <>{rows}</>;
 
   const renderTierItems = (
     tierItems: ReviewItem[],
-    grouped: ReturnType<typeof groupTierItems>
+    grouped: ReturnType<typeof groupTierItems>,
+    tierName: string,
   ) =>
     grouped ? (
       <>
@@ -1373,7 +1438,7 @@ export function ReviewQueuePanel({
             </h4>
             {denseList(group.items.map((queueItem) =>
               renderQueueItem(queueItem, indexById.get(queueItem.sessionId) ?? -1)
-            ))}
+            ), `${tierName}: ${group.displayName}`, group.items.length)}
           </div>
         ))}
       </>
@@ -1381,7 +1446,7 @@ export function ReviewQueuePanel({
       <>
         {denseList(tierItems.map((queueItem) =>
           renderQueueItem(queueItem, indexById.get(queueItem.sessionId) ?? -1)
-        ))}
+        ), tierName, tierItems.length)}
       </>
     );
 
@@ -1418,7 +1483,11 @@ export function ReviewQueuePanel({
       <div aria-live="polite" aria-atomic="true" className={visuallyHidden}>
         {liveAnnouncement}
       </div>
-      {density === "dense" && <QueueLiveRegion message={roving.announcement} />}
+      {density === "dense" && <QueueLiveRegion message={roving.announcement} version={roving.announcementVersion} />}
+      {density === "dense" && (
+        <QueueUndoSnackbar notice={skipUndo.notice ?? elsewhere} canUndo={skipUndo.canUndo} onUndo={skipUndo.undo}
+          onDismiss={() => { skipUndo.dismiss(); setElsewhere(null); }} />
+      )}
       <div className={header}>
         <div className={titleRow}>
           <h2 className={title} ref={panelHeadingRef} tabIndex={-1}>
@@ -1804,7 +1873,7 @@ export function ReviewQueuePanel({
                 sectionKey="review-queue-informational"
                 title={`Informational (${informationalItems.length})`}
               >
-                {renderTierItems(informationalItems, groupedInformationalItems)}
+                {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
               </CollapsibleSection>
             )}
           </>
@@ -1859,7 +1928,7 @@ export function ReviewQueuePanel({
                   <p className={emptySubtext}>Nothing needs your attention right now</p>
                 </div>
               ) : (
-                renderTierItems(needsDecisionItems, groupedNeedsDecisionItems)
+                renderTierItems(needsDecisionItems, groupedNeedsDecisionItems, "Needs a decision")
               )}
             </div>
             {informationalItems.length > 0 && (
@@ -1867,7 +1936,7 @@ export function ReviewQueuePanel({
                 sectionKey="review-queue-informational"
                 title={`Informational (${informationalItems.length})`}
               >
-                {renderTierItems(informationalItems, groupedInformationalItems)}
+                {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
               </CollapsibleSection>
             )}
           </>
