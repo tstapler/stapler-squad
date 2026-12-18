@@ -11,6 +11,7 @@ import {
   peekFlags,
   subscribeFlags,
 } from "./flagStore";
+import { POOL_FLAG, terminalPoolActive } from "@/lib/transport/terminal-socket";
 
 export type QueueDensityMode = "legacy" | "dense";
 
@@ -32,13 +33,14 @@ export function resolveReviewQueueFlags(flags: FeatureFlag[] | null | undefined)
   if (!flags) return REVIEW_QUEUE_FLAGS_OFF;
   const on = (name: string) => resolveFlagValue(flags, name) === true;
   const snapshotFirst = on(REVIEW_QUEUE_SNAPSHOT_FIRST_FLAG);
-  const prefetchCap = snapshotFirst && on(REVIEW_QUEUE_PREFETCH_FLAG) ? (on("terminal_ws_pool") ? 2 : 1) : 0;
+  const prefetchCap = snapshotFirst && on(REVIEW_QUEUE_PREFETCH_FLAG) ? (terminalPoolActive(on(POOL_FLAG)) ? 2 : 1) : 0;
   return { density: on(REVIEW_QUEUE_DENSE_LAYOUT_FLAG) ? "dense" : "legacy", snapshotFirst, prefetchCap };
 }
 
 /**
  * Review-queue flags for the page. Legacy until the flags load and when the read fails; re-reads with the
- * shared store, but the flags are documented as applying on the next page load.
+ * shared store, but the flags are documented as applying on the next page load. The first render seeds from
+ * `peekFlags()`, which is null on a cold load, so the effect below is what hydrates the value (one extra render).
  */
 export function useReviewQueueFlags(): ReviewQueueFlags {
   const [value, setValue] = useState<ReviewQueueFlags>(() => resolveReviewQueueFlags(peekFlags()));

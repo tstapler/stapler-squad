@@ -37,6 +37,15 @@ describe("resolveReviewQueueFlags", () => {
     expect(resolveReviewQueueFlags(flags([PREFETCH, SNAP, "terminal_ws_pool"])).prefetchCap).toBe(2);
   });
 
+  it("resolve_should_CapPrefetchAtOne_When_UserDisablesThePoolLocally", () => {
+    localStorage.setItem("ssq:terminal-pool-size", "0");
+    try {
+      expect(resolveReviewQueueFlags(flags([PREFETCH, SNAP, "terminal_ws_pool"])).prefetchCap).toBe(1);
+    } finally {
+      localStorage.removeItem("ssq:terminal-pool-size");
+    }
+  });
+
   it("resolve_should_ReadDensityIndependently_When_OtherFlagsVary", () => {
     expect(resolveReviewQueueFlags(flags([DENSE])).density).toBe("dense");
     expect(resolveReviewQueueFlags(flags([SNAP])).density).toBe("legacy");

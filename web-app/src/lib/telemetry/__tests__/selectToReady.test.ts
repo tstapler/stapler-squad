@@ -1,7 +1,8 @@
 import type { AnalyticsEvent } from "@/lib/analytics/types";
 import { createSelectToReadyRecorder, SELECT_READY_STAGES } from "../selectToReady";
+import { ECHO_TIMEOUT_MS } from "../terminalLatency";
 
-function setup(opts: { debugContext?: () => Record<string, string> } = {}) {
+function setup(opts: { debugContext?: () => Record<string, string>; isVisible?: () => boolean } = {}) {
   let t = 1000;
   const events: AnalyticsEvent[] = [];
   const logs: string[] = [];
@@ -9,7 +10,7 @@ function setup(opts: { debugContext?: () => Record<string, string> } = {}) {
   const rec = createSelectToReadyRecorder({
     now: () => t,
     raf: (cb) => frames.push(cb),
-    isVisible: () => true,
+    isVisible: opts.isVisible ?? (() => true),
     listener: () => "local",
     log: (l) => logs.push(l),
     debugContext: opts.debugContext,
@@ -87,6 +88,70 @@ describe("select-to-ready recorder", () => {
     rec.begin("a", "click");
     rec.begin("a", "deep_link");
     expect(rec.mount("other", "cold").firstData()).toBeUndefined();
+    paint();
+    expect(stages()).toEqual([]);
+  });
+
+  it("recorder_should_EmitNothing_When_TabHiddenAtFlush", () => {
+    let visible = true;
+    const { rec, advance, paint, stages } = setup({ isVisible: () => visible });
+    rec.begin("a", "click");
+    const marks = rec.mount("a", "cold");
+    marks.connected();
+    advance(10);
+    marks.firstData();
+    visible = false;
+    paint();
+    expect(stages()).toEqual([]);
+  });
+
+  it("recorder_should_KeepFirstStampAndOrigin_When_RepeatBeginBeforeMount", () => {
+    const { rec, advance, paint, stages, logs } = setup();
+    rec.begin("a", "click");
+    advance(50);
+    rec.begin("a", "deep_link");
+    advance(50);
+    const marks = rec.mount("a", "snapshot_then_live");
+    marks.firstData();
+    advance(10);
+    paint();
+    expect(stages()).toEqual(["select_ready_snapshot:110"]);
+    expect(logs[0]).toContain("origin=click");
+  });
+
+  it("recorder_should_RestartSample_When_SessionReselectedAfterTerminalClaimedIt", () => {
+    const { rec, advance, paint, stages } = setup();
+    rec.begin("a", "click");
+    const stale = rec.mount("a", "cold");
+    stale.connected();
+    advance(500);
+    rec.begin("a", "click");
+    advance(20);
+    rec.mount("a", "snapshot_then_live").firstData();
+    advance(5);
+    paint();
+    expect(stages()).toEqual(["select_ready_snapshot:25"]);
+  });
+
+  it("recorder_should_RestartSample_When_PendingSelectionExpiredBeforeMount", () => {
+    const { rec, advance, paint, stages } = setup();
+    rec.begin("a", "click");
+    advance(ECHO_TIMEOUT_MS + 1);
+    rec.begin("a", "click");
+    advance(20);
+    rec.mount("a", "snapshot_then_live").firstData();
+    advance(5);
+    paint();
+    expect(stages()).toEqual(["select_ready_snapshot:25"]);
+  });
+
+  it("recorder_should_DropSample_When_FramesRunAfterEchoTimeout", () => {
+    const { rec, advance, paint, stages } = setup();
+    rec.begin("a", "click");
+    const marks = rec.mount("a", "cold");
+    marks.connected();
+    marks.firstData();
+    advance(ECHO_TIMEOUT_MS + 1);
     paint();
     expect(stages()).toEqual([]);
   });
