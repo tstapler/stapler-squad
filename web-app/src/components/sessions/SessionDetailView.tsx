@@ -30,6 +30,8 @@ import { ResumeSessionModal } from "./ResumeSessionModal";
 import { ExportBundleModal } from "./ExportBundleModal";
 import { TagEditor } from "./TagEditor";
 import { BacklogItemPanel } from "@/components/backlog/BacklogItemPanel";
+import { useQueueDetailView } from "./queue/useQueueDetailView";
+import type { QueueDetailConfig } from "./queue/queueDetail";
 import { BacklogOriginBadge } from "@/components/shared/BacklogOriginBadge";
 import type { BacklogIndexEntry } from "@/lib/hooks/useBacklogService";
 import { GoalPanel } from "./GoalPanel";
@@ -336,6 +338,8 @@ export interface SessionDetailViewProps extends SessionDetailViewNavigation {
   isActive?: boolean;
   /** Window is the visible one. Defaults to true; no consumer until Tasks 3.1.1b/4.1.3b. */
   windowActive?: boolean;
+  /** Review-queue dense layout only: compact header, ask panel, phone tray and an on-demand terminal. */
+  queueDetail?: QueueDetailConfig;
 }
 
 // Terminal per the SessionStatus doc comment: "Session has been stopped
@@ -400,6 +404,7 @@ export function SessionDetailView({
   backlogEntry,
   isActive = true,
   windowActive = true,
+  queueDetail,
 }: SessionDetailViewProps) {
   const { measureEnabled, keysEnabled, pollMode } = useSessionDetailActivity({ isFocused: isActive, windowActive });
   // activeTabId is either a static SessionDetailTab or a shell tab id "shell:<shellId>"
@@ -806,9 +811,16 @@ export function SessionDetailView({
     setShowRenameModal(false);
   };
 
+  const containerRef = useRef<HTMLDivElement>(null);
+  const queueView = useQueueDetailView(queueDetail, {
+    sessionId: session.id, title: session.title, position: queuePosition ?? 0, total: queueTotal ?? 0,
+    onClose, onMore: () => setActionSheetOpen(true), moreRef: moreActionsButtonRef, onPrevious, onNext, containerRef,
+  });
+
   return (
-    <div className={`${styles.container} ${isFullscreen ? styles.fullscreen : ""}`}>
-      {!embedded && <div className={`${styles.header} ${isFullscreen ? styles.fullscreenMobileHeader : ""}`} data-testid="session-header">
+    <div ref={containerRef} className={`${styles.container} ${isFullscreen ? styles.fullscreen : ""}`}>
+      {queueDetail && !embedded && queueView.header}
+      {!queueDetail && !embedded && <div className={`${styles.header} ${isFullscreen ? styles.fullscreenMobileHeader : ""}`} data-testid="session-header">
         <h2
           className={`${styles.title} ${isFullscreen ? styles.fullscreenMobileTitle : ""}`}
           title={session.title}
@@ -924,8 +936,9 @@ export function SessionDetailView({
           </button>
         </ActionBar>
       </div>}
+      {queueView.askPanel}
 
-      <div className={styles.tabsWrapper} ref={tabRowRef}>
+      <div className={styles.tabsWrapper} ref={tabRowRef} hidden={queueView.tabsHidden}>
       <div
         className={`${styles.tabs} ${isFullscreen ? styles.fullscreenMobileTabs : ""}`}
         role="tablist"
@@ -1090,7 +1103,7 @@ export function SessionDetailView({
               </div>
             ) : (
               <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
-                {pooledSessionIds.map(poolId => (
+                {queueView.terminalGateOpen && pooledSessionIds.map(poolId => (
                   <div
                     key={poolId}
                     style={{
@@ -1768,6 +1781,7 @@ export function SessionDetailView({
         />
       )}
       </div>
+      {queueView.tray}
 
       {exportBundleOpen && (
         <ExportBundleModal

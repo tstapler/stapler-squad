@@ -1,0 +1,126 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { AttentionReason } from "@/gen/session/v1/types_pb";
+import { AskPanel } from "../AskPanel";
+import { selectAskPanelContent } from "../askPanelContent";
+import { QueueTerminalState } from "../QueueTerminalState";
+import { QueueDecisionActions, type QueueDecisionApi } from "../QueueDecisionActions";
+import { COPY } from "../queueFeedback";
+import { makeApprovalItem, makeReviewItem, NOW_MS } from "./queueFixtures";
+import { setTerminalConnectionStatus, clearTerminalConnectionStatus } from "@/lib/terminal/terminalConnectionStatus";
+
+const approval = makeApprovalItem("s1", { risk_level: "high", tool_name: "Bash", escalation_reason_category: "destructive_command" }, { path: "/w/s1", branch: "feat" });
+
+describe("selectAskPanelContent", () => {
+  it("shows an approval's command in code style with severity, age and details", () => {
+    const c = selectAskPanelContent(approval, NOW_MS);
+    expect(c).toMatchObject({ kind: "approval", heading: "Wants to run", text: "rm -rf build/", monospace: true, ageLabel: "7m" });
+    expect(c.severity?.label).toBe("High");
+    expect(c.details).toEqual([
+      { label: "Directory", value: "/w/s1" }, { label: "Branch", value: "feat" },
+      { label: "Tool", value: "Bash" }, { label: "Why flagged", value: "destructive command" },
+    ]);
+  });
+
+  it("never invents a severity for non-approvals and keeps unknown severity explicit", () => {
+    expect(selectAskPanelContent(makeReviewItem({ reason: AttentionReason.STALE }), NOW_MS).severity).toBeNull();
+    expect(selectAskPanelContent(makeApprovalItem("s2"), NOW_MS).severity?.label).toBe("Severity not recorded");
+  });
+
+  it.each([
+    [AttentionReason.INPUT_REQUIRED, "Agent asks"],
+    [AttentionReason.STALE, "Why it is here"],
+    [AttentionReason.ERROR_STATE, "What failed"],
+    [AttentionReason.TASK_COMPLETE, "Last message"],
+    [AttentionReason.UNCOMMITTED_CHANGES, "Uncommitted changes"],
+  ])("labels reason %s as %s", (reason, heading) => {
+    expect(selectAskPanelContent(makeReviewItem({ reason }), NOW_MS).heading).toBe(heading);
+  });
+});
+
+describe("AskPanel", () => {
+  it("paints the ask in the first frame with no terminal and no network", () => {
+    render(<AskPanel item={approval} nowMs={NOW_MS} />);
+    expect(screen.getByTestId("queue-ask-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("ask-text")).toHaveTextContent("rm -rf build/");
+    expect(screen.getByTestId("ask-severity")).toHaveTextContent("High");
+  });
+
+  it("says plainly when the item carries no ask text", () => {
+    render(<AskPanel item={makeReviewItem({ reason: AttentionReason.STALE, context: "" })} nowMs={NOW_MS} />);
+    expect(screen.getByTestId("ask-text")).toHaveTextContent(/No details recorded/);
+  });
+});
+
+describe("QueueTerminalState", () => {
+  afterEach(() => clearTerminalConnectionStatus("s1"));
+
+  it("offers Open terminal before the terminal is asked for, and says no stream is open", () => {
+    const onOpen = jest.fn();
+    render(<QueueTerminalState sessionId="s1" opened={false} onOpen={onOpen} />);
+    fireEvent.click(screen.getByTestId("queue-open-terminal"));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/No stream is open/)).toBeInTheDocument();
+  });
+
+  it("reads Connecting, then Terminal unavailable with a Retry that calls the terminal's own retry", () => {
+    const retry = jest.fn();
+    const { rerender } = render(<QueueTerminalState sessionId="s1" opened onOpen={jest.fn()} />);
+    expect(screen.queryByText(/Connecting/)).toBeNull();
+    setTerminalConnectionStatus("s1", "connecting", retry);
+    rerender(<QueueTerminalState sessionId="s1" opened onOpen={jest.fn()} />);
+    expect(screen.getByText(/Connecting terminal/)).toBeInTheDocument();
+    setTerminalConnectionStatus("s1", "failed", retry);
+    rerender(<QueueTerminalState sessionId="s1" opened onOpen={jest.fn()} />);
+    expect(screen.getByText("Terminal unavailable")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("queue-terminal-retry"));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays silent once connected", () => {
+    setTerminalConnectionStatus("s1", "connected", jest.fn());
+    render(<QueueTerminalState sessionId="s1" opened onOpen={jest.fn()} />);
+    expect(screen.getByTestId("queue-terminal-state")).toBeEmptyDOMElement();
+  });
+});
+
+describe("QueueDecisionActions with the terminal unavailable", () => {
+  const api = (over: Partial<QueueDecisionApi> = {}): QueueDecisionApi => ({
+    gate: { blocked: false }, phase: { phase: "idle" }, onApprove: jest.fn(), onDeny: jest.fn(), onSkip: jest.fn(), onRetry: jest.fn(), ...over,
+  });
+
+  it("keeps Approve clickable next to a failed terminal", () => {
+    const a = api();
+    setTerminalConnectionStatus("s1", "failed", jest.fn());
+    render(<><QueueTerminalState sessionId="s1" opened onOpen={jest.fn()} /><QueueDecisionActions item={approval} api={a} /></>);
+    fireEvent.click(screen.getByTestId("queue-approve-s1"));
+    expect(a.onApprove).toHaveBeenCalledTimes(1);
+    clearTerminalConnectionStatus("s1");
+  });
+
+  it("disables Approve and Deny with the reason while offline, but leaves Skip-style actions alone", () => {
+    render(<QueueDecisionActions item={approval} api={api({ gate: { blocked: true, reason: COPY.needsConnection } })} />);
+    expect(screen.getByTestId("queue-approve-s1")).toBeDisabled();
+    expect(screen.getByTestId("queue-deny-s1")).toBeDisabled();
+    expect(screen.getByTestId("queue-decision-note")).toHaveTextContent(COPY.needsConnection);
+    expect(screen.getByTestId("queue-approve-s1")).toHaveAttribute("aria-describedby", "decision-reason-s1");
+  });
+
+  it("blocks a double submit while sending and offers Retry after a failure", () => {
+    const a = api({ phase: { phase: "pending" } });
+    const { rerender } = render(<QueueDecisionActions item={approval} api={a} />);
+    expect(screen.getByTestId("queue-approve-s1")).toBeDisabled();
+    expect(screen.getByTestId("queue-decision-note")).toHaveTextContent("Sending");
+    const failed = api({ phase: { phase: "failed", message: COPY.couldNotSend } });
+    rerender(<QueueDecisionActions item={approval} api={failed} />);
+    fireEvent.click(screen.getByText("Retry"));
+    expect(failed.onRetry).toHaveBeenCalled();
+  });
+
+  it("offers only Skip for a non-approval item", () => {
+    const a = api();
+    render(<QueueDecisionActions item={makeReviewItem({ sessionId: "s5" })} api={a} />);
+    expect(screen.queryByTestId("queue-approve-s5")).toBeNull();
+    fireEvent.click(screen.getByTestId("queue-skip-s5"));
+    expect(a.onSkip).toHaveBeenCalled();
+  });
+});
