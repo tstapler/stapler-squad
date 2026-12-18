@@ -9,7 +9,7 @@ import {
 
 /** What started a selection. Console-only: never a beacon field. */
 export type SelectionOrigin = "click" | "step" | "auto_advance" | "deep_link";
-/** `warm_hit` = a prewarmed pool entry; `snapshot_then_live` = an earlier pool entry; `cold` = neither. */
+/** `warm_hit` = a prewarmed pool entry (no producer until Story 3.4 `prewarm()` lands, so `select_ready_warm` is not emitted yet); `snapshot_then_live` = an earlier pool entry; `cold` = neither. */
 export type WarmClass = "warm_hit" | "snapshot_then_live" | "cold";
 
 /** Stages this module may beacon; the Go whitelist is internal/termlat's select-to-ready stages. */
@@ -106,10 +106,22 @@ export interface MountMarks {
   connected(): void;
   firstData(): void;
 }
-const NOOP_MARKS: MountMarks = { connected() {}, firstData() {} };
+export const NOOP_MARKS: MountMarks = { connected() {}, firstData() {} };
+
+/** A shell pane shares the session id but is not the operator's terminal selection, so it never claims one. */
+export function marksForPane(
+  rec: Pick<SelectToReadyRecorder, "mount">,
+  pane: { sessionId: string; shellId?: string },
+  warm: WarmClass,
+): MountMarks {
+  return pane.shellId ? NOOP_MARKS : rec.mount(pane.sessionId, warm);
+}
 
 export interface SelectToReadyRecorder {
-  /** Stamp a selection event. A repeat for the session already pending is ignored; a new session supersedes it. */
+  /**
+   * Stamp a selection event. A repeat for the session already pending is ignored while that selection is still
+   * waiting for its terminal; a new session, or a claimed or expired pending selection, is replaced.
+   */
   begin(sessionId: string, origin: SelectionOrigin): void;
   /** Claim the pending selection for a terminal mounting now. No pending selection (lazy tab, remount) yields a no-op. */
   mount(sessionId: string, warm: WarmClass): MountMarks;
@@ -157,7 +169,8 @@ export function createSelectToReadyRecorder(opts: SelectToReadyOptions = {}): Se
       sink = s;
     },
     begin(sessionId, origin) {
-      if (pending?.sessionId === sessionId) return;
+      const fresh = pending && now() - pending.selected.selectedAt <= ECHO_TIMEOUT_MS && !pending.marks;
+      if (pending?.sessionId === sessionId && fresh) return;
       const token = {};
       pending = { token, sessionId, origin, selected: new Selected(ctx, token, origin, now()) };
     },

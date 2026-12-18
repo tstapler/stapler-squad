@@ -294,8 +294,8 @@ REASON_SAMPLES[-2].update(min=0, agev='12s', agel='last activity 12 seconds ago'
 REASON_SAMPLES[-1].update(agev='3m', agel='ended 3 minutes ago')
 
 LONG_T = 'Reconcile the session-store migration with the legacy JSON importer and the ent schema drift check'
-LONG_A = ('Bash: find /home/tstapler/.stapler-squad/workspaces -name "*.orig" -type f -mtime +30 -print0 | xargs -0 rm -v --one-file-system '
-          '&& git -C /home/tstapler/code/github.com/tstapler/stapler-squad worktree prune --verbose')
+LONG_A = ('Bash: find /home/user/.example/workspaces -name "*.orig" -type f -mtime +30 -print0 | xargs -0 rm -v --one-file-system '
+          '&& git -C /home/user/code/example/repo worktree prune --verbose')
 
 
 def agepair(r):

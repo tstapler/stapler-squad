@@ -194,6 +194,7 @@ E5 Rollout: 5.1 e2e + unit gates | 5.2 docs + registry | 5.3 device checklist ru
 
 ##### Task 1.1c: Complete the sample from `TerminalOutput` and beacon it (S)
 - Hook the existing `ttfp_*` probe stamps into stage marks; determine `WarmClass` from `warmRef` plus stream-attached state; beacon through the existing client telemetry path using the 1.1s stages only. Keep the diff in `TerminalOutput.tsx` within the bound in Tech Debt Disposition.
+- Status: `TerminalOutput` classifies only `cold` and `snapshot_then_live` (from `warmRef`). The `warm_hit` producer (a consumed `PrewarmedEntry`) lands with Story 3.4 `prewarm()`; until then `select_ready_warm` has no samples, and the Story 1.3 baseline reports `warm_hit` as 0.
 - Files: `web-app/src/components/sessions/TerminalOutput.tsx`, `web-app/src/lib/telemetry/terminalLatency.ts`
 
 ##### Task 1.1d: Document the metric (XS)

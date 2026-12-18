@@ -26,6 +26,7 @@ import { useSelectTiming } from "@/lib/hooks/useSelectTiming";
 import { useReviewQueueFlags } from "@/lib/features/reviewQueueFlags";
 import { QueueModeFrame } from "@/components/sessions/queue/QueueModeFrame";
 import { QueueDenseChrome } from "@/components/sessions/queue/QueueDenseChrome";
+import type { SelectionOrigin } from "@/lib/telemetry/selectToReady";
 
 // Stable reference — useWatchBacklogItems only reruns its connection effects when the
 // joined filter key changes, but a fresh array literal every render is still bad hygiene.
@@ -51,7 +52,7 @@ function ReviewQueueContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
-  const stampSelection = useSelectTiming();
+  const stampNewSelection = useSelectTiming();
   const { density } = useReviewQueueFlags();
   const [selectedTab, setSelectedTab] = useState<SessionDetailTab>("terminal");
   const [isSessionFullscreen, setIsSessionFullscreen] = useState(false);
@@ -130,6 +131,13 @@ function ReviewQueueContent() {
 
   useEffect(() => { reviewQueueItemsRef.current = reviewQueueItems; }, [reviewQueueItems]);
   useEffect(() => { selectedSessionRef.current = selectedSession; }, [selectedSession]);
+  // Re-selecting the open session does not remount its terminal, so it must not start a sample.
+  const stampSelection = useCallback(
+    (id: string, origin: SelectionOrigin) => {
+      if (selectedSessionRef.current?.id !== id) stampNewSelection(id, origin);
+    },
+    [stampNewSelection],
+  );
 
   // Trap focus inside the session-detail modal while it is open
   useFocusTrap(modalContentRef, !!selectedSession, sessionTriggerRef);
@@ -155,7 +163,7 @@ function ReviewQueueContent() {
     const fromQueue = queueItems.find((i) => i.sessionId === sessionId);
     const session = fromSessions ?? (fromQueue ? sessionFromReviewItem(fromQueue) : undefined);
     if (session) {
-      if (selectedSessionRef.current?.id !== session.id) stampSelection(session.id, "deep_link");
+      stampSelection(session.id, "deep_link");
       setSelectedSession(session);
       setSelectedTab("terminal");
     }

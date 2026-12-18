@@ -49,7 +49,7 @@ import { useEffectiveScrollMode, useScrollSettings } from "@/lib/hooks/useEffect
 import { useAnalytics } from "@/lib/contexts/AnalyticsContext";
 import { ScrollbackPager } from "@/lib/terminal/scrollbackPager";
 import { createTerminalLatencyProbe } from "@/lib/telemetry/terminalLatency";
-import { selectToReady } from "@/lib/telemetry/selectToReady";
+import { marksForPane, selectToReady } from "@/lib/telemetry/selectToReady";
 import { terminalInputTimer } from "@/lib/telemetry/terminalInputTiming";
 import { useApprovalsContext } from "@/lib/contexts/ApprovalsContext";
 import { useViewport } from "@/components/providers/ViewportProvider";
@@ -179,7 +179,9 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // prior mount) skips the loading overlay entirely; only a genuinely cold
   // entry starts in the loading state. See PoolEntry.warmRef's doc comment.
   const [isLoadingInitialContent, setIsLoadingInitialContent] = useState(() => !warmRef.current);
-  const [selectMarks] = useState(() => selectToReady.mount(sessionId, warmRef.current ? "snapshot_then_live" : "cold"));
+  const [selectMarks] = useState(() =>
+    marksForPane(selectToReady, { sessionId, shellId }, warmRef.current ? "snapshot_then_live" : "cold"),
+  );
   // Stream dropped before first output: the placeholder must not spin while it reconnects.
   const [droppedBeforeFirstOutput, setDroppedBeforeFirstOutput] = useState(false);
   const previousConnectionStateRef = useRef(false);
