@@ -81,6 +81,8 @@ What the 162 px is made of (flag on, phone): 16 px page padding, the 52 px strip
 
 Review-fix pass (same day): the selected row no longer carries decision buttons on a phone or beside the pane, so the row is compact and chrome above the first row is unchanged by it (e2e chrome guards still pass at 0.25 x 844). The reviewer's real-device figures were 235 px flag off and 102 px flag on without the lane row (162 px with it); both sit under the 211 px budget.
 
+UX-fix pass (PR 9, 2026-12-18): re-measured by `review-queue-dense.spec.ts` against the fabricated queue: flag on 162 px at 390 and 1440 (unchanged, lane row included), flag off 447 px on this server (the reviewer's 235 px / 102 px figures use a different queue; the guards assert the 0.25 budget, not those values). New guards: the selected approval row is no taller than an unselected one and row 2 does not move when row 1 is selected (Create Rule now sits beside the row as a compact "Rule" button instead of a block under it), and with toasts present `elementFromPoint` at the tray's Approve centre is the button and the toast deck ends above the tray (the dock adds `--queue-tray-height`, published by the tray).
+
 Other facts recorded by the same runs:
 - The tray sits above the BottomNav and its Approve is in the first viewport at 390x664 (`toBeInViewport`); the last list row scrolls clear of it (bounding-box assertion).
 - The strip's box is <= 52 px tall at 390 px.

@@ -7,6 +7,8 @@
  */
 import { devices, expect, test } from "@playwright/test";
 import { ReviewQueuePage, type QueueFixtureItem } from "./pages/ReviewQueuePage";
+import { ToastDeck, sendNotification, sendOnceStreamLive, watchStreamLive } from "./pages/NotificationPanel";
+import { baseUrl } from "./helpers/base-url";
 
 const ITEMS: QueueFixtureItem[] = [
   { sessionId: "s-approve", sessionName: "Approval session", command: "rm -rf build/", riskLevel: "high" },
@@ -106,7 +108,8 @@ test.describe("review-queue dense layout on a phone viewport", () => {
     await queue.mockQueue(MANY);
     await queue.forceDenseFlag(true);
     await queue.open();
-    await queue.row("s-8").scrollIntoViewIfNeeded();
+    // Scroll to the end of the list: a row that is merely visible can still sit under the tray.
+    await queue.row("s-8").evaluate((el) => { let n: HTMLElement | null = el; while (n) { n.scrollTop = n.scrollHeight; n = n.parentElement; } });
     const row = await queue.row("s-8").boundingBox();
     const tray = await queue.tray().boundingBox();
     expect((row?.y ?? 0) + (row?.height ?? 0)).toBeLessThanOrEqual(tray?.y ?? 0);
@@ -134,6 +137,49 @@ test.describe("review-queue dense layout on a phone viewport", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("selecting an approval with Create Rule does not push the next row down", async ({ page }) => {
+    const queue = new ReviewQueuePage(page);
+    await queue.mockQueue(ITEMS);
+    await queue.forceDenseFlag(true);
+    await queue.open();
+    const second = queue.row("s-stuck");
+    await queue.row("s-approve").focus();
+    const selectedY = (await second.boundingBox())!.y;
+    await queue.row("s-stuck").focus();
+    await queue.row("s-approve").focus();
+    expect(Math.abs((await second.boundingBox())!.y - selectedY)).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId("create-rule-s-approve")).toBeVisible();
+    // The unselected row's height is the baseline: the selected row must not be taller than it.
+    const selectedH = (await queue.row("s-approve").boundingBox())!.height;
+    const plainH = (await queue.row("s-stuck").boundingBox())!.height;
+    expect(selectedH).toBeLessThanOrEqual(plainH + 1);
+  });
+
+  test("toasts dock above the tray: Approve stays the topmost element at its centre", async ({ page, request }) => {
+    const queue = new ReviewQueuePage(page);
+    await queue.mockQueue(ITEMS);
+    await queue.forceDenseFlag(true);
+    watchStreamLive(page);
+    await queue.open();
+    const deck = new ToastDeck(page);
+    await sendOnceStreamLive(page, async () => {
+      await sendNotification(request, baseUrl(), { sessionId: "toast-0", type: "ERROR", title: "Failure 0" });
+    }, [deck.toasts.first()]);
+    for (const n of [1, 2, 3]) await sendNotification(request, baseUrl(), { sessionId: `toast-${n}`, type: "ERROR", title: `Failure ${n}` });
+    await expect(deck.chip).toBeVisible();
+    const approve = queue.trayApprove("s-approve");
+    await expect(approve).toBeInViewport();
+    const hit = await approve.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return !!top && (top === el || el.contains(top));
+    });
+    expect(hit).toBe(true);
+    const deckBox = (await deck.deck.boundingBox())!;
+    const trayBox = (await page.getByTestId("queue-list-tray").boundingBox())!;
+    expect(deckBox.y + deckBox.height).toBeLessThanOrEqual(trayBox.y + 1);
   });
 
   test("flag off: measured chrome is recorded (legacy layout untouched)", async ({ page }) => {

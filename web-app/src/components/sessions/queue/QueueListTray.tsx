@@ -1,7 +1,7 @@
 "use client";
 // +feature: review-queue
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { ReviewItem } from "@/gen/session/v1/types_pb";
 import { Button } from "@/components/ui/Button";
 import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
@@ -14,6 +14,22 @@ import * as styles from "./QueueListTray.css";
 
 /** The phone layout (R1 V2): the tray replaces the in-row actions at this width and below. */
 export const PHONE_LIST_QUERY = "(max-width: 900px)";
+
+/** Publishes the tray's height so the phone toast dock (`mobileBottom`) docks above it instead of over Approve/Deny. */
+function usePublishTrayHeight() {
+  const observer = useRef<ResizeObserver | null>(null);
+  return useCallback((el: HTMLDivElement | null) => {
+    observer.current?.disconnect();
+    observer.current = null;
+    const root = document.documentElement;
+    if (!el) { root.style.removeProperty("--queue-tray-height"); return; }
+    const update = () => root.style.setProperty("--queue-tray-height", `${el.offsetHeight}px`);
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    observer.current = new ResizeObserver(update);
+    observer.current.observe(el, { box: "border-box" });
+  }, []);
+}
 
 interface QueueListTrayProps {
   items: ReviewItem[];
@@ -37,6 +53,7 @@ interface QueueListTrayProps {
  */
 export function QueueListTray({ items, activeId, gate, decisions, onDecide, onSkip, onOpen, onMove, autoResolvedRule }: QueueListTrayProps) {
   const phone = useMediaQuery(PHONE_LIST_QUERY);
+  const trayRef = usePublishTrayHeight();
   const focusFrames = useRef<number[]>([]);
   useEffect(() => () => focusFrames.current.forEach(cancelAnimationFrame), []);
   const at = items.findIndex((i) => i.sessionId === activeId);
@@ -69,7 +86,7 @@ export function QueueListTray({ items, activeId, gate, decisions, onDecide, onSk
   return (
     <>
       <div className={styles.spacer} aria-hidden="true" />
-      <div className={styles.tray} role="region" aria-label="Actions for the highlighted item" data-testid="queue-list-tray" data-session-id={item.sessionId}>
+      <div ref={trayRef} className={styles.tray} role="region" aria-label="Actions for the highlighted item" data-testid="queue-list-tray" data-session-id={item.sessionId}>
         <p className={styles.label} data-testid="queue-list-tray-label">{`${itemPositionLabel(at + 1, items.length)} · ${item.sessionName}`}</p>
         <p className={styles.ask} data-testid="queue-list-tray-ask">{[fields.severity?.label ?? (approvalId ? "Severity not recorded" : undefined), fields.ask.text].filter(Boolean).join(" · ")}</p>
         <div className={styles.controls}>

@@ -1238,7 +1238,7 @@ export function ReviewQueuePanel({
                 aria-label="Create Rule"
                 data-testid={`create-rule-${queueItem.sessionId}`}
               >
-                ✦ Create Rule
+                {dense ? "✦ Rule" : "✦ Create Rule"}
               </Button>
             )}
           </>

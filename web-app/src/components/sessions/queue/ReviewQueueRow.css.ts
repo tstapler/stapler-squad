@@ -5,6 +5,9 @@ import { vars } from "@/styles/theme.css";
 // Row E (R2 provisional pick): age column, title, severity text, one reason-led ask. Fixed height with
 // line-clamp so async fields never reflow the list.
 export const listItem = style({
+  // The current row's extras (Create Rule, PR controls) sit beside the row, so selecting it never makes it taller.
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr) auto",
   borderBottom: `1px solid ${vars.color.borderSubtle}`,
   listStyle: "none",
 });
@@ -112,9 +115,9 @@ export const diffChip = style({
 
 export const actions = style({
   display: "flex",
-  flexWrap: "wrap",
+  alignItems: "center",
   gap: "8px",
-  padding: "8px 12px",
+  padding: "0 8px",
   background: vars.color.cardBackground,
 });
 

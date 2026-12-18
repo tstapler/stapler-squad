@@ -53,3 +53,7 @@ Disable the flag in Settings -> Features and reload. No data or schema changes a
 - The tray label is not a live region: moving the highlight would announce on every j/k press, and the row itself already takes focus.
 - The reason filter labels `IDLE_TIMEOUT` as "Idle timeout" in the dense layout so the two idle chips are distinguishable; the legacy layout keeps "Idle" for both.
 
+Create Rule sits beside the selected row as a compact "Rule" button (its accessible name stays "Create Rule"), so selecting a row never makes it taller. Create PR and the PR link share that slot on a completed row.
+
+Known and left as is: the notification tray handle can overlap the terminal toolbar on desktop, the Alerts badge can overlap the bell, and the phone detail header truncates long titles. All three sit in shared notification and detail components outside this layout. Desktop Tab order still starts in the sidebar; a skip link or route-entry focus would change legacy focus behaviour, so it is not done here.
+

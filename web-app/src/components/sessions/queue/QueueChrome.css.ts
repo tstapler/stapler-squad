@@ -170,4 +170,7 @@ export const densePanel = style({
 });
 
 // The row's own action group once decisions have moved to the tray or pane: a compact row, not the legacy side column.
-export const denseItemActions = style({ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" });
+export const denseItemActions = style({ display: "flex", flexWrap: "nowrap", alignItems: "center", gap: "8px" });
+
+// The help overlay's footnote: small and muted, inside the card's padding like the hints above it.
+export const helpNote = style({ margin: "12px 0 0", fontSize: vars.fontSize.sm, color: vars.color.textSecondary });
