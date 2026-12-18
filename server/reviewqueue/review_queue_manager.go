@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -132,6 +131,9 @@ type ReactiveQueueManager struct {
 	// escalation (STALE -> INPUT_REQUIRED) alerts once and a repeat update does not.
 	alertedMu     sync.Mutex
 	alertedReason map[string]queue.AttentionReason
+	// alertIDs are the notification ids raised per session, so retirement matches exact
+	// ids rather than parsing user-controlled session titles.
+	alertIDs map[string]map[string]struct{}
 
 	// retireNotifications marks unread notifications matching an id predicate read.
 	// Nil (tests, no history store) disables retirement.
@@ -555,6 +557,7 @@ func (rqm *ReactiveQueueManager) alertForQueuedReason(item *queue.ReviewItem, re
 			metadata,
 		)
 		rqm.eventBus.Publish(notifEvent)
+		rqm.rememberAlertID(item.SessionID, notifID)
 
 		// Slack notification (Epic 1.3, Story 1.3.1): under the same reason
 		// guard as the eventBus.Publish above — a threshold-crossing digest
@@ -595,34 +598,34 @@ func (rqm *ReactiveQueueManager) SetNotificationRetirer(fn func(match func(id st
 }
 
 // retireItemNotifications marks the unread alerts raised for sessionID read, so the
-// Alerts badge never counts a decision that is no longer needed. Ids are
-// review-queue-<session>-<detectedMs>[-r-<reason>] (see alertForQueuedReason).
+// Alerts badge never counts a decision that is no longer needed.
 func (rqm *ReactiveQueueManager) retireItemNotifications(sessionID string) {
-	if rqm.retireNotifications == nil {
+	rqm.alertedMu.Lock()
+	ids := rqm.alertIDs[sessionID]
+	delete(rqm.alertIDs, sessionID)
+	rqm.alertedMu.Unlock()
+	if rqm.retireNotifications == nil || len(ids) == 0 {
 		return
 	}
-	prefix := "review-queue-" + sessionID + "-"
-	rqm.retireNotifications(func(id string) bool {
-		rest, ok := strings.CutPrefix(id, prefix)
-		if !ok {
-			return false
-		}
-		digits, _, _ := strings.Cut(rest, "-r-")
-		if digits == "" {
-			return false
-		}
-		for _, c := range digits {
-			if c < '0' || c > '9' {
-				return false
-			}
-		}
-		return true
-	})
+	rqm.retireNotifications(func(id string) bool { _, ok := ids[id]; return ok })
+}
+
+func (rqm *ReactiveQueueManager) rememberAlertID(sessionID, id string) {
+	rqm.alertedMu.Lock()
+	defer rqm.alertedMu.Unlock()
+	if rqm.alertIDs == nil {
+		rqm.alertIDs = make(map[string]map[string]struct{})
+	}
+	if rqm.alertIDs[sessionID] == nil {
+		rqm.alertIDs[sessionID] = make(map[string]struct{})
+	}
+	rqm.alertIDs[sessionID][id] = struct{}{}
 }
 
 func (rqm *ReactiveQueueManager) forgetAlertedReason(sessionID string) {
 	rqm.alertedMu.Lock()
 	delete(rqm.alertedReason, sessionID)
+	delete(rqm.alertIDs, sessionID)
 	rqm.alertedMu.Unlock()
 }
 
@@ -734,8 +737,6 @@ func (rqm *ReactiveQueueManager) baseContext() context.Context {
 
 // OnItemRemoved is called when an item is removed from the queue.
 func (rqm *ReactiveQueueManager) OnItemRemoved(sessionID string, info queue.RemovalInfo) {
-	rqm.forgetAlertedReason(sessionID)
-	rqm.retireItemNotifications(sessionID)
 	itemRemoved := &sessionv1.ReviewQueueItemRemovedEvent{
 		SessionId: sessionID,
 		Reason:    info.Reason(),
@@ -750,6 +751,8 @@ func (rqm *ReactiveQueueManager) OnItemRemoved(sessionID string, info queue.Remo
 		},
 	}
 	rqm.publishToClients(event)
+	rqm.retireItemNotifications(sessionID)
+	rqm.forgetAlertedReason(sessionID)
 }
 
 // OnItemUpdated pushes a queued item whose reason or pending approval changed, so browsers
@@ -763,7 +766,7 @@ func (rqm *ReactiveQueueManager) OnItemUpdated(item *queue.ReviewItem) {
 			// Escalation of an already-queued item into a decision-needing reason: entry
 			// alerts only fire from OnItemAdded, so alert here once per reason transition.
 			resolvedID, linkedItemID := rqm.resolveItemIdentity(item)
-			rqm.alertForQueuedReason(item, resolvedID, events.SessionScopedMetadata(item.Metadata, linkedItemID), "-r-"+string(item.Reason))
+			rqm.alertForQueuedReason(item, resolvedID, events.SessionScopedMetadata(item.Metadata, linkedItemID), fmt.Sprintf("-r-%s-%d", item.Reason, time.Now().UnixMilli()))
 		}
 	}
 	rqm.publishToClients(&sessionv1.ReviewQueueEvent{

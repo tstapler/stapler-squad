@@ -8,7 +8,7 @@ review-queue alert; the browser only displays server notifications.
 | Transition | Alert | Source |
 |---|---|---|
 | New item enters the queue with a decision-needing reason (input required, error, tests failing, task complete, uncommitted changes) | One notification | `OnItemAdded` |
-| Item already queued changes to a different decision-needing reason (for example stale to input required) | One notification, id suffixed `-r-<reason>` | `OnItemUpdated` |
+| Item already queued changes to a different decision-needing reason (for example stale to input required) | One notification, id suffixed `-r-<reason>-<ms>` | `OnItemUpdated` |
 | Approval arrives on any item, queued or not | One approval notification (command preview, approval id) | approval handler, not the queue |
 | Same reason updated again (new context, new activity time) | None | `noteAlertedReason` |
 | Item is idle, stale or idle-timeout (the Informational tier) | None: no toast, no native notification, no Slack message, no unread record | `informationalReason` |
@@ -19,7 +19,7 @@ queue is a new transition and alerts again.
 ## Clearing
 
 - When an item leaves the queue, or drops to an informational reason, the unread alerts raised
-  for it (`review-queue-<session>-<detectedMs>[-r-<reason>]`) are marked read
+  for it (tracked by exact notification id) are marked read
   (`retireItemNotifications`). Approval records clear through the approval decision path.
 - The Alerts badge is the server's unread count. The browser creates no notification
   records of its own for queue items, so the count has no client duplicates.

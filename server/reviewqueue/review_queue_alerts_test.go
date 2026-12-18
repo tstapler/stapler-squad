@@ -48,7 +48,7 @@ func TestAlerts_should_AlertOnce_When_QueuedItemEscalatesToDecision(t *testing.T
 	mgr.queue.Add(queued(queuepkg.ReasonInputRequired, queuepkg.PriorityMedium))
 	got := drain()
 	require.Len(t, got, 1, "STALE -> INPUT_REQUIRED escalation must alert")
-	require.Contains(t, got[0].NotificationID, "-r")
+	require.Contains(t, got[0].NotificationID, "-r-")
 
 	// Same reason with a new context is not a new transition.
 	again := queued(queuepkg.ReasonInputRequired, queuepkg.PriorityMedium)
@@ -91,29 +91,58 @@ func TestAlerts_should_NotDoubleAlert_When_ApprovalReasonQueued(t *testing.T) {
 	require.Empty(t, drain(), "approvals alert through the approval store, not the queue")
 }
 
-func TestAlerts_should_RetireAlerts_When_ItemLeavesOrDropsToInformational(t *testing.T) {
+func TestAlerts_should_RetireOnlyThisSessionsAlerts_When_ItemLeavesOrDropsToInformational(t *testing.T) {
 	t.Parallel()
-	mgr, _, _ := newReactiveQueueTestSetup(t)
+	mgr, _, bus := newReactiveQueueTestSetup(t)
 	mgr.queue.Subscribe(mgr)
+	drain := alertCollector(t, bus)
 	var retired []string
+	var decoys = []string{"review-queue-s-5-r-x-1", "review-queue-s2-1", "review-queue-s-x-1"}
+	var raised []string
 	mgr.SetNotificationRetirer(func(match func(id string) bool) {
-		for _, id := range []string{
-			"review-queue-s-1797608854056", "review-queue-s-1797608854056-r-Input Required",
-			"review-queue-s-x-1797608854056", "review-queue-s2-1797608854056", "review-queue-s-", "review-queue-s-12ab",
-		} {
+		for _, id := range append(append([]string{}, raised...), decoys...) {
 			if match(id) {
 				retired = append(retired, id)
 			}
 		}
 	})
+	collect := func() {
+		for _, e := range drain() {
+			raised = append(raised, e.NotificationID)
+		}
+	}
 
-	mgr.queue.Add(queued(queuepkg.ReasonInputRequired, queuepkg.PriorityMedium))
-	require.Empty(t, retired, "an escalation to a decision retires nothing")
 	mgr.queue.Add(queued(queuepkg.ReasonStale, queuepkg.PriorityLow))
-	want := []string{"review-queue-s-1797608854056", "review-queue-s-1797608854056-r-Input Required"}
-	require.Equal(t, want, retired, "dropping to informational retires only this session's alerts")
+	mgr.queue.Add(queued(queuepkg.ReasonInputRequired, queuepkg.PriorityMedium))
+	collect()
+	require.Len(t, raised, 1)
+	require.Empty(t, retired, "an escalation to a decision retires nothing")
 
+	mgr.queue.Add(queued(queuepkg.ReasonStale, queuepkg.PriorityLow))
+	require.Equal(t, raised, retired, "dropping to informational retires only this session's alerts")
+
+	// The same reason returning is a new alert with a new id, even after retirement.
 	retired = nil
+	time.Sleep(2 * time.Millisecond)
+	mgr.queue.Add(queued(queuepkg.ReasonInputRequired, queuepkg.PriorityMedium))
+	collect()
+	require.Len(t, raised, 2)
+	require.NotEqual(t, raised[0], raised[1], "a re-escalation must not reuse the retired alert's id")
 	mgr.queue.Remove("s")
-	require.Equal(t, want, retired, "leaving the queue retires them too")
+	require.Equal(t, raised[1:], retired, "leaving the queue retires the live alert")
+}
+
+// Not parallel: setTestSlackConfig mutates process-global config.
+func TestAlerts_should_NotSendSlack_When_ItemIsInformational(t *testing.T) {
+	setTestSlackConfig(t, true, 0)
+	for reason, want := range map[queuepkg.AttentionReason]int{
+		queuepkg.ReasonStale: 0, queuepkg.ReasonIdle: 0, queuepkg.ReasonIdleTimeout: 0, queuepkg.ReasonInputRequired: 1,
+	} {
+		mgr, _, _ := newReactiveQueueTestSetup(t)
+		fake := &fakeSlackNotifierWiring{}
+		mgr.SetSlackNotifier(fake)
+		mgr.OnItemAdded(queued(reason, queuepkg.PriorityMedium))
+		notify, _ := fake.counts()
+		require.Equal(t, want, notify, string(reason))
+	}
 }
