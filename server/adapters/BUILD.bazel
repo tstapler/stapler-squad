@@ -50,6 +50,7 @@ go_test(
         "session_pull_requests_test.go",
         "stuck_reason_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":adapters"],
     deps = [
         "//envtest",
@@ -70,6 +71,12 @@ go_test(
         "@org_golang_google_protobuf//proto",
         "@org_golang_x_crypto//ssh",
     ],
+)
+
+# Read by web-app jest's reviewRowFields test (//web-app:jest repo_data).
+exports_files(
+    ["testdata/ask_sanitize_vectors.json"],
+    visibility = ["//web-app:__pkg__"],
 )
 
 # Read by session/legacy_pr_readers_test.go.

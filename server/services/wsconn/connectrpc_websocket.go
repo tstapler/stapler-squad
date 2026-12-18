@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/streammetrics"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/server/services/streamhubrollout"
+	"github.com/tstapler/stapler-squad/server/services/wsconn/prewarm"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -421,6 +422,9 @@ type ConnectRPCWebSocketHandler struct {
 	// flags is the registry injected into the session service; nil falls back to the
 	// process registry when a flag is read (never at construction).
 	flags *featureflags.Registry
+
+	// prewarms coordinates terminal prewarms with real attaches; its zero value is ready.
+	prewarms prewarm.Coordinator
 }
 
 // writerFor returns the pane-write capability for a stream attached to
@@ -1274,6 +1278,17 @@ func controlModeStreamingFor(controlModeEnv string, managed bool, backend domain
 		return false
 	}
 	return backend == domain.BackendTymux || controlModeEnv == "" || controlModeEnv == "true"
+}
+
+// hubOwned resolves (once per session, sticky) whether inst's streams run on the stream hub.
+func hubOwned(inst *instance.Instance) bool {
+	return streamhub.AcquireOwnershipLock(streamhubrollout.TmuxSessionNameForStreamPath(inst)).Resolve(useStreamHub()) == streamhub.PathHubOwned
+}
+
+// hubPathFor reports whether a main-terminal attach for inst would be served by the stream hub.
+func hubPathFor(inst *instance.Instance) bool {
+	snap := inst.Snapshot()
+	return controlModeStreamingFor(os.Getenv("STAPLER_SQUAD_USE_CONTROL_MODE"), snap.IsManaged, snap.Backend) && hubOwned(inst)
 }
 
 // routeMainTerminalStream picks the streaming path for a main-session (non-shell)
@@ -2497,7 +2512,7 @@ func (h *ConnectRPCWebSocketHandler) streamViaHub(stream *connectWebSocketStream
 	tmuxSessionName := streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix)
 
 	log.Info("[streamViaHub] starting", "session", sessionID, "tmux", tmuxSessionName, "backend", snap.Backend)
-	cancelPrewarm(tmuxSessionName) // a prewarm must never hold up this attach
+	h.prewarms.NoteAttach(tmuxSessionName) // a prewarm must never hold up this attach
 
 	instance.MarkViewed()
 	stream.latency.setBackend(snap.Backend)

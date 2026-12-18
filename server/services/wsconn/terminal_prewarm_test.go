@@ -2,6 +2,7 @@ package wsconn
 
 import (
 	"context"
+	"github.com/tstapler/stapler-squad/server/services/wsconn/prewarm"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ func TestSizeHubAhead_should_LeaveSizeNegotiatedAndNoSubscriber(t *testing.T) {
 	c := &resizeCountingController{}
 	hub := newPrewarmHub(t, c)
 
-	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40), testWriter())
+	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40))
 
 	assert.Equal(t, mustHubSize(t, 120, 40), hub.NegotiatedSize())
 	assert.Zero(t, hub.SubscriberCount(), "the prewarm subscriber must leave")
@@ -53,7 +54,7 @@ func TestSizeHubAhead_should_MakeTheRealAttachSkipTheResize(t *testing.T) {
 	t.Parallel()
 	c := &resizeCountingController{}
 	hub := newPrewarmHub(t, c)
-	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40), testWriter())
+	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40))
 	paid := c.resizes.Load()
 
 	real := hub.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{CanResize: true, ManualFirstPaint: true})
@@ -66,7 +67,7 @@ func TestSizeHubAhead_should_NotSkipTheResize_When_TheRealAttachIsADifferentSize
 	t.Parallel()
 	c := &resizeCountingController{}
 	hub := newPrewarmHub(t, c)
-	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40), testWriter())
+	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40))
 	paid := c.resizes.Load()
 
 	real := hub.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{CanResize: true, ManualFirstPaint: true})
@@ -147,14 +148,11 @@ func TestPrewarmTerminal_should_Skip_When_TheHubHasAViewer(t *testing.T) {
 
 func TestPrewarmTerminal_should_Skip_When_AllSlotsAreTaken(t *testing.T) {
 	h, inst, req, _ := prewarmFixture(t, "prewarm-slots")
-	for i := 0; i < cap(prewarmSlots); i++ {
-		prewarmSlots <- struct{}{}
+	for i := 0; i < prewarm.MaxSlots; i++ {
+		release, ok := h.prewarms.TryAcquireSlot()
+		require.True(t, ok)
+		t.Cleanup(release)
 	}
-	t.Cleanup(func() {
-		for i := 0; i < cap(prewarmSlots); i++ {
-			<-prewarmSlots
-		}
-	})
 
 	require.ErrorIs(t, h.prewarmTerminal(context.Background(), inst, req), errPrewarmSkipped)
 }
@@ -188,25 +186,11 @@ func TestPrewarmTerminal_should_NotRecordTheSize_When_ItsContextIsCancelled(t *t
 
 func TestPrewarmTerminal_should_Skip_When_ASessionPrewarmIsAlreadyRunning(t *testing.T) {
 	h, inst, req, key := prewarmFixture(t, "prewarm-dup")
-	require.True(t, registerPrewarm(key, func() {}))
-	t.Cleanup(func() { unregisterPrewarm(key) })
+	release, ok := h.prewarms.Register(key, func() {})
+	require.True(t, ok)
+	t.Cleanup(release)
 
 	require.ErrorIs(t, h.prewarmTerminal(context.Background(), inst, req), errPrewarmSkipped)
-}
-
-func TestCancelPrewarm_should_CancelTheRunningPrewarm_And_BeNoOpWithout(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	t.Cleanup(func() { recentAttaches.Delete("no-such-session"); recentAttaches.Delete("cancel-me") })
-	cancelPrewarm("no-such-session")
-	recentAttaches.Delete("no-such-session")
-	require.True(t, registerPrewarm("cancel-me", cancel))
-	defer unregisterPrewarm("cancel-me")
-
-	cancelPrewarm("cancel-me")
-
-	assert.Error(t, ctx.Err())
 }
 
 func TestWatchClientGone_should_CancelOnDisconnect_And_StopWithoutHanging(t *testing.T) {
@@ -232,33 +216,17 @@ func TestWatchClientGone_should_CancelOnDisconnect_And_StopWithoutHanging(t *tes
 	assert.Less(t, time.Since(began), 500*time.Millisecond, "the read deadline must unblock the reader, not the 1 s cap")
 }
 
-func TestRegisterPrewarm_should_BackOff_When_ARealAttachJustStarted(t *testing.T) {
-	t.Parallel()
-	const name = "backoff-session"
-	t.Cleanup(func() { recentAttaches.Delete(name); unregisterPrewarm(name) })
+func TestPrewarmTerminal_should_Skip_And_CreateNoHub_When_TheSessionIsReadOnly(t *testing.T) {
+	h, inst, req, key := prewarmFixture(t, "prewarm-readonly")
+	instance.SetHiddenForTest(t, inst, true)
 
-	cancelPrewarm(name)
-	assert.False(t, registerPrewarm(name, func() {}), "a prewarm racing a fresh attach must not start")
+	require.ErrorIs(t, h.prewarmTerminal(context.Background(), inst, req), errPrewarmSkipped)
 
-	recentAttaches.Store(name, time.Now().Add(-2*attachBackoff))
-	assert.True(t, registerPrewarm(name, func() {}), "the back-off expires")
-}
-
-func TestRegisterPrewarm_should_Refuse_When_ARealAttachStampsBetweenTheCheckAndTheClaim(t *testing.T) {
-	const name = "claim-race-session"
-	t.Cleanup(func() { afterPrewarmClaim = nil; recentAttaches.Delete(name); unregisterPrewarm(name) })
-	afterPrewarmClaim = cancelPrewarm // the attach lands in the window, finding nothing registered to cancel yet
-
-	assert.False(t, registerPrewarm(name, func() {}), "a prewarm that lost the race must not run")
-	_, inflight := inflightPrewarms.Load(name)
-	assert.False(t, inflight, "and must not leave its claim behind")
-}
-
-func TestSizeHubAhead_should_ReportFalse_When_ReadOnlyOrViewed(t *testing.T) {
-	t.Parallel()
-	hub := newPrewarmHub(t, &resizeCountingController{})
-	assert.False(t, sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40), nil), "read-only")
-	hub.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{})
-	assert.False(t, sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40), testWriter()), "viewed")
-	assert.Zero(t, hub.NegotiatedSize())
+	_, hubExists := HubRegistry.hubs.Load(key)
+	assert.False(t, hubExists, "a read-only session casts no resize vote, so nothing is warmed")
+	release, ok := h.prewarms.Register(key, func() {})
+	assert.True(t, ok, "the refused prewarm must leave no claim behind")
+	release()
+	_, slotOK := h.prewarms.TryAcquireSlot()
+	assert.True(t, slotOK)
 }
