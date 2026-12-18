@@ -159,7 +159,7 @@ test.describe("review-queue dense layout on a desktop viewport", () => {
     await expect(queue.detailPane()).toContainText("Select an item to review");
     await expect(queue.tray()).toHaveCount(0);
     await queue.row("s-approve").click();
-    await expect(queue.detailPane().getByRole("region")).toBeVisible();
+    await expect(queue.detailPane().getByRole("region", { name: "Approval session" })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(queue.row("s-approve")).toBeVisible();
     await expect(queue.row("s-stuck")).toBeVisible();
@@ -188,7 +188,7 @@ test.describe("review-queue dense layout on a desktop viewport", () => {
     await expect(page.getByRole("dialog", { name: "Keyboard Shortcuts" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Keyboard Shortcuts" })).toHaveCount(0);
-    await expect(queue.detailPane().getByRole("region")).toBeVisible();
+    await expect(queue.detailPane().getByRole("region", { name: "Approval session" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(queue.detailPane()).toContainText("Select an item to review");
   });
