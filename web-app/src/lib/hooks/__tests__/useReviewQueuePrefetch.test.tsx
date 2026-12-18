@@ -73,6 +73,19 @@ describe("useReviewQueuePrefetch", () => {
     expect(signal?.aborted).toBe(true);
   });
 
+  it("prefetch_should_WaitForANewPaint_When_ARevisitedItemWasReadyBefore", async () => {
+    mockOpen.mockRejectedValue(new Error("fail"));
+    const { rerender } = renderHook((p: { sel: string }) => useReviewQueuePrefetch({ sessionIds: IDS, selectedId: p.sel, cap: 2 }), { initialProps: { sel: "c" } });
+    act(() => readyListener?.("c"));
+    await settle();
+    rerender({ sel: "e" });
+    await settle();
+    mockOpen.mockClear();
+    rerender({ sel: "c" });
+    await settle();
+    expect(mockOpen).not.toHaveBeenCalled();
+  });
+
   it("prefetch_should_NotWarmAnything_When_NoHandshakeSizeIsKnownYet", async () => {
     forgetHandshakeSizeForTest();
     renderHook(() => useReviewQueuePrefetch({ sessionIds: IDS, selectedId: null, cap: 2 }));

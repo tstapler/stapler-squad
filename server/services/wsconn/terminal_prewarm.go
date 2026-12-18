@@ -45,6 +45,12 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(inst *instance.Instance, re
 	if writer, _ := h.writerDecision(inst); writer == nil {
 		return nil
 	}
+	select {
+	case prewarmSlots <- struct{}{}:
+		defer func() { <-prewarmSlots }()
+	default:
+		return nil // already warming the most we allow; the client retries on its next pass
+	}
 	if err := inst.Terminal().StartControlMode(); err != nil {
 		return nil
 	}
@@ -55,6 +61,9 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(inst *instance.Instance, re
 	if err != nil {
 		return nil // ownership resolved to the legacy path: nothing to warm
 	}
+	if hubNeedsNoWarm(hub, size) {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), prewarmTimeout)
 	defer cancel()
 	start := time.Now()
@@ -62,6 +71,15 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(inst *instance.Instance, re
 	log.Info("[prewarm] hub sized ahead of attach", "session", snap.Title, "cols", cols, "rows", rows, "took_ms", time.Since(start).Milliseconds())
 	return nil
 }
+
+// hubNeedsNoWarm: a live viewer's pane must not be shrunk by a throwaway vote (detach does not
+// renegotiate), and an already-negotiated size has nothing left to pay.
+func hubNeedsNoWarm(hub *streamhub.StreamHub, size streamhub.TerminalSize) bool {
+	return hub.SubscriberCount() > 0 || hub.NegotiatedSize() == size
+}
+
+// prewarmSlots bounds concurrent prewarms process-wide; they bypass the attach limiter.
+var prewarmSlots = make(chan struct{}, 2)
 
 // sizeHubAhead votes size as a throwaway resize-capable subscriber and leaves; the hub keeps the result.
 func sizeHubAhead(ctx context.Context, hub *streamhub.StreamHub, size streamhub.TerminalSize) {

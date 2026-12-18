@@ -141,7 +141,7 @@ export function createSelectToReadyRecorder(opts: SelectToReadyOptions = {}): Se
     flush(token, origin, warm, m) {
       const readyId = pending?.sessionId;
       pending = null;
-      if (readyId !== undefined) readyListeners.forEach((l) => l(readyId));
+      if (readyId !== undefined) readyListeners.forEach((l) => { try { l(readyId); } catch { /* a listener must not drop the sample */ } });
       if (!isVisible()) return;
       const total = m.paintedAt - m.selectedAt;
       if (total > MAX_SAMPLE_MS) return;

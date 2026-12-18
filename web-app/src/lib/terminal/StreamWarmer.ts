@@ -107,6 +107,7 @@ export class StreamWarmer {
   private async warmOne(id: string, size: WarmSize): Promise<void> {
     const abort = new AbortController();
     this.inFlight = { id, abort };
+    const wantedAtStart = this.wanted;
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; abort.abort(); }, this.timeoutMs);
     try {
@@ -117,7 +118,7 @@ export class StreamWarmer {
       // Either the wanted set moved on (aborted) or the probe failed; neither is user-visible.
       this.record(id, abort.signal.aborted && !timedOut ? "cancelled" : "failed");
       // A failed or cancelled item is dropped from this round so the loop cannot spin on it.
-      if (this.wanted) this.wanted = { ...this.wanted, ids: this.wanted.ids.filter((x) => x !== id) };
+      if (this.wanted && this.wanted === wantedAtStart) this.wanted = { ...this.wanted, ids: this.wanted.ids.filter((x) => x !== id) };
     } finally {
       clearTimeout(timer);
       this.inFlight = null;

@@ -28,6 +28,12 @@ export interface ReviewQueuePrefetchInput {
 export function useReviewQueuePrefetch({ sessionIds, selectedId, cap }: ReviewQueuePrefetchInput): void {
   const warmerRef = useRef<StreamWarmer | null>(null);
   const [readyId, setReadyId] = useState<string | null>(null);
+  const [prevSelectedId, setPrevSelectedId] = useState(selectedId);
+  // A selection change invalidates the previous paint signal (revisiting A must wait for A's new paint).
+  if (prevSelectedId !== selectedId) {
+    setPrevSelectedId(selectedId);
+    setReadyId(null);
+  }
   const enabled = cap > 0;
 
   useEffect(() => {

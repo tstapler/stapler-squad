@@ -98,3 +98,19 @@ func TestPrewarmTerminal_should_IgnoreAHandshakeWithoutDimensions(t *testing.T) 
 	_, hubExists := HubRegistry.hubs.Load("first-paint")
 	assert.False(t, hubExists)
 }
+
+func TestHubNeedsNoWarm_should_SkipAViewedHubOrAnAlreadySizedOne(t *testing.T) {
+	t.Parallel()
+	size := mustHubSize(t, 120, 40)
+	fresh := newPrewarmHub(t, &resizeCountingController{})
+	assert.False(t, hubNeedsNoWarm(fresh, size), "a never-sized, unviewed hub is the warm target")
+
+	sized := newPrewarmHub(t, &resizeCountingController{})
+	sizeHubAhead(context.Background(), sized, size)
+	assert.True(t, hubNeedsNoWarm(sized, size), "same size already negotiated")
+	assert.False(t, hubNeedsNoWarm(sized, mustHubSize(t, 80, 24)))
+
+	viewed := newPrewarmHub(t, &resizeCountingController{})
+	viewed.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{CanResize: true, ManualFirstPaint: true})
+	assert.True(t, hubNeedsNoWarm(viewed, size), "a live viewer must not be shrunk")
+}
