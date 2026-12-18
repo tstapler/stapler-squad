@@ -61,6 +61,13 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 	default:
 		return errPrewarmSkipped // already warming the most we allow; the client retries on its next pass
 	}
+	// Before the liveness check: once held, the hibernation sweeper skips the session, so it cannot be
+	// hibernated mid-warm. Releasing the hold does not reset the idle clock (a warm is not activity).
+	releaseHold, err := inst.AcquireHibernationHold()
+	if err != nil {
+		return errPrewarmSkipped // already being hibernated
+	}
+	defer releaseHold()
 	snap := inst.Snapshot()
 	if !alreadyLive(inst) || !hubPathFor(inst) {
 		return errPrewarmSkipped
@@ -94,7 +101,9 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 		return nil
 	}
 	start := time.Now()
-	sizeHubAhead(ctx, hub, size, writer)
+	if !sizeHubAhead(ctx, hub, size, writer) {
+		return errPrewarmSkipped // a viewer attached after the check above
+	}
 	if ctx.Err() != nil {
 		// A cut-short resize leaves the size recorded but the pane maybe not at it; make the next attach redo it.
 		hub.ForgetNegotiatedSizeIfIdle()
@@ -121,8 +130,16 @@ func registerPrewarm(tmuxName string, cancel context.CancelFunc) bool {
 		}
 		recentAttaches.Delete(tmuxName)
 	}
-	_, loaded := inflightPrewarms.LoadOrStore(tmuxName, cancel)
-	return !loaded
+	if _, loaded := inflightPrewarms.LoadOrStore(tmuxName, cancel); loaded {
+		return false
+	}
+	// A real attach may have stamped recentAttaches and found no prewarm to cancel between the
+	// check above and the store; re-check so that prewarm does not run on, uncancelled.
+	if at, ok := recentAttaches.Load(tmuxName); ok && time.Since(at.(time.Time)) < attachBackoff {
+		inflightPrewarms.Delete(tmuxName)
+		return false
+	}
+	return true
 }
 
 func unregisterPrewarm(tmuxName string) { inflightPrewarms.Delete(tmuxName) }
@@ -170,14 +187,13 @@ func (h *ConnectRPCWebSocketHandler) servePrewarm(stream *connectWebSocketStream
 // prewarmSlots bounds concurrent prewarms process-wide; they bypass the attach limiter.
 var prewarmSlots = make(chan struct{}, 2)
 
-// sizeHubAhead votes size as a throwaway resize-capable subscriber and leaves; the hub keeps the result.
-func sizeHubAhead(ctx context.Context, hub *streamhub.StreamHub, size streamhub.TerminalSize, writer access.TerminalWriter) {
+// sizeHubAhead sizes an idle hub via hub.SizeIdleHub; the hub keeps the result. It reports false
+// when it voted nothing (read-only caller, or a viewer is attached).
+func sizeHubAhead(ctx context.Context, hub *streamhub.StreamHub, size streamhub.TerminalSize, writer access.TerminalWriter) bool {
 	if writer == nil {
-		return // only a writable attach may resize the pane
+		return false // only a writable attach may resize the pane
 	}
-	id := hub.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{CanResize: true, ManualFirstPaint: true})
-	defer hub.DetachSubscriber(id)
-	hub.RequestResize(ctx, id, size)
+	return hub.SizeIdleHub(ctx, size, discardTransport{})
 }
 
 // alreadyLive reports whether inst is running now, so warming it needs no restore, start or resume.

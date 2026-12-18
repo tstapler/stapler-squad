@@ -39,6 +39,30 @@ func (h *StreamHub) ForgetNegotiatedSizeIfIdle() {
 	h.resizeMu.Unlock()
 }
 
+// SizeIdleHub votes size as a throwaway resize-capable subscriber on a hub nobody is viewing and leaves,
+// so the hub keeps the negotiated size for the next real attach. The idle check, the vote and the leave all
+// happen under resizeApplyMu: a viewer that attaches meanwhile cannot vote until the throwaway is gone,
+// so its size is never min-ed against ours and the pane is never left smaller than it asked for.
+// It reports false, voting nothing, when another subscriber is already attached.
+func (h *StreamHub) SizeIdleHub(ctx context.Context, size TerminalSize, transport Transport) bool {
+	id := h.AttachSubscriber(transport, SubscriberCapability{CanResize: true, ManualFirstPaint: true})
+	h.resizeApplyMu.Lock()
+	defer h.resizeApplyMu.Unlock()
+	defer h.DetachSubscriber(id) // runs before the unlock: the leave is inside the critical section
+	if h.SubscriberCount() != 1 {
+		return false
+	}
+	h.mu.Lock()
+	sub, ok := h.subscribers[id]
+	h.mu.Unlock()
+	if !ok {
+		return false // evicted (first-paint timeout) before we got the lock
+	}
+	sub.recordResizeVote(size)
+	h.renegotiateLocked(ctx)
+	return true
+}
+
 // ResizeActivity returns the hub's current resize bookkeeping: resizing
 // reports whether applyNegotiatedSize is running right now, and generation
 // is a monotonically increasing counter incremented once per completed

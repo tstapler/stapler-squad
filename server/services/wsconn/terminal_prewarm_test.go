@@ -198,6 +198,7 @@ func TestCancelPrewarm_should_CancelTheRunningPrewarm_And_BeNoOpWithout(t *testi
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	t.Cleanup(func() { recentAttaches.Delete("no-such-session"); recentAttaches.Delete("cancel-me") })
 	cancelPrewarm("no-such-session")
 	recentAttaches.Delete("no-such-session")
 	require.True(t, registerPrewarm("cancel-me", cancel))
