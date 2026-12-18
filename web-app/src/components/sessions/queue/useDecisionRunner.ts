@@ -11,6 +11,14 @@ export type DecisionPhase =
 
 const IDLE: DecisionPhase = { phase: "idle" };
 
+/**
+ * Phase and retry state are per ask, not per session: a new approval raised on the same session starts idle
+ * and a Retry can only replay the approval it was made for.
+ */
+export function decisionKey(sessionId: string, approvalId?: string): string {
+  return approvalId ? `${sessionId}#${approvalId}` : sessionId;
+}
+
 interface Attempt {
   op: () => Promise<void>;
   onDone?: () => void;

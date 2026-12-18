@@ -14,7 +14,7 @@ const mockBack = jest.fn();
 let mockSessionParam: string | null = null;
 let onSessionClick: ((id: string) => void) | undefined;
 let onItemsChange: ((items: ReviewItem[]) => void) | undefined;
-let detail: { onNext?: () => void; onClose?: () => void; queueDetail?: QueueDetailConfig } = {};
+let detail: { onNext?: () => void; onClose?: () => void; onApprovalResolved?: () => void; queueDetail?: QueueDetailConfig } = {};
 let mockDensity: "dense" | "legacy" = "dense";
 
 jest.mock("@/lib/telemetry/selectToReady", () => ({
@@ -72,7 +72,10 @@ beforeEach(() => {
   mockSessionParam = null;
   mockDensity = "dense";
   detail = {};
+  onSessionClick = undefined;
+  onItemsChange = undefined;
 });
+afterEach(() => jest.useRealTimers());
 
 describe("dense layout history", () => {
   it("pushes one entry on open and replaces on every step", () => {
@@ -155,5 +158,27 @@ describe("dense layout ask-first terminal timing", () => {
     mockBegin.mockClear();
     act(() => detail.onNext?.()); // c wraps to a (approval)
     expect(mockBegin).not.toHaveBeenCalled();
+  });
+});
+
+describe("dense layout delayed auto-advance", () => {
+  it("does not advance past an item the operator stepped to while the advance was pending", () => {
+    jest.useFakeTimers();
+    mount();
+    act(() => onSessionClick?.("a"));
+    act(() => detail.onApprovalResolved?.()); // advance is queued for a, 300 ms out
+    act(() => detail.onNext?.()); // the operator steps to b first
+    mockReplace.mockClear();
+    act(() => { jest.advanceTimersByTime(500); });
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("still advances when the operator stayed on the resolved item", () => {
+    jest.useFakeTimers();
+    mount();
+    act(() => onSessionClick?.("a"));
+    act(() => detail.onApprovalResolved?.());
+    act(() => { jest.advanceTimersByTime(500); });
+    expect(mockReplace).toHaveBeenCalledWith("/review-queue?session=b");
   });
 });

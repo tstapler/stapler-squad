@@ -46,14 +46,29 @@ export function formatWaiting(seconds: number): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+/**
+ * Strips control and format runes (ESC, bidi overrides, zero-width) and collapses whitespace, so ask text read
+ * before Approve cannot be visually spoofed. Mirrors server/adapters/review_ask_snippet.go oneLine; applied here
+ * as well because the raw-metadata fallback never passes through the server sanitizer.
+ */
+export function sanitizeAskText(raw: string): string {
+  return raw.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (/\s/.test(c) ? " " : "")).replace(/\s+/g, " ").trim();
+}
+
+/** Identity of the ask behind a row: changes when a new approval or a new queue entry replaces the old one. */
+export function askKey(item: Pick<ReviewItem, "sessionId" | "reason" | "detectedAt" | "metadata">): string {
+  return [item.sessionId, item.metadata?.["pending_approval_id"] ?? "", item.reason, item.detectedAt?.seconds ?? ""].join("|");
+}
+
 function selectAsk(item: ReviewItem): RowFields["ask"] {
   const meta = item.metadata ?? {};
+  const ask = (text: string, source: AskSource): RowFields["ask"] => ({ text: sanitizeAskText(text), source });
   // The server snippet is redacted; raw hook metadata is only a fallback for servers that predate it.
-  if (item.askSnippet) return { text: item.askSnippet, source: item.metadata?.["pending_approval_id"] ? "command" : "snippet" };
+  if (item.askSnippet) return ask(item.askSnippet, item.metadata?.["pending_approval_id"] ? "command" : "snippet");
   const command = meta["tool_input_command"] || meta["tool_input_file"];
-  if (command) return { text: command, source: "command" };
+  if (command) return ask(command, "command");
   // Context is a detector pattern label for most reasons; it is still the only text left.
-  if (item.context) return { text: item.context, source: "context" };
+  if (item.context) return ask(item.context, "context");
   return { text: "", source: "none" };
 }
 

@@ -1,5 +1,5 @@
 import type { ReviewItem } from "@/gen/session/v1/types_pb";
-import { selectRowFields, type RowFields, type RowKind } from "./reviewRowFields";
+import { sanitizeAskText, selectRowFields, type RowFields, type RowKind } from "./reviewRowFields";
 
 export interface AskPanelContent {
   kind: RowKind;
@@ -34,7 +34,7 @@ export function selectAskPanelContent(item: ReviewItem, nowMs: number): AskPanel
     { label: "Branch", value: item.branch ?? "" },
     { label: "Tool", value: f.hasApproval ? meta["tool_name"] ?? "" : "" },
     { label: "Why flagged", value: f.hasApproval ? (meta["escalation_reason_category"] ?? "").replace(/_/g, " ") : "" },
-  ].filter((d) => d.value);
+  ].map((d) => ({ ...d, value: sanitizeAskText(d.value) })).filter((d) => d.value);
   return {
     kind: f.kind,
     kindLabel: f.kindLabel,

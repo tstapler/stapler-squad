@@ -50,7 +50,15 @@ function provide(items: ReviewItem[], over: Record<string, unknown> = {}) {
 const items = [makeApprovalItem("sess-9", { risk_level: "high" }), makeReviewItem({ sessionId: "sess-2", sessionName: "Idle two" })];
 const fiveItems = ["a", "b", "c", "d", "e"].map((id) => makeReviewItem({ sessionId: id, sessionName: `Item ${id}` }));
 
-beforeEach(() => { jest.clearAllMocks(); provide(items); });
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockSearchParams = new URLSearchParams();
+  mockApprove.mockReset().mockResolvedValue(undefined);
+  mockDeny.mockReset().mockResolvedValue(undefined);
+  mockAcknowledge.mockReset().mockResolvedValue(undefined);
+  provide(items);
+});
+afterEach(() => jest.useRealTimers());
 
 describe("ReviewQueuePanel density seam", () => {
   it("renders the same DOM for density=legacy as for the default (flag off)", () => {
@@ -111,19 +119,19 @@ describe("ReviewQueuePanel dense feedback and gating", () => {
   it("disables Approve and Deny with Needs connection while offline", () => {
     setOnline(false);
     render(<ReviewQueuePanel density="dense" />);
-    expect(screen.getByTestId("approve-sess-9")).toBeDisabled();
-    expect(screen.getByTestId("deny-sess-9")).toBeDisabled();
+    expect(screen.getByTestId("approve-sess-9")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("deny-sess-9")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("queue-decision-note")).toHaveTextContent("Needs connection");
   });
 
   it("disables writes with Needs fresh data once a failing refresh is over 4 minutes old, and not before", () => {
     provide(items, { error: new Error("poll failed"), lastUpdatedAt: Date.now() - 100_000 });
     const { unmount } = render(<ReviewQueuePanel density="dense" />);
-    expect(screen.getByTestId("approve-sess-9")).toBeEnabled();
+    expect(screen.getByTestId("approve-sess-9")).not.toHaveAttribute("aria-disabled");
     unmount();
     provide(items, { error: new Error("poll failed"), lastUpdatedAt: Date.now() - 300_000 });
     render(<ReviewQueuePanel density="dense" />);
-    expect(screen.getByTestId("approve-sess-9")).toBeDisabled();
+    expect(screen.getByTestId("approve-sess-9")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("queue-decision-note")).toHaveTextContent("Needs fresh data");
   });
 
@@ -132,7 +140,7 @@ describe("ReviewQueuePanel dense feedback and gating", () => {
     mockApprove.mockReturnValueOnce(new Promise<void>((res) => { finish = res; }));
     render(<ReviewQueuePanel density="dense" />);
     fireEvent.click(screen.getByTestId("approve-sess-9"));
-    expect(screen.getByTestId("approve-sess-9")).toBeDisabled();
+    expect(screen.getByTestId("approve-sess-9")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("queue-decision-note")).toHaveTextContent("Sending");
     fireEvent.click(screen.getByTestId("approve-sess-9"));
     expect(mockApprove).toHaveBeenCalledTimes(1);
@@ -162,7 +170,7 @@ describe("ReviewQueuePanel dense feedback and gating", () => {
   it("legacy density keeps Approve enabled offline (gating is dense only)", () => {
     setOnline(false);
     render(<ReviewQueuePanel />);
-    expect(screen.getByTestId("approve-sess-9")).toBeEnabled();
+    expect(screen.getByTestId("approve-sess-9")).not.toHaveAttribute("aria-disabled");
     expect(screen.queryByTestId("queue-decision-note")).toBeNull();
   });
 });
@@ -215,7 +223,18 @@ describe("ReviewQueuePanel dense skip with Undo", () => {
     await act(async () => { jest.advanceTimersByTime(7_000); });
     expect(screen.getByTestId("queue-snackbar")).toHaveTextContent("1 could not be skipped");
     expect(screen.getByTestId("review-item-sess-3")).toBeInTheDocument();
-    mockAcknowledge.mockResolvedValue(undefined);
+  });
+
+  it("does not acknowledge away a different ask that arrived on the session during the Undo window", async () => {
+    const view = render(<ReviewQueuePanel density="dense" />);
+    fireEvent.click(screen.getByTestId("acknowledge-sess-2"));
+    const raised = makeApprovalItem("sess-2", {}, { sessionName: "Idle two" });
+    provide([raised, makeReviewItem({ sessionId: "sess-3", sessionName: "Idle three" })]);
+    view.rerender(<ReviewQueuePanel density="dense" />);
+    expect(screen.getByTestId("review-item-sess-2")).toBeInTheDocument();
+    await act(async () => { jest.advanceTimersByTime(7_000); });
+    expect(mockAcknowledge).not.toHaveBeenCalledWith("sess-2");
+    expect(screen.getByTestId("review-item-sess-2")).toBeInTheDocument();
   });
 
   it("legacy skip still acknowledges immediately with no snackbar", async () => {
@@ -253,7 +272,6 @@ describe("ReviewQueuePanel dense accessibility", () => {
     fireEvent.focus(screen.getByTestId("review-item-c"));
     act(() => { jest.advanceTimersByTime(500); });
     expect(screen.getByTestId("queue-live-region")).toHaveTextContent("Item 3 of 5");
-    jest.useRealTimers();
   });
 
   it("re-announces the identical position when the same row is focused again", () => {
@@ -269,7 +287,6 @@ describe("ReviewQueuePanel dense accessibility", () => {
     const second = screen.getByTestId("queue-live-region").firstElementChild;
     expect(second).not.toBe(first);
     expect(second).toHaveTextContent("Item 3 of 5");
-    jest.useRealTimers();
   });
 
   it("moves focus to the new row 3 and announces Resolved elsewhere when the focused row 3 of 5 vanishes", () => {
@@ -283,6 +300,5 @@ describe("ReviewQueuePanel dense accessibility", () => {
     expect(screen.getByTestId("review-item-d")).toHaveFocus();
     expect(screen.getByTestId("queue-live-region")).toHaveTextContent("Resolved elsewhere. Item 3 of 4");
     expect(screen.getByTestId("queue-snackbar")).toHaveTextContent("Resolved elsewhere");
-    jest.useRealTimers();
   });
 });

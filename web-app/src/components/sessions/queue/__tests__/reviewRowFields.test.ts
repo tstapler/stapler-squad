@@ -1,5 +1,5 @@
 import { AttentionReason } from "@/gen/session/v1/types_pb";
-import { formatWaiting, selectRowFields } from "../reviewRowFields";
+import { askKey, formatWaiting, sanitizeAskText, selectRowFields } from "../reviewRowFields";
 import { NOW_MS, detectedAgo, makeApprovalItem, makeReviewItem } from "./queueFixtures";
 
 describe("selectRowFields", () => {
@@ -58,5 +58,25 @@ describe("selectRowFields", () => {
 describe("formatWaiting", () => {
   it.each([[0, "<1m"], [59, "<1m"], [60, "1m"], [3599, "59m"], [3600, "1h"], [86399, "23h"], [86400, "1d"]])("%i s -> %s", (s, label) => {
     expect(formatWaiting(s)).toBe(label);
+  });
+});
+
+describe("ask text sanitizing", () => {
+  it("drops bidi overrides, zero-width and escape runes and collapses newlines", () => {
+    expect(sanitizeAskText("rm\u202E -rf\u200B /\u001b[31m\nfoo\t bar")).toBe("rm -rf /[31m foo bar");
+  });
+
+  it("sanitizes the raw metadata fallback that never passed the server sanitizer", () => {
+    const f = selectRowFields(makeApprovalItem("s1", { tool_input_command: "ls \u202Etxt.exe\nrm x" }), NOW_MS);
+    expect(f.ask.text).toBe("ls txt.exe rm x");
+  });
+});
+
+describe("askKey", () => {
+  it("changes with the approval id and the queue entry time", () => {
+    const a = makeApprovalItem("s1");
+    expect(askKey(a)).toBe(askKey(makeApprovalItem("s1")));
+    expect(askKey(a)).not.toBe(askKey(makeApprovalItem("s1", { pending_approval_id: "appr-new" })));
+    expect(askKey(a)).not.toBe(askKey(makeApprovalItem("s1", {}, { detectedAt: detectedAgo(5) })));
   });
 });

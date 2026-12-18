@@ -32,15 +32,18 @@ export function QueueDecisionActions({ item, api }: Props) {
   const busy = phase.phase === "pending";
   const writesOff = gate.blocked || busy;
   const reasonId = useId();
+  // aria-disabled, not disabled: a natively disabled button leaves the tab order and hides the reason from keyboard users.
+  const guarded = (fn: () => void) => () => { if (!writesOff) fn(); };
+  const off = writesOff ? { "aria-disabled": true as const, "aria-describedby": reasonId } : {};
   return (
     <div className={styles.wrap}>
       <div className={styles.row} role="group" aria-label="Actions">
         {hasApproval ? (
           <>
-            <Button intent="danger" size="md" disabled={writesOff} aria-describedby={gate.reason ? reasonId : undefined}
-              onClick={onDeny} data-testid={`queue-deny-${item.sessionId}`}>✗ Deny</Button>
-            <Button intent="primary" size="md" disabled={writesOff} aria-describedby={gate.reason ? reasonId : undefined}
-              onClick={onApprove} data-testid={`queue-approve-${item.sessionId}`}>✓ Approve</Button>
+            <Button intent="danger" size="md" {...off}
+              onClick={guarded(onDeny)} data-testid={`queue-deny-${item.sessionId}`}>✗ Deny</Button>
+            <Button intent="primary" size="md" {...off}
+              onClick={guarded(onApprove)} data-testid={`queue-approve-${item.sessionId}`}>✓ Approve</Button>
           </>
         ) : (
           <Button intent="secondary" size="md" disabled={busy} onClick={onSkip} data-testid={`queue-skip-${item.sessionId}`}>⏭ Skip</Button>

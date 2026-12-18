@@ -99,16 +99,29 @@ describe("QueueDecisionActions with the terminal unavailable", () => {
 
   it("disables Approve and Deny with the reason while offline, but leaves Skip-style actions alone", () => {
     render(<QueueDecisionActions item={approval} api={api({ gate: { blocked: true, reason: COPY.needsConnection } })} />);
-    expect(screen.getByTestId("queue-approve-s1")).toBeDisabled();
-    expect(screen.getByTestId("queue-deny-s1")).toBeDisabled();
+    expect(screen.getByTestId("queue-approve-s1")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("queue-deny-s1")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("queue-decision-note")).toHaveTextContent(COPY.needsConnection);
     expect(screen.getByTestId("queue-approve-s1")).toHaveAttribute("aria-describedby", screen.getByTestId("queue-decision-note").id);
+  });
+
+  it("keeps a blocked Approve focusable and inert, with the reason as its description", () => {
+    const a = api({ gate: { blocked: true, reason: COPY.needsConnection } });
+    render(<QueueDecisionActions item={approval} api={a} />);
+    const approve = screen.getByTestId("queue-approve-s1");
+    expect(approve).not.toBeDisabled();
+    approve.focus();
+    expect(approve).toHaveFocus();
+    fireEvent.click(approve);
+    fireEvent.click(screen.getByTestId("queue-deny-s1"));
+    expect(a.onApprove).not.toHaveBeenCalled();
+    expect(a.onDeny).not.toHaveBeenCalled();
   });
 
   it("blocks a double submit while sending and offers Retry after a failure", () => {
     const a = api({ phase: { phase: "pending" } });
     const { rerender } = render(<QueueDecisionActions item={approval} api={a} />);
-    expect(screen.getByTestId("queue-approve-s1")).toBeDisabled();
+    expect(screen.getByTestId("queue-approve-s1")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("queue-decision-note")).toHaveTextContent("Sending");
     const failed = api({ phase: { phase: "failed", message: COPY.couldNotSend } });
     rerender(<QueueDecisionActions item={approval} api={failed} />);

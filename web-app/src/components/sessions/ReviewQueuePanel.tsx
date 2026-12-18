@@ -34,7 +34,8 @@ import { ReviewQueueRow, QueueLiveRegion, useRovingRows } from "./queue";
 import { QueueUndoSnackbar } from "./queue/QueueUndoSnackbar";
 import { QueueDecisionNote } from "./queue/QueueDecisionActions";
 import { useQueueWriteGate } from "./queue/useQueueWriteGate";
-import { useDecisionRunner } from "./queue/useDecisionRunner";
+import { decisionKey, useDecisionRunner } from "./queue/useDecisionRunner";
+import { askKey } from "./queue/reviewRowFields";
 import { useSkipUndo, type SkipNotice } from "./queue/useSkipUndo";
 import { consumeResolvedHere } from "./queue/queueFeedback";
 import { SeverityBadge, getRiskLevelInfo } from "./SeverityBadge";
@@ -688,8 +689,13 @@ export function ReviewQueuePanel({
   const writeGate = useQueueWriteGate(!!error, lastUpdatedAt, density === "dense");
   const decisions = useDecisionRunner();
   const locallyResolved = useRef(new Set<string>());
+  // The ask each skipped row had when Skip was pressed: acknowledging is by session, so a different ask
+  // that arrived during the Undo window must be left in the queue, not swallowed.
+  const skippedAsks = useRef(new Map<string, string>());
   const skipUndo = useSkipUndo({
-    commit: async (ids) => {
+    commit: async (batch) => {
+      const current = new Map(allItems.map((i) => [i.sessionId, askKey(i)]));
+      const ids = batch.filter((id) => !current.has(id) || current.get(id) === skippedAsks.current.get(id));
       // Marked before the write: the store may drop the row before the call resolves, and that is not "elsewhere".
       const failed: string[] = [];
       ids.forEach((id) => locallyResolved.current.add(id));
@@ -703,7 +709,8 @@ export function ReviewQueuePanel({
 
   // Items that are in the snapshot (stable ordered list for the main queue)
   const items = useMemo(() => {
-    const visible = hiddenIds.size === 0 ? allFilteredItems : allFilteredItems.filter((item) => !hiddenIds.has(item.sessionId));
+    const stillSkipped = (item: ReviewItem) => hiddenIds.has(item.sessionId) && skippedAsks.current.get(item.sessionId) === askKey(item);
+    const visible = hiddenIds.size === 0 ? allFilteredItems : allFilteredItems.filter((item) => !stillSkipped(item));
     if (reviewingIdsSnapshot === null) return visible;
     return visible.filter((item) => reviewingIdsSnapshot.has(item.sessionId));
   }, [allFilteredItems, reviewingIdsSnapshot, hiddenIds]);
@@ -789,6 +796,7 @@ export function ReviewQueuePanel({
     }
     if (dense) {
       // One batch with one Undo; partial failures come back as a single "N could not be skipped".
+      skippableItems.forEach((it) => skippedAsks.current.set(it.sessionId, askKey(it)));
       skipUndo.skip(skippableItems.map((it) => it.sessionId));
       return;
     }
@@ -1129,17 +1137,22 @@ export function ReviewQueuePanel({
 
   const hasActiveFilter = activeFilterCount > 0;
 
-  const runDecision = (sessionId: string, op: () => Promise<void>) =>
-    decisions.run(sessionId, async () => {
+  const runDecision = (sessionId: string, approvalId: string, op: () => Promise<void>) =>
+    decisions.run(decisionKey(sessionId, approvalId), async () => {
       locallyResolved.current.add(sessionId);
       await op().catch((err: unknown) => { locallyResolved.current.delete(sessionId); throw err; });
     }, () => {
+      // A newer approval raised on this session meanwhile is a different ask; this decision must not acknowledge it away.
+      const now = allItems.find((i) => i.sessionId === sessionId)?.metadata?.["pending_approval_id"];
+      if (now && now !== approvalId) return;
       void acknowledgeSession(sessionId);
       onAcknowledged?.(sessionId);
     });
   const renderItemActions = (queueItem: ReviewItem, isAutoResolved: boolean, autoResolvedRuleName?: string, approvalId?: string) => {
-    const phase = decisions.phaseFor(queueItem.sessionId);
+    const phase = decisions.phaseFor(decisionKey(queueItem.sessionId, approvalId));
     const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending");
+    // aria-disabled keeps the button focusable so the reason in the note below is reachable by keyboard.
+    const blockedAttrs = decisionBlocked ? { "aria-disabled": true as const, "aria-describedby": `row-decision-note-${queueItem.sessionId}` } : {};
     return (
       <>
       <div className={itemActions} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -1148,10 +1161,12 @@ export function ReviewQueuePanel({
             <Button
               intent="primary"
               size="lg"
-              disabled={isAutoResolved || decisionBlocked}
+              disabled={isAutoResolved}
+              {...blockedAttrs}
               onClick={(e) => {
                 e.stopPropagation();
-                if (dense) runDecision(queueItem.sessionId, () => approveRequest(approvalId));
+                if (decisionBlocked) return;
+                if (dense) runDecision(queueItem.sessionId, approvalId, () => approveRequest(approvalId));
                 else acknowledgeOnSuccess(approveRequest(approvalId), queueItem.sessionId);
               }}
               title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Approve this tool-use request"}
@@ -1163,10 +1178,12 @@ export function ReviewQueuePanel({
             <Button
               intent="danger"
               size="lg"
-              disabled={isAutoResolved || decisionBlocked}
+              disabled={isAutoResolved}
+              {...blockedAttrs}
               onClick={(e) => {
                 e.stopPropagation();
-                if (dense) runDecision(queueItem.sessionId, () => denyRequest(approvalId));
+                if (decisionBlocked) return;
+                if (dense) runDecision(queueItem.sessionId, approvalId, () => denyRequest(approvalId));
                 else acknowledgeOnSuccess(denyRequest(approvalId), queueItem.sessionId);
               }}
               title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Deny this tool-use request"}
@@ -1212,6 +1229,7 @@ export function ReviewQueuePanel({
                 // The Skip button unmounts with its row, so hand focus to the neighbour before the row leaves.
                 const at = items.findIndex((i) => i.sessionId === queueItem.sessionId);
                 focusRowSoon((items[at + 1] ?? items[at - 1])?.sessionId);
+                skippedAsks.current.set(queueItem.sessionId, askKey(queueItem));
                 skipUndo.skip([queueItem.sessionId]);
               }
               else void skipSession(queueItem.sessionId);
@@ -1270,7 +1288,7 @@ export function ReviewQueuePanel({
         })()}
       </div>
       {dense && approvalId && (
-        <QueueDecisionNote gate={writeGate} phase={phase} id={`row-decision-note-${queueItem.sessionId}`} onRetry={() => decisions.retry(queueItem.sessionId)} />
+        <QueueDecisionNote gate={writeGate} phase={phase} id={`row-decision-note-${queueItem.sessionId}`} onRetry={() => decisions.retry(decisionKey(queueItem.sessionId, approvalId))} />
       )}
       </>
     );

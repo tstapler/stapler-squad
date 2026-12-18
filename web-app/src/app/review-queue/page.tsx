@@ -295,6 +295,9 @@ function ReviewQueueContent() {
 
       if (!currentSelected) return;
 
+      // The operator stepped to another item during the delay: leave them where they are.
+      if (resolvedSessionId && currentSelected.id !== resolvedSessionId && remainingItems.some((s) => s.id === currentSelected.id)) return;
+
       const currentIdx = remainingItems.findIndex((s) => s.id === currentSelected.id);
 
       if (currentIdx !== -1) {

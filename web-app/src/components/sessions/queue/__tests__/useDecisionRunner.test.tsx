@@ -1,7 +1,7 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { act, renderHook } from "@testing-library/react";
 import { COPY } from "../queueFeedback";
-import { useDecisionRunner } from "../useDecisionRunner";
+import { decisionKey, useDecisionRunner } from "../useDecisionRunner";
 
 function deferred() {
   let resolve!: () => void;
@@ -50,5 +50,21 @@ describe("useDecisionRunner", () => {
     act(() => { result.current.run("s1", () => d.promise); });
     expect(result.current.phaseFor("s2")).toEqual({ phase: "idle" });
     await act(async () => { d.resolve(); await d.promise; });
+  });
+
+  it("keys state per ask: a new approval on the same session starts idle and Retry never replays the old one", async () => {
+    const oldOp = jest.fn().mockRejectedValue(new Error("down"));
+    const newOp = jest.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useDecisionRunner());
+    const oldKey = decisionKey("s1", "appr-1");
+    const newKey = decisionKey("s1", "appr-2");
+    await act(async () => { result.current.run(oldKey, oldOp); });
+    expect(result.current.phaseFor(oldKey).phase).toBe("failed");
+    expect(result.current.phaseFor(newKey)).toEqual({ phase: "idle" });
+    await act(async () => { result.current.run(newKey, newOp); });
+    expect(newOp).toHaveBeenCalledTimes(1);
+    expect(oldOp).toHaveBeenCalledTimes(1);
+    await act(async () => { result.current.retry(newKey); });
+    expect(oldOp).toHaveBeenCalledTimes(1);
   });
 });
