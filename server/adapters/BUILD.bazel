@@ -50,6 +50,7 @@ go_test(
         "session_pull_requests_test.go",
         "stuck_reason_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":adapters"],
     deps = [
         "//envtest",

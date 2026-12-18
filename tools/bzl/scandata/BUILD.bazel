@@ -222,6 +222,7 @@ filegroup(
         "//server/services/workspacedb:go_sources",
         "//server/services/workspacerpc:go_sources",
         "//server/services/wsconn:go_sources",
+        "//server/services/wsconn/prewarm:go_sources",
         "//server/terminal:go_sources",
         "//server/tlscert:go_sources",
         "//server/wakes:go_sources",
