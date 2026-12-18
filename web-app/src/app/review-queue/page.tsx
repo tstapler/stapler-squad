@@ -25,6 +25,9 @@ import { useTrayClearanceRef } from "@/lib/hooks/useTrayClearance";
 import { useSelectTiming } from "@/lib/hooks/useSelectTiming";
 import { useReviewQueuePrefetch } from "@/lib/hooks/useReviewQueuePrefetch";
 import { useReviewQueueFlags } from "@/lib/features/reviewQueueFlags";
+import { QueueModeFrame } from "@/components/sessions/queue/QueueModeFrame";
+import { QueueDenseChrome } from "@/components/sessions/queue/QueueDenseChrome";
+import { useOpensAskFirst, useQueueDetail } from "@/components/sessions/queue/useQueueDetail";
 import type { SelectionOrigin } from "@/lib/telemetry/selectToReady";
 
 // Stable reference — useWatchBacklogItems only reruns its connection effects when the
@@ -52,6 +55,7 @@ function ReviewQueueContent() {
   const router = useRouter();
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
   const stampNewSelection = useSelectTiming();
+  const { density, prefetchCap } = useReviewQueueFlags();
   const [selectedTab, setSelectedTab] = useState<SessionDetailTab>("terminal");
   const [isSessionFullscreen, setIsSessionFullscreen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -123,7 +127,6 @@ function ReviewQueueContent() {
     [sessions, attentionSessionIds]
   );
 
-  const { prefetchCap } = useReviewQueueFlags();
   const queueSessionIds = useMemo(() => reviewQueueItems.map((s) => s.id), [reviewQueueItems]);
   useReviewQueuePrefetch({ sessionIds: queueSessionIds, selectedId: selectedSession?.id ?? null, cap: prefetchCap });
 
@@ -133,13 +136,46 @@ function ReviewQueueContent() {
 
   useEffect(() => { reviewQueueItemsRef.current = reviewQueueItems; }, [reviewQueueItems]);
   useEffect(() => { selectedSessionRef.current = selectedSession; }, [selectedSession]);
-  // Re-selecting the open session does not remount its terminal, so it must not start a sample.
+  const opensAskFirst = useOpensAskFirst(density === "dense");
+  const queueItemsRef = useRef<ReviewItem[]>([]);
+  useEffect(() => { queueItemsRef.current = queueItems; }, [queueItems]);
+  // Re-selecting the open session does not remount its terminal, so it must not start a sample; an
+  // ask-first item mounts none either, and stamps when the operator opens the terminal.
   const stampSelection = useCallback(
     (id: string, origin: SelectionOrigin) => {
-      if (selectedSessionRef.current?.id !== id) stampNewSelection(id, origin);
+      if (selectedSessionRef.current?.id === id) return;
+      if (opensAskFirst(queueItemsRef.current.find((i) => i.sessionId === id))) return;
+      stampNewSelection(id, origin);
     },
-    [stampNewSelection],
+    [stampNewSelection, opensAskFirst],
   );
+
+  // Dense layout history (R3): opening pushes one entry, stepping replaces it, closing returns to the list
+  // entry, so Back leaves the detail instead of walking the queue. Legacy keeps a push per step.
+  const dense = density === "dense";
+  const openedByPush = useRef(false);
+  const stepTo = (id: string) => {
+    const url = `/review-queue?session=${id}`;
+    if (dense) router.replace(url);
+    else router.push(url);
+  };
+  const leaveDetail = () => {
+    if (dense && openedByPush.current) router.back();
+    else if (dense) router.replace("/review-queue");
+    else router.push("/review-queue");
+    openedByPush.current = false;
+  };
+  // Browser Back from an open detail removes ?session=; close the modal to match.
+  const previousSessionParam = useRef<string | null>(null);
+  useEffect(() => {
+    const id = searchParams.get("session");
+    const was = previousSessionParam.current;
+    previousSessionParam.current = id;
+    if (dense && was && !id && selectedSessionRef.current) {
+      openedByPush.current = false;
+      setSelectedSession(null);
+    }
+  }, [searchParams, dense]);
 
   // Trap focus inside the session-detail modal while it is open
   useFocusTrap(modalContentRef, !!selectedSession, sessionTriggerRef);
@@ -181,11 +217,18 @@ function ReviewQueueContent() {
     const fromSessions = sessions.find((s) => s.id === sessionId);
     const fromQueue = queueItems.find((i) => i.sessionId === sessionId);
     const session = fromSessions ?? (fromQueue ? sessionFromReviewItem(fromQueue) : undefined);
+    const detailAlreadyOpen = !!selectedSessionRef.current;
     if (session) {
       stampSelection(session.id, "click");
       setSelectedSession(session);
       setSelectedTab("terminal");
     }
+    // A click while a detail is open (the ] and [ shortcuts) is a step: replace, so Close still needs one Back.
+    if (dense && detailAlreadyOpen) {
+      stepTo(sessionId);
+      return;
+    }
+    openedByPush.current = true;
     router.push(`/review-queue?session=${sessionId}`);
   };
 
@@ -199,7 +242,7 @@ function ReviewQueueContent() {
 
     stampSelection(nextSession.id, "step");
     setSelectedSession(nextSession);
-    router.push(`/review-queue?session=${nextSession.id}`);
+    stepTo(nextSession.id);
   };
 
   // Navigate to previous session in review queue
@@ -212,12 +255,11 @@ function ReviewQueueContent() {
 
     stampSelection(previousSession.id, "step");
     setSelectedSession(previousSession);
-    router.push(`/review-queue?session=${previousSession.id}`);
+    stepTo(previousSession.id);
   };
 
   const handleCloseSessionDetail = () => {
-    // Clear the session query parameter from the URL
-    router.push("/review-queue");
+    leaveDetail();
     // Close the modal
     setSelectedSession(null);
   };
@@ -256,12 +298,15 @@ function ReviewQueueContent() {
 
       if (remainingItems.length === 0) {
         // Queue is empty — close modal and let the completion state show
-        router.push("/review-queue");
+        leaveDetail();
         setSelectedSession(null);
         return;
       }
 
       if (!currentSelected) return;
+
+      // The operator stepped to another item during the delay: leave them where they are.
+      if (resolvedSessionId && currentSelected.id !== resolvedSessionId && remainingItems.some((s) => s.id === currentSelected.id)) return;
 
       const currentIdx = remainingItems.findIndex((s) => s.id === currentSelected.id);
 
@@ -271,7 +316,7 @@ function ReviewQueueContent() {
         const next = remainingItems[nextIdx];
         stampSelection(next.id, "auto_advance");
         setSelectedSession(next);
-        router.push(`/review-queue?session=${next.id}`);
+        stepTo(next.id);
       } else {
         // Current session was removed — navigate to the item at the same position
         const resolvedIdx = resolvedSessionId
@@ -281,10 +326,11 @@ function ReviewQueueContent() {
         const next = remainingItems[targetIdx];
         stampSelection(next.id, "auto_advance");
         setSelectedSession(next);
-        router.push(`/review-queue?session=${next.id}`);
+        stepTo(next.id);
       }
     }, 300);
-  }, [router, stampSelection]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router, stampSelection, dense]);
 
   // Called when the user acknowledges a session from the queue list while the modal is open.
   // Only triggers auto-advance if it's the currently selected session being dismissed.
@@ -296,10 +342,16 @@ function ReviewQueueContent() {
 
   // Called when the user clicks the dismiss button in the session detail modal.
   // Acknowledges the current session and auto-advances to the next queue item.
+  const dismissingId = useRef<string | null>(null);
   const handleDismissFromQueue = useCallback(async () => {
     const current = selectedSessionRef.current;
-    if (!current) return;
-    await acknowledgeSession(current.id);
+    if (!current || dismissingId.current === current.id) return;
+    dismissingId.current = current.id; // a second tap would otherwise skip the item after next
+    try {
+      await acknowledgeSession(current.id);
+    } finally {
+      dismissingId.current = null;
+    }
     handleAutoAdvance(current.id, true); // explicit dismiss always advances regardless of auto-advance setting
   }, [acknowledgeSession, handleAutoAdvance]);
 
@@ -320,6 +372,16 @@ function ReviewQueueContent() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reviewQueueItems]);
 
+  const selectedQueueItem = selectedSession ? queueItems.find((i) => i.sessionId === selectedSession.id) : undefined;
+  const nextQueueTitle = selectedSession && reviewQueueItems.length > 1
+    ? reviewQueueItems[(reviewQueueItems.findIndex((s) => s.id === selectedSession.id) + 1) % reviewQueueItems.length]?.title
+    : undefined;
+  const openTerminalFromAsk = useCallback((id: string) => stampNewSelection(id, "click"), [stampNewSelection]);
+  const queueDetail = useQueueDetail({
+    enabled: dense, item: selectedQueueItem, nextTitle: nextQueueTitle, onSkip: handleDismissFromQueue,
+    onResolved: handleAutoAdvance, onOpenTerminal: openTerminalFromAsk,
+  });
+
   // Queue position for the header badge ("2 of 5")
   const queuePosition = selectedSession
     ? reviewQueueItems.findIndex((s) => s.id === selectedSession.id) + 1
@@ -328,9 +390,10 @@ function ReviewQueueContent() {
   const selectedSessionBacklogEntry = selectedSession ? backlogSessionIndex.get(selectedSession.id) : undefined;
 
   return (
+    <QueueModeFrame density={density}>
     <div className={styles.page}>
       <div ref={trayClearanceRef} id="main-content" className={styles.main}>
-        {ownerActionRequests.length > 0 && (
+        {density !== "dense" && ownerActionRequests.length > 0 && (
           <section className={styles.inlineSection} aria-label="Pending questions" data-testid="owner-action-section">
             <h3 className={styles.inlineSectionTitle}>
               Pending Questions
@@ -352,7 +415,7 @@ function ReviewQueueContent() {
           </section>
         )}
 
-        {planReviewItems.length > 0 && (
+        {density !== "dense" && planReviewItems.length > 0 && (
           <section className={styles.inlineSection} aria-label="Plan reviews" data-testid="plan-review-section">
             <h3 className={styles.inlineSectionTitle}>
               Plan Reviews
@@ -374,7 +437,7 @@ function ReviewQueueContent() {
           </section>
         )}
 
-        {workingSessions.length > 0 && (
+        {density !== "dense" && workingSessions.length > 0 && (
           <section className={styles.inlineSection} aria-label="Currently working sessions" data-testid="working-sessions-section">
             <h3 className={styles.inlineSectionTitle}>
               Currently Working
@@ -398,7 +461,13 @@ function ReviewQueueContent() {
           </section>
         )}
 
+        {density === "dense" && (
+          <QueueDenseChrome ownerActionRequests={ownerActionRequests} planReviewItems={planReviewItems} workingSessions={workingSessions}
+            onOpenBacklogItem={(id) => router.push(`/backlog?item=${encodeURIComponent(id)}`)} onOpenSession={handleSessionClick} />
+        )}
+
         <ReviewQueuePanel
+          density={density}
           onSessionClick={handleSessionClick}
           onItemsChange={handleItemsChange}
           onAcknowledged={handleAcknowledged}
@@ -436,6 +505,7 @@ function ReviewQueueContent() {
               queueTotal={queueTotal}
               backlogItemId={selectedSessionBacklogEntry?.itemId}
               backlogEntry={selectedSessionBacklogEntry}
+              queueDetail={queueDetail}
             />
           </div>
         </div>
@@ -487,6 +557,7 @@ function ReviewQueueContent() {
         ?
       </button>
     </div>
+    </QueueModeFrame>
   );
 }
 
