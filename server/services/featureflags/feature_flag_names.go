@@ -110,3 +110,10 @@ const PeerWriteChannelFlagName = "peer_write_channel"
 // ReviewQueuePrefetchFlagName gates the server's prewarm stream (CurrentPaneRequest.prewarm) as well
 // as the web client's neighbour warming, so a client cannot prewarm while the flag is off.
 const ReviewQueuePrefetchFlagName = "review_queue_prefetch"
+
+// ReviewQueueDenseLayoutFlagName selects the compact review queue layout. Read by the web client only.
+const ReviewQueueDenseLayoutFlagName = "review_queue_dense_layout"
+
+// ReviewQueueSnapshotFirstFlagName is a deprecated no-op (ADR-042), kept registered so stored overrides
+// do not break.
+const ReviewQueueSnapshotFirstFlagName = "review_queue_snapshot_first"

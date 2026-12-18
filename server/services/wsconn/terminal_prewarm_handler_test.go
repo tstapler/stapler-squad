@@ -2,6 +2,7 @@ package wsconn
 
 import (
 	"fmt"
+	"github.com/tstapler/stapler-squad/server/services/wsconn/prewarm"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -111,22 +112,20 @@ func TestStreamTerminal_Prewarm_should_ReturnNotFound_When_TheSessionDoesNotExis
 
 func TestStreamTerminal_Prewarm_should_RefuseWithFailedPrecondition_When_ASessionPrewarmIsAlreadyRunning(t *testing.T) {
 	h, inst, req, key := handlerPrewarmFixture(t, "hp-per-session")
-	require.True(t, registerPrewarm(key, func() {}))
-	t.Cleanup(func() { unregisterPrewarm(key) })
+	release, ok := h.prewarms.Register(key, func() {})
+	require.True(t, ok)
+	t.Cleanup(release)
 
 	requireRefused(t, streamPrewarm(t, h, inst.Snapshot().Title, "", req), inst, key)
 }
 
 func TestStreamTerminal_Prewarm_should_RefuseWithFailedPrecondition_When_AllGlobalSlotsAreTaken(t *testing.T) {
 	h, inst, req, key := handlerPrewarmFixture(t, "hp-global")
-	for i := 0; i < cap(prewarmSlots); i++ {
-		prewarmSlots <- struct{}{}
+	for i := 0; i < prewarm.MaxSlots; i++ {
+		release, ok := h.prewarms.TryAcquireSlot()
+		require.True(t, ok)
+		t.Cleanup(release)
 	}
-	t.Cleanup(func() {
-		for i := 0; i < cap(prewarmSlots); i++ {
-			<-prewarmSlots
-		}
-	})
 
 	requireRefused(t, streamPrewarm(t, h, inst.Snapshot().Title, "", req), inst, key)
 }
@@ -174,7 +173,6 @@ func TestStreamTerminal_Prewarm_should_YieldToARealAttach_And_KeepOffForTheBacko
 	h.sessionService = &services.SessionService{ReviewQueuePoller: poller}
 	snap := inst.Snapshot()
 	key := streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix)
-	t.Cleanup(func() { recentAttaches.Delete(key); unregisterPrewarm(key) })
 
 	prewarmErr := make(chan error, 1)
 	go func() { prewarmErr <- streamPrewarm(t, h, inst.Snapshot().Title, "", req) }()
@@ -185,7 +183,7 @@ func TestStreamTerminal_Prewarm_should_YieldToARealAttach_And_KeepOffForTheBacko
 	}
 	assert.True(t, inst.HasTerminalViewers(), "a running prewarm holds the session against hibernation")
 
-	// A real attach begins with cancelPrewarm in streamViaHub; its empty handshake then fails fast.
+	// A real attach begins with NoteAttach in streamViaHub; its empty handshake then fails fast.
 	attachStream, _, cleanup := createTestWebSocketPair(t)
 	t.Cleanup(cleanup)
 	require.Error(t, h.streamViaHub(attachStream, inst))

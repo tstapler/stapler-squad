@@ -52,7 +52,7 @@ func TestMoveFlags_should_BeConfigOnlyAndDefaultOff_When_Registered(t *testing.T
 	}
 }
 
-var reviewQueueFlagNames = []string{"review_queue_dense_layout", "review_queue_prefetch", "review_queue_snapshot_first"}
+var reviewQueueFlagNames = []string{featureflags.ReviewQueueDenseLayoutFlagName, featureflags.ReviewQueuePrefetchFlagName, featureflags.ReviewQueueSnapshotFirstFlagName}
 
 func TestFeatureFlagSpecs_should_ListThreeReviewQueueFlagsDefaultOff_When_Registered(t *testing.T) {
 	t.Parallel()
@@ -62,6 +62,10 @@ func TestFeatureFlagSpecs_should_ListThreeReviewQueueFlagsDefaultOff_When_Regist
 		require.True(t, known, "%s must be registered", name)
 		require.False(t, spec.ConfigOnly, "%s must be live-settable", name)
 		require.False(t, reg.Default(name), name)
+		if name == featureflags.ReviewQueueSnapshotFirstFlagName {
+			require.Contains(t, spec.Description, "Deprecated no-op (ADR-042)")
+			continue
+		}
 		require.Contains(t, spec.Description, "Read by the web client; applies on next page load")
 	}
 }

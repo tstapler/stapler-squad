@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import { AttentionReason } from "@/gen/session/v1/types_pb";
 import { askKey, formatWaiting, sanitizeAskText, selectRowFields } from "../reviewRowFields";
 import { NOW_MS, detectedAgo, makeApprovalItem, makeReviewItem } from "./queueFixtures";
@@ -89,5 +91,16 @@ describe("askKey", () => {
     expect(askKey(a)).toBe(askKey(makeApprovalItem("s1")));
     expect(askKey(a)).not.toBe(askKey(makeApprovalItem("s1", { pending_approval_id: "appr-new" })));
     expect(askKey(a)).not.toBe(askKey(makeApprovalItem("s1", {}, { detectedAt: detectedAgo(5) })));
+  });
+});
+
+describe("ask text golden vectors shared with the server", () => {
+  // server/adapters/review_ask_snippet_test.go reads the same file against Go's oneLine.
+  const file = join(__dirname, "../../../../../../server/adapters/testdata/ask_sanitize_vectors.json");
+  const { vectors } = JSON.parse(readFileSync(file, "utf8")) as { vectors: { name: string; in: string; out: string }[] };
+
+  it("has vectors", () => expect(vectors.length).toBeGreaterThan(10));
+  it.each(vectors.map((v) => [v.name, v.in, v.out]))("%s", (_name, input, output) => {
+    expect(sanitizeAskText(input)).toBe(output);
   });
 });

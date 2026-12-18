@@ -46,13 +46,20 @@ export function formatWaiting(seconds: number): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+// Go's unicode.IsSpace set: JS `\s` differs (it includes U+FEFF and lacks U+0085).
+const GO_SPACE = /^[\t-\r\u0085\p{Z}]$/u;
+
 /**
  * Strips control and format runes (ESC, bidi overrides, zero-width) and collapses whitespace, so ask text read
- * before Approve cannot be visually spoofed. Mirrors server/adapters/review_ask_snippet.go oneLine; applied here
- * as well because the raw-metadata fallback never passes through the server sanitizer.
+ * before Approve cannot be visually spoofed. Mirrors server/adapters/review_ask_snippet.go oneLine, pinned by the
+ * shared vectors in server/adapters/testdata/ask_sanitize_vectors.json; applied here as well because the
+ * raw-metadata fallback never passes through the server sanitizer.
  */
 export function sanitizeAskText(raw: string): string {
-  return raw.replace(/[\p{Cc}\p{Cf}\u115F\u1160\u3164\uFFA0\u2800]/gu, (c) => (/\s/.test(c) ? " " : "")).replace(/\s+/g, " ").trim();
+  return raw
+    .replace(/[\p{Cc}\p{Cf}\p{Z}\u115F\u1160\u3164\uFFA0\u2800]/gu, (c) => (GO_SPACE.test(c) ? " " : ""))
+    .replace(/ +/g, " ")
+    .trim();
 }
 
 /** Identity of the ask behind a row: changes when a new approval or a new queue entry replaces the old one. */
