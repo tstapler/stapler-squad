@@ -9,7 +9,7 @@ import {
 
 /** What started a selection. Console-only: never a beacon field. */
 export type SelectionOrigin = "click" | "step" | "auto_advance" | "deep_link";
-/** `warm_hit` = a prewarmed pool entry (no producer until Story 3.4 `prewarm()` lands, so `select_ready_warm` is not emitted yet); `snapshot_then_live` = an earlier pool entry; `cold` = neither. */
+/** `warm_hit` = a prewarmed pool entry (no producer until Story 3.4 `prewarm()` lands, so `select_ready_warm` is not emitted yet); `snapshot_then_live` = a reused pool entry (the name is historical: no snapshot is involved, but dashboards and the termlat whitelist key on it); `cold` = neither. */
 export type WarmClass = "warm_hit" | "snapshot_then_live" | "cold";
 
 /** Stages this module may beacon; the Go whitelist is internal/termlat's select-to-ready stages. */

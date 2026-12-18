@@ -29,7 +29,16 @@ export function selectQueueStatus({ online, staleSeconds, newCount }: StatusInpu
   return null;
 }
 
-export function useQueueStatusSlot(inputs: StatusInputs): QueueStatus | null {
-  const { online, staleSeconds, newCount } = inputs;
+interface StatusSlotInputs {
+  online: boolean;
+  /** A refresh is failing and the rows on screen are the last good data. */
+  refreshFailing: boolean;
+  lastUpdatedAt: number | null;
+  newCount: number;
+}
+
+/** Derives the stale age here (not in the header's render) so the clock read has one home. */
+export function useQueueStatusSlot({ online, refreshFailing, lastUpdatedAt, newCount }: StatusSlotInputs): QueueStatus | null {
+  const staleSeconds = refreshFailing && lastUpdatedAt !== null ? Math.max(0, Math.floor((Date.now() - lastUpdatedAt) / 1000)) : null;
   return useMemo(() => selectQueueStatus({ online, staleSeconds, newCount }), [online, staleSeconds, newCount]);
 }

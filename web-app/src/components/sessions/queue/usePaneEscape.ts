@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 /**
  * Escape closes the master-detail pane (R1 V3). Focus stays on the list row that opened it, and the page's
@@ -10,6 +10,8 @@ import { useEffect, type RefObject } from "react";
  * detail's own container (`ownerRef`) is not counted as "another dialog".
  */
 export function usePaneEscape(enabled: boolean, onClose: () => void, ownerRef?: RefObject<HTMLElement | null>) {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; });
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -18,9 +20,9 @@ export function usePaneEscape(enabled: boolean, onClose: () => void, ownerRef?: 
       if (target?.closest("input, textarea, select, [contenteditable='true'], [role='menu']")) return;
       const dialog = target?.closest("[role='dialog']");
       if (dialog && dialog !== ownerRef?.current) return;
-      onClose();
+      onCloseRef.current();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [enabled, onClose, ownerRef]);
+  }, [enabled, ownerRef]);
 }

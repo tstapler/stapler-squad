@@ -31,6 +31,7 @@ import { usePaneEscape } from "@/components/sessions/queue/usePaneEscape";
 import { QueueModeFrame } from "@/components/sessions/queue/QueueModeFrame";
 import { QueueDenseChrome } from "@/components/sessions/queue/QueueDenseChrome";
 import { useOpensAskFirst, useQueueDetail } from "@/components/sessions/queue/useQueueDetail";
+import { useQueueWriteGate } from "@/components/sessions/queue/useQueueWriteGate";
 import type { SelectionOrigin } from "@/lib/telemetry/selectToReady";
 
 // Stable reference — useWatchBacklogItems only reruns its connection effects when the
@@ -106,7 +107,7 @@ function ReviewQueueContent() {
   // allQueueItems is the unfiltered Redux store list — used as the existence oracle in the
   // "deleted externally" effect below so that a status transition to ACTIVE/PROCESSING
   // (which filters the session from the visible queue) does not spuriously trigger auto-advance.
-  const { acknowledgeSession, items: allQueueItems } = useReviewQueueContext();
+  const { acknowledgeSession, items: allQueueItems, error: queueError, lastUpdatedAt: queueUpdatedAt } = useReviewQueueContext();
 
   // Review queue items for navigation (next/previous)
   const [reviewQueueItems, setReviewQueueItems] = useState<Session[]>([]);
@@ -139,7 +140,8 @@ function ReviewQueueContent() {
 
   useEffect(() => { reviewQueueItemsRef.current = reviewQueueItems; }, [reviewQueueItems]);
   useEffect(() => { selectedSessionRef.current = selectedSession; }, [selectedSession]);
-  const opensAskFirst = useOpensAskFirst(density === "dense");
+  const wide = useMediaQuery(WIDE_DETAIL_QUERY); // read once here and passed down
+  const opensAskFirst = useOpensAskFirst(density === "dense", wide);
   const queueItemsRef = useRef<ReviewItem[]>([]);
   useEffect(() => { queueItemsRef.current = queueItems; }, [queueItems]);
   // Re-selecting the open session does not remount its terminal, so it must not start a sample; an
@@ -156,7 +158,8 @@ function ReviewQueueContent() {
   // Dense layout history (R3): opening pushes one entry, stepping replaces it, closing returns to the list
   // entry, so Back leaves the detail instead of walking the queue. Legacy keeps a push per step.
   const dense = density === "dense";
-  const split = useMediaQuery(WIDE_DETAIL_QUERY) && dense; // V3: the detail is a right pane, not a modal
+  const writeGate = useQueueWriteGate(!!queueError, queueUpdatedAt, dense); // one gate for the list and the detail
+  const split = wide && dense; // V3: the detail is a right pane, not a modal
   const openedByPush = useRef(false);
   const stepTo = (id: string) => {
     const url = `/review-queue?session=${id}`;
@@ -385,7 +388,7 @@ function ReviewQueueContent() {
     : undefined;
   const openTerminalFromAsk = useCallback((id: string) => stampNewSelection(id, "click"), [stampNewSelection]);
   const queueDetail = useQueueDetail({
-    enabled: dense, item: selectedQueueItem, nextTitle: nextQueueTitle, onSkip: handleDismissFromQueue,
+    enabled: dense, wide, gate: writeGate, item: selectedQueueItem, nextTitle: nextQueueTitle, onSkip: handleDismissFromQueue,
     onResolved: handleAutoAdvance, onOpenTerminal: openTerminalFromAsk,
   });
 
@@ -490,6 +493,7 @@ function ReviewQueueContent() {
 
         <ReviewQueuePanel
           density={density}
+          writeGate={writeGate}
           denseChrome={dense ? { onShowShortcuts: () => setIsHelpOpen(true), lanes: (
             <QueueDenseChrome ownerActionRequests={ownerActionRequests} planReviewItems={planReviewItems} workingSessions={workingSessions}
               onOpenBacklogItem={(id) => router.push(`/backlog?item=${encodeURIComponent(id)}`)} onOpenSession={handleSessionClick} />

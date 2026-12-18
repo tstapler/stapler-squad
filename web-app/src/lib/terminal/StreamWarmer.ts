@@ -46,7 +46,12 @@ export class StreamWarmer {
   private wanted: { ids: string[]; size: WarmSize } | null = null;
   private inFlight: { id: string; abort: AbortController } | null = null;
   private pumping = false;
-  readonly counters: Record<WarmOutcome, number> = { warmed: 0, cancelled: 0, failed: 0, skipped_hidden: 0, skipped_recent: 0, skipped_server: 0 };
+  private readonly outcomeCounts: Record<WarmOutcome, number> = { warmed: 0, cancelled: 0, failed: 0, skipped_hidden: 0, skipped_recent: 0, skipped_server: 0 };
+
+  /** A snapshot of how many times each outcome occurred; mutating it changes nothing. */
+  get counters(): Readonly<Record<WarmOutcome, number>> {
+    return { ...this.outcomeCounts };
+  }
 
   constructor(private readonly opts: StreamWarmerOptions) {
     this.now = opts.now ?? (() => Date.now());
@@ -56,9 +61,16 @@ export class StreamWarmer {
 
   /** Replaces what should be warm. An in-flight warm for an item no longer wanted is aborted; the rest run one at a time. */
   setTargets(ids: readonly string[], size: WarmSize | null): void {
+    this.pruneStale();
     this.wanted = size && ids.length > 0 ? { ids: [...ids], size } : null;
     if (this.inFlight && !this.wanted?.ids.includes(this.inFlight.id)) this.inFlight.abort.abort();
     void this.pump();
+  }
+
+  /** Entries past freshMs can never read as fresh again; drop them so the map does not grow with every size and session seen. */
+  private pruneStale(): void {
+    const t = this.now();
+    for (const [k, at] of this.warmedAt) if (t - at >= this.freshMs) this.warmedAt.delete(k);
   }
 
   cancelAll(): void {
@@ -80,7 +92,7 @@ export class StreamWarmer {
   }
 
   private record(id: string, outcome: WarmOutcome): void {
-    this.counters[outcome]++;
+    this.outcomeCounts[outcome]++;
     this.opts.onOutcome?.(id, outcome);
   }
 
