@@ -3,7 +3,6 @@
 
 import type { ReactNode, RefObject } from "react";
 import { useOnlineStatus } from "@/lib/hooks/useOnlineStatus";
-import { QueueFilterSheet } from "./QueueFilterSheet";
 import { QueueOverflowMenu, type QueueMenuEntry } from "./QueueOverflowMenu";
 import { QueueStrip } from "./QueueStrip";
 import { useQueueStatusSlot } from "./useQueueStatusSlot";
@@ -43,8 +42,7 @@ function compactAge(seconds: bigint): string | undefined {
  */
 export function QueueDenseHeader({ count, oldestSeconds, headingRef, filter, refresh, autoAdvance, skipAll, onShowShortcuts, lanes }: QueueDenseHeaderProps) {
   const online = useOnlineStatus();
-  const staleSeconds = refresh.failing && refresh.lastUpdatedAt !== null ? Math.max(0, Math.floor((Date.now() - refresh.lastUpdatedAt) / 1000)) : null;
-  const status = useQueueStatusSlot({ online, staleSeconds, newCount: refresh.newCount });
+  const status = useQueueStatusSlot({ online, refreshFailing: refresh.failing, lastUpdatedAt: refresh.lastUpdatedAt, newCount: refresh.newCount });
   const entries: QueueMenuEntry[] = [
     ...(autoAdvance ? [{ id: "auto", label: "Auto-advance", checked: autoAdvance.value, testId: "queue-menu-auto-advance", onSelect: () => autoAdvance.onChange(!autoAdvance.value) }] : []),
     { id: "refresh", label: "Refresh", disabled: refresh.busy, testId: "queue-menu-refresh", onSelect: refresh.onRefresh },
@@ -61,21 +59,4 @@ export function QueueDenseHeader({ count, oldestSeconds, headingRef, filter, ref
       {lanes}
     </>
   );
-}
-
-interface FilterShellProps {
-  dense: boolean;
-  open: boolean;
-  activeCount: number;
-  onClear: () => void;
-  onClose: () => void;
-  returnFocusRef: RefObject<HTMLElement | null>;
-  /** The existing filter controls, already gated on `open`. */
-  children: ReactNode;
-}
-
-/** Wraps the existing filter controls in the bottom sheet when dense; legacy renders them in place, unchanged. */
-export function QueueFilterShell({ dense, open, activeCount, onClear, onClose, returnFocusRef, children }: FilterShellProps) {
-  if (!dense) return <>{children}</>;
-  return <QueueFilterSheet open={open} activeCount={activeCount} onClear={onClear} onClose={onClose} returnFocusRef={returnFocusRef}>{children}</QueueFilterSheet>;
 }

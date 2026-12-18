@@ -6,7 +6,6 @@ import { resolveFlagValue } from "@/lib/hooks/useFeatureFlagValue";
 import {
   REVIEW_QUEUE_DENSE_LAYOUT_FLAG,
   REVIEW_QUEUE_PREFETCH_FLAG,
-  REVIEW_QUEUE_SNAPSHOT_FIRST_FLAG,
   loadFlags,
   peekFlags,
   subscribeFlags,
@@ -17,24 +16,22 @@ export type QueueDensityMode = "legacy" | "dense";
 
 export interface ReviewQueueFlags {
   density: QueueDensityMode;
-  snapshotFirst: boolean;
   /** How many next items to warm; 0 disables prefetch. */
   prefetchCap: 0 | 1 | 2;
 }
 
 /** The legacy path: what every reader gets when flags are unavailable. */
-export const REVIEW_QUEUE_FLAGS_OFF: ReviewQueueFlags = { density: "legacy", snapshotFirst: false, prefetchCap: 0 };
+export const REVIEW_QUEUE_FLAGS_OFF: ReviewQueueFlags = { density: "legacy", prefetchCap: 0 };
 
 /**
  * The one boundary parser for the review-queue flags. Prefetch is capped at one item when the terminal WebSocket
- * pool is off, so the rule lives only here. It is independent of snapshot-first: the warm renders nothing (ADR-042).
+ * pool is off, so the rule lives only here. The warm renders nothing (ADR-042).
  */
 export function resolveReviewQueueFlags(flags: FeatureFlag[] | null | undefined): ReviewQueueFlags {
   if (!flags) return REVIEW_QUEUE_FLAGS_OFF;
   const on = (name: string) => resolveFlagValue(flags, name) === true;
-  const snapshotFirst = on(REVIEW_QUEUE_SNAPSHOT_FIRST_FLAG);
   const prefetchCap = on(REVIEW_QUEUE_PREFETCH_FLAG) ? (terminalPoolActive(on(POOL_FLAG)) ? 2 : 1) : 0;
-  return { density: on(REVIEW_QUEUE_DENSE_LAYOUT_FLAG) ? "dense" : "legacy", snapshotFirst, prefetchCap };
+  return { density: on(REVIEW_QUEUE_DENSE_LAYOUT_FLAG) ? "dense" : "legacy", prefetchCap };
 }
 
 /**

@@ -25,3 +25,9 @@
 - New files add code but isolate it from the over-limit panel; non-queue routes need a snapshot test proving no change.
 - The owner picked desktop master-detail (V3) and the phone strip plus bottom action tray (V2) in R1 (`design/mockups/r1-structure/decision.md`); both fit these seams. Row, strip, lane, tray and detail-pane components stay under `components/sessions/queue/`.
 - Amendment cost: Story 4.4 now covers all widths, not just below 900 px, so its test matrix adds desktop and the 900-1024 px band.
+
+## Amendment (2026-12-17): actual panel growth and follow-ups
+- **Growth budget missed.** Decision 1 budgeted `ReviewQueuePanel.tsx` at <= 30 lines of growth. Measured with `git diff --shortstat aeb647e51^ origin/main -- web-app/src/components/sessions/ReviewQueuePanel.tsx` (the first revamp commit's parent against main): 1961 to 2123 lines, +162 net (307 insertions, 145 deletions).
+- **Why.** The dense layout needed about 15 inline `dense` / `density === "dense"` branches inside the panel (row rendering, tray, live region, write gate, filter shell, header). Extracting them while the flag was still being proven would have moved legacy code too, so extraction was deferred and flag-off output stayed byte-identical.
+- **Follow-up.** Extract `DenseQueueBody`, `useQueueFilters` and `useQueueDecisions` from the panel: [#2110](https://github.com/tstapler/stapler-squad/issues/2110).
+- **Related owner item.** The window-level `]` `[` `?` shortcuts have no WCAG 2.1.4 remap (R4 spec owner item 8): [#2111](https://github.com/tstapler/stapler-squad/issues/2111).
