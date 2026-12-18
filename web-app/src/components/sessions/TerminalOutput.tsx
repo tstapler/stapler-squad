@@ -49,7 +49,7 @@ import { useEffectiveScrollMode, useScrollSettings } from "@/lib/hooks/useEffect
 import { useAnalytics } from "@/lib/contexts/AnalyticsContext";
 import { ScrollbackPager } from "@/lib/terminal/scrollbackPager";
 import { createTerminalLatencyProbe } from "@/lib/telemetry/terminalLatency";
-import { NOOP_MARKS, selectToReady } from "@/lib/telemetry/selectToReady";
+import { marksForPane, selectToReady } from "@/lib/telemetry/selectToReady";
 import { terminalInputTimer } from "@/lib/telemetry/terminalInputTiming";
 import { useApprovalsContext } from "@/lib/contexts/ApprovalsContext";
 import { useViewport } from "@/components/providers/ViewportProvider";
@@ -180,8 +180,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // entry starts in the loading state. See PoolEntry.warmRef's doc comment.
   const [isLoadingInitialContent, setIsLoadingInitialContent] = useState(() => !warmRef.current);
   const [selectMarks] = useState(() =>
-    // A shell pane shares the session id but is not the operator's terminal selection.
-    shellId ? NOOP_MARKS : selectToReady.mount(sessionId, warmRef.current ? "snapshot_then_live" : "cold"),
+    marksForPane(selectToReady, { sessionId, shellId }, warmRef.current ? "snapshot_then_live" : "cold"),
   );
   // Stream dropped before first output: the placeholder must not spin while it reconnects.
   const [droppedBeforeFirstOutput, setDroppedBeforeFirstOutput] = useState(false);
