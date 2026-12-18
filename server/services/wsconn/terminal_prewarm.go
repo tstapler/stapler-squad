@@ -54,6 +54,8 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 	if err != nil {
 		return errPrewarmSkipped
 	}
+	ctx, cancel := context.WithTimeout(ctx, prewarmTimeout) // from here on, so a slow probe or start cannot outlive the budget
+	defer cancel()
 	// Before the liveness probe, which costs a backend round trip, so the cap bounds that too.
 	select {
 	case prewarmSlots <- struct{}{}:
@@ -69,7 +71,7 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 	}
 	defer releaseHold()
 	snap := inst.Snapshot()
-	if !alreadyLive(inst) || !hubPathFor(inst) {
+	if !alreadyLive(inst) || !hubPathFor(inst) || ctx.Err() != nil {
 		return errPrewarmSkipped
 	}
 	// A read-only attach casts no resize vote, so there is nothing to warm.
@@ -78,14 +80,15 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 		return errPrewarmSkipped
 	}
 	tmuxName := streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix)
-	ctx, cancel := context.WithTimeout(ctx, prewarmTimeout)
-	defer cancel()
 	if !registerPrewarm(tmuxName, cancel) {
 		return errPrewarmSkipped
 	}
 	defer unregisterPrewarm(tmuxName)
 
-	if err := inst.Terminal().StartControlMode(); err != nil {
+	if err := inst.Terminal().StartControlMode(); err != nil || ctx.Err() != nil {
+		if err == nil {
+			_ = inst.Terminal().StopControlMode()
+		}
 		return errPrewarmSkipped
 	}
 	defer func() { _ = inst.Terminal().StopControlMode() }()
@@ -105,9 +108,7 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 		return errPrewarmSkipped // a viewer attached after the check above
 	}
 	if ctx.Err() != nil {
-		// A cut-short resize leaves the size recorded but the pane maybe not at it; make the next attach redo it.
-		hub.ForgetNegotiatedSizeIfIdle()
-		return errPrewarmSkipped
+		return errPrewarmSkipped // SizeIdleHub already forgot the size, so the next attach redoes the resize
 	}
 	log.Info("[prewarm] hub sized ahead of attach", "session", snap.Title, "cols", cols, "rows", rows, "took_ms", time.Since(start).Milliseconds())
 	return nil
@@ -123,15 +124,21 @@ var recentAttaches sync.Map
 
 const attachBackoff = 5 * time.Second
 
+// afterPrewarmClaim is a test seam: it runs between claiming the slot and the final back-off re-check.
+var afterPrewarmClaim func(tmuxName string)
+
 func registerPrewarm(tmuxName string, cancel context.CancelFunc) bool {
 	if at, ok := recentAttaches.Load(tmuxName); ok {
 		if time.Since(at.(time.Time)) < attachBackoff {
 			return false
 		}
-		recentAttaches.Delete(tmuxName)
+		recentAttaches.CompareAndDelete(tmuxName, at) // not Delete: a fresh attach stamp must survive
 	}
 	if _, loaded := inflightPrewarms.LoadOrStore(tmuxName, cancel); loaded {
 		return false
+	}
+	if afterPrewarmClaim != nil {
+		afterPrewarmClaim(tmuxName)
 	}
 	// A real attach may have stamped recentAttaches and found no prewarm to cancel between the
 	// check above and the store; re-check so that prewarm does not run on, uncancelled.

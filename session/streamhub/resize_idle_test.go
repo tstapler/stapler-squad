@@ -108,3 +108,49 @@ func TestSizeIdleHub_should_LeaveSizeNegotiatedAndNoSubscriber_When_TheHubIsIdle
 	assert.Equal(t, idleSize(t, 80, 24), hub.NegotiatedSize())
 	assert.Zero(t, hub.SubscriberCount())
 }
+
+// A prewarm cut short mid-resize leaves the pane at an unknown size, so the size it recorded must not
+// satisfy a viewer who votes the same size afterwards: the viewer's vote has to resize the pane.
+func TestSizeIdleHub_should_ForgetTheSize_When_TheContextEndsMidResize_AndAViewerVotesTheSame(t *testing.T) {
+	t.Parallel()
+	hub, ctrl := newIdleRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	prewarmDone := make(chan struct{})
+	go func() {
+		defer close(prewarmDone)
+		hub.SizeIdleHub(ctx, idleSize(t, 120, 40), streamhub.NewMemoryTransport())
+	}()
+	<-ctrl.inResize
+
+	viewer := hub.AttachSubscriber(streamhub.NewMemoryTransport(), streamhub.SubscriberCapability{CanResize: true})
+	viewerDone := make(chan struct{})
+	go func() {
+		defer close(viewerDone)
+		hub.RequestResize(context.Background(), viewer, idleSize(t, 120, 40))
+	}()
+	cancel() // the first (nudge) resize returns on the cancelled context
+	<-prewarmDone
+	<-viewerDone
+
+	assert.Equal(t, idleSize(t, 120, 40), hub.NegotiatedSize())
+	assert.Greater(t, ctrl.calls.Load(), int32(1), "the viewer's same-size vote must resize the pane, not be taken as already satisfied")
+}
+
+// Once the caller's context has ended, the hub must not start the second (real-size) pane resize.
+func TestApplyNegotiatedSize_should_NotStartAnotherPaneResize_When_TheCallerIsGone(t *testing.T) {
+	t.Parallel()
+	hub, ctrl := newIdleRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		hub.SizeIdleHub(ctx, idleSize(t, 120, 40), streamhub.NewMemoryTransport())
+	}()
+	<-ctrl.inResize
+	cancel()
+	<-done
+
+	assert.Equal(t, int32(1), ctrl.calls.Load(), "only the nudge reached the pane")
+}

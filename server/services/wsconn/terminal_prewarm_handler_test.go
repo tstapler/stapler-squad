@@ -105,6 +105,8 @@ func TestStreamTerminal_Prewarm_should_ReturnNotFound_When_TheSessionDoesNotExis
 
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, errPrewarmSkipped, "an unknown session is an error, not a skip")
+	assert.Contains(t, err.Error(), "session not found: no-such-session")
+	assert.NotEqual(t, "failed_precondition", endStreamErrorCode(err))
 }
 
 func TestStreamTerminal_Prewarm_should_RefuseWithFailedPrecondition_When_ASessionPrewarmIsAlreadyRunning(t *testing.T) {

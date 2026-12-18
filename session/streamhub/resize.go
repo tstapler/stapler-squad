@@ -25,25 +25,12 @@ func (h *StreamHub) NegotiatedSize() TerminalSize {
 	return h.negotiatedSize
 }
 
-// ForgetNegotiatedSizeIfIdle clears the negotiated size of a hub nobody is attached to, so the next
-// attach renegotiates and resizes again. It is for a resize that was cut short (its caller went away),
-// which leaves the size recorded but the pane possibly not at it. A hub with subscribers is untouched.
-func (h *StreamHub) ForgetNegotiatedSizeIfIdle() {
-	h.resizeApplyMu.Lock()
-	defer h.resizeApplyMu.Unlock()
-	if h.SubscriberCount() > 0 {
-		return
-	}
-	h.resizeMu.Lock()
-	h.negotiatedSize = TerminalSize{}
-	h.resizeMu.Unlock()
-}
-
 // SizeIdleHub votes size as a throwaway resize-capable subscriber on a hub nobody is viewing and leaves,
-// so the hub keeps the negotiated size for the next real attach. The idle check, the vote and the leave all
-// happen under resizeApplyMu: a viewer that attaches meanwhile cannot vote until the throwaway is gone,
-// so its size is never min-ed against ours and the pane is never left smaller than it asked for.
-// It reports false, voting nothing, when another subscriber is already attached.
+// so the hub keeps the negotiated size for the next real attach. The idle check, the vote and the leave
+// all happen under resizeApplyMu: a viewer that attaches meanwhile cannot vote until the throwaway is
+// gone, so its size is never min-ed with ours and the pane is never left smaller than it asked for.
+// It reports false, voting nothing, when another subscriber is already attached. If ctx ends during
+// the resize the recorded size is forgotten, so the next vote resizes the pane again.
 func (h *StreamHub) SizeIdleHub(ctx context.Context, size TerminalSize, transport Transport) bool {
 	id := h.AttachSubscriber(transport, SubscriberCapability{CanResize: true, ManualFirstPaint: true})
 	h.resizeApplyMu.Lock()
@@ -60,6 +47,13 @@ func (h *StreamHub) SizeIdleHub(ctx context.Context, size TerminalSize, transpor
 	}
 	sub.recordResizeVote(size)
 	h.renegotiateLocked(ctx)
+	if ctx.Err() != nil {
+		// A cut-short resize leaves the size recorded but the pane maybe not at it. Forget it here,
+		// before the lock opens, so a viewer voting the same size still triggers a real resize.
+		h.resizeMu.Lock()
+		h.negotiatedSize = TerminalSize{}
+		h.resizeMu.Unlock()
+	}
 	return true
 }
 
