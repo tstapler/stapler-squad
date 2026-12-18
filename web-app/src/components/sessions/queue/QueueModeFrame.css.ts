@@ -1,4 +1,5 @@
-import { style } from "@vanilla-extract/css";
+import { globalStyle, style } from "@vanilla-extract/css";
+import { mobileKey, mobileKeyRow, mobileKeyboard } from "@/components/sessions/TerminalOutput.css";
 
 // `display: contents` adds no box, so wrapping the page cannot change any container height; only the
 // custom properties below differ from legacy. --rq-vh and --rq-modal-pad-bottom are read (with legacy
@@ -13,6 +14,17 @@ export const frame = style({
     "--rq-page-height": "var(--viewport-height, 100dvh)",
   } as Record<string, string>,
   "@media": {
+    // Phone modal (page.css.ts breakpoint): pinned to the visual viewport, top-aligned and offset by its scroll,
+    // not centered in the layout viewport, which stays full height behind the soft keyboard (a dead band above the panel).
+    "screen and (max-width: 768px)": {
+      vars: {
+        "--rq-modal-top": "var(--viewport-offset-top, 0px)",
+        "--rq-modal-bottom": "auto",
+        "--rq-modal-height": "var(--viewport-height, 100dvh)",
+        "--rq-modal-align": "flex-start",
+        "--rq-modal-content-height": "100%",
+      } as Record<string, string>,
+    },
     // The cockpit is already shortened by the fixed BottomNav at this width (styles/layout.css.ts).
     "(max-width: 899px)": {
       vars: {
@@ -21,3 +33,12 @@ export const frame = style({
     },
   },
 });
+
+// Phone terminal soft keys: the three stacked rows become one horizontally scrollable row, so the terminal keeps
+// the height. Every key stays reachable; only the layout changes, and only in the dense layout.
+const PHONE = "screen and (max-width: 768px)";
+globalStyle(`${frame} ${mobileKeyboard}`, {
+  "@media": { [PHONE]: { flexDirection: "row", overflowX: "auto", gap: "0.3rem", padding: "0.25rem 0.5rem" } },
+});
+globalStyle(`${frame} ${mobileKeyRow}`, { "@media": { [PHONE]: { display: "contents" } } });
+globalStyle(`${frame} ${mobileKey}`, { "@media": { [PHONE]: { flex: "0 0 auto", minWidth: "48px", padding: "0.45rem 0.6rem" } } });

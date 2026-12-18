@@ -10,6 +10,8 @@ import { useQueueStatusSlot } from "./useQueueStatusSlot";
 export interface QueueDenseHeaderProps {
   /** Needs-decision items on screen: the one count (design/measurements.md section 4). */
   count: number;
+  /** Informational items on screen (not in `count`). */
+  infoCount?: number;
   oldestSeconds: bigint;
   headingRef: RefObject<HTMLHeadingElement | null>;
   filter: { count: number; open: boolean; onOpen: () => void; buttonRef: RefObject<HTMLButtonElement | null> };
@@ -40,7 +42,7 @@ function compactAge(seconds: bigint): string | undefined {
  * Dense replacement for the legacy header block (title row, stats, staleness, oldest callout, new-items
  * banner, filter toggle row): one 52 px strip, one status slot, and everything else in the overflow menu.
  */
-export function QueueDenseHeader({ count, oldestSeconds, headingRef, filter, refresh, autoAdvance, skipAll, onShowShortcuts, lanes }: QueueDenseHeaderProps) {
+export function QueueDenseHeader({ count, infoCount, oldestSeconds, headingRef, filter, refresh, autoAdvance, skipAll, onShowShortcuts, lanes }: QueueDenseHeaderProps) {
   const online = useOnlineStatus();
   const status = useQueueStatusSlot({ online, refreshFailing: refresh.failing, lastUpdatedAt: refresh.lastUpdatedAt, newCount: refresh.newCount });
   const entries: QueueMenuEntry[] = [
@@ -51,7 +53,7 @@ export function QueueDenseHeader({ count, oldestSeconds, headingRef, filter, ref
   ];
   return (
     <>
-      <QueueStrip count={count} oldestLabel={compactAge(oldestSeconds)} activeFilterCount={filter.count} onOpenFilters={filter.onOpen} filterOpen={filter.open}
+      <QueueStrip count={count} infoCount={infoCount} oldestLabel={compactAge(oldestSeconds)} activeFilterCount={filter.count} onOpenFilters={filter.onOpen} filterOpen={filter.open}
         filterRef={filter.buttonRef} headingRef={headingRef} status={status}
         onStatusAction={(a) => (a === "retry" ? refresh.onRetry() : refresh.onShowNew())}>
         <QueueOverflowMenu entries={entries} />

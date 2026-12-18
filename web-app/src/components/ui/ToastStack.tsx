@@ -218,7 +218,7 @@ function useDesktopDeckAnchor(enabled: boolean, deckRef: React.RefObject<HTMLDiv
   return enabled ? anchor : "bottom-right";
 }
 
-/** "Moved N to tray - Undo", paused while hovered or focused so it cannot vanish under a tap. */
+/** "Moved N notifications to the tray - Undo" (Undo restores exactly that batch), paused while hovered or focused so it cannot vanish under a tap. */
 function UndoBar({ count, timers, onUndo }: { count: number; timers: ToastTimerRegistry; onUndo: () => void }) {
   const pause = (reason: string) => timers.pause(MOVE_UNDO_TIMER_ID, reason);
   const resume = (reason: string) => timers.resume(MOVE_UNDO_TIMER_ID, reason);
@@ -239,7 +239,7 @@ function UndoBar({ count, timers, onUndo }: { count: number; timers: ToastTimerR
       onFocus={() => pause("focus")}
       onBlur={() => resume("focus")}
     >
-      <span>Moved {count} to tray</span>
+      <span>{`Moved ${count} ${count === 1 ? "notification" : "notifications"} to the tray`}</span>
       <button
         type="button"
         className={undoAction}

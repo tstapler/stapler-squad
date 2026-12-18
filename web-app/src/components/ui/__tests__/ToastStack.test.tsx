@@ -297,8 +297,8 @@ describe("Move all to tray (Story 3.4)", () => {
     expect(screen.queryAllByTestId("toast")).toHaveLength(0);
     expect(notifications.notificationHistory).toHaveLength(10);
     expect(notifications.notificationHistory.every((n) => !n.isRead && n.isPendingDecision)).toBe(true);
-    expect(screen.getByTestId("toast-undo-bar")).toHaveTextContent("Moved 10 to tray");
-    expect(screen.getByTestId("announcer-polite")).toHaveTextContent("10 moved to tray");
+    expect(screen.getByTestId("toast-undo-bar")).toHaveTextContent("Moved 10 notifications to the tray");
+    expect(screen.getByTestId("announcer-polite")).toHaveTextContent("Moved 10 notifications to the tray");
 
     fireEvent.click(screen.getByTestId("toast-undo-move"));
     expect(notifications.notifications.map((n) => n.sessionId)).toEqual(orderBefore);
@@ -352,7 +352,7 @@ describe("Move all to tray (Story 3.4)", () => {
     fireEvent.click(screen.getByTestId("toast-move-all-to-tray"));
 
     expect(screen.queryByTestId("toast-overflow-chip")).toBeNull();
-    expect(screen.getByTestId("toast-undo-bar")).toHaveTextContent("Moved 3 to tray");
+    expect(screen.getByTestId("toast-undo-bar")).toHaveTextContent("Moved 3 notifications to the tray");
   });
 
   it("clearAll_should_keep_pinned_and_dismissToast_should_remove_one_informational_toast_and_leave_history_when_called", () => {

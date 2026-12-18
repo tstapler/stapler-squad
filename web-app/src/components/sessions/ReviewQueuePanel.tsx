@@ -39,7 +39,7 @@ import { QueueDenseHeader } from "./queue/QueueDenseHeader";
 import { QueueFilterShell } from "./queue/QueueFilterSheet";
 import { QueueListTray } from "./queue/QueueListTray";
 import { useInlineRowActions } from "./queue/useInlineRowActions";
-import { denseItemActions, densePanel } from "./queue/QueueChrome.css";
+import { denseEmptyNote, denseItemActions, densePanel } from "./queue/QueueChrome.css";
 import { useQueueWriteGate } from "./queue/useQueueWriteGate";
 import { decisionKey, useDecisionRunner } from "./queue/useDecisionRunner";
 import { askKey, selectRowFields } from "./queue/reviewRowFields";
@@ -773,6 +773,10 @@ export function ReviewQueuePanel({
     () => items.filter((it) => it.priority === Priority.LOW),
     [items]
   );
+
+  // Dense layout: with nothing to decide, the informational items are the whole list, so they open by
+  // default instead of leaving a blank void above a collapsed header.
+  const informationalOpenByDefault = dense && needsDecisionItems.length === 0;
 
   // The unfiltered "needs a decision" count — over `allItems` (the pool before any of the
   // priority/reason/severity/program/category/tag/PR/diverged/search filters in
@@ -1551,7 +1555,7 @@ export function ReviewQueuePanel({
           onDismiss={() => { skipUndo.dismiss(); setElsewhere(null); }} />
       )}
       {dense ? (
-        <QueueDenseHeader count={needsDecisionItems.length} oldestSeconds={oldestAgeSeconds} headingRef={panelHeadingRef}
+        <QueueDenseHeader count={needsDecisionItems.length} infoCount={informationalItems.length} oldestSeconds={oldestAgeSeconds} headingRef={panelHeadingRef}
           filter={{ count: activeFilterCount, open: isFiltersOpen, buttonRef: filterButtonRef, onOpen: () => { track(reviewQueueEvent("review_queue_filters_toggled", { open: String(!isFiltersOpen) })); setIsFiltersOpen((o) => !o); } }}
           refresh={{ failing: showStalenessIndicator, lastUpdatedAt, newCount: newItemsCount, busy: loading, onRefresh: () => refreshFrom("button"), onShowNew: () => refreshFrom("new_items_banner"),
             onRetry: () => { track(reviewQueueEvent("review_queue_refresh_retried")); refresh(); } }}
@@ -1944,8 +1948,10 @@ export function ReviewQueuePanel({
             </div>
             {informationalItems.length > 0 && (
               <CollapsibleSection
+                key={informationalOpenByDefault ? "open" : "closed"}
                 sectionKey="review-queue-informational"
                 title={`Informational (${informationalItems.length})`}
+                defaultExpanded={informationalOpenByDefault}
               >
                 {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
               </CollapsibleSection>
@@ -1996,19 +2002,25 @@ export function ReviewQueuePanel({
             <div className={groupSection}>
               <h3 className={groupHeading}>Needs a decision</h3>
               {needsDecisionItems.length === 0 ? (
-                <div className={`${emptyClass} ${completionState}`} data-testid="needs-decision-empty">
-                  <p className={completionIcon}>✓</p>
-                  <p>All caught up</p>
-                  <p className={emptySubtext}>Nothing needs your attention right now</p>
-                </div>
+                dense && informationalItems.length > 0 ? (
+                  <p className={denseEmptyNote} data-testid="needs-decision-empty">✓ Nothing needs a decision. Informational items are below.</p>
+                ) : (
+                  <div className={`${emptyClass} ${completionState}`} data-testid="needs-decision-empty">
+                    <p className={completionIcon}>✓</p>
+                    <p>All caught up</p>
+                    <p className={emptySubtext}>Nothing needs your attention right now</p>
+                  </div>
+                )
               ) : (
                 renderTierItems(needsDecisionItems, groupedNeedsDecisionItems, "Needs a decision")
               )}
             </div>
             {informationalItems.length > 0 && (
               <CollapsibleSection
+                key={informationalOpenByDefault ? "open" : "closed"}
                 sectionKey="review-queue-informational"
                 title={`Informational (${informationalItems.length})`}
+                defaultExpanded={informationalOpenByDefault}
               >
                 {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
               </CollapsibleSection>

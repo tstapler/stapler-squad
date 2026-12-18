@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FeatureFlag } from "@/gen/session/v1/session_pb";
 import { resolveFlagValue } from "@/lib/hooks/useFeatureFlagValue";
 import {
@@ -35,27 +35,48 @@ export function resolveReviewQueueFlags(flags: FeatureFlag[] | null | undefined)
 }
 
 /**
- * Review-queue flags for the page. Legacy until the flags load and when the read fails; re-reads with the
- * shared store, but the flags are documented as applying on the next page load. The first render seeds from
- * `peekFlags()`, which is null on a cold load, so the effect below is what hydrates the value (one extra render).
+ * Review-queue flags for the page. Legacy until the flags load and when the read fails. The shared store re-reads
+ * every 30 s, but a phone tab in the background has its timer throttled, so a flag flipped meanwhile only landed
+ * after a manual reload: the hook also forces a re-read when the tab becomes visible, regains focus or comes back
+ * online. The first render seeds from `peekFlags()` (null on a cold load), so the effect hydrates the value.
+ *
+ * `holdDensity` freezes the layout choice (not prefetch) while an item is open, so a flip never swaps the page
+ * frame, and with it the selected terminal, under the operator; it applies once the detail closes.
  */
-export function useReviewQueueFlags(): ReviewQueueFlags {
+export function useReviewQueueFlags(holdDensity = false): ReviewQueueFlags {
   const [value, setValue] = useState<ReviewQueueFlags>(() => resolveReviewQueueFlags(peekFlags()));
+  const held = useRef(value.density);
+  const loadedOnce = useRef(peekFlags() !== null);
 
   useEffect(() => {
     let live = true;
-    const apply = (flags: FeatureFlag[]) => { if (live) setValue(resolveReviewQueueFlags(flags)); };
-    const read = () => void loadFlags(Date.now).then(apply).catch(() => {});
+    const apply = (flags: FeatureFlag[]) => {
+      if (!live) return;
+      const next = resolveReviewQueueFlags(flags);
+      // The first real read is never held back: only a later flip waits for the detail to close.
+      if (!loadedOnce.current) { loadedOnce.current = true; held.current = next.density; }
+      setValue(next);
+    };
+    const read = (force = false) => void loadFlags(Date.now, force ? { force: true } : undefined).then(apply).catch(() => {});
     const unsubscribe = subscribeFlags(() => {
       const last = peekFlags();
       if (last) apply(last);
     });
+    const onVisible = () => { if (document.visibilityState === "visible") read(true); };
+    const onFocusOrOnline = () => read(true);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onFocusOrOnline);
+    window.addEventListener("online", onFocusOrOnline);
     read();
     return () => {
       live = false;
       unsubscribe();
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onFocusOrOnline);
+      window.removeEventListener("online", onFocusOrOnline);
     };
   }, []);
 
-  return value;
+  if (!holdDensity) held.current = value.density;
+  return held.current === value.density ? value : { ...value, density: held.current };
 }

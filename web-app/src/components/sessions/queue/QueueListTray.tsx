@@ -16,13 +16,22 @@ import * as styles from "./QueueListTray.css";
 export const PHONE_LIST_QUERY = "(max-width: 899px)";
 
 /** Publishes the tray's height so the phone toast dock (`mobileBottom`) docks above it instead of over Approve/Deny. */
-function usePublishTrayHeight() {
+export function usePublishTrayHeight() {
   const observer = useRef<ResizeObserver | null>(null);
+  // The list tray and the detail tray can both be mounted (the detail is a modal over the list): the later one
+  // restores the earlier one's value on unmount instead of clearing it.
+  const previous = useRef("");
   return useCallback((el: HTMLDivElement | null) => {
     observer.current?.disconnect();
     observer.current = null;
     const root = document.documentElement;
-    if (!el) { root.style.removeProperty("--queue-tray-height"); return; }
+    if (!el) {
+      if (previous.current) root.style.setProperty("--queue-tray-height", previous.current);
+      else root.style.removeProperty("--queue-tray-height");
+      previous.current = "";
+      return;
+    }
+    previous.current = root.style.getPropertyValue("--queue-tray-height");
     const update = () => root.style.setProperty("--queue-tray-height", `${el.offsetHeight}px`);
     update();
     if (typeof ResizeObserver === "undefined") return;

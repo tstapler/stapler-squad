@@ -13,8 +13,8 @@ export const WIDE_DETAIL_QUERY = "(min-width: 961px)";
 const ASK_FIRST: ReadonlySet<RowKind> = new Set(["approval", "question"]);
 
 /**
- * Terminal-first on a phone for every kind whose ask is only a detector label until AskSnippet reaches it
- * (stuck, error, idle, complete, uncommitted); the terminal is the evidence there.
+ * Terminal-first on a phone for every kind that is not an approval or question (stuck, error, idle, complete,
+ * uncommitted): the ask panel still docks above the terminal, but the terminal is the evidence there.
  */
 export function selectQueueDetailMode(kind: RowKind | undefined, wide: boolean): QueueDetailMode {
   if (wide) return "split";

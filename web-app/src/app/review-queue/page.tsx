@@ -62,7 +62,7 @@ function ReviewQueueContent() {
   const router = useRouter();
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
   const stampNewSelection = useSelectTiming();
-  const { density, prefetchCap } = useReviewQueueFlags();
+  const { density, prefetchCap } = useReviewQueueFlags(!!selectedSession);
   const [selectedTab, setSelectedTab] = useState<SessionDetailTab>("terminal");
   const [isSessionFullscreen, setIsSessionFullscreen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);

@@ -33,9 +33,14 @@ describe("selectAskPanelContent", () => {
     [AttentionReason.ERROR_STATE, "What failed"],
     [AttentionReason.TASK_COMPLETE, "Last message"],
     [AttentionReason.UNCOMMITTED_CHANGES, "Uncommitted changes"],
-  ])("labels reason %s as %s", (reason, heading) => {
-    expect(selectAskPanelContent(makeReviewItem({ reason }), NOW_MS).heading).toBe(heading);
+  ])("labels reason %s as %s when the server sent a message", (reason, heading) => {
+    expect(selectAskPanelContent(makeReviewItem({ reason, askSnippet: "hello" }), NOW_MS).heading).toBe(heading);
   });
+
+  it.each([AttentionReason.INPUT_REQUIRED, AttentionReason.TASK_COMPLETE, AttentionReason.IDLE])(
+    "labels reason %s as Status, not Last message, when there is no message", (reason) => {
+      expect(selectAskPanelContent(makeReviewItem({ reason, context: "Claude turn complete" }), NOW_MS).heading).toBe("Status");
+    });
 });
 
 describe("AskPanel", () => {
@@ -44,6 +49,23 @@ describe("AskPanel", () => {
     expect(screen.getByTestId("queue-ask-panel")).toBeInTheDocument();
     expect(screen.getByTestId("ask-text")).toHaveTextContent("rm -rf build/");
     expect(screen.getByTestId("ask-severity")).toHaveTextContent("High");
+  });
+
+  it("offers More for a long message, expands it, and folds again for the next item", () => {
+    const long = makeReviewItem({ sessionId: "a", reason: AttentionReason.TASK_COMPLETE, askSnippet: "x ".repeat(80) });
+    const { rerender } = render(<AskPanel item={long} nowMs={NOW_MS} />);
+    const more = screen.getByTestId("ask-more");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(screen.getByTestId("ask-more")).toHaveAttribute("aria-expanded", "true");
+    rerender(<AskPanel item={{ ...long, sessionId: "b" } as typeof long} nowMs={NOW_MS} />);
+    expect(screen.getByTestId("ask-more")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("shows the agent's last message under the Last message heading", () => {
+    render(<AskPanel item={makeReviewItem({ reason: AttentionReason.TASK_COMPLETE, askSnippet: "All green. Merge it?" })} nowMs={NOW_MS} />);
+    expect(screen.getByTestId("queue-ask-panel")).toHaveTextContent("Last message");
+    expect(screen.getByTestId("ask-text")).toHaveTextContent("All green. Merge it?");
   });
 
   it("says plainly when the item carries no ask text", () => {

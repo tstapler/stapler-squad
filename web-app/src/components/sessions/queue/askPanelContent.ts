@@ -40,7 +40,7 @@ export function selectAskPanelContent(item: ReviewItem, nowMs: number): AskPanel
   return {
     kind: f.kind,
     kindLabel: f.kindLabel,
-    heading: HEADINGS[f.kind],
+    heading: f.ask.source !== "message" && (f.kind === "idle" || f.kind === "done" || f.kind === "question") ? "Status" : HEADINGS[f.kind],
     text: f.ask.text,
     monospace: f.ask.source === "command",
     truncated: f.hasApproval && f.ask.text.endsWith("…"),

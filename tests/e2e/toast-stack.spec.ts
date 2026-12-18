@@ -105,7 +105,7 @@ test.describe('toast stack (desktop)', () => {
     await deck.moveAll.click();
 
     await expect(deck.toasts).toHaveCount(0);
-    await expect(deck.undoBar).toContainText('Moved 7 to tray');
+    await expect(deck.undoBar).toContainText('Moved 7 notifications to the tray');
     // The server persists history asynchronously; wait for all seven rows.
     await expect.poll(async () => (await historyFor(request, prefix)).length, { timeout: 10_000 }).toBe(7);
     const rows = await historyFor(request, prefix);

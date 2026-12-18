@@ -174,3 +174,6 @@ export const denseItemActions = style({ display: "flex", flexWrap: "wrap", justi
 
 // The help overlay's footnote: small and muted, inside the card's padding like the hints above it.
 export const helpNote = style({ margin: "12px 0 0", fontSize: vars.fontSize.sm, color: vars.color.textSecondary });
+
+// Dense empty tier with informational items below: one muted line, not the legacy centered block.
+export const denseEmptyNote = style({ margin: 0, padding: "8px 12px", fontSize: vars.fontSize.sm, color: vars.color.textSecondary });

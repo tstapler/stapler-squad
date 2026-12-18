@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { FeatureFlag } from "@/gen/session/v1/session_pb";
 import { resolveReviewQueueFlags, useReviewQueueFlags } from "./reviewQueueFlags";
 
@@ -73,6 +73,39 @@ describe("useReviewQueueFlags", () => {
   it("hook_should_ReturnDense_When_FlagsLoad", async () => {
     mockFlags = flags([DENSE]);
     const { result } = renderHook(() => useReviewQueueFlags());
+    await waitFor(() => expect(result.current.density).toBe("dense"));
+  });
+});
+
+describe("useReviewQueueFlags live updates", () => {
+  beforeEach(() => { mockFlags = null; mockFail = false; });
+
+  it("hook_should_ApplyFlippedFlag_When_TabBecomesVisible", async () => {
+    mockFlags = flags([]);
+    const { result } = renderHook(() => useReviewQueueFlags());
+    await waitFor(() => expect(result.current.density).toBe("legacy"));
+    mockFlags = flags([DENSE]);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await waitFor(() => expect(result.current.density).toBe("dense"));
+  });
+
+  it("hook_should_HoldDensity_When_ItemOpenThenApplyOnClose", async () => {
+    mockFlags = flags([]);
+    const { result, rerender } = renderHook(({ hold }) => useReviewQueueFlags(hold), { initialProps: { hold: true } });
+    await waitFor(() => expect(result.current.density).toBe("legacy"));
+    mockFlags = flags([DENSE, PREFETCH]);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(result.current.prefetchCap).toBe(1)); // prefetch applies live
+    expect(result.current.density).toBe("legacy"); // layout waits for the detail to close
+    rerender({ hold: false });
+    expect(result.current.density).toBe("dense");
+  });
+});
+
+describe("useReviewQueueFlags first load while held", () => {
+  it("hook_should_NotHoldTheFirstLoad_When_ItemAlreadyOpen", async () => {
+    mockFlags = flags([DENSE]);
+    const { result } = renderHook(() => useReviewQueueFlags(true));
     await waitFor(() => expect(result.current.density).toBe("dense"));
   });
 });

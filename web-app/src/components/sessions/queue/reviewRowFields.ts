@@ -3,7 +3,8 @@ import type { ReviewItem } from "@/gen/session/v1/types_pb";
 import { getRiskLevelInfo } from "../SeverityBadge";
 
 export type RowKind = "approval" | "question" | "error" | "stuck" | "idle" | "done" | "commit" | "other";
-export type AskSource = "command" | "snippet" | "context" | "none";
+/** "message" is the agent's own last words; "status" is app-written text about the state; "context" is the detector label. */
+export type AskSource = "command" | "snippet" | "message" | "status" | "context" | "none";
 
 export interface RowFields {
   sessionId: string;
@@ -67,14 +68,28 @@ export function askKey(item: Pick<ReviewItem, "sessionId" | "reason" | "detected
   return [item.sessionId, item.metadata?.["pending_approval_id"] ?? "", item.reason, item.detectedAt?.seconds ?? ""].join("|");
 }
 
+/** Kinds whose server snippet is the agent's last message, and the honest status shown when there is none. */
+const MESSAGE_KINDS: ReadonlySet<RowKind> = new Set(["idle", "done", "question"]);
+const IDLE_DONE_STATUS: Partial<Record<RowKind, string>> = {
+  idle: "Idle. Waiting for your next instruction.",
+  done: "Finished its turn. Waiting for your next instruction.",
+};
+
 function selectAsk(item: ReviewItem): RowFields["ask"] {
   const meta = item.metadata ?? {};
   const ask = (text: string, source: AskSource): RowFields["ask"] => ({ text: sanitizeAskText(text), source });
   // The server snippet is redacted; raw hook metadata is only a fallback for servers that predate it.
-  if (item.askSnippet) return ask(item.askSnippet, item.metadata?.["pending_approval_id"] ? "command" : "snippet");
+  if (item.askSnippet) {
+    if (item.metadata?.["pending_approval_id"]) return ask(item.askSnippet, "command");
+    return ask(item.askSnippet, MESSAGE_KINDS.has(rowKind(item)) ? "message" : "snippet");
+  }
   // Raw metadata is unredacted, so it is trusted only for hook-backed approvals (the server snippet covers the rest).
   const command = item.metadata?.["pending_approval_id"] ? meta["tool_input_command"] || meta["tool_input_file"] : "";
   if (command) return ask(command, "command");
+  // Idle and complete rows with no message get canned status text: their context is a detector pattern
+  // label ("Claude turn complete - '<PastTenseVerb> for <duration>' format"), never the agent's words.
+  const status = IDLE_DONE_STATUS[rowKind(item)];
+  if (status) return { text: status, source: "status" };
   // Context is a detector pattern label for most reasons; it is still the only text left.
   if (item.context) return ask(item.context, "context");
   return { text: "", source: "none" };

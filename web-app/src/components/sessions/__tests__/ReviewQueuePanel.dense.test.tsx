@@ -544,3 +544,30 @@ describe("ReviewQueuePanel dense phone tray", () => {
     expect(screen.getByTestId("queue-list-tray")).toHaveTextContent("Needs connection");
   });
 });
+
+describe("dense layout with only informational items", () => {
+  const info = ["i1", "i2", "i3"].map((id) => makeReviewItem({ sessionId: id, sessionName: `Info ${id}`, priority: Priority.LOW }));
+
+  it("opens the informational section by default and counts it beside the headline", () => {
+    provide(info);
+    render(<ReviewQueuePanel density="dense" />);
+    expect(screen.getByTestId("review-item-i1")).toBeVisible();
+    expect(screen.getByTestId("queue-strip-count")).toHaveTextContent("0 need you");
+    expect(screen.getByTestId("queue-strip-info")).toHaveTextContent("3 info");
+    expect(screen.getByTestId("needs-decision-empty")).toHaveTextContent("Informational items are below");
+  });
+
+  it("legacy keeps the informational section collapsed and the full empty state", () => {
+    provide(info);
+    render(<ReviewQueuePanel density="legacy" />);
+    expect(screen.queryByTestId("review-item-i1")).toBeNull();
+    expect(screen.getByTestId("needs-decision-empty")).toHaveTextContent("All caught up");
+  });
+
+  it("keeps the informational section collapsed when something needs a decision", () => {
+    provide([...info, makeReviewItem({ sessionId: "m1", sessionName: "Medium", priority: Priority.MEDIUM })]);
+    render(<ReviewQueuePanel density="dense" />);
+    expect(screen.queryByTestId("review-item-i1")).toBeNull();
+    expect(screen.getByTestId("queue-strip-info")).toHaveTextContent("3 info");
+  });
+});

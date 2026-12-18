@@ -53,6 +53,17 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
         document.documentElement.style.setProperty('--keyboard-height', `${kb}px`);
         document.documentElement.style.setProperty('--viewport-height', `${vv.height}px`);
+        // A fixed full-screen layer is laid out in the layout viewport, so it needs the visual viewport's offset
+        // to start where the user can see it (Android resizes only the visual viewport for the soft keyboard).
+        document.documentElement.style.setProperty('--viewport-offset-top', `${vv.offsetTop}px`);
+        // The bottom nav sits under an open soft keyboard, so its reserved height is dead space for anything docked above it.
+        if (kb > 100) {
+          document.documentElement.style.setProperty('--nav-clearance', '0px');
+          document.documentElement.dataset.vkb = '1';
+        } else {
+          document.documentElement.style.removeProperty('--nav-clearance');
+          delete document.documentElement.dataset.vkb;
+        }
         // Small threshold avoids false positives from browser chrome/rounding jitter.
         setViewport(prev => (prev.isVirtualKeyboardOpen === kb > 100 ? prev : { ...prev, isVirtualKeyboardOpen: kb > 100 }));
       });
