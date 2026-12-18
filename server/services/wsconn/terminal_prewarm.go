@@ -9,6 +9,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/streamhubrollout"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -65,7 +66,8 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 		return errPrewarmSkipped
 	}
 	// A read-only attach casts no resize vote, so there is nothing to warm.
-	if writer, _ := h.writerDecision(inst); writer == nil {
+	writer, _ := h.writerDecision(inst)
+	if writer == nil {
 		return errPrewarmSkipped
 	}
 	tmuxName := streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix)
@@ -92,7 +94,7 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 		return nil
 	}
 	start := time.Now()
-	sizeHubAhead(ctx, hub, size)
+	sizeHubAhead(ctx, hub, size, writer)
 	if ctx.Err() != nil {
 		// A cut-short resize leaves the size recorded but the pane maybe not at it; make the next attach redo it.
 		hub.ForgetNegotiatedSizeIfIdle()
@@ -169,7 +171,10 @@ func (h *ConnectRPCWebSocketHandler) servePrewarm(stream *connectWebSocketStream
 var prewarmSlots = make(chan struct{}, 2)
 
 // sizeHubAhead votes size as a throwaway resize-capable subscriber and leaves; the hub keeps the result.
-func sizeHubAhead(ctx context.Context, hub *streamhub.StreamHub, size streamhub.TerminalSize) {
+func sizeHubAhead(ctx context.Context, hub *streamhub.StreamHub, size streamhub.TerminalSize, writer access.TerminalWriter) {
+	if writer == nil {
+		return // only a writable attach may resize the pane
+	}
 	id := hub.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{CanResize: true, ManualFirstPaint: true})
 	defer hub.DetachSubscriber(id)
 	hub.RequestResize(ctx, id, size)

@@ -42,7 +42,7 @@ func TestSizeHubAhead_should_LeaveSizeNegotiatedAndNoSubscriber(t *testing.T) {
 	c := &resizeCountingController{}
 	hub := newPrewarmHub(t, c)
 
-	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40))
+	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40), testWriter())
 
 	assert.Equal(t, mustHubSize(t, 120, 40), hub.NegotiatedSize())
 	assert.Zero(t, hub.SubscriberCount(), "the prewarm subscriber must leave")
@@ -53,7 +53,7 @@ func TestSizeHubAhead_should_MakeTheRealAttachSkipTheResize(t *testing.T) {
 	t.Parallel()
 	c := &resizeCountingController{}
 	hub := newPrewarmHub(t, c)
-	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40))
+	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40), testWriter())
 	paid := c.resizes.Load()
 
 	real := hub.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{CanResize: true, ManualFirstPaint: true})
@@ -66,7 +66,7 @@ func TestSizeHubAhead_should_NotSkipTheResize_When_TheRealAttachIsADifferentSize
 	t.Parallel()
 	c := &resizeCountingController{}
 	hub := newPrewarmHub(t, c)
-	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40))
+	sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40), testWriter())
 	paid := c.resizes.Load()
 
 	real := hub.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{CanResize: true, ManualFirstPaint: true})
@@ -212,12 +212,12 @@ func TestForgetNegotiatedSizeIfIdle_should_ClearOnlyAnIdleHub(t *testing.T) {
 	t.Parallel()
 	size := mustHubSize(t, 120, 40)
 	idle := newPrewarmHub(t, &resizeCountingController{})
-	sizeHubAhead(context.Background(), idle, size)
+	sizeHubAhead(context.Background(), idle, size, testWriter())
 	idle.ForgetNegotiatedSizeIfIdle()
 	assert.Zero(t, idle.NegotiatedSize())
 
 	viewed := newPrewarmHub(t, &resizeCountingController{})
-	sizeHubAhead(context.Background(), viewed, size)
+	sizeHubAhead(context.Background(), viewed, size, testWriter())
 	viewed.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{CanResize: true, ManualFirstPaint: true})
 	viewed.ForgetNegotiatedSizeIfIdle()
 	assert.Equal(t, size, viewed.NegotiatedSize())
