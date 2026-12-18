@@ -21,7 +21,7 @@ jest.mock("@/lib/telemetry/selectToReady", () => ({
   selectToReady: { begin: (...a: unknown[]) => mockBegin(...a), setSink: jest.fn() },
 }));
 jest.mock("@/lib/features/reviewQueueFlags", () => ({
-  useReviewQueueFlags: () => ({ density: mockDensity, snapshotFirst: false, prefetchCap: 0 }),
+  useReviewQueueFlags: () => ({ density: mockDensity, prefetchCap: 0 }),
 }));
 jest.mock("@/lib/nav", () => ({
   useSearchParams: () => ({ get: (k: string) => (k === "session" ? mockSessionParam : null) }),

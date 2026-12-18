@@ -30,10 +30,13 @@ import { deriveWorkingState } from "@/lib/utils/deriveWorkingState";
 import type { EscalationCategory } from "@/lib/sessions/escalationCategory";
 import { riskLevelRank } from "@/lib/sessions/riskLevel";
 import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
-import { ReviewQueueRow, QueueLiveRegion, useRovingRows } from "./queue";
+import { ReviewQueueRow } from "./queue/ReviewQueueRow";
+import { QueueLiveRegion } from "./queue/QueueLiveRegion";
+import { useRovingRows } from "./queue/useRovingRows";
 import { QueueUndoSnackbar } from "./queue/QueueUndoSnackbar";
 import { QueueDecisionNote } from "./queue/QueueDecisionActions";
-import { QueueDenseHeader, QueueFilterShell } from "./queue/QueueDenseHeader";
+import { QueueDenseHeader } from "./queue/QueueDenseHeader";
+import { QueueFilterShell } from "./queue/QueueFilterSheet";
 import { QueueListTray } from "./queue/QueueListTray";
 import { useInlineRowActions } from "./queue/useInlineRowActions";
 import { denseItemActions, densePanel } from "./queue/QueueChrome.css";
@@ -41,7 +44,7 @@ import { useQueueWriteGate } from "./queue/useQueueWriteGate";
 import { decisionKey, useDecisionRunner } from "./queue/useDecisionRunner";
 import { askKey, selectRowFields } from "./queue/reviewRowFields";
 import { useSkipUndo, type SkipNotice } from "./queue/useSkipUndo";
-import { consumeResolvedHere } from "./queue/queueFeedback";
+import { consumeResolvedHere, type WriteGate } from "./queue/queueFeedback";
 import { SeverityBadge, getRiskLevelInfo } from "./SeverityBadge";
 import {
   panel,
@@ -136,6 +139,7 @@ interface ReviewQueuePanelProps {
   onAcknowledged?: (sessionId: string) => void; // Notifies parent when a session is acknowledged (for auto-advance)
   autoAdvance?: boolean;
   onAutoAdvanceChange?: (value: boolean) => void;
+  writeGate?: WriteGate; // dense: the page-level gate, so the list and the detail agree; computed locally when absent
   density?: QueueDensityMode; // "dense" renders ReviewQueueRow (review_queue_dense_layout)
   denseChrome?: { lanes?: React.ReactNode; onShowShortcuts?: () => void; sequenceTotal?: number }; // dense only: lane chips under the strip, the overflow menu's help entry
 }
@@ -386,6 +390,7 @@ export function ReviewQueuePanel({
   autoAdvance,
   onAutoAdvanceChange,
   density = "legacy",
+  writeGate: sharedWriteGate,
   denseChrome,
 }: ReviewQueuePanelProps) {
   // Epic 2.4: Create PR modal state — holds the sessionId whose modal is open (null = closed),
@@ -696,7 +701,8 @@ export function ReviewQueuePanel({
     [onSkipSession, acknowledgeSession, onAcknowledged]
   );
 
-  const writeGate = useQueueWriteGate(!!error, lastUpdatedAt, density === "dense");
+  const ownWriteGate = useQueueWriteGate(!!error, lastUpdatedAt, density === "dense" && !sharedWriteGate);
+  const writeGate = sharedWriteGate ?? ownWriteGate;
   const decisions = useDecisionRunner();
   const locallyResolved = useRef(new Set<string>());
   // The ask each skipped row had when Skip was pressed: acknowledging is by session, so a different ask

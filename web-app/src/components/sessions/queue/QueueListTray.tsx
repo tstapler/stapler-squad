@@ -1,6 +1,7 @@
 "use client";
 // +feature: review-queue
 
+import { useEffect, useRef } from "react";
 import type { ReviewItem } from "@/gen/session/v1/types_pb";
 import { Button } from "@/components/ui/Button";
 import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
@@ -36,19 +37,25 @@ interface QueueListTrayProps {
  */
 export function QueueListTray({ items, activeId, gate, decisions, onDecide, onSkip, onOpen, onMove, autoResolvedRule }: QueueListTrayProps) {
   const phone = useMediaQuery(PHONE_LIST_QUERY);
+  const focusFrames = useRef<number[]>([]);
+  useEffect(() => () => focusFrames.current.forEach(cancelAnimationFrame), []);
   const at = items.findIndex((i) => i.sessionId === activeId);
   const item = items[at];
   if (!phone || !item) return null;
   const approvalId = item.metadata?.["pending_approval_id"];
   const rule = autoResolvedRule?.(item.sessionId);
   // Whatever the tray does, the row it acts on is brought on screen first, so the ask is never off-screen.
-  const reveal = () => [...document.querySelectorAll<HTMLElement>('[data-testid^="review-item-"]')].find((el) => el.dataset.testid === `review-item-${item.sessionId}`)?.scrollIntoView?.({ block: "nearest" });
+  const reveal = () => document.querySelector<HTMLElement>(`[data-testid="review-item-${item.sessionId}"]`)?.scrollIntoView?.({ block: "nearest" });
   const act = (fn: () => void) => () => { reveal(); fn(); };
   // The highlight follows focus, so step through the row and hand focus back to the pressed button.
   const step = (by: number) => (e: React.MouseEvent<HTMLButtonElement>) => {
     const button = e.currentTarget;
     onMove(items[(at + by + items.length) % items.length].sessionId);
-    requestAnimationFrame(() => requestAnimationFrame(() => button.focus()));
+    // Two frames: the highlight re-renders first, then focus returns to the pressed button.
+    const first = requestAnimationFrame(() => {
+      focusFrames.current.push(requestAnimationFrame(() => button.focus()));
+    });
+    focusFrames.current.push(first);
   };
   const fields = selectRowFields(item, Date.now());
   const api = {

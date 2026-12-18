@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { selectToReady } from "@/lib/telemetry/selectToReady";
 import { lastHandshakeSizeHint } from "@/lib/terminal/handshakeDims";
 import { warmReviewQueueRuntime } from "@/lib/terminal/runtimeWarmup";
@@ -42,7 +42,6 @@ export function useReviewQueuePrefetch({ sessionIds, selectedId, cap }: ReviewQu
     const warmer = new StreamWarmer({
       open: openLazily,
       environment: readWarmEnvironment,
-      onOutcome: (id, outcome) => console.debug(`[prewarm] session=${id} outcome=${outcome}`),
     });
     warmerRef.current = warmer;
     const off = selectToReady.onReady((id) => {
@@ -57,7 +56,9 @@ export function useReviewQueuePrefetch({ sessionIds, selectedId, cap }: ReviewQu
     };
   }, [enabled]);
 
+  // Stable while the ordered ids are unchanged, so the effect below can depend on it without a lint override.
   const idsKey = sessionIds.join("\n");
+  const orderedIds = useMemo(() => (idsKey === "" ? [] : idsKey.split("\n")), [idsKey]);
   useEffect(() => {
     const warmer = warmerRef.current;
     if (!warmer) return;
@@ -66,8 +67,6 @@ export function useReviewQueuePrefetch({ sessionIds, selectedId, cap }: ReviewQu
       warmer.cancelAll();
       return;
     }
-    warmer.setTargets(computeWarmSet(sessionIds, selectedId, cap), lastHandshakeSizeHint());
-    // sessionIds is covered by idsKey, which changes exactly when the ordered ids do.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cap, selectedId, readyId, idsKey]);
+    warmer.setTargets(computeWarmSet(orderedIds, selectedId, cap), lastHandshakeSizeHint());
+  }, [cap, selectedId, readyId, orderedIds]);
 }

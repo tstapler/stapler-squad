@@ -179,6 +179,8 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // prior mount) skips the loading overlay entirely; only a genuinely cold
   // entry starts in the loading state. See PoolEntry.warmRef's doc comment.
   const [isLoadingInitialContent, setIsLoadingInitialContent] = useState(() => !warmRef.current);
+  // The class names the entry state, not a snapshot: "snapshot_then_live" means a pool entry was reused (the stage name is
+  // kept for dashboards and the termlat whitelist); "cold" is a fresh entry.
   const [selectMarks] = useState(() =>
     marksForPane(selectToReady, { sessionId, shellId }, warmRef.current ? "snapshot_then_live" : "cold"),
   );

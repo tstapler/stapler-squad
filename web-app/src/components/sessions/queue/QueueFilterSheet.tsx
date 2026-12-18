@@ -40,3 +40,20 @@ export function QueueFilterSheet({ open, activeCount, onClear, onClose, returnFo
     </div>
   );
 }
+
+interface FilterShellProps {
+  dense: boolean;
+  open: boolean;
+  activeCount: number;
+  onClear: () => void;
+  onClose: () => void;
+  returnFocusRef: RefObject<HTMLElement | null>;
+  /** The existing filter controls, already gated on `open`. */
+  children: ReactNode;
+}
+
+/** Wraps the existing filter controls in the bottom sheet when dense; legacy renders them in place, unchanged. */
+export function QueueFilterShell({ dense, open, activeCount, onClear, onClose, returnFocusRef, children }: FilterShellProps) {
+  if (!dense) return <>{children}</>;
+  return <QueueFilterSheet open={open} activeCount={activeCount} onClear={onClear} onClose={onClose} returnFocusRef={returnFocusRef}>{children}</QueueFilterSheet>;
+}

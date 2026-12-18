@@ -1,21 +1,23 @@
 "use client";
 
-import { markResolvedHere, unmarkResolvedHere } from "./queueFeedback";
+import { markResolvedHere, unmarkResolvedHere, type WriteGate } from "./queueFeedback";
 import { useCallback, useMemo, useRef } from "react";
 import type { ReviewItem } from "@/gen/session/v1/types_pb";
 import { useApprovalsContext } from "@/lib/contexts/ApprovalsContext";
 import { useReviewQueueContext } from "@/lib/contexts/ReviewQueueContext";
-import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
 import type { QueueDetailConfig } from "./queueDetail";
-import { selectQueueDetailMode, WIDE_DETAIL_QUERY } from "./queueDetailMode";
+import { selectQueueDetailMode } from "./queueDetailMode";
 import { rowKind } from "./reviewRowFields";
 import { decisionKey, useDecisionRunner, type DecisionPhase } from "./useDecisionRunner";
-import { useQueueWriteGate } from "./useQueueWriteGate";
 
 const IDLE: DecisionPhase = { phase: "idle" };
 
 interface Args {
   enabled: boolean;
+  /** Whether the viewport fits the right-hand detail pane (`WIDE_DETAIL_QUERY`), read once by the page. */
+  wide: boolean;
+  /** The page-level write gate, shared with the list so both read one ticking value. */
+  gate: WriteGate;
   /** The queue entry behind the open detail; undefined for a session that is not in the queue. */
   item: ReviewItem | undefined;
   nextTitle?: string;
@@ -27,11 +29,9 @@ interface Args {
 }
 
 /** Config for the queue detail (dense layout), plus whether a queue item opens ask-first with no terminal. */
-export function useQueueDetail({ enabled, item, nextTitle, onResolved, onSkip, onOpenTerminal }: Args) {
-  const wide = useMediaQuery(WIDE_DETAIL_QUERY);
+export function useQueueDetail({ enabled, wide, gate, item, nextTitle, onResolved, onSkip, onOpenTerminal }: Args) {
   const { approve, deny } = useApprovalsContext();
-  const { acknowledgeSession, error, lastUpdatedAt, items } = useReviewQueueContext();
-  const gate = useQueueWriteGate(!!error, lastUpdatedAt, enabled);
+  const { acknowledgeSession, items } = useReviewQueueContext();
   const runner = useDecisionRunner();
 
   const queueItems = useRef(items);
@@ -81,8 +81,7 @@ export function useQueueDetail({ enabled, item, nextTitle, onResolved, onSkip, o
  * True for a queue item that opens ask-first with no terminal. Such an open must not start a select-to-ready
  * sample: the sample would never complete, so it is stamped when the operator opens the terminal instead.
  */
-export function useOpensAskFirst(enabled: boolean): (candidate: ReviewItem | undefined) => boolean {
-  const wide = useMediaQuery(WIDE_DETAIL_QUERY);
+export function useOpensAskFirst(enabled: boolean, wide: boolean): (candidate: ReviewItem | undefined) => boolean {
   return useCallback(
     (candidate) => enabled && !!candidate && selectQueueDetailMode(rowKind(candidate), wide) === "ask",
     [enabled, wide],
