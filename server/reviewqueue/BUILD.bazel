@@ -33,6 +33,7 @@ alias(
 go_test(
     name = "reviewqueue_test",
     srcs = [
+        "review_queue_alerts_test.go",
         "review_queue_manager_test.go",
         "slack_gate_test.go",
     ],
@@ -40,9 +41,11 @@ go_test(
     deps = [
         "//config",
         "//envtest",
+        "//pkg/events",
         "//proto/session/v1:sessionv1_go",
         "//server/deliverygate",
         "//server/events",
+        "//server/notifications",
         "//session",
         "//session/detection",
         "//session/domain",
