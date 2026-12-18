@@ -116,7 +116,7 @@ func TestAlerts_should_KeepBadgeEqualToOpenDecisions_When_ItemEscalatesRetiresAn
 	unread(1, "escalation raises one unread alert")
 	mgr.queue.Add(queued(queuepkg.ReasonStale, queuepkg.PriorityLow))
 	unread(0, "dropping to informational retires it")
-	time.Sleep(2 * time.Millisecond)
+	time.Sleep(2 * time.Millisecond) //nolint:notimesleeptest escalation ids carry a millisecond stamp
 	mgr.queue.Add(queued(queuepkg.ReasonInputRequired, queuepkg.PriorityMedium))
 	unread(1, "a re-escalation is a new unread alert")
 	mgr.queue.Remove("s")
