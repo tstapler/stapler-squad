@@ -45,6 +45,7 @@ go_test(
         "//proto/session/v1:sessionv1_go",
         "//server/deliverygate",
         "//server/events",
+        "//server/notifications",
         "//session",
         "//session/detection",
         "//session/domain",

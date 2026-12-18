@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -131,13 +132,13 @@ type ReactiveQueueManager struct {
 	// escalation (STALE -> INPUT_REQUIRED) alerts once and a repeat update does not.
 	alertedMu     sync.Mutex
 	alertedReason map[string]queue.AttentionReason
-	// alertIDs are the notification ids raised per session, so retirement matches exact
-	// ids rather than parsing user-controlled session titles.
-	alertIDs map[string]map[string]struct{}
+	// alertSessions maps a queued item's title to the stable session id its alerts were
+	// raised under; retirement matches records on that id, not on user-controlled titles.
+	alertSessions map[string]string
 
 	// retireNotifications marks unread notifications matching an id predicate read.
 	// Nil (tests, no history store) disables retirement.
-	retireNotifications func(match func(id string) bool)
+	retireNotifications func(match func(id, sessionID string) bool)
 
 	// activityCh is sent to when EventApprovalResponse or EventUserInteraction arrives,
 	// causing the poll loop to snap back to its fast interval immediately.
@@ -539,7 +540,7 @@ func (rqm *ReactiveQueueManager) alertForQueuedReason(item *queue.ReviewItem, re
 	// when the HTTP hook fires. Publishing again here would create a duplicate card in the
 	// notification panel because APPROVAL_NEEDED records are never deduplicated server-side.
 	if rqm.eventBus != nil && item.Reason != queue.ReasonApprovalPending {
-		notifID := fmt.Sprintf("review-queue-%s-%d%s", item.SessionID, item.DetectedAt.UnixMilli(), idSuffix)
+		notifID := fmt.Sprintf(queueAlertIDPrefix+"%s-%d%s", item.SessionID, item.DetectedAt.UnixMilli(), idSuffix)
 		title := fmt.Sprintf("%s: %s", item.Reason.String(), item.SessionName)
 		message := item.Context
 		if message == "" {
@@ -557,7 +558,7 @@ func (rqm *ReactiveQueueManager) alertForQueuedReason(item *queue.ReviewItem, re
 			metadata,
 		)
 		rqm.eventBus.Publish(notifEvent)
-		rqm.rememberAlertID(item.SessionID, notifID)
+		rqm.rememberAlertSession(item.SessionID, resolvedID)
 
 		// Slack notification (Epic 1.3, Story 1.3.1): under the same reason
 		// guard as the eventBus.Publish above — a threshold-crossing digest
@@ -593,39 +594,43 @@ func (rqm *ReactiveQueueManager) noteAlertedReason(sessionID string, r queue.Att
 
 // SetNotificationRetirer installs the history-store hook used to mark a queue
 // item's alerts read once the item leaves the queue or drops to informational.
-func (rqm *ReactiveQueueManager) SetNotificationRetirer(fn func(match func(id string) bool)) {
+func (rqm *ReactiveQueueManager) SetNotificationRetirer(fn func(match func(id, sessionID string) bool)) {
 	rqm.retireNotifications = fn
 }
 
-// retireItemNotifications marks the unread alerts raised for sessionID read, so the
+// queueAlertIDPrefix marks notification records raised from queue items. The store may
+// collapse a re-raised alert into an older record, which keeps its original id, so
+// retirement matches on prefix plus session rather than on remembered ids.
+const queueAlertIDPrefix = "review-queue-"
+
+// retireItemNotifications marks the unread queue alerts raised for sessionID read, so the
 // Alerts badge never counts a decision that is no longer needed.
 func (rqm *ReactiveQueueManager) retireItemNotifications(sessionID string) {
 	rqm.alertedMu.Lock()
-	ids := rqm.alertIDs[sessionID]
-	delete(rqm.alertIDs, sessionID)
+	stableID, ok := rqm.alertSessions[sessionID]
+	delete(rqm.alertSessions, sessionID)
 	rqm.alertedMu.Unlock()
-	if rqm.retireNotifications == nil || len(ids) == 0 {
+	if rqm.retireNotifications == nil || !ok {
 		return
 	}
-	rqm.retireNotifications(func(id string) bool { _, ok := ids[id]; return ok })
+	rqm.retireNotifications(func(id, recSession string) bool {
+		return strings.HasPrefix(id, queueAlertIDPrefix) && recSession == stableID
+	})
 }
 
-func (rqm *ReactiveQueueManager) rememberAlertID(sessionID, id string) {
+func (rqm *ReactiveQueueManager) rememberAlertSession(sessionID, stableID string) {
 	rqm.alertedMu.Lock()
 	defer rqm.alertedMu.Unlock()
-	if rqm.alertIDs == nil {
-		rqm.alertIDs = make(map[string]map[string]struct{})
+	if rqm.alertSessions == nil {
+		rqm.alertSessions = make(map[string]string)
 	}
-	if rqm.alertIDs[sessionID] == nil {
-		rqm.alertIDs[sessionID] = make(map[string]struct{})
-	}
-	rqm.alertIDs[sessionID][id] = struct{}{}
+	rqm.alertSessions[sessionID] = stableID
 }
 
 func (rqm *ReactiveQueueManager) forgetAlertedReason(sessionID string) {
 	rqm.alertedMu.Lock()
 	delete(rqm.alertedReason, sessionID)
-	delete(rqm.alertIDs, sessionID)
+	delete(rqm.alertSessions, sessionID)
 	rqm.alertedMu.Unlock()
 }
 

@@ -502,8 +502,8 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 			// A queue item that leaves or drops to informational retires its alerts, so the
 			// Alerts badge stays equal to what still needs a decision.
 			if deps.ReactiveQueueMgr != nil {
-				deps.ReactiveQueueMgr.SetNotificationRetirer(func(match func(id string) bool) {
-					if _, err := notifStore.MarkReadWhere(func(r *notifications.NotificationRecord) bool { return match(r.ID) }); err != nil {
+				deps.ReactiveQueueMgr.SetNotificationRetirer(func(match func(id, sessionID string) bool) {
+					if _, err := notifStore.MarkReadWhere(func(r *notifications.NotificationRecord) bool { return match(r.ID, r.SessionID) }); err != nil {
 						log.Warn("retire review-queue notifications failed", "err", err)
 					}
 				})
