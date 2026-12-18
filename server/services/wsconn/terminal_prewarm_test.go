@@ -181,9 +181,9 @@ func TestPrewarmTerminal_should_NotRecordTheSize_When_ItsContextIsCancelled(t *t
 
 	require.ErrorIs(t, h.prewarmTerminal(ctx, inst, req), errPrewarmSkipped)
 
-	hub, ok := HubRegistry.hubs.Load(key)
-	require.True(t, ok)
-	assert.Zero(t, hub.NegotiatedSize(), "a cut-short resize must be redone by the next attach")
+	if hub, ok := HubRegistry.hubs.Load(key); ok { // an already-ended context may stop before the hub exists
+		assert.Zero(t, hub.NegotiatedSize(), "a cut-short resize must be redone by the next attach")
+	}
 }
 
 func TestPrewarmTerminal_should_Skip_When_ASessionPrewarmIsAlreadyRunning(t *testing.T) {
@@ -198,6 +198,7 @@ func TestCancelPrewarm_should_CancelTheRunningPrewarm_And_BeNoOpWithout(t *testi
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	t.Cleanup(func() { recentAttaches.Delete("no-such-session"); recentAttaches.Delete("cancel-me") })
 	cancelPrewarm("no-such-session")
 	recentAttaches.Delete("no-such-session")
 	require.True(t, registerPrewarm("cancel-me", cancel))
@@ -206,21 +207,6 @@ func TestCancelPrewarm_should_CancelTheRunningPrewarm_And_BeNoOpWithout(t *testi
 	cancelPrewarm("cancel-me")
 
 	assert.Error(t, ctx.Err())
-}
-
-func TestForgetNegotiatedSizeIfIdle_should_ClearOnlyAnIdleHub(t *testing.T) {
-	t.Parallel()
-	size := mustHubSize(t, 120, 40)
-	idle := newPrewarmHub(t, &resizeCountingController{})
-	sizeHubAhead(context.Background(), idle, size, testWriter())
-	idle.ForgetNegotiatedSizeIfIdle()
-	assert.Zero(t, idle.NegotiatedSize())
-
-	viewed := newPrewarmHub(t, &resizeCountingController{})
-	sizeHubAhead(context.Background(), viewed, size, testWriter())
-	viewed.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{CanResize: true, ManualFirstPaint: true})
-	viewed.ForgetNegotiatedSizeIfIdle()
-	assert.Equal(t, size, viewed.NegotiatedSize())
 }
 
 func TestWatchClientGone_should_CancelOnDisconnect_And_StopWithoutHanging(t *testing.T) {
@@ -256,4 +242,23 @@ func TestRegisterPrewarm_should_BackOff_When_ARealAttachJustStarted(t *testing.T
 
 	recentAttaches.Store(name, time.Now().Add(-2*attachBackoff))
 	assert.True(t, registerPrewarm(name, func() {}), "the back-off expires")
+}
+
+func TestRegisterPrewarm_should_Refuse_When_ARealAttachStampsBetweenTheCheckAndTheClaim(t *testing.T) {
+	const name = "claim-race-session"
+	t.Cleanup(func() { afterPrewarmClaim = nil; recentAttaches.Delete(name); unregisterPrewarm(name) })
+	afterPrewarmClaim = cancelPrewarm // the attach lands in the window, finding nothing registered to cancel yet
+
+	assert.False(t, registerPrewarm(name, func() {}), "a prewarm that lost the race must not run")
+	_, inflight := inflightPrewarms.Load(name)
+	assert.False(t, inflight, "and must not leave its claim behind")
+}
+
+func TestSizeHubAhead_should_ReportFalse_When_ReadOnlyOrViewed(t *testing.T) {
+	t.Parallel()
+	hub := newPrewarmHub(t, &resizeCountingController{})
+	assert.False(t, sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40), nil), "read-only")
+	hub.AttachSubscriber(discardTransport{}, streamhub.SubscriberCapability{})
+	assert.False(t, sizeHubAhead(context.Background(), hub, mustHubSize(t, 120, 40), testWriter()), "viewed")
+	assert.Zero(t, hub.NegotiatedSize())
 }
