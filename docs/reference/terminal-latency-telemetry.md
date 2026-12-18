@@ -38,6 +38,8 @@ The select-to-ready stages add no label dimension: `origin`, `renderer`, `ws_poo
 are not labels, only fields of the browser console debug line (`[select_to_ready]`) and of the
 baseline harness output. Series growth is the seven stages x the existing `backend`/`listener` values.
 
+The `ssq-terminal-experience` dashboard's last row, "Review queue: select to ready", plots p50/p95 per warm class (`select_ready_warm` stays empty until a `warm_hit` producer exists; flag-flip effects show in `select_ready_snapshot`, `connect_to_first_data` and the cold splits), the four split stages, and the per-class sample rate. Prefetch warmed/skipped counts and the layout flag have no metric (console debug hook and the harness output only), so compare the row across each flag flip's soak window instead. Queries were syntax-checked against VictoriaMetrics; the live store held no select-to-ready samples at 2026-12-17 (only older builds report), so the panels are unpopulated until a build with the recorder runs.
+
 Browser stages arrive as `cm.term_latency` analytics events (`lib/telemetry/terminalLatency.ts`),
 at most one echo sample per 250 ms and 300 events per minute per mounted terminal (the event-loop sampler reports at most one event per 5 s and is outside that cap), carrying only a stage name,
 a duration and `listener`. The browser does not know the session backend, so its rows are under
