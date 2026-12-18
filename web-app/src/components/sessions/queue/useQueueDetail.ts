@@ -1,5 +1,6 @@
 "use client";
 
+import { markResolvedHere } from "./queueFeedback";
 import { useCallback, useMemo } from "react";
 import type { ReviewItem } from "@/gen/session/v1/types_pb";
 import { useApprovalsContext } from "@/lib/contexts/ApprovalsContext";
@@ -30,12 +31,13 @@ export function useQueueDetail({ enabled, item, nextTitle, onResolved, onSkip, o
   const wide = useMediaQuery(WIDE_DETAIL_QUERY);
   const { approve, deny } = useApprovalsContext();
   const { acknowledgeSession, error, lastUpdatedAt } = useReviewQueueContext();
-  const gate = useQueueWriteGate(!!error, lastUpdatedAt);
+  const gate = useQueueWriteGate(!!error, lastUpdatedAt, enabled);
   const runner = useDecisionRunner();
 
   const decide = useCallback((send: (approvalId: string) => Promise<void>) => {
     const approvalId = item?.metadata?.["pending_approval_id"];
     if (!item || !approvalId) return;
+    markResolvedHere(item.sessionId);
     runner.run(item.sessionId, () => send(approvalId), () => {
       void acknowledgeSession(item.sessionId);
       onResolved(item.sessionId);
@@ -55,7 +57,7 @@ export function useQueueDetail({ enabled, item, nextTitle, onResolved, onSkip, o
         gate, phase,
         onApprove: () => decide(approve),
         onDeny: () => decide(deny),
-        onSkip,
+        onSkip: () => { markResolvedHere(item.sessionId); return onSkip(); },
         onRetry: () => runner.retry(item.sessionId),
       },
     };

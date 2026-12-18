@@ -1,6 +1,7 @@
 "use client";
 // +feature: review-queue
 
+import { visuallyHidden } from "@/styles/a11y.css";
 import { useEffect } from "react";
 import { skipNoticeText, type SkipNotice } from "./useSkipUndo";
 import * as styles from "./QueueChrome.css";
@@ -31,10 +32,13 @@ export function QueueUndoSnackbar({ notice, canUndo, onUndo, onDismiss }: QueueU
     return () => window.removeEventListener("keydown", onKey);
   }, [canUndo, onUndo]);
 
-  if (!notice) return null;
+  // The live region stays mounted so a screen reader announces text that arrives later; buttons sit outside it.
   return (
-    <div className={styles.snackbar} role="status" data-testid="queue-snackbar">
-      <span>{skipNoticeText(notice)}</span>
+    <>
+      <span className={visuallyHidden} role="status" aria-live="polite">{notice ? skipNoticeText(notice) : ""}</span>
+      {notice ? (
+    <div className={styles.snackbar} data-testid="queue-snackbar">
+      <span aria-hidden="true">{skipNoticeText(notice)}</span>
       {canUndo ? (
         <button type="button" className={styles.touchButton} onClick={onUndo} data-testid="queue-undo" aria-keyshortcuts="z">{/* analytics-exempt */}
           Undo
@@ -45,5 +49,7 @@ export function QueueUndoSnackbar({ notice, canUndo, onUndo, onDismiss }: QueueU
         </button>
       )}
     </div>
+      ) : null}
+    </>
   );
 }

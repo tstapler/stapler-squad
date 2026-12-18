@@ -23,6 +23,21 @@ describe("useSkipUndo", () => {
     expect(commit).toHaveBeenCalledWith(["a"]);
   });
 
+  it("ends the Undo offer when the commit starts and keeps a newer batch's notice when the old commit settles", async () => {
+    let settleFirst: (v: { failed: string[] }) => void = () => {};
+    const commit = jest.fn()
+      .mockImplementationOnce(() => new Promise((r) => { settleFirst = r; }))
+      .mockResolvedValue({ failed: [] });
+    const { result } = setup(["a", "b"], commit);
+    act(() => result.current.skip(["a"]));
+    await act(async () => { jest.advanceTimersByTime(UNDO_WINDOW_MS); });
+    expect(result.current.canUndo).toBe(false);
+    act(() => result.current.skip(["b"]));
+    await act(async () => { settleFirst({ failed: [] }); });
+    expect(result.current.notice).toEqual({ kind: "skipped", count: 1 });
+    expect(result.current.canUndo).toBe(true);
+  });
+
   it("keeps the undo window at least 5 s", () => {
     expect(UNDO_WINDOW_MS).toBeGreaterThanOrEqual(5000);
   });
@@ -64,9 +79,12 @@ describe("useSkipUndo", () => {
   it("a hidden page commits the pending batch", () => {
     const { result, commit } = setup();
     act(() => result.current.skip(["a"]));
-    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
-    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
-    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    const visibility = jest.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    } finally {
+      visibility.mockRestore();
+    }
     expect(commit).toHaveBeenCalledWith(["a"]);
   });
 
@@ -103,8 +121,9 @@ describe("QueueUndoSnackbar", () => {
     expect(onDismiss).toHaveBeenCalled();
   });
 
-  it("renders nothing without a notice", () => {
-    const { container } = render(<QueueUndoSnackbar notice={null} canUndo={false} onUndo={onUndo} onDismiss={jest.fn()} />);
-    expect(container).toBeEmptyDOMElement();
+  it("shows no bar without a notice but keeps an empty live region mounted for later announcements", () => {
+    render(<QueueUndoSnackbar notice={null} canUndo={false} onUndo={onUndo} onDismiss={jest.fn()} />);
+    expect(screen.queryByTestId("queue-snackbar")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("");
   });
 });

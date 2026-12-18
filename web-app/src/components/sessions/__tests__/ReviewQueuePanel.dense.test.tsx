@@ -3,6 +3,7 @@
  * ReviewQueueRow with the legacy testid contract and the same action handlers.
  */
 import React from "react";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ReviewQueuePanel } from "../ReviewQueuePanel";
 import { makeApprovalItem, makeReviewItem } from "../queue/__tests__/queueFixtures";
@@ -151,7 +152,7 @@ describe("ReviewQueuePanel dense feedback and gating", () => {
   });
 
   it("treats an already-resolved approval as handled, without error styling", async () => {
-    mockApprove.mockRejectedValueOnce(new Error("approval not found"));
+    mockApprove.mockRejectedValueOnce(new ConnectError("approval not found", Code.NotFound));
     render(<ReviewQueuePanel density="dense" />);
     await act(async () => { fireEvent.click(screen.getByTestId("approve-sess-9")); });
     expect(screen.getByTestId("queue-decision-note")).toHaveTextContent("Already handled");

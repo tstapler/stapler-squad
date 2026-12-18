@@ -1,3 +1,4 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 import { act, renderHook } from "@testing-library/react";
 import { COPY } from "../queueFeedback";
 import { useDecisionRunner } from "../useDecisionRunner";
@@ -38,7 +39,7 @@ describe("useDecisionRunner", () => {
   it("reads an already-resolved error as calm information and still completes the item", async () => {
     const onDone = jest.fn();
     const { result } = renderHook(() => useDecisionRunner());
-    await act(async () => { result.current.run("s1", () => Promise.reject(new Error("approval not found")), onDone); });
+    await act(async () => { result.current.run("s1", () => Promise.reject(new ConnectError("approval not found", Code.NotFound)), onDone); });
     expect(result.current.phaseFor("s1")).toEqual({ phase: "handled", message: COPY.alreadyHandled });
     expect(onDone).toHaveBeenCalledTimes(1);
   });

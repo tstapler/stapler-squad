@@ -36,6 +36,7 @@ import { QueueDecisionNote } from "./queue/QueueDecisionActions";
 import { useQueueWriteGate } from "./queue/useQueueWriteGate";
 import { useDecisionRunner } from "./queue/useDecisionRunner";
 import { useSkipUndo, type SkipNotice } from "./queue/useSkipUndo";
+import { consumeResolvedHere } from "./queue/queueFeedback";
 import { SeverityBadge, getRiskLevelInfo } from "./SeverityBadge";
 import {
   panel,
@@ -109,6 +110,15 @@ import {
 } from "./ReviewQueuePanel.css";
 import { Button } from "@/components/ui";
 import { CollapsibleSection } from "@/components/ui/Collapsible";
+
+function focusRowSoon(sessionId: string | undefined): void {
+  if (!sessionId) return;
+  const testId = `review-item-${sessionId}`;
+  requestAnimationFrame(() => {
+    const row = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="review-item-"]')).find((el) => el.dataset.testid === testId);
+    row?.focus();
+  });
+}
 
 const NO_IDS: ReadonlySet<string> = new Set();
 
@@ -675,7 +685,7 @@ export function ReviewQueuePanel({
     [onSkipSession, acknowledgeSession, onAcknowledged]
   );
 
-  const writeGate = useQueueWriteGate(!!error, lastUpdatedAt);
+  const writeGate = useQueueWriteGate(!!error, lastUpdatedAt, density === "dense");
   const decisions = useDecisionRunner();
   const locallyResolved = useRef(new Set<string>());
   const skipUndo = useSkipUndo({
@@ -838,7 +848,7 @@ export function ReviewQueuePanel({
     const before = knownIds.current;
     knownIds.current = now;
     if (!before) return;
-    const gone = [...before].filter((id) => !now.has(id) && !locallyResolved.current.has(id));
+    const gone = [...before].filter((id) => !now.has(id) && !locallyResolved.current.has(id) && !consumeResolvedHere(id));
     for (const id of before) if (!now.has(id)) locallyResolved.current.delete(id);
     if (gone.length > 0) setElsewhere({ kind: "elsewhere", count: gone.length });
   }, [allItems, density]);
@@ -1198,7 +1208,12 @@ export function ReviewQueuePanel({
             size="md"
             onClick={(e) => {
               e.stopPropagation();
-              if (dense) skipUndo.skip([queueItem.sessionId]);
+              if (dense) {
+                // The Skip button unmounts with its row, so hand focus to the neighbour before the row leaves.
+                const at = items.findIndex((i) => i.sessionId === queueItem.sessionId);
+                focusRowSoon((items[at + 1] ?? items[at - 1])?.sessionId);
+                skipUndo.skip([queueItem.sessionId]);
+              }
               else void skipSession(queueItem.sessionId);
             }}
             title="Acknowledge session (remove from queue)"
@@ -1490,7 +1505,7 @@ export function ReviewQueuePanel({
       </div>
       {density === "dense" && <QueueLiveRegion message={roving.announcement} version={roving.announcementVersion} />}
       {density === "dense" && (
-        <QueueUndoSnackbar notice={skipUndo.notice ?? elsewhere} canUndo={skipUndo.canUndo} onUndo={skipUndo.undo}
+        <QueueUndoSnackbar notice={skipUndo.notice ?? elsewhere} canUndo={skipUndo.canUndo} onUndo={() => focusRowSoon(skipUndo.undo()[0])}
           onDismiss={() => { skipUndo.dismiss(); setElsewhere(null); }} />
       )}
       <div className={header}>

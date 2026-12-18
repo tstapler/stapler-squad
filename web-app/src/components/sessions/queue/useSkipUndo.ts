@@ -36,18 +36,17 @@ export function useSkipUndo({ commit, isQueued, windowMs = UNDO_WINDOW_MS }: Opt
     if (!batch) return;
     clearTimeout(batch.timer);
     pending.current = null;
+    // The Undo offer ends when the commit starts; a newer batch's notice is left alone when this one settles.
+    setNotice((n) => (n?.kind === "skipped" ? null : n));
+    const settle = (next: SkipNotice | null) => {
+      if (!mounted.current) return;
+      // Committed rows have left the store by now; refused ones must come back, so all ids stop being hidden.
+      setHidden((prev) => prev.filter((id) => !batch.ids.includes(id)));
+      if (next && !pending.current) setNotice(next);
+    };
     void live.current.commit(batch.ids).then(
-      ({ failed }) => {
-        if (!mounted.current) return;
-        // Committed rows have left the store by now; refused ones must come back, so all ids stop being hidden.
-        setHidden((prev) => prev.filter((id) => !batch.ids.includes(id)));
-        setNotice(failed.length > 0 ? { kind: "partial", failed: failed.length } : null);
-      },
-      () => {
-        if (!mounted.current) return;
-        setHidden((prev) => prev.filter((id) => !batch.ids.includes(id)));
-        setNotice({ kind: "partial", failed: batch.ids.length });
-      },
+      ({ failed }) => settle(failed.length > 0 ? { kind: "partial", failed: failed.length } : null),
+      () => settle({ kind: "partial", failed: batch.ids.length }),
     );
   }, []);
 
@@ -73,14 +72,15 @@ export function useSkipUndo({ commit, isQueued, windowMs = UNDO_WINDOW_MS }: Opt
     pending.current = { ids, timer: setTimeout(flush, windowMs) };
   }, [flush, windowMs]);
 
-  const undo = useCallback(() => {
+  const undo = useCallback((): string[] => {
     const batch = pending.current;
-    if (!batch) return;
+    if (!batch) return [];
     clearTimeout(batch.timer);
     pending.current = null;
     const restorable = batch.ids.filter((id) => live.current.isQueued(id));
     setHidden((prev) => prev.filter((id) => !batch.ids.includes(id)));
     setNotice(restorable.length > 0 ? null : { kind: "cannotUndo" });
+    return restorable;
   }, []);
 
   const dismiss = useCallback(() => setNotice(null), []);

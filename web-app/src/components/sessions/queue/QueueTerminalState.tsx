@@ -19,7 +19,7 @@ export function QueueTerminalState({ sessionId, opened, onOpen }: QueueTerminalS
     <div className={askStyles.terminalStrip} role="status" data-testid="queue-terminal-state" data-state={opened ? status : "closed"}>
       {!opened && (
         <>
-          <button type="button" className={chrome.touchButton} onClick={onOpen} data-testid="queue-open-terminal" aria-keyshortcuts="t">{/* analytics-exempt */}
+          <button type="button" className={chrome.touchButton} onClick={onOpen} data-testid="queue-open-terminal">{/* analytics-exempt */}
             Open terminal
           </button>
           <span>Not loaded. No stream is open.</span>

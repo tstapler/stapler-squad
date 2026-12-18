@@ -1,3 +1,4 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 /** Copy and gating for queue writes (R3: stale after 60 s, writes off past a hook approval's 4 minute timeout). */
 export const STALE_AFTER_SECONDS = 60;
 export const WRITES_OFF_AFTER_SECONDS = 240;
@@ -32,6 +33,21 @@ export function selectWriteGate({ online, staleSeconds }: GateInputs): WriteGate
 
 /** An RPC error that means somebody else already decided the item; shown calmly, not as a failure. */
 export function isAlreadyHandled(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : String(err ?? "");
-  return /not[ _-]?found|already|no longer pending|resolved/i.test(message);
+  // By code, not message text: a proxy "not found" or a DNS "could not be resolved" must stay a failure.
+  const code = ConnectError.from(err).code;
+  return code === Code.NotFound || code === Code.AlreadyExists || code === Code.FailedPrecondition;
+}
+
+const RESOLVED_HERE_TTL_MS = 30_000;
+const resolvedHere = new Map<string, number>();
+
+/** The detail pane acted on this item, so the list behind it must not announce it as "Resolved elsewhere". */
+export function markResolvedHere(sessionId: string): void {
+  resolvedHere.set(sessionId, Date.now());
+}
+
+export function consumeResolvedHere(sessionId: string): boolean {
+  const at = resolvedHere.get(sessionId);
+  resolvedHere.delete(sessionId);
+  return at !== undefined && Date.now() - at < RESOLVED_HERE_TTL_MS;
 }

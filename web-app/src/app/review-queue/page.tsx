@@ -329,10 +329,16 @@ function ReviewQueueContent() {
 
   // Called when the user clicks the dismiss button in the session detail modal.
   // Acknowledges the current session and auto-advances to the next queue item.
+  const dismissingId = useRef<string | null>(null);
   const handleDismissFromQueue = useCallback(async () => {
     const current = selectedSessionRef.current;
-    if (!current) return;
-    await acknowledgeSession(current.id);
+    if (!current || dismissingId.current === current.id) return;
+    dismissingId.current = current.id; // a second tap would otherwise skip the item after next
+    try {
+      await acknowledgeSession(current.id);
+    } finally {
+      dismissingId.current = null;
+    }
     handleAutoAdvance(current.id, true); // explicit dismiss always advances regardless of auto-advance setting
   }, [acknowledgeSession, handleAutoAdvance]);
 

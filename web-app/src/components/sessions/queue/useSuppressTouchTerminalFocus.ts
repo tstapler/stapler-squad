@@ -15,7 +15,10 @@ export function useSuppressTouchTerminalFocus(containerRef: RefObject<HTMLElemen
     if (!enabled || !root) return;
     let lastTap = -Infinity;
     const inTerminal = (t: EventTarget | null) => t instanceof Element && !!t.closest(".xterm");
-    const onPointer = (e: Event) => { if (inTerminal(e.target)) lastTap = performance.now(); };
+    const intent = (t: EventTarget | null) => inTerminal(t) || (t instanceof Element && !!t.closest('[data-testid="queue-open-terminal"]'));
+    const onPointer = (e: Event) => { if (intent(e.target)) lastTap = performance.now(); };
+    // Keyboard users tabbing into the terminal are not a touch accident.
+    const onKey = () => { lastTap = performance.now(); };
     const onFocus = (e: FocusEvent) => {
       const t = e.target;
       if (!(t instanceof HTMLElement) || t.tagName !== "TEXTAREA" || !inTerminal(t)) return;
@@ -23,10 +26,12 @@ export function useSuppressTouchTerminalFocus(containerRef: RefObject<HTMLElemen
     };
     root.addEventListener("pointerdown", onPointer, true);
     root.addEventListener("touchstart", onPointer, true);
+    root.addEventListener("keydown", onKey, true);
     root.addEventListener("focusin", onFocus, true);
     return () => {
       root.removeEventListener("pointerdown", onPointer, true);
       root.removeEventListener("touchstart", onPointer, true);
+      root.removeEventListener("keydown", onKey, true);
       root.removeEventListener("focusin", onFocus, true);
     };
   }, [containerRef, enabled]);

@@ -1,3 +1,4 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 import { COPY, isAlreadyHandled, selectWriteGate, STALE_AFTER_SECONDS, WRITES_OFF_AFTER_SECONDS } from "../queueFeedback";
 
 describe("selectWriteGate", () => {
@@ -24,10 +25,13 @@ describe("selectWriteGate", () => {
 });
 
 describe("isAlreadyHandled", () => {
-  it.each(["approval not found", "Request already resolved", "no longer pending"])("treats %q as handled elsewhere", (m) => {
-    expect(isAlreadyHandled(new Error(m))).toBe(true);
+  it.each([Code.NotFound, Code.AlreadyExists, Code.FailedPrecondition])("treats Connect code %d as handled elsewhere", (code) => {
+    expect(isAlreadyHandled(new ConnectError("x", code))).toBe(true);
   });
-  it.each(["network down", "deadline exceeded"])("treats %q as a real failure", (m) => {
+  it.each([Code.Unavailable, Code.DeadlineExceeded, Code.Internal])("treats Connect code %d as a real failure", (code) => {
+    expect(isAlreadyHandled(new ConnectError("x", code))).toBe(false);
+  });
+  it.each(["route not found", "could not be resolved", "already in use"])("does not trust the message text %q", (m) => {
     expect(isAlreadyHandled(new Error(m))).toBe(false);
   });
 });
