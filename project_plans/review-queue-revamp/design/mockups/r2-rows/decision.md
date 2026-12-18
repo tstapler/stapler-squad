@@ -41,7 +41,7 @@ Recommend **E** for the phone and for the pane-open desktop list, with the wide 
 - At a true 1440 px viewport the list beside the pane is 726 px (not 579 px); compact one-line-ask rows are used whenever the pane is open, the wide table only when it is closed.
 - Rows are buttons now; Story 4.6 should settle `aria-current` vs `aria-pressed` vs listbox `option`.
 
-Owner pick: PENDING
+Owner pick: PROVISIONAL E (row anatomy: D's age column with A's literal reason/severity text), by stop rule on 2026-12-17 under the owner's /goal "ship it, merge all PRs". Marked "provisional, default by stop rule"; the owner can override at any time, and the dense layout stays behind `review_queue_dense_layout` (default off) so no user-visible risk. E has had no independent review beyond the builder's checks; A is the fallback.
 
 Changes demanded for R3: PENDING
 
