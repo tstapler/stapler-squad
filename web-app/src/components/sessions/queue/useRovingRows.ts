@@ -15,6 +15,8 @@ interface Options {
   enabled: boolean;
   /** Quiet period before the position is announced, so rapid stepping announces once. */
   debounceMs?: number;
+  /** True for a row this operator just acted on: its removal is not "resolved elsewhere" and is not announced. */
+  actedOnHere?: (id: string) => boolean;
 }
 
 const MOVES: Record<string, "next" | "prev" | "first" | "last"> = {
@@ -32,7 +34,9 @@ const MOVES: Record<string, "next" | "prev" | "first" | "last"> = {
  * Focus recovery after a row is removed is `useFocusRestoreOnRemoval`'s job; this hook retargets the tab
  * stop and announces it.
  */
-export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 400 }: Options) {
+export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 400, actedOnHere }: Options) {
+  const acted = useRef(actedOnHere);
+  acted.current = actedOnHere;
   const [activeId, setActiveId] = useState<string | null>(null);
   const [announced, setAnnounced] = useState({ message: "", version: 0 });
   const elements = useRef(new Map<string, HTMLElement>());
@@ -60,7 +64,7 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
     setActiveId(ids[position]);
     const active = document.activeElement;
     const focusInList = !active || active === document.body || [...elements.current.values()].includes(active as HTMLElement);
-    if (focusInList) {
+    if (focusInList && !acted.current?.(activeId)) {
       resolvedNote.current = true;
       announce(`Resolved elsewhere. ${itemPositionLabel(position + 1, ids.length)}`);
     }

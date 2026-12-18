@@ -9,6 +9,8 @@ export interface AskPanelContent {
   text: string;
   /** Commands and file paths read as code; questions and labels as prose. */
   monospace: boolean;
+  /** The server cut the command at its length cap: the operator must not treat the text as complete. */
+  truncated: boolean;
   severity: RowFields["severity"];
   ageLabel: string;
   details: { label: string; value: string }[];
@@ -41,6 +43,7 @@ export function selectAskPanelContent(item: ReviewItem, nowMs: number): AskPanel
     heading: HEADINGS[f.kind],
     text: f.ask.text,
     monospace: f.ask.source === "command",
+    truncated: f.hasApproval && f.ask.text.endsWith("…"),
     severity: f.severity,
     ageLabel: f.ageLabel,
     details,

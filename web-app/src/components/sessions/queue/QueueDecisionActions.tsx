@@ -69,7 +69,7 @@ export function QueueDecisionNote({ gate, phase, id, onRetry }: NoteProps) {
     <p className={styles.note} role="status" id={id} data-testid="queue-decision-note">
       {text}
       {phase.phase === "failed" && (
-        <button type="button" className={styles.retry} onClick={onRetry}>{/* analytics-exempt */}Retry</button>
+        <button type="button" className={styles.retry} onClick={() => { if (!gate.blocked) onRetry(); }} aria-disabled={gate.blocked || undefined}>{/* analytics-exempt */}Retry</button>
       )}
     </p>
   );

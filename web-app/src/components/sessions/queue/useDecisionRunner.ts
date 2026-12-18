@@ -34,7 +34,10 @@ export function useDecisionRunner() {
   const inflight = useRef(new Set<string>());
   const attempts = useRef(new Map<string, Attempt>());
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    mounted.current = true; // re-armed: StrictMode runs cleanup then setup again
+    return () => { mounted.current = false; };
+  }, []);
 
   const setPhase = useCallback((id: string, next: DecisionPhase) => {
     if (mounted.current) setPhases((prev) => ({ ...prev, [id]: next }));

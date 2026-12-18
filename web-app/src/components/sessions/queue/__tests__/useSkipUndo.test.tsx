@@ -102,13 +102,14 @@ describe("QueueUndoSnackbar", () => {
   const onUndo = jest.fn();
   beforeEach(() => onUndo.mockClear());
 
-  it("undoes on z and Ctrl+Z while the undo is offered, but not while typing", () => {
+  it("undoes on Ctrl+Z but not a bare z, and not while typing", () => {
     render(<><input data-testid="field" /><QueueUndoSnackbar notice={{ kind: "skipped", count: 1 }} canUndo onUndo={onUndo} onDismiss={jest.fn()} /></>);
     fireEvent.keyDown(window, { key: "z" });
+    expect(onUndo).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: "z", ctrlKey: true });
-    expect(onUndo).toHaveBeenCalledTimes(2);
-    fireEvent.keyDown(screen.getByTestId("field"), { key: "z" });
-    expect(onUndo).toHaveBeenCalledTimes(2);
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(screen.getByTestId("field"), { key: "z", ctrlKey: true });
+    expect(onUndo).toHaveBeenCalledTimes(1);
   });
 
   it("ignores z when there is nothing to undo, and shows a dismiss button instead", () => {

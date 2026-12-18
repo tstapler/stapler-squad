@@ -135,6 +135,17 @@ describe("ReviewQueuePanel dense feedback and gating", () => {
     expect(screen.getByTestId("queue-decision-note")).toHaveTextContent("Needs fresh data");
   });
 
+  it("does not acknowledge away a newer approval raised on the session while the decision was in flight", async () => {
+    let finish!: () => void;
+    mockApprove.mockReturnValueOnce(new Promise<void>((res) => { finish = res; }));
+    const view = render(<ReviewQueuePanel density="dense" />);
+    fireEvent.click(screen.getByTestId("approve-sess-9"));
+    provide([makeApprovalItem("sess-9", { pending_approval_id: "appr-newer" }), items[1]]);
+    view.rerender(<ReviewQueuePanel density="dense" />);
+    await act(async () => { finish(); });
+    expect(mockAcknowledge).not.toHaveBeenCalledWith("sess-9");
+  });
+
   it("blocks a double submit and shows Sending while the approval is in flight", async () => {
     let finish!: () => void;
     mockApprove.mockReturnValueOnce(new Promise<void>((res) => { finish = res; }));

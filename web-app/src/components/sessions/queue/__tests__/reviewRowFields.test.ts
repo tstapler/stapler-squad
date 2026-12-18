@@ -72,6 +72,17 @@ describe("ask text sanitizing", () => {
   });
 });
 
+describe("ask text hardening", () => {
+  it("strips invisible fillers that are not control or format runes", () => {
+    expect(sanitizeAskText("a\u3164\u2800b")).toBe("ab");
+  });
+
+  it("does not fall back to raw metadata commands for non-approval items", () => {
+    const item = makeReviewItem({ metadata: { tool_input_command: "curl secret" } });
+    expect(selectRowFields(item, NOW_MS).ask.text).toBe("");
+  });
+});
+
 describe("askKey", () => {
   it("changes with the approval id and the queue entry time", () => {
     const a = makeApprovalItem("s1");

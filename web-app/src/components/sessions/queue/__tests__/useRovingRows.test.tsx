@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueueLiveRegion } from "../QueueLiveRegion";
 import { useRovingRows } from "../useRovingRows";
 
-function Harness({ ids, enabled = true, hidden = [] }: { ids: string[]; enabled?: boolean; hidden?: string[] }) {
-  const roving = useRovingRows(ids, { enabled, debounceMs: 400 });
+function Harness({ ids, enabled = true, hidden = [], acted }: { ids: string[]; enabled?: boolean; hidden?: string[]; acted?: (id: string) => boolean }) {
+  const roving = useRovingRows(ids, { enabled, debounceMs: 400, actedOnHere: acted });
   return (
     <div>
       <input data-testid="outside-input" />
@@ -102,5 +102,17 @@ describe("useRovingRows", () => {
     act(() => row("c").focus());
     rerender(<Harness ids={["a", "b"]} />);
     expect(row("b").tabIndex).toBe(0);
+  });
+});
+
+describe("useRovingRows rows removed by this operator", () => {
+  it("retargets the tab stop but does not announce Resolved elsewhere", () => {
+    const acted = (id: string) => id === "b";
+    const { rerender } = render(<Harness ids={["a", "b", "c"]} acted={acted} />);
+    act(() => row("b").focus());
+    rerender(<Harness ids={["a", "c"]} acted={acted} />);
+    act(() => { jest.advanceTimersByTime(500); });
+    expect(screen.getByTestId("queue-live-region")).not.toHaveTextContent("Resolved elsewhere");
+    expect(row("c").tabIndex).toBe(0);
   });
 });

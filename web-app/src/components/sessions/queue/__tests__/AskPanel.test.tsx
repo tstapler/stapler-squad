@@ -1,3 +1,4 @@
+import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { AttentionReason } from "@/gen/session/v1/types_pb";
 import { AskPanel } from "../AskPanel";
@@ -83,6 +84,32 @@ describe("QueueTerminalState", () => {
   });
 });
 
+describe("QueueTerminalState focus", () => {
+  it("moves focus to the status strip when Open terminal is pressed and the button unmounts", () => {
+    const Harness = () => {
+      const [opened, setOpened] = React.useState(false);
+      return <QueueTerminalState sessionId="s1" opened={opened} onOpen={() => setOpened(true)} />;
+    };
+    render(<Harness />);
+    const btn = screen.getByTestId("queue-open-terminal");
+    btn.focus();
+    fireEvent.click(btn);
+    expect(screen.getByTestId("queue-terminal-state")).toHaveFocus();
+  });
+});
+
+describe("AskPanel truncated command", () => {
+  it("warns that a cut-off approval command is not the whole command", () => {
+    render(<AskPanel item={makeApprovalItem("s7", {}, { askSnippet: `${"x".repeat(159)}…` })} nowMs={NOW_MS} />);
+    expect(screen.getByTestId("ask-truncated")).toHaveTextContent("Cut off");
+  });
+
+  it("shows no warning for a complete command", () => {
+    render(<AskPanel item={approval} nowMs={NOW_MS} />);
+    expect(screen.queryByTestId("ask-truncated")).toBeNull();
+  });
+});
+
 describe("QueueDecisionActions with the terminal unavailable", () => {
   const api = (over: Partial<QueueDecisionApi> = {}): QueueDecisionApi => ({
     gate: { blocked: false }, phase: { phase: "idle" }, onApprove: jest.fn(), onDeny: jest.fn(), onSkip: jest.fn(), onRetry: jest.fn(), ...over,
@@ -103,6 +130,13 @@ describe("QueueDecisionActions with the terminal unavailable", () => {
     expect(screen.getByTestId("queue-deny-s1")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("queue-decision-note")).toHaveTextContent(COPY.needsConnection);
     expect(screen.getByTestId("queue-approve-s1")).toHaveAttribute("aria-describedby", screen.getByTestId("queue-decision-note").id);
+  });
+
+  it("ignores a second click while the first send is pending", () => {
+    const a = api({ phase: { phase: "pending" } });
+    render(<QueueDecisionActions item={approval} api={a} />);
+    fireEvent.click(screen.getByTestId("queue-approve-s1"));
+    expect(a.onApprove).not.toHaveBeenCalled();
   });
 
   it("keeps a blocked Approve focusable and inert, with the reason as its description", () => {

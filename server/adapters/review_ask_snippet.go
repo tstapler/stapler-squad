@@ -47,7 +47,8 @@ func oneLine(s string) string {
 		if unicode.IsSpace(r) {
 			return r
 		}
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		// Hangul fillers and braille blank render as empty space but are not Cc/Cf.
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == 0x115F || r == 0x1160 || r == 0x3164 || r == 0xFFA0 || r == 0x2800 {
 			return -1
 		}
 		return r

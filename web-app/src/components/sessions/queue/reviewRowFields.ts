@@ -52,7 +52,7 @@ export function formatWaiting(seconds: number): string {
  * as well because the raw-metadata fallback never passes through the server sanitizer.
  */
 export function sanitizeAskText(raw: string): string {
-  return raw.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (/\s/.test(c) ? " " : "")).replace(/\s+/g, " ").trim();
+  return raw.replace(/[\p{Cc}\p{Cf}\u115F\u1160\u3164\uFFA0\u2800]/gu, (c) => (/\s/.test(c) ? " " : "")).replace(/\s+/g, " ").trim();
 }
 
 /** Identity of the ask behind a row: changes when a new approval or a new queue entry replaces the old one. */
@@ -65,7 +65,8 @@ function selectAsk(item: ReviewItem): RowFields["ask"] {
   const ask = (text: string, source: AskSource): RowFields["ask"] => ({ text: sanitizeAskText(text), source });
   // The server snippet is redacted; raw hook metadata is only a fallback for servers that predate it.
   if (item.askSnippet) return ask(item.askSnippet, item.metadata?.["pending_approval_id"] ? "command" : "snippet");
-  const command = meta["tool_input_command"] || meta["tool_input_file"];
+  // Raw metadata is unredacted, so it is trusted only for hook-backed approvals (the server snippet covers the rest).
+  const command = item.metadata?.["pending_approval_id"] ? meta["tool_input_command"] || meta["tool_input_file"] : "";
   if (command) return ask(command, "command");
   // Context is a detector pattern label for most reasons; it is still the only text left.
   if (item.context) return ask(item.context, "context");

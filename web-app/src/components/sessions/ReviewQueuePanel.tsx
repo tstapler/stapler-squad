@@ -692,6 +692,8 @@ export function ReviewQueuePanel({
   // The ask each skipped row had when Skip was pressed: acknowledging is by session, so a different ask
   // that arrived during the Undo window must be left in the queue, not swallowed.
   const skippedAsks = useRef(new Map<string, string>());
+  const liveItems = useRef(allItems);
+  liveItems.current = allItems;
   const skipUndo = useSkipUndo({
     commit: async (batch) => {
       const current = new Map(allItems.map((i) => [i.sessionId, askKey(i)]));
@@ -866,7 +868,7 @@ export function ReviewQueuePanel({
     return () => clearTimeout(t);
   }, [elsewhere]);
 
-  const roving = useRovingRows(useMemo(() => items.map((i) => i.sessionId), [items]), { enabled: density === "dense" });
+  const roving = useRovingRows(useMemo(() => items.map((i) => i.sessionId), [items]), { enabled: density === "dense", actedOnHere: (id) => skipUndo.hiddenIds.has(id) || locallyResolved.current.has(id) });
   // Keyboard navigation
   const { currentIndex, goToNext, goToPrevious } = useReviewQueueNavigation({
     items,
@@ -1143,7 +1145,7 @@ export function ReviewQueuePanel({
       await op().catch((err: unknown) => { locallyResolved.current.delete(sessionId); throw err; });
     }, () => {
       // A newer approval raised on this session meanwhile is a different ask; this decision must not acknowledge it away.
-      const now = allItems.find((i) => i.sessionId === sessionId)?.metadata?.["pending_approval_id"];
+      const now = liveItems.current.find((i) => i.sessionId === sessionId)?.metadata?.["pending_approval_id"];
       if (now && now !== approvalId) return;
       void acknowledgeSession(sessionId);
       onAcknowledged?.(sessionId);

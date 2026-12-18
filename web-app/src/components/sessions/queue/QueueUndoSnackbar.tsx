@@ -16,15 +16,14 @@ interface QueueUndoSnackbarProps {
 const isTyping = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest(".xterm"));
 
-/** Bottom snackbar for skip and resolved-elsewhere notices; `z` or Ctrl+Z undoes while it is up. */
+/** Bottom snackbar for skip and resolved-elsewhere notices; Ctrl/Cmd+Z undoes while it is up (no bare-letter shortcut: WCAG 2.1.4). */
 export function QueueUndoSnackbar({ notice, canUndo, onUndo, onDismiss }: QueueUndoSnackbarProps) {
   useEffect(() => {
     if (!canUndo) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e.target) || e.isComposing || e.keyCode === 229) return;
-      const plain = e.key === "z" && !e.ctrlKey && !e.metaKey && !e.altKey;
       const chord = e.key === "z" && (e.ctrlKey || e.metaKey) && !e.shiftKey;
-      if (!plain && !chord) return;
+      if (!chord) return;
       e.preventDefault();
       onUndo();
     };
@@ -40,7 +39,7 @@ export function QueueUndoSnackbar({ notice, canUndo, onUndo, onDismiss }: QueueU
     <div className={styles.snackbar} data-testid="queue-snackbar">
       <span aria-hidden="true">{skipNoticeText(notice)}</span>
       {canUndo ? (
-        <button type="button" className={styles.touchButton} onClick={onUndo} data-testid="queue-undo" aria-keyshortcuts="z">{/* analytics-exempt */}
+        <button type="button" className={styles.touchButton} onClick={onUndo} data-testid="queue-undo" aria-keyshortcuts="Control+Z Meta+Z">{/* analytics-exempt */}
           Undo
         </button>
       ) : (

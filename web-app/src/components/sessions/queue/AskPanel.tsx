@@ -37,6 +37,9 @@ export function AskPanel({ item, nowMs = Date.now(), actions, terminalSlot, fill
       ) : (
         <p className={styles.text} data-testid="ask-text">No details recorded. Open the terminal to see what the agent is doing.</p>
       )}
+      {c.truncated && (
+        <p className={styles.text} role="note" data-testid="ask-truncated">Cut off. Open the terminal to read the whole command before approving.</p>
+      )}
       {c.details.length > 0 && (
         <dl className={styles.details}>
           {c.details.map((d) => (
