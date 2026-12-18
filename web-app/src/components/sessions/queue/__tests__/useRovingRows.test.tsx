@@ -10,7 +10,7 @@ function Harness({ ids, enabled = true }: { ids: string[]; enabled?: boolean }) 
       <div role="list">
         {ids.map((id) => (
           <div role="listitem" key={id}>
-            <button data-testid={`row-${id}`} {...roving.getRowProps(id)}>{id}</button>
+            <button data-testid={`row-${id}`} {...roving.getRowProps(id)}><span data-testid={`child-${id}`}>{id}</span></button>
           </div>
         ))}
       </div>
@@ -53,6 +53,7 @@ describe("useRovingRows", () => {
     render(<Harness ids={["a", "b"]} />);
     act(() => row("a").focus());
     fireEvent.keyDown(screen.getByTestId("outside-input"), { key: "j" });
+    fireEvent.keyDown(screen.getByTestId("child-a"), { key: "j" });
     fireEvent.keyDown(row("a"), { key: "j", ctrlKey: true });
     fireEvent.keyDown(row("a"), { key: "j", keyCode: 229 });
     fireEvent.keyDown(row("a"), { key: "j", isComposing: true });
