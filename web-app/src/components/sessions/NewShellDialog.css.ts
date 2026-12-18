@@ -1,6 +1,6 @@
 // +feature: shell-tabs
 import { style } from "@vanilla-extract/css";
-import { vars } from "@/styles/theme.css";
+import { vars, zIndex } from "@/styles/theme.css";
 import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export const overlay = style({
@@ -9,7 +9,7 @@ export const overlay = style({
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  zIndex: 1000,
+  zIndex: zIndex.modal,
 });
 
 export const dialog = style({

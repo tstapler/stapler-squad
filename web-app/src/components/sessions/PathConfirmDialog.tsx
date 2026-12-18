@@ -81,6 +81,7 @@ export function PathConfirmDialog({
             }}
             onClick={onCancel}
           >
+            {/* analytics-exempt */}
             Cancel
           </button>
           <button
@@ -96,6 +97,7 @@ export function PathConfirmDialog({
             }}
             onClick={onConfirm}
           >
+            {/* analytics-exempt */}
             Create &amp; Open
           </button>
         </div>

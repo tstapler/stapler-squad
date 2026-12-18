@@ -20,7 +20,7 @@ export const pickerOverlay = style({
   alignItems: "center",
   justifyContent: "center",
   background: "rgba(0,0,0,0.55)",
-  zIndex: 20,
+  zIndex: zIndex.terminalBanner,
   cursor: "pointer",
   animation: `${fadeIn} 80ms ease`,
 });
@@ -30,7 +30,7 @@ export const pickerActionBar = style({
   bottom: 0,
   left: 0,
   right: 0,
-  zIndex: 25,
+  zIndex: zIndex.terminalPaneChrome,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",

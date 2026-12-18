@@ -248,4 +248,7 @@ export const zIndex = {
   terminalSelectionHandle: 1090,
   terminalMagnifier: 1091,
   tooltip: 1100,
+  // Radix Modal primitive (components/ui/Modal.css.ts): above the tooltip layer so it covers toasts.
+  radixModalOverlay: 1100,
+  radixModalContent: 1101,
 } as const;

@@ -1,5 +1,5 @@
 import { style, keyframes } from "@vanilla-extract/css";
-import { vars } from "@/styles/theme.css";
+import { vars, zIndex } from "@/styles/theme.css";
 
 const slideIn = keyframes({
   from: { transform: "translateX(100%)" },
@@ -17,7 +17,7 @@ export const drawer = style({
   background: vars.color.background,
   borderLeft: `1px solid ${vars.color.borderColor}`,
   boxShadow: "-4px 0 16px rgba(0,0,0,0.12)",
-  zIndex: 900,
+  zIndex: zIndex.slideOver,
   display: "flex",
   flexDirection: "column",
   animation: `${slideIn} 200ms ease-out`,
@@ -33,7 +33,7 @@ export const header = style({
   background: vars.color.cardBackground,
   position: "sticky",
   top: 0,
-  zIndex: 1,
+  zIndex: zIndex.tableHeader,
 });
 
 export const title = style({

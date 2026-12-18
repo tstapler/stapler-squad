@@ -1,11 +1,12 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme-contract.css";
 import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
+import { zIndex } from "@/styles/theme-contract.css";
 
 export const overlay = style({
   ...viewportOverlay,
   background: vars.color.overlayBackground,
-  zIndex: 50,
+  zIndex: zIndex.modal,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",

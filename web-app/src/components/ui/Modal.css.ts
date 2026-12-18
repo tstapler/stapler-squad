@@ -1,5 +1,5 @@
 import { style, keyframes } from "@vanilla-extract/css";
-import { vars } from "@/styles/theme.css";
+import { vars, zIndex } from "@/styles/theme.css";
 import { VV_HEIGHT, VV_TOP, viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 const fadeIn = keyframes({
@@ -16,7 +16,7 @@ export const overlay = style({
   ...viewportOverlay,
   background: vars.color.overlayBackground,
   animation: `${fadeIn} 0.15s ease`,
-  zIndex: 1100,
+  zIndex: zIndex.radixModalOverlay,
 });
 
 export const content = style({
@@ -33,7 +33,7 @@ export const content = style({
   maxHeight: visibleVh(85),
   overflowY: "auto",
   animation: `${slideUp} 0.15s ease`,
-  zIndex: 1101,
+  zIndex: zIndex.radixModalContent,
   // Safe area for mobile
   paddingBottom: `max(${vars.space["6"]}, env(safe-area-inset-bottom))`,
 });
