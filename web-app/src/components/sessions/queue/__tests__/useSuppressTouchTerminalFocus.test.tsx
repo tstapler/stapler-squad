@@ -49,14 +49,12 @@ describe("useSuppressTouchTerminalFocus", () => {
     expect(screen.getByLabelText("terminal")).toHaveFocus();
   });
 
-  it("does not blur the terminal when focus came from an element that cannot take it back", () => {
+  it("keeps the terminal when focus came from a control that cannot take it back", () => {
     render(<Harness />);
     const term = screen.getByLabelText("terminal");
-    const dead = screen.getByRole("button", { name: "dead" });
-    term.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: dead }));
-    expect(term).not.toHaveFocus(); // never focused; blur must not have thrown or stolen focus
-    term.focus();
-    expect(term).toHaveFocus();
+    const blur = jest.spyOn(term, "blur");
+    term.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: screen.getByRole("button", { name: "dead" }) }));
+    expect(blur).not.toHaveBeenCalled();
   });
 
   it("does nothing when disabled", () => {

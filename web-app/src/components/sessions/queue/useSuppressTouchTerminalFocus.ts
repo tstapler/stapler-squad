@@ -27,7 +27,8 @@ export function useSuppressTouchTerminalFocus(containerRef: RefObject<HTMLElemen
       // The row that opened the detail keeps focus, so ] [ ? and Escape still reach the queue.
       const back = e.relatedTarget;
       const canTakeFocus = back instanceof HTMLElement && back.isConnected && !back.hidden && !(back as HTMLButtonElement).disabled;
-      // Touch has no list focus to protect: always drop the keyboard. Elsewhere only blur if focus has somewhere to go.
+      // Blur unless focus came from a control that cannot take it back (hidden or disabled): then keep the terminal.
+      if (canTakeFocus) { t.blur(); back.focus(); } else if (!(back instanceof HTMLElement) || coarse()) t.blur();
       if (canTakeFocus) { t.blur(); back.focus(); } else if (coarse()) t.blur();
     };
     root.addEventListener("pointerdown", onPointer, true);
