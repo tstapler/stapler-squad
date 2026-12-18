@@ -1,0 +1,75 @@
+import { AttentionReason } from "@/gen/session/v1/types_pb";
+import type { ReviewItem } from "@/gen/session/v1/types_pb";
+import { getRiskLevelInfo } from "../SeverityBadge";
+
+export type RowKind = "approval" | "question" | "error" | "stuck" | "idle" | "done" | "commit" | "other";
+export type AskSource = "command" | "snippet" | "context" | "none";
+
+export interface RowFields {
+  sessionId: string;
+  title: string;
+  kind: RowKind;
+  kindLabel: string;
+  /** Present only for hook-backed approvals; unknown severity reads "Severity not recorded", never Low. */
+  severity: { label: string; abbr: string; variant: string } | null;
+  ask: { text: string; source: AskSource };
+  /** Seconds since the item entered the queue (`detectedAt`), not "Last Activity". */
+  waitingSeconds: number;
+  /** Compact waiting-since label: "<1m", "7m", "3h", "2d". */
+  ageLabel: string;
+  diff: { added: number; removed: number } | null;
+  hasApproval: boolean;
+}
+
+const KINDS: Partial<Record<AttentionReason, { kind: RowKind; label: string }>> = {
+  [AttentionReason.APPROVAL_PENDING]: { kind: "approval", label: "Approval" },
+  [AttentionReason.INPUT_REQUIRED]: { kind: "question", label: "Question" },
+  [AttentionReason.WAITING_FOR_USER]: { kind: "question", label: "Question" },
+  [AttentionReason.ERROR_STATE]: { kind: "error", label: "Error" },
+  [AttentionReason.STALE]: { kind: "stuck", label: "Stuck" },
+  [AttentionReason.IDLE]: { kind: "idle", label: "Idle" },
+  [AttentionReason.IDLE_TIMEOUT]: { kind: "idle", label: "Idle" },
+  [AttentionReason.TASK_COMPLETE]: { kind: "done", label: "Complete" },
+  [AttentionReason.UNCOMMITTED_CHANGES]: { kind: "commit", label: "Uncommitted" },
+};
+
+export function formatWaiting(seconds: number): string {
+  if (seconds < 60) return "<1m";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+function selectAsk(item: ReviewItem): RowFields["ask"] {
+  const meta = item.metadata ?? {};
+  const command = meta["tool_input_command"] || meta["tool_input_file"];
+  if (command) return { text: command, source: "command" };
+  if (item.askSnippet) return { text: item.askSnippet, source: "snippet" };
+  // Context is a detector pattern label for most reasons; it is still the only text left.
+  if (item.context) return { text: item.context, source: "context" };
+  return { text: "", source: "none" };
+}
+
+/** Pure per-reason field selection for a dense row; `nowMs` is injected so tests need no clock. */
+export function selectRowFields(item: ReviewItem, nowMs: number): RowFields {
+  const known = KINDS[item.reason] ?? { kind: "other" as const, label: "Needs attention" };
+  const hasApproval = !!item.metadata?.["pending_approval_id"];
+  const detectedMs = item.detectedAt ? Number(item.detectedAt.seconds) * 1000 : nowMs;
+  const waitingSeconds = Math.max(0, Math.floor((nowMs - detectedMs) / 1000));
+  const risk = hasApproval ? getRiskLevelInfo(item.metadata?.["risk_level"] ?? "") : null;
+  const added = item.diffStats?.added ?? 0;
+  const removed = item.diffStats?.removed ?? 0;
+  return {
+    sessionId: item.sessionId,
+    title: item.sessionName,
+    kind: known.kind,
+    kindLabel: known.label,
+    severity: risk && { label: risk.label, abbr: risk.abbr, variant: risk.variant },
+    ask: selectAsk(item),
+    waitingSeconds,
+    ageLabel: formatWaiting(waitingSeconds),
+    diff: added > 0 || removed > 0 ? { added, removed } : null,
+    hasApproval,
+  };
+}

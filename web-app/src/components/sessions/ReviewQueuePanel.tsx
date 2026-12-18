@@ -29,6 +29,8 @@ import { Priority, AttentionReason, WorkingState, SuggestionSource, SessionSchem
 import { deriveWorkingState } from "@/lib/utils/deriveWorkingState";
 import type { EscalationCategory } from "@/lib/sessions/escalationCategory";
 import { riskLevelRank } from "@/lib/sessions/riskLevel";
+import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
+import { ReviewQueueRow, QueueLiveRegion, useRovingRows } from "./queue";
 import { SeverityBadge, getRiskLevelInfo } from "./SeverityBadge";
 import {
   panel,
@@ -112,6 +114,7 @@ interface ReviewQueuePanelProps {
   onAcknowledged?: (sessionId: string) => void; // Notifies parent when a session is acknowledged (for auto-advance)
   autoAdvance?: boolean;
   onAutoAdvanceChange?: (value: boolean) => void;
+  density?: QueueDensityMode; // "dense" renders ReviewQueueRow (review_queue_dense_layout)
 }
 
 /**
@@ -356,6 +359,7 @@ export function ReviewQueuePanel({
   onAcknowledged,
   autoAdvance,
   onAutoAdvanceChange,
+  density = "legacy",
 }: ReviewQueuePanelProps) {
   // Epic 2.4: Create PR modal state — holds the sessionId whose modal is open (null = closed),
   // mirroring SessionActionsOverflow.tsx's isCreatePrOpen/createPrTriggerRef pattern (Epic 2.3)
@@ -796,6 +800,7 @@ export function ReviewQueuePanel({
     [acknowledgeSession, onAcknowledged]
   );
 
+  const roving = useRovingRows(useMemo(() => items.map((i) => i.sessionId), [items]), { enabled: density === "dense" });
   // Keyboard navigation
   const { currentIndex, goToNext, goToPrevious } = useReviewQueueNavigation({
     items,
@@ -1066,6 +1071,128 @@ export function ReviewQueuePanel({
 
   const hasActiveFilter = activeFilterCount > 0;
 
+  const renderItemActions = (queueItem: ReviewItem, isAutoResolved: boolean, autoResolvedRuleName?: string, approvalId?: string) => (
+      <div className={itemActions} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        {approvalId && (
+          <>
+            <Button
+              intent="primary"
+              size="lg"
+              disabled={isAutoResolved}
+              onClick={(e) => {
+                e.stopPropagation();
+                acknowledgeOnSuccess(approveRequest(approvalId), queueItem.sessionId);
+              }}
+              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Approve this tool-use request"}
+              aria-label="Approve"
+              data-testid={`approve-${queueItem.sessionId}`}
+            >
+              ✓ Approve
+            </Button>
+            <Button
+              intent="danger"
+              size="lg"
+              disabled={isAutoResolved}
+              onClick={(e) => {
+                e.stopPropagation();
+                acknowledgeOnSuccess(denyRequest(approvalId), queueItem.sessionId);
+              }}
+              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Deny this tool-use request"}
+              aria-label="Deny"
+              data-testid={`deny-${queueItem.sessionId}`}
+            >
+              ✗ Deny
+            </Button>
+            {queueItem.metadata?.["tool_input_command"] &&
+              isCreateRuleEligibleCategory(queueItem.metadata?.["escalation_reason_category"]) && (
+              <Button
+                intent="secondary"
+                size="md"
+                disabled={isAutoResolved}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRuleSaved(false);
+                  setActiveRuleItemId(queueItem.sessionId);
+                  void generateRule({
+                    source: SuggestionSource.COMMAND_SAMPLE,
+                    commandSample: queueItem.metadata["tool_input_command"] ?? "",
+                    toolNameFilter: queueItem.metadata?.["tool_name"] ?? "",
+                  });
+                }}
+                title="Generate an auto-approval rule from this command"
+                aria-label="Create Rule"
+                data-testid={`create-rule-${queueItem.sessionId}`}
+              >
+                ✦ Create Rule
+              </Button>
+            )}
+          </>
+        )}
+        {/* Skip button: only shown for non-approval items.
+            Approval items already have explicit ✓ Approve / ✗ Deny buttons above. */}
+        {!queueItem.metadata?.["pending_approval_id"] && (
+          <Button
+            intent="ghost"
+            size="md"
+            onClick={(e) => {
+              e.stopPropagation();
+              void skipSession(queueItem.sessionId);
+            }}
+            title="Acknowledge session (remove from queue)"
+            aria-label="Acknowledge session"
+            data-testid={`acknowledge-${queueItem.sessionId}`}
+          >
+            ⏭ Skip
+          </Button>
+        )}
+        {/* Epic 2.4: Create PR trigger — same 3-state machine as SessionActionsOverflow.tsx's
+            (ux.md Surface 1 & 2): State A (enabled, opens CreatePullRequestModal), State B
+            (disabled, no commits ahead), State C (existing PR — link, never reopens the modal). */}
+        {queueItem.reason === AttentionReason.TASK_COMPLETE && (() => {
+          const hasCommitsAhead = queueItem.hasCommitsAhead;
+          const itemPr = reviewItemPr(queueItem, liveSessionByItemId.get(queueItem.sessionId), multiPrUi);
+          const prNumber = itemPr ? (itemPr.number ?? parseGitHubRef(itemPr.url, enterpriseHosts)?.prNumber) : undefined;
+          return (
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              {queueItem.branchDivergedFromBase && (
+                <span className={divergedBadge}>
+                  ⚠ Diverged from main
+                </span>
+              )}
+              {itemPr ? (
+                <a
+                  href={itemPr.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => { e.stopPropagation(); track(reviewQueueEvent("review_queue_pr_link_opened")); }}
+                  aria-label={prNumber ? `PR #${prNumber}: ${queueItem.sessionName}` : `View PR: ${queueItem.sessionName}`}
+                  data-testid="github-pr-link"
+                >
+                  {prNumber ? `✅ View PR #${prNumber}` : "✅ View PR"}
+                </a>
+              ) : (
+                <Button
+                  intent="primary"
+                  size="md"
+                  disabled={!hasCommitsAhead}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    createPrTriggerRef.current = e.currentTarget;
+                    setIsCreatePrOpen(queueItem.sessionId);
+                  }}
+                  title={hasCommitsAhead ? "Create a pull request for this session" : "No commits ahead of main yet"}
+                  aria-label="Create PR"
+                  data-testid={`create-pr-trigger-${queueItem.sessionId}`}
+                >
+                  🔀 Create PR
+                </Button>
+              )}
+            </div>
+          );
+        })()}
+      </div>
+  );
+
   const renderQueueItem = (queueItem: ReviewItem, index: number) => {
     // Epic 2.3.2 / ux.md Surface 9: an item reconciled while visible is disabled
     // in place (dimmed, actions disabled, named banner) for its ~5s display
@@ -1074,6 +1201,16 @@ export function ReviewQueuePanel({
     const autoResolvedRuleName = autoResolvedRules[queueItem.sessionId];
     const isAutoResolved = !!autoResolvedRuleName;
     const approvalId = queueItem.metadata?.["pending_approval_id"];
+
+    if (density === "dense") {
+      return (
+        <ReviewQueueRow key={queueItem.sessionId} item={queueItem} current={index === currentIndex}
+          onOpen={() => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(queueItem.sessionId); }}
+          roving={roving.getRowProps(queueItem.sessionId)} autoResolvedRule={autoResolvedRuleName}
+          focusedIdRef={focusedSessionIdRef}
+          actions={renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId)} />
+      );
+    }
 
     return (
     <div
@@ -1210,125 +1347,7 @@ export function ReviewQueuePanel({
           )}
         </div>
       </div>
-      <div className={itemActions} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-        {approvalId && (
-          <>
-            <Button
-              intent="primary"
-              size="lg"
-              disabled={isAutoResolved}
-              onClick={(e) => {
-                e.stopPropagation();
-                acknowledgeOnSuccess(approveRequest(approvalId), queueItem.sessionId);
-              }}
-              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Approve this tool-use request"}
-              aria-label="Approve"
-              data-testid={`approve-${queueItem.sessionId}`}
-            >
-              ✓ Approve
-            </Button>
-            <Button
-              intent="danger"
-              size="lg"
-              disabled={isAutoResolved}
-              onClick={(e) => {
-                e.stopPropagation();
-                acknowledgeOnSuccess(denyRequest(approvalId), queueItem.sessionId);
-              }}
-              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Deny this tool-use request"}
-              aria-label="Deny"
-              data-testid={`deny-${queueItem.sessionId}`}
-            >
-              ✗ Deny
-            </Button>
-            {queueItem.metadata?.["tool_input_command"] &&
-              isCreateRuleEligibleCategory(queueItem.metadata?.["escalation_reason_category"]) && (
-              <Button
-                intent="secondary"
-                size="md"
-                disabled={isAutoResolved}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRuleSaved(false);
-                  setActiveRuleItemId(queueItem.sessionId);
-                  void generateRule({
-                    source: SuggestionSource.COMMAND_SAMPLE,
-                    commandSample: queueItem.metadata["tool_input_command"] ?? "",
-                    toolNameFilter: queueItem.metadata?.["tool_name"] ?? "",
-                  });
-                }}
-                title="Generate an auto-approval rule from this command"
-                aria-label="Create Rule"
-                data-testid={`create-rule-${queueItem.sessionId}`}
-              >
-                ✦ Create Rule
-              </Button>
-            )}
-          </>
-        )}
-        {/* Skip button: only shown for non-approval items.
-            Approval items already have explicit ✓ Approve / ✗ Deny buttons above. */}
-        {!queueItem.metadata?.["pending_approval_id"] && (
-          <Button
-            intent="ghost"
-            size="md"
-            onClick={(e) => {
-              e.stopPropagation();
-              void skipSession(queueItem.sessionId);
-            }}
-            title="Acknowledge session (remove from queue)"
-            aria-label="Acknowledge session"
-            data-testid={`acknowledge-${queueItem.sessionId}`}
-          >
-            ⏭ Skip
-          </Button>
-        )}
-        {/* Epic 2.4: Create PR trigger — same 3-state machine as SessionActionsOverflow.tsx's
-            (ux.md Surface 1 & 2): State A (enabled, opens CreatePullRequestModal), State B
-            (disabled, no commits ahead), State C (existing PR — link, never reopens the modal). */}
-        {queueItem.reason === AttentionReason.TASK_COMPLETE && (() => {
-          const hasCommitsAhead = queueItem.hasCommitsAhead;
-          const itemPr = reviewItemPr(queueItem, liveSessionByItemId.get(queueItem.sessionId), multiPrUi);
-          const prNumber = itemPr ? (itemPr.number ?? parseGitHubRef(itemPr.url, enterpriseHosts)?.prNumber) : undefined;
-          return (
-            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-              {queueItem.branchDivergedFromBase && (
-                <span className={divergedBadge}>
-                  ⚠ Diverged from main
-                </span>
-              )}
-              {itemPr ? (
-                <a
-                  href={itemPr.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => { e.stopPropagation(); track(reviewQueueEvent("review_queue_pr_link_opened")); }}
-                  aria-label={prNumber ? `PR #${prNumber}: ${queueItem.sessionName}` : `View PR: ${queueItem.sessionName}`}
-                  data-testid="github-pr-link"
-                >
-                  {prNumber ? `✅ View PR #${prNumber}` : "✅ View PR"}
-                </a>
-              ) : (
-                <Button
-                  intent="primary"
-                  size="md"
-                  disabled={!hasCommitsAhead}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    createPrTriggerRef.current = e.currentTarget;
-                    setIsCreatePrOpen(queueItem.sessionId);
-                  }}
-                  title={hasCommitsAhead ? "Create a pull request for this session" : "No commits ahead of main yet"}
-                  aria-label="Create PR"
-                  data-testid={`create-pr-trigger-${queueItem.sessionId}`}
-                >
-                  🔀 Create PR
-                </Button>
-              )}
-            </div>
-          );
-        })()}
-      </div>
+      {renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId)}
     </div>
     );
   };
@@ -1338,6 +1357,9 @@ export function ReviewQueuePanel({
   // Always resolves the render index via `indexById` (position within the flat, whole-queue
   // `items` array) rather than a tier-local loop index, so keyboard-nav "current item"
   // highlighting stays correct regardless of which tier an item landed in.
+  const denseList = (rows: React.ReactNode) =>
+    density === "dense" ? <div role="list" aria-label="Review queue items">{rows}</div> : <>{rows}</>;
+
   const renderTierItems = (
     tierItems: ReviewItem[],
     grouped: ReturnType<typeof groupTierItems>
@@ -1349,17 +1371,17 @@ export function ReviewQueuePanel({
             <h4 className={groupHeading}>
               {group.displayName} ({group.items.length})
             </h4>
-            {group.items.map((queueItem) =>
+            {denseList(group.items.map((queueItem) =>
               renderQueueItem(queueItem, indexById.get(queueItem.sessionId) ?? -1)
-            )}
+            ))}
           </div>
         ))}
       </>
     ) : (
       <>
-        {tierItems.map((queueItem) =>
+        {denseList(tierItems.map((queueItem) =>
           renderQueueItem(queueItem, indexById.get(queueItem.sessionId) ?? -1)
-        )}
+        ))}
       </>
     );
 
@@ -1396,6 +1418,7 @@ export function ReviewQueuePanel({
       <div aria-live="polite" aria-atomic="true" className={visuallyHidden}>
         {liveAnnouncement}
       </div>
+      {density === "dense" && <QueueLiveRegion message={roving.announcement} />}
       <div className={header}>
         <div className={titleRow}>
           <h2 className={title} ref={panelHeadingRef} tabIndex={-1}>

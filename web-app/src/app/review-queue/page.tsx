@@ -23,6 +23,9 @@ import { KeyboardHints } from "@/components/ui/KeyboardHint";
 import * as styles from "./page.css";
 import { useTrayClearanceRef } from "@/lib/hooks/useTrayClearance";
 import { useSelectTiming } from "@/lib/hooks/useSelectTiming";
+import { useReviewQueueFlags } from "@/lib/features/reviewQueueFlags";
+import { QueueModeFrame } from "@/components/sessions/queue/QueueModeFrame";
+import { QueueDenseChrome } from "@/components/sessions/queue/QueueDenseChrome";
 
 // Stable reference — useWatchBacklogItems only reruns its connection effects when the
 // joined filter key changes, but a fresh array literal every render is still bad hygiene.
@@ -49,6 +52,7 @@ function ReviewQueueContent() {
   const router = useRouter();
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
   const stampSelection = useSelectTiming();
+  const { density } = useReviewQueueFlags();
   const [selectedTab, setSelectedTab] = useState<SessionDetailTab>("terminal");
   const [isSessionFullscreen, setIsSessionFullscreen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -314,9 +318,10 @@ function ReviewQueueContent() {
   const selectedSessionBacklogEntry = selectedSession ? backlogSessionIndex.get(selectedSession.id) : undefined;
 
   return (
+    <QueueModeFrame density={density}>
     <div className={styles.page}>
       <div ref={trayClearanceRef} id="main-content" className={styles.main}>
-        {ownerActionRequests.length > 0 && (
+        {density !== "dense" && ownerActionRequests.length > 0 && (
           <section className={styles.inlineSection} aria-label="Pending questions" data-testid="owner-action-section">
             <h3 className={styles.inlineSectionTitle}>
               Pending Questions
@@ -338,7 +343,7 @@ function ReviewQueueContent() {
           </section>
         )}
 
-        {planReviewItems.length > 0 && (
+        {density !== "dense" && planReviewItems.length > 0 && (
           <section className={styles.inlineSection} aria-label="Plan reviews" data-testid="plan-review-section">
             <h3 className={styles.inlineSectionTitle}>
               Plan Reviews
@@ -360,7 +365,7 @@ function ReviewQueueContent() {
           </section>
         )}
 
-        {workingSessions.length > 0 && (
+        {density !== "dense" && workingSessions.length > 0 && (
           <section className={styles.inlineSection} aria-label="Currently working sessions" data-testid="working-sessions-section">
             <h3 className={styles.inlineSectionTitle}>
               Currently Working
@@ -384,7 +389,13 @@ function ReviewQueueContent() {
           </section>
         )}
 
+        {density === "dense" && (
+          <QueueDenseChrome ownerActionRequests={ownerActionRequests} planReviewItems={planReviewItems} workingSessions={workingSessions}
+            onOpenBacklogItem={(id) => router.push(`/backlog?item=${id}`)} onOpenSession={handleSessionClick} />
+        )}
+
         <ReviewQueuePanel
+          density={density}
           onSessionClick={handleSessionClick}
           onItemsChange={handleItemsChange}
           onAcknowledged={handleAcknowledged}
@@ -473,6 +484,7 @@ function ReviewQueueContent() {
         ?
       </button>
     </div>
+    </QueueModeFrame>
   );
 }
 
