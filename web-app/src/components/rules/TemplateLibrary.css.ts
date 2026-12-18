@@ -1,11 +1,12 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme-contract.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
+import { zIndex } from "@/styles/theme-contract.css";
 
 export const overlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
-  zIndex: 50,
+  zIndex: zIndex.modal,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -19,7 +20,7 @@ export const dialog = style({
   padding: vars.space["6"],
   width: "100%",
   maxWidth: "760px",
-  maxHeight: "80vh",
+  maxHeight: visibleVh(80),
   overflowY: "auto",
   boxShadow: vars.shadow.lg,
 });

@@ -2,6 +2,7 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme-contract.css";
 import { zIndex } from "@/styles/theme-contract.css";
+import { VV_HEIGHT, VV_TOP, viewportOverlay } from "@/styles/viewportOverlay";
 
 const slideIn = keyframes({
   from: { transform: "translateX(100%)" },
@@ -9,17 +10,16 @@ const slideIn = keyframes({
 });
 
 export const overlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: "rgba(0,0,0,0.4)",
   zIndex: zIndex.slideOver - 1,
 });
 
 export const drawer = style({
   position: "fixed",
-  top: 0,
+  top: VV_TOP,
   right: 0,
-  height: "100vh",
+  height: VV_HEIGHT,
   width: "min(480px, 90vw)",
   overflowY: "auto",
   background: vars.color.modalBackground,

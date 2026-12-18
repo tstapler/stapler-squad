@@ -1,6 +1,7 @@
 import { style, keyframes, globalStyle } from "@vanilla-extract/css";
 import { vars, breakpoints, zIndex } from "../../styles/theme-contract.css";
 import { MIN_TOUCH_TARGET } from "@/lib/unfinished/prTouchTokens";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 const focusRing = { outline: `2px solid ${vars.color.inputFocusBorder}`, outlineOffset: "2px" } as const;
 const mobileOnly = `screen and (max-width: ${parseInt(breakpoints.md, 10) - 1}px)`;
@@ -58,8 +59,7 @@ export const filterBar = style({ display: "flex", flexWrap: "wrap", gap: vars.sp
 export const filterField = style({ display: "flex", flexDirection: "column", gap: vars.space["1"], fontSize: vars.fontSize.xs, color: vars.color.textSecondary });
 
 export const sheetBackdrop = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   display: "flex",
   alignItems: "flex-end",
@@ -68,7 +68,7 @@ export const sheetBackdrop = style({
 export const sheet = style({
   width: "100%",
   boxSizing: "border-box",
-  maxHeight: "80vh",
+  maxHeight: visibleVh(80),
   overflowY: "auto",
   display: "flex",
   flexDirection: "column",

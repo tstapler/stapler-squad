@@ -1,5 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export const container = style({
   padding: "20px",
@@ -128,11 +129,7 @@ export const keyboardHints = style({
 });
 
 export const modalOverlay = style({
-  position: "fixed",
-  top: 0,
-  left: 0,
-  right: 0,
-  bottom: 0,
+  ...viewportOverlay,
   background: "rgba(0, 0, 0, 0.6)",
   display: "flex",
   alignItems: "center",

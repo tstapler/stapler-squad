@@ -60,6 +60,10 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         // A fixed full-screen layer is laid out in the layout viewport, so it needs the visual viewport's offset
         // to start where the user can see it (Android resizes only the visual viewport for the soft keyboard).
         document.documentElement.style.setProperty('--viewport-offset-top', `${vv.offsetTop}px`);
+        // Overlay frame (styles/viewportOverlay.ts): the visible area, but the whole layout viewport while pinch-zoomed,
+        // where the visual viewport is a magnified window a fixed layer must not shrink to.
+        document.documentElement.style.setProperty('--vv-top', `${zoomed ? 0 : vv.offsetTop}px`);
+        document.documentElement.style.setProperty('--vv-height', `${zoomed ? window.innerHeight : vv.height}px`);
         // The bottom nav sits under an open soft keyboard, so its reserved height is dead space for anything docked above it.
         if (kb > 100) {
           document.documentElement.style.setProperty('--nav-clearance', '0px');
@@ -86,6 +90,8 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       cancelAnimationFrame(frame);
       document.documentElement.style.removeProperty('--nav-clearance');
       document.documentElement.style.removeProperty('--viewport-offset-top');
+      document.documentElement.style.removeProperty('--vv-top');
+      document.documentElement.style.removeProperty('--vv-height');
       delete document.documentElement.dataset.vkb;
     };
   }, []);

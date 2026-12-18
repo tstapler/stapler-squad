@@ -1,12 +1,9 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 export const modalOverlay = style({
-  position: "fixed",
-  top: 0,
-  left: 0,
-  right: 0,
-  bottom: 0,
+  ...viewportOverlay,
   background: "rgba(0, 0, 0, 0.6)",
   display: "flex",
   alignItems: "center",
@@ -21,14 +18,14 @@ export const modal = style({
   borderRadius: "12px",
   width: "100%",
   maxWidth: "900px",
-  maxHeight: "85vh",
+  maxHeight: visibleVh(85),
   display: "flex",
   flexDirection: "column",
   boxShadow: "0 20px 60px rgba(0, 0, 0, 0.3)",
 
   "@media": {
     "(max-width: 768px)": {
-      maxHeight: "90vh",
+      maxHeight: visibleVh(90),
     },
   },
 });

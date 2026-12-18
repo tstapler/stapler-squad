@@ -1,5 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 // Chrome budget (R1): the strip is one reserved 52 px element; chips and buttons are >= 44 px with >= 8 px gaps.
 export const strip = style({
@@ -77,8 +78,7 @@ export const statusSlot = style({
 });
 
 export const sheetBackdrop = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   // A full-page dialog: above the fixed BottomNav so the sheet's last controls are not covered by it.
   zIndex: zIndex.dialog,
   display: "flex",

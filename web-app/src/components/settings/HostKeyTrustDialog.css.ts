@@ -1,9 +1,9 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 export const overlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   backgroundColor: vars.color.overlayBackground,
   display: "flex",
   alignItems: "center",
@@ -29,7 +29,9 @@ export const dialog = style({
       position: "fixed",
       left: 0,
       right: 0,
-      bottom: 0,
+      bottom: "var(--keyboard-height, 0px)",
+      maxHeight: visibleVh(90),
+      overflowY: "auto",
       maxWidth: "100%",
       width: "100%",
       borderBottomLeftRadius: 0,

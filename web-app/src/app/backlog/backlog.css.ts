@@ -1,6 +1,7 @@
 import { keyframes, style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { detailPaneBase } from "@/styles/pane/detailPaneShell.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 export const pageWrapper = style({
   display: "flex",
@@ -317,8 +318,7 @@ export const groupHeaderCell = style({
 
 // Modal overlay for item form
 export const modalOverlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   zIndex: "1000",
   display: "flex",
@@ -334,7 +334,7 @@ export const modalBox = style({
   padding: vars.space["6"],
   width: "100%",
   maxWidth: "720px",
-  maxHeight: "90vh",
+  maxHeight: visibleVh(90),
   overflowY: "auto",
   boxShadow: vars.shadow.lg,
 });

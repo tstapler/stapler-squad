@@ -1,5 +1,6 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 const slideUp = keyframes({ from: { transform: "translateY(100%)" }, to: { transform: "translateY(0)" } });
 
@@ -54,8 +55,7 @@ export const mobileAddPaneButton = style({
 });
 
 export const sheetBackdrop = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   zIndex: zIndex.dialog,
   background: "rgba(0,0,0,0.45)",
   display: "flex",

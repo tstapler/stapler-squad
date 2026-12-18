@@ -1,6 +1,7 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { zIndex } from "@/styles/theme-contract.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 // ── Animated modal chrome ───────────────────────────────────────────────────
 // Fade/slide-up overlay + panel used by the session dialogs (ConfirmKillDialog,
@@ -18,11 +19,7 @@ const slideUp = keyframes({
 });
 
 export const animatedOverlay = style({
-  position: "fixed",
-  top: 0,
-  left: 0,
-  right: 0,
-  bottom: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   display: "flex",
   alignItems: "center",
@@ -37,7 +34,7 @@ export const animatedModal = style({
   padding: 0,
   maxWidth: "520px",
   width: "90%",
-  maxHeight: "80vh",
+  maxHeight: visibleVh(80),
   display: "flex",
   flexDirection: "column",
   boxShadow: "0 20px 60px rgba(0, 0, 0, 0.3)",
@@ -68,8 +65,7 @@ export const animatedSubtitleBase = style({
 // settings confirm dialogs (BackwardSyncConfirmDialog, PiDisableWarningDialog).
 
 export const confirmOverlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   backgroundColor: vars.color.overlayBackground,
   display: "flex",
   alignItems: "center",

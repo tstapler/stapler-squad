@@ -37,6 +37,7 @@ import {
   renameInput,
   errorMessage,
 } from "./SessionActionsOverflow.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export interface SessionActionsOverflowHandle {
   /** Open the overflow menu anchored at the given viewport coordinates. */
@@ -1206,7 +1207,7 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
           aria-modal="true"
           aria-label="Change program"
           style={{
-            position: "fixed", inset: 0, zIndex: 9999,
+            ...viewportOverlay, zIndex: 9999,
             display: "flex", alignItems: "center", justifyContent: "center",
             background: "rgba(0,0,0,0.5)",
           }}
