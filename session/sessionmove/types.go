@@ -45,6 +45,10 @@ type Error struct {
 	Status int    `json:"-"`
 	Code   string `json:"code"`
 	Msg    string `json:"message,omitempty"`
+	// Signed is set by the client when the peer's response signature verified. An unsigned
+	// rejection (a proxy, a WAF, a pre-handler refusal) can echo attacker-chosen text, so nothing
+	// that ends a retry may rest on one.
+	Signed bool `json:"-"`
 }
 
 func (e *Error) Error() string {
@@ -92,6 +96,16 @@ type PrepareRequest struct {
 	// Transports lists the code transports the source may use, in preference order. Empty means
 	// origin only, which is also what an older source sends.
 	Transports []string `json:"transports,omitempty"`
+	// Supersedes lists earlier moves of this session that the source holds terminal and the
+	// target may abandon. It rides inside the signed request body.
+	Supersedes []Supersede `json:"supersedes,omitempty"`
+}
+
+// Supersede names an earlier move a Prepare replaces and the epoch that move fenced at; the
+// target honors it only when both match its own record exactly.
+type Supersede struct {
+	MoveID movespec.MoveID `json:"move_id"`
+	Epoch  movespec.Epoch  `json:"epoch"`
 }
 
 // PrepareResponse carries the target's checks; ExpectedEpoch is what it recorded.

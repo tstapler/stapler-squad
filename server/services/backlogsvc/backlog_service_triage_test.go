@@ -2372,7 +2372,7 @@ func TestAutoRespawnReview_NoActiveSession_ResolvesAnyOpenRespawnBlockedActiveRo
 // resolveCodebaseWorkDir to refuse rather than silently fall back to repoPath (the
 // shared main checkout). So "respawns" here means the tombstone unblocks
 // AutoRespawnReview from skipping via hasActiveWorkSession and it actually drives
-// a re-review attempt through to a recorded verdict — not that the headless pool
+// a re-review attempt that is refused loudly (no verdict) — not that the headless pool
 // gets a real evidence-backed call, which BUG-045 correctly refuses to spend here.
 func TestAutoRespawnReview_DeadWorkSession_TombstonedThenRespawns(t *testing.T) {
 	t.Parallel()
@@ -2403,17 +2403,12 @@ func TestAutoRespawnReview_DeadWorkSession_TombstonedThenRespawns(t *testing.T) 
 	require.NoError(t, err)
 
 	respawnErr := svc.AutoRespawnReview(context.Background(), item.ID)
-	require.NoError(t, respawnErr, "respawn must proceed (not error/hang) once the dead work session is cleared")
+	requireReviewSpawnRefused(t, storage, item.ID, respawnErr, backlog.ReviewEndReasonCodebaseDirMissing)
 	assert.Equal(t, 0, pool.callCount(), "must not spend a headless call against repoPath when the dead session has no resolvable worktree (BUG-045)")
 
 	deadFetched, err := storage.GetItemSession(context.Background(), deadIS.ID)
 	require.NoError(t, err)
 	assert.NotNil(t, deadFetched.EndedAt, "the dead work session must be tombstoned")
-
-	outcome, err := storage.GetMostRecentReviewVerdictForItem(context.Background(), item.ID)
-	require.NoError(t, err)
-	assert.Equal(t, domain.ReviewVerdictUnverifiable, outcome,
-		"must record an explicit UNVERIFIABLE verdict rather than silently reviewing the shared checkout")
 }
 
 // TestAutoRespawnReview_NoActiveSession_TriggersReReview verifies the success
@@ -4877,16 +4872,9 @@ func TestTriggerReReview_should_BlockInsteadOfFalseFail_When_WorktreeGoneAndDiff
 		},
 	}))
 
-	resp, err := svc.TriggerReReview(t.Context(), connect.NewRequest(&sessionv1.TriggerReReviewRequest{ItemId: itemID}))
-	require.NoError(t, err)
-	require.NotNil(t, resp.Msg.ItemSession)
-
+	_, err = svc.TriggerReReview(t.Context(), connect.NewRequest(&sessionv1.TriggerReReviewRequest{ItemId: itemID}))
+	requireReviewSpawnRefused(t, storage, itemID, err, backlog.ReviewEndReasonCodebaseDirMissing)
 	assert.Equal(t, 0, pool.callCount(), "must block before ever calling the headless pool")
-
-	outcome, err := storage.GetMostRecentReviewVerdictForItem(t.Context(), itemID)
-	require.NoError(t, err)
-	assert.Equal(t, domain.ReviewVerdictUnverifiable, outcome,
-		"must not record a false FAIL when the codebase-read directory does not exist")
 
 	select {
 	case ev := <-ch:
@@ -5036,16 +5024,9 @@ func TestTriggerReReview_should_BlockInsteadOfReviewingSharedCheckout_When_Workt
 	// having been reaped by the time this review runs, exactly as confirmed live on
 	// item 693c2700.
 
-	resp, err := svc.TriggerReReview(t.Context(), connect.NewRequest(&sessionv1.TriggerReReviewRequest{ItemId: itemID}))
-	require.NoError(t, err)
-	require.NotNil(t, resp.Msg.ItemSession)
-
+	_, err = svc.TriggerReReview(t.Context(), connect.NewRequest(&sessionv1.TriggerReReviewRequest{ItemId: itemID}))
+	requireReviewSpawnRefused(t, storage, itemID, err, backlog.ReviewEndReasonCodebaseDirMissing)
 	assert.Equal(t, 0, pool.callCount(), "must block before ever calling the headless pool against the shared checkout")
-
-	outcome, err := storage.GetMostRecentReviewVerdictForItem(t.Context(), itemID)
-	require.NoError(t, err)
-	assert.Equal(t, domain.ReviewVerdictUnverifiable, outcome,
-		"must not silently review the shared main checkout's arbitrary contents and record a verdict on this item")
 
 	select {
 	case ev := <-ch:

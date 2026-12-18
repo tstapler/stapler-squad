@@ -179,7 +179,10 @@ export async function mockPrRpc(page: Page, method: string, response: Record<str
 /** Console errors/page errors collected for the "no console errors" assertions. */
 export function collectConsoleErrors(page: Page): string[] {
   const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  // WebKit raises the spec-benign RO notification as an uncaught error; the console filter below already ignores it.
+  page.on("pageerror", (e) => {
+    if (!/ResizeObserver loop/i.test(e.message)) errors.push(`pageerror: ${e.message}`);
+  });
   page.on("console", (m) => {
     if (m.type() === "error" && !/favicon|Failed to load resource|SIZING MISMATCH|Failed to fetch|ResizeObserver loop/i.test(m.text())) errors.push(`console: ${m.text()}`);
   });

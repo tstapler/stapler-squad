@@ -37,6 +37,10 @@ type MovePackResult struct {
 	// Haves is how many advertised tips the source also has, i.e. the delta bases it used.
 	// Zero means the pack carries the tip's full history.
 	Haves int
+	// Negotiated is true when the pack came from the upload-pack exchange rather than BuildMovePack.
+	Negotiated bool
+	// FallbackReason is why a negotiated build fell back to BuildMovePack; empty otherwise.
+	FallbackReason string
 }
 
 // ListMoveHaves returns up to max commits at the tips of the branches and remote-tracking

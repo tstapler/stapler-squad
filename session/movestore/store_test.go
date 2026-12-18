@@ -424,3 +424,46 @@ func TestHasInFlightMove_should_BeTrueOnlyWhileASessionMoveIsNonTerminal(t *test
 	require.NoError(t, err)
 	assert.False(t, got, "a terminal move no longer holds the session")
 }
+
+func TestExtendDeadline_should_MoveTheDeadlineOfALiveMoveOnly(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	require.NoError(t, s.CreateMove(ctx, sourceMove(testMove, testUUID, movespec.PhasePreparing)))
+	later := t0.Add(time.Hour)
+
+	require.NoError(t, s.ExtendDeadline(ctx, testMove, later))
+	rec, err := s.GetMove(ctx, testMove)
+	require.NoError(t, err)
+	require.NotNil(t, rec.DeadlineAt)
+	assert.True(t, rec.DeadlineAt.Equal(later))
+
+	_, err = s.AdvanceMove(ctx, testMove, string(movespec.PhasePreparing), string(movespec.PhaseAborted))
+	require.NoError(t, err)
+	require.NoError(t, s.ExtendDeadline(ctx, testMove, later.Add(time.Hour)), "a late renewal of an ended move is not an error")
+	rec, err = s.GetMove(ctx, testMove)
+	require.NoError(t, err)
+	assert.True(t, rec.DeadlineAt.Equal(later), "an ended move keeps its deadline")
+}
+
+func TestAdvanceMoveIfLapsed_should_RequireAPassedDeadline(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t, &recordingArchive{})
+	ctx := context.Background()
+	rec := sourceMove(testMove, testUUID, movespec.PhasePreparing)
+	deadline := t0.Add(time.Hour)
+	rec.DeadlineAt = &deadline
+	require.NoError(t, s.CreateMove(ctx, rec))
+	from, to := string(movespec.PhasePreparing), string(movespec.PhaseAborted)
+
+	_, err := s.AdvanceMoveIfLapsed(ctx, testMove, from, to, deadline.Add(-time.Second))
+	require.ErrorIs(t, err, movespec.ErrStalePhase, "an unlapsed deadline refuses")
+
+	_, err = s.AdvanceMoveIfLapsed(ctx, testMove, string(movespec.PhaseQuiescing), to, deadline.Add(time.Second))
+	require.ErrorIs(t, err, movespec.ErrStalePhase, "another phase refuses")
+
+	got, err := s.AdvanceMoveIfLapsed(ctx, testMove, from, to, deadline.Add(time.Second))
+	require.NoError(t, err)
+	assert.Equal(t, to, got.Phase)
+	assert.True(t, got.Terminal)
+}

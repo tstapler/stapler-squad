@@ -23,6 +23,8 @@ type Store interface {
 	AdvanceMove(ctx context.Context, id movespec.MoveID, from, to string) (movespec.MoveRecord, error)
 	RecordMoveError(ctx context.Context, id movespec.MoveID, class, step, message string) error
 	RecordMoveFallback(ctx context.Context, id movespec.MoveID, reason movespec.FallbackReason) error
+	AdvanceMoveIfLapsed(ctx context.Context, id movespec.MoveID, from, to string, now time.Time) (movespec.MoveRecord, error)
+	ExtendDeadline(ctx context.Context, id movespec.MoveID, deadline time.Time) error
 	ListNonTerminalMoves(ctx context.Context) ([]movespec.MoveRecord, error)
 	ListTerminalMoves(ctx context.Context, role movespec.MoveRole, since time.Time) ([]movespec.MoveRecord, error)
 	GetOwnership(ctx context.Context, sessionUUID string) (movespec.OwnershipRecord, error)
