@@ -115,6 +115,8 @@ export interface SelectToReadyRecorder {
   mount(sessionId: string, warm: WarmClass): MountMarks;
   /** Where beacons go; set by useSelectTiming. Without a sink, samples are dropped. */
   setSink(sink: Sink | null): void;
+  /** Called with the session id each time a selection's first paint completes, whatever the beacon sink or tab visibility. */
+  onReady(listener: (sessionId: string) => void): () => void;
 }
 
 export function createSelectToReadyRecorder(opts: SelectToReadyOptions = {}): SelectToReadyRecorder {
@@ -124,6 +126,7 @@ export function createSelectToReadyRecorder(opts: SelectToReadyOptions = {}): Se
   const listener = opts.listener ?? defaultListener;
   const log = opts.log ?? ((line: string) => console.debug(line));
   let sink: Sink | null = null;
+  const readyListeners = new Set<(sessionId: string) => void>();
   let pending: { token: object; sessionId: string; origin: SelectionOrigin; selected: Selected; marks?: MountMarks } | null = null;
 
   const emit = (stage: TermLatencyStage, ms: number) => {
@@ -136,7 +139,9 @@ export function createSelectToReadyRecorder(opts: SelectToReadyOptions = {}): Se
     raf,
     isCurrent: (token) => pending?.token === token,
     flush(token, origin, warm, m) {
+      const readyId = pending?.sessionId;
       pending = null;
+      if (readyId !== undefined) readyListeners.forEach((l) => l(readyId));
       if (!isVisible()) return;
       const total = m.paintedAt - m.selectedAt;
       if (total > MAX_SAMPLE_MS) return;
@@ -155,6 +160,10 @@ export function createSelectToReadyRecorder(opts: SelectToReadyOptions = {}): Se
   return {
     setSink(s) {
       sink = s;
+    },
+    onReady(listener) {
+      readyListeners.add(listener);
+      return () => { readyListeners.delete(listener); };
     },
     begin(sessionId, origin) {
       if (pending?.sessionId === sessionId) return;

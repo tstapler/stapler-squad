@@ -2,6 +2,7 @@
 // and it asserts nothing about latency: it records what the browser measured.
 //
 //   bun scripts/review-queue-latency-check.ts run     --label A1 [--flags terminal_ws_pool=on,ghostty_renderer=on]
+//   RQ_DWELL_MS=2500 RQ_WALKS=3 bun scripts/review-queue-latency-check.ts walk --label W1 [--flags ...]   (first-select slice)
 //   bun scripts/review-queue-latency-check.ts compare <summary-a.json> <summary-b.json>
 //   bun scripts/review-queue-latency-check.ts cleanup
 //
@@ -31,7 +32,7 @@ const VIEWPORTS = {
 } as const;
 type ViewportName = keyof typeof VIEWPORTS;
 type WarmClass = "cold" | "snapshot_then_live" | "warm_hit";
-type Cell = WarmClass | "cold_hubwarm";
+type Cell = WarmClass | "cold_hubwarm" | "walk_click" | "walk_step";
 
 interface Opts {
   base: string;
@@ -316,12 +317,10 @@ async function measureChrome(page: any, vp: ViewportName): Promise<unknown> {
   }, vp);
 }
 
-async function runViewport(o: Opts, vp: ViewportName, seededSessions: Seeded[], browser: any, rawOut: Sample[], notes: any): Promise<void> {
+/** A fresh browser context sized for `vp`, with onboarding dismissed and the approval toasts hidden. */
+async function newQueueContext(browser: any, vp: ViewportName): Promise<any> {
   const cfg = VIEWPORTS[vp];
-  // The queue keys rows and the ?session= param by session title (ReviewItem.sessionId), not by the UUID.
-  const seeded = seededSessions.map((s) => ({ id: s.title, title: s.title }));
-  const ctxOpts = { viewport: { width: cfg.width, height: cfg.height }, isMobile: cfg.mobile, hasTouch: cfg.mobile, deviceScaleFactor: cfg.mobile ? 2 : 1 };
-  const ctx = await browser.newContext(ctxOpts);
+  const ctx = await browser.newContext({ viewport: { width: cfg.width, height: cfg.height }, isMobile: cfg.mobile, hasTouch: cfg.mobile, deviceScaleFactor: cfg.mobile ? 2 : 1 });
   await ctx.addInitScript(() => { localStorage.setItem("stapler-squad:onboarded", "true"); localStorage.setItem("stapler-squad:backlog-onboarded", "true");
     // The seeded approvals raise toasts that cover the modal's close button; hide the stack so clicks stay deterministic.
     document.addEventListener("DOMContentLoaded", () => {
@@ -330,11 +329,11 @@ async function runViewport(o: Opts, vp: ViewportName, seededSessions: Seeded[], 
       document.head.appendChild(st);
     });
   });
-  const page = await ctx.newPage();
-  // A second page makes headless Chrome throttle the first page's requestAnimationFrame (two frames then cost ~2 s), so the
-  // helper that holds a second hub subscriber (hub-warm cell) is created only for phase 2 and closed again.
-  let helper: any = null;
+  return ctx;
+}
 
+/** Collects the `[select_to_ready]` / `[terminal_create]` console lines, cm.term_latency beacons and WS paths of a page. */
+function watchPage(page: any) {
   const consoleLines: { t: number; text: string }[] = [];
   const createMarks: { t: number; renderer: string; buildMs: number; loadMs?: number }[] = [];
   const beacons: BeaconEvt[] = [];
@@ -353,6 +352,39 @@ async function runViewport(o: Opts, vp: ViewportName, seededSessions: Seeded[], 
       for (const e of body.events ?? []) if (e.name === "cm.term_latency" && e.labels?.stage) beacons.push({ stage: e.labels.stage, ms: e.duration_ms, t: Date.now() });
     } catch { /* partial body: ignore */ }
   });
+  return { consoleLines, createMarks, beacons, wsUrls };
+}
+
+/** Join beacon groups to console samples by order: a select_ready_* event starts a group; a cold one carries 4 splits. */
+function joinBeacons(beacons: BeaconEvt[], mine: Sample[]): number {
+  const sel = beacons.filter((b) => (SELECT_STAGES as readonly string[]).includes(b.stage) || (SPLIT_STAGES as readonly string[]).includes(b.stage));
+  const groups: { total: BeaconEvt; stages: Record<string, number> }[] = [];
+  for (let k = 0; k < sel.length; k++) {
+    if (!(SELECT_STAGES as readonly string[]).includes(sel[k].stage)) continue;
+    const g = { total: sel[k], stages: {} as Record<string, number> };
+    for (let j = k + 1; j < sel.length && (SPLIT_STAGES as readonly string[]).includes(sel[j].stage); j++) g.stages[sel[j].stage] = sel[j].ms;
+    groups.push(g);
+  }
+  mine.forEach((s, idx) => {
+    const g = groups[idx];
+    if (g && g.total.stage === `select_ready_${s.class === "snapshot_then_live" ? "snapshot" : s.class === "warm_hit" ? "warm" : "cold"}` && Math.abs(g.total.ms - s.totalConsoleMs) <= 6) {
+      s.totalBeaconMs = g.total.ms;
+      s.stages = g.stages;
+    }
+  });
+  return groups.length;
+}
+
+async function runViewport(o: Opts, vp: ViewportName, seededSessions: Seeded[], browser: any, rawOut: Sample[], notes: any): Promise<void> {
+  const cfg = VIEWPORTS[vp];
+  // The queue keys rows and the ?session= param by session title (ReviewItem.sessionId), not by the UUID.
+  const seeded = seededSessions.map((s) => ({ id: s.title, title: s.title }));
+  const ctx = await newQueueContext(browser, vp);
+  const page = await ctx.newPage();
+  // A second page makes headless Chrome throttle the first page's requestAnimationFrame (two frames then cost ~2 s), so the
+  // helper that holds a second hub subscriber (hub-warm cell) is created only for phase 2 and closed again.
+  let helper: any = null;
+  const { consoleLines, createMarks, beacons, wsUrls } = watchPage(page);
 
   const url = `${o.base}/review-queue`;
   // Flags such as ghostty_renderer are read from localStorage at first mount, so prime them with one load and measure after a reload.
@@ -489,24 +521,8 @@ async function runViewport(o: Opts, vp: ViewportName, seededSessions: Seeded[], 
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide"))).catch(() => {});
   await sleep(1500);
 
-  // Join the beacon events to the console lines by order: a select_ready_* event starts a sample; a cold one carries 4 splits.
-  const sel = beacons.filter((b) => (SELECT_STAGES as readonly string[]).includes(b.stage) || (SPLIT_STAGES as readonly string[]).includes(b.stage));
-  const groups: { total: BeaconEvt; stages: Record<string, number> }[] = [];
-  for (let k = 0; k < sel.length; k++) {
-    if (!(SELECT_STAGES as readonly string[]).includes(sel[k].stage)) continue;
-    const g = { total: sel[k], stages: {} as Record<string, number> };
-    for (let j = k + 1; j < sel.length && (SPLIT_STAGES as readonly string[]).includes(sel[j].stage); j++) g.stages[sel[j].stage] = sel[j].ms;
-    groups.push(g);
-  }
   const mine = rawOut.filter((s) => s.viewport === vp).sort((a, b) => a.seq - b.seq);
-  notes.beaconJoin[vp] = { consoleSamples: mine.length, beaconGroups: groups.length };
-  mine.forEach((s, idx) => {
-    const g = groups[idx];
-    if (g && g.total.stage === `select_ready_${s.class === "snapshot_then_live" ? "snapshot" : s.class === "warm_hit" ? "warm" : "cold"}` && Math.abs(g.total.ms - s.totalConsoleMs) <= 6) {
-      s.totalBeaconMs = g.total.ms;
-      s.stages = g.stages;
-    }
-  });
+  notes.beaconJoin[vp] = { consoleSamples: mine.length, beaconGroups: joinBeacons(beacons, mine) };
   notes.wsPaths[vp] = [...wsUrls];
   notes.load[vp] = { start: loadStart, end: os.loadavg()[0] };
   notes.counts[vp] = counts;
@@ -530,6 +546,84 @@ function summarize(samples: Sample[]) {
     ((out[vp] ??= {})[cellName]) = Object.fromEntries(Object.entries(stages).map(([k, v]) => [k, stats(v)]));
   }
   return out;
+}
+
+/** Panes of never-viewed sessions sit at the size they were created with; put the seeds back there so a walk's first attach has to resize. */
+function resetPaneSizes(o: Opts, seeded: Seeded[]): void {
+  for (const s of seeded) spawnSync("tmux", ["-L", o.socket, "resize-window", "-t", `staplersquad_${s.title}`, "-x", "80", "-y", "24"]);
+}
+
+/**
+ * Operator walk: open the first queue row, then dwell and step to the next item `steps` times, once per page load.
+ * Every item is a first select for that page load and (after resetPaneSizes) a first attach for its pane, which is
+ * the case the review queue hits for work nobody has looked at yet. A prefetch flag, when on, has the dwell to warm.
+ */
+async function walk(o: Opts, dwellMs: number, walks: number): Promise<void> {
+  refuseLive(o.base);
+  fs.mkdirSync(o.outDir, { recursive: true });
+  const flagsApplied = Object.keys(o.flags).length ? await applyFlags(o.base, o.flags) : await getFlags(o.base);
+  const seeded = await seedSessions(o);
+  await sleep(4000);
+  const keeper = new ApprovalKeeper(o.base, seeded);
+  await keeper.start();
+  const browser = await chromium.launch({ headless: true, ...(o.chrome ? { executablePath: o.chrome } : {}), args: ["--no-sandbox"] });
+  const samples: Sample[] = [];
+  const notes: any = { errors: [], beaconJoin: {}, dwellMs, walks };
+  try {
+    for (const vp of o.viewports) {
+      const ctx = await newQueueContext(browser, vp);
+      const page = await ctx.newPage();
+      const { consoleLines, beacons } = watchPage(page);
+      const url = `${o.base}/review-queue`;
+      await page.goto(url);
+      await sleep(2500);
+      let seq = 0;
+      for (let w = 0; w < walks; w++) {
+        try {
+          // Wait out hub teardown (5 s grace) so no walk starts on a warm hub, then shrink every pane.
+          await sleep(7000);
+          resetPaneSizes(o, seeded);
+          await page.reload();
+          await page.waitForSelector('[data-testid="review-queue-loaded"]', { timeout: 30_000, state: "attached" });
+          await page.waitForFunction((n: number) => document.querySelectorAll('[data-testid^="review-item-"][role="button"]').length >= n, o.sessions, { timeout: 60_000 });
+          await sleep(2500);
+          await page.bringToFront();
+          for (let k = 0; k < o.sessions; k++) {
+            const before = consoleLines.length;
+            if (k === 0) await page.locator('[data-testid^="review-item-"][role="button"]').first().click({ timeout: 8000 });
+            else await page.locator('[role="dialog"] button[aria-label^="Next session"]').first().click({ timeout: 5000 });
+            const end = Date.now() + 12_000;
+            while (consoleLines.length <= before && Date.now() < end) await sleep(40);
+            const line = consoleLines[before];
+            const m = line && /origin=(\w+) class=(\w+) total=(\d+)ms/.exec(line.text);
+            const sid = new URL(page.url()).searchParams.get("session") ?? `idx${k}`;
+            console.log(`  walk ${w} ${vp} #${k} ${sid} -> ${line ? line.text : "NO LINE"}`);
+            if (m) samples.push({ viewport: vp, cell: k === 0 ? "walk_click" : "walk_step", origin: m[1], class: m[2] as WarmClass, sessionId: sid, seq: seq++, totalConsoleMs: Number(m[3]), visitIndex: w, msSinceLastLeave: null, poolHitExpected: false });
+            await sleep(dwellMs);
+          }
+          await page.locator('[role="dialog"] button[aria-label="Close"]').first().click({ timeout: 5000 }).catch(() => {});
+        } catch (e) {
+          notes.errors.push(`${vp} walk ${w}: ${String(e).slice(0, 200)}`);
+          console.log(`  ERROR ${notes.errors[notes.errors.length - 1]}`);
+        }
+      }
+      await sleep(22_000); // the analytics batch flushes every 20 s
+      await page.evaluate(() => window.dispatchEvent(new Event("pagehide"))).catch(() => {});
+      await sleep(1500);
+      notes.beaconJoin[vp] = { consoleSamples: seq, beaconGroups: joinBeacons(beacons, samples.filter((x) => x.viewport === vp).sort((a, b) => a.seq - b.seq)) };
+      await ctx.close();
+    }
+  } finally {
+    await browser.close();
+    keeper.stop();
+  }
+  const actuatorAfter = await readActuator(o.base);
+  fs.writeFileSync(path.join(o.outDir, "walk-raw.json"), JSON.stringify({ meta: { label: o.label, flagsApplied, dwellMs, walks, notes }, samples, actuatorAfter }));
+  fs.writeFileSync(path.join(o.outDir, "walk-summary.json"), JSON.stringify({ meta: { label: o.label, flagsApplied, dwellMs, walks, notes }, summary: summarize(samples) }, null, 1));
+  for (const [vp, cells] of Object.entries(summarize(samples))) for (const [cell, st] of Object.entries(cells)) {
+    const stg = Object.entries(st).filter(([k]) => !k.startsWith("total") && !k.startsWith("select_ready")).map(([k, v]) => `${k}=${v.p50}`).join(" ");
+    console.log(vp, cell, "n=" + st.total_console.n, "p50=" + st.total_console.p50, "p95=" + st.total_console.p95, stg);
+  }
 }
 
 async function run(o: Opts): Promise<void> {
@@ -592,6 +686,7 @@ function compare(aPath: string, bPath: string): void {
 if (import.meta.main) {
   const { cmd, rest, o } = parseArgs(process.argv.slice(2));
   if (cmd === "run") await run(o);
+  else if (cmd === "walk") await walk(o, Number(process.env.RQ_DWELL_MS ?? 2500), Number(process.env.RQ_WALKS ?? 3));
   else if (cmd === "compare") compare(rest[0], rest[1]);
   else if (cmd === "cleanup") { refuseLive(o.base); await cleanupSessions(o); console.log("seeded sessions deleted"); }
   else console.log("usage: run --label L [--flags a=on,b=off] | compare A.json B.json | cleanup  (see header comment)");

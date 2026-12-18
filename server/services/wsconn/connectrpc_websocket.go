@@ -1204,6 +1204,13 @@ func (h *ConnectRPCWebSocketHandler) streamTerminal(stream *connectWebSocketStre
 	}
 	log.Debug("[streamTerminal] resolved session", "session", sessionID, "external", isExternal)
 
+	// Before AcquireTerminalView and the hibernation resume below: a prewarm must not change
+	// any session state. Shell, external and non-hub streams ignore the flag.
+	if req := terminalData.GetCurrentPaneRequest(); req.GetPrewarm() && shellID == "" && !isExternal {
+		stream.creation.End(false) // creation timing covers real attaches only
+		return h.prewarmTerminal(instance, req)
+	}
+
 	releaseView, err := instance.AcquireTerminalView()
 	if err != nil {
 		return fmt.Errorf("attach terminal: %w", err)
@@ -1267,7 +1274,7 @@ func (h *ConnectRPCWebSocketHandler) routeMainTerminalStream(stream *connectWebS
 		// sticky for that session's lifetime (Epic 3.1) — see ADR-003 for why a
 		// per-connection re-read would let a flag flip mid-rollout split one
 		// session across two owners.
-		if streamhub.AcquireOwnershipLock(streamhubrollout.TmuxSessionNameForStreamPath(instance)).Resolve(useStreamHub()) == streamhub.PathHubOwned {
+		if hubOwned(instance) {
 			log.Info("[WebSocket] routing managed session to hub-owned streaming", "session", sessionID)
 			return h.streamViaHub(stream, instance)
 		}

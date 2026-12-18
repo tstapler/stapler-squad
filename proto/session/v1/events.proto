@@ -343,6 +343,13 @@ message CurrentPaneRequest {
   // event reaching the server). Signals the server to skip fast-path
   // optimizations that assume dimensions are already in sync.
   bool stale_dimensions = 7;
+
+  // Review-queue prewarm: size the session's hub for target_cols x target_rows,
+  // then end the stream. Sends no output and changes no review state (no
+  // last-viewed stamp, no restore or start of a stopped or hibernated session),
+  // so the real attach that follows finds the size already negotiated and skips
+  // the resize quiet-period wait. Ignored for shell, external and non-hub streams.
+  bool prewarm = 8;
 }
 
 // BatchedCurrentPaneRequest coalesces multiple CurrentPaneRequests bound for

@@ -25,14 +25,14 @@ export interface ReviewQueueFlags {
 export const REVIEW_QUEUE_FLAGS_OFF: ReviewQueueFlags = { density: "legacy", snapshotFirst: false, prefetchCap: 0 };
 
 /**
- * The one boundary parser for the review-queue flags. Prefetch needs snapshot-first (it warms with a snapshot
- * frame) and is capped at one item when the terminal WebSocket pool is off, so the rule lives only here.
+ * The one boundary parser for the review-queue flags. Prefetch is capped at one item when the terminal WebSocket
+ * pool is off, so the rule lives only here. It is independent of snapshot-first: the warm renders nothing (ADR-042).
  */
 export function resolveReviewQueueFlags(flags: FeatureFlag[] | null | undefined): ReviewQueueFlags {
   if (!flags) return REVIEW_QUEUE_FLAGS_OFF;
   const on = (name: string) => resolveFlagValue(flags, name) === true;
   const snapshotFirst = on(REVIEW_QUEUE_SNAPSHOT_FIRST_FLAG);
-  const prefetchCap = snapshotFirst && on(REVIEW_QUEUE_PREFETCH_FLAG) ? (on("terminal_ws_pool") ? 2 : 1) : 0;
+  const prefetchCap = on(REVIEW_QUEUE_PREFETCH_FLAG) ? (on("terminal_ws_pool") ? 2 : 1) : 0;
   return { density: on(REVIEW_QUEUE_DENSE_LAYOUT_FLAG) ? "dense" : "legacy", snapshotFirst, prefetchCap };
 }
 

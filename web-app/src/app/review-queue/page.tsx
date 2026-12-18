@@ -23,6 +23,8 @@ import { KeyboardHints } from "@/components/ui/KeyboardHint";
 import * as styles from "./page.css";
 import { useTrayClearanceRef } from "@/lib/hooks/useTrayClearance";
 import { useSelectTiming } from "@/lib/hooks/useSelectTiming";
+import { useReviewQueuePrefetch } from "@/lib/hooks/useReviewQueuePrefetch";
+import { useReviewQueueFlags } from "@/lib/features/reviewQueueFlags";
 
 // Stable reference — useWatchBacklogItems only reruns its connection effects when the
 // joined filter key changes, but a fresh array literal every render is still bad hygiene.
@@ -119,6 +121,10 @@ function ReviewQueueContent() {
       ),
     [sessions, attentionSessionIds]
   );
+
+  const { prefetchCap } = useReviewQueueFlags();
+  const queueSessionIds = useMemo(() => reviewQueueItems.map((s) => s.id), [reviewQueueItems]);
+  useReviewQueuePrefetch({ sessionIds: queueSessionIds, selectedId: selectedSession?.id ?? null, cap: prefetchCap });
 
   // Refs to avoid stale closures inside setTimeout callbacks
   const reviewQueueItemsRef = useRef<Session[]>([]);

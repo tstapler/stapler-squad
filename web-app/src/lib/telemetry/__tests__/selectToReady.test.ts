@@ -126,4 +126,31 @@ describe("select-to-ready recorder", () => {
     const wire = JSON.stringify(events);
     for (const word of ["auto_advance", "ghostty", "ws_pool", "viewport", "origin"]) expect(wire).not.toContain(word);
   });
+  it("onReady_should_NotifyTheSessionId_When_FirstPaintCompletes_AndStopAfterUnsubscribe", () => {
+    const { rec, paint, advance } = setup();
+    const ready: string[] = [];
+    const off = rec.onReady((id) => ready.push(id));
+    rec.begin("a", "click");
+    rec.mount("a", "cold").firstData();
+    expect(ready).toEqual([]); // not before the paint
+    advance(5);
+    paint();
+    expect(ready).toEqual(["a"]);
+    off();
+    rec.begin("b", "click");
+    rec.mount("b", "cold").firstData();
+    paint();
+    expect(ready).toEqual(["a"]);
+  });
+
+  it("onReady_should_NotFire_When_SelectionSupersededBeforePaint", () => {
+    const { rec, paint } = setup();
+    const ready: string[] = [];
+    rec.onReady((id) => ready.push(id));
+    rec.begin("a", "click");
+    rec.mount("a", "cold").firstData();
+    rec.begin("b", "click");
+    paint();
+    expect(ready).toEqual([]);
+  });
 });

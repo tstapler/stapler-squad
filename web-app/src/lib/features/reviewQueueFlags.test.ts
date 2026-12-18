@@ -25,16 +25,16 @@ describe("resolveReviewQueueFlags", () => {
     expect(resolveReviewQueueFlags([])).toEqual(off);
   });
 
-  it("resolve_should_ForcePrefetchCapZero_When_SnapshotFirstOff", () => {
-    expect(resolveReviewQueueFlags(flags([PREFETCH, "terminal_ws_pool"])).prefetchCap).toBe(0);
+  it("resolve_should_KeepPrefetchCapZero_When_PrefetchOff", () => {
+    expect(resolveReviewQueueFlags(flags([SNAP, "terminal_ws_pool"])).prefetchCap).toBe(0);
   });
 
   it("resolve_should_CapPrefetchAtOne_When_TerminalWsPoolOff", () => {
-    expect(resolveReviewQueueFlags(flags([PREFETCH, SNAP])).prefetchCap).toBe(1);
+    expect(resolveReviewQueueFlags(flags([PREFETCH])).prefetchCap).toBe(1);
   });
 
-  it("resolve_should_CapPrefetchAtTwo_When_SnapshotFirstAndPoolOn", () => {
-    expect(resolveReviewQueueFlags(flags([PREFETCH, SNAP, "terminal_ws_pool"])).prefetchCap).toBe(2);
+  it("resolve_should_CapPrefetchAtTwo_When_PoolOn_WithoutSnapshotFirst", () => {
+    expect(resolveReviewQueueFlags(flags([PREFETCH, "terminal_ws_pool"])).prefetchCap).toBe(2);
   });
 
   it("resolve_should_ReadDensityIndependently_When_OtherFlagsVary", () => {
@@ -48,7 +48,7 @@ describe("resolveReviewQueueFlags", () => {
       const r = resolveReviewQueueFlags(flags(on));
       expect(r.density).toBe(on.includes(DENSE) ? "dense" : "legacy");
       expect(r.snapshotFirst).toBe(on.includes(SNAP));
-      expect(r.prefetchCap).toBe(on.includes(PREFETCH) && on.includes(SNAP) ? 1 : 0);
+      expect(r.prefetchCap).toBe(on.includes(PREFETCH) ? 1 : 0);
     }
   });
 });
