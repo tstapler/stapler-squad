@@ -1,7 +1,8 @@
 "use client";
 // +feature: approval-enter-detection
 
-import { Code, ConnectError } from "@connectrpc/connect";
+import type { Code} from "@connectrpc/connect";
+import { ConnectError } from "@connectrpc/connect";
 import type { ReactNode} from "react";
 import { createContext, useContext, useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useGetApprovalsQuery, useResolveApprovalMutation } from "@/lib/api/approvalsApi";

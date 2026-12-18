@@ -1,4 +1,5 @@
-import { createSlice, createSelector, PayloadAction } from "@reduxjs/toolkit";
+import type { PayloadAction } from "@reduxjs/toolkit";
+import { createSlice, createSelector } from "@reduxjs/toolkit";
 import type { ReviewQueue, ReviewItem } from "@/gen/session/v1/types_pb";
 import { WorkingState } from "@/gen/session/v1/types_pb";
 import type { RootState } from "./store";
