@@ -243,8 +243,11 @@ export function useReviewQueue(
         if (touched && reviewQueueToStore) {
           // Stream events that landed during this fetch are newer than the response: keep their store
           // version (or their removal), and let the response decide every other session.
-          const keep = (reviewQueueRef.current?.items ?? []).filter((item) => touched.has(item.sessionId));
-          const items = [...reviewQueueToStore.items.filter((item) => !touched.has(item.sessionId)), ...keep];
+          const storeItems = new Map((reviewQueueRef.current?.items ?? []).map((item) => [item.sessionId, item]));
+          const inResponse = new Set(reviewQueueToStore.items.map((item) => item.sessionId));
+          // Keep the response's order; a touched session takes its store version (or vanishes if the stream removed it).
+          const items = reviewQueueToStore.items.flatMap((item) => (touched.has(item.sessionId) ? storeItems.get(item.sessionId) ?? [] : [item]));
+          for (const [id, item] of storeItems) if (touched.has(id) && !inResponse.has(id)) items.push(item);
           reviewQueueToStore = { ...reviewQueueToStore, items, totalItems: items.length };
         }
         const preserveIds = Object.keys(autoResolvedRulesRef.current);
