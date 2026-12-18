@@ -114,6 +114,28 @@ describe("ReviewQueuePanel density seam", () => {
   });
 });
 
+describe("ReviewQueuePanel re-entry", () => {
+  it("shows a session that left the queue and asked again, instead of hiding it behind the new-items banner", () => {
+    const { rerender } = render(<ReviewQueuePanel density="dense" />);
+    expect(screen.getByTestId("review-item-sess-9")).toBeInTheDocument();
+    provide([items[1]]);
+    rerender(<ReviewQueuePanel density="dense" />);
+    expect(screen.queryByTestId("review-item-sess-9")).toBeNull();
+    provide(items);
+    rerender(<ReviewQueuePanel density="dense" />);
+    expect(screen.getByTestId("review-item-sess-9")).toBeInTheDocument();
+    expect(screen.queryByText(/new item/i)).toBeNull();
+  });
+
+  it("still holds a session that was never in the list behind the new-items banner", () => {
+    provide([items[1]]);
+    const { rerender } = render(<ReviewQueuePanel density="dense" />);
+    provide(items);
+    rerender(<ReviewQueuePanel density="dense" />);
+    expect(screen.queryByTestId("review-item-sess-9")).toBeNull();
+  });
+});
+
 describe("ReviewQueuePanel dense feedback and gating", () => {
   const setOnline = (online: boolean) => Object.defineProperty(window.navigator, "onLine", { value: online, configurable: true });
   afterEach(() => setOnline(true));

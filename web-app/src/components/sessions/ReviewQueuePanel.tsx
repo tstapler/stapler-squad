@@ -484,15 +484,8 @@ export function ReviewQueuePanel({
     }
   }, [allItems, reviewingIdsSnapshot]);
 
-  // Remove acknowledged/resolved items from snapshot (forward-only — no re-injection)
-  useEffect(() => {
-    if (reviewingIdsSnapshot === null) return;
-    const liveIds = new Set(allItems.map((item) => item.sessionId));
-    const pruned = new Set([...reviewingIdsSnapshot].filter((id) => liveIds.has(id)));
-    if (pruned.size !== reviewingIdsSnapshot.size) {
-      setReviewingIdsSnapshot(pruned);
-    }
-  }, [allItems, reviewingIdsSnapshot]);
+  // The snapshot is never pruned on removal: a session that left and came back (STALE, then a
+  // new approval) is the same row updating, not a "new" item to hide behind the banner.
 
   const refreshSnapshot = useCallback(() => {
     setReviewingIdsSnapshot(new Set(allItems.map((item) => item.sessionId)));
