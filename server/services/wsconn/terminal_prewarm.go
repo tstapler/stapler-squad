@@ -106,15 +106,29 @@ func (h *ConnectRPCWebSocketHandler) prewarmTerminal(ctx context.Context, inst *
 // real attach cancels it so a prewarm never delays the attach it exists to speed up.
 var inflightPrewarms sync.Map
 
+// recentAttaches maps a hub's tmux name to when a real attach last started, so a prewarm that registers
+// just after it (while the attach is still in its setup, before it subscribes) backs off instead of racing it.
+var recentAttaches sync.Map
+
+const attachBackoff = 5 * time.Second
+
 func registerPrewarm(tmuxName string, cancel context.CancelFunc) bool {
+	if at, ok := recentAttaches.Load(tmuxName); ok {
+		if time.Since(at.(time.Time)) < attachBackoff {
+			return false
+		}
+		recentAttaches.Delete(tmuxName)
+	}
 	_, loaded := inflightPrewarms.LoadOrStore(tmuxName, cancel)
 	return !loaded
 }
 
 func unregisterPrewarm(tmuxName string) { inflightPrewarms.Delete(tmuxName) }
 
-// cancelPrewarm stops the session's prewarm, if one is running; a real attach calls it before it attaches.
+// cancelPrewarm is called by a real attach before it attaches: it stops the session's running prewarm
+// and keeps a later one from starting for attachBackoff.
 func cancelPrewarm(tmuxName string) {
+	recentAttaches.Store(tmuxName, time.Now())
 	if cancel, ok := inflightPrewarms.Load(tmuxName); ok {
 		cancel.(context.CancelFunc)()
 	}

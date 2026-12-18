@@ -199,6 +199,7 @@ func TestCancelPrewarm_should_CancelTheRunningPrewarm_And_BeNoOpWithout(t *testi
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cancelPrewarm("no-such-session")
+	recentAttaches.Delete("no-such-session")
 	require.True(t, registerPrewarm("cancel-me", cancel))
 	defer unregisterPrewarm("cancel-me")
 
@@ -239,6 +240,20 @@ func TestWatchClientGone_should_CancelOnDisconnect_And_StopWithoutHanging(t *tes
 	stream2, _, cleanup2 := createTestWebSocketPair(t)
 	defer cleanup2()
 	ctx2, stop2 := watchClientGone(stream2)
+	began := time.Now()
 	stop2()
 	assert.Error(t, ctx2.Err(), "stop releases the watcher")
+	assert.Less(t, time.Since(began), 500*time.Millisecond, "the read deadline must unblock the reader, not the 1 s cap")
+}
+
+func TestRegisterPrewarm_should_BackOff_When_ARealAttachJustStarted(t *testing.T) {
+	t.Parallel()
+	const name = "backoff-session"
+	t.Cleanup(func() { recentAttaches.Delete(name); unregisterPrewarm(name) })
+
+	cancelPrewarm(name)
+	assert.False(t, registerPrewarm(name, func() {}), "a prewarm racing a fresh attach must not start")
+
+	recentAttaches.Store(name, time.Now().Add(-2*attachBackoff))
+	assert.True(t, registerPrewarm(name, func() {}), "the back-off expires")
 }
