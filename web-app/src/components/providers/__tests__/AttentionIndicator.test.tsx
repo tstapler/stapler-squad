@@ -3,8 +3,14 @@ import { AttentionIndicator } from "../AttentionIndicator";
 import { titleWithCount } from "@/lib/utils/attentionIndicator";
 
 let mockUnread = 0;
+let mockInformational = 0;
 jest.mock("@/lib/contexts/notificationContexts", () => ({
-  useNotificationState: () => ({ unreadCount: mockUnread }),
+  useNotificationState: () => ({
+    notificationHistory: [
+      ...Array.from({ length: mockUnread }, () => ({ isRead: false, isPendingDecision: true })),
+      ...Array.from({ length: mockInformational }, () => ({ isRead: false, isPendingDecision: false })),
+    ],
+  }),
 }));
 
 describe("titleWithCount", () => {
@@ -28,6 +34,14 @@ describe("AttentionIndicator", () => {
     mockUnread = 0;
     rerender(<AttentionIndicator />);
     expect(document.title).toBe("Review Queue - Stapler Squad");
+  });
+
+  it("does not count informational unread records", () => {
+    mockUnread = 1;
+    mockInformational = 5;
+    render(<AttentionIndicator />);
+    expect(document.title).toBe("(1) Review Queue - Stapler Squad");
+    mockInformational = 0;
   });
 
   it("re-applies the count after a navigation rewrites the title", async () => {
