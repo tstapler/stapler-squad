@@ -56,7 +56,7 @@ export function useQueueDetailView(cfg: QueueDetailConfig | undefined, ctx: Cont
     setUserOpened(true);
     cfg?.onOpenTerminal();
   }, [cfg]);
-  useSuppressTouchTerminalFocus(ctx.containerRef, !!cfg && coarse);
+  useSuppressTouchTerminalFocus(ctx.containerRef, !!cfg && (coarse || wide)); // wide = the desktop pane: the list keeps keyboard focus
 
   if (!cfg) return { header: null, askPanel: null, tray: null, terminalGateOpen: true, tabsHidden: false, askFills: false };
 

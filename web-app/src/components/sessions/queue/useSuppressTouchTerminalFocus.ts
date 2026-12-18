@@ -3,9 +3,10 @@
 import { useEffect, type RefObject } from "react";
 
 const TAP_WINDOW_MS = 1000;
+const coarse = () => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
 
 /**
- * Stops a terminal from taking focus (and raising the soft keyboard) when it was not tapped. The terminal
+ * Stops a terminal from taking focus (touch: the soft keyboard; desktop pane: the list's shortcuts) when it was not clicked. The terminal
  * focuses itself whenever it becomes visible, which on a phone pops the keyboard on every queue advance;
  * a tap inside the terminal within a second still focuses it.
  */
@@ -15,14 +16,20 @@ export function useSuppressTouchTerminalFocus(containerRef: RefObject<HTMLElemen
     if (!enabled || !root) return;
     let lastTap = -Infinity;
     const inTerminal = (t: EventTarget | null) => t instanceof Element && !!t.closest(".xterm");
-    const intent = (t: EventTarget | null) => inTerminal(t) || (t instanceof Element && !!t.closest('[data-testid="queue-open-terminal"]'));
-    const onPointer = (e: Event) => { if (intent(e.target)) lastTap = performance.now(); };
+    // Any press inside the detail (terminal, tab list, Open terminal) is intent; only unprompted autofocus is suppressed.
+    const onPointer = () => { lastTap = performance.now(); };
     // Keyboard users tabbing into the terminal are not a touch accident.
     const onKey = () => { lastTap = performance.now(); };
     const onFocus = (e: FocusEvent) => {
       const t = e.target;
       if (!(t instanceof HTMLElement) || t.tagName !== "TEXTAREA" || !inTerminal(t)) return;
-      if (performance.now() - lastTap > TAP_WINDOW_MS) t.blur();
+      if (performance.now() - lastTap <= TAP_WINDOW_MS) return;
+      // The row that opened the detail keeps focus, so ] [ ? and Escape still reach the queue.
+      const back = e.relatedTarget;
+      const canTakeFocus = back instanceof HTMLElement && back.isConnected && !back.hidden && !(back as HTMLButtonElement).disabled;
+      // Blur unless focus came from a control that cannot take it back (hidden or disabled): then keep the terminal.
+      if (canTakeFocus) { t.blur(); back.focus(); } else if (!(back instanceof HTMLElement) || coarse()) t.blur();
+      if (canTakeFocus) { t.blur(); back.focus(); } else if (coarse()) t.blur();
     };
     root.addEventListener("pointerdown", onPointer, true);
     root.addEventListener("touchstart", onPointer, true);

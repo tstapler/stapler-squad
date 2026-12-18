@@ -1,4 +1,4 @@
-import { style } from "@vanilla-extract/css";
+import { globalStyle, style } from "@vanilla-extract/css";
 import { recipe } from "@vanilla-extract/recipes";
 import { vars } from "@/styles/theme.css";
 
@@ -117,3 +117,6 @@ export const actions = style({
   padding: "8px 12px",
   background: vars.color.cardBackground,
 });
+
+// The phone list tray (QueueListTray) takes Approve, Deny and Skip (phone) and the detail pane does (desktop); Create Rule, Create PR and the PR link stay in the row.
+globalStyle(`${actions} [data-decision]`, { "@media": { "(max-width: 900px), (min-width: 961px)": { display: "none" } } });

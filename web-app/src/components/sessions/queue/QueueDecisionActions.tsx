@@ -60,13 +60,15 @@ interface NoteProps {
   /** Unique per rendering: the row and the detail tray can show the same item at once. */
   id: string;
   onRetry: () => void;
+  /** The note belongs to the in-row buttons, so it hides where they do (phone tray, desktop pane). */
+  rowOnly?: boolean;
 }
 
 /** One status line under the decision buttons: why they are off, that a send is in flight, or the outcome. */
-export function QueueDecisionNote({ gate, phase, id, onRetry }: NoteProps) {
+export function QueueDecisionNote({ gate, phase, id, onRetry, rowOnly }: NoteProps) {
   const text = phase.phase === "pending" ? "Sending…" : phase.phase === "sent" ? "Sent" : phase.phase === "failed" || phase.phase === "handled" ? phase.message : gate.reason ?? "";
   return (
-    <p className={styles.note} role="status" id={id} data-testid="queue-decision-note">
+    <p className={styles.note} role="status" id={id} data-decision={rowOnly ? "" : undefined} data-testid="queue-decision-note">
       {text}
       {phase.phase === "failed" && (
         <button type="button" className={styles.retry} onClick={() => { if (!gate.blocked) onRetry(); }} aria-disabled={gate.blocked || undefined}>{/* analytics-exempt */}Retry</button>
