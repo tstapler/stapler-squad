@@ -29,6 +29,7 @@ export const key = style({
   fontSize: "0.75rem",
   fontWeight: 500,
   lineHeight: 1,
+  whiteSpace: "nowrap",
   color: vars.color.textPrimary,
   background: vars.color.surfaceMuted,
   border: `1px solid ${vars.color.borderColor}`,

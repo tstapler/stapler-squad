@@ -31,7 +31,7 @@ describe("queue-mode viewport contract (ADR-041)", () => {
   });
 
   it("subtracts the fixed BottomNav from the page height at phone widths", () => {
-    expect(frameCss).toMatch(/max-width: 900px[\s\S]*--bottom-nav-height, 72px/);
+    expect(frameCss).toMatch(/max-width: 899px[\s\S]*--bottom-nav-height, 72px/);
   });
 
   it("is mounted by the review-queue page alone, so other routes keep main's --header-height", () => {

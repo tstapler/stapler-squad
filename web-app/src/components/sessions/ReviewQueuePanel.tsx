@@ -1181,7 +1181,7 @@ export function ReviewQueuePanel({
     const blockedAttrs = { ...(dense ? { "data-decision": "" } : {}), ...(decisionBlocked ? { "aria-disabled": true as const, "aria-describedby": `row-decision-note-${queueItem.sessionId}` } : {}) };
     return (
       <>
-      <div className={dense ? denseItemActions : itemActions} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+      <div className={dense ? denseItemActions : itemActions} style={dense ? undefined : { display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
         {approvalId && (
           <>
             <Button
@@ -1238,7 +1238,7 @@ export function ReviewQueuePanel({
                 aria-label="Create Rule"
                 data-testid={`create-rule-${queueItem.sessionId}`}
               >
-                ✦ Create Rule
+                {dense ? "✦ Rule" : "✦ Create Rule"}
               </Button>
             )}
           </>

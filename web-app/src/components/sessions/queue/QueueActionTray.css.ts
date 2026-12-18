@@ -13,7 +13,7 @@ export const tray = style({
   background: vars.color.cardBackground,
   "@media": {
     // The fixed BottomNav paints over the modal at this width, so its height is reserved here.
-    "(max-width: 900px)": { paddingBottom: "calc(8px + var(--bottom-nav-height, 72px) + var(--safe-area-bottom, 0px))" },
+    "(max-width: 899px)": { paddingBottom: "calc(8px + var(--bottom-nav-height, 72px) + var(--safe-area-bottom, 0px))" },
   },
 });
 

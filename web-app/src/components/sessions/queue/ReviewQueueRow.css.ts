@@ -5,6 +5,9 @@ import { vars } from "@/styles/theme.css";
 // Row E (R2 provisional pick): age column, title, severity text, one reason-led ask. Fixed height with
 // line-clamp so async fields never reflow the list.
 export const listItem = style({
+  // The current row's extras (Create Rule, PR controls) sit beside the row, so selecting it never makes it taller.
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr) fit-content(40%)",
   borderBottom: `1px solid ${vars.color.borderSubtle}`,
   listStyle: "none",
 });
@@ -110,13 +113,17 @@ export const diffChip = style({
   color: vars.color.textSecondary,
 });
 
+// Column: buttons first, then notes under them (the notes would otherwise become flex siblings between 900 and 960 px).
 export const actions = style({
   display: "flex",
-  flexWrap: "wrap",
-  gap: "8px",
-  padding: "8px 12px",
+  flexDirection: "column",
+  alignItems: "flex-end",
+  justifyContent: "center",
+  minWidth: 0,
+  gap: "4px",
+  padding: "0 8px",
   background: vars.color.cardBackground,
 });
 
 // The phone list tray (QueueListTray) takes Approve, Deny and Skip (phone) and the detail pane does (desktop); Create Rule, Create PR and the PR link stay in the row.
-globalStyle(`${actions} [data-decision]`, { "@media": { "(max-width: 900px), (min-width: 961px)": { display: "none" } } });
+globalStyle(`${actions} [data-decision]`, { "@media": { "(max-width: 899px), (min-width: 961px)": { display: "none" } } });

@@ -9,6 +9,8 @@ export type QueueFixtureItem = {
   /** Hook-backed approval when set; otherwise a stuck row (idle items are filtered from the queue by design). */
   command?: string;
   riskLevel?: string;
+  /** A finished row with commits ahead and a diverged branch: the widest set of row extras (badge plus Create PR). */
+  complete?: boolean;
 };
 
 function reviewQueueResponse(items: QueueFixtureItem[]) {
@@ -18,7 +20,8 @@ function reviewQueueResponse(items: QueueFixtureItem[]) {
       items: items.map((it) => ({
         sessionId: it.sessionId,
         sessionName: it.sessionName,
-        reason: it.command ? "ATTENTION_REASON_APPROVAL_PENDING" : "ATTENTION_REASON_STALE",
+        reason: it.complete ? "ATTENTION_REASON_TASK_COMPLETE" : it.command ? "ATTENTION_REASON_APPROVAL_PENDING" : "ATTENTION_REASON_STALE",
+        ...(it.complete ? { hasCommitsAhead: true, branchDivergedFromBase: true } : {}),
         priority: it.command ? "PRIORITY_HIGH" : "PRIORITY_MEDIUM",
         detectedAt: new Date(Date.now() - 7 * 60_000).toISOString(),
         context: it.command ? "Claude Code file permission prompt" : "No activity for 14m0s - session may be stuck or waiting",
