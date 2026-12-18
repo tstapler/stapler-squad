@@ -15,5 +15,13 @@ runs:
           { curl -fsS --max-time 300 -X POST http://127.0.0.1:9090/admin/flush && echo; } | sed 's/^/flush: /' || echo "flush failed (see proxy log)"
           echo '```'; curl -fsS --max-time 10 http://127.0.0.1:9090/metrics | grep -E '^bazel_cache_(lookups|put)' || true; echo '```'
         } | tee -a "$GITHUB_STEP_SUMMARY"
+        # Blob sizes in the local store, so the persisted set can be tuned by bytes.
+        {
+          echo '### Cache blob sizes'; echo '```'
+          find "$dir/store/cas" -type f -printf '%s\n' 2>/dev/null | awk '
+            { n++; t+=$1; b=($1<1e5)?"<100KB":($1<1e6)?"<1MB":($1<1e7)?"<10MB":($1<1e8)?"<100MB":">=100MB"; c[b]++; s[b]+=$1 }
+            END { for (k in c) printf "%-8s %6d blobs %8.0f MB\n", k, c[k], s[k]/1e6; printf "total    %6d blobs %8.0f MB\n", n, t/1e6 }' | sort
+          echo '```'
+        } | tee -a "$GITHUB_STEP_SUMMARY" || true
         kill "$(cat "$dir/pid")" 2>/dev/null || true
         grep -E "restored|no cache manifest|WARN|ERROR" "$dir/proxy.log" | tail -20 || true
