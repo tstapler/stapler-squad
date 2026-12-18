@@ -2,7 +2,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { useQueueDenseKeys } from "../useQueueDenseKeys";
 import { registry } from "@/lib/shortcuts/shortcutRegistry";
 
-function Harness(p: { enabled?: boolean; blocked?: boolean; onStep: (d: 1 | -1) => void; onToggleHelp: () => void; onCloseHelp?: () => void; foreign?: boolean }) {
+function Harness(p: { enabled?: boolean; blocked?: boolean; onStep: (d: 1 | -1) => void; onToggleHelp: () => void; onCloseHelp?: () => void; foreign?: boolean; nested?: boolean; tray?: boolean; openMenu?: boolean; trigger?: boolean }) {
   useQueueDenseKeys({ enabled: p.enabled ?? true, blocked: p.blocked ?? false, onStep: p.onStep, onToggleHelp: p.onToggleHelp, onCloseHelp: p.onCloseHelp ?? (() => undefined) });
   return (
     <div>
@@ -13,8 +13,11 @@ function Harness(p: { enabled?: boolean; blocked?: boolean; onStep: (d: 1 | -1) 
       <select data-testid="select"><option>x</option></select>
       <div contentEditable suppressContentEditableWarning data-testid="editable" />
       <div role="dialog" aria-modal="true" data-testid="foreign-dialog" hidden={!p.foreign}><button data-testid="in-dialog">ok</button></div>
-      <div role="dialog" data-queue-owned="" data-testid="owned-dialog"><button data-testid="in-owned">ok</button></div>
-      <div role="menu"><button data-testid="in-menu">m</button></div>
+      <div role="dialog" data-queue-owned="" data-testid="owned-dialog"><button data-testid="in-owned">ok</button>{p.nested && <div role="dialog" data-testid="nested-dialog"><button data-testid="in-nested">n</button></div>}</div>
+      {p.tray && <div role="dialog" data-testid="notification-tray"><button>t</button></div>}
+      {p.openMenu && <div role="menu" data-testid="open-menu"><button data-testid="in-menu">m</button></div>}
+      {p.trigger && <button aria-haspopup="menu" aria-expanded="true">more</button>}
+
     </div>
   );
 }
@@ -90,11 +93,34 @@ describe("useQueueDenseKeys", () => {
   });
 
   it("stays silent inside a menu, but keeps working inside the queue's own dialogs", () => {
-    const { onStep, getByTestId } = setup();
+    const { onStep, getByTestId, unmount } = setup({ openMenu: true });
     fireEvent.keyDown(getByTestId("in-menu"), { key: "]" });
     expect(onStep).not.toHaveBeenCalled();
+    unmount();
+    const plain = setup();
+    fireEvent.keyDown(plain.getByTestId("in-owned"), { key: "]" });
+    expect(plain.onStep).toHaveBeenCalledWith(1);
+  });
+
+  it("a foreign dialog nested inside the queue's own modal still blocks the keys", () => {
+    const { onStep, onToggleHelp, getByTestId } = setup({ nested: true });
+    fireEvent.keyDown(getByTestId("in-nested"), { key: "]" });
     fireEvent.keyDown(getByTestId("in-owned"), { key: "]" });
+    fireEvent.keyDown(getByTestId("in-owned"), { key: "?" });
+    expect(onStep).not.toHaveBeenCalled();
+    expect(onToggleHelp).not.toHaveBeenCalled();
+  });
+
+  it("the notification tray (non-modal) does not disable the keys", () => {
+    const { onStep, getByTestId } = setup({ tray: true });
+    fireEvent.keyDown(getByTestId("row"), { key: "]" });
     expect(onStep).toHaveBeenCalledWith(1);
+  });
+
+  it.each([["a visible role=menu elsewhere", { openMenu: true }], ["an expanded popup trigger", { trigger: true }]])("%s blocks the keys even when focus is on a row", (_n, props) => {
+    const { onStep, getByTestId } = setup(props);
+    fireEvent.keyDown(getByTestId("row"), { key: "]" });
+    expect(onStep).not.toHaveBeenCalled();
   });
 
   it("does nothing when disabled (legacy keeps its own handlers)", () => {
