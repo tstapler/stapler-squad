@@ -10,6 +10,8 @@ interface Options {
   blocked: boolean;
   onStep: (direction: 1 | -1) => void;
   onToggleHelp: () => void;
+  /** Escape while the help is up: the page's own Escape handler skips a focused button, and a row is one. */
+  onCloseHelp: () => void;
 }
 
 const isTypingTarget = (t: EventTarget | null) =>
@@ -20,12 +22,17 @@ const isTypingTarget = (t: EventTarget | null) =>
  * the cockpit shell's `[` (nav drawer) and `?` (global overlay) do not also fire on this page. Silent while a
  * field or the terminal has focus and for chords, so typing and terminal input are never intercepted.
  */
-export function useQueueDenseKeys({ enabled, blocked, onStep, onToggleHelp }: Options): void {
-  const latest = useRef({ blocked, onStep, onToggleHelp });
-  latest.current = { blocked, onStep, onToggleHelp };
+export function useQueueDenseKeys({ enabled, blocked, onStep, onToggleHelp, onCloseHelp }: Options): void {
+  const latest = useRef({ blocked, onStep, onToggleHelp, onCloseHelp });
+  latest.current = { blocked, onStep, onToggleHelp, onCloseHelp };
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && latest.current.blocked && !e.isComposing) {
+        e.preventDefault();
+        latest.current.onCloseHelp();
+        return;
+      }
       if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229 || isTypingTarget(e.target)) return;
       if (e.key !== "]" && e.key !== "[" && e.key !== "?") return;
       claimKeyEvent(e);

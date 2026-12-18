@@ -2,8 +2,8 @@ import { fireEvent, render } from "@testing-library/react";
 import { useQueueDenseKeys } from "../useQueueDenseKeys";
 import { registry } from "@/lib/shortcuts/shortcutRegistry";
 
-function Harness(p: { enabled?: boolean; blocked?: boolean; onStep: (d: 1 | -1) => void; onToggleHelp: () => void }) {
-  useQueueDenseKeys({ enabled: p.enabled ?? true, blocked: p.blocked ?? false, onStep: p.onStep, onToggleHelp: p.onToggleHelp });
+function Harness(p: { enabled?: boolean; blocked?: boolean; onStep: (d: 1 | -1) => void; onToggleHelp: () => void; onCloseHelp?: () => void }) {
+  useQueueDenseKeys({ enabled: p.enabled ?? true, blocked: p.blocked ?? false, onStep: p.onStep, onToggleHelp: p.onToggleHelp, onCloseHelp: p.onCloseHelp ?? (() => undefined) });
   return (
     <div>
       <input data-testid="field" />
@@ -41,6 +41,17 @@ describe("useQueueDenseKeys", () => {
     fireEvent.keyDown(getByTestId("row"), { key: "]", isComposing: true });
     expect(onStep).not.toHaveBeenCalled();
     expect(onToggleHelp).not.toHaveBeenCalled();
+  });
+
+  it("Escape closes the help even with a row (a button) focused, and does nothing when the help is not up", () => {
+    const onCloseHelp = jest.fn();
+    const closed = setup({ blocked: true, onCloseHelp });
+    fireEvent.keyDown(closed.getByTestId("row"), { key: "Escape" });
+    expect(onCloseHelp).toHaveBeenCalledTimes(1);
+    closed.unmount();
+    const idle = setup({ onCloseHelp });
+    fireEvent.keyDown(idle.getByTestId("row"), { key: "Escape" });
+    expect(onCloseHelp).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing when disabled (legacy keeps its own handlers)", () => {

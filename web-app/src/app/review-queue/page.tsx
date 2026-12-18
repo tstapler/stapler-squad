@@ -265,7 +265,7 @@ function ReviewQueueContent() {
   };
   const handleNextSession = () => stepBy(1);
   const handlePreviousSession = () => stepBy(-1);
-  useQueueDenseKeys({ enabled: dense, blocked: isHelpOpen, onStep: stepBy, onToggleHelp: () => setIsHelpOpen((v) => !v) });
+  useQueueDenseKeys({ enabled: dense, blocked: isHelpOpen, onStep: stepBy, onToggleHelp: () => setIsHelpOpen((v) => !v), onCloseHelp: () => setIsHelpOpen(false) });
 
   const handleCloseSessionDetail = () => {
     leaveDetail();
