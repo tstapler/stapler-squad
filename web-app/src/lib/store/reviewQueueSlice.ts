@@ -70,16 +70,18 @@ const reviewQueueSlice = createSlice({
       state.reviewQueue.totalItems = Math.max(0, state.reviewQueue.totalItems - removed);
       state.stats.totalItems = Math.max(0, state.stats.totalItems - removed);
     },
+    // Upsert: a reconnect snapshot replays every live item as "added", and a reason or approval
+    // that changed during the gap must replace the stale row, not be ignored.
     addItem(state, action: PayloadAction<ReviewItem>) {
       if (!state.reviewQueue) return;
-      const exists = state.reviewQueue.items.some(
-        (i) => i.sessionId === action.payload.sessionId
-      );
-      if (!exists) {
-        state.reviewQueue.items.push(action.payload);
-        state.reviewQueue.totalItems += 1;
-        state.stats.totalItems += 1;
+      const index = state.reviewQueue.items.findIndex((i) => i.sessionId === action.payload.sessionId);
+      if (index >= 0) {
+        state.reviewQueue.items[index] = action.payload;
+        return;
       }
+      state.reviewQueue.items.push(action.payload);
+      state.reviewQueue.totalItems += 1;
+      state.stats.totalItems += 1;
     },
     updateItem(
       state,

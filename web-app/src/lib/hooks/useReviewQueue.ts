@@ -196,6 +196,8 @@ export function useReviewQueue(
   // Stream events applied so far; a background REST reconcile that started before one is stale and is dropped.
   const eventCountRef = useRef(0);
   const refreshInFlightRef = useRef(false);
+  // Sessions the stream touched since the last post-reconnect fetch began (see fetchReviewQueue's force path).
+  const touchedSinceRef = useRef<Set<string>>(new Set());
   const lastRefreshEndRef = useRef(0);
 
   // Fetch review queue with optional filters. A background fetch (reconcile while the stream is live) does not
@@ -206,12 +208,14 @@ export function useReviewQueue(
         priorityFilter?: Priority;
         reasonFilter?: AttentionReason;
       },
-      background = false
+      background = false,
+      force = false
     ) => {
       if (!clientRef.current) return;
 
       refreshInFlightRef.current = true;
       const eventsAtStart = eventCountRef.current;
+      if (force) touchedSinceRef.current = new Set();
       if (!background) dispatch(setLoading(true));
       dispatch(setError(null));
 
@@ -227,7 +231,8 @@ export function useReviewQueue(
         }
 
         const response = await clientRef.current.getReviewQueue(request);
-        if (background && eventCountRef.current !== eventsAtStart) return; // stream state is newer; next reconcile heals
+        if (background && !force && eventCountRef.current !== eventsAtStart) return;
+        const touched = force ? touchedSinceRef.current : null; // stream state is newer; next reconcile heals
 
         // A REST fetch (including the fallback poll) fully replaces the queue, but
         // an item in its ~5s post-reconciliation display window (autoResolvedRules)
@@ -235,6 +240,13 @@ export function useReviewQueue(
         // otherwise evict the row early while its banner lingers. Re-splice any such
         // item back in from the current store state before replacing (finding #2).
         let reviewQueueToStore = response.reviewQueue ?? null;
+        if (touched && reviewQueueToStore) {
+          // Stream events that landed during this fetch are newer than the response: keep their store
+          // version (or their removal), and let the response decide every other session.
+          const keep = (reviewQueueRef.current?.items ?? []).filter((item) => touched.has(item.sessionId));
+          const items = [...reviewQueueToStore.items.filter((item) => !touched.has(item.sessionId)), ...keep];
+          reviewQueueToStore = { ...reviewQueueToStore, items, totalItems: items.length };
+        }
         const preserveIds = Object.keys(autoResolvedRulesRef.current);
         if (preserveIds.length > 0 && reviewQueueToStore) {
           const existingItems = reviewQueueRef.current?.items ?? [];
@@ -279,9 +291,11 @@ export function useReviewQueue(
 
   // Reconcile over REST while the stream is live: never concurrent with another refresh and at most one per
   // RECONCILE_MIN_GAP_MS, so a flapping stream (or the mount fetch right before the first connect) costs nothing.
-  const reconcile = useCallback(async () => {
+  // `afterReconnect` skips the stream-newer drop (the snapshot's own events would make it drop itself) and
+  // merges instead: the snapshot only adds and upserts, so items that left during the gap go only via this fetch.
+  const reconcile = useCallback(async (afterReconnect = false) => {
     if (refreshInFlightRef.current || Date.now() - lastRefreshEndRef.current < RECONCILE_MIN_GAP_MS) return;
-    await fetchReviewQueue({ priorityFilter, reasonFilter }, true);
+    await fetchReviewQueue({ priorityFilter, reasonFilter }, true, afterReconnect);
   }, [fetchReviewQueue, priorityFilter, reasonFilter]);
 
   // Get review queue filtered by priority
@@ -418,6 +432,9 @@ export function useReviewQueue(
 
   const onReviewQueueEvent = useCallback((event: ReviewQueueEvent) => {
     eventCountRef.current++;
+    const e = event.event;
+    const touchedId = e.case === "itemAdded" ? e.value.item?.sessionId : e.case === "itemRemoved" || e.case === "itemUpdated" ? e.value.sessionId : undefined;
+    if (touchedId) touchedSinceRef.current.add(touchedId);
     handleReviewQueueEventRef.current?.(event);
   }, []);
 
@@ -452,7 +469,7 @@ export function useReviewQueue(
   // A reconnect snapshot only re-adds items, so items removed during a gap would linger: reconcile over REST
   // on every transition to live.
   useEffect(() => {
-    if (streamLive) void reconcileRef.current();
+    if (streamLive) void reconcileRef.current(true);
   }, [streamLive]);
 
   // Always do an initial REST fetch on mount for immediate fresh data.

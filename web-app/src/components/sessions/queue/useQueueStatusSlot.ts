@@ -9,7 +9,7 @@ export type QueueStatus =
 
 interface StatusInputs {
   online: boolean;
-  /** Seconds since the last good fetch while a refresh is failing; null when fresh. */
+  /** Seconds since the last good fetch while a refresh is failing or the browser is offline; null when fresh. */
   staleSeconds: number | null;
   /** Items that arrived after the visible snapshot was frozen. */
   newCount: number;
@@ -23,7 +23,10 @@ function agoLabel(seconds: number): string {
 
 /** Single strip status slot; priority offline > stale > "N new" so the strip never stacks banners. */
 export function selectQueueStatus({ online, staleSeconds, newCount }: StatusInputs): QueueStatus | null {
-  if (!online) return { kind: "offline", text: "Offline: actions need a connection" };
+  if (!online) {
+    const age = staleSeconds !== null ? `. Showing data from ${agoLabel(staleSeconds)}` : "";
+    return { kind: "offline", text: `Offline: actions need a connection${age}` };
+  }
   if (staleSeconds !== null) return { kind: "stale", text: `Showing data from ${agoLabel(staleSeconds)}`, action: "retry" };
   if (newCount > 0) return { kind: "new", text: `${newCount} new, tap to show`, action: "show" };
   return null;
@@ -39,6 +42,6 @@ interface StatusSlotInputs {
 
 /** Derives the stale age here (not in the header's render) so the clock read has one home. */
 export function useQueueStatusSlot({ online, refreshFailing, lastUpdatedAt, newCount }: StatusSlotInputs): QueueStatus | null {
-  const staleSeconds = refreshFailing && lastUpdatedAt !== null ? Math.max(0, Math.floor((Date.now() - lastUpdatedAt) / 1000)) : null;
+  const staleSeconds = (refreshFailing || !online) && lastUpdatedAt !== null ? Math.max(0, Math.floor((Date.now() - lastUpdatedAt) / 1000)) : null;
   return useMemo(() => selectQueueStatus({ online, staleSeconds, newCount }), [online, staleSeconds, newCount]);
 }

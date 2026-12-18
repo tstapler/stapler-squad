@@ -199,6 +199,13 @@ describe("reviewQueueSlice", () => {
       expect(selectReviewQueue(state)!.totalItems).toBe(1);
     });
 
+    it("replaces the fields of an existing session instead of ignoring the add (reconnect snapshot)", () => {
+      const store = makeStore();
+      store.dispatch(setReviewQueue(makeQueue([makeReviewItem("sess-1")])));
+      store.dispatch(addItem({ ...makeReviewItem("sess-1"), context: "now asking" }));
+      expect(selectReviewQueueItems(store.getState() as any)[0].context).toBe("now asking");
+    });
+
     it("is a no-op when queue is null", () => {
       const store = makeStore();
       expect(() => store.dispatch(addItem(makeReviewItem("sess-1")))).not.toThrow();

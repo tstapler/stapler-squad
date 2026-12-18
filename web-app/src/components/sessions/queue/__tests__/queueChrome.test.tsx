@@ -10,6 +10,11 @@ import { QueueStrip } from "../QueueStrip";
 import { selectQueueStatus } from "../useQueueStatusSlot";
 
 describe("selectQueueStatus", () => {
+  it("says how old the data is while offline (UX-16)", () => {
+    expect(selectQueueStatus({ online: false, staleSeconds: 35, newCount: 0 })?.text).toBe("Offline: actions need a connection. Showing data from under a minute ago");
+    expect(selectQueueStatus({ online: false, staleSeconds: null, newCount: 0 })?.text).toBe("Offline: actions need a connection");
+  });
+
   it("prioritizes offline over stale over new", () => {
     expect(selectQueueStatus({ online: false, staleSeconds: 90, newCount: 3 })?.kind).toBe("offline");
     expect(selectQueueStatus({ online: true, staleSeconds: 90, newCount: 3 })).toMatchObject({ kind: "stale", text: "Showing data from 1m ago" });
