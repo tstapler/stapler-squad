@@ -1,5 +1,5 @@
 import type { AnalyticsEvent } from "@/lib/analytics/types";
-import { createSelectToReadyRecorder, SELECT_READY_STAGES } from "../selectToReady";
+import { createSelectToReadyRecorder, marksForPane, NOOP_MARKS, SELECT_READY_STAGES } from "../selectToReady";
 import { ECHO_TIMEOUT_MS } from "../terminalLatency";
 
 function setup(opts: { debugContext?: () => Record<string, string>; isVisible?: () => boolean } = {}) {
@@ -190,5 +190,23 @@ describe("select-to-ready recorder", () => {
     expect(logs[0]).toContain("renderer=ghostty ws_pool=on viewport=mobile");
     const wire = JSON.stringify(events);
     for (const word of ["auto_advance", "ghostty", "ws_pool", "viewport", "origin"]) expect(wire).not.toContain(word);
+  });
+
+  it("recorder_should_ReturnSameHandle_When_MountedTwiceForTheSameSelection", () => {
+    const { rec } = setup();
+    rec.begin("a", "click");
+    const first = rec.mount("a", "cold");
+    expect(rec.mount("a", "cold")).toBe(first);
+  });
+
+  it("marksForPane_should_NotClaimSelection_When_PaneIsShell", () => {
+    const { rec, paint, stages } = setup();
+    rec.begin("a", "click");
+    expect(marksForPane(rec, { sessionId: "a", shellId: "sh1" }, "cold")).toBe(NOOP_MARKS);
+    const main = marksForPane(rec, { sessionId: "a" }, "cold");
+    expect(main).not.toBe(NOOP_MARKS);
+    main.firstData();
+    paint();
+    expect(stages().length).toBeGreaterThan(0);
   });
 });

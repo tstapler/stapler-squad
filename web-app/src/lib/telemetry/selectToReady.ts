@@ -108,6 +108,15 @@ export interface MountMarks {
 }
 export const NOOP_MARKS: MountMarks = { connected() {}, firstData() {} };
 
+/** A shell pane shares the session id but is not the operator's terminal selection, so it never claims one. */
+export function marksForPane(
+  rec: Pick<SelectToReadyRecorder, "mount">,
+  pane: { sessionId: string; shellId?: string },
+  warm: WarmClass,
+): MountMarks {
+  return pane.shellId ? NOOP_MARKS : rec.mount(pane.sessionId, warm);
+}
+
 export interface SelectToReadyRecorder {
   /**
    * Stamp a selection event. A repeat for the session already pending is ignored while that selection is still
