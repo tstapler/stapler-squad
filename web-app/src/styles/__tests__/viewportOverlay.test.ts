@@ -27,6 +27,9 @@ const FULL_SCREEN = /\binset:\s*["']?0(?:px)?["']?\s*[,}]|\btop: 0,\s*left: 0,\s
 // Inline styles in components (`style={{ position: "fixed", inset: 0 }}`).
 const INLINE_FULL_SCREEN = /position:\s*"fixed",[^}]*\binset:\s*0\b|\binset:\s*0,[^}]*position:\s*"fixed"|position:\s*"fixed",[^}]*\btop: 0,[^}]*\bleft: 0,[^}]*\bright: 0,[^}]*\bbottom: 0\b/;
 
+// Inline-style fixtures that mirror a layout on purpose rather than ship a modal.
+const INLINE_ALLOWLIST = new Set<string>(["app/test/layout-overlap/page.tsx"]);
+
 function tsxFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
@@ -62,7 +65,7 @@ describe("viewportOverlay", () => {
   });
 
   it("has no inline full-screen fixed overlay in components", () => {
-    const found = tsxFiles(SRC).filter((file) => INLINE_FULL_SCREEN.test(fs.readFileSync(file, "utf8"))).map((file) => path.relative(SRC, file));
+    const found = tsxFiles(SRC).map((file) => ({ file, rel: path.relative(SRC, file) })).filter(({ file, rel }) => !INLINE_ALLOWLIST.has(rel) && INLINE_FULL_SCREEN.test(fs.readFileSync(file, "utf8"))).map(({ rel }) => rel);
     expect(found).toEqual([]);
   });
 
