@@ -25,6 +25,30 @@ describe("titleWithCount", () => {
 describe("AttentionIndicator", () => {
   beforeEach(() => {
     document.title = "Review Queue - Stapler Squad";
+    mockUnread = 0;
+    mockInformational = 0;
+  });
+
+  it("restores the plain title on unmount", () => {
+    mockUnread = 3;
+    const { unmount } = render(<AttentionIndicator />);
+    expect(document.title).toBe("(3) Review Queue - Stapler Squad");
+    unmount();
+    expect(document.title).toBe("Review Queue - Stapler Squad");
+  });
+
+  it("adds a badge favicon while something needs a decision and removes it at zero", () => {
+    const ctx = { fillStyle: "", font: "", textAlign: "", textBaseline: "", beginPath: jest.fn(), arc: jest.fn(), fill: jest.fn(), fillText: jest.fn() };
+    const getContext = jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+    const toDataURL = jest.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AAAA");
+    mockUnread = 2;
+    const { rerender } = render(<AttentionIndicator />);
+    expect(document.getElementById("ssq-attention-favicon")).toHaveAttribute("href", "data:image/png;base64,AAAA");
+    mockUnread = 0;
+    rerender(<AttentionIndicator />);
+    expect(document.getElementById("ssq-attention-favicon")).toBeNull();
+    getContext.mockRestore();
+    toDataURL.mockRestore();
   });
 
   it("shows the unread count in the tab title and drops it at zero", () => {
