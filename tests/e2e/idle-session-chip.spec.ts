@@ -61,9 +61,7 @@ test.describe("idle-session-chip", () => {
 
     // Matched by the row's aria-label (`Session <title>, status: ...`), not by path text: SessionRow's
     // path line renders `existingDir`, which this fabricated session does not carry, so no path text exists.
-    const row = page
-      .locator('[data-testid="session-card"], [data-testid="session-row"]')
-      .and(page.getByLabel(`Session ${title},`));
+    const row = page.getByTestId("session-row").and(page.getByLabel(`Session ${title},`));
     await expect(row).toBeVisible({ timeout: 10000 });
 
     const chip = row.getByRole("status", { name: "Session is idle" });

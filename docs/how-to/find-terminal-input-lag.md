@@ -80,7 +80,7 @@ empty on macOS.
 
 ## 7. Review queue: select to ready
 
-The last dashboard row shows operator selection -> first paint per warm class (`select_ready_cold`, `select_ready_snapshot`, `select_ready_warm`) and the four split stages of a cold selection. Use it before and after flipping `review_queue_snapshot_first`, `terminal_ws_pool` or `review_queue_prefetch`; the tallest split line is the stage to fix.
+The last dashboard row shows operator selection -> first paint per warm class (`select_ready_cold`, `select_ready_snapshot`, `select_ready_warm`) and the four split stages of a cold selection. Use it before and after flipping `review_queue_snapshot_first`, `terminal_ws_pool` or `review_queue_prefetch`; the tallest split line is the stage to fix. `select_ready_warm` is empty until a warm-hit producer ships.
 
 ## Tuning
 

@@ -2328,7 +2328,7 @@
       "id": 40,
       "type": "timeseries",
       "title": "Select to ready p50 by warm class",
-      "description": "Operator selection -> first correct paint, per warm class (cold, snapshot_then_live, warm_hit). Compare the window before and after each review-queue flag flip (review_queue_snapshot_first, terminal_ws_pool, review_queue_prefetch). select_ready_warm has no samples until prefetch is on.",
+      "description": "Operator selection -> first correct paint, per warm class (cold, snapshot_then_live, warm_hit). Compare the window before and after each review-queue flag flip (review_queue_snapshot_first, terminal_ws_pool, review_queue_prefetch). The warm_hit class has no producer yet, so select_ready_warm is not emitted until one exists; a flag flip (snapshot_first, terminal_ws_pool, prefetch) shows up in select_ready_snapshot, connect_to_first_data and the cold splits.",
       "datasource": {
         "type": "prometheus",
         "uid": "victoriametrics"
@@ -2544,7 +2544,7 @@
       "id": 44,
       "type": "timeseries",
       "title": "Select to ready sample rate by warm class",
-      "description": "Samples per minute per warm class. A rise in select_ready_warm / snapshot share after a flag flip is the warm set working; prefetch warmed/skipped counts are console-only (no metric), so this share is the dashboard proxy.",
+      "description": "Samples per minute per warm class. select_ready_warm is not emitted until a warm_hit producer exists, so watch the snapshot share and connect_to_first_data after a flag flip; prefetch warmed/skipped counts are console-only (no metric).",
       "datasource": {
         "type": "prometheus",
         "uid": "victoriametrics"

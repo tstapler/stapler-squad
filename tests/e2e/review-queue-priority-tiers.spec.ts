@@ -159,9 +159,7 @@ test.describe("review-queue-priority-tiers", () => {
     await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
     // Matched by the row's aria-label (`Session <title>, status: ...`), not by path text: SessionRow's
     // path line renders `existingDir`, which this fabricated session does not carry, so no path text exists.
-    const sessionRow = page
-      .locator('[data-testid="session-card"], [data-testid="session-row"]')
-      .and(page.getByLabel(`Session ${title},`));
+    const sessionRow = page.getByTestId("session-row").and(page.getByLabel(`Session ${title},`));
     await expect(sessionRow).toBeVisible({ timeout: 10000 });
     await expect(sessionRow.getByRole("status", { name: "Session is idle" })).toBeVisible();
 

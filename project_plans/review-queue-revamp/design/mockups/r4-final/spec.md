@@ -41,12 +41,12 @@ Breakpoints in code: `max-width: 900px` for the phone chrome (`QueueActionTray.c
 1. **List semantics.** Rows are buttons inside `role="listitem"` wrappers (`ReviewQueueRow.tsx:36`); the selected row carries `aria-current="true"` (`:50`). OPEN from R2: `aria-current` vs `aria-pressed` vs listbox `option` was left to Story 4.6; code uses `aria-current`.
 2. **Roving tabindex.** One tab stop in the list; arrows, Home, End, `j`, `k` move focus (`useRovingRows.ts`, handlers on the rows so a terminal or input elsewhere never sees them; modified keys and IME composition ignored). Position is announced as "Item N of M" after a 400 ms quiet period.
 3. **Live regions.** Position/resolved-elsewhere announcements and the status slot use `role="status"` (`QueueLiveRegion.tsx:8` polite + atomic; `QueueStrip.tsx:34`); skip and undo notices keep a mounted polite region so late text is spoken (`QueueUndoSnackbar.tsx:37`).
-4. **Focus on removal.** `useFocusRestoreOnRemoval` (used in `ReviewQueuePanel.tsx`, `useRovingRows.ts`, `ReviewQueueRow.tsx`) moves focus to the neighbouring row when the focused one disappears; a removal not caused by this operator is announced "Resolved elsewhere. Item N of M" (`useRovingRows.ts`).
+4. **Focus on removal.** `useFocusRestoreOnRemoval` is called once, at `ReviewQueuePanel.tsx:506` (the legacy panel; the hook has its own unit test `lib/hooks/useFocusRestoreOnRemoval.test.ts`); `ReviewQueueRow.tsx` does not use it. In the dense queue, `useRovingRows.ts` only retargets the tab stop to the neighbouring row and announces "Resolved elsewhere. Item N of M" for removals this operator did not cause; it does not itself move DOM focus. Whether dense-mode focus lands on the neighbour after a removal is UNVERIFIED (no test found).
 5. **Reduced motion.** Row hover transition only under `prefers-reduced-motion: no-preference` (`ReviewQueueRow.css.ts:37`); page modal/animation rules under `reduce` (`app/review-queue/page.css.ts:107,131`).
 6. **Targets.** 44 px minimum for every touch target (section 2). Swipe is an accelerator only and never approves, denies or skips; Prev/Next buttons are the single-pointer alternative (R3 H5, PENDING owner).
 7. **Blocked actions.** When writes are off (offline, stale beyond 4 minutes, no permission) actions use `aria-disabled="true"` plus `aria-describedby` pointing at the reason note, not `disabled`, so they stay focusable and explained (`QueueDecisionActions.tsx:37`). The note is `role="status"` (`:69`).
 8. **Dialogs.** Filter sheet is `role="dialog" aria-modal="true"` and closes on Escape (`QueueFilterSheet.tsx:29-31`). Lane chips use `aria-expanded` + `aria-controls` (`LaneChip.tsx:21`).
-9. **Single-character shortcuts (WCAG 2.1.4).** Bare letters fire only while a row has focus. Undo is Ctrl/Cmd+Z, deliberately not a bare letter (`QueueUndoSnackbar.tsx:15`).
+9. **Single-character shortcuts (WCAG 2.1.4).** Only `j`/`k` are row-scoped (handlers on the rows). `]`, `[` and `?` are window-level (`useReviewQueueNavigation.ts:113-131`, `CockpitShell.tsx:42-50`), so they do not meet the "active only on focus" route and there is no remap today: OPEN owner item (remap, modifier, or a setting to turn them off). Undo is Ctrl/Cmd+Z, deliberately not a bare letter (`QueueUndoSnackbar.tsx:19`). Also a gap: Escape does nothing when a button or row has focus, because `useKeyboard` skips BUTTON/A/`role=button` targets (`app/review-queue/page.tsx:186-192`).
 10. **Contrast.** Text >= 4.5:1, non-text >= 3:1 in both themes; severity and reason are never colour-only (`design/ux.md` UX-31). Not measured in a browser for the final pages: UNVERIFIED.
 11. **Leaving the terminal by keyboard: OPEN.** Escape must reach the agent (interrupt), so the mockups use F6 plus a visible "Leave terminal" button. Whether F6, Tab or another chord is free in the real terminal component is UNVERIFIED (R3 open issues). Owner/R4 decision required; the button is the minimum that satisfies WCAG 2.1.2 (no keyboard trap).
 12. **Not tested** with a real screen reader or device (`design/device-checklist.md`).
@@ -61,16 +61,16 @@ Inactive while a terminal, input, textarea, select or `.xterm` has focus unless 
 | `k` / `ArrowUp` | Focus previous row | BUILT (row focus only) | same |
 | `Home` / `End` | First / last row | BUILT (row focus only) | same |
 | `Enter` | Activate the focused row (open detail); rows are buttons | BUILT (native button) | `ReviewQueueRow.tsx` |
-| `]` / `[` | Next / previous queue item, opens it | BUILT but CONFLICTING: `[` also toggles the nav drawer globally (`CockpitShell.tsx:41-46`) and both fire | `lib/hooks/useReviewQueueNavigation.ts:125-131`; audit `implementation/findings-4.6a-shortcut-audit.md` |
-| `?` | Shortcut help | BUILT but DOUBLE-OPEN: global overlay (`CockpitShell.tsx:51`) and page help dialog (`app/review-queue/page.tsx:185`) both open; 4.6f picks one owner | audit |
+| `]` / `[` | Next / previous queue item, opens it | BUILT but CONFLICTING: `[` also toggles the nav drawer globally (`CockpitShell.tsx:42-48`) and both fire | `lib/hooks/useReviewQueueNavigation.ts:125-131`; audit `implementation/findings-4.6a-shortcut-audit.md` |
+| `?` | Shortcut help | BUILT but DOUBLE-OPEN: global overlay (`CockpitShell.tsx:50`) and page help dialog (`app/review-queue/page.tsx:185`) both open; 4.6f picks one owner | audit |
 | `Escape` | Close help, else close detail; closes filter sheet | BUILT; does not fire when a row/button is focused (`useKeyboard` skips BUTTON/A targets) | `app/review-queue/page.tsx:186-192`, `QueueFilterSheet.tsx:29` |
 | `Ctrl/Cmd+Z` | Undo skip / dismiss resolved-elsewhere notice while the snackbar is up | BUILT | `QueueUndoSnackbar.tsx:25` |
 | `a` | Approve focused row (hook-backed approvals only) | PLANNED 4.6f; OPEN until owner confirms the map | audit: unbound elsewhere |
 | `d` | Deny focused row | PLANNED 4.6f; same | audit |
 | `s` | Skip focused row | PLANNED 4.6f; `s` is bound in `DiffPane.tsx:84` under context `diff`, no conflict on this route | audit |
-| `z` | Bare-letter undo | PLANNED 4.6f; conflicts in spirit with WCAG 2.1.4 and the code's deliberate Ctrl/Cmd+Z only; recommend dropping | `QueueUndoSnackbar.tsx:15` |
+| `z` | Bare-letter undo | PLANNED 4.6f; conflicts in spirit with WCAG 2.1.4 and the code's deliberate Ctrl/Cmd+Z only; recommend dropping | `QueueUndoSnackbar.tsx:19` |
 | `t` | Open terminal (D1 "Open terminal") | PLANNED; no binding found by `grep` in `web-app/src/components/sessions/queue` or `app/review-queue` | R3 mockups |
-| `Shift+Arrows` | Plan text lists it; no binding found | OPEN (not built, not decided) | plan Story 2.5 AC |
+| `Shift+Arrows` | Plan text lists it, and the page help overlay advertises Shift+Left/Right ("Next/Previous session (in modal)", `app/review-queue/page.tsx:542-543`); no handler found | OPEN (advertised, not built) | plan Story 2.5 AC |
 | `Enter` / `Shift+Enter` = approve/deny | The page help overlay advertises it; no handler found | STALE help text; do not advertise (audit, UNVERIFIED) | audit |
 | `F6` | Leave terminal (mockups only) | OPEN, see section 3 item 11 | R3 open issues |
 
@@ -102,5 +102,6 @@ Dashboard row for the select-to-ready stages: `docs/reference/terminal-latency-t
 5. ADR-041 amendment: the shared Header is not mounted (`design/measurements.md` s3).
 6. Story 4.2 AskSnippet (TRIGGERED) for non-approval ask text.
 7. Stale rule (60 s stale, writes off after 4 min) is untested against real poll cadence.
-8. H3, H4, H5, H8 hypothesis outcomes need a real phone and a screen reader.
-9. Scoped ux-expert review and axe on static HTML (Tasks 2.5b) not yet run.
+8. WCAG 2.1.4: `]`/`[`/`?` are window-level with no remap or off switch; Escape does nothing on a focused button.
+9. H3, H4, H5, H8 hypothesis outcomes need a real phone and a screen reader.
+10. Scoped ux-expert review and axe on static HTML (Tasks 2.5b) not yet run.
