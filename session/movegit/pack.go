@@ -14,6 +14,8 @@ import (
 
 // DefaultMaxPackBytes caps a peer-carried pack in both directions. It sits below the move bundle's
 // 256 MiB compressed-total cap because a pack is already compressed and the bundle adds framing.
+// Building a negotiated pack spools it once in a private temp dir before copying it out, so a move
+// at this cap briefly needs about twice that in free disk (git.BuildMovePackNegotiated).
 const DefaultMaxPackBytes int64 = 200 << 20
 
 // MaxAdvertisedHaves bounds how many target tips the prepare reply advertises.

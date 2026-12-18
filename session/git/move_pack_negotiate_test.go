@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"errors"
 	"fmt"
 	"io"
@@ -69,7 +70,7 @@ func mpHistory(t *testing.T) (src string, base, mid, tip backend.CommitSHA) {
 func skipIfStock(t *testing.T) {
 	t.Helper()
 	if !negotiationAvailable {
-		t.Skip("built with -tags ssqstock")
+		t.Skip("built with -tags ssqstock (stock go-git)")
 	}
 }
 
@@ -260,4 +261,59 @@ func TestBuildMovePackNegotiated_should_SendAnEmptyPack_When_TheTipIsAlreadyCove
 	require.NoError(t, err)
 	assert.Zero(t, res.Objects, "fallback reason: %q", res.FallbackReason)
 	assert.Empty(t, mpPackSet(t, pack.Bytes()))
+}
+
+func TestBuildMovePackNegotiated_should_FallBack_When_TheNegotiatedPackHasAnUnsupportedVersion(t *testing.T) {
+	t.Parallel()
+	src, base, _, tip := mpHistory(t)
+	badVersion := func(ctx context.Context, d string, tp backend.CommitSHA, h []backend.CommitSHA, w io.Writer) (int64, error) {
+		var full bytes.Buffer
+		if _, err := BuildMovePack(ctx, d, tp, h, &full, 1<<30); err != nil {
+			return 0, err
+		}
+		b := full.Bytes()
+		b[7] = 9                              // version 9; the trailer below is recomputed so only the version is wrong
+		sum := sha1.Sum(b[:len(b)-sha1.Size]) // #nosec G401 -- git's pack checksum
+		copy(b[len(b)-sha1.Size:], sum[:])
+		n, err := w.Write(b)
+		return int64(n), err
+	}
+	var pack bytes.Buffer
+	res, err := buildMovePackNegotiated(context.Background(), src, tip, []backend.CommitSHA{base}, &pack, 1<<30, badVersion)
+	require.NoError(t, err)
+	assert.False(t, res.Negotiated)
+	assert.Contains(t, res.FallbackReason, "version 9")
+	assert.Equal(t, mpRevListObjects(t, src, tip, base), mpPackSet(t, pack.Bytes()))
+}
+
+func TestBuildMovePackNegotiated_should_RemoveItsSpoolDirectory_When_ItReturns(t *testing.T) {
+	t.Parallel()
+	src, base, _, tip := mpHistory(t)
+	for name, negotiate := range map[string]negotiator{
+		"success": func(ctx context.Context, d string, tp backend.CommitSHA, h []backend.CommitSHA, w io.Writer) (int64, error) {
+			res, err := BuildMovePack(ctx, d, tp, h, w, 1<<30)
+			return res.Bytes, err
+		},
+		"failure": func(context.Context, string, backend.CommitSHA, []backend.CommitSHA, io.Writer) (int64, error) {
+			return 0, errors.New("boom")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var spool string
+			wrapped := func(ctx context.Context, d string, tp backend.CommitSHA, h []backend.CommitSHA, w io.Writer) (int64, error) {
+				spool = w.(*cappedWriter).w.(*os.File).Name()
+				return negotiate(ctx, d, tp, h, w)
+			}
+			_, err := negotiateToWriter(context.Background(), src, tip, []backend.CommitSHA{base}, io.Discard, 1<<30, wrapped)
+			if name == "failure" {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Contains(t, filepath.Base(filepath.Dir(spool)), "ssq-move-pack-")
+			_, statErr := os.Stat(filepath.Dir(spool))
+			assert.True(t, os.IsNotExist(statErr), "spool dir %s must be removed", filepath.Dir(spool))
+		})
+	}
 }

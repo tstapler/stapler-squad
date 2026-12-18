@@ -1089,6 +1089,21 @@ vet-tags: ## go vet every opt-in feature build tag in one pass (needs gen/, sess
 	@echo "go vet -tags=$(VET_TAGS) ./..."
 	go vet -tags=$(VET_TAGS) ./...
 
+# Rollback guard: with the fork's `replace` dropped, the ssqstock build of the pack-move packages must
+# still compile and pass (docs/how-to/roll-back-go-git-fork.md). A -modfile under .cache/ (git-ignored,
+# rewritten each run) keeps go.mod untouched; -mod=mod lets it record stock go-git's checksums in that
+# copy's go.sum only. Needs network for stock go-git, plus gen/ and session/ent like vet-tags.
+SSQSTOCK_DIR := .cache/ssqstock
+.PHONY: test-ssqstock
+test-ssqstock: ## build, vet and test ./session/git ./session/movegit with -tags ssqstock against stock go-git (no fork replace)
+	@mkdir -p $(SSQSTOCK_DIR) && \
+	grep -v '^replace github.com/go-git/go-git/v5 =>' go.mod > $(SSQSTOCK_DIR)/go.mod && cp go.sum $(SSQSTOCK_DIR)/go.sum && \
+	! grep -q 'tstapler/go-git' $(SSQSTOCK_DIR)/go.mod && \
+	for c in build vet test; do \
+		echo "go $$c -tags ssqstock (stock go-git) ./session/git/ ./session/movegit/"; \
+		GOFLAGS=-mod=mod go $$c -modfile=$(SSQSTOCK_DIR)/go.mod -tags ssqstock ./session/git/ ./session/movegit/ || exit 1; \
+	done
+
 vet: gen-gate-strict ensure-tools proto-gen server/web/dist vet-tags ## Run go vet with all analyzers, default build and every opt-in feature tag
 	go vet ./...
 

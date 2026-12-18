@@ -11,6 +11,7 @@ import (
 // them with "malformed refspec, separators are wrong", so the repo looked invalid.
 func TestOpenRepo_ShouldOpenRepoWithNegativeFetchRefspecs(t *testing.T) {
 	t.Parallel()
+	skipIfStock(t) // stock go-git lacks the fork's negative fetch refspecs
 	repo := t.TempDir()
 	runGit(t, repo, "init", "-b", "main")
 	runGit(t, repo, "remote", "add", "origin", "https://example.com/x.git")
