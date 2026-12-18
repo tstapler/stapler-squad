@@ -37,3 +37,14 @@ Classes recorded: `cold` for every sample; no `snapshot_then_live` or `warm_hit`
 - The echo p95 alert and active-control-mode WARN rate were not compared with baseline (no soak).
 - The shipped hook lazy-loads the warm stream module (`openLazily`) after the measured build; the logic is the same, re-measure at Story 5.5.
 - n is small (two fresh runs per arm); treat 455 versus 299 as a clear direction, not a tight interval.
+
+## Final-code re-measure (2026-12-17, commit with server flag gate and cancellation)
+
+Same harness and instance as findings-3.6, fresh server per cell, pool on, ghostty on. Summaries: `latency/Z-on`, `latency/Z-off`. The server now refuses prewarm unless `review_queue_prefetch` is on, so `Z-on` also proves the server-side gate reads the live flag.
+
+| desktop | step p50 / p95 | `connect_to_first_data` (step) | first click |
+|---|---|---|---|
+| prefetch off (Z-off) | 430 / 493 | 205 | 1025 |
+| prefetch on (Z-on) | 244 / 297 | 2 | 1037 |
+
+Mobile step p50: 331 off, 137 on (p95 431 vs 215). The first click of a page load is unchanged (about 1 s): neighbour warming cannot help the first select. n = 11 steps per cell, one walk. These runs predate the later review fixes (non-hub refusal, slot-before-probe, attach back-off), which do not touch the warm's timing path.
