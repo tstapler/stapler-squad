@@ -1,11 +1,15 @@
 package adapters
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
 )
 
@@ -94,4 +98,19 @@ func TestAskSnippet_should_RedactSecretSplitByControlRune(t *testing.T) {
 	token := "ghp_" + strings.Repeat("a1B2", 3) + "\u200b" + strings.Repeat("c3D4", 3)
 	got := askSnippet(&queuepkg.ReviewItem{Reason: queuepkg.ReasonApprovalPending}, map[string]string{"tool_input_command": "echo " + token})
 	assert.NotContains(t, got, "ghp_")
+}
+
+// The same vectors drive the web sanitizer (reviewRowFields.test.ts), so the two cannot drift.
+func TestOneLine_should_MatchTheSharedGoldenVectors(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "ask_sanitize_vectors.json"))
+	require.NoError(t, err)
+	var file struct {
+		Vectors []struct{ Name, In, Out string }
+	}
+	require.NoError(t, json.Unmarshal(raw, &file))
+	require.NotEmpty(t, file.Vectors)
+	for _, v := range file.Vectors {
+		assert.Equal(t, v.Out, oneLine(v.In), v.Name)
+	}
 }

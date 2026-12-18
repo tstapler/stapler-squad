@@ -141,7 +141,7 @@ interface ReviewQueuePanelProps {
   onAutoAdvanceChange?: (value: boolean) => void;
   writeGate?: WriteGate; // dense: the page-level gate, so the list and the detail agree; computed locally when absent
   density?: QueueDensityMode; // "dense" renders ReviewQueueRow (review_queue_dense_layout)
-  denseChrome?: { lanes?: React.ReactNode; onShowShortcuts?: () => void }; // dense only: lane chips under the strip, the overflow menu's help entry
+  denseChrome?: { lanes?: React.ReactNode; onShowShortcuts?: () => void; sequenceTotal?: number }; // dense only: lane chips under the strip, the overflow menu's help entry
 }
 
 /**
@@ -885,7 +885,7 @@ export function ReviewQueuePanel({
     return () => clearTimeout(t);
   }, [elsewhere]);
 
-  const roving = useRovingRows(useMemo(() => items.map((i) => i.sessionId), [items]), { enabled: density === "dense", actedOnHere: (id) => skipUndo.hiddenIds.has(id) || locallyResolved.current.has(id) });
+  const roving = useRovingRows(useMemo(() => items.map((i) => i.sessionId), [items]), { enabled: density === "dense", total: denseChrome?.sequenceTotal, actedOnHere: (id) => skipUndo.hiddenIds.has(id) || locallyResolved.current.has(id) });
   // Keyboard navigation
   const { currentIndex, goToNext, goToPrevious } = useReviewQueueNavigation({
     items,
@@ -893,7 +893,7 @@ export function ReviewQueuePanel({
       // Navigate to the selected session
       onSessionClick?.(item.sessionId);
     },
-    enableKeyboardShortcuts: true,
+    enableKeyboardShortcuts: density !== "dense", // dense: the page owns [ and ] over the one sequence
   });
 
   // Notify parent component when queue items change (for navigation)

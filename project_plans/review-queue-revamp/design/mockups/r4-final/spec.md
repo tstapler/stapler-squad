@@ -61,20 +61,20 @@ Inactive while a terminal, input, textarea, select or `.xterm` has focus unless 
 | `k` / `ArrowUp` | Focus previous row | BUILT (row focus only) | same |
 | `Home` / `End` | First / last row | BUILT (row focus only) | same |
 | `Enter` | Activate the focused row (open detail); rows are buttons | BUILT (native button) | `ReviewQueueRow.tsx` |
-| `]` / `[` | Next / previous queue item, opens it | BUILT but CONFLICTING: `[` also toggles the nav drawer globally (`CockpitShell.tsx:42-48`) and both fire | `lib/hooks/useReviewQueueNavigation.ts:125-131`; audit `implementation/findings-4.6a-shortcut-audit.md` |
-| `?` | Shortcut help | BUILT but DOUBLE-OPEN: global overlay (`CockpitShell.tsx:50`) and page help dialog (`app/review-queue/page.tsx:185`) both open; 4.6f picks one owner | audit |
+| `]` / `[` | Next / previous item in the one sequence (sessions, then questions, then plans); a question or plan opens its backlog item | BUILT (4.6e/4.6f, dense only): `useQueueDenseKeys` claims the event, so `[` no longer toggles the nav drawer on this route; legacy keeps `useReviewQueueNavigation` | `components/sessions/queue/useQueueDenseKeys.ts`, `buildQueueSequence.ts`; audit `implementation/findings-4.6a-shortcut-audit.md` |
+| `?` | Shortcut help | BUILT (4.6f, dense only): one owner, the page dialog listing `queueKeyMap.ts`; the claimed event never reaches the cockpit overlay. Works with a row focused | `useQueueDenseKeys.ts`, `QueueShortcutHelp.tsx` |
 | `Escape` | Close help, else close detail; closes filter sheet | BUILT; does not fire when a row/button is focused (`useKeyboard` skips BUTTON/A targets) | `app/review-queue/page.tsx:186-192`, `QueueFilterSheet.tsx:29` |
 | `Ctrl/Cmd+Z` | Undo skip / dismiss resolved-elsewhere notice while the snackbar is up | BUILT | `QueueUndoSnackbar.tsx:25` |
-| `a` | Approve focused row (hook-backed approvals only) | PLANNED 4.6f; OPEN until owner confirms the map | audit: unbound elsewhere |
-| `d` | Deny focused row | PLANNED 4.6f; same | audit |
-| `s` | Skip focused row | PLANNED 4.6f; `s` is bound in `DiffPane.tsx:84` under context `diff`, no conflict on this route | audit |
-| `z` | Bare-letter undo | PLANNED 4.6f; conflicts in spirit with WCAG 2.1.4 and the code's deliberate Ctrl/Cmd+Z only; recommend dropping | `QueueUndoSnackbar.tsx:19` |
+| `a` | Approve focused row (hook-backed approvals only) | NOT BOUND in 4.6f: the owner has not confirmed the map (section header says OPEN); a bare letter that approves needs the write gate, per-ask identity, Undo and a WCAG 2.1.4 remap or off switch designed together. Not listed in `?` | audit: unbound elsewhere |
+| `d` | Deny focused row | NOT BOUND in 4.6f; same reason | audit |
+| `s` | Skip focused row | NOT BOUND in 4.6f; same reason (no conflict: `s` is `DiffPane.tsx:84`, context `diff`) | audit |
+| `z` | Bare-letter undo | DROPPED: Ctrl/Cmd+Z stays the only undo chord (WCAG 2.1.4) | `QueueUndoSnackbar.tsx:19` |
 | `t` | Open terminal (D1 "Open terminal") | PLANNED; no binding found by `grep` in `web-app/src/components/sessions/queue` or `app/review-queue` | R3 mockups |
-| `Shift+Arrows` | Plan text lists it, and the page help overlay advertises Shift+Left/Right ("Next/Previous session (in modal)", `app/review-queue/page.tsx:542-543`); no handler found | OPEN (advertised, not built) | plan Story 2.5 AC |
-| `Enter` / `Shift+Enter` = approve/deny | The page help overlay advertises it; no handler found | STALE help text; do not advertise (audit, UNVERIFIED) | audit |
+| `Shift+Arrows` | Next / previous item while an item is open | BUILT (earlier audit missed it): `useReviewNavKeys.ts` on `SessionDetailView` window keydown, now over the one sequence in dense; listed in `?` (INFERRED live from the code; no e2e presses it) | `components/sessions/useReviewNavKeys.ts` |
+| `Enter` / `Shift+Enter` = approve/deny | The legacy page help advertises it; no handler found | Removed from the dense `?`; legacy help text left as is (flag-off is byte-identical) | audit |
 | `F6` | Leave terminal (mockups only) | OPEN, see section 3 item 11 | R3 open issues |
 
-Decisions needed from the audit: one owner for `?`; whether `[`/`]` stay (then stop the drawer toggle on this route) or leave the key map; bind or delete the Enter/Shift+Enter help line.
+Resolved in 4.6e/4.6f (dense only): `?` has one owner; `[`/`]` stay and no longer toggle the drawer on this route; the stale Enter/Shift+Enter line is gone from the dense help. Still open for the owner: confirm `a`/`d`/`s`/`t` (and how a bare letter is remappable or switched off) before any is bound; `[`/`]`/`?` remain window-level, so item 9's WCAG 2.1.4 remap decision still stands.
 
 ## 5. Token usage
 

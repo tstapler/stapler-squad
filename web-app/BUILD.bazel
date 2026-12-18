@@ -104,6 +104,7 @@ bun_jest_test(
     node = "@node_host//:node",
     node_modules = "@web_node_modules//:node_modules",
     repo_data = [
+        "//server/adapters:testdata/ask_sanitize_vectors.json",
         "//server/analytics:client_metrics.go",
         "//server/analytics:client_pages.json",
         "//server:user_themes.go",

@@ -409,7 +409,7 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
 	"flag:review_queue_snapshot_first": {
-		exempt: "client-only: no Go reader; the web client paints a terminal snapshot before the live attach on it (web-app/src/lib/features/reviewQueueFlags.ts), and the server only persists and echoes the value through GetFeatureFlags",
+		exempt: "deprecated no-op (ADR-042): no Go or web reader changes behaviour on it; kept registered so stored overrides do not break, and the server only persists and echoes the value through GetFeatureFlags",
 	},
 	"flag:review:block-approval-on-ci-failure": {
 		testName:   "TestConfigSurfaceProof_BlockApprovalOnCIFailure_ChangesResolveApproval",

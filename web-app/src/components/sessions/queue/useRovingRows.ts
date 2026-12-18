@@ -17,6 +17,8 @@ interface Options {
   debounceMs?: number;
   /** True for a row this operator just acted on: its removal is not "resolved elsewhere" and is not announced. */
   actedOnHere?: (id: string) => boolean;
+  /** "Item N of M" denominator when the sequence is longer than the rows (questions and plans follow the queue). */
+  total?: number;
 }
 
 const MOVES: Record<string, "next" | "prev" | "first" | "last"> = {
@@ -34,7 +36,7 @@ const MOVES: Record<string, "next" | "prev" | "first" | "last"> = {
  * Focus recovery after a row is removed is `useFocusRestoreOnRemoval`'s job; this hook retargets the tab
  * stop and announces it.
  */
-export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 400, actedOnHere }: Options) {
+export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 400, actedOnHere, total }: Options) {
   const acted = useRef(actedOnHere);
   acted.current = actedOnHere;
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -95,7 +97,7 @@ export function useRovingRows(ids: readonly string[], { enabled, debounceMs = 40
       const prefix = resolvedNote.current ? "Resolved elsewhere. " : "";
       resolvedNote.current = false;
       // Position counts the whole queue in the detail's own order, so "Item N of M" reads the same everywhere.
-      announce(`${prefix}${itemPositionLabel(ids.indexOf(id) + 1, ids.length)}`);
+      announce(`${prefix}${itemPositionLabel(ids.indexOf(id) + 1, Math.max(total ?? 0, ids.length))}`);
     },
     onKeyDown: (e) => {
       if (!enabled || e.target !== e.currentTarget) return;
