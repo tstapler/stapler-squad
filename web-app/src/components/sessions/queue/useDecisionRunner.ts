@@ -12,6 +12,7 @@ export type DecisionPhase =
   | { phase: "handled"; message: string };
 
 const IDLE: DecisionPhase = { phase: "idle" };
+export const SENT_REARM_MS = 8000;
 
 /**
  * Phase and retry state are per ask, not per session: a new approval raised on the same session starts idle
@@ -53,6 +54,10 @@ export function useDecisionRunner() {
     op().then(
       () => {
         setPhase(sessionId, { phase: "sent" });
+        // The row normally leaves first; if it does not, the buttons must come back rather than stay off for good.
+        setTimeout(() => {
+          if (mounted.current) setPhases((prev) => (prev[sessionId]?.phase === "sent" ? { ...prev, [sessionId]: IDLE } : prev));
+        }, SENT_REARM_MS);
         onDone?.();
       },
       (err: unknown) => {

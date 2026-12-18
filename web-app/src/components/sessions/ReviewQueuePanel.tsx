@@ -1152,7 +1152,7 @@ export function ReviewQueuePanel({
     });
   const renderItemActions = (queueItem: ReviewItem, isAutoResolved: boolean, autoResolvedRuleName?: string, approvalId?: string) => {
     const phase = decisions.phaseFor(decisionKey(queueItem.sessionId, approvalId));
-    const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending" || phase.phase === "sent");
+    const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending" || phase.phase === "sent" || phase.phase === "handled");
     // aria-disabled keeps the button focusable so the reason in the note below is reachable by keyboard.
     const blockedAttrs = decisionBlocked ? { "aria-disabled": true as const, "aria-describedby": `row-decision-note-${queueItem.sessionId}` } : {};
     return (

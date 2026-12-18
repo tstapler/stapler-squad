@@ -46,6 +46,10 @@ export function markResolvedHere(sessionId: string): void {
   resolvedHere.set(sessionId, Date.now());
 }
 
+export function unmarkResolvedHere(sessionId: string): void {
+  resolvedHere.delete(sessionId);
+}
+
 export function consumeResolvedHere(sessionId: string): boolean {
   const at = resolvedHere.get(sessionId);
   resolvedHere.delete(sessionId);

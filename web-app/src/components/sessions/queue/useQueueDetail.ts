@@ -1,6 +1,6 @@
 "use client";
 
-import { markResolvedHere } from "./queueFeedback";
+import { markResolvedHere, unmarkResolvedHere } from "./queueFeedback";
 import { useCallback, useMemo, useRef } from "react";
 import type { ReviewItem } from "@/gen/session/v1/types_pb";
 import { useApprovalsContext } from "@/lib/contexts/ApprovalsContext";
@@ -40,8 +40,12 @@ export function useQueueDetail({ enabled, item, nextTitle, onResolved, onSkip, o
   const decide = useCallback((send: (approvalId: string) => Promise<void>) => {
     const approvalId = item?.metadata?.["pending_approval_id"];
     if (!item || !approvalId) return;
-    runner.run(decisionKey(item.sessionId, approvalId), () => send(approvalId), () => {
-      markResolvedHere(item.sessionId);
+    // Marked before the send: the queue can drop the row before the call resolves. A failed send unmarks it.
+    markResolvedHere(item.sessionId);
+    runner.run(decisionKey(item.sessionId, approvalId), () => send(approvalId).catch((err: unknown) => {
+      unmarkResolvedHere(item.sessionId);
+      throw err;
+    }), () => {
       // A newer approval on the same session (or a different open item) must not be acknowledged away by this one.
       const now = queueItems.current?.find((i) => i.sessionId === item.sessionId)?.metadata?.["pending_approval_id"];
       if (now && now !== approvalId) return;

@@ -1,7 +1,7 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { act, renderHook } from "@testing-library/react";
 import { COPY } from "../queueFeedback";
-import { decisionKey, useDecisionRunner } from "../useDecisionRunner";
+import { SENT_REARM_MS, decisionKey, useDecisionRunner } from "../useDecisionRunner";
 
 function deferred() {
   let resolve!: () => void;
@@ -67,5 +67,18 @@ describe("useDecisionRunner", () => {
     expect(oldOp).toHaveBeenCalledTimes(1);
     await act(async () => { result.current.retry(newKey); });
     expect(oldOp).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-arms the buttons if the item stays after a successful send", async () => {
+    jest.useFakeTimers();
+    try {
+      const { result } = renderHook(() => useDecisionRunner());
+      await act(async () => { result.current.run("s1", () => Promise.resolve()); });
+      expect(result.current.phaseFor("s1")).toEqual({ phase: "sent" });
+      act(() => { jest.advanceTimersByTime(SENT_REARM_MS); });
+      expect(result.current.phaseFor("s1")).toEqual({ phase: "idle" });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

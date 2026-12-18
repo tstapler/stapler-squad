@@ -29,7 +29,7 @@ interface Props {
 export function QueueDecisionActions({ item, api }: Props) {
   const { gate, phase, onApprove, onDeny, onSkip, onRetry } = api;
   const hasApproval = !!item.metadata?.["pending_approval_id"];
-  const busy = phase.phase === "pending" || phase.phase === "sent";
+  const busy = phase.phase === "pending" || phase.phase === "sent" || phase.phase === "handled";
   const writesOff = gate.blocked || busy;
   const reasonId = useId();
   // aria-disabled, not disabled: a natively disabled button leaves the tab order and hides the reason from keyboard users.
