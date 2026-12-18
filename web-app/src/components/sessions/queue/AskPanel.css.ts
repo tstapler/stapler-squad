@@ -48,8 +48,9 @@ export const detailRow = style({
   display: "grid",
   gridTemplateColumns: "96px minmax(0, 1fr)",
   gap: "8px",
-  selectors: { "& dt": { color: vars.color.textSecondary }, "& dd": { margin: 0, overflowWrap: "anywhere" } },
 });
+export const detailLabel = style({ color: vars.color.textSecondary });
+export const detailValue = style({ margin: 0, overflowWrap: "anywhere" });
 
 export const terminalStrip = style({
   display: "flex",

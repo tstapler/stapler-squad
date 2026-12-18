@@ -688,7 +688,8 @@ export function ReviewQueuePanel({
     },
     isQueued: (id) => allItems.some((i) => i.sessionId === id),
   });
-  const hiddenIds = density === "dense" ? skipUndo.hiddenIds : NO_IDS;
+  const dense = density === "dense";
+  const hiddenIds = dense ? skipUndo.hiddenIds : NO_IDS;
 
   // Items that are in the snapshot (stable ordered list for the main queue)
   const items = useMemo(() => {
@@ -776,6 +777,11 @@ export function ReviewQueuePanel({
     if (!window.confirm(`Skip all ${count} visible item${count === 1 ? "" : "s"}? This removes ${count === 1 ? "it" : "them"} from the review queue.`)) {
       return;
     }
+    if (dense) {
+      // One batch with one Undo; partial failures come back as a single "N could not be skipped".
+      skipUndo.skip(skippableItems.map((it) => it.sessionId));
+      return;
+    }
     setIsBulkSkipping(true);
     try {
       if (onSkipSession) {
@@ -803,7 +809,7 @@ export function ReviewQueuePanel({
     } finally {
       setIsBulkSkipping(false);
     }
-  }, [skippableItems, isBulkSkipping, onSkipSession, acknowledgeSessions, onAcknowledged]);
+  }, [skippableItems, isBulkSkipping, onSkipSession, acknowledgeSessions, onAcknowledged, dense, skipUndo]);
 
   // Approval actions for APPROVAL_PENDING items
   const { approve: approveRequest, deny: denyRequest } = useApprovalsContext();
@@ -1113,7 +1119,6 @@ export function ReviewQueuePanel({
 
   const hasActiveFilter = activeFilterCount > 0;
 
-  const dense = density === "dense";
   const runDecision = (sessionId: string, op: () => Promise<void>) =>
     decisions.run(sessionId, async () => {
       locallyResolved.current.add(sessionId);
@@ -1250,7 +1255,7 @@ export function ReviewQueuePanel({
         })()}
       </div>
       {dense && approvalId && (
-        <QueueDecisionNote gate={writeGate} phase={phase} sessionId={queueItem.sessionId} onRetry={() => decisions.retry(queueItem.sessionId)} />
+        <QueueDecisionNote gate={writeGate} phase={phase} id={`row-decision-note-${queueItem.sessionId}`} onRetry={() => decisions.retry(queueItem.sessionId)} />
       )}
       </>
     );

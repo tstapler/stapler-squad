@@ -191,6 +191,32 @@ describe("ReviewQueuePanel dense skip with Undo", () => {
     expect(onAcknowledged).toHaveBeenCalledWith("sess-2");
   });
 
+  it("Skip all confirms the count, then removes every skippable row under one Undo", async () => {
+    const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
+    render(<ReviewQueuePanel density="dense" />);
+    fireEvent.click(screen.getByTestId("skip-all-visible"));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Skip all 2 visible items"));
+    expect(screen.queryByTestId("review-item-sess-2")).toBeNull();
+    expect(screen.queryByTestId("review-item-sess-3")).toBeNull();
+    expect(screen.getByTestId("queue-snackbar")).toHaveTextContent("Skipped 2 items");
+    fireEvent.click(screen.getByTestId("queue-undo"));
+    expect(screen.getByTestId("review-item-sess-3")).toBeInTheDocument();
+    expect(mockAcknowledge).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("reports partial failure when the server refuses some skips", async () => {
+    mockAcknowledge.mockImplementation((id: string) => (id === "sess-3" ? Promise.reject(new Error("nope")) : Promise.resolve()));
+    render(<ReviewQueuePanel density="dense" />);
+    fireEvent.click(screen.getByTestId("acknowledge-sess-2"));
+    fireEvent.focus(screen.getByTestId("review-item-sess-3"));
+    fireEvent.click(screen.getByTestId("acknowledge-sess-3"));
+    await act(async () => { jest.advanceTimersByTime(7_000); });
+    expect(screen.getByTestId("queue-snackbar")).toHaveTextContent("1 could not be skipped");
+    expect(screen.getByTestId("review-item-sess-3")).toBeInTheDocument();
+    mockAcknowledge.mockResolvedValue(undefined);
+  });
+
   it("legacy skip still acknowledges immediately with no snackbar", async () => {
     render(<ReviewQueuePanel />);
     await act(async () => { fireEvent.click(screen.getByTestId("acknowledge-sess-2")); });

@@ -102,7 +102,7 @@ describe("QueueDecisionActions with the terminal unavailable", () => {
     expect(screen.getByTestId("queue-approve-s1")).toBeDisabled();
     expect(screen.getByTestId("queue-deny-s1")).toBeDisabled();
     expect(screen.getByTestId("queue-decision-note")).toHaveTextContent(COPY.needsConnection);
-    expect(screen.getByTestId("queue-approve-s1")).toHaveAttribute("aria-describedby", "decision-reason-s1");
+    expect(screen.getByTestId("queue-approve-s1")).toHaveAttribute("aria-describedby", screen.getByTestId("queue-decision-note").id);
   });
 
   it("blocks a double submit while sending and offers Retry after a failure", () => {

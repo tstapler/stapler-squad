@@ -41,8 +41,8 @@ export function AskPanel({ item, nowMs = Date.now(), actions, terminalSlot, fill
         <dl className={styles.details}>
           {c.details.map((d) => (
             <div key={d.label} className={styles.detailRow}>
-              <dt>{d.label}</dt>
-              <dd>{d.value}</dd>
+              <dt className={styles.detailLabel}>{d.label}</dt>
+              <dd className={styles.detailValue}>{d.value}</dd>
             </div>
           ))}
         </dl>

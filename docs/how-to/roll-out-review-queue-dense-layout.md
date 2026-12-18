@@ -20,7 +20,11 @@ All three are live-settable in Settings -> Features. The web client reads them a
 - The three inline cards (questions, plans, working) collapse into one lane-chip row.
 - `ReviewItem.ask_snippet` (server-populated, redacted, at most 160 runes) feeds the row's ask line when set.
 
-Not built yet: the strip with filter sheet and status slot wired into the panel, the detail header and action tray, the ask panel, and skip/undo. Those wait on the R3 and R4 design picks (`project_plans/review-queue-revamp/design/`).
+- Approve and Deny are disabled with "Needs connection" while offline and "Needs fresh data" once a failing refresh is more than 4 minutes old; a second tap while sending is ignored, a failure shows Retry, and an already-resolved approval reads "Already handled". Skip removes the row at once and writes after a 6 s window; `z` or Ctrl+Z (or the Undo button) takes it back, and Skip all uses one Undo.
+- Opening an item shows the queue detail: a compact header (Item N of M, Details to reveal the tab band, overflow for session actions), an ask panel that paints from row data, and on a phone an action tray with Prev/Next. Approval and question items open ask-first with no terminal until "Open terminal" (R3 provisional pick); other kinds open terminal-first; a wide pane shows both. A failed terminal reads "Terminal unavailable" with Retry while the ask stays usable.
+- Opening a detail pushes one history entry, stepping replaces it, so one Back leaves the detail. On a touch device the terminal no longer takes focus (and raises the keyboard) when an item opens or advances; tap it to type.
+
+Not built yet: the strip with filter sheet and status slot wired into the panel, swipe, the one ordered sequence (`buildQueueSequence`), the shortcut help overlay and the final key map. Those wait on the R4 design pick (`project_plans/review-queue-revamp/design/`). Items outside the queue (backlog plan reviews, owner actions, working sessions) still open in the legacy detail.
 
 ## Roll out
 

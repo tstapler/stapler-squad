@@ -24,7 +24,11 @@ interface Context {
   onPrevious?: () => void;
   onNext?: () => void;
   containerRef: RefObject<HTMLElement | null>;
+  activeTab: string;
 }
+
+/** Collapsed, not display:none: the toast dock reads this row's position, which a hidden row would report as 0. */
+export const COLLAPSED_BAND_STYLE = { height: 0, overflow: "hidden", visibility: "hidden" } as const;
 
 export interface QueueDetailView {
   header: ReactNode;
@@ -34,6 +38,8 @@ export interface QueueDetailView {
   terminalGateOpen: boolean;
   /** The tab band is collapsed in queue detail until Details is pressed. */
   tabsHidden: boolean;
+  /** Ask-first with the terminal not opened: the ask panel takes the whole detail and the tab content collapses. */
+  askFills: boolean;
 }
 
 /**
@@ -52,9 +58,10 @@ export function useQueueDetailView(cfg: QueueDetailConfig | undefined, ctx: Cont
   }, [cfg]);
   useSuppressTouchTerminalFocus(ctx.containerRef, !!cfg && coarse);
 
-  if (!cfg) return { header: null, askPanel: null, tray: null, terminalGateOpen: true, tabsHidden: false };
+  if (!cfg) return { header: null, askPanel: null, tray: null, terminalGateOpen: true, tabsHidden: false, askFills: false };
 
   const gateOpen = cfg.mode !== "ask" || userOpened;
+  const askFills = !gateOpen && ctx.activeTab === "terminal";
   const terminalSlot = <QueueTerminalState sessionId={ctx.sessionId} opened={gateOpen} onOpen={openTerminal} />;
   const showTray = !wide;
   return {
@@ -75,7 +82,7 @@ export function useQueueDetailView(cfg: QueueDetailConfig | undefined, ctx: Cont
     askPanel: (
       <AskPanel
         item={cfg.item}
-        fill={!gateOpen}
+        fill={askFills}
         actions={showTray ? undefined : <QueueDecisionActions item={cfg.item} api={cfg.decisions} />}
         terminalSlot={terminalSlot}
       />
@@ -93,5 +100,6 @@ export function useQueueDetailView(cfg: QueueDetailConfig | undefined, ctx: Cont
     ) : null,
     terminalGateOpen: gateOpen,
     tabsHidden: !tabsExpanded,
+    askFills,
   };
 }

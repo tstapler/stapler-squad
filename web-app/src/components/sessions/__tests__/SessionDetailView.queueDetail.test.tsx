@@ -58,6 +58,14 @@ describe("SessionDetailView queue detail", () => {
     expect(screen.queryByTestId("queue-open-terminal")).toBeNull();
   });
 
+  it("collapses the terminal tab content while ask-first has no terminal, then gives the terminal its space", () => {
+    const { container } = renderDetail(config({ mode: "ask" }));
+    const terminalPanel = () => container.querySelector<HTMLElement>('[role="tabpanel"][aria-labelledby="tab-terminal"]');
+    expect(terminalPanel()).toHaveStyle({ display: "none" });
+    fireEvent.click(screen.getByTestId("queue-open-terminal"));
+    expect(terminalPanel()).toHaveStyle({ display: "flex" });
+  });
+
   it.each(["terminal", "split"] as const)("%s mode shows the ask and the terminal in the first frame", (mode) => {
     renderDetail(config({ mode, item: makeReviewItem({ sessionId: "s1", reason: AttentionReason.STALE }) }));
     expect(screen.getByTestId("queue-ask-panel")).toBeInTheDocument();
@@ -67,10 +75,9 @@ describe("SessionDetailView queue detail", () => {
   it("uses the compact header with Item N of M and hides the tab band until Details", () => {
     renderDetail(config());
     expect(screen.getByTestId("queue-position")).toHaveTextContent("Item 2 of 5");
-    const band = screen.getByRole("tablist", { hidden: true }).closest("[hidden]");
-    expect(band).not.toBeNull();
+    expect(screen.getByTestId("tab-band")).toHaveStyle({ height: "0px", visibility: "hidden" });
     fireEvent.click(screen.getByTestId("queue-toggle-tabs"));
-    expect(screen.getByRole("tablist", { hidden: true }).closest("[hidden]")).toBeNull();
+    expect(screen.getByTestId("tab-band")).not.toHaveStyle({ visibility: "hidden" });
   });
 
   it("puts the phone tray (stepper and decisions) on narrow viewports and wires Approve in place", () => {

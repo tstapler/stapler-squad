@@ -30,7 +30,7 @@ import { ResumeSessionModal } from "./ResumeSessionModal";
 import { ExportBundleModal } from "./ExportBundleModal";
 import { TagEditor } from "./TagEditor";
 import { BacklogItemPanel } from "@/components/backlog/BacklogItemPanel";
-import { useQueueDetailView } from "./queue/useQueueDetailView";
+import { COLLAPSED_BAND_STYLE, useQueueDetailView } from "./queue/useQueueDetailView";
 import type { QueueDetailConfig } from "./queue/queueDetail";
 import { BacklogOriginBadge } from "@/components/shared/BacklogOriginBadge";
 import type { BacklogIndexEntry } from "@/lib/hooks/useBacklogService";
@@ -814,7 +814,7 @@ export function SessionDetailView({
   const containerRef = useRef<HTMLDivElement>(null);
   const queueView = useQueueDetailView(queueDetail, {
     sessionId: session.id, title: session.title, position: queuePosition ?? 0, total: queueTotal ?? 0,
-    onClose, onMore: () => setActionSheetOpen(true), moreRef: moreActionsButtonRef, onPrevious, onNext, containerRef,
+    onClose, onMore: () => setActionSheetOpen(true), moreRef: moreActionsButtonRef, onPrevious, onNext, containerRef, activeTab,
   });
 
   return (
@@ -938,7 +938,7 @@ export function SessionDetailView({
       </div>}
       {queueView.askPanel}
 
-      <div className={styles.tabsWrapper} ref={tabRowRef} hidden={queueView.tabsHidden}>
+      <div className={styles.tabsWrapper} ref={tabRowRef} style={queueView.tabsHidden ? COLLAPSED_BAND_STYLE : undefined} data-testid={queueDetail ? "tab-band" : undefined}>
       <div
         className={`${styles.tabs} ${isFullscreen ? styles.fullscreenMobileTabs : ""}`}
         role="tablist"
@@ -1046,7 +1046,7 @@ export function SessionDetailView({
 
       {/* Row wrapper so BacklogItemPanel (linked backlog item) stays visible beside
           whichever tab is active, not just the terminal tab. */}
-      <div style={{ display: "flex", flexDirection: "row", flex: 1, minHeight: 0 }}>
+      <div style={{ display: "flex", flexDirection: "row", flex: queueView.askFills ? "0 0 auto" : 1, minHeight: 0 }}>
       <div className={`${styles.content} ${isFullscreen ? styles.fullscreenContent : ""}`}>
         {/* Terminal tab: kept mounted but hidden via display:none to preserve xterm.js instances */}
         <div
@@ -1054,7 +1054,7 @@ export function SessionDetailView({
           role="tabpanel"
           aria-labelledby="tab-terminal"
           aria-hidden={activeTab !== "terminal"}
-          style={{ display: activeTab === "terminal" ? "flex" : "none" }}
+          style={{ display: activeTab === "terminal" && !queueView.askFills ? "flex" : "none" }}
         >
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
             {/* ApprovalPanel removed — approvals now handled in the global ApprovalDrawer in Header */}

@@ -27,11 +27,22 @@ Status: written, NOT executed. Execution is owner-run on a real phone (Playwrigh
 | 4 | Rotation | Rotate with the list and with a session open; layout recovers, terminal refits once | |
 | 5 | Tap-to-keyboard after scroll | Scroll the detail, tap the terminal; keyboard opens, no scroll jump | |
 | 6 | Safe-area overlap | On a notched iPhone the modal's bottom padding clears the home indicator; the list's last row is not under it | |
-| 7 | No keyboard on advance | Approve an item with auto-advance on; the next item opens without raising the keyboard (needs Story 4.7b; mark N/A until then) | |
-| 8 | Thumb reach | The primary action sits in the bottom third (needs Story 4.7d tray; mark N/A until then) | |
+| 7 | No keyboard on advance | Approve an item with auto-advance on; the next item opens without raising the keyboard (Story 4.7b is built: a focus guard blurs a terminal that was not tapped); also confirm tapping the terminal still raises it | |
+| 8 | Thumb reach | The primary action sits in the bottom third: the tray is padded by the bottom-nav height (the nav paints over the modal) and the snackbar sits above it; check the tray is not covered by the nav and Approve is tappable | |
 | 9 | Row targets | Every tappable control in a row is at least 44x44 px with at least 8 px between neighbours | |
 | 10 | Tablet landscape with keyboard | 1024x600 landscape, keyboard open, modal open: terminal input not covered | |
 
 ## Known unverified assumption to watch
 
 On phones the dense page height is `--viewport-height` minus `--bottom-nav-height` (72 px default). With the soft keyboard open `--viewport-height` already shrinks, so the page is 72 px shorter than the visible area while the keyboard is up; the BottomNav is normally hidden behind the keyboard. If S2/3 shows a gap above the keyboard, change `QueueModeFrame.css.ts` to `min()` the two heights.
+
+## Queue detail checks (Stories 4.5 to 4.9, owner-run)
+
+| # | Check | Pass when | Result |
+|---|---|---|---|
+| D1 | Ask-first open | Opening an approval shows the ask and its actions at once; no terminal output until Open terminal is tapped | |
+| D2 | Open terminal | Tapping Open terminal connects the terminal; the keyboard does not rise until the terminal is tapped | |
+| D3 | Tray reach and nav overlap | Prev, Next and Approve are above the bottom nav, not under it, in portrait and landscape; keyboard open keeps the ask visible | |
+| D4 | Back | Open item A, step to B and C, press Back once: the detail closes and the list shows | |
+| D5 | Skip and Undo | Skip a row, tap Undo within 6 s: the row returns; let it lapse: it stays gone | |
+| D6 | Offline | Turn on airplane mode: Approve and Deny disable with "Needs connection"; Skip, Prev and Next still work | |

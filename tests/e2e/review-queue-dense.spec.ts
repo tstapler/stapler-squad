@@ -21,7 +21,7 @@ test.describe("review-queue dense layout", () => {
     await queue.open();
     await expect(queue.row("s-approve")).toBeVisible();
     await expect(queue.frame()).toHaveCount(0);
-    await expect(page.getByRole("list", { name: "Review queue items" })).toHaveCount(0);
+    await expect(page.getByRole("list", { name: /items?$/ })).toHaveCount(0);
     await expect(queue.approve("s-approve")).toBeVisible();
   });
 
@@ -31,7 +31,7 @@ test.describe("review-queue dense layout", () => {
     await queue.forceDenseFlag(true);
     await queue.open();
     await expect(queue.frame()).toBeAttached();
-    await expect(page.getByRole("list", { name: "Review queue items" }).first()).toBeVisible();
+    await expect(page.getByRole("list", { name: /Needs a decision, \d+ items?/ }).first()).toBeVisible();
     await expect(queue.row("s-approve")).toContainText("rm -rf build/");
     await expect(queue.row("s-approve")).toContainText("Waiting 7m");
     await expect(queue.rows()).toHaveCount(2);

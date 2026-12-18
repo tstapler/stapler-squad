@@ -1,6 +1,7 @@
 "use client";
 // +feature: review-queue
 
+import { useId } from "react";
 import type { ReviewItem } from "@/gen/session/v1/types_pb";
 import { Button } from "@/components/ui/Button";
 import type { DecisionPhase } from "./useDecisionRunner";
@@ -30,7 +31,7 @@ export function QueueDecisionActions({ item, api }: Props) {
   const hasApproval = !!item.metadata?.["pending_approval_id"];
   const busy = phase.phase === "pending";
   const writesOff = gate.blocked || busy;
-  const reasonId = `decision-reason-${item.sessionId}`;
+  const reasonId = useId();
   return (
     <div className={styles.wrap}>
       <div className={styles.row} role="group" aria-label="Actions">
@@ -45,7 +46,7 @@ export function QueueDecisionActions({ item, api }: Props) {
           <Button intent="secondary" size="md" disabled={busy} onClick={onSkip} data-testid={`queue-skip-${item.sessionId}`}>⏭ Skip</Button>
         )}
       </div>
-      <QueueDecisionNote gate={gate} phase={phase} sessionId={item.sessionId} onRetry={onRetry} />
+      <QueueDecisionNote gate={gate} phase={phase} id={reasonId} onRetry={onRetry} />
     </div>
   );
 }
@@ -53,15 +54,16 @@ export function QueueDecisionActions({ item, api }: Props) {
 interface NoteProps {
   gate: QueueDecisionApi["gate"];
   phase: QueueDecisionApi["phase"];
-  sessionId: string;
+  /** Unique per rendering: the row and the detail tray can show the same item at once. */
+  id: string;
   onRetry: () => void;
 }
 
 /** One status line under the decision buttons: why they are off, that a send is in flight, or the outcome. */
-export function QueueDecisionNote({ gate, phase, sessionId, onRetry }: NoteProps) {
+export function QueueDecisionNote({ gate, phase, id, onRetry }: NoteProps) {
   const text = phase.phase === "pending" ? "Sending…" : phase.phase === "failed" || phase.phase === "handled" ? phase.message : gate.reason ?? "";
   return (
-    <p className={styles.note} role="status" id={`decision-reason-${sessionId}`} data-testid="queue-decision-note">
+    <p className={styles.note} role="status" id={id} data-testid="queue-decision-note">
       {text}
       {phase.phase === "failed" && (
         <button type="button" className={styles.retry} onClick={onRetry}>{/* analytics-exempt */}Retry</button>
