@@ -14,7 +14,7 @@ export const frame = style({
   } as Record<string, string>,
   "@media": {
     // The cockpit is already shortened by the fixed BottomNav at this width (styles/layout.css.ts).
-    "(max-width: 900px)": {
+    "(max-width: 899px)": {
       vars: {
         "--rq-page-height": "calc(var(--viewport-height, 100dvh) - var(--bottom-nav-height, 72px))",
       } as Record<string, string>,

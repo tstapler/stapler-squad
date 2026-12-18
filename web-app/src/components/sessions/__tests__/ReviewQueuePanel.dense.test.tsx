@@ -327,7 +327,7 @@ describe("ReviewQueuePanel dense accessibility", () => {
 
 function matchPhone(matches: boolean) {
   window.matchMedia = jest.fn().mockImplementation((query: string) => ({
-    matches: query.includes("max-width: 900px") && matches, media: query, onchange: null,
+    matches: query.includes("max-width: 899px") && matches, media: query, onchange: null,
     addListener: jest.fn(), removeListener: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn(),
   }));
 }
@@ -425,6 +425,16 @@ describe("ReviewQueuePanel dense strip", () => {
   });
 });
 
+describe("ReviewQueuePanel dense Create Rule", () => {
+  it("shows the compact Rule label (accessible name stays Create Rule) beside the selected approval", () => {
+    matchPhone(false);
+    render(<ReviewQueuePanel density="dense" />);
+    const button = screen.getByRole("button", { name: "Create Rule" });
+    expect(button).toHaveTextContent("✦ Rule");
+    expect(button).not.toHaveTextContent("Create Rule");
+  });
+});
+
 describe("ReviewQueuePanel dense phone tray", () => {
   afterEach(() => {
     matchPhone(false);
@@ -435,6 +445,14 @@ describe("ReviewQueuePanel dense phone tray", () => {
     matchPhone(false);
     render(<ReviewQueuePanel density="dense" />);
     expect(screen.queryByTestId("queue-list-tray")).toBeNull();
+  });
+
+  it("publishes the tray height for the toast dock and clears it on unmount", () => {
+    matchPhone(true);
+    const { unmount } = render(<ReviewQueuePanel density="dense" />);
+    expect(document.documentElement.style.getPropertyValue("--queue-tray-height")).toMatch(/^\d+px$/);
+    unmount();
+    expect(document.documentElement.style.getPropertyValue("--queue-tray-height")).toBe("");
   });
 
   it("approves the highlighted approval through the same decision runner as the row button", async () => {

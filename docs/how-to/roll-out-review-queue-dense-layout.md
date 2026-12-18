@@ -47,7 +47,7 @@ Disable the flag in Settings -> Features and reload. No data or schema changes a
 
 ## Row actions, focus and ordering (dense)
 
-- Approve, Deny and the decision note appear in the selected row only between 901 and 960 px, where the detail is a modal and nothing else carries them. On a phone they live in the tray; beside the desktop pane they live in the pane. Create Rule and the PR controls stay in the row as a compact group, because they have no other home; rows without them render no action area.
+- Approve, Deny and the decision note appear in the selected row only between 900 and 960 px, where the detail is a modal and nothing else carries them. On a phone they live in the tray; beside the desktop pane they live in the pane. Create Rule and the PR controls stay in the row as a compact group, because they have no other home; rows without them render no action area.
 - Opening a row beside the desktop pane keeps focus on the list, so `]`, `[`, `?` and Escape keep working; click the terminal or use Open terminal to type into it. Escape closes the phone detail dialog even when focus is on a button inside it.
 - Medium and low approvals sort below stuck and error rows because the queue is severity-first in the legacy layout too; the dense layout does not change the order.
 - The tray label is not a live region: moving the highlight would announce on every j/k press, and the row itself already takes focus.

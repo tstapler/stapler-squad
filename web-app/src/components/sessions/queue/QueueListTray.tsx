@@ -13,7 +13,7 @@ import type { WriteGate } from "./queueFeedback";
 import * as styles from "./QueueListTray.css";
 
 /** The phone layout (R1 V2): the tray replaces the in-row actions at this width and below. */
-export const PHONE_LIST_QUERY = "(max-width: 900px)";
+export const PHONE_LIST_QUERY = "(max-width: 899px)";
 
 /** Publishes the tray's height so the phone toast dock (`mobileBottom`) docks above it instead of over Approve/Deny. */
 function usePublishTrayHeight() {

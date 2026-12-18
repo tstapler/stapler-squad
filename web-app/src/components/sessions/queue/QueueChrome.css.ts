@@ -120,7 +120,7 @@ export const snackbar = style({
   borderRadius: vars.radii.lg,
   "@media": {
     // Clear the fixed BottomNav and the detail tray (about 110 px) on a phone.
-    "(max-width: 900px)": { bottom: "calc(var(--bottom-nav-height, 72px) + 128px)" },
+    "(max-width: 899px)": { bottom: "calc(var(--bottom-nav-height, 72px) + 128px)" },
   },
 });
 
@@ -170,7 +170,7 @@ export const densePanel = style({
 });
 
 // The row's own action group once decisions have moved to the tray or pane: a compact row, not the legacy side column.
-export const denseItemActions = style({ display: "flex", flexWrap: "nowrap", alignItems: "center", gap: "8px" });
+export const denseItemActions = style({ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: "8px", minWidth: 0 });
 
 // The help overlay's footnote: small and muted, inside the card's padding like the hints above it.
 export const helpNote = style({ margin: "12px 0 0", fontSize: vars.fontSize.sm, color: vars.color.textSecondary });

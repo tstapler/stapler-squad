@@ -157,6 +157,23 @@ test.describe("review-queue dense layout on a phone viewport", () => {
     expect(selectedH).toBeLessThanOrEqual(plainH + 1);
   });
 
+  for (const width of [320, 390]) {
+    test(`a completed row's extras do not squeeze the row at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      const queue = new ReviewQueuePage(page);
+      await queue.mockQueue([{ sessionId: "s-done", sessionName: "Finished session", complete: true }, ITEMS[1]]);
+      await queue.forceDenseFlag(true);
+      await queue.open();
+      await queue.row("s-done").focus();
+      await expect(page.getByRole("button", { name: /Create PR/ })).toBeVisible();
+      const row = (await queue.row("s-done").boundingBox())!;
+      expect(row.width).toBeGreaterThanOrEqual(width * 0.5);
+      const next = (await queue.row("s-stuck").boundingBox())!;
+      expect(next.y).toBeLessThanOrEqual(row.y + row.height + 200);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    });
+  }
+
   test("toasts dock above the tray: Approve stays the topmost element at its centre", async ({ page, request }) => {
     const queue = new ReviewQueuePage(page);
     await queue.mockQueue(ITEMS);
