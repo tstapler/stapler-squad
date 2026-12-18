@@ -1,6 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
-import { viewportOverlay } from "@/styles/viewportOverlay";
+import { viewportOverlay, visibleMaxHeight } from "@/styles/viewportOverlay";
 
 // Nothing here animates, so prefers-reduced-motion needs no special case.
 
@@ -18,7 +18,7 @@ export const backdrop = style({
 export const dialog = style({
   width: "100%",
   maxWidth: "34rem",
-  maxHeight: "calc(100dvh - 2rem)",
+  maxHeight: visibleMaxHeight("2rem"),
   overflowY: "auto",
   boxSizing: "border-box",
   padding: "1.25rem",

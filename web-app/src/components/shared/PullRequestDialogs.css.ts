@@ -2,7 +2,7 @@ import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { zIndex } from "@/styles/theme-contract.css";
 import { MIN_TOUCH_TARGET } from "@/lib/unfinished/prTouchTokens";
-import { viewportOverlay } from "@/styles/viewportOverlay";
+import { VV_HEIGHT, viewportOverlay } from "@/styles/viewportOverlay";
 
 const NARROW = "screen and (max-width: 480px)";
 
@@ -19,7 +19,7 @@ export const backdrop = style({
 
 export const sheet = style({
   width: "min(480px, 100%)",
-  maxHeight: "var(--viewport-height, 100dvh)",
+  maxHeight: VV_HEIGHT,
   overflowY: "auto",
   background: vars.color.modalBackground,
   color: vars.color.textPrimary,

@@ -25,7 +25,7 @@ function cssTsFiles(dir: string): string[] {
 const BLOCK = /^export const (\w+) = style\(\{([\s\S]*?)\}\);/gm;
 const FULL_SCREEN = /\binset:\s*["']?0(?:px)?["']?\s*[,}]|\btop: 0,\s*left: 0,\s*right: 0,\s*bottom: 0,/;
 // Inline styles in components (`style={{ position: "fixed", inset: 0 }}`).
-const INLINE_FULL_SCREEN = /position:\s*"fixed",[^}]*\binset:\s*0\b/;
+const INLINE_FULL_SCREEN = /position:\s*"fixed",[^}]*\binset:\s*0\b|\binset:\s*0,[^}]*position:\s*"fixed"|position:\s*"fixed",[^}]*\btop: 0,[^}]*\bleft: 0,[^}]*\bright: 0,[^}]*\bbottom: 0\b/;
 
 function tsxFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
