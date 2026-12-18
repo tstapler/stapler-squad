@@ -73,7 +73,7 @@ Fixed anatomy, fixed height with line clamp (hypothesis H2):
         reason: one-line ask (clamped, 1-2 lines)
         [severity text+icon]  [+N/-M]            (>=44px tall as one target)
 ```
-Per reason (R2 draws >= 2 variants of each): approval (command or file, cwd, risk, rule-match cue), question (question text, option count), idle/input-required (last agent message or "waiting for you"), stuck (stuck reason, time stuck), task-complete (PR state, diverged cue), plan review (plan title). Non-approval items need an ask snippet that may not exist; the row marks "needs AskSnippet" until the Story 2.1 audit says otherwise, and falls back to `context`.
+Per reason (R2 draws >= 2 variants of each): approval (command or file, cwd, risk, rule-match cue), question (question text, option count), idle/input-required (last agent message or "waiting for you"), stuck (stuck reason, time stuck), task-complete (PR state, diverged cue), plan review (plan title). Idle, complete and question rows show the agent's last assistant message as `ask_snippet` (server: tail of the Claude transcript read once per queue entry, redacted and sanitized, end-preserving, at most 240 runes). When none exists the row shows a labelled status ("Idle. Waiting for your next instruction."), never the detector pattern text, and the detail panel heading reads "Status" instead of "Last message".
 
 Demoted off the row (to detail/long-press): full path, program, branch, tags, duplicate priority badge. Age shows time-in-queue (`detectedAt`) in preference to "Last Activity".
 
@@ -252,3 +252,14 @@ Total: 39 UX acceptance criteria.
 | S10 Help | Escape, focus returns | n/a |
 
 Every flow has an exit path and error/edge handling. Gaps remaining are decisions, not omissions: the stale-data threshold at which approve is disabled, `DefaultTab`, Approve/Deny separation, virtualization, and the final key map, all assigned to R3/R4 in the plan.
+
+
+## Count rules
+
+One rule, implemented once in `web-app/src/components/sessions/queue/queueCounting.ts` (`needsDecision`, `needsDecisionCount`, `orderNeedsFirst`, `attentionSummary`): an item needs you when its priority is not Low; Low items are informational.
+
+- Strip "N need you", the nav badge (header, bottom nav, drawer), the badge's aria-label and title, and the screen-reader live region all show that same N. Informational items appear only as "M info" / "M informational".
+- Stepping (Prev/Next, `[` and `]`, "Item N of M") walks needs-decision items first, then informational ones, each group in list order. Auto-advance after a decision picks the next needs-decision item and falls back to an informational one only when nothing else needs you. "Item N of M" counts the whole stepping sequence, so M can exceed N when informational items exist.
+- The Working lane lists active sessions that are not in the queue at all (a queue item names its session by title, so both id and title are matched).
+- With nothing to decide the informational section opens by default and the empty state is one line, so the list never leaves a blank void under a collapsed header.
+- "Moved N notifications to the tray" is the notification toast deck's Move-all action, not a queue action; Undo restores exactly that batch of toasts and no queue item changes.

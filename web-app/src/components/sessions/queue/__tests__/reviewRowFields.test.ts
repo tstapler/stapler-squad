@@ -31,9 +31,25 @@ describe("selectRowFields", () => {
   it("prefers the server ask snippet over the context label, and falls back to context", () => {
     const withSnippet = makeReviewItem({ reason: AttentionReason.STALE, askSnippet: "No activity for 14m", context: "label" });
     expect(selectRowFields(withSnippet, NOW_MS).ask).toEqual({ text: "No activity for 14m", source: "snippet" });
-    const onlyContext = makeReviewItem({ context: "Session idle - ready for next task" });
+    const onlyContext = makeReviewItem({ reason: AttentionReason.ERROR_STATE, context: "Build failed" });
     expect(selectRowFields(onlyContext, NOW_MS).ask.source).toBe("context");
-    expect(selectRowFields(makeReviewItem(), NOW_MS).ask).toEqual({ text: "", source: "none" });
+    expect(selectRowFields(makeReviewItem({ reason: AttentionReason.ERROR_STATE }), NOW_MS).ask).toEqual({ text: "", source: "none" });
+  });
+
+  it("shows the agent's last message as source message for idle, complete and question rows", () => {
+    for (const reason of [AttentionReason.IDLE, AttentionReason.TASK_COMPLETE, AttentionReason.INPUT_REQUIRED]) {
+      const f = selectRowFields(makeReviewItem({ reason, askSnippet: "Fixed it. Open a PR?", context: "Claude turn complete" }), NOW_MS);
+      expect(f.ask).toEqual({ text: "Fixed it. Open a PR?", source: "message" });
+    }
+  });
+
+  it("never shows the detector pattern text for an idle or complete row without a message; it shows a status", () => {
+    const pattern = "Claude turn complete \u2014 '<PastTenseVerb> for <duration>' format";
+    for (const reason of [AttentionReason.IDLE, AttentionReason.TASK_COMPLETE]) {
+      const f = selectRowFields(makeReviewItem({ reason, context: pattern }), NOW_MS);
+      expect(f.ask.source).toBe("status");
+      expect(f.ask.text).not.toContain("PastTenseVerb");
+    }
   });
 
   it("maps each reason to a kind and an unknown reason to a neutral label", () => {
@@ -80,7 +96,7 @@ describe("ask text hardening", () => {
   });
 
   it("does not fall back to raw metadata commands for non-approval items", () => {
-    const item = makeReviewItem({ metadata: { tool_input_command: "curl secret" } });
+    const item = makeReviewItem({ reason: AttentionReason.STALE, metadata: { tool_input_command: "curl secret" } });
     expect(selectRowFields(item, NOW_MS).ask.text).toBe("");
   });
 });

@@ -47,7 +47,7 @@ export function createToastTrayCommands(deps: Deps) {
       setMoved({ toasts: [...toasts] });
       timers.register(MOVE_UNDO_TIMER_ID, "undo-window", readUndoWindowMs(), () => setMoved(null));
       deps.notifyOtherTabs?.(ids);
-      announce(`${toasts.length} moved to tray`);
+      announce(`Moved ${toasts.length} ${toasts.length === 1 ? "notification" : "notifications"} to the tray`);
       return ids;
     },
 

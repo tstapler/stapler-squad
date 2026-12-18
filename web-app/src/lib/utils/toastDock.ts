@@ -52,3 +52,23 @@ export function setDeckTopOffset(px: number | null, owner?: symbol): void {
   deckPx = px;
   document.documentElement.style.setProperty("--mobile-deck-top-offset", `${px}px`);
 }
+
+/**
+ * Height (px) of the phone queue action tray, published by `usePublishTrayHeight` as `--queue-tray-height`
+ * (0 when no tray is mounted). The deck reads it to dock above the tray instead of over Approve/Deny.
+ */
+const trayListeners = new Set<() => void>();
+
+export function getQueueTrayHeight(): number {
+  if (typeof document === "undefined") return 0;
+  return Number.parseFloat(document.documentElement.style.getPropertyValue("--queue-tray-height")) || 0;
+}
+
+export function notifyQueueTrayHeightChanged(): void {
+  trayListeners.forEach((l) => l());
+}
+
+export function subscribeQueueTrayHeight(listener: () => void): () => void {
+  trayListeners.add(listener);
+  return () => trayListeners.delete(listener);
+}

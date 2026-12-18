@@ -11,6 +11,9 @@ export type QueueFixtureItem = {
   riskLevel?: string;
   /** A finished row with commits ahead and a diverged branch: the widest set of row extras (badge plus Create PR). */
   complete?: boolean;
+  /** An informational (low-priority) completed row; with `lastMessage` it carries the server's ask snippet. */
+  informational?: boolean;
+  lastMessage?: string;
 };
 
 function reviewQueueResponse(items: QueueFixtureItem[]) {
@@ -20,9 +23,10 @@ function reviewQueueResponse(items: QueueFixtureItem[]) {
       items: items.map((it) => ({
         sessionId: it.sessionId,
         sessionName: it.sessionName,
-        reason: it.complete ? "ATTENTION_REASON_TASK_COMPLETE" : it.command ? "ATTENTION_REASON_APPROVAL_PENDING" : "ATTENTION_REASON_STALE",
+        reason: it.informational ? "ATTENTION_REASON_TASK_COMPLETE" : it.complete ? "ATTENTION_REASON_TASK_COMPLETE" : it.command ? "ATTENTION_REASON_APPROVAL_PENDING" : "ATTENTION_REASON_STALE",
         ...(it.complete ? { hasCommitsAhead: true, branchDivergedFromBase: true } : {}),
-        priority: it.command ? "PRIORITY_HIGH" : "PRIORITY_MEDIUM",
+        priority: it.command ? "PRIORITY_HIGH" : it.informational ? "PRIORITY_LOW" : "PRIORITY_MEDIUM",
+        ...(it.lastMessage ? { askSnippet: it.lastMessage } : {}),
         detectedAt: new Date(Date.now() - 7 * 60_000).toISOString(),
         context: it.command ? "Claude Code file permission prompt" : "No activity for 14m0s - session may be stuck or waiting",
         program: "claude",

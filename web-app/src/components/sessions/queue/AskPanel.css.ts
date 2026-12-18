@@ -12,6 +12,8 @@ export const panel = style({
   flexShrink: 0,
   borderBottom: `1px solid ${vars.color.borderSubtle}`,
   background: vars.color.cardBackground,
+  // Soft keyboard open: the terminal needs the height, so the ask shrinks to its meta line and one line of text.
+  selectors: { ':root[data-vkb="1"] &': { gap: "2px", padding: "4px 12px" } },
 });
 
 export const panelFill = style([panel, { flex: 1, maxHeight: "none", minHeight: 0 }]);
@@ -32,7 +34,10 @@ export const chip = style({
   border: `1px solid ${vars.color.borderStrong}`,
 });
 
-export const heading = style({ margin: 0, fontSize: vars.fontSize.sm, fontWeight: vars.fontWeight.semibold, color: vars.color.textSecondary });
+export const heading = style({
+  margin: 0, fontSize: vars.fontSize.sm, fontWeight: vars.fontWeight.semibold, color: vars.color.textSecondary,
+  selectors: { ':root[data-vkb="1"] &': { display: "none" } },
+});
 export const text = style({ margin: 0, fontSize: vars.fontSize.lg, lineHeight: 1.4, overflowWrap: "anywhere" });
 export const command = style([text, {
   fontFamily: vars.font.mono,
@@ -59,4 +64,31 @@ export const terminalStrip = style({
   gap: "8px",
   fontSize: vars.fontSize.sm,
   color: vars.color.textSecondary,
+});
+
+// Phone: the ask is clamped to three lines and the directory/branch rows fold away until "More" is pressed, so the
+// terminal gets the height. At 900 px and up the pane has room and nothing is clamped.
+const NARROW = "(max-width: 899px)";
+export const textClamped = style({
+  "@media": {
+    [NARROW]: { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 3, overflow: "hidden" },
+    // A short phone (320x568) keeps two lines so the terminal is not squeezed to a sliver.
+    "(max-width: 899px) and (max-height: 640px)": { WebkitLineClamp: 2 },
+  },
+  selectors: { ':root[data-vkb="1"] &': { WebkitLineClamp: 1, fontSize: vars.fontSize.base } },
+});
+export const detailsFolded = style({ "@media": { [NARROW]: { display: "none" } } });
+export const moreButton = style({
+  alignSelf: "flex-start",
+  minHeight: "44px",
+  padding: "0 4px",
+  font: "inherit",
+  fontSize: vars.fontSize.sm,
+  // accentText, not primary: primary is 4.32:1 (light) and 3.28:1 (clean) on cardBackground.
+  color: vars.color.accentText,
+  background: "none",
+  border: "none",
+  cursor: "pointer",
+  selectors: { ':root[data-vkb="1"] &': { display: "none" } },
+  "@media": { "(min-width: 900px)": { display: "none" } },
 });

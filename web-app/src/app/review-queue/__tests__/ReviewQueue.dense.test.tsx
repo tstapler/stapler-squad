@@ -4,7 +4,7 @@
  */
 import React from "react";
 import { render, act, fireEvent } from "@testing-library/react";
-import { AttentionReason, type ReviewItem, type Session } from "@/gen/session/v1/types_pb";
+import { AttentionReason, Priority, type ReviewItem, type Session } from "@/gen/session/v1/types_pb";
 import type { QueueDetailConfig } from "@/components/sessions/queue/queueDetail";
 
 const mockBegin = jest.fn();
@@ -58,11 +58,11 @@ const item = (id: string, reason: AttentionReason) =>
 // a, b are approvals (ask-first on a phone); c is stuck (terminal-first).
 const ITEMS = [item("a", AttentionReason.APPROVAL_PENDING), item("b", AttentionReason.APPROVAL_PENDING), item("c", AttentionReason.STALE)];
 
-function mount() {
-  (useReviewQueueContext as jest.Mock).mockReturnValue({ items: ITEMS, loading: false, error: null, lastUpdatedAt: Date.now(), acknowledgeSession: jest.fn().mockResolvedValue(undefined) });
-  (useSessionServiceContext as jest.Mock).mockReturnValue({ sessions: ITEMS.map((i) => session(i.sessionId)), loading: false, error: null, connectionState: "connected", systemMemoryPct: 0 });
+function mount(items: ReviewItem[] = ITEMS) {
+  (useReviewQueueContext as jest.Mock).mockReturnValue({ items, loading: false, error: null, lastUpdatedAt: Date.now(), acknowledgeSession: jest.fn().mockResolvedValue(undefined) });
+  (useSessionServiceContext as jest.Mock).mockReturnValue({ sessions: items.map((i) => session(i.sessionId)), loading: false, error: null, connectionState: "connected", systemMemoryPct: 0 });
   const view = render(<ReviewQueuePage />);
-  act(() => onItemsChange?.(ITEMS));
+  act(() => onItemsChange?.(items));
   return view;
 }
 
@@ -181,6 +181,28 @@ describe("dense layout delayed auto-advance", () => {
     mockReplace.mockClear();
     act(() => { jest.advanceTimersByTime(500); });
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("skips informational items when something still needs a decision, and falls back to them otherwise", () => {
+    jest.useFakeTimers();
+    const info = (id: string) => ({ ...item(id, AttentionReason.IDLE), priority: Priority.LOW }) as ReviewItem;
+    const need = (id: string) => ({ ...item(id, AttentionReason.APPROVAL_PENDING), priority: Priority.HIGH }) as ReviewItem;
+    mount([need("a"), info("b"), need("c")]);
+    act(() => onSessionClick?.("a"));
+    act(() => detail.onApprovalResolved?.());
+    act(() => { jest.advanceTimersByTime(500); });
+    expect(mockReplace).toHaveBeenCalledWith("/review-queue?session=c"); // not the informational b
+  });
+
+  it("falls back to an informational item when nothing else needs a decision", () => {
+    jest.useFakeTimers();
+    const info = (id: string) => ({ ...item(id, AttentionReason.IDLE), priority: Priority.LOW }) as ReviewItem;
+    const need = (id: string) => ({ ...item(id, AttentionReason.APPROVAL_PENDING), priority: Priority.HIGH }) as ReviewItem;
+    mount([need("a"), info("b")]);
+    act(() => onSessionClick?.("a"));
+    act(() => detail.onApprovalResolved?.());
+    act(() => { jest.advanceTimersByTime(500); });
+    expect(mockReplace).toHaveBeenCalledWith("/review-queue?session=b");
   });
 
   it("still advances when the operator stayed on the resolved item", () => {

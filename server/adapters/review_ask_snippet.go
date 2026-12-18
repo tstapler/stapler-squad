@@ -12,6 +12,10 @@ import (
 // askSnippetMaxRunes bounds the one-line ask shown on a dense queue row.
 const askSnippetMaxRunes = 160
 
+// lastMessageMaxRunes bounds the agent's last message; longer text keeps its end, where the question or
+// outcome is.
+const lastMessageMaxRunes = 240
+
 // askSnippet derives the one-line ask for a queue row from data the item already carries, so no
 // detector or terminal parsing is involved. Reasons with no real ask text yield "" (clients fall
 // back to Context); the pattern label in Context is deliberately not echoed as an ask.
@@ -22,6 +26,12 @@ func askSnippet(item *queue.ReviewItem, metadata map[string]string) string {
 		raw = firstNonEmpty(metadata["tool_input_command"], metadata["tool_input_file"], metadata["escalation_reason"])
 	case queue.ReasonStale:
 		raw = item.Context
+	case queue.ReasonIdle, queue.ReasonIdleTimeout, queue.ReasonTaskComplete, queue.ReasonInputRequired, queue.ReasonWaitingForUser:
+		// Only the agent's own words; the detector Context is a pattern label and stays out.
+		// Redact after sanitizing only: the tail is up to thousands of runes, and the redaction rules
+		// already span newlines, so a pre-pass catches nothing the post-pass misses.
+		clean := secretscan.RedactForModel(oneLine(item.LastMessage))
+		return truncateTailRunes(clean, lastMessageMaxRunes)
 	}
 	// Redact on both sides of sanitizing: a secret hidden by an inserted control rune only becomes
 	// contiguous once oneLine strips it.
@@ -63,4 +73,13 @@ func truncateRunes(s string, max int) string {
 	}
 	r := []rune(s)
 	return string(r[:max-1]) + "…"
+}
+
+// truncateTailRunes keeps the last max runes of s on a rune boundary, marking the cut with a leading ellipsis.
+func truncateTailRunes(s string, max int) string {
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	r := []rune(s)
+	return "…" + strings.TrimLeft(string(r[len(r)-(max-1):]), " ")
 }

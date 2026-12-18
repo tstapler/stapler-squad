@@ -159,6 +159,13 @@ type ReviewItem struct {
 	PatternName string            `json:"pattern_name"`       // Pattern that matched
 	Metadata    map[string]string `json:"metadata,omitempty"` // Additional metadata
 
+	// LastMessage is the raw tail of the agent's last assistant message (idle, complete and question
+	// reasons). In-memory only (never persisted, never sent as-is): the server adapter redacts and
+	// sanitizes it into AskSnippet. LastMessageChecked records that a lookup ran, even a fruitless one,
+	// so the poller does not re-read the transcript every cycle.
+	LastMessage        string `json:"-"`
+	LastMessageChecked bool   `json:"-"`
+
 	// Session details for rich display (matching Instance fields)
 	Program      string         `json:"program"`       // Program running (claude, aider, etc.)
 	Branch       string         `json:"branch"`        // Git branch name
@@ -287,6 +294,7 @@ func (rq *ReviewQueue) Add(item *ReviewItem) bool {
 		hasSignificantChange := actionsChanged ||
 			existingItem.Priority != item.Priority ||
 			existingItem.Context != item.Context ||
+			existingItem.LastMessage != item.LastMessage ||
 			!existingItem.LastActivity.Equal(item.LastActivity)
 
 		if hasSignificantChange {

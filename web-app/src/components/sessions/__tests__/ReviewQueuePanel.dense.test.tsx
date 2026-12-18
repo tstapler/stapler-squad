@@ -566,3 +566,42 @@ describe("ReviewQueuePanel dense phone tray", () => {
     expect(screen.getByTestId("queue-list-tray")).toHaveTextContent("Needs connection");
   });
 });
+
+describe("dense layout with only informational items", () => {
+  const info = ["i1", "i2", "i3"].map((id) => makeReviewItem({ sessionId: id, sessionName: `Info ${id}`, priority: Priority.LOW }));
+
+  it("opens the informational section by default and counts it beside the headline", () => {
+    provide(info);
+    render(<ReviewQueuePanel density="dense" />);
+    expect(screen.getByTestId("review-item-i1")).toBeVisible();
+    expect(screen.getByTestId("queue-strip-count")).toHaveTextContent("0 need you");
+    expect(screen.getByTestId("queue-strip-info")).toHaveTextContent("3 info");
+    expect(screen.getByTestId("needs-decision-empty")).toHaveTextContent("Informational items are below");
+  });
+
+  it("legacy keeps the informational section collapsed and the full empty state", () => {
+    provide(info);
+    render(<ReviewQueuePanel density="legacy" />);
+    expect(screen.queryByTestId("review-item-i1")).toBeNull();
+    expect(screen.getByTestId("needs-decision-empty")).toHaveTextContent("All caught up");
+  });
+
+  it("keeps the informational section collapsed when something needs a decision", () => {
+    provide([...info, makeReviewItem({ sessionId: "m1", sessionName: "Medium", priority: Priority.MEDIUM })]);
+    render(<ReviewQueuePanel density="dense" />);
+    expect(screen.queryByTestId("review-item-i1")).toBeNull();
+    expect(screen.getByTestId("queue-strip-info")).toHaveTextContent("3 info");
+  });
+});
+
+describe("stepping order handed to the page", () => {
+  it("lists what needs a decision before informational items", () => {
+    const low = makeReviewItem({ sessionId: "low1", sessionName: "Low", priority: Priority.LOW });
+    const high = makeReviewItem({ sessionId: "high1", sessionName: "High", priority: Priority.HIGH });
+    provide([low, high]);
+    const onItemsChange = jest.fn();
+    render(<ReviewQueuePanel density="dense" onItemsChange={onItemsChange} />);
+    const last = onItemsChange.mock.calls[onItemsChange.mock.calls.length - 1][0] as ReviewItem[];
+    expect(last.map((i) => i.sessionId)).toEqual(["high1", "low1"]);
+  });
+});

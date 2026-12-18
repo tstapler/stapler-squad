@@ -1,5 +1,6 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
+import { PHONE_MODAL_QUERY } from "@/components/sessions/queue/phoneModalQuery";
 
 export const page = style({
   display: "flex",
@@ -32,20 +33,22 @@ export const main = style({
 
 export const modal = style({
   position: "fixed",
-  top: 0,
+  top: "var(--rq-modal-top, 0px)",
   left: 0,
   right: 0,
-  bottom: 0,
+  bottom: "var(--rq-modal-bottom, 0px)",
+  height: "var(--rq-modal-height, auto)",
+  boxSizing: "border-box",
   background: "rgba(0, 0, 0, 0.8)",
   display: "flex",
-  alignItems: "center",
+  alignItems: "var(--rq-modal-align, center)",
   justifyContent: "center",
   padding: "2rem",
   paddingTop: "var(--header-height)",
   zIndex: 1000,
   backdropFilter: "blur(4px)",
   "@media": {
-    "screen and (max-width: 768px)": {
+    [PHONE_MODAL_QUERY]: {
       padding: "0",
       paddingTop: "var(--header-height)",
       paddingBottom: "var(--rq-modal-pad-bottom, 0px)",
@@ -65,11 +68,11 @@ export const modalContent = style({
   borderRadius: "0.5rem",
   border: `1px solid ${vars.color.borderColor}`,
   "@media": {
-    "screen and (max-width: 768px)": {
+    [PHONE_MODAL_QUERY]: {
       maxWidth: "100vw",
       width: "100vw",
-      maxHeight: "calc(var(--viewport-height, 100dvh) - var(--header-height))",
-      height: "calc(var(--viewport-height, 100dvh) - var(--header-height))",
+      maxHeight: "var(--rq-modal-content-height, calc(var(--viewport-height, 100dvh) - var(--header-height)))",
+      height: "var(--rq-modal-content-height, calc(var(--viewport-height, 100dvh) - var(--header-height)))",
       borderRadius: "0",
     },
   },
