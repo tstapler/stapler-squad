@@ -93,6 +93,8 @@ jobs:
           prefix: bazel-main
       - name: Remote cache flags
         if: steps.scope.outputs.code == 'true'
+        env:
+          BAZEL_CACHE_NO_LINK: ${{ vars.BAZEL_CACHE_NO_LINK }}
         run: |
           # The proxy restores its packs before the listener binds, and the start action waits only about 10 s.
           if [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ]; then
@@ -101,7 +103,10 @@ jobs:
           if curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1; then
             cfg=ci-cache-read; upload=false
             if [ "$GITHUB_EVENT_NAME" != pull_request ]; then cfg=ci-cache-write; upload=true; fi
-            echo "REMOTE_CACHE_FLAGS=--remote_cache=http://127.0.0.1:9090/cache --config=$cfg --remote_upload_local_results=$upload --experimental_remote_cache_eviction_retries=5" >> "$GITHUB_ENV"
+            flags="--remote_cache=http://127.0.0.1:9090/cache --config=$cfg --remote_upload_local_results=$upload --experimental_remote_cache_eviction_retries=5"
+            # Experiment (repo var): test binaries are most of the bytes for ~2 s each. PRs relink on a miss.
+            if [ "$BAZEL_CACHE_NO_LINK" = true ]; then flags="$flags --modify_execution_info=GoLink=+no-remote-cache"; fi
+            echo "REMOTE_CACHE_FLAGS=$flags" >> "$GITHUB_ENV"
           else
             echo "::warning::remote cache proxy is not healthy; building without it"
             echo "REMOTE_CACHE_FLAGS=--remote_upload_local_results=false" >> "$GITHUB_ENV"
@@ -276,6 +281,18 @@ jobs:
       # setup-bazel tars the disk cache in its post step. A live server (disk-cache GC, .bazelrc) mutates it
       # mid-tar (tar exit 1), and on main, which also cross-compiles Windows, the output base leaves no room
       # for the archive (tar exit 2, ENOSPC). `clean --expunge` drops the output base and stops the server.
+      - name: Report the largest build outputs (main)
+        if: ${{ always() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
+        continue-on-error: true
+        run: |
+          out="$(bazel info execution_root)/bazel-out"
+          {
+            echo '### Largest build outputs (>20 MB)'
+            echo '```'
+            find -L "$out" -type f -size +20M -printf '%s %P\n' | sort -rn | awk '{printf "%7.0f MB  %s\n", $1/1e6, $2}' | head -25
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Publish and report the remote cache
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
         uses: ./.github/actions/bazel-cache-proxy/flush
