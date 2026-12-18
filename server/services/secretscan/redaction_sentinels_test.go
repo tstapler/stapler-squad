@@ -22,7 +22,7 @@ func TestRedactForModel_should_RedactBearerAndBasicCredentials(t *testing.T) {
 	for _, in := range []string{
 		"Authorization: Bearer abcDEF0123456789abcdef012",
 		"curl -H 'Authorization: Bearer eyJhbGciOi.payload.sig' https://x",
-		"send Basic dXNlcjpwYXNzd29yZA== now",
+		"Authorization: Basic dXNlcjpwYXNzd29yZA==",
 		`{"authorization":"Token abc123def456"}`,
 		"bearer   abcdefgh12345678",
 	} {
@@ -33,7 +33,9 @@ func TestRedactForModel_should_RedactBearerAndBasicCredentials(t *testing.T) {
 			}
 		}
 	}
-	if got := RedactForModel("the Bearer is short"); got != "the Bearer is short" {
-		t.Errorf("prose over-redacted: %q", got)
+	for _, prose := range []string{"the Bearer is short", "basic configuration and Basic authentication"} {
+		if got := RedactForModel(prose); got != prose {
+			t.Errorf("prose over-redacted: %q", got)
+		}
 	}
 }

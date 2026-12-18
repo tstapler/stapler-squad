@@ -37,7 +37,7 @@ export const frame = style({
 
 // Phone terminal soft keys: the three stacked rows become one horizontally scrollable row, so the terminal keeps
 // the height. Every key stays reachable; only the layout changes, and only in the dense layout.
-const PHONE = "screen and (max-width: 768px)";
+const PHONE = PHONE_MODAL_QUERY;
 globalStyle(`${frame} ${mobileKeyboard}`, {
   "@media": { [PHONE]: { flexDirection: "row", overflowX: "auto", gap: "0.3rem", padding: "0.25rem 0.5rem" } },
 });

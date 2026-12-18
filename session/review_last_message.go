@@ -68,6 +68,7 @@ const transcriptStaleSlack = 30 * time.Second
 func fillLastMessageFromFile(item *queue.ReviewItem, path string) {
 	st, err := os.Stat(path)
 	if err != nil {
+		item.LastMessageChecked = false // the transcript may appear a moment later
 		return
 	}
 	if !item.LastActivity.IsZero() && st.ModTime().Add(transcriptStaleSlack).Before(item.LastActivity) {

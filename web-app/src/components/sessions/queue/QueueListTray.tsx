@@ -16,33 +16,42 @@ import * as styles from "./QueueListTray.css";
 /** The phone layout (R1 V2): the tray replaces the in-row actions at this width and below. */
 export const PHONE_LIST_QUERY = "(max-width: 899px)";
 
-/** Publishes the tray's outer box height so the phone toast deck (`mobileAboveTray`) docks above it instead of over Approve/Deny. */
-export function usePublishTrayHeight() {
+const TRAY_VARS = ["--queue-tray-height", "--queue-tray-below"] as const;
+
+/**
+ * Publishes the tray's outer box height so the phone toast deck (`mobileAboveTray`) docks above it instead of over
+ * Approve/Deny. `below` is what sits between the tray and the viewport bottom: the list tray ends above the fixed
+ * bottom nav (a CSS expression, so it follows the keyboard clearing it), the detail tray already pads for it ("0px").
+ */
+export function usePublishTrayHeight(below = "0px") {
   const observer = useRef<ResizeObserver | null>(null);
   // The list tray and the detail tray can both be mounted (the detail is a modal over the list): the later one
-  // restores the earlier one's value on unmount instead of clearing it.
-  const previous = useRef("");
+  // restores the earlier one's values on unmount instead of clearing them.
+  const previous = useRef<string[]>([]);
   return useCallback((el: HTMLDivElement | null) => {
     observer.current?.disconnect();
     observer.current = null;
     const root = document.documentElement;
     if (!el) {
-      if (previous.current) root.style.setProperty("--queue-tray-height", previous.current);
-      else root.style.removeProperty("--queue-tray-height");
-      previous.current = "";
+      TRAY_VARS.forEach((name, i) => {
+        if (previous.current[i]) root.style.setProperty(name, previous.current[i]);
+        else root.style.removeProperty(name);
+      });
+      previous.current = [];
       notifyQueueTrayHeightChanged();
       return;
     }
-    previous.current = root.style.getPropertyValue("--queue-tray-height");
+    previous.current = TRAY_VARS.map((name) => root.style.getPropertyValue(name));
     const update = () => {
       root.style.setProperty("--queue-tray-height", `${el.offsetHeight}px`);
+      root.style.setProperty("--queue-tray-below", below);
       notifyQueueTrayHeightChanged();
     };
     update();
     if (typeof ResizeObserver === "undefined") return;
     observer.current = new ResizeObserver(update);
     observer.current.observe(el, { box: "border-box" });
-  }, []);
+  }, [below]);
 }
 
 interface QueueListTrayProps {
@@ -67,7 +76,7 @@ interface QueueListTrayProps {
  */
 export function QueueListTray({ items, activeId, gate, decisions, onDecide, onSkip, onOpen, onMove, autoResolvedRule }: QueueListTrayProps) {
   const phone = useMediaQuery(PHONE_LIST_QUERY);
-  const trayRef = usePublishTrayHeight();
+  const trayRef = usePublishTrayHeight("var(--nav-clearance, var(--bottom-nav-height, 72px))");
   const focusFrames = useRef<number[]>([]);
   useEffect(() => () => focusFrames.current.forEach(cancelAnimationFrame), []);
   const at = items.findIndex((i) => i.sessionId === activeId);

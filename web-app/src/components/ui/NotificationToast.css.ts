@@ -398,7 +398,7 @@ export const deckPlacement = styleVariants({
     {
       left: "max(16px, env(safe-area-inset-left, 0px))",
       right: "max(16px, env(safe-area-inset-right, 0px))",
-      bottom: "calc(var(--keyboard-height, 0px) + var(--queue-tray-height, 0px) + 12px)",
+      bottom: "calc(var(--keyboard-height, 0px) + var(--queue-tray-below, 0px) + var(--queue-tray-height, 0px) + 12px)",
       maxHeight: "calc(var(--viewport-height, 100dvh) * 0.3)",
       overflowY: "auto",
     },

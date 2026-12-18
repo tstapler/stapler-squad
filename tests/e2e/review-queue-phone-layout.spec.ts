@@ -8,7 +8,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { devices, expect, test, type Page } from "@playwright/test";
 import { ReviewQueuePage } from "./pages/ReviewQueuePage";
-import { ToastDeck, sendNotification, sendOnceStreamLive, watchStreamLive } from "./pages/NotificationPanel";
+import { ToastDeck, markAllNotificationsRead, sendNotification, sendOnceStreamLive, watchStreamLive } from "./pages/NotificationPanel";
 import { baseUrl } from "./helpers/base-url";
 
 const { defaultBrowserType: _browserType, ...phone } = devices["iPhone 13"];
@@ -115,9 +115,13 @@ test.describe("toasts on the phone detail", () => {
       const deckBox = (await deck.deck.boundingBox())!;
       const trayBox = (await page.getByTestId("queue-action-tray").boundingBox())!;
       expect(overlaps(deckBox, trayBox), `deck ${JSON.stringify(deckBox)} over tray ${JSON.stringify(trayBox)}`).toBe(false);
-      for (const id of ["queue-tray-prev", "queue-tray-next", "queue-approve-s-appr", "queue-deny-s-appr"]) {
-        const box = await page.getByTestId("queue-action-tray").getByTestId(id).boundingBox();
-        if (box) expect(overlaps(deckBox, box), `${id} covered by the toast deck`).toBe(false);
+      try {
+        for (const id of ["queue-tray-prev", "queue-tray-next", "queue-approve-s-appr", "queue-deny-s-appr"]) {
+          const box = await page.getByTestId("queue-action-tray").getByTestId(id).boundingBox();
+          if (box) expect(overlaps(deckBox, box), `${id} covered by the toast deck`).toBe(false);
+        }
+      } finally {
+        await markAllNotificationsRead(request, baseUrl()); // unread history replays as toasts in later specs
       }
     });
   }

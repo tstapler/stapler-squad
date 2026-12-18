@@ -46,8 +46,10 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     const onResize = logViewport('resize');
     const onScroll = logViewport('scroll');
 
+    let frame = 0;
     const update = () => {
-      requestAnimationFrame(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
         // Must listen to both resize AND scroll events on iOS Safari —
         // scroll fires during keyboard transitions alongside resize.
         // Pinch zoom also shrinks the visual viewport; that is not a keyboard, so it reads as closed.
@@ -81,7 +83,9 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       vv.removeEventListener('scroll', onScroll);
       vv.removeEventListener('resize', update);
       vv.removeEventListener('scroll', update);
+      cancelAnimationFrame(frame);
       document.documentElement.style.removeProperty('--nav-clearance');
+      document.documentElement.style.removeProperty('--viewport-offset-top');
       delete document.documentElement.dataset.vkb;
     };
   }, []);
