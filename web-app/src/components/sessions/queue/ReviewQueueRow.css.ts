@@ -1,4 +1,4 @@
-import { style } from "@vanilla-extract/css";
+import { globalStyle, style } from "@vanilla-extract/css";
 import { recipe } from "@vanilla-extract/recipes";
 import { vars } from "@/styles/theme.css";
 
@@ -116,8 +116,7 @@ export const actions = style({
   gap: "8px",
   padding: "8px 12px",
   background: vars.color.cardBackground,
-  "@media": {
-    // The phone list tray (QueueListTray) acts on the highlighted row, so in-row buttons would be a second copy.
-    "(max-width: 900px)": { display: "none" },
-  },
 });
+
+// The phone list tray (QueueListTray) takes Approve, Deny and Skip; Create Rule, Create PR and the PR link stay in the row.
+globalStyle(`${actions} [data-decision]`, { "@media": { "(max-width: 900px)": { display: "none" } } });

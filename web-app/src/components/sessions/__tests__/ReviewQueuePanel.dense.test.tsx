@@ -7,6 +7,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import axe from "axe-core";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ReviewQueuePanel } from "../ReviewQueuePanel";
+import { QueueDenseChrome } from "../queue/QueueDenseChrome";
 import { makeApprovalItem, makeReviewItem } from "../queue/__tests__/queueFixtures";
 import { Priority, type ReviewItem } from "@/gen/session/v1/types_pb";
 
@@ -395,6 +396,28 @@ describe("ReviewQueuePanel dense strip", () => {
     expect(filter).toHaveFocus();
   });
 
+  it("renders no lane row when no lane has entries", () => {
+    render(<ReviewQueuePanel density="dense" denseChrome={{ lanes: <QueueDenseChrome ownerActionRequests={[]} planReviewItems={[]} workingSessions={[]} onOpenBacklogItem={jest.fn()} onOpenSession={jest.fn()} /> }} />);
+    expect(screen.queryByTestId("queue-dense-chrome")).toBeNull();
+  });
+
+  it("the Filter button announces a dialog and its state", () => {
+    render(<ReviewQueuePanel density="dense" />);
+    const filter = screen.getByTestId("queue-strip-filter");
+    expect(filter).toHaveAttribute("aria-haspopup", "dialog");
+    expect(filter).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(filter);
+    expect(filter).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("closes the menu when focus leaves it", () => {
+    render(<ReviewQueuePanel density="dense" />);
+    fireEvent.click(screen.getByTestId("queue-strip-more"));
+    expect(screen.getByTestId("queue-strip-more")).toHaveAttribute("aria-controls");
+    fireEvent.blur(screen.getByRole("menuitem", { name: "Refresh" }), { relatedTarget: document.body });
+    expect(screen.queryByTestId("queue-strip-menu")).toBeNull();
+  });
+
   it("renders the lane chips given by the page directly under the strip", () => {
     render(<ReviewQueuePanel density="dense" denseChrome={{ lanes: <div data-testid="lanes-slot" /> }} />);
     const strip = screen.getByTestId("queue-strip");
@@ -437,6 +460,45 @@ describe("ReviewQueuePanel dense phone tray", () => {
     expect(onSessionClick).toHaveBeenCalledWith("sess-2");
     fireEvent.click(screen.getByTestId("queue-skip-sess-2"));
     expect(screen.getByTestId("queue-snackbar")).toHaveTextContent("Skipped 1 item");
+  });
+
+  it("denies the highlighted approval with Deny, never Approve", async () => {
+    matchPhone(true);
+    render(<ReviewQueuePanel density="dense" />);
+    await act(async () => { fireEvent.click(screen.getByTestId("queue-deny-sess-9")); });
+    expect(mockDeny).toHaveBeenCalledWith("appr-sess-9");
+    expect(mockApprove).not.toHaveBeenCalled();
+  });
+
+  it("wraps Previous from the first item to the last and Next from the last to the first", async () => {
+    matchPhone(true);
+    render(<ReviewQueuePanel density="dense" />);
+    await act(async () => { fireEvent.click(screen.getByTestId("queue-list-tray-prev")); await new Promise((r) => requestAnimationFrame(() => r(null))); });
+    expect(screen.getByTestId("queue-list-tray")).toHaveAttribute("data-session-id", "sess-2");
+    await act(async () => { fireEvent.click(screen.getByTestId("queue-list-tray-next")); await new Promise((r) => requestAnimationFrame(() => r(null))); });
+    expect(screen.getByTestId("queue-list-tray")).toHaveAttribute("data-session-id", "sess-9");
+  });
+
+  it("names the ask and severity of the item it acts on", () => {
+    matchPhone(true);
+    render(<ReviewQueuePanel density="dense" />);
+    expect(screen.getByTestId("queue-list-tray-ask")).toHaveTextContent(/High/);
+  });
+
+  it("keeps Approve and Deny off for an auto-resolved row", async () => {
+    matchPhone(true);
+    provide(items, { autoResolvedRules: { "sess-9": "allow-git" } });
+    render(<ReviewQueuePanel density="dense" />);
+    await act(async () => { fireEvent.click(screen.getByTestId("queue-approve-sess-9")); });
+    expect(mockApprove).not.toHaveBeenCalled();
+    expect(screen.getByTestId("queue-list-tray")).toHaveTextContent("Auto-resolved by rule: allow-git");
+  });
+
+  it("marks only the decision buttons for hiding on a phone; extras stay in the row", () => {
+    render(<ReviewQueuePanel density="dense" />);
+    expect(screen.getByTestId("approve-sess-9")).toHaveAttribute("data-decision");
+    fireEvent.focus(screen.getByTestId("review-item-sess-2"));
+    expect(screen.getByTestId("acknowledge-sess-2")).toHaveAttribute("data-decision");
   });
 
   it("has no axe violations with the strip, open menu and tray on screen", async () => {

@@ -13,7 +13,7 @@ export interface QueueDenseHeaderProps {
   count: number;
   oldestSeconds: bigint;
   headingRef: RefObject<HTMLHeadingElement | null>;
-  filter: { count: number; onOpen: () => void; buttonRef: RefObject<HTMLButtonElement | null> };
+  filter: { count: number; open: boolean; onOpen: () => void; buttonRef: RefObject<HTMLButtonElement | null> };
   refresh: {
     /** A refresh is failing and the rows on screen are the last good data. */
     failing: boolean;
@@ -33,7 +33,7 @@ export interface QueueDenseHeaderProps {
 
 function compactAge(seconds: bigint): string | undefined {
   const s = Number(seconds);
-  if (s < 60) return undefined;
+  if (s <= 300) return undefined; // same threshold as the legacy "Oldest item" callout
   return s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`;
 }
 
@@ -53,7 +53,7 @@ export function QueueDenseHeader({ count, oldestSeconds, headingRef, filter, ref
   ];
   return (
     <>
-      <QueueStrip count={count} oldestLabel={compactAge(oldestSeconds)} activeFilterCount={filter.count} onOpenFilters={filter.onOpen}
+      <QueueStrip count={count} oldestLabel={compactAge(oldestSeconds)} activeFilterCount={filter.count} onOpenFilters={filter.onOpen} filterOpen={filter.open}
         filterRef={filter.buttonRef} headingRef={headingRef} status={status}
         onStatusAction={(a) => (a === "retry" ? refresh.onRetry() : refresh.onShowNew())}>
         <QueueOverflowMenu entries={entries} />

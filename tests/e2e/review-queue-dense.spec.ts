@@ -57,7 +57,8 @@ const PHONE_CHROME_BUDGET = 0.25 * 844;
 const MANY: QueueFixtureItem[] = [...ITEMS, ...[3, 4, 5, 6, 7, 8].map((n) => ({ sessionId: `s-${n}`, sessionName: `Session ${n}` }))];
 
 test.describe("review-queue dense layout on a phone viewport", () => {
-  test.use(phone);
+  // The descriptor's own height is 664; the plan's budget and "above the fold" are stated at 390x844.
+  test.use({ ...phone, viewport: { width: 390, height: 844 } });
 
   test("chrome above the first row stays within 25% of 844 px, with the row and the tray's Approve above the fold", async ({ page }) => {
     const queue = new ReviewQueuePage(page);
@@ -69,6 +70,9 @@ test.describe("review-queue dense layout on a phone viewport", () => {
     const chrome = await queue.chromeAboveFirstRow("s-approve");
     test.info().annotations.push({ type: "chrome-px", description: `dense phone ${chrome}` });
     expect(chrome).toBeLessThanOrEqual(PHONE_CHROME_BUDGET);
+    expect(chrome).toBeLessThanOrEqual(0.25 * (page.viewportSize()?.height ?? 844));
+    // The tray replaces the in-row decision buttons on a phone: no second Approve in the accessibility tree.
+    await expect(queue.approve("s-approve")).toBeHidden();
     await expect(queue.frame()).toHaveCSS("display", "contents");
   });
 
@@ -94,6 +98,7 @@ test.describe("review-queue dense layout on a phone viewport", () => {
     await expect(page.getByTestId("queue-open-s-stuck")).toBeVisible();
     await expect(page.getByTestId("queue-skip-s-stuck")).toBeVisible();
     await expect(queue.trayApprove("s-stuck")).toHaveCount(0);
+    await expect(page.getByTestId("acknowledge-s-stuck")).toBeHidden();
   });
 
   test("the last row scrolls clear of the tray", async ({ page }) => {

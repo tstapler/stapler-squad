@@ -1,7 +1,7 @@
 "use client";
 // +feature: review-queue
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import * as styles from "./QueueChrome.css";
 
 export interface QueueMenuEntry {
@@ -19,13 +19,14 @@ export function QueueOverflowMenu({ entries }: { entries: QueueMenuEntry[] }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
 
   useEffect(() => {
     if (!open) return;
     anchor.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
-    const away = (e: MouseEvent) => { if (!anchor.current?.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
+    const away = (e: PointerEvent) => { if (!anchor.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
   }, [open]);
 
   const close = () => { setOpen(false); trigger.current?.focus(); };
@@ -39,11 +40,12 @@ export function QueueOverflowMenu({ entries }: { entries: QueueMenuEntry[] }) {
   };
 
   return (
-    <div className={styles.menuAnchor} ref={anchor} onKeyDown={open ? onKeyDown : undefined}>
-      <button type="button" ref={trigger} className={styles.touchButton} aria-haspopup="menu" aria-expanded={open} aria-label="More actions"
+    <div className={styles.menuAnchor} ref={anchor} onKeyDown={open ? onKeyDown : undefined}
+      onBlur={(e) => { if (open && !anchor.current?.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
+      <button type="button" ref={trigger} className={styles.touchButton} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} aria-label="More actions"
         onClick={() => setOpen((v) => !v)} data-testid="queue-strip-more">{/* analytics-exempt */}&#8943;</button>
       {open && (
-        <div className={styles.menu} role="menu" aria-label="More actions" data-testid="queue-strip-menu">
+        <div className={styles.menu} id={menuId} role="menu" aria-label="More actions" data-testid="queue-strip-menu">
           {entries.map((e) => (
             <button key={e.id} type="button" role={e.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={e.checked}
               aria-disabled={e.disabled || undefined} className={styles.menuItem} data-testid={e.testId}

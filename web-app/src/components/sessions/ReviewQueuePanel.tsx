@@ -1167,7 +1167,7 @@ export function ReviewQueuePanel({
     const phase = decisions.phaseFor(decisionKey(queueItem.sessionId, approvalId));
     const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending" || phase.phase === "sent" || phase.phase === "handled");
     // aria-disabled keeps the button focusable so the reason in the note below is reachable by keyboard.
-    const blockedAttrs = decisionBlocked ? { "aria-disabled": true as const, "aria-describedby": `row-decision-note-${queueItem.sessionId}` } : {};
+    const blockedAttrs = { ...(dense ? { "data-decision": "" } : {}), ...(decisionBlocked ? { "aria-disabled": true as const, "aria-describedby": `row-decision-note-${queueItem.sessionId}` } : {}) };
     return (
       <>
       <div className={itemActions} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -1238,6 +1238,7 @@ export function ReviewQueuePanel({
           <Button
             intent="ghost"
             size="md"
+            data-decision={dense ? "" : undefined}
             onClick={(e) => {
               e.stopPropagation();
               if (dense) skipDenseRow(queueItem);
@@ -1540,7 +1541,7 @@ export function ReviewQueuePanel({
       )}
       {dense ? (
         <QueueDenseHeader count={needsDecisionItems.length} oldestSeconds={oldestAgeSeconds} headingRef={panelHeadingRef}
-          filter={{ count: activeFilterCount, buttonRef: filterButtonRef, onOpen: () => { track(reviewQueueEvent("review_queue_filters_toggled", { open: String(!isFiltersOpen) })); setIsFiltersOpen((o) => !o); } }}
+          filter={{ count: activeFilterCount, open: isFiltersOpen, buttonRef: filterButtonRef, onOpen: () => { track(reviewQueueEvent("review_queue_filters_toggled", { open: String(!isFiltersOpen) })); setIsFiltersOpen((o) => !o); } }}
           refresh={{ failing: showStalenessIndicator, lastUpdatedAt, newCount: newItemsCount, busy: loading, onRefresh: () => refreshFrom("button"), onShowNew: () => refreshFrom("new_items_banner"),
             onRetry: () => { track(reviewQueueEvent("review_queue_refresh_retried")); refresh(); } }}
           autoAdvance={onAutoAdvanceChange ? { value: autoAdvance ?? true, onChange: onAutoAdvanceChange } : undefined}
@@ -1664,7 +1665,7 @@ export function ReviewQueuePanel({
       )}
       </>)}
 
-      <QueueFilterShell dense={dense} open={isFiltersOpen} activeCount={activeFilterCount} onClear={() => { track(reviewQueueEvent("review_queue_filters_cleared")); clearAllFilters(); }} onClose={() => setIsFiltersOpen(false)} returnFocusRef={filterButtonRef}>
+      <QueueFilterShell dense={dense} open={isFiltersOpen} activeCount={activeFilterCount} onClear={() => { track(reviewQueueEvent("review_queue_filters_cleared")); clearAllFilters(); }} onClose={() => { track(reviewQueueEvent("review_queue_filters_toggled", { open: "false" })); setIsFiltersOpen(false); }} returnFocusRef={filterButtonRef}>
       {isFiltersOpen && (
         <div id="review-queue-filters" className={filters}>
           <div className={filterGroup}>
@@ -2004,7 +2005,7 @@ export function ReviewQueuePanel({
           </>
         )}
         {dense && <QueueListTray items={items} activeId={roving.activeId ?? items[currentIndex]?.sessionId} gate={writeGate} decisions={decisions} onSkip={skipDenseRow}
-          onDecide={(it, id, v) => runDecision(it.sessionId, id, () => (v === "approve" ? approveRequest(id) : denyRequest(id)))} onOpen={(id) => onSessionClick?.(id)} onMove={focusRowSoon} />}
+          onDecide={(it, id, v) => runDecision(it.sessionId, id, () => (v === "approve" ? approveRequest(id) : denyRequest(id)))} onOpen={(id) => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(id); }} onMove={focusRowSoon} autoResolvedRule={(id) => autoResolvedRules[id]} />}
       </div>
 
       {/* Epic 2.4: shared Create Pull Request modal — same component + behavior as

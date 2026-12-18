@@ -251,4 +251,17 @@ describe("dense desktop master-detail (R1 V3)", () => {
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(view.queryByTestId("session-detail")).toBeNull();
   });
+
+  it("closes the pane exactly once on Escape from the page body (the page-level handler stands down)", () => {
+    setWide(true);
+    mount();
+    act(() => onSessionClick?.("a"));
+    mockBack.mockClear();
+    mockReplace.mockClear();
+    const handlers = (jest.requireMock("@/lib/hooks/useKeyboard").useKeyboard as jest.Mock).mock.calls.at(-1)?.[0] as { Escape: () => void };
+    act(() => handlers.Escape());
+    expect(mockBack).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(mockBack.mock.calls.length + mockReplace.mock.calls.length).toBe(1);
+  });
 });

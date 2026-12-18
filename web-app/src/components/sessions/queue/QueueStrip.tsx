@@ -13,6 +13,7 @@ interface QueueStripProps {
   onOpenFilters: () => void;
   status: QueueStatus | null;
   onStatusAction?: (action: "retry" | "show") => void;
+  filterOpen?: boolean;
   /** The filter sheet returns focus here on close. */
   filterRef?: Ref<HTMLButtonElement>;
   /** The panel's focus-restore target when the focused row disappears. */
@@ -22,7 +23,7 @@ interface QueueStripProps {
 }
 
 /** One sticky 52 px strip: title, one count, oldest age, filter button; status text in a single slot below. */
-export function QueueStrip({ count, oldestLabel, activeFilterCount, onOpenFilters, status, onStatusAction, filterRef, headingRef, children }: QueueStripProps) {
+export function QueueStrip({ count, oldestLabel, activeFilterCount, onOpenFilters, status, onStatusAction, filterOpen, filterRef, headingRef, children }: QueueStripProps) {
   return (
     <>
       <header className={`${styles.strip} ${styles.stripSticky}`} data-testid="queue-strip">
@@ -30,7 +31,7 @@ export function QueueStrip({ count, oldestLabel, activeFilterCount, onOpenFilter
         <span className={styles.stripMeta} data-testid="queue-strip-count">{`${count} need you`}</span>
         {oldestLabel && <span className={styles.stripMeta}>{`oldest ${oldestLabel}`}</span>}
         <span className={styles.spacer} />
-        <button type="button" ref={filterRef} className={styles.touchButton} onClick={onOpenFilters} data-testid="queue-strip-filter">{/* analytics-exempt */}
+        <button type="button" ref={filterRef} aria-haspopup="dialog" aria-expanded={!!filterOpen} className={styles.touchButton} onClick={onOpenFilters} data-testid="queue-strip-filter">{/* analytics-exempt */}
           {activeFilterCount > 0 ? `Filter (${activeFilterCount})` : "Filter"}
         </button>
         {children}

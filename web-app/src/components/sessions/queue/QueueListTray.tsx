@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
 import { QueueDecisionActions } from "./QueueDecisionActions";
 import { itemPositionLabel } from "./queueCounting";
+import { selectRowFields } from "./reviewRowFields";
 import { decisionKey, type useDecisionRunner } from "./useDecisionRunner";
 import type { WriteGate } from "./queueFeedback";
 import * as styles from "./QueueListTray.css";
@@ -24,6 +25,8 @@ interface QueueListTrayProps {
   onOpen: (sessionId: string) => void;
   /** Moves the highlight (and focus) to another row. */
   onMove: (sessionId: string) => void;
+  /** Rule name for a row shown disabled after auto-resolution: its decisions stay off here too. */
+  autoResolvedRule?: (sessionId: string) => string | undefined;
 }
 
 /**
@@ -31,19 +34,29 @@ interface QueueListTrayProps {
  * on the highlighted row, above the BottomNav. It reuses the row's decision runner, so per-ask identity,
  * write gating and Undo behave exactly as the in-row buttons do. Renders nothing above the phone width.
  */
-export function QueueListTray({ items, activeId, gate, decisions, onDecide, onSkip, onOpen, onMove }: QueueListTrayProps) {
+export function QueueListTray({ items, activeId, gate, decisions, onDecide, onSkip, onOpen, onMove, autoResolvedRule }: QueueListTrayProps) {
   const phone = useMediaQuery(PHONE_LIST_QUERY);
   const at = items.findIndex((i) => i.sessionId === activeId);
   const item = items[at];
   if (!phone || !item) return null;
   const approvalId = item.metadata?.["pending_approval_id"];
-  const step = (by: number) => onMove(items[(at + by + items.length) % items.length].sessionId);
+  const rule = autoResolvedRule?.(item.sessionId);
+  // Whatever the tray does, the row it acts on is brought on screen first, so the ask is never off-screen.
+  const reveal = () => [...document.querySelectorAll<HTMLElement>('[data-testid^="review-item-"]')].find((el) => el.dataset.testid === `review-item-${item.sessionId}`)?.scrollIntoView?.({ block: "nearest" });
+  const act = (fn: () => void) => () => { reveal(); fn(); };
+  // The highlight follows focus, so step through the row and hand focus back to the pressed button.
+  const step = (by: number) => (e: React.MouseEvent<HTMLButtonElement>) => {
+    const button = e.currentTarget;
+    onMove(items[(at + by + items.length) % items.length].sessionId);
+    requestAnimationFrame(() => requestAnimationFrame(() => button.focus()));
+  };
+  const fields = selectRowFields(item, Date.now());
   const api = {
-    gate,
+    gate: rule ? { blocked: true, reason: `Auto-resolved by rule: ${rule}` } : gate,
     phase: decisions.phaseFor(decisionKey(item.sessionId, approvalId)),
-    onApprove: () => approvalId && onDecide(item, approvalId, "approve"),
-    onDeny: () => approvalId && onDecide(item, approvalId, "deny"),
-    onSkip: () => onSkip(item),
+    onApprove: act(() => approvalId && onDecide(item, approvalId, "approve")),
+    onDeny: act(() => approvalId && onDecide(item, approvalId, "deny")),
+    onSkip: act(() => onSkip(item)),
     onRetry: () => decisions.retry(decisionKey(item.sessionId, approvalId)),
   };
   return (
@@ -51,13 +64,14 @@ export function QueueListTray({ items, activeId, gate, decisions, onDecide, onSk
       <div className={styles.spacer} aria-hidden="true" />
       <div className={styles.tray} role="region" aria-label="Actions for the highlighted item" data-testid="queue-list-tray" data-session-id={item.sessionId}>
         <p className={styles.label} data-testid="queue-list-tray-label">{`${itemPositionLabel(at + 1, items.length)} · ${item.sessionName}`}</p>
+        <p className={styles.ask} data-testid="queue-list-tray-ask">{[fields.severity?.label ?? (approvalId ? "Severity not recorded" : undefined), fields.ask.text].filter(Boolean).join(" · ")}</p>
         <div className={styles.controls}>
-          <Button intent="secondary" size="md" onClick={() => step(-1)} aria-label="Previous item" data-testid="queue-list-tray-prev">‹</Button>
+          <Button intent="secondary" size="md" onClick={step(-1)} aria-label="Previous item" data-testid="queue-list-tray-prev">‹</Button>
           <div className={styles.actions}>
             <QueueDecisionActions item={item} api={api} />
-            {!approvalId && <Button intent="secondary" size="md" onClick={() => onOpen(item.sessionId)} data-testid={`queue-open-${item.sessionId}`}>Open</Button>}
+            {!approvalId && <Button intent="secondary" size="md" onClick={act(() => onOpen(item.sessionId))} data-testid={`queue-open-${item.sessionId}`}>Open</Button>}
           </div>
-          <Button intent="secondary" size="md" onClick={() => step(1)} aria-label="Next item" data-testid="queue-list-tray-next">›</Button>
+          <Button intent="secondary" size="md" onClick={step(1)} aria-label="Next item" data-testid="queue-list-tray-next">›</Button>
         </div>
       </div>
     </>
