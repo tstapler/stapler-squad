@@ -482,21 +482,18 @@ func (r *RemoteApprovalRelay) watchReconnects(ch <-chan struct{}) {
 // payload from it before the loop dials again.
 func (r *RemoteApprovalRelay) run() {
 	defer r.wg.Done()
+	// Wait before the first dial: an eager dial here raced the buffered r.wake
+	// signal. If run started after a client was pooled, the eager dial and the
+	// pending wake each produced a dial, so one reconnect dialed twice. The
+	// dialer's primed reconnect signal still triggers the first dial promptly.
 	for {
-		select {
-		case <-r.ctx.Done():
+		if !r.sleep() {
 			return
-		default:
 		}
-
 		conn, err := r.dial()
 		if err != nil {
-			if !r.sleep() {
-				return
-			}
 			continue
 		}
-
 		r.handleConnection(conn)
 	}
 }

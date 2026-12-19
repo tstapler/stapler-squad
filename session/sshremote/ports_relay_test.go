@@ -47,6 +47,8 @@ func TestRelay_should_WakePollLoopOnce_When_FakeUnixDialerEmitsOneReconnect(t *t
 	relay.Start(context.Background())
 	defer relay.Stop()
 
+	// The relay no longer dials eagerly; like SSHAdapter, the dialer primes a reconnect signal.
+	dialer.reconnects <- struct{}{}
 	awaitSignal(t, dialer.attempts, "relay never made its initial dial attempt")
 	dialer.reconnects <- struct{}{}
 	awaitSignal(t, dialer.attempts, "one reconnect did not wake the poll loop")
