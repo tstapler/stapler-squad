@@ -12,7 +12,7 @@ name: E2E full
 # the coverage ledger is in docs/reference/ci-job-budget.md.
 on:
   push:
-    branches: [ main, chore/retire-legacy-ci ]  # TEMP-VALIDATION: drop the branch before merge
+    branches: [ main ]
     paths:
       - '**.go'
       - 'go.mod'
