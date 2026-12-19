@@ -654,7 +654,12 @@ func (h *TriageHandlers) TriggerTriage(
 			}
 			log.Error("[TriggerTriage] headless triage failed",
 				"item", itemID, "elapsed", callElapsed.Round(time.Second), "errType", errType, "capture", capturePath, "error", callErr)
-			h.endItemSessionForCallError(cleanupCtx, isID, errType, callErr)
+			if errType == "pool_saturated" && h.triageGuard.RecordPoolSaturated(itemID, h.cfg.BacklogCircuitBreakerSettings()) {
+				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), endReasonTriageCircuitTripped)
+				h.tripTriageCircuit(cleanupCtx, itemID, item.Title, domain.BacklogStatus(item.Status), "triage kept failing with pool saturation")
+			} else {
+				h.endItemSessionForCallError(cleanupCtx, isID, errType, callErr)
+			}
 			if capturePath != "" {
 				_ = h.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
 			}
@@ -685,7 +690,12 @@ func (h *TriageHandlers) TriggerTriage(
 			// though captureHeadlessFailure just wrote the full raw output to
 			// capturePath — the diagnostic exists but the UI has no reason string to
 			// key off, so it never links to it.
-			_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "parse_error") //nolint:silenttransition the orphaned-triage sweep surfaces a row left open here
+			if h.triageGuard.RecordParseError(itemID, h.cfg.BacklogCircuitBreakerSettings()) {
+				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), endReasonTriageCircuitTripped) //nolint:silenttransition the orphaned-triage sweep surfaces a row left open here
+				h.tripTriageCircuit(cleanupCtx, itemID, item.Title, domain.BacklogStatus(item.Status), "triage output could not be parsed")
+			} else {
+				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "parse_error") //nolint:silenttransition the orphaned-triage sweep surfaces a row left open here
+			}
 			if capturePath != "" {
 				_ = h.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
 			}
@@ -872,6 +882,7 @@ func (h *TriageHandlers) TriggerTriage(
 		// time Ready is observable to any caller, this item is already re-triggerable.
 		_ = h.storage.UpdateItemSessionEndedWithReason(persistCtx, isID, time.Now(), domain.EndReasonClean) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 		release()
+		h.triageGuard.OnTriageSuccess(itemID)
 
 		precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusIdea)}
 		statusAdvanced := true

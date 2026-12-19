@@ -113,12 +113,30 @@ func (g *dequeueSpawnGuard) held(itemID string) bool {
 }
 
 func (g *dequeueSpawnGuard) hold(itemID string, d time.Duration) {
+	g.holdFor(itemID, d)
+}
+
+// holdFor is hold that also returns the expiry it set, in one critical section so a
+// concurrent writer cannot change it before releaseIfUnchanged compares.
+func (g *dequeueSpawnGuard) holdFor(itemID string, d time.Duration) time.Time {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.holds == nil {
 		g.holds = map[string]time.Time{}
 	}
-	g.holds[itemID] = g.clock().Add(d)
+	until := g.clock().Add(d)
+	g.holds[itemID] = until
+	return until
+}
+
+// releaseIfUnchanged drops itemID's hold only if it still expires at until, so a hold set
+// by someone else in the meantime survives.
+func (g *dequeueSpawnGuard) releaseIfUnchanged(itemID string, until time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if cur, ok := g.holds[itemID]; ok && cur.Equal(until) {
+		delete(g.holds, itemID)
+	}
 }
 
 // noteRealFailure adds itemID to the failure streak. systemic reports that enough distinct
@@ -250,6 +268,21 @@ func (s *BacklogService) recordDequeueSpawnFailure(ctx context.Context, item bac
 
 // chargeDequeueSpawnFailure opens or refreshes the durable spawn_failed row and spends an attempt.
 func (s *BacklogService) chargeDequeueSpawnFailure(ctx context.Context, item backlogdto.BacklogItemData, fromStatus domain.BacklogStatus, spawnErr error) {
+	s.withDequeuePreWriteHold(item.ID, func() {
+		s.chargeDequeueSpawnFailureLocked(ctx, item, fromStatus, spawnErr)
+	})
+}
+
+// withDequeuePreWriteHold holds the item synchronously while write runs so a concurrent
+// sweep tick cannot re-claim it mid-MarkStuck/RemediationDue; the hold is released
+// afterwards unless write set a longer one itself, because the durable row gates from then on.
+func (s *BacklogService) withDequeuePreWriteHold(itemID string, write func()) {
+	until := s.spawnGuard.holdFor(itemID, s.cfg.BacklogCircuitBreakerSettings().DequeuePreWriteHold())
+	defer s.spawnGuard.releaseIfUnchanged(itemID, until)
+	write()
+}
+
+func (s *BacklogService) chargeDequeueSpawnFailureLocked(ctx context.Context, item backlogdto.BacklogItemData, fromStatus domain.BacklogStatus, spawnErr error) {
 	msg := fmt.Sprintf("%scould not spawn a work session (%v); retrying with backoff", domain.DequeueSpawnFailedContextPrefix, spawnErr)
 	applied, err := s.storage.MarkStuck(ctx, item.ID, domain.StuckReasonSpawnFailed, fromStatus, msg)
 	if err != nil {

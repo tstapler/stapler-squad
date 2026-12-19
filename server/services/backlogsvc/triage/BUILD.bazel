@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "chat.go",
         "doc.go",
+        "failure_guard.go",
         "handlers.go",
         "headless_callers.go",
         "headless_run.go",
@@ -61,6 +62,7 @@ go_test(
     name = "triage_test",
     srcs = [
         "chat_test.go",
+        "failure_guard_test.go",
         "fixtures_test.go",
         "guards_test.go",
         "headless_callers_test.go",
