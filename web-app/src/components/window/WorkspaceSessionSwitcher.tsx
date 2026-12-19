@@ -45,6 +45,12 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
   const [activeIndex, setActiveIndex] = useState(0);
   const baseId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
+  // A pick focuses the picked pane's terminal after this closes; restoring focus to the opener would undo that.
+  const pickedRef = useRef(false);
+  const pick = (paneId: PaneId) => {
+    pickedRef.current = !window.matchMedia?.("(pointer: coarse)").matches;
+    onPick(paneId);
+  };
   const entries = useMemo(() => toEntries(leaves, sessions), [leaves, sessions]);
   const q = query.trim().toLowerCase();
   const visible = q ? entries.filter((e) => `${e.title} ${e.meta}`.toLowerCase().includes(q)) : entries;
@@ -73,7 +79,7 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
     else if (e.key === "Enter") {
       // Otherwise the same Enter lands in the terminal that receives focus.
       e.preventDefault();
-      onPick(visible[active].paneId);
+      pick(visible[active].paneId);
     }
   };
 
@@ -81,7 +87,7 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
   usePanelHistory({ active: true, onBack: onClose });
 
   return (
-    <ModalFrame onClose={onClose} variant="sheet" label="Workspace sessions" focus={{ initial: searchRef }} testIds={{ panel: "workspace-session-switcher", overlay: "workspace-session-switcher-backdrop" }}>
+    <ModalFrame onClose={onClose} variant="sheet" label="Workspace sessions" focus={{ initial: searchRef, skipRestore: pickedRef }} testIds={{ panel: "workspace-session-switcher", overlay: "workspace-session-switcher-backdrop" }}>
         <div className={sheetHeader}>
           <input
             ref={searchRef}
@@ -124,7 +130,7 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
                   data-current-pane={e.paneId === focusedPaneId ? "true" : undefined}
                   className={sheetRow}
                   data-testid="workspace-session-option"
-                  onClick={() => onPick(e.paneId)}
+                  onClick={() => pick(e.paneId)}
                 >
                   {/* analytics-exempt */}
                   <span className={sheetRowTitle}>{e.title}</span>
