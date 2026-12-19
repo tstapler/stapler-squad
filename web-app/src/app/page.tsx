@@ -14,7 +14,6 @@ function isValidTab(tab: string | null): tab is SessionDetailTab {
 import { ResumeSessionModal } from "@/components/sessions/ResumeSessionModal";
 import { useSessionServiceContext } from "@/lib/contexts/SessionServiceContext";
 import { useKeyboard } from "@/lib/hooks/useKeyboard";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
 import { useOmnibar } from "@/lib/contexts/OmnibarContext";
 import { PaneTilingContainer } from "@/components/pane/PaneTilingContainer";
 import { useWindowManager } from "@/lib/window/useWindowManager";
@@ -95,7 +94,6 @@ function HomeContent() {
 
   // Focus management: modal containers (tabIndex={-1}) and trigger element refs
   const sessionTriggerRef = useRef<HTMLElement | null>(null);
-  const deleteDialogRef = useRef<HTMLDivElement>(null);
   const lastFocusBeforeDelete = useRef<HTMLElement | null>(null);
   const windowTabStripRef = useRef<WindowTabStripHandle>(null);
 
@@ -120,7 +118,6 @@ function HomeContent() {
   } | null>(null);
 
   // Trap focus inside delete confirmation dialog; return focus on close
-  useFocusTrap(deleteDialogRef, !!deleteConfirmTarget, lastFocusBeforeDelete);
 
   const {
     sessions,
@@ -819,7 +816,7 @@ function HomeContent() {
       {deleteConfirmTarget && (
         <DeleteSessionConfirmModal
           target={deleteConfirmTarget}
-          dialogRef={deleteDialogRef}
+          returnFocusRef={lastFocusBeforeDelete}
           onCancel={() => setDeleteConfirmTarget(null)}
           onConfirm={handleDeleteSession}
         />

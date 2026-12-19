@@ -1,26 +1,11 @@
 import { style } from "@vanilla-extract/css";
-import { vars, zIndex } from "@/styles/theme.css";
-import { viewportOverlay } from "@/styles/viewportOverlay";
+import { vars } from "@/styles/theme.css";
 
-export const overlay = style({
-  ...viewportOverlay,
-  backgroundColor: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: zIndex.modal,
-  padding: vars.space["4"],
-});
-
+// Scrolling content area inside the ModalFrame panel.
 export const dialog = style({
-  backgroundColor: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
-  boxShadow: vars.shadow.lg,
   padding: vars.space["6"],
-  maxWidth: "520px",
-  width: "100%",
-  maxHeight: "100%",
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
   display: "flex",
   flexDirection: "column",
