@@ -1,9 +1,22 @@
+import { useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { SessionPeekModal } from "../SessionPeekModal";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
+
+function NestedOpener() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>{/* analytics-exempt */}open-nested</button>
+      {open && <ModalFrame onClose={() => setOpen(false)} size="sm"><ModalHeading>nested</ModalHeading><input aria-label="nested input" /></ModalFrame>}
+    </>
+  );
+}
 
 jest.mock("../SessionDetail", () => ({
   SessionDetail: ({ onClose }: { onClose: () => void }) => (
     <div data-testid="detail">
+      <NestedOpener />
       <button type="button" onClick={onClose}>{/* analytics-exempt */}detail-close</button>
     </div>
   ),
@@ -25,6 +38,17 @@ describe("SessionPeekModal on ModalFrame", () => {
     render(<SessionPeekModal session={session} onClose={onClose} />);
     fireEvent.keyDown(screen.getByTestId("detail"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves Escape to a dialog opened inside the peek", async () => {
+    const onClose = jest.fn();
+    render(<SessionPeekModal session={session} onClose={onClose} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "open-nested" }));
+    await settle();
+    fireEvent.keyDown(screen.getByLabelText("nested input"), { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("nested input")).toBeNull();
   });
 
   it("closes from the header button and on a backdrop press", async () => {

@@ -37,6 +37,20 @@ describe("SessionActionDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("does not leak keydown to the card around it", async () => {
+    const onCardKey = jest.fn();
+    render(
+      <div onKeyDown={onCardKey}>
+        <SessionActionDialog title="T" onClose={jest.fn()} restoreFocusRef={createRef()}>
+          <input aria-label="field" />
+        </SessionActionDialog>
+      </div>,
+    );
+    await settle();
+    fireEvent.keyDown(screen.getByLabelText("field"), { key: "F2" });
+    expect(onCardKey).not.toHaveBeenCalled();
+  });
+
   it("ignores Escape while a request is in flight", async () => {
     const { onClose } = renderInCard({ dismissible: false });
     await settle();

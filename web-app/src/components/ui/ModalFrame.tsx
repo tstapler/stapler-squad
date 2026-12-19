@@ -103,7 +103,8 @@ export function ModalFrame({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            const target = focus?.restore?.current ?? opener.current;
+            const restore = focus?.restore?.current;
+            const target = restore instanceof HTMLElement && restore.isConnected ? restore : opener.current;
             if (target instanceof HTMLElement && target.isConnected) target.focus();
           }}
         >

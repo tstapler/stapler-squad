@@ -13,7 +13,7 @@ import { CreatePullRequestModal } from "./CreatePullRequestModal";
 import { ExportBundleModal } from "./ExportBundleModal";
 import { AnalyticsContext } from "@/lib/contexts/AnalyticsContext";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
-import { SessionActionDialog } from "./SessionActionDialog";
+import { SessionActionDialog, StopPortalBubbling } from "./SessionActionDialog";
 import { fitMenuTop } from "@/lib/hooks/useAnchoredMenuPosition";
 import { useAvailablePrograms } from "@/lib/hooks/useAvailablePrograms";
 import { isAutoApproveSupported } from "@/lib/sessions/autoApprove";
@@ -426,13 +426,15 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
   return (
     <>
       {isTagEditorOpen && onUpdateTags && (
-        <TagEditor
-          tags={session.tags || []}
-          onSave={(newTags) => { onUpdateTags(session.id, newTags); setIsTagEditorOpen(false); }}
-          onCancel={() => setIsTagEditorOpen(false)}
-          sessionTitle={session.title}
-          triggerRef={overflowButtonRef}
-        />
+        <StopPortalBubbling>
+          <TagEditor
+            tags={session.tags || []}
+            onSave={(newTags) => { onUpdateTags(session.id, newTags); setIsTagEditorOpen(false); }}
+            onCancel={() => setIsTagEditorOpen(false)}
+            sessionTitle={session.title}
+            triggerRef={overflowButtonRef}
+          />
+        </StopPortalBubbling>
       )}
 
       {isRestartConfirmOpen && (
@@ -534,7 +536,6 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
           onChange={(e) => setCheckpointLabel(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") handleCheckpointSubmit(e as unknown as React.MouseEvent);
-            if (e.key === "Escape") { setIsCheckpointOpen(false); setCheckpointError(""); }
           }}
           placeholder="e.g. before refactor, working state"
           className={renameInput}
@@ -682,14 +683,16 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
         </SessionActionDialog>
       )}
 
-      <CreatePullRequestModal
-        session={session}
-        isOpen={isCreatePrOpen}
-        onClose={() => setIsCreatePrOpen(false)}
-        draftPullRequest={draftPullRequest}
-        createPullRequest={createPullRequest}
-        triggerRef={createPrTriggerRef}
-      />
+      <StopPortalBubbling>
+        <CreatePullRequestModal
+          session={session}
+          isOpen={isCreatePrOpen}
+          onClose={() => setIsCreatePrOpen(false)}
+          draftPullRequest={draftPullRequest}
+          createPullRequest={createPullRequest}
+          triggerRef={createPrTriggerRef}
+        />
+      </StopPortalBubbling>
 
       <div className={desktopActions}>
         {showPrimaryAction && (isPaused || isReady) && (
@@ -1064,7 +1067,7 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
 
       {/* ── Program picker dialog ── */}
       {isProgramPickerOpen && (
-        <SessionActionDialog title="Change Program" onClose={() => { setIsProgramPickerOpen(false); setProgramError(""); }} restoreFocusRef={overflowButtonRef}>
+        <SessionActionDialog title="Change Program" onClose={() => { setIsProgramPickerOpen(false); setProgramError(""); }} restoreFocusRef={overflowButtonRef} dismissible={!isSavingProgram}>
           <p style={{ fontSize: 13, margin: "8px 0 4px", color: "var(--text-secondary)" }}>
             Select a program for <em>{session.title}</em>.
             {isRunning && " The session will restart."}

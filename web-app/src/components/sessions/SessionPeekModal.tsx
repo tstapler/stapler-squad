@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import type { Session } from "@/gen/session/v1/types_pb";
 import { SessionDetail } from "./SessionDetail";
@@ -15,13 +15,16 @@ interface SessionPeekModalProps {
 
 export function SessionPeekModal({ session, onClose }: SessionPeekModalProps) {
   // Optional: also rendered outside PaneTilingContainer (backlog detail page).
+  const headerRef = useRef<HTMLDivElement>(null);
   const backlogEntry = useContext(PaneContext)?.backlogIndex.get(session.id);
 
   // Window capture runs before Radix's document-level Escape, so the terminal inside never sees the key and
   // this is the only close call (stopPropagation keeps Radix from dispatching a second one).
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
+      // A dialog opened from inside the peek (shell, workspace, tags) owns its own Escape.
+      const nested = e.target instanceof Element && e.target.closest('[aria-labelledby][data-state="open"]');
+      if (e.key === "Escape" && (!nested || nested.contains(headerRef.current))) {
         e.stopPropagation();
         onClose();
       }
@@ -32,7 +35,7 @@ export function SessionPeekModal({ session, onClose }: SessionPeekModalProps) {
 
   return (
     <ModalFrame onClose={onClose} size="full" testIds={{ overlay: "session-peek-overlay" }}>
-        <div className={modalHeader}>
+        <div className={modalHeader} ref={headerRef}>
           <ModalHeading className={modalTitle}>{session.title}</ModalHeading>
           <span className={peekBadge}>Peek</span>
           <BacklogOriginBadge entry={backlogEntry} compact />

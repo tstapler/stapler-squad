@@ -19,18 +19,27 @@ interface SessionActionDialogProps {
 
 /**
  * A SessionCard action dialog (restart, archive, delete, checkpoint, steer...) on `ModalFrame`.
- * The `display: contents` wrapper stops React clicks from the portaled backdrop and panel reaching the
- * clickable SessionCard that renders this tree.
+ * Wrapped in `StopPortalBubbling` so the portaled backdrop and panel do not reach the clickable SessionCard.
  */
+/** Keeps React click/keydown events from a portaled dialog away from the clickable SessionCard that renders it. */
+export function StopPortalBubbling({ children }: { children: ReactNode }) {
+  return (
+    // analytics-exempt
+    <div style={{ display: "contents" }} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      {children}
+    </div>
+  );
+}
+
 export function SessionActionDialog({ title, onClose, restoreFocusRef, initialFocusRef, dismissible = true, role, children }: SessionActionDialogProps) {
   return (
-    <div style={{ display: "contents" }} onClick={(e) => e.stopPropagation()}>
+    <StopPortalBubbling>
       <ModalFrame onClose={onClose} size="sm" role={role} dismissible={dismissible} focus={{ initial: initialFocusRef, restore: restoreFocusRef }}>
         <div className={dialogBody}>
           <ModalHeading className={dialogHeading}>{title}</ModalHeading>
           {children}
         </div>
       </ModalFrame>
-    </div>
+    </StopPortalBubbling>
   );
 }
