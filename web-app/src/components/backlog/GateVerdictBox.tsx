@@ -2,7 +2,7 @@
 // +feature: backlog:gate-verdict
 
 import { useEffect, useRef, useState } from "react";
-import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
+import { ModalBlurb, ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import * as styles from "./GateVerdictBox.css";
 import { InlineError } from "./InlineError";
 
@@ -459,6 +459,7 @@ export function GateVerdictBox(props: GateVerdictBoxProps) {
               onClose={() => setShowSkipConfirm(false)}
               role="alertdialog"
               size="sm"
+              described
               focus={{ restore: skipLinkRef }}
               testIds={{ panel: "skip-gate-confirm-dialog" }}
             >
@@ -466,9 +467,11 @@ export function GateVerdictBox(props: GateVerdictBoxProps) {
                 <ModalHeading className={styles.skipGateWarning}>
                   Skip gate and mark done without review
                 </ModalHeading>
-                <p className={styles.skipGateBody}>
-                  The acceptance criteria will not be evaluated. This cannot be undone.
-                </p>
+                <ModalBlurb asChild>
+                  <p className={styles.skipGateBody}>
+                    The acceptance criteria will not be evaluated. This cannot be undone.
+                  </p>
+                </ModalBlurb>
                 <div className={styles.formActions}>
                   <button
                     className={styles.secondaryButton}

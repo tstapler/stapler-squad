@@ -2,7 +2,7 @@
 // +feature: backlog-bulk-actions
 
 import { useEffect, useRef, useState } from "react";
-import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
+import { ModalBlurb, ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { useAnalytics } from "@/lib/analytics";
 import {
   container, selection, count, selectAllButton, clearButton, actions, actionButton, danger, feedback as feedbackClass,
@@ -118,11 +118,12 @@ export function BacklogBulkActions({
           onClose={() => setConfirmingDelete(false)}
           role="alertdialog"
           size="sm"
+          described
           testIds={{ panel: "backlog-bulk-delete-dialog" }}
         >
           <div className={styles.dialog}>
             <ModalHeading className={styles.dialogTitle}>Delete {selectedCount} {noun}?</ModalHeading>
-            <p>This permanently deletes the selected backlog {noun}. This cannot be undone.</p>
+            <ModalBlurb asChild><p>This permanently deletes the selected backlog {noun}. This cannot be undone.</p></ModalBlurb>
             <div className={styles.dialogActions}>
               <button type="button" className={clearButton} onClick={() => { track({ name: "backlog_bulk_delete_cancel", category: "user_action", component: "BacklogBulkActions" }); setConfirmingDelete(false); }}>
                 Cancel

@@ -97,7 +97,7 @@ export function BacklogTourModal({ isOpen, onComplete }: BacklogTourModalProps) 
                 <LifecycleDiagram />
               </>
             )}
-  
+
             {step === 2 && (
               <>
                 <p className={styles.body}>
@@ -113,7 +113,7 @@ export function BacklogTourModal({ isOpen, onComplete }: BacklogTourModalProps) 
                 </div>
               </>
             )}
-  
+
             {step === 3 && (
               <p className={styles.body}>
                 If you set a repository path, we automatically kick off triage — an agent
@@ -121,7 +121,7 @@ export function BacklogTourModal({ isOpen, onComplete }: BacklogTourModalProps) 
                 fine — the item just sits as an idea until you add one later.
               </p>
             )}
-  
+
             {step === 4 && (
               <>
                 <p className={styles.body}>
