@@ -113,8 +113,6 @@ bun_jest_test(
         "//tests/e2e:tools/parity-collect.ts",
     ],
     shard_count = 4,
-    # tag-reason: web build output not proven byte-reproducible (Story 7.7); placeholder tracker (#1423)
-    tags = ["no-remote-cache"],
 )
 
 filegroup(
