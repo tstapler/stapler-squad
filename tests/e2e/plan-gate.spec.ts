@@ -33,7 +33,7 @@ test.describe('Plan Gate', () => {
     try {
       await request.post(`${BASE_URL}/api/session.v1.BacklogService/ArchiveBacklogItem`, {
         headers: { 'Content-Type': 'application/json' },
-        data: { id: createdItemId },
+        data: { itemId: createdItemId },
       });
     } catch {
       // Best-effort cleanup — do not fail the test on cleanup errors.

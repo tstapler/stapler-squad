@@ -15,9 +15,11 @@ export interface BarState {
   query: string;
   helpOpen: boolean;
   activeIndex: number;
+  /** Counts highlight moves the user made; a live list update ("follow") does not. */
+  moves: number;
 }
 
-export const CLOSED_STATE: BarState = { open: false, path: [], query: "", helpOpen: false, activeIndex: 0 };
+export const CLOSED_STATE: BarState = { open: false, path: [], query: "", helpOpen: false, activeIndex: 0, moves: 0 };
 
 export type BarAction =
   | { type: "open"; path: string[] }
@@ -27,12 +29,13 @@ export type BarAction =
   | { type: "setQuery"; query: string }
   | { type: "move"; delta: number; count: number }
   | { type: "setActive"; index: number }
+  | { type: "follow"; index: number }
   | { type: "toggleHelp" };
 
 export function barReducer(state: BarState, action: BarAction): BarState {
   switch (action.type) {
     case "open":
-      return { open: true, path: action.path, query: "", helpOpen: false, activeIndex: 0 };
+      return { ...CLOSED_STATE, open: true, path: action.path };
     case "close":
       return CLOSED_STATE;
     case "descend":
@@ -44,9 +47,11 @@ export function barReducer(state: BarState, action: BarAction): BarState {
     case "move": {
       if (action.count === 0) return state;
       const next = (state.activeIndex + action.delta + action.count) % action.count;
-      return { ...state, activeIndex: next };
+      return { ...state, activeIndex: next, moves: state.moves + 1 };
     }
     case "setActive":
+      return { ...state, activeIndex: action.index, moves: state.moves + 1 };
+    case "follow":
       return { ...state, activeIndex: action.index };
     case "toggleHelp":
       return { ...state, helpOpen: !state.helpOpen };

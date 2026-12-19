@@ -45,7 +45,7 @@ const (
 	defaultMaxFiresCron      = 12
 	ceilingMaxFires          = 48
 	defaultExpiresHorizon    = 24 * time.Hour
-	ceilingExpiresHorizon    = 7 * 24 * time.Hour
+	CeilingExpiresHorizon    = 7 * 24 * time.Hour
 	defaultGeneration        = 3
 	ceilingGeneration        = 5
 	defaultFiresPerOwnerHour = 6
@@ -134,7 +134,7 @@ func ResolveLimits(s LimitSettings) Limits {
 		MinCronInterval:   floor,
 		PendingPerOwner:   orDefault(s.PendingPerOwner, defaultPendingPerOwner, ceilingPendingPerOwner),
 		MaxFiresCron:      orDefault(s.MaxFiresCron, defaultMaxFiresCron, ceilingMaxFires),
-		ExpiresHorizon:    orDefault(time.Duration(s.ExpiresHorizonHours)*time.Hour, defaultExpiresHorizon, ceilingExpiresHorizon),
+		ExpiresHorizon:    orDefault(time.Duration(s.ExpiresHorizonHours)*time.Hour, defaultExpiresHorizon, CeilingExpiresHorizon),
 		Generation:        orDefault(s.Generation, defaultGeneration, ceilingGeneration),
 		FiresPerOwnerHour: perOwner,
 		FiresGlobalHour:   orDefault(s.FiresGlobalHour, defaultFiresGlobalHour, ceilingFiresGlobalHour),
@@ -482,8 +482,8 @@ func (d *Dispatcher) resolveMaxFires(typ domain.WakeTriggerType, requested int) 
 
 func (d *Dispatcher) resolveExpiry(requested, nextFire *time.Time, now time.Time) (time.Time, error) {
 	if requested != nil {
-		if requested.After(now.Add(ceilingExpiresHorizon)) {
-			return time.Time{}, d.refuse(LimitExpiresHorizon, fmt.Sprintf("expires_at is more than %s out", ceilingExpiresHorizon))
+		if requested.After(now.Add(CeilingExpiresHorizon)) {
+			return time.Time{}, d.refuse(LimitExpiresHorizon, fmt.Sprintf("expires_at is more than %s out", CeilingExpiresHorizon))
 		}
 		return requested.UTC(), nil
 	}

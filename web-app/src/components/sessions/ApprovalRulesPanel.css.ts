@@ -1,5 +1,6 @@
 import { style, globalStyle } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { visibleVh } from "@/styles/viewportOverlay";
 
 export const panel = style({
   background: vars.color.cardBackground,
@@ -612,7 +613,7 @@ export const ruleModalContent = style({
       background: vars.color.cardBackground,
       width: "calc(100vw - 32px)",
       maxWidth: 720,
-      maxHeight: "90vh",
+      maxHeight: visibleVh(90),
       padding: 0,
       paddingBottom: 0,
       overflowY: "hidden",

@@ -142,7 +142,7 @@ test.describe('toast stack (phone)', () => {
         await deck.moveAll.click();
         await expect(deck.toasts).toHaveCount(0);
         await expect(deck.chip).toHaveCount(0);
-        await expect(deck.undoBar).toContainText('Moved 3 to tray');
+        await expect(deck.undoBar).toContainText('Moved 3 notifications to the tray');
         const undoBox = await deck.undo.boundingBox();
         expect(undoBox!.height).toBeGreaterThanOrEqual(44);
       } finally {

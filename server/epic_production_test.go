@@ -265,6 +265,24 @@ func (h *epicProd) createEpic() string {
 	return h.epic
 }
 
+// waitNoOpenPlanner waits out re-plan runs: an invalid plan starts another planner from the
+// first one's finish, and that run is not joined by Shutdown, so it would outlive TempDir cleanup.
+func (h *epicProd) waitNoOpenPlanner() {
+	h.t.Helper()
+	for {
+		sessions, err := h.storage.ListItemSessions(context.Background(), h.epic)
+		require.NoError(h.t, err)
+		open := false
+		for _, s := range sessions {
+			open = open || (s.Role == instance.SessionRoleTriage && s.EndedAt == nil)
+		}
+		if !open {
+			return
+		}
+		h.waitPlanner()
+	}
+}
+
 func (h *epicProd) waitPlanner() {
 	h.t.Helper()
 	select {
@@ -324,6 +342,7 @@ func TestEpicPlanner_should_ReceiveTheDecompositionPrompt_Through_ProductionEngi
 	h := newEpicProd(t, true)
 
 	epicID := h.createEpic()
+	h.waitNoOpenPlanner()
 
 	h.mu.Lock()
 	defer h.mu.Unlock()

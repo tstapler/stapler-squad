@@ -23,6 +23,7 @@ var wakeToolsNow = time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
 
 // fakeWakeBackend records what the tools ask the dispatcher for.
 type fakeWakeBackend struct {
+	listErr     error
 	mu          sync.Mutex
 	scheduled   []wakes.ScheduleRequest
 	scheduleErr func(call int, req wakes.ScheduleRequest) error
@@ -58,6 +59,9 @@ func (b *fakeWakeBackend) scheduleCalls() []wakes.ScheduleRequest {
 }
 
 func (b *fakeWakeBackend) ListByOwner(_ context.Context, owner string) ([]*domain.WakeTriggerData, error) {
+	if b.listErr != nil {
+		return nil, b.listErr
+	}
 	var out []*domain.WakeTriggerData
 	for _, r := range b.live {
 		if r.OwnerSessionUUID == owner {
@@ -99,6 +103,7 @@ func liveOwner() wakes.OwnerFacts {
 // toolRig registers the five tools over a real guidance store and a fake dispatcher.
 type toolRig struct {
 	t        *testing.T
+	repo     *session.EntRepository
 	storage  *session.Storage
 	backend  *fakeWakeBackend
 	owners   fakeOwnerLookup
@@ -122,7 +127,7 @@ func newToolRigWithGuidance(t *testing.T, wrap func(*session.Storage) mcpkit.Gui
 	storage, err := session.NewStorageWithRepository(repo)
 	require.NoError(t, err)
 	r := &toolRig{
-		t: t, storage: storage, backend: newFakeWakeBackend(), metrics: wakes.NewMetrics(),
+		t: t, repo: repo, storage: storage, backend: newFakeWakeBackend(), metrics: wakes.NewMetrics(),
 		owners: fakeOwnerLookup{facts: map[string]wakes.OwnerFacts{}}, roles: map[string]mcpkit.CallerRole{},
 		cfg: &config.Config{FeatureFlags: map[string]bool{config.WakeTriggersFlag: true}},
 	}

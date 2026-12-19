@@ -400,8 +400,8 @@ test.describe('Accessibility — backlog live updates (WCAG 4.1.3 AA)', () => {
     const dialog = page.getByTestId('file-browser-modal');
     await expect(dialog).toBeVisible();
 
-    const terminalLink = page.getByRole('link', { name: /open in terminal/i });
-    await expect(terminalLink).toBeFocused();
+    // Radix's initial focus skips links, so the header's close button is the first stop.
+    await expect(dialog.getByRole('button', { name: 'Close file browser' })).toBeFocused();
   });
 
   test('Tab never escapes BacklogFileBrowserModal even through FileTree\'s tabindex churn (modal-focus-trap AC5)', async ({

@@ -70,7 +70,7 @@ describe("FlowDrilldownDrawer", () => {
     const user = userEvent.setup();
     mockClient.listFlowDrilldown.mockReturnValueOnce(new Promise(() => {}));
     const { unmount } = await openDrawer();
-    expect(await drawer()).toHaveAttribute("aria-busy", "true");
+    expect(await screen.findByTestId("flow-drilldown-drawer-body")).toHaveAttribute("aria-busy", "true");
     expect(screen.getByTestId("flow-dialog-skeleton")).toHaveAttribute("aria-busy", "true");
     unmount();
 

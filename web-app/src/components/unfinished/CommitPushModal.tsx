@@ -1,13 +1,12 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useState, useCallback } from "react";
 import { createClient } from "@connectrpc/connect";
 import { getConnectTransport } from "@/lib/api/transport";
 import { UnfinishedWorkService } from "@/gen/session/v1/unfinished_pb";
 import { QuickCommitPushRequestSchema } from "@/gen/session/v1/unfinished_pb";
 import { create } from "@bufbuild/protobuf";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import * as styles from "./CommitPushModal.css";
 
 interface CommitPushModalProps {
@@ -23,9 +22,6 @@ export function CommitPushModal({ repoPath, branch, onClose }: CommitPushModalPr
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-
-  useFocusTrap(dialogRef, true);
 
   const transport = getConnectTransport();
   const client = createClient(UnfinishedWorkService, transport);
@@ -57,24 +53,15 @@ export function CommitPushModal({ repoPath, branch, onClose }: CommitPushModalPr
   }, [message, repoPath, branch, onClose]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") onClose();
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") handleSubmit();
   };
 
-  const modalContent = (
-    <div
-      ref={dialogRef}
-      className={styles.overlay}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      onKeyDown={handleKeyDown}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="commit-push-title"
-    >
-      <div className={styles.modal}>
-        <h2 id="commit-push-title" className={styles.title}>
+  return (
+    <ModalFrame onClose={onClose} size="sm" dismissible={!loading} testIds={{ panel: "commit-push-modal" }}>
+      <div className={styles.modal} onKeyDown={handleKeyDown}>
+        <ModalHeading className={styles.title}>
           Commit &amp; Push — {branch}
-        </h2>
+        </ModalHeading>
 
         <div>
           <label className={styles.label} htmlFor="commit-message">
@@ -106,8 +93,6 @@ export function CommitPushModal({ repoPath, branch, onClose }: CommitPushModalPr
           </button>
         </div>
       </div>
-    </div>
+    </ModalFrame>
   );
-
-  return createPortal(modalContent, document.body);
 }

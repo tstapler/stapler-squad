@@ -162,7 +162,7 @@ describe("SessionExpiredOverlay", () => {
     const user = userEvent.setup();
     render(<Page />);
     expire();
-    const heading = screen.getByRole("heading", { level: 2 });
+    expect(screen.getByRole("heading", { level: 2 })).toHaveFocus();
     const order = [
       screen.getByTestId("overlay-command"),
       screen.getByRole("button", { name: "Copy command" }),
@@ -176,7 +176,7 @@ describe("SessionExpiredOverlay", () => {
       expect(stop).toHaveFocus();
     }
     await user.tab();
-    expect(heading).toHaveFocus();
+    expect(order[0]).toHaveFocus();
     await user.tab({ shift: true });
     expect(order[order.length - 1]).toHaveFocus();
   });

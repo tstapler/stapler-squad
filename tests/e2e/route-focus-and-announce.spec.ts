@@ -6,6 +6,7 @@
 import { test, expect } from '@playwright/test';
 import { AppShellPage } from './pages/AppShellPage';
 import { recordTexts } from './pages/recordTexts';
+import { titleWithOptionalCount } from './helpers/title';
 
 const HISTORY_TITLE = 'History - Stapler Squad';
 const SETTINGS_TITLE = 'Settings - Stapler Squad';
@@ -27,7 +28,7 @@ test.describe('route announcements and nav state', () => {
     const announced = await recordTexts(announcer);
 
     await shell.navLink(/history/i).click({ force: true });
-    await expect(page).toHaveTitle(HISTORY_TITLE);
+    await expect(page).toHaveTitle(titleWithOptionalCount(HISTORY_TITLE));
 
     await expect.poll(announced).toContain(HISTORY_TITLE);
     await expect(announcer).toHaveAttribute('role', 'status');
@@ -53,7 +54,7 @@ test.describe('route focus and announcements', () => {
     await expect(shell.drawerNav).toBeVisible();
 
     await shell.navLink(/history/i).click({ force: true });
-    await expect(page).toHaveTitle(HISTORY_TITLE);
+    await expect(page).toHaveTitle(titleWithOptionalCount(HISTORY_TITLE));
 
     await expect(page.getByTestId('route-announcer')).toHaveAttribute('role', 'status');
     await expect
@@ -95,7 +96,7 @@ test.describe('route focus and announcements', () => {
     await expect.poll(announced).toEqual([HISTORY_TITLE, '']);
     const announcedAfterBack = await recordTexts(page.getByTestId('route-announcer'));
     await page.goBack();
-    await expect(page).toHaveTitle(LOGS_TITLE);
+    await expect(page).toHaveTitle(titleWithOptionalCount(LOGS_TITLE));
     await expect.poll(announcedAfterBack).toEqual([LOGS_TITLE, '']);
     await expect
       .poll(() => page.evaluate(() => document.activeElement === document.getElementById('main-content')))
@@ -118,7 +119,7 @@ test.describe('route focus and announcements', () => {
     await shell.goto('/logs');
     await expect(shell.drawerNav).toBeVisible();
     await shell.navLink(/history/i).click({ force: true });
-    await expect(page).toHaveTitle(HISTORY_TITLE);
+    await expect(page).toHaveTitle(titleWithOptionalCount(HISTORY_TITLE));
 
     const mains = page.locator('main#main-content');
     expect(await mains.count()).toBeGreaterThanOrEqual(1);

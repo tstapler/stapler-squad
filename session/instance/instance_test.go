@@ -938,3 +938,19 @@ func TestInstance_Start_should_FailBeforeSpawn_When_PreSpawnCollisionGuardReturn
 	assert.False(t, inst.pm().IsAlive(), "no tmux/process should ever have been spawned")
 	assert.NotEqual(t, domain.Active, inst.Status, "status must never reach Active")
 }
+
+func TestNewInstance_should_UseSuppliedUUID_When_OptionsCarryOne(t *testing.T) {
+	t.Parallel()
+	inst, err := NewInstance(InstanceOptions{
+		Title:   "moved",
+		Path:    t.TempDir(),
+		Program: "claude",
+		UUID:    "11111111-2222-3333-4444-555555555555",
+	})
+	if err != nil {
+		t.Fatalf("NewInstance failed: %v", err)
+	}
+	if got := inst.Snapshot().UUID; got != "11111111-2222-3333-4444-555555555555" {
+		t.Errorf("UUID = %q, want the supplied one", got)
+	}
+}

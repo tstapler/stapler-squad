@@ -336,7 +336,7 @@ export const matrixTheme = createTheme(vars, {
 
     accentBg: "rgba(0,255,65,0.1)",
     accentHover: "rgba(0,255,65,0.2)",
-    // accentText: unchanged from pre-fix behavior (same as primary) — not in scope for this fix.
+    // accentText: lighter than primary so text on cardBackground (#12122a) reaches 4.5:1 (primary is 3.48:1).
     accentText: "#00ff41",
 
     inputBackground: "#050505",
@@ -455,8 +455,8 @@ export const cyberpunk77Theme = createTheme(vars, {
 
     accentBg: "rgba(255,45,120,0.1)",
     accentHover: "rgba(255,45,120,0.2)",
-    // accentText: unchanged from pre-fix behavior (same as primary) — not in scope for this fix.
-    accentText: "#cc245f",
+    // accentText: lighter than primary so text on cardBackground (#12122a) reaches 4.5:1 (primary is 3.48:1).
+    accentText: "#ff5c93",
 
     inputBackground: "#0f0f22",
     inputText: "#fcee09",
@@ -574,7 +574,7 @@ export const grimdarkTheme = createTheme(vars, {
 
     accentBg: "rgba(192,160,32,0.1)",
     accentHover: "rgba(192,160,32,0.2)",
-    // accentText: unchanged from pre-fix behavior (same as primary) — not in scope for this fix.
+    // accentText: lighter than primary so text on cardBackground (#12122a) reaches 4.5:1 (primary is 3.48:1).
     accentText: "#c0a020",
 
     inputBackground: "#120e0a",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -126,6 +127,18 @@ type ReactiveQueueManager struct {
 	// the first run — which can take up to autoCreatePRRunTimeout — is still
 	// in flight and hasn't persisted GitHubPRURL yet. See maybeAutoCreatePR.
 	autoCreatePRInFlight sync.Map
+
+	// alertedReason is the reason each queued item was last alerted for, so an
+	// escalation (STALE -> INPUT_REQUIRED) alerts once and a repeat update does not.
+	alertedMu     sync.Mutex
+	alertedReason map[string]queue.AttentionReason
+	// alertSessions maps a queued item's title to the stable session id its alerts were
+	// raised under; retirement matches records on that id, not on user-controlled titles.
+	alertSessions map[string]string
+
+	// retireNotifications marks unread notifications matching an id predicate read.
+	// Nil (tests, no history store) disables retirement.
+	retireNotifications func(match func(id, sessionID string) bool)
 
 	// activityCh is sent to when EventApprovalResponse or EventUserInteraction arrives,
 	// causing the poll loop to snap back to its fast interval immediately.
@@ -436,82 +449,10 @@ func (rqm *ReactiveQueueManager) OnItemAdded(item *queue.ReviewItem) {
 	}
 	rqm.publishToClients(event)
 
-	// item.SessionID is the session title (the queue key). Resolve it to the
-	// stable UUID so the web client can match the notification to a session.
-	// Hidden-session suppression is the delivery gate's job (the bus publish
-	// filter and allowQueueItem below), not decided here.
-	resolvedID := item.SessionID
-	if rqm.poller != nil {
-		if inst := rqm.poller.FindInstance(item.SessionID); inst != nil {
-			resolvedID = inst.GetStableID()
-		}
-	}
-
-	// linkedItemID is the backlog item ID this session is linked to (if any),
-	// resolved below via a bounded storage lookup. Kept as a local variable —
-	// never written into item.Metadata, which is a pointer shared unlocked with
-	// ReviewQueue.Add() and concurrently ranged over by WatchReviewQueue's
-	// ReviewItemToProto goroutine (a data race / potential crash if mutated here).
-	var linkedItemID string
-	if rqm.storage != nil {
-		lookupCtx, cancel := context.WithTimeout(rqm.baseContext(), itemSessionLookupTimeout)
-		itemSession, err := rqm.storage.GetItemSessionBySessionUUID(lookupCtx, resolvedID)
-		cancel()
-		if err != nil {
-			if !errors.Is(err, domain.ErrNotFound) {
-				log.Warn("OnItemAdded: ItemSession lookup failed", "session", resolvedID, "err", err)
-			}
-			// Not found (or any other lookup failure) — not a backlog-linked
-			// session, or lookup unavailable. Silently proceed without item_id.
-		} else {
-			linkedItemID = itemSession.BacklogItemID
-		}
-	}
-
-	notifType, notifPriority := rqm.mapReviewItemToNotification(item)
+	resolvedID, linkedItemID := rqm.resolveItemIdentity(item)
+	notifType, _ := rqm.mapReviewItemToNotification(item)
 	metadata := events.SessionScopedMetadata(item.Metadata, linkedItemID)
-
-	// Publish an EventNotification to the EventBus so the notification history store
-	// captures this event — but skip APPROVAL_PENDING items. The ApprovalHandler already
-	// broadcasts a richer notification (with the actual command preview and approval UUID)
-	// when the HTTP hook fires. Publishing again here would create a duplicate card in the
-	// notification panel because APPROVAL_NEEDED records are never deduplicated server-side.
-	if rqm.eventBus != nil && item.Reason != queue.ReasonApprovalPending {
-		notifID := fmt.Sprintf("review-queue-%s-%d", item.SessionID, item.DetectedAt.UnixMilli())
-		title := fmt.Sprintf("%s: %s", item.Reason.String(), item.SessionName)
-		message := item.Context
-		if message == "" {
-			message = fmt.Sprintf("Session '%s' needs attention", item.SessionName)
-		}
-
-		notifEvent := events.NewNotificationEvent(
-			resolvedID,
-			item.SessionName,
-			notifID,
-			notifType,
-			notifPriority,
-			title,
-			message,
-			metadata,
-		)
-		rqm.eventBus.Publish(notifEvent)
-
-		// Slack notification (Epic 1.3, Story 1.3.1): under the same reason
-		// guard as the eventBus.Publish above — a threshold-crossing digest
-		// suppresses the per-item send on the same call (Unresolved Questions
-		// default, plan.md's Epic 1.2.4).
-		if rqm.slackNotifier != nil && rqm.allowQueueItem(deliverygate.ChannelSlack, resolvedID, metadata, notifType) {
-			cfg := config.LoadConfig()
-			dashboardURL := cfg.Slack.DashboardBaseURL
-			if dashboardURL == "" && rqm.dashboardBaseURLFn != nil {
-				dashboardURL = rqm.dashboardBaseURLFn()
-			}
-			fired := rqm.slackNotifier.MaybeNotifyQueueDepthThreshold(rqm.baseContext(), cfg, rqm.queue.GetStatistics().TotalItems, cfg.Slack.QueueDepthThreshold, dashboardURL)
-			if !fired && cfg.Slack.NotifyOnQueueItem {
-				rqm.slackNotifier.NotifyReviewQueueItem(rqm.baseContext(), cfg, item, dashboardURL)
-			}
-		}
-	}
+	rqm.alertForQueuedReason(item, resolvedID, metadata, "")
 
 	// Opt-in AutoCreatePR policy: if the backlog item behind this session has
 	// enabled it, automatically run the same one-shot PR-creation prompt a human
@@ -534,6 +475,163 @@ func (rqm *ReactiveQueueManager) OnItemAdded(item *queue.ReviewItem) {
 			"occurred_at": time.Now(),
 		})
 	}
+}
+
+// resolveItemIdentity returns the stable session UUID and the linked backlog item ID
+// (empty when not backlog-linked) for a queue item.
+func (rqm *ReactiveQueueManager) resolveItemIdentity(item *queue.ReviewItem) (resolvedID, linkedItemID string) {
+	// item.SessionID is the session title (the queue key). Resolve it to the
+	// stable UUID so the web client can match the notification to a session.
+	// Hidden-session suppression is the delivery gate's job (the bus publish
+	// filter and allowQueueItem below), not decided here.
+	resolvedID = item.SessionID
+	if rqm.poller != nil {
+		if inst := rqm.poller.FindInstance(item.SessionID); inst != nil {
+			resolvedID = inst.GetStableID()
+		}
+	}
+
+	// linkedItemID is the backlog item ID this session is linked to (if any),
+	// resolved below via a bounded storage lookup. Kept as a local variable —
+	// never written into item.Metadata, which is a pointer shared unlocked with
+	// ReviewQueue.Add() and concurrently ranged over by WatchReviewQueue's
+	// ReviewItemToProto goroutine (a data race / potential crash if mutated here).
+	if rqm.storage != nil {
+		lookupCtx, cancel := context.WithTimeout(rqm.baseContext(), itemSessionLookupTimeout)
+		itemSession, err := rqm.storage.GetItemSessionBySessionUUID(lookupCtx, resolvedID)
+		cancel()
+		if err != nil {
+			if !errors.Is(err, domain.ErrNotFound) {
+				log.Warn("OnItemAdded: ItemSession lookup failed", "session", resolvedID, "err", err)
+			}
+			// Not found (or any other lookup failure) — not a backlog-linked
+			// session, or lookup unavailable. Silently proceed without item_id.
+		} else {
+			linkedItemID = itemSession.BacklogItemID
+		}
+	}
+
+	return resolvedID, linkedItemID
+}
+
+// informationalReason reports reasons that only belong in the queue's Informational
+// tier: they never raise a notification, so Alerts stays equal to what needs a person.
+func informationalReason(r queue.AttentionReason) bool {
+	switch r {
+	case queue.ReasonIdle, queue.ReasonStale, queue.ReasonIdleTimeout:
+		return true
+	}
+	return false
+}
+
+// alertForQueuedReason raises the notification (and Slack message) for the item's
+// current reason, once per (item, reason) transition. idSuffix keeps an escalation's
+// notification id distinct from the entry notification of the same item.
+func (rqm *ReactiveQueueManager) alertForQueuedReason(item *queue.ReviewItem, resolvedID string, metadata map[string]string, idSuffix string) {
+	rqm.noteAlertedReason(item.SessionID, item.Reason)
+	if informationalReason(item.Reason) {
+		return
+	}
+	notifType, notifPriority := rqm.mapReviewItemToNotification(item)
+
+	// Publish an EventNotification to the EventBus so the notification history store
+	// captures this event — but skip APPROVAL_PENDING items. The ApprovalHandler already
+	// broadcasts a richer notification (with the actual command preview and approval UUID)
+	// when the HTTP hook fires. Publishing again here would create a duplicate card in the
+	// notification panel because APPROVAL_NEEDED records are never deduplicated server-side.
+	if rqm.eventBus != nil && item.Reason != queue.ReasonApprovalPending {
+		notifID := fmt.Sprintf(queueAlertIDPrefix+"%s-%d%s", item.SessionID, item.DetectedAt.UnixMilli(), idSuffix)
+		title := fmt.Sprintf("%s: %s", item.Reason.String(), item.SessionName)
+		message := item.Context
+		if message == "" {
+			message = fmt.Sprintf("Session '%s' needs attention", item.SessionName)
+		}
+
+		notifEvent := events.NewNotificationEvent(
+			resolvedID,
+			item.SessionName,
+			notifID,
+			notifType,
+			notifPriority,
+			title,
+			message,
+			metadata,
+		)
+		rqm.eventBus.Publish(notifEvent)
+		rqm.rememberAlertSession(item.SessionID, resolvedID)
+
+		// Slack notification (Epic 1.3, Story 1.3.1): under the same reason
+		// guard as the eventBus.Publish above — a threshold-crossing digest
+		// suppresses the per-item send on the same call (Unresolved Questions
+		// default, plan.md's Epic 1.2.4).
+		if rqm.slackNotifier != nil && rqm.allowQueueItem(deliverygate.ChannelSlack, resolvedID, metadata, notifType) {
+			cfg := config.LoadConfig()
+			dashboardURL := cfg.Slack.DashboardBaseURL
+			if dashboardURL == "" && rqm.dashboardBaseURLFn != nil {
+				dashboardURL = rqm.dashboardBaseURLFn()
+			}
+			fired := rqm.slackNotifier.MaybeNotifyQueueDepthThreshold(rqm.baseContext(), cfg, rqm.queue.GetStatistics().TotalItems, cfg.Slack.QueueDepthThreshold, dashboardURL)
+			if !fired && cfg.Slack.NotifyOnQueueItem {
+				rqm.slackNotifier.NotifyReviewQueueItem(rqm.baseContext(), cfg, item, dashboardURL)
+			}
+		}
+	}
+
+}
+
+// noteAlertedReason records the reason an item was last alerted (or deliberately not
+// alerted) for, and reports whether it differs from the previous one.
+func (rqm *ReactiveQueueManager) noteAlertedReason(sessionID string, r queue.AttentionReason) bool {
+	rqm.alertedMu.Lock()
+	defer rqm.alertedMu.Unlock()
+	if rqm.alertedReason == nil {
+		rqm.alertedReason = make(map[string]queue.AttentionReason)
+	}
+	prev, ok := rqm.alertedReason[sessionID]
+	rqm.alertedReason[sessionID] = r
+	return !ok || prev != r
+}
+
+// SetNotificationRetirer installs the history-store hook used to mark a queue
+// item's alerts read once the item leaves the queue or drops to informational.
+func (rqm *ReactiveQueueManager) SetNotificationRetirer(fn func(match func(id, sessionID string) bool)) {
+	rqm.retireNotifications = fn
+}
+
+// queueAlertIDPrefix marks notification records raised from queue items. The store may
+// collapse a re-raised alert into an older record, which keeps its original id, so
+// retirement matches on prefix plus session rather than on remembered ids.
+const queueAlertIDPrefix = "review-queue-"
+
+// retireItemNotifications marks the unread queue alerts raised for sessionID read, so the
+// Alerts badge never counts a decision that is no longer needed.
+func (rqm *ReactiveQueueManager) retireItemNotifications(sessionID string) {
+	rqm.alertedMu.Lock()
+	stableID, ok := rqm.alertSessions[sessionID]
+	delete(rqm.alertSessions, sessionID)
+	rqm.alertedMu.Unlock()
+	if rqm.retireNotifications == nil || !ok {
+		return
+	}
+	rqm.retireNotifications(func(id, recSession string) bool {
+		return strings.HasPrefix(id, queueAlertIDPrefix) && recSession == stableID
+	})
+}
+
+func (rqm *ReactiveQueueManager) rememberAlertSession(sessionID, stableID string) {
+	rqm.alertedMu.Lock()
+	defer rqm.alertedMu.Unlock()
+	if rqm.alertSessions == nil {
+		rqm.alertSessions = make(map[string]string)
+	}
+	rqm.alertSessions[sessionID] = stableID
+}
+
+func (rqm *ReactiveQueueManager) forgetAlertedReason(sessionID string) {
+	rqm.alertedMu.Lock()
+	delete(rqm.alertedReason, sessionID)
+	delete(rqm.alertSessions, sessionID)
+	rqm.alertedMu.Unlock()
 }
 
 // maybeAutoCreatePR implements the opt-in "auto-create PR on Complete" policy
@@ -658,11 +756,24 @@ func (rqm *ReactiveQueueManager) OnItemRemoved(sessionID string, info queue.Remo
 		},
 	}
 	rqm.publishToClients(event)
+	rqm.retireItemNotifications(sessionID)
+	rqm.forgetAlertedReason(sessionID)
 }
 
 // OnItemUpdated pushes a queued item whose reason or pending approval changed, so browsers
 // do not keep stale Approve/Deny buttons until their fallback poll.
 func (rqm *ReactiveQueueManager) OnItemUpdated(item *queue.ReviewItem) {
+	if rqm.noteAlertedReason(item.SessionID, item.Reason) {
+		if informationalReason(item.Reason) {
+			// De-escalation: the decision the earlier alert asked for is gone.
+			rqm.retireItemNotifications(item.SessionID)
+		} else {
+			// Escalation of an already-queued item into a decision-needing reason: entry
+			// alerts only fire from OnItemAdded, so alert here once per reason transition.
+			resolvedID, linkedItemID := rqm.resolveItemIdentity(item)
+			rqm.alertForQueuedReason(item, resolvedID, events.SessionScopedMetadata(item.Metadata, linkedItemID), fmt.Sprintf("-r-%s-%d", item.Reason, time.Now().UnixMilli()))
+		}
+	}
 	rqm.publishToClients(&sessionv1.ReviewQueueEvent{
 		Timestamp: timestamppb.Now(),
 		Event: &sessionv1.ReviewQueueEvent_ItemUpdated{

@@ -49,6 +49,17 @@ type HostKeyPresenter interface {
 // ErrNoHostKeyPresenter is returned by a leased Transport whose kind cannot present a host key.
 var ErrNoHostKeyPresenter = errors.New("remote transport cannot present a host key")
 
+// shutdowner is an optional Transport capability: Shutdown force-ends connections that Close leaves
+// pooled for a replacement transport to reuse (the stdio kind's wrapper processes).
+type shutdowner interface{ Shutdown() }
+
+// Shutdown forwards to the wrapped Transport when its kind has anything to force-end.
+func (t *leasedTransport) Shutdown() {
+	if s, ok := t.Transport.(shutdowner); ok {
+		s.Shutdown()
+	}
+}
+
 // lease counts the work a Transport still has in flight (Run calls and open streams) so the
 // Registry can close it once idle, and force-closes the streams at the drain deadline.
 type lease struct {

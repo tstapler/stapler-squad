@@ -1,5 +1,6 @@
 // @feature omnibar:detect
 import { test, expect } from '@playwright/test';
+import { mobilePreconditionFacts } from './helpers/a11y';
 import { OmnibarFindPrPage, PR_SEARCH_URL } from './pages/OmnibarFindPrPage';
 import { ToastDeck } from './pages/NotificationPanel';
 
@@ -10,7 +11,7 @@ test.describe('omnibar find sessions for this PR (phone)', () => {
   test('runs on a touch device', async ({ page }) => {
     await page.goto('about:blank');
     expect(await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches)).toBe(true);
-    expect(await page.evaluate(() => navigator.maxTouchPoints)).toBeGreaterThan(0);
+    expect((await mobilePreconditionFacts(page)).touchPoints).toBeGreaterThan(0);
   });
 
   test('pasting a PR URL and tapping the action should reach the artifacts list with no hover-only affordance', async ({ page }) => {

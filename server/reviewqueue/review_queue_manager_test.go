@@ -911,7 +911,7 @@ func TestOnItemAdded_NotificationFallsBackToTitleWhenNoMatch(t *testing.T) {
 	item := &queuepkg.ReviewItem{
 		SessionID:   "orphan-session",
 		SessionName: "orphan-session",
-		Reason:      queuepkg.ReasonIdleTimeout,
+		Reason:      queuepkg.ReasonInputRequired,
 		Priority:    queuepkg.PriorityLow,
 		DetectedAt:  time.Now(),
 	}
@@ -1838,7 +1838,7 @@ func TestReviewQueue_ShouldNeverEmitRoutineReasonsForHidden_WhenPollerSkipAndDet
 						if flagOn {
 							require.Zero(t, leaked, "gate on: hidden routine reasons must not reach the bus")
 						} else {
-							require.Equal(t, 3, leaked, "gate off: the rollback delivers every routine reason")
+							require.Equal(t, 1, leaked, "gate off: the rollback delivers routine task-complete; idle and stale never alert")
 						}
 						return
 					}

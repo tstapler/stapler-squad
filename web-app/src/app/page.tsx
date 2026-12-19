@@ -14,7 +14,6 @@ function isValidTab(tab: string | null): tab is SessionDetailTab {
 import { ResumeSessionModal } from "@/components/sessions/ResumeSessionModal";
 import { useSessionServiceContext } from "@/lib/contexts/SessionServiceContext";
 import { useKeyboard } from "@/lib/hooks/useKeyboard";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
 import { useOmnibar } from "@/lib/contexts/OmnibarContext";
 import { PaneTilingContainer } from "@/components/pane/PaneTilingContainer";
 import { useWindowManager } from "@/lib/window/useWindowManager";
@@ -95,7 +94,6 @@ function HomeContent() {
 
   // Focus management: modal containers (tabIndex={-1}) and trigger element refs
   const sessionTriggerRef = useRef<HTMLElement | null>(null);
-  const deleteDialogRef = useRef<HTMLDivElement>(null);
   const lastFocusBeforeDelete = useRef<HTMLElement | null>(null);
   const windowTabStripRef = useRef<WindowTabStripHandle>(null);
 
@@ -118,9 +116,6 @@ function HomeContent() {
     notificationId: string | null;
     status: Exclude<SessionLookupOutcome, "found">;
   } | null>(null);
-
-  // Trap focus inside delete confirmation dialog; return focus on close
-  useFocusTrap(deleteDialogRef, !!deleteConfirmTarget, lastFocusBeforeDelete);
 
   const {
     sessions,
@@ -581,11 +576,9 @@ function HomeContent() {
   useKeyboard({
     // '?' is handled exclusively by CockpitShell's useShortcut to avoid dual-listener collision
     Escape: () => {
-      if (deleteConfirmTarget) {
-        setDeleteConfirmTarget(null);
-      } else if (resumeTarget) {
-        handleResumeCancel();
-      } else if (selectedSession) {
+      // An open dialog (delete, resume) dismisses itself on Escape; this must not also close the session behind it.
+      if (deleteConfirmTarget || resumeTarget) return;
+      if (selectedSession) {
         closeSession();
       }
     },
@@ -819,7 +812,7 @@ function HomeContent() {
       {deleteConfirmTarget && (
         <DeleteSessionConfirmModal
           target={deleteConfirmTarget}
-          dialogRef={deleteDialogRef}
+          returnFocusRef={lastFocusBeforeDelete}
           onCancel={() => setDeleteConfirmTarget(null)}
           onConfirm={handleDeleteSession}
         />

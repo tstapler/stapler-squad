@@ -605,6 +605,13 @@ func EnterpriseHostsForRemoteParsing() []string {
 	for _, h := range configured {
 		hosts = append(hosts, h.Host)
 	}
+	// Hosts linked by token or gh import live only in the keychain, plus their aliases.
+	for _, a := range github.ListKeychainAccounts() {
+		if !domain.IsGitHubCom(a.Host) {
+			hosts = append(hosts, a.Host)
+		}
+	}
+	hosts = append(hosts, domain.HostAliasNames()...)
 	return hosts
 }
 

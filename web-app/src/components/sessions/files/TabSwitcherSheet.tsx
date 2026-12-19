@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Buffer } from "@/lib/files/bufferReducer";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
-import { useTrayDismissal } from "@/lib/hooks/useTrayDismissal";
+import { ModalFrame } from "@/components/ui/ModalFrame";
+import { usePanelHistory } from "@/lib/hooks/usePanelHistory";
 import { accessibleName, baseName, isDirty, labelOf } from "./tabLabels";
 import {
-  backdrop, sheet, sheetHeader, heading, list, row, rowActive, rowMain, rowTitle, rowPath, stateWord, dirtyMark,
+  content, sheetHeader, heading, list, row, rowActive, rowMain, rowTitle, rowPath, stateWord, dirtyMark,
   iconButton, notice, empty, textButton, rowMenu, menuItem,
 } from "./TabSwitcherSheet.css";
 
@@ -33,14 +33,11 @@ const stateOf = (b: Buffer) => (isDirty(b) ? "unsaved" : b.pinned ? "pinned" : "
 
 /** Full-width bottom sheet listing the open buffers; it owns one history entry so system Back dismisses it. */
 export function TabSwitcherSheet(p: TabSwitcherSheetProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const invoker = useRef<HTMLElement | null>(typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null));
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressed = useRef(false);
 
-  useTrayDismissal({ isOpen: true, isSheet: true, modal: false, trayRef: ref, close: p.onDismiss });
-  useFocusTrap(ref, true, invoker);
+  usePanelHistory({ active: true, onBack: p.onDismiss });
   useEffect(() => () => { if (pressTimer.current) clearTimeout(pressTimer.current); }, []);
 
   const startPress = (path: string) => {
@@ -55,17 +52,24 @@ export function TabSwitcherSheet(p: TabSwitcherSheetProps) {
   };
 
   return (
-    <div className={backdrop} data-testid="tab-switcher-backdrop" onClick={(e) => { if (e.target === e.currentTarget) p.onDismiss(); }}>
-      <div ref={ref} className={sheet} role="dialog" aria-modal="true" aria-label="Open files" data-testid="tab-switcher-sheet" onKeyDown={onMenuKey}>
+    // An open row menu owns Escape (it closes first), so the sheet is not dismissible meanwhile.
+    <ModalFrame
+      onClose={p.onDismiss}
+      variant="sheet"
+      label="Open files"
+      dismissible={menuFor === null}
+      testIds={{ panel: "tab-switcher-sheet", overlay: "tab-switcher-backdrop" }}
+    >
+      <div className={content} onKeyDown={onMenuKey}>
         <div className={sheetHeader}>
           <h2 className={heading}>Open files ({p.buffers.length})</h2>
-          <button type="button" className={iconButton} style={{ minWidth: TARGET_PX }} aria-label="Close tab list" onClick={p.onDismiss}>×</button>
+          <button type="button" className={iconButton} style={{ minWidth: TARGET_PX }} aria-label="Close tab list" onClick={p.onDismiss}>{/* analytics-exempt */}×</button>
         </div>
         {p.refusal && <div className={notice} role="note">{p.refusal}</div>}
         {p.buffers.length === 0 ? (
           <div className={empty}>
             <span>No open files - open one from Files</span>
-            <button type="button" className={textButton} onClick={p.onGoToFiles}>Go to Files</button>
+            <button type="button" className={textButton} onClick={p.onGoToFiles}>{/* analytics-exempt */}Go to Files</button>
           </div>
         ) : (
           <ul className={list} aria-label="Open files">
@@ -87,7 +91,7 @@ export function TabSwitcherSheet(p: TabSwitcherSheetProps) {
                     onContextMenu={(e) => { e.preventDefault(); setMenuFor(b.path); }}
                     onClick={() => { if (longPressed.current) { longPressed.current = false; return; } p.onSelect(b.path); }}
                     onDoubleClick={() => p.onPin(b.path)}
-                  >
+                  >{/* analytics-exempt */}
                     <span className={rowTitle} aria-hidden="true">
                       {isDirty(b) && <span className={dirtyMark} />}
                       {b.pinned && !isDirty(b) && <span>📌</span>}
@@ -96,7 +100,7 @@ export function TabSwitcherSheet(p: TabSwitcherSheetProps) {
                     </span>
                     <span className={rowPath} aria-hidden="true"><bdi>{b.path}</bdi></span>
                   </button>
-                  <button type="button" className={iconButton} style={{ minHeight: TARGET_PX }} aria-label={`Actions for ${label}`} aria-haspopup="menu" aria-expanded={menuFor === b.path} onClick={() => setMenuFor(menuFor === b.path ? null : b.path)}>⋯</button>
+                  <button type="button" className={iconButton} style={{ minHeight: TARGET_PX }} aria-label={`Actions for ${label}`} aria-haspopup="menu" aria-expanded={menuFor === b.path} onClick={() => setMenuFor(menuFor === b.path ? null : b.path)}>{/* analytics-exempt */}⋯</button>
                   <button
                     type="button"
                     className={iconButton}
@@ -104,7 +108,7 @@ export function TabSwitcherSheet(p: TabSwitcherSheetProps) {
                     data-highlight={p.refusal && closable ? "true" : undefined}
                     aria-label={p.refusal && closable ? `Close ${label}, frees a slot` : `Close ${label}`}
                     onClick={() => p.onClose(b.path, "button")}
-                  >×</button>
+                  >{/* analytics-exempt */}×</button>
                   {menuFor === b.path && (
                     <RowMenu
                       buffer={b}
@@ -120,7 +124,7 @@ export function TabSwitcherSheet(p: TabSwitcherSheetProps) {
           </ul>
         )}
       </div>
-    </div>
+    </ModalFrame>
   );
 }
 
@@ -144,7 +148,7 @@ function RowMenu({ buffer, count, label, onDone, actions }: RowMenuProps) {
   return (
     <div ref={ref} className={rowMenu} role="menu" aria-label={`${label} actions`}>
       {items.map(([name, run, disabled]) => (
-        <button key={name} type="button" role="menuitem" className={menuItem} style={{ minHeight: TARGET_PX }} disabled={disabled} onClick={() => { run(); onDone(); }}>
+        <button key={name} type="button" role="menuitem" className={menuItem} style={{ minHeight: TARGET_PX }} disabled={disabled} onClick={() => { run(); onDone(); }}>{/* analytics-exempt */}
           {name}
         </button>
       ))}

@@ -147,6 +147,16 @@ var exemptPeerPaths = map[string]struct{}{
 	// enrolled host (HostRegistry.AuthorizePeerRequest) and is read-only.
 	"/internal/session-federation/sessions": {},
 	"/internal/session-federation/terminal": {},
+	// Pairing and move endpoints authenticate by v2 peer signature plus the operator trust
+	// store, and answer 404 while the config-only peer_write_channel flag is off. Exact paths
+	// only: the move prefix is not exempt as a whole, so a path added later stays walled.
+	"/internal/peer-pair":             {},
+	"/internal/session-move/prepare":  {},
+	"/internal/session-move/upload":   {},
+	"/internal/session-move/import":   {},
+	"/internal/session-move/activate": {},
+	"/internal/session-move/abort":    {},
+	"/internal/session-move/status":   {},
 }
 
 func isExempt(r *http.Request) bool {

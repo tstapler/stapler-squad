@@ -73,11 +73,45 @@ export class ShortcutRegistry {
   private shortcuts = new Map<string, Shortcut>();
   private lazyProviders = new Map<string, { prefix: string[]; provider: LazyProvider; cleanups: Array<() => void> }>();
   private bound: (e: KeyboardEvent) => void;
+  private listeners = new Set<() => void>();
+  private batchDepth = 0;
+  private pendingNotify = false;
+  // Cached so useSyncExternalStore sees the same snapshot until a mutation.
+  private treeCache: ShortcutTree | null = null;
+  private paletteCache: PaletteEntry[] | null = null;
 
   constructor() {
     this.bound = this.dispatch.bind(this);
     if (typeof document !== "undefined") {
       document.addEventListener("keydown", this.bound);
+    }
+  }
+
+  /** Call `listener` once after each registration change (once per batch). Returns an unsubscribe. */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  private changed(): void {
+    this.treeCache = null;
+    this.paletteCache = null;
+    if (this.batchDepth > 0) this.pendingNotify = true;
+    else this.listeners.forEach((l) => l());
+  }
+
+  private batch(mutate: () => void): void {
+    this.batchDepth++;
+    try {
+      mutate();
+    } finally {
+      this.batchDepth--;
+      if (this.batchDepth === 0 && this.pendingNotify) {
+        this.pendingNotify = false;
+        this.listeners.forEach((l) => l());
+      }
     }
   }
 
@@ -95,9 +129,12 @@ export class ShortcutRegistry {
       console.warn(`[ShortcutRegistry] Duplicate shortcut id: "${id}" — overwriting.`);
     }
     this.shortcuts.set(id, shortcut);
+    this.changed();
     // Owner-token cleanup: a stale registration (e.g. a hidden window unmounting) must not delete a later overwrite.
     return () => {
-      if (this.shortcuts.get(id) === shortcut) this.shortcuts.delete(id);
+      if (this.shortcuts.get(id) !== shortcut) return;
+      this.shortcuts.delete(id);
+      this.changed();
     };
   }
 
@@ -126,13 +163,15 @@ export class ShortcutRegistry {
    * Every visible action, for the command bar's fuzzy palette: includes actions
    * with no sequence (they show their direct chord). Stable registration order.
    */
-  getPalette(): PaletteEntry[] {
+  getPalette = (): PaletteEntry[] => {
+    if (this.paletteCache) return this.paletteCache;
     const out: PaletteEntry[] = [];
     for (const [id, shortcut] of this.shortcuts) {
       if (!shortcut.hidden) out.push({ id, shortcut });
     }
+    this.paletteCache = out;
     return out;
-  }
+  };
 
   /**
    * Group-nested which-key structure built from `sequence` fields. A node is
@@ -140,7 +179,8 @@ export class ShortcutRegistry {
    * sequence is a prefix of another's, the longer one wins the key and the
    * shorter is dropped (warned) so a key never both runs and descends.
    */
-  getTree(): ShortcutTree {
+  getTree = (): ShortcutTree => {
+    if (this.treeCache) return this.treeCache;
     const root: ShortcutTreeNode = { key: "", label: "", children: [] };
     // Longest sequences first so a branch always beats a leaf that is its prefix,
     // independent of React effect registration order.
@@ -176,8 +216,9 @@ export class ShortcutRegistry {
       }
       if (skipped) console.warn(`[ShortcutRegistry] Sequence ${JSON.stringify(seq)} of "${id}" collides with another binding — skipped.`);
     }
+    this.treeCache = root.children;
     return root.children;
-  }
+  };
 
   /**
    * Register a provider whose shortcuts exist only while the command bar is under
@@ -188,17 +229,19 @@ export class ShortcutRegistry {
     const entry = { prefix, provider, cleanups: [] as Array<() => void> };
     this.lazyProviders.set(id, entry);
     return () => {
-      entry.cleanups.forEach((c) => c());
+      this.batch(() => entry.cleanups.forEach((c) => c()));
       this.lazyProviders.delete(id);
     };
   }
 
   /** Drop every lazily provided shortcut (the bar closed). */
   releaseLazy(): void {
-    for (const entry of this.lazyProviders.values()) {
-      entry.cleanups.forEach((c) => c());
-      entry.cleanups = [];
-    }
+    this.batch(() => {
+      for (const entry of this.lazyProviders.values()) {
+        entry.cleanups.forEach((c) => c());
+        entry.cleanups = [];
+      }
+    });
   }
 
   /**
@@ -208,13 +251,15 @@ export class ShortcutRegistry {
    * provided entries are replaced.
    */
   resolveLazy(path: string[]): void {
-    for (const entry of this.lazyProviders.values()) {
-      const n = Math.min(path.length, entry.prefix.length);
-      const compatible = path.slice(0, n).every((k, i) => k === entry.prefix[i]);
-      if (!compatible) continue;
-      entry.cleanups.forEach((c) => c());
-      entry.cleanups = entry.provider().map(({ id, shortcut }) => this.register(id, shortcut));
-    }
+    this.batch(() => {
+      for (const entry of this.lazyProviders.values()) {
+        const n = Math.min(path.length, entry.prefix.length);
+        const compatible = path.slice(0, n).every((k, i) => k === entry.prefix[i]);
+        if (!compatible) continue;
+        entry.cleanups.forEach((c) => c());
+        entry.cleanups = entry.provider().map(({ id, shortcut }) => this.register(id, shortcut));
+      }
+    });
   }
 
   /**
@@ -235,6 +280,7 @@ export class ShortcutRegistry {
   private dispatch(event: KeyboardEvent): void {
     // Skip IME composition for single-character shortcuts
     if (event.isComposing) return;
+    if (claimedEvents.has(event)) return;
 
     // Skip if target is an input/textarea/select/contenteditable
     // (unless the shortcut explicitly uses a modifier)
@@ -261,8 +307,9 @@ export class ShortcutRegistry {
     }
   }
 
-  /** Tear down the global listener (useful in tests). */
+  /** Tear down the global listener and subscribers (useful in tests). */
   destroy(): void {
+    this.listeners.clear();
     if (typeof document !== "undefined") {
       document.removeEventListener("keydown", this.bound);
     }
@@ -297,6 +344,16 @@ export function isInputElement(target: EventTarget | null): boolean {
  */
 function keepsShortcuts(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement && target.type === "checkbox" && target.dataset.shortcuts === "keep";
+}
+
+const claimedEvents = new WeakSet<KeyboardEvent>();
+
+/**
+ * A page that handles a key itself (in a window capture listener) claims the event so the global registry
+ * does not also fire for it; scoped to that one event, so every other route and key is unaffected.
+ */
+export function claimKeyEvent(event: KeyboardEvent): void {
+  claimedEvents.add(event);
 }
 
 /** Singleton registry — import this in components and hooks. */
