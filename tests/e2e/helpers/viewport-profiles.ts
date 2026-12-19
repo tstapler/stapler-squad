@@ -40,6 +40,20 @@ export const V4_PORTRAIT_KEYBOARD: ViewportProfile = {
   use: V2_PORTRAIT.use,
 };
 
+/**
+ * The owner's Android phone (Chrome), 1080 px wide screenshots at DPR 2.625 = 411 CSS px.
+ * PROVISIONAL: width and height are derived from those screenshots, not measured. Replace them with the
+ * `[lifecycle] page-load ... inner=WxH dpr=D` line the phone now ships to ~/.stapler-squad/logs/staplersquad.log
+ * (grep `user_agent` for Android). Height is the browser content area with the URL bar showing.
+ */
+export const OWNER_ANDROID: ViewportProfile = {
+  name: 'owner-android',
+  use: { viewport: { width: 411, height: 892 }, isMobile: true, hasTouch: true, userAgent: phone.userAgent },
+};
+export const OWNER_ANDROID_DPR = 2.625;
+/** Gboard's height with the number row and suggestion strip, in CSS px (the owner's screenshot: ~700 of 2342 device px). */
+export const GBOARD_CSS_PX = 266;
+
 export const profiles = {
   V1: V1_DESKTOP,
   V2: V2_PORTRAIT,
@@ -63,4 +77,55 @@ export async function setKeyboardOpen(page: Page, heightPx: number): Promise<voi
     });
     vv.dispatchEvent(new Event('resize'));
   }, heightPx);
+}
+
+/**
+ * Android Chrome's default soft-keyboard behaviour (interactive-widget=resizes-visual): the layout viewport
+ * keeps its size and only the visual viewport shrinks, and Chrome scrolls the visual viewport to keep the
+ * focused caret visible. This drives the real ViewportProvider path (vv.height, vv.offsetTop, scroll event).
+ * Headless Chromium cannot raise a real IME, so this is a model; the owner device is the arbiter.
+ */
+export async function openAndroidKeyboard(page: Page, keyboardCssPx: number = GBOARD_CSS_PX, opts: { pageLeft?: number } = {}): Promise<void> {
+  await page.evaluate(([kb, pageLeft]) => {
+    const vv = window.visualViewport;
+    if (!vv) throw new Error('visualViewport is not available in this browser context');
+    const def = (k: string, v: number) => Object.defineProperty(vv, k, { configurable: true, get: () => v });
+    def('height', window.innerHeight - kb);
+    def('offsetTop', 0);
+    def('pageLeft', pageLeft);
+    def('offsetLeft', pageLeft);
+    vv.dispatchEvent(new Event('resize'));
+    vv.dispatchEvent(new Event('scroll'));
+  }, [keyboardCssPx, opts.pageLeft ?? 0] as const);
+}
+
+export interface OverflowReport {
+  innerWidth: number;
+  scrollWidth: number;
+  /** Visible elements whose right edge passes the layout viewport, outermost first. */
+  clipped: string[];
+}
+
+/** Horizontal overflow of the page and of every visible element, with tag, testid and edges for a failure message. */
+export async function measureHorizontalOverflow(page: Page): Promise<OverflowReport> {
+  return page.evaluate(() => {
+    const w = window.innerWidth;
+    const clipped: string[] = [];
+    for (const el of Array.from(document.body.querySelectorAll('*'))) {
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || r.left >= w || r.right <= w + 1) continue;
+      // A child of a horizontal scroller is meant to extend past the edge; only its scroller's own box counts.
+      let scrolled = false;
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const o = getComputedStyle(p).overflowX;
+        if ((o === 'auto' || o === 'scroll' || o === 'hidden') && p.getBoundingClientRect().right <= w + 1) { scrolled = true; break; }
+      }
+      if (scrolled) continue;
+      const id = el.getAttribute('data-testid');
+      clipped.push(`${el.tagName.toLowerCase()}${id ? `[${id}]` : ''} left=${Math.round(r.left)} right=${Math.round(r.right)}`);
+    }
+    return { innerWidth: w, scrollWidth: document.documentElement.scrollWidth, clipped: clipped.slice(0, 12) };
+  });
 }
