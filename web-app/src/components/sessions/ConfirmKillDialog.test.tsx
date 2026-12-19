@@ -12,9 +12,6 @@ jest.mock("./ConfirmKillDialog.css", () =>
   )
 );
 
-jest.mock("@/lib/hooks/useFocusTrap", () => ({
-  useFocusTrap: jest.fn(),
-}));
 
 const mockConfirmKill = jest.fn();
 const mockCancelPendingKill = jest.fn();

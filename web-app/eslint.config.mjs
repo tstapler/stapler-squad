@@ -206,7 +206,7 @@ export default [
             },
             { from: "ui", allow: ["lib", "gen"] },
             { from: "shared-vcs-widget", allow: ["shared-vcs-widget", "ui", "lib", "gen"] },
-            { from: "shared", allow: ["lib", "gen"] },
+            { from: "shared", allow: ["ui", "lib", "gen"] },
             { from: "lib", allow: ["ui", "sessions", "gen"] },
             { from: "gen", allow: [] },
           ],

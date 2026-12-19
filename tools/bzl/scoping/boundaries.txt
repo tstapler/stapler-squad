@@ -26,6 +26,7 @@ session/cmdtransport !server
 session/sshconfig !server
 session/domain/remotespec !server
 server/services/wsconn !server/web
+server/services/wsconn/prewarm !server/web
 server/services/backlogflow !server/web
 server/services/webhooktrigger !server/web
 server/services/sessionretention !server/web

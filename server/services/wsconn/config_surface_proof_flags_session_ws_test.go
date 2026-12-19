@@ -66,3 +66,13 @@ func TestConfigSurfaceProof_TerminalAppScrollbackForwardingClaude_ChangesScrollb
 		return result.TooManyViewers
 	}, false, true)
 }
+
+func TestConfigSurfaceProof_ReviewQueuePrefetch_ChangesPrewarmAcceptance(t *testing.T) {
+	set := bkfFlagWriter(t)
+	h := &ConnectRPCWebSocketHandler{flags: defaultFlags()}
+
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.ReviewQueuePrefetchFlagName, setting.(bool))
+		return h.prewarmEnabled()
+	}, false, true)
+}

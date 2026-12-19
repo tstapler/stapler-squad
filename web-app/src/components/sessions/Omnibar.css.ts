@@ -1,5 +1,6 @@
 import { style, keyframes, globalStyle } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme-contract.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 const fadeIn = keyframes({
   from: { opacity: 0 },
@@ -19,17 +20,13 @@ const spin = keyframes({
 });
 
 export const overlay = style({
-  position: "fixed",
-  top: 0,
-  left: 0,
-  right: 0,
-  bottom: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   display: "flex",
   alignItems: "flex-start",
   justifyContent: "center",
-  paddingTop: "10vh",
-  paddingBottom: "10vh",
+  paddingTop: visibleVh(10),
+  paddingBottom: visibleVh(10),
   // Advanced Options can push modal content taller than the viewport; without
   // this the footer (Cancel/Create Session) is clipped and unreachable.
   overflowY: "auto",
@@ -57,7 +54,7 @@ export const modal = style({
   // several conditionally-rendered, statically-positioned dropdowns (AliasPalette,
   // AtCommandDropdown, discovery results), so splitting out a dedicated scroll region
   // would need re-verifying each of those states; left as a follow-up.
-  maxHeight: "80vh",
+  maxHeight: visibleVh(80),
   overflowY: "auto",
   overflowX: "hidden",
   position: "relative",

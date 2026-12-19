@@ -100,12 +100,14 @@ jest.mock("@/components/pane/PaneTilingContainer", () => ({
     const { onSessionClick } = useCockpitActions();
     return (
       <>
+        {// analytics-exempt
         <button data-testid="open-session-1" onClick={() => onSessionClick(sessionOne)}>
           Session One
-        </button>
+        </button>}
+        {// analytics-exempt
         <button data-testid="open-session-2" onClick={() => onSessionClick(sessionTwo)}>
           Session Two
-        </button>
+        </button>}
       </>
     );
   },
@@ -126,7 +128,7 @@ describe("Delete confirmation dialog focus restoration", () => {
     fireEvent.click(opener);
 
     fireEvent.keyDown(document, { key: "d" });
-    await waitFor(() => expect(screen.getByRole("dialog")).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("alertdialog")).not.toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
@@ -140,7 +142,7 @@ describe("Delete confirmation dialog focus restoration", () => {
     fireEvent.click(opener);
 
     fireEvent.keyDown(document, { key: "d" });
-    await waitFor(() => expect(screen.getByRole("dialog")).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("alertdialog")).not.toBeNull());
 
     fireEvent.click(screen.getByLabelText("Close"));
 
@@ -155,9 +157,9 @@ describe("Delete confirmation dialog focus restoration", () => {
     fireEvent.click(opener);
 
     fireEvent.keyDown(document, { key: "d" });
-    await waitFor(() => expect(screen.getByRole("dialog")).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("alertdialog")).not.toBeNull());
 
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
 
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
@@ -169,7 +171,7 @@ describe("Delete confirmation dialog focus restoration", () => {
     fireEvent.click(opener);
 
     fireEvent.keyDown(document, { key: "d" });
-    await waitFor(() => expect(screen.getByRole("dialog")).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("alertdialog")).not.toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 

@@ -731,6 +731,43 @@ describe("useReviewQueue fallback poll", () => {
     expect(selectReviewQueueItems(store.getState() as never).map((i) => i.sessionId)).toEqual(["s9"]);
   });
 
+  it("drops items that left during a stream gap and applies reasons that changed, even though the snapshot events landed during the reconcile", async () => {
+    const stale = ATTENTION_REASON_IDLE;
+    const store = makeTestStore();
+    // Mount fetch: dead + changed + keeper. Reconcile on connect: dead is gone server-side.
+    mockGetReviewQueue
+      .mockResolvedValueOnce({ reviewQueue: makeQueue([makeItem("dead"), makeItemWithReason("changed", stale), makeItem("keeper")]) })
+      .mockImplementationOnce(() => new Promise((r) => (release = r)));
+    let release: (v: unknown) => void = () => {};
+    let gate: () => void = () => {};
+    const gated = new Promise<void>((r) => (gate = r));
+    mockWatchReviewQueue.mockReturnValue(
+      (async function* () {
+        yield heartbeat;
+        await gated;
+        // the reconnect snapshot replays what is live now, including the changed reason
+        yield { event: { case: "itemAdded", value: { item: makeItemWithReason("changed", 2) } } };
+        yield { event: { case: "itemAdded", value: { item: makeItem("keeper") } } };
+        await new Promise(() => {});
+      })()
+    );
+    const { rerender } = renderHook((p: { on: boolean }) => useReviewQueue({ useWebSocketPush: p.on }), {
+      initialProps: { on: false },
+      wrapper: makeWrapper(store),
+    });
+    await settle();
+    await advance(11_000);
+    rerender({ on: true });
+    await settle();
+    gate(); // snapshot events land while the reconcile is in flight
+    await settle();
+    await act(async () => release({ reviewQueue: makeQueue([makeItemWithReason("changed", 2), makeItem("keeper")]) }));
+    await settle();
+    const items = selectReviewQueueItems(store.getState() as never);
+    expect(items.map((i) => i.sessionId).sort()).toEqual(["changed", "keeper"]);
+    expect(items.find((i) => i.sessionId === "changed")?.reason).toBe(2);
+  });
+
   it("polls every fallback interval while the stream never connects", async () => {
     mockWatchReviewQueue.mockImplementation(async function* () {
       await new Promise(() => {});

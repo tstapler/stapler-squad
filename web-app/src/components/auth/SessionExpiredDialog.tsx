@@ -2,8 +2,8 @@
 // +feature: auth:session-expired-overlay
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { ModalBlurb, ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { onSessionExpired, reloadAfterReauth } from "@/lib/auth/authEvents";
 import type { AuthMethod } from "@/lib/auth/passkey";
 import { clockTime } from "@/lib/auth/sessionDisplay";
@@ -17,12 +17,9 @@ import * as styles from "./SessionExpiredOverlay.css";
 
 type Phase = "closed" | "open" | "collapsed";
 
-const TITLE_ID = "session-expired-title";
-const DESC_ID = "session-expired-desc";
 const NOT_YET = "Not signed in yet.";
 const UNREACHABLE = "Can't reach the server";
 const METHOD_PHRASE: Partial<Record<AuthMethod, string>> = { local_code: "a sign-in link", passkey: "a passkey", token: "an API token" };
-const FOCUSABLE = 'input, button, a[href], [tabindex="0"]';
 
 /**
  * Modal alertdialog shown in place when the session ends (a 401 or a confirmed expiry). It never
@@ -41,7 +38,6 @@ export function SessionExpiredDialog({ openedFrom }: { openedFrom: HTMLElement |
   if (authenticated && method) lastMethod.current = method;
   const previousFocus = useRef<HTMLElement | null>(openedFrom);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const reloaded = useRef(false);
 
@@ -101,32 +97,9 @@ export function SessionExpiredDialog({ openedFrom }: { openedFrom: HTMLElement |
   }, [phase]);
 
   const collapse = () => {
-    // Un-inert first: an inert element cannot take focus.
+    // Un-inert first: the frame returns focus to previousFocus on unmount, and an inert element cannot take focus.
     unlockPage();
-    const previous = previousFocus.current;
-    if (previous?.isConnected) previous.focus();
     setPhase("collapsed");
-  };
-
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      collapse();
-      return;
-    }
-    if (e.key !== "Tab" || !dialogRef.current) return;
-    const stops = [headingRef.current, ...Array.from(dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE))].filter(
-      (el): el is HTMLElement => el !== null,
-    );
-    const first = stops[0];
-    const last = stops[stops.length - 1];
-    if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    } else if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    }
   };
 
   if (phase === "closed") return null;
@@ -143,25 +116,24 @@ export function SessionExpiredDialog({ openedFrom }: { openedFrom: HTMLElement |
   const proxy = loadState === "error" && errorKind === "html";
   const phrase = lastMethod.current ? METHOD_PHRASE[lastMethod.current] : undefined;
 
-  return createPortal(
-    <div className={styles.backdrop}>
-      <div
-        ref={dialogRef}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={TITLE_ID}
-        aria-describedby={DESC_ID}
-        className={styles.dialog}
-        onKeyDown={onKeyDown}
-      >
-        <h2 id={TITLE_ID} ref={headingRef} tabIndex={-1} className={styles.heading}>
+  return (
+    <ModalFrame
+      onClose={collapse}
+      role="alertdialog"
+      described
+      size="md"
+      focus={{ initial: headingRef, restore: previousFocus }}
+      testIds={{ panel: "session-expired-dialog", overlay: "session-expired-overlay" }}
+    >
+      <div className={styles.dialog}>
+        <ModalHeading ref={headingRef} tabIndex={-1} className={styles.heading}>
           {proxy ? "Your workspace sign-in expired" : `Your session ended at ${clockTime(endedAt)}`}
-        </h2>
-        <p id={DESC_ID} className={styles.body}>
+        </ModalHeading>
+        <ModalBlurb className={styles.body}>
           {proxy
             ? "The proxy in front of Stapler Squad needs you to sign in again. Reloading discards anything you have not sent. Copy it first, then reload."
             : `Your work on this page is still here. Sign in again and the page will reload.${phrase ? ` You were signed in with ${phrase}.` : ""}`}
-        </p>
+        </ModalBlurb>
         {proxy ? (
           <div className={styles.buttonRow}>
             <button type="button" className={actionButton} onClick={reloadAfterReauth}>{/* analytics-exempt */}
@@ -207,7 +179,6 @@ export function SessionExpiredDialog({ openedFrom }: { openedFrom: HTMLElement |
           </>
         )}
       </div>
-    </div>,
-    document.body,
+    </ModalFrame>
   );
 }

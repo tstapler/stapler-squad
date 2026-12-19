@@ -1,5 +1,6 @@
 import { style, styleVariants, globalStyle } from "@vanilla-extract/css";
 import { vars, breakpoints, zIndex } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export const header = style({
   display: "flex",
@@ -980,8 +981,7 @@ globalStyle('html[data-tray-pinned="true"] #main-content', {
 });
 
 export const sheetScrim = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   zIndex: zIndex.slideOver,
   background: "transparent",
 });

@@ -313,6 +313,15 @@ linters:
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/tmux$
             - github.com/tstapler/stapler-squad/telemetry$
+        # server/services/wsconn/prewarm is the stdlib-only prewarm/attach coordinator; it never imports
+        # wsconn, session or server.
+        isolate_wsconn_prewarm:
+          list-mode: strict
+          files:
+            - "**/server/services/wsconn/prewarm/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
         # session/programkind, canonical and sessionevents are value leaves below session/instance; none
         # imports session, session/instance or server.
         isolate_programkind:

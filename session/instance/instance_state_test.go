@@ -281,3 +281,36 @@ func TestRecordTurnEnd_Should_AdvanceLastMeaningfulChange_When_TurnEnded(t *test
 	assert.True(t, snap.LastMeaningfulChangeAt.After(before))
 	assert.Equal(t, snap.TurnEnded.At, snap.LastMeaningfulChangeAt)
 }
+
+// A background warm holds off automatic hibernation but is not operator activity: releasing the hold
+// must leave the idle clock alone, where closing a real terminal view restarts it.
+func TestAcquireHibernationHold_should_BlockHibernation_And_NotResetTheIdleClock(t *testing.T) {
+	t.Parallel()
+	inst := NewWithData(fields.Data{Title: "hold-idle", CreatedAt: time.Now().Add(-2 * time.Hour)})
+	require.GreaterOrEqual(t, inst.HibernationIdleDuration(), time.Hour)
+
+	release, err := inst.AcquireHibernationHold()
+	require.NoError(t, err)
+	assert.True(t, inst.HasTerminalViewers(), "the sweeper skips a held session")
+	require.NoError(t, inst.HibernateAutomatically(context.Background(), "idle"), "a held session is left alone")
+	assert.False(t, inst.IsHibernated())
+	release()
+	release() // idempotent
+	assert.False(t, inst.HasTerminalViewers())
+	assert.GreaterOrEqual(t, inst.HibernationIdleDuration(), time.Hour, "a warm is not activity")
+
+	view, err := inst.AcquireTerminalView()
+	require.NoError(t, err)
+	view()
+	assert.Less(t, inst.HibernationIdleDuration(), time.Minute, "a real view restarts the idle clock")
+}
+
+func TestAcquireHibernationHold_should_Refuse_When_TheSessionIsBeingHibernated(t *testing.T) {
+	t.Parallel()
+	inst := NewWithData(fields.Data{Title: "hold-refused"})
+	inst.terminalViewers.Store(-1)
+
+	_, err := inst.AcquireHibernationHold()
+
+	require.Error(t, err)
+}

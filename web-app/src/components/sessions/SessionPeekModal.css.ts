@@ -1,47 +1,5 @@
-import { style, keyframes } from "@vanilla-extract/css";
-import { vars, zIndex, breakpoints } from "@/styles/theme-contract.css";
-
-const fadeIn = keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
-});
-
-const scaleIn = keyframes({
-  from: { opacity: 0, transform: "scale(0.96) translateY(8px)" },
-  to: { opacity: 1, transform: "scale(1) translateY(0)" },
-});
-
-export const backdrop = style({
-  position: "fixed",
-  inset: 0,
-  background: "rgba(0,0,0,0.6)",
-  zIndex: zIndex.modal - 1,
-  animation: `${fadeIn} 120ms ease`,
-});
-
-export const modal = style({
-  position: "fixed",
-  top: "3vh",
-  left: "3vw",
-  right: "3vw",
-  bottom: "3vh",
-  zIndex: zIndex.modal,
-  display: "flex",
-  flexDirection: "column",
-  background: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
-  boxShadow: vars.shadow.lg,
-  overflow: "hidden",
-  animation: `${scaleIn} 140ms ease`,
-  "@media": {
-    // Just under the fold breakpoint, matching ViewportProvider's isMobile (w < 600); fractional so 599.5px still matches.
-    [`screen and (max-width: ${parseFloat(breakpoints.fold) - 0.02}px)`]: {
-      inset: 0,
-      borderRadius: 0,
-    },
-  },
-});
+import { style } from "@vanilla-extract/css";
+import { vars } from "@/styles/theme-contract.css";
 
 export const modalHeader = style({
   display: "flex",
@@ -54,6 +12,7 @@ export const modalHeader = style({
 });
 
 export const modalTitle = style({
+  margin: 0,
   fontSize: vars.fontSize.sm,
   fontWeight: vars.fontWeight.semibold,
   color: vars.color.textPrimary,

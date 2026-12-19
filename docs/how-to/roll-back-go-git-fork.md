@@ -33,6 +33,9 @@ A fork tag misbehaves (build break, test failure, or a runtime regression traced
 > (`go build -tags ssqstock ./...`, or `GOFLAGS=-tags=ssqstock make ci`); that selects
 > `move_pack_negotiate_stock.go`, and the peer-bundle transport builds its pack directly, as before
 > ssq.12. Without the tag, rollback fails to compile. Plain builds need no tag while the fork is pinned.
+> `make test-ssqstock` (a `lint.yml` `gates` step) proves this on every PR: it drops the `replace` in a
+> temporary `-modfile` and runs `go build`, `go vet` and `go test -tags ssqstock` over `./session/git/` and
+> `./session/movegit/`.
 
 ## Steps
 

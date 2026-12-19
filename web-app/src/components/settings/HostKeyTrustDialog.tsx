@@ -1,8 +1,8 @@
 "use client";
 
-import { useId, useRef } from "react";
-import { createPortal } from "react-dom";
-import { useDialogFocusTrap } from "@/lib/hooks/useDialogFocusTrap";
+import { useRef } from "react";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
+import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
 import * as styles from "./HostKeyTrustDialog.css";
 
 export interface HostKeyTrustDialogProps {
@@ -24,37 +24,24 @@ export interface HostKeyTrustDialogProps {
  * persisted until "Trust and connect" is explicitly clicked, and focus
  * starts on Cancel (not Trust) so a stray Enter keypress can't silently
  * trust an unverified host.
- *
- * Built on the same minimal focus-trap pattern as BackwardSyncConfirmDialog
- * (no existing shared primitive implements both Tab-cycling AND
- * focus-return-to-trigger — see that component's doc comment), extended
- * with backdrop-click-equals-Cancel per this dialog's own AC7 (a stronger
- * requirement than BackwardSyncConfirmDialog's, which doesn't need it).
  */
 export function HostKeyTrustDialog({ host, port, showPort = true, fingerprint, onTrust, onCancel }: HostKeyTrustDialogProps) {
-  const headingId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  // Bottom sheet on phones (ux.md Surface 3's mobile mock), centered dialog elsewhere.
+  const isPhone = useMediaQuery("(max-width: 600px)");
 
   // Default focus lands on Cancel, not "Trust and connect" -- ux.md
-  // Surface 3 interaction flow step 1.
-  useDialogFocusTrap({ dialogRef, initialFocusRef: cancelButtonRef, onEscape: onCancel });
-
-  const content = (
-    <div
-      className={styles.overlay}
-      data-testid="host-key-trust-overlay"
-      onClick={(e) => {
-        // Backdrop click == Cancel, never Trust (ux.md Surface 3 AC7). Only
-        // fires when the click target IS the overlay itself, not a bubbled
-        // click from inside the dialog.
-        if (e.target === e.currentTarget) onCancel();
-      }}
+  // Surface 3 interaction flow step 1. Backdrop click == Cancel, never Trust (AC7).
+  return (
+    <ModalFrame
+      onClose={onCancel}
+      variant={isPhone ? "sheet" : "dialog"}
+      role="alertdialog"
+      focus={{ initial: cancelButtonRef }}
+      testIds={{ overlay: "host-key-trust-overlay" }}
     >
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={headingId} className={styles.dialog}>
-        <h2 id={headingId} className={styles.heading}>
-          Verify host identity
-        </h2>
+      <div className={styles.content}>
+        <ModalHeading className={styles.heading}>Verify host identity</ModalHeading>
         <p className={styles.body}>
           Stapler Squad has not connected to this host before. Verify the fingerprint matches what the
           remote&apos;s administrator (you) expects.
@@ -74,30 +61,27 @@ export function HostKeyTrustDialog({ host, port, showPort = true, fingerprint, o
         </dl>
 
         <div className={styles.actions}>
+          {// analytics-exempt
           <button
             ref={cancelButtonRef}
             type="button"
             className={styles.secondaryButton}
             onClick={onCancel}
             data-testid="host-key-trust-cancel"
-          >{/* analytics-exempt */}
+          >
             Cancel
-          </button>
+          </button>}
+          {// analytics-exempt
           <button
             type="button"
             className={styles.primaryButton}
             onClick={onTrust}
             data-testid="host-key-trust-confirm"
-          >{/* analytics-exempt */}
+          >
             Trust and connect
-          </button>
+          </button>}
         </div>
       </div>
-    </div>
+    </ModalFrame>
   );
-
-  // createPortal escapes any ancestor CSS transform/filter/will-change that
-  // would break position:fixed (ADR-009 / docs/reference/css-architecture.md).
-  if (typeof document === "undefined") return null;
-  return createPortal(content, document.body);
 }

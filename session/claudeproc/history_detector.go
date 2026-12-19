@@ -449,7 +449,11 @@ type ConversationMessage struct {
 	SessionID string `json:"sessionId"`
 	Timestamp string `json:"timestamp"`
 	CWD       string `json:"cwd"`
-	Message   struct {
+	// IsSidechain marks subagent entries inlined in the main transcript; IsAPIError marks the synthetic
+	// assistant record Claude writes for a failed API call.
+	IsSidechain bool `json:"isSidechain,omitempty"`
+	IsAPIError  bool `json:"isApiErrorMessage,omitempty"`
+	Message     struct {
 		Role    string      `json:"role"`
 		Model   string      `json:"model,omitempty"`
 		Content interface{} `json:"content"`

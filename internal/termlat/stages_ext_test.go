@@ -92,3 +92,16 @@ func TestKeystrokeContext_should_MarkOnlyTheContextsItWraps(t *testing.T) {
 	assert.False(t, IsKeystroke(base))
 	assert.True(t, IsKeystroke(WithKeystroke(base)))
 }
+
+func TestNormalizeStage_should_AcceptTheSevenSelectReadyStagesAndRejectOthers(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{
+		"select_ready_cold", "select_ready_snapshot", "select_ready_warm", "select_to_mount",
+		"mount_to_connect", "connect_to_first_data", "first_data_to_paint",
+	} {
+		assert.Equal(t, s, NormalizeStage(s))
+	}
+	for _, s := range []string{"select_ready_bogus", "select_ready", "select_ready_cold ", ""} {
+		assert.Equal(t, "unknown", NormalizeStage(s), s)
+	}
+}

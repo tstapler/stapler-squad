@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import type { Session } from "@/gen/session/v1/types_pb";
 import type { LeafPane } from "@/lib/pane/paneTypes";
 import { WorkspaceSessionSwitcher } from "../WorkspaceSessionSwitcher";
@@ -23,6 +23,19 @@ function setup() {
 }
 
 describe("WorkspaceSessionSwitcher", () => {
+  it("is a labelled modal sheet that focuses the search box, closes once on Escape and on a backdrop press", async () => {
+    const { onClose } = setup();
+    const dialog = screen.getByRole("dialog", { name: "Workspace sessions" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveAttribute("data-testid", "workspace-session-switcher");
+    expect(document.activeElement).toBe(screen.getByLabelText("Search sessions in this workspace"));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    fireEvent.pointerDown(screen.getByTestId("workspace-session-switcher-backdrop"));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
   it("lists only panes with a resolvable session, not the session list pane", () => {
     setup();
     expect(screen.getAllByTestId("workspace-session-option")).toHaveLength(2);
