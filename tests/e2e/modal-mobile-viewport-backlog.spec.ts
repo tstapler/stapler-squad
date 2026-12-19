@@ -139,8 +139,11 @@ const PATTERNS: Pattern[] = [
       const title = `e2e modal gate ${Date.now()}`;
       await seedWorkSessionWithWorktreeDirect(request, { title, status: "review", repoPath: slotTmp("e2e-modal-gate") });
       await openSeededItem(page, title);
-      await page.getByRole("button", { name: /Skip gate and mark done without review/ }).click();
-      await expect(page.getByTestId("skip-gate-confirm-dialog")).toBeVisible();
+      // The link can be clicked before the item detail finishes hydrating, so retry the click until the dialog opens.
+      await expect(async () => {
+        await page.getByRole("button", { name: /Skip gate and mark done without review/ }).click({ timeout: 2000 });
+        await expect(page.getByTestId("skip-gate-confirm-dialog")).toBeVisible({ timeout: 2000 });
+      }).toPass({ timeout: 15000 });
     },
     panel: (page) => page.getByTestId("skip-gate-confirm-dialog"),
     actions: (page) => [page.getByRole("button", { name: /Confirm — Skip Gate/ }), page.getByRole("button", { name: "Cancel" })],

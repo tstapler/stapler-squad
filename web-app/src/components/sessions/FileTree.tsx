@@ -389,6 +389,26 @@ function NodeRenderer({
 
 // ---- Row renderer ----
 
+const TABBABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Tab past the tree's edge: step to the neighbouring tabbable in its dialog (wrapping), else park on the container. */
+function leaveTree(container: HTMLElement | null, dir: 1 | -1): void {
+  if (!container) return;
+  const scope = container.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+  if (!scope) {
+    container.focus();
+    return;
+  }
+  const outside = Array.from(scope.querySelectorAll<HTMLElement>(TABBABLE)).filter((el) => !container.contains(el));
+  if (outside.length === 0) {
+    container.focus();
+    return;
+  }
+  const after = outside.filter((el) => container.compareDocumentPosition(el) & (dir === 1 ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING));
+  const target = dir === 1 ? (after[0] ?? outside[0]) : (after[after.length - 1] ?? outside[outside.length - 1]);
+  target.focus();
+}
+
 // Real roving tabindex: react-arborist's DefaultRow hardcodes tabIndex=-1
 // forever, which breaks useFocusTrap's [tabindex]:not([tabindex="-1"]) query.
 // Exported for unit testing.
@@ -774,11 +794,11 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
           if (e.shiftKey) {
             const prev = idx > 0 ? visible[idx - 1] : undefined;
             if (prev) tree.focus(prev.id);
-            else containerRef.current?.focus();
+            else leaveTree(containerRef.current, -1);
           } else {
             const next = idx >= 0 && idx < visible.length - 1 ? visible[idx + 1] : undefined;
             if (next) tree.focus(next.id);
-            else containerRef.current?.focus();
+            else leaveTree(containerRef.current, 1);
           }
           break;
         }
