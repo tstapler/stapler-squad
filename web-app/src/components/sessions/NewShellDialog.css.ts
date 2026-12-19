@@ -1,27 +1,15 @@
 // +feature: shell-tabs
 import { style } from "@vanilla-extract/css";
-import { vars, zIndex } from "@/styles/theme.css";
-import { viewportOverlay } from "@/styles/viewportOverlay";
+import { vars } from "@/styles/theme.css";
 
-export const overlay = style({
-  ...viewportOverlay,
-  backgroundColor: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: zIndex.modal,
-});
-
-export const dialog = style({
-  backgroundColor: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
+export const content = style({
   padding: vars.space[6],
-  width: "420px",
-  maxWidth: "calc(100vw - 32px)",
   display: "flex",
   flexDirection: "column",
   gap: vars.space[4],
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
 });
 
 export const title = style({
