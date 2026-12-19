@@ -2094,7 +2094,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
             </button>
           )}
           {/* Reconnect always visible when needed, regardless of toolbar state */}
-          {(showReconnectButton || (isServerUnreachable && !isConnected)) && (
+          {(showReconnectButton || isHardFailed || (isServerUnreachable && !isConnected)) && (
             <button
               className={styles.toolbarButton}
               onClick={handleManualReconnect}
@@ -2351,7 +2351,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
             Reconnecting terminal…
           </div>
         )}
-        {showReconnectBanner && isHardFailed && (
+        {isHardFailed && (
           <div className={styles.hardFailedBanner} role="alert">
             {isWorktreeMissingError(error) ? (
               <>
