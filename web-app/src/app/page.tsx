@@ -576,11 +576,9 @@ function HomeContent() {
   useKeyboard({
     // '?' is handled exclusively by CockpitShell's useShortcut to avoid dual-listener collision
     Escape: () => {
-      if (deleteConfirmTarget) {
-        setDeleteConfirmTarget(null);
-      } else if (resumeTarget) {
-        handleResumeCancel();
-      } else if (selectedSession) {
+      // An open dialog (delete, resume) dismisses itself on Escape; this must not also close the session behind it.
+      if (deleteConfirmTarget || resumeTarget) return;
+      if (selectedSession) {
         closeSession();
       }
     },
