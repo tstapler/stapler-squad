@@ -1,6 +1,7 @@
 import { style } from "@vanilla-extract/css";
 import { keyframes } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 const fadeIn = keyframes({
   from: { opacity: 0 },
@@ -19,7 +20,7 @@ export const pickerOverlay = style({
   alignItems: "center",
   justifyContent: "center",
   background: "rgba(0,0,0,0.55)",
-  zIndex: 20,
+  zIndex: zIndex.terminalBanner,
   cursor: "pointer",
   animation: `${fadeIn} 80ms ease`,
 });
@@ -29,7 +30,7 @@ export const pickerActionBar = style({
   bottom: 0,
   left: 0,
   right: 0,
-  zIndex: 25,
+  zIndex: zIndex.terminalPaneChrome,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -85,8 +86,7 @@ export const pickerActionKbd = style({
 // z-indices are sourced from the central zIndex map in theme-contract.css.ts;
 // update that map (not these files) when adding new stacking layers.
 export const mobilePickerBackdrop = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   zIndex: zIndex.mobilePickerBackdrop,
   background: "rgba(0,0,0,0.5)",
 });

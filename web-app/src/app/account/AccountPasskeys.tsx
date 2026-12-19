@@ -13,6 +13,7 @@ import {
   type CredentialInfo,
 } from "@/lib/auth/passkey";
 import { AddProxyPasskey } from "./AddProxyPasskey";
+import { ModalHeading } from "@/components/ui/ModalFrame";
 import { ModalDialog } from "./ModalDialog";
 import * as s from "./account.css";
 
@@ -50,10 +51,9 @@ function Countdown({ ttlSeconds }: { ttlSeconds: number }) {
 
 // ─── Add Device Modal ─────────────────────────────────────────────────────────
 
-const ADD_DEVICE_TITLE_ID = "add-device-title";
-const REVOKE_TITLE_ID = "revoke-passkey-title";
-
 function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
+  // Captured once at mount: each step is its own frame, and by the second one the opener's focus is already gone.
+  const openerRef = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const [label, setLabel] = useState("");
   const [invite, setInvite] = useState<InviteResponse | null>(null);
   const [showUrl, setShowUrl] = useState(false);
@@ -83,8 +83,8 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
 
   if (!invite) {
     return (
-      <ModalDialog key="form" titleId={ADD_DEVICE_TITLE_ID} onClose={onClose} canClose={!loading}>
-          <h2 id={ADD_DEVICE_TITLE_ID} className={s.modalTitle}>Add New Device</h2>
+      <ModalDialog key="form" onClose={onClose} canClose={!loading} restore={openerRef}>
+          <ModalHeading className={s.modalTitle}>Add New Device</ModalHeading>
           <p className={s.stepDesc}>
             Give this device a name so you can identify it later (e.g. &ldquo;iPhone 15&rdquo;).
           </p>
@@ -118,8 +118,8 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
   }
 
   return (
-    <ModalDialog key="invite" titleId={ADD_DEVICE_TITLE_ID} onClose={onClose}>
-        <h2 id={ADD_DEVICE_TITLE_ID} className={s.modalTitle}>Add New Device</h2>
+    <ModalDialog key="invite" onClose={onClose} restore={openerRef}>
+        <ModalHeading className={s.modalTitle}>Add New Device</ModalHeading>
 
         <ol className={s.stepList}>
           {/* Step 1: Install CA cert */}
@@ -223,8 +223,8 @@ function RevokeConfirmDialog({
   onCancel: () => void;
 }) {
   return (
-    <ModalDialog titleId={REVOKE_TITLE_ID} onClose={onCancel} canClose={!busy}>
-        <h2 id={REVOKE_TITLE_ID} className={s.modalTitle}>Revoke passkey?</h2>
+    <ModalDialog onClose={onCancel} canClose={!busy}>
+        <ModalHeading className={s.modalTitle}>Revoke passkey?</ModalHeading>
         <p className={s.stepDesc}>
           Remove <strong>{credential.display_name || "this passkey"}</strong>? The device will no longer be able to sign in.
         </p>

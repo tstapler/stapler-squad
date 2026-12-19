@@ -26,7 +26,7 @@ test.describe('history behaviour', () => {
       await shell.goto('/');
       await expect(shell.drawerNav).toBeVisible();
       await shell.goto('/history?sessionId=a');
-      await expect(page).toHaveTitle('History - Stapler Squad');
+      await expect(page).toHaveTitle(/^(\(\d+\+?\) )?History - Stapler Squad$/);
       await shell.navLink(/logs/i).click({ force: true });
       await expect(page).toHaveURL(/\/logs/);
 

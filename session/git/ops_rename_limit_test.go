@@ -86,6 +86,7 @@ func gitCLIStat(t *testing.T, work, baseSHA, headSHA string) (renames, additions
 // exact renames, which are always detected. See session/git/AGENTS.md.
 func TestFileStatsBetween_ShouldMatchGitCLI_AroundRenameLimit(t *testing.T) {
 	t.Parallel()
+	skipIfStock(t) // stock go-git lacks the fork's git rename-limit rule
 	for _, tc := range []struct {
 		name       string
 		adds, dels int

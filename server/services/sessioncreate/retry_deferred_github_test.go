@@ -171,3 +171,16 @@ func TestCreateSession_should_StoreNoURLSecrets_When_TheGitHubURLCarriesAQuery(t
 	require.Len(t, resolver.calls, 1)
 	assert.Equal(t, "https://github.com/o/r", resolver.calls[0].url)
 }
+
+// Not parallel: it edits the package-global host alias table.
+func TestEnterpriseHosts_should_IncludeAliasSpelling_When_AliasConfigured(t *testing.T) {
+	domain.SetHostAliases(map[string]string{"alias.ghe.example.test": "ghe.example.test"})
+	t.Cleanup(func() { domain.SetHostAliases(nil) })
+	f := newFixture(t)
+
+	hosts := f.handler().EnterpriseHosts(&config.Config{
+		GitHubEnterpriseHosts: []config.GitHubEnterpriseHost{{Host: "ghe.example.test"}},
+	})
+
+	assert.ElementsMatch(t, []string{"ghe.example.test", "alias.ghe.example.test"}, hosts)
+}

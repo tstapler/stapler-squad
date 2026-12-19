@@ -118,6 +118,9 @@ type Instance struct {
 	// production inspector is used. Set in tests to inject a fake home dir.
 	historyDetector *claudeproc.HistoryFileDetector
 
+	// moveStart is set on an instance that arrived through a session move; see MoveStartContext.
+	moveStart atomic.Pointer[MoveStartContext]
+
 	// initialPromptRepo persists InitialPromptSentAt. Injected by Storage after
 	// instance creation/loading, same as the shell repository; nil disables persistence.
 	initialPromptRepo InitialPromptRepository
@@ -431,6 +434,9 @@ const (
 
 // Options for creating a new instance
 type InstanceOptions struct {
+	// UUID pins the instance's identity; empty generates a new one. A moved session keeps
+	// its source UUID so the move engine can find it on the target.
+	UUID string
 	// Title is the title of the instance.
 	Title string
 	// Path is the path to the workspace repository root.
@@ -582,10 +588,14 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 			sessionType, domain.SessionTypeDirectory, domain.SessionTypeNewWorktree, domain.SessionTypeExistingWorktree, domain.SessionTypeNewProject)
 	}
 
+	sessionUUID := opts.UUID
+	if sessionUUID == "" {
+		sessionUUID = uuid.New().String()
+	}
 	instance := func() *Instance {
 		built := NewWithData(fields.Data{
 			Title:            opts.Title,
-			UUID:             uuid.New().String(),
+			UUID:             sessionUUID,
 			Status:           domain.Creating,
 			Path:             absPath,
 			Branch:           opts.Branch,

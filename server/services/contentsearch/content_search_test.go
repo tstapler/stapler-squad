@@ -487,7 +487,7 @@ func TestContentSearch_ShouldReturnContextCanceled_WhenCancelledMidWalk(t *testi
 	if testing.Short() {
 		files = 5000
 	}
-	root := openRootFS(t, genFixtureTree(t, files))
+	root := openRootFS(t, sharedFixtureTree(t, files))
 	assertCancelWithin200ms(t, root, 200)
 }
 
@@ -497,7 +497,7 @@ func TestContentSearch_ShouldCancelWithin200ms_When_CancelledWhileLoadingIgnoreR
 	if testing.Short() {
 		files = 5000
 	}
-	root := openRootFS(t, genFixtureTree(t, files, WithGitignores(200)))
+	root := openRootFS(t, sharedFixtureTree(t, files, WithGitignores(200)))
 	// Cancel on the 20th .gitignore open: rules for the rest of the tree are still unread.
 	assertCancelWithin200ms(t, root, 0, 20)
 }
@@ -676,7 +676,7 @@ func TestContentSearch_ShouldKeepPeakHeapGrowthUnder64MB_When_EveryFileMatches(t
 	}
 	peaks := map[int]uint64{}
 	for _, n := range sizes {
-		root := openRootFS(t, genFixtureTree(t, n))
+		root := openRootFS(t, sharedFixtureTree(t, n))
 		// A match-everything query stops at the 1000-result cap; the never-matching one
 		// forces the whole tree through the scanners, which is the memory-relevant path.
 		// The capped query opens only a few dozen files, so it needs a shorter interval.

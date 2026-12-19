@@ -86,6 +86,7 @@ var notTerminalWriteRPCs = map[string][]string{
 	"HandoffSummaryService": {
 		"GetHandoffSummary", "TriggerHandoffSummary",
 	},
+	"SessionMoveService": {"CancelSessionMove", "CheckSessionMove", "GetSessionMove", "ListSessionMoves", "StartSessionMove"}, // drive the move engine; the one Ctrl-C it types is pinned as MoveHost.Interrupt
 	"HeadlessService": {
 		"RunHeadlessCall",
 	},

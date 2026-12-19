@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { WorkflowRunDialog, workflowTakesInput, MAX_WORKFLOW_ATTACHMENTS } from "./WorkflowRunDialog";
 
 jest.mock("@/lib/contexts/AnalyticsContext", () => ({ useAnalytics: () => ({ track: jest.fn() }) }));
@@ -147,5 +147,28 @@ describe("WorkflowRunDialog", () => {
     render(<WorkflowRunDialog workflowName="w" onRun={jest.fn()} onCancel={onCancel} />);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("is a named dialog, starts focus inside it, and closes on Escape and a backdrop press", async () => {
+    const onCancel = jest.fn();
+    render(<WorkflowRunDialog workflowName="handy-plan" onRun={jest.fn()} onCancel={onCancel} />);
+    const dialog = screen.getByRole("dialog", { name: "Run handy-plan" });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(document.body);
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores Escape and backdrop presses while the run is starting", async () => {
+    const onCancel = jest.fn();
+    render(<WorkflowRunDialog workflowName="w" onRun={() => new Promise(() => {})} onCancel={onCancel} />);
+    fireEvent.click(screen.getByTestId("workflow-run-submit"));
+    await waitFor(() => expect(screen.getByTestId("workflow-run-submit")).toHaveTextContent("Starting"));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(document.body);
+    expect(onCancel).not.toHaveBeenCalled();
   });
 });

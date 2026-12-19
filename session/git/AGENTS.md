@@ -51,5 +51,5 @@ upstream).
 3. Bump the `replace` line in the root `go.mod` to that tag, then `go mod tidy` and `make ci`.
 4. Update `docs/how-to/roll-back-go-git-fork.md` if rolling back below the new tag changes behaviour.
 
-Do not call a fork-only exported symbol from this package without a fallback: a tag that does that
+Do not call a fork-only exported symbol from this package without a fallback (a fork file tagged `//go:build !ssqstock` plus a stock stub tagged `ssqstock`, as `move_pack_negotiate_*.go` does for `plumbing/transport/stream`; run `go build -tags ssqstock ./session/git/` to prove it): a tag that does that
 fails the rollback described in the how-to. Pass plain values (as `gitRenameLimit` does) instead.

@@ -13,7 +13,7 @@ A fork tag misbehaves (build break, test failure, or a runtime regression traced
 > The fork fixes this from `v5.19.3-ssq.2`; rolling back below that tag (or to stock) reintroduces
 > `core.repositoryformatversion does not support extension: worktreeconfig`.
 
-> **Note:** from `v5.19.3-ssq.4` (the tag in `go.mod`) the fork applies git's rename-limit product rule
+> **Note:** from `v5.19.3-ssq.4` (the tag in `go.mod` at the time) the fork applies git's rename-limit product rule
 > (`too_many_rename_candidates`) to `object.DiffTreeOptions.RenameLimit`, pairs executable and regular files, and
 > caches similarity indexes (a 1000-file move-and-edit diff drops from over 30 s to about 0.4 s; rolling back brings
 > the slowness back); stock go-git skips content-rename detection when
@@ -26,6 +26,16 @@ A fork tag misbehaves (build break, test failure, or a runtime regression traced
 > back below it lets a reader catch a ref mid-write as `reference not found`, and
 > `TestNativeRefWrite_BareSetReference_NeverShowsAShortRef` in `session/git/native` fails; that is the
 > expected signal. Never adopt `v5.19.3-ssq.6`: ref listings under it can omit refs being written.
+
+> **Note:** from `v5.19.3-ssq.12` the fork adds `plumbing/transport/stream`, which `session/git`
+> (`move_pack_negotiate_fork.go`) imports to negotiate the peer-bundle move pack. Stock go-git has no such
+> package, so after deleting the `replace` line build and test with `-tags ssqstock`
+> (`go build -tags ssqstock ./...`, or `GOFLAGS=-tags=ssqstock make ci`); that selects
+> `move_pack_negotiate_stock.go`, and the peer-bundle transport builds its pack directly, as before
+> ssq.12. Without the tag, rollback fails to compile. Plain builds need no tag while the fork is pinned.
+> `make test-ssqstock` (a `lint.yml` `gates` step) proves this on every PR: it drops the `replace` in a
+> temporary `-modfile` and runs `go build`, `go vet` and `go test -tags ssqstock` over `./session/git/` and
+> `./session/movegit/`.
 
 ## Steps
 
@@ -49,10 +59,10 @@ A fork tag misbehaves (build break, test failure, or a runtime regression traced
    go list -m github.com/go-git/go-git/v5
    ```
 
-4. Build and test:
+4. Build and test (add `-tags ssqstock` for any tag at or above `v5.19.3-ssq.12`, see the note above):
 
    ```bash
-   make ci
+   GOFLAGS=-tags=ssqstock make ci
    ```
 
 Import paths never change (they stay `github.com/go-git/go-git/v5`), so no source edits are needed.
@@ -60,7 +70,8 @@ Import paths never change (they stay `github.com/go-git/go-git/v5`), so no sourc
 ## Fork tags must stay rollbackable
 
 Every fork tag must pass the steps above. A tag that adds an exported symbol the app calls, without a
-build-tag fallback to stock go-git, fails the rollback and must not be adopted.
+build-tag fallback to stock go-git, fails the rollback and must not be adopted. The fallback tag is `ssqstock`
+(the default build uses the fork); `session/git/move_pack_negotiate_{fork,stock}.go` is the worked example.
 
 ## Verified
 

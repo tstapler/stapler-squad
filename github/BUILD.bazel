@@ -104,6 +104,7 @@ go_test(
         "review_round2_test.go",
         "telemetry_transport_test.go",
         "test_hermetic_test.go",
+        "url_parser_alias_test.go",
         "url_parser_alloc_test.go",
         "url_parser_pr_suffix_test.go",
         "url_parser_test.go",

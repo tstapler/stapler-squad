@@ -9,8 +9,9 @@ import { SAFETY_NET_SPECS, expandGlobs, select, type Selection } from "./select-
 import type { Timings } from "./shard-assign";
 
 export const AXE_SPEC = "accessibility.spec.ts";
-/** The Axe-relevant subset of ux-analysis.yml's pull_request paths. */
-export const AXE_PATHS = /^(web-app\/(src|build)\/|web-app\/bun\.lock$|server\/web\/|server\/middleware\/static\.go$|Makefile$)/;
+/** Every path ux-analysis.yml triggers on (its push paths), since Axe now runs only here on PRs. */
+export const AXE_PATHS =
+  /^(web-app\/(src|build|patches)\/|web-app\/(package\.json|bun\.lock|index\.html|bunfig\.toml)$|server\/web\/|server\/middleware\/(static|auth)\.go$|Makefile$)/;
 export const WORKERS = 3;
 /** Kept under run-ci-shard.sh's first-pass limit (2040 s), with room for serial specs the estimate divides by WORKERS. */
 export const MAX_ESTIMATED_S = 30 * 60;

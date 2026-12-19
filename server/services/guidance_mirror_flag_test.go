@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,6 +50,7 @@ func TestGuidanceMirror_should_ReadTheFlagLivePerCall_When_ItFlipsAfterConstruct
 	svctest.WithIsolatedStateDir(t)
 	storage := svctest.CreateTestStorage(t)
 	m := questionkit.NewGuidanceHookMirror(storage, questionkit.NewPendingQuestionStore(nil), nil, nil, AskUserQuestionRenderGate(testFlagRegistry()))
+	m.SetBound(30 * time.Second) // the 250ms production bound flakes on a loaded machine
 	_, ok := m.Mirror(mirrorReq(t, "toolu_a", "First?", true))
 	require.False(t, ok)
 

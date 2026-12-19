@@ -6,6 +6,8 @@ load("@rules_go//go:def.bzl", _go_test = "go_test")
 _SIZES = {
     "server/services": ("enormous", 4),
     "session": ("large", 2),
+    # Under --config=race on a 4-core runner it took 123-289s of the 300s default (PR runs 2026-12-15 to 16) and timed out once at 301s (run 49636945052).
+    "server": ("large", 2),
     # ~120 CPU-s of repo building: 30-123s on a quiet runner, over 300s when starved by a cold full-graph build (run 45484212458).
     "session/unfinished": ("large", None),
 }

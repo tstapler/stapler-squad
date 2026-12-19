@@ -130,6 +130,7 @@ func TestRequestOwnerAction_should_CheckLinkThenItemThenCreateAnItemScopedRow(t 
 	assert.Equal(t, domain.RequestScopeBacklogItem, in.Scope)
 	require.NotNil(t, in.ItemID)
 	assert.Equal(t, itemID, in.ItemID.String())
+	assert.Equal(t, "A", in.AskerSessionUUID)
 	assert.Equal(t, domain.QuestionTypeMultipleChoice, in.QuestionType)
 	assert.JSONEq(t, `["record waiver","provide evidence"]`, in.Options)
 	assert.Equal(t, f.CreateRes.ID, m["request_id"])

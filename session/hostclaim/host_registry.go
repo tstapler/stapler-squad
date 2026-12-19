@@ -79,6 +79,8 @@ type RegistryEntry struct {
 	PublicKey         ed25519.PublicKey `json:"public_key"`
 	AdvertisedAt      time.Time         `json:"advertised_at"`
 	LastSeenAt        time.Time         `json:"last_seen_at"`
+	// TLSPin is the SHA-256 of the peer's TLS leaf SPKI from its last verified pin signature.
+	TLSPin string `json:"tls_pin,omitempty"`
 }
 
 // AdvertisementRecord is the wire format a host broadcasts to advertise its
@@ -89,6 +91,10 @@ type AdvertisementRecord struct {
 	AdvertisedAt      time.Time         `json:"advertised_at"`
 	PublicKey         ed25519.PublicKey `json:"public_key"`
 	Signature         []byte            `json:"signature"`
+	// TLSPin and PinSignature are additive: a peer that predates them ignores both fields and
+	// verifies Signature, which still covers only the original fields.
+	TLSPin       string `json:"tls_pin,omitempty"`
+	PinSignature []byte `json:"pin_signature,omitempty"`
 }
 
 // signingPayload returns the canonical byte representation of the fields
@@ -155,7 +161,13 @@ type HostRegistry struct {
 	// instead of) the flock -- mirrors SuspendedProcessStore's mu.
 	mu      sync.Mutex
 	entries map[string]RegistryEntry // keyed by HostID.String()
+	// lastDiskReload throttles Lookup's reload-on-miss.
+	lastDiskReload time.Time
 }
+
+// registryReloadMinInterval bounds how often a Lookup miss re-reads the file: a miss is reachable
+// by unauthenticated requests naming unknown hosts.
+const registryReloadMinInterval = time.Second
 
 // NewHostRegistry creates a HostRegistry rooted at stateDir, using the real
 // wall clock and ttl for pruning. Existing persisted entries (if any) are
@@ -250,6 +262,12 @@ func (r *HostRegistry) Advertise(record AdvertisementRecord) (isNew bool, accept
 		PublicKey:         record.PublicKey,
 		AdvertisedAt:      record.AdvertisedAt,
 		LastSeenAt:        now,
+		TLSPin:            existing.TLSPin,
+	}
+	if record.TLSPin != "" && record.VerifyPin() {
+		entry := r.entries[key]
+		entry.TLSPin = record.TLSPin
+		r.entries[key] = entry
 	}
 	if err := r.persistLocked(); err != nil {
 		return false, false, err
@@ -334,10 +352,35 @@ func (r *HostRegistry) RunPruneLoop(ctx context.Context, ticks <-chan time.Time)
 }
 
 // Lookup returns the RegistryEntry for id, if known.
+//
+// A miss re-reads the file (at most once per registryReloadMinInterval) and adopts entries it has
+// not seen, because the operator CLI enrolls peers from another process. Only entries absent from
+// memory are adopted, so an in-memory pin is never replaced by what the file says.
 func (r *HostRegistry) Lookup(id HostID) (RegistryEntry, bool) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	entry, ok := r.entries[id.String()]
+	now := r.clock.Now()
+	reload := !ok && (r.lastDiskReload.IsZero() || now.Sub(r.lastDiskReload) >= registryReloadMinInterval)
+	if reload {
+		r.lastDiskReload = now
+	}
+	r.mu.Unlock()
+	if ok || !reload {
+		return entry, ok
+	}
+	// Read outside r.mu: waiting on another process's file lock must not stall every caller.
+	var file hostRegistryFile
+	if err := r.withReadLock(func() (err error) { file, err = r.readWithoutLocking(); return err }); err != nil {
+		return RegistryEntry{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range file.Entries {
+		if _, known := r.entries[e.HostID.String()]; !known {
+			r.entries[e.HostID.String()] = e
+		}
+	}
+	entry, ok = r.entries[id.String()]
 	return entry, ok
 }
 

@@ -238,12 +238,15 @@ func hostAlternation(extraHosts []string) string {
 	hosts := []string{regexp.QuoteMeta(defaultHost)}
 	seen := map[string]bool{defaultHost: true}
 	for _, h := range extraHosts {
-		h = domain.NormalizeHost(h)
-		if h == "" || seen[h] {
-			continue
+		// Match the spelling as given (an alias) and its canonical host.
+		raw := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(h)), "https://"), "http://"), "/")
+		for _, name := range []string{raw, domain.NormalizeHost(h)} {
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			hosts = append(hosts, regexp.QuoteMeta(name))
 		}
-		seen[h] = true
-		hosts = append(hosts, regexp.QuoteMeta(h))
 	}
 	return "(?i:" + strings.Join(hosts, "|") + ")"
 }

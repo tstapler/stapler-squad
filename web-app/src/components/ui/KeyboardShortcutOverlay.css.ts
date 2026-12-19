@@ -1,45 +1,11 @@
 import { style } from "@vanilla-extract/css";
-import { vars, zIndex } from "@/styles/theme.css";
-
-export const backdrop = style({
-  position: "fixed",
-  inset: 0,
-  background: vars.color.overlayBackground,
-  zIndex: zIndex.modal,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  padding: vars.space[4],
-  "@media": {
-    /* Mobile: no padding so dialog fills the screen */
-    "(max-width: 768px)": {
-      padding: 0,
-      alignItems: "stretch",
-    },
-  },
-});
+import { vars } from "@/styles/theme.css";
 
 export const dialog = style({
-  background: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
-  width: "100%",
-  maxWidth: "640px",
-  maxHeight: "80vh",
+  flex: 1,
+  minHeight: 0,
   display: "flex",
   flexDirection: "column",
-  overflow: "hidden",
-  boxShadow: vars.shadow.lg,
-  "@media": {
-    /* Mobile: full screen, scrollable, no border-radius clipping */
-    "(max-width: 768px)": {
-      maxWidth: "100%",
-      maxHeight: "100%",
-      height: "100%",
-      borderRadius: 0,
-      overflowY: "auto",
-    },
-  },
 });
 
 export const dialogHeader = style({
@@ -106,6 +72,7 @@ export const searchInput = style({
 export const scrollArea = style({
   overflowY: "auto",
   flex: 1,
+  minHeight: 0,
   padding: `${vars.space[2]} 0`,
 });
 

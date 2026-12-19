@@ -1,8 +1,8 @@
 "use client";
 // +feature: import-preview-dialog
 
-import { useEffect, useRef, useState, RefObject } from "react";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { useEffect, useState, type RefObject } from "react";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { useImportSessionService } from "@/lib/hooks/useImportSessionService";
 import {
   CorrelationKind,
@@ -35,8 +35,6 @@ export function ImportPreviewDialog({
   onCancel,
   triggerRef,
 }: ImportPreviewDialogProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(modalRef, true, triggerRef);
   const { previewImport } = useImportSessionService();
 
   const [preview, setPreview] = useState<PreviewImportExternalSessionResponse | null>(
@@ -124,20 +122,14 @@ export function ImportPreviewDialog({
   };
 
   return (
-    <div className={styles.overlay} onClick={onCancel}>
-      <div
-        className={styles.modal}
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="import-preview-title"
-        ref={modalRef}
-        data-testid="import-preview-dialog"
-      >
+    <ModalFrame
+      onClose={onCancel}
+      dismissible={!isSubmitting}
+      focus={{ restore: triggerRef }}
+      testIds={{ panel: "import-preview-dialog" }}
+    >
         <div className={styles.header}>
-          <h2 className={styles.title} id="import-preview-title">
-            Import External Session
-          </h2>
+          <ModalHeading className={styles.title}>Import External Session</ModalHeading>
           <p className={styles.subtitle}>
             Review the discovered session before importing
           </p>
@@ -246,7 +238,7 @@ export function ImportPreviewDialog({
             className={styles.cancelButton}
             disabled={isSubmitting}
             type="button"
-          >
+          >{/* analytics-exempt */}
             Cancel
           </button>
           <button
@@ -255,11 +247,10 @@ export function ImportPreviewDialog({
             disabled={!canConfirm || isSubmitting}
             type="button"
             data-testid="import-preview-confirm-button"
-          >
+          >{/* analytics-exempt */}
             {isSubmitting ? "Importing..." : "Import Session"}
           </button>
         </div>
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

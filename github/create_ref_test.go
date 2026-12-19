@@ -77,3 +77,14 @@ func TestCreateBranchFromDefault_should_ClassifyRefusal_When_GitHubRejects(t *te
 		})
 	}
 }
+
+// A token that cannot read a private repository gets 404 on the first read.
+func TestCreateBranchFromDefault_should_ReportDenied_When_RepositoryCannotBeRead(t *testing.T) {
+	startGitHubCom(t, http.NotFoundHandler())
+
+	_, err := CreateBranchFromDefault(t.Context(), branchRepoRef(t), "jules/item")
+
+	if !errors.Is(err, ErrRefWriteDenied) {
+		t.Fatalf("err=%v", err)
+	}
+}

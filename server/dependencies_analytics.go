@@ -120,6 +120,7 @@ func buildGitHubUserService(svc *ServiceDeps, cfg *config.Config, unfinishedScan
 	userPRCache.SetAnnotationSource(func() ([]githubpkg.PRAnnotationSession, []githubpkg.PRAnnotationWorktree) {
 		return buildPRAnnotations(svc.PRStatusPoller, unfinishedScanner)
 	})
+	domain.SetHostAliases(cfg.GitHubHostAliases)
 	githubUserSvc := githubrpc.NewGitHubUserService(userPRCache, cfg.GetGitHubEnterpriseHosts())
 	githubUserSvc.SetPRNudger(sessionService)
 	if storage != nil {

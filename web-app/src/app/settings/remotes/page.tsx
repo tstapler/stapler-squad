@@ -6,13 +6,13 @@
 // page is exempt from analytics/require-page-analytics's literal-call check
 // -- same pattern as pipeline-modes/page.tsx.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ConnectError } from "@connectrpc/connect";
 import { useRemotesService, type RemoteConfigInfo } from "@/lib/hooks/useRemotesService";
 import { PageViewTracker } from "@/components/analytics/PageViewTracker";
 import { AddRemoteForm } from "@/components/settings/AddRemoteForm";
 import { HostKeyTrustDialog } from "@/components/settings/HostKeyTrustDialog";
-import type { RowStatus } from "@/components/settings/remoteRowStatus";
+import { failureMessage, omitKey, type RowStatus } from "@/components/settings/remoteRowStatus";
 import { RemoteRow, isCommandRemote } from "./RemoteRow";
 import { canUseCommandRemotes, useCommandRemoteGate } from "@/lib/hooks/useCommandRemoteGate";
 import * as styles from "./RemotesPage.css";
@@ -40,6 +40,8 @@ export default function RemotesPage() {
   const [testStatus, setTestStatus] = useState<Record<string, string>>({});
   // Command-bearing rows keep a structured status (the server does not report one on list).
   const [rowStatus, setRowStatus] = useState<Record<string, RowStatus>>({});
+  // Names deleted while a test was in flight: that test's late result must not repopulate their status.
+  const deletedNames = useRef(new Set<string>());
   const [editing, setEditing] = useState<RemoteConfigInfo | null>(null);
   const [trusting, setTrusting] = useState<{ name: string; target: string; fingerprint: string } | null>(null);
   const [trustBusy, setTrustBusy] = useState(false);
@@ -68,6 +70,7 @@ export default function RemotesPage() {
   const canTrust = canUseCommandRemotes(gate);
 
   const handleSaved = useCallback((remote: RemoteConfigInfo, status?: RowStatus) => {
+    deletedNames.current.delete(remote.name);
     if (status) setRowStatus((prev) => ({ ...prev, [remote.name]: status }));
     setEditing(null);
     setRemotes((prev) => {
@@ -87,14 +90,13 @@ export default function RemotesPage() {
       try {
         const result = await testRemoteConnectionSaved(name);
         if (remotes.some((r) => r.name === name && isCommandRemote(r))) {
-          const failed = result.report?.steps.find((step) => step.outcome === "fail");
           setRowStatus((prev) => ({
             ...prev,
             [name]: result.success
               ? { state: "connected" }
               : result.hostKeyUnknown
                 ? { state: "needs-trust", fingerprint: result.fingerprint }
-                : { state: "failed", message: result.errorMessage || (failed ? `${failed.id}: ${failed.cause}` : "Connection failed.") },
+                : { state: "failed", message: failureMessage(result) },
           }));
         } else if (result.success) {
           setTestStatus((prev) => ({ ...prev, [name]: "Connected" }));
@@ -113,6 +115,10 @@ export default function RemotesPage() {
           setTestStatus((prev) => ({ ...prev, [name]: errorMessage(err) }));
         }
       } finally {
+        if (deletedNames.current.has(name)) {
+          setRowStatus((prev) => omitKey(prev, name));
+          setTestStatus((prev) => omitKey(prev, name));
+        }
         setTestingName(null);
       }
     },
@@ -141,7 +147,11 @@ export default function RemotesPage() {
       setDeleting(true);
       try {
         await deleteRemote(name);
+        deletedNames.current.add(name);
         setRemotes((prev) => prev.filter((r) => r.name !== name));
+        // A same-named remote added later must not inherit the deleted one's status.
+        setRowStatus((prev) => omitKey(prev, name));
+        setTestStatus((prev) => omitKey(prev, name));
         setConfirmDeleteName(null);
       } catch (err) {
         setLoadError(errorMessage(err));

@@ -1483,3 +1483,39 @@ func TestHandleRetryPendingTick_should_DropScheduledRetry_When_InstanceArchived(
 		}
 	})
 }
+
+// Sets the package-level move guard, but matches only its own UUID so parallel tests are unaffected.
+func TestDriverRetryPaths_should_LeaveASessionAlone_When_AMoveHoldsIt(t *testing.T) {
+	const heldUUID = "driver-move-held-uuid"
+	SetMoveGuard(func(uuid string) bool { return uuid == heldUUID })
+	t.Cleanup(func() { SetMoveGuard(nil) })
+	policy := retrypolicy.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"tmux_exited"}}
+
+	t.Run("failure_is_not_retried_or_failed", func(t *testing.T) {
+		mock := &mockTmuxManager{}
+		inst := instance.NewWithData(fields.Data{Title: "move-held-failure", UUID: heldUUID, Status: domain.Stopped})
+		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
+
+		shouldContinue, shouldReturn := handleDriverFailure(inst, "/tmp", policy, "tmux_exited", make(chan struct{}))
+
+		if !shouldContinue || shouldReturn {
+			t.Errorf("got (%v, %v), want (true, false): wait for the move to settle", shouldContinue, shouldReturn)
+		}
+		if mock.startCalls != 0 || inst.IsRetryPending() || inst.Snapshot().Status != domain.Stopped {
+			t.Errorf("a move-held session was touched: starts=%d retryPending=%v status=%v", mock.startCalls, inst.IsRetryPending(), inst.Snapshot().Status)
+		}
+	})
+
+	t.Run("pending_retry_is_not_fired", func(t *testing.T) {
+		mock := &mockTmuxManager{}
+		inst := instance.NewWithData(fields.Data{Title: "move-held-retry", UUID: heldUUID, Status: domain.Stopped})
+		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
+		inst.SetRetryProgress(func(st *domain.RetryState) { st.NextRetryAt = time.Now().Add(-time.Second) })
+
+		shouldContinue, shouldReturn := handleRetryPendingTick(inst, "/tmp", policy, make(chan struct{}))
+
+		if !shouldContinue || shouldReturn || mock.startCalls != 0 {
+			t.Errorf("got (%v, %v) starts=%d, want (true, false) and no start", shouldContinue, shouldReturn, mock.startCalls)
+		}
+	})
+}
