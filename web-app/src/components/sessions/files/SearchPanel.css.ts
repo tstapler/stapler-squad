@@ -123,7 +123,7 @@ export const chip = style({
     "(pointer: coarse)": {
       position: "fixed",
       right: "12px",
-      bottom: "calc(64px + env(safe-area-inset-bottom, 0px))",
+      bottom: "calc(64px + var(--safe-area-bottom, 0px))",
       // eslint-disable-next-line no-restricted-syntax -- pre-existing sticky offset, no matching theme slot
       zIndex: 35,
       border: `1px solid ${vars.color.borderMuted}`,
