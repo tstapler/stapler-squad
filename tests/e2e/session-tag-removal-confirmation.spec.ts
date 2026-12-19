@@ -209,3 +209,4 @@ test.describe("session-tag-removal-confirmation", () => {
     await expect(tagEditor.getDialog().getByText("Bugfix", { exact: true })).toHaveCount(0);
   });
 });
+
