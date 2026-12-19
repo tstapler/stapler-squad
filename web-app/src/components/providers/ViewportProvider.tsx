@@ -77,8 +77,10 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         // Small threshold avoids false positives from browser chrome/rounding jitter.
         setViewport(prev => (prev.isVirtualKeyboardOpen === kb > 100 ? prev : { ...prev, isVirtualKeyboardOpen: kb > 100 }));
         // One shipped line per keyboard transition: the keyboard's height and any horizontal overflow it causes.
-        if ((kb > 100) !== lastKeyboardOpen) {
-          lastKeyboardOpen = kb > 100;
+        // Hysteresis (open >100, closed <60) and the zoom exclusion keep a flapping edge from spending the client-log budget.
+        const logOpen = zoomed ? lastKeyboardOpen : kb > 100 || (lastKeyboardOpen && kb >= 60);
+        if (logOpen !== lastKeyboardOpen) {
+          lastKeyboardOpen = logOpen;
           console.warn(`[viewport] keyboard=${lastKeyboardOpen ? 'open' : 'closed'} kb=${Math.round(kb)} ${describeDevice()}`);
         }
       });
