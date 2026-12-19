@@ -2,7 +2,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
+import { ModalBlurb, ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { createClient } from "@connectrpc/connect";
 import { getConnectTransport } from "@/lib/api/transport";
 import { SessionService } from "@/gen/session/v1/session_pb";
@@ -170,35 +170,16 @@ export function OnboardingModal({ isOpen, onClose }: OnboardingModalProps) {
     }, 100);
   };
 
-  // Reset step when modal opens
-  const handleOpenChange = (open: boolean) => {
-    if (open) {
-      setStep(1);
-      setDontShowAgain(true);
-      // Re-seed toggle defaults from fresh status on a new onboarding run.
-      seededRef.current = false;
-      setHookMessage(null);
-    }
-    if (!open) {
-      onClose();
-    }
-  };
-
   return (
-    <Dialog.Root open={isOpen} onOpenChange={handleOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className={styles.overlay} />
-        <Dialog.Content
-          className={styles.content}
-          aria-describedby="onboarding-step-description"
-        >
-          <Dialog.Title className={styles.headline}>
+    <ModalFrame open={isOpen} onClose={onClose} described testIds={{ panel: "onboarding-modal", overlay: "onboarding-overlay" }}>
+      <div className={styles.tourBody}>
+          <ModalHeading className={styles.headline}>
             {step === 1 && "One place for all your AI coding sessions"}
             {step === 2 && "Each session is isolated"}
             {step === 3 && "Create or navigate in one keystroke"}
             {step === 4 && "Key shortcuts"}
             {step === 5 && "Enable Claude Code hooks"}
-          </Dialog.Title>
+          </ModalHeading>
 
           <StepIndicator current={step} total={5} />
 
@@ -210,7 +191,8 @@ export function OnboardingModal({ isOpen, onClose }: OnboardingModalProps) {
             Skip
           </button>
 
-          <div id="onboarding-step-description">
+          <ModalBlurb asChild>
+          <div>
             {step === 1 && (
               <>
                 <p className={styles.body}>
@@ -297,6 +279,7 @@ export function OnboardingModal({ isOpen, onClose }: OnboardingModalProps) {
               </>
             )}
           </div>
+          </ModalBlurb>
 
           <div className={styles.footer}>
             <div>
@@ -350,8 +333,7 @@ export function OnboardingModal({ isOpen, onClose }: OnboardingModalProps) {
               )}
             </div>
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      </div>
+    </ModalFrame>
   );
 }

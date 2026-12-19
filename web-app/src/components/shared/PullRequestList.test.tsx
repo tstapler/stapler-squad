@@ -173,12 +173,33 @@ describe("PullRequestList load states", () => {
 
   it("styles_should_wrapLongTextAndKeepTouchTargetsAtFortyFourPixels_ForPhones", () => {
     const css = fs.readFileSync(path.resolve(__dirname, "PullRequestList.css.ts"), "utf-8");
-    const dialogs = fs.readFileSync(path.resolve(__dirname, "PullRequestDialogs.css.ts"), "utf-8");
     expect(css).toContain('overflowWrap: "anywhere"');
     expect(css).toContain("minHeight: MIN_TOUCH_TARGET");
     expect(css).toContain("--bottom-nav-height");
-    expect(dialogs).toContain("alignItems: \"flex-end\"");
     expect(css).not.toMatch(/overflowX: "(scroll|auto)"/);
+  });
+
+  it("dialog_should_beABottomSheetAtPhoneWidthAndCenteredOtherwise", async () => {
+    const user = userEvent.setup();
+    const original = window.matchMedia;
+    try {
+      for (const [phone, expected, other] of [[true, "sheet", "dialog"], [false, "dialog", "sheet"]] as const) {
+        window.matchMedia = ((query: string) => ({
+          matches: phone && query.includes("max-width: 480px"),
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        })) as unknown as typeof window.matchMedia;
+        const { unmount } = render(<PullRequestList pullRequests={[makePr({ number: 12, isActive: true })]} actions={fakeActions()} nowMs={NOW} />);
+        await user.click(screen.getByTestId("pr-merge-12"));
+        const className = screen.getByRole("dialog").className;
+        expect(className).toMatch(new RegExp(`frameVariant\\.${expected}`));
+        expect(className).not.toMatch(new RegExp(`frameVariant\\.${other}`));
+        unmount();
+      }
+    } finally {
+      window.matchMedia = original;
+    }
   });
 
   it("skeleton_should_stopAnimatingUnderReducedMotion", () => {

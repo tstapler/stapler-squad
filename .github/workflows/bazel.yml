@@ -95,6 +95,7 @@ jobs:
         if: steps.scope.outputs.code == 'true'
         env:
           BAZEL_CACHE_NO_LINK: ${{ vars.BAZEL_CACHE_NO_LINK }}
+          BAZEL_SANDBOX_TUNING: ${{ vars.BAZEL_SANDBOX_TUNING }}
         run: |
           # The proxy restores its packs before the listener binds, and the start action waits only about 10 s.
           if [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ]; then
@@ -106,6 +107,8 @@ jobs:
             flags="--remote_cache=http://127.0.0.1:9090/cache --config=$cfg --remote_upload_local_results=$upload --experimental_remote_cache_eviction_retries=5"
             # Experiment (repo var): test binaries are most of the bytes for ~2 s each. PRs relink on a miss.
             if [ "$BAZEL_CACHE_NO_LINK" = true ]; then flags="$flags --modify_execution_info=GoLink=+no-remote-cache"; fi
+            # Experiment (repo var): keep stashed sandbox contents in memory (reuse_sandbox_directories is already on by default). Costs RAM; /dev/shm sandbox_base rejected (175 MB link outputs cross filesystems).
+            if [ "$BAZEL_SANDBOX_TUNING" = true ]; then flags="$flags --experimental_inmemory_sandbox_stashes"; fi
             echo "REMOTE_CACHE_FLAGS=$flags" >> "$GITHUB_ENV"
           else
             echo "::warning::remote cache proxy is not healthy; building without it"

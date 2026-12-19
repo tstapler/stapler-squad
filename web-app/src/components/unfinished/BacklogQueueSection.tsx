@@ -1,12 +1,11 @@
 // +feature: unfinished-backlog-queue
 "use client";
 
-import { useState, useCallback, useEffect, useId, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { Link } from "@/lib/nav";
 import { useBacklogService, type BacklogItem, type GitHubIssue } from "@/lib/hooks/useBacklogService";
 import { GitHubIssuePicker } from "@/components/backlog/GitHubIssuePicker";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import * as styles from "./BacklogQueueSection.css";
 
 const QUEUED_STATUSES = ["idea", "refining", "ready"] as const;
@@ -54,12 +53,6 @@ export function BacklogQueueSection() {
   const [error, setError] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(true);
   const [showImport, setShowImport] = useState(false);
-  const headingId = useId();
-  const importDialogRef = useRef<HTMLDivElement>(null);
-  // No Escape-to-close: pre-existing behavior, unchanged by this fix (which
-  // scopes to wiring the Tab trap, not adding new dismiss affordances) — use
-  // the dialog's own Cancel button to close it.
-  useFocusTrap(importDialogRef, showImport);
 
   // ponytail: request-id guard, not AbortController — listBacklogItems has no signal param
   const loadRequestIdRef = useRef(0);
@@ -132,7 +125,7 @@ export function BacklogQueueSection() {
         onKeyDown={handleKeyDown}
         aria-expanded={isOpen}
         aria-controls="backlog-queue-list"
-      >
+      >{/* analytics-exempt */}
         <span
           className={`${styles.chevron} ${isOpen ? styles.chevronExpanded : ""}`}
           aria-hidden="true"
@@ -150,7 +143,7 @@ export function BacklogQueueSection() {
           }}
           onKeyDown={(e) => e.stopPropagation()}
           data-testid="import-github-issue-button"
-        >
+        >{/* analytics-exempt */}
           + Import GitHub Issue
         </button>
       </div>
@@ -175,19 +168,20 @@ export function BacklogQueueSection() {
         </div>
       )}
 
-      {showImport &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div className={styles.overlay} data-testid="backlog-queue-import-modal">
-            <div ref={importDialogRef} role="dialog" aria-modal="true" aria-labelledby={headingId} className={styles.dialog}>
-              <h2 id={headingId} className={styles.dialogHeading}>
-                Import GitHub Issue
-              </h2>
-              <GitHubIssuePicker onSelect={handlePickerSelect} onCancel={() => setShowImport(false)} />
-            </div>
-          </div>,
-          document.body
-        )}
+      {showImport && (
+        <ModalFrame
+          onClose={() => setShowImport(false)}
+          size="sm"
+          // Pre-existing rule (tested): only the dialog's own Cancel closes it.
+          dismissible={false}
+          testIds={{ panel: "backlog-queue-import-modal" }}
+        >
+          <div className={styles.dialog}>
+            <ModalHeading className={styles.dialogHeading}>Import GitHub Issue</ModalHeading>
+            <GitHubIssuePicker onSelect={handlePickerSelect} onCancel={() => setShowImport(false)} />
+          </div>
+        </ModalFrame>
+      )}
     </section>
   );
 }

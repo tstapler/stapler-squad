@@ -44,6 +44,14 @@ export const content = style({
   animation: `${scaleIn} ${vars.transition.base} forwards`,
 });
 
+/** Inner scrolling body for a tour inside a `ModalFrame` (which owns the surface, unlike `content` above). */
+export const tourBody = style({
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
+  padding: vars.space["6"],
+});
+
 export const stepIndicatorRow = style({
   display: "flex",
   alignItems: "center",

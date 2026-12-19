@@ -1,40 +1,5 @@
-import { style, keyframes } from "@vanilla-extract/css";
+import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
-import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
-
-const fadeIn = keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
-});
-
-const slideIn = keyframes({
-  from: { transform: "translateY(-10px)", opacity: 0 },
-  to: { transform: "translateY(0)", opacity: 1 },
-});
-
-export const modalOverlay = style({
-  ...viewportOverlay,
-  background: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  // eslint-disable-next-line no-restricted-syntax -- pre-existing slot, not yet in theme-contract zIndex
-  zIndex: 1000,
-  animation: `${fadeIn} 0.15s ease-out`,
-});
-
-export const modal = style({
-  background: vars.color.background,
-  borderRadius: "12px",
-  boxShadow: "0 20px 40px rgba(0, 0, 0, 0.3)",
-  maxWidth: "600px",
-  width: "90%",
-  maxHeight: visibleVh(80),
-  overflow: "hidden",
-  display: "flex",
-  flexDirection: "column",
-  animation: `${slideIn} 0.15s ease-out`,
-});
 
 export const header = style({
   display: "flex",

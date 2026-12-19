@@ -1,6 +1,5 @@
 import { style } from "@vanilla-extract/css";
-import { vars, zIndex } from "@/styles/theme.css";
-import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
+import { vars } from "@/styles/theme.css";
 
 export {
   section,
@@ -93,25 +92,11 @@ export const errorBox = style({
 
 // --- Import modal ---
 
-export const overlay = style({
-  ...viewportOverlay,
-  backgroundColor: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: zIndex.modal,
-});
-
 export const dialog = style({
-  backgroundColor: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
-  boxShadow: vars.shadow.lg,
-  padding: vars.space["6"],
-  maxWidth: "480px",
-  width: "calc(100% - 2rem)",
-  maxHeight: visibleVh(80),
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
+  padding: vars.space["6"],
   display: "flex",
   flexDirection: "column",
   gap: vars.space["3"],
