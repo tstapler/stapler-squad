@@ -104,7 +104,11 @@ export function ModalFrame({
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             const restore = focus?.restore?.current;
-            const target = restore instanceof HTMLElement && restore.isConnected ? restore : opener.current;
+            if (restore instanceof HTMLElement && restore.isConnected) return restore.focus();
+            // A pick handler may already have moved focus elsewhere (e.g. into a terminal); do not pull it back.
+            const active = document.activeElement;
+            if (active && active !== document.body && active !== opener.current) return;
+            const target = opener.current;
             if (target instanceof HTMLElement && target.isConnected) target.focus();
           }}
         >
