@@ -1,6 +1,7 @@
 'use client';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { mobileDebug } from '@/lib/terminal/mobileDebug';
+import { describeDevice } from '@/lib/telemetry/clientLogShipper';
 
 interface ViewportContextValue {
   isMobile: boolean;    // < 600px
@@ -47,6 +48,7 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     const onScroll = logViewport('scroll');
 
     let frame = 0;
+    let lastKeyboardOpen = false;
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -77,6 +79,13 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         }
         // Small threshold avoids false positives from browser chrome/rounding jitter.
         setViewport(prev => (prev.isVirtualKeyboardOpen === kb > 100 ? prev : { ...prev, isVirtualKeyboardOpen: kb > 100 }));
+        // One shipped line per keyboard transition: the keyboard's height and any horizontal overflow it causes.
+        // Hysteresis (open >100, closed <60) and the zoom exclusion keep a flapping edge from spending the client-log budget.
+        const logOpen = zoomed ? lastKeyboardOpen : kb > 100 || (lastKeyboardOpen && kb >= 60);
+        if (logOpen !== lastKeyboardOpen) {
+          lastKeyboardOpen = logOpen;
+          console.warn(`[viewport] keyboard=${lastKeyboardOpen ? 'open' : 'closed'} kb=${Math.round(kb)} ${describeDevice()}`);
+        }
       });
     };
 
