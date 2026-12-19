@@ -4,6 +4,7 @@
 import { useRef, useState } from "react";
 import { PASSKEY_UNSUPPORTED, PasskeyHttpError, passkeyCapable, registerPasskey } from "@/lib/auth/passkey";
 import * as s from "./account.css";
+import { ModalHeading } from "@/components/ui/ModalFrame";
 import { ModalDialog } from "./ModalDialog";
 
 export interface RegistrationFailure {
@@ -85,10 +86,10 @@ export function AddProxyPasskey({ host, onAdded }: AddProxyPasskeyProps) {
       </button>
       <p role="status" className={s.emptyState}>{added ? `Passkey added for ${host}.` : ""}</p>
       {open && (
-        <ModalDialog titleId="add-proxy-passkey-title" onClose={close} canClose={!working}>
-          <h2 id="add-proxy-passkey-title" className={s.modalTitle}>
+        <ModalDialog onClose={close} canClose={!working}>
+          <ModalHeading className={s.modalTitle}>
             Add a passkey for {host}
-          </h2>
+          </ModalHeading>
           <p className={s.stepDesc}>
             This passkey works only at {host}. It lasts as long as you keep it, and you can remove it from this page.
           </p>
