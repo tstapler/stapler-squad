@@ -35,7 +35,7 @@ jest.mock("./SessionCard", () => ({
           data-testid={`select-toggle-${session.id}`}
           aria-pressed={isSelected}
           onClick={() => onToggleSelect?.()}
-        >
+        >{/* analytics-exempt */}
           {isSelected ? "Selected" : "Select"}
         </button>
       )}
@@ -405,7 +405,7 @@ describe("SessionBoard — onDragEnd wiring", () => {
       void captured.onDragEnd?.(dragEvent("__default__:run-1", "__default__:complete"));
     });
 
-    const dialog = await screen.findByTestId("board-complete-confirm-overlay");
+    const dialog = await screen.findByTestId("board-complete-confirm-dialog");
     expect(within(dialog).getByText(/Stop/)).toBeInTheDocument();
     expect(updateSessionMock).not.toHaveBeenCalled();
 

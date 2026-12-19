@@ -1,12 +1,9 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
-import { zIndex } from "@/styles/theme-contract.css";
-import { viewportOverlay } from "@/styles/viewportOverlay";
 
 // ── Animated modal chrome ───────────────────────────────────────────────────
-// Header/title/subtitle used inside the session dialogs' ModalFrame panels
-// (ConfirmKillDialog, ResumeSessionModal). Hardcodes pixel values to match
-// those components' existing (non-token-based) sizing.
+// Header/title/subtitle used inside the ModalFrame session dialogs (ConfirmKillDialog,
+// ResumeSessionModal).
 
 export const animatedHeader = style({
   padding: "24px 24px 16px 24px",
@@ -28,30 +25,17 @@ export const animatedSubtitleBase = style({
 });
 
 // ── Static confirm-dialog surface ───────────────────────────────────────────
-// Token-based (non-animated) overlay/dialog/heading/body shared by the
-// settings confirm dialogs (BackwardSyncConfirmDialog, PiDisableWarningDialog).
+// Token-based content/heading/body shared by the ModalFrame confirm dialogs.
 
-export const confirmOverlay = style({
-  ...viewportOverlay,
-  backgroundColor: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: zIndex.modal,
-  padding: vars.space["4"],
-});
-
-export const confirmDialog = style({
-  backgroundColor: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
-  boxShadow: vars.shadow.lg,
+/** Inner content of a `ModalFrame` confirm dialog; the frame owns the surface, this owns padding and scrolling. */
+export const confirmContent = style({
   padding: vars.space["6"],
-  maxWidth: "480px",
-  width: "calc(100% - 2rem)",
   display: "flex",
   flexDirection: "column",
   gap: vars.space["4"],
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
 });
 
 export const confirmHeading = style({

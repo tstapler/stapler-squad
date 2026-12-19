@@ -1,6 +1,6 @@
 import { style, keyframes, globalStyle } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
-import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 const queueFadeIn = keyframes({
   from: { opacity: 0, transform: "translateY(4px)" },
@@ -596,13 +596,9 @@ export const modalContent = style({
 });
 
 export const ruleModalContent = style({
-  background: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
   padding: "1.5rem",
-  maxWidth: "600px",
-  width: "90%",
-  maxHeight: visibleVh(90),
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
   display: "flex",
   flexDirection: "column",

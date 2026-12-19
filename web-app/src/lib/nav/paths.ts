@@ -101,6 +101,7 @@ export const ROUTE_PATHS = [
   "/test/escape-codes",
   "/test/layout-overlap",
   "/test/modal-frame",
+  "/test/modal-cluster-a",
   "/test/terminal-stress",
   "/triggers",
   "/unfinished",

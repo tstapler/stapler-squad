@@ -405,7 +405,7 @@ describe("ReviewQueuePanel dense strip", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
-  it("opens the existing filter controls in a sheet, keeps their testids, and Done returns focus to the Filter button", () => {
+  it("opens the existing filter controls in a sheet, keeps their testids, and Done returns focus to the Filter button", async () => {
     render(<ReviewQueuePanel density="dense" />);
     const filter = screen.getByTestId("queue-strip-filter");
     filter.focus();
@@ -415,6 +415,7 @@ describe("ReviewQueuePanel dense strip", () => {
     fireEvent.change(within(sheet).getByTestId("review-queue-search"), { target: { value: "idle" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
     expect(screen.queryByTestId("queue-filter-sheet")).toBeNull();
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect(filter).toHaveFocus();
   });
 

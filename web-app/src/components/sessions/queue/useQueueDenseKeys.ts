@@ -17,7 +17,7 @@ interface Options {
 const isTypingTarget = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest(".xterm, [data-context='terminal'], [contenteditable]:not([contenteditable=false])"));
 
-const QUEUE_OWNED = "[data-queue-owned]"; // the detail modal and the help dialog themselves; dialogs nested in them still block
+const QUEUE_OWNED = "[data-queue-owned]"; // the detail modal, or the content of the help dialog; dialogs nested in them still block
 const NON_BLOCKING = '[data-testid="notification-tray"]'; // CommandBar's rule: the tray is non-modal and never blocks keys
 
 const isVisible = (el: HTMLElement) =>
@@ -29,7 +29,7 @@ function foreignOverlayOpen(target: EventTarget | null): boolean {
   if (target instanceof HTMLElement && target.closest("[role=menu], [role=listbox], [role=menuitem]")) return true;
   if (document.querySelector('[aria-haspopup]:not([aria-haspopup="false"])[aria-expanded="true"]')) return true;
   const overlays = document.querySelectorAll<HTMLElement>("[role=dialog], [role=alertdialog], [role=menu]");
-  return Array.from(overlays).some((d) => !d.matches(QUEUE_OWNED) && !d.matches(NON_BLOCKING) && isVisible(d));
+  return Array.from(overlays).some((d) => !d.matches(QUEUE_OWNED) && !d.querySelector(`:scope > ${QUEUE_OWNED}`) && !d.matches(NON_BLOCKING) && isVisible(d));
 }
 
 /**

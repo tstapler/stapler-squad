@@ -1,8 +1,6 @@
 "use client";
 
-import { viewportOverlay } from "@/styles/viewportOverlay";
-import { createPortal } from "react-dom";
-import { zIndex } from "@/styles/theme.css";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 
 interface PathConfirmDialogProps {
   path: string;
@@ -11,47 +9,18 @@ interface PathConfirmDialogProps {
 }
 
 // Directory mode with a non-existent path: confirm before creating it and running
-// `git init`. Portaled to document.body, so it competes with the Omnibar overlay
-// (zIndex.modal) at page level and must sit above it to be clickable.
+// `git init`. ModalFrame portals to document.body above the Omnibar overlay.
 export function PathConfirmDialog({
   path,
   onCancel,
   onConfirm,
 }: PathConfirmDialogProps) {
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="path-confirm-title"
-      data-testid="path-confirm-dialog"
-      style={{
-        ...viewportOverlay,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "rgba(0,0,0,0.5)",
-        zIndex: zIndex.dialog,
-        borderRadius: "inherit",
-      }}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <div
-        style={{
-          background: "var(--card-background)",
-          border: "1px solid var(--border-color)",
-          borderRadius: "8px",
-          padding: "24px",
-          maxWidth: "420px",
-          width: "100%",
-          margin: "16px",
-        }}
-      >
-        <div
-          id="path-confirm-title"
-          style={{ fontWeight: 600, fontSize: "1rem", marginBottom: "8px" }}
-        >
+  return (
+    <ModalFrame onClose={onCancel} size="sm" testIds={{ panel: "path-confirm-dialog" }}>
+      <div style={{ padding: "24px", overflowY: "auto", flex: 1, minHeight: 0 }}>
+        <ModalHeading style={{ fontWeight: 600, fontSize: "1rem", margin: "0 0 8px" }}>
           Create directory?
-        </div>
+        </ModalHeading>
         <div
           style={{
             fontSize: "0.875rem",
@@ -68,6 +37,7 @@ export function PathConfirmDialog({
         <div
           style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}
         >
+          {// analytics-exempt
           <button
             type="button"
             style={{
@@ -81,9 +51,9 @@ export function PathConfirmDialog({
             }}
             onClick={onCancel}
           >
-            {/* analytics-exempt */}
             Cancel
-          </button>
+          </button>}
+          {// analytics-exempt
           <button
             type="button"
             style={{
@@ -97,12 +67,10 @@ export function PathConfirmDialog({
             }}
             onClick={onConfirm}
           >
-            {/* analytics-exempt */}
             Create &amp; Open
-          </button>
+          </button>}
         </div>
       </div>
-    </div>,
-    document.body,
+    </ModalFrame>
   );
 }

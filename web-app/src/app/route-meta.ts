@@ -68,6 +68,7 @@ export const ROUTE_META: Record<RoutePath, RouteMetaEntry> = {
   "/test/escape-codes": { title: ROOT_TITLE },
   "/test/layout-overlap": { title: ROOT_TITLE },
   "/test/modal-frame": { title: ROOT_TITLE },
+  "/test/modal-cluster-a": { title: ROOT_TITLE },
   "/test/terminal-stress": { title: ROOT_TITLE },
   "/triggers": { title: "Triggers - Stapler Squad" },
   "/unfinished": { title: "Up Next - Stapler Squad" },

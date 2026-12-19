@@ -55,6 +55,7 @@ export const routeTable = {
   "/test/escape-codes": { load: () => import("./test/escape-codes/page") },
   "/test/layout-overlap": { load: () => import("./test/layout-overlap/page") },
   "/test/modal-frame": { load: () => import("./test/modal-frame/page") },
+  "/test/modal-cluster-a": { load: () => import("./test/modal-cluster-a/page") },
   "/test/terminal-stress": { load: () => import("./test/terminal-stress/page") },
   "/triggers": { load: () => import("./triggers/page") },
   "/unfinished": { load: () => import("./unfinished/page") },
