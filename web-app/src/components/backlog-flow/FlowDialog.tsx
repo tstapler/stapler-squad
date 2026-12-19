@@ -1,9 +1,9 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
+import { useMemo, useRef, type ReactNode } from "react";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { content, footer, overlay, title } from "@/components/ui/Modal.css";
+import { footer, title } from "@/components/ui/Modal.css";
 import * as pageStyles from "@/app/backlog/flow/flow.css";
 import * as styles from "./flow.css";
 
@@ -25,39 +25,29 @@ interface FlowDialogProps {
  */
 export function FlowDialog({ title: heading, testId, onClose, returnFocusTo, busy = false, children }: FlowDialogProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const restoreRef = useMemo(() => ({ current: returnFocusTo }), [returnFocusTo]);
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className={overlay} />
-        <Dialog.Content
-          className={`${content} ${styles.dialogContent}`}
-          data-testid={testId}
-          aria-busy={busy || undefined}
-          aria-describedby={undefined}
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            headingRef.current?.focus();
-          }}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            returnFocusTo?.focus();
-          }}
-        >
-          <Dialog.Title ref={headingRef} tabIndex={-1} className={`${title} ${styles.dialogTitle}`}>
-            {heading}
-          </Dialog.Title>
-          <button type="button" className={styles.dialogClose} aria-label="Close dialog" onClick={onClose}>{/* analytics-exempt */}
-            ×
+    <ModalFrame
+      onClose={onClose}
+      size="lg"
+      focus={{ initial: headingRef, restore: restoreRef }}
+      testIds={{ panel: testId }}
+    >
+      <div className={styles.dialogBody} aria-busy={busy || undefined} data-testid={`${testId}-body`}>
+        <ModalHeading ref={headingRef} tabIndex={-1} className={`${title} ${styles.dialogTitle}`}>
+          {heading}
+        </ModalHeading>
+        <button type="button" className={styles.dialogClose} aria-label="Close dialog" onClick={onClose}>{/* analytics-exempt */}
+          ×
+        </button>
+        {children}
+        <div className={footer}>
+          <button type="button" className={styles.textButton} onClick={onClose}>{/* analytics-exempt */}
+            Close
           </button>
-          {children}
-          <div className={footer}>
-            <button type="button" className={styles.textButton} onClick={onClose}>{/* analytics-exempt */}
-              Close
-            </button>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        </div>
+      </div>
+    </ModalFrame>
   );
 }
 

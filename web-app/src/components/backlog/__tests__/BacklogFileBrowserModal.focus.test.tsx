@@ -12,7 +12,7 @@
 
 import React, { useRef } from "react";
 import type { MouseEvent } from "react";
-import { render, fireEvent, waitFor } from "@testing-library/react";
+import { render, fireEvent, waitFor, screen } from "@testing-library/react";
 import { BacklogFileBrowserModal } from "../BacklogFileBrowserModal";
 
 jest.mock("@/components/sessions/FileTree", () => ({
@@ -75,7 +75,7 @@ describe("BacklogFileBrowserModal focus restoration", () => {
     fireEvent.click(getByTestId("open-browser"));
     await waitFor(() => expect(queryByRole("dialog")).not.toBeNull());
 
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 
     await waitFor(() => expect(document.activeElement).toBe(getByTestId("open-browser")));
   });

@@ -179,8 +179,12 @@ export const chip = style({
   color: vars.color.textSecondary,
 });
 
-export const dialogContent = style({
-  selectors: { "&&": { maxWidth: "720px" } },
+export const dialogBody = style({
+  position: "relative",
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
+  padding: vars.space["6"],
 });
 
 export const dialogTitle = style({

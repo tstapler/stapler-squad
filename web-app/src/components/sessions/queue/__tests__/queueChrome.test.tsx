@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { SessionStatus } from "@/gen/session/v1/types_pb";
 import type { Session } from "@/gen/session/v1/types_pb";
 import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
@@ -59,18 +59,31 @@ describe("QueueFilterSheet", () => {
     );
   }
 
-  it("closes on Escape and Done and returns focus to the trigger", () => {
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+  it("closes on Escape, a backdrop tap and Done, and returns focus to the trigger each time", async () => {
     render(<Host />);
     const trigger = screen.getByRole("button", { name: "Open filters" });
-    trigger.focus();
-    fireEvent.click(trigger);
-    expect(screen.getByTestId("queue-filter-sheet")).toBeInTheDocument();
+    const open = async () => {
+      trigger.focus();
+      fireEvent.click(trigger);
+      await settle();
+      expect(screen.getByTestId("queue-filter-sheet")).toBeInTheDocument();
+    };
+    const closed = async () => {
+      await settle();
+      expect(screen.queryByTestId("queue-filter-sheet")).toBeNull();
+      expect(trigger).toHaveFocus();
+    };
+    await open();
     fireEvent.keyDown(screen.getByRole("button", { name: "Done" }), { key: "Escape" });
-    expect(screen.queryByTestId("queue-filter-sheet")).toBeNull();
-    expect(trigger).toHaveFocus();
-    fireEvent.click(trigger);
+    await closed();
+    await open();
+    fireEvent.pointerDown(screen.getByTestId("queue-filter-sheet-overlay"));
+    await closed();
+    await open();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.queryByTestId("queue-filter-sheet")).toBeNull();
+    await closed();
   });
 });
 

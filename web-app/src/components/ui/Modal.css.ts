@@ -1,23 +1,14 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
-import { VV_HEIGHT, VV_TOP, viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
-
-const fadeIn = keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
-});
+import { VV_HEIGHT, VV_TOP, visibleVh } from "@/styles/viewportOverlay";
 
 const slideUp = keyframes({
   from: { opacity: 0, transform: "translate(-50%, calc(-50% + 8px))" },
   to: { opacity: 1, transform: "translate(-50%, -50%)" },
 });
 
-export const overlay = style({
-  ...viewportOverlay,
-  background: vars.color.overlayBackground,
-  animation: `${fadeIn} 0.15s ease`,
-  zIndex: zIndex.radixModalOverlay,
-});
+// Same backdrop as ModalFrame (one overlay surface, one z-index slot); only the content panel differs here.
+export { frameOverlay as overlay } from "./ModalFrame.css";
 
 export const content = style({
   position: "fixed",

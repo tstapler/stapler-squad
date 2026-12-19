@@ -58,6 +58,12 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
   }, [active, baseId, visible.length]);
 
   const onSearchKeyDown = (e: React.KeyboardEvent) => {
+    // The always-visible list marks this combobox expanded, so ModalFrame leaves Escape to it; it has no popup to close first.
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+      return;
+    }
     // Safari fires the committing Enter after compositionend with isComposing false and keyCode 229.
     if (visible.length === 0 || e.nativeEvent.isComposing || e.keyCode === 229) return;
     const move = (to: number) => { e.preventDefault(); setActiveIndex(to); };

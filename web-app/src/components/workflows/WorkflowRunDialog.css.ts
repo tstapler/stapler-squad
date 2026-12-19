@@ -2,6 +2,10 @@ import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 
 export const dialog = style({
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
+  padding: vars.space[6],
   display: "flex",
   flexDirection: "column",
   gap: vars.space[4],

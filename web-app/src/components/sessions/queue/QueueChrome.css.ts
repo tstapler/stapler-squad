@@ -77,26 +77,13 @@ export const statusSlot = style({
   color: vars.color.warningText,
 });
 
-export const sheetBackdrop = style({
-  ...viewportOverlay,
-  // A full-page dialog: above the fixed BottomNav so the sheet's last controls are not covered by it.
-  zIndex: zIndex.dialog,
-  display: "flex",
-  alignItems: "flex-end",
-  justifyContent: "center",
-  background: vars.color.overlayBackground,
-});
-
-export const sheet = style({
-  width: "100%",
-  maxWidth: "480px",
-  maxHeight: "80%",
+/** Inner scroll area of the `ModalFrame` sheet; the frame owns the surface, placement and backdrop. */
+export const sheetContent = style({
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
   padding: "12px 16px",
-  paddingBottom: "max(12px, var(--safe-area-bottom, 0px))",
   boxSizing: "border-box",
-  background: vars.color.modalBackground,
-  borderRadius: `${vars.radii.lg} ${vars.radii.lg} 0 0`,
 });
 
 export const sheetHeader = style({ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" });

@@ -35,13 +35,6 @@ const panel = style({
   boxSizing: "border-box",
 });
 
-export const frameSize = styleVariants({
-  sm: { maxWidth: "420px" },
-  md: { maxWidth: "520px" },
-  lg: { maxWidth: "720px" },
-  xl: { maxWidth: "960px" },
-});
-
 export const frameVariant = styleVariants({
   dialog: [
     panel,
@@ -96,4 +89,20 @@ export const frameVariant = styleVariants({
       "@media": noMotion,
     },
   ],
+});
+
+/** Declared after `frameVariant` so a size overrides the variant's default width and height. */
+export const frameSize = styleVariants({
+  sm: { maxWidth: "420px" },
+  md: { maxWidth: "520px" },
+  lg: { maxWidth: "720px" },
+  xl: { maxWidth: "960px" },
+  // Near-fullscreen workspace (a session peek, a diff): 94% of the visible area, edge to edge below the fold breakpoint.
+  full: {
+    width: "94vw",
+    maxWidth: "none",
+    height: visibleVh(94),
+    maxHeight: visibleVh(94),
+    "@media": { "screen and (max-width: 599.98px)": { width: "100vw", height: VV_HEIGHT, maxHeight: "none", borderRadius: 0 } },
+  },
 });

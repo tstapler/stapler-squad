@@ -4,7 +4,7 @@ import { ModalFrame, ModalHeading, ModalBlurb } from "./ModalFrame";
 
 jest.mock("./ModalFrame.css", () => ({
   frameOverlay: "overlay",
-  frameSize: { sm: "size-sm", md: "size-md", lg: "size-lg", xl: "size-xl" },
+  frameSize: { sm: "size-sm", md: "size-md", lg: "size-lg", xl: "size-xl", full: "size-full" },
   frameVariant: { dialog: "v-dialog", sheet: "v-sheet", drawerRight: "v-drawer-right", drawerLeft: "v-drawer-left" },
 }));
 
@@ -46,6 +46,31 @@ describe("ModalFrame", () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.pointerDown(screen.getByTestId("backdrop"));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves Escape to an expanded combobox popup, then closes on the next Escape", () => {
+    const onClose = jest.fn();
+    const { rerender } = render(
+      <ModalFrame onClose={onClose}>
+        <ModalHeading>Title</ModalHeading>
+        <input role="combobox" aria-controls="x" aria-label="path" aria-haspopup="listbox" aria-expanded="true" />
+      </ModalFrame>
+    );
+    fireEvent.keyDown(screen.getByLabelText("path"), { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    rerender(
+      <ModalFrame onClose={onClose}>
+        <ModalHeading>Title</ModalHeading>
+        <input role="combobox" aria-controls="x" aria-label="path" aria-haspopup="listbox" aria-expanded="false" />
+      </ModalFrame>
+    );
+    fireEvent.keyDown(screen.getByLabelText("path"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies the full size class to a dialog", () => {
+    render(<Harness size="full" />);
+    expect(screen.getByRole("dialog").className).toContain("size-full");
   });
 
   it("ignores Escape and backdrop while dismissible is false", async () => {

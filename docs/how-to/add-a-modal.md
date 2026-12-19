@@ -20,17 +20,22 @@ import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 </ModalFrame>
 ```
 
-- `variant`: `dialog` (centered, `size` sm/md/lg/xl), `sheet` (bottom edge, above the keyboard), `drawer` / `drawer-left`.
+- `variant`: `dialog` (centered, `size` sm/md/lg/xl, or `full` for a near-viewport panel such as a peek view; full-bleed on phones), `sheet` (bottom edge, above the keyboard), `drawer` / `drawer-left`.
 - Mount it conditionally (`{open && <X />}`); `open` exists for controlled use.
 - Name it with `ModalHeading` (visible) or `label` (hidden). `role="alertdialog"` for confirmations of dangerous actions.
-- `dismissible={false}` blocks Escape and backdrop click while a request is in flight.
+- `dismissible={false}` blocks Escape and backdrop click while a request is in flight. Also use it while an inner
+  layer owns Escape (a pending removal confirmation, an open row menu). A combobox with `aria-expanded="true"` and
+  `aria-haspopup` inside the frame owns Escape automatically.
 - `focus.initial` picks the first focused element; `focus.restore` overrides the opener Radix cannot see when the dialog
   is mounted without a trigger. Without them the first tabbable element gets focus and the previous element gets it back.
 - Do not add your own Escape handler (Radix already dispatches it, so the callback would run twice), `useFocusTrap`,
   scroll lock, `createPortal`, `position: "fixed"` or z-index. Style the header, body and footer inside the panel.
 - A scrolling body is a child with `flex: 1; min-height: 0; overflow-y: auto`; the panel itself clips.
 
-`components/ui/Modal.tsx` (Radix compound API with a trigger) stays for trigger-driven dialogs.
+`components/ui/Modal.tsx` (Radix compound `Modal`/`ModalContent` API) is the one allowed second surface, kept for its existing
+consumers (`ExportBundleModal`, `ImportRulesModal`, `SessionDetailView`, `TriggerFormModal`): `ImportRulesModal` and `TriggerFormModal` restyle the whole panel
+(`ruleModalContent` overrides its box, overflow and layout), which `ModalFrame` deliberately does not allow. Its backdrop is
+`ModalFrame`'s (`Modal.css.ts` re-exports `frameOverlay`); do not use it for a new dialog.
 
 ## Viewport rules (what `ModalFrame` implements)
 
