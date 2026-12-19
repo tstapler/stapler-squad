@@ -142,7 +142,7 @@ for (const size of SIZES) {
           const panel = pattern.panel(page);
           await expect(panel).toBeVisible();
           // ModalFrame panels slide/pop in; measure the settled box, not a frame of the entrance animation.
-          await panel.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+          await panel.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))));
           await inside(panel, 0, size.height);
           await page.screenshot({ path: test.info().outputPath(`${scheme}-closed.png`) });
 

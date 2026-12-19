@@ -313,7 +313,7 @@ export function PaneTilingContainer({
       </div>
 
       {/* Mobile bottom sheet; ModalFrame portals it to document.body, out of any ancestor transform/filter. */}
-      {mobilePickerSession && (
+      {windowActive && mobilePickerSession && (
         <ModalFrame
           onClose={cancelPicker}
           variant="sheet"
