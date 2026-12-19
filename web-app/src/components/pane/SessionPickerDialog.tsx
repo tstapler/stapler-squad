@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Session } from "@/gen/session/v1/types_pb";
 import { titleFirstLine } from "@/lib/pane/paneUtils";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
-import { useTrayDismissal } from "@/lib/hooks/useTrayDismissal";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
+import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
+import { usePanelHistory } from "@/lib/hooks/usePanelHistory";
 import {
-  sheetBackdrop, sheet, sheetHeader, sheetSearch, sheetClose, sheetList, sheetItem, sheetRow, sheetRowTitle, sheetRowMeta, sheetEmpty,
+  sheetHeader, sheetSearch, sheetClose, sheetList, sheetItem, sheetRow, sheetRowTitle, sheetRowMeta, sheetEmpty,
 } from "@/styles/pane/mobilePaneTabStrip.css";
-import { pickerSheetWide, pickerTitle } from "@/styles/pane/sessionPickerDialog.css";
+import { pickerTitle } from "@/styles/pane/sessionPickerDialog.css";
 
 interface SessionPickerDialogProps {
   sessions: Session[];
@@ -21,15 +22,12 @@ interface SessionPickerDialogProps {
 /** Searchable session chooser used to fill an empty pane. */
 export function SessionPickerDialog({ sessions, openSessionIds, onPick, onClose }: SessionPickerDialogProps) {
   const [query, setQuery] = useState("");
-  const ref = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const invoker = useRef<HTMLElement | null>(
-    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null),
-  );
+  // A bottom sheet at phone width, a centered dialog above it.
+  const wide = useMediaQuery("(min-width: 601px)");
 
-  useTrayDismissal({ isOpen: true, isSheet: true, modal: false, trayRef: ref, close: onClose });
-  useFocusTrap(ref, true, invoker);
-  useEffect(() => { searchRef.current?.focus(); }, []);
+  // Hardware Back closes the picker (the sheet owns one history entry).
+  usePanelHistory({ active: true, onBack: onClose });
 
   const q = query.trim().toLowerCase();
   const visible = useMemo(() => {
@@ -39,9 +37,8 @@ export function SessionPickerDialog({ sessions, openSessionIds, onPick, onClose 
   }, [sessions, q]);
 
   return (
-    <div className={sheetBackdrop} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={ref} className={`${sheet} ${pickerSheetWide}`} role="dialog" aria-modal="true" aria-labelledby="session-picker-title">
-        <h2 id="session-picker-title" className={pickerTitle}>Open a session in this pane</h2>
+    <ModalFrame onClose={onClose} variant={wide ? "dialog" : "sheet"} size="md" focus={{ initial: searchRef }} testIds={{ panel: "session-picker-dialog", overlay: "session-picker-backdrop" }}>
+        <ModalHeading className={pickerTitle}>Open a session in this pane</ModalHeading>
         <div className={sheetHeader}>
           <input
             ref={searchRef}
@@ -79,7 +76,6 @@ export function SessionPickerDialog({ sessions, openSessionIds, onPick, onClose 
             })}
           </ul>
         )}
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

@@ -12,6 +12,10 @@ const BESPOKE = /role=(?:"|\{[^}]*)dialog|aria-modal|@radix-ui\/react-(?:alert-)
 const PRIMITIVES = new Set(["components/ui/ModalFrame.tsx", "components/ui/Modal.tsx"]);
 
 const ALLOWED: Record<string, string> = {
+  "components/command-bar/CommandBar.tsx":
+    "top-aligned palette that owns every key in a capture-phase listener (Escape means back one level, not dismiss); no top placement variant fits",
+  "components/sessions/Omnibar.tsx":
+    "top-aligned omnibar whose Escape is staged (dropdown, compose, creation mode, then close) and whose backdrop ignores clicks in compose mode",
   "components/sessions/MinimalInputDiagnostics.tsx": "inline, non-modal diagnostics panel in the page flow (no backdrop, no focus trap); not an overlay",
   "components/sessions/BrowserTab.tsx": "in-flow result panel inside the tab body; role=dialog without aria-modal, never covers the page",
   "components/sessions/files/GoToLineDialog.tsx": "non-modal prompt anchored to the file toolbar (desktop dropdown); the outline panel shares its panel style",
@@ -23,13 +27,6 @@ const ALLOWED: Record<string, string> = {
 };
 
 const LEGACY = new Set<string>([
-  "components/command-bar/CommandBar.tsx",
-  "components/pane/MobilePaneTabStrip.tsx",
-  "components/pane/PaneTilingContainer.tsx",
-  "components/pane/SessionPickerDialog.tsx",
-  "components/sessions/Omnibar.tsx",
-  "components/window/WindowOverview.tsx",
-  "components/window/WorkspaceSessionSwitcher.tsx",
   "lib/hooks/useFocusTrap.ts",
 ]);
 
