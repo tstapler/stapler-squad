@@ -17,16 +17,7 @@ const ALLOWED: Record<string, string> = {
 };
 
 const LEGACY = new Set<string>([
-  "app/backlog/page.tsx",
   "app/review-queue/page.tsx",
-  "components/backlog/BacklogBulkActions.tsx",
-  "components/backlog/BacklogFileBrowserModal.tsx",
-  "components/backlog/BacklogTourModal.tsx",
-  "components/backlog-flow/FlowDialog.tsx",
-  "components/backlog/GateVerdictBox.tsx",
-  "components/backlog/JulesDispatchDialog.tsx",
-  "components/backlog/ReviewChangesModal.tsx",
-  "components/backlog/VaguenessPromptModal.tsx",
   "components/command-bar/CommandBar.tsx",
   "components/pane/MobilePaneTabStrip.tsx",
   "components/pane/PaneTilingContainer.tsx",

@@ -1,45 +1,12 @@
-import { style, keyframes } from "@vanilla-extract/css";
+import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { zIndex } from "@/styles/theme-contract.css";
-import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 // ── Animated modal chrome ───────────────────────────────────────────────────
-// Fade/slide-up overlay + panel used by the session dialogs (ConfirmKillDialog,
-// ResumeSessionModal). Hardcodes pixel values to match those components'
-// existing (non-token-based) sizing.
-
-const fadeIn = keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
-});
-
-const slideUp = keyframes({
-  from: { transform: "translateY(20px)", opacity: 0 },
-  to: { transform: "translateY(0)", opacity: 1 },
-});
-
-export const animatedOverlay = style({
-  ...viewportOverlay,
-  background: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: zIndex.modal,
-  animation: `${fadeIn} 0.2s ease`,
-});
-
-export const animatedModal = style({
-  background: vars.color.modalBackground,
-  borderRadius: "12px",
-  padding: 0,
-  maxWidth: "520px",
-  width: "90%",
-  maxHeight: visibleVh(80),
-  display: "flex",
-  flexDirection: "column",
-  boxShadow: "0 20px 60px rgba(0, 0, 0, 0.3)",
-  animation: `${slideUp} 0.3s ease`,
-});
+// Header/title/subtitle used inside the session dialogs' ModalFrame panels
+// (ConfirmKillDialog, ResumeSessionModal). Hardcodes pixel values to match
+// those components' existing (non-token-based) sizing.
 
 export const animatedHeader = style({
   padding: "24px 24px 16px 24px",
