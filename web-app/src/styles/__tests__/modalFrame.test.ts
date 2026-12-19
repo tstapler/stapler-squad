@@ -27,16 +27,9 @@ const LEGACY = new Set<string>([
   "components/pane/MobilePaneTabStrip.tsx",
   "components/pane/PaneTilingContainer.tsx",
   "components/pane/SessionPickerDialog.tsx",
-  "components/rules/TemplateLibrary.tsx",
   "components/sessions/Omnibar.tsx",
-  "components/shared/PullRequestDialogs.tsx",
-  "components/unfinished/BacklogQueueSection.tsx",
-  "components/unfinished/CommitPushModal.tsx",
-  "components/unfinished/prs/PRActionBar.tsx",
-  "components/unfinished/WorktreeDiffModal.tsx",
   "components/window/WindowOverview.tsx",
   "components/window/WorkspaceSessionSwitcher.tsx",
-  "components/workflows/WorkflowRunDialog.tsx",
   "lib/hooks/useFocusTrap.ts",
 ]);
 
