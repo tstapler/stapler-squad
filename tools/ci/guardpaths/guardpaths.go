@@ -21,7 +21,6 @@ const (
 	archivalAnalyzer = "tools/lint/noarchivedrevival/analyzer.go"
 	liveRawAnalyzer  = "tools/lint/noliveinstanceraw/analyzer.go"
 	goTestBzl        = "tools/bzl/go_test.bzl"
-	compareAffected  = "tools/ci/compare-affected/compare.go"
 	servicesDir      = "server/services"
 )
 
@@ -219,34 +218,6 @@ func hasTestFile(fsys fs.FS, dir string) bool {
 		}
 	}
 	return false
-}
-
-var hasTargetInCall = regexp.MustCompile(`hasTargetIn\(([^)]*)\)`)
-
-// CheckCompareAffectedTargets reports a Bazel package prefix compare-affected keys on that has no directory.
-func CheckCompareAffectedTargets(fsys fs.FS) []string {
-	src, err := fs.ReadFile(fsys, compareAffected)
-	if err != nil {
-		return []string{err.Error()}
-	}
-	var problems []string
-	seen := 0
-	for _, call := range hasTargetInCall.FindAllStringSubmatch(string(src), -1) {
-		for _, lit := range regexp.MustCompile(`"(//[^"]+)"`).FindAllStringSubmatch(call[1], -1) {
-			seen++
-			dir := strings.TrimPrefix(lit[1], "//")
-			if dir == "" {
-				continue
-			}
-			if info, err := fs.Stat(fsys, dir); err != nil || !info.IsDir() {
-				problems = append(problems, fmt.Sprintf("compare-affected keys on %s, which is not a directory; update %s", lit[1], compareAffected))
-			}
-		}
-	}
-	if seen == 0 {
-		problems = append(problems, compareAffected+": no hasTargetIn(\"//...\") prefixes found; update guardpaths if the call changed")
-	}
-	return problems
 }
 
 // CheckSvctestMain reports a directory under server/services whose non-test code imports session/driver

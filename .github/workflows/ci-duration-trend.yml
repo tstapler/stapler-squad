@@ -1,7 +1,7 @@
 name: CI Duration Trend
 
 # Weekly, advisory-only regression signal complementing the hard
-# timeout-minutes: ceilings on individual jobs (see build.yml etc.). Records
+# timeout-minutes: ceilings on individual jobs (see e2e-full.yml etc.). Records
 # each tracked workflow's rolling-average duration and warns (never fails)
 # when it grows >25% since the last recorded value. Never a required check —
 # a bug here can produce a false/missed alert, never a blocked merge. See

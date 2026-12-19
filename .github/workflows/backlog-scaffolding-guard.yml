@@ -193,9 +193,9 @@ jobs:
           gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/events" --paginate > "$EVENTS"
           "$RUNNER_TEMP/bin/promoguard" mediaguard -base HEAD^1 -allow-media="$HAS_ALLOW_MEDIA" -events-json "$EVENTS"
 
-      # Moved out of build.yml's test-affected so a content-only PR (website/src/content/**,
-      # web-app/public/docs/**) is checked without running the full build.yml (~20 checks).
-      # build.yml keeps the push-to-main run, which uploads the trend artifact.
+      # Moved out of the retired build.yml's test-affected so a content-only PR (website/src/content/**,
+      # web-app/public/docs/**) is checked without running the heavy workflows.
+      # lint.yml keeps the push-to-main run, which uploads the trend artifact.
       - name: Docs coverage (report-only unless docsCoverageEnforce)
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         continue-on-error: ${{ steps.flags.outputs.docs_enforce != 'true' }}

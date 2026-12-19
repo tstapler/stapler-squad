@@ -220,7 +220,7 @@ jobs:
     permissions:
       contents: read
     # .size-limit.json mirrors budgets.json's totalJsBytes tripwire (8,000,000 B), measured on the
-    # minified Bun build (build.ts's default). The per-PR growth gate lives in build.yml's web-checks.
+    # minified Bun build (build.ts's default). The per-PR growth gate lives in lint.yml's web build checks.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

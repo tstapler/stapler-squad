@@ -3,7 +3,7 @@
  * CI guard for a Playwright JSON report (one shard's, or the merged one): fail when the run did not
  * actually execute tests: a server that never started, a global-setup error, or zero executed tests
  * each once produced a green shard that ran nothing. Raw test failures are not a failure by default
- * (build.yml's shards are report-only; the baseline comparator judges them). A caller with no
+ * (e2e-full.yml's shards are report-only; the baseline comparator judges them). A caller with no
  * comparator passes --fail-on-unexpected; flaky tests (passed on retry) still pass.
  *
  *   node assert-e2e-report.mjs <report.json> [--label "<name>"] [--fail-on-unexpected]

@@ -50,11 +50,6 @@ func TestRepo_GoTestBzlRowsHaveTests(t *testing.T) {
 	requireNone(t, CheckGoTestBzlRows(repoFS(t)))
 }
 
-func TestRepo_CompareAffectedTargetsExist(t *testing.T) {
-	t.Parallel()
-	requireNone(t, CheckCompareAffectedTargets(repoFS(t)))
-}
-
 func TestRepo_SvctestMainCoversDriverStartingLeaves(t *testing.T) {
 	t.Parallel()
 	requireNone(t, CheckSvctestMain(repoFS(t)))
@@ -91,15 +86,6 @@ func TestCheckGoTestBzlRows_ReportsRowWithoutTests(t *testing.T) {
 		"server/services/a_test.go": file("package services"),
 	}
 	requireOne(t, CheckGoTestBzlRows(fsys), "old/pkg")
-}
-
-func TestCheckCompareAffectedTargets_ReportsMissingDir(t *testing.T) {
-	t.Parallel()
-	fsys := fstest.MapFS{
-		compareAffected:   file("package c\nvar _ = sel.hasTargetIn(\"//server/mcp\", \"//server/gone\")\n"),
-		"server/mcp/x.go": file("package mcp"),
-	}
-	requireOne(t, CheckCompareAffectedTargets(fsys), "//server/gone")
 }
 
 func TestCheckSvctestMain_ReportsLeafWithoutMain(t *testing.T) {
