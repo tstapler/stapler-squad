@@ -1,27 +1,11 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
-import { zIndex } from "@/styles/theme-contract.css";
-import { viewportOverlay } from "@/styles/viewportOverlay";
-
-export const overlay = style({
-  ...viewportOverlay,
-  zIndex: zIndex.modal,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  backgroundColor: vars.color.overlayBackground,
-  backdropFilter: "blur(2px)",
-});
 
 export const panel = style({
-  backgroundColor: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
   padding: vars.space["6"],
-  minWidth: 280,
-  maxWidth: 420,
-  width: "90vw",
-  boxShadow: vars.shadow.lg,
   position: "relative",
 });
 

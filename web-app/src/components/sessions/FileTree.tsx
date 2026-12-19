@@ -394,7 +394,7 @@ const TABBABLE = 'a[href], button:not([disabled]), input:not([disabled]), textar
 /** Tab past the tree's edge: step to the neighbouring tabbable in its dialog (wrapping), else park on the container. */
 function leaveTree(container: HTMLElement | null, dir: 1 | -1): void {
   if (!container) return;
-  const scope = container.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+  const scope = container.closest<HTMLElement>("[role$='dialog']");
   if (!scope) {
     container.focus();
     return;

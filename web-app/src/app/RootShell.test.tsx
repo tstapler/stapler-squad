@@ -17,7 +17,8 @@ jest.mock("@/lib/contexts/AuthContext", () => {
   const value = makeAuthContextValue();
   return { useAuth: () => value, AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</> };
 });
-jest.mock("./layout.css", () => ({ mainContent: "main-content-class" }));
+// All .css.ts files share one mapped stub, so this factory also stands in for ModalFrame.css.
+jest.mock("./layout.css", () => ({ mainContent: "main-content-class", frameOverlay: "", frameSize: {}, frameVariant: {} }));
 jest.mock("./Providers", () => ({
   Providers: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));

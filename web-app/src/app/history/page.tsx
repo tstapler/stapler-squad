@@ -19,6 +19,7 @@ import { useHistoryFullTextSearch } from "@/lib/hooks/useHistoryFullTextSearch";
 import { useHistoryFilters, GroupingStrategyLabels } from "@/lib/hooks/useHistoryFilters";
 import { useHistoryGrouping } from "@/lib/hooks/useHistoryGrouping";
 import { useAnalytics } from "@/lib/contexts/AnalyticsContext";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import * as styles from "./history.css";
 
 function HistoryBrowserPageInner() {
@@ -62,6 +63,7 @@ function HistoryBrowserPageInner() {
   // Refs
   const clientRef = useRef<ReturnType<typeof createClient<typeof SessionService>> | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const resumeTitleRef = useRef<HTMLInputElement>(null);
   const entryListRef = useRef<HTMLDivElement>(null);
 
   // Initialize ConnectRPC client and load data
@@ -263,14 +265,8 @@ function HistoryBrowserPageInner() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const isInInput = document.activeElement?.tagName === "INPUT" || document.activeElement?.tagName === "TEXTAREA";
-      if (resumeTarget) {
-        if (e.key === "Escape") { e.preventDefault(); setResumeTarget(null); }
-        return;
-      }
-      if (isMessagesOpen) {
-        if (e.key === "Escape") { e.preventDefault(); setShowMessages(false); }
-        return;
-      }
+      // An open dialog owns the keyboard (ModalFrame handles its own Escape).
+      if (resumeTarget || isMessagesOpen) return;
       if (e.key === "/" && !isInInput) { e.preventDefault(); searchInputRef.current?.focus(); return; }
       if (e.key === "Escape") {
         if (isInInput) { (document.activeElement as HTMLElement)?.blur(); return; }
@@ -401,41 +397,47 @@ function HistoryBrowserPageInner() {
       />
 
       {resumeTarget && (
-        <div className={styles.modalOverlay} onClick={(e) => { if (e.target === e.currentTarget) setResumeTarget(null); }}>
-          <div className={styles.resumeModal} role="dialog" aria-modal="true" aria-labelledby="resume-modal-title">
-            <h2 id="resume-modal-title" className={styles.resumeModalTitle}>Resume Session</h2>
-            <p className={styles.resumeModalSubtitle}>
-              This will start a new session continuing the conversation with Claude.
-            </p>
-            <div className={styles.resumeModalField}>
-              <label htmlFor="resume-title" className={styles.resumeModalLabel}>Session name</label>
-              <input
-                id="resume-title"
-                type="text"
-                className={styles.resumeModalInput}
-                value={resumeTitle}
-                onChange={(e) => setResumeTitle(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") handleResumeSession(); if (e.key === "Escape") setResumeTarget(null); }}
-                autoFocus
-                maxLength={100}
-              />
-            </div>
-            <div className={styles.resumeModalField}>
-              <span className={styles.resumeModalLabel}>Directory</span>
-              <code className={styles.resumeModalPath}>{resumeTarget.project}</code>
-            </div>
-            <div className={styles.resumeModalActions}>
-              <button onClick={() => setResumeTarget(null)} className="btn btn-secondary">Cancel</button>
-              <button
-                onClick={handleResumeSession}
-                disabled={resuming || !resumeTitle.trim()}
-                className="btn btn-primary"
-              >
-                {resuming ? "Starting..." : "▶️ Resume"}
-              </button>
-            </div>
+        <ModalFrame
+          onClose={() => setResumeTarget(null)}
+          focus={{ initial: resumeTitleRef }}
+          testIds={{ panel: "history-resume-dialog", overlay: "history-resume-overlay" }}
+        >
+          <div className={styles.resumeModal}>
+          <ModalHeading className={styles.resumeModalTitle}>Resume Session</ModalHeading>
+          <p className={styles.resumeModalSubtitle}>
+            This will start a new session continuing the conversation with Claude.
+          </p>
+          <div className={styles.resumeModalField}>
+            <label htmlFor="resume-title" className={styles.resumeModalLabel}>Session name</label>
+            <input
+              id="resume-title"
+              ref={resumeTitleRef}
+              type="text"
+              className={styles.resumeModalInput}
+              value={resumeTitle}
+              onChange={(e) => setResumeTitle(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") handleResumeSession(); }}
+              maxLength={100}
+            />
           </div>
-        </div>
+          <div className={styles.resumeModalField}>
+            <span className={styles.resumeModalLabel}>Directory</span>
+            <code className={styles.resumeModalPath}>{resumeTarget.project}</code>
+          </div>
+          <div className={styles.resumeModalActions}>
+            {// analytics-exempt
+            <button onClick={() => setResumeTarget(null)} className="btn btn-secondary">Cancel</button>}
+            {// analytics-exempt
+            <button
+              onClick={handleResumeSession}
+              disabled={resuming || !resumeTitle.trim()}
+              className="btn btn-primary"
+            >
+              {resuming ? "Starting..." : "▶️ Resume"}
+            </button>}
+          </div>
+          </div>
+        </ModalFrame>
       )}
     </main>
   );
