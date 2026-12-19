@@ -32,7 +32,10 @@ import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
   scroll lock, `createPortal`, `position: "fixed"` or z-index. Style the header, body and footer inside the panel.
 - A scrolling body is a child with `flex: 1; min-height: 0; overflow-y: auto`; the panel itself clips.
 
-`components/ui/Modal.tsx` (Radix compound API with a trigger) stays for trigger-driven dialogs.
+`components/ui/Modal.tsx` (Radix compound `Modal`/`ModalContent` API) is the one allowed second surface, kept for its existing
+consumers (`ExportBundleModal`, `ImportRulesModal`, `SessionDetailView`, `TriggerFormModal`): `ImportRulesModal` and `TriggerFormModal` restyle the whole panel
+(`ruleModalContent` overrides its box, overflow and layout), which `ModalFrame` deliberately does not allow. Its backdrop is
+`ModalFrame`'s (`Modal.css.ts` re-exports `frameOverlay`); do not use it for a new dialog.
 
 ## Viewport rules (what `ModalFrame` implements)
 

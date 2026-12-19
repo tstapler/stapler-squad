@@ -1,35 +1,14 @@
 // +feature: insights-dashboard
-import { style, keyframes } from "@vanilla-extract/css";
+import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme-contract.css";
-import { zIndex } from "@/styles/theme-contract.css";
-import { VV_HEIGHT, VV_TOP, viewportOverlay } from "@/styles/viewportOverlay";
 
-const slideIn = keyframes({
-  from: { transform: "translateX(100%)" },
-  to: { transform: "translateX(0)" },
-});
-
-export const overlay = style({
-  ...viewportOverlay,
-  background: "rgba(0,0,0,0.4)",
-  zIndex: zIndex.slideOver - 1,
-});
-
-export const drawer = style({
-  position: "fixed",
-  top: VV_TOP,
-  right: 0,
-  height: VV_HEIGHT,
-  width: "min(480px, 90vw)",
+/** The frame owns the surface; the body scrolls under the fixed header. */
+export const drawerBody = style({
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
-  background: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRight: "none",
-  zIndex: zIndex.slideOver,
-  animation: `${slideIn} 0.2s ease-out`,
   display: "flex",
   flexDirection: "column",
-  gap: 0,
 });
 
 export const drawerHeader = style({
