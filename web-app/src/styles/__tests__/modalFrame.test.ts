@@ -11,16 +11,14 @@ const SRC = path.resolve(__dirname, "../..");
 const BESPOKE = /role=(?:"|\{[^}]*)dialog|aria-modal|@radix-ui\/react-(?:alert-)?dialog|from "vaul"/;
 const PRIMITIVES = new Set(["components/ui/ModalFrame.tsx", "components/ui/Modal.tsx"]);
 
-const ALLOWED: Record<string, string> = {};
+const ALLOWED: Record<string, string> = {
+  "components/ui/NotificationPanel.tsx":
+    "ADR-006 non-modal, always-mounted tray: docked complementary panel on desktop (no backdrop, no focus trap) and a drag-resizable peek/expanded bottom sheet on mobile; ModalFrame is always modal, mount-on-open and fixed-height.",
+};
 
 const LEGACY = new Set<string>([
-  "app/account/ModalDialog.tsx",
   "app/backlog/page.tsx",
-  "app/history/page.tsx",
-  "app/insights/SessionDetailDrawer.tsx",
   "app/review-queue/page.tsx",
-  "components/artifacts/ArtifactsFilters.tsx",
-  "components/auth/SessionExpiredDialog.tsx",
   "components/backlog/BacklogBulkActions.tsx",
   "components/backlog/BacklogFileBrowserModal.tsx",
   "components/backlog/BacklogTourModal.tsx",
@@ -30,8 +28,6 @@ const LEGACY = new Set<string>([
   "components/backlog/ReviewChangesModal.tsx",
   "components/backlog/VaguenessPromptModal.tsx",
   "components/command-bar/CommandBar.tsx",
-  "components/history/HistoryMessagesModal.tsx",
-  "components/onboarding/OnboardingModal.tsx",
   "components/pane/MobilePaneTabStrip.tsx",
   "components/pane/PaneTilingContainer.tsx",
   "components/pane/SessionPickerDialog.tsx",
@@ -56,11 +52,7 @@ const LEGACY = new Set<string>([
   "components/settings/BackwardSyncConfirmDialog.tsx",
   "components/settings/HostKeyTrustDialog.tsx",
   "components/settings/PiDisableWarningDialog.tsx",
-  "components/shared/ShortcutHelpOverlay.tsx",
   "components/system/RestartTmuxServerConfirmDialog.tsx",
-  "components/ui/DebugMenu.tsx",
-  "components/ui/KeyboardShortcutOverlay.tsx",
-  "components/ui/NotificationPanel.tsx",
   "components/window/WindowOverview.tsx",
   "components/window/WorkspaceSessionSwitcher.tsx",
   "lib/hooks/useFocusTrap.ts",
