@@ -209,7 +209,7 @@ Releases are not automatic — release-please opens a "Release PR"; merge when r
 
 **`gh pr merge` always needs `--repo owner/repo`** — this repo's worktrees make `gh` misresolve `main` otherwise. See `docs/how-to/merge-prs-with-gh-cli.md`.
 
-**Merge on green `gh pr checks`.** Required: `bazel`, `bazel-coverage`, `pr-guards`. `e2e` and `gates` are path-filtered and must never be required, but a red one still blocks the merge by convention. `e2e-full.yml` (full 5-shard e2e on the Bazel-built binary) and the full `-race` suite in `bazel.yml` run on push to main and nightly, not on PRs. Rollback: `gh variable set BAZEL_ADVISORY --body true`; the legacy make/buf/go workflows are deleted (S10), see `docs/reference/ci-job-budget.md`.
+**Merge on green `gh pr checks`.** Required: `bazel`, `bazel-coverage`, `pr-guards`. `e2e` and `gates` are path-filtered and must never be required, but a red one still blocks the merge by convention. `e2e-full.yml` (full 5-shard e2e on the Bazel-built binary) (nightly and push to main) and the full `-race` suite in `bazel.yml` (push to main only) do not run on PRs. Rollback: `gh variable set BAZEL_ADVISORY --body true`; the legacy make/buf/go workflows are deleted (S10), see `docs/reference/ci-job-budget.md`.
 
 **PRs in this repo default to ready for review, not draft.** This overrides the global "Draft PRs by default" instruction specifically for `tstapler/stapler-squad` — open with `gh pr create` (no `--draft`) unless the user asks for a draft.
 

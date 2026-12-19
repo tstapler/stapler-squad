@@ -515,8 +515,8 @@ jobs:
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: affected race exceeded 25m"; fi
           exit "$rc"
 
-      # Push to main only (S10; replaces main-ci.yml's test-tmux and test-rest): every Go test, raced, with -test.short as
-      # before. Go tests only, as in the PR step above: -test.short breaks shell tests and manual targets stay out.
+      # Push to main only (S10; replaces main-ci.yml's test-tmux and test-rest): every Go test, raced, without -short (as
+      # main-ci.yml ran it). Go tests only: manual targets stay out.
       - name: Full race suite (main)
         id: racefull
         if: ${{ !cancelled() && contains(matrix.parts, 'race') && github.event_name != 'pull_request' && steps.scope.outputs.code == 'true' }}
@@ -529,7 +529,7 @@ jobs:
           bazel query "kind(go_test, //...) except attr(tags, manual, //...)" > race-targets.txt
           echo "racing $(grep -c "^//" race-targets.txt) Go test target(s)"
           rc=0
-          bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets --test_arg=-test.short \
+          bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets \
             --target_pattern_file=race-targets.txt || rc=$?
           exit "$rc"
           ' || rc=$?

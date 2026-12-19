@@ -76,7 +76,7 @@ func run(args []string, stdout, stderr io.Writer, host collect.Host, gh ghci.GH)
 			err = MeasureT1(d, rp, s, func(p string) bool { _, e := os.Stat(filepath.Join(*root, p)); return e == nil })
 		}
 	case "t2":
-		wfs := fs.String("workflows", "bazel.yml,lint.yml,mcp-integration.yml", "workflow files forming time-to-green (Bazel set)")
+		wfs := fs.String("workflows", "bazel.yml,lint.yml,e2e-full.yml", "workflow files forming time-to-green (Bazel set)")
 		n := fs.Int("n", 30, "newest PR head SHAs")
 		minRuns := fs.Int("min-runs", 20, "minimum qualifying PR runs per class")
 		if fs.Parse(args[1:]) != nil || !setup() {
