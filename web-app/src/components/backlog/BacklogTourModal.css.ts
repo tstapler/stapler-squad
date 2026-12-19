@@ -19,3 +19,12 @@ export const flagList = style({
   marginBottom: vars.space["4"],
   paddingLeft: vars.space["4"],
 });
+
+/** Padded, scrolling content area inside the ModalFrame panel; the Skip button anchors to it. */
+export const tourBody = style({
+  position: "relative",
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
+  padding: vars.space["6"],
+});
