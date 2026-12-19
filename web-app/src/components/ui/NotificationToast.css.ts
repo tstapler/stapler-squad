@@ -37,7 +37,7 @@ export const toast = style({
       left: "16px",
       right: "16px",
       width: "auto",
-      bottom: "calc(var(--bottom-nav-height, 64px) + var(--mobile-pane-tab-strip-height, 0px) + 12px + max(env(safe-area-inset-bottom, 0px), 0px))",
+      bottom: "calc(var(--bottom-nav-height, 64px) + var(--mobile-pane-tab-strip-height, 0px) + 12px + max(var(--safe-area-bottom, 0px), 0px))",
     },
     "(prefers-reduced-motion: reduce)": {
       animation: "none",
@@ -409,7 +409,7 @@ export const deckPlacement = styleVariants({
       left: "16px",
       right: "16px",
       bottom:
-        "calc(var(--nav-clearance, var(--bottom-nav-height, 64px)) + var(--mobile-pane-tab-strip-height, 0px) + 12px + max(env(safe-area-inset-bottom, 0px), 0px))",
+        "calc(var(--nav-clearance, var(--bottom-nav-height, 64px)) + var(--mobile-pane-tab-strip-height, 0px) + 12px + max(var(--safe-area-bottom, 0px), 0px))",
       maxHeight: "calc(var(--viewport-height, 100dvh) * 0.4)",
       overflowY: "auto",
     },

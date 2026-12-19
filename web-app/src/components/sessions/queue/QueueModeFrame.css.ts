@@ -41,7 +41,7 @@ const PHONE = PHONE_MODAL_QUERY;
 globalStyle(`${frame} ${mobileKeyboard}`, {
   "@media": {
     [PHONE]: {
-      flexDirection: "row", overflowX: "auto", gap: "0.3rem", padding: "0.25rem 1.75rem 0.25rem 0.5rem",
+      flexDirection: "row", overflowX: "auto", gap: "0.3rem", padding: "0.25rem 1.75rem 0.25rem 0.5rem", paddingBottom: "max(var(--safe-area-bottom, 0px), 0.25rem)",
       // A fade on the right edge says the row scrolls; the end padding keeps the last key clear of it.
       maskImage: "linear-gradient(to right, #000 calc(100% - 1.5rem), transparent)",
       WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 1.5rem), transparent)",

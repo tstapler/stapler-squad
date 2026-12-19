@@ -19,7 +19,7 @@ The app targets `resizes-visual`: `ViewportProvider` publishes `--vv-top` / `--v
 | Playwright Chromium with a mocked `visualViewport` (`tests/e2e/mobile-keyboard-layout.spec.ts`, `modal-mobile-viewport.spec.ts`) | no (a painted/mocked band) | no | CI, any OS | seconds | Default gate. Proves our CSS follows both resize models; cannot prove what Chrome reports |
 | Same, with `page.setViewportSize` shrunk | no | no | CI | seconds | Emulates `resizes-content` honestly: Chromium really reports a smaller `innerHeight` |
 | Chrome DevTools device mode | **no keyboard at all** | no | desktop | none | Layout only |
-| Android Emulator AVD + Chrome + Gboard, driven by Playwright `_android` ([docs](https://playwright.dev/docs/api/class-android), experimental) | yes (Gboard) | yes (version of the image) | Linux with KVM, macOS, Windows | 10 GB disk, ~3 GB RAM, 1 min boot | Best local fidelity for the viewport numbers. Opt-in |
+| Android Emulator AVD + Chrome + Gboard, driven by Playwright `_android` ([docs](https://playwright.dev/docs/api/class-android), experimental) | yes (Gboard) | yes (version of the image) | Linux with KVM, macOS, Windows | ~6 GB disk per AVD, ~3 GB RAM, 1 min boot | Best local fidelity for the viewport numbers. Opt-in |
 | Real Android phone over `adb` (same script) | yes | current Chrome | any | a phone | Best; needed for edge-to-edge safe-area behaviour |
 | Appium / UiAutomator (INFERRED) | yes | yes | with a device or AVD | more setup | Only if you need native-level taps; Playwright `_android` is enough for page metrics |
 | redroid / Waydroid (INFERRED) | yes, but no Play Store, so no Chrome without sideloading | no | Linux with binder | medium | Not worth it over the AVD |

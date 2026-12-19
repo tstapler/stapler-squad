@@ -22,12 +22,13 @@ const [device] = await android.devices();
 if (!device) throw new Error("no adb device: start the emulator and run `adb reverse tcp:<port> tcp:<port>`");
 await device.shell("am force-stop com.android.chrome");
 const context = await device.launchBrowser({ viewport: null });
+try {
 const page = await context.newPage();
 
 const FLAGS = ["review_queue_dense_layout", "review_queue_prefetch"];
 await page.addInitScript(() => localStorage.setItem("stapler-squad:onboarded", "true"));
 if (args["safe-area-px"]) {
-  // Chrome 113 (the Play image's) has no Emulation.setSafeAreaInsetsOverride; a :root rule stands in for env(); an inline value wins.
+  // Chrome 113 has no Emulation.setSafeAreaInsetsOverride; a :root rule stands in for env(). ViewportProvider's inline 0px overrides it.
   await page.addInitScript((px) => {
     document.addEventListener("DOMContentLoaded", () => {
       const st = document.createElement("style");
@@ -60,10 +61,12 @@ const measure = () => page.evaluate(() => {
 await page.goto(`${url}/review-queue`);
 await page.getByTestId(`review-item-${sid}`).first().click();
 // A mouse click focuses the terminal, which raises the keyboard; wait for the visual viewport to shrink.
-await page.waitForFunction(() => document.documentElement.dataset.vkb === "1", null, { timeout: 15000 }).catch(() => console.error("keyboard did not open"));
+await page.waitForFunction(() => document.documentElement.dataset.vkb === "1", null, { timeout: 15000 });
 await page.waitForTimeout(1000);
 console.log(JSON.stringify(await measure(), null, 2));
 await device.screenshot({ path: join(out, "keyboard-open.png") });
 console.error(`screenshot: ${join(out, "keyboard-open.png")}`);
-await context.close();
-await device.close();
+} finally {
+  await context.close();
+  await device.close();
+}

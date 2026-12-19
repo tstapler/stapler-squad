@@ -52,7 +52,7 @@ export const toastBox = style({
   position: "fixed",
   left: "50%",
   transform: "translateX(-50%)",
-  bottom: "calc(112px + env(safe-area-inset-bottom, 0px))",
+  bottom: "calc(112px + var(--safe-area-bottom, 0px))",
   zIndex: 40,
   display: "none",
   alignItems: "center",

@@ -43,13 +43,13 @@ async function setKeyboard(page: Page, keyboard: number): Promise<void> {
   }, keyboard);
 }
 
-/** Gap in CSS px between the visible area's bottom edge and the dialog's bottom edge. */
+/** Absolute gap (a dialog overflowing the visible area counts too) in CSS px between the visible area's bottom edge and the dialog's bottom edge. */
 async function deadBand(page: Page): Promise<number> {
   return page.evaluate(() => {
     const vv = window.visualViewport;
-    const box = document.querySelector('[role="dialog"]')?.getBoundingClientRect();
+    const box = document.querySelector('[role="dialog"][aria-label]')?.getBoundingClientRect();
     if (!vv || !box) throw new Error("no visualViewport or dialog");
-    return Math.round(vv.offsetTop + vv.height - box.bottom);
+    return Math.abs(Math.round(vv.offsetTop + vv.height - box.bottom));
   });
 }
 
@@ -74,13 +74,13 @@ test.describe("detail modal fills the visible area above the soft keyboard", () 
     await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--safe-area-bottom"))).toBe(`${STALE_INSET}px`);
   });
 
-  test("layout-viewport shrink (resizes-content) keeps the modal inside the shrunken window", async ({ page }) => {
+  test("layout-viewport shrink (resizes-content) regression guard: the modal follows the shrunken window", async ({ page }) => {
     await openDetail(page);
     await page.setViewportSize({ width: WIDTH, height: HEIGHT - KEYBOARD });
     await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(HEIGHT - KEYBOARD);
     // No visual-viewport gap here, so the keyboard is not detected: the modal must follow innerHeight on its own.
     await expect.poll(() => deadBand(page)).toBeLessThanOrEqual(1);
-    const bottom = await page.evaluate(() => document.querySelector('[role="dialog"]')?.getBoundingClientRect().bottom ?? 0);
+    const bottom = await page.evaluate(() => document.querySelector('[role="dialog"][aria-label]')?.getBoundingClientRect().bottom ?? 0);
     expect(bottom).toBeLessThanOrEqual(HEIGHT - KEYBOARD + 1);
   });
 });
