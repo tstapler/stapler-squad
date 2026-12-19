@@ -88,3 +88,10 @@ describe("viewportOverlay", () => {
     expect(INLINE_FULL_SCREEN.test('style={{ position: "fixed", inset: 0, zIndex: 9999 }}')).toBe(true);
   });
 });
+
+describe("bottom safe-area inset in modal chrome", () => {
+  // Modal surfaces read --safe-area-bottom (zeroed while the soft keyboard is open), never env() directly.
+  it.each(["components/ui/ModalFrame.css.ts", "components/ui/Modal.css.ts"])("%s does not read env(safe-area-inset-bottom)", (file) => {
+    expect(fs.readFileSync(path.join(SRC, file), "utf8")).not.toMatch(/env\(safe-area-inset-bottom/);
+  });
+});

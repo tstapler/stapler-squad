@@ -13,7 +13,7 @@ export const mobileTabStrip = style({
   alignItems: "center",
   gap: vars.space["2"],
   padding: `0 ${vars.space["2"]}`,
-  paddingBottom: "env(safe-area-inset-bottom, 0px)",
+  paddingBottom: "var(--safe-area-bottom, 0px)",
 });
 
 export const mobileSwitcherButton = style({
@@ -70,7 +70,7 @@ export const sheet = style({
   background: vars.color.modalBackground,
   borderTop: `1px solid ${vars.color.modalBorder}`,
   borderRadius: `${vars.radii.md} ${vars.radii.md} 0 0`,
-  paddingBottom: "env(safe-area-inset-bottom, 0px)",
+  paddingBottom: "var(--safe-area-bottom, 0px)",
   animation: `${slideUp} 180ms ease-out`,
   "@media": { "(prefers-reduced-motion: reduce)": { animation: "none" } },
 });

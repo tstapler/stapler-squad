@@ -39,7 +39,14 @@ export const frame = style({
 // the height. Every key stays reachable; only the layout changes, and only in the dense layout.
 const PHONE = PHONE_MODAL_QUERY;
 globalStyle(`${frame} ${mobileKeyboard}`, {
-  "@media": { [PHONE]: { flexDirection: "row", overflowX: "auto", gap: "0.3rem", padding: "0.25rem 0.5rem" } },
+  "@media": {
+    [PHONE]: {
+      flexDirection: "row", overflowX: "auto", gap: "0.3rem", padding: "0.25rem 1.75rem 0.25rem 0.5rem",
+      // A fade on the right edge says the row scrolls; the end padding keeps the last key clear of it.
+      maskImage: "linear-gradient(to right, #000 calc(100% - 1.5rem), transparent)",
+      WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 1.5rem), transparent)",
+    },
+  },
 });
 globalStyle(`${frame} ${mobileKeyRow}`, { "@media": { [PHONE]: { display: "contents" } } });
 globalStyle(`${frame} ${mobileKey}`, { "@media": { [PHONE]: { flex: "0 0 auto", minWidth: "48px", padding: "0.45rem 0.6rem" } } });

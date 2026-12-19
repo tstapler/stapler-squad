@@ -26,7 +26,7 @@ export const content = style({
   animation: `${slideUp} 0.15s ease`,
   zIndex: zIndex.radixModalContent,
   // Safe area for mobile
-  paddingBottom: `max(${vars.space["6"]}, env(safe-area-inset-bottom))`,
+  paddingBottom: `max(${vars.space["6"]}, var(--safe-area-bottom, 0px))`,
 });
 
 export const title = style({
