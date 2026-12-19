@@ -25,8 +25,8 @@ type BuiltinDeps struct {
 	Lookup func(name string) (config.RemoteConfig, bool)
 }
 
-// RegisterBuiltinFactories registers every built-in kind on reg: direct ssh and stdio (an
-// operator-named wrapper whose stdin and stdout carry the SSH connection). The server, the session
+// RegisterBuiltinFactories registers every built-in kind on reg: direct ssh, stdio (an
+// operator-named wrapper whose stdin and stdout carry the SSH connection) and sshconfig (an ssh_config alias). The server, the session
 // service, the RemoteService private registry and the `remote trust` CLI all call it, so a kind
 // registered here is available to each of them. The stdio kind is still gated at lookup by its
 // remotespec feature flag.
@@ -34,7 +34,10 @@ func RegisterBuiltinFactories(reg *Registry, deps BuiltinDeps) error {
 	if err := reg.Register(remotespec.KindSSH, &sshFactory{deps: deps, pool: reg.SSHPool()}); err != nil {
 		return err
 	}
-	return reg.Register(remotespec.KindStdio, newStdioFactory(deps, reg.SSHPool()))
+	if err := reg.Register(remotespec.KindStdio, newStdioFactory(deps, reg.SSHPool())); err != nil {
+		return err
+	}
+	return reg.Register(remotespec.KindSSHConfig, newSSHConfigFactory(deps, reg.SSHPool()))
 }
 
 type sshFactory struct {
