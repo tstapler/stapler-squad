@@ -1,4 +1,4 @@
-// @feature modal-mobile-viewport, review-queue
+// @feature modal-mobile-viewport, review-queue, ui-modal
 /**
  * Every modal pattern follows the visible area on a phone. The soft keyboard is emulated the way Android Chrome behaves:
  * the layout viewport stays full height while visualViewport shrinks (and may pan). Each pattern's real element boxes are
@@ -33,10 +33,11 @@ async function setVisualViewport(page: Page, keyboard: number, offsetTop = 0): P
 /** `scroll` brings a control inside the panel's own scroller into view first: it must be reachable, not already visible. */
 async function inside(box: Locator, top: number, bottom: number, scroll = false): Promise<void> {
   if (scroll) await box.scrollIntoViewIfNeeded();
-  const b = await box.boundingBox();
-  expect(b, "element has a box").not.toBeNull();
-  expect(b!.y).toBeGreaterThanOrEqual(top - 1);
-  expect(b!.y + b!.height).toBeLessThanOrEqual(bottom + 1);
+  // Polled: a panel is still sliding in (translate animation) for a moment after it becomes visible.
+  await expect.poll(async () => {
+    const b = await box.boundingBox();
+    return b ? b.y >= top - 1 && b.y + b.height <= bottom + 1 : false;
+  }, { message: "element box is inside the visible area" }).toBe(true);
 }
 
 /** A top-aligned panel stays visible inside a stale full-height frame, so check the overlay frame itself. */
@@ -56,6 +57,18 @@ interface Pattern {
   frame?: (page: Page) => Locator;
   /** Controls that must stay reachable above the keyboard. */
   actions: (page: Page) => Locator[];
+}
+
+/** One history entry with a couple of messages, served for the history page's ConnectRPC calls. */
+async function mockHistory(page: Page): Promise<void> {
+  const entry = { id: "e1", name: "Fix login", project: "/repo/app", messageCount: 2, model: "claude" };
+  const messages = [
+    { role: "user", content: "Why does login fail?", timestamp: "2026-12-01T10:00:00Z" },
+    { role: "assistant", content: "The token refresh races the redirect.", timestamp: "2026-12-01T10:00:05Z", model: "claude" },
+  ];
+  await page.route("**/session.v1.SessionService/ListClaudeHistory", (route) => route.fulfill({ json: { entries: [entry], nextPageToken: "" } }));
+  await page.route("**/session.v1.SessionService/GetClaudeHistoryDetail", (route) => route.fulfill({ json: { entry } }));
+  await page.route("**/session.v1.SessionService/GetClaudeHistoryMessages", (route) => route.fulfill({ json: { messages } }));
 }
 
 const ONBOARDED = () => localStorage.setItem("stapler-squad:onboarded", "true");
@@ -106,6 +119,59 @@ const PATTERNS: Pattern[] = [
     },
     panel: (page) => page.getByTestId("queue-filter-sheet"),
     actions: (page) => [page.getByRole("button", { name: "Done" })],
+  },
+  {
+    name: "keyboard shortcuts overlay (ModalFrame dialog with a search input)",
+    open: async (page) => {
+      await page.goto(baseUrl(), { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('body[data-command-bar-ready="true"]');
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("stapler-squad:open-shortcuts")));
+      await expect(page.getByTestId("keyboard-shortcuts-dialog")).toBeVisible();
+    },
+    panel: (page) => page.getByTestId("keyboard-shortcuts-dialog"),
+    actions: (page) => [page.getByRole("searchbox", { name: "Search keyboard shortcuts" }), page.getByRole("button", { name: "Close", exact: true })],
+  },
+  {
+    name: "onboarding tour (ModalFrame dialog, step footer)",
+    open: async (page) => {
+      await page.addInitScript(() => localStorage.removeItem("stapler-squad:onboarded"));
+      await page.goto(baseUrl(), { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("onboarding-modal")).toBeVisible();
+    },
+    panel: (page) => page.getByTestId("onboarding-modal"),
+    actions: (page) => [page.getByRole("button", { name: "Next" }), page.getByRole("button", { name: "Skip onboarding" })],
+  },
+  {
+    name: "artifacts filter sheet (ModalFrame bottom sheet)",
+    open: async (page) => {
+      await page.goto(`${baseUrl()}/artifacts`, { waitUntil: "domcontentloaded" });
+      await page.getByTestId("artifacts-filters-button").click();
+      await expect(page.getByTestId("artifacts-filter-sheet")).toBeVisible();
+    },
+    panel: (page) => page.getByTestId("artifacts-filter-sheet"),
+    actions: (page) => [page.getByTestId("artifacts-filter-done"), page.getByTestId("artifacts-filter-repo")],
+  },
+  {
+    name: "history resume dialog (ModalFrame dialog with a text input)",
+    open: async (page) => {
+      await mockHistory(page);
+      await page.goto(`${baseUrl()}/history?sessionId=e1`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: /Resume/ }).first().click();
+      await expect(page.getByTestId("history-resume-dialog")).toBeVisible();
+    },
+    panel: (page) => page.getByTestId("history-resume-dialog"),
+    actions: (page) => [page.getByLabel("Session name"), page.getByRole("button", { name: /^▶️ Resume$/ })],
+  },
+  {
+    name: "history messages dialog (ModalFrame xl dialog, search + scrolling list)",
+    open: async (page) => {
+      await mockHistory(page);
+      await page.goto(`${baseUrl()}/history?sessionId=e1`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: /View (all )?messages/i }).first().click();
+      await expect(page.getByTestId("history-messages-modal")).toBeVisible();
+    },
+    panel: (page) => page.getByTestId("history-messages-modal"),
+    actions: (page) => [page.getByPlaceholder("Search in messages..."), page.getByRole("button", { name: "Close messages dialog" })],
   },
 ];
 
