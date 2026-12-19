@@ -184,3 +184,6 @@ func ValidBackgroundModelName(m string) bool {
 
 // ValidBackgroundEffort reports whether e is an accepted effort level.
 func ValidBackgroundEffort(e string) bool { return isValidEffortLevel(e) || e == BackgroundEffortOff }
+
+// SandboxTuningMeasureMarker is a throwaway measurement change; never merge.
+const SandboxTuningMeasureMarker = "1"
