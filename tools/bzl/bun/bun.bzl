@@ -54,15 +54,6 @@ def _bun_install_impl(rctx):
     if res.return_code != 0:
         fail("bun install failed:\n" + res.stdout + res.stderr)
 
-    # bun links a varying subset of bins for peer-dependency packages (nested .bun/<pkg>/node_modules/.bin,
-    # e.g. eslint-utils/eslint, storybook/theming/sb) run to run, which changes the tree digest. Only
-    # the top-level node_modules/.bin is used by the build and tests, so drop the nested ones.
-    prune = rctx.execute(
-        ["find", "node_modules/.bun", "-path", "*/node_modules/.bin", "-prune", "-exec", "rm", "-rf", "{}", "+"],
-    )
-    if prune.return_code != 0:
-        fail("pruning nested .bin failed:\n" + prune.stderr)
-
 bun_install = repository_rule(
     implementation = _bun_install_impl,
     attrs = {
