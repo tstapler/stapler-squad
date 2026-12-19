@@ -77,6 +77,11 @@ export function ModalFrame({
   const block = (event: Event) => {
     if (!dismissible) event.preventDefault();
   };
+  // An open combobox/listbox popup owns Escape (it closes the popup first), as in the ARIA authoring practices.
+  const blockEscape = (event: KeyboardEvent) => {
+    const owner = event.target instanceof Element && event.target.closest('[aria-expanded="true"][aria-haspopup], [role="combobox"][aria-expanded="true"]');
+    if (!dismissible || owner) event.preventDefault();
+  };
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>
@@ -87,7 +92,7 @@ export function ModalFrame({
           className={panelClass}
           data-testid={testIds?.panel}
           {...(described ? {} : { "aria-describedby": undefined })}
-          onEscapeKeyDown={block}
+          onEscapeKeyDown={blockEscape}
           onPointerDownOutside={block}
           onInteractOutside={block}
           onOpenAutoFocus={(event) => {

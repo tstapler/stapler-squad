@@ -3,7 +3,7 @@
 // +feature: review-queue-severity-sort-filter
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { createPortal } from "react-dom";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { Link } from "@/lib/nav";
 import { routes } from "@/lib/routes";
 import { create } from "@bufbuild/protobuf";
@@ -103,7 +103,6 @@ import {
   filterClear,
   autoAdvanceToggle,
   savedIndicator,
-  modalOverlay,
   ruleModalContent,
   divergedBadge,
   searchInput,
@@ -2041,26 +2040,21 @@ export function ReviewQueuePanel({
       )}
 
       {/* Epic 4: Create Rule modal */}
-      {activeRuleItemId && createPortal(
-        <div
-          className={modalOverlay}
-          onClick={() => {
+      {activeRuleItemId && (
+        <ModalFrame
+          onClose={() => {
+            track(reviewQueueEvent("review_queue_create_rule_modal_closed"));
             setActiveRuleItemId(null);
             clearRule();
           }}
+          size="lg"
+          testIds={{ panel: "create-rule-modal" }}
         >
-          <div
-            className={ruleModalContent}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Create Auto-Approval Rule"
-            data-testid="create-rule-modal"
-          >
+          <div className={ruleModalContent}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0, fontSize: "1.125rem", fontWeight: 600, color: "var(--text-primary)" }}>
+              <ModalHeading style={{ margin: 0, fontSize: "1.125rem", fontWeight: 600, color: "var(--text-primary)" }}>
                 Create Auto-Approval Rule
-              </h3>
+              </ModalHeading>
               <button
                 style={{
                   background: "none",
@@ -2129,8 +2123,7 @@ export function ReviewQueuePanel({
               </p>
             )}
           </div>
-        </div>,
-        document.body
+        </ModalFrame>
       )}
     </div>
   );

@@ -115,7 +115,7 @@ test.describe("session-board-view", () => {
     await page.getByTestId("move-to-menu").getByRole("menuitem", { name: "Complete" }).click();
 
     // Scoped by name: the page can also have an unrelated "Notification Panel" dialog open.
-    const dialog = page.getByRole("dialog", { name: /^Stop / });
+    const dialog = page.getByRole("alertdialog", { name: /^Stop / });
     await expect(dialog).toBeVisible();
     await page.getByTestId("board-complete-confirm-cancel").click();
     await expect(dialog).not.toBeVisible();

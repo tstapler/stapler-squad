@@ -1,8 +1,8 @@
 "use client";
 // +feature: review-queue
 
-import { useRef, type ReactNode, type RefObject } from "react";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import type { ReactNode, RefObject } from "react";
+import { ModalFrame } from "@/components/ui/ModalFrame";
 import * as styles from "./QueueChrome.css";
 
 interface QueueFilterSheetProps {
@@ -16,19 +16,18 @@ interface QueueFilterSheetProps {
   children: ReactNode;
 }
 
-/** Bottom sheet shell: focus-trapped; Escape and Done close it and focus returns to the trigger. */
+/** Bottom sheet shell: Escape, a backdrop tap and Done close it and focus returns to the trigger. */
 export function QueueFilterSheet({ open, activeCount, onClear, onClose, returnFocusRef, children }: QueueFilterSheetProps) {
-  const sheetRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(sheetRef, open, returnFocusRef);
-
   if (!open) return null;
   return (
-    <div
-      className={styles.sheetBackdrop}
-      onClick={onClose}
-      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}
+    <ModalFrame
+      onClose={onClose}
+      variant="sheet"
+      label="Filter and sort"
+      focus={{ restore: returnFocusRef }}
+      testIds={{ panel: "queue-filter-sheet", overlay: "queue-filter-sheet-overlay" }}
     >
-      <div ref={sheetRef} className={styles.sheet} role="dialog" aria-modal="true" aria-label="Filter and sort" onClick={(e) => e.stopPropagation()} data-testid="queue-filter-sheet">
+      <div className={styles.sheetContent}>
         <div className={styles.sheetHeader}>
           <h3 className={styles.stripTitle}>{activeCount > 0 ? `Filter (${activeCount})` : "Filter"}</h3>
           <span className={styles.spacer} />
@@ -37,7 +36,7 @@ export function QueueFilterSheet({ open, activeCount, onClear, onClose, returnFo
         </div>
         {children}
       </div>
-    </div>
+    </ModalFrame>
   );
 }
 

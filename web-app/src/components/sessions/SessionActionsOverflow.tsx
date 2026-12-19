@@ -13,6 +13,7 @@ import { CreatePullRequestModal } from "./CreatePullRequestModal";
 import { ExportBundleModal } from "./ExportBundleModal";
 import { AnalyticsContext } from "@/lib/contexts/AnalyticsContext";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { SessionActionDialog } from "./SessionActionDialog";
 import { fitMenuTop } from "@/lib/hooks/useAnchoredMenuPosition";
 import { useAvailablePrograms } from "@/lib/hooks/useAvailablePrograms";
 import { isAutoApproveSupported } from "@/lib/sessions/autoApprove";
@@ -26,9 +27,6 @@ import {
   overflowMenuItemTouch,
   overflowMenuItemDanger,
   actionButton,
-  confirmDialog,
-  renameDialog,
-  dialogContent,
   dialogActions,
   submitButton,
   cancelButton,
@@ -37,7 +35,6 @@ import {
   renameInput,
   errorMessage,
 } from "./SessionActionsOverflow.css";
-import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export interface SessionActionsOverflowHandle {
   /** Open the overflow menu anchored at the given viewport coordinates. */
@@ -224,21 +221,11 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
   const overflowContainerRef = useRef<HTMLDivElement>(null);
   const overflowButtonRef = useRef<HTMLButtonElement>(null);
   const overflowMenuRef = useRef<HTMLDivElement>(null);
-  const restartDialogRef = useRef<HTMLDivElement>(null);
-  const retryDialogRef = useRef<HTMLDivElement>(null);
-  const archiveDialogRef = useRef<HTMLDivElement>(null);
-  const deleteDialogRef = useRef<HTMLDivElement>(null);
-  const checkpointDialogRef = useRef<HTMLDivElement>(null);
-  const autonomousConfirmDialogRef = useRef<HTMLDivElement>(null);
-  const autoApproveConfirmDialogRef = useRef<HTMLDivElement>(null);
-  const steerDialogRef = useRef<HTMLDivElement>(null);
   // Focus target while a steer RPC is in flight — see the onKeyDown/onClick
   // handlers below for why focus is moved here explicitly rather than left
   // to the browser's implicit auto-blur when the input becomes disabled.
+  const clearCancelButtonRef = useRef<HTMLButtonElement>(null);
   const steerCancelButtonRef = useRef<HTMLButtonElement>(null);
-  const clearConversationDialogRef = useRef<HTMLDivElement>(null);
-  const programPickerDialogRef = useRef<HTMLDivElement>(null);
-  const programConfirmDialogRef = useRef<HTMLDivElement>(null);
   const createPrTriggerRef = useRef<HTMLButtonElement>(null);
 
   // All dialogs/menus spawned from this component return focus to overflowButtonRef
@@ -248,17 +235,6 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
   // React before useFocusTrap's cleanup can read it. overflowButtonRef stays mounted
   // for the component's whole lifetime.
   useFocusTrap(overflowMenuRef, showOverflow, overflowButtonRef);
-  useFocusTrap(restartDialogRef, isRestartConfirmOpen, overflowButtonRef);
-  useFocusTrap(retryDialogRef, isRetryConfirmOpen, overflowButtonRef);
-  useFocusTrap(archiveDialogRef, isArchiveConfirmOpen, overflowButtonRef);
-  useFocusTrap(deleteDialogRef, isDeleteConfirmOpen, overflowButtonRef);
-  useFocusTrap(checkpointDialogRef, isCheckpointOpen, overflowButtonRef);
-  useFocusTrap(autonomousConfirmDialogRef, isAutonomousConfirmOpen, overflowButtonRef);
-  useFocusTrap(autoApproveConfirmDialogRef, isAutoApproveConfirmOpen, overflowButtonRef);
-  useFocusTrap(steerDialogRef, isSteerOpen, overflowButtonRef);
-  useFocusTrap(clearConversationDialogRef, isClearConversationConfirmOpen, overflowButtonRef);
-  useFocusTrap(programPickerDialogRef, isProgramPickerOpen, overflowButtonRef);
-  useFocusTrap(programConfirmDialogRef, isProgramRestartConfirmOpen, overflowButtonRef);
 
   useLayoutEffect(() => {
     if (!showOverflow || !overflowMenuRef.current) return;
@@ -459,133 +435,85 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
         />
       )}
 
-      {isRestartConfirmOpen && createPortal(
-        <div className={confirmDialog} onClick={(e) => { e.stopPropagation(); setIsRestartConfirmOpen(false); }}>
-          <div
-            ref={restartDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="restartDialogTitle"
-            className={dialogContent}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setIsRestartConfirmOpen(false); }}
-          >
-            <h3 id="restartDialogTitle">Restart Session</h3>
-            <p>Are you sure you want to restart &quot;{session.title}&quot;?</p>
-            <p className={warningText}>This will terminate the current process and start a new one.</p>
-            {restartError && <p className={errorMessage}>{restartError}</p>}
-            <div className={dialogActions}>
-              <button onClick={handleRestartConfirm} disabled={isRestarting} className={dangerButton}>
-                {isRestarting ? "Restarting..." : "Restart"}
-              </button>
-              <button onClick={(e) => { e.stopPropagation(); setIsRestartConfirmOpen(false); setRestartError(""); }} disabled={isRestarting} className={cancelButton}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+      {isRestartConfirmOpen && (
+        <SessionActionDialog title="Restart Session" onClose={() => { setIsRestartConfirmOpen(false); setRestartError(""); }} restoreFocusRef={overflowButtonRef} dismissible={!isRestarting} role="alertdialog">
+        <p>Are you sure you want to restart &quot;{session.title}&quot;?</p>
+        <p className={warningText}>This will terminate the current process and start a new one.</p>
+        {restartError && <p className={errorMessage}>{restartError}</p>}
+        <div className={dialogActions}>
+          <button onClick={handleRestartConfirm} disabled={isRestarting} className={dangerButton}>
+            {isRestarting ? "Restarting..." : "Restart"}
+          </button>
+          <button onClick={(e) => { e.stopPropagation(); setIsRestartConfirmOpen(false); setRestartError(""); }} disabled={isRestarting} className={cancelButton}>
+            Cancel
+          </button>
+        </div>
+        </SessionActionDialog>
       )}
 
-      {isRetryConfirmOpen && createPortal(
-        <div className={confirmDialog} onClick={(e) => { e.stopPropagation(); setIsRetryConfirmOpen(false); }}>
-          <div
-            ref={retryDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="retryDialogTitle"
-            className={dialogContent}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setIsRetryConfirmOpen(false); }}
-          >
-            <h3 id="retryDialogTitle">Retry Session</h3>
-            <p>
-              {isPermanentlyFailed
-                ? `This session gave up after ${session.retryMaxAttempts} attempt${session.retryMaxAttempts === 1 ? "" : "s"} — retry anyway?`
-                : "Skip the wait and retry now?"}
-            </p>
-            {retryError && <p className={errorMessage}>{retryError}</p>}
-            <div className={dialogActions}>
-              <button onClick={handleRetryConfirm} disabled={isRetrying} className={submitButton}>
-                {isRetrying ? "Retrying..." : "Retry now"}
-              </button>
-              <button onClick={(e) => { e.stopPropagation(); setIsRetryConfirmOpen(false); setRetryError(""); }} disabled={isRetrying} className={cancelButton}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+      {isRetryConfirmOpen && (
+        <SessionActionDialog title="Retry Session" onClose={() => { setIsRetryConfirmOpen(false); setRetryError(""); }} restoreFocusRef={overflowButtonRef} dismissible={!isRetrying}>
+        <p>
+          {isPermanentlyFailed
+            ? `This session gave up after ${session.retryMaxAttempts} attempt${session.retryMaxAttempts === 1 ? "" : "s"} — retry anyway?`
+            : "Skip the wait and retry now?"}
+        </p>
+        {retryError && <p className={errorMessage}>{retryError}</p>}
+        <div className={dialogActions}>
+          <button onClick={handleRetryConfirm} disabled={isRetrying} className={submitButton}>
+            {isRetrying ? "Retrying..." : "Retry now"}
+          </button>
+          <button onClick={(e) => { e.stopPropagation(); setIsRetryConfirmOpen(false); setRetryError(""); }} disabled={isRetrying} className={cancelButton}>
+            Cancel
+          </button>
+        </div>
+        </SessionActionDialog>
       )}
 
-      {isArchiveConfirmOpen && createPortal(
-        <div className={confirmDialog} onClick={(e) => { e.stopPropagation(); setIsArchiveConfirmOpen(false); }}>
-          <div
-            ref={archiveDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="archiveDialogTitle"
-            className={dialogContent}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setIsArchiveConfirmOpen(false); }}
-          >
-            <h3 id="archiveDialogTitle">Archive Session</h3>
-            <p>Archive &quot;{session.title}&quot;?</p>
-            <p className={warningText}>
-              It is marked Stopped, unpinned, and hidden from the session list (use &quot;Show archived&quot; to find it).
-              Its worktree and history are kept. Unarchive restores it to the list but leaves it Stopped.
-            </p>
-            {archiveError && <p className={errorMessage}>{archiveError}</p>}
-            <div className={dialogActions}>
-              <button onClick={handleArchiveConfirm} disabled={isArchiving} className={submitButton}>
-                {isArchiving ? "Archiving..." : "Archive"}
-              </button>
-              <button onClick={(e) => { e.stopPropagation(); setIsArchiveConfirmOpen(false); setArchiveError(""); }} disabled={isArchiving} className={cancelButton}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+      {isArchiveConfirmOpen && (
+        <SessionActionDialog title="Archive Session" onClose={() => { setIsArchiveConfirmOpen(false); setArchiveError(""); }} restoreFocusRef={overflowButtonRef} dismissible={!isArchiving}>
+        <p>Archive &quot;{session.title}&quot;?</p>
+        <p className={warningText}>
+          It is marked Stopped, unpinned, and hidden from the session list (use &quot;Show archived&quot; to find it).
+          Its worktree and history are kept. Unarchive restores it to the list but leaves it Stopped.
+        </p>
+        {archiveError && <p className={errorMessage}>{archiveError}</p>}
+        <div className={dialogActions}>
+          <button onClick={handleArchiveConfirm} disabled={isArchiving} className={submitButton}>
+            {isArchiving ? "Archiving..." : "Archive"}
+          </button>
+          <button onClick={(e) => { e.stopPropagation(); setIsArchiveConfirmOpen(false); setArchiveError(""); }} disabled={isArchiving} className={cancelButton}>
+            Cancel
+          </button>
+        </div>
+        </SessionActionDialog>
       )}
 
-      {isDeleteConfirmOpen && createPortal(
-        <div className={confirmDialog} onClick={(e) => { e.stopPropagation(); setIsDeleteConfirmOpen(false); }}>
-          <div
-            ref={deleteDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="deleteDialogTitle"
-            className={dialogContent}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setIsDeleteConfirmOpen(false); }}
+      {isDeleteConfirmOpen && (
+        <SessionActionDialog title="Delete Session" onClose={() => { setIsDeleteConfirmOpen(false); setDeleteError(""); }} restoreFocusRef={overflowButtonRef} dismissible={!isDeleting} role="alertdialog">
+        <p>Are you sure you want to delete &quot;{session.title}&quot;?</p>
+        <p className={warningText}>This action cannot be undone.</p>
+        {deleteError && <p className={errorMessage}>{deleteError}</p>}
+        <div className={dialogActions}>
+          <button
+            onClick={async (e) => {
+              e.stopPropagation();
+              setIsDeleting(true);
+              setDeleteError("");
+              try { await onDelete?.(); setIsDeleteConfirmOpen(false); } catch (err) {
+                setDeleteError(err instanceof Error ? err.message : "Failed to delete session.");
+              } finally { setIsDeleting(false); }
+            }}
+            disabled={isDeleting}
+            className={dangerButton}
           >
-            <h3 id="deleteDialogTitle">Delete Session</h3>
-            <p>Are you sure you want to delete &quot;{session.title}&quot;?</p>
-            <p className={warningText}>This action cannot be undone.</p>
-            {deleteError && <p className={errorMessage}>{deleteError}</p>}
-            <div className={dialogActions}>
-              <button
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  setIsDeleting(true);
-                  setDeleteError("");
-                  try { await onDelete?.(); setIsDeleteConfirmOpen(false); } catch (err) {
-                    setDeleteError(err instanceof Error ? err.message : "Failed to delete session.");
-                  } finally { setIsDeleting(false); }
-                }}
-                disabled={isDeleting}
-                className={dangerButton}
-              >
-                {isDeleting ? "Deleting..." : "Delete"}
-              </button>
-              <button onClick={(e) => { e.stopPropagation(); setIsDeleteConfirmOpen(false); setDeleteError(""); }} disabled={isDeleting} className={cancelButton}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+            {isDeleting ? "Deleting..." : "Delete"}
+          </button>
+          <button onClick={(e) => { e.stopPropagation(); setIsDeleteConfirmOpen(false); setDeleteError(""); }} disabled={isDeleting} className={cancelButton}>
+            Cancel
+          </button>
+        </div>
+        </SessionActionDialog>
       )}
 
       {isExportBundleOpen && (
@@ -597,81 +525,58 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
           repoPath={session.path}
         />
       )}
-      {isCheckpointOpen && createPortal(
-        <div className={renameDialog} onClick={(e) => { e.stopPropagation(); setIsCheckpointOpen(false); setCheckpointError(""); }}>
-          <div
-            ref={checkpointDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="checkpointDialogTitle"
-            className={dialogContent}
-            onClick={(e) => e.stopPropagation()}
+      {isCheckpointOpen && (
+        <SessionActionDialog title="Create Checkpoint" onClose={() => { setIsCheckpointOpen(false); setCheckpointError(""); }} restoreFocusRef={overflowButtonRef} dismissible={!isCreatingCheckpoint}>
+        <p>Enter a label for this checkpoint of &quot;{session.title}&quot;:</p>
+        <input
+          type="text"
+          value={checkpointLabel}
+          onChange={(e) => setCheckpointLabel(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") handleCheckpointSubmit(e as unknown as React.MouseEvent);
+            if (e.key === "Escape") { setIsCheckpointOpen(false); setCheckpointError(""); }
+          }}
+          placeholder="e.g. before refactor, working state"
+          className={renameInput}
+          autoFocus
+        />
+        {checkpointError && <span className={errorMessage}>{checkpointError}</span>}
+        <div className={dialogActions}>
+          <button
+            onClick={handleCheckpointSubmit}
+            disabled={isCreatingCheckpoint || !checkpointLabel.trim()}
+            className={submitButton}
           >
-            <h3 id="checkpointDialogTitle">Create Checkpoint</h3>
-            <p>Enter a label for this checkpoint of &quot;{session.title}&quot;:</p>
-            <input
-              type="text"
-              value={checkpointLabel}
-              onChange={(e) => setCheckpointLabel(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleCheckpointSubmit(e as unknown as React.MouseEvent);
-                if (e.key === "Escape") { setIsCheckpointOpen(false); setCheckpointError(""); }
-              }}
-              placeholder="e.g. before refactor, working state"
-              className={renameInput}
-              autoFocus
-            />
-            {checkpointError && <span className={errorMessage}>{checkpointError}</span>}
-            <div className={dialogActions}>
-              <button
-                onClick={handleCheckpointSubmit}
-                disabled={isCreatingCheckpoint || !checkpointLabel.trim()}
-                className={submitButton}
-              >
-                {isCreatingCheckpoint ? "Saving..." : "📍 Save Checkpoint"}
-              </button>
-              <button
-                onClick={(e) => { e.stopPropagation(); setIsCheckpointOpen(false); setCheckpointError(""); }}
-                disabled={isCreatingCheckpoint}
-                className={cancelButton}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+            {isCreatingCheckpoint ? "Saving..." : "📍 Save Checkpoint"}
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); setIsCheckpointOpen(false); setCheckpointError(""); }}
+            disabled={isCreatingCheckpoint}
+            className={cancelButton}
+          >
+            Cancel
+          </button>
+        </div>
+        </SessionActionDialog>
       )}
 
       {/* C2: Confirmation dialog before enabling autonomous mode */}
-      {isAutonomousConfirmOpen && createPortal(
-        <div className={confirmDialog} onClick={(e) => { e.stopPropagation(); setIsAutonomousConfirmOpen(false); }}>
-          <div
-            ref={autonomousConfirmDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="autonomousDialogTitle"
-            className={dialogContent}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setIsAutonomousConfirmOpen(false); }}
+      {isAutonomousConfirmOpen && (
+        <SessionActionDialog title="Run Autonomously" onClose={() => { setIsAutonomousConfirmOpen(false); }} restoreFocusRef={overflowButtonRef}>
+        <p>Autonomous mode will inject up to 20 AI-generated prompts into &quot;{session.title}&quot; automatically.</p>
+        <p className={warningText}>The session will run without user input until it completes or gets stuck. You can disable it at any time from this menu.</p>
+        <div className={dialogActions}>
+          <button
+            onClick={(e) => { e.stopPropagation(); onToggleAutonomousMode?.(session.id, true); setIsAutonomousConfirmOpen(false); }}
+            className={submitButton}
           >
-            <h3 id="autonomousDialogTitle">Run Autonomously</h3>
-            <p>Autonomous mode will inject up to 20 AI-generated prompts into &quot;{session.title}&quot; automatically.</p>
-            <p className={warningText}>The session will run without user input until it completes or gets stuck. You can disable it at any time from this menu.</p>
-            <div className={dialogActions}>
-              <button
-                onClick={(e) => { e.stopPropagation(); onToggleAutonomousMode?.(session.id, true); setIsAutonomousConfirmOpen(false); }}
-                className={submitButton}
-              >
-                Run Autonomously
-              </button>
-              <button onClick={(e) => { e.stopPropagation(); setIsAutonomousConfirmOpen(false); }} className={cancelButton}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+            Run Autonomously
+          </button>
+          <button onClick={(e) => { e.stopPropagation(); setIsAutonomousConfirmOpen(false); }} className={cancelButton}>
+            Cancel
+          </button>
+        </div>
+        </SessionActionDialog>
       )}
 
       {/* Auto-approve toggle: enabling always confirms with a danger warning (matches the
@@ -679,144 +584,102 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
           only reaches this dialog when Active, where it also shows a restart notice (AC6:
           SetAutoApprove restarts unconditionally on ANY change while Active); disabling a
           non-Active session applies immediately with no dialog (see the menu item above). */}
-      {isAutoApproveConfirmOpen && createPortal(
-        <div className={confirmDialog} onClick={(e) => { e.stopPropagation(); setIsAutoApproveConfirmOpen(false); }}>
-          <div
-            ref={autoApproveConfirmDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="autoApproveDialogTitle"
-            className={dialogContent}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setIsAutoApproveConfirmOpen(false); }}
+      {isAutoApproveConfirmOpen && (
+        <SessionActionDialog title={pendingAutoApproveValue ? "Enable Auto-Approve" : "Disable Auto-Approve"} onClose={() => { setIsAutoApproveConfirmOpen(false); }} restoreFocusRef={overflowButtonRef} role="alertdialog">
+        {pendingAutoApproveValue ? (
+          <>
+            <p>&quot;{session.title}&quot; will skip ALL permission/approval prompts for its agent (e.g. file edits, shell commands).</p>
+            <p className={warningText}>
+              This is genuinely unsafe outside a disposable/sandboxed workspace — unintended file modifications or data loss are possible.
+              {isRunning ? " The session will restart to apply this." : ""} You can disable it at any time from this menu.
+            </p>
+          </>
+        ) : (
+          <p className={warningText}>&quot;{session.title}&quot; will restart to apply this change.</p>
+        )}
+        <div className={dialogActions}>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleAutoApprove?.(session.id, pendingAutoApproveValue);
+              setIsAutoApproveConfirmOpen(false);
+            }}
+            className={submitButton}
           >
-            <h3 id="autoApproveDialogTitle">{pendingAutoApproveValue ? "Enable Auto-Approve" : "Disable Auto-Approve"}</h3>
-            {pendingAutoApproveValue ? (
-              <>
-                <p>&quot;{session.title}&quot; will skip ALL permission/approval prompts for its agent (e.g. file edits, shell commands).</p>
-                <p className={warningText}>
-                  This is genuinely unsafe outside a disposable/sandboxed workspace — unintended file modifications or data loss are possible.
-                  {isRunning ? " The session will restart to apply this." : ""} You can disable it at any time from this menu.
-                </p>
-              </>
-            ) : (
-              <p className={warningText}>&quot;{session.title}&quot; will restart to apply this change.</p>
-            )}
-            <div className={dialogActions}>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleAutoApprove?.(session.id, pendingAutoApproveValue);
-                  setIsAutoApproveConfirmOpen(false);
-                }}
-                className={submitButton}
-              >
-                {pendingAutoApproveValue ? "Enable Auto-Approve" : "Disable & Restart"}
-              </button>
-              <button onClick={(e) => { e.stopPropagation(); setIsAutoApproveConfirmOpen(false); }} className={cancelButton}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+            {pendingAutoApproveValue ? "Enable Auto-Approve" : "Disable & Restart"}
+          </button>
+          <button onClick={(e) => { e.stopPropagation(); setIsAutoApproveConfirmOpen(false); }} className={cancelButton}>
+            Cancel
+          </button>
+        </div>
+        </SessionActionDialog>
       )}
 
       {/* M5: Steer dialog for mid-run direction */}
-      {isSteerOpen && createPortal(
-        <div className={renameDialog} onClick={(e) => { e.stopPropagation(); setIsSteerOpen(false); setSteerMessage(""); }}>
-          <div
-            ref={steerDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="steerDialogTitle"
-            className={dialogContent}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              // Escape lives on the dialog wrapper (not just the input) so it
-              // keeps working while isSteering disables the input — a disabled
-              // element stops receiving keydown in most browsers, which would
-              // otherwise make the dialog unclosable by keyboard mid-flight.
-              if (e.key === "Escape") { setIsSteerOpen(false); setSteerMessage(""); }
+      {isSteerOpen && (
+        <SessionActionDialog title="Give Direction" onClose={() => { setIsSteerOpen(false); setSteerMessage(""); }} restoreFocusRef={overflowButtonRef}>
+        <p>Send a steering instruction to &quot;{session.title}&quot;:</p>
+        <input
+          type="text"
+          value={steerMessage}
+          onChange={(e) => setSteerMessage(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && steerMessage.trim() && !isSteering) {
+              // Without preventDefault + sendSteerMessage's own focus
+              // move to Cancel, the browser's default Enter-key handling
+              // re-targets the now-focused Cancel button and synthesizes
+              // a click on it once this handler returns — closing the
+              // dialog immediately instead of sending. Confirmed via a
+              // real-browser Playwright repro: Cancel's onClick fired
+              // right after setIsSteering(true), before
+              // onSteerAutonomousSession had even resolved.
+              e.preventDefault();
+              void sendSteerMessage();
+            }
+          }}
+          placeholder="e.g. Focus on the UI tests first"
+          className={renameInput}
+          autoFocus
+          disabled={isSteering}
+        />
+        <div className={dialogActions}>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              void sendSteerMessage();
             }}
+            disabled={!steerMessage.trim() || isSteering}
+            className={submitButton}
           >
-            <h3 id="steerDialogTitle">Give Direction</h3>
-            <p>Send a steering instruction to &quot;{session.title}&quot;:</p>
-            <input
-              type="text"
-              value={steerMessage}
-              onChange={(e) => setSteerMessage(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && steerMessage.trim() && !isSteering) {
-                  // Without preventDefault + sendSteerMessage's own focus
-                  // move to Cancel, the browser's default Enter-key handling
-                  // re-targets the now-focused Cancel button and synthesizes
-                  // a click on it once this handler returns — closing the
-                  // dialog immediately instead of sending. Confirmed via a
-                  // real-browser Playwright repro: Cancel's onClick fired
-                  // right after setIsSteering(true), before
-                  // onSteerAutonomousSession had even resolved.
-                  e.preventDefault();
-                  void sendSteerMessage();
-                }
-              }}
-              placeholder="e.g. Focus on the UI tests first"
-              className={renameInput}
-              autoFocus
-              disabled={isSteering}
-            />
-            <div className={dialogActions}>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void sendSteerMessage();
-                }}
-                disabled={!steerMessage.trim() || isSteering}
-                className={submitButton}
-              >
-                {isSteering ? "Sending…" : "Send"}
-              </button>
-              <button
-                ref={steerCancelButtonRef}
-                onClick={(e) => { e.stopPropagation(); setIsSteerOpen(false); setSteerMessage(""); }}
-                className={cancelButton}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+            {isSteering ? "Sending…" : "Send"}
+          </button>
+          <button
+            ref={steerCancelButtonRef}
+            onClick={(e) => { e.stopPropagation(); setIsSteerOpen(false); setSteerMessage(""); }}
+            className={cancelButton}
+          >
+            Cancel
+          </button>
+        </div>
+        </SessionActionDialog>
       )}
 
       {/* UX-003: Clear Conversation confirmation dialog */}
-      {isClearConversationConfirmOpen && createPortal(
-        <div className={confirmDialog} onClick={(e) => { e.stopPropagation(); setIsClearConversationConfirmOpen(false); }}>
-          <div
-            ref={clearConversationDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="clearConversationDialogTitle"
-            className={dialogContent}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setIsClearConversationConfirmOpen(false); }}
+      {isClearConversationConfirmOpen && (
+        <SessionActionDialog title="Clear Conversation" onClose={() => { setIsClearConversationConfirmOpen(false); }} restoreFocusRef={overflowButtonRef} role="alertdialog" initialFocusRef={clearCancelButtonRef}>
+        <p className={warningText}>Clear conversation history? This will erase the AI&apos;s memory of this session and cannot be undone.</p>
+        <div className={dialogActions}>
+          <button
+            onClick={(e) => { e.stopPropagation(); void onClearConversationState?.(session.id); setIsClearConversationConfirmOpen(false); }}
+            className={dangerButton}
           >
-            <h3 id="clearConversationDialogTitle">Clear Conversation</h3>
-            <p className={warningText}>Clear conversation history? This will erase the AI&apos;s memory of this session and cannot be undone.</p>
-            <div className={dialogActions}>
-              <button
-                onClick={(e) => { e.stopPropagation(); void onClearConversationState?.(session.id); setIsClearConversationConfirmOpen(false); }}
-                className={dangerButton}
-              >
-                Clear Conversation
-              </button>
-              <button autoFocus onClick={(e) => { e.stopPropagation(); setIsClearConversationConfirmOpen(false); }} className={cancelButton}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+            Clear Conversation
+          </button>
+          <button ref={clearCancelButtonRef} onClick={(e) => { e.stopPropagation(); setIsClearConversationConfirmOpen(false); }} className={cancelButton}>
+            Cancel
+          </button>
+        </div>
+        </SessionActionDialog>
       )}
 
       <CreatePullRequestModal
@@ -1200,112 +1063,83 @@ export const SessionActionsOverflow = forwardRef<SessionActionsOverflowHandle, S
       </div>
 
       {/* ── Program picker dialog ── */}
-      {isProgramPickerOpen && createPortal(
-        <div
-          ref={programPickerDialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Change program"
-          style={{
-            ...viewportOverlay, zIndex: 9999,
-            display: "flex", alignItems: "center", justifyContent: "center",
-            background: "rgba(0,0,0,0.5)",
-          }}
-          onClick={(e) => { if (e.target === e.currentTarget) setIsProgramPickerOpen(false); }}
-        >
-          <div className={confirmDialog} style={{ minWidth: 300 }} onClick={(e) => e.stopPropagation()}>
-            <div className={dialogContent}>
-              <strong>Change Program</strong>
-              <p style={{ fontSize: 13, margin: "8px 0 4px", color: "var(--text-secondary)" }}>
-                Select a program for <em>{session.title}</em>.
-                {isRunning && " The session will restart."}
-              </p>
-              <select
-                value={programPickerValue}
-                onChange={(e) => setProgramPickerValue(e.target.value)}
-                style={{
-                  width: "100%", padding: "6px 8px", fontSize: 13,
-                  background: "var(--card-background)", color: "var(--text-primary)",
-                  border: "1px solid var(--border-color)", borderRadius: 6,
-                }}
-                autoFocus
-              >
-                <option value="">System default</option>
-                {availablePrograms.map((p) => (
-                  <option key={p.value} value={p.value}>{p.label}</option>
-                ))}
-                {programPickerValue && !availablePrograms.some((p) => p.value === programPickerValue) && (
-                  <option value={programPickerValue}>{programPickerValue}</option>
-                )}
-              </select>
-              {programError && <p className={errorMessage}>{programError}</p>}
-            </div>
-            <div className={dialogActions}>
-              <button
-                className={submitButton}
-                disabled={isSavingProgram}
-                onClick={async () => {
-                  if (isRunning) {
-                    // Active sessions restart on a program change — require an
-                    // explicit second confirmation, matching Restart/Delete.
-                    setPendingProgramValue(programPickerValue);
-                    setProgramError("");
-                    setIsProgramPickerOpen(false);
-                    setIsProgramRestartConfirmOpen(true);
-                    return;
-                  }
-                  const ok = await commitProgramChange(programPickerValue);
-                  if (ok) setIsProgramPickerOpen(false);
-                }}
-              >
-                {isSavingProgram ? "Saving…" : "Save"}
-              </button>
-              <button className={cancelButton} onClick={() => { setIsProgramPickerOpen(false); setProgramError(""); }}>Cancel</button>
-            </div>
-          </div>
-        </div>,
-        document.body
+      {isProgramPickerOpen && (
+        <SessionActionDialog title="Change Program" onClose={() => { setIsProgramPickerOpen(false); setProgramError(""); }} restoreFocusRef={overflowButtonRef}>
+          <p style={{ fontSize: 13, margin: "8px 0 4px", color: "var(--text-secondary)" }}>
+            Select a program for <em>{session.title}</em>.
+            {isRunning && " The session will restart."}
+          </p>
+          <select
+            value={programPickerValue}
+            onChange={(e) => setProgramPickerValue(e.target.value)}
+            style={{
+              width: "100%", padding: "6px 8px", fontSize: 13,
+              background: "var(--card-background)", color: "var(--text-primary)",
+              border: "1px solid var(--border-color)", borderRadius: 6,
+            }}
+            autoFocus
+          >
+            <option value="">System default</option>
+            {availablePrograms.map((p) => (
+              <option key={p.value} value={p.value}>{p.label}</option>
+            ))}
+            {programPickerValue && !availablePrograms.some((p) => p.value === programPickerValue) && (
+              <option value={programPickerValue}>{programPickerValue}</option>
+            )}
+          </select>
+          {programError && <p className={errorMessage}>{programError}</p>}
+        <div className={dialogActions}>
+          <button
+            className={submitButton}
+            disabled={isSavingProgram}
+            onClick={async () => {
+              if (isRunning) {
+                // Active sessions restart on a program change — require an
+                // explicit second confirmation, matching Restart/Delete.
+                setPendingProgramValue(programPickerValue);
+                setProgramError("");
+                setIsProgramPickerOpen(false);
+                setIsProgramRestartConfirmOpen(true);
+                return;
+              }
+              const ok = await commitProgramChange(programPickerValue);
+              if (ok) setIsProgramPickerOpen(false);
+            }}
+          >
+            {isSavingProgram ? "Saving…" : "Save"}
+          </button>
+          <button className={cancelButton} onClick={() => { setIsProgramPickerOpen(false); setProgramError(""); }}>Cancel</button>
+        </div>
+        </SessionActionDialog>
       )}
 
       {/* Program-change restart confirmation — only reached for Active sessions */}
-      {isProgramRestartConfirmOpen && createPortal(
-        <div className={confirmDialog} onClick={(e) => { e.stopPropagation(); setIsProgramRestartConfirmOpen(false); }}>
-          <div
-            ref={programConfirmDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="programConfirmDialogTitle"
-            className={dialogContent}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setIsProgramRestartConfirmOpen(false); }}
+      {isProgramRestartConfirmOpen && (
+        <SessionActionDialog title="Change Program" onClose={() => { setIsProgramRestartConfirmOpen(false); setProgramError(""); }} restoreFocusRef={overflowButtonRef} dismissible={!isSavingProgram} role="alertdialog">
+        <p>Switch &quot;{session.title}&quot; to a different program?</p>
+        <p className={warningText}>This will terminate the current process and start a new one with the new program.</p>
+        {programError && <p className={errorMessage}>{programError}</p>}
+        <div className={dialogActions}>
+          <button
+            onClick={async (e) => {
+              e.stopPropagation();
+              const ok = await commitProgramChange(pendingProgramValue);
+              if (ok) setIsProgramRestartConfirmOpen(false);
+            }}
+            disabled={isSavingProgram}
+            className={submitButton}
           >
-            <h3 id="programConfirmDialogTitle">Change Program</h3>
-            <p>Switch &quot;{session.title}&quot; to a different program?</p>
-            <p className={warningText}>This will terminate the current process and start a new one with the new program.</p>
-            {programError && <p className={errorMessage}>{programError}</p>}
-            <div className={dialogActions}>
-              <button
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  const ok = await commitProgramChange(pendingProgramValue);
-                  if (ok) setIsProgramRestartConfirmOpen(false);
-                }}
-                disabled={isSavingProgram}
-                className={submitButton}
-              >
-                {isSavingProgram ? "Saving…" : "Change & Restart"}
-              </button>
-              <button
-                onClick={(e) => { e.stopPropagation(); setIsProgramRestartConfirmOpen(false); setProgramError(""); }}
-                disabled={isSavingProgram}
-                className={cancelButton}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
+            {isSavingProgram ? "Saving…" : "Change & Restart"}
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); setIsProgramRestartConfirmOpen(false); setProgramError(""); }}
+            disabled={isSavingProgram}
+            className={cancelButton}
+          >
+            Cancel
+          </button>
+        </div>
+        </SessionActionDialog>
       )}
     </>
   );

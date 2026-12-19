@@ -11,14 +11,20 @@ const SRC = path.resolve(__dirname, "../..");
 const BESPOKE = /role=(?:"|\{[^}]*)dialog|aria-modal|@radix-ui\/react-(?:alert-)?dialog|from "vaul"/;
 const PRIMITIVES = new Set(["components/ui/ModalFrame.tsx", "components/ui/Modal.tsx"]);
 
-const ALLOWED: Record<string, string> = {};
+const ALLOWED: Record<string, string> = {
+  "components/sessions/MinimalInputDiagnostics.tsx": "inline, non-modal diagnostics panel in the page flow (no backdrop, no focus trap); not an overlay",
+  "components/sessions/BrowserTab.tsx": "in-flow result panel inside the tab body; role=dialog without aria-modal, never covers the page",
+  "components/sessions/files/GoToLineDialog.tsx": "non-modal prompt anchored to the file toolbar (desktop dropdown); the outline panel shares its panel style",
+  "components/sessions/files/OutlinePanel.tsx": "non-modal dropdown anchored under the file toolbar; the page behind stays interactive",
+  "components/sessions/files/OpenTabsBar.tsx": "non-modal tab-list popover anchored to the tab strip",
+  "app/review-queue/page.tsx": "the session-detail modal sits under the app header with the --rq-modal-* geometry from QueueModeFrame and routes Escape around the terminal; no ModalFrame variant expresses that",
+};
 
 const LEGACY = new Set<string>([
   "app/account/ModalDialog.tsx",
   "app/backlog/page.tsx",
   "app/history/page.tsx",
   "app/insights/SessionDetailDrawer.tsx",
-  "app/review-queue/page.tsx",
   "components/artifacts/ArtifactsFilters.tsx",
   "components/auth/SessionExpiredDialog.tsx",
   "components/backlog/BacklogBulkActions.tsx",
@@ -36,30 +42,9 @@ const LEGACY = new Set<string>([
   "components/pane/PaneTilingContainer.tsx",
   "components/pane/SessionPickerDialog.tsx",
   "components/rules/TemplateLibrary.tsx",
-  "components/sessions/BoardCompleteConfirmDialog.tsx",
-  "components/sessions/BrowserTab.tsx",
-  "components/sessions/CreatePullRequestModal.tsx",
-  "components/sessions/files/GoToLineDialog.tsx",
-  "components/sessions/files/OpenTabsBar.tsx",
-  "components/sessions/files/OutlinePanel.tsx",
-  "components/sessions/files/TabSwitcherSheet.tsx",
-  "components/sessions/ImportPreviewDialog.tsx",
-  "components/sessions/MinimalInputDiagnostics.tsx",
-  "components/sessions/NewShellDialog.tsx",
   "components/sessions/Omnibar.tsx",
-  "components/sessions/PathConfirmDialog.tsx",
-  "components/sessions/queue/QueueFilterSheet.tsx",
-  "components/sessions/ReviewQueuePanel.tsx",
-  "components/sessions/SessionActionsOverflow.tsx",
-  "components/sessions/SessionPeekModal.tsx",
-  "components/sessions/TagEditor.tsx",
-  "components/sessions/WorkspaceSwitchModal.tsx",
-  "components/settings/BackwardSyncConfirmDialog.tsx",
-  "components/settings/HostKeyTrustDialog.tsx",
-  "components/settings/PiDisableWarningDialog.tsx",
   "components/shared/PullRequestDialogs.tsx",
   "components/shared/ShortcutHelpOverlay.tsx",
-  "components/system/RestartTmuxServerConfirmDialog.tsx",
   "components/ui/DebugMenu.tsx",
   "components/ui/KeyboardShortcutOverlay.tsx",
   "components/ui/NotificationPanel.tsx",
