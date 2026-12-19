@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useEffect, useState, useCallback, type Dispatch } from "react";
-import { createPortal } from "react-dom";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { Columns2, Rows2, LayoutList, X, Maximize2, ArrowRight } from "lucide-react";
 import type { Session } from "@/gen/session/v1/types_pb";
 import { usePaneShortcuts } from "@/lib/pane/usePaneShortcuts";
@@ -17,8 +17,7 @@ import {
   pickerActionBar,
   pickerActionButton,
   pickerActionKbd,
-  mobilePickerBackdrop,
-  mobilePickerSheet,
+  mobilePickerBody,
   mobilePickerSheetTitle,
   mobilePickerPaneItem,
   mobilePickerPaneList,
@@ -163,13 +162,6 @@ export function PaneTilingContainer({
     pickerPendingSession, state, dispatch, cancelPicker, openPeek,
     alreadyOpenPaneId: alreadyOpenLeaf?.id ?? null,
   });
-
-  // Focus the mobile sheet when it opens so keyboard and screen reader users can interact.
-  useEffect(() => {
-    if (windowActive && mobilePickerSession) {
-      mobilePickerSheetRef.current?.focus();
-    }
-  }, [windowActive, mobilePickerSession]);
 
   // Focus the first button in the picker action bar when it appears, so keyboard
   // and screen reader users can immediately interact without hunting for focus.
@@ -320,25 +312,16 @@ export function PaneTilingContainer({
         )}
       </div>
 
-      {/* Mobile bottom sheet — rendered into document.body via portal to escape any
-          ancestor transform/filter that would break fixed positioning */}
-      {mobilePickerSession && createPortal(
-        <>
-          <div
-            className={mobilePickerBackdrop}
-            onClick={cancelPicker}
-            aria-hidden="true"
-          />
-          <div
-            ref={mobilePickerSheetRef}
-            className={mobilePickerSheet}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="mobile-pane-picker-title"
-            tabIndex={-1}
-            onKeyDown={(e) => { if (e.key === "Escape") cancelPicker(); }}
-          >
-            <div id="mobile-pane-picker-title" className={mobilePickerSheetTitle}>Open session in…</div>
+      {/* Mobile bottom sheet; ModalFrame portals it to document.body, out of any ancestor transform/filter. */}
+      {windowActive && mobilePickerSession && (
+        <ModalFrame
+          onClose={cancelPicker}
+          variant="sheet"
+          focus={{ initial: mobilePickerSheetRef }}
+          testIds={{ panel: "mobile-pane-picker", overlay: "mobile-pane-picker-backdrop" }}
+        >
+          <div ref={mobilePickerSheetRef} className={mobilePickerBody} tabIndex={-1}>
+            <ModalHeading className={mobilePickerSheetTitle}>Open session in…</ModalHeading>
             {alreadyOpenLeafMobile && (
               <button
                 className={mobilePickerPaneItem}
@@ -412,8 +395,7 @@ export function PaneTilingContainer({
               Cancel
             </button>
           </div>
-        </>,
-        document.body
+        </ModalFrame>
       )}
     </PaneContext.Provider>
   );

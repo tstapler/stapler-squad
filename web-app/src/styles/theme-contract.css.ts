@@ -237,8 +237,6 @@ export const zIndex = {
   bottomNavMoreBackdrop: 1040,
   bottomNavMoreSheet: 1045,
   bottomNav: 1050,
-  mobilePickerBackdrop: 1060,
-  mobilePickerSheet: 1065,
   // Full-page dialog overlays must sit above the bottom nav stack.
   dialog: 1070,
   // Toast sits above dialog-level overlays but below the Radix modal overlay (1100),

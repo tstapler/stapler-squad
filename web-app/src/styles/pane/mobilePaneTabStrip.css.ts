@@ -1,8 +1,5 @@
-import { style, keyframes } from "@vanilla-extract/css";
+import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
-import { viewportOverlay } from "@/styles/viewportOverlay";
-
-const slideUp = keyframes({ from: { transform: "translateY(100%)" }, to: { transform: "translateY(0)" } });
 
 export const mobileTabStrip = style({
   display: "flex",
@@ -54,27 +51,6 @@ export const mobileAddPaneButton = style({
   selectors: { "&:hover": { background: vars.color.hoverBackground, color: vars.color.textPrimary } },
 });
 
-export const sheetBackdrop = style({
-  ...viewportOverlay,
-  zIndex: zIndex.dialog,
-  background: "rgba(0,0,0,0.45)",
-  display: "flex",
-  alignItems: "flex-end",
-});
-
-export const sheet = style({
-  width: "100%",
-  maxHeight: "80dvh",
-  display: "flex",
-  flexDirection: "column",
-  background: vars.color.modalBackground,
-  borderTop: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: `${vars.radii.md} ${vars.radii.md} 0 0`,
-  paddingBottom: "var(--safe-area-bottom, 0px)",
-  animation: `${slideUp} 180ms ease-out`,
-  "@media": { "(prefers-reduced-motion: reduce)": { animation: "none" } },
-});
-
 export const sheetHeader = style({
   display: "flex",
   alignItems: "center",
@@ -107,7 +83,7 @@ export const sheetClose = style({
   fontSize: "18px",
 });
 
-export const sheetList = style({ listStyle: "none", margin: 0, padding: 0, overflowY: "auto" });
+export const sheetList = style({ listStyle: "none", margin: 0, padding: 0, flex: 1, minHeight: 0, overflowY: "auto" });
 
 export const sheetItem = style({
   display: "flex",

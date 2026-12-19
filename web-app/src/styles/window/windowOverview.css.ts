@@ -1,7 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { zIndex } from "@/styles/theme-contract.css";
-import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 export const previewFrame = style({
   display: "flex",
@@ -99,23 +98,12 @@ export const popoverCard = style({
   flexShrink: 0,
 });
 
-export const overlay = style({
-  ...viewportOverlay,
-  zIndex: zIndex.modal,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  background: "rgba(0, 0, 0, 0.6)",
-});
-
+// The ModalFrame panel owns the surface and bounds the height; this is its scrolling body.
 export const overlayPanel = style({
-  width: "min(1100px, 92vw)",
-  maxHeight: visibleVh(86),
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
   padding: vars.space["4"],
-  background: vars.color.background,
-  border: `1px solid ${vars.color.borderColor}`,
-  borderRadius: vars.radii.lg,
   outline: "none",
 });
 
