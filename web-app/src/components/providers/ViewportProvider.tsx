@@ -69,9 +69,12 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         // The bottom nav sits under an open soft keyboard, so its reserved height is dead space for anything docked above it.
         if (kb > 100) {
           document.documentElement.style.setProperty('--nav-clearance', '0px');
+          // The keyboard covers the home-indicator area, so the bottom inset is dead padding under any docked panel.
+          document.documentElement.style.setProperty('--safe-area-bottom', '0px');
           document.documentElement.dataset.vkb = '1';
         } else {
           document.documentElement.style.removeProperty('--nav-clearance');
+          document.documentElement.style.removeProperty('--safe-area-bottom');
           delete document.documentElement.dataset.vkb;
         }
         // Small threshold avoids false positives from browser chrome/rounding jitter.
@@ -98,6 +101,7 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       vv.removeEventListener('scroll', update);
       cancelAnimationFrame(frame);
       document.documentElement.style.removeProperty('--nav-clearance');
+      document.documentElement.style.removeProperty('--safe-area-bottom');
       document.documentElement.style.removeProperty('--viewport-offset-top');
       document.documentElement.style.removeProperty('--vv-top');
       document.documentElement.style.removeProperty('--vv-height');

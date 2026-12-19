@@ -88,3 +88,17 @@ describe("viewportOverlay", () => {
     expect(INLINE_FULL_SCREEN.test('style={{ position: "fixed", inset: 0, zIndex: 9999 }}')).toBe(true);
   });
 });
+
+describe("bottom safe-area inset", () => {
+  // Docked and floating surfaces read --safe-area-bottom (zeroed while the soft keyboard is open), never env() directly.
+  const RAW_ALLOWED = new Set<string>([
+    "components/layout/BottomNav.css.ts", // the nav sits under the keyboard; its own inset is correct
+    "components/sessions/files/StatusBar.css.ts", // transient toast; touching it trips an unrelated hardcoded-z-index lint warning
+  ]);
+  it("no stylesheet reads env(safe-area-inset-bottom) outside the allow-list", () => {
+    const offenders = cssTsFiles(SRC)
+      .map((f) => path.relative(SRC, f))
+      .filter((f) => !RAW_ALLOWED.has(f) && /env\(safe-area-inset-bottom/.test(fs.readFileSync(path.join(SRC, f), "utf8")));
+    expect(offenders).toEqual([]);
+  });
+});

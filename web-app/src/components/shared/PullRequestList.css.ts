@@ -153,7 +153,7 @@ export const toast = style({
   position: "fixed",
   left: vars.space["4"],
   right: vars.space["4"],
-  bottom: "calc(var(--bottom-nav-height, 72px) + env(safe-area-inset-bottom, 0px) + 16px)",
+  bottom: "calc(var(--bottom-nav-height, 72px) + var(--safe-area-bottom, 0px) + 16px)",
   zIndex: zIndex.toast,
   display: "flex",
   alignItems: "center",

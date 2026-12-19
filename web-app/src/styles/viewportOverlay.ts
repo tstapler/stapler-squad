@@ -4,6 +4,10 @@
 export const VV_TOP = "var(--vv-top, 0px)";
 export const VV_HEIGHT = "var(--vv-height, 100dvh)";
 
+/** Bottom safe-area inset for a panel docked at the screen's bottom edge. ViewportProvider zeroes it while the soft keyboard is
+ * open: the keyboard covers the home-indicator area, yet Chrome can keep reporting the inset, which left a dead band above it. */
+export const SAFE_BOTTOM = "var(--safe-area-bottom, 0px)";
+
 /** `position: fixed` frame pinned to the visible area; spread into an overlay style in place of `inset: 0`. */
 export const viewportOverlay = {
   position: "fixed",
