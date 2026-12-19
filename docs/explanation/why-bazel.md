@@ -10,7 +10,7 @@ The migration is provisional until the parity gate and cutover (Epics 7 and 8 of
 The three drivers are co-equal, and each has a measured baseline in
 `project_plans/bazel-conversion/implementation/baselines.md`.
 
-1. **CI speed.** CI selected work with three hand-maintained mechanisms (a `grep -qE` regex in `build.yml`,
+1. **CI speed.** CI selected work with three hand-maintained mechanisms (a `grep -qE` regex in the retired `build.yml`,
    `paths:` filters, `tools/ci/detect-feature-changes.sh`). A target graph makes "what is affected" a query
    (`rdeps`) instead of a rule someone must keep in sync.
 2. **Hermeticity.** `go test` reads `$HOME`, the real tmux socket and the working directory. Bazel runs tests in

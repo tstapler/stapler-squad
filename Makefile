@@ -727,7 +727,7 @@ test: gen-gate-strict ensure-tools proto-gen $(BIN_TMUX) $(GOTESTSUM_BIN) ## Run
 	# fixed wall-clock budgets (destroyChainTimeout, mux list-session timeouts),
 	# causing intermittent failures under `make test` that never reproduced in
 	# isolation -- same root cause as test-integration's existing -p 1 scoping
-	# below and CI's -race -p 1 coverage step (.github/workflows/build.yml). -p 1
+	# below and CI's old -race -p 1 coverage step (now Bazel's race config). -p 1
 	# serializes just these three packages against each other; everything else
 	# still runs in parallel via the second invocation.
 	# STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 matches CI's existing override
@@ -877,7 +877,7 @@ test-delivery-guards: ensure-tools proto-gen ent-gen ## Run the sinkguard-tagged
 endif
 
 # The run half has no tool/codegen prerequisites so CI can call it directly
-# after downloading the generated-code artifact (build.yml, go-guards).
+# after `bazel run //:sync-gen` (bazel.yml's coverage shards).
 test-delivery-guards-run: $(GOTESTSUM_BIN)
 	@set -e; for d in $$(grep -rl --include='*_test.go' '^//go:build sinkguard' server session cmd pkg 2>/dev/null | xargs -r -n1 dirname | sort -u); do \
 		names=$$(grep -h -oE '^func (Test[A-Za-z0-9_]+)' $$(grep -l '^//go:build sinkguard' $$d/*_test.go) | sed 's/^func //' | paste -sd'|' -); \

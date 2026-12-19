@@ -405,14 +405,14 @@ test('deployWorkflow_should_PlanEveryRecordableId_When_ShardPlanRuns', () => {
 // docscoverage must never fall back to its merge-base default in CI: each event names its base
 // (Task 4.1.4a). github.event.before is the push base here; pull requests run it in the always-run
 // pr-guards job with HEAD^1 (see the guard-workflow tests below).
-test('buildWorkflow_should_PassExplicitBasePerEvent_When_DocsCoverageStepParsed', () => {
-  const build = yaml.load(readFileSync(path.join(repoRoot, '.github/workflows/build.yml'), UTF8)) as Workflow;
+test('lintWorkflow_should_PassExplicitBasePerEvent_When_DocsCoverageStepParsed', () => {
+  const build = yaml.load(readFileSync(path.join(repoRoot, '.github/workflows/lint.yml'), UTF8)) as Workflow;
   const steps = Object.values(build.jobs).flatMap((job) => job.steps ?? []);
   const step = steps.find((candidate) => candidate.name?.startsWith('Docs coverage'));
-  assert.ok(step, 'build.yml has a Docs coverage step');
+  assert.ok(step, 'lint.yml has a Docs coverage step');
   const run = String((step as Step & { run?: string }).run);
 
-  assert.equal(step.if, "${{ github.event_name != 'pull_request' }}", 'PRs run docs coverage in pr-guards, not build.yml');
+  assert.equal(step.if, "${{ github.event_name != 'pull_request' }}", 'PRs run docs coverage in pr-guards, not lint.yml');
   assert.ok(!/pull_request\)/.test(run), 'no pull_request arm: that case lives in pr-guards');
   assert.match(run, /push\)\s*BASE="\$EVENT_BEFORE"/);
   assert.match(run, /\*\)\s*BASE=none/);
@@ -422,13 +422,13 @@ test('buildWorkflow_should_PassExplicitBasePerEvent_When_DocsCoverageStepParsed'
   assert.equal(step.env?.EVENT_BEFORE, '${{ github.event.before }}');
 });
 
-// Task 4.1.4b: build.yml uploads the trend artifact on push; the weekly notify run reads it.
+// Task 4.1.4b: lint.yml uploads the trend artifact on push; the weekly notify run reads it.
 test('workflows_should_ProduceAndConsumeDocsCoverageTrend_When_YamlParsed', () => {
-  const build = yaml.load(readFileSync(path.join(repoRoot, '.github/workflows/build.yml'), UTF8)) as Workflow;
+  const build = yaml.load(readFileSync(path.join(repoRoot, '.github/workflows/lint.yml'), UTF8)) as Workflow;
   const upload = Object.values(build.jobs)
     .flatMap((job) => job.steps ?? [])
     .find((step) => step.name === 'Upload docs-coverage trend');
-  assert.ok(upload, 'build.yml uploads the trend artifact');
+  assert.ok(upload, 'lint.yml uploads the trend artifact');
   assert.equal(upload.with?.name, 'docs-coverage-trend');
 
   const trend = loadDeploy().jobs.notify.steps.find((step) => step.name === 'Docs coverage trend check');
