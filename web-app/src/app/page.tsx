@@ -117,8 +117,6 @@ function HomeContent() {
     status: Exclude<SessionLookupOutcome, "found">;
   } | null>(null);
 
-  // Trap focus inside delete confirmation dialog; return focus on close
-
   const {
     sessions,
     loading,

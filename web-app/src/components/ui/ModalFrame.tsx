@@ -1,6 +1,6 @@
 "use client";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useRef, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { frameOverlay, frameSize, frameVariant } from "./ModalFrame.css";
 
 export type ModalFrameVariant = "dialog" | "sheet" | "drawer" | "drawer-left";
@@ -68,9 +68,10 @@ export function ModalFrame({
 }: ModalFrameProps) {
   // Radix only restores focus to a <Trigger>; these modals mount conditionally, so remember the opener ourselves.
   const opener = useRef<Element | null>(null);
-  const wasOpen = useRef(false);
-  if (open && !wasOpen.current) opener.current = typeof document === "undefined" ? null : document.activeElement;
-  wasOpen.current = open;
+  // Layout effects run before Radix's passive focus move, so activeElement is still the opener here.
+  useLayoutEffect(() => {
+    if (open) opener.current = document.activeElement;
+  }, [open]);
   const variantKey = VARIANT_KEY[variant];
   const panelClass = [frameVariant[variantKey], variant === "dialog" ? frameSize[size] : null, className].filter(Boolean).join(" ");
   const block = (event: Event) => {

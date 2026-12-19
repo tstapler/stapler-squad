@@ -8,7 +8,7 @@ import * as fs from "fs";
 import * as path from "path";
 
 const SRC = path.resolve(__dirname, "../..");
-const BESPOKE = /role="dialog"|aria-modal|@radix-ui\/react-dialog/;
+const BESPOKE = /role=(?:"|\{[^}]*)dialog|aria-modal|@radix-ui\/react-(?:alert-)?dialog|from "vaul"/;
 const PRIMITIVES = new Set(["components/ui/ModalFrame.tsx", "components/ui/Modal.tsx"]);
 
 const ALLOWED: Record<string, string> = {};
@@ -18,7 +18,6 @@ const LEGACY = new Set<string>([
   "app/backlog/page.tsx",
   "app/history/page.tsx",
   "app/insights/SessionDetailDrawer.tsx",
-  "app/insights/session-detail/SessionDetailPageClient.tsx",
   "app/review-queue/page.tsx",
   "components/artifacts/ArtifactsFilters.tsx",
   "components/auth/SessionExpiredDialog.tsx",
@@ -82,10 +81,12 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+const stripComments = (code: string): string => code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
 function bespokeFiles(): string[] {
   return sourceFiles(SRC)
     .map((file) => path.relative(SRC, file))
-    .filter((rel) => !PRIMITIVES.has(rel) && BESPOKE.test(fs.readFileSync(path.join(SRC, rel), "utf8")));
+    .filter((rel) => !PRIMITIVES.has(rel) && BESPOKE.test(stripComments(fs.readFileSync(path.join(SRC, rel), "utf8"))));
 }
 
 describe("ModalFrame ratchet", () => {

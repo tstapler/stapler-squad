@@ -85,6 +85,7 @@ export function ConfirmKillDialog({
     <ModalFrame
       onClose={onClose}
       dismissible={!busy}
+      role="alertdialog"
       focus={{ restore: triggerRef }}
       testIds={{ panel: "confirm-kill-dialog" }}
     >

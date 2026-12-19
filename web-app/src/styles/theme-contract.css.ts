@@ -251,4 +251,6 @@ export const zIndex = {
   // Radix Modal primitive (components/ui/Modal.css.ts): above the tooltip layer so it covers toasts.
   radixModalOverlay: 1100,
   radixModalContent: 1101,
+  // Popper content (select, popover, tooltip) portaled from inside a ModalFrame must sit above its panel.
+  radixModalNested: 1110,
 } as const;

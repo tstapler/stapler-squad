@@ -108,5 +108,9 @@ test.describe("ModalFrame behaviour", () => {
     await page.getByTestId("open-dialog").click();
     const animation = await page.getByTestId("modal-frame-panel").evaluate((el) => getComputedStyle(el).animationName);
     expect(animation).toBe("none");
+    await page.keyboard.press("Escape");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.getByTestId("open-dialog").click();
+    expect(await page.getByTestId("modal-frame-panel").evaluate((el) => getComputedStyle(el).animationName)).not.toBe("none");
   });
 });

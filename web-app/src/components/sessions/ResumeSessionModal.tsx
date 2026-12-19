@@ -94,6 +94,7 @@ export function ResumeSessionModal({
   return (
     <ModalFrame
       onClose={onCancel}
+      dismissible={!isSubmitting}
       focus={{ initial: titleInputRef, restore: triggerRef }}
       testIds={{ overlay: "resume-modal-overlay" }}
     >

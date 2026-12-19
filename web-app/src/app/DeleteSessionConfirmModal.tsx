@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import type { Session } from "@/gen/session/v1/types_pb";
 import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import * as styles from "./page.css";
@@ -25,8 +25,9 @@ export function DeleteSessionConfirmModal({
   onCancel,
   onConfirm,
 }: DeleteSessionConfirmModalProps) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
   return (
-    <ModalFrame onClose={onCancel} focus={{ restore: returnFocusRef }}>
+    <ModalFrame onClose={onCancel} role="alertdialog" focus={{ initial: cancelRef, restore: returnFocusRef }}>
       <div className={styles.modalHeader}>
         <ModalHeading>Delete Session</ModalHeading>
         {// analytics-exempt
@@ -41,7 +42,7 @@ export function DeleteSessionConfirmModal({
         </p>
         <div className={styles.deleteConfirmActions}>
           {// analytics-exempt
-          <button autoFocus className={styles.cancelButton} onClick={onCancel}>
+          <button ref={cancelRef} className={styles.cancelButton} onClick={onCancel}>
             Cancel
           </button>}
           {// analytics-exempt
