@@ -78,6 +78,12 @@ func (s *BacklogService) AttachSessionToItem(
 		return nil, connect.NewError(connect.CodeFailedPrecondition, holdErr)
 	}
 	defer unlockStart()
+	releaseSpawn, ok := s.trySpawnSlot(item.ID)
+	if !ok {
+		return nil, connect.NewError(connect.CodeAlreadyExists,
+			fmt.Errorf("a session is already being started for this item; wait for it to finish"))
+	}
+	defer releaseSpawn()
 
 	// 3. Reject attaching a session whose working directory is the item's own
 	// shared repo checkout rather than a dedicated worktree/directory. Unlike

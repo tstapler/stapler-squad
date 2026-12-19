@@ -2174,14 +2174,7 @@ func TestReconcilePRPending_ClosedPR_ClosesAsSupersededInsteadOfReopening_When_L
 	defer cleanup()
 	ctx := context.Background()
 
-	dir := t.TempDir()
-	runGitTestCmd(t, dir, "init", "-b", "main")
-	runGitTestCmd(t, dir, "config", "user.email", "test@example.com")
-	runGitTestCmd(t, dir, "config", "user.name", "Test")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "shipped.txt"), []byte("already shipped\n"), 0o644))
-	runGitTestCmd(t, dir, "add", "shipped.txt")
-	runGitTestCmd(t, dir, "commit", "-m", "the fix, already on main via a different PR")
-	shippedSHA := strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
+	dir, baseSHA, shippedSHA := landedBranchRepo(t, "backlog/closed-pr-superseded")
 	addOrigin(t, dir, "owner/repo")
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
@@ -2197,7 +2190,7 @@ func TestReconcilePRPending_ClosedPR_ClosesAsSupersededInsteadOfReopening_When_L
 	_, err = storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrURL: &prURL, PrNumber: &prNumber}, nil)
 	require.NoError(t, err)
 
-	newTrackedWorkSession(t, storage, item.ID, dir, "backlog/closed-pr-superseded", shippedSHA)
+	newTrackedWorkSessionOn(t, storage, item.ID, git.NewGitWorktreeFromStorage(dir, dir+"/../wt", "tracked-work-session", "backlog/closed-pr-superseded", baseSHA), shippedSHA)
 
 	listener := NewBacklogLifecycleListener(storage)
 	checker := &fakePRPendingChecker{status: &git.PRStatus{IsClosed: true}}
@@ -2238,14 +2231,7 @@ func TestReconcilePRPending_ClosesSupersededPR_When_LastCommitAlreadyOnMain(t *t
 	// A tiny real repo whose "main" branch already contains a commit —
 	// standing in for the live incident where the item's actual fix had
 	// already landed on main via a different PR.
-	dir := t.TempDir()
-	runGitTestCmd(t, dir, "init", "-b", "main")
-	runGitTestCmd(t, dir, "config", "user.email", "test@example.com")
-	runGitTestCmd(t, dir, "config", "user.name", "Test")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "shipped.txt"), []byte("already shipped\n"), 0o644))
-	runGitTestCmd(t, dir, "add", "shipped.txt")
-	runGitTestCmd(t, dir, "commit", "-m", "the fix, already on main via a different PR")
-	shippedSHA := strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
+	dir, baseSHA, shippedSHA := landedBranchRepo(t, "backlog/superseded-pr")
 	addOrigin(t, dir, "owner/repo")
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
@@ -2264,7 +2250,7 @@ func TestReconcilePRPending_ClosesSupersededPR_When_LastCommitAlreadyOnMain(t *t
 	// A work session whose last commit is the one already on main — the same
 	// shape as the live incident (this item's own branch's work already
 	// shipped, but its stale PR still references it).
-	newTrackedWorkSession(t, storage, item.ID, dir, "backlog/superseded-pr", shippedSHA)
+	newTrackedWorkSessionOn(t, storage, item.ID, git.NewGitWorktreeFromStorage(dir, dir+"/../wt", "tracked-work-session", "backlog/superseded-pr", baseSHA), shippedSHA)
 
 	listener := NewBacklogLifecycleListener(storage)
 	stubMatchingPRByNumberFinder(listener, "backlog/superseded-pr")
@@ -5042,4 +5028,15 @@ func TestRemediatePRFixWithBackoffGate_AlwaysFailingSpawn_ExhaustsAndNotifiesOnc
 		}
 	}
 	assert.Equal(t, 1, exhausted, "ledger-exhaustion needs-manual-attention notice fires exactly once")
+}
+
+// landedBranchRepo returns a repo where branch's own commit has landed on main.
+func landedBranchRepo(t *testing.T, branch string) (dir, baseSHA, tip string) {
+	t.Helper()
+	dir, baseSHA = setupBounceMainRepo(t)
+	runGitTestCmd(t, dir, "checkout", "-b", branch)
+	tip = commitFile(t, dir, "shipped.txt", "the session's own fix")
+	runGitTestCmd(t, dir, "checkout", "main")
+	runGitTestCmd(t, dir, "merge", "--ff-only", branch)
+	return dir, baseSHA, tip
 }

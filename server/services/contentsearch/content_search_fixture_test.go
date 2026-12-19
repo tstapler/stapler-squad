@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -23,6 +24,61 @@ func WithGitignores(n int) fixtureOption {
 	return func(c *fixtureConfig) { c.gitignores = n }
 }
 
+// sharedFixtures holds read-only trees built once per test binary: creating and removing a
+// 70k-file tree per test is pure file I/O, which took 185 s on a starved CI runner (run 49066251212).
+var sharedFixtures sync.Map // key string -> *sharedFixture
+
+type sharedFixture struct {
+	once sync.Once
+	root string // set only after generation succeeded
+	err  string
+}
+
+// sharedFixtureTree is genFixtureTree for tests that only read the tree. The directory is
+// removed by TestMain; callers must not mutate it.
+func sharedFixtureTree(tb testing.TB, files int, opts ...fixtureOption) string {
+	tb.Helper()
+	cfg := fixtureConfig{gitignores: 1}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	v, _ := sharedFixtures.LoadOrStore(fmt.Sprintf("%d/%d", files, cfg.gitignores), &sharedFixture{})
+	f := v.(*sharedFixture)
+	f.once.Do(func() {
+		root, err := os.MkdirTemp("", "contentsearch-fixture-")
+		if err != nil {
+			f.err = err.Error()
+			tb.Fatal(err)
+		}
+		// tb.Fatal inside generation exits this goroutine; the deferred check records it for later callers.
+		built := false
+		defer func() {
+			if !built {
+				f.err = "generation failed (see the first test that used this fixture)"
+				_ = os.RemoveAll(root)
+			}
+		}()
+		genFixtureTreeIn(tb, root, files, opts...)
+		built = true
+		f.root = root
+	})
+	if f.err != "" {
+		tb.Fatalf("shared fixture %d files unavailable: %s", files, f.err)
+	}
+	return f.root
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	sharedFixtures.Range(func(_, v any) bool {
+		if root := v.(*sharedFixture).root; root != "" {
+			_ = os.RemoveAll(root)
+		}
+		return true
+	})
+	os.Exit(code)
+}
+
 const (
 	fixtureSeed        = 42
 	fixtureDirCount    = 2000
@@ -34,11 +90,15 @@ const (
 // ignored files and a root .gitignore. It returns the root.
 func genFixtureTree(tb testing.TB, files int, opts ...fixtureOption) string {
 	tb.Helper()
+	return genFixtureTreeIn(tb, tb.TempDir(), files, opts...)
+}
+
+func genFixtureTreeIn(tb testing.TB, root string, files int, opts ...fixtureOption) string {
+	tb.Helper()
 	cfg := fixtureConfig{gitignores: 1}
 	for _, o := range opts {
 		o(&cfg)
 	}
-	root := tb.TempDir()
 	rng := rand.New(rand.NewSource(fixtureSeed))
 
 	dirs := make([]string, fixtureDirCount)
@@ -138,7 +198,7 @@ func TestGenFixtureTree_ShouldBeByteIdentical_When_RunTwiceWithSeed42(t *testing
 	if testing.Short() {
 		t.Skip("creates ~140k files")
 	}
-	a := genFixtureTree(t, 50000, WithGitignores(200))
+	a := sharedFixtureTree(t, 50000, WithGitignores(200))
 	b := genFixtureTree(t, 50000, WithGitignores(200))
 	if treeDigest(t, a) != treeDigest(t, b) {
 		t.Fatal("two generations differ")

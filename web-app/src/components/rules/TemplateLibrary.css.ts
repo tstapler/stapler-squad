@@ -1,40 +1,24 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme-contract.css";
 
-export const overlay = style({
-  position: "fixed",
-  inset: 0,
-  background: vars.color.overlayBackground,
-  zIndex: 50,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  padding: vars.space["4"],
-});
-
 export const dialog = style({
-  background: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
-  padding: vars.space["6"],
-  width: "100%",
-  maxWidth: "760px",
-  maxHeight: "80vh",
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
-  boxShadow: vars.shadow.lg,
+  padding: vars.space["6"],
 });
 
 export const dialogTitle = style({
   fontSize: vars.fontSize.lg,
   fontWeight: vars.fontWeight.semibold,
   color: vars.color.textPrimary,
-  marginBottom: vars.space["1"],
+  margin: `0 0 ${vars.space["1"]}`,
 });
 
 export const dialogSubtitle = style({
   fontSize: vars.fontSize.sm,
   color: vars.color.textMuted,
-  marginBottom: vars.space["4"],
+  margin: `0 0 ${vars.space["4"]}`,
 });
 
 export const grid = style({

@@ -1078,14 +1078,19 @@ message TriggerShipPRResponse {
 // caller-supplied boolean this RPC could trust.
 message DispatchToJulesRequest {
   string item_id = 1;
-  // branch is required — MVP Jules dispatch only ever starts from a branch
-  // already pushed to GitHub, never an unpushed local one.
+  // branch is the GitHub branch Jules starts from, never an unpushed local
+  // one. Required unless create_branch_if_missing is set.
   string branch = 2;
   string prompt = 3;
+  // Create branch from the repository's default branch when GitHub does not
+  // have it. An empty branch gets a generated jules/{item-id-slug} name.
+  bool create_branch_if_missing = 4;
 }
 
 message DispatchToJulesResponse {
   ItemSession item_session = 1;
+  // The branch this call created on GitHub; empty if it created none.
+  string created_branch = 2;
 }
 
 message TriggerSyncRequest {

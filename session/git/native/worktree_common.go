@@ -21,6 +21,53 @@ func openWorktreeRepo(path string) (*git.Repository, error) {
 	return OpenRepo(path)
 }
 
+// ResolveCommonDir returns the common git dir of the repository or linked worktree at repoPath:
+// "<repoPath>/.git" when that is a directory; otherwise the directory the worktree's `.git`
+// redirect file names, followed through that admin dir's `commondir` file to the main
+// repository's git dir, as `git rev-parse --git-common-dir` does. Worktree admin dirs live
+// under "<common dir>/worktrees", so a repoPath that is itself a linked worktree must not be
+// assumed to have a `.git` directory. A path with no `.git` at all keeps the historical
+// "<repoPath>/.git" answer so callers fail the way they always did.
+func ResolveCommonDir(repoPath string) (string, error) {
+	gitPath := filepath.Join(repoPath, ".git")
+	info, err := os.Stat(gitPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return gitPath, nil
+		}
+		return "", fmt.Errorf("resolveCommonDir: failed to stat %q: %w", gitPath, err)
+	}
+	if info.IsDir() {
+		return gitPath, nil
+	}
+	content, err := os.ReadFile(gitPath)
+	if err != nil {
+		return "", fmt.Errorf("resolveCommonDir: failed to read %q: %w", gitPath, err)
+	}
+	line := strings.TrimRight(string(content), "\r\n")
+	if !strings.HasPrefix(line, gitdirFileLinePrefix) {
+		return "", fmt.Errorf("resolveCommonDir: %q does not contain a %q line, got %q", gitPath, gitdirFileLinePrefix, line)
+	}
+	gitDir := resolveRelativeTo(repoPath, strings.TrimSpace(strings.TrimPrefix(line, gitdirFileLinePrefix)))
+	commonRaw, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	switch {
+	case err == nil:
+		return resolveRelativeTo(gitDir, strings.TrimSpace(string(commonRaw))), nil
+	case os.IsNotExist(err):
+		return gitDir, nil
+	default:
+		return "", fmt.Errorf("resolveCommonDir: failed to read commondir in %q: %w", gitDir, err)
+	}
+}
+
+// resolveRelativeTo returns p as an absolute, cleaned path, resolving a relative p against base.
+func resolveRelativeTo(base, p string) string {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Clean(filepath.Join(base, p))
+}
+
 // gitdirFileLinePrefix is the on-disk prefix of a linked worktree's top-level `.git`
 // redirect file (WorktreeRedirectFile in plan.md's Domain Glossary): "gitdir: <path>".
 const gitdirFileLinePrefix = "gitdir: "

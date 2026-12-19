@@ -162,6 +162,17 @@ func denyLocked(s *instanceState) error {
 
 // AcquireTerminalView inhibits automatic hibernation until the returned cleanup runs.
 func (i *Instance) AcquireTerminalView() (func(), error) {
+	return i.acquireViewerSlot(true)
+}
+
+// AcquireHibernationHold inhibits automatic hibernation until the returned cleanup runs, like
+// AcquireTerminalView, but releasing it leaves the idle clock alone: a background warm is not
+// operator activity and must not postpone the hibernation of a session nobody opens.
+func (i *Instance) AcquireHibernationHold() (func(), error) {
+	return i.acquireViewerSlot(false)
+}
+
+func (i *Instance) acquireViewerSlot(stampIdleBaseline bool) (func(), error) {
 	for {
 		viewers := i.terminalViewers.Load()
 		if viewers < 0 {
@@ -174,8 +185,10 @@ func (i *Instance) AcquireTerminalView() (func(), error) {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			// Publish the idle baseline before making the session eligible again.
-			i.terminalViewClosedAt.Store(time.Now().UnixNano())
+			if stampIdleBaseline {
+				// Publish the idle baseline before making the session eligible again.
+				i.terminalViewClosedAt.Store(time.Now().UnixNano())
+			}
 			i.terminalViewers.Add(-1)
 		})
 	}, nil

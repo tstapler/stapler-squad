@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useDialogFocusTrap } from "@/lib/hooks/useDialogFocusTrap";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ModalFrame } from "@/components/ui/ModalFrame";
 import { activeFilterCount, ARTIFACT_TYPE_OPTIONS, PR_STATE_OPTIONS, type BrowseParams } from "@/lib/artifacts/browseQuery";
 import * as s from "./ArtifactsBrowser.css";
 
@@ -45,20 +45,18 @@ function Fields({ params, onChange }: Pick<Props, "params" | "onChange">) {
   );
 }
 
-function Sheet({ onClose, onClear, children }: { onClose: () => void; onClear: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
+function Sheet({ onClose, onClear, restore, children }: { onClose: () => void; onClear: () => void; restore: RefObject<HTMLElement | null>; children: ReactNode }) {
   const doneRef = useRef<HTMLButtonElement>(null);
-  useDialogFocusTrap({ dialogRef: ref, initialFocusRef: doneRef, onEscape: onClose });
   return (
-    <div className={s.sheetBackdrop}>
-      <div ref={ref} className={s.sheet} role="dialog" aria-modal="true" aria-label="Filters" data-testid="artifacts-filter-sheet">
+    <ModalFrame variant="sheet" label="Filters" onClose={onClose} focus={{ initial: doneRef, restore }} testIds={{ panel: "artifacts-filter-sheet", overlay: "artifacts-filter-overlay" }}>
+      <div className={s.sheet}>
         {children}
         <div className={s.sheetActions}>
           <button type="button" className={s.button} onClick={onClear} data-testid="artifacts-filter-clear">{/* analytics-exempt */}Clear</button>
           <button ref={doneRef} type="button" className={`${s.button} ${s.primaryButton}`} onClick={onClose} data-testid="artifacts-filter-done">{/* analytics-exempt */}Done</button>
         </div>
       </div>
-    </div>
+    </ModalFrame>
   );
 }
 
@@ -66,12 +64,6 @@ function Sheet({ onClose, onClear, children }: { onClose: () => void; onClear: (
 export function ArtifactsFilters({ params, compact, onChange, onClear }: Props) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const wasOpen = useRef(false);
-  // Safari does not focus a button on click, so the trap's own restore can miss it: refocus explicitly.
-  useEffect(() => {
-    if (wasOpen.current && !open) buttonRef.current?.focus();
-    wasOpen.current = open;
-  }, [open]);
   const count = activeFilterCount(params);
   if (compact) {
     return (
@@ -79,7 +71,7 @@ export function ArtifactsFilters({ params, compact, onChange, onClear }: Props) 
         <button ref={buttonRef} type="button" className={s.button} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} data-testid="artifacts-filters-button">{/* analytics-exempt */}
           Filters{count > 0 ? ` (${count})` : ""}
         </button>
-        {open && <Sheet onClose={() => setOpen(false)} onClear={onClear}><Fields params={params} onChange={onChange} /></Sheet>}
+        {open && <Sheet onClose={() => setOpen(false)} onClear={onClear} restore={buttonRef}><Fields params={params} onChange={onChange} /></Sheet>}
       </div>
     );
   }

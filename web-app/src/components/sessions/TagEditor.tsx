@@ -5,7 +5,7 @@ import { useState, useRef } from "react";
 import { createClient } from "@connectrpc/connect";
 import { getConnectTransport } from "@/lib/api/transport";
 import { SessionService } from "@/gen/session/v1/session_pb";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import {
   UNCLASSIFIED_TAG, hasProvenance, removalConfirmationText,
 } from "@/lib/sessions/tagProvenance";
@@ -32,8 +32,6 @@ const RESERVED_TAGS = ["backlog:work", "backlog:revision", "backlog:review", "ba
 
 export function TagEditor({ tags, tagProvenance, tagRuleNames = {}, onSave, onCancel, sessionTitle, triggerRef, sessionId, onReclassified }: TagEditorProps) {
   const [currentTags, setCurrentTags] = useState<string[]>([...tags]);
-  const modalRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(modalRef, true, triggerRef);
   const [inputValue, setInputValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [reclassifying, setReclassifying] = useState(false);
@@ -87,8 +85,6 @@ export function TagEditor({ tags, tagProvenance, tagRuleNames = {}, onSave, onCa
     if (e.key === "Enter") {
       e.preventDefault();
       handleAddTag();
-    } else if (e.key === "Escape") {
-      onCancel();
     }
   };
 
@@ -121,17 +117,10 @@ export function TagEditor({ tags, tagProvenance, tagRuleNames = {}, onSave, onCa
   };
 
   return (
-    <div className={styles.overlay} onClick={onCancel}>
-      <div
-        className={styles.modal}
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="tag-editor-title"
-        ref={modalRef}
-      >
+    // A pending removal confirmation owns Escape ("Keep"), so the dialog itself is not dismissible meanwhile.
+    <ModalFrame onClose={onCancel} dismissible={pendingRemoval === null} focus={{ restore: triggerRef }}>
         <div className={styles.header}>
-          <h2 className={styles.title} id="tag-editor-title">Edit Tags</h2>
+          <ModalHeading className={styles.title}>Edit Tags</ModalHeading>
           <p className={styles.subtitle}>{sessionTitle}</p>
         </div>
 
@@ -245,7 +234,6 @@ export function TagEditor({ tags, tagProvenance, tagRuleNames = {}, onSave, onCa
             Save Tags
           </button>
         </div>
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

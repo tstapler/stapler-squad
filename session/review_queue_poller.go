@@ -1034,6 +1034,7 @@ func (rqp *ReviewQueuePoller) addDetectedItem(inst *instance.Instance, snap *dom
 	}
 
 	rqp.enrichApprovalMetadata(item, snap)
+	resolveLastMessage(item, prior, inst)
 
 	log.Debug("adding to queue", "session", snap.Title, "reason", reason.String(), "priority", priority.String(), "context", context)
 	rqp.addToQueue(item, prior)

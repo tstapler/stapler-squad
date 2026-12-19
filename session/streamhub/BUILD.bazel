@@ -77,6 +77,7 @@ go_test(
         "resize_budget_internal_test.go",
         "resize_budget_test.go",
         "resize_concurrency_test.go",
+        "resize_idle_test.go",
         "resize_notify_test.go",
         "resize_settle_test.go",
         "resize_test.go",

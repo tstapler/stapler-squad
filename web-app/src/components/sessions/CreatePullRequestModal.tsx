@@ -1,17 +1,16 @@
 "use client";
 // +feature: session-create-pr
 
-import { useEffect, useRef, useState, RefObject, KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import type { Session } from "@/gen/session/v1/types_pb";
 import type {
   DraftPullRequestResponse,
   CreatePullRequestResponse,
 } from "@/gen/session/v1/session_pb";
 import {
-  confirmDialog,
-  dialogContent,
+  content,
+  heading,
   dialogActions,
   submitButton,
   cancelButton,
@@ -41,9 +40,6 @@ interface CreatePullRequestModalProps {
   createPullRequest: (
     req: CreatePullRequestRequest
   ) => Promise<CreatePullRequestResponse | null>;
-  // RefObject<HTMLElement | null> (not RefObject<HTMLButtonElement>) to match
-  // useFocusTrap's own signature and every other dialog's triggerRef prop in
-  // this file's sibling components (TagEditor, ConfirmKillDialog).
   triggerRef?: RefObject<HTMLElement | null>;
 }
 
@@ -70,7 +66,6 @@ export function CreatePullRequestModal({
   createPullRequest,
   triggerRef,
 }: CreatePullRequestModalProps) {
-  const dialogRef = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   // Guards against a fast synthetic double-click racing the isSubmitting
   // re-render (ux.md criterion #8) — the disabled attribute alone isn't
@@ -86,8 +81,6 @@ export function CreatePullRequestModal({
   const [existingPr, setExistingPr] = useState<ExistingPr | null>(null);
   const [success, setSuccess] = useState<SubmitSuccess | null>(null);
   const [hasDrafted, setHasDrafted] = useState(false);
-
-  useFocusTrap(dialogRef, isOpen, triggerRef);
 
   const fetchDraft = async () => {
     setIsDrafting(true);
@@ -116,7 +109,6 @@ export function CreatePullRequestModal({
   };
 
   // Reset all state when the modal opens and kick off the draft fetch.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!isOpen) return;
     setTitle("");
@@ -129,6 +121,7 @@ export function CreatePullRequestModal({
     submittingRef.current = false;
     void fetchDraft();
     // Only re-run when the modal transitions to open, or for a different session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, session.id]);
 
   // Autofocus the title input once the draft resolves into the editable
@@ -179,38 +172,13 @@ export function CreatePullRequestModal({
     }
   };
 
-  const handleBackdropClick = () => {
-    if (isSubmitting) return;
-    handleClose();
-  };
-
-  const handleDialogKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape" && !isSubmitting) {
-      handleClose();
-    }
-  };
-
   const fieldsDisabled = isSubmitting;
   const submitDisabled = isSubmitting || isDrafting || !title.trim();
 
-  return createPortal(
-    <div
-      className={confirmDialog}
-      onClick={(e) => {
-        e.stopPropagation();
-        handleBackdropClick();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="createPrDialogTitle"
-        className={dialogContent}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleDialogKeyDown}
-      >
-        <h3 id="createPrDialogTitle">Create Pull Request</h3>
+  return (
+    <ModalFrame onClose={handleClose} size="sm" dismissible={!isSubmitting} focus={{ restore: triggerRef }}>
+      <div className={content}>
+        <ModalHeading className={heading}>Create Pull Request</ModalHeading>
 
         {/* Surface 7: success state (created / reused, +/- persist warning) */}
         {success ? (
@@ -235,9 +203,10 @@ export function CreatePullRequestModal({
               </p>
             )}
             <div className={dialogActions}>
+              {// analytics-exempt
               <button onClick={handleClose} className={submitButton} data-testid="create-pr-close">
                 Close
-              </button>
+              </button>}
             </div>
           </>
         ) : existingPr ? (
@@ -255,9 +224,10 @@ export function CreatePullRequestModal({
               View PR #{existingPr.number}
             </a>
             <div className={dialogActions}>
+              {// analytics-exempt
               <button onClick={handleClose} className={submitButton} data-testid="create-pr-close">
                 Close
-              </button>
+              </button>}
             </div>
           </>
         ) : isDrafting ? (
@@ -267,9 +237,10 @@ export function CreatePullRequestModal({
               {"⏳"} Drafting PR description…
             </p>
             <div className={dialogActions}>
+              {// analytics-exempt
               <button onClick={handleClose} className={cancelButton} data-testid="create-pr-cancel">
                 Cancel
-              </button>
+              </button>}
             </div>
           </>
         ) : error && !hasDrafted ? (
@@ -279,16 +250,18 @@ export function CreatePullRequestModal({
               {error}
             </p>
             <div className={dialogActions}>
+              {// analytics-exempt
               <button onClick={handleClose} className={cancelButton} data-testid="create-pr-close">
                 Close
-              </button>
+              </button>}
+              {// analytics-exempt
               <button
                 onClick={() => void fetchDraft()}
                 className={submitButton}
                 data-testid="create-pr-retry"
               >
                 Retry
-              </button>
+              </button>}
             </div>
           </>
         ) : (
@@ -346,6 +319,7 @@ export function CreatePullRequestModal({
             )}
 
             <div className={dialogActions}>
+              {// analytics-exempt
               <button
                 onClick={handleClose}
                 disabled={isSubmitting}
@@ -353,7 +327,8 @@ export function CreatePullRequestModal({
                 data-testid="create-pr-cancel"
               >
                 Cancel
-              </button>
+              </button>}
+              {// analytics-exempt
               <button
                 onClick={() => void handleSubmit()}
                 disabled={submitDisabled}
@@ -361,12 +336,11 @@ export function CreatePullRequestModal({
                 data-testid="create-pr-submit"
               >
                 {isSubmitting ? "Creating PR…" : "Create PR"}
-              </button>
+              </button>}
             </div>
           </>
         )}
       </div>
-    </div>,
-    document.body
+    </ModalFrame>
   );
 }

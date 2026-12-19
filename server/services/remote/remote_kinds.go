@@ -157,7 +157,11 @@ func (s *RemoteService) UpdateRemote(
 			return nil, err
 		}
 	}
-	if err := s.clearTrustIfExecutionChanged(caps, saved, &candidate); err != nil {
+	// Compare against the saved remote as it would be pinned now, so a legacy bare argv[0] being
+	// pinned by an unrelated edit does not look like a changed command and forget the host key.
+	pinnedSaved := *saved
+	_ = s.registry.Pin(&pinnedSaved)
+	if err := s.clearTrustIfExecutionChanged(caps, &pinnedSaved, &candidate); err != nil {
 		return nil, err
 	}
 	if err := config.UpdateConfig(func(disk *config.Config) error {
@@ -212,6 +216,9 @@ func (s *RemoteService) validateCandidate(rc *config.RemoteConfig) error {
 		if mapped := kindError(err); connect.CodeOf(mapped) != connect.CodeInternal {
 			return mapped
 		}
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if err := s.registry.Pin(rc); err != nil {
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	return nil

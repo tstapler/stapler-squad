@@ -59,6 +59,7 @@ import {
   type RequestFitOptions,
 } from "@/lib/terminal/postFitRepaint";
 import { claimWebglSlot, releaseWebglSlot, touchWebglSlot, type WebglSlot } from "@/lib/terminal/webglBudget";
+import { logTerminalCreate } from "@/lib/telemetry/terminalCreateMark";
 
 const DEFAULT_SCROLLBACK_SIZE = 5000;
 
@@ -537,6 +538,7 @@ export const XtermTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProps>
     // Create terminal instance with configuration
     // Note: mouseTracking is NOT set here — it is not a valid ITerminalOptions field in xterm.js 6.
     // Mouse tracking mode is set at runtime by PTY escape sequences and read via terminal.modes.mouseTrackingMode.
+    const createStartedAt = performance.now();
     const terminal = new Terminal({
       cursorBlink,
       cursorStyle,
@@ -752,6 +754,7 @@ export const XtermTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProps>
     // Open terminal in container with error boundary
     try {
       terminal.open(containerRef.current);
+      logTerminalCreate("xterm", performance.now() - createStartedAt);
 
       // Attach contextmenu listener after terminal.open() — terminal.element is non-null after open().
       // Guard against null (can occur in test environments where open() is mocked as no-op).

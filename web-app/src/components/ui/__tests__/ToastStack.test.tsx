@@ -6,7 +6,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { NotificationProvider, useNotifications } from "@/lib/contexts/NotificationContext";
 import { DeckViewportContext } from "@/lib/contexts/deckViewportContext";
 import { markSessionViewed } from "@/lib/utils/viewedSessions";
-import { setStackTopOffset } from "@/lib/utils/toastDock";
+import { notifyQueueTrayHeightChanged, setStackTopOffset } from "@/lib/utils/toastDock";
 import { registerTerminalCursorSource } from "@/lib/terminal/cursorRect";
 import { GESTURE_IGNORE_SELECTOR } from "@/lib/hooks/useTerminalGestures";
 import { useSessionNotifications } from "@/lib/hooks/useSessionNotifications";
@@ -297,8 +297,8 @@ describe("Move all to tray (Story 3.4)", () => {
     expect(screen.queryAllByTestId("toast")).toHaveLength(0);
     expect(notifications.notificationHistory).toHaveLength(10);
     expect(notifications.notificationHistory.every((n) => !n.isRead && n.isPendingDecision)).toBe(true);
-    expect(screen.getByTestId("toast-undo-bar")).toHaveTextContent("Moved 10 to tray");
-    expect(screen.getByTestId("announcer-polite")).toHaveTextContent("10 moved to tray");
+    expect(screen.getByTestId("toast-undo-bar")).toHaveTextContent("Moved 10 notifications to the tray");
+    expect(screen.getByTestId("announcer-polite")).toHaveTextContent("Moved 10 notifications to the tray");
 
     fireEvent.click(screen.getByTestId("toast-undo-move"));
     expect(notifications.notifications.map((n) => n.sessionId)).toEqual(orderBefore);
@@ -352,7 +352,7 @@ describe("Move all to tray (Story 3.4)", () => {
     fireEvent.click(screen.getByTestId("toast-move-all-to-tray"));
 
     expect(screen.queryByTestId("toast-overflow-chip")).toBeNull();
-    expect(screen.getByTestId("toast-undo-bar")).toHaveTextContent("Moved 3 to tray");
+    expect(screen.getByTestId("toast-undo-bar")).toHaveTextContent("Moved 3 notifications to the tray");
   });
 
   it("clearAll_should_keep_pinned_and_dismissToast_should_remove_one_informational_toast_and_leave_history_when_called", () => {
@@ -405,6 +405,18 @@ describe("Mobile and keyboard positioning (Story 3.7)", () => {
     act(() => setStackTopOffset(120));
     expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileTop");
     expect(document.documentElement.style.getPropertyValue("--mobile-stack-top-offset")).toBe("120px");
+  });
+
+  it("docks above the queue action tray whenever one is mounted, even with a tab row published, and returns when it unmounts", () => {
+    setPhone();
+    mount();
+    addMany(3);
+    act(() => setStackTopOffset(120));
+    expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileTop");
+    act(() => { document.documentElement.style.setProperty("--queue-tray-height", "82px"); notifyQueueTrayHeightChanged(); });
+    expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileAboveTray");
+    act(() => { document.documentElement.style.removeProperty("--queue-tray-height"); notifyQueueTrayHeightChanged(); });
+    expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileTop");
   });
 
   it("shows one strip 'Open tray - 1 needs you' with the keyboard open, no card and no Move all", () => {

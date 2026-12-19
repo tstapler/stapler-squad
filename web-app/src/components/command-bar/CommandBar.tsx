@@ -1,7 +1,7 @@
 // +feature: command-bar
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { registry } from "@/lib/shortcuts/shortcutRegistry";
 import { chordMatches, formatLeader, getLeaderConfig, getLeaderIdleMs, LEADER_CONFIG_EVENT } from "@/lib/shortcuts/leaderConfig";
@@ -54,7 +54,7 @@ function hasOpenDialog(): boolean {
  */
 export function CommandBar() {
   const [state, dispatch] = useReducer(barReducer, CLOSED_STATE);
-  const [version, setVersion] = useState(0);
+  const [, rerenderForLeaderConfig] = useReducer((n: number) => n + 1, 0);
   const [mounted, setMounted] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -94,12 +94,13 @@ export function CommandBar() {
   }, [state.open]);
 
   const fuzzy = isFuzzy(state);
-  const tree = useMemo(() => registry.getTree(), [state.open, state.path, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tree = useSyncExternalStore(registry.subscribe, registry.getTree, registry.getTree);
+  const palette = useSyncExternalStore(registry.subscribe, registry.getPalette, registry.getPalette);
 
   const rows: Row[] = useMemo(() => {
     if (!state.open) return [];
     if (fuzzy) {
-      return filterRows(paletteRows(registry.getPalette()), state.query).map((r: PaletteRow) => ({
+      return filterRows(paletteRows(palette), state.query).map((r: PaletteRow) => ({
         id: r.id, label: r.label, group: r.group, keys: r.keys, run: r.run,
       }));
     }
@@ -111,13 +112,23 @@ export function CommandBar() {
       branchKey: n.shortcut ? undefined : n.key,
       run: n.shortcut?.action,
     }));
-  }, [state.open, state.path, state.query, fuzzy, tree]);
+  }, [state.open, state.path, state.query, fuzzy, tree, palette]);
   rowsRef.current = rows;
+
+  // Rows change live, so the highlight stays on the same command, not the same position.
+  const highlightRef = useRef<{ rows: Row[]; view: string; id?: string }>({ rows, view: "" });
+  useLayoutEffect(() => {
+    const prev = highlightRef.current;
+    const view = `${state.path.join(" ")}\n${state.query}`;
+    const moved = prev.rows !== rows && prev.view === view ? rows.findIndex((r) => r.id === prev.id) : -1;
+    const index = Math.max(0, Math.min(moved >= 0 ? moved : state.activeIndex, rows.length - 1));
+    highlightRef.current = { rows, view, id: rows[index]?.id };
+    if (index !== state.activeIndex) dispatch({ type: "follow", index });
+  }, [rows, state.path, state.query, state.activeIndex]);
 
   const execute = useCallback((row: Row) => {
     if (row.branchKey !== undefined) {
       registry.resolveLazy([...stateRef.current.path, row.branchKey]);
-      setVersion((v) => v + 1);
       dispatch({ type: "descend", key: row.branchKey });
       return;
     }
@@ -189,12 +200,11 @@ export function CommandBar() {
       else if (outcome.type === "execute") execute(outcome.row);
       else if (outcome.type === "seedQuery") {
         registry.resolveLazy([]);
-        setVersion((v) => v + 1);
         dispatch({ type: "setQuery", query: s.query + outcome.char });
       }
     };
 
-    const onLeaderConfigChange = () => setVersion((v) => v + 1);
+    const onLeaderConfigChange = () => rerenderForLeaderConfig();
     document.addEventListener("keydown", onKeyDown, true);
     window.addEventListener(LEADER_CONFIG_EVENT, onLeaderConfigChange);
     return () => {
@@ -210,7 +220,7 @@ export function CommandBar() {
     if (!state.open) return;
     const t = setTimeout(closeBar, getLeaderIdleMs());
     return () => clearTimeout(t);
-  }, [state.open, state.path, state.query, state.activeIndex, state.helpOpen, closeBar]);
+  }, [state.open, state.path, state.query, state.moves, state.helpOpen, closeBar]);
 
   // The combobox input owns focus (aria-activedescendant points from it); the
   // trap would otherwise land on the Back button when opened at a sub-level.
@@ -218,16 +228,35 @@ export function CommandBar() {
     if (state.open && mounted) inputRef.current?.focus();
   }, [state.open, mounted, state.path]);
 
+  // Read on notify, before React re-renders: a shrinking list gets scrollTop capped, hiding where the highlight was.
+  const highlightOnScreenRef = useRef(false);
+  useEffect(
+    () =>
+      registry.subscribe(() => {
+        const el = listRef.current;
+        if (!el) return;
+        const top = stateRef.current.activeIndex * ROW_HEIGHT_PX;
+        highlightOnScreenRef.current = top >= el.scrollTop && top + ROW_HEIGHT_PX <= el.scrollTop + el.clientHeight;
+      }),
+    [],
+  );
+
   // Keep the active row visible (also required once the list is virtualised).
+  const scrollKeyRef = useRef("");
   useEffect(() => {
     const el = listRef.current;
+    const scrollKey = `${state.moves}\n${state.path.join(" ")}\n${state.query}`;
+    const liveUpdate = scrollKeyRef.current === scrollKey;
+    scrollKeyRef.current = scrollKey;
     if (!el || !state.open) return;
+    // A live list update only keeps an on-screen highlight on screen; it never undoes a wheel scroll.
+    if (liveUpdate && !highlightOnScreenRef.current) return;
     const top = state.activeIndex * ROW_HEIGHT_PX;
     if (top < el.scrollTop) el.scrollTop = top;
     else if (top + ROW_HEIGHT_PX > el.scrollTop + el.clientHeight && el.clientHeight > 0) {
       el.scrollTop = top + ROW_HEIGHT_PX - el.clientHeight;
     }
-  }, [state.activeIndex, state.open, rows.length]);
+  }, [state.activeIndex, state.moves, state.open, state.path, state.query]);
 
   if (!mounted || !state.open) return null;
 
@@ -259,6 +288,7 @@ export function CommandBar() {
         <div className={styles.header}>
           {state.path.length > 0 && !fuzzy && (
             <button type="button" className={styles.iconButton} aria-label="Back one level" onClick={() => dispatch({ type: "back" })}>
+              {/* analytics-exempt */}
               ←
             </button>
           )}
@@ -279,6 +309,7 @@ export function CommandBar() {
             spellCheck={false}
           />
           <button type="button" className={styles.iconButton} aria-label="Close command bar" onClick={closeBar} data-testid="command-bar-close">
+            {/* analytics-exempt */}
             ✕
           </button>
         </div>

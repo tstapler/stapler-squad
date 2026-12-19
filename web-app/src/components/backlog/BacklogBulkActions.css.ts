@@ -1,23 +1,18 @@
 import { style } from "@vanilla-extract/css";
-import { vars, zIndex } from "@/styles/theme-contract.css";
-
-export const overlay = style({
-  position: "fixed",
-  inset: 0,
-  background: "rgba(0, 0, 0, 0.5)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: zIndex.modal,
-});
+import { vars } from "@/styles/theme-contract.css";
 
 export const dialog = style({
-  background: vars.color.cardBackground,
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
   color: vars.color.textPrimary,
-  borderRadius: 8,
   padding: "1.5rem",
-  maxWidth: 420,
-  width: "90%",
+});
+
+export const dialogTitle = style({
+  margin: "0 0 1rem",
+  fontSize: vars.fontSize.lg,
+  fontWeight: vars.fontWeight.semibold,
 });
 
 export const dialogActions = style({

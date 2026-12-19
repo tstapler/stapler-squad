@@ -268,7 +268,7 @@ var transitionCallers = []TransitionCallerSpec{
 	// System: engine-checked today.
 	specViaHelper(CallerQueueBacklogItem, []SystemEdge{edge(stReady, stQueued)}, fileTriage, "BacklogService.queueBacklogItem"),
 	specViaHelper(CallerClaimAndSpawn, []SystemEdge{edge(stQueued, stInProg), edge(stReady, stInProg)}, fileTriage, "BacklogService.claimAndSpawnCandidate"),
-	specViaHelper(CallerJulesDispatchStart, []SystemEdge{edge(stReady, stInProg)}, fileJulesDisp, "JulesDispatchService.DispatchToJules"),
+	specViaHelper(CallerJulesDispatchStart, []SystemEdge{edge(stReady, stInProg)}, fileJulesDisp, "JulesDispatchService.startItem"),
 	specSys(CallerAttachSessionToItem, LegacyEngine, GuardsBuiltIn,
 		[]SystemEdge{edge(stReady, stInProg), edge(stQueued, stInProg), edge(stReview, stInProg), edge(stPrPend, stInProg), edge(stDone, stInProg)},
 		site(fileSync, "BacklogService.AttachSessionToItem", 1)),

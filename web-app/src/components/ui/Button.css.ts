@@ -26,6 +26,11 @@ export const button = recipe({
         cursor: "not-allowed",
         pointerEvents: "none",
       },
+      // Focusable "disabled": keeps the reason (aria-describedby) reachable by keyboard; the caller drops the click.
+      '&[aria-disabled="true"]': {
+        opacity: "0.5",
+        cursor: "not-allowed",
+      },
     },
   },
 

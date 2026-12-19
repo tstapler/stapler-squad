@@ -33,8 +33,11 @@ async function openShell(page: Page, term: TerminalPage, id: string) {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await term.open(id);
   await expect.poll(() => term.promptLine(), { message: 'shell prompt', timeout: 20_000 }).toMatch(/[$#>%]\s*$/);
+  // tmux having the prompt does not mean the page has drawn it; under load a page can stay stale or blank.
+  await term.waitForRenderedText((text) => /[$#>%]$/.test(text.trim()), 'the page draws the shell prompt');
   await term.useShortPrompt();
   await expect.poll(() => term.promptLine()).toBe('$');
+  await term.waitForRenderedText((text) => text.trimEnd().split('\n').pop()?.trim() === '$', 'the page draws the short prompt');
 }
 
 /**
@@ -142,6 +145,7 @@ for (const renderer of ['xterm', 'ghostty'] as RendererKind[]) {
       await term.sendLine(`clear; printf '\\n\\n\\n\\n'; echo ${line}`);
       // A whole-line match: the typed command also contains `line`.
       await expect.poll(async () => (await term.paneText()).split('\n')).toContain(line);
+      await term.waitForRenderedText((text) => text.split('\n').some((row) => row.trim() === line), 'the page draws the line');
       const popover = page.getByTestId('terminal-selection-popover');
       const copy = popover.getByRole('button', { name: 'Copy selected text' });
 

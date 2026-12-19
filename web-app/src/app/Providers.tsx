@@ -6,6 +6,7 @@ import { store } from "@/lib/store/store";
 import { NotificationProvider } from "@/lib/contexts/NotificationContext";
 import { DeckViewportBridge } from "@/components/providers/DeckViewportBridge";
 import { PushClickHandoff } from "@/components/providers/PushClickHandoff";
+import { AttentionIndicator } from "@/components/providers/AttentionIndicator";
 import { OmnibarProvider } from "@/lib/contexts/OmnibarContext";
 import { ReviewQueueProvider } from "@/lib/contexts/ReviewQueueContext";
 import { ApprovalsProvider } from "@/lib/contexts/ApprovalsContext";
@@ -48,6 +49,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           <NavigationProvider>
             <DeckViewportBridge>
             <NotificationProvider>
+              <AttentionIndicator />
               <GlobalSessionServiceProvider>
                 <SystemMemoryProvider>
                 <OmnibarProvider>

@@ -85,7 +85,7 @@ function Harness() {
 
   return (
     <>
-      <button data-testid="import-button" onClick={handleImportClick}>
+      <button data-testid="import-button" onClick={handleImportClick}>{/* analytics-exempt */}
         Import
       </button>
       {stage === "preview" && (
@@ -130,6 +130,7 @@ describe("Import flow focus restoration", () => {
     fireEvent.click(opener);
     await waitFor(() => expect(screen.getByTestId("import-preview-dialog")).not.toBeNull());
 
+    await waitFor(() => expect(screen.getByTestId("import-preview-confirm-button")).toBeEnabled());
     fireEvent.click(screen.getByTestId("import-preview-confirm-button"));
     await waitFor(() => expect(screen.getByTestId("confirm-kill-dialog")).not.toBeNull());
 

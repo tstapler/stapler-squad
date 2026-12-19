@@ -74,6 +74,14 @@ func (s *SessionService) ReapArchivedSessions(ctx context.Context) {
 	for _, name := range names {
 		running[name] = true
 	}
+	// The in-memory instance outranks the row: a session started and unarchived in memory
+	// (a moved-in import) can still read as archived until its next save.
+	liveUnarchived := map[string]bool{}
+	for _, inst := range s.allInstances() {
+		if snap := inst.Snapshot(); snap.ArchivedAt == nil {
+			liveUnarchived[snap.UUID] = true
+		}
+	}
 	inUse := map[string]bool{}
 	for _, d := range rows {
 		if d.ArchivedAt == nil {
@@ -83,7 +91,7 @@ func (s *SessionService) ReapArchivedSessions(ctx context.Context) {
 
 	for _, d := range rows {
 		name := stapleSquadTmuxName(d.TmuxNameTitle())
-		if d.ArchivedAt == nil || d.UUID == "" || !running[name] || inUse[name] {
+		if d.ArchivedAt == nil || d.UUID == "" || !running[name] || inUse[name] || liveUnarchived[d.UUID] {
 			continue
 		}
 		if err := killTmuxSessionByTitle(ctx, d.TmuxNameTitle(), false, []string{d.UUID}); err != nil {

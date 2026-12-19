@@ -17,6 +17,7 @@ import (
 	connect "connectrpc.com/connect"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/jules"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
@@ -58,15 +59,21 @@ func (s *BacklogService) DispatchToJules(
 	if req.Msg.ItemId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("item_id is required"))
 	}
-	if req.Msg.Branch == "" {
+	branch := req.Msg.Branch
+	if branch == "" && req.Msg.CreateBranchIfMissing {
+		branch = string(jules.SuggestBranchName(req.Msg.ItemId))
+	}
+	if branch == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument,
 			fmt.Errorf("branch is required — Jules can only start a session from a branch already pushed to GitHub"))
 	}
 
-	julesReq, err := julesrpc.NewJulesDispatchRequest(req.Msg.ItemId, req.Msg.Branch, req.Msg.Prompt)
+	julesReq, err := julesrpc.NewJulesDispatchRequest(req.Msg.ItemId, branch, req.Msg.Prompt)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+
+	julesReq.CreateBranchIfMissing = req.Msg.CreateBranchIfMissing
 
 	if s.julesDispatcher == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s", julesUnconfiguredMessage))
@@ -80,11 +87,12 @@ func (s *BacklogService) DispatchToJules(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get backlog item: %w", err))
 	}
 
-	sessionName, dispatchErr := s.julesDispatcher.DispatchToJules(ctx, item, julesReq)
+	result, dispatchErr := s.julesDispatcher.DispatchToJules(ctx, item, julesReq)
 	if dispatchErr != nil {
 		return nil, classifyJulesDispatchError(dispatchErr)
 	}
 
+	sessionName := result.SessionName
 	sessionUUID := domain.JulesSessionUUIDPrefix + string(sessionName)
 	summary, err := s.storage.GetItemSessionBySessionUUID(ctx, sessionUUID)
 	if err != nil {
@@ -94,12 +102,14 @@ func (s *BacklogService) DispatchToJules(
 		// with what we know rather than erroring an already-successful call.
 		log.WarningLog().Printf("[DispatchToJules] item=%s session=%s: failed to read back item session: %v", item.ID, sessionName, err)
 		return connect.NewResponse(&sessionv1.DispatchToJulesResponse{
-			ItemSession: &sessionv1.ItemSession{SessionUuid: sessionUUID, SessionRole: string(instance.SessionRoleJulesWork)},
+			ItemSession:   &sessionv1.ItemSession{SessionUuid: sessionUUID, SessionRole: string(instance.SessionRoleJulesWork)},
+			CreatedBranch: string(result.CreatedBranch),
 		}), nil
 	}
 
 	return connect.NewResponse(&sessionv1.DispatchToJulesResponse{
-		ItemSession: backlogproto.ItemSessionToProto(summary, nil),
+		ItemSession:   backlogproto.ItemSessionToProto(summary, nil),
+		CreatedBranch: string(result.CreatedBranch),
 	}), nil
 }
 
@@ -115,17 +125,28 @@ func classifyJulesDispatchError(err error) error {
 	// rather than re-wrapping it in another layer of "failed_precondition:".
 	var connectErr *connect.Error
 	if errors.As(err, &connectErr) {
+		if err != error(connectErr) {
+			// Keep what the wrapping added, such as a branch already created.
+			return connect.NewError(connectErr.Code(), err)
+		}
 		return connectErr
 	}
 
 	switch {
+	case errors.Is(err, julesrpc.ErrJulesBranchWriteDenied):
+		return connect.NewError(connect.CodePermissionDenied, err)
+	case errors.Is(err, githubpkg.ErrInvalidRef):
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.Is(err, julesrpc.ErrJulesItemNotStartable):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, jules.ErrJulesNotConfigured):
 		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s: %w", julesUnconfiguredMessage, err))
 	case errors.Is(err, jules.ErrJulesSourceNotRegistered),
 		errors.Is(err, julesrpc.ErrJulesDispatchInFlight),
 		errors.Is(err, domain.ErrUnresolvedBlockers):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
-	case errors.Is(err, jules.ErrJulesRateLimited), errors.Is(err, jules.ErrJulesTransient):
+	case errors.Is(err, jules.ErrJulesRateLimited), errors.Is(err, jules.ErrJulesTransient),
+		errors.Is(err, githubpkg.ErrRateLimited), errors.Is(err, context.DeadlineExceeded):
 		return connect.NewError(connect.CodeUnavailable, err)
 	case errors.Is(err, julesrpc.ErrJulesEgressNotAcknowledged):
 		return connect.NewError(connect.CodeFailedPrecondition, err)

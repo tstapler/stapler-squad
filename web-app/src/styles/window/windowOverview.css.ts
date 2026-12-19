@@ -1,6 +1,7 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { zIndex } from "@/styles/theme-contract.css";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 export const previewFrame = style({
   display: "flex",
@@ -99,8 +100,7 @@ export const popoverCard = style({
 });
 
 export const overlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   zIndex: zIndex.modal,
   display: "flex",
   alignItems: "center",
@@ -110,7 +110,7 @@ export const overlay = style({
 
 export const overlayPanel = style({
   width: "min(1100px, 92vw)",
-  maxHeight: "86vh",
+  maxHeight: visibleVh(86),
   overflowY: "auto",
   padding: vars.space["4"],
   background: vars.color.background,

@@ -1,8 +1,8 @@
 "use client";
 // +feature: confirm-kill-dialog
 
-import { useRef, useState, RefObject } from "react";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { useState, type RefObject } from "react";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { useImportSessionService } from "@/lib/hooks/useImportSessionService";
 import { KillStatus, type PIDIdentity } from "@/gen/session/v1/import_pb";
 import { nextImportRowStatus, type ImportRowStatus } from "./importRowStatus";
@@ -31,8 +31,6 @@ export function ConfirmKillDialog({
   onClose,
   triggerRef,
 }: ConfirmKillDialogProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(modalRef, true, triggerRef);
   const { confirmKill, cancelPendingKill } = useImportSessionService();
 
   const [isKilling, setIsKilling] = useState(false);
@@ -84,20 +82,15 @@ export function ConfirmKillDialog({
   };
 
   return (
-    <div className={styles.overlay} onClick={busy ? undefined : onClose}>
-      <div
-        className={styles.modal}
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="confirm-kill-title"
-        ref={modalRef}
-        data-testid="confirm-kill-dialog"
-      >
+    <ModalFrame
+      onClose={onClose}
+      dismissible={!busy}
+      role="alertdialog"
+      focus={{ restore: triggerRef }}
+      testIds={{ panel: "confirm-kill-dialog" }}
+    >
         <div className={styles.header}>
-          <h2 className={styles.title} id="confirm-kill-title">
-            Finish Importing {program}
-          </h2>
+          <ModalHeading className={styles.title}>Finish Importing {program}</ModalHeading>
           <p className={styles.subtitle}>
             The session has been imported and is now managed by Stapler Squad. The
             original process is suspended (SIGSTOP). Choose what to do with it.
@@ -124,6 +117,7 @@ export function ConfirmKillDialog({
         </div>
 
         <div className={styles.footer}>
+          {// analytics-exempt
           <button
             onClick={handleCancelPending}
             className={styles.cancelButton}
@@ -132,7 +126,8 @@ export function ConfirmKillDialog({
             data-testid="confirm-kill-revert-button"
           >
             {isCancelling ? "Reverting..." : "Cancel"}
-          </button>
+          </button>}
+          {// analytics-exempt
           <button
             onClick={handleConfirmKill}
             className={styles.killButton}
@@ -141,9 +136,8 @@ export function ConfirmKillDialog({
             data-testid="confirm-kill-kill-button"
           >
             {isKilling ? "Killing..." : "Confirm Kill"}
-          </button>
+          </button>}
         </div>
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

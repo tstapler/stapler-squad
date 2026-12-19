@@ -43,6 +43,7 @@ go_test(
         "ssh_runner_backoff_test.go",
         "ssh_runner_resolver_test.go",
         "ssh_runner_test.go",
+        "ssh_test_server_handlers_test.go",
         "ssh_test_server_test.go",
         "testmain_test.go",
     ],

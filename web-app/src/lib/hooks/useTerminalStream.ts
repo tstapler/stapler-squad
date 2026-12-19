@@ -21,7 +21,7 @@ import { useTerminalFlowControl, type ResizeOptions } from "./useTerminalFlowCon
 import { useTerminalMetrics } from "./useTerminalMetrics";
 import type { Terminal } from '@xterm/xterm';
 import { ShellStatus } from "@/gen/session/v1/types_pb";
-import { isUsableTerminalSize } from "@/lib/terminal/handshakeDims";
+import { isUsableTerminalSize, rememberHandshakeSize } from "@/lib/terminal/handshakeDims";
 import type { SendResult } from "@/lib/terminal/mobileInput/types";
 
 /** A stream that lived this long counts as healthy and resets the clean-end streak. */
@@ -448,6 +448,7 @@ export function useTerminalStream({
       if (targetCols !== undefined && targetRows !== undefined && isUsableTerminalSize(targetCols, targetRows)) {
         currentPaneReq.targetCols = targetCols;
         currentPaneReq.targetRows = targetRows;
+        rememberHandshakeSize(targetCols, targetRows);
         console.log(`[useTerminalStream] Sending handshake with dimensions: ${targetCols}x${targetRows}`);
       } else {
         console.warn(`[useTerminalStream] No usable terminal dimensions for handshake (${targetCols}x${targetRows})`);

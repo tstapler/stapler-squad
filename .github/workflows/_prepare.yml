@@ -24,10 +24,16 @@ on:
           e2e-binary-bun rebuilds it in Bun mode anyway.
         type: boolean
         default: true
+      artifact-name:
+        description: >-
+          Name of the uploaded generated-code artifact. A run that calls this twice (nightly.yml
+          next to its build.yml call) needs distinct names, since artifact names are per run.
+        type: string
+        default: generated-files
     outputs:
       artifact-name:
         description: "Name of the uploaded generated-code artifact"
-        value: "generated-files"
+        value: ${{ inputs.artifact-name }}
 
 jobs:
   prepare:
@@ -57,7 +63,7 @@ jobs:
       - name: Upload generated files
         uses: actions/upload-artifact@v7
         with:
-          name: generated-files
+          name: ${{ inputs.artifact-name }}
           path: |
             gen/
             session/ent/

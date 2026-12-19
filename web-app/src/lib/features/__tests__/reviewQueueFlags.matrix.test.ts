@@ -1,0 +1,44 @@
+import type { FeatureFlag } from "@/gen/session/v1/session_pb";
+import {
+  REVIEW_QUEUE_DENSE_LAYOUT_FLAG as DENSE,
+  REVIEW_QUEUE_PREFETCH_FLAG as PREFETCH,
+} from "../flagStore";
+import { REVIEW_QUEUE_FLAGS_OFF, resolveReviewQueueFlags } from "../reviewQueueFlags";
+
+const flags = (on: string[]) =>
+  on.map((name) => ({ name, enabled: true, description: "", statusDetail: "", scopes: [] })) as unknown as FeatureFlag[];
+
+const NAMES = [DENSE, PREFETCH];
+const COMBINATIONS = Array.from({ length: 4 }, (_, bits) => NAMES.filter((_, i) => bits & (1 << i)));
+
+describe("review-queue flag matrix (pre-mortem P1 #2)", () => {
+  it("covers all 4 combinations", () => {
+    expect(new Set(COMBINATIONS.map((c) => c.join("+"))).size).toBe(4);
+  });
+
+  describe.each(COMBINATIONS.map((on) => [on.join("+") || "all-off", on] as const))("%s", (_label, on) => {
+    const resolved = resolveReviewQueueFlags(flags(on));
+
+    it("keeps prefetch at zero whenever prefetch is off (ADR-042)", () => {
+      if (!on.includes(PREFETCH)) expect(resolved.prefetchCap).toBe(0);
+    });
+
+    it("reads each flag independently of the other", () => {
+      expect(resolved.density).toBe(on.includes(DENSE) ? "dense" : "legacy");
+      expect(resolved.prefetchCap > 0).toBe(on.includes(PREFETCH));
+    });
+
+    it("caps prefetch at one without the terminal pool and two with it", () => {
+      if (!on.includes(PREFETCH)) return;
+      expect(resolved.prefetchCap).toBe(1);
+      expect(resolveReviewQueueFlags(flags([...on, "terminal_ws_pool"])).prefetchCap).toBe(2);
+    });
+  });
+
+  it("resolves the all-off state to exactly the legacy value, also when flags are unavailable", () => {
+    expect(resolveReviewQueueFlags(flags([]))).toEqual(REVIEW_QUEUE_FLAGS_OFF);
+    expect(resolveReviewQueueFlags(null)).toEqual(REVIEW_QUEUE_FLAGS_OFF);
+  });
+
+  // Moot under ADR-042: the warm renders nothing, so there is no prewarmed or placeholder Terminal to guard.
+});

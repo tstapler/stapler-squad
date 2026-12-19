@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -48,6 +49,7 @@ type stdioFactory struct {
 	// Seams for tests; the defaults read the real process environment and filesystem.
 	lookupEnv     func(string) (string, bool)
 	resolveBinary func(string) (string, error)
+	lookPath      func(string) (string, error)
 	username      func() string
 	clock         cmdtransport.Clock
 	bannerTimeout time.Duration
@@ -58,6 +60,7 @@ func newStdioFactory(deps BuiltinDeps, pool *sshtransport.SSHClientPool) *stdioF
 		deps: deps, pool: pool,
 		lookupEnv:     os.LookupEnv,
 		resolveBinary: cmdtransport.ResolveBinary,
+		lookPath:      exec.LookPath,
 		username:      localUsername,
 		bannerTimeout: BannerTimeout,
 	}
@@ -84,6 +87,33 @@ func (f *stdioFactory) Validate(rc *config.RemoteConfig) error {
 		}
 	}
 	return nil
+}
+
+// Pin resolves Command[0] to its vetted absolute path (ADR-002 item 4) so the saved config, its
+// host-key binding and every exec name the same file. A wrapper that is not installed yet is left
+// as typed and found, or not, by the wrapper_found step; one that exists but fails vetting is
+// rejected here. A placeholder in argv[0] is left alone.
+func (f *stdioFactory) Pin(rc *config.RemoteConfig) error {
+	if len(rc.Command) == 0 || strings.ContainsAny(rc.Command[0], "{}") {
+		return nil
+	}
+	_, err := f.resolveBinary(rc.Command[0])
+	switch {
+	case err == nil:
+		// Pin the path as found, not its symlink target: a Homebrew or Nix upgrade deletes the old target.
+		pinned := rc.Command[0]
+		if !filepath.IsAbs(pinned) {
+			if pinned, err = f.lookPath(pinned); err != nil {
+				return err
+			}
+		}
+		rc.Command = append([]string{pinned}, rc.Command[1:]...)
+		return nil
+	case errors.Is(err, cmdtransport.ErrBinaryNotFound):
+		return nil
+	default:
+		return err
+	}
 }
 
 func expandArgv(rc *config.RemoteConfig) ([]string, error) {
@@ -129,7 +159,10 @@ func (f *stdioFactory) dialResolver(captured config.RemoteConfig, knownHosts *ss
 	return func(ctx context.Context) (sshtransport.SSHTarget, ssh.ClientConfig, error) {
 		if f.gate != nil {
 			if err := f.gate(); err != nil {
-				return sshtransport.SSHTarget{}, ssh.ClientConfig{}, err
+				// Flag off: end the pooled connection (and so its wrapper) and stop the runner
+				// from falling back to its last good target, which would keep serving.
+				_ = f.pool.Remove(captured.Name)
+				return sshtransport.SSHTarget{}, ssh.ClientConfig{}, fmt.Errorf("%w: %w", err, sshtransport.ErrDialTargetGone)
 			}
 		}
 		rc, err := f.current(captured)
@@ -222,7 +255,7 @@ func (f *stdioFactory) dialFunc(remote string, argv, env []string, observe *bann
 		if observe == nil {
 			return pc, nil
 		}
-		return observe.check(pc, f.bannerTimeout, f.now)
+		return observe.check(ctx, pc, f.bannerTimeout, f.now)
 	}
 }
 
@@ -275,13 +308,17 @@ type bannerObserver struct {
 	result     *remotespec.ProbeStep
 }
 
-// check waits for the SSH identification string. On success it returns a conn that replays the
-// peeked bytes; otherwise it closes the wrapper and returns a *wrapperError for step ssh_banner.
-func (o *bannerObserver) check(pc *cmdtransport.ProcessConn, timeout time.Duration, now func() time.Time) (net.Conn, error) {
+// check waits for the SSH identification string, giving up at timeout or when ctx ends. On success
+// it returns a conn that replays the peeked bytes; otherwise it closes the wrapper and returns a
+// *wrapperError for step ssh_banner.
+func (o *bannerObserver) check(ctx context.Context, pc *cmdtransport.ProcessConn, timeout time.Duration, now func() time.Time) (net.Conn, error) {
 	o.stderrTail = func() []byte { return pc.Process().StderrTail() }
 	br := bufio.NewReaderSize(pc, 512)
 	_ = pc.SetReadDeadline(now().Add(timeout))
+	// A past deadline wakes the blocked Peek; ctx ending is then told apart from the timeout below.
+	stopWake := context.AfterFunc(ctx, func() { _ = pc.SetReadDeadline(time.Unix(1, 0)) })
 	head, err := br.Peek(len(sshBannerPrefix))
+	stopWake()
 	_ = pc.SetReadDeadline(time.Time{})
 	fail := func(cause string, cerr error) (net.Conn, error) {
 		_ = pc.Close()
@@ -294,6 +331,8 @@ func (o *bannerObserver) check(pc *cmdtransport.ProcessConn, timeout time.Durati
 		return &replayConn{Conn: pc, r: br}, nil
 	case err == nil:
 		return fail("wrapper wrote something other than an SSH banner first", errors.New("not an SSH banner"))
+	case ctx.Err() != nil:
+		return fail("probe was cancelled before an SSH banner arrived", ctx.Err())
 	case isTimeout(err):
 		return fail("wrapper did not respond with an SSH banner in time", err)
 	default:
@@ -329,6 +368,9 @@ var (
 	_ HostKeyPresenter = (*stdioTransport)(nil)
 	_ Prober           = (*stdioTransport)(nil)
 )
+
+// Shutdown ends the remote's pooled connection, and with it the wrapper process group.
+func (t *stdioTransport) Shutdown() { _ = t.f.pool.Remove(t.captured.Name) }
 
 // PresentHostKey starts the wrapper and runs the handshake with a callback that accepts and
 // captures whatever key is presented, then closes the connection. It never touches the pool, so the
