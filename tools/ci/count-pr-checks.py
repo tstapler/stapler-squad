@@ -6,7 +6,6 @@ Usage: uv run --with pyyaml python tools/ci/count-pr-checks.py [workflows-dir]
 A job skipped by `if:` still shows up as a check, so every job of a triggered workflow counts.
 Label-only workflows count 0, but any label added to a PR fires them and yields skipped checks.
 A workflow-level `paths:` / `paths-ignore:` filter that does not match creates no checks at all.
-A workflow whose pull_request branches are [ci-legacy-off] (see tools/ci/legacy-ci) counts 0.
 Matrices expand statically; a matrix built with fromJSON() counts as 1. Jobs that skip on a PR
 count as one skipped check (heuristic on `if:`; jobs whose skip comes from needs/detect-changes
 outputs are counted as running, so the code-PR figure is an upper bound). Reusable-workflow calls count the callee's jobs.
@@ -75,9 +74,6 @@ for path in sorted(glob.glob(os.path.join(wf_dir, "*.yml"))):
         continue
     pr = pr or {}
     n = job_count(doc, wf_dir)
-    if pr.get("branches") == ["ci-legacy-off"]:  # retired by tools/ci/legacy-ci: no branch matches, so no checks
-        rows.append((os.path.basename(path), "retired", n))
-        continue
     if pr.get("types") == ["labeled"]:
         mode, code, docs = "label-only", 0, 0
     elif pr.get("paths"):

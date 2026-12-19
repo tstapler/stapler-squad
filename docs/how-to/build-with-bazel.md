@@ -123,12 +123,11 @@ Run `make bazel-doctor` first. <!-- proposal --> Every error state has an entry 
 
 ## CI rollback switch (Bazel cutover)
 
-Two levers undo the cutover without reverting commits (`project_plans/bazel-conversion/implementation/ci-cutover-plan.md`):
+One lever relaxes the cutover without reverting commits (`project_plans/bazel-conversion/implementation/ci-cutover-plan.md`). The legacy make/buf/go workflows (`build.yml`, `main-ci.yml`, `mcp-integration.yml`, `fallback-canary.yml`) and the `tools/ci/legacy-ci` toggle were deleted at S10; restoring them means reverting that commit.
 
-- **Retired legacy checks.** From the repository root, `go run ./tools/ci/legacy-ci status`, then `go run ./tools/ci/legacy-ci on` and commit the result. This restores the old pull-request triggers exactly; `off` retires them again. No workflow is registered until a later cutover stage retires one.
 - **Bazel back to advisory** (once the `bazel` job is blocking): `gh variable set BAZEL_ADVISORY --body true --repo tstapler/stapler-squad`; `gh variable delete BAZEL_ADVISORY --repo tstapler/stapler-squad` makes it blocking again.
 
-A re-run can reuse the original run's context, so after changing either, push a new commit or dispatch the workflow.
+A re-run can reuse the original run's context, so after changing it, push a new commit or dispatch the workflow.
 
 ## D-PROTECT-MERGE
 

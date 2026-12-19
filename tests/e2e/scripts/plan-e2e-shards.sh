@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the e2e shard matrix for build.yml's e2e-env job and appends it to $GITHUB_OUTPUT.
+# Builds the e2e shard matrix for e2e-full.yml's e2e-env job and appends it to $GITHUB_OUTPUT.
 #
 #   PR runs: pick the specs the diff can affect (select-specs.ts; unknown file = all).
 #   Everything else (main, dispatch): the full suite.

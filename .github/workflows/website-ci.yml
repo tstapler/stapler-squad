@@ -7,7 +7,7 @@ name: Website CI
 # Never deploys: the `github-pages` environment only accepts main.
 #
 # Media: a PR records ONE clip (the dashboard-lifecycle hero clip) and its shots
-# against a server binary built from the PR itself (build.yml's e2e-binary-bun
+# against a server binary built from the PR itself (e2e-full.yml's e2e-binary
 # artifact has 1-day retention and path-filtered triggers, so there is no
 # reliably downloadable main binary), then builds the site with
 # TOURS_MEDIA_MODE=smoke: tours without recorded media are not built at all.

@@ -124,7 +124,7 @@ describe("e2e-confirm merge through the comparator", () => {
   });
 });
 
-// Where CI runs the confirmation rerun (not on pull_request, see build.yml), one failing Bun run of a baseline
+// Where CI runs the confirmation rerun (not on pull_request, see e2e-full.yml), one failing Bun run of a baseline
 // 'flaky' test that hard-fails on every attempt blocks only if the rerun does not clear it, or there are
 // over MAX_CONFIRM_TESTS candidates. Attempts like passed,failed (last failed, not all failed) gate without a rerun.
 describe("e2e-confirm and baseline 'flaky' tests", () => {

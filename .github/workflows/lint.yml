@@ -34,11 +34,14 @@ on:
       - 'docs/registry/**'
       - 'tools/ci-gates/**'
       - 'tools/scanner/**'
+      - 'website/src/content/**'  # docs-coverage trend row (push only)
+      - 'tools/docscoverage/**'
+      - '.github/promo-flags.json'
       - 'tests/e2e/**'
       - '**.sh'
       - '!third_party/**'
       - 'scripts/ssq-hook-handler'
-      - '.github/workflows/**'  # tools/ci/testshards guards read every workflow
+      - '.github/workflows/**'  # tools/ci/workflowguards read every workflow
       - '.github/workflows/lint.yml'
       - '.github/workflows/backlog-scaffolding-guard.yml'  # for the services-cap pin step
   workflow_dispatch:
@@ -79,9 +82,8 @@ on:
       - '**.sh'
       - '!third_party/**'
       - 'scripts/ssq-hook-handler'
-      - '.github/workflows/**'  # tools/ci/testshards guards read every workflow
+      - '.github/workflows/**'  # tools/ci/workflowguards read every workflow
       - '.github/workflows/lint.yml'
-      - '.github/workflows/main-ci.yml'  # for the full-suite shard guard step
       - '.github/workflows/backlog-scaffolding-guard.yml'  # for the services-cap pin step
 
 concurrency:
@@ -197,17 +199,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: tools/ci/check-tymux-pin_test.sh
 
-      # main-ci.yml only runs after merge. The `go run`s partition the real `go list` output
-      # (main-ci.yml's plan, then build.yml's PR plan), so a renamed package fails here.
-      - name: Full-suite shard guard
+      # Every workflow: blobless full-history checkouts, CI-BUDGET-EXCEEDED markers that test for exit 124,
+      # and no direct `buf breaking`.
+      - name: Workflow guards
         if: ${{ !cancelled() }}
-        run: |
-          go test ./tools/ci/testshards
-          go run ./tools/ci/testshards rest > /dev/null
-          go run ./tools/ci/testshards -pr rest > /dev/null
+        run: go test -count=1 ./tools/ci/workflowguards
 
-      # Here, not in pr-guards: a `needs` or `if` added to that job would skip a test inside it,
-      # and test-shard narrows on .go files, so a guard-workflow-only PR would not run the test.
+      # Here, not in pr-guards: a `needs` or `if` added to that job would skip a test inside it.
       - name: services-cap CI wiring pin
         if: ${{ !cancelled() }}
         run: |
@@ -433,7 +431,7 @@ jobs:
           # 2. Runtime catalog validation — catches features with empty testIds
           bun run validate-catalog
 
-      # ── web build checks and registry (was build.yml web-checks and test-affected) ──
+      # ── web build checks and registry (retired build.yml's web-checks and test-affected) ──
       # Retried once: wall time is a budget (maxWallMs) and a loaded runner can miss it.
       - name: make web-build (unminified, the Makefile default)
         if: ${{ !cancelled() }}
@@ -463,7 +461,17 @@ jobs:
 
       # Growth gate: fail only if this build is bigger than main's last measured build. No baseline
       # (first run, expired artifact, push to main) skips it; the absolute ceilings in budgets.json applied above.
-      # The baseline artifact is still uploaded by build.yml's web-checks until S9.
+      # The baseline artifact is uploaded by this job on push to main (step below).
+      - name: Upload build stats (baseline for the PR growth gate)
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        timeout-minutes: 5
+        continue-on-error: true  # an artifact outage must not fail a green push
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-build-bun-stats
+          path: web-app/.build/stats-minified.json
+          if-no-files-found: warn
+
       - name: Download main's build stats (baseline)
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.min-build.outcome == 'success' }}
         timeout-minutes: 5
@@ -475,7 +483,7 @@ jobs:
         run: |
           # Baseline: main's successful push run at the PR's base commit; no fallback.
           base="$BASE_SHA"
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$base&branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/lint.yml/runs?head_sha=$base&branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
           if [ -z "$run" ]; then echo "no successful main build run at $base; growth gate will skip"; exit 0; fi
           echo "baseline: main @ $base, run $run"
           gh run download "$run" --repo "$GITHUB_REPOSITORY" --name web-build-bun-stats --dir .build/baseline
@@ -535,6 +543,35 @@ jobs:
           done
           # Also validate the typed catalog
           cd web-app && bun install --frozen-lockfile --silent && bun run validate-catalog
+
+      # Docs coverage (ADR-005): report-only while docsCoverageEnforce is false in .github/promo-flags.json.
+      # Push-only: base is github.event.before; other events report only. PRs run this in
+      # backlog-scaffolding-guard.yml's always-run pr-guards job instead.
+      - name: Docs coverage (report-only)
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            push) BASE="$EVENT_BEFORE" ;;
+            *) BASE=none ;;
+          esac
+          # docsCoverageEnforce comes from the base blob, never the PR tree; absent means false.
+          ENFORCE=$(go run ./tools/docscoverage/cmd/docscoverage enforce -base "$BASE")
+          go run ./tools/docscoverage/cmd/docscoverage -base "$BASE" -trend-out docs-coverage-trend.json || {
+            rc=$?
+            if [ "$ENFORCE" = "true" ]; then exit "$rc"; fi
+            echo "::warning::docscoverage exited $rc; report-only because docsCoverageEnforce is false"
+          }
+
+      # One trend row per main push; deploy-website.yml's weekly notify job reads the last 8 (Task 4.1.4b).
+      - name: Upload docs-coverage trend
+        if: ${{ github.event_name == 'push' && hashFiles('docs-coverage-trend.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-coverage-trend
+          path: docs-coverage-trend.json
+          retention-days: 90
 
       - name: Save Go cache
         if: ${{ steps.go.outputs.save == 'true' }}

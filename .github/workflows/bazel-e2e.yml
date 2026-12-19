@@ -2,7 +2,7 @@ name: Bazel e2e
 
 # The one PR e2e check: targeted specs plus a rotating fifth of the suite, against the Bazel-built binary
 # (ci-cutover-plan.md, S8a/S9). Blocking unless the repo variable BAZEL_ADVISORY is 'true'. The full 5-shard
-# run is build.yml on push to main and nightly.yml. It never writes the Bazel cache (tools/bzl/wfcachecheck
+# run is e2e-full.yml on push to main and nightly.yml, with its binary built the same way as below. It never writes the Bazel cache (tools/bzl/wfcachecheck
 # enforces that). Path-filtered: a docs-only PR gets no `e2e` status, so never make it a required check
 # (a required check that never reports blocks the PR). Action pins are SHAs.
 on:
@@ -25,8 +25,7 @@ on:
       - 'server/middleware/testdata/**'
       - 'scripts/e2e-*.ts'
       - '.github/actions/**'
-      - '.github/workflows/_prepare.yml'
-      - '.github/workflows/build.yml'
+      - '.github/workflows/e2e-full.yml'
       - '.github/workflows/bazel-e2e.yml'
       - 'MODULE.bazel'
       - 'MODULE.bazel.lock'
@@ -231,7 +230,7 @@ jobs:
             echo "retrying once"
           done
 
-      # Raw test failures are report-only, as on the build.yml PR shards: only a blown budget or a run that
+      # Raw test failures are report-only, as on the full-suite shards: only a blown budget or a run that
       # produced no blob report fails here; the next step fails a run that executed nothing.
       - name: Run the selected specs
         if: steps.plan.outputs.mode != 'none'
