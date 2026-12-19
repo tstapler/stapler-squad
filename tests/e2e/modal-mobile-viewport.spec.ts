@@ -160,7 +160,7 @@ const PATTERNS: Pattern[] = [
       await expect(page.getByTestId("history-resume-dialog")).toBeVisible();
     },
     panel: (page) => page.getByTestId("history-resume-dialog"),
-    actions: (page) => [page.getByLabel("Session name"), page.getByRole("button", { name: /^▶️ Resume$/ })],
+    actions: (page) => [page.getByRole("textbox", { name: "Session name" }), page.getByRole("button", { name: /^▶️ Resume$/ })],
   },
   {
     name: "history messages dialog (ModalFrame xl dialog, search + scrolling list)",
@@ -171,7 +171,7 @@ const PATTERNS: Pattern[] = [
       await expect(page.getByTestId("history-messages-modal")).toBeVisible();
     },
     panel: (page) => page.getByTestId("history-messages-modal"),
-    actions: (page) => [page.getByPlaceholder("Search in messages..."), page.getByRole("button", { name: "Close messages dialog" })],
+    actions: (page) => [page.getByRole("textbox", { name: "Search in messages..." }), page.getByRole("button", { name: "Close messages dialog" })],
   },
 ];
 

@@ -327,6 +327,8 @@ describe("account page, dialog accessibility and revoke feedback", () => {
 
     await screen.findByText("Install the CA certificate on the new device");
     await waitFor(() => expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add New Device" })).toHaveFocus());
   });
 
   it("AccountPage_should_LabelConfirmRevoke_When_LastPasskeyAndCommandAvailable", async () => {

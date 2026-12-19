@@ -52,6 +52,8 @@ function Countdown({ ttlSeconds }: { ttlSeconds: number }) {
 // ─── Add Device Modal ─────────────────────────────────────────────────────────
 
 function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
+  // Captured once at mount: each step is its own frame, and by the second one the opener's focus is already gone.
+  const openerRef = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const [label, setLabel] = useState("");
   const [invite, setInvite] = useState<InviteResponse | null>(null);
   const [showUrl, setShowUrl] = useState(false);
@@ -81,7 +83,7 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
 
   if (!invite) {
     return (
-      <ModalDialog key="form" onClose={onClose} canClose={!loading}>
+      <ModalDialog key="form" onClose={onClose} canClose={!loading} restore={openerRef}>
           <ModalHeading className={s.modalTitle}>Add New Device</ModalHeading>
           <p className={s.stepDesc}>
             Give this device a name so you can identify it later (e.g. &ldquo;iPhone 15&rdquo;).
@@ -116,7 +118,7 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
   }
 
   return (
-    <ModalDialog key="invite" onClose={onClose}>
+    <ModalDialog key="invite" onClose={onClose} restore={openerRef}>
         <ModalHeading className={s.modalTitle}>Add New Device</ModalHeading>
 
         <ol className={s.stepList}>
