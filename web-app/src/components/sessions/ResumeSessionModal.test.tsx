@@ -40,14 +40,6 @@ function makeSession(overrides: Partial<Record<string, unknown>> = {}): Session 
 }
 
 // ---------------------------------------------------------------------------
-// Mock: useFocusTrap
-// The hook uses DOM focus operations that behave poorly in jsdom.
-// ---------------------------------------------------------------------------
-jest.mock("@/lib/hooks/useFocusTrap", () => ({
-  useFocusTrap: () => undefined,
-}));
-
-// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -411,11 +403,11 @@ describe("ResumeSessionModal", () => {
   });
 
   describe("overlay click", () => {
-    it("calls onCancel when clicking the overlay outside the modal", () => {
+    it("calls onCancel when clicking the overlay outside the modal", async () => {
       const onCancel = jest.fn();
       const session = makeSession();
 
-      const { container } = render(
+      render(
         <ResumeSessionModal
           session={session}
           sessions={[session]}
@@ -424,9 +416,9 @@ describe("ResumeSessionModal", () => {
         />
       );
 
-      // The overlay is the outermost div; its onClick calls onCancel directly.
-      const overlay = container.firstChild as HTMLElement;
-      fireEvent.click(overlay);
+      // Radix registers its outside-pointer listener on the next tick.
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      fireEvent.pointerDown(screen.getByTestId("resume-modal-overlay"));
 
       expect(onCancel).toHaveBeenCalledTimes(1);
     });

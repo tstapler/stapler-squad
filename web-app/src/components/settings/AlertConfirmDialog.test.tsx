@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { AlertConfirmDialog } from "./AlertConfirmDialog";
 
 beforeAll(() => {
@@ -63,29 +63,28 @@ function openWith(kind: OpenerKind) {
 
 const closers: Array<[string, () => void]> = [
   ["Cancel", () => fireEvent.click(screen.getByTestId("alert-confirm-cancel"))],
-  ["Escape", () => fireEvent.keyDown(document, { key: "Escape" })],
-  ["overlay click", () => fireEvent.click(screen.getByTestId("alert-confirm-overlay"))],
+  ["Escape", () => fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" })],
+  ["overlay click", () => fireEvent.pointerDown(screen.getByTestId("alert-confirm-overlay"))],
   ["Confirm", () => fireEvent.click(screen.getByTestId("alert-confirm-confirm"))],
 ];
 
 describe("AlertConfirmDialog", () => {
-  it("focuses Cancel first, traps Tab, cancels on Escape and on overlay click (not on an inside click), returns focus after Cancel, Escape, overlay click and Confirm for keyboard, click and non-focusing openers via returnFocusRef, and honors confirmDisabled with confirmDescribedById", () => {
+  it("focuses Cancel first, traps focus, cancels on Escape and on overlay click (not on an inside click), returns focus after Cancel, Escape, overlay click and Confirm for keyboard, click and non-focusing openers via returnFocusRef, and honors confirmDisabled with confirmDescribedById", async () => {
     // role and aria wiring, initial focus, Tab trap, DOM order
     const first = render(<Harness kind="keyboard" />);
     openWith("keyboard");
     const dialog = screen.getByRole("alertdialog");
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(dialog).toHaveAccessibleName("Enforce operators?");
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect(dialog).toHaveAccessibleDescription(/Body text/);
     const cancel = screen.getByTestId("alert-confirm-cancel");
     const confirm = screen.getByTestId("alert-confirm-confirm");
     expect(cancel).toHaveFocus();
     expect(cancel.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    confirm.focus();
-    fireEvent.keyDown(document, { key: "Tab" });
-    expect(cancel).toHaveFocus();
-    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
-    expect(confirm).toHaveFocus();
+    // focus cannot leave the dialog: moving it to the opener behind is pulled back in
+    screen.getByTestId("opener").focus();
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
 
     // an inside click does not cancel
     fireEvent.click(screen.getByText("Body text"));
@@ -98,9 +97,10 @@ describe("AlertConfirmDialog", () => {
         const view = render(<Harness kind={kind} />);
         const opener = openWith(kind);
         expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+        await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
         act(() => close());
         expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-        expect(opener).toHaveFocus();
+        await waitFor(() => expect(opener).toHaveFocus());
         view.unmount();
       }
     }

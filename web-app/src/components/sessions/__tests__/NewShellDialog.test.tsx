@@ -134,26 +134,34 @@ describe("NewShellDialog", () => {
   });
 
   describe("closes_When_backdropClicked", () => {
-    it("NewShellDialog_should_callOnCancel_When_overlayClicked", () => {
+    it("NewShellDialog_should_callOnCancel_When_overlayClicked", async () => {
       const onCancel = jest.fn();
 
-      const { container } = render(
+      render(
         <NewShellDialog
           onSubmit={jest.fn().mockResolvedValue(undefined)}
           onCancel={onCancel}
         />
       );
 
-      // The dialog is rendered via createPortal into document.body.
-      // Query the overlay element directly by role since container may be empty.
-      const overlay = document.querySelector("[role='dialog']") as HTMLElement;
-      expect(overlay).not.toBeNull();
-
-      // Simulate click on the overlay backdrop (target === currentTarget path).
-      // We use the parent of the inner dialog div — the overlay element itself.
-      fireEvent.click(overlay, { target: overlay });
+      // Radix dismisses on pointerdown outside, once it has armed its outside-press listener.
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      fireEvent.pointerDown(screen.getByTestId("new-shell-overlay"));
 
       expect(onCancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("NewShellDialog_should_notCancel_When_clickInsideDialog", async () => {
+      const onCancel = jest.fn();
+      render(<NewShellDialog onSubmit={jest.fn().mockResolvedValue(undefined)} onCancel={onCancel} />);
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      fireEvent.pointerDown(screen.getByRole("heading", { name: "New Shell" }));
+      expect(onCancel).not.toHaveBeenCalled();
+    });
+
+    it("NewShellDialog_should_focusNameInput_When_opened", () => {
+      render(<NewShellDialog onSubmit={jest.fn().mockResolvedValue(undefined)} onCancel={jest.fn()} />);
+      expect(screen.getByLabelText(/name/i)).toHaveFocus();
     });
   });
 

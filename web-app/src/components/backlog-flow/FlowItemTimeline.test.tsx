@@ -81,7 +81,7 @@ describe("FlowItemTimeline", () => {
 
     await user.click(screen.getByRole("button", { name: /View events/ }));
 
-    expect(await screen.findByTestId("flow-item-timeline")).toHaveAttribute("aria-busy", "true");
+    expect(await screen.findByTestId("flow-item-timeline-body")).toHaveAttribute("aria-busy", "true");
     expect(screen.getByTestId("flow-dialog-skeleton")).toHaveAttribute("aria-busy", "true");
     await act(async () => {});
   });

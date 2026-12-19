@@ -1,87 +1,59 @@
-import { readFileSync } from "fs";
-import { join } from "path";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { useState } from "react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import { PathConfirmDialog } from "./PathConfirmDialog";
 
-// Jest maps *.css.ts to a style stub, so the real zIndex ladder isn't importable.
-// Read the real numbers from the source and feed them to the component through a mock,
-// so these tests pin the actual ladder values rather than made-up ones.
-function realZIndexLadder(): Record<string, number> {
-  const src = readFileSync(
-    join(__dirname, "../../styles/theme-contract.css.ts"),
-    "utf8",
-  );
-  const block = src.slice(src.indexOf("export const zIndex = {"));
-  const entries = [
-    ...block
-      .slice(0, block.indexOf("} as const"))
-      .matchAll(/^\s+(\w+):\s*(\d+),/gm),
-  ];
-  return Object.fromEntries(entries.map((m) => [m[1], Number(m[2])]));
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+function renderDialog() {
+  const onCancel = jest.fn();
+  const onConfirm = jest.fn();
+  const view = render(<PathConfirmDialog path="/tmp/new" onCancel={onCancel} onConfirm={onConfirm} />);
+  return { ...view, onCancel, onConfirm };
 }
 
-jest.mock("@/styles/theme.css", () => {
-  const { readFileSync: read } = jest.requireActual("fs");
-  const { join: joinPath } = jest.requireActual("path");
-  const src: string = read(
-    joinPath(process.cwd(), "src/styles/theme-contract.css.ts"),
-    "utf8",
-  );
-  const block = src.slice(src.indexOf("export const zIndex = {"));
-  const body = block.slice(0, block.indexOf("} as const"));
-  const zIndex: Record<string, number> = {};
-  for (const m of body.matchAll(/^\s+(\w+):\s*(\d+),/gm))
-    zIndex[m[1]] = Number(m[2]);
-  return { zIndex };
-});
-
 describe("PathConfirmDialog", () => {
-  it("stacks above the Omnibar overlay (zIndex.modal) so its buttons are clickable", () => {
-    render(
-      <PathConfirmDialog
-        path="/tmp/new"
-        onCancel={jest.fn()}
-        onConfirm={jest.fn()}
-      />,
-    );
-
-    // Portaled to document.body, it competes with the Omnibar overlay at page level;
-    // the old hardcoded 10 left it covered and unclickable.
-    const ladder = realZIndexLadder();
-    const dialog = screen.getByTestId("path-confirm-dialog");
-    expect(Number(dialog.style.zIndex)).toBe(ladder.dialog);
-    expect(ladder.dialog).toBeGreaterThan(ladder.modal);
-  });
-
-  it("renders into document.body, outside the Omnibar's own DOM", () => {
-    const { container } = render(
-      <PathConfirmDialog
-        path="/tmp/new"
-        onCancel={jest.fn()}
-        onConfirm={jest.fn()}
-      />,
-    );
+  it("renders into document.body, outside the Omnibar's own DOM, as a named modal dialog", () => {
+    const { container } = renderDialog();
     expect(container).toBeEmptyDOMElement();
-    expect(document.body).toContainElement(
-      screen.getByTestId("path-confirm-dialog"),
-    );
+    const dialog = screen.getByTestId("path-confirm-dialog");
+    expect(document.body).toContainElement(dialog);
+    expect(screen.getByRole("dialog", { name: "Create directory?" })).toBe(dialog);
+    expect(dialog).toHaveAttribute("aria-modal", "true");
   });
 
   it("shows the path and routes Cancel and Create & Open to their handlers", () => {
-    const onCancel = jest.fn();
-    const onConfirm = jest.fn();
-    render(
-      <PathConfirmDialog
-        path="/tmp/new"
-        onCancel={onCancel}
-        onConfirm={onConfirm}
-      />,
-    );
-
+    const { onCancel, onConfirm } = renderDialog();
     expect(screen.getByText("/tmp/new")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Create & Open" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts focus on a button inside the dialog and cancels on Escape", () => {
+    const { onCancel } = renderDialog();
+    expect(screen.getByTestId("path-confirm-dialog")).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(screen.getByTestId("path-confirm-dialog"), { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores focus to the opener when it closes", async () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>{/* analytics-exempt */}open</button>
+          {open && <PathConfirmDialog path="/tmp/new" onCancel={() => setOpen(false)} onConfirm={() => setOpen(false)} />}
+        </>
+      );
+    }
+    render(<Harness />);
+    const opener = screen.getByText("open");
+    opener.focus();
+    fireEvent.click(opener);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(opener).toHaveFocus();
   });
 });

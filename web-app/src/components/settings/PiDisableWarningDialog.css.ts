@@ -1,6 +1,5 @@
 export {
-  confirmOverlay as overlay,
-  confirmDialog as dialog,
+  confirmContent as content,
   confirmHeading as heading,
   confirmBody as body,
   confirmActions as actions,

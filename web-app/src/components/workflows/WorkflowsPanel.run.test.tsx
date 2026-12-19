@@ -109,7 +109,7 @@ describe("WorkflowsPanel run", () => {
     await act(async () => fail());
     expect(screen.queryByTestId("workflow-run-error")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("workflow-run-overlay"));
+    fireEvent.keyDown(screen.getByTestId("workflow-run-overlay"), { key: "Escape" });
     expect(screen.getByTestId("workflow-run-error")).toHaveTextContent("Could not run Plain: boom");
   });
 

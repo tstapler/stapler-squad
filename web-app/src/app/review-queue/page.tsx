@@ -18,6 +18,7 @@ import { getAvailableActions } from "@/lib/backlog/itemActions";
 import { useListAllPendingGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
 import { isOwnerActionRequest, ownerActionQuestion } from "@/lib/guidance/ownerAction";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { useKeyboard } from "@/lib/hooks/useKeyboard";
 import { KeyboardHints } from "@/components/ui/KeyboardHint";
 import * as styles from "./page.css";
@@ -548,17 +549,10 @@ function ReviewQueueContent() {
 
       {/* Keyboard shortcuts help overlay */}
       {isHelpOpen && (
-        <div className={styles.helpOverlay} onClick={() => setIsHelpOpen(false)}>
-          <div
-            className={styles.helpOverlayContent}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            data-queue-owned=""
-            aria-modal="true"
-            aria-labelledby="review-queue-help-title"
-          >
+        <ModalFrame onClose={() => setIsHelpOpen(false)} size="sm">
+          <div className={styles.helpOverlayContent} data-queue-owned="">
             <div className={styles.helpOverlayHeader}>
-              <h2 id="review-queue-help-title">Keyboard Shortcuts</h2>
+              <ModalHeading>Keyboard Shortcuts</ModalHeading>
               <button
                 className={styles.helpOverlayCloseButton}
                 onClick={() => setIsHelpOpen(false)}
@@ -580,7 +574,7 @@ function ReviewQueueContent() {
               ]}
             />}
           </div>
-        </div>
+        </ModalFrame>
       )}
 
       {/* Floating help button */}

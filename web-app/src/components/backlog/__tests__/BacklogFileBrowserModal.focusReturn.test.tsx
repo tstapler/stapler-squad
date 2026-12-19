@@ -53,6 +53,6 @@ describe("BacklogFileBrowserModal focus return", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /close file browser/i }));
 
-    expect(document.activeElement).toBe(screen.getByTestId("browse-files-opener"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("browse-files-opener")));
   });
 });

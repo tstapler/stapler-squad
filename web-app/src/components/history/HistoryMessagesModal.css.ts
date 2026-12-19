@@ -1,34 +1,5 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
-import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
-
-export const modalOverlay = style({
-  ...viewportOverlay,
-  background: "rgba(0, 0, 0, 0.6)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  // eslint-disable-next-line no-restricted-syntax -- pre-existing slot, not yet in theme-contract zIndex
-  zIndex: 1000,
-  padding: "20px",
-});
-
-export const modal = style({
-  background: vars.color.background,
-  borderRadius: "12px",
-  width: "100%",
-  maxWidth: "900px",
-  maxHeight: visibleVh(85),
-  display: "flex",
-  flexDirection: "column",
-  boxShadow: "0 20px 60px rgba(0, 0, 0, 0.3)",
-
-  "@media": {
-    "(max-width: 768px)": {
-      maxHeight: visibleVh(90),
-    },
-  },
-});
 
 export const modalHeader = style({
   display: "flex",
@@ -110,6 +81,7 @@ export const modalCloseButton = style({
 
 export const modalContent = style({
   flex: 1,
+  minHeight: 0,
   overflowY: "auto",
   padding: "20px 24px",
 });

@@ -6,11 +6,11 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Session } from "@/gen/session/v1/types_pb";
 import type { LeafPane, PaneId } from "@/lib/pane/paneTypes";
 import { titleFirstLine } from "@/lib/pane/paneUtils";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
-import { useTrayDismissal } from "@/lib/hooks/useTrayDismissal";
+import { ModalFrame } from "@/components/ui/ModalFrame";
+import { usePanelHistory } from "@/lib/hooks/usePanelHistory";
 import {
   mobileTabStrip, mobileSwitcherButton, mobileSwitcherLabel, mobileSwitcherCount, mobileAddPaneButton,
-  sheetBackdrop, sheet, sheetHeader, sheetSearch, sheetClose, sheetList, sheetItem, sheetHandle, sheetRow, sheetRowTitle, sheetRowMeta, sheetEmpty,
+  sheetHeader, sheetSearch, sheetClose, sheetList, sheetItem, sheetHandle, sheetRow, sheetRowTitle, sheetRowMeta, sheetEmpty,
 } from "@/styles/pane/mobilePaneTabStrip.css";
 
 interface MobilePaneTabStripProps {
@@ -78,7 +78,6 @@ export const MobilePaneTabStrip = forwardRef<HTMLDivElement, MobilePaneTabStripP
   function MobilePaneTabStrip({ leaves, focusedPaneId, sessions, onFocus, onAddPane, onReorder }, ref) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState("");
-    const sheetRef = useRef<HTMLDivElement>(null);
     const invoker = useRef<HTMLElement | null>(null);
 
     const entries = useMemo(() => leaves.map((l) => entryFor(l, sessions)), [leaves, sessions]);
@@ -97,8 +96,8 @@ export const MobilePaneTabStrip = forwardRef<HTMLDivElement, MobilePaneTabStripP
 
     const close = () => { setOpen(false); setQuery(""); };
 
-    useTrayDismissal({ isOpen: open, isSheet: true, modal: false, trayRef: sheetRef, close });
-    useFocusTrap(sheetRef, open, invoker);
+    // Hardware Back closes the sheet (it owns one history entry while open).
+    usePanelHistory({ active: open, onBack: close });
 
     if (leaves.length <= 1) return null;
 
@@ -126,8 +125,7 @@ export const MobilePaneTabStrip = forwardRef<HTMLDivElement, MobilePaneTabStripP
         )}
         {open && (
           // analytics-exempt
-          <div className={sheetBackdrop} onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
-            <div ref={sheetRef} className={sheet} role="dialog" aria-modal="true" aria-label="Switch pane">
+          <ModalFrame onClose={close} variant="sheet" label="Switch pane" focus={{ restore: invoker }} testIds={{ panel: "pane-switcher-sheet", overlay: "pane-switcher-backdrop" }}>
               <div className={sheetHeader}>
                 <input
                   type="search"
@@ -159,8 +157,7 @@ export const MobilePaneTabStrip = forwardRef<HTMLDivElement, MobilePaneTabStripP
                   </ul>
                 </DndContext>
               )}
-            </div>
-          </div>
+          </ModalFrame>
         )}
       </div>
     );

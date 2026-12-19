@@ -1,23 +1,7 @@
-import { style, keyframes } from "@vanilla-extract/css";
+import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
-import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
-const slideUp = keyframes({ from: { transform: "translateY(100%)" }, to: { transform: "translateY(0)" } });
-
-export const backdrop = style({ ...viewportOverlay, zIndex: zIndex.dialog, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "flex-end" });
-
-export const sheet = style({
-  width: "100%",
-  maxHeight: visibleVh(80),
-  display: "flex",
-  flexDirection: "column",
-  background: vars.color.modalBackground,
-  borderTop: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: `${vars.radii.md} ${vars.radii.md} 0 0`,
-  paddingBottom: "env(safe-area-inset-bottom, 0px)",
-  animation: `${slideUp} 180ms ease-out`,
-  "@media": { "(prefers-reduced-motion: reduce)": { animation: "none", transition: "none" } },
-});
+export const content = style({ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 });
 
 export const sheetHeader = style({ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 8px 0 16px", borderBottom: `1px solid ${vars.color.borderColor}` });
 export const heading = style({ margin: 0, fontSize: "15px", fontWeight: 600, color: vars.color.textPrimary });

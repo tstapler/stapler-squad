@@ -101,8 +101,11 @@ test.describe('window switch: highlight, focus, announcement, tabpanel', () => {
     expect(await activeElementIsTab(page, 'api')).toBe(true);
     await page.keyboard.press('Space');
     expect(await activeElementIsTab(page, 'api')).toBe(true);
-    // Roving tabindex: Tab leaves the tablist (first to the strip's New workspace button, then on into the panel).
-    for (let i = 0; i < 4 && !(await activeElementInsidePanel(page)); i++) await page.keyboard.press('Tab');
+    // Roving tabindex: one Tab leaves the tablist. The stops between it and the panel (strip buttons, the
+    // first-run hint, hover-preview cards) vary by environment, so bound the walk instead of counting them.
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).not.toBe('tab');
+    for (let i = 0; i < 25 && !(await activeElementInsidePanel(page)); i++) await page.keyboard.press('Tab');
     expect(await activeElementInsidePanel(page)).toBe(true);
   });
 
