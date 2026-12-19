@@ -1,8 +1,6 @@
 "use client";
 
-import { useRef, useId } from "react";
-import { createPortal } from "react-dom";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import * as styles from "./VaguenessPromptModal.css";
 
 interface VaguenessPromptModalProps {
@@ -21,26 +19,10 @@ interface VaguenessPromptModalProps {
  * No escape-key dismissal: the user must choose one of the two explicit options.
  */
 export function VaguenessPromptModal({ itemTitle, onRefine, onProceed }: VaguenessPromptModalProps) {
-  const headingId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
-
-  // Traps Tab/Shift+Tab between the two buttons and moves focus onto the
-  // primary button on open. No escape-key dismissal — user must choose
-  // explicitly, and useFocusTrap has no Escape handling of its own.
-  useFocusTrap(dialogRef, true);
-
-  const content = (
-    <div className={styles.overlay} data-testid="vagueness-prompt-modal">
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        className={styles.dialog}
-      >
-        <h2 id={headingId} className={styles.heading}>
-          Item created.
-        </h2>
+  return (
+    <ModalFrame onClose={onRefine} dismissible={false} size="sm" testIds={{ panel: "vagueness-prompt-modal" }}>
+      <div className={styles.content}>
+        <ModalHeading className={styles.heading}>Item created.</ModalHeading>
         <p className={styles.itemTitle}>&ldquo;{itemTitle}&rdquo;</p>
         <p className={styles.body}>
           The description is brief and has no acceptance criteria. Triage works
@@ -66,11 +48,6 @@ export function VaguenessPromptModal({ itemTitle, onRefine, onProceed }: Vaguene
           </button>
         </div>
       </div>
-    </div>
+    </ModalFrame>
   );
-
-  // createPortal ensures the modal renders at document.body, escaping any
-  // CSS transform/filter ancestor that would break position:fixed (ADR-009).
-  if (typeof document === "undefined") return null;
-  return createPortal(content, document.body);
 }

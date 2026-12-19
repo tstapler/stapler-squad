@@ -1,18 +1,16 @@
 "use client";
 // +feature: backlog:file-browser-modal
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import type { RefObject } from "react";
-import { createPortal } from "react-dom";
 import { FileTree } from "@/components/sessions/FileTree";
 import { FileContentViewer } from "@/components/sessions/FileContentViewer";
 import { getApiBaseUrl } from "@/lib/config";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { useSessionVcs } from "@/lib/hooks/useSessionVcs";
 import { buildGitStatusMap } from "@/lib/utils/gitStatus";
 import {
-  backdrop,
-  modal,
+  shell,
   modalHeader,
   modalTitle,
   modalLabel,
@@ -38,8 +36,6 @@ interface BacklogFileBrowserModalProps {
  * FileTree.tsx / FileContentViewer.tsx prop signatures.
  */
 export function BacklogFileBrowserModal({ sessionId, sessionTitle, onClose, triggerRef }: BacklogFileBrowserModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(modalRef, true, triggerRef);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const baseUrl = getApiBaseUrl();
 
@@ -51,36 +47,11 @@ export function BacklogFileBrowserModal({ sessionId, sessionTitle, onClose, trig
     return buildGitStatusMap([...stagedFiles, ...unstagedFiles, ...untrackedFiles]);
   }, [status]);
 
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", handleKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
-  }, [onClose]);
-
-  if (typeof document === "undefined") return null;
-
-  return createPortal(
-    <>
-      <div className={backdrop} onClick={onClose} aria-hidden="true" />
-      <div
-        ref={modalRef}
-        className={modal}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="file-browser-title"
-        data-testid="file-browser-modal"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
+  return (
+    <ModalFrame onClose={onClose} size="xl" focus={{ restore: triggerRef }} testIds={{ panel: "file-browser-modal" }}>
+      <div className={shell}>
         <div className={modalHeader}>
-          <span id="file-browser-title" className={modalTitle}>
-            {sessionTitle ?? sessionId}
-          </span>
+          <ModalHeading className={modalTitle}>{sessionTitle ?? sessionId}</ModalHeading>
           <span className={modalLabel}>Files</span>
           <a
             className={openTerminalLink}
@@ -108,7 +79,6 @@ export function BacklogFileBrowserModal({ sessionId, sessionTitle, onClose, trig
           </div>
         </div>
       </div>
-    </>,
-    document.body,
+    </ModalFrame>
   );
 }

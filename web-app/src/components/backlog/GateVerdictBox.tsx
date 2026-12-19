@@ -2,7 +2,7 @@
 // +feature: backlog:gate-verdict
 
 import { useEffect, useRef, useState } from "react";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import * as styles from "./GateVerdictBox.css";
 import { InlineError } from "./InlineError";
 
@@ -105,20 +105,6 @@ export function GateVerdictBox(props: GateVerdictBoxProps) {
 
   const overrideToggleRef = useRef<HTMLButtonElement>(null);
   const skipLinkRef = useRef<HTMLButtonElement>(null);
-  const skipConfirmDialogRef = useRef<HTMLDivElement>(null);
-  // skipLinkRef's button and the dialog occupy the same position in a
-  // ternary, so React unmounts/remounts a brand-new button element on every
-  // toggle — useFocusTrap's own triggerRef restore would capture a DOM node
-  // that's already disconnected by the time its cleanup runs. Restore focus
-  // to the (new) button ourselves once it has actually remounted instead.
-  useFocusTrap(skipConfirmDialogRef, showSkipConfirm);
-  const wasSkipConfirmOpenRef = useRef(false);
-  useEffect(() => {
-    if (wasSkipConfirmOpenRef.current && !showSkipConfirm) {
-      skipLinkRef.current?.focus();
-    }
-    wasSkipConfirmOpenRef.current = showSkipConfirm;
-  }, [showSkipConfirm]);
 
   // Focus override reason textarea when form opens
   useEffect(() => {
@@ -215,12 +201,6 @@ export function GateVerdictBox(props: GateVerdictBoxProps) {
       console.error(err);
     } finally {
       setLocalPending(false);
-    }
-  }
-
-  function handleSkipConfirmKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    if (e.key === "Escape") {
-      setShowSkipConfirm(false);
     }
   }
 
@@ -465,38 +445,8 @@ export function GateVerdictBox(props: GateVerdictBoxProps) {
         </div>
       )}
 
-      {!readOnly &&
-        (showSkipConfirm ? (
-          <div
-            ref={skipConfirmDialogRef}
-            role="alertdialog"
-            aria-labelledby="skip-gate-warning"
-            aria-modal="true"
-            className={styles.skipGateConfirmation}
-            onKeyDown={handleSkipConfirmKeyDown}
-          >
-            <span id="skip-gate-warning" className={styles.skipGateWarning}>
-              Skip gate and mark done without review
-            </span>
-            <p className={styles.skipGateBody}>
-              The acceptance criteria will not be evaluated. This cannot be undone.
-            </p>
-            <div className={styles.formActions}>
-              <button
-                className={styles.secondaryButton}
-                onClick={() => setShowSkipConfirm(false)}
-              >{/* analytics-exempt */}
-                Cancel
-              </button>
-              <button
-                className={styles.dangerButton}
-                onClick={() => void handleSkipGateConfirm()}
-              >{/* analytics-exempt */}
-                Confirm — Skip Gate
-              </button>
-            </div>
-          </div>
-        ) : (
+      {!readOnly && (
+        <>
           <button
             ref={skipLinkRef}
             className={styles.skipLink}
@@ -504,7 +454,40 @@ export function GateVerdictBox(props: GateVerdictBoxProps) {
           >{/* analytics-exempt */}
             Skip gate and mark done without review
           </button>
-        ))}
+          {showSkipConfirm && (
+            <ModalFrame
+              onClose={() => setShowSkipConfirm(false)}
+              role="alertdialog"
+              size="sm"
+              focus={{ restore: skipLinkRef }}
+              testIds={{ panel: "skip-gate-confirm-dialog" }}
+            >
+              <div className={styles.skipGateConfirmation}>
+                <ModalHeading className={styles.skipGateWarning}>
+                  Skip gate and mark done without review
+                </ModalHeading>
+                <p className={styles.skipGateBody}>
+                  The acceptance criteria will not be evaluated. This cannot be undone.
+                </p>
+                <div className={styles.formActions}>
+                  <button
+                    className={styles.secondaryButton}
+                    onClick={() => setShowSkipConfirm(false)}
+                  >{/* analytics-exempt */}
+                    Cancel
+                  </button>
+                  <button
+                    className={styles.dangerButton}
+                    onClick={() => void handleSkipGateConfirm()}
+                  >{/* analytics-exempt */}
+                    Confirm — Skip Gate
+                  </button>
+                </div>
+              </div>
+            </ModalFrame>
+          )}
+        </>
+      )}
     </section>
   );
 }
