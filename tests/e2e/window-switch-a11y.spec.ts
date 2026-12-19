@@ -101,8 +101,8 @@ test.describe('window switch: highlight, focus, announcement, tabpanel', () => {
     expect(await activeElementIsTab(page, 'api')).toBe(true);
     await page.keyboard.press('Space');
     expect(await activeElementIsTab(page, 'api')).toBe(true);
-    // Roving tabindex: Tab leaves the tablist (first to the strip's New workspace button, then on into the panel).
-    for (let i = 0; i < 4 && !(await activeElementInsidePanel(page)); i++) await page.keyboard.press('Tab');
+    // Roving tabindex: Tab leaves the tablist, through the strip's action buttons (new, sessions, auto layout, overview), then into the panel.
+    for (let i = 0; i < 8 && !(await activeElementInsidePanel(page)); i++) await page.keyboard.press('Tab');
     expect(await activeElementInsidePanel(page)).toBe(true);
   });
 

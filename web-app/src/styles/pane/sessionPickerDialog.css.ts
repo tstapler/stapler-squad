@@ -1,19 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 
-/** Centered modal on wide screens; the shared bottom-sheet look (mobilePaneTabStrip.css) applies at phone width. */
-export const pickerSheetWide = style({
-  "@media": {
-    "(min-width: 601px)": {
-      maxWidth: "560px",
-      maxHeight: "70dvh",
-      margin: "auto",
-      borderRadius: vars.radii.md,
-      border: `1px solid ${vars.color.modalBorder}`,
-    },
-  },
-});
-
 export const pickerTitle = style({
   margin: 0,
   padding: `${vars.space["3"]} ${vars.space["3"]} 0`,

@@ -11,7 +11,12 @@ const SRC = path.resolve(__dirname, "../..");
 const BESPOKE = /role=(?:"|\{[^}]*)dialog|aria-modal|@radix-ui\/react-(?:alert-)?dialog|from "vaul"/;
 const PRIMITIVES = new Set(["components/ui/ModalFrame.tsx", "components/ui/Modal.tsx"]);
 
-const ALLOWED: Record<string, string> = {};
+const ALLOWED: Record<string, string> = {
+  "components/command-bar/CommandBar.tsx":
+    "top-aligned palette that owns every key in a capture-phase listener (Escape means back one level, not dismiss); no top placement variant fits",
+  "components/sessions/Omnibar.tsx":
+    "top-aligned omnibar whose Escape is staged (dropdown, compose, creation mode, then close) and whose backdrop ignores clicks in compose mode",
+};
 
 const LEGACY = new Set<string>([
   "app/account/ModalDialog.tsx",
@@ -29,12 +34,8 @@ const LEGACY = new Set<string>([
   "components/backlog/JulesDispatchDialog.tsx",
   "components/backlog/ReviewChangesModal.tsx",
   "components/backlog/VaguenessPromptModal.tsx",
-  "components/command-bar/CommandBar.tsx",
   "components/history/HistoryMessagesModal.tsx",
   "components/onboarding/OnboardingModal.tsx",
-  "components/pane/MobilePaneTabStrip.tsx",
-  "components/pane/PaneTilingContainer.tsx",
-  "components/pane/SessionPickerDialog.tsx",
   "components/rules/TemplateLibrary.tsx",
   "components/sessions/BoardCompleteConfirmDialog.tsx",
   "components/sessions/BrowserTab.tsx",
@@ -46,7 +47,6 @@ const LEGACY = new Set<string>([
   "components/sessions/ImportPreviewDialog.tsx",
   "components/sessions/MinimalInputDiagnostics.tsx",
   "components/sessions/NewShellDialog.tsx",
-  "components/sessions/Omnibar.tsx",
   "components/sessions/PathConfirmDialog.tsx",
   "components/sessions/queue/QueueFilterSheet.tsx",
   "components/sessions/ReviewQueuePanel.tsx",
@@ -67,8 +67,6 @@ const LEGACY = new Set<string>([
   "components/unfinished/CommitPushModal.tsx",
   "components/unfinished/prs/PRActionBar.tsx",
   "components/unfinished/WorktreeDiffModal.tsx",
-  "components/window/WindowOverview.tsx",
-  "components/window/WorkspaceSessionSwitcher.tsx",
   "components/workflows/WorkflowRunDialog.tsx",
   "lib/hooks/useFocusTrap.ts",
 ]);

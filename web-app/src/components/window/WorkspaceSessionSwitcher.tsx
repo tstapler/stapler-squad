@@ -4,11 +4,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Session } from "@/gen/session/v1/types_pb";
 import type { LeafPane, PaneId } from "@/lib/pane/paneTypes";
 import { titleFirstLine } from "@/lib/pane/paneUtils";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
-import { useTrayDismissal } from "@/lib/hooks/useTrayDismissal";
+import { ModalFrame } from "@/components/ui/ModalFrame";
+import { usePanelHistory } from "@/lib/hooks/usePanelHistory";
 import { visuallyHidden } from "@/styles/a11y.css";
 import {
-  sheetBackdrop, sheet, sheetHeader, sheetSearch, sheetClose, sheetList, sheetItem, sheetRow, sheetRowTitle, sheetRowMeta, sheetEmpty,
+  sheetHeader, sheetSearch, sheetClose, sheetList, sheetItem, sheetRow, sheetRowTitle, sheetRowMeta, sheetEmpty,
 } from "@/styles/pane/mobilePaneTabStrip.css";
 
 interface WorkspaceSessionSwitcherProps {
@@ -44,8 +44,7 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const baseId = useId();
-  const sheetRef = useRef<HTMLDivElement>(null);
-  const invokerRef = useRef<HTMLElement | null>(typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null));
+  const searchRef = useRef<HTMLInputElement>(null);
   const entries = useMemo(() => toEntries(leaves, sessions), [leaves, sessions]);
   const q = query.trim().toLowerCase();
   const visible = q ? entries.filter((e) => `${e.title} ${e.meta}`.toLowerCase().includes(q)) : entries;
@@ -72,15 +71,14 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
     }
   };
 
-  useTrayDismissal({ isOpen: true, isSheet: true, modal: false, trayRef: sheetRef, close: onClose });
-  useFocusTrap(sheetRef, true, invokerRef);
+  // Hardware Back closes the switcher (it owns one history entry while open).
+  usePanelHistory({ active: true, onBack: onClose });
 
   return (
-    // analytics-exempt
-    <div className={sheetBackdrop} data-testid="workspace-session-switcher" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={sheetRef} className={sheet} role="dialog" aria-modal="true" aria-label="Workspace sessions">
+    <ModalFrame onClose={onClose} variant="sheet" label="Workspace sessions" focus={{ initial: searchRef }} testIds={{ panel: "workspace-session-switcher", overlay: "workspace-session-switcher-backdrop" }}>
         <div className={sheetHeader}>
           <input
+            ref={searchRef}
             type="search"
             role="combobox"
             aria-expanded={visible.length > 0}
@@ -88,7 +86,6 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
             className={sheetSearch}
             placeholder="Search sessions in this workspace"
             aria-label="Search sessions in this workspace"
-            autoFocus
             value={query}
             aria-controls={`${baseId}-list`}
             aria-activedescendant={visible.length > 0 ? optionId(active) : undefined}
@@ -132,7 +129,6 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
             ))}
           </ul>
         )}
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

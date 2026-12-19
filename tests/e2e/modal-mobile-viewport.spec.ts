@@ -107,6 +107,26 @@ const PATTERNS: Pattern[] = [
     panel: (page) => page.getByTestId("queue-filter-sheet"),
     actions: (page) => [page.getByRole("button", { name: "Done" })],
   },
+  {
+    name: "workspace overview (dialog with a scrolling grid body)",
+    open: async (page) => {
+      await page.goto(baseUrl(), { waitUntil: "domcontentloaded" });
+      await page.getByTestId("window-overview-button").click();
+      await expect(page.getByTestId("window-overview")).toBeVisible();
+    },
+    panel: (page) => page.getByTestId("window-overview"),
+    actions: (page) => [page.getByTestId("window-overview").getByRole("button").first()],
+  },
+  {
+    name: "workspace sessions (bottom sheet with a search input)",
+    open: async (page) => {
+      await page.goto(baseUrl(), { waitUntil: "domcontentloaded" });
+      await page.getByTestId("workspace-sessions-button").click();
+      await expect(page.getByTestId("workspace-session-switcher")).toBeVisible();
+    },
+    panel: (page) => page.getByTestId("workspace-session-switcher"),
+    actions: (page) => [page.getByRole("combobox", { name: "Search sessions in this workspace" }), page.getByRole("button", { name: "Close workspace sessions" })],
+  },
 ];
 
 for (const size of SIZES) {
@@ -121,6 +141,8 @@ for (const size of SIZES) {
           await pattern.open(page);
           const panel = pattern.panel(page);
           await expect(panel).toBeVisible();
+          // ModalFrame panels slide/pop in; measure the settled box, not a frame of the entrance animation.
+          await panel.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
           await inside(panel, 0, size.height);
           await page.screenshot({ path: test.info().outputPath(`${scheme}-closed.png`) });
 
