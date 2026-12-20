@@ -40,7 +40,6 @@ export function readKeyboardGeometry(win: Window = window): Record<string, strin
     safeBottomVar: cs.getPropertyValue("--safe-area-bottom").trim(),
     dialog: box(dialog),
     vkRect: vk ? `${r(vk.boundingRect.top)}..${r(vk.boundingRect.bottom)} overlays=${vk.overlaysContent}` : "none",
-    scrollY: r(win.scrollY),
   };
 }
 
