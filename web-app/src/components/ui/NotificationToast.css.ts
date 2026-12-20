@@ -403,19 +403,6 @@ export const deckPlacement = styleVariants({
       overflowY: "auto",
     },
   ],
-  // Inside the detail tray's reserved strip: in flow, so it can never meet the soft keys, terminal or tray buttons.
-  mobileInTray: [
-    {
-      display: "flex",
-      flexDirection: "column",
-      gap: "8px",
-      boxSizing: "border-box",
-      width: "100%",
-      marginBottom: "8px",
-      maxHeight: "calc(var(--viewport-height, 100dvh) * 0.2)",
-      overflowY: "auto",
-    },
-  ],
   mobileBottom: [
     deckBase,
     {
