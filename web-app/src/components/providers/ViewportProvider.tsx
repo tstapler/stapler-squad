@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { mobileDebug } from '@/lib/terminal/mobileDebug';
 import { describeDevice } from '@/lib/telemetry/clientLogShipper';
+import { installKeyboardDebug, kbdebugRequested } from '@/lib/viewport/keyboardDebug';
 
 interface ViewportContextValue {
   isMobile: boolean;    // < 600px
@@ -108,6 +109,8 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       delete document.documentElement.dataset.vkb;
     };
   }, []);
+
+  useEffect(() => (kbdebugRequested(window.location.search) ? installKeyboardDebug() : undefined), []);
 
   useEffect(() => {
     // Detects a real mouse/trackpad attached to an otherwise-touch device

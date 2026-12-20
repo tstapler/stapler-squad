@@ -58,3 +58,7 @@ Fix: `ViewportProvider` zeroes `--safe-area-bottom` while `data-vkb` is set, and
 
 - `cd tests/e2e && npx playwright test mobile-keyboard-layout.spec.ts modal-mobile-viewport.spec.ts` (CI path, no emulator).
 - Owner device checklist: `project_plans/review-queue-revamp/design/device-checklist.md`, rows K1 and K2.
+
+## On-device diagnostic: `?kbdebug=1`
+
+When the layout is wrong on a real phone and the emulator disagrees, open any page with `?kbdebug=1` (for example `https://<host>/review-queue?kbdebug=1`), focus the terminal so the keyboard opens, and screenshot the phone. The page draws a red line at the visual viewport's bottom (what Chrome says is visible), a lime line at `innerHeight`, a cyan line where our overlay frame ends (`--vv-top + --vv-height`), and a panel with `innerHeight`, `outerHeight`, `screen`, `visualViewport.height/offsetTop/pageTop/scale`, `devicePixelRatio`, `--keyboard-height`, `--vv-*`, `--safe-area-bottom`, the dialog's top..bottom and `navigator.virtualKeyboard.boundingRect`. Each change also ships one `[kbdebug]` line to `~/.stapler-squad/**/logs/staplersquad.log` (at most 20 per page load). If the black band sits below the red line, Chrome's reported visual viewport is shorter than the real visible area and no CSS keyed to it can fill the band.
