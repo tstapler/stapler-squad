@@ -68,7 +68,7 @@ async function openDetailWithToasts(page: Page, request: Parameters<typeof sendN
 
 /** Waits until the deck and tray boxes stop moving (the chip slides in and the tray resizes around it). */
 async function layoutSettled(page: Page, deck: ToastDeck): Promise<void> {
-  const snapshot = async () => JSON.stringify([await deck.deck.boundingBox(), await page.getByTestId("queue-action-tray").boundingBox()]);
+  const snapshot = async () => JSON.stringify(await Promise.all(["queue-action-tray", "mobile-key-row", "terminal-drop-zone"].map((id) => page.getByTestId(id).first().boundingBox()).concat(deck.deck.boundingBox())));
   let last = "";
   await expect.poll(async () => { const now = await snapshot(); const same = now === last; last = now; return same; }, { intervals: [250], timeout: 10_000 }).toBe(true);
 }
@@ -125,7 +125,7 @@ for (const scheme of ["light", "dark"] as const) {
                 await expect(page.locator("html")).toHaveAttribute("data-vkb", "1");
               }
               // In the detail the deck is the one-line entry in both keyboard states, never cards.
-              await expect(deck.deck.getByText(/^Open tray - \d+ (needs|need) you$/)).toBeVisible();
+              await expect(deck.deck.getByText("Open tray - 3 need you")).toBeVisible();
               await expect(deck.deck).toBeVisible();
 
               await expectDeckClear(page, deck, testInfo, sessionId === "s-stuck" && size.name === "390x844");

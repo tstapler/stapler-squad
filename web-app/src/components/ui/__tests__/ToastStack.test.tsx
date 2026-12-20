@@ -392,7 +392,7 @@ describe("Move all to tray (Story 3.4)", () => {
 describe("Mobile and keyboard positioning (Story 3.7)", () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => {
-    act(() => setStackTopOffset(null));
+    act(() => { setStackTopOffset(null); setQueueTraySlot(null); document.documentElement.style.removeProperty("--queue-tray-height"); });
     jest.useRealTimers();
   });
 
@@ -429,6 +429,8 @@ describe("Mobile and keyboard positioning (Story 3.7)", () => {
     const deck = screen.getByTestId("toast-stack");
     expect(deck).toHaveAttribute("data-placement", "mobileInTray");
     expect(slot).toContainElement(deck);
+    expect(screen.queryAllByTestId("toast")).toHaveLength(0);
+    expect(within(deck).getByText(/^Open tray - /)).toBeInTheDocument();
     act(() => { setQueueTraySlot(null); notifyQueueTrayHeightChanged(); });
     expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileAboveTray");
     expect(slot).not.toContainElement(screen.getByTestId("toast-stack"));
