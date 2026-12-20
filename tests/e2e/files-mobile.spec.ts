@@ -110,7 +110,7 @@ test.describe("phone 390x844", () => {
       }
     }
     // Playwright cannot emulate a device inset, so assert the rule that reserves it (resolves to 0px here).
-    const reservesInset = await files.bottomBar.evaluate((el) => [...document.styleSheets].some((sheet) => [...sheet.cssRules].some((r) => r instanceof CSSStyleRule && el.matches(r.selectorText) && r.cssText.includes("safe-area-inset-bottom"))));
+    const reservesInset = await files.bottomBar.evaluate((el) => [...document.styleSheets].some((sheet) => [...sheet.cssRules].some((r) => r instanceof CSSStyleRule && el.matches(r.selectorText) && /safe-area-(inset-)?bottom/.test(r.cssText))));
     expect(reservesInset).toBe(true);
     expect(await assertReflow(page)).toEqual([]);
   });

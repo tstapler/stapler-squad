@@ -7,6 +7,7 @@ import { NotificationProvider, useNotifications } from "@/lib/contexts/Notificat
 import { DeckViewportContext } from "@/lib/contexts/deckViewportContext";
 import { markSessionViewed } from "@/lib/utils/viewedSessions";
 import { notifyQueueTrayHeightChanged, setStackTopOffset } from "@/lib/utils/toastDock";
+import { useQueueTraySlot } from "@/lib/utils/queueTraySlot";
 import { registerTerminalCursorSource } from "@/lib/terminal/cursorRect";
 import { GESTURE_IGNORE_SELECTOR } from "@/lib/hooks/useTerminalGestures";
 import { useSessionNotifications } from "@/lib/hooks/useSessionNotifications";
@@ -392,7 +393,7 @@ describe("Move all to tray (Story 3.4)", () => {
 describe("Mobile and keyboard positioning (Story 3.7)", () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => {
-    act(() => setStackTopOffset(null));
+    act(() => { setStackTopOffset(null); document.documentElement.style.removeProperty("--queue-tray-height"); });
     jest.useRealTimers();
   });
 
@@ -417,6 +418,27 @@ describe("Mobile and keyboard positioning (Story 3.7)", () => {
     expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileAboveTray");
     act(() => { document.documentElement.style.removeProperty("--queue-tray-height"); notifyQueueTrayHeightChanged(); });
     expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileTop");
+  });
+
+  it("renders inside the detail tray's slot when one is mounted, and leaves it when the slot goes", () => {
+    setPhone();
+    mount();
+    addMany(3);
+    function Slot() {
+      const node = useQueueTraySlot();
+      return <div data-testid="queue-tray-toast-slot">{node}</div>;
+    }
+    const host = render(<Slot />);
+    act(() => { document.documentElement.style.setProperty("--queue-tray-height", "82px"); notifyQueueTrayHeightChanged(); });
+    const deck = screen.getByTestId("toast-stack");
+    expect(deck).toHaveAttribute("data-placement", "mobileInTray");
+    expect(screen.getByTestId("queue-tray-toast-slot")).toContainElement(deck);
+    expect(screen.queryAllByTestId("toast")).toHaveLength(0);
+    expect(within(deck).getByText(/^Open tray - /)).toBeInTheDocument();
+    host.unmount();
+    act(() => { notifyQueueTrayHeightChanged(); });
+    expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileAboveTray");
+    act(() => { document.documentElement.style.removeProperty("--queue-tray-height"); notifyQueueTrayHeightChanged(); });
   });
 
   it("shows one strip 'Open tray - 1 needs you' with the keyboard open, no card and no Move all", () => {

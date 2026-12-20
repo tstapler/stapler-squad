@@ -73,6 +73,9 @@ export class ReviewQueuePage {
     await this.page.route("**/api/session.v1.SessionService/GetReviewQueue", (route) => route.fulfill({ json: reviewQueueResponse(items) }));
     // The panel falls back to the GetReviewQueue poll when the push stream is unavailable.
     await this.page.route("**/api/session.v1.SessionService/WatchReviewQueue", (route) => route.abort());
+    // page.route never sees a WebSocket upgrade: without this the real server's snapshot (sessions left by earlier
+    // specs on the shared worker server) leaks into the mocked queue.
+    await this.page.routeWebSocket("**/api/session.v1.SessionService/WatchReviewQueue", (ws) => ws.close({ code: 1000 }));
   }
 
   /** Answers ListAllPendingGuidanceRequests with `request_owner_action` questions, each tied to a backlog item. */
