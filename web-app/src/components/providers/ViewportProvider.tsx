@@ -2,7 +2,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { mobileDebug } from '@/lib/terminal/mobileDebug';
 import { describeDevice } from '@/lib/telemetry/clientLogShipper';
-import { installKeyboardDebug, kbdebugRequested } from '@/lib/viewport/keyboardDebug';
 
 interface ViewportContextValue {
   isMobile: boolean;    // < 600px
@@ -110,7 +109,19 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     };
   }, []);
 
-  useEffect(() => (kbdebugRequested(window.location.search) ? installKeyboardDebug() : undefined), []);
+  useEffect(() => {
+    // Loaded on demand so the diagnostic costs the initial bundle nothing (the bundle-growth gate is 1 KB).
+    if (new URLSearchParams(window.location.search).get('kbdebug') !== '1') return;
+    let uninstall: (() => void) | undefined;
+    let cancelled = false;
+    void import('@/lib/viewport/keyboardDebug').then(m => {
+      if (!cancelled) uninstall = m.installKeyboardDebug();
+    });
+    return () => {
+      cancelled = true;
+      uninstall?.();
+    };
+  }, []);
 
   useEffect(() => {
     // Detects a real mouse/trackpad attached to an otherwise-touch device
