@@ -68,7 +68,7 @@ async function openDetailWithToasts(page: Page, request: Parameters<typeof sendN
 
 /** Waits until the deck and tray boxes stop moving (the chip slides in and the tray resizes around it). */
 async function layoutSettled(page: Page, deck: ToastDeck): Promise<void> {
-  const snapshot = async () => JSON.stringify(await Promise.all(["queue-action-tray", "mobile-key-row", "terminal-drop-zone"].map((id) => page.getByTestId(id).first().boundingBox()).concat(deck.deck.boundingBox())));
+  const snapshot = () => page.evaluate(() => JSON.stringify(["queue-action-tray", "mobile-key-row", "terminal-drop-zone", "toast-stack"].map((id) => document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect().toJSON() ?? null)));
   let last = "";
   await expect.poll(async () => { const now = await snapshot(); const same = now === last; last = now; return same; }, { intervals: [250], timeout: 10_000 }).toBe(true);
 }
