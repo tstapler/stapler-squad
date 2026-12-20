@@ -21,7 +21,7 @@ export function readKeyboardGeometry(win: Window = window): Record<string, strin
     const b = el.getBoundingClientRect();
     return `${r(b.top)}..${r(b.bottom)}`;
   };
-  const dialog = win.document.querySelector('[role="dialog"]');
+  const dialog = win.document.querySelector('[role=dialog]');
   const vk = (win.navigator as Navigator & { virtualKeyboard?: { boundingRect: DOMRect; overlaysContent: boolean } }).virtualKeyboard;
   return {
     inner: `${win.innerWidth}x${win.innerHeight}`,
