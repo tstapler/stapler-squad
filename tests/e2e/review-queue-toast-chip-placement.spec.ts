@@ -31,19 +31,24 @@ const SIZES = [
 
 /**
  * Boxes of the elements a user can actually see: the topmost element at the box centre is the element itself, one of
- * its descendants, or the deck (a deck painted over the element is exactly the bug, so it must still count).
+ * its descendants, or the deck (a deck painted over the element is exactly the bug, so it must still count). An
+ * element whose top is at or below the tray's top is under the tray (the cramped 320x568 and 844x390 cockpit tucks the
+ * soft keys there with or without a toast), so it is not visible and the deck cannot be hiding it; tray buttons pass
+ * `aboveTrayOnly = false` because they sit in the tray by design.
  */
-async function paintedBoxes(locator: Locator, deck: Locator): Promise<Box[]> {
+async function paintedBoxes(locator: Locator, deck: Locator, page: Page, aboveTrayOnly = true): Promise<Box[]> {
   const deckHandle = await deck.elementHandle();
+  const trayTop = (await page.getByTestId("queue-action-tray").boundingBox())?.y ?? Infinity;
+  const limit = aboveTrayOnly ? trayTop - 1 : Infinity;
   const boxes: Box[] = [];
   for (const el of await locator.all()) {
     const box = await el.boundingBox();
     if (!box || box.width <= 0 || box.height <= 0) continue;
-    const painted = await el.evaluate((node, deckNode) => {
+    const painted = await el.evaluate((node, [deckNode, top]) => {
       const r = node.getBoundingClientRect();
       const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-      return !!hit && (node.contains(hit) || !!deckNode?.contains(hit));
-    }, deckHandle);
+      return !!hit && (node.contains(hit) || (r.y < (top as number) && !!(deckNode as Element | null)?.contains(hit)));
+    }, [deckHandle, limit] as const);
     if (painted) boxes.push(box);
   }
   return boxes;
@@ -78,11 +83,11 @@ async function expectDeckClear(page: Page, deck: ToastDeck, testInfo: TestInfo, 
   await page.screenshot({ path: testInfo.outputPath("deck.png") });
   const deckBox = (await deck.deck.boundingBox())!;
   expect(deckBox.height).toBeGreaterThan(0);
-  const keyRow = await paintedBoxes(page.getByTestId("mobile-key-row"), deck.deck);
-  const keys = await paintedBoxes(page.getByTestId("mobile-key"), deck.deck);
-  const terminal = await paintedBoxes(page.getByTestId("terminal-drop-zone"), deck.deck);
+  const keyRow = await paintedBoxes(page.getByTestId("mobile-key-row"), deck.deck, page);
+  const keys = await paintedBoxes(page.getByTestId("mobile-key"), deck.deck, page);
+  const terminal = await paintedBoxes(page.getByTestId("terminal-drop-zone"), deck.deck, page);
   // The tray's own buttons: everything in it that is not part of the deck rendered inside it.
-  const trayControls = await paintedBoxes(page.getByTestId("queue-action-tray").locator("button:not([data-testid='toast-stack'] button)"), deck.deck);
+  const trayControls = await paintedBoxes(page.getByTestId("queue-action-tray").locator("button:not([data-testid='toast-stack'] button)"), deck.deck, page, false);
   // At 320x568 and 844x390 the cockpit already crushes the terminal to 0px and tucks the soft keys under the tray
   // (true without any toast), so there only a covered-by-deck element counts; 390x844 must show both.
   if (requireTerminalAndKeys) {
