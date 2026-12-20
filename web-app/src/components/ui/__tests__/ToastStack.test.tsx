@@ -6,7 +6,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { NotificationProvider, useNotifications } from "@/lib/contexts/NotificationContext";
 import { DeckViewportContext } from "@/lib/contexts/deckViewportContext";
 import { markSessionViewed } from "@/lib/utils/viewedSessions";
-import { notifyQueueTrayHeightChanged, setStackTopOffset } from "@/lib/utils/toastDock";
+import { notifyQueueTrayHeightChanged, setQueueTraySlot, setStackTopOffset } from "@/lib/utils/toastDock";
 import { registerTerminalCursorSource } from "@/lib/terminal/cursorRect";
 import { GESTURE_IGNORE_SELECTOR } from "@/lib/hooks/useTerminalGestures";
 import { useSessionNotifications } from "@/lib/hooks/useSessionNotifications";
@@ -417,6 +417,23 @@ describe("Mobile and keyboard positioning (Story 3.7)", () => {
     expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileAboveTray");
     act(() => { document.documentElement.style.removeProperty("--queue-tray-height"); notifyQueueTrayHeightChanged(); });
     expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileTop");
+  });
+
+  it("renders inside the detail tray's slot when one is registered, and leaves it when the slot goes", () => {
+    setPhone();
+    mount();
+    addMany(3);
+    const slot = document.createElement("div");
+    document.body.appendChild(slot);
+    act(() => { document.documentElement.style.setProperty("--queue-tray-height", "82px"); setQueueTraySlot(slot); });
+    const deck = screen.getByTestId("toast-stack");
+    expect(deck).toHaveAttribute("data-placement", "mobileInTray");
+    expect(slot).toContainElement(deck);
+    act(() => { setQueueTraySlot(null); notifyQueueTrayHeightChanged(); });
+    expect(screen.getByTestId("toast-stack")).toHaveAttribute("data-placement", "mobileAboveTray");
+    expect(slot).not.toContainElement(screen.getByTestId("toast-stack"));
+    act(() => { document.documentElement.style.removeProperty("--queue-tray-height"); notifyQueueTrayHeightChanged(); });
+    slot.remove();
   });
 
   it("shows one strip 'Open tray - 1 needs you' with the keyboard open, no card and no Move all", () => {

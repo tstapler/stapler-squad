@@ -1,6 +1,7 @@
 // +feature: notification-toast-stack
 "use client";
 
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { NotificationToast } from "@/components/ui/NotificationToast";
 import {
@@ -21,7 +22,14 @@ import { useAnnounce } from "@/lib/hooks/useAnnounce";
 import { useAuditLog } from "@/lib/hooks/useAuditLog";
 import type { ToastTimerRegistry } from "@/lib/hooks/useToastTimers";
 import { MOVE_UNDO_TIMER_ID } from "@/lib/contexts/toastTray";
-import { getQueueTrayHeight, getStackTopOffset, subscribeQueueTrayHeight, subscribeStackTopOffset } from "@/lib/utils/toastDock";
+import {
+  getQueueTraySlot,
+  getQueueTrayHeight,
+  getStackTopOffset,
+  subscribeQueueTraySlot,
+  subscribeQueueTrayHeight,
+  subscribeStackTopOffset,
+} from "@/lib/utils/toastDock";
 import { readTerminalCursor } from "@/lib/terminal/cursorRect";
 import { bottomRightFootprint, deckAnchor, type DeckAnchor } from "@/components/ui/toastDeckAnchor";
 import { BELL_SETTINGS_EVENT, readFloatingBell, readPinnedCollapseMs } from "@/lib/utils/deckSettings";
@@ -268,9 +276,12 @@ function Deck({ toasts, timers, onRemove, onOpenTray }: DeckProps) {
   const { isOffline } = useNotificationConnectivity();
   const { movedToTray, isPanelOpen } = useNotificationState();
   const { moveAllToTray, undoMoveToTray } = useNotificationCommands();
-  const cap = toastCapFor(viewport);
-  const { visible, overflow, pinnedCount } = partitionToasts(toasts, cap);
   const onPhone = !viewport.isInnerScreen;
+  const traySlot = useSyncExternalStore(subscribeQueueTraySlot, getQueueTraySlot, () => null);
+  // In the detail tray's strip the deck is always the one-line entry: cards there would squeeze the terminal.
+  const inTray = onPhone && traySlot !== null;
+  const cap = inTray ? 0 : toastCapFor(viewport);
+  const { visible, overflow, pinnedCount } = partitionToasts(toasts, cap);
   const topOffset = useSyncExternalStore(subscribeStackTopOffset, getStackTopOffset, () => null);
   const trayHeight = useSyncExternalStore(subscribeQueueTrayHeight, getQueueTrayHeight, () => 0);
   const deckRef = useRef<HTMLDivElement>(null);
@@ -288,10 +299,12 @@ function Deck({ toasts, timers, onRemove, onOpenTray }: DeckProps) {
   const keepsEntry = onPhone && phoneEntryShown && !floatingHandleIsEntry;
   if (!hasContent && !keepsEntry) return null;
 
-  // Phone: above the queue action tray when one is mounted (never over Approve/Deny or Prev/Next); else the top
-  // dock under the session tab row when one is published, else above the bottom nav.
+  // Phone: inside the detail's action tray strip when it has one (above the tray controls, below the soft keys),
+  // else above the list tray (never over Approve/Deny or Prev/Next); else the top dock under the session tab row
+  // when one is published, else above the bottom nav.
   let placement: keyof typeof deckPlacement;
   if (!onPhone) placement = desktopAnchor === "top-right" ? "desktopTopRight" : "desktop";
+  else if (inTray) placement = "mobileInTray";
   else if (trayHeight > 0) placement = "mobileAboveTray";
   else placement = topOffset !== null ? "mobileTop" : "mobileBottom";
   // With the keyboard open the cap is 0: one 40px strip with a verb, "Open tray - M need you".
@@ -320,7 +333,7 @@ function Deck({ toasts, timers, onRemove, onOpenTray }: DeckProps) {
 
   const entryContent = liveContent === "none" && keepsEntry ? "bell" : liveContent;
 
-  return (
+  const deck = (
     <div
       ref={deckRef}
       className={`${deckPlacement[placement]} ${isPanelOpen ? (onPhone ? deckBehindTray : deckBesideTray) : ""}`}
@@ -364,6 +377,7 @@ function Deck({ toasts, timers, onRemove, onOpenTray }: DeckProps) {
       )}
     </div>
   );
+  return inTray && traySlot ? createPortal(deck, traySlot) : deck;
 }
 
 /**

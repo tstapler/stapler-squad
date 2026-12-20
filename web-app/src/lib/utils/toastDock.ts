@@ -72,3 +72,26 @@ export function subscribeQueueTrayHeight(listener: () => void): () => void {
   trayListeners.add(listener);
   return () => trayListeners.delete(listener);
 }
+
+/**
+ * The strip the detail's action tray reserves for the phone deck. Rendering the deck inside it (a portal) makes
+ * "never over the terminal, soft keys or tray controls" structural: the tray's own flow places it, so no offset
+ * has to guess where the soft-key row or the buttons are.
+ */
+let traySlot: HTMLElement | null = null;
+const traySlotListeners = new Set<() => void>();
+
+export function setQueueTraySlot(el: HTMLElement | null): void {
+  if (el === traySlot) return;
+  traySlot = el;
+  traySlotListeners.forEach((l) => l());
+}
+
+export function getQueueTraySlot(): HTMLElement | null {
+  return traySlot;
+}
+
+export function subscribeQueueTraySlot(listener: () => void): () => void {
+  traySlotListeners.add(listener);
+  return () => traySlotListeners.delete(listener);
+}
