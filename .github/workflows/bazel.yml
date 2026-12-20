@@ -529,8 +529,9 @@ jobs:
           bazel query "kind(go_test, //...) except attr(tags, manual, //...)" > race-targets.txt
           echo "racing $(grep -c "^//" race-targets.txt) Go test target(s)"
           rc=0
+          # Race doubles the default per-size timeouts (backlogsvc_test hit its 300s moderate cap under -race, 2026-12-19).
           bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets \
-            --target_pattern_file=race-targets.txt || rc=$?
+            --test_timeout=120,600,1800,3600 --target_pattern_file=race-targets.txt || rc=$?
           exit "$rc"
           ' || rc=$?
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: full race suite exceeded 95m"; fi
