@@ -23,6 +23,24 @@ genrule(
     cmd = "cp $< $@",
 )
 
+# Test-only files: jest reads them, the production bundle never does. Keeping them out of dist_srcs means a test
+# edit re-runs jest only, instead of the bun build, the embedded server/web assets and the woven binary.
+_TEST_SRCS = [
+    "src/**/__tests__/**",
+    "src/**/__mocks__/**",
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/**/*.test.js",
+    "src/**/*.test.mjs",
+    "build/**/__tests__/**",
+    "build/**/*.test.ts",
+]
+
+filegroup(
+    name = "test_srcs",
+    srcs = glob(_TEST_SRCS, allow_empty = True, exclude = ["src/gen/**"]),
+)
+
 filegroup(
     name = "dist_srcs",
     srcs = [
@@ -31,6 +49,8 @@ filegroup(
         "index.html",
         "package.json",
         "scripts/verify-eval-patch.mjs",
+        # Imported by the spike-lazydoc page, so it is production source despite the directory.
+        "src/lib/__tests__/virtualFile.ts",
     ] + glob(
         [
             "tsconfig*.json",
@@ -42,7 +62,7 @@ filegroup(
         exclude = [
             "build/__tests__/**",
             "src/gen/**",  # supplied by //proto/session/v1:session_ts
-        ],
+        ] + _TEST_SRCS,
     ),
 )
 
@@ -78,6 +98,7 @@ filegroup(
         "jest.config.js",
         "jest.setup.js",
         ":dist_srcs",
+        ":test_srcs",
     ] + glob([
         "eslint-plugin-analytics/**",
         "eslint-plugin-rpc-lifecycle/**",
