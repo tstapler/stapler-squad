@@ -161,14 +161,21 @@ export async function axeLightAndDark(page: Page, scope: string, reopen: () => P
   return out;
 }
 
-/** Asserts a visible control's box is at least 44x44 CSS px (WCAG 2.5.5 / the repo's touch-target rule). */
+/**
+ * Asserts a visible control's box is at least 44x44 CSS px (WCAG 2.5.5 / the repo's touch-target rule). Waits for each
+ * control to be visible, then reads its name and size in one evaluate, so a re-render between two reads cannot report a
+ * control that is on screen as "not visible". One that never shows is still reported.
+ */
 export async function touchTargetProblems(...targets: import("@playwright/test").Locator[]): Promise<string[]> {
   const problems: string[] = [];
   for (const target of targets) {
-    const box = await target.boundingBox();
-    const name = await target.evaluate((el) => el.getAttribute("aria-label") ?? el.textContent?.trim() ?? el.tagName);
-    if (!box) problems.push(`${name}: not visible`);
-    else if (box.width < 43.5 || box.height < 43.5) problems.push(`${name}: ${Math.round(box.width)}x${Math.round(box.height)} is under 44px`);
+    const visible = await target.waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false);
+    const { name, width, height } = await target.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return { name: el.getAttribute("aria-label") ?? el.textContent?.trim() ?? el.tagName, width: box.width, height: box.height };
+    });
+    if (!visible) problems.push(`${name}: not visible`);
+    else if (width < 43.5 || height < 43.5) problems.push(`${name}: ${Math.round(width)}x${Math.round(height)} is under 44px`);
   }
   return problems;
 }
