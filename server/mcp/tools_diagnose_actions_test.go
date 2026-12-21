@@ -323,3 +323,22 @@ func TestSubmitDiagnosisResult_should_RejectLongSummaryAndMissingFiledItem(t *te
 		})
 	}
 }
+
+func TestSuggestWorkflowAction_should_KeepBoth_When_SameTextProposesDifferentTargets(t *testing.T) {
+	t.Parallel()
+	storage := mcptest.NewTestBacklogStorage(t)
+	itemID, sessUUID := setupDiagnoseSession(t, storage)
+	dh := &diagnoseHandlers{storage: storage}
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
+
+	for _, target := range []string{"done", "archived"} {
+		res, err := dh.suggestWorkflowAction(ctx, mcptest.MakeToolReq(map[string]interface{}{
+			"item_id": itemID, "recommendation": "Close it out", "action_type": "transition_status", "target_status": target,
+		}))
+		require.NoError(t, err)
+		require.False(t, res.IsError, target)
+	}
+	item, err := storage.GetBacklogItem(context.Background(), itemID)
+	require.NoError(t, err)
+	require.Len(t, backlogstore.ParseWorkflowSuggestions(item.WorkflowSuggestions), 2)
+}

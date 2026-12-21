@@ -54,7 +54,7 @@ func (b *Backlog) AppendWorkflowSuggestion(ctx context.Context, itemID string, s
 			if e.Dismissed {
 				continue
 			}
-			if e.Recommendation == sug.Recommendation {
+			if e.Recommendation == sug.Recommendation && e.TargetStatus == sug.TargetStatus {
 				return nil, fmt.Errorf("%w: %q", backlogdto.ErrDuplicateWorkflowSuggestion, sug.Recommendation)
 			}
 			active++

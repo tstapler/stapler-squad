@@ -32,7 +32,7 @@ func registerSuggestWorkflowActionTool(s *mcpserver.MCPServer, dh *diagnoseHandl
 			mcpgo.WithString("item_id", mcpgo.Description("UUID of the backlog item this diagnostic session was dispatched for"), mcpgo.Required()),
 			mcpgo.WithString("recommendation", mcpgo.Description("What the operator should do and why (max 500 chars)"), mcpgo.Required()),
 			mcpgo.WithString("action_type", mcpgo.Description("Kind of action recommended"), mcpgo.Enum(backlogdto.WorkflowSuggestionActionTypes...), mcpgo.Required()),
-			mcpgo.WithString("target_status", mcpgo.Description("Status the operator should move the item to; set it with action_type=transition_status so the UI offers an Apply button"), mcpgo.Enum(backlogdto.WorkflowSuggestionTargetStatuses...)),
+			mcpgo.WithString("target_status", mcpgo.Description("Status the operator should move the item to; set it with action_type=transition_status so the UI offers an Apply button. Must be a transition the workflow engine allows from the item's current status, or Apply will be rejected"), mcpgo.Enum(backlogdto.WorkflowSuggestionTargetStatuses...)),
 		),
 		dh.suggestWorkflowAction,
 	)
