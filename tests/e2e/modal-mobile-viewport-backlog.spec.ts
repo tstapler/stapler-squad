@@ -61,6 +61,9 @@ async function openSeededItem(page: Page, title: string): Promise<void> {
   await new BacklogItemDetailPage(page).openItemByTitle(title);
 }
 
+// "review" items are seeded without a repoPath on purpose. The server's 60s ReconcileStuck tick spawns a review gate for any
+// review item that has a repo; on this fixture the gate is blocked and the item moves to in_progress, which unmounts the
+// controls under test. Without a repo the gate returns early, and neither dialog needs one.
 const PATTERNS: Pattern[] = [
   {
     name: "new backlog item form",
@@ -125,7 +128,7 @@ const PATTERNS: Pattern[] = [
     name: "review changes viewer",
     open: async (page, request) => {
       const title = `e2e modal review ${Date.now()}`;
-      await seedWorkSessionWithWorktreeDirect(request, { title, status: "review", repoPath: `${slotTmp("e2e-modal-review")}-${Date.now()}` });
+      await seedWorkSessionWithWorktreeDirect(request, { title, status: "review" });
       await openSeededItem(page, title);
       await page.getByTestId("backlog-review-view-changes").click();
       await expect(page.getByTestId("review-changes-modal")).toBeVisible();
@@ -137,7 +140,7 @@ const PATTERNS: Pattern[] = [
     name: "skip-gate confirmation (alertdialog)",
     open: async (page, request) => {
       const title = `e2e modal gate ${Date.now()}`;
-      await seedWorkSessionWithWorktreeDirect(request, { title, status: "review", repoPath: `${slotTmp("e2e-modal-gate")}-${Date.now()}` });
+      await seedWorkSessionWithWorktreeDirect(request, { title, status: "review" });
       await openSeededItem(page, title);
       // The link can be clicked before the item detail finishes hydrating, so retry the click until the dialog opens.
       await expect(async () => {
