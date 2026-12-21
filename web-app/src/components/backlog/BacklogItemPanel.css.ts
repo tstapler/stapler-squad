@@ -16,6 +16,7 @@ export const panel = style({
 });
 
 export const toggle = style({
+  position: "relative",
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -262,4 +263,14 @@ export const actionLink = style({
       textDecoration: "underline",
     },
   },
+});
+
+export const pendingDot = style({
+  position: "absolute",
+  top: "4px",
+  right: "4px",
+  width: "8px",
+  height: "8px",
+  borderRadius: "50%",
+  background: vars.color.error,
 });
