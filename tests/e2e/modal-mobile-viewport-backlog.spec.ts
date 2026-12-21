@@ -125,7 +125,7 @@ const PATTERNS: Pattern[] = [
     name: "review changes viewer",
     open: async (page, request) => {
       const title = `e2e modal review ${Date.now()}`;
-      await seedWorkSessionWithWorktreeDirect(request, { title, status: "review", repoPath: slotTmp("e2e-modal-review") });
+      await seedWorkSessionWithWorktreeDirect(request, { title, status: "review", repoPath: `${slotTmp("e2e-modal-review")}-${Date.now()}` });
       await openSeededItem(page, title);
       await page.getByTestId("backlog-review-view-changes").click();
       await expect(page.getByTestId("review-changes-modal")).toBeVisible();
@@ -137,7 +137,7 @@ const PATTERNS: Pattern[] = [
     name: "skip-gate confirmation (alertdialog)",
     open: async (page, request) => {
       const title = `e2e modal gate ${Date.now()}`;
-      await seedWorkSessionWithWorktreeDirect(request, { title, status: "review", repoPath: slotTmp("e2e-modal-gate") });
+      await seedWorkSessionWithWorktreeDirect(request, { title, status: "review", repoPath: `${slotTmp("e2e-modal-gate")}-${Date.now()}` });
       await openSeededItem(page, title);
       // The link can be clicked before the item detail finishes hydrating, so retry the click until the dialog opens.
       await expect(async () => {
