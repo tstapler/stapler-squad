@@ -292,6 +292,23 @@ describe("BacklogItemPanel — diagnose status-change suggestions", () => {
     expect(screen.queryByTestId("backlog-panel-pending-dot")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["an operator_note suggestion", { actionType: "operator_note" }],
+    ["a transition_status suggestion with no target status", { targetStatus: "" }],
+  ])("shows no pending dot for %s", async (_label, override) => {
+    getBacklogItem.mockResolvedValue(makeItem({ workflowSuggestions: [{ ...suggestion, ...override }] }));
+    await renderOpenPanel();
+    expect(screen.queryByTestId("backlog-panel-pending-dot")).not.toBeInTheDocument();
+  });
+
+  it("hides the suggestions section once the item is archived elsewhere", async () => {
+    mockTerminalStreamEvents = [{ event: { case: "itemArchived", value: { itemId: "item-1" } } }];
+    getBacklogItem.mockResolvedValue(makeItem({ workflowSuggestions: [suggestion] }));
+    await renderOpenPanel();
+    await waitFor(() => expect(screen.getByTestId("backlog-panel-terminal-notice")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+  });
+
   it("hides the dot when the diagnose-session-panel flag is off", async () => {
     mockDiagnoseFlag = false;
     getBacklogItem.mockResolvedValue(makeItem({ workflowSuggestions: [suggestion] }));

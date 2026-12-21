@@ -230,12 +230,14 @@ export function BacklogItemPanel({
                 </div>
               )}
 
-              <WorkflowSuggestionsSection
-                item={item}
-                onDismiss={dismissWorkflowSuggestion}
-                onTransitionStatus={transitionStatus}
-                onArchiveItem={archiveBacklogItem}
-              />
+              {!terminalState && (
+                <WorkflowSuggestionsSection
+                  item={item}
+                  onDismiss={dismissWorkflowSuggestion}
+                  onTransitionStatus={transitionStatus}
+                  onArchiveItem={archiveBacklogItem}
+                />
+              )}
 
               <div className={styles.actions}>
                 {terminalState ? (
