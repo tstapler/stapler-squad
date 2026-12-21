@@ -32,6 +32,7 @@ func registerSuggestWorkflowActionTool(s *mcpserver.MCPServer, dh *diagnoseHandl
 			mcpgo.WithString("item_id", mcpgo.Description("UUID of the backlog item this diagnostic session was dispatched for"), mcpgo.Required()),
 			mcpgo.WithString("recommendation", mcpgo.Description("What the operator should do and why (max 500 chars)"), mcpgo.Required()),
 			mcpgo.WithString("action_type", mcpgo.Description("Kind of action recommended"), mcpgo.Enum(backlogdto.WorkflowSuggestionActionTypes...), mcpgo.Required()),
+			mcpgo.WithString("target_status", mcpgo.Description("Status the operator should move the item to; set it with action_type=transition_status so the UI offers an Apply button"), mcpgo.Enum(backlogdto.WorkflowSuggestionTargetStatuses...)),
 		),
 		dh.suggestWorkflowAction,
 	)
@@ -56,11 +57,15 @@ func (dh *diagnoseHandlers) suggestWorkflowAction(ctx context.Context, req mcpgo
 	if !slices.Contains(backlogdto.WorkflowSuggestionActionTypes, actionType) {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("action_type must be one of %v", backlogdto.WorkflowSuggestionActionTypes), ""), nil
 	}
+	targetStatus, _ := args["target_status"].(string)
+	if targetStatus != "" && !slices.Contains(backlogdto.WorkflowSuggestionTargetStatuses, targetStatus) {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("target_status must be one of %v", backlogdto.WorkflowSuggestionTargetStatuses), ""), nil
+	}
 	if _, errRes := resolveDiagnoseItemLink(ctx, dh.storage, callerUUID, itemID); errRes != nil {
 		return errRes, nil
 	}
 	id, appendErr := dh.storage.AppendWorkflowSuggestion(ctx, itemID, backlogdto.WorkflowSuggestionData{
-		ActionType: actionType, Recommendation: recommendation, SessionUUID: callerUUID,
+		ActionType: actionType, Recommendation: recommendation, TargetStatus: targetStatus, SessionUUID: callerUUID,
 	})
 	if errors.Is(appendErr, backlogdto.ErrDuplicateWorkflowSuggestion) || errors.Is(appendErr, backlogdto.ErrTooManyWorkflowSuggestions) {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, appendErr.Error(), ""), nil

@@ -117,7 +117,7 @@ var wantToolDefinitionHashes = map[string]string{
 	"submit_diagnosis_result":        "d851e25d4409d2a4",
 	"submit_review_verdict":          "79fb4c4bb3beddbd",
 	"submit_triage_result":           "c462894164c2a05e",
-	"suggest_workflow_action":        "e3234b4c1cae03c1",
+	"suggest_workflow_action":        "041588bcfed76ba1",
 	"transition_backlog_item_status": "76be7a76a82a9667",
 	"trigger_triage":                 "f015865c9616c6a7",
 	"update_session":                 "5f0e6e56bafdb7c6",
