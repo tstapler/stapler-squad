@@ -38,7 +38,11 @@ _TEST_SRCS = [
 
 filegroup(
     name = "test_srcs",
-    srcs = glob(_TEST_SRCS, allow_empty = True, exclude = ["src/gen/**"]),
+    srcs = glob(
+        _TEST_SRCS,
+        allow_empty = True,
+        exclude = ["src/gen/**"],
+    ),
 )
 
 filegroup(
