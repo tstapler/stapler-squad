@@ -61,6 +61,9 @@ func (dh *diagnoseHandlers) suggestWorkflowAction(ctx context.Context, req mcpgo
 	if targetStatus != "" && !slices.Contains(backlogdto.WorkflowSuggestionTargetStatuses, targetStatus) {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("target_status must be one of %v", backlogdto.WorkflowSuggestionTargetStatuses), ""), nil
 	}
+	if targetStatus != "" && actionType != "transition_status" {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "target_status requires action_type=transition_status", ""), nil
+	}
 	if _, errRes := resolveDiagnoseItemLink(ctx, dh.storage, callerUUID, itemID); errRes != nil {
 		return errRes, nil
 	}

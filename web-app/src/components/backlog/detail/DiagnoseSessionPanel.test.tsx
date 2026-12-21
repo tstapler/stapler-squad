@@ -154,7 +154,7 @@ describe("WorkflowSuggestionsSection apply flow", () => {
   });
   const renderSection = (suggestions: unknown[], props: Record<string, unknown> = {}) => {
     const onDismiss = jest.fn().mockResolvedValue(undefined);
-    const onTransitionStatus = jest.fn().mockResolvedValue(null);
+    const onTransitionStatus = jest.fn().mockResolvedValue(makeItem());
     const onArchiveItem = jest.fn().mockResolvedValue(true);
     render(
       <WorkflowSuggestionsSection
@@ -218,6 +218,32 @@ describe("WorkflowSuggestionsSection apply flow", () => {
     await waitFor(() => expect(onDismiss).toHaveBeenCalledWith("item-001", "s1"));
   });
 
+  it("closes the modal and hides the card even when the post-apply dismiss rejects", async () => {
+    const { onDismiss } = renderSection([actionable()]);
+    onDismiss.mockRejectedValue(new Error("dismiss failed"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark as Done" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.queryByTestId("workflow-suggestion-card")).not.toBeInTheDocument();
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the modal open with an error and does not dismiss when the transition silently returns null", async () => {
+    const { onDismiss, onTransitionStatus } = renderSection([actionable()]);
+    onTransitionStatus.mockResolvedValueOnce(null);
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark as Done" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not apply the status change.");
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  it("hides Apply when the item is already at the target status", () => {
+    renderSection([actionable({ targetStatus: "review" })]);
+    expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+
   it("cancel closes the modal without calling any RPC", () => {
     const { onTransitionStatus, onDismiss } = renderSection([actionable()]);
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
@@ -230,7 +256,7 @@ describe("WorkflowSuggestionsSection apply flow", () => {
   it("is not dismissible with Escape while the RPC is in flight", async () => {
     const { onTransitionStatus } = renderSection([actionable()]);
     let release: () => void = () => {};
-    onTransitionStatus.mockReturnValueOnce(new Promise<void>((r) => (release = r)));
+    onTransitionStatus.mockReturnValueOnce(new Promise((r) => (release = () => r(makeItem()))));
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     fireEvent.click(screen.getByRole("button", { name: "Mark as Done" }));
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });

@@ -20,7 +20,7 @@ export interface WorkflowSuggestionsSectionProps {
   onDismiss: (itemId: string, suggestionId: string) => Promise<void>;
   /** Supplying both apply callbacks turns on the Apply button for transition_status suggestions that name a target. */
   onTransitionStatus?: BacklogServiceApi["transitionStatus"];
-  onArchiveItem?: (itemId: string) => Promise<unknown>;
+  onArchiveItem?: (itemId: string) => Promise<boolean>;
 }
 
 /** True when the suggestion carries a concrete status change the operator can apply. */
@@ -57,14 +57,22 @@ export function WorkflowSuggestionsSection({ item, onDismiss, onTransitionStatus
   };
 
   const handleApply = async (w: WorkflowSuggestion) => {
-    if (w.targetStatus === "archived") await onArchiveItem?.(item.id);
-    else await onTransitionStatus?.(item.id, w.targetStatus, { expectedStatus: item.status, expectedUpdatedAt: item.updatedAtRaw });
+    // Both callbacks resolve falsy on a silent no-op (no client); that must not count as applied.
+    const applied =
+      w.targetStatus === "archived"
+        ? await onArchiveItem?.(item.id)
+        : await onTransitionStatus?.(item.id, w.targetStatus, { expectedStatus: item.status, expectedUpdatedAt: item.updatedAtRaw });
+    if (!applied) throw new Error("Could not apply the status change.");
     track({ name: "backlog_apply_workflow_suggestion", category: "user_action", component: "WorkflowSuggestionsSection", labels: { target_status: w.targetStatus } });
     // The status change already landed; a failed dismissal only leaves a stale card, so it must not reopen the error state.
     try {
       await onDismiss(item.id, w.suggestionId);
     } catch {
-      /* the card is still hidden locally below */
+      try {
+        await onDismiss(item.id, w.suggestionId);
+      } catch {
+        /* the card is still hidden locally below */
+      }
     }
     setDismissedLocally((prev) => new Set(prev).add(w.suggestionId));
     setApplying(null);
@@ -77,7 +85,7 @@ export function WorkflowSuggestionsSection({ item, onDismiss, onTransitionStatus
           <span>{ACTION_LABELS[w.actionType] ?? w.actionType}</span>
           <span className={styles.suggestionText}>{w.recommendation}</span>
           {failedId === w.suggestionId && <span role="alert">Could not dismiss. Try again.</span>}
-          {canApply && isApplicableSuggestion(w) && (
+          {canApply && isApplicableSuggestion(w) && w.targetStatus !== item.status && (
             <button type="button" className={styles.applyButton} onClick={() => openApply(w)}>
               {/* analytics-exempt */}
               Apply

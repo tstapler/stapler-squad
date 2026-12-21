@@ -75,18 +75,52 @@ func TestSuggestWorkflowAction_should_PersistSuggestion_ThenDismiss(t *testing.T
 	require.ErrorIs(t, err, domain.ErrNotFound)
 }
 
-func TestSuggestWorkflowAction_should_PersistTargetStatus_And_RejectUnknown(t *testing.T) {
+func TestSuggestWorkflowAction_should_RejectUnknownTargetStatus(t *testing.T) {
 	t.Parallel()
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := setupDiagnoseSession(t, storage)
 	dh := &diagnoseHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
-	bad, err := dh.suggestWorkflowAction(ctx, mcptest.MakeToolReq(map[string]interface{}{
+	res, err := dh.suggestWorkflowAction(ctx, mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": itemID, "recommendation": "x", "action_type": "transition_status", "target_status": "invalid_slug",
 	}))
 	require.NoError(t, err)
-	assert.False(t, mcptest.ParseResult(t, bad)["success"].(bool))
+	m := mcptest.ParseResult(t, res)
+	require.False(t, m["success"].(bool))
+	assert.Contains(t, m["error"].(map[string]interface{})["message"], "target_status must be one of")
+
+	item, err := storage.GetBacklogItem(context.Background(), itemID)
+	require.NoError(t, err)
+	assert.Empty(t, backlogstore.ParseWorkflowSuggestions(item.WorkflowSuggestions), "the rejected call must not persist")
+}
+
+func TestSuggestWorkflowAction_should_RejectTargetStatus_When_ActionTypeIsNotTransition(t *testing.T) {
+	t.Parallel()
+	storage := mcptest.NewTestBacklogStorage(t)
+	itemID, sessUUID := setupDiagnoseSession(t, storage)
+	dh := &diagnoseHandlers{storage: storage}
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
+
+	res, err := dh.suggestWorkflowAction(ctx, mcptest.MakeToolReq(map[string]interface{}{
+		"item_id": itemID, "recommendation": "x", "action_type": "operator_note", "target_status": "done",
+	}))
+	require.NoError(t, err)
+	m := mcptest.ParseResult(t, res)
+	require.False(t, m["success"].(bool))
+	assert.Contains(t, m["error"].(map[string]interface{})["message"], "target_status requires action_type=transition_status")
+
+	item, err := storage.GetBacklogItem(context.Background(), itemID)
+	require.NoError(t, err)
+	assert.Empty(t, backlogstore.ParseWorkflowSuggestions(item.WorkflowSuggestions))
+}
+
+func TestSuggestWorkflowAction_should_PersistTargetStatus_When_Valid(t *testing.T) {
+	t.Parallel()
+	storage := mcptest.NewTestBacklogStorage(t)
+	itemID, sessUUID := setupDiagnoseSession(t, storage)
+	dh := &diagnoseHandlers{storage: storage}
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	for _, args := range []map[string]interface{}{
 		{"item_id": itemID, "recommendation": "Ship it", "action_type": "transition_status", "target_status": "done"},
@@ -100,7 +134,7 @@ func TestSuggestWorkflowAction_should_PersistTargetStatus_And_RejectUnknown(t *t
 	item, err := storage.GetBacklogItem(context.Background(), itemID)
 	require.NoError(t, err)
 	sugs := backlogstore.ParseWorkflowSuggestions(item.WorkflowSuggestions)
-	require.Len(t, sugs, 2, "the rejected call must not persist")
+	require.Len(t, sugs, 2)
 	assert.Equal(t, "done", sugs[0].TargetStatus)
 	assert.Empty(t, sugs[1].TargetStatus)
 }

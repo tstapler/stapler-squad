@@ -2,6 +2,7 @@
 // +feature: backlog:workflow-suggestions
 
 import { useRef, useState } from "react";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { ModalFrame, ModalHeading, ModalBlurb } from "@/components/ui/ModalFrame";
 import * as styles from "./DiagnoseSessionPanel.css";
 
@@ -22,6 +23,7 @@ function statusLabel(status: string): string {
 }
 
 function isStaleError(err: unknown): boolean {
+  if (ConnectError.from(err).code === Code.FailedPrecondition) return true;
   const message = err instanceof Error ? err.message : String(err);
   return /precondition|expected_status|expected_updated_at|stale|status has changed/i.test(message);
 }
