@@ -25,7 +25,8 @@ const ITEMS: QueueFixtureItem[] = [
 
 const SIZES = [
   { name: "390x844", viewport: { width: 390, height: 844 }, keyboard: GBOARD_CSS_PX },
-  { name: "320x568", viewport: { width: 320, height: 568 }, keyboard: GBOARD_CSS_PX },
+  // The owner's 413px keyboard belongs to their 662px-wide phone; on 320x568 it would leave 155px, so use a Gboard-sized one.
+  { name: "320x568", viewport: { width: 320, height: 568 }, keyboard: 266 },
   { name: "844x390", viewport: { width: 844, height: 390 }, keyboard: 190 },
 ] as const;
 
