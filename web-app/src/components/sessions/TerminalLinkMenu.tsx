@@ -113,12 +113,12 @@ export function TerminalLinkMenu({ x, y, uri, onOpen, onCopy, onDismiss }: Termi
     >
       <li role="none">
         <button className={styles.menuItem} role="menuitem" onClick={handleCopy}>
-          Copy link
+          {/* analytics-exempt */}Copy link
         </button>
       </li>
       <li role="none">
         <button className={styles.menuItem} role="menuitem" onClick={handleOpen}>
-          Open link
+          {/* analytics-exempt */}Open link
         </button>
       </li>
     </ul>,
