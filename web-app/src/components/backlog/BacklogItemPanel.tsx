@@ -52,8 +52,9 @@ export function BacklogItemPanel({
   const [loadError, setLoadError] = useState(false);
   const verdictBadge = item?.gateVerdict ? VERDICT_BADGE_CONFIG[item.gateVerdict] : undefined;
 
-  const hasPendingDecision =
-    suggestionsEnabled && !!item?.workflowSuggestions?.some((w) => !w.dismissed && isApplicableSuggestion(w));
+  const hasApplicableSuggestion =
+    suggestionsEnabled &&
+    !!item?.workflowSuggestions?.some((w) => !w.dismissed && isApplicableSuggestion(w) && w.targetStatus !== item.status);
 
   const loadItem = useCallback(async () => {
     setLoading(true);
@@ -110,6 +111,7 @@ export function BacklogItemPanel({
   // watches unfiltered and matches events against `backlogItemId`
   // client-side).
   const [terminalState, setTerminalState] = useState<"archived" | "removed" | null>(null);
+  const hasPendingDecision = hasApplicableSuggestion && !terminalState;
 
   useEffect(() => {
     setTerminalState(null);
