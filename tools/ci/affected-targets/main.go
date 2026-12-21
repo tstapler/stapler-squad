@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -160,8 +161,9 @@ func (g *bazelGraph) query(expr string) ([]string, error) {
 		return nil, err
 	}
 	f.Close()
-	cmd := exec.Command(g.bazel, "query", "--output=label", "--keep_going=false", "--query_file="+f.Name())
+	cmd := exec.Command(g.bazel, g.queryArgs("--output=label", "--query_file="+f.Name())...)
 	cmd.Dir = g.root
+	defer g.timed("query")()
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -169,6 +171,20 @@ func (g *bazelGraph) query(expr string) ([]string, error) {
 	lines := strings.Fields(string(out))
 	sort.Strings(lines)
 	return lines, nil
+}
+
+// queryArgs adds BAZEL_QUERY_ARGS (CI passes the build's --config so the query and the build can share one
+// loaded graph in the Bazel server) to a query command.
+func (g *bazelGraph) queryArgs(rest ...string) []string {
+	args := append([]string{"query"}, strings.Fields(os.Getenv("BAZEL_QUERY_ARGS"))...)
+	return append(append(args, "--keep_going=false"), rest...)
+}
+
+func (g *bazelGraph) timed(what string) func() {
+	start := time.Now()
+	return func() {
+		fmt.Fprintf(os.Stderr, "affected-targets: %s took %s\n", what, time.Since(start).Round(time.Millisecond))
+	}
 }
 
 func (g *bazelGraph) Ignored(p string) bool {
@@ -192,9 +208,10 @@ func (g *bazelGraph) rules(seeds []string) (map[string]string, error) {
 	if g.memoKey == key && g.memo != nil {
 		return g.memo, nil
 	}
-	cmd := exec.Command(g.bazel, "query", "--output=label_kind", "--keep_going=false",
-		fmt.Sprintf(`kind(".* rule", rdeps(//..., set(%s)))`, key))
+	cmd := exec.Command(g.bazel, g.queryArgs("--output=label_kind",
+		fmt.Sprintf(`kind(".* rule", rdeps(//..., set(%s)))`, key))...)
 	cmd.Dir = g.root
+	defer g.timed("rdeps")()
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
