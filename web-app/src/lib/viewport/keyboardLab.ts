@@ -42,7 +42,8 @@ export function installKeyboardLab(win: Window = window): () => void {
   input.setAttribute("aria-label", "Open the keyboard");
   input.placeholder = "tap here to open Gboard";
   input.style.cssText = "width:100%;box-sizing:border-box;font-size:16px;min-height:44px;margin-top:4px;";
-  let mode = "start";
+  const state = { meta: "default", vk: "default" };
+  const modeLabel = () => `meta:${state.meta}/vk:${state.vk}`;
   let shipped = 0;
   let last = "";
   let timer = 0;
@@ -51,7 +52,7 @@ export function installKeyboardLab(win: Window = window): () => void {
     const g = readKeyboardGeometry(win);
     const r = vk?.boundingRect;
     const fields = {
-      mode,
+      mode: modeLabel(),
       zoom: String(detectZoom(win)),
       docClientH: g.clientH,
       vvBottom: String(Math.round(((vv?.offsetTop ?? 0) + (vv?.height ?? win.innerHeight)) * 10) / 10),
@@ -79,9 +80,9 @@ export function installKeyboardLab(win: Window = window): () => void {
     timer = win.setTimeout(() => draw(`${ev}+700ms`), 700);
   };
   const apply = (label: string, fn: () => void) => {
-    mode = label;
     fn();
-    settle(`mode:${label}`);
+    shipped = 0; // each mode switch gets its own shipping budget
+    settle(`click:${label}`);
   };
   const button = (label: string, fn: () => void): HTMLButtonElement => {
     const b = doc.createElement("button");
@@ -100,12 +101,13 @@ export function installKeyboardLab(win: Window = window): () => void {
       el.name = "viewport";
       doc.head.append(el);
     }
+    state.meta = widget;
     el.content = withInteractiveWidget(el.content || "width=device-width, initial-scale=1", widget);
   };
   const buttons = [
     ...WIDGETS.map((w) => button(`meta ${w}`, meta(w))),
-    button("vk.overlaysContent=true", () => { if (vk) vk.overlaysContent = true; }),
-    button("vk.overlaysContent=false", () => { if (vk) vk.overlaysContent = false; }),
+    button("vk.overlaysContent=true", () => { state.vk = "overlays=true"; if (vk) vk.overlaysContent = true; }),
+    button("vk.overlaysContent=false", () => { state.vk = "overlays=false"; if (vk) vk.overlaysContent = false; }),
     button("log now", () => {}),
   ];
   box.append(...buttons, input, out, note);

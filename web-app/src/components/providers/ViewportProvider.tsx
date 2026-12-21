@@ -118,7 +118,13 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     void import('@/lib/viewport/keyboardDebug').then(async m => {
       if (cancelled) return;
       const off = m.installKeyboardDebug(window, kbdebug === '1');
-      const lab = kbdebug === 'lab' ? (await import('@/lib/viewport/keyboardLab')).installKeyboardLab() : undefined;
+      let lab: (() => void) | undefined;
+      try {
+        lab = kbdebug === 'lab' ? (await import('@/lib/viewport/keyboardLab')).installKeyboardLab() : undefined;
+      } catch (err) {
+        off();
+        throw err;
+      }
       uninstall = () => { off(); lab?.(); };
       if (cancelled) uninstall();
     });

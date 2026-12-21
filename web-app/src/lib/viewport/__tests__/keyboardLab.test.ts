@@ -25,7 +25,10 @@ describe("keyboardLab", () => {
       const btn = document.querySelector<HTMLButtonElement>('[data-testid="kbdebug-lab-meta-resizes-content"]');
       btn?.click();
       expect(document.querySelector('meta[name="viewport"]')?.getAttribute("content")).toContain("interactive-widget=resizes-content");
-      expect((console.warn as jest.Mock).mock.calls.some((c) => String(c[0]).includes("[kbdebug-lab]") && String(c[0]).includes("mode=meta resizes-content"))).toBe(true);
+      expect((console.warn as jest.Mock).mock.calls.some((c) => String(c[0]).includes("[kbdebug-lab]") && String(c[0]).includes("mode=meta:resizes-content/vk:default"))).toBe(true);
+      document.querySelector<HTMLButtonElement>('[data-testid="kbdebug-lab-log-now"]')?.click();
+      const lines = (console.warn as jest.Mock).mock.calls.map((c) => String(c[0]));
+      expect(lines[lines.length - 1]).toContain("mode=meta:resizes-content/vk:default");
       off();
       expect(document.querySelector('[data-testid="kbdebug-lab"]')).toBeNull();
       expect(document.querySelector('[data-testid="kbdebug-line-vk-top"]')).toBeNull();
