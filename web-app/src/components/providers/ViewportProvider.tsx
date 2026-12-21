@@ -111,11 +111,16 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
 
   useEffect(() => {
     // Loaded on demand so the diagnostic costs the initial bundle nothing (the bundle-growth gate is 1 KB).
-    if (new URLSearchParams(window.location.search).get('kbdebug') !== '1') return;
+    const kbdebug = new URLSearchParams(window.location.search).get('kbdebug');
+    if (kbdebug !== '1' && kbdebug !== 'lab') return;
     let uninstall: (() => void) | undefined;
     let cancelled = false;
-    void import('@/lib/viewport/keyboardDebug').then(m => {
-      if (!cancelled) uninstall = m.installKeyboardDebug();
+    void import('@/lib/viewport/keyboardDebug').then(async m => {
+      if (cancelled) return;
+      const off = m.installKeyboardDebug(window, kbdebug === '1');
+      const lab = kbdebug === 'lab' ? (await import('@/lib/viewport/keyboardLab')).installKeyboardLab() : undefined;
+      uninstall = () => { off(); lab?.(); };
+      if (cancelled) uninstall();
     });
     return () => {
       cancelled = true;

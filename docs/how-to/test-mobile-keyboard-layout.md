@@ -62,3 +62,21 @@ Fix: `ViewportProvider` zeroes `--safe-area-bottom` while `data-vkb` is set, and
 ## On-device diagnostic: `?kbdebug=1`
 
 When the layout is wrong on a real phone and the emulator disagrees, open any page with `?kbdebug=1` (for example `https://<host>/review-queue?kbdebug=1`), focus the terminal so the keyboard opens, and screenshot the phone. The page draws a red line at the visual viewport's bottom (what Chrome says is visible), a lime line at `innerHeight`, a cyan line where our overlay frame ends (`--vv-top + --vv-height`), and a panel with `innerHeight`, `outerHeight`, `screen`, `visualViewport.height/offsetTop/pageTop/scale`, `devicePixelRatio`, `--keyboard-height`, `--vv-*`, `--safe-area-bottom`, the dialog's top..bottom and `navigator.virtualKeyboard.boundingRect`. Each change also ships one `[kbdebug]` line to `~/.stapler-squad/**/logs/staplersquad.log` (at most 20 per page load). If the black band sits below the red line, Chrome's reported visual viewport is shorter than the real visible area and no CSS keyed to it can fill the band.
+
+## On-device lab: `?kbdebug=lab`
+
+Use it when `?kbdebug=1` shows the dead band sits below `visualViewport` (so CSS keyed to it cannot fill it) and you need to know which API reports the true keyboard top. Open `https://<host>/review-queue?kbdebug=lab` (any page works), tap a mode button, then tap the input to open Gboard, and screenshot. Tapping a button keeps the input focused, so you can also switch modes with the keyboard already open.
+
+| Control | What it does |
+|---|---|
+| `meta resizes-visual` / `resizes-content` / `overlays-content` | Rewrites `interactive-widget` in the viewport meta live (Chrome re-evaluates it; VERIFIED on emulator Chrome 113) |
+| `vk.overlaysContent=true` / `false` | Sets `navigator.virtualKeyboard.overlaysContent` |
+| `log now` | Ships a reading immediately |
+
+Lines: red = visual viewport bottom, lime = `innerHeight`, magenta = `virtualKeyboard.boundingRect.top`, orange = `innerHeight - boundingRect.height`, cyan = our overlay frame. The panel shows `inner`, `outer`, `screen`, `availH`, `clientH`, `docClientH`, `vv` height/top/pageTop/scale, `dpr`, `vkBox`, and `zoom` (`screen.width / innerWidth`). Each mode change, `geometrychange`, resize and focus change also ships one `[kbdebug-lab] ...` line (at most 60 per load) to `~/.stapler-squad/**/logs/staplersquad.log`: `grep -F '[kbdebug-lab]'`.
+
+Owner steps: (1) as is, one screenshot per mode with the keyboard open; (2) repeat once at Chrome page zoom 100% (Chrome menu, Settings, Accessibility, Default zoom), because the 2026-12-20 phone reading had `zoom=0.67` (`innerWidth` 662 vs `screen.width` 444, `dpr` 1.632); (3) say which line sits on Gboard's top edge.
+
+### Emulator reproduction of page zoom (2026-12-20)
+
+On Chrome 113 (the image's), `echo "_ --disable-fre --no-first-run --enable-features=AccessibilityPageZoom,AccessibilityPageZoomEnhancements" > /data/local/tmp/chrome-command-line` after one launch with `--force-device-scale-factor=1.632` (apparently it left a 0.67 zoom stored for `localhost`; mechanism not confirmed) gave `inner=663x1240 outer=444x830 screen=444x961 dpr=1.632`, the same ratios as the owner's phone. With `wm size 1080x2342` and `wm density 390`, the keyboard-open reading was `vvH=775.7`, so the visual viewport bottom (775.7 CSS px x 1.632 + toolbar) sat on Gboard's top edge: no dead band. The dead band therefore does not reproduce under page zoom on Chrome 113; the owner's Chrome 159 is the unmodelled variable. One emulator finding: under zoom, `virtualKeyboard.boundingRect` had the right height (464) but a wrong `top` (77 instead of about 776), which is why the lab also draws the orange `innerHeight - height` line.
