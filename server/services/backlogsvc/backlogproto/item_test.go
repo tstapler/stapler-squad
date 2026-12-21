@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -122,7 +123,7 @@ func fullItem() *backlogdto.BacklogItemData {
 		PlanRejectionReason: "nope", PlanRejectedAt: &t4, Notes: "notes", ExternalID: "ext", ExternalURL: "http://x",
 		Labels: []string{"l"}, ArchivedAt: &t5, SourceID: "src", SourcePluginID: "plug", PrURL: "http://pr",
 		PrNumber: 42, ClaimingHostID: "host", CreatedAt: t1, UpdatedAt: t2, HasPendingGuidanceRequests: true,
-		WorkflowSuggestions: `[{"suggestion_id":"s1","action_type":"a","recommendation":"rec","session_uuid":"su","created_at":"2026-01-01T00:00:00Z","dismissed":true}]`,
+		WorkflowSuggestions: `[{"suggestion_id":"s1","action_type":"a","recommendation":"rec","target_status":"done","session_uuid":"su","created_at":"2026-01-01T00:00:00Z","dismissed":true}]`,
 		ItemSessions: []backlogdto.ItemSessionSummary{
 			{ID: "a", CreatedAt: t1, EstimatedCostUsd: 1, VerificationNotes: "duplicate_ref=bl-2 because"},
 			{ID: "b", CreatedAt: t1, EstimatedCostUsd: 2},
@@ -158,7 +159,7 @@ func TestBacklogItemToProto(t *testing.T) {
 		UpdatedAt: ts(t2), HasPendingGuidanceRequests: true, AllowedTransitions: []string{"review-next"},
 		DuplicateRef: "bl-2", DuplicatePending: true,
 		WorkflowSuggestions: []*sessionv1.WorkflowSuggestion{{
-			SuggestionId: "s1", ActionType: "a", Recommendation: "rec", SessionUuid: "su", CreatedAt: ts(t1), Dismissed: true,
+			SuggestionId: "s1", ActionType: "a", Recommendation: "rec", TargetStatus: ptr("done"), SessionUuid: "su", CreatedAt: ts(t1), Dismissed: true,
 		}},
 		ItemSessions: wantItemSessions(), TotalEstimatedCostUsd: 3,
 		StatusEvents: []*sessionv1.BacklogStatusEvent{{
@@ -249,4 +250,13 @@ func TestSmallItemConverters(t *testing.T) {
 	} {
 		assert.Equal(t, want, FileStatStatusToProto(in), in)
 	}
+}
+
+func TestBacklogItemToProto_should_OmitTargetStatus_When_Empty(t *testing.T) {
+	t.Parallel()
+	item := fullItem()
+	item.WorkflowSuggestions = `[{"suggestion_id":"s1","action_type":"operator_note","recommendation":"rec","session_uuid":"su","created_at":"2026-01-01T00:00:00Z"}]`
+	got := BacklogItemToProto(item, &stubEngine{}, nil)
+	require.Len(t, got.WorkflowSuggestions, 1)
+	assert.Nil(t, got.WorkflowSuggestions[0].TargetStatus)
 }

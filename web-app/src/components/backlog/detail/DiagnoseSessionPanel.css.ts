@@ -44,3 +44,45 @@ export const dismissButton = style({
   minWidth: "44px",
   cursor: "pointer",
 });
+
+export const applyButton = style({
+  minHeight: "44px",
+  minWidth: "44px",
+  cursor: "pointer",
+  background: vars.color.primary,
+  color: vars.color.primaryText,
+  border: "none",
+  borderRadius: vars.radii.md,
+  padding: `0 ${vars.space["3"]}`,
+});
+
+export const confirmBody = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: vars.space["3"],
+  padding: vars.space["4"],
+});
+
+export const confirmActions = style({
+  display: "flex",
+  flexWrap: "wrap",
+  justifyContent: "flex-end",
+  gap: vars.space["2"],
+});
+
+export const confirmDanger = style({
+  minHeight: "44px",
+  cursor: "pointer",
+  background: vars.color.error,
+  color: vars.color.primaryText,
+  border: "none",
+  borderRadius: vars.radii.md,
+  padding: `0 ${vars.space["3"]}`,
+});
+
+export const confirmError = style({
+  color: vars.color.errorText,
+  background: vars.color.errorBg,
+  borderRadius: vars.radii.md,
+  padding: vars.space["2"],
+});
