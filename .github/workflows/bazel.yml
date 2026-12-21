@@ -130,6 +130,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
           if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
@@ -388,6 +389,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
           if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
