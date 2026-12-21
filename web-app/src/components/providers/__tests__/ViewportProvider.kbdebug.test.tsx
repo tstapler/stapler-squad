@@ -26,3 +26,18 @@ describe("ViewportProvider ?kbdebug=1", () => {
     expect(document.querySelector('[data-testid="kbdebug-panel"]')).toBeNull();
   });
 });
+
+describe("ViewportProvider ?kbdebug=lab", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it("mounts the lab controls and removes them on unmount", async () => {
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: { height: 706, offsetTop: 0, pageTop: 0, scale: 1, addEventListener: jest.fn(), removeEventListener: jest.fn() } });
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    window.history.replaceState(null, "", "/?kbdebug=lab");
+    const { unmount } = render(<ViewportProvider />);
+    await waitFor(() => expect(document.querySelector('[data-testid="kbdebug-lab"]')).not.toBeNull());
+    unmount();
+    expect(document.querySelector('[data-testid="kbdebug-lab"]')).toBeNull();
+    jest.restoreAllMocks();
+  });
+});
