@@ -6,7 +6,7 @@ description: >
 inputs:
   rev:
     description: bazel-cache-proxy commit to build (cargo install --git ... --rev)
-    default: 54d4cf6df06995b01e853994aba0e6dc857eb023
+    default: e9888337964326ee40a07232084efabff0d0e8b0
   prefix:
     description: Cache key prefix; include the workflow/job so unrelated caches stay apart
     required: true
@@ -41,7 +41,7 @@ runs:
         upload=true
         if [[ $UPLOAD_INPUT == false || ( $UPLOAD_INPUT == auto && $EVENT == pull_request ) ]]; then upload=false; fi
         dir="$RUNNER_TEMP/bazel-cache-proxy"; mkdir -p "$dir"
-        # 8 GiB LRU: the 4 GiB default kept ~5% of a cold main build. 256 MiB packs so the 226 MB woven binary (430 s to build) persists; the 1 GB otel_modcache.tar still cannot.
+        # 8 GiB LRU: the 4 GiB default kept ~5% of a cold main build. 256 MiB packs so the 226 MB woven binary (430 s to build) persists; the 1 GB otel_modcache.tar does not (max_blob_bytes unset).
         cat >"$dir/config.toml" <<TOML
         [backend]
         type = "gha"
