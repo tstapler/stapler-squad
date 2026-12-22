@@ -36,8 +36,8 @@ export function useSshAliasApi() {
   return useMemo(() => {
     const client = createClient(RemoteService, getConnectTransport());
 
-    const listSshAliases = async (): Promise<SshAliasList> => {
-      const resp = await client.listSSHAliases(create(ListSSHAliasesRequestSchema, {}));
+    const listSshAliases = async (opts: CallOptions = {}): Promise<SshAliasList> => {
+      const resp = await client.listSSHAliases(create(ListSSHAliasesRequestSchema, {}), { signal: opts.signal });
       return { aliases: [...resp.aliases], blockedReason: resp.blockedReason };
     };
 

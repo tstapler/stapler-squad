@@ -6,7 +6,7 @@ import * as formStyles from "./AddRemoteForm.css";
 import * as styles from "./SshAliasFields.css";
 
 export interface SshAliasApi {
-  listSshAliases: () => Promise<SshAliasList>;
+  listSshAliases: (opts?: { signal?: AbortSignal }) => Promise<SshAliasList>;
   resolveSshAlias: (hostEntry: string, opts?: { signal?: AbortSignal }) => Promise<ResolveSshAliasResult>;
 }
 
@@ -36,14 +36,12 @@ export function SshAliasFields({ api, value, onChange, disabled }: SshAliasField
   apiRef.current = api;
 
   useEffect(() => {
-    let live = true;
+    const controller = new AbortController();
     apiRef.current
-      .listSshAliases()
-      .then((l) => live && setList(l))
-      .catch((e) => live && setLoadError(e instanceof Error ? e.message : String(e)));
-    return () => {
-      live = false;
-    };
+      .listSshAliases({ signal: controller.signal })
+      .then((l) => !controller.signal.aborted && setList(l))
+      .catch((e) => !controller.signal.aborted && setLoadError(e instanceof Error ? e.message : String(e)));
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
