@@ -200,10 +200,6 @@ otel_weave_hermetic(
     ],
     modcache = ":otel_modcache",
     otelc = ":otelc_bin",
-    stamp = select({
-        ":stamped": True,
-        "//conditions:default": False,
-    }),
     # On a macOS target the weave also stages macos/Info.plist and links it with -sectcreate (Task 5.1b).
     stage = select({
         ":embed_tmux_and_tymux": [
@@ -215,6 +211,10 @@ otel_weave_hermetic(
     }) + select({
         "@platforms//os:macos": ["//macos:Info.plist"],
         "//conditions:default": [],
+    }),
+    stamp = select({
+        ":stamped": True,
+        "//conditions:default": False,
     }),
     visibility = ["//visibility:public"],
     web = "//server/web:dist_staged",
