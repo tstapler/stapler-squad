@@ -382,7 +382,7 @@ func TestScannerHonoursEscapesAndNeverPanics(t *testing.T) {
 		for n := 0; n <= len(in); n++ {
 			statementsCalling(in[:n], opaqueTop)
 			stripStarlark(in[:n])
-			firstString(in[:n])
+			_ = firstString(in[:n])
 		}
 	}
 	if opaqueChanged(`exports_files(["a\\"])`, `exports_files(["a\\"])`) {

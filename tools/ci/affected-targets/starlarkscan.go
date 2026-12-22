@@ -27,13 +27,13 @@ func scanString(src string, i int) int {
 func stripStarlark(src string) string {
 	var b strings.Builder
 	for i := 0; i < len(src); i++ {
-		switch c := src[i]; {
-		case c == '#':
+		switch c := src[i]; c {
+		case '#':
 			for i < len(src) && src[i] != '\n' {
 				i++
 			}
 			b.WriteByte('\n')
-		case c == '"' || c == '\'':
+		case '"', '\'':
 			i = scanString(src, i) - 1
 			b.WriteString(`""`)
 		default:
