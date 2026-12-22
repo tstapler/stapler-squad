@@ -655,7 +655,7 @@ func (h *TriageHandlers) TriggerTriage(
 			log.Error("[TriggerTriage] headless triage failed",
 				"item", itemID, "elapsed", callElapsed.Round(time.Second), "errType", errType, "capture", capturePath, "error", callErr)
 			if errType == "pool_saturated" && h.triageGuard.RecordPoolSaturated(itemID, h.cfg.BacklogCircuitBreakerSettings()) {
-				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), endReasonTriageCircuitTripped)
+				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), endReasonTriageCircuitTripped) //nolint:silenttransition best-effort close; tripTriageCircuit below marks the item stuck and notifies regardless of this write
 				h.tripTriageCircuit(cleanupCtx, itemID, item.Title, domain.BacklogStatus(item.Status), "triage kept failing with pool saturation")
 			} else {
 				h.endItemSessionForCallError(cleanupCtx, isID, errType, callErr)

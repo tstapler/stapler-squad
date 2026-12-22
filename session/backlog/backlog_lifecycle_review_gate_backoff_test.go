@@ -49,13 +49,17 @@ func TestRespawnReviewGatesWithoutGate_SkipsItemsInAbandonedReviewBackoff(t *tes
 	_, err = storage.Repo.RecordRemediationAttempt(ctx, blockedID, domain.StuckReasonAbandonedReview, 1, &future)
 	require.NoError(t, err)
 
+	// The sentinel's spawn is the signal that the pass is done; the blocked
+	// item's skip decision is made synchronously before any spawn goroutine starts.
+	newReviewItemWithoutGate(t, storage, "sentinel not backed off")
+
 	spawner := &blktest.MockReviewGateSpawner{}
 	listener := NewBacklogLifecycleListener(storage)
 	listener.SetSessionCreator(spawner)
 	listener.respawnReviewGatesWithoutGate(ctx, storage.Repo)
 
-	time.Sleep(200 * time.Millisecond)
-	assert.Equal(t, 0, spawner.CallCount(), "item with an open abandoned_review backoff must be skipped")
+	wait.RequireEventually(t, func() bool { return spawner.CallCount() >= 1 }, 10*time.Second, 20*time.Millisecond)
+	assert.Equal(t, 1, spawner.CallCount(), "only the sentinel spawns; the item with an open abandoned_review backoff must be skipped")
 }
 
 func TestRespawnReviewGatesWithoutGate_SpawnsWhenNoStuckRow(t *testing.T) {
