@@ -75,20 +75,26 @@ func TestChangedRulesBuildConfiguringKindWidens(t *testing.T) {
 	}
 }
 
-func TestTouchesOpaque(t *testing.T) {
+func TestOpaqueStatementsSeeWholeMultiLineStatements(t *testing.T) {
 	t.Parallel()
-	cases := map[string]bool{
-		"+exports_files([\"x\"])":              true,
-		"-    package_group(name = \"g\")":     true,
-		"+package(default_visibility = [])":    true,
-		"+    srcs = [\"a.go\"],":              false,
-		"+++ b/pkg/BUILD.bazel":                false,
-		"+  deps = [\"//pkg:package_thing\"],": false,
+	base := "package(\n    default_visibility = [\"//a:__pkg__\"],\n)\n" + rule("go_library", "l", `"a.go"`)
+	head := "package(\n    default_visibility = [\"//a:__pkg__\", \"//b:__pkg__\"],\n)\n" + rule("go_library", "l", `"a.go"`)
+	if !opaqueChanged(base, head) {
+		t.Fatal("an interior edit of a multi-line package() must be seen")
 	}
-	for line, want := range cases {
-		if got := touchesOpaque(line); got != want {
-			t.Errorf("touchesOpaque(%q) = %v, want %v", line, got, want)
+	if opaqueChanged(base, "# c\n"+strings.ReplaceAll(base, "    ", "  ")) {
+		t.Fatal("whitespace and comments are not a change")
+	}
+	for _, stmt := range []string{"exports_files([\n  \"a\",\n])\n", "package_group(\n  name = \"g\",\n  packages = [\"//x\"],\n)\n", "licenses([\"notice\"])\n"} {
+		if !opaqueChanged(stmt, strings.Replace(stmt, "a", "b", 1)) && !opaqueChanged(stmt, stmt+stmt) {
+			t.Errorf("not detected: %q", stmt)
 		}
+	}
+	if opaqueChanged(rule("go_library", "l", `"a.go"`), rule("go_library", "l", `"b.go"`)) {
+		t.Fatal("rule edits are the digest's job")
+	}
+	if got := opaqueStatements("x = \"package(\"\nexports_files([\"#a\"])\n"); len(got) != 1 {
+		t.Fatalf("strings and # inside strings: %v", got)
 	}
 }
 
@@ -101,25 +107,32 @@ func TestBzlRisky(t *testing.T) {
 		{"a/m.bzl", "def f(): pass", "", false},
 		{"a/m.bzl", "x = repository_rule(impl)", "", true},
 		{"a/m.bzl", "ext = module_extension(impl)", "", true},
+		{"a/m.bzl", "r = rule(implementation = _impl)", "", true},
+		{"a/m.bzl", "a = aspect(implementation = _impl)", "", true},
+		{"a/m.bzl", "t = transition(implementation = _impl, inputs = [], outputs = [])", "", true},
 		{"a/go_toolchains.bzl", "def toolchain_setup(): pass", "", true},
 		{"a/m.bzl", "def f(): pass", `use_repo_rule("//a:m.bzl", "x")`, true},
 	}
 	for _, c := range cases {
-		if got := bzlRisky(c.name, c.body, c.module); got != c.want {
+		if got := bzlRisky(c.name, c.module, c.body); got != c.want {
 			t.Errorf("%+v: got %v", c, got)
 		}
 	}
+	if !bzlRisky("a/m.bzl", "", "def f(): pass", "r = rule(implementation = _impl)") {
+		t.Error("a rule definition in an earlier version must widen too")
+	}
 }
 
-// fakeRepo is an in-memory stand-in for git and Bazel, so these tests need neither binary. files is the working
-// tree, commits maps a commit to its tree; `query --output=build //pkg:all` prints pkg/BUILD.bazel (fixtures are
-// written in the printed form) followed by third_party/m.bzl, standing in for a macro body; rbuildfiles lists rb.
+// fakeRepo is an in-memory stand-in for git and Bazel, so these tests need neither binary. The head tree is on
+// disk under root; `git worktree add` materializes the base files into the requested directory. `query
+// --output=build //pkg:all` prints pkg/BUILD.bazel followed by third_party/m.bzl (a macro body stand-in) from the
+// directory the command ran in; `--query_file` queries answer with rb.
 type fakeRepo struct {
-	root      string
-	headText  map[string]string
-	base      map[string]string
-	rb        []string
-	failQuery bool
+	root     string
+	base     map[string]string
+	rb       []string
+	calls    [][]string
+	failBase bool
 }
 
 func (f *fakeRepo) disk(rel string) string {
@@ -127,53 +140,48 @@ func (f *fakeRepo) disk(rel string) string {
 	return string(b)
 }
 
-func (f *fakeRepo) exec(name string, args ...string) ([]byte, error) {
+func (f *fakeRepo) exec(dir, name string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, append([]string{dir, name}, args...))
 	if name == "git" {
 		args = args[2:] // -C root
 		switch args[0] {
 		case "merge-base":
 			return []byte("BASE\n"), nil
-		case "cat-file":
-			if _, ok := f.base[strings.TrimPrefix(args[2], "BASE:")]; ok {
-				return nil, nil
+		case "show":
+			if body, ok := f.base[strings.TrimPrefix(args[1], "BASE:")]; ok {
+				return []byte(body), nil
 			}
 			return nil, errors.New("absent")
-		case "show":
-			return []byte(f.base[strings.TrimPrefix(args[1], "BASE:")]), nil
-		case "diff":
-			return []byte(lineDiff(f.base[args[len(args)-1]], f.headText[args[len(args)-1]])), nil
+		case "worktree":
+			if args[1] == "add" {
+				wt := args[len(args)-2]
+				for rel, body := range f.base {
+					p := filepath.Join(wt, rel)
+					_ = os.MkdirAll(filepath.Dir(p), 0o755)
+					_ = os.WriteFile(p, []byte(body), 0o644)
+				}
+			}
+			return nil, nil
 		}
 		return nil, errors.New("unexpected git " + args[0])
 	}
-	last := args[len(args)-1]
-	if f.failQuery {
-		return nil, errors.New("query failed")
+	if len(args) > 0 && args[0] == "shutdown" {
+		return nil, nil
 	}
+	last := args[len(args)-1]
 	if strings.HasPrefix(last, "--query_file=") {
 		var out string
 		for _, p := range f.rb {
-			out += "//" + p + ":BUILD.bazel\n"
+			out += p + "\n"
 		}
 		return []byte(out), nil
 	}
+	if f.failBase && dir != f.root {
+		return nil, errors.New("base query failed")
+	}
 	pkg := strings.TrimSuffix(strings.TrimPrefix(last, "//"), ":all")
-	return []byte(f.disk(pkg+"/BUILD.bazel") + f.disk("third_party/m.bzl")), nil
-}
-
-// lineDiff renders every differing line as a -U0 style +/- pair; enough for touchesOpaque.
-func lineDiff(a, b string) string {
-	var out string
-	for _, l := range strings.Split(a, "\n") {
-		if !strings.Contains(b, l) {
-			out += "-" + l + "\n"
-		}
-	}
-	for _, l := range strings.Split(b, "\n") {
-		if !strings.Contains(a, l) {
-			out += "+" + l + "\n"
-		}
-	}
-	return out
+	read := func(rel string) string { b, _ := os.ReadFile(filepath.Join(dir, rel)); return string(b) }
+	return []byte(read(pkg+"/BUILD.bazel") + read("third_party/m.bzl")), nil
 }
 
 func newRepo(t *testing.T, base, head map[string]string) (*fakeRepo, string) {
@@ -188,7 +196,7 @@ func newRepo(t *testing.T, base, head map[string]string) (*fakeRepo, string) {
 			t.Fatal(err)
 		}
 	}
-	return &fakeRepo{root: root, headText: head, base: base}, root
+	return &fakeRepo{root: root, base: base}, root
 }
 
 func rule(kind, name, srcs string) string {
@@ -197,12 +205,11 @@ func rule(kind, name, srcs string) string {
 
 func seedsFor(t *testing.T, f *fakeRepo, root string, files ...string) ([]string, error) {
 	t.Helper()
-	g := &bazelGraph{root: root, bazel: "bazel", base: "main", exec: f.exec}
+	g := &bazelGraph{root: root, bazel: "bazel", base: "main", exec: f.exec, scratch: t.TempDir()}
 	return g.DefinitionSeeds(files)
 }
 
-func TestDefinitionSeedsNarrowToEditedRuleAndRestoreHead(t *testing.T) {
-	t.Parallel()
+func TestDefinitionSeedsNarrowToEditedRuleWithoutTouchingTheTree(t *testing.T) {
 	baseB := rule("go_library", "lib", `"a.go"`) + rule("go_test", "lib_test", `"a_test.go"`)
 	headB := rule("go_library", "lib", `"a.go", "b.go"`) + rule("go_test", "lib_test", `"a_test.go"`)
 	f, root := newRepo(t, map[string]string{"pkg/BUILD.bazel": baseB}, map[string]string{"pkg/BUILD.bazel": headB})
@@ -211,7 +218,19 @@ func TestDefinitionSeedsNarrowToEditedRuleAndRestoreHead(t *testing.T) {
 		t.Fatalf("got %v %v", got, err)
 	}
 	if f.disk("pkg/BUILD.bazel") != headB {
-		t.Fatalf("head BUILD not restored: %q", f.disk("pkg/BUILD.bazel"))
+		t.Fatal("working tree was modified")
+	}
+	var baseQuery bool
+	for _, c := range f.calls {
+		if c[1] == "bazel" && c[0] != root && strings.Contains(strings.Join(c, " "), "--output=build") {
+			baseQuery = true
+		}
+		if c[1] == "git" && (strings.Contains(strings.Join(c, " "), "checkout") || strings.Contains(strings.Join(c, " "), "stash")) {
+			t.Fatalf("tree-mutating git call: %v", c)
+		}
+	}
+	if !baseQuery {
+		t.Fatalf("base must be queried in the detached worktree: %v", f.calls)
 	}
 }
 
@@ -225,7 +244,6 @@ func TestDefinitionSeedsFormatOnlyEditSelectsNothing(t *testing.T) {
 }
 
 func TestDefinitionSeedsNewPackageSelectsAll(t *testing.T) {
-	t.Parallel()
 	f, root := newRepo(t, map[string]string{}, map[string]string{"newpkg/BUILD.bazel": rule("go_library", "l", `"a.go"`)})
 	got, err := seedsFor(t, f, root, "newpkg/BUILD.bazel")
 	if err != nil || !reflect.DeepEqual(got, []string{"//newpkg:all"}) {
@@ -233,62 +251,67 @@ func TestDefinitionSeedsNewPackageSelectsAll(t *testing.T) {
 	}
 }
 
-func TestDefinitionSeedsOpaqueEditWidens(t *testing.T) {
-	t.Parallel()
+func TestDefinitionSeedsMultiLineOpaqueEditWidens(t *testing.T) {
 	r := rule("go_library", "lib", `"a.go"`)
-	f, root := newRepo(t, map[string]string{"pkg/BUILD.bazel": r + "exports_files([\"a\"])\n"}, map[string]string{"pkg/BUILD.bazel": r})
+	pk := func(vis string) string { return "package(\n    default_visibility = [" + vis + "],\n)\n" + r }
+	f, root := newRepo(t, map[string]string{"pkg/BUILD.bazel": pk(`"//a:__pkg__"`)}, map[string]string{"pkg/BUILD.bazel": pk(`"//a:__pkg__", "//b:__pkg__"`)})
 	if _, err := seedsFor(t, f, root, "pkg/BUILD.bazel"); err == nil {
-		t.Fatal("want error: exports_files is not in the digest")
+		t.Fatal("an interior edit of a multi-line package() must widen")
 	}
 }
 
-func TestDefinitionSeedsQueryFailureWidensAndStillRestores(t *testing.T) {
-	t.Parallel()
-	baseB, headB := rule("go_library", "lib", `"a.go"`), rule("go_library", "lib", `"b.go"`)
-	f, root := newRepo(t, map[string]string{"pkg/BUILD.bazel": baseB}, map[string]string{"pkg/BUILD.bazel": headB})
-	n := 0
-	g := &bazelGraph{root: root, bazel: "bazel", base: "main", exec: func(name string, args ...string) ([]byte, error) {
-		if name == "bazel" {
-			if n++; n == 2 { // the base-state query, with base text swapped in
-				return nil, errors.New("base query failed")
-			}
-		}
-		return f.exec(name, args...)
-	}}
-	if _, err := g.DefinitionSeeds([]string{"pkg/BUILD.bazel"}); err == nil {
+func TestDefinitionSeedsBaseQueryFailureWidens(t *testing.T) {
+	f, root := newRepo(t, map[string]string{"pkg/BUILD.bazel": rule("go_library", "lib", `"a.go"`)}, map[string]string{"pkg/BUILD.bazel": rule("go_library", "lib", `"b.go"`)})
+	f.failBase = true
+	if _, err := seedsFor(t, f, root, "pkg/BUILD.bazel"); err == nil {
 		t.Fatal("want error")
 	}
-	if f.disk("pkg/BUILD.bazel") != headB {
-		t.Fatalf("head BUILD not restored after failure: %q", f.disk("pkg/BUILD.bazel"))
-	}
 }
 
-// The fake appends third_party/m.bzl to every package's output, standing in for a macro whose body changes
-// the rules it expands to.
-func TestDefinitionSeedsBzlFansOutToLoadingPackages(t *testing.T) {
-	t.Parallel()
+func TestDefinitionSeedsBzlUsesUniverseAndFansOut(t *testing.T) {
 	pkgB := rule("go_library", "lib", `"a.go"`)
 	headM := rule("go_library", "gen", `"y"`)
 	f, root := newRepo(t,
-		map[string]string{"third_party/m.bzl": rule("go_library", "gen", `"x"`)},
+		map[string]string{"pkg/BUILD.bazel": pkgB, "third_party/m.bzl": rule("go_library", "gen", `"x"`)},
 		map[string]string{"pkg/BUILD.bazel": pkgB, "third_party/m.bzl": headM})
-	f.rb = []string{"pkg"}
+	f.rb = []string{"//pkg:BUILD.bazel", "//third_party:m.bzl"}
 	got, err := seedsFor(t, f, root, "third_party/m.bzl")
 	if err != nil || !reflect.DeepEqual(got, []string{"//pkg:gen"}) {
 		t.Fatalf("got %v %v", got, err)
 	}
 	if f.disk("third_party/m.bzl") != headM {
-		t.Fatalf("head .bzl not restored: %q", f.disk("third_party/m.bzl"))
+		t.Fatal("working tree was modified")
+	}
+	var seen bool
+	for _, c := range f.calls {
+		j := strings.Join(c, " ")
+		if c[1] == "bazel" && strings.Contains(j, "--query_file=") {
+			seen = strings.Contains(j, "--universe_scope=//...")
+		}
+	}
+	if !seen {
+		t.Fatalf("rbuildfiles must run with --universe_scope: %v", f.calls)
 	}
 }
 
-func TestDefinitionSeedsRiskyBzlAndUnloadedBzlWiden(t *testing.T) {
+func TestRbuildfilesArgsRecordedCommandLine(t *testing.T) {
 	t.Parallel()
-	f, root := newRepo(t, map[string]string{"t/r.bzl": "x = 1\n", "t/ok.bzl": "def f(): pass\n"},
-		map[string]string{"t/BUILD.bazel": "", "t/r.bzl": "x = repository_rule(impl)\n", "t/ok.bzl": "def f(a): pass\n"})
-	f.rb = []string{"t"}
+	got := strings.Join(rbuildfilesArgs([]string{"a/x.bzl", "b/y.bzl"}), " ")
+	if got != "--universe_scope=//... --order_output=no rbuildfiles(a/x.bzl,b/y.bzl)" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestDefinitionSeedsStarlarkRuleBzlAndRuleDefiningLoaderWiden(t *testing.T) {
+	f, root := newRepo(t, map[string]string{"t/r.bzl": "x = 1\n", "t/ok.bzl": "def f(): pass\n", "t/loader.bzl": "def g(): pass\n"},
+		map[string]string{"t/BUILD.bazel": "", "t/r.bzl": "r = rule(implementation = _impl)\n", "t/ok.bzl": "def f(a): pass\n", "t/loader.bzl": "r = aspect(implementation = _i)\n"})
+	f.rb = []string{"//t:BUILD.bazel"}
 	if _, err := seedsFor(t, f, root, "t/r.bzl"); err == nil {
-		t.Fatal("repository rule .bzl must widen")
+		t.Fatal("a .bzl that defines a rule must widen")
+	}
+	f.rb = []string{"//t:BUILD.bazel", "//t:loader.bzl"}
+	if _, err := seedsFor(t, f, root, "t/ok.bzl"); err == nil {
+		t.Fatal("a .bzl loaded by a rule-defining .bzl must widen")
 	}
 	f.rb = nil
 	if _, err := seedsFor(t, f, root, "t/ok.bzl"); err == nil {

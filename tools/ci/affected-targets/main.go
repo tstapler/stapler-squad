@@ -134,7 +134,8 @@ type bazelGraph struct {
 	memoKey string
 	memo    map[string]string
 	ignored []string
-	exec    func(name string, args ...string) ([]byte, error) // test seam for DefinitionSeeds
+	scratch string                                                 // where the base worktree goes; the user cache dir when empty
+	exec    func(dir, name string, args ...string) ([]byte, error) // test seam for DefinitionSeeds
 }
 
 func (g *bazelGraph) PackageOf(p string) (string, bool) {
@@ -158,7 +159,7 @@ func (g *bazelGraph) PackageOf(p string) (string, bool) {
 	}
 }
 
-func (g *bazelGraph) query(expr string) ([]string, error) {
+func (g *bazelGraph) query(expr string, extra ...string) ([]string, error) {
 	// A file, not an argument: an affected set of thousands of labels would near the argv limit.
 	f, err := os.CreateTemp("", "affected-query-*")
 	if err != nil {
@@ -170,7 +171,7 @@ func (g *bazelGraph) query(expr string) ([]string, error) {
 	}
 	f.Close()
 	defer g.timed("query")()
-	out, err := g.run(g.bazel, g.queryArgs("--output=label", "--query_file="+f.Name())...)
+	out, err := g.run(g.bazel, g.queryArgs(append(extra, "--output=label", "--query_file="+f.Name())...)...)
 	if err != nil {
 		return nil, err
 	}

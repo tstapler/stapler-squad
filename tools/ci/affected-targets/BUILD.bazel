@@ -22,6 +22,7 @@ go_test(
     name = "affected-targets_test",
     srcs = [
         "affected_test.go",
+        "definitions_integration_test.go",
         "definitions_test.go",
     ],
     data = [
