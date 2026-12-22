@@ -37,13 +37,19 @@ func main() {
 	root := flag.String("root", ".", "repository root (for importer file counts and churn)")
 	since := flag.String("since", "180 days ago", "git log window for package churn")
 	cand := flag.Int("candidates", 200, "widest libraries whose incoming edges enter the churn-weighted ranking")
+	drop := flag.String("drop", "", "comma-separated `from>to` edges to remove first, to preview a cut")
 	flag.Parse()
 	g, err := load(*graphFile, *kindsFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "selectionfanin:", err)
 		os.Exit(1)
 	}
-	report(os.Stdout, g, *top, *perLib, *rank, *root)
+	for _, e := range strings.Split(*drop, ",") {
+		if from, to, ok := strings.Cut(e, ">"); ok {
+			g.dropEdge(from, to)
+		}
+	}
+	report(os.Stdout, g, *top, *perLib, *rank, *root, *since)
 	dataFanIn(os.Stdout, g)
 	churnRanking(os.Stdout, g, *root, *since, *cand, *rank)
 }
@@ -212,7 +218,7 @@ func importerFiles(root, from, to string) int {
 	return n
 }
 
-func report(w *os.File, g *graph, top, perLib, rank int, root string) {
+func report(w *os.File, g *graph, top, perLib, rank int, root, since string) {
 	type lib struct {
 		name  string
 		tests int
@@ -247,6 +253,18 @@ func report(w *os.File, g *graph, top, perLib, rank int, root string) {
 		}
 	}
 	fmt.Fprintf(w, "Total (go_library, test) selections: %d.\n\n", pairs)
+	if ch := churn(root, since); ch != nil {
+		var num, den int
+		for _, l := range libs {
+			if g.kind[l.name] == "go_library" {
+				num += l.tests * ch[pkgDir(l.name)]
+				den += ch[pkgDir(l.name)]
+			}
+		}
+		if den > 0 {
+			fmt.Fprintf(w, "Churn-weighted mean tests selected per library change (commits since %q): %.1f.\n\n", since, float64(num)/float64(den))
+		}
+	}
 	fmt.Fprintf(w, "Libraries and filegroups selecting under 10 tests: %d of %d.\n\n## Widest libraries\n\n| rule | tests selected |\n|---|---|\n", under10, len(libs))
 	for i := 0; i < top && i < len(libs); i++ {
 		fmt.Fprintf(w, "| %s | %d |\n", libs[i].name, libs[i].tests)
@@ -427,4 +445,18 @@ func dataFanIn(w *os.File, g *graph) {
 	for _, r := range rows {
 		fmt.Fprintf(w, "| %s | %d | %d |\n", r.test, r.with, r.without)
 	}
+}
+
+func (g *graph) dropEdge(from, to string) {
+	rm := func(m map[string][]string, k, v string) {
+		var keep []string
+		for _, x := range m[k] {
+			if x != v {
+				keep = append(keep, x)
+			}
+		}
+		m[k] = keep
+	}
+	rm(g.succ, from, to)
+	rm(g.pred, to, from)
 }
