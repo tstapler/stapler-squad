@@ -1,0 +1,17 @@
+{
+  "id": "remote:resolve-ssh-alias",
+  "type": "backend",
+  "service": "RemoteService",
+  "method": "ResolveSSHAlias",
+  "protoFile": "proto/session/v1/remote.proto",
+  "markerFound": true,
+  "handlerFile": "server/services/remote/sshconfig_rpc.go",
+  "tested": true,
+  "testIds": [
+    "TestResolveSSHAlias_UnauthenticatedReturnsUnauthenticated",
+    "TestResolveSSHAlias_FlagOffReturnsFailedPrecondition",
+    "TestResolveSSHAlias_FreeTypedAliasRejected",
+    "TestResolveSSHAlias_ResolvesAListedAlias"
+  ],
+  "lastModified": "2026-12-19T11:52:55.510453918-08:00"
+}

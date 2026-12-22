@@ -13,6 +13,7 @@ import { useFeatureFlag } from "@/lib/contexts/FeatureFlagsContext";
 import { getAuthStatus } from "@/lib/auth/passkey";
 
 jest.mock("@/lib/hooks/useRemotesService", () => ({ useRemotesService: jest.fn() }));
+jest.mock("@/lib/hooks/useSshAliasApi", () => ({ useSshAliasApi: jest.fn() }));
 jest.mock("@/lib/contexts/FeatureFlagsContext", () => ({ useFeatureFlag: jest.fn() }));
 jest.mock("@/lib/auth/passkey", () => ({ getAuthStatus: jest.fn() }));
 
@@ -95,6 +96,7 @@ describe("AddRemoteForm stdio flow", () => {
         kind: "stdio",
         command: ["<wrapper>", "ssh", "--stdio", "{target}"],
         target: "ws1",
+        alias: "",
         envPassthrough: ["A", "B"],
         acknowledgeTrust: true,
       })
