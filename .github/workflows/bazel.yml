@@ -8,6 +8,13 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      cache_prefix:
+        description: 'Remote cache key prefix for the bazel job: bazel-main (default) or exp-<name> for an isolated experiment cache'
+        default: bazel-main
+      cache_upload:
+        description: 'Publish blobs at the end of the bazel job: auto, true or false. Off main, the default prefix never publishes'
+        default: auto
 
 permissions:
   contents: read
@@ -84,13 +91,22 @@ jobs:
       # Remote cache in the repo's own GitHub Actions cache (tstapler/bazel-cache-proxy). Main writes, PRs only read (the
       # start action's upload=auto), so a PR never evicts main's blobs. A proxy that fails to start leaves the build on the
       # disk cache alone.
+      - name: Guard the experiment cache prefix
+        if: github.event_name == 'workflow_dispatch' && inputs.cache_prefix != '' && inputs.cache_prefix != 'bazel-main'
+        env:
+          PREFIX: ${{ inputs.cache_prefix }}
+        run: |
+          # bazel-main* belongs to main; a custom prefix must start with exp- so an experiment cannot touch it.
+          [[ $PREFIX == exp-* ]] || { echo "::error::cache_prefix must be bazel-main or start with exp-"; exit 1; }
       - name: Start the remote cache proxy
         id: proxy
         if: steps.scope.outputs.code == 'true'
         continue-on-error: true  # a failed cargo install must leave the build on the disk cache
         uses: ./.github/actions/bazel-cache-proxy/start
         with:
-          prefix: bazel-main
+          prefix: ${{ inputs.cache_prefix || 'bazel-main' }}
+          # A branch dispatch must not write main's cache: it publishes only under a non-default prefix.
+          upload: ${{ (github.ref != 'refs/heads/main' && (inputs.cache_prefix || 'bazel-main') == 'bazel-main') && 'false' || (inputs.cache_upload || 'auto') }}
       - name: Remote cache flags
         if: steps.scope.outputs.code == 'true'
         env:
