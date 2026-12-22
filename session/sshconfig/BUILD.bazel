@@ -26,6 +26,7 @@ alias(
 go_test(
     name = "sshconfig_test",
     srcs = ["resolve_test.go"],
+    data = glob(["testdata/**"]),
     embed = [":sshconfig"],
     deps = [
         "//session/cmdtransport",
