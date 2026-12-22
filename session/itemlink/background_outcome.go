@@ -29,6 +29,7 @@ var FailureEndReasons = map[string]struct{}{
 	"cost_ceiling":           {},
 	"other":                  {},
 	"parse_error":            {},
+	"triage_circuit_tripped": {},
 	"dispatch_failed":        {},
 	"dispatch_incomplete":    {},
 	"jules_timed_out":        {},

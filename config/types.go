@@ -5,8 +5,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tstapler/stapler-squad/session/domain"
-
 	"github.com/tstapler/stapler-squad/log"
 )
 
@@ -631,8 +629,9 @@ type AliasConfig struct {
 	// At session creation, invocation-time extraFlags are appended after these.
 	CLIFlags string `json:"cli_flags,omitempty"`
 	// SessionType overrides the session creation mode for this alias.
-	// SessionTypeDefault (empty) means use the default (directory session).
-	SessionType domain.SessionType `json:"session_type,omitempty"`
+	// Empty means use the default (directory session). Holds a domain.SessionType value; kept a plain
+	// string so config does not import session/domain.
+	SessionType string `json:"session_type,omitempty"`
 	// NamePrefix is prepended to the user-supplied session label when naming sessions.
 	// For example, prefix "ssq-" + label "my-feature" → session name "ssq-my-feature".
 	NamePrefix string `json:"name_prefix,omitempty"`
