@@ -24,6 +24,7 @@ import type { RemoteConfigInfo } from "@/lib/hooks/useRemotesService";
 jest.mock("@/lib/hooks/useRemotesService", () => ({
   useRemotesService: jest.fn(),
 }));
+jest.mock("@/lib/hooks/useSshAliasApi", () => ({ useSshAliasApi: jest.fn() }));
 
 const mockUseRemotesService = useRemotesService as jest.MockedFunction<typeof useRemotesService>;
 
