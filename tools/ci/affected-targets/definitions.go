@@ -141,7 +141,7 @@ func bzlRisky(rel, moduleText string, versions ...string) bool {
 			return true
 		}
 	}
-	label := "//" + path.Dir(rel) + ":" + path.Base(rel)
+	label := bzlLabel(rel)
 	return strings.Contains(moduleText, label) || strings.Contains(moduleText, rel)
 }
 
@@ -160,7 +160,7 @@ func (g *bazelGraph) DefinitionSeeds(files []string) ([]string, error) {
 	g.reapStale()
 	moduleText := g.readModuleText()
 	pkgs, newPkg := map[string]bool{}, map[string]bool{}
-	var bzls []string
+	var bzls, forward []string
 	for _, f := range files {
 		baseText, exists, err := g.baseFile(mergeBase, f)
 		if err != nil {
@@ -175,6 +175,11 @@ func (g *bazelGraph) DefinitionSeeds(files []string) ([]string, error) {
 				return nil, fmt.Errorf("%s defines rules or is consumed outside BUILD loads", f)
 			}
 			bzls = append(bzls, f)
+			fwd, ok := loadsChanged(baseText, string(headRaw), path.Dir(f))
+			if !ok {
+				return nil, fmt.Errorf("%s changes a load() that cannot be mapped to a workspace file", f)
+			}
+			forward = append(forward, fwd...)
 			continue
 		}
 		pkg, ok := g.PackageOf(f)
@@ -182,6 +187,11 @@ func (g *bazelGraph) DefinitionSeeds(files []string) ([]string, error) {
 			return nil, fmt.Errorf("no package for %s", f)
 		}
 		pkgs[pkg] = true
+		fwd, ok := loadsChanged(baseText, string(headRaw), strings.TrimPrefix(pkg, "//"))
+		if !ok {
+			return nil, fmt.Errorf("%s changes a load() that cannot be mapped to a workspace file", f)
+		}
+		forward = append(forward, fwd...)
 		if !exists {
 			newPkg[pkg] = true
 			continue
@@ -189,18 +199,20 @@ func (g *bazelGraph) DefinitionSeeds(files []string) ([]string, error) {
 		if opaqueChanged(baseText, string(headRaw)) {
 			return nil, fmt.Errorf("%s edits statements the digest cannot compare", f)
 		}
-		if err := g.checkRepointedLoads(mergeBase, f, pkg, baseText, string(headRaw), moduleText); err != nil {
+	}
+	if len(bzls) > 0 || len(forward) > 0 {
+		if err := g.checkLoadClosure(bzls, forward, moduleText); err != nil {
 			return nil, err
 		}
 	}
 	if len(bzls) > 0 {
-		if err := g.addLoaders(bzls, moduleText, pkgs); err != nil {
+		if err := g.addLoaders(bzls, pkgs); err != nil {
 			return nil, err
 		}
 	}
 	var seeds, compare []string
 	for _, f := range bzls {
-		if lbl := "//" + path.Dir(f) + ":" + path.Base(f); g.InGraph(lbl) {
+		if lbl := bzlLabel(f); g.InGraph(lbl) {
 			seeds = append(seeds, lbl) // also an input (bzl_library srcs, data) of some target
 		}
 	}
@@ -229,9 +241,9 @@ func rbuildfilesArgs(bzls []string) []string {
 	return []string{"--universe_scope=//...", "--order_output=no", "rbuildfiles(" + strings.Join(bzls, ",") + ")"}
 }
 
-// addLoaders adds the packages whose BUILD files load the changed .bzl files, and widens when any loader is
-// itself a .bzl that defines rules or when nothing loads them.
-func (g *bazelGraph) addLoaders(bzls []string, moduleText string, pkgs map[string]bool) error {
+// addLoaders adds the packages whose BUILD files load the changed .bzl files (rbuildfiles reports BUILD files
+// only, transitively through intermediate .bzl files) and widens when nothing loads them.
+func (g *bazelGraph) addLoaders(bzls []string, pkgs map[string]bool) error {
 	args := rbuildfilesArgs(bzls)
 	lo, err := g.query(args[len(args)-1], args[:len(args)-1]...)
 	if err != nil {
@@ -241,16 +253,28 @@ func (g *bazelGraph) addLoaders(bzls []string, moduleText string, pkgs map[strin
 		return fmt.Errorf("no BUILD file loads %v", bzls)
 	}
 	for _, l := range lo {
-		pkg, name, _ := strings.Cut(l, ":")
-		switch {
-		case name == "BUILD.bazel" || name == "BUILD":
+		if pkg, name, _ := strings.Cut(l, ":"); name == "BUILD.bazel" || name == "BUILD" {
 			pkgs[pkg] = true
-		case strings.HasSuffix(name, ".bzl"):
-			rel := strings.TrimPrefix(pkg, "//") + "/" + name
-			raw, err := os.ReadFile(filepath.Join(g.root, strings.TrimPrefix(rel, "/")))
-			if err != nil || bzlRisky(rel, moduleText, string(raw)) {
-				return fmt.Errorf("loader %s defines rules or cannot be read", l)
-			}
+		}
+	}
+	return nil
+}
+
+// checkLoadClosure widens when any .bzl a change can reach defines rules: the changed .bzl files' loaders (a
+// changed helper reaches the rule that calls it) and everything newly loaded or no longer loaded, followed
+// through their own loads. `--output=build` cannot show a changed implementation, so none of these may narrow.
+func (g *bazelGraph) checkLoadClosure(reverse, forward []string, moduleText string) error {
+	lg, err := g.buildLoadGraph()
+	if err != nil {
+		return err
+	}
+	for _, f := range lg.closure(reverse, forward) {
+		raw, err := os.ReadFile(filepath.Join(g.root, f))
+		if err != nil {
+			return fmt.Errorf("%s is in the load closure but unreadable: %w", f, err)
+		}
+		if bzlRisky(f, moduleText, string(raw)) {
+			return fmt.Errorf("%s defines rules and is reachable from the change", f)
 		}
 	}
 	return nil
@@ -300,26 +324,6 @@ func (g *bazelGraph) baseFile(mergeBase, f string) (string, bool, error) {
 		return "", false, fmt.Errorf("show %s: %w", f, err)
 	}
 	return text, true, nil
-}
-
-// checkRepointedLoads widens when a BUILD edit changes its load() statements to or from a .bzl that defines
-// rules: the rule text is identical but the implementation is not.
-func (g *bazelGraph) checkRepointedLoads(mergeBase, f, pkg, baseText, headText, moduleText string) error {
-	paths, ok := loadsChanged(baseText, headText, strings.TrimPrefix(pkg, "//"))
-	if !ok {
-		return fmt.Errorf("%s changes a load() that cannot be mapped to a workspace file", f)
-	}
-	for _, p := range paths {
-		head, _ := os.ReadFile(filepath.Join(g.root, p))
-		base, _, err := g.baseFile(mergeBase, p)
-		if err != nil {
-			return err
-		}
-		if bzlRisky(p, moduleText, string(head), base) {
-			return fmt.Errorf("%s repoints a load to %s, which defines rules", f, p)
-		}
-	}
-	return nil
 }
 
 // reapStale removes registered worktrees and leftover directories from killed earlier runs.

@@ -317,20 +317,81 @@ func TestRbuildfilesArgsRecordedCommandLine(t *testing.T) {
 	}
 }
 
-func TestDefinitionSeedsStarlarkRuleBzlAndRuleDefiningLoaderWiden(t *testing.T) {
-	f, root := newRepo(t, map[string]string{"t/r.bzl": "x = 1\n", "t/ok.bzl": "def f(): pass\n", "t/loader.bzl": "def g(): pass\n"},
-		map[string]string{"t/BUILD.bazel": "", "t/r.bzl": "r = rule(implementation = _impl)\n", "t/ok.bzl": "def f(a): pass\n", "t/loader.bzl": "r = aspect(implementation = _i)\n"})
+func TestDefinitionSeedsStarlarkRuleBzlAndUnloadedBzlWiden(t *testing.T) {
+	f, root := newRepo(t, map[string]string{"t/r.bzl": "x = 1\n", "t/ok.bzl": "def f(): pass\n"},
+		map[string]string{"t/BUILD.bazel": "", "t/r.bzl": "r = rule(implementation = _impl)\n", "t/ok.bzl": "def f(a): pass\n"})
 	f.rb = []string{"//t:BUILD.bazel"}
 	if _, err := seedsFor(t, f, root, "t/r.bzl"); err == nil {
 		t.Fatal("a .bzl that defines a rule must widen")
 	}
-	f.rb = []string{"//t:BUILD.bazel", "//t:loader.bzl"}
-	if _, err := seedsFor(t, f, root, "t/ok.bzl"); err == nil {
-		t.Fatal("a .bzl loaded by a rule-defining .bzl must widen")
-	}
 	f.rb = nil
 	if _, err := seedsFor(t, f, root, "t/ok.bzl"); err == nil {
 		t.Fatal("a .bzl no BUILD loads must widen")
+	}
+}
+
+// The reviewer's fixtures: rbuildfiles reports BUILD files only, so .bzl-to-.bzl reachability is parsed here.
+func TestLoadClosureFixtures(t *testing.T) {
+	ruleBzl := func(load string) string { return load + "r = rule(implementation = _impl)\n" }
+	build := func(lbl string) string { return "load(\"" + lbl + "\", \"r\")\n" + rule("r", "x", `"a"`) }
+	cases := []struct {
+		name       string
+		base, head map[string]string
+		changed    string
+		widen      bool
+	}{
+		{"S3 helper edited under a rule-defining loader",
+			map[string]string{"h/y.bzl": "def h(): return 1\n"},
+			map[string]string{"pkg/BUILD.bazel": build("//h:x.bzl"), "h/x.bzl": ruleBzl("load(\":y.bzl\", \"h\")\n"), "h/y.bzl": "def h(): return 2\n"},
+			"h/y.bzl", true},
+		{"S1 .bzl-only repoint of a re-export under a rule",
+			map[string]string{"h/x.bzl": "load(\":impl1.bzl\", \"i\")\n", "h/impl1.bzl": "i = 1\n"},
+			map[string]string{"pkg/BUILD.bazel": build("//h:z.bzl"), "h/z.bzl": ruleBzl("load(\":x.bzl\", \"i\")\n"), "h/x.bzl": "load(\":impl2.bzl\", \"i\")\n", "h/impl1.bzl": "i = 1\n", "h/impl2.bzl": "i = 2\n"},
+			"h/x.bzl", true},
+		{"S4 control: helper edited, nothing rule-defining reaches it",
+			map[string]string{"pkg/BUILD.bazel": build("//h:x.bzl"), "h/x.bzl": "load(\":y.bzl\", \"h\")\nr = h\n", "h/y.bzl": "def h(): return 1\n"},
+			map[string]string{"pkg/BUILD.bazel": build("//h:x.bzl"), "h/x.bzl": "load(\":y.bzl\", \"h\")\nr = h\n", "h/y.bzl": "def h(): return 2\n"},
+			"h/y.bzl", false},
+	}
+	for _, c := range cases {
+		f, root := newRepo(t, c.base, c.head)
+		f.rb = []string{"//pkg:BUILD.bazel"}
+		_, err := seedsFor(t, f, root, c.changed)
+		if (err != nil) != c.widen {
+			t.Errorf("%s: widen=%v err=%v", c.name, c.widen, err)
+		}
+	}
+}
+
+func TestLoadClosureBuildRepointToReExportOfRuleDefiner(t *testing.T) {
+	ld := func(lbl string) string { return "load(\"" + lbl + "\", \"r\")\n" + rule("r", "x", `"a"`) }
+	base := map[string]string{"pkg/BUILD.bazel": ld("//h:a.bzl"), "h/a.bzl": "load(\":i1.bzl\", \"r\")\n", "h/i1.bzl": "r = 1\n"}
+	head := map[string]string{"pkg/BUILD.bazel": ld("//h:c.bzl"), "h/a.bzl": "load(\":i1.bzl\", \"r\")\n", "h/i1.bzl": "r = 1\n",
+		"h/c.bzl": "load(\":d.bzl\", \"r\")\n", "h/d.bzl": "r = rule(implementation = _impl)\n"}
+	f, root := newRepo(t, base, head)
+	if _, err := seedsFor(t, f, root, "pkg/BUILD.bazel"); err == nil {
+		t.Fatal("S2: a BUILD repoint to a re-export whose closure defines a rule must widen")
+	}
+	head["h/d.bzl"] = "r = 3\n"
+	f, root = newRepo(t, base, head)
+	if _, err := seedsFor(t, f, root, "pkg/BUILD.bazel"); err != nil {
+		t.Fatalf("a repoint whose closure defines no rule stays narrow: %v", err)
+	}
+}
+
+func TestBzlRiskyMatchesRelativePathMentionAndRootLabel(t *testing.T) {
+	t.Parallel()
+	if !bzlRisky("tools/x/m.bzl", "--some_flag=tools/x/m.bzl", "def f(): pass\n") {
+		t.Error("a relative-path mention in MODULE/.bazelrc must count")
+	}
+	if !bzlRisky("m.bzl", "load(\"//:m.bzl\")", "def f(): pass\n") {
+		t.Error("a root-level .bzl is the label //:m.bzl")
+	}
+	if got := bzlLabel("m.bzl"); got != "//:m.bzl" {
+		t.Errorf("got %q", got)
+	}
+	if got := bzlLabel("a/b/m.bzl"); got != "//a/b:m.bzl" {
+		t.Errorf("got %q", got)
 	}
 }
 

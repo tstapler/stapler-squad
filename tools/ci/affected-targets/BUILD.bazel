@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "affected.go",
         "definitions.go",
+        "loadgraph.go",
         "main.go",
         "starlarkscan.go",
     ],
