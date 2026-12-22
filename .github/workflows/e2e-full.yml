@@ -1,0 +1,562 @@
+name: E2E full
+
+# The full e2e suite (every spec under tests/e2e/, every Chromium project, 5 shards) against the Bazel-built binary,
+# scored by scripts/e2e-baseline-compare.ts against the committed per-test classes
+# (tests/e2e/baseline/next-e2e-baseline.json, recorded from the last Next build) and the expected-diff list
+# (tests/e2e/baseline/bun-expected-diff.json). A baseline-'pass' test that hard-fails after the one-worker confirmation
+# rerun fails the `e2e (full)` job, as does a failing spec absent from the baseline.
+# Runs on push to main and from nightly.yml (workflow_call); never on a PR (`e2e` in bazel-e2e.yml is the PR check,
+# built exactly as `e2e-binary` below). It never writes the Bazel cache (tools/bzl/wfcachecheck).
+# Firefox/WebKit coverage is the optional `e2e secondary browsers` job (nightly passes secondary-browsers: true).
+# Retired with build.yml (S10): the make/buf/go build of this binary, the Go test shards, web-checks and go-guards;
+# the coverage ledger is in docs/reference/ci-job-budget.md.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - 'install.sh'
+      - 'proto/**'
+      - 'web-app/src/**'
+      - 'web-app/package.json'
+      - 'web-app/bun.lock'
+      - 'web-app/build/**'
+      - 'web-app/index.html'
+      - 'web-app/patches/**'
+      - 'web-app/bunfig.toml'
+      - 'web-app/scripts/ci/**'
+      - 'server/middleware/testdata/**'
+      - '.bun-version'
+      - '.gitmodules'
+      - 'third_party/**'
+      - 'tests/e2e/**'
+      - 'web-app/tests/e2e/**'
+      - 'scripts/e2e-*.ts'
+      - 'MODULE.bazel'
+      - 'MODULE.bazel.lock'
+      - '.bazelrc'
+      - 'tools/bzl/**'
+      - '**/BUILD.bazel'
+      - 'tools/bazel'
+      - 'instrumentation/**'
+      - '.github/workflows/e2e-full.yml'
+  workflow_dispatch:
+    inputs:
+      secondary-browsers:
+        description: 'Also run the Firefox/WebKit projects (informational)'
+        required: false
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      secondary-browsers:
+        description: 'Also run the Firefox/WebKit projects (informational)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# github.workflow is the caller's name under workflow_call, so nightly.yml's call never queues behind (or gets replaced
+# by) a push-to-main run of this file. Main-branch runs are never cancelled.
+concurrency:
+  group: e2e-full-${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Single knob for the e2e shard count: e2e-env turns it into the matrix, and every shard passes it to
+# `--shard=N/<total>`. The slowest shards run ~30 of their 40 min budget (project_plans/e2e-test-parallelization/decisions/).
+env:
+  E2E_SHARD_TOTAL: 5
+  # Playwright workers per shard. global-setup starts one isolated server per worker
+  # (tests/e2e/helpers/server-pool.ts), so this is also the per-shard server count.
+  E2E_WORKERS: 3
+
+jobs:
+  # Resolves the Playwright version pinned by tests/e2e/bun.lock so the shards can run in the matching official image
+  # (browsers + OS libraries preinstalled) instead of `playwright install --with-deps` on every shard runner.
+  e2e-env:
+    name: e2e environment (Playwright image tag)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      playwright-version: ${{ steps.pw.outputs.version }}
+      shards: ${{ steps.shards.outputs.matrix }}
+      shard-total: ${{ steps.shards.outputs.total }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            tests/e2e/bun.lock
+            tests/e2e/scripts
+            tests/e2e/shard-timings.json
+            .bun-version
+            .github/actions/setup-bun
+            .github/actions/cache-main-writes
+          sparse-checkout-cone-mode: false
+
+      - name: Read pinned Playwright version
+        id: pw
+        run: |
+          v=$(grep -oE '"@playwright/test@[0-9]+\.[0-9]+\.[0-9]+"' tests/e2e/bun.lock | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          [ -n "$v" ] || { echo "::error::could not read @playwright/test version from tests/e2e/bun.lock" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      # Never a pull_request here, so this is always the full suite.
+      - name: Build shard matrix
+        id: shards
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+        run: bash tests/e2e/scripts/plan-e2e-shards.sh
+
+  # The binary comes from the same Bazel build as bazel-e2e.yml's `e2e` job (stamped, web UI embedded, no generated code
+  # in the tree); the shards download it instead of each rebuilding it.
+  e2e-binary:
+    name: e2e binary (Bazel build)
+    # Not ubuntu-latest: keep the runner the PR `e2e` job builds on.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          filter: blob:none  # history without ~16GB of old blobs
+
+      - name: Set up Bazel
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          disk-cache: false  # bazel.yml no longer saves a disk cache; the remote cache proxy below serves it
+          repository-cache: true
+          cache-save: false  # restore only: the cache is written by bazel.yml
+
+      # Reads the remote cache the `bazel` job writes on main, so the woven binary and web dist are fetched, not rebuilt.
+      - name: Start the remote cache proxy
+        continue-on-error: true  # a failed cargo install leaves the build uncached, as before
+        uses: ./.github/actions/bazel-cache-proxy/start
+        with:
+          prefix: bazel-main
+          upload: 'false'
+
+      - name: Remote cache flags
+        run: |
+          if [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ]; then
+            for _ in $(seq 300); do curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1 && break; sleep 1; done
+            if curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1; then
+              echo "build --remote_cache=http://127.0.0.1:9090/cache --remote_upload_local_results=false --experimental_remote_cache_eviction_retries=5" >> "$HOME/.bazelrc"
+              sed -n 's/^build:ci-cache-read /build /p' .bazelrc >> "$HOME/.bazelrc"
+            fi
+          fi
+
+      # Not /usr/local/lib/android: a Bazel repository rule fails if the SDK ANDROID_HOME names is gone.
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      # Stamping embeds the git revision that the revision guard below checks. dist_staged is named so the embedded web
+      # tree is on disk for the next step; the guard is built here so no Go toolchain is needed on the runner.
+      - name: Build the binary
+        run: |
+          for i in 1 2; do
+            bazel build --config=ci --stamp --workspace_status_command=tools/bzl/workspace_status.sh --lockfile_mode=error \
+              --remote_upload_local_results=false //:stapler-squad //server/web:dist_staged \
+              //tests/demo/seed //tests/e2e/seed-hidden //tests/e2e/sshd //tools/bzl/e2eguard && break
+            [ "$i" = 1 ] || exit 1
+            echo "retrying once"
+          done
+          mkdir -p out
+          cp -L bazel-bin/stapler-squad out/stapler-squad
+          cp -L bazel-bin/tests/demo/seed/seed_/seed out/seed-demo
+          cp -L bazel-bin/tests/e2e/seed-hidden/seed-hidden_/seed-hidden out/seed-hidden
+          cp -L bazel-bin/tests/e2e/sshd/sshd_/sshd out/e2e-sshd
+          cp -L bazel-bin/tools/bzl/e2eguard/e2eguard_/e2eguard "$RUNNER_TEMP/e2eguard"
+
+      - name: Verify the real web UI was embedded (not a stub)
+        run: |
+          index=bazel-bin/server/web/dist/index.html
+          if [ ! -s "$index" ] || grep -q '<body></body>' "$index"; then
+            echo "::error::$index is missing or a stub: the Bazel build did not embed the web UI"
+            exit 1
+          fi
+
+      # Frees the output base and keeps the server from mutating the disk cache while the post step archives it.
+      - name: Stop Bazel and free its output base
+        run: |
+          bazel clean --expunge
+          df -h /
+
+      - name: Revision guard (binary must come from HEAD)
+        run: |
+          "$RUNNER_TEMP/e2eguard" out/stapler-squad
+
+      - name: Upload binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-binary
+          path: |
+            out/stapler-squad
+            out/seed-demo
+            out/seed-hidden
+            out/e2e-sshd
+          if-no-files-found: error
+          retention-days: 1
+
+  e2e-shard:
+    name: e2e (full) shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    needs: [e2e-env, e2e-binary]
+    timeout-minutes: 50
+    # Official Playwright image: browsers and OS libraries are baked in, so there is no apt-get / `playwright install`
+    # per shard. The tag comes from bun.lock via e2e-env.
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.e2e-env.outputs.playwright-version }}-noble
+      options: --init --ipc=host
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.e2e-env.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: tstapler/gha-actions/mem-sampler@81d97c8c6a909a3e12f64d0043644cb76c3cfb84 # v0.2.0
+
+      - name: Download binary
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-binary
+
+      - name: Make binary executable
+        run: chmod +x stapler-squad seed-demo seed-hidden e2e-sshd
+
+      # setup-bun unzips its download, the server and some specs shell out to tmux; install only what the image lacks.
+      # apt gets its own timeouts: killing a wrapper with `timeout` would orphan apt-get holding the dpkg lock and fail
+      # every retry with exit 100.
+      - name: Ensure unzip, tmux and git
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          missing=()
+          for tool in unzip tmux git; do command -v "$tool" >/dev/null || missing+=("$tool"); done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=60)
+            for attempt in 1 2 3; do
+              if apt-get "${apt_opts[@]}" update -qq && apt-get "${apt_opts[@]}" install -y -qq --no-install-recommends "${missing[@]}"; then break; fi
+              [ "$attempt" = 3 ] && { echo "::error::could not install ${missing[*]}" >&2; exit 1; }
+              sleep 10
+            done
+          fi
+          tmux -V; git --version
+
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Install test dependencies
+        run: cd tests/e2e && bun install --frozen-lockfile
+
+      - name: Check Playwright version
+        run: npx --prefix tests/e2e playwright --version
+
+      # Report-only: the recorded baseline already holds hundreds of failing specs, so raw Playwright failures must not
+      # fail the shard; the merge job / comparator is the verdict. Only a blown budget or a harness crash (no blob
+      # report) fails a shard. The soft timeout fires before the job's hard 50m.
+      - name: Run e2e shard ${{ matrix.shard }}/${{ needs.e2e-env.outputs.shard-total }}
+        env:
+          TEST_SERVER_BINARY: ${{ github.workspace }}/stapler-squad
+          TEST_SEED_DEMO: ${{ github.workspace }}/seed-demo
+          TEST_SEED_HIDDEN: ${{ github.workspace }}/seed-hidden
+          TEST_SSHD_BINARY: ${{ github.workspace }}/e2e-sshd
+          MEM_LABEL: e2e-shard-${{ matrix.shard }}
+        run: |
+          cd tests/e2e
+          mem-sampler --out "$GITHUB_WORKSPACE/ci-mem-head/metrics.json" --label "$MEM_LABEL" -- \
+            timeout 40m bash scripts/run-ci-shard.sh ${{ matrix.shard }} ${{ needs.e2e-env.outputs.shard-total }} || {
+            EXIT_CODE=$?
+            if [ $EXIT_CODE -eq 124 ]; then
+              echo "::error::CI-BUDGET-EXCEEDED: 'e2e-full' shard ${{ matrix.shard }} exceeded its 40m budget"
+              echo "CI-BUDGET-EXCEEDED: 'e2e-full' shard ${{ matrix.shard }} exceeded its 40m budget" >> "$GITHUB_STEP_SUMMARY"
+              exit $EXIT_CODE
+            fi
+            ls blob-report/*.zip > /dev/null
+          }
+
+      # The run step above tolerates raw test failures (report-only). A server that never started or a global-setup
+      # error leaves a blob report with zero executed tests and used to pass the shard.
+      - name: Fail if shard ${{ matrix.shard }} ran no tests or hit a setup error
+        run: |
+          node tests/e2e/scripts/assert-e2e-report.mjs tests/e2e/shard-report.json --label "e2e-full shard ${{ matrix.shard }}"
+          if [ -f tests/e2e/shard-stress-skipped ]; then echo "shard ${{ matrix.shard }}: stress pass not selected"; exit 0; fi
+          node tests/e2e/scripts/assert-e2e-report.mjs tests/e2e/shard-report-stress.json --label "e2e-full shard ${{ matrix.shard }} (stress pass)"
+
+      - name: Upload blob report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-full-blob-${{ matrix.shard }}
+          path: tests/e2e/blob-report
+          if-no-files-found: error
+          retention-days: 1
+
+  # Besides merging the shards and running the comparator, this job reruns the tests the comparator would fail with one
+  # worker, so only a test that fails again in isolation gates (scripts/e2e-confirm.ts). Why: with E2E_WORKERS x shards a
+  # different handful of tests hard-fails every run (load flakiness).
+  e2e:
+    name: e2e (full)
+    runs-on: ubuntu-latest
+    needs: [e2e-env, e2e-binary, e2e-shard]
+    # e2e-env or e2e-binary failing leaves the shards skipped; still run so this check goes red.
+    if: always() && (needs.e2e-shard.result != 'skipped' || needs.e2e-env.result == 'failure' || needs.e2e-binary.result == 'failure')
+    # Merge + comparator ~2 min; add container start, select, and up to 18 min of rerun.
+    timeout-minutes: 35
+    # An empty playwright-version (e2e-env failed) would make the image `v-noble`, which fails to pull with an opaque
+    # error; fall back to a plain image so the first step can say what is wrong.
+    container:
+      image: ${{ needs.e2e-env.outputs.playwright-version != '' && format('mcr.microsoft.com/playwright:v{0}-noble', needs.e2e-env.outputs.playwright-version) || 'ubuntu:24.04' }}
+      options: --init --ipc=host
+    # Container jobs default `run` to sh (dash), which rejects `set -o pipefail` in the comparator step.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fail clearly if e2e-env produced no Playwright version
+        if: needs.e2e-env.outputs.playwright-version == ''
+        run: |
+          echo "::error::e2e-env produced no playwright-version (see the e2e-env job); the Playwright image tag cannot be built"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Ensure unzip, tmux and git
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          missing=()
+          for tool in unzip tmux git; do command -v "$tool" >/dev/null || missing+=("$tool"); done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=60)
+            for attempt in 1 2 3; do
+              if apt-get "${apt_opts[@]}" update -qq && apt-get "${apt_opts[@]}" install -y -qq --no-install-recommends "${missing[@]}"; then break; fi
+              [ "$attempt" = 3 ] && { echo "::error::could not install ${missing[*]}" >&2; exit 1; }
+              sleep 10
+            done
+          fi
+
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+
+      - name: Install test dependencies
+        run: cd tests/e2e && bun install --frozen-lockfile
+
+      - name: Download shard blob reports
+        if: needs.e2e-shard.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: e2e-full-blob-*
+          path: tests/e2e/all-blobs
+          merge-multiple: true
+
+      - name: Merge shards into one Playwright JSON report
+        if: needs.e2e-shard.result == 'success'
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/tests/e2e/playwright-report/report.json
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/tests/e2e/playwright-report/report.json
+        run: cd tests/e2e && npx playwright merge-reports --reporter=json ./all-blobs
+
+      - name: Fail if the merged report is empty or has runner errors
+        if: needs.e2e-shard.result == 'success'
+        run: node tests/e2e/scripts/assert-e2e-report.mjs tests/e2e/playwright-report/report.json --label "merged e2e-full"
+
+      - name: Fail if any shard did not complete
+        if: needs.e2e-shard.result != 'success'
+        run: |
+          echo "::error::an e2e shard failed or blew its budget (result: ${{ needs.e2e-shard.result }})"
+          exit 1
+
+      - name: Upload Playwright JSON report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-full-report
+          path: tests/e2e/playwright-report/report.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      # Fresh per-spec durations for run-ci-shard.sh's balanced assignment: download this artifact and commit it as
+      # tests/e2e/shard-timings.json when the suite or its slow specs shift (see tests/e2e/scripts/shard-assign.ts).
+      # Take it from a full, uncut run: a shard cut off by its global timeout leaves unreached specs with no durations.
+      - name: Write shard timings
+        if: always() && hashFiles('tests/e2e/playwright-report/report.json') != ''
+        continue-on-error: true
+        run: |
+          bun tests/e2e/scripts/shard-assign.ts timings --report tests/e2e/playwright-report/report.json --out tests/e2e/shard-timings.new.json
+          bun tests/e2e/scripts/shard-assign.ts drift --report tests/e2e/playwright-report/report.json --total ${{ env.E2E_SHARD_TOTAL }} | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload shard timings
+        if: always() && hashFiles('tests/e2e/shard-timings.new.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-shard-timings
+          path: tests/e2e/shard-timings.new.json
+          retention-days: 7
+
+      # Selects the tests the comparator would fail; ends there with no failures, and with more than 40 reruns nothing
+      # (that many failures is not load flakiness).
+      - name: Select the tests to confirm
+        id: select
+        if: always() && needs.e2e-shard.result == 'success'
+        run: |
+          mkdir -p /tmp/e2e-full-confirmation/reruns
+          bun scripts/e2e-confirm.ts select \
+            --baseline tests/e2e/baseline/next-e2e-baseline.json \
+            --expected-diff tests/e2e/baseline/bun-expected-diff.json \
+            --bun-report tests/e2e/playwright-report/report.json \
+            --out /tmp/e2e-full-confirmation/selection.json | tee -a "$GITHUB_STEP_SUMMARY"
+        continue-on-error: true
+
+      - name: Download binary
+        if: steps.select.outputs.status == 'rerun'
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-binary
+
+      # The same binary, one worker, only the selected tests. An error here leaves the original failures in force.
+      - name: Rerun the failing tests with one worker
+        if: steps.select.outputs.status == 'rerun'
+        continue-on-error: true
+        # Hard cap above the 18 min --budget-ms: a hang in Playwright teardown or spawnSync must not eat the
+        # job's 35 min and lose the comparator verdict (the step is continue-on-error, so the gate still runs).
+        timeout-minutes: 22
+        env:
+          TEST_SERVER_BINARY: ${{ github.workspace }}/stapler-squad
+          TEST_SEED_DEMO: ${{ github.workspace }}/seed-demo
+          TEST_SEED_HIDDEN: ${{ github.workspace }}/seed-hidden
+          TEST_SSHD_BINARY: ${{ github.workspace }}/e2e-sshd
+        run: |
+          chmod +x stapler-squad seed-demo seed-hidden e2e-sshd
+          # 18 of this job's 35 minutes; unreached tests keep their failure and are reported as not rerun.
+          bun scripts/e2e-confirm.ts run --selection /tmp/e2e-full-confirmation/selection.json \
+            --out-dir /tmp/e2e-full-confirmation/reruns --budget-ms 1080000
+
+      # Only tests that fail again in the isolated rerun keep gating. Without a selection the comparator reads
+      # the unconfirmed report.
+      - name: Fold the confirmation rerun into the report
+        if: always()
+        run: |
+          report=tests/e2e/playwright-report/report.json
+          confirmed=tests/e2e/playwright-report/report-confirmed.json
+          if [ -f /tmp/e2e-full-confirmation/selection.json ] && [ -f "$report" ]; then
+            bun scripts/e2e-confirm.ts merge --bun-report "$report" \
+              --selection /tmp/e2e-full-confirmation/selection.json \
+              --rerun-dir /tmp/e2e-full-confirmation/reruns --out "$confirmed" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No confirmation selection; the comparator reads the unconfirmed report." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload confirmation results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-full-confirmation
+          path: |
+            /tmp/e2e-full-confirmation
+            tests/e2e/playwright-report/report-confirmed.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Run the baseline comparator
+        if: always()
+        # pipefail: without it, the step's exit status is tee's (always 0), masking a comparator failure --
+        # this job's result must be the comparator's verdict.
+        run: |
+          set -o pipefail
+          report=tests/e2e/playwright-report/report-confirmed.json
+          [ -f "$report" ] || report=tests/e2e/playwright-report/report.json
+          bun scripts/e2e-baseline-compare.ts \
+            --baseline tests/e2e/baseline/next-e2e-baseline.json \
+            --expected-diff tests/e2e/baseline/bun-expected-diff.json \
+            --bun-reports "$report" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Informational Firefox/WebKit coverage against the same Bazel-built binary (nightly passes secondary-browsers: true).
+  # webkit-mobile (not mobile-webkit, a separate Files-viewer-mobile project gated by PW_WEBKIT=1) carries 6
+  # next-e2e-baseline.json baseline-"pass" entries; mobile-webkit's coverage is preserved via PW_WEBKIT=1.
+  e2e-secondary-browsers:
+    name: e2e secondary browsers
+    if: ${{ inputs.secondary-browsers }}
+    runs-on: ubuntu-24.04  # Playwright has no browser build for ubuntu-26.04 (ubuntu-latest); remove when playwright-core adds ubuntu26.04 (check its hostPlatform table / release notes)
+    needs: e2e-binary
+    continue-on-error: true
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+
+      - name: Download binary
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-binary
+
+      - name: Make binary executable
+        run: chmod +x stapler-squad seed-demo seed-hidden e2e-sshd
+
+      - name: Install tmux and git
+        timeout-minutes: 10
+        run: |
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=60)
+          for i in 1 2; do
+            sudo apt-get "${apt_opts[@]}" update -qq && sudo apt-get "${apt_opts[@]}" install -y -qq --no-install-recommends tmux git && break
+            [ "$i" = 1 ] || exit 1
+            echo "retrying once"
+          done
+
+      - name: Cache Playwright browsers
+        uses: ./.github/actions/cache-main-writes
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-secondary-${{ runner.os }}-${{ hashFiles('tests/e2e/bun.lock') }}
+
+      - name: Install Playwright + test dependencies
+        run: |
+          cd tests/e2e
+          bun install --frozen-lockfile
+          npx playwright install firefox webkit --with-deps
+
+      - name: Run e2e secondary browsers
+        env:
+          TEST_SERVER_BINARY: ${{ github.workspace }}/stapler-squad
+          TEST_SEED_DEMO: ${{ github.workspace }}/seed-demo
+          TEST_SEED_HIDDEN: ${{ github.workspace }}/seed-hidden
+          TEST_SSHD_BINARY: ${{ github.workspace }}/e2e-sshd
+          # Enables the mobile-webkit project (playwright.config.ts) so its Files-viewer-mobile
+          # coverage runs here too, alongside webkit-mobile's baseline-tracked specs.
+          PW_WEBKIT: '1'
+        run: |
+          cd tests/e2e
+          timeout 40m npx playwright test --reporter=list,blob --project=desktop-firefox --project=desktop-webkit --project=webkit-mobile --project=mobile-webkit
+
+      # Not named e2e-full-blob-*: the e2e job merges that pattern from the same run, and these blobs have a different testDir.
+      - name: Upload blob report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-secondary-blob
+          path: tests/e2e/blob-report
+          if-no-files-found: error
+          retention-days: 1

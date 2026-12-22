@@ -1,0 +1,18 @@
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_test(
+    name = "workflowguards_test",
+    srcs = [
+        "budget_marker_test.go",
+        "checkout_test.go",
+    ],
+    data = [
+        "//:Makefile",
+        "//.github:workflows",
+        "//:go.mod",
+    ],
+    deps = [
+        "//internal/reporoot",
+        "@in_gopkg_yaml_v3//:yaml_v3",
+    ],
+)

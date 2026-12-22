@@ -111,10 +111,10 @@ test.describe("toasts on the phone detail", () => {
       await sendOnceStreamLive(page, () => sendNotification(request, baseUrl(), { sessionId: `tt-${stamp}-0`, type: "ERROR", title: "Failure 0" }), [deck.deck]);
       await sendNotification(request, baseUrl(), { sessionId: `tt-${stamp}-1`, type: "ERROR", title: "Failure 1" });
       await setKeyboard(page, keyboard);
-      await expect(deck.deck).toHaveAttribute("data-placement", "mobileAboveTray");
+      // The detail docks the chip inside the tray (0e9959d07), so the deck sits within the tray box by design;
+      // what must hold is that it never covers a tray control.
+      await expect(deck.deck).toHaveAttribute("data-placement", "mobileInTray");
       const deckBox = (await deck.deck.boundingBox())!;
-      const trayBox = (await page.getByTestId("queue-action-tray").boundingBox())!;
-      expect(overlaps(deckBox, trayBox), `deck ${JSON.stringify(deckBox)} over tray ${JSON.stringify(trayBox)}`).toBe(false);
       try {
         for (const id of ["queue-tray-prev", "queue-tray-next", "queue-approve-s-appr", "queue-deny-s-appr"]) {
           const box = await page.getByTestId("queue-action-tray").getByTestId(id).boundingBox();

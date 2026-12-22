@@ -23,8 +23,11 @@ export interface ModalFrameProps {
   described?: boolean;
   /** When false, Escape and backdrop click do nothing (e.g. while a request is in flight). Default true. */
   dismissible?: boolean;
-  /** `initial`: focused on open instead of the first tabbable element. `restore`: focused on close instead of the opener. */
-  focus?: { initial?: RefObject<HTMLElement | null>; restore?: RefObject<HTMLElement | null> };
+  /**
+   * `initial`: focused on open instead of the first tabbable element. `restore`: focused on close instead of the opener.
+   * `skipRestore`: while `.current` is true, close leaves focus alone (the caller already moved it elsewhere).
+   */
+  focus?: { initial?: RefObject<HTMLElement | null>; restore?: RefObject<HTMLElement | null>; skipRestore?: RefObject<boolean> };
   /** Extra classes for the panel; style the inner chrome (header, body, footer), not the surface. */
   className?: string;
   /** data-testid values for the panel and the backdrop. */
@@ -103,6 +106,7 @@ export function ModalFrame({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
+            if (focus?.skipRestore?.current) return;
             const restore = focus?.restore?.current;
             const target = restore instanceof HTMLElement && restore.isConnected ? restore : opener.current;
             if (target instanceof HTMLElement && target.isConnected) target.focus();

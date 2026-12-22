@@ -1834,7 +1834,7 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
             Artifacts, so every Collapsible-wrapped section (including
             Reviewing/Pull Request, extracted in Story 3.1.2) can share one
             contiguous Radix Root. */}
-        <WorkflowSuggestionsSection item={item} onDismiss={dismissWorkflowSuggestion} />
+        <WorkflowSuggestionsSection item={item} onDismiss={dismissWorkflowSuggestion} onTransitionStatus={transitionStatus} onArchiveItem={archiveBacklogItem} />
         <CollapsibleGroup value={openSectionKeys} onValueChange={handleGroupValueChange}>
           {/* Same gates as the three Decision sections below */}
           {(item.status === "review" || item.status === "pr_pending" || !!item.gateVerdict) && (

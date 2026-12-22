@@ -2,7 +2,7 @@ name: Bazel e2e
 
 # The one PR e2e check: targeted specs plus a rotating fifth of the suite, against the Bazel-built binary
 # (ci-cutover-plan.md, S8a/S9). Blocking unless the repo variable BAZEL_ADVISORY is 'true'. The full 5-shard
-# run is build.yml on push to main and nightly.yml. It never writes the Bazel cache (tools/bzl/wfcachecheck
+# run is e2e-full.yml on push to main and nightly.yml, with its binary built the same way as below. It never writes the Bazel cache (tools/bzl/wfcachecheck
 # enforces that). Path-filtered: a docs-only PR gets no `e2e` status, so never make it a required check
 # (a required check that never reports blocks the PR). Action pins are SHAs.
 on:
@@ -25,8 +25,7 @@ on:
       - 'server/middleware/testdata/**'
       - 'scripts/e2e-*.ts'
       - '.github/actions/**'
-      - '.github/workflows/_prepare.yml'
-      - '.github/workflows/build.yml'
+      - '.github/workflows/e2e-full.yml'
       - '.github/workflows/bazel-e2e.yml'
       - 'MODULE.bazel'
       - 'MODULE.bazel.lock'
@@ -78,9 +77,29 @@ jobs:
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
-          disk-cache: Bazel  # restores what the Bazel workflow saves on main (same name, same BUILD-file hash)
+          disk-cache: false  # bazel.yml no longer saves a disk cache; the remote cache proxy below serves it
           repository-cache: true
           cache-save: false  # restore only: this job never runs on main
+
+      # Reads the remote cache the `bazel` job writes on main, so the woven binary and web dist are fetched, not rebuilt.
+      - name: Start the remote cache proxy
+        if: steps.plan.outputs.mode != 'none'
+        continue-on-error: true  # a failed cargo install leaves the build uncached, as before
+        uses: ./.github/actions/bazel-cache-proxy/start
+        with:
+          prefix: bazel-main
+          upload: 'false'
+
+      - name: Remote cache flags
+        if: steps.plan.outputs.mode != 'none'
+        run: |
+          if [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ]; then
+            for _ in $(seq 300); do curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1 && break; sleep 1; done
+            if curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1; then
+              echo "build --remote_cache=http://127.0.0.1:9090/cache --remote_upload_local_results=false --experimental_remote_cache_eviction_retries=5" >> "$HOME/.bazelrc"
+              sed -n 's/^build:ci-cache-read /build /p' .bazelrc >> "$HOME/.bazelrc"
+            fi
+          fi
 
       - name: Read pinned Playwright version
         id: pw
@@ -231,7 +250,7 @@ jobs:
             echo "retrying once"
           done
 
-      # Raw test failures are report-only, as on the build.yml PR shards: only a blown budget or a run that
+      # Raw test failures are report-only, as on the full-suite shards: only a blown budget or a run that
       # produced no blob report fails here; the next step fails a run that executed nothing.
       - name: Run the selected specs
         if: steps.plan.outputs.mode != 'none'

@@ -10,7 +10,7 @@ export const mobileTabStrip = style({
   alignItems: "center",
   gap: vars.space["2"],
   padding: `0 ${vars.space["2"]}`,
-  paddingBottom: "env(safe-area-inset-bottom, 0px)",
+  paddingBottom: "var(--safe-area-bottom, 0px)",
 });
 
 export const mobileSwitcherButton = style({

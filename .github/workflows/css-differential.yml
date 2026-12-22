@@ -1,7 +1,7 @@
 name: CSS differential
 
-# Story 5.10: proves vanilla-extract output under Bun equals Node's (oracle) on every Bun bump. A separate workflow, not a build.yml job: a nightly
-# schedule on build.yml would rerun every job in it.
+# Story 5.10: proves vanilla-extract output under Bun equals Node's (oracle) on every Bun bump. A separate workflow, not an e2e-full.yml job: a nightly
+# schedule on e2e-full.yml would rerun every job in it.
 on:
   schedule:
     - cron: '17 6 * * *'

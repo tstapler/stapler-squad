@@ -15,7 +15,7 @@ function run(stats: Record<string, number>, ...flags: string[]) {
 }
 
 describe("assert-e2e-report", () => {
-  it("tolerates failed tests by default, because build.yml's comparator judges them", () => {
+  it("tolerates failed tests by default, because e2e-full.yml's comparator judges them", () => {
     expect(run({ expected: 5, unexpected: 2 })).toBe(0);
   });
 

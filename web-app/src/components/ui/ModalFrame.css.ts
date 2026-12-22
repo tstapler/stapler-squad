@@ -1,6 +1,6 @@
 import { style, styleVariants, keyframes } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
-import { VV_HEIGHT, VV_TOP, viewportOverlay, visibleMaxHeight, visibleVh } from "@/styles/viewportOverlay";
+import { SAFE_BOTTOM, VV_HEIGHT, VV_TOP, viewportOverlay, visibleMaxHeight, visibleVh } from "@/styles/viewportOverlay";
 
 const fadeIn = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
 const popIn = keyframes({
@@ -60,7 +60,7 @@ export const frameVariant = styleVariants({
       maxHeight: visibleMaxHeight("0.5rem"),
       maxWidth: "none",
       borderRadius: `${vars.radii.lg} ${vars.radii.lg} 0 0`,
-      paddingBottom: "env(safe-area-inset-bottom)",
+      paddingBottom: SAFE_BOTTOM,
       animation: `${sheetIn} 0.2s ease`,
       "@media": noMotion,
     },
