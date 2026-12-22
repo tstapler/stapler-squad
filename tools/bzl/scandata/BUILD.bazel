@@ -289,6 +289,7 @@ filegroup(
         "//tools/ci/citime:go_sources",
         "//tools/ci/guardpaths:go_sources",
         "//tools/ci/protobreaking:go_sources",
+        "//tools/ci/selectionfanin:go_sources",
         "//tools/docscoverage/cmd/docscoverage:go_sources",
         "//tools/docscoverage/internal/changed:go_sources",
         "//tools/docscoverage/internal/check:go_sources",
@@ -339,10 +340,7 @@ filegroup(
         "//server/deliverygate:__pkg__",
         "//server/mcp:__pkg__",
         "//server/services:__pkg__",
-        "//server/services/notify:__pkg__",
-        "//server/services/remote:__pkg__",
         "//session:__pkg__",
-        "//session/markerstore:__pkg__",
         "//tools/ci/guardpaths:__pkg__",
     ],
 )
