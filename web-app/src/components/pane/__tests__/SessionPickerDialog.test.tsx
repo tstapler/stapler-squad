@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import { SessionPickerDialog } from "../SessionPickerDialog";
 import type { Session } from "@/gen/session/v1/types_pb";
 
@@ -52,5 +52,17 @@ describe("SessionPickerDialog", () => {
     const { onClose } = setup();
     fireEvent.click(screen.getByRole("button", { name: "Close session picker" }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("is a labelled modal that focuses the filter box, closes once on Escape and on a backdrop press", async () => {
+    const { onClose } = setup();
+    const dialog = screen.getByRole("dialog", { name: "Open a session in this pane" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(document.activeElement).toBe(screen.getByLabelText("Filter sessions"));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    fireEvent.pointerDown(screen.getByTestId("session-picker-backdrop"));
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

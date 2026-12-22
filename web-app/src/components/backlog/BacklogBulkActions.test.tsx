@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { BacklogBulkActions } from "./BacklogBulkActions";
 
 jest.mock("@/lib/analytics", () => ({ useAnalytics: () => ({ track: jest.fn() }) }));
@@ -52,18 +52,32 @@ describe("BacklogBulkActions", () => {
     const h = renderToolbar({ selectedCount: 2 });
     fireEvent.click(screen.getByTestId("backlog-bulk-delete-selected"));
     expect(h.onDeleteSelected).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog")).toHaveTextContent("Delete 2 items?");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete 2 items?");
     fireEvent.click(screen.getByTestId("backlog-bulk-delete-confirm"));
     expect(h.onDeleteSelected).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("cancel closes the dialog without deleting", () => {
     const h = renderToolbar({ selectedCount: 2 });
     fireEvent.click(screen.getByTestId("backlog-bulk-delete-selected"));
+    expect(screen.getByText("Cancel")).toHaveFocus();
     fireEvent.click(screen.getByText("Cancel"));
     expect(h.onDeleteSelected).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("delete confirmation closes on Escape and on a backdrop press without deleting", async () => {
+    const h = renderToolbar({ selectedCount: 2 });
+    fireEvent.click(screen.getByTestId("backlog-bulk-delete-selected"));
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("backlog-bulk-delete-selected"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(h.onDeleteSelected).not.toHaveBeenCalled();
   });
 
   describe("triage selected", () => {
@@ -93,7 +107,7 @@ describe("BacklogBulkActions", () => {
       expect(h.onAutoImplementSelected).not.toHaveBeenCalled();
     });
 
-    it("Cancel closes without firing and returns focus to the trigger", () => {
+    it("Cancel closes without firing and returns focus to the trigger", async () => {
       const h = renderToolbar({ selectedCount: 1, autoImplementEligibleIds: ["a"] });
       const trigger = screen.getByTestId("backlog-bulk-auto-implement-selected");
       trigger.focus();
@@ -101,7 +115,7 @@ describe("BacklogBulkActions", () => {
       fireEvent.click(screen.getByText("Cancel"));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(h.onAutoImplementSelected).not.toHaveBeenCalled();
-      expect(trigger).toHaveFocus();
+      await waitFor(() => expect(trigger).toHaveFocus());
     });
 
     it("Escape closes without firing", () => {

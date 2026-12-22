@@ -15,7 +15,7 @@ export const bottomBar = style({
   ...bar,
   minHeight: "48px",
   borderTop: `1px solid ${vars.color.borderColor}`,
-  paddingBottom: "env(safe-area-inset-bottom, 0px)",
+  paddingBottom: "var(--safe-area-bottom, 0px)",
   position: "relative",
 });
 

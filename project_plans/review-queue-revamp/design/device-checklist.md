@@ -46,3 +46,10 @@ On phones the dense page height is `--viewport-height` minus `--bottom-nav-heigh
 | D4 | Back | Open item A, step to B and C, press Back once: the detail closes and the list shows | |
 | D5 | Skip and Undo | Skip a row, tap Undo within 6 s: the row returns; let it lapse: it stays gone | |
 | D6 | Offline | Turn on airplane mode: Approve and Deny disable with "Needs connection"; Skip, Prev and Next still work | |
+
+## Keyboard dead band checks (owner-run, real Gboard)
+
+| # | Check | Pass when | Result |
+|---|---|---|---|
+| K1 | No dead band above the keyboard | Open a queue item, tap the terminal: the modal's bottom edge touches the top of the keyboard (including Gboard's toolbar strip); no dark gap. Repeat for the pane picker sheet and the workflow editor. On a fail, run `adb shell dumpsys window` or the probe in `docs/how-to/test-mobile-keyboard-layout.md` and record `--safe-area-bottom`, `visualViewport.height` and the dialog's bottom | |
+| K2 | Soft keys scroll visibly | The Esc / `/` / Home row fades at the right edge; dragging it left reveals Alt and the arrows | |

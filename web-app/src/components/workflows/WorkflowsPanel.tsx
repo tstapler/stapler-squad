@@ -2,7 +2,6 @@
 // +feature: workflows-management
 
 import { Fragment, useState, useCallback } from "react";
-import { createPortal } from "react-dom";
 import { Link, useRouter } from "@/lib/nav";
 import type { WorkflowProto } from "@/gen/session/v1/session_pb";
 import { type Session, SessionStatus } from "@/gen/session/v1/types_pb";
@@ -11,6 +10,7 @@ import { useAnalytics } from "@/lib/contexts/AnalyticsContext";
 import { useSessionService } from "@/lib/hooks/useSessionService";
 import { getErrorMessage } from "@/lib/utils/connectError";
 import { WorkflowForm } from "./WorkflowForm";
+import { ModalFrame } from "@/components/ui/ModalFrame";
 import { WorkflowRunDialog, workflowTakesInput } from "./WorkflowRunDialog";
 import * as styles from "./WorkflowsPanel.css";
 
@@ -213,42 +213,26 @@ export function WorkflowsPanel() {
     </div>
   );
 
-  const runDialogModal = runDialogTarget
-    ? createPortal(
-        <div
-          className={styles.formOverlay}
-          data-testid="workflow-run-overlay"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeRunDialog();
-          }}
-        >
-          <div className={styles.formCard}>
-            {runErrorAlert}
-            <WorkflowRunDialog
-              workflowName={runDialogTarget.name}
-              onRun={handleRunDialogSubmit}
-              onCancel={closeRunDialog}
-            />
-          </div>
-        </div>,
-        document.body
-      )
-    : null;
+  const runDialogModal = runDialogTarget ? (
+    <WorkflowRunDialog
+      workflowName={runDialogTarget.name}
+      onRun={handleRunDialogSubmit}
+      onCancel={closeRunDialog}
+      alert={runErrorAlert}
+    />
+  ) : null;
 
-  const formModal = showForm
-    ? createPortal(
-        <div className={styles.formOverlay} onClick={(e) => { if (e.target === e.currentTarget) closeForm(); }}>
-          <div className={styles.formCard}>
-            <WorkflowForm
-              existing={editTarget ?? undefined}
-              onSubmit={handleFormSubmit}
-              onCancel={closeForm}
-            />
-          </div>
-        </div>,
-        document.body
-      )
-    : null;
+  const formModal = showForm ? (
+    <ModalFrame onClose={closeForm} size="md" label="Workflow editor">
+      <div className={styles.formCard}>
+        <WorkflowForm
+          existing={editTarget ?? undefined}
+          onSubmit={handleFormSubmit}
+          onCancel={closeForm}
+        />
+      </div>
+    </ModalFrame>
+  ) : null;
 
   return (
     <div className={styles.panel}>

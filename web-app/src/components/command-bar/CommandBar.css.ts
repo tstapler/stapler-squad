@@ -2,18 +2,18 @@ import { style, keyframes } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
 
 import { ROW_HEIGHT_PX, LIST_MAX_HEIGHT_PX } from "./commandBarState";
+import { viewportOverlay, visibleVh } from "@/styles/viewportOverlay";
 
 const fadeIn = keyframes({ from: { opacity: 0, transform: "translateY(-8px)" }, to: { opacity: 1, transform: "none" } });
 
 export const backdrop = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   zIndex: zIndex.dialog,
   display: "flex",
   alignItems: "flex-start",
   justifyContent: "center",
-  padding: `12vh ${vars.space[4]} ${vars.space[4]}`,
+  padding: `${visibleVh(12)} ${vars.space[4]} ${vars.space[4]}`,
 });
 
 export const dialog = style({

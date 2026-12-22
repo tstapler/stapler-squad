@@ -1,12 +1,11 @@
 /**
  * Story 3.2.1 (google-jules-integration): JulesDispatchDialog — branch
  * prefill, first-use egress confirmation gating, and the shared
- * useFocusTrap wiring (mirrors ReviewChangesModal's own focus-return
- * coverage in __tests__/ReviewChangesModal.focusReturn.test.tsx).
+ * ModalFrame focus/dismissal wiring.
  */
 
 import React, { useRef, useState } from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { JulesDispatchDialog } from "./JulesDispatchDialog";
 import type { AcCriterion } from "@/lib/hooks/useBacklogService";
@@ -139,25 +138,43 @@ describe("JulesDispatchDialog", () => {
     expect(screen.getByTestId("jules-dispatch-submit")).toBeDisabled();
   });
 
-  it("traps Tab at the dialog boundary and returns focus to the opening button on close", async () => {
+  it("starts focus in the dialog, keeps it there, and returns it to the opening button on close", async () => {
     await openDialog({ egressAcknowledged: true });
 
-    // egressAcknowledged suppresses the checkbox block, so the focusable
-    // order is: Branch input -> Prompt textarea -> Cancel -> Dispatch (last,
-    // enabled since branch+prompt are both prefilled).
-    const branchInput = screen.getByTestId("jules-dispatch-branch");
-    const dispatchButton = screen.getByTestId("jules-dispatch-submit");
+    expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+    expect(document.activeElement).toBe(screen.getByTestId("jules-dispatch-branch"));
 
-    dispatchButton.focus();
-    expect(document.activeElement).toBe(dispatchButton);
-
-    fireEvent.keyDown(document, { key: "Tab" });
-    expect(document.activeElement).toBe(branchInput);
+    screen.getByTestId("dispatch-opener").focus();
+    await waitFor(() => expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement));
 
     fireEvent.click(screen.getByTestId("jules-dispatch-cancel"));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(document.activeElement).toBe(screen.getByTestId("dispatch-opener"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("dispatch-opener")));
+  });
+
+  it("closes on Escape and on a backdrop press when idle", async () => {
+    await openDialog({ egressAcknowledged: true });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("dispatch-opener"));
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(screen.getByTestId("jules-dispatch-overlay"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("ignores Escape and backdrop presses while a dispatch is in flight", async () => {
+    dispatchToJules.mockReturnValue(new Promise(() => {}));
+    await openDialog({ egressAcknowledged: true });
+    fireEvent.click(screen.getByTestId("jules-dispatch-submit"));
+    await waitFor(() => expect(screen.getByTestId("jules-dispatch-submit")).toHaveTextContent("Dispatching"));
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(screen.getByTestId("jules-dispatch-overlay"));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
   it("calls dispatchToJules with the trimmed payload and closes the dialog on success when egress is already acknowledged", async () => {

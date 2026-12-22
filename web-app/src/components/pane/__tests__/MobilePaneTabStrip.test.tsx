@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { MobilePaneTabStrip } from "../MobilePaneTabStrip";
 import type { LeafPane } from "@/lib/pane/paneTypes";
 import type { Session } from "@/gen/session/v1/types_pb";
@@ -46,6 +46,22 @@ describe("MobilePaneTabStrip", () => {
     expect(screen.getByRole("option", { name: /Session A/ })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("option", { name: /Session B/ }));
     expect(onFocus).toHaveBeenCalledWith("p2");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("opens a labelled modal sheet; Escape and a backdrop press close it and focus returns to the switcher", async () => {
+    twoPanes();
+    const opener = screen.getByRole("button", { name: /Switch pane/ });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getByRole("dialog", { name: "Switch pane" })).toHaveAttribute("aria-modal", "true");
+    fireEvent.keyDown(screen.getByLabelText("Filter panes"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+
+    fireEvent.click(opener);
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    fireEvent.pointerDown(screen.getByTestId("pane-switcher-backdrop"));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 

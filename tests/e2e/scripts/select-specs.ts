@@ -34,7 +34,7 @@ export const NONE_RULES: { re: RegExp; why: string }[] = [
   { re: /^tools\/(ci|lint)\//, why: "CI/lint tooling (not part of the binary)" },
   { re: /^tests\/e2e\/baseline\//, why: "baseline data / its Jest tests (the comparator is main-only)" },
   { re: /^tests\/e2e\/shard-timings\.json$/, why: "shard timing plan (only changes how a full run is split)" },
-  { re: /^\.github\/workflows\/(?!(build|_prepare|bazel-e2e)\.yml$)/, why: "another workflow (build.yml/_prepare.yml/bazel-e2e.yml are shared surfaces)" },
+  { re: /^\.github\/workflows\/(?!(e2e-full|_prepare|bazel-e2e)\.yml$)/, why: "another workflow (e2e-full.yml/_prepare.yml/bazel-e2e.yml are shared surfaces)" },
 ];
 
 /** Shared surfaces: a match here forces "all" even when other files in the diff match a subset rule. */

@@ -67,4 +67,4 @@ A missing anchor on such a page is reported against the source file to edit.
 
 ## Rollout
 
-CI runs the checker report-only (`build.yml`, step "Docs coverage (report-only)"). It starts blocking for new and changed features when `docsCoverageEnforce` is `true` in `.github/promo-flags.json`; flipping it back to `false` is the rollback.
+CI runs the checker report-only (`lint.yml`, step "Docs coverage (report-only)"). It starts blocking for new and changed features when `docsCoverageEnforce` is `true` in `.github/promo-flags.json`; flipping it back to `false` is the rollback.

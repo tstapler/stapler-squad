@@ -95,6 +95,7 @@ jobs:
         if: steps.scope.outputs.code == 'true'
         env:
           BAZEL_CACHE_NO_LINK: ${{ vars.BAZEL_CACHE_NO_LINK }}
+          BAZEL_SANDBOX_TUNING: ${{ vars.BAZEL_SANDBOX_TUNING }}
         run: |
           # The proxy restores its packs before the listener binds, and the start action waits only about 10 s.
           if [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ]; then
@@ -106,6 +107,8 @@ jobs:
             flags="--remote_cache=http://127.0.0.1:9090/cache --config=$cfg --remote_upload_local_results=$upload --experimental_remote_cache_eviction_retries=5"
             # Experiment (repo var): test binaries are most of the bytes for ~2 s each. PRs relink on a miss.
             if [ "$BAZEL_CACHE_NO_LINK" = true ]; then flags="$flags --modify_execution_info=GoLink=+no-remote-cache"; fi
+            # Experiment (repo var): keep stashed sandbox contents in memory (reuse_sandbox_directories is already on by default). Costs RAM; /dev/shm sandbox_base rejected (175 MB link outputs cross filesystems).
+            if [ "$BAZEL_SANDBOX_TUNING" = true ]; then flags="$flags --experimental_inmemory_sandbox_stashes"; fi
             echo "REMOTE_CACHE_FLAGS=$flags" >> "$GITHUB_ENV"
           else
             echo "::warning::remote cache proxy is not healthy; building without it"
@@ -127,6 +130,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
           if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
@@ -314,7 +318,8 @@ jobs:
     # required check and aggregates them.
     name: coverage (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Pushes to main also run the full -race suite (race shard) and the native oracle and PTY stress (guards shard).
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 120 }}
     continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
     strategy:
       fail-fast: false
@@ -384,6 +389,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
           if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
@@ -495,7 +501,7 @@ jobs:
           # A change that affects everything is too big for this budget; main runs the full -race suite.
           if [ "${sel[0]}" = "//..." ]; then echo "::notice title=Race skipped::change affects every target; full -race runs on main"; exit 0; fi
           # Go tests only: -test.short breaks shell tests, and manual targets must stay out. On a PR only server/ (incl. server/mcp)
-          # and session/ are raced: the affected set reached 245 targets once and blew the 25m budget; the rest races on main (build.yml).
+          # and session/ are raced: the affected set reached 245 targets once and blew the 25m budget; the rest races on main (Full race suite).
           expr=$(printf "%s + " "${sel[@]}"); expr="${expr% + }"
           out=$(bazel query "kind(go_test, ($expr) intersect (//server/... + //session/...)) except attr(tags, manual, $expr)") || { echo "::error::bazel query failed"; exit 1; }
           mapfile -t sel <<<"$out"; [ -n "$out" ] || sel=()
@@ -509,6 +515,28 @@ jobs:
           exit "$rc"
           ' || rc=$?
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: affected race exceeded 25m"; fi
+          exit "$rc"
+
+      # Push to main only (S10; replaces main-ci.yml's test-tmux and test-rest): every Go test, raced, without -short (as
+      # main-ci.yml ran it). Go tests only: manual targets stay out.
+      - name: Full race suite (main)
+        id: racefull
+        if: ${{ !cancelled() && contains(matrix.parts, 'race') && github.event_name != 'pull_request' && steps.scope.outputs.code == 'true' }}
+        timeout-minutes: 100
+        shell: bash
+        run: |
+          rc=0
+          # shellcheck disable=SC2016  # the quoted script expands in the inner bash
+          timeout --signal=INT --kill-after=1m 95m bash -eo pipefail -c '
+          bazel query "kind(go_test, //...) except attr(tags, manual, //...)" > race-targets.txt
+          echo "racing $(grep -c "^//" race-targets.txt) Go test target(s)"
+          rc=0
+          # Race doubles the default per-size timeouts (backlogsvc_test hit its 300s moderate cap under -race, 2026-12-19).
+          bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets \
+            --test_timeout=120,600,1800,3600 --target_pattern_file=race-targets.txt || rc=$?
+          exit "$rc"
+          ' || rc=$?
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: full race suite exceeded 95m"; fi
           exit "$rc"
 
       - name: MCP integration
@@ -529,7 +557,7 @@ jobs:
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: MCP integration exceeded 25m"; fi
           exit "$rc"
 
-      # Replaces mcp-integration.yml's second suite (`go test -tags integration ./server/services/...`, no race).
+      # Services integration: `-tags integration` over ./server/services/..., no race.
       - name: Services integration
         id: services
         if: ${{ !cancelled() && contains(matrix.parts, 'services') && steps.scope.outputs.code == 'true' && steps.select.outputs.services != 'false' }}
@@ -540,6 +568,65 @@ jobs:
           timeout --signal=INT --kill-after=1m 20m bazel test --config=integration //server/services/... || rc=$?
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: services integration exceeded 20m"; fi
           exit "$rc"
+
+      # Push to main only (S10; replaces go-guards' PTY stress and test-rest's oracle run). Native `go test` against the
+      # Bazel-generated code (the sync-gen step above): the xterm.js oracle, node_modules and a pinned tmux are not in
+      # the Bazel sandbox, so these cannot be Bazel tests.
+      - name: Build pinned tmux 3.8 (main)
+        id: tmux
+        if: ${{ !cancelled() && contains(matrix.parts, 'guards') && github.event_name != 'pull_request' && steps.scope.outputs.code == 'true' }}
+        timeout-minutes: 10
+        uses: ./.github/actions/build-tmux
+        with:
+          install-socat: 'true'
+
+      - name: Set up the tymux fidelity oracle (main)
+        if: ${{ !cancelled() && contains(matrix.parts, 'guards') && github.event_name != 'pull_request' && steps.scope.outputs.code == 'true' }}
+        timeout-minutes: 10
+        uses: ./.github/actions/setup-fidelity-oracle
+
+      - name: tymux fidelity corpus and first-paint e2e (main)
+        id: fidelity
+        if: ${{ !cancelled() && steps.tmux.conclusion == 'success' && steps.gen.outcome == 'success' }}
+        timeout-minutes: 22
+        env:
+          STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS: "30"
+          # a missing oracle must fail, or the whole corpus would silently go untested
+          FIDELITY_REQUIRE_ORACLE: "1"
+          GIT_AUTHOR_NAME: stapler-squad-ci
+          GIT_AUTHOR_EMAIL: ci@stapler-squad.invalid
+          GIT_COMMITTER_NAME: stapler-squad-ci
+          GIT_COMMITTER_EMAIL: ci@stapler-squad.invalid
+        run: |
+          TMUX_BIN="$(pwd)/bin/tmux" timeout 20m go test -count=1 -timeout=19m ./session/tymux ./server/services/wsconn \
+            || { rc=$?; [ "$rc" -eq 124 ] && echo "::error::CI-BUDGET-EXCEEDED: tymux fidelity exceeded 20m"; exit "$rc"; }
+
+      # ptmx/attachCmd/attachCmdWaitOnce fix gate. A plain -race run executes each test once, not enough to catch a
+      # reintroduced timing-sensitive race, so they run amplified under go-stress (validated locally at -count=20/50,
+      # see project_plans/tmux-ptmx-race-fix/). -failfast makes stress exit on the first failing run, so `timeout` exit 124
+      # means "ran clean for the whole 90s budget".
+      - name: PTY-triple race regression (main, go-stress)
+        id: pty
+        if: ${{ !cancelled() && steps.tmux.conclusion == 'success' && steps.gen.outcome == 'success' }}
+        timeout-minutes: 24
+        env:
+          STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS: "30"
+        run: |
+          go install golang.org/x/tools/cmd/stress@v0.47.0
+          PATH="$(go env GOPATH)/bin:$PATH"
+          go test -race -c -o server.test ./server
+          go test -race -c -o tmux.test ./session/tmux
+          # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
+          run_pty_race_regression() {
+            TMUX_BIN="$(pwd)/bin/tmux" timeout 90s stress -failfast ./server.test \
+              -test.run='TestServer_should_WriteUnchangedHookURL_When_StartedOnExplicitPort|TestSessionService_CreateThenImmediateDelete_NoDataRace' \
+              || [ $? -eq 124 ] || return 1
+            TMUX_BIN="$(pwd)/bin/tmux" timeout 90s stress -failfast ./tmux.test \
+              -test.run='TestGetPTY_ClosePTYAndAttachCmd_ConcurrentAccessIsSerialized|TestDetach_ConcurrentWithGetPTY_NoDeadlock|TestDetachSafely_ConcurrentWithGetPTY_NoDeadlock' \
+              || [ $? -eq 124 ] || return 1
+          }
+          export -f run_pty_race_regression
+          timeout 14m bash -c run_pty_race_regression || { rc=$?; [ "$rc" -eq 124 ] || exit "$rc"; echo "::error::CI-BUDGET-EXCEEDED: 'pty-race-regression' exceeded its 14m budget"; echo "CI-BUDGET-EXCEEDED: 'pty-race-regression' exceeded its 14m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
       - name: Scanner tests
         id: scanner
@@ -587,12 +674,15 @@ jobs:
           GUARDS: ${{ steps.guards.outcome }}
           ORACLE: ${{ steps.oracle.outcome }}
           RACE: ${{ steps.race.outcome }}
+          RACEFULL: ${{ steps.racefull.outcome }}
+          FIDELITY: ${{ steps.fidelity.outcome }}
+          PTY: ${{ steps.pty.outcome }}
           MCP: ${{ steps.mcp.outcome }}
           SERVICES: ${{ steps.services.outcome }}
           SCANNER: ${{ steps.scanner.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
-          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE mcp=$MCP services=$SERVICES scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE racefull=$RACEFULL fidelity=$FIDELITY pty=$PTY mcp=$MCP services=$SERVICES scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The required check. Keeps the name `bazel-coverage` that branch protection names, whatever the shard layout is.
   bazel-coverage:

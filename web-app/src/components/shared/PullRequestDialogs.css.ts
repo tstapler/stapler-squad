@@ -1,41 +1,20 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
-import { zIndex } from "@/styles/theme-contract.css";
 import { MIN_TOUCH_TARGET } from "@/lib/unfinished/prTouchTokens";
 
 const NARROW = "screen and (max-width: 480px)";
 
-export const backdrop = style({
-  position: "fixed",
-  inset: 0,
-  zIndex: zIndex.dialog,
-  background: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  padding: vars.space["4"],
-  "@media": { [NARROW]: { alignItems: "flex-end", padding: 0 } },
-});
-
+/** Padded, scrolling content inside the ModalFrame panel (a bottom sheet at phone width). */
 export const sheet = style({
-  width: "min(480px, 100%)",
-  maxHeight: "var(--viewport-height, 100dvh)",
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
-  background: vars.color.modalBackground,
   color: vars.color.textPrimary,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
   padding: vars.space["4"],
   display: "flex",
   flexDirection: "column",
   gap: vars.space["3"],
   overflowWrap: "anywhere",
-  "@media": {
-    [NARROW]: {
-      borderRadius: `${vars.radii.lg} ${vars.radii.lg} 0 0`,
-      paddingBottom: "calc(16px + env(safe-area-inset-bottom, 0px))",
-    },
-  },
 });
 
 export const form = style({ display: "flex", flexDirection: "column", gap: vars.space["3"], margin: 0 });

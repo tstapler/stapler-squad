@@ -2,7 +2,7 @@
 // `bun-expected-diff.json`) against the committed per-test classes in
 // `tests/e2e/baseline/next-e2e-baseline.json` (recorded from the last Next build, before Next was
 // removed) and the expected-diff list (`tests/e2e/baseline/bun-expected-diff.json`), applying the
-// gate rule defined in plan Story 0.1. Used by `.github/workflows/build.yml`'s `e2e-bun` job and by
+// gate rule defined in plan Story 0.1. Used by `.github/workflows/e2e-full.yml`'s `e2e` job and by
 // scripts/e2e-confirm.ts.
 //
 // There is no live Next control run any more. Without `--next-report` Next is treated as clean for

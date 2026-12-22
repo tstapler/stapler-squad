@@ -1,6 +1,7 @@
 import { style, keyframes, globalStyle, styleVariants } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import { pulseGlowKeyframes } from "@/styles/animations.css";
+import { viewportOverlay, visibleMaxHeight } from "@/styles/viewportOverlay";
 
 const cardFadeSlideIn = keyframes({
   from: { opacity: 0, transform: "translateY(8px)" },
@@ -557,7 +558,7 @@ export const overflowMenu = style({
   padding: "4px",
   display: "flex",
   flexDirection: "column",
-  maxHeight: "calc(100vh - 16px)",
+  maxHeight: visibleMaxHeight("16px"),
   overflowY: "auto",
 });
 
@@ -659,11 +660,7 @@ export const deleteButton = style({
 });
 
 export const renameDialog = style({
-  position: "fixed",
-  top: 0,
-  left: 0,
-  right: 0,
-  bottom: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   display: "flex",
   justifyContent: "center",

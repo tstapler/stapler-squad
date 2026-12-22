@@ -1,5 +1,5 @@
 import { style } from "@vanilla-extract/css";
-import { vars, zIndex } from "@/styles/theme.css";
+import { vars } from "@/styles/theme.css";
 
 export const panel = style({
   display: "flex",
@@ -249,24 +249,10 @@ export const statusBadge = style({
   whiteSpace: "nowrap",
 });
 
-export const formOverlay = style({
-  position: "fixed",
-  inset: 0,
-  background: "rgba(0,0,0,0.5)",
-  zIndex: zIndex.modal,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  padding: vars.space[4],
-});
-
+/** Padded, scrolling content of the workflow edit-form ModalFrame. */
 export const formCard = style({
-  background: vars.color.background,
-  borderRadius: vars.radii.lg,
+  flex: 1,
+  minHeight: 0,
   padding: vars.space[6],
-  width: "100%",
-  maxWidth: "560px",
-  maxHeight: "90vh",
   overflowY: "auto",
-  boxShadow: vars.shadow.lg,
 });

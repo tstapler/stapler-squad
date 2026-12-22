@@ -1,27 +1,18 @@
 import { style, keyframes } from "@vanilla-extract/css";
-import { vars } from "@/styles/theme.css";
-
-const fadeIn = keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
-});
+import { vars, zIndex } from "@/styles/theme.css";
+import { VV_HEIGHT, VV_TOP, visibleVh } from "@/styles/viewportOverlay";
 
 const slideUp = keyframes({
   from: { opacity: 0, transform: "translate(-50%, calc(-50% + 8px))" },
   to: { opacity: 1, transform: "translate(-50%, -50%)" },
 });
 
-export const overlay = style({
-  position: "fixed",
-  inset: 0,
-  background: vars.color.overlayBackground,
-  animation: `${fadeIn} 0.15s ease`,
-  zIndex: 1100,
-});
+// Same backdrop as ModalFrame (one overlay surface, one z-index slot); only the content panel differs here.
+export { frameOverlay as overlay } from "./ModalFrame.css";
 
 export const content = style({
   position: "fixed",
-  top: "50%",
+  top: `calc(${VV_TOP} + ${VV_HEIGHT} / 2)`,
   left: "50%",
   transform: "translate(-50%, -50%)",
   background: vars.color.modalBackground,
@@ -30,12 +21,12 @@ export const content = style({
   padding: vars.space["6"],
   width: "90vw",
   maxWidth: "560px",
-  maxHeight: "85vh",
+  maxHeight: visibleVh(85),
   overflowY: "auto",
   animation: `${slideUp} 0.15s ease`,
-  zIndex: 1101,
+  zIndex: zIndex.radixModalContent,
   // Safe area for mobile
-  paddingBottom: `max(${vars.space["6"]}, env(safe-area-inset-bottom))`,
+  paddingBottom: `max(${vars.space["6"]}, var(--safe-area-bottom, 0px))`,
 });
 
 export const title = style({

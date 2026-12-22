@@ -1,6 +1,7 @@
 'use client';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { mobileDebug } from '@/lib/terminal/mobileDebug';
+import { describeDevice } from '@/lib/telemetry/clientLogShipper';
 
 interface ViewportContextValue {
   isMobile: boolean;    // < 600px
@@ -47,6 +48,7 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     const onScroll = logViewport('scroll');
 
     let frame = 0;
+    let lastKeyboardOpen = false;
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -60,16 +62,30 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         // A fixed full-screen layer is laid out in the layout viewport, so it needs the visual viewport's offset
         // to start where the user can see it (Android resizes only the visual viewport for the soft keyboard).
         document.documentElement.style.setProperty('--viewport-offset-top', `${vv.offsetTop}px`);
+        // Overlay frame (styles/viewportOverlay.ts): the visible area, but the whole layout viewport while pinch-zoomed,
+        // where the visual viewport is a magnified window a fixed layer must not shrink to.
+        document.documentElement.style.setProperty('--vv-top', `${zoomed ? 0 : vv.offsetTop}px`);
+        document.documentElement.style.setProperty('--vv-height', `${zoomed ? window.innerHeight : vv.height}px`);
         // The bottom nav sits under an open soft keyboard, so its reserved height is dead space for anything docked above it.
         if (kb > 100) {
           document.documentElement.style.setProperty('--nav-clearance', '0px');
+          // The keyboard covers the home-indicator area, so the bottom inset is dead padding under any docked panel.
+          document.documentElement.style.setProperty('--safe-area-bottom', '0px');
           document.documentElement.dataset.vkb = '1';
         } else {
           document.documentElement.style.removeProperty('--nav-clearance');
+          document.documentElement.style.removeProperty('--safe-area-bottom');
           delete document.documentElement.dataset.vkb;
         }
         // Small threshold avoids false positives from browser chrome/rounding jitter.
         setViewport(prev => (prev.isVirtualKeyboardOpen === kb > 100 ? prev : { ...prev, isVirtualKeyboardOpen: kb > 100 }));
+        // One shipped line per keyboard transition: the keyboard's height and any horizontal overflow it causes.
+        // Hysteresis (open >100, closed <60) and the zoom exclusion keep a flapping edge from spending the client-log budget.
+        const logOpen = zoomed ? lastKeyboardOpen : kb > 100 || (lastKeyboardOpen && kb >= 60);
+        if (logOpen !== lastKeyboardOpen) {
+          lastKeyboardOpen = logOpen;
+          console.warn(`[viewport] keyboard=${lastKeyboardOpen ? 'open' : 'closed'} kb=${Math.round(kb)} ${describeDevice()}`);
+        }
       });
     };
 
@@ -85,8 +101,36 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       vv.removeEventListener('scroll', update);
       cancelAnimationFrame(frame);
       document.documentElement.style.removeProperty('--nav-clearance');
+      document.documentElement.style.removeProperty('--safe-area-bottom');
       document.documentElement.style.removeProperty('--viewport-offset-top');
+      document.documentElement.style.removeProperty('--vv-top');
+      document.documentElement.style.removeProperty('--vv-height');
       delete document.documentElement.dataset.vkb;
+    };
+  }, []);
+
+  useEffect(() => {
+    // Loaded on demand so the diagnostic costs the initial bundle nothing (the bundle-growth gate is 1 KB).
+    const kbdebug = new URLSearchParams(window.location.search).get('kbdebug');
+    if (kbdebug !== '1' && kbdebug !== 'lab') return;
+    let uninstall: (() => void) | undefined;
+    let cancelled = false;
+    void import('@/lib/viewport/keyboardDebug').then(async m => {
+      if (cancelled) return;
+      const off = m.installKeyboardDebug(window, kbdebug === '1');
+      let lab: (() => void) | undefined;
+      try {
+        lab = kbdebug === 'lab' ? (await import('@/lib/viewport/keyboardLab')).installKeyboardLab() : undefined;
+      } catch (err) {
+        off();
+        throw err;
+      }
+      uninstall = () => { off(); lab?.(); };
+      if (cancelled) uninstall();
+    });
+    return () => {
+      cancelled = true;
+      uninstall?.();
     };
   }, []);
 

@@ -169,25 +169,11 @@ export const helpButton = style({
   },
 });
 
-export const helpOverlay = style({
-  position: "fixed",
-  inset: 0,
-  background: "rgba(0, 0, 0, 0.7)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: 2000,
-  padding: "2rem",
-});
-
 export const helpOverlayContent = style({
-  background: vars.color.cardBackground,
-  border: `1px solid ${vars.color.borderColor}`,
-  borderRadius: "0.5rem",
   padding: "1.5rem",
-  minWidth: "22rem",
-  maxWidth: "32rem",
-  width: "100%",
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
 });
 
 export const helpOverlayHeader = style({

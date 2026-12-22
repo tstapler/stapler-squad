@@ -10,12 +10,11 @@
  * retry button.
  */
 
-import React, { createRef } from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import React from "react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { ReviewChangesModal } from "../ReviewChangesModal";
 
 const getBacklogItemDiff = jest.fn();
-const useFocusTrapSpy = jest.fn();
 
 jest.mock("@connectrpc/connect", () => {
   const actual = jest.requireActual("@connectrpc/connect");
@@ -29,33 +28,22 @@ jest.mock("@connectrpc/connect", () => {
 jest.mock("@connectrpc/connect-web", () => ({
   createConnectTransport: jest.fn().mockReturnValue({}),
 }));
-// useFocusTrap.ts's own Tab-wrap behavior (wrap forward/backward, zero/one
-// focusable elements, disabled/aria-hidden exclusion) has its own dedicated
-// suite (useFocusTrap.test.tsx) run against the real hook — mocked here so
-// this file only asserts what's actually this component's responsibility:
-// that it wires the hook onto its dialog ref with the trap active. Real,
-// end-to-end Tab-wrap proof against the unmocked hook lives in
-// tests/e2e/accessibility.spec.ts's Playwright coverage.
-jest.mock("@/lib/hooks/useFocusTrap", () => ({ useFocusTrap: (...args: unknown[]) => useFocusTrapSpy(...args) }));
-
 describe("ReviewChangesModal", () => {
   beforeEach(() => {
     getBacklogItemDiff.mockReset();
-    useFocusTrapSpy.mockReset();
   });
 
-  it("ReviewChangesModal_should_activateFocusTrapOnItsDialogRef_When_ReturningFocusToSuppliedTrigger", async () => {
+  it("ReviewChangesModal_should_startFocusInsideDialogAndCloseOnEscapeAndBackdrop", async () => {
     getBacklogItemDiff.mockResolvedValue({ diff: "", added: 0, removed: 0 });
-    const triggerRef = createRef<HTMLButtonElement>();
+    const onClose = jest.fn();
+    render(<ReviewChangesModal itemId="item-1" onClose={onClose} />);
 
-    render(<ReviewChangesModal itemId="item-1" onClose={jest.fn()} triggerRef={triggerRef} />);
-
-    await waitFor(() => expect(useFocusTrapSpy).toHaveBeenCalled());
-    const [refArg, isActiveArg, triggerRefArg] = useFocusTrapSpy.mock.calls[0];
-    expect(refArg.current).toBeInstanceOf(HTMLElement);
-    expect(refArg.current?.getAttribute("role")).toBe("dialog");
-    expect(isActiveArg).toBe(true);
-    expect(triggerRefArg).toBe(triggerRef);
+    await waitFor(() => expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(document.body);
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("ReviewChangesModal_should_renderRetryableError_When_diffFetchRejects", async () => {
