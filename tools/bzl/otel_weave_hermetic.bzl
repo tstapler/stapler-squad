@@ -5,10 +5,11 @@ load("@rules_go//go:def.bzl", "GoArchive", "go_context")
 def _impl(ctx):
     go = go_context(ctx)
     weave = ctx.attr.mode == "weave"
+    # Unstamped, stable-status.txt still varies per host (BUILD_USER/HOST) and would change the action key every run; the script reads it only under --stamp.
     out = ctx.actions.declare_file(ctx.label.name + {"weave": "", "modcache": ".tar", "otelc": ".bin"}[ctx.attr.mode])
     closure = depset(transitive = [x[GoArchive].transitive for x in ctx.attr.libs]).to_list()
     srcs = [f for d in closure if d.importpath.startswith("github.com/tstapler/stapler-squad") for f in list(d.srcs) + list(d._embedsrcs) if f.is_source]
-    groups = [("--overlay", ctx.files.overlay), ("--src", srcs), ("--gen", ctx.files.gen), ("--ent", ctx.files.ent), ("--web", ctx.files.web), ("--stage", ctx.files.stage), ("--tag", ctx.attr.go_tags), ("--modcache", ctx.files.modcache), ("--otelc", ctx.files.otelc), ("--status", [ctx.info_file] if weave else []), ("--target", [go.mode.goos + "/" + go.mode.goarch] if weave else [])]
+    groups = [("--overlay", ctx.files.overlay), ("--src", srcs), ("--gen", ctx.files.gen), ("--ent", ctx.files.ent), ("--web", ctx.files.web), ("--stage", ctx.files.stage), ("--tag", ctx.attr.go_tags), ("--modcache", ctx.files.modcache), ("--otelc", ctx.files.otelc), ("--status", [ctx.info_file] if weave and ctx.attr.stamp else []), ("--target", [go.mode.goos + "/" + go.mode.goarch] if weave else [])]
     args = ctx.actions.args().use_param_file("@%s", use_always = True).set_param_file_format("multiline")
     args.add_all([ctx.attr.mode, go.sdk.go, out])
     files = []
@@ -17,8 +18,8 @@ def _impl(ctx):
         files += [f for f in items if type(f) == "File"]
     sdk = depset([go.sdk.go, go.sdk.root_file] + files, transitive = [go.sdk.libs, go.sdk.srcs, go.sdk.tools, go.sdk.headers])
 
-    # tag-reason: modcache fetch needs the network, go.sum-verified; the weave is sandboxed and remote-cacheable; no per-issue tracker yet, placeholder (#1423)
-    reqs = {"requires-network": "1"} if ctx.attr.mode == "modcache" else {"no-remote-exec": "1"}
+    # tag-reason: modcache fetch needs the network, go.sum-verified, and its 1 GB tar is too big for the cache proxy to keep (no-remote-cache stops the upload eating the flush); the weave is sandboxed and remote-cacheable; no per-issue tracker yet, placeholder (#1423)
+    reqs = {"requires-network": "1", "no-remote-cache": "1"} if ctx.attr.mode == "modcache" else {"no-remote-exec": "1"}
     ctx.actions.run(executable = ctx.file.script, arguments = [args], outputs = [out], inputs = sdk, execution_requirements = reqs, mnemonic = {"weave": "OtelWeaveHermetic", "modcache": "OtelModcache", "otelc": "OtelcBuild"}[ctx.attr.mode])
     return DefaultInfo(files = depset([out]), executable = out)  # executable only satisfies the rule type; the modcache tar is never run
 
@@ -37,6 +38,8 @@ otel_weave_hermetic = rule(
         # windows arches) shares it instead of recompiling otelc and its dependencies from a cold GOCACHE.
         "otelc": attr.label(allow_single_file = True, cfg = "exec"),
         "overlay": attr.label(default = "//tools/bzl/otel_overlay:overlay", allow_files = True),
+        # Set from the `stamped` config_setting: unstamped builds must not see stable-status.txt, see _impl.
+        "stamp": attr.bool(default = False),
         "script": attr.label(allow_single_file = True, default = "//tools/bzl:otel_weave_hermetic.sh"),
         "stage": attr.label_list(allow_files = True),
         "web": attr.label(allow_single_file = True),
