@@ -47,6 +47,9 @@ type Graph interface {
 	Builds(seeds []string) ([]string, error)
 	// Ignored reports whether the path sits under a .bazelignore'd directory, which no target can read.
 	Ignored(p string) bool
+	// DefinitionSeeds takes the added or modified BUILD and .bzl files and returns the rdeps seeds whose
+	// definition changed (labels, or "//pkg:all" when the package cannot be compared). An error widens to //....
+	DefinitionSeeds(files []string) ([]string, error)
 }
 
 // Rules holds the two checked-in path lists.
@@ -146,16 +149,42 @@ func isGlobal(globs []string, p string) bool {
 	return hit
 }
 
+// Disposition names what Select did with one changed path; every path gets exactly one.
+type Disposition string
+
+const (
+	DispGlobal     Disposition = "global"     // forced //...
+	DispIgnored    Disposition = "ignored"    // under .bazelignore: only a non-Bazel job can care
+	DispDefinition Disposition = "definition" // BUILD or .bzl: only the targets whose definition changed
+	DispNonBazel   Disposition = "non-bazel"  // mapped to a CI job; seeded too when the graph names the file
+	DispSeed       Disposition = "seed"       // file label or package rdeps
+	DispWiden      Disposition = "widen"      // not in the graph or a query failed: //...
+	DispUnreached  Disposition = "unreached"  // never examined because an earlier path already widened
+)
+
 // Select computes the affected set. Any error from the graph widens to //... instead of failing.
 func Select(changes []Change, rules Rules, g Graph) Result {
+	res, _ := SelectExplained(changes, rules, g)
+	return res
+}
+
+// SelectExplained is Select plus the per-path disposition. On a widened result paths after the trigger are
+// DispUnreached; on a precise one every path has a real disposition.
+func SelectExplained(changes []Change, rules Rules, g Graph) (Result, map[string]Disposition) {
+	disp := make(map[string]Disposition, len(changes))
+	for _, c := range changes {
+		disp[c.Path] = DispUnreached
+	}
 	jobs := map[string]bool{}
 	seeds := map[string]bool{}
+	var defFiles []string
 	webChanged := false
-	widen := func() Result {
-		return Result{Targets: []string{allTargets}, Builds: []string{allTargets}, Jobs: jobNames(jobs, rules, changes)}
+	widen := func() (Result, map[string]Disposition) {
+		return Result{Targets: []string{allTargets}, Builds: []string{allTargets}, Jobs: jobNames(jobs, rules, changes)}, disp
 	}
 	for _, c := range changes {
 		if isGlobal(rules.Global, c.Path) {
+			disp[c.Path] = DispGlobal
 			return widen()
 		}
 		if strings.HasPrefix(c.Path, "web-app/src/") {
@@ -166,9 +195,20 @@ func Select(changes []Change, rules Rules, g Graph) Result {
 			jobs[j] = true
 		}
 		if g.Ignored(c.Path) {
+			disp[c.Path] = DispIgnored
 			continue // no target can read it; only a non-Bazel job can care
 		}
+		if isDefinitionFile(c) {
+			disp[c.Path] = DispDefinition
+			defFiles = append(defFiles, c.Path)
+			continue
+		}
+		if c.Status == Deleted && strings.HasSuffix(c.Path, ".bzl") {
+			disp[c.Path] = DispWiden
+			return widen() // its loaders are unknowable once it is gone
+		}
 		if len(mapped) > 0 {
+			disp[c.Path] = DispNonBazel
 			// Some of these files are also Bazel inputs (.github workflows, docs/registry, tests/e2e helpers,
 			// testdata): seed them when the graph names them, but never widen for the ones it does not.
 			if seed, ok := softSeedFor(c, g); ok {
@@ -178,9 +218,23 @@ func Select(changes []Change, rules Rules, g Graph) Result {
 		}
 		seed, ok := seedFor(c, g)
 		if !ok {
+			disp[c.Path] = DispWiden
 			return widen()
 		}
+		disp[c.Path] = DispSeed
 		seeds[seed] = true
+	}
+	if len(defFiles) > 0 {
+		ds, err := g.DefinitionSeeds(defFiles)
+		if err != nil {
+			for _, f := range defFiles {
+				disp[f] = DispWiden
+			}
+			return widen()
+		}
+		for _, s := range ds {
+			seeds[s] = true
+		}
 	}
 	var targets, builds []string
 	if len(seeds) > 0 {
@@ -198,7 +252,13 @@ func Select(changes []Change, rules Rules, g Graph) Result {
 		targets = append(targets, e2ePrereqs...)
 		builds = append(builds, e2ePrereqs...)
 	}
-	return Result{Targets: dedupe(targets), Builds: dedupe(builds), Jobs: sortedKeys(jobs)}
+	return Result{Targets: dedupe(targets), Builds: dedupe(builds), Jobs: sortedKeys(jobs)}, disp
+}
+
+// isDefinitionFile reports a live (added or modified) BUILD or .bzl file, whose effect is the set of targets
+// whose definition it changes rather than every target in its package.
+func isDefinitionFile(c Change) bool {
+	return c.Status != Deleted && (isBuildFile(c.Path) || strings.HasSuffix(c.Path, ".bzl"))
 }
 
 // softSeedFor seeds a path that a non-Bazel job also owns: the file label when the graph names it, the package

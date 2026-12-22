@@ -5,6 +5,7 @@ go_library(
     name = "affected-targets_lib",
     srcs = [
         "affected.go",
+        "definitions.go",
         "main.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/tools/ci/affected-targets",
@@ -19,7 +20,14 @@ go_binary(
 
 go_test(
     name = "affected-targets_test",
-    srcs = ["affected_test.go"],
+    srcs = [
+        "affected_test.go",
+        "definitions_test.go",
+    ],
+    data = [
+        "//tools/bzl:global-inputs.txt",
+        "//tools/bzl:non-bazel-inputs.txt",
+    ],  # keep
     embed = [":affected-targets_lib"],
 )
 

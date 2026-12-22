@@ -26,6 +26,7 @@ func run(args []string, stdout, stderr interface{ Write([]byte) (int, error) }) 
 	nonBazel := fs.String("non-bazel-inputs", "tools/bzl/non-bazel-inputs.txt", "non-Bazel inputs file")
 	buildsOut := fs.String("builds-out", "", "also write every affected buildable rule (tests and non-tests, one per line) to this file")
 	gatesOut := fs.String("gates-out", "", "also write `mode=` and per-advisory-step `name=true|false` lines (GITHUB_OUTPUT format) to this file")
+	explain := fs.Bool("explain", false, "print each changed path's disposition to stderr")
 	bazel := fs.String("bazel", envOr("BAZEL", "bazel"), "bazel binary")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -45,7 +46,12 @@ func run(args []string, stdout, stderr interface{ Write([]byte) (int, error) }) 
 		fmt.Fprintln(stderr, "affected-targets:", err)
 		return 2
 	}
-	res := Select(changes, rules, &bazelGraph{root: *root, bazel: *bazel, ignored: readBazelIgnore(*root)})
+	res, disp := SelectExplained(changes, rules, &bazelGraph{root: *root, bazel: *bazel, base: *base, ignored: readBazelIgnore(*root)})
+	if *explain {
+		for _, c := range changes {
+			fmt.Fprintf(stderr, "affected-targets: %-10s %s\n", disp[c.Path], c.Path)
+		}
+	}
 	for _, t := range res.Targets {
 		fmt.Fprintln(stdout, t)
 	}
@@ -124,9 +130,11 @@ func readBazelIgnore(root string) []string {
 type bazelGraph struct {
 	root    string
 	bazel   string
+	base    string // the -base ref; DefinitionSeeds diffs BUILD files against its merge-base with HEAD
 	memoKey string
 	memo    map[string]string
 	ignored []string
+	exec    func(name string, args ...string) ([]byte, error) // test seam for DefinitionSeeds
 }
 
 func (g *bazelGraph) PackageOf(p string) (string, bool) {
@@ -161,10 +169,8 @@ func (g *bazelGraph) query(expr string) ([]string, error) {
 		return nil, err
 	}
 	f.Close()
-	cmd := exec.Command(g.bazel, g.queryArgs("--output=label", "--query_file="+f.Name())...)
-	cmd.Dir = g.root
 	defer g.timed("query")()
-	out, err := cmd.Output()
+	out, err := g.run(g.bazel, g.queryArgs("--output=label", "--query_file="+f.Name())...)
 	if err != nil {
 		return nil, err
 	}
