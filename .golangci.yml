@@ -777,7 +777,7 @@ linters:
             - $gostd
             - github.com/tstapler/stapler-squad/executor/safeexec$
             - github.com/tstapler/stapler-squad/session/domain/remotespec$
-        # session/sshconfig resolves an ssh_config alias with `ssh -G`: stdlib plus the remotespec alias type.
+        # session/sshconfig resolves an ssh_config alias with `ssh -G`: stdlib, safeexec and the remotespec alias type.
         isolate_sshconfig:
           list-mode: strict
           files:
@@ -785,6 +785,7 @@ linters:
             - "!**/*_test.go"
           allow:
             - $gostd
+            - github.com/tstapler/stapler-squad/executor/safeexec$
             - github.com/tstapler/stapler-squad/session/domain/remotespec$
         # session/shellstore is a persistence leaf embedded by session.EntRepository: it never
         # imports session, github or server.

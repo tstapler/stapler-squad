@@ -15,11 +15,12 @@ import (
 )
 
 type fakeRunner struct {
-	mu    sync.Mutex
-	calls [][]string
-	out   string
-	err   error
-	block chan struct{}
+	mu      sync.Mutex
+	calls   [][]string
+	out     string
+	err     error
+	started chan struct{} // receives one value when a blocking run begins
+	block   chan struct{}
 }
 
 func (f *fakeRunner) run(ctx context.Context, argv, _ []string) ([]byte, error) {
@@ -27,6 +28,7 @@ func (f *fakeRunner) run(ctx context.Context, argv, _ []string) ([]byte, error) 
 	f.calls = append(f.calls, append([]string(nil), argv...))
 	f.mu.Unlock()
 	if f.block != nil {
+		f.started <- struct{}{}
 		select {
 		case <-f.block:
 		case <-ctx.Done():
@@ -109,7 +111,7 @@ func TestResolve_ReportsUnsupported(t *testing.T) {
 
 func TestResolve_Timeout(t *testing.T) {
 	t.Parallel()
-	f := &fakeRunner{block: make(chan struct{})}
+	f := &fakeRunner{started: make(chan struct{}, 1), block: make(chan struct{})}
 	r := newTestResolver(t, "Host dev-box\n", f)
 	clock := fakeClock{ch: make(chan time.Time, 1)}
 	r.Clock = clock
@@ -118,9 +120,7 @@ func TestResolve_Timeout(t *testing.T) {
 		_, err := r.Resolve(context.Background(), mustAlias(t, "dev-box"))
 		errc <- err
 	}()
-	for f.count() == 0 { // wait until the blocked spawn started
-		time.Sleep(time.Millisecond)
-	}
+	<-f.started
 	clock.ch <- time.Time{} // advance the fake clock past the 5s bound
 	if err := <-errc; !errors.Is(err, ErrTimeout) || err.Error() != "ssh -G timed out" {
 		t.Fatalf("err = %v, want ssh -G timed out", err)

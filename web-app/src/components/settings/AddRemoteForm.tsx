@@ -209,7 +209,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
         setTesting(false);
       }
     },
-    [canSubmit, kind, stdioSaved, retest, saveAndTest, stdioInput, identity, name, generateRemoteIdentity, testRemoteConnectionDraft, currentDraft, persistRemote]
+    [canSubmit, commandKind, stdioSaved, retest, saveAndTest, stdioInput, identity, name, generateRemoteIdentity, testRemoteConnectionDraft, currentDraft, persistRemote]
   );
 
   const handleTrust = useCallback(async () => {

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 )
 
@@ -213,10 +214,9 @@ func runSSH(ctx context.Context, argv, env []string) ([]byte, error) {
 	if err != nil {
 		return nil, ErrSSHNotFound
 	}
-	cmd := exec.CommandContext(ctx, path, argv[1:]...)
+	cmd := safeexec.CommandContext(ctx, path, argv[1:]...)
 	cmd.Env = env
 	cmd.Dir = os.TempDir()
-	cmd.WaitDelay = time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

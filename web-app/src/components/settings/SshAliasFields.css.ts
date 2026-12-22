@@ -1,11 +1,11 @@
 import { style } from "@vanilla-extract/css";
-import { vars } from "@/styles/theme.css";
+import { vars, zIndex } from "@/styles/theme.css";
 
 export const comboWrap = style({ position: "relative" });
 
 export const listbox = style({
   position: "absolute",
-  zIndex: 10,
+  zIndex: zIndex.dropdown,
   left: 0,
   right: 0,
   margin: 0,

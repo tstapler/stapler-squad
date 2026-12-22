@@ -95,6 +95,7 @@ describe("AddRemoteForm stdio flow", () => {
         kind: "stdio",
         command: ["<wrapper>", "ssh", "--stdio", "{target}"],
         target: "ws1",
+        alias: "",
         envPassthrough: ["A", "B"],
         acknowledgeTrust: true,
       })
