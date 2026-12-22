@@ -38,7 +38,6 @@ go_library(
         "//executor/safeexec",
         "//log",
         "//pkg/credfiles",
-        "//session/domain",
         "//session/domain/remotespec",
         "//telemetry",
         "@com_github_gofrs_flock//:flock",
