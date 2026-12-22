@@ -6,7 +6,8 @@
 //
 //	go run ./tools/ci/selectionfanin -top 40 -edges 6
 //
-// It runs two `bazel query` commands (set BAZEL to override the binary) or reads -graph and -kinds files.
+// It runs two `bazel query` commands through bazelisk, which dispatches to tools/bazel and so respects the host-wide
+// slot queue (set BAZEL to override the binary), or reads -graph and -kinds files.
 package main
 
 import (
