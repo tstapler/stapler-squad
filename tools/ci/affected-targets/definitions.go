@@ -4,12 +4,16 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 )
 
 // maxComparedPackages bounds the per-package base/head query pairs; a wider fan-out (a .bzl loaded everywhere)
@@ -25,7 +29,7 @@ var opaqueTop = map[string]bool{"exports_files": true, "package_group": true, "p
 
 // starlarkRuleDef matches definitions whose implementation `--output=build` cannot show (a changed _impl prints the
 // same rule text), so a .bzl that has one, or is loaded by one, is never narrowed.
-var starlarkRuleDef = regexp.MustCompile(`(rule|aspect|transition|module_extension)\(|analysistest\.make|toolchain`)
+var starlarkRuleDef = regexp.MustCompile(`\b(rule|aspect|transition|repository_rule|module_extension|exec_transition)\b|\bimplementation\s*=|analysistest\.make|toolchain`)
 
 var (
 	ruleStart  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\($`)
@@ -91,72 +95,54 @@ func changedRules(base, head string) ([]string, error) {
 	return out, nil
 }
 
-// opaqueStatements returns the normalized text of every top-level opaque statement (callee in opaqueTop), whole
-// statements even when they span lines. Comments and whitespace outside strings are dropped.
-func opaqueStatements(src string) []string {
-	var out []string
-	var cur strings.Builder
-	depth := 0
-	flush := func() {
-		if t := cur.String(); t != "" {
-			if i := strings.IndexByte(t, '('); i > 0 && opaqueTop[t[:i]] {
-				out = append(out, t)
-			}
-		}
-		cur.Reset()
-	}
-	for i := 0; i < len(src); i++ {
-		c := src[i]
-		switch {
-		case c == '#':
-			for i < len(src) && src[i] != '\n' {
-				i++
-			}
-			i--
-		case c == '"' || c == '\'':
-			q := string(c)
-			if strings.HasPrefix(src[i:], strings.Repeat(q, 3)) {
-				q = strings.Repeat(q, 3)
-			}
-			end := strings.Index(src[i+len(q):], q)
-			if end < 0 {
-				end = len(src) - i - len(q)
-			}
-			cur.WriteString(src[i : i+len(q)+end+len(q)])
-			i += len(q) + end + len(q) - 1
-		case c == '(' || c == '[' || c == '{':
-			depth++
-			cur.WriteByte(c)
-		case c == ')' || c == ']' || c == '}':
-			depth--
-			cur.WriteByte(c)
-		case c == '\n' && depth <= 0:
-			flush()
-			depth = 0
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
-		default:
-			cur.WriteByte(c)
-		}
-	}
-	flush()
-	sort.Strings(out)
-	return out
-}
-
 // opaqueChanged reports whether the opaque statements differ between two versions of a BUILD file.
 func opaqueChanged(base, head string) bool {
-	return !reflect.DeepEqual(opaqueStatements(base), opaqueStatements(head))
+	return !reflect.DeepEqual(statementsCalling(base, opaqueTop), statementsCalling(head, opaqueTop))
 }
 
-// bzlRisky reports whether a .bzl is consumed outside the BUILD load graph or defines Starlark rules, aspects,
-// transitions or extensions (any version given), or is a label named by MODULE.bazel and the .bazelrc files.
+// loadsChanged returns the .bzl paths named by load() statements that differ between two versions of a BUILD file
+// in pkgDir (workspace-relative), or ok=false when a loaded label cannot be mapped to a workspace path.
+func loadsChanged(base, head, pkgDir string) (paths []string, ok bool) {
+	bl, hl := statementsCalling(base, map[string]bool{"load": true}), statementsCalling(head, map[string]bool{"load": true})
+	if reflect.DeepEqual(bl, hl) {
+		return nil, true
+	}
+	seen := map[string]bool{}
+	for _, st := range append(bl, hl...) {
+		lbl := firstString(st)
+		var p string
+		switch {
+		case strings.HasPrefix(lbl, "//"):
+			pkg, name, found := strings.Cut(strings.TrimPrefix(lbl, "//"), ":")
+			if !found {
+				return nil, false
+			}
+			p = path.Join(pkg, name)
+		case strings.HasPrefix(lbl, ":"):
+			p = path.Join(pkgDir, lbl[1:])
+		default:
+			return nil, false // external repository or unparsable
+		}
+		if !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	return paths, true
+}
+
+// bzlRisky reports whether a .bzl defines Starlark rules, aspects, transitions or extensions (any version
+// given, judged on code with comments and strings removed so a bare `_r = rule` alias is seen), or is named by
+// MODULE.bazel or the .bazelrc files as a whole path or label.
 func bzlRisky(rel, moduleText string, versions ...string) bool {
 	for _, v := range versions {
-		if starlarkRuleDef.MatchString(v) || strings.Contains(v, "repository_rule(") {
+		if starlarkRuleDef.MatchString(stripStarlark(v)) {
 			return true
 		}
 	}
-	return strings.Contains(moduleText, path.Base(rel))
+	label := "//" + path.Dir(rel) + ":" + path.Base(rel)
+	return strings.Contains(moduleText, label) || strings.Contains(moduleText, rel)
 }
 
 // DefinitionSeeds narrows each changed BUILD or .bzl to the targets whose definition Bazel prints differently
@@ -171,11 +157,15 @@ func (g *bazelGraph) DefinitionSeeds(files []string) ([]string, error) {
 		return nil, err
 	}
 	mergeBase := strings.TrimSpace(mb)
+	g.reapStale()
 	moduleText := g.readModuleText()
 	pkgs, newPkg := map[string]bool{}, map[string]bool{}
 	var bzls []string
 	for _, f := range files {
-		baseText, absent := g.git("show", mergeBase+":"+f)
+		baseText, exists, err := g.baseFile(mergeBase, f)
+		if err != nil {
+			return nil, err
+		}
 		headRaw, err := os.ReadFile(filepath.Join(g.root, f))
 		if err != nil {
 			return nil, err
@@ -192,10 +182,15 @@ func (g *bazelGraph) DefinitionSeeds(files []string) ([]string, error) {
 			return nil, fmt.Errorf("no package for %s", f)
 		}
 		pkgs[pkg] = true
-		if absent != nil {
+		if !exists {
 			newPkg[pkg] = true
-		} else if opaqueChanged(baseText, string(headRaw)) {
+			continue
+		}
+		if opaqueChanged(baseText, string(headRaw)) {
 			return nil, fmt.Errorf("%s edits statements the digest cannot compare", f)
+		}
+		if err := g.checkRepointedLoads(mergeBase, f, pkg, baseText, string(headRaw), moduleText); err != nil {
+			return nil, err
 		}
 	}
 	if len(bzls) > 0 {
@@ -204,6 +199,11 @@ func (g *bazelGraph) DefinitionSeeds(files []string) ([]string, error) {
 		}
 	}
 	var seeds, compare []string
+	for _, f := range bzls {
+		if lbl := "//" + path.Dir(f) + ":" + path.Base(f); g.InGraph(lbl) {
+			seeds = append(seeds, lbl) // also an input (bzl_library srcs, data) of some target
+		}
+	}
 	for p := range pkgs {
 		if newPkg[p] || len(pkgs) > maxComparedPackages {
 			seeds = append(seeds, p+":all")
@@ -285,33 +285,109 @@ func (g *bazelGraph) compareDefinitions(mergeBase string, pkgs []string) ([]stri
 	return seeds, nil
 }
 
+// baseFile returns f's text at the merge base. A file absent there is (_, false, nil); any git failure is an
+// error, so it widens instead of being mistaken for a new file.
+func (g *bazelGraph) baseFile(mergeBase, f string) (string, bool, error) {
+	out, err := g.git("ls-tree", "--name-only", mergeBase, "--", f)
+	if err != nil {
+		return "", false, fmt.Errorf("ls-tree %s: %w", f, err)
+	}
+	if strings.TrimSpace(out) == "" {
+		return "", false, nil
+	}
+	text, err := g.git("show", mergeBase+":"+f)
+	if err != nil {
+		return "", false, fmt.Errorf("show %s: %w", f, err)
+	}
+	return text, true, nil
+}
+
+// checkRepointedLoads widens when a BUILD edit changes its load() statements to or from a .bzl that defines
+// rules: the rule text is identical but the implementation is not.
+func (g *bazelGraph) checkRepointedLoads(mergeBase, f, pkg, baseText, headText, moduleText string) error {
+	paths, ok := loadsChanged(baseText, headText, strings.TrimPrefix(pkg, "//"))
+	if !ok {
+		return fmt.Errorf("%s changes a load() that cannot be mapped to a workspace file", f)
+	}
+	for _, p := range paths {
+		head, _ := os.ReadFile(filepath.Join(g.root, p))
+		base, _, err := g.baseFile(mergeBase, p)
+		if err != nil {
+			return err
+		}
+		if bzlRisky(p, moduleText, string(head), base) {
+			return fmt.Errorf("%s repoints a load to %s, which defines rules", f, p)
+		}
+	}
+	return nil
+}
+
+// reapStale removes registered worktrees and leftover directories from killed earlier runs.
+func (g *bazelGraph) reapStale() {
+	_, _ = g.git("worktree", "prune")
+	parent := g.scratchDir()
+	entries, _ := os.ReadDir(parent)
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), baseDirPrefix) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
+			dir := filepath.Join(parent, e.Name())
+			_, _ = g.git("worktree", "remove", "--force", dir)
+			_ = os.RemoveAll(dir)
+		}
+	}
+	_, _ = g.git("worktree", "prune")
+}
+
+const baseDirPrefix = "affected-base-"
+
+func (g *bazelGraph) scratchDir() string {
+	if g.scratch != "" {
+		return g.scratch
+	}
+	if d, err := os.UserCacheDir(); err == nil {
+		return d
+	}
+	return os.TempDir()
+}
+
 // baseWorktree checks the merge base out into a throwaway detached worktree outside the repository. A killed
 // run leaves only a worktree that `git worktree prune` removes; the working tree is never touched.
 func (g *bazelGraph) baseWorktree(mergeBase string) (string, func(), error) {
-	parent := g.scratch
-	if parent == "" {
-		var err error
-		if parent, err = os.UserCacheDir(); err != nil {
-			parent = os.TempDir()
-		}
-	}
+	parent := g.scratchDir()
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", nil, err
 	}
-	dir, err := os.MkdirTemp(parent, "affected-base-")
+	dir, err := os.MkdirTemp(parent, baseDirPrefix)
 	if err != nil {
 		return "", nil, err
 	}
+	var once sync.Once
 	cleanup := func() {
-		_, _ = g.runIn(dir, g.bazel, "shutdown")
-		_, _ = g.git("worktree", "remove", "--force", dir)
-		_ = os.RemoveAll(dir)
+		once.Do(func() {
+			_, _ = g.runIn(dir, g.bazel, "shutdown")
+			_, _ = g.git("worktree", "remove", "--force", dir)
+			_ = os.RemoveAll(dir)
+		})
 	}
 	if _, err := g.git("worktree", "add", "--detach", "--force", dir, mergeBase); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", nil, err
 	}
-	return dir, cleanup, nil
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-sigs:
+			cleanup()
+			os.Exit(1)
+		case <-done:
+		}
+	}()
+	var stop sync.Once
+	return dir, func() { stop.Do(func() { signal.Stop(sigs); close(done) }); cleanup() }, nil
 }
 
 func (g *bazelGraph) buildText(dir string, pkgs []string) (map[string]string, error) {

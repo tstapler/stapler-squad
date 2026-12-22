@@ -54,7 +54,7 @@ func TestDefinitionSeedsAgainstRealBazelAndGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got, []string{"//pkg:gen"}) {
-		t.Fatalf("got %v, want only the macro-expanded rule", got)
+	if !reflect.DeepEqual(got, []string{"//lib:m.bzl", "//pkg:gen"}) {
+		t.Fatalf("got %v, want the macro-expanded rule and the .bzl file label (exported)", got)
 	}
 }

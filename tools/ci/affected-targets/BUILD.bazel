@@ -7,6 +7,7 @@ go_library(
         "affected.go",
         "definitions.go",
         "main.go",
+        "starlarkscan.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/tools/ci/affected-targets",
     visibility = ["//visibility:private"],
