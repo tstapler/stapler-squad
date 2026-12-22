@@ -49,19 +49,22 @@ build:ci --local_resources=memory=HOST_RAM*.75
 
 # Remote cache for CI. A cache outage must cost seconds, not minutes. The failure policy is
 # timeout + retries + circuit breaker; --remote_local_fallback is a no-op for a cache-only setup
-# (Task 0.12c). ci-cache-read and ci-cache-write must carry identical policy lines
+# (Task 0.12c). The threshold is 80, not 10: an action-cache hit whose CAS blob was evicted from the proxy's
+# packs is a 404 that Bazel counts as a failed call (~50% of calls in that case, reproduced with a stub HTTP
+# cache), so 10 opened the breaker mid-run and dropped every later lookup and upload. A dead proxy fails
+# ~100% of calls and still trips. ci-cache-read and ci-cache-write must carry identical policy lines
 # (check-bazelrc.sh). The --remote_cache URL is supplied by CI (Task 0.12), never committed.
 build:ci-cache-read --remote_timeout=3s
 build:ci-cache-read --remote_retries=1
 build:ci-cache-read --experimental_circuit_breaker_strategy=failure
-build:ci-cache-read --experimental_remote_failure_rate_threshold=10
+build:ci-cache-read --experimental_remote_failure_rate_threshold=80
 build:ci-cache-read --experimental_remote_failure_window_interval=60s
 build:ci-cache-read --remote_cache_compression
 build:ci-cache-read --remote_download_toplevel
 build:ci-cache-write --remote_timeout=3s
 build:ci-cache-write --remote_retries=1
 build:ci-cache-write --experimental_circuit_breaker_strategy=failure
-build:ci-cache-write --experimental_remote_failure_rate_threshold=10
+build:ci-cache-write --experimental_remote_failure_rate_threshold=80
 build:ci-cache-write --experimental_remote_failure_window_interval=60s
 build:ci-cache-write --remote_cache_compression
 build:ci-cache-write --remote_download_toplevel

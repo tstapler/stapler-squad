@@ -8,6 +8,13 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      cache_prefix:
+        description: 'Remote cache key prefix for the bazel job. A non-default prefix gives an isolated cache for experiments'
+        default: bazel-main
+      cache_upload:
+        description: 'Publish blobs at the end of the bazel job: auto, true or false. Off main, the default prefix never publishes'
+        default: auto
 
 permissions:
   contents: read
@@ -90,7 +97,9 @@ jobs:
         continue-on-error: true  # a failed cargo install must leave the build on the disk cache
         uses: ./.github/actions/bazel-cache-proxy/start
         with:
-          prefix: bazel-main
+          prefix: ${{ inputs.cache_prefix || 'bazel-main' }}
+          # A branch dispatch must not write main's cache: it publishes only under a non-default prefix.
+          upload: ${{ (github.ref != 'refs/heads/main' && (inputs.cache_prefix || 'bazel-main') == 'bazel-main') && 'false' || (inputs.cache_upload || 'auto') }}
       - name: Remote cache flags
         if: steps.scope.outputs.code == 'true'
         env:
