@@ -8,6 +8,15 @@ selects every test that reaches the library or its package's `go_sources` filegr
 Re-run: `go run ./tools/ci/selectionfanin -top 40 -edges 5 -rank 40` (about 15 s once Bazel is warm). Add
 `-graph`/`-kinds` to reuse saved query output.
 
+## Metric that decides what is worth doing
+
+Counting every library equally overweights packages nobody edits. The tool also prints the churn-weighted mean
+number of tests selected per library change (commits touching each package in the last 180 days): 77.2 on
+`origin/main`. Results so far: narrowing the three MCP guards (this PR) 75.8; `config` no longer importing
+`session/domain` (#2170) 76.1; `server/analytics` no longer importing `session` (#2171) 76.3. Taking the
+module-wide `go_sources` data off `session_test` and `services_test` would only reach 75.0, because
+high-churn libraries select those tests through real imports anyway; that refactor is not worth its cost.
+
 ## Baseline
 
 450 test targets, 567 go_libraries. Total (go_library, test) selections: 36197. Libraries and filegroups
