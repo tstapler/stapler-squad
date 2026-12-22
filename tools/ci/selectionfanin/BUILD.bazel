@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "selectionfanin_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/tstapler/stapler-squad/tools/ci/selectionfanin",
+    visibility = ["//visibility:private"],
+)
+
+go_binary(
+    name = "selectionfanin",
+    embed = [":selectionfanin_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "selectionfanin_test",
+    srcs = ["main_test.go"],
+    embed = [":selectionfanin_lib"],
+    deps = ["@com_github_stretchr_testify//require"],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = ["//tools/bzl/scandata:__pkg__"],
+)
