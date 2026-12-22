@@ -110,6 +110,31 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    // Loaded on demand so the diagnostic costs the initial bundle nothing (the bundle-growth gate is 1 KB).
+    const kbdebug = new URLSearchParams(window.location.search).get('kbdebug');
+    if (kbdebug !== '1' && kbdebug !== 'lab') return;
+    let uninstall: (() => void) | undefined;
+    let cancelled = false;
+    void import('@/lib/viewport/keyboardDebug').then(async m => {
+      if (cancelled) return;
+      const off = m.installKeyboardDebug(window, kbdebug === '1');
+      let lab: (() => void) | undefined;
+      try {
+        lab = kbdebug === 'lab' ? (await import('@/lib/viewport/keyboardLab')).installKeyboardLab() : undefined;
+      } catch (err) {
+        off();
+        throw err;
+      }
+      uninstall = () => { off(); lab?.(); };
+      if (cancelled) uninstall();
+    });
+    return () => {
+      cancelled = true;
+      uninstall?.();
+    };
+  }, []);
+
+  useEffect(() => {
     // Detects a real mouse/trackpad attached to an otherwise-touch device
     // (Bluetooth/USB mouse on Android Chrome or iPadOS Safari) — updates live.
     // Must use any-hover/any-pointer, not hover/pointer: the non-"any" features

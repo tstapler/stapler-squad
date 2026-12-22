@@ -2482,7 +2482,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
           CTRL and ALT are sticky: tap to arm, next key fires the modified sequence. */}
       {mobileChrome.fragment}
       {isKeyboardVisible && !readOnly && (
-        <div className={styles.mobileKeyboard}>
+        <div className={styles.mobileKeyboard} data-testid="mobile-key-row">
           <div className={styles.mobileKeyRow}>
             <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('\x1b'); }} aria-label="Escape" data-testid="mobile-key">Esc</button>
             <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('/'); }} aria-label="Forward slash" data-testid="mobile-key">/</button>

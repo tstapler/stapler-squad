@@ -89,6 +89,7 @@ test.describe("review-queue phone list with only informational items", () => {
   test.use({ ...phone, viewport: VIEWPORT });
 
   test("informational rows open by default, the strip counts them, and the tray describes a visible row", async ({ page }) => {
+    // mockQueue also closes the WatchReviewQueue WebSocket, so the strip counts only these two rows.
     const queue = new ReviewQueuePage(page);
     await queue.mockQueue([{ sessionId: "s-done", sessionName: "Done session", informational: true, lastMessage: MESSAGE }, { sessionId: "s-idle", sessionName: "Idle session", informational: true }]);
     await queue.forceDenseFlag(true);

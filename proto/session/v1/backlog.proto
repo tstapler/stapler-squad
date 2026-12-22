@@ -189,6 +189,8 @@ message WorkflowSuggestion {
   string session_uuid = 4;
   google.protobuf.Timestamp created_at = 5;
   bool dismissed = 6;
+  // target_status is the status a transition_status suggestion proposes (empty when none).
+  optional string target_status = 7;
 }
 
 message DismissWorkflowSuggestionRequest {

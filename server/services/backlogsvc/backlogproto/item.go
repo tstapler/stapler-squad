@@ -473,6 +473,10 @@ func workflowSuggestionsToProto(in []backlogdto.WorkflowSuggestionData) []*sessi
 			SuggestionId: w.SuggestionID, ActionType: w.ActionType, Recommendation: w.Recommendation,
 			SessionUuid: w.SessionUUID, CreatedAt: timestamppb.New(w.CreatedAt), Dismissed: w.Dismissed,
 		}
+		if w.TargetStatus != "" {
+			ts := w.TargetStatus
+			out[i].TargetStatus = &ts
+		}
 	}
 	return out
 }

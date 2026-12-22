@@ -26,6 +26,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { openLinkInNewWindow } from "@/lib/terminal/terminalLinks";
 import { isTouchPrimary } from "@/lib/terminal/mobileInput/platform";
 import { TerminalLinkMenu } from "./TerminalLinkMenu";
+import { useGhosttyMagnifier } from "./GhosttySelectionMagnifier";
 import { logTerminalCreate } from "@/lib/telemetry/terminalCreateMark";
 
 /** Adapts a ghostty-web terminal to what the wheel forwarder reads; `renderer` is private in its typings. */
@@ -106,6 +107,10 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
   onResizeRef.current = onResize;
   windowActiveRef.current = windowActive;
 
+  const magnifier = useGhosttyMagnifier(() => terminalRef.current);
+  const magnifierRef = useRef(magnifier);
+  magnifierRef.current = magnifier;
+
   const config = useConfig ? loadTerminalConfig() : null;
   const themeName = themeProp ?? config?.theme ?? "dark";
   const fontSize = fontSizeProp ?? config?.fontSize ?? DEFAULT_FONT_SIZE;
@@ -176,7 +181,14 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
       );
       term.onResize(({ cols, rows }) => onResizeRef.current?.(cols, rows));
       // Registered before GhosttyCopyPasteUi's contextmenu listener so a long-press selection can swallow the menu.
-      if (isTouchPrimary()) disposeTouch = attachGhosttyTouch(term, { onLink: (uri, x, y) => setLinkMenu({ uri, x, y }), onGestureStart: () => setLinkMenu(null) });
+      if (isTouchPrimary()) {
+        disposeTouch = attachGhosttyTouch(term, {
+          onLink: (uri, x, y) => setLinkMenu({ uri, x, y }),
+          onGestureStart: () => setLinkMenu(null),
+          onSelectionMove: (x, y) => magnifierRef.current.onSelectionMove(x, y),
+          onSelectionEnd: () => magnifierRef.current.onSelectionEnd(),
+        });
+      }
       terminalRef.current = term;
       fitRef.current = fit;
       setTerminalReady(true);
@@ -284,6 +296,7 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
       <div ref={containerRef} className={styles.terminal} />
       {layer.layerActive && <div ref={layer.layerContainerRef} data-mobile-input-host />}
       <GhosttyCopyPasteUi terminal={terminalReady ? terminalRef.current : null} actions={clipboard} toast={toast} showToast={showCopyToast} active={windowActive} />
+      {magnifier.bubble}
       {linkMenu && (
         <TerminalLinkMenu
           x={linkMenu.x}

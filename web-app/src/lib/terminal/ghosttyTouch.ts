@@ -19,9 +19,13 @@ export interface GhosttyTouchOptions {
   links?: TerminalLinkSurface;
   /** Called when a new touch begins, so the caller can dismiss a link menu (ghostty swallows touchend, so no mouse event does). */
   onGestureStart?: () => void;
+  /** Long-press selection started or the finger moved while selecting (viewport coords); drives the loupe. */
+  onSelectionMove?: (x: number, y: number) => void;
+  /** The selecting gesture ended by release, cancel, blur, hide or dispose; the loupe must go away. */
+  onSelectionEnd?: () => void;
 }
 
-export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink, links = ghosttyLinkSurface(term), onGestureStart }: GhosttyTouchOptions): () => void {
+export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink, links = ghosttyLinkSurface(term), onGestureStart, onSelectionMove, onSelectionEnd }: GhosttyTouchOptions): () => void {
   const el = term.element;
   if (!el) return () => {};
 
@@ -53,6 +57,7 @@ export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink, links = g
     if (!selecting) return;
     selecting = false;
     replay("mouseup", last.x, last.y, document);
+    onSelectionEnd?.();
   };
   const abort = () => {
     cancelSelection();
@@ -74,6 +79,7 @@ export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink, links = g
       suppressContextMenuUntil = Date.now() + CONTEXT_MENU_SUPPRESS_MS;
       navigator.vibrate?.(10);
       replay("mousedown", x, y);
+      onSelectionMove?.(x, y);
     }, LONG_PRESS_MS);
   };
 
@@ -89,6 +95,7 @@ export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink, links = g
     if (selecting) {
       e.preventDefault();
       replay("mousemove", x, y);
+      onSelectionMove?.(x, y);
       return;
     }
     if (!moved) return;
@@ -107,6 +114,7 @@ export function attachGhosttyTouch(term: GhosttyWebTerminal, { onLink, links = g
     if (!s || !touch) return;
     if (wasSelecting) {
       replay("mouseup", touch.clientX, touch.clientY, document);
+      onSelectionEnd?.();
       if (!cancelled && !wasMoved) replay("dblclick", s.x, s.y);
       return;
     }

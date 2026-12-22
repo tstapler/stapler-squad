@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -123,6 +124,8 @@ func readBazelIgnore(root string) []string {
 type bazelGraph struct {
 	root    string
 	bazel   string
+	memoKey string
+	memo    map[string]string
 	ignored []string
 }
 
@@ -148,8 +151,19 @@ func (g *bazelGraph) PackageOf(p string) (string, bool) {
 }
 
 func (g *bazelGraph) query(expr string) ([]string, error) {
-	cmd := exec.Command(g.bazel, "query", "--output=label", "--keep_going=false", expr)
+	// A file, not an argument: an affected set of thousands of labels would near the argv limit.
+	f, err := os.CreateTemp("", "affected-query-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.WriteString(expr); err != nil {
+		return nil, err
+	}
+	f.Close()
+	cmd := exec.Command(g.bazel, g.queryArgs("--output=label", "--query_file="+f.Name())...)
 	cmd.Dir = g.root
+	defer g.timed("query")()
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -157,6 +171,20 @@ func (g *bazelGraph) query(expr string) ([]string, error) {
 	lines := strings.Fields(string(out))
 	sort.Strings(lines)
 	return lines, nil
+}
+
+// queryArgs adds BAZEL_QUERY_ARGS (CI passes the build's --config so the query and the build can share one
+// loaded graph in the Bazel server) to a query command.
+func (g *bazelGraph) queryArgs(rest ...string) []string {
+	args := append([]string{"query"}, strings.Fields(os.Getenv("BAZEL_QUERY_ARGS"))...)
+	return append(append(args, "--keep_going=false"), rest...)
+}
+
+func (g *bazelGraph) timed(what string) func() {
+	start := time.Now()
+	return func() {
+		fmt.Fprintf(os.Stderr, "affected-targets: %s took %s\n", what, time.Since(start).Round(time.Millisecond))
+	}
 }
 
 func (g *bazelGraph) Ignored(p string) bool {
@@ -173,11 +201,74 @@ func (g *bazelGraph) InGraph(label string) bool {
 	return err == nil
 }
 
+// rules returns every rule that depends on seeds, with its kind ("go_test"). rdeps over //... is the one
+// expensive query (it walks the whole graph), so both Builds and Tests share one evaluation per seed set.
+func (g *bazelGraph) rules(seeds []string) (map[string]string, error) {
+	key := strings.Join(seeds, " ")
+	if g.memoKey == key && g.memo != nil {
+		return g.memo, nil
+	}
+	cmd := exec.Command(g.bazel, g.queryArgs("--output=label_kind",
+		fmt.Sprintf(`kind(".* rule", rdeps(//..., set(%s)))`, key))...)
+	cmd.Dir = g.root
+	defer g.timed("rdeps")()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		// "go_test rule //pkg:name"
+		f := strings.Fields(line)
+		if len(f) == 3 && f[1] == "rule" {
+			m[f[2]] = f[0]
+		}
+	}
+	g.memoKey, g.memo = key, m
+	return m, nil
+}
+
 func (g *bazelGraph) Builds(seeds []string) ([]string, error) {
-	rd := fmt.Sprintf(`rdeps(//..., set(%s))`, strings.Join(seeds, " "))
-	return g.query(fmt.Sprintf(`kind(".* rule", %s) except attr(tags, manual, %s)`, rd, rd))
+	m, err := g.rules(seeds)
+	if err != nil {
+		return nil, err
+	}
+	all := make([]string, 0, len(m))
+	for l := range m {
+		all = append(all, l)
+	}
+	sort.Strings(all)
+	if len(all) == 0 {
+		return nil, nil
+	}
+	manual, err := g.query(fmt.Sprintf(`attr(tags, manual, set(%s))`, strings.Join(all, " ")))
+	if err != nil {
+		return nil, err
+	}
+	skip := map[string]bool{}
+	for _, l := range manual {
+		skip[l] = true
+	}
+	var out []string
+	for _, l := range all {
+		if !skip[l] {
+			out = append(out, l)
+		}
+	}
+	return out, nil
 }
 
 func (g *bazelGraph) Tests(seeds []string) ([]string, error) {
-	return g.query(fmt.Sprintf(`kind(".*_test", rdeps(//..., set(%s)))`, strings.Join(seeds, " ")))
+	m, err := g.rules(seeds)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for l, kind := range m {
+		if strings.HasSuffix(kind, "_test") {
+			out = append(out, l)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }

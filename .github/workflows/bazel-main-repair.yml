@@ -37,7 +37,7 @@ jobs:
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
-          disk-cache: ${{ github.workflow }}
+          disk-cache: false  # the proxy is the one remote cache; a saved disk cache (6 GB here) evicted its packs from the 10 GB quota
           repository-cache: true
 
       - name: Regenerate

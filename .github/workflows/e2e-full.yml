@@ -131,9 +131,27 @@ jobs:
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
-          disk-cache: Bazel  # restores what the Bazel workflow saves on main (same name, same BUILD-file hash)
+          disk-cache: false  # bazel.yml no longer saves a disk cache; the remote cache proxy below serves it
           repository-cache: true
           cache-save: false  # restore only: the cache is written by bazel.yml
+
+      # Reads the remote cache the `bazel` job writes on main, so the woven binary and web dist are fetched, not rebuilt.
+      - name: Start the remote cache proxy
+        continue-on-error: true  # a failed cargo install leaves the build uncached, as before
+        uses: ./.github/actions/bazel-cache-proxy/start
+        with:
+          prefix: bazel-main
+          upload: 'false'
+
+      - name: Remote cache flags
+        run: |
+          if [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ]; then
+            for _ in $(seq 300); do curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1 && break; sleep 1; done
+            if curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1; then
+              echo "build --remote_cache=http://127.0.0.1:9090/cache --remote_upload_local_results=false --experimental_remote_cache_eviction_retries=5" >> "$HOME/.bazelrc"
+              sed -n 's/^build:ci-cache-read /build /p' .bazelrc >> "$HOME/.bazelrc"
+            fi
+          fi
 
       # Not /usr/local/lib/android: a Bazel repository rule fails if the SDK ANDROID_HOME names is gone.
       - name: Free disk

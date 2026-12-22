@@ -54,7 +54,7 @@ const measure = () => page.evaluate(() => {
   return {
     innerHeight: innerHeight, vvHeight: vv.height, vvOffsetTop: vv.offsetTop, clientHeight: document.documentElement.clientHeight,
     keyboardVar: cs.getPropertyValue("--keyboard-height"), safeAreaBottom: cs.getPropertyValue("--safe-area-bottom"),
-    dialogBottom: dialog?.bottom, deadBandCssPx: dialog ? Math.round(vv.offsetTop + vv.height - dialog.bottom) : null, dpr: devicePixelRatio,
+    dialogBottom: dialog?.bottom, innerWidth: innerWidth, outerHeight: outerHeight, screen: `${screen.width}x${screen.height}`, vvScale: vv.scale, vvPageTop: vv.pageTop, vvTopVar: cs.getPropertyValue("--vv-top"), vvHeightVar: cs.getPropertyValue("--vv-height"), deadBandCssPx: dialog ? Math.round(vv.offsetTop + vv.height - dialog.bottom) : null, dpr: devicePixelRatio,
   };
 });
 

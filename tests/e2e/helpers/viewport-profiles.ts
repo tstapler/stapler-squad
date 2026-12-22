@@ -41,18 +41,17 @@ export const V4_PORTRAIT_KEYBOARD: ViewportProfile = {
 };
 
 /**
- * The owner's Android phone (Chrome), 1080 px wide screenshots at DPR 2.625 = 411 CSS px.
- * PROVISIONAL: width and height are derived from those screenshots, not measured. Replace them with the
- * `[lifecycle] page-load ... inner=WxH dpr=D` line the phone now ships to ~/.stapler-squad/logs/staplersquad.log
- * (grep `user_agent` for Android). Height is the browser content area with the URL bar showing.
+ * The owner's Android phone (Chrome), measured from its client-log lines on 2026-12-19:
+ * screen=444x961 inner=662x1119 vv=662x1119 dpr=1.632, keyboard open kb=413 (vv height 706).
+ * The page lays out at 662 CSS px wide (the 600-899 "foldable" breakpoint), not the ~411 a Pixel reports.
  */
 export const OWNER_ANDROID: ViewportProfile = {
   name: 'owner-android',
-  use: { viewport: { width: 411, height: 892 }, isMobile: true, hasTouch: true, userAgent: phone.userAgent },
+  use: { viewport: { width: 662, height: 1119 }, isMobile: true, hasTouch: true, userAgent: phone.userAgent },
 };
-export const OWNER_ANDROID_DPR = 2.625;
-/** Gboard's height with the number row and suggestion strip, in CSS px (the owner's screenshot: ~700 of 2342 device px). */
-export const GBOARD_CSS_PX = 266;
+export const OWNER_ANDROID_DPR = 1.632;
+/** The owner's keyboard height in CSS px (logged kb=413). */
+export const GBOARD_CSS_PX = 413;
 
 export const profiles = {
   V1: V1_DESKTOP,

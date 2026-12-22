@@ -454,6 +454,8 @@ export interface WorkflowSuggestion {
   suggestionId: string;
   actionType: string;
   recommendation: string;
+  /** Status a transition_status suggestion proposes; empty when none. */
+  targetStatus: string;
   sessionUuid: string;
   createdAt?: string;
   dismissed: boolean;
@@ -791,6 +793,7 @@ export function mapBacklogItem(p: BacklogItemProto): BacklogItem {
       suggestionId: w.suggestionId,
       actionType: w.actionType,
       recommendation: w.recommendation,
+      targetStatus: w.targetStatus ?? "",
       sessionUuid: w.sessionUuid,
       createdAt: w.createdAt ? timestampDate(w.createdAt).toISOString() : undefined,
       dismissed: w.dismissed,
@@ -921,7 +924,7 @@ export class GitHubAuthError extends Error {
 // Hook
 // ---------------------------------------------------------------------------
 
-interface UseBacklogServiceReturn {
+export interface UseBacklogServiceReturn {
   listBacklogItems: (filter?: ListBacklogItemsFilter) => Promise<BacklogItem[]>;
   getBacklogItem: (id: string) => Promise<BacklogItem | null>;
   createBacklogItem: (data: BacklogItemInput) => Promise<{ item: BacklogItem; triageTriggered: boolean } | null>;
