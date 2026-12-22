@@ -1129,14 +1129,18 @@ func (s *Scanner) subscribeToSessionEvents(ctx context.Context) {
 				if !s.autoSpiderEnabled.Load() {
 					continue
 				}
-				if evt.Session == nil || evt.Session.Path == "" {
+				if evt.Session == nil {
 					continue
 				}
-				repoRoot := findGitRepoRootSimple(evt.Session.Path)
+				snap := evt.Session.Snapshot()
+				if snap.Path == "" {
+					continue
+				}
+				repoRoot := findGitRepoRootSimple(snap.Path)
 				if repoRoot == "" {
 					continue
 				}
-				s.sessionRepos.Store(evt.Session.UUID, repoRoot)
+				s.sessionRepos.Store(snap.UUID, repoRoot)
 				s.AddRepo(repoRoot)
 			case pkgevents.EventSessionDeleted:
 				s.forgetSessionRepo(evt.SessionID)

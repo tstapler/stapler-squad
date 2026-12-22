@@ -47,7 +47,7 @@ func TestSessionStartedPublisher_should_PublishExactlyOncePerStart_When_Instance
 	require.True(t, l.publishIfActive())
 	ev := <-ch
 	require.Equal(t, events.EventSessionUpdated, ev.Type)
-	require.Equal(t, inst.UUID, ev.Session.UUID)
+	require.Equal(t, inst.UUID, ev.Session.Snapshot().UUID)
 	require.Zero(t, drainEvents(ch), "one start publishes one event")
 
 	require.True(t, l.publishIfActive())

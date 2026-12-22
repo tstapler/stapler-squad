@@ -11,7 +11,6 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // SessionDeliveryGate decides whether the status-change push (the path the bus
@@ -103,7 +102,7 @@ func deliverEvent(ctx context.Context, event *events.Event, dedup *dedupTracker,
 
 // gateSessionID is the identity the delivery gate resolves: the UUID, or the
 // title for a session that has none. Read via the lock-free snapshot.
-func gateSessionID(sess *instance.Instance) string {
+func gateSessionID(sess events.SessionRef) string {
 	snap := sess.Snapshot()
 	if snap.UUID != "" {
 		return snap.UUID
@@ -210,13 +209,13 @@ func buildStatusChangeNotification(event *events.Event) (DeliveryNotification, b
 	// Read via the locked accessor, not the raw field: Status is written under
 	// Instance.stateMutex (see transitionTo), and this runs on the EventBus
 	// subscriber goroutine, concurrently with the instance's own goroutine.
-	if domain.Status(sess.GetStatus()) != domain.Stopped {
+	if sess.Snapshot().Status != domain.Stopped {
 		return DeliveryNotification{}, false
 	}
 	// A hidden session's completion is dropped by the SessionDeliveryGate in
 	// deliverEvent, not here.
 	title := "Session Completed"
-	body := fmt.Sprintf("Session '%s' has completed", sess.GetTitle())
+	body := fmt.Sprintf("Session '%s' has completed", sess.Snapshot().Title)
 	tag := "session-completed-" + stableID(sess)
 	data := buildDataMap(sess, "SESSION_COMPLETE")
 
@@ -266,7 +265,7 @@ func buildInlineNotification(event *events.Event) (DeliveryNotification, bool) {
 
 // buildNotificationForSession constructs a DeliveryNotification for a specific
 // session event type. Used by tests and helper callers.
-func buildNotificationForSession(sess *instance.Instance, eventType events.EventType) DeliveryNotification {
+func buildNotificationForSession(sess events.SessionRef, eventType events.EventType) DeliveryNotification {
 	switch eventType {
 	case events.EventSessionUpdated:
 		return buildApprovalNotification(sess)
@@ -276,10 +275,10 @@ func buildNotificationForSession(sess *instance.Instance, eventType events.Event
 }
 
 // buildApprovalNotification constructs an approval-required notification for sess.
-func buildApprovalNotification(sess *instance.Instance) DeliveryNotification {
+func buildApprovalNotification(sess events.SessionRef) DeliveryNotification {
 	return DeliveryNotification{
 		Title:              "Approval Required",
-		Body:               fmt.Sprintf("Session '%s' requires approval", sess.GetTitle()),
+		Body:               fmt.Sprintf("Session '%s' requires approval", sess.Snapshot().Title),
 		Icon:               "/icons/icon-192.png",
 		Tag:                "approval-required-" + stableID(sess),
 		Data:               buildApprovalDataMap(sess),
@@ -289,10 +288,10 @@ func buildApprovalNotification(sess *instance.Instance) DeliveryNotification {
 }
 
 // buildCompletedNotification constructs a session-completed notification for sess.
-func buildCompletedNotification(sess *instance.Instance) DeliveryNotification {
+func buildCompletedNotification(sess events.SessionRef) DeliveryNotification {
 	return DeliveryNotification{
 		Title:              "Session Completed",
-		Body:               fmt.Sprintf("Session '%s' has completed", sess.GetTitle()),
+		Body:               fmt.Sprintf("Session '%s' has completed", sess.Snapshot().Title),
 		Icon:               "/icons/icon-192.png",
 		Tag:                "session-completed-" + stableID(sess),
 		Data:               buildDataMap(sess, "SESSION_COMPLETE"),
@@ -302,24 +301,24 @@ func buildCompletedNotification(sess *instance.Instance) DeliveryNotification {
 }
 
 // stableID returns the stable identifier for a session: ID when non-empty, Title otherwise.
-// ID is set once at construction and never mutated, so it's safe to read directly; Title can
-// be changed via Rename() under Instance.stateMutex, so it's read via the locked accessor.
-func stableID(sess *instance.Instance) string {
-	if sess.ID != "" {
-		return sess.ID
+// Both are read from one published snapshot, so they are race-free.
+func stableID(sess events.SessionRef) string {
+	snap := sess.Snapshot()
+	if snap.ID != "" {
+		return snap.ID
 	}
-	return sess.GetTitle()
+	return snap.Title
 }
 
 // buildDataMap builds the FCM-compatible data map for a non-approval notification.
-func buildDataMap(sess *instance.Instance, notifType string) map[string]interface{} {
+func buildDataMap(sess events.SessionRef, notifType string) map[string]interface{} {
 	return baseDataMap(sess, notifType)
 }
 
 // buildApprovalDataMap builds the FCM-compatible data map for an
 // approval-required notification, adding the actionable review/later buttons
 // a plain buildDataMap notification doesn't need.
-func buildApprovalDataMap(sess *instance.Instance) map[string]interface{} {
+func buildApprovalDataMap(sess events.SessionRef) map[string]interface{} {
 	data := baseDataMap(sess, "APPROVAL_NEEDED")
 	data["actions"] = []map[string]string{
 		{"action": "review", "title": "Review"},
@@ -328,11 +327,11 @@ func buildApprovalDataMap(sess *instance.Instance) map[string]interface{} {
 	return data
 }
 
-func baseDataMap(sess *instance.Instance, notifType string) map[string]interface{} {
+func baseDataMap(sess events.SessionRef, notifType string) map[string]interface{} {
 	id := stableID(sess)
 	return map[string]interface{}{
 		"sessionId":        id,
-		"sessionTitle":     sess.GetTitle(),
+		"sessionTitle":     sess.Snapshot().Title,
 		"notificationType": notifType,
 		"timestamp":        time.Now().Unix(),
 		"url":              buildSessionURL(id),

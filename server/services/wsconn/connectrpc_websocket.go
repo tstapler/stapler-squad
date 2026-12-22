@@ -337,7 +337,7 @@ func waitForEvent(bus *events.EventBus, timeout time.Duration, match func(*event
 func waitForInstanceStartedEvent(bus *events.EventBus, instance *instance.Instance, timeout time.Duration) bool {
 	if waitForEvent(bus, timeout, func(ev *events.Event) bool {
 		return ev.Type == events.EventSessionUpdated && ev.Session != nil &&
-			ev.Session.UUID == instance.UUID && ev.Session.Started()
+			ev.Session.Snapshot().UUID == instance.UUID && ev.Session.Started()
 	}) {
 		return true
 	}
