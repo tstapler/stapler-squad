@@ -73,13 +73,13 @@ func changedRules(base, head string) ([]string, error) {
 			continue
 		}
 		if riskyKind.MatchString(hk[name]) {
-			return nil, fmt.Errorf("rule %s (%s) configures the build; selecting //...", name, hk[name])
+			return nil, fmt.Errorf("rule %s (%s) configures the build", name, hk[name])
 		}
 		out = append(out, name)
 	}
 	for name, k := range bk {
 		if _, kept := hd[name]; !kept && riskyKind.MatchString(k) {
-			return nil, fmt.Errorf("removed rule %s (%s) configured the build; selecting //...", name, k)
+			return nil, fmt.Errorf("removed rule %s (%s) configured the build", name, k)
 		}
 	}
 	sort.Strings(out)
