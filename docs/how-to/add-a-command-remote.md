@@ -96,6 +96,18 @@ Not measured: whether the host key survives a workspace restart (G4b), because t
 
 Known gap: a remote session created without a `branch` (Directory mode) is refused with `path does not exist`, apparently because the instance-construction step stats the repository path on this machine (inferred from the error, not traced), and it leaves a tmux session on the remote host behind. Create remote sessions with a branch (a worktree session), or remove the leftover with `tmux kill-session`.
 
+## Add an ssh_config alias remote
+
+A remote of kind `sshconfig` names a `Host` entry from your `~/.ssh/config` instead of an address or a wrapper. Stapler Squad runs `ssh -G` to read what OpenSSH would use (hostname, port, user, identity, `ProxyJump`/`ProxyCommand`), then connects itself. A direct alias dials TCP. An alias with a proxy runs `ssh -W <host>:<port> -- <alias>` and speaks SSH over its stdio, so OpenSSH evaluates the jump chain and tokens. The final hop's host key is pinned by Stapler Squad, keyed by `HostKeyAlias` when set, else `[hostname]:port`, never the jump host.
+
+- Needs `ssh` on `PATH` and `"feature_flags": {"ssh_config_remotes": true}` in `config.json`. Adding one from the UI needs the same sign-in as a command remote.
+- Pick the alias from the list; a typed name that is not a `Host` entry is rejected without running `ssh -G`.
+- Refused outright: any `Match ... exec` in the config or an `Include`d file (it would run a command during `ssh -G`), and `CanonicalizeHostname yes|always`.
+- Shown as warnings and not honored: `certificatefile`, `ForwardAgent`, `ControlMaster`, a non-default `UserKnownHostsFile`, and `StrictHostKeyChecking no|accept-new` (trust on first use is always enforced).
+- To read a different ssh config, set `STAPLER_SQUAD_SSH_CONFIG` in the server's environment. There is no per-remote or API setting for it.
+- Trust the key the same way as a command remote; the prompt reads "Host dev.example.com:2222, reached through jump.example.com" for a proxied alias.
+- Not observed: a `work config-ssh` generated block. It is covered only by a canned `ssh -G` fixture (`session/sshconfig/testdata/config_ssh_wildcard.txt`). Owner real run with a live alias: not yet recorded.
+
 ## Turn it off
 
 Set `ssh_command_remotes` to `false` under `feature_flags` in `config.json`. Saved command remotes stay in `config.json` but are not started, and plain SSH remotes are unaffected. A connection that was already open ends at the next use or lookup (its wrapper process is stopped), not only new connections.

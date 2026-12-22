@@ -6,8 +6,9 @@ session/instance files=52 loc=9744 imports=56
 session/instance/internal/record files=9 loc=1845 imports=2
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=6 loc=1646 imports=3
-session/cmdtransport files=6 loc=737 imports=3
-session/domain/remotespec files=7 loc=475 imports=0
+session/cmdtransport files=8 loc=783 imports=3
+session/sshconfig files=5 loc=736 imports=2
+session/domain/remotespec files=7 loc=491 imports=0
 session/tmux files=32 loc=9267 imports=8
 session/procbackend files=9 loc=2229 imports=10
 session/historyadapters files=9 loc=1815 imports=9
@@ -134,8 +135,8 @@ server/services/fsops/memfs files=1 loc=208 imports=1
 server/services/auditkit files=1 loc=468 imports=2
 server/services/questionkit files=13 loc=1855 imports=9
 server/services/flagsvc files=9 loc=1812 imports=16
-server/services/remote files=9 loc=1633 imports=11
-server/services/remoteregistry files=11 loc=1886 imports=9
+server/services/remote files=11 loc=1838 imports=12
+server/services/remoteregistry files=12 loc=2449 imports=10
 server/services/uploads files=5 loc=809 imports=3
 server/services/summaryrpc files=2 loc=444 imports=8
 server/services/sessionmoverpc files=2 loc=195 imports=7
