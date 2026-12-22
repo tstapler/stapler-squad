@@ -14,9 +14,6 @@ import {
   CreateRemoteRequestSchema,
   DeleteRemoteRequestSchema,
   UpdateRemoteRequestSchema,
-  ListSSHAliasesRequestSchema,
-  ResolveSSHAliasRequestSchema,
-  type SSHAliasInfo,
   type ProbeReportProto,
   type RemoteConfigProto,
 } from "@/gen/session/v1/remote_pb";
@@ -74,22 +71,6 @@ export interface CreateRemoteInput {
   envPassthrough?: string[];
   /** UX contract only: must be true for command-bearing kinds; never treated as authorization. */
   acknowledgeTrust?: boolean;
-}
-
-/** The ssh_config Host names the server offers, or why none can be offered. */
-export interface SshAliasList {
-  aliases: string[];
-  /** Set when the config uses a directive (such as Match exec) that makes it unusable. */
-  blockedReason: string;
-}
-
-/** The server's reading of one alias (`ssh -G`), limited to the supported fields. */
-export type ResolvedSshAlias = SSHAliasInfo;
-
-/** The result of resolving an alias: the info, or the reason it could not be resolved. */
-export interface ResolveSshAliasResult {
-  info?: ResolvedSshAlias;
-  errorMessage: string;
 }
 
 /** Per-call options for an RPC that can be cancelled. */
@@ -184,19 +165,6 @@ export function useRemotesService() {
       return resp.remote;
     };
 
-    const listSshAliases = async (): Promise<SshAliasList> => {
-      const resp = await client.listSSHAliases(create(ListSSHAliasesRequestSchema, {}));
-      return { aliases: [...resp.aliases], blockedReason: resp.blockedReason };
-    };
-
-    const resolveSshAlias = async (hostEntry: string, opts: CallOptions = {}): Promise<ResolveSshAliasResult> => {
-      const resp = await client.resolveSSHAlias(
-        create(ResolveSSHAliasRequestSchema, { hostEntry }),
-        { signal: opts.signal },
-      );
-      return { info: resp.info, errorMessage: resp.errorMessage };
-    };
-
     const deleteRemote = async (name: string): Promise<void> => {
       await client.deleteRemote(create(DeleteRemoteRequestSchema, { name }));
     };
@@ -282,8 +250,6 @@ export function useRemotesService() {
       createRemote,
       updateRemote,
       deleteRemote,
-      listSshAliases,
-      resolveSshAlias,
       generateRemoteIdentity,
       testRemoteConnectionDraft,
       testRemoteConnectionSaved,

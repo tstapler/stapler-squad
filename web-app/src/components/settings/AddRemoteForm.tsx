@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ConnectError } from "@connectrpc/connect";
 import {
   useRemotesService,
   type RemoteConfigInfo,
   type GeneratedIdentityInfo,
 } from "@/lib/hooks/useRemotesService";
+import { useSshAliasApi } from "@/lib/hooks/useSshAliasApi";
 import { HostKeyTrustDialog } from "./HostKeyTrustDialog";
 import {
   EMPTY_COMMAND_FIELDS,
@@ -56,8 +57,6 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
     testRemoteConnectionSaved,
     trustRemoteHostKeyDraft,
     trustRemoteHostKeySaved,
-    listSshAliases,
-    resolveSshAlias,
   } = useRemotesService();
 
   const gate = useCommandRemoteGate();
@@ -68,7 +67,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
 
   const [kind, setKind] = useState<FormRemoteKind>(editing ? (editing.kind === "sshconfig" ? "sshconfig" : "stdio") : "ssh");
   const [alias, setAlias] = useState(editing?.alias ?? "");
-  const aliasApi = useMemo(() => ({ listSshAliases, resolveSshAlias }), [listSshAliases, resolveSshAlias]);
+  const aliasApi = useSshAliasApi();
   // Every kind except direct SSH is saved first and then tested, through the same flow.
   const commandKind = kind !== "ssh";
   const [name, setName] = useState(editing?.name ?? "");

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { ResolveSshAliasResult, SshAliasList } from "@/lib/hooks/useRemotesService";
+import type { ResolveSshAliasResult, SshAliasList } from "@/lib/hooks/useSshAliasApi";
 import * as formStyles from "./AddRemoteForm.css";
 import * as styles from "./SshAliasFields.css";
 
