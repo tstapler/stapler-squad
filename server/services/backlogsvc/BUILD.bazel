@@ -115,6 +115,7 @@ go_test(
         "backlog_service_cleanup_blocker_test.go",
         "backlog_service_dependency_dequeue_test.go",
         "backlog_service_dequeue_backoff_test.go",
+        "backlog_service_dequeue_charge_test.go",
         "backlog_service_diff_test.go",
         "backlog_service_encryption_test.go",
         "backlog_service_epic_test.go",
