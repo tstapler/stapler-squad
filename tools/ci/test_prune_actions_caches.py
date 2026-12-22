@@ -63,6 +63,18 @@ class PruneTest(unittest.TestCase):
         active = cache("buf-1.41.0-Linux-X64", used_days=0, age_days=20)
         self.assertEqual(set(run([idle, active])), {idle.id})
 
+    def test_proxy_chain_packs_are_not_a_family_and_survive_the_per_family_cap(self):
+        packs = [cache(f"bazel-main-pack-50914560980-1-6bd6b76f-f1-{i}", used_days=1) for i in range(25)]
+        manifest = cache("bazel-main-manifest-50914560980-1-6bd6b76f-f1", used_days=1)
+        self.assertEqual(run(packs + [manifest]), {})
+
+    def test_idle_proxy_chain_entries_expire_and_go_last_under_the_size_cap(self):
+        idle = cache("bazel-main-pack-1-1-ab12-f1-0", used_days=8)
+        pack = cache("bazel-main-pack-2-1-cd34-f1-0", mb=2000, used_days=6)
+        other = cache("web-node-modules-Linux-20261101", mb=5000, age_days=5, used_days=5)
+        newest = cache("web-node-modules-Linux-20261109", mb=3000)
+        self.assertEqual(set(run([idle, pack, other, newest])), {idle.id, other.id})
+
     def test_empty(self):
         self.assertEqual(run([]), {})
 
