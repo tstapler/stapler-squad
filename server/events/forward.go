@@ -5,6 +5,7 @@ import pkgevents "github.com/tstapler/stapler-squad/pkg/events"
 // Type aliases - fully transparent to all server/ consumers
 type EventType = pkgevents.EventType
 type Event = pkgevents.Event
+type SessionRef = pkgevents.SessionRef
 type EventBus = pkgevents.EventBus
 type Subscriber = pkgevents.Subscriber
 type BacklogChangeKind = pkgevents.BacklogChangeKind

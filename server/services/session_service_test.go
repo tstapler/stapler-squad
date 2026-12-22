@@ -4034,7 +4034,7 @@ func TestWireRateLimitCallbacks_StillPublishesSessionUpdated_When_InstanceHidden
 		updates := filterEventsByType(all, events.EventSessionUpdated)
 		require.Len(t, updates, 1, "SessionUpdated (session state sync) must still fire for a Hidden instance")
 		require.NotNil(t, updates[0].Session)
-		assert.Equal(t, inst.UUID, updates[0].Session.UUID)
+		assert.Equal(t, inst.UUID, updates[0].Session.Snapshot().UUID)
 		assert.Contains(t, updates[0].UpdatedFields, "rate_limit_state")
 	})
 
@@ -4059,7 +4059,7 @@ func TestWireRateLimitCallbacks_StillPublishesSessionUpdated_When_InstanceHidden
 		updates := filterEventsByType(all, events.EventSessionUpdated)
 		require.Len(t, updates, 1, "SessionUpdated (session state sync) must still fire for a Hidden instance")
 		require.NotNil(t, updates[0].Session)
-		assert.Equal(t, inst.UUID, updates[0].Session.UUID)
+		assert.Equal(t, inst.UUID, updates[0].Session.Snapshot().UUID)
 		assert.Contains(t, updates[0].UpdatedFields, "rate_limit_state")
 	})
 }
