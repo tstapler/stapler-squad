@@ -42,6 +42,7 @@ type Profile struct {
 	Critical       []Entry
 	Actions        []Entry
 	Total          time.Duration
+	Truncated      bool // the profile ended mid-stream (killed or timed-out run); figures cover what was written
 }
 
 // ParseProfile reads a Bazel profile (gzip or plain JSON) as a stream so a profile of hundreds of
@@ -62,7 +63,7 @@ func ParseProfile(r io.Reader) (*Profile, error) {
 	}
 	var (
 		p                                                    Profile
-		tsInit, tsPatterns, tsLoad, tsEnd, firstAct, minTs   int64
+		tsInit, tsPatterns, tsLoad, tsEnd, firstAct          int64
 		haveInit, havePatterns, haveLoad, haveEnd, haveFirst bool
 		maxEnd                                               int64
 		sawEvents                                            bool
@@ -87,14 +88,15 @@ func ParseProfile(r io.Reader) (*Profile, error) {
 		for dec.More() {
 			var e traceEvent
 			if err := dec.Decode(&e); err != nil {
-				return nil, fmt.Errorf("trace event: %w", err)
+				if len(p.Actions)+len(p.Critical) == 0 && !haveInit {
+					return nil, fmt.Errorf("trace event: %w", err)
+				}
+				p.Truncated = true
+				break
 			}
 			if e.Ph == "X" || e.Ph == "i" {
 				if e.Ts+e.Dur > maxEnd {
 					maxEnd = e.Ts + e.Dur
-				}
-				if e.Ts < minTs && e.Cat != "build phase marker" {
-					minTs = e.Ts
 				}
 			}
 			switch e.Cat {
@@ -125,6 +127,9 @@ func ParseProfile(r io.Reader) (*Profile, error) {
 				p.CacheChecks++
 				p.CacheCheckSum += us(e.Dur)
 			}
+		}
+		if p.Truncated {
+			break
 		}
 		if _, err := dec.Token(); err != nil { // closing ]
 			return nil, err
@@ -190,7 +195,7 @@ func ParseCacheStats(r io.Reader) (CacheStats, error) {
 			case rc.Name == "remote cache hit" || rc.Name == "disk cache hit":
 				s.Hits += c
 				s.Spawns += c
-			case rc.Name != "internal":
+			case rc.Name != "internal" && rc.Name != "total": // "total" repeats the sum of the others
 				s.Spawns += c
 			}
 		}
@@ -209,7 +214,23 @@ func topN(in []Entry, n int) []Entry {
 
 func secs(d time.Duration) string { return fmt.Sprintf("%.1fs", d.Seconds()) }
 
+// clean makes an untrusted name safe for a markdown code span in the summary and for the runner log:
+// control characters (newlines included, so no line can start with `::`) become spaces and
+// backticks, angle brackets and ampersands are replaced.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r < 0x20 || r == 0x7f:
+			return ' '
+		case r == '`' || r == '<' || r == '>' || r == '&':
+			return '\''
+		}
+		return r
+	}, s)
+}
+
 func trunc(s string, n int) string {
+	s = clean(s)
 	if r := []rune(s); len(r) > n {
 		return string(r[:n-1]) + "…"
 	}
@@ -219,7 +240,11 @@ func trunc(s string, n int) string {
 // Render writes the markdown summary. cache may be nil (no BEP).
 func Render(p *Profile, cache *CacheStats, topCount int) string {
 	var b strings.Builder
-	b.WriteString("### Bazel timing\n\n| Phase | Time |\n|---|---|\n")
+	b.WriteString("### Bazel timing\n\n")
+	if p.Truncated {
+		b.WriteString("_Profile truncated (killed or timed-out run): figures cover what was written._\n\n")
+	}
+	b.WriteString("| Phase | Time |\n|---|---|\n")
 	if p.HasPhases {
 		fmt.Fprintf(&b, "| Server launch | %s |\n| Init and options | %s |\n| Target patterns | %s |\n", secs(p.Launch), secs(p.InitToPatterns), secs(p.Patterns))
 		fmt.Fprintf(&b, "| Analysis (to first action) | %s |\n| Execution (first action to build end) | %s |\n", secs(p.Analysis), secs(p.Execution))

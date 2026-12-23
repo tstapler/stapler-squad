@@ -145,3 +145,65 @@ func TestRunEndToEnd(t *testing.T) {
 		t.Fatalf("missing profile rc=%d", rc)
 	}
 }
+
+func TestParseCacheStatsIgnoresTotalEntry(t *testing.T) {
+	t.Parallel()
+	bep := `{"buildMetrics":{"actionSummary":{"runnerCount":[{"name":"total","count":"71"},{"name":"disk cache hit","count":"50","execKind":"Remote"},{"name":"internal","count":"21"}]}}}`
+	s, err := ParseCacheStats(strings.NewReader(bep))
+	if err != nil || s.Hits != 50 || s.Spawns != 50 {
+		t.Fatalf("got %+v err=%v", s, err)
+	}
+}
+
+func TestParseProfileTruncated(t *testing.T) {
+	t.Parallel()
+	cut := sampleTrace[:strings.Index(sampleTrace, `{"cat":"remote output download"`)+20]
+	p, err := ParseProfile(strings.NewReader(cut))
+	if err != nil || !p.Truncated || len(p.Actions) != 3 {
+		t.Fatalf("truncated profile must keep what was parsed: %v %+v", err, p)
+	}
+	if !strings.Contains(Render(p, nil, 2), "Profile truncated") {
+		t.Error("render must flag truncation")
+	}
+	if _, err := ParseProfile(strings.NewReader(`{"traceEvents":[{"cat":"x"`)); err == nil {
+		t.Error("a profile with nothing usable must still error")
+	}
+}
+
+func TestRenderSanitizesNames(t *testing.T) {
+	t.Parallel()
+	p := &Profile{Actions: []Entry{
+		{"evil`<img>\n::error::pwned\n::add-mask::x | y", time.Second},
+		{strings.Repeat("a", 300), time.Second},
+	}}
+	out := Render(p, nil, 5)
+	for _, bad := range []string{"\n::error", "`<", "<img>"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("unsafe %q survived:\n%s", bad, out)
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "::") {
+			t.Errorf("line starts a workflow command: %q", line)
+		}
+	}
+	if !strings.Contains(out, "\\|") || strings.Contains(out, strings.Repeat("a", 120)) {
+		t.Errorf("pipe must be escaped and long names truncated:\n%s", out)
+	}
+}
+
+func TestAnalysisClamps(t *testing.T) {
+	t.Parallel()
+	// first action after the build end: execution must not go negative
+	tr := `{"traceEvents":[{"cat":"build phase marker","name":"Initialize command","ph":"i","ts":0},{"cat":"build phase marker","name":"Evaluate target patterns","ph":"i","ts":1},{"cat":"build phase marker","name":"Load, analyze","ph":"i","ts":2000000},{"cat":"action processing","name":"a","ph":"X","ts":9000000,"dur":1},{"cat":"build phase marker","name":"Complete build","ph":"i","ts":5000000}]}`
+	p, err := ParseProfile(strings.NewReader(tr))
+	if err != nil || p.Execution != 0 || p.Analysis != 3*time.Second {
+		t.Fatalf("%v %+v", err, p)
+	}
+	// action before analysis start (cached tool): split stays at the analysis start
+	tr = strings.Replace(tr, `"ts":9000000`, `"ts":100`, 1)
+	p, _ = ParseProfile(strings.NewReader(tr))
+	if p.Analysis != 0 || p.Execution != 3*time.Second {
+		t.Fatalf("%+v", p)
+	}
+}
