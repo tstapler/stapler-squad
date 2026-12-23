@@ -478,7 +478,7 @@ jobs:
           prefix=bazel-main; upload=false
           if [ "$SHARD" = race ]; then
             base=bazel-main
-            [[ $INPUT_PREFIX == exp-* ]] && base=$INPUT_PREFIX  # a dispatch experiment stays under exp-
+            [[ $INPUT_PREFIX =~ ^exp-[A-Za-z0-9._-]{1,100}$ ]] && base=$INPUT_PREFIX  # a dispatch experiment stays under exp-
             prefix="$base-race"
             if [ "$EVENT" != pull_request ] && { [ "$REF" = refs/heads/main ] || [ "$base" != bazel-main ]; }; then upload=true; fi
           fi
