@@ -259,9 +259,11 @@ Measured on 147 successful PR runs since 2026-12-22 (`gh api repos/tstapler/stap
 | Job | Cause (median) | Fix |
 |---|---|---|
 | `pr-guards` | `Guard scripts` 160 s, of which `tools/bzl/check-test-tags.sh` ran about 100 s: a bash loop forking `grep`/`tr` per line of every BUILD file | One awk pass, 0.1 s; fails closed if awk errors; `check-test-tags_test.sh` unchanged and passing |
-| `coverage (*)` | `Select the affected targets` 100 s in each of 3 shards: it ran before the remote cache proxy started, so 44 actions compiled locally | Proxy and cache flags now start before the selector |
-| `coverage (integration)` | MCP 600 s + services 570 s run serially in one shard (1361 s wall, the PR critical path) | Split into `coverage (mcp)` and `coverage (services)`; the required `bazel-coverage` aggregator is unchanged (one more non-required check) |
+| `coverage (*)` | `Select the affected targets` 100 s in each shard: 44 toolchain actions run locally with 0 remote cache hits | Proxy and cache flags now start before the selector, but this did not help (still 74-110 s on run 51289463061); root cause open. The `bazel` job's select takes 1 s because its freshness step already built the same tools, so sharing one selection across shards is the next lever |
+| `coverage (integration)` | MCP 600 s + services 570 s run serially in one shard (1361 s median wall, the PR critical path) | Split into `coverage (mcp)` and `coverage (services)`; the required `bazel-coverage` aggregator is unchanged (one more non-required check) |
 | `gates` | Every PR ran the Go and web gate families | `scope` step: a Go-only diff skips jscpd, Storybook and codemod tests (about 90 s); a `web-app/`-only diff skips golangci-lint (both passes), custom lint, vet-tags, ssqstock (about 200 s). Push, dispatch, workflow or other path changes run everything; main pushes always run all |
 | `trial (*)` | Baseline ran before cold, serially | Baseline is its own job (same check name) beside cold; warm still follows cold |
 
 Not changed: the integration and race configs compile cold on PRs (330 of 2788 actions remote hits) because main never populates the remote cache for those configs; fixing it needs a second cache prefix and the 10 GB quota has no room. `autofix` is 2 minutes and not on the critical path.
+
+Measured on PR #2185 (run 51289463061, code diff touching a global input so everything ran): `coverage (mcp)` 828 s, `(services)` 643 s, `(guards)` 921 s, `(race)` 180 s, `bazel` 994 s, against a 1361 s median for the old combined shard. `pr-guards` Guard scripts 160 s to 38 s; the job still varied 316-318 s because `Analyze the full graph` ran 149-202 s here against a 67 s median (bun install and module resolution, network-bound; not changed).

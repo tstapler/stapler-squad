@@ -463,8 +463,8 @@ jobs:
           # Never saves: only the `bazel` job writes the one disk-cache entry the 10 GB repo quota has room for.
           cache-save: false
 
-      # Proxy and cache flags come before the selector so its `bazel build` reads the remote cache: it ran uncached
-      # (44 local actions, 98 s per shard) when this block sat after it.
+      # Proxy and cache flags come before the selector so its `bazel build` can read the remote cache. Measured: no gain yet,
+      # its 44 toolchain actions still run locally (0 remote hits, 75-110 s per shard); cause not found.
       # Reads the remote cache the `bazel` job writes on main; never uploads (the proxy's last writer wins per prefix).
       - name: Start the remote cache proxy
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
