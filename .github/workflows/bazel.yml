@@ -406,8 +406,10 @@ jobs:
         include:
           - shard: race
             parts: race
-          - shard: integration
-            parts: mcp services
+          - shard: mcp
+            parts: mcp
+          - shard: services
+            parts: services
           - shard: guards
             parts: guards oracle scanner smoke
     permissions:
@@ -461,39 +463,8 @@ jobs:
           # Never saves: only the `bazel` job writes the one disk-cache entry the 10 GB repo quota has room for.
           cache-save: false
 
-      # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
-      # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
-      - name: Select the affected targets (pull requests)
-        id: select
-        if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BAZEL_QUERY_ARGS: --lockfile_mode=error
-        shell: bash
-        run: |
-          if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
-              bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" \
-              -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
-            cat affected-gates.txt >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=Selector failed::affected-targets errored; running the full graph"
-            echo "mode=all" >> "$GITHUB_OUTPUT"
-          fi
-          echo "affected selection: $(grep -c '^//' affected.txt || true) test target(s), $(grep -c '^//' affected-builds.txt || true) buildable target(s); $(tr '\n' ' ' < affected-gates.txt 2>/dev/null)"
-
-      # Isolated HOME with a git identity: tests that commit must not read the runner's HOME.
-      - name: Test HOME fixture
-        if: steps.scope.outputs.code == 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/home"
-          printf '[user]\n\tname = Bazel Test\n\temail = test@example.invalid\n' > "$RUNNER_TEMP/home/.gitconfig"
-
-      # Full graph on a clean checkout: no generation step precedes it (Task 2.6a). Failures left are
-      # Epic 3/4 items listed in tools/bzl/test-exclusions.yaml.
-      # One invocation, not `build //...` then `test //...`: tests start as soon as their own deps are built instead of
-      # waiting for the woven-binary actions (OtelWeaveHermetic: three actions of 218-355s, 218s on the critical path), and the test BEP/profile now
-      # cover tests too. docs/explanation/bazel-parallelism.md has the profile numbers.
-      # Cutover S4a/S4b: Bazel equivalents of coverage that only the legacy jobs had; blocking, outcomes summarised below.
+      # Proxy and cache flags come before the selector so its `bazel build` reads the remote cache: it ran uncached
+      # (44 local actions, 98 s per shard) when this block sat after it.
       # Reads the remote cache the `bazel` job writes on main; never uploads (the proxy's last writer wins per prefix).
       - name: Start the remote cache proxy
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
@@ -523,6 +494,33 @@ jobs:
           build --config=ci --remote_upload_local_results=false
           test --test_env=HOME=$RUNNER_TEMP/home --sandbox_writable_path=$RUNNER_TEMP/home --test_env=GO_TEST_WRAP_TESTV=1
           EOF
+
+      # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
+      # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
+      - name: Select the affected targets (pull requests)
+        id: select
+        if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BAZEL_QUERY_ARGS: --lockfile_mode=error
+        shell: bash
+        run: |
+          if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
+              bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" \
+              -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
+            cat affected-gates.txt >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Selector failed::affected-targets errored; running the full graph"
+            echo "mode=all" >> "$GITHUB_OUTPUT"
+          fi
+          echo "affected selection: $(grep -c '^//' affected.txt || true) test target(s), $(grep -c '^//' affected-builds.txt || true) buildable target(s); $(tr '\n' ' ' < affected-gates.txt 2>/dev/null)"
+
+      # Isolated HOME with a git identity: tests that commit must not read the runner's HOME.
+      - name: Test HOME fixture
+        if: steps.scope.outputs.code == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          printf '[user]\n\tname = Bazel Test\n\temail = test@example.invalid\n' > "$RUNNER_TEMP/home/.gitconfig"
 
       # Some tests call the go tool on the module, which the Bazel sandbox does not have, so they run natively
       # against Bazel-generated code (the web UI embed only needs to exist).
