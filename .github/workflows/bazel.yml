@@ -16,6 +16,9 @@ on:
         description: 'Publish blobs at the end of the bazel job: auto, true or false. Off main, the default prefix never publishes'
         default: auto
 
+env:
+  CAS_SIZE_DUMP: '1'
+
 permissions:
   contents: read
 
@@ -380,6 +383,18 @@ jobs:
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
         uses: ./.github/actions/bazel-cache-proxy/flush
 
+      - name: Upload CAS sizes (experiment)
+        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cas-sizes-bazel
+          path: |
+            ${{ runner.temp }}/cas-sizes.tsv
+            exec.log.zst
+          if-no-files-found: warn
+
+
       # PRs never save the disk cache, so only main needs the output base gone.
       - name: Free disk and stop Bazel before the cache save
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
@@ -480,7 +495,7 @@ jobs:
             base=bazel-main
             [[ $INPUT_PREFIX =~ ^exp-[A-Za-z0-9._-]{1,100}$ ]] && base=$INPUT_PREFIX  # a dispatch experiment stays under exp-
             prefix="$base-race"
-            if [ "$EVENT" != pull_request ] && { [ "$REF" = refs/heads/main ] || [ "$base" != bazel-main ]; }; then upload=true; fi
+            : # EXPERIMENT: never publish (10 GB repo quota)
           fi
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"; echo "upload=$upload" >> "$GITHUB_OUTPUT"
           echo "remote cache: prefix=$prefix upload=$upload"
@@ -633,7 +648,7 @@ jobs:
           echo "racing $(grep -c "^//" race-targets.txt) Go test target(s)"
           rc=0
           # Race doubles the default per-size timeouts (backlogsvc_test hit its 300s moderate cap under -race, 2026-12-19).
-          bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets \
+          bazel test --config=race --execution_log_compact_file=race-exec.log.zst --build_tests_only --keep_going --skip_incompatible_explicit_targets \
             --test_timeout=120,600,1800,3600 --target_pattern_file=race-targets.txt || rc=$?
           exit "$rc"
           ' || rc=$?
@@ -771,6 +786,18 @@ jobs:
       - name: Publish and report the remote cache
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
         uses: ./.github/actions/bazel-cache-proxy/flush
+
+      - name: Upload CAS sizes (experiment)
+        if: ${{ always() && steps.scope.outputs.code == 'true' && matrix.shard == 'race' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cas-sizes-race
+          path: |
+            ${{ runner.temp }}/cas-sizes.tsv
+            race-exec.log.zst
+          if-no-files-found: warn
+
 
       - name: Coverage results
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}

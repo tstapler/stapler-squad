@@ -32,5 +32,10 @@ runs:
             END { for (k in c) printf "%-8s %6d blobs %8.0f MB\n", k, c[k], s[k]/1e6; printf "total    %6d blobs %8.0f MB\n", n, t/1e6 }' | sort
           echo '```'
         } | tee -a "$GITHUB_STEP_SUMMARY" || true
+        # EXPERIMENT: per-blob zstd-3 size (the packs are zstd-3 tar) keyed by digest, to join with exec.log.zst.
+        if [ -n "${CAS_SIZE_DUMP:-}" ] && [ -d "$dir/store/CAS" ]; then
+          find "$dir/store/CAS" -type f -print0 | xargs -0 -P 4 -n 64 bash -c 'for f in "$@"; do printf "%s\t%s\t%s\n" "$(basename "$f")" "$(stat -c%s "$f")" "$(zstd -3 -q -c "$f" | wc -c)"; done' _ > "$RUNNER_TEMP/cas-sizes.tsv" || true
+          awk -F'\t' '{r+=$2;c+=$3} END {printf "cas-sizes: %d blobs raw %.0f MB zstd3 %.0f MB\n", NR, r/1e6, c/1e6}' "$RUNNER_TEMP/cas-sizes.tsv" | tee -a "$GITHUB_STEP_SUMMARY"
+        fi
         kill "$(cat "$dir/pid")" 2>/dev/null || true
         grep -E "restored|no cache manifest|WARN|ERROR" "$dir/proxy.log" | tail -20 || true
