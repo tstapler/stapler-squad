@@ -151,5 +151,8 @@ tags_arg="${taglist:+$taglist,}otelcauto"
 # otelc's tool ID hashes matched.json's absolute paths, so cmd/go's build ID differs per exec root wherever /tmp is
 # not hermetic (CI's processwrapper-sandbox). Set it from the inputs; not empty, or macOS loses LC_UUID.
 cc_version=$($("$go_bin" env CC) --version 2>/dev/null || true)
+# No symbol table or DWARF in the woven binary: it zstd-compresses from ~80 MB to ~47 MB in the remote cache (strip -s on a
+# 236 MB build), and nothing reads it (Go stack traces and pprof use the pclntab). Darwin keeps them for codesign/TCC tooling.
+[ "$goos" = darwin ] || ldflags="$ldflags -s -w"
 build_id=$(printf '%s\n' "$src_sum" "$(cksum <"$(abs "$0")")" "$target" "$tags_arg" "$ldflags" "$("$go_bin" env GOVERSION)" "$cc_version" | cksum | tr ' ' -)
 "$go_bin" build -buildvcs=false -tags "$tags_arg" -ldflags "$ldflags -buildid=ssq-$build_id" -o "$out" .
