@@ -215,7 +215,7 @@ jobs:
         if: github.event_name != 'pull_request' && steps.scope.outputs.code == 'true'
         run: |
           # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
-          bazel build --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS \
+          bazel build --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS --execution_log_compact_file=win-exec.log.zst \
             //tools/bzl/windows:stapler-squad_windows_amd64 //tools/bzl/windows:stapler-squad_windows_arm64 \
             //tools/bzl/windows:ssq-mux_windows_amd64 //tools/bzl/windows:ssq-mux_windows_arm64 \
             //tools/bzl/windows:ssq-hooks_windows_amd64 //tools/bzl/windows:ssq-hooks_windows_arm64
@@ -392,6 +392,7 @@ jobs:
           path: |
             ${{ runner.temp }}/cas-sizes.tsv
             exec.log.zst
+            win-exec.log.zst
           if-no-files-found: warn
 
 
@@ -511,7 +512,7 @@ jobs:
       - name: Options for the coverage steps
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         env:
-          CACHE_UPLOAD: ${{ steps.cacheprefix.outputs.upload }}
+          CACHE_UPLOAD: ${{ matrix.shard == 'race' && 'true' || steps.cacheprefix.outputs.upload }}
           SHARD: ${{ matrix.shard }}
         run: |
           if [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ]; then
