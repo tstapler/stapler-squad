@@ -5,6 +5,7 @@ load("@rules_go//go:def.bzl", "GoArchive", "go_context")
 def _impl(ctx):
     go = go_context(ctx)
     weave = ctx.attr.mode == "weave"
+
     # Unstamped, stable-status.txt still varies per host (BUILD_USER/HOST) and would change the action key every run; the script reads it only under --stamp.
     out = ctx.actions.declare_file(ctx.label.name + {"weave": "", "modcache": ".tar", "otelc": ".bin"}[ctx.attr.mode])
     closure = depset(transitive = [x[GoArchive].transitive for x in ctx.attr.libs]).to_list()
