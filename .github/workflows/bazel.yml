@@ -175,6 +175,7 @@ jobs:
       # from affected-builds.txt: every test rdep plus the binaries and bundles no test depends on (so no
       # --build_tests_only). Anything else (push, dispatch, mode=all, selector error) runs //....
       - name: Build and test the affected graph
+        id: fulltest
         if: steps.scope.outputs.code == 'true' && steps.select.outputs.mode != 'none'
         env:
           SELECT_MODE: ${{ steps.select.outputs.mode }}
@@ -210,11 +211,13 @@ jobs:
       - name: Cross-compile Windows
         if: github.event_name != 'pull_request' && steps.scope.outputs.code == 'true'
         run: |
-          bazel build --config=ci --lockfile_mode=error --remote_upload_local_results=false \
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          bazel build --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS \
             //tools/bzl/windows:stapler-squad_windows_amd64 //tools/bzl/windows:stapler-squad_windows_arm64 \
             //tools/bzl/windows:ssq-mux_windows_amd64 //tools/bzl/windows:ssq-mux_windows_arm64 \
             //tools/bzl/windows:ssq-hooks_windows_amd64 //tools/bzl/windows:ssq-hooks_windows_arm64
-          bazel test --config=ci --lockfile_mode=error --remote_upload_local_results=false \
+          # shellcheck disable=SC2086
+          bazel test --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS \
             //tools/bzl/windows:pe_header_test
           file -L bazel-bin/tools/bzl/windows/stapler-squad_windows_amd64.exe | grep -q 'PE32+'
 
@@ -222,6 +225,10 @@ jobs:
       - name: Platform target check
         if: steps.scope.outputs.code == 'true'
         run: bash tools/bzl/check-platform-targets.sh
+
+      - name: Weave cache key check
+        if: steps.scope.outputs.code == 'true'
+        run: bash tools/bzl/check-weave-cache-key.sh
 
       # The woven build runs from a committed otelc overlay; this fails when go.mod, go.sum, the otelc version or the
       # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6).
@@ -241,6 +248,36 @@ jobs:
           else
             echo "bazel-real: read the first failing target in the test step" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # Per-phase timing table from the --profile written by the test step (and the BEP's cache hit ratio). Reporting only.
+      - name: Timing summary (profile)
+        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          [ -f profile.gz ] || { echo "no profile.gz, skipping timing summary"; exit 0; }
+          bazel build --config=ci --lockfile_mode=error //tools/ci/profilesummary
+          bazel-bin/tools/ci/profilesummary/profilesummary_/profilesummary -profile profile.gz -bep bep.json -top 8 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Selector soundness (main pushes only; a dispatch has no before sha): a test that failed here although the PR selector would not
+      # have chosen it for this push's diff is a selector miss, i.e. a change a PR could have merged green. Reporting only.
+      - name: Selector soundness (main)
+        if: ${{ !cancelled() && steps.fulltest.outcome == 'failure' && github.event_name == 'push' && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          BAZEL_QUERY_ARGS: --lockfile_mode=error
+        shell: bash
+        run: |
+          trap 'echo "::warning title=Selector soundness::could not check (truncated BEP, unreachable before sha or build error); not a test result"' ERR
+          set -e
+          case "$BEFORE_SHA" in ''|0000000000000000000000000000000000000000) echo "no usable before sha; skipping"; exit 0 ;; esac
+          [ -f bep.json ] || { echo "no bep.json; skipping"; exit 0; }
+          bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets //tools/ci/selectormiss
+          bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BEFORE_SHA" > push-selection.txt
+          bazel-bin/tools/ci/selectormiss/selectormiss_/selectormiss -bep bep.json -selected push-selection.txt \
+            -range "$BEFORE_SHA..$GITHUB_SHA" -summary "$GITHUB_STEP_SUMMARY"
 
       # Driver metrics and the cache-credential counter from the BEP (Task 7.1a); a ::warning shows on auth failures.
       - name: Build metrics (bazel-trend)
@@ -265,6 +302,7 @@ jobs:
             affected.txt
             affected-builds.txt
             affected-gates.txt
+            push-selection.txt
           if-no-files-found: warn
 
       # Bazel truncates test output past --experimental_ui_max_stdouterr_bytes, so keep the jest shards' own logs.
@@ -368,8 +406,10 @@ jobs:
         include:
           - shard: race
             parts: race
-          - shard: integration
-            parts: mcp services
+          - shard: mcp
+            parts: mcp
+          - shard: services
+            parts: services
           - shard: guards
             parts: guards oracle scanner smoke
     permissions:
@@ -423,39 +463,8 @@ jobs:
           # Never saves: only the `bazel` job writes the one disk-cache entry the 10 GB repo quota has room for.
           cache-save: false
 
-      # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
-      # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
-      - name: Select the affected targets (pull requests)
-        id: select
-        if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BAZEL_QUERY_ARGS: --lockfile_mode=error
-        shell: bash
-        run: |
-          if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
-              bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" \
-              -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
-            cat affected-gates.txt >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=Selector failed::affected-targets errored; running the full graph"
-            echo "mode=all" >> "$GITHUB_OUTPUT"
-          fi
-          echo "affected selection: $(grep -c '^//' affected.txt || true) test target(s), $(grep -c '^//' affected-builds.txt || true) buildable target(s); $(tr '\n' ' ' < affected-gates.txt 2>/dev/null)"
-
-      # Isolated HOME with a git identity: tests that commit must not read the runner's HOME.
-      - name: Test HOME fixture
-        if: steps.scope.outputs.code == 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/home"
-          printf '[user]\n\tname = Bazel Test\n\temail = test@example.invalid\n' > "$RUNNER_TEMP/home/.gitconfig"
-
-      # Full graph on a clean checkout: no generation step precedes it (Task 2.6a). Failures left are
-      # Epic 3/4 items listed in tools/bzl/test-exclusions.yaml.
-      # One invocation, not `build //...` then `test //...`: tests start as soon as their own deps are built instead of
-      # waiting for the woven-binary actions (OtelWeaveHermetic: three actions of 218-355s, 218s on the critical path), and the test BEP/profile now
-      # cover tests too. docs/explanation/bazel-parallelism.md has the profile numbers.
-      # Cutover S4a/S4b: Bazel equivalents of coverage that only the legacy jobs had; blocking, outcomes summarised below.
+      # Proxy and cache flags come before the selector so its `bazel build` can read the remote cache. Measured: no gain yet,
+      # its 44 toolchain actions still run locally (0 remote hits, 75-110 s per shard); cause not found.
       # Reads the remote cache the `bazel` job writes on main; never uploads (the proxy's last writer wins per prefix).
       - name: Start the remote cache proxy
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
@@ -485,6 +494,33 @@ jobs:
           build --config=ci --remote_upload_local_results=false
           test --test_env=HOME=$RUNNER_TEMP/home --sandbox_writable_path=$RUNNER_TEMP/home --test_env=GO_TEST_WRAP_TESTV=1
           EOF
+
+      # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
+      # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
+      - name: Select the affected targets (pull requests)
+        id: select
+        if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BAZEL_QUERY_ARGS: --lockfile_mode=error
+        shell: bash
+        run: |
+          if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
+              bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" \
+              -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
+            cat affected-gates.txt >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Selector failed::affected-targets errored; running the full graph"
+            echo "mode=all" >> "$GITHUB_OUTPUT"
+          fi
+          echo "affected selection: $(grep -c '^//' affected.txt || true) test target(s), $(grep -c '^//' affected-builds.txt || true) buildable target(s); $(tr '\n' ' ' < affected-gates.txt 2>/dev/null)"
+
+      # Isolated HOME with a git identity: tests that commit must not read the runner's HOME.
+      - name: Test HOME fixture
+        if: steps.scope.outputs.code == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          printf '[user]\n\tname = Bazel Test\n\temail = test@example.invalid\n' > "$RUNNER_TEMP/home/.gitconfig"
 
       # Some tests call the go tool on the module, which the Bazel sandbox does not have, so they run natively
       # against Bazel-generated code (the web UI embed only needs to exist).

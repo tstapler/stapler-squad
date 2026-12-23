@@ -6,7 +6,7 @@ description: >
 inputs:
   rev:
     description: bazel-cache-proxy commit to build (cargo install --git ... --rev)
-    default: 21446d928d69bd808031c059df141363d3e36733
+    default: 9dea414c3d3b9b3889c70d5c384f10790903855c
   prefix:
     description: Cache key prefix; include the workflow/job so unrelated caches stay apart
     required: true
@@ -41,16 +41,20 @@ runs:
         upload=true
         if [[ $UPLOAD_INPUT == false || ( $UPLOAD_INPUT == auto && $EVENT == pull_request ) ]]; then upload=false; fi
         dir="$RUNNER_TEMP/bazel-cache-proxy"; mkdir -p "$dir"
-        # 8 GiB LRU: the 4 GiB default kept ~5% of a cold main build. 256 MiB packs so the 226 MB woven binary (430 s to build) persists; the 1 GB otel_modcache.tar does not (max_blob_bytes unset).
+        # 12 GiB LRU: a cold main build stores ~11.6 GB (main runs 51283669318..51331275444); at 8 GiB the LRU evicted CAS blobs but kept their action results, so after a restore every lookup missed. 256 MiB packs so the 226 MB woven binary persists; the 1 GB otel_modcache.tar still cannot.
+        # 330 s shutdown / 300 s upload deadline: the 120 s default left 90 s, which the flush spent before one CAS pack landed, so jest and weave results never published (main runs 51171030944, 51178797336).
         cat >"$dir/config.toml" <<TOML
+        shutdown_flush_timeout_secs = 330
+
         [backend]
         type = "gha"
         prefix = "$PREFIX"
         root = "$dir/store"
         upload = $upload
-        max_local_bytes = "8 GiB"
+        max_local_bytes = "12 GiB"
         max_pack_bytes = "256 MiB"
         max_packs = 48
+        flush_deadline_secs = 300
         TOML
         "$HOME/.cache/bazel-cache-proxy-bin/bin/bazel-cache-proxy" serve --config "$dir/config.toml" >"$dir/proxy.log" 2>&1 &
         echo "$!" >"$dir/pid"

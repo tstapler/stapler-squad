@@ -122,6 +122,29 @@ jobs:
           # Blobless: full commit/tree history (merge-base and origin/main resolve)
           # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
           filter: blob:none
+      # A PR that only touches Go sources skips the web-app-only gates below, and a PR that only touches web-app/ skips the Go
+      # lint gates. Anything else, a push, a dispatch or a git error runs everything (the gates read `!= 'false'`).
+      - name: Scope (which gate families does this diff touch?)
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          go=true; web=true
+          if [ -n "$BASE_SHA" ] && files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA") && [ -n "$files" ]; then
+            go=false; web=false
+            while IFS= read -r f; do
+              case "$f" in
+                web-app/*.go) go=true; web=true ;;
+                web-app/*) web=true ;;
+                *.go|go.mod|go.sum) go=true ;;
+                *) go=true; web=true ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "gate families: go=$go web=$web"
+
       - name: Runner utilization sampler
         uses: ./.github/actions/runner-utilization
 
@@ -225,7 +248,7 @@ jobs:
       # --timeout=14m: with no restored cache this pass takes 359-626s (18 runs, 2026-11-28), so 10m
       # failed clean runs. Keep it below timeout-minutes so golangci-lint reports the timeout itself.
       - name: golangci-lint
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
         id: golangci-lint
         timeout-minutes: 16
         uses: golangci/golangci-lint-action@v9
@@ -269,7 +292,7 @@ jobs:
       # tripped the 5m limit right after reporting "0 issues" -- a runner-speed
       # timeout, not a finding.
       - name: golangci-lint (complexity/size/duplication gate — new code only)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.11.4
@@ -280,19 +303,19 @@ jobs:
       # Project-specific go/analysis passes in tools/lint (norawexec, notimesleeptest, ...).
       # Not covered by golangci-lint; also runs under `make lint` and `make ci`.
       - name: Custom lint (tools/lint analyzers)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
         run: make lint-custom
 
       # Opt-in build tags (harness, live_github, ...) are invisible to go build/vet ./...;
       # this keeps tagged files from rotting. Tag list is derived in the Makefile.
       - name: Vet opt-in build tags
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
         run: make vet-tags
 
       # Rollback guard for the go-git fork pin: the pack-move packages must still build and pass
       # on stock go-git (-tags ssqstock, fork replace dropped via a temp -modfile).
       - name: Build and test against stock go-git (-tags ssqstock)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
         run: make test-ssqstock
 
       - name: Check formatting (PR-changed files only)
@@ -337,7 +360,7 @@ jobs:
 
       # Codemod liveness tests (node --test, no Jest project yet); needs the pinned ast-grep from bun install.
       - name: Codemod tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
         working-directory: web-app
         run: bun run test:codemods
 
@@ -352,7 +375,7 @@ jobs:
       # Long-term, true diff-aware cross-file duplicate detection belongs in kibitzer
       # (github.com/tstapler/kibitzer) — see tstapler/kibitzer#28.
       - name: jscpd (web-app duplication)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
         working-directory: web-app
         run: bun run lint:duplicates
 
@@ -441,7 +464,7 @@ jobs:
         run: make web-build || { echo "retrying once (host load)"; rm -rf web-app/out server/web/dist; make web-build; }
 
       - name: Build Storybook
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
         timeout-minutes: 10
         working-directory: web-app
         env:
