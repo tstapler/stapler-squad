@@ -14,8 +14,10 @@ import (
 
 const allTargets = "//..."
 
-// notFailing lists the testSummary overallStatus values that are not a test failure.
-var notFailing = map[string]bool{"PASSED": true, "FLAKY": true, "NO_STATUS": true, "": true}
+// failing lists the testSummary overallStatus values that are a test's own failure. INCOMPLETE,
+// TOOL_HALTED_BEFORE_TESTING and REMOTE_FAILURE are excluded: a killed or halted run leaves many
+// innocent tests in those states and they would flood the report with false misses.
+var failing = map[string]bool{"FAILED": true, "TIMEOUT": true, "FAILED_TO_BUILD": true}
 
 type bepEvent struct {
 	ID struct {
@@ -28,10 +30,12 @@ type bepEvent struct {
 	} `json:"testSummary"`
 }
 
-// FailedTests returns the sorted labels whose last testSummary in the BEP is a failure. Unparseable
+// FailedTests returns the sorted labels with any failing testSummary in the BEP (a label can have
+// one per configuration, so a later PASSED must not hide an earlier failure). Only test targets are
+// seen: a failing non-test build target is invisible here. Unparseable
 // lines are an error: a truncated file would hide failures.
 func FailedTests(r io.Reader) ([]string, error) {
-	last := map[string]string{}
+	bad := map[string]bool{}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for n := 1; sc.Scan(); n++ {
@@ -44,17 +48,17 @@ func FailedTests(r io.Reader) ([]string, error) {
 			return nil, fmt.Errorf("BEP line %d: %w", n, err)
 		}
 		if ev.ID.TestSummary != nil && ev.TestSummary != nil {
-			last[ev.ID.TestSummary.Label] = ev.TestSummary.OverallStatus
+			if failing[ev.TestSummary.OverallStatus] {
+				bad[ev.ID.TestSummary.Label] = true
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
 	var out []string
-	for label, status := range last {
-		if !notFailing[status] {
-			out = append(out, label)
-		}
+	for label := range bad {
+		out = append(out, label)
 	}
 	sort.Strings(out)
 	return out, nil

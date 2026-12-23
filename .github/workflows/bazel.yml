@@ -247,7 +247,7 @@ jobs:
             echo "bazel-real: read the first failing target in the test step" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Selector soundness (main/dispatch with a push range only): a test that failed here although the PR selector would not
+      # Selector soundness (main pushes only; a dispatch has no before sha): a test that failed here although the PR selector would not
       # have chosen it for this push's diff is a selector miss, i.e. a change a PR could have merged green. Reporting only.
       - name: Selector soundness (main)
         if: ${{ !cancelled() && steps.fulltest.outcome == 'failure' && github.event_name == 'push' && steps.scope.outputs.code == 'true' }}
@@ -257,6 +257,8 @@ jobs:
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
+          trap 'echo "::warning title=Selector soundness::could not check (truncated BEP, unreachable before sha or build error); not a test result"' ERR
+          set -e
           case "$BEFORE_SHA" in ''|0000000000000000000000000000000000000000) echo "no usable before sha; skipping"; exit 0 ;; esac
           [ -f bep.json ] || { echo "no bep.json; skipping"; exit 0; }
           bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets //tools/ci/selectormiss

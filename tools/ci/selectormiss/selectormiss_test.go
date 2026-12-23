@@ -24,7 +24,8 @@ func TestFailedTests(t *testing.T) {
 		{"failed and timeout", ev("//b:t", "TIMEOUT") + "\n" + ev("//a:t", "FAILED") + "\n" + ev("//c:t", "PASSED"), []string{"//a:t", "//b:t"}},
 		{"flaky is not failing", ev("//a:t", "FLAKY"), nil},
 		{"build failure counts", ev("//a:t", "FAILED_TO_BUILD"), []string{"//a:t"}},
-		{"last summary wins", ev("//a:t", "FAILED") + "\n" + ev("//a:t", "PASSED"), nil},
+		{"a later PASSED does not hide a failure", ev("//a:t", "FAILED") + "\n" + ev("//a:t", "PASSED"), []string{"//a:t"}},
+		{"halted and incomplete are not failures", ev("//a:t", "INCOMPLETE") + "\n" + ev("//b:t", "TOOL_HALTED_BEFORE_TESTING") + "\n" + ev("//c:t", "REMOTE_FAILURE"), nil},
 		{"other events and blanks ignored", `{"id":{"progress":{}}}` + "\n\n" + ev("//a:t", "FAILED"), []string{"//a:t"}},
 	}
 	for _, c := range cases {
@@ -46,8 +47,8 @@ func TestFailedTests(t *testing.T) {
 
 func TestParseSelected(t *testing.T) {
 	t.Parallel()
-	got := ParseSelected(strings.NewReader("//a:t\njob:scanner\n\n  //b:t  \nwarning: x\n"))
-	if want := []string{"//a:t", "//b:t"}; !reflect.DeepEqual(got, want) {
+	got := ParseSelected(strings.NewReader("//a:t\njob:scanner\n\n  //b:t  \nwarning: x\n@r//c:t\n"))
+	if want := []string{"//a:t", "//b:t", "@r//c:t"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
 }
