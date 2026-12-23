@@ -15,17 +15,11 @@ exports_files(
     visibility = ["//tools/bzl/scoping:__pkg__"],
 )
 
-exports_files(
-    ["workflows/main-ci.yml"],
-    visibility = ["//tools/ci/testshards:__pkg__"],
-)
-
 filegroup(
     name = "workflows",
     srcs = glob(["workflows/*.yml"]),
     visibility = [
         "//tools/bzl/wfcachecheck:__pkg__",
-        "//tools/ci/legacy-ci:__pkg__",
-        "//tools/ci/testshards:__pkg__",
+        "//tools/ci/workflowguards:__pkg__",
     ],
 )

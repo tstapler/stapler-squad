@@ -86,7 +86,7 @@ func run(args []string, stdout, stderr io.Writer, host collect.Host, gh ghci.GH)
 		}
 	case "ttg":
 		repo := fs.String("repo", "tstapler/stapler-squad", "owner/repo")
-		wfs := fs.String("workflows", "build.yml,lint.yml,mcp-integration.yml", "workflow files forming time-to-green")
+		wfs := fs.String("workflows", "bazel.yml,lint.yml,e2e-full.yml", "workflow files forming time-to-green")
 		n := fs.Int("n", 30, "newest PR head SHAs")
 		fixture := fs.String("gh-fixture", "", "serve gh responses from this fixture instead of calling gh")
 		if fs.Parse(rest) != nil {

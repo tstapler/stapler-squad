@@ -1422,7 +1422,7 @@ describe("tray spec gaps (Phase 5)", () => {
       return css.slice(from, css.indexOf("],", from));
     };
     // The jsdom run cannot apply a 34px inset; the real-device leg is the operator's DV-3.
-    expect(block("bottomSheet")).toMatch(/paddingBottom: "max\(0px, calc\(env\(safe-area-inset-bottom, 0px\) - var\(--bottom-nav-height, 0px\)\)\)"/);
+    expect(block("bottomSheet")).toMatch(/paddingBottom: "max\(0px, calc\(var\(--safe-area-bottom, 0px\) - var\(--bottom-nav-height, 0px\)\)\)"/);
     // TS-1: no pixel floor on the peek height (it exceeded 28% of the viewport below 786px).
     expect(block("bottomSheet")).toMatch(/height: "calc\(var\(--viewport-height, 100dvh\) \* 0\.27\)"/);
     expect(block("landscapePanel")).toMatch(/paddingRight: "env\(safe-area-inset-right, 0px\)"/);

@@ -5,6 +5,7 @@ go_library(
     name = "config",
     srcs = [
         "background_models.go",
+        "backlog_circuit_breaker.go",
         "claude.go",
         "claude_confine.go",
         "claude_open_unix.go",
@@ -37,7 +38,6 @@ go_library(
         "//executor/safeexec",
         "//log",
         "//pkg/credfiles",
-        "//session/domain",
         "//session/domain/remotespec",
         "//telemetry",
         "@com_github_gofrs_flock//:flock",
@@ -57,6 +57,7 @@ go_test(
     name = "config_test",
     srcs = [
         "background_models_test.go",
+        "backlog_circuit_breaker_test.go",
         "claude_confine_race_test.go",
         "claude_confine_test.go",
         "claude_editable_test.go",

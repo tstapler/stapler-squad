@@ -501,6 +501,7 @@ go_test(
         "//session/shells:go_sources",
         "//session/shellstore:go_sources",
         "//session/slowops:go_sources",
+        "//session/sshconfig:go_sources",
         "//session/sshremote:go_sources",
         "//session/sshtransport:go_sources",
         "//session/stagecfg:go_sources",

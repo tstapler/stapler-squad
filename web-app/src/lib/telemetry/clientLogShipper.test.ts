@@ -95,7 +95,7 @@ describe("clientLogShipper", () => {
   it("ships a lifecycle line with the navigation type and time since the previous page hid", async () => {
     sessionStorage.setItem("ssq:pagehide-at", String(1000));
     const msg = describePageLoad(1800);
-    expect(msg).toMatch(/^\[lifecycle\] page-load type=\S+ prevPageHiddenMsAgo=800$/);
+    expect(msg).toMatch(/^\[lifecycle\] page-load type=\S+ prevPageHiddenMsAgo=800 screen=\d+x\d+ inner=\d+x\d+ vv=\S+ scroll=\d+x\d+ dpr=\S+ touch=\d+$/);
     const send = jest.fn().mockResolvedValue(undefined);
     const uninstall = installClientLogShipper({ windowId: () => "w", send });
     await jest.advanceTimersByTimeAsync(5000);

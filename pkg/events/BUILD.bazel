@@ -16,7 +16,6 @@ go_library(
         "//session/detection",
         "//session/domain",
         "//session/domain/backlogdto",
-        "//session/instance",
         "//session/sshremote",
         "//tools/bzl/ent",
     ],
@@ -33,12 +32,12 @@ go_test(
     srcs = [
         "bus_bench_test.go",
         "bus_test.go",
+        "session_ref_fake_test.go",
         "types_test.go",
     ],
     embed = [":events"],
     deps = [
-        "//session/instance",
-        "//session/instance/fields",
+        "//session/domain",
         "//testutil",
     ],
 )

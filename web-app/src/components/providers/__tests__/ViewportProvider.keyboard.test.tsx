@@ -21,6 +21,7 @@ describe("ViewportProvider soft keyboard publication", () => {
   afterEach(() => {
     const root = document.documentElement;
     root.style.removeProperty("--nav-clearance");
+    root.style.removeProperty("--safe-area-bottom");
     root.style.removeProperty("--viewport-offset-top");
     root.style.removeProperty("--vv-top");
     root.style.removeProperty("--vv-height");
@@ -36,6 +37,19 @@ describe("ViewportProvider soft keyboard publication", () => {
     expect(root.style.getPropertyValue("--viewport-offset-top")).toBe("12px");
     expect(root.style.getPropertyValue("--nav-clearance")).toBe("0px");
     expect(root.dataset.vkb).toBe("1");
+  });
+
+  it("zeroes the bottom safe-area inset while the keyboard is open and releases it when it closes", async () => {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    const { vv, fire } = stubVisualViewport(420, 0);
+    render(<ViewportProvider />);
+    await flushFrame();
+    const root = document.documentElement;
+    expect(root.style.getPropertyValue("--safe-area-bottom")).toBe("0px");
+    vv.height = 844;
+    fire();
+    await flushFrame();
+    expect(root.style.getPropertyValue("--safe-area-bottom")).toBe("");
   });
 
   it("clears nav clearance and data-vkb when the keyboard closes", async () => {

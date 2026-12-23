@@ -1,0 +1,45 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "sshconfig",
+    srcs = [
+        "parse.go",
+        "resolve.go",
+        "scan.go",
+        "types.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/sshconfig",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//executor/safeexec",
+        "//session/domain/remotespec",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":sshconfig",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "sshconfig_test",
+    srcs = ["resolve_test.go"],
+    data = glob(["testdata/**"]),
+    embed = [":sshconfig"],
+    deps = [
+        "//session/cmdtransport",
+        "//session/domain/remotespec",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

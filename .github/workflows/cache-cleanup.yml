@@ -9,7 +9,7 @@ on:
   schedule:
     - cron: '23 5 * * *'
   workflow_run:
-    workflows: ['Main CI']
+    workflows: ['Bazel']
     types: [completed]
     branches: [main]
   workflow_dispatch:

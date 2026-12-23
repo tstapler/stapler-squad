@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { WindowOverview } from "../WindowOverview";
 import { WindowTabStrip } from "../WindowTabStrip";
 import type { NamedWindow } from "@/lib/window/windowTypes";
@@ -45,10 +45,53 @@ describe("WindowOverview", () => {
     );
     fireEvent.click(screen.getByTestId("window-preview-w2"));
     expect(onSwitch).toHaveBeenLastCalledWith("w2");
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "1" });
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "1" });
     expect(onSwitch).toHaveBeenLastCalledWith("w1");
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("WindowOverview modal behaviour", () => {
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  function Host({ onClose }: { onClose: () => void }) {
+    const [open, setOpen] = React.useState(false);
+    return (
+      <>
+        {// analytics-exempt
+        <button type="button" onClick={() => setOpen(true)}>open overview</button>}
+        {open && (
+          <WindowOverview windows={windows} currentWindowId="w1" getSessionTitle={getSessionTitle}
+            onSwitch={jest.fn()} onClose={() => { onClose(); setOpen(false); }} />
+        )}
+      </>
+    );
+  }
+
+  it("is a labelled modal dialog whose scroll body takes focus on open", () => {
+    render(<WindowOverview windows={windows} currentWindowId="w1" getSessionTitle={getSessionTitle}
+      onSwitch={jest.fn()} onClose={jest.fn()} />);
+    const dialog = screen.getByRole("dialog", { name: "Workspace overview" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveAttribute("data-testid", "window-overview");
+    expect(document.activeElement).toBe(dialog.querySelector("[tabindex='-1']"));
+  });
+
+  it("calls onClose once for Escape, closes on a backdrop press, and returns focus to the opener", async () => {
+    const onClose = jest.fn();
+    render(<Host onClose={onClose} />);
+    const opener = screen.getByText("open overview");
+    opener.focus();
+    fireEvent.click(opener);
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+
+    fireEvent.click(opener);
+    await act(tick);
+    fireEvent.pointerDown(screen.getByTestId("window-overview-backdrop"));
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -129,7 +129,16 @@ func TrustSavedRemote(ctx context.Context, deps TrustDeps, opts TrustOptions) (T
 	if err != nil {
 		return TrustResult{}, fmt.Errorf("start %q to read its host key: %w", opts.Name, err)
 	}
-	identity := remotespec.HostKeyIdentity(kind, rc.Name)
+	identity, binding := remotespec.HostKeyIdentity(kind, rc.Name), remotespec.IdentityBinding(kind, rc.Target, rc.Command)
+	if tt, ok := tr.(remoteregistry.HostKeyTargeter); ok {
+		target, terr := tt.HostKeyTarget(ctx)
+		switch {
+		case terr == nil:
+			identity, binding = target.Identity, target.Binding
+		case !errors.Is(terr, remoteregistry.ErrNoHostKeyTarget):
+			return TrustResult{}, fmt.Errorf("resolve where %q's host key is pinned: %w", opts.Name, terr)
+		}
+	}
 	replacing, err := deps.KnownHosts.IsHostTrusted(identity)
 	if err != nil {
 		return TrustResult{}, fmt.Errorf("read known hosts: %w", err)
@@ -141,7 +150,7 @@ func TrustSavedRemote(ctx context.Context, deps TrustDeps, opts TrustOptions) (T
 	if err := decide(deps, opts, presented); err != nil {
 		return TrustResult{PresentedKey: presented}, err
 	}
-	if err := deps.KnownHosts.TrustBound(identity, key, remotespec.IdentityBinding(kind, rc.Target, rc.Command)); err != nil {
+	if err := deps.KnownHosts.TrustBound(identity, key, binding); err != nil {
 		return TrustResult{PresentedKey: presented}, fmt.Errorf("write known hosts: %w", err)
 	}
 

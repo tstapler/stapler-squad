@@ -49,8 +49,8 @@ jobs:
       # *content* of changed files, which a normal HEAD checkout already
       # provides -- it doesn't need history at all once CHANGED_FILES is
       # supplied below, so the `fetch-depth: 0` full-history clone this job
-      # used to do (this repo's .git pack is ~16GB, see build.yml's
-      # detect-changes job) was pure waste.
+      # used to do (this repo's .git pack is ~16GB, see the retired
+      # build.yml's detect-changes job) was pure waste.
       - uses: actions/checkout@v7
 
       - name: Detect feature-marked file changes

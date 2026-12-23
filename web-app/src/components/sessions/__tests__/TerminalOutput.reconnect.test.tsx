@@ -388,6 +388,19 @@ describe("TerminalOutput reconnect banner", () => {
     expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
   });
 
+  it("TerminalOutput_should_showHardFailureBanner_When_hardFailedBeforeFirstConnect", () => {
+    (useTerminalStream as jest.Mock).mockReturnValue(
+      makeStreamMock({ isConnected: false, isHardFailed: true })
+    );
+    renderTerminal();
+
+    // No timer advance and no prior connection: the alert must be immediate.
+    expect(screen.getByText(/Connection lost/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reconnect to terminal" })).toBeInTheDocument();
+    expect(screen.queryByText(/Reconnecting terminal/)).not.toBeInTheDocument();
+  });
+
   it("TerminalOutput_should_resetAttemptCounter_When_retryButtonClicked", () => {
     const handleManualReconnect = jest.fn();
     const mockFn = useTerminalStream as jest.Mock;

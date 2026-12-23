@@ -5,7 +5,7 @@ import { zIndex } from "@/styles/theme-contract.css";
 export const pill = style({
   position: "fixed",
   // Anchor above the iOS home indicator — safe-area-inset-bottom clears the home bar
-  bottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)",
+  bottom: "calc(var(--safe-area-bottom, 0px) + 16px)",
   right: vars.space["4"],
   zIndex: zIndex.raised,
   display: "flex",

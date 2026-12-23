@@ -1,0 +1,17 @@
+{
+  "id": "remote:list-ssh-aliases",
+  "type": "backend",
+  "service": "RemoteService",
+  "method": "ListSSHAliases",
+  "protoFile": "proto/session/v1/remote.proto",
+  "markerFound": true,
+  "handlerFile": "server/services/remote/sshconfig_rpc.go",
+  "tested": true,
+  "testIds": [
+    "TestListSSHAliases_ListsAliases",
+    "TestListSSHAliases_ReportsBlockedConfig",
+    "TestResolveSSHAlias_UnauthenticatedReturnsUnauthenticated",
+    "TestResolveSSHAlias_FlagOffReturnsFailedPrecondition"
+  ],
+  "lastModified": "2026-12-19T11:52:55.510453918-08:00"
+}

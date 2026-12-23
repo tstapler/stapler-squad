@@ -14,6 +14,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == stdioHelperArg {
 		os.Exit(runStdioRelay(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == sshStubArg {
+		os.Exit(runSSHStub(os.Args[2:]))
+	}
 	cleanup, err := svctest.UseTempHome()
 	if err != nil {
 		panic(err)

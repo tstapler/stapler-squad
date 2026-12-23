@@ -272,4 +272,4 @@ The copy from `analytics.db` to `db/escape_events.db` (#1353) leaves the legacy 
 
 ## Amendment: `ListAnalyticsBySessionID` read the wrong database
 
-`session.EntRepository.ListAnalyticsBySessionID` selected `AnalyticsEvent` through the `sessions.db` client, whose `analytics_events` table is empty, so every session diagnostic bundle had an empty analytics section. The read now lives in `server/analytics.ListBySessionID` on the `analytics.db` client and reaches the bundle service through `analytics.BundleStorage`. The `nowrongdbentity` exception that marked it a known bug is gone; the analyzer still ratchets the other entities.
+`session.EntRepository.ListAnalyticsBySessionID` selected `AnalyticsEvent` through the `sessions.db` client, whose `analytics_events` table is empty, so every session diagnostic bundle had an empty analytics section. The read now lives in `server/analytics.ListBySessionID` on the `analytics.db` client and reaches the bundle service through `server.BundleStorage`. The `nowrongdbentity` exception that marked it a known bug is gone; the analyzer still ratchets the other entities.

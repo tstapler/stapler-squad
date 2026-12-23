@@ -142,6 +142,9 @@ type TriageHandlers struct {
 	// still be running an old triage call.
 	triageInFlight sync.Map
 
+	// triageGuard is the in-memory triage failure breaker (failure_guard.go).
+	triageGuard triageFailureGuard
+
 	// capabilityCheck gates codebase-read calls with a cached smoke-test result
 	// (Story 2.2.6): a success is cached for the process lifetime, a failure only
 	// for a bounded window before it's re-attempted. Defaults to
