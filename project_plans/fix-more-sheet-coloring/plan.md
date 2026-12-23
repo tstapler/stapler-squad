@@ -105,3 +105,9 @@ A: The `moreBackdrop` uses `background: "transparent"` — correct (the backdrop
 invisible by design; it only captures clicks). The `navItem` and `newSessionButton`
 use `background: "transparent"` — correct (they inherit the nav surface). No other
 background references need changing.
+
+## Amendment (implementation)
+
+- **Missed root cause.** The grey boxes in the screenshot are `<button>`s using `moreSheetItem`, which did not reset native button chrome. Fixed in `moreSheetItem`; `moreSheetSignOut` keeps only its own rules.
+- **Contrast.** On `cardBackground`, plain `primary` text is 4.32:1 (light), 3.48 (cyberpunk77), 3.28 (clean). Active labels and "New" now use 75% `primary` / 25% `textPrimary` (computed minimum 4.68:1).
+- **Test.** `tests/e2e/bottom-nav-more-sheet.spec.ts` guards the button reset.
