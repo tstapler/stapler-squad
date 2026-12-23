@@ -21,6 +21,7 @@ import type { MobileInputHandle } from "@/lib/terminal/mobileInput/useMobileInpu
 import { useRendererMobileInput } from "@/lib/terminal/mobileInput/useRendererMobileInput";
 import { guardGhosttyLinkActivation } from "@/lib/terminal/ghosttyLinkSurface";
 import { GhosttyWebLinksAddon } from "@/lib/terminal/ghosttyWebLinks";
+import { installHyperlinkUri } from "@/lib/terminal/ghosttyHyperlinkUri";
 import { attachGhosttyTouch } from "@/lib/terminal/ghosttyTouch";
 import { copyToClipboard } from "@/lib/clipboard";
 import { openLinkInNewWindow } from "@/lib/terminal/terminalLinks";
@@ -164,6 +165,7 @@ export const GhosttyTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProp
             }
           : undefined,
       );
+      installHyperlinkUri(term); // before activate(): the OSC 8 provider reads the URI when a row is first scanned
       webLinks.activate(term);
       guardGhosttyLinkActivation(term);
       const ime = term.element
