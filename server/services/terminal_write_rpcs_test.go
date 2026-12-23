@@ -86,6 +86,7 @@ var notTerminalWriteRPCs = map[string][]string{
 	"HandoffSummaryService": {
 		"GetHandoffSummary", "TriggerHandoffSummary",
 	},
+	"SessionMoveService": {"CancelSessionMove", "CheckSessionMove", "GetSessionMove", "ListSessionMoves", "StartSessionMove"}, // drive the move engine; the one Ctrl-C it types is pinned as MoveHost.Interrupt
 	"HeadlessService": {
 		"RunHeadlessCall",
 	},
@@ -107,8 +108,8 @@ var notTerminalWriteRPCs = map[string][]string{
 		"GetQuotaConfig", "UpdateQuotaConfig", // read and edit backlog quota tuning; type into no pane
 	},
 	"RemoteService": {
-		"CreateRemote", "DeleteRemote", "GenerateRemoteIdentity", "ListRemotes", "TestRemoteConnection",
-		"TrustRemoteHostKey", "UpdateRemote",
+		"CreateRemote", "DeleteRemote", "GenerateRemoteIdentity", "ListRemotes", "ListSSHAliases",
+		"ResolveSSHAlias", "TestRemoteConnection", "TrustRemoteHostKey", "UpdateRemote",
 	},
 	"SessionService": {
 		"AcknowledgeError", "AcknowledgeSession", "ArchiveSession", "ArchiveWorkflowSessions",

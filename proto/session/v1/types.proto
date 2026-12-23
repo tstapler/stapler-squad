@@ -1028,6 +1028,12 @@ message ReviewItem {
   // to pre-emptively disable the "Create PR" trigger in the review queue
   // (mirrors Session.has_commits_ahead), not computed synchronously per-request.
   bool has_commits_ahead = 22;
+
+  // One-line ask for row display, derived server-side from data the item already
+  // carries (approval command/file/reason, stale duration). Single line, at most
+  // 160 runes, secret-redacted. Empty means "no snippet"; clients must fall back
+  // to context.
+  string ask_snippet = 23;
 }
 
 // Priority levels for review queue items (highest to lowest urgency).

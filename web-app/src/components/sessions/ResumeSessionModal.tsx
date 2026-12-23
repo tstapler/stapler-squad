@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useRef, useEffect, KeyboardEvent, RefObject } from "react";
-import { Session } from "@/gen/session/v1/types_pb";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { useState, useRef, useEffect, type KeyboardEvent, type RefObject } from "react";
+import type { Session } from "@/gen/session/v1/types_pb";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { generateUniqueName } from "@/utils/sessionNameUtils";
 import * as styles from "./ResumeSessionModal.css";
 
@@ -21,9 +21,7 @@ export function ResumeSessionModal({
   onCancel,
   triggerRef,
 }: ResumeSessionModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  useFocusTrap(modalRef, true, triggerRef);
 
   // Compute conflict detection once at mount
   const [initialState] = useState(() => {
@@ -73,9 +71,6 @@ export function ResumeSessionModal({
     if (e.key === "Enter") {
       e.preventDefault();
       handleAddTag();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      onCancel();
     }
   };
 
@@ -83,9 +78,6 @@ export function ResumeSessionModal({
     if (e.key === "Enter") {
       e.preventDefault();
       handleSubmit();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      onCancel();
     }
   };
 
@@ -100,19 +92,14 @@ export function ResumeSessionModal({
   };
 
   return (
-    <div className={styles.overlay} onClick={onCancel}>
-      <div
-        className={styles.modal}
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="resume-modal-title"
-        ref={modalRef}
-      >
+    <ModalFrame
+      onClose={onCancel}
+      dismissible={!isSubmitting}
+      focus={{ initial: titleInputRef, restore: triggerRef }}
+      testIds={{ overlay: "resume-modal-overlay" }}
+    >
         <div className={styles.header}>
-          <h2 className={styles.title} id="resume-modal-title">
-            Resume Session
-          </h2>
+          <ModalHeading className={styles.title}>Resume Session</ModalHeading>
           <p className={styles.subtitle}>
             Edit session details before resuming
           </p>
@@ -154,13 +141,14 @@ export function ResumeSessionModal({
                 placeholder="Add a tag..."
                 className={styles.tagInput}
               />
+              {// analytics-exempt
               <button
                 onClick={handleAddTag}
                 className={styles.addTagButton}
                 type="button"
               >
                 Add
-              </button>
+              </button>}
             </div>
             {tagError && <p className={styles.tagError}>{tagError}</p>}
             {tags.length === 0 ? (
@@ -170,6 +158,7 @@ export function ResumeSessionModal({
                 {tags.map((tag) => (
                   <div key={tag} className={styles.tagItem}>
                     <span className={styles.tagText}>{tag}</span>
+                    {// analytics-exempt
                     <button
                       onClick={() => handleRemoveTag(tag)}
                       className={styles.removeTagButton}
@@ -178,7 +167,7 @@ export function ResumeSessionModal({
                       type="button"
                     >
                       ×
-                    </button>
+                    </button>}
                   </div>
                 ))}
               </div>
@@ -216,6 +205,7 @@ export function ResumeSessionModal({
         </div>
 
         <div className={styles.footer}>
+          {// analytics-exempt
           <button
             onClick={onCancel}
             className={styles.cancelButton}
@@ -223,7 +213,8 @@ export function ResumeSessionModal({
             type="button"
           >
             Cancel
-          </button>
+          </button>}
+          {// analytics-exempt
           <button
             onClick={handleSubmit}
             className={styles.resumeButton}
@@ -231,9 +222,8 @@ export function ResumeSessionModal({
             type="button"
           >
             {isSubmitting ? "Resuming..." : "Resume Session"}
-          </button>
+          </button>}
         </div>
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

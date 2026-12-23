@@ -18,9 +18,6 @@ jest.mock("./ImportPreviewDialog.css", () =>
   )
 );
 
-jest.mock("@/lib/hooks/useFocusTrap", () => ({
-  useFocusTrap: jest.fn(),
-}));
 
 const mockPreviewImport = jest.fn();
 

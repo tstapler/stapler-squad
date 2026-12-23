@@ -37,7 +37,7 @@ export const toast = style({
       left: "16px",
       right: "16px",
       width: "auto",
-      bottom: "calc(var(--bottom-nav-height, 64px) + var(--mobile-pane-tab-strip-height, 0px) + 12px + max(env(safe-area-inset-bottom, 0px), 0px))",
+      bottom: "calc(var(--bottom-nav-height, 64px) + var(--mobile-pane-tab-strip-height, 0px) + 12px + max(var(--safe-area-bottom, 0px), 0px))",
     },
     "(prefers-reduced-motion: reduce)": {
       animation: "none",
@@ -391,13 +391,25 @@ export const deckPlacement = styleVariants({
       overflowY: "auto",
     },
   ],
+  // The tray's published box already includes the bottom-nav and safe-area padding; the soft keyboard sits
+  // below the visual viewport, whose bottom edge is where the fixed tray itself sits.
+  mobileAboveTray: [
+    deckBase,
+    {
+      left: "max(16px, env(safe-area-inset-left, 0px))",
+      right: "max(16px, env(safe-area-inset-right, 0px))",
+      bottom: "calc(var(--keyboard-height, 0px) + var(--queue-tray-below, 0px) + var(--queue-tray-height, 0px) + 12px)",
+      maxHeight: "calc(var(--viewport-height, 100dvh) * 0.3)",
+      overflowY: "auto",
+    },
+  ],
   mobileBottom: [
     deckBase,
     {
       left: "16px",
       right: "16px",
       bottom:
-        "calc(var(--bottom-nav-height, 64px) + var(--mobile-pane-tab-strip-height, 0px) + 12px + max(env(safe-area-inset-bottom, 0px), 0px))",
+        "calc(var(--nav-clearance, var(--bottom-nav-height, 64px)) + var(--mobile-pane-tab-strip-height, 0px) + 12px + max(var(--safe-area-bottom, 0px), 0px))",
       maxHeight: "calc(var(--viewport-height, 100dvh) * 0.4)",
       overflowY: "auto",
     },

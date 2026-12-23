@@ -2,20 +2,15 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
-	"github.com/tstapler/stapler-squad/server/wakes"
-	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -26,9 +21,14 @@ func (r *toolRig) linkedItem(sessionUUID string) string {
 	ctx := context.Background()
 	item, err := r.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "owner action", Status: string(domain.BacklogStatusInProgress)})
 	require.NoError(r.t, err)
-	_, err = r.storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: sessionUUID, SessionRole: instance.SessionRoleWork})
-	require.NoError(r.t, err)
+	r.linkSession(item.ID, sessionUUID)
 	return item.ID
+}
+
+func (r *toolRig) linkSession(itemID, sessionUUID string) {
+	r.t.Helper()
+	_, err := r.storage.CreateItemSession(context.Background(), backlogdto.ItemSessionData{ItemID: itemID, SessionUUID: sessionUUID, SessionRole: instance.SessionRoleWork})
+	require.NoError(r.t, err)
 }
 
 func ownerActionArgs(itemID string) map[string]any {
@@ -90,6 +90,12 @@ func TestRequestOwnerAction_should_ReturnCapExceeded_AtFivthPendingRequest(t *te
 	args := ownerActionArgs(itemID)
 	args["question"] = "one too many"
 	assert.Equal(t, mcpkit.ErrPendingCapExceeded, mcptest.ResultCode(r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)))
+
+	// The cap stays per item: another session's call is rejected too.
+	other := uuid.New().String()
+	r.linkSession(itemID, other)
+	args["question"] = "from another session"
+	assert.Equal(t, mcpkit.ErrPendingCapExceeded, mcptest.ResultCode(r.call(as(other), mcpkit.ToolRequestOwnerAction, args)))
 }
 
 func TestRequestOwnerAction_ToolDescription_should_DistinguishItFromTheNeighbouringTools(t *testing.T) {
@@ -148,129 +154,4 @@ func TestRequestOwnerAction_should_Reject_When_WaiverTargetIsInvalid(t *testing.
 		assert.Equal(t, mcpkit.ErrInvalidArgument, mcptest.ResultCode(r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)), name)
 	}
 	assert.Empty(t, r.backend.scheduleCalls(), "no wake on a rejected call")
-}
-
-// storageGuidance reads the facts the dispatcher authorizes a guidance wake on,
-// from the same store the tool writes to.
-type storageGuidance struct{ storage *session.Storage }
-
-func (g storageGuidance) Guidance(ctx context.Context, id string) (wakes.GuidanceFacts, error) {
-	parsed, err := uuid.Parse(id)
-	if err != nil {
-		return wakes.GuidanceFacts{}, nil
-	}
-	row, err := g.storage.GetGuidanceRequest(ctx, parsed)
-	if err != nil {
-		return wakes.GuidanceFacts{}, err
-	}
-	return wakes.GuidanceFacts{Exists: true, AskerSessionUUID: row.AskerSessionUUID}, nil
-}
-
-// toolsClock keeps the dispatcher on the same instant the tool handlers stamp expiries from.
-type toolsClock struct{ wakes.RealClock }
-
-func (toolsClock) Now() time.Time { return wakeToolsNow }
-
-func TestRequestOwnerAction_should_KeepTheRow_When_ARepeatAskCannotReArm(t *testing.T) {
-	t.Parallel()
-	r := newToolRig(t)
-	sid := uuid.New().String()
-	itemID := r.linkedItem(sid)
-	first := r.call(as(sid), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID))
-	require.True(t, first["success"].(bool), "%v", first)
-	armed := r.backend.scheduleCalls()[0]
-	r.backend.live = []*domain.WakeTriggerData{{OwnerSessionUUID: sid, Spec: armed.Spec, Status: domain.WakeStatusPending}}
-	r.backend.scheduleErr = func(int, wakes.ScheduleRequest) error { return errors.New("store down") }
-
-	again := r.call(as(sid), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID))
-
-	assert.NotEqual(t, true, again["success"])
-	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(first["request_id"].(string)))
-	require.NoError(t, err)
-	assert.Equal(t, domain.GuidanceRequestStatusPending, row.Status())
-}
-
-// realDispatcherRig is a toolRig whose wake calls hit a real dispatcher, so the
-// asker authorization runs.
-func realDispatcherRig(t *testing.T) *toolRig {
-	t.Helper()
-	r := newToolRig(t)
-	repo := session.NewTestEntRepository(t)
-	d := wakes.NewDispatcher(wakes.Config{
-		Clock: toolsClock{}, Store: repo, Steerer: noSteerer{}, Admission: denyAdmission{}, Owners: r.owners,
-		Guidance: storageGuidance{r.storage}, Events: events.NewEventBus(16),
-	})
-	r.deps = &WakeToolDeps{Backend: d, Owners: r.owners}
-	return r
-}
-
-func TestRequestOwnerAction_should_StayPendingAndArmWake_When_DispatcherAuthorizesTheAsker(t *testing.T) {
-	t.Parallel()
-	for name, waive := range map[string]bool{"plain": false, "waiver": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			r := realDispatcherRig(t)
-			sid := uuid.New().String()
-			r.owners.facts[sid] = liveOwner()
-			itemID := itemWithCriteria(t, r, sid, domain.AcStatusPending)
-			args := ownerActionArgs(itemID)
-			if waive {
-				args["waive_criterion_index"] = float64(0)
-			}
-
-			m := r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)
-
-			require.True(t, m["success"].(bool), "%v", m)
-			row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(m["request_id"].(string)))
-			require.NoError(t, err)
-			assert.Equal(t, domain.GuidanceRequestStatusPending, row.Status())
-			assert.Equal(t, sid, row.AskerSessionUUID)
-			armed, err := r.deps.Backend.ListByOwner(context.Background(), sid)
-			require.NoError(t, err)
-			require.Len(t, armed, 1)
-			assert.Equal(t, domain.GuidanceAnsweredSpec{GuidanceRequestID: row.ID}, armed[0].Spec)
-		})
-	}
-}
-
-func TestRequestOwnerAction_should_ReuseRowAndWake_When_SameSessionAsksAgain(t *testing.T) {
-	t.Parallel()
-	r := realDispatcherRig(t)
-	sid := uuid.New().String()
-	r.owners.facts[sid] = liveOwner()
-	itemID := r.linkedItem(sid)
-
-	first := r.call(as(sid), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID))
-	again := r.call(as(sid), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID))
-
-	require.True(t, first["success"].(bool), "%v", first)
-	require.True(t, again["success"].(bool), "%v", again)
-	assert.Equal(t, first["request_id"], again["request_id"])
-	armed, err := r.deps.Backend.ListByOwner(context.Background(), sid)
-	require.NoError(t, err)
-	require.Len(t, armed, 1)
-	require.NotNil(t, armed[0].ExpiresAt)
-	assert.WithinDuration(t, wakeToolsNow.Add(7*24*time.Hour), *armed[0].ExpiresAt, time.Second, "an answer days later must still wake the asker")
-}
-
-// Two linked sessions asking the same text must each get their own row: sharing
-// one would fail the second asker's authorization and cancel the first's request.
-func TestRequestOwnerAction_should_NotShareARow_When_AnotherSessionAsksTheSameText(t *testing.T) {
-	t.Parallel()
-	r := realDispatcherRig(t)
-	first, second := uuid.New().String(), uuid.New().String()
-	r.owners.facts[first], r.owners.facts[second] = liveOwner(), liveOwner()
-	itemID := r.linkedItem(first)
-	_, err := r.storage.CreateItemSession(context.Background(), backlogdto.ItemSessionData{ItemID: itemID, SessionUUID: second, SessionRole: instance.SessionRoleWork})
-	require.NoError(t, err)
-
-	a := r.call(as(first), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID))
-	b := r.call(as(second), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID))
-
-	require.True(t, a["success"].(bool), "%v", a)
-	require.True(t, b["success"].(bool), "%v", b)
-	assert.NotEqual(t, a["request_id"], b["request_id"])
-	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(a["request_id"].(string)))
-	require.NoError(t, err)
-	assert.Equal(t, domain.GuidanceRequestStatusPending, row.Status())
 }

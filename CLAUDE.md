@@ -209,6 +209,8 @@ Releases are not automatic — release-please opens a "Release PR"; merge when r
 
 **`gh pr merge` always needs `--repo owner/repo`** — this repo's worktrees make `gh` misresolve `main` otherwise. See `docs/how-to/merge-prs-with-gh-cli.md`.
 
+**Merge on green `gh pr checks`.** Required: `bazel`, `bazel-coverage`, `pr-guards`. `e2e` and `gates` are path-filtered and must never be required, but a red one still blocks the merge by convention. `e2e-full.yml` (full 5-shard e2e on the Bazel-built binary) (nightly and push to main) and the full `-race` suite in `bazel.yml` (push to main only) do not run on PRs. Rollback: `gh variable set BAZEL_ADVISORY --body true`; the legacy make/buf/go workflows are deleted (S10), see `docs/reference/ci-job-budget.md`.
+
 **PRs in this repo default to ready for review, not draft.** This overrides the global "Draft PRs by default" instruction specifically for `tstapler/stapler-squad` — open with `gh pr create` (no `--draft`) unless the user asks for a draft.
 
 ## Adding New Features
@@ -446,3 +448,4 @@ doesn't apply since it isn't always-loaded. See `instance-lock-free-reads.md` an
 | Roll out session multi-PR tracking: backup, first deploy with scopes off, enabling order, rollback | `docs/how-to/roll-out-session-multi-pr.md` |
 | Dispatch sessions over MCP from an agent on the same machine and return a UI link (`STAPLER_SQUAD_PUBLIC_URL`, `ui_url`) | `docs/how-to/dispatch-sessions-over-mcp-and-return-ui-links.md` |
 | Sign in to the UI through a trusted proxy with a one-time link (token mode, `require_local_auth`), sign-out scope, phone sign-in, `/auth/status` fields, real-proxy owner checklist | `docs/how-to/sign-in-through-a-trusted-proxy.md` |
+| Roll out or roll back the dense review-queue layout (`review_queue_dense_layout`, viewport frame, what is and is not built) | `docs/how-to/roll-out-review-queue-dense-layout.md` |

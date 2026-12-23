@@ -14,6 +14,12 @@ export const REQUEST_COALESCING_PRELOAD = true;
 /** Matches `Default` of its Spec in server/services/feature_flag_specs.go; Story 4.1.6 flips both together. */
 export const WINDOW_KEEP_ALIVE_DEFAULT = false;
 
+/** Review queue flags (Story 4.1); each default matches its Spec in server/services/flagsvc/feature_flag_specs.go. */
+export const REVIEW_QUEUE_DENSE_LAYOUT_FLAG = "review_queue_dense_layout";
+export const REVIEW_QUEUE_PREFETCH_FLAG = "review_queue_prefetch";
+/** Deprecated no-op: the server flag stays registered, but no client code reads it (ADR-042). */
+export const REVIEW_QUEUE_SNAPSHOT_FIRST_FLAG = "review_queue_snapshot_first";
+
 const PERSIST_PREFIX = "ssq:flag:";
 const PERSISTED_WS_FLAGS = ["unary_over_ws", "unary_over_ws_remote", "terminal_ws_pool"] as const;
 const KEEP_ALIVE_FLAG = "window_keep_alive";

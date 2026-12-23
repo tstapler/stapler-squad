@@ -1052,6 +1052,9 @@ func (h *StreamHub) applyNegotiatedSize(ctx context.Context, size TerminalSize) 
 	// streamShellViaControlMode use, consolidated so every tmux-resizing
 	// call site gets the fix instead of hand-rolling it separately.
 	resizeErr := resize.WithForcedRedraw(func(cols, rows int) error {
+		if err := callerCtx.Err(); err != nil {
+			return err // the caller is gone: do not start another pane resize on its behalf
+		}
 		return h.controller.SetWindowSizeContext(ctx, cols, rows)
 	}, size.cols, size.rows)
 	if h.paneResized != nil {

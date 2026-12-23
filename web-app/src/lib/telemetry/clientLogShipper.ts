@@ -47,7 +47,21 @@ export interface ShipperDeps {
 
 const HIDDEN_AT_KEY = "ssq:pagehide-at";
 
-/** "[lifecycle] page-load type=reload prevPageHiddenMsAgo=812" — one line per load. */
+/** Device geometry in CSS px, so a layout bug on a real phone can be reproduced at its exact size. */
+export function describeDevice(): string {
+  const vv = window.visualViewport;
+  const de = document.documentElement;
+  return [
+    `screen=${screen.width}x${screen.height}`,
+    `inner=${window.innerWidth}x${window.innerHeight}`,
+    `vv=${vv ? `${Math.round(vv.width)}x${Math.round(vv.height)}@${vv.scale}` : "none"}`,
+    `scroll=${de.scrollWidth}x${de.scrollHeight}`,
+    `dpr=${window.devicePixelRatio}`,
+    `touch=${navigator.maxTouchPoints ?? 0}`,
+  ].join(" ");
+}
+
+/** "[lifecycle] page-load type=reload prevPageHiddenMsAgo=812 screen=412x915 ..." — one line per load. */
 export function describePageLoad(nowMs: number): string {
   const nav = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
   let hiddenAgo = "unknown";
@@ -57,7 +71,7 @@ export function describePageLoad(nowMs: number): string {
   } catch {
     /* storage unavailable */
   }
-  return `[lifecycle] page-load type=${nav?.type ?? "unknown"} prevPageHiddenMsAgo=${hiddenAgo}`;
+  return `[lifecycle] page-load type=${nav?.type ?? "unknown"} prevPageHiddenMsAgo=${hiddenAgo} ${describeDevice()}`;
 }
 
 /** Installs the hooks and returns an uninstall function. Idempotent per call site only. */

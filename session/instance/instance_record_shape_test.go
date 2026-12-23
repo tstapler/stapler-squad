@@ -18,7 +18,7 @@ func lockShaped(t reflect.Type, seen map[reflect.Type]bool) (string, bool) {
 	}
 	seen[t] = true
 	switch t.Kind() {
-	case reflect.Ptr, reflect.Slice, reflect.Array, reflect.Chan:
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Chan:
 		return lockShaped(t.Elem(), seen)
 	case reflect.Map:
 		if why, ok := lockShaped(t.Key(), seen); ok {
@@ -58,7 +58,7 @@ func exportedMembers(t reflect.Type) map[string]reflect.Type {
 	}
 	var walk func(reflect.Type, string)
 	walk = func(st reflect.Type, prefix string) {
-		for st.Kind() == reflect.Ptr {
+		for st.Kind() == reflect.Pointer {
 			st = st.Elem()
 		}
 		if st.Kind() != reflect.Struct {

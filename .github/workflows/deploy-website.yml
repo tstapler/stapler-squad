@@ -695,7 +695,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-      actions: read # docs-coverage-trend artifacts from build.yml runs
+      actions: read # docs-coverage-trend artifacts from lint.yml runs
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -759,7 +759,7 @@ jobs:
             fi
           done
 
-      # Bypass monitoring (Task 4.1.4b): build.yml uploads docs-coverage-trend.json on each main push.
+      # Bypass monitoring (Task 4.1.4b): lint.yml uploads docs-coverage-trend.json on each main push.
       # Comment on the flag tracking issue when `exempt` grew in 3 of the last 4 weeks or its ratio
       # passed 80% of the ceiling. Needs the full tree: docscoverage imports session/git.
       - name: Set up Go for the docs-coverage trend check

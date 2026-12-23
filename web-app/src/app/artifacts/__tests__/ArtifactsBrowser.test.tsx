@@ -101,9 +101,28 @@ describe("ArtifactsBrowser", () => {
     expect(button).toHaveTextContent("Filters (1)");
     fireEvent.click(button);
     expect(screen.getByRole("dialog", { name: "Filters" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("artifacts-filter-done")).toHaveFocus());
     fireEvent.click(screen.getByTestId("artifacts-filter-done"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(button).toHaveFocus();
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it("closes the filter sheet with Escape or a backdrop press and refocuses the Filters button", async () => {
+    compact = true;
+    renderPage("/artifacts?type=pr");
+    await screen.findByTestId("artifacts-cards");
+    const button = screen.getByTestId("artifacts-filters-button");
+
+    fireEvent.click(button);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(button).toHaveFocus());
+
+    fireEvent.click(button);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(screen.getByTestId("artifacts-filter-overlay"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(button).toHaveFocus());
   });
 
   it("shows the unscanned notice", async () => {

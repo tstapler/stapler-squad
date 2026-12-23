@@ -24,7 +24,18 @@ describe("plan-pr-e2e", () => {
   });
 
   test("PP2: the other Axe paths bring it too; a Go-only change does not", () => {
-    for (const f of ["web-app/build/build.ts", "web-app/bun.lock", "server/web/embed.go", "server/middleware/static.go", "Makefile"]) {
+    for (const f of [
+      "web-app/build/build.ts",
+      "web-app/bun.lock",
+      "web-app/package.json",
+      "web-app/patches/x.patch",
+      "web-app/index.html",
+      "web-app/bunfig.toml",
+      "server/web/embed.go",
+      "server/middleware/static.go",
+      "server/middleware/auth.go",
+      "Makefile",
+    ]) {
       expect({ f, axe: run([f]).specs.includes(AXE_SPEC) }).toEqual({ f, axe: true });
     }
     expect(run(["go.mod"]).specs).not.toContain(AXE_SPEC);

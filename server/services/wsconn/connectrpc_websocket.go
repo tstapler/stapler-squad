@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/streammetrics"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/server/services/streamhubrollout"
+	"github.com/tstapler/stapler-squad/server/services/wsconn/prewarm"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -336,7 +337,7 @@ func waitForEvent(bus *events.EventBus, timeout time.Duration, match func(*event
 func waitForInstanceStartedEvent(bus *events.EventBus, instance *instance.Instance, timeout time.Duration) bool {
 	if waitForEvent(bus, timeout, func(ev *events.Event) bool {
 		return ev.Type == events.EventSessionUpdated && ev.Session != nil &&
-			ev.Session.UUID == instance.UUID && ev.Session.Started()
+			ev.Session.Snapshot().UUID == instance.UUID && ev.Session.Started()
 	}) {
 		return true
 	}
@@ -421,6 +422,9 @@ type ConnectRPCWebSocketHandler struct {
 	// flags is the registry injected into the session service; nil falls back to the
 	// process registry when a flag is read (never at construction).
 	flags *featureflags.Registry
+
+	// prewarms coordinates terminal prewarms with real attaches; its zero value is ready.
+	prewarms prewarm.Coordinator
 }
 
 // writerFor returns the pane-write capability for a stream attached to
@@ -1027,14 +1031,7 @@ func (h *ConnectRPCWebSocketHandler) serveTimedTerminalStream(conn streamConn, m
 	err := h.streamTerminal(stream)
 	streamDone()
 	if err != nil {
-		recordTerminalClose(closeCauseError)
-		if errors.Is(err, errSessionGone) {
-			log.Debug("StreamTerminal ended: session gone", "err", err) // already logged, throttled, at the capture site
-		} else if errors.Is(err, errMuxSocketClosed) {
-			log.Debug("StreamTerminal ended: mux socket closed", "err", err) // the socket logs once: "terminal mux socket closed"
-		} else {
-			log.Error("StreamTerminal error", "err", err)
-		}
+		recordStreamTerminalError(err)
 		sendEndStreamError(stream, err)
 		return
 	}
@@ -1044,6 +1041,23 @@ func (h *ConnectRPCWebSocketHandler) serveTimedTerminalStream(conn streamConn, m
 		recordTerminalClose(closeCauseClean)
 	}
 	sendEndStreamSuccess(stream)
+}
+
+// recordStreamTerminalError records and logs a failed StreamTerminal call at the level its cause deserves.
+func recordStreamTerminalError(err error) {
+	switch {
+	case errors.Is(err, errPrewarmSkipped):
+		recordTerminalClose(closeCauseClean) // a refused prewarm is an answer, not a failure
+		log.Debug("StreamTerminal prewarm skipped")
+		return
+	case errors.Is(err, errSessionGone):
+		log.Debug("StreamTerminal ended: session gone", "err", err) // already logged, throttled, at the capture site
+	case errors.Is(err, errMuxSocketClosed):
+		log.Debug("StreamTerminal ended: mux socket closed", "err", err) // the socket logs once: "terminal mux socket closed"
+	default:
+		log.Error("StreamTerminal error", "err", err)
+	}
+	recordTerminalClose(closeCauseError)
 }
 
 // negotiateConnectStream performs the ConnectRPC-over-WebSocket handshake:
@@ -1193,6 +1207,9 @@ func (h *ConnectRPCWebSocketHandler) streamTerminal(stream *connectWebSocketStre
 	log.Info("StreamTerminal called", "session", sessionID, "shell", shellID)
 
 	if fid := hostclaim.ParseFederatedSessionID(sessionID); !fid.IsLocal() {
+		if terminalData.GetCurrentPaneRequest().GetPrewarm() {
+			return errPrewarmSkipped // a prewarm is never forwarded to a peer host
+		}
 		return h.streamFederatedTerminal(stream, fid, sessionID)
 	}
 
@@ -1203,6 +1220,16 @@ func (h *ConnectRPCWebSocketHandler) streamTerminal(stream *connectWebSocketStre
 		return fmt.Errorf("session not found: %s", sessionID)
 	}
 	log.Debug("[streamTerminal] resolved session", "session", sessionID, "external", isExternal)
+
+	// Before AcquireTerminalView and the hibernation resume below: a prewarm must not change
+	// any session state, so shell and external streams refuse it instead of attaching.
+	if req := terminalData.GetCurrentPaneRequest(); req.GetPrewarm() {
+		if shellID != "" || isExternal {
+			return errPrewarmSkipped
+		}
+		stream.creation.End(false) // creation timing covers real attaches only
+		return h.servePrewarm(stream, instance, req)
+	}
 
 	releaseView, err := instance.AcquireTerminalView()
 	if err != nil {
@@ -1253,6 +1280,17 @@ func controlModeStreamingFor(controlModeEnv string, managed bool, backend domain
 	return backend == domain.BackendTymux || controlModeEnv == "" || controlModeEnv == "true"
 }
 
+// hubOwned resolves (once per session, sticky) whether inst's streams run on the stream hub.
+func hubOwned(inst *instance.Instance) bool {
+	return streamhub.AcquireOwnershipLock(streamhubrollout.TmuxSessionNameForStreamPath(inst)).Resolve(useStreamHub()) == streamhub.PathHubOwned
+}
+
+// hubPathFor reports whether a main-terminal attach for inst would be served by the stream hub.
+func hubPathFor(inst *instance.Instance) bool {
+	snap := inst.Snapshot()
+	return controlModeStreamingFor(os.Getenv("STAPLER_SQUAD_USE_CONTROL_MODE"), snap.IsManaged, snap.Backend) && hubOwned(inst)
+}
+
 // routeMainTerminalStream picks the streaming path for a main-session (non-shell)
 // terminal: hub-owned or control-mode for a managed session with control mode
 // enabled (STAPLER_SQUAD_USE_CONTROL_MODE, default on), else capture-pane
@@ -1267,7 +1305,7 @@ func (h *ConnectRPCWebSocketHandler) routeMainTerminalStream(stream *connectWebS
 		// sticky for that session's lifetime (Epic 3.1) — see ADR-003 for why a
 		// per-connection re-read would let a flag flip mid-rollout split one
 		// session across two owners.
-		if streamhub.AcquireOwnershipLock(streamhubrollout.TmuxSessionNameForStreamPath(instance)).Resolve(useStreamHub()) == streamhub.PathHubOwned {
+		if hubOwned(instance) {
 			log.Info("[WebSocket] routing managed session to hub-owned streaming", "session", sessionID)
 			return h.streamViaHub(stream, instance)
 		}
@@ -2474,6 +2512,7 @@ func (h *ConnectRPCWebSocketHandler) streamViaHub(stream *connectWebSocketStream
 	tmuxSessionName := streamhubrollout.StreamHubSessionKey(snap.TmuxNameTitle(), snap.TmuxPrefix)
 
 	log.Info("[streamViaHub] starting", "session", sessionID, "tmux", tmuxSessionName, "backend", snap.Backend)
+	h.prewarms.NoteAttach(tmuxSessionName) // a prewarm must never hold up this attach
 
 	instance.MarkViewed()
 	stream.latency.setBackend(snap.Backend)
@@ -4269,7 +4308,7 @@ func sendEndStreamSuccess(stream *connectWebSocketStream) {
 // sendEndStreamError as a pure function so this selection is unit-testable
 // without a real WebSocket stream.
 func endStreamErrorCode(err error) string {
-	if errors.Is(err, tmux.ErrWorkDirMissing) {
+	if errors.Is(err, tmux.ErrWorkDirMissing) || errors.Is(err, errPrewarmSkipped) {
 		return connect.CodeFailedPrecondition.String()
 	}
 	if errors.Is(err, errSessionGone) {

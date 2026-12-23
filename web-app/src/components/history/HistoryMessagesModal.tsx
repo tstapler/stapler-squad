@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useEffect, useMemo } from "react";
-import { ClaudeMessage } from "@/gen/session/v1/session_pb";
+import { useMemo } from "react";
+import type { ClaudeMessage } from "@/gen/session/v1/session_pb";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { formatDate } from "@/lib/utils/timestamp";
 import * as styles from "./HistoryMessagesModal.css";
 
@@ -20,8 +21,6 @@ export function HistoryMessagesModal({
   onSearchChange,
   onClose,
 }: HistoryMessagesModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
-
   // Filter messages in modal
   const filteredMessages = useMemo(() => {
     if (!messageSearchQuery) return messages;
@@ -31,58 +30,16 @@ export function HistoryMessagesModal({
     );
   }, [messages, messageSearchQuery]);
 
-  // Focus trap for modal
-  useEffect(() => {
-    if (open && modalRef.current) {
-      const focusableElements = modalRef.current.querySelectorAll(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      );
-      const firstElement = focusableElements[0] as HTMLElement;
-      const lastElement = focusableElements[focusableElements.length - 1] as HTMLElement;
-
-      const handleTabKey = (e: KeyboardEvent) => {
-        if (e.key !== "Tab") return;
-
-        if (e.shiftKey) {
-          if (document.activeElement === firstElement) {
-            e.preventDefault();
-            lastElement?.focus();
-          }
-        } else {
-          if (document.activeElement === lastElement) {
-            e.preventDefault();
-            firstElement?.focus();
-          }
-        }
-      };
-
-      firstElement?.focus();
-      window.addEventListener("keydown", handleTabKey);
-      return () => window.removeEventListener("keydown", handleTabKey);
-    }
-  }, [open]);
-
   if (!open) return null;
 
   return (
-    <div
-      className={styles.modalOverlay}
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="messages-modal-title"
-    >
-      <div
-        ref={modalRef}
-        className={styles.modal}
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalFrame onClose={onClose} size="xl" testIds={{ panel: "history-messages-modal", overlay: "history-messages-overlay" }}>
         {/* Modal Header */}
         <div className={styles.modalHeader}>
-          <h2 id="messages-modal-title" className={styles.modalTitle}>
+          <ModalHeading className={styles.modalTitle}>
             Conversation Messages ({filteredMessages.length}
             {messageSearchQuery && ` of ${messages.length}`})
-          </h2>
+          </ModalHeading>
           <div className={styles.messageSearchContainer}>
             <input
               type="text"
@@ -95,18 +52,19 @@ export function HistoryMessagesModal({
               <button
                 onClick={() => onSearchChange("")}
                 className="btn btn-ghost btn-sm"
-              >
+              >{/* analytics-exempt */}
                 Clear
               </button>
             )}
           </div>
+          {// analytics-exempt
           <button
             onClick={onClose}
             className={styles.modalCloseButton}
             aria-label="Close messages dialog"
           >
             ✕
-          </button>
+          </button>}
         </div>
 
         {/* Messages List */}
@@ -118,7 +76,7 @@ export function HistoryMessagesModal({
               <button
                 onClick={() => onSearchChange("")}
                 className={styles.linkButton}
-              >
+              >{/* analytics-exempt */}
                 Clear search
               </button>
             </div>
@@ -161,7 +119,6 @@ export function HistoryMessagesModal({
             ))
           )}
         </div>
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

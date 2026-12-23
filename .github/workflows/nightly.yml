@@ -1,10 +1,10 @@
 name: Nightly
 
-# Advisory, continue-on-error checks moved off pull_request (they were ~always red or
-# coverage-only): Firefox/WebKit e2e, and the -tags integration
-# coverage run. A separate workflow, not a build.yml schedule: a schedule on build.yml would
-# rerun every job in it (same reasoning as css-differential.yml). Chromium e2e stays
-# in build.yml. Their Playwright blob artifacts are no longer merged into build.yml's reports.
+# Checks that are too slow or too noisy for a PR, all on the Bazel-built binary and the Bazel graph (S10 retired the
+# make/go builds): the full Chromium e2e suite with Firefox/WebKit (e2e-full.yml, comparator and confirm-rerun) and the
+# advisory `-tags integration` Go run. A separate workflow, not a schedule on e2e-full.yml: a schedule there would
+# rerun every job in it (same reasoning as css-differential.yml). PRs run only the `e2e` job in bazel-e2e.yml
+# (ci-cutover-plan.md, S9). Cancelling it needs a manual `gh run cancel`: no push can evict it.
 on:
   schedule:
     - cron: '43 6 * * *'
@@ -18,147 +18,62 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  prepare:
-    name: Generate & Build Web UI
-    uses: ./.github/workflows/_prepare.yml
+  # The whole suite, every shard, comparator, confirm-rerun, plus the informational secondary browsers. Its own
+  # concurrency group so a push-to-main run of e2e-full.yml cannot evict it.
+  e2e-full-chromium:
+    name: e2e full (e2e-full.yml)
+    uses: ./.github/workflows/e2e-full.yml
+    with:
+      secondary-browsers: true
+    permissions:
+      contents: read
+    concurrency:
+      group: e2e-full-nightly
+      cancel-in-progress: false
 
-  # Firefox/WebKit coverage, informational only. webkit-mobile (not mobile-webkit, a separate
-  # Files-viewer-mobile project gated by PW_WEBKIT=1) carries 6 next-e2e-baseline.json
-  # baseline-"pass" entries; mobile-webkit's coverage is preserved via PW_WEBKIT=1.
-  e2e-secondary-browsers:
-    name: e2e secondary browsers
-    runs-on: ubuntu-24.04  # Playwright has no browser build for ubuntu-26.04 (ubuntu-latest); remove when playwright-core adds ubuntu26.04 (check its hostPlatform table / release notes)
-    needs: prepare
-    continue-on-error: true
-    timeout-minutes: 50
+  # Advisory `-tags integration` run over every Go test; never gates anything (see the step's continue-on-error).
+  # Not raced and without a coverage profile: bazel.yml's coverage shards race on main and gate the server/mcp and
+  # server/services integration suites.
+  integration:
+    name: Integration tests (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          filter: blob:none  # history without ~16GB of old blobs
 
-      - name: Set up Go
-        uses: ./.github/actions/setup-go-cached
+      - name: Set up Bazel
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
-          go-version-file: 'go.mod'
+          bazelisk-cache: true
+          disk-cache: false  # bazel.yml no longer saves a disk cache; the remote cache proxy below serves it
+          repository-cache: true
+          cache-save: false  # restore only: the cache is written by bazel.yml
 
-      - name: Set up Bun
-        uses: ./.github/actions/setup-bun
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '20'
-
-      - name: Cache buf binary
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.tool_cache }}/buf
-          key: buf-1.41.0-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Set up buf
-        uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
-        with:
-          version: '1.41.0'
-          setup_only: 'true'
-
-      - name: Download generated files (proto/ent)
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.prepare.outputs.artifact-name }}
-
-      # Exact key, no restore-keys: see build.yml's web-checks job for why.
-      - name: Cache shared node_modules
-        uses: ./.github/actions/cache-main-writes
-        with:
-          path: ~/.stapler-squad/shared-node-modules
-          key: web-node-modules-${{ runner.os }}-${{ hashFiles('web-app/bun.lock', 'web-app/patches/**') }}
-
-      - name: Build binary
-        run: make stapler-squad || { echo "retrying once (host load)"; rm -rf web-app/out server/web/dist; make stapler-squad; }
-
-      - name: Cache Playwright browsers
-        uses: ./.github/actions/cache-main-writes
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-secondary-${{ runner.os }}-${{ hashFiles('tests/e2e/bun.lock') }}
-
-      - name: Install Playwright + test dependencies
+      - name: Isolated HOME with a git identity
         run: |
-          cd tests/e2e
-          bun install --frozen-lockfile
-          npx playwright install firefox webkit --with-deps
+          mkdir -p "$RUNNER_TEMP/home"
+          printf '[user]\n\tname = Bazel Test\n\temail = test@example.invalid\n' > "$RUNNER_TEMP/home/.gitconfig"
 
-      - name: Run e2e secondary browsers
-        env:
-          TEST_SERVER_BINARY: ${{ github.workspace }}/stapler-squad
-          # Enables the mobile-webkit project (playwright.config.ts) so its Files-viewer-mobile
-          # coverage runs here too, alongside webkit-mobile's baseline-tracked specs.
-          PW_WEBKIT: '1'
-        run: |
-          cd tests/e2e
-          timeout 40m npx playwright test --reporter=list,blob --project=desktop-firefox --project=desktop-webkit --project=webkit-mobile --project=mobile-webkit
-
-      - name: Upload blob report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-bun-blob-secondary
-          path: tests/e2e/blob-report
-          if-no-files-found: error
-          retention-days: 1
-
-  # Advisory `-tags integration` coverage run; never gates anything (see the step's continue-on-error).
-  integration-coverage:
-    name: Integration coverage (advisory)
-    runs-on: ubuntu-latest
-    needs: prepare
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-
-      - name: Set up Go
-        uses: ./.github/actions/setup-go-cached
-        with:
-          go-version-file: 'go.mod'
-
-      - name: Download generated files
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.prepare.outputs.artifact-name }}
-
-      - name: Build pinned tmux 3.8
-        uses: ./.github/actions/build-tmux
-        with:
-          install-socat: 'true'
-
-      - name: Fetch pinned tymuxd binary
-        uses: ./.github/actions/fetch-tymuxd
-
-      - name: Set up the tymux fidelity oracle (xterm.js via Bun)
-        uses: ./.github/actions/setup-fidelity-oracle
-
-      - name: Integration coverage (advisory)
-        # Same tmux-under-CPU-contention rationale as the "test" job's "Run tests
-        # with coverage" step -- this step's `-tags integration` run spawns real
-        # tmux servers under the same contention.
-        env:
-          STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS: "30"
-          # the daemon-backed fidelity corpus (session/tymux) needs the oracle; fail if it's missing
-          FIDELITY_REQUIRE_ORACLE: "1"
-        run: |
-          # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
-          TMUX_BIN="$(pwd)/bin/tmux" TYMUXD_BIN="$(pwd)/session/tymux/embed/tymuxd" timeout 20m go test -race -tags integration \
-            -coverprofile=integration.out -covermode=atomic ./... \
-            || { rc=$?; [ "$rc" -eq 124 ] || exit "$rc"; echo "::error::CI-BUDGET-EXCEEDED: 'integration-coverage' exceeded its 20m budget"; echo "CI-BUDGET-EXCEEDED: 'integration-coverage' exceeded its 20m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+      # Go tests only: manual targets stay out, and the jest and shell tests have nothing tag-dependent.
+      - name: Integration tests (advisory)
         continue-on-error: true
-
-      - name: Upload integration coverage
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: integration-coverage
-          path: integration.out
-          if-no-files-found: ignore
-          retention-days: 30
+        timeout-minutes: 80
+        shell: bash
+        run: |
+          rc=0
+          # shellcheck disable=SC2016  # the quoted script expands in the inner bash
+          timeout --signal=INT --kill-after=2m 75m bash -eo pipefail -c '
+          bazel query "kind(go_test, //...) except attr(tags, manual, //...)" > integration-targets.txt
+          bazel test --config=ci --config=integration --lockfile_mode=error --remote_upload_local_results=false \
+            --test_env=HOME="$RUNNER_TEMP/home" --sandbox_writable_path="$RUNNER_TEMP/home" \
+            --build_tests_only --keep_going --skip_incompatible_explicit_targets --target_pattern_file=integration-targets.txt
+          ' || rc=$?
+          # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            echo "::error::CI-BUDGET-EXCEEDED: 'integration' exceeded its 75m budget"
+            echo "CI-BUDGET-EXCEEDED: 'integration' exceeded its 75m budget" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"

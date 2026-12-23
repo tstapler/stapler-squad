@@ -6,7 +6,7 @@ no per-suite measurement exists yet. Classification values: `rdeps` (a Bazel tes
 `e2eslice check-slow-suites` fails when a suite over 300 s p50 has no classification.
 
 `go run ./tools/bzl/e2e/slowsuites` (or `bazel run //tools/bzl/e2e/slowsuites`) fails when a suite stops running in its
-own CI job. The "Own CI job" column is `workflow.yml#job`, optionally `~text` for a command that must still appear in
+own CI job (only the suites still outside Bazel have a row of their own after S10). The "Own CI job" column is `workflow.yml#job`, optionally `~text` for a command that must still appear in
 a non-comment workflow line, or `-` for a suite with no workflow of its own (not checked). The checker fails when:
 
 - the workflow file or the named job is missing, or the `~text` marker is gone;
@@ -17,13 +17,13 @@ Jest has no workflow of its own: the suites `//web-app:jest` ignores run as the 
 
 | Suite | p50 s | Classification | Status | Own CI job |
 |---|---|---|---|---|
-| build.yml Go unit and integration tests | 2230 | rdeps | Bazel-native tests from Epics 3-4; selection by `affected-targets.sh` (Story 7.3, not merged) | `build.yml#test-shard~gotestsum` |
-| build.yml e2e (Bun build) shards | 2230 | manifest | Manifest not yet captured; the advisory `e2e` job in `bazel-e2e.yml` uses path-rule selection plus a rotating fifth instead | `build.yml#e2e-bun-shard` |
+| Go unit and integration tests (`bazel.yml`) | 2230 | rdeps | Bazel-native tests; PRs select the affected targets with `tools/ci/affected-targets` | - |
+| Full e2e suite shards (`e2e-full.yml`) | 2230 | manifest | Manifest not yet captured; the `e2e` job in `bazel-e2e.yml` (blocking since S9) uses path-rule selection plus a rotating fifth instead, and `e2e-full.yml` runs every shard on push to main and nightly | - |
 | lint.yml npx jest step | - | rdeps | Bazel Jest targets from Epics 3-4; the step runs only the suites `//web-app:jest` ignores | `lint.yml#lint~npx jest` |
 | lint.yml | 1033 | full: golangci-lint and custom analyzers stay outside Bazel (ADR-005) | unchanged | `lint.yml#lint` |
-| mcp-integration.yml | 590 | rdeps | NOT wired: needs `affected-targets.sh` (Story 7.3); the workflow's `paths:` filter stays the pre-gate | `mcp-integration.yml#mcp-integration` |
+| MCP and services integration suites (`bazel.yml` coverage shards) | 590 | rdeps | Bazel `--config=integration` targets under `//server/mcp` and `//server/services`, selected by the `mcp` and `services` gates | - |
 | ux-analysis.yml axe sweeps | - | manifest | Playwright specs (`a11y-*.spec.ts`); NOT wired, same dependency | `ux-analysis.yml#ux-analysis` |
 | ux-analysis.yml Lighthouse | - | full: performance score needs a full page set, not a slice | unchanged | `ux-analysis.yml#ux-analysis` |
 | benchmark.yml | - | full: benchmarks measure the whole binary | unchanged | `benchmark.yml#go-tier1` |
-| nightly.yml secondary browsers and visual regression | - | full: run only nightly by design (ADR-009 amendment) | unchanged | `nightly.yml#e2e-secondary-browsers` |
+| Secondary browsers (`e2e-full.yml`, called by `nightly.yml`) | - | full: run only nightly by design (ADR-009 amendment) | unchanged | - |
 | RealClaude harness | - | full: external service, no declared inputs | unchanged | - |

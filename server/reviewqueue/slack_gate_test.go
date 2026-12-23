@@ -85,7 +85,6 @@ func TestQueueItemSends_ShouldFollowGate_ForHiddenSession(t *testing.T) {
 		want   int
 	}{
 		{queue.ReasonTaskComplete, 0},
-		{queue.ReasonIdle, 0},
 		{queue.ReasonTestsFailing, 1},
 		{queue.ReasonErrorState, 1},
 	}

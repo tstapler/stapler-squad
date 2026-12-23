@@ -1,4 +1,5 @@
-import { overlay, panel, title, table, row, keyCell, descCell, kbd, closeButton } from "./ShortcutHelpOverlay.css";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
+import { panel, title, table, row, keyCell, descCell, kbd, closeButton } from "./ShortcutHelpOverlay.css";
 
 const SHORTCUTS = [
   { key: "/", desc: "Focus search" },
@@ -18,18 +19,9 @@ export function ShortcutHelpOverlay({ isOpen, onClose }: ShortcutHelpOverlayProp
   if (!isOpen) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Keyboard shortcuts"
-      className={overlay}
-      onClick={(e) => {
-        // Close when clicking the backdrop
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <ModalFrame onClose={onClose} testIds={{ panel: "shortcut-help-dialog", overlay: "shortcut-help-overlay" }}>
       <div className={panel}>
-        <h2 className={title}>Keyboard Shortcuts</h2>
+        <ModalHeading className={title}>Keyboard Shortcuts</ModalHeading>
         <table className={table}>
           <tbody>
             {SHORTCUTS.map((s) => (
@@ -42,10 +34,11 @@ export function ShortcutHelpOverlay({ isOpen, onClose }: ShortcutHelpOverlayProp
             ))}
           </tbody>
         </table>
+        {// analytics-exempt
         <button onClick={onClose} aria-label="Close shortcuts help" className={closeButton}>
           ×
-        </button>
+        </button>}
       </div>
-    </div>
+    </ModalFrame>
   );
 }

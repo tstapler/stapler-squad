@@ -73,43 +73,31 @@ test("no workflow uses pull_request_target, and every setup-bun is pinned by SHA
   }
 });
 
-test("web-checks in build.yml still runs the storybook build and the dependency screen", () => {
-  const build = read(".github/workflows/build.yml");
-  assert.match(build, /^ {2}web-checks:/m);
-  for (const step of ["bun run build-storybook", "bun run check:dependency-screen", "TestBuiltAssets"]) assert.ok(build.includes(step), step);
+test("the lint gates job still runs the storybook build, the dependency screen and the built-assets walk", () => {
+  const lint = read(".github/workflows/lint.yml");
+  for (const step of ["bun run build-storybook", "bun run check:dependency-screen", "TestBuiltAssets"]) assert.ok(lint.includes(step), step);
 });
 
-test("main-only jobs live in main-ci.yml, not build.yml, so PR runs list no skipped checks for them", () => {
-  const build = read(".github/workflows/build.yml");
-  const main = read(".github/workflows/main-ci.yml");
-  for (const job of ["test-tmux", "test-rest"]) {
-    assert.doesNotMatch(build, new RegExp(`^ {2}${job}:`, "m"), `${job} should not be in build.yml`);
-    assert.match(main, new RegExp(`^ {2}${job}:`, "m"), `${job} missing from main-ci.yml`);
+test("build.yml, main-ci.yml and their legacy siblings are gone, and no workflow calls them", () => {
+  for (const f of ["build.yml", "main-ci.yml", "mcp-integration.yml", "fallback-canary.yml"]) {
+    assert.equal(existsSyncSafe(`.github/workflows/${f}`), false, `${f} was retired by the Bazel cutover`);
   }
-  assert.doesNotMatch(build, /^ {2}benchmark-gate:/m, "benchmark-gate was retired; benchmark.yml covers benchmarks");
-  assert.doesNotMatch(main, /^ {2}benchmark-gate:/m, "benchmark-gate was retired; benchmark.yml covers benchmarks");
-  assert.doesNotMatch(main, /^\s*pull_request\s*:/m);
-  for (const m of main.matchAll(/\n( +)strategy:\n([\s\S]*?)(?=\n\1\S|\n {0,4}\S)/g)) {
-    if (m[2].includes("matrix:")) assert.match(m[2], /fail-fast: false/);
+  for (const f of readdirSync(path.join(root, ".github/workflows")).filter((n) => /\.ya?ml$/.test(n))) {
+    assert.doesNotMatch(read(`.github/workflows/${f}`), /uses:\s*\.\/\.github\/workflows\/(build|main-ci|mcp-integration|fallback-canary)\.yml/, f);
   }
 });
 
-test("build.yml: every matrix sets fail-fast: false", () => {
-  const yml = read(".github/workflows/build.yml");
-  for (const m of yml.matchAll(/\n( +)strategy:\n([\s\S]*?)(?=\n\1\S|\n {0,4}\S)/g)) {
-    if (m[2].includes("matrix:")) assert.match(m[2], /fail-fast: false/);
+test("every matrix in e2e-full.yml and bazel.yml sets fail-fast: false", () => {
+  for (const f of ["e2e-full.yml", "bazel.yml"]) {
+    const yml = read(`.github/workflows/${f}`);
+    for (const m of yml.matchAll(/\n( +)strategy:\n([\s\S]*?)(?=\n\1\S|\n {0,4}\S)/g)) {
+      if (m[2].includes("matrix:")) assert.match(m[2], /fail-fast: false/, f);
+    }
   }
 });
 
-test("build.yml detect-changes regex and push paths treat e2e-only edits as relevant", () => {
-  const yml = read(".github/workflows/build.yml");
-  const regex = yml.match(/grep -qE '([^']+)'; then/)?.[1];
-  assert.ok(regex, "detect-changes grep regex not found");
-  for (const p of ["^tests/e2e/", "^web-app/tests/e2e/"]) assert.ok(regex.includes(p), `detect-changes regex is missing ${p}`);
-  const re = new RegExp(regex);
-  assert.ok(re.test("tests/e2e/playwright.config.ts"));
-  assert.ok(re.test("web-app/tests/e2e/terminal-stress/helpers.ts"));
-  assert.ok(!re.test("tests/e2e-sharding-helper/foo.ts"));
+test("e2e-full.yml push paths treat e2e-only edits as relevant", () => {
+  const yml = read(".github/workflows/e2e-full.yml");
   const pushPaths = yml.split("\n  workflow_dispatch:")[0];
   for (const p of ["tests/e2e/**", "web-app/tests/e2e/**"]) assert.ok(pushPaths.includes(`- '${p}'`), `push paths is missing ${p}`);
 });

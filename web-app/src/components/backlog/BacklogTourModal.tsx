@@ -2,7 +2,7 @@
 "use client";
 
 import { useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
+import { ModalFrame, ModalHeading, ModalBlurb } from "@/components/ui/ModalFrame";
 import * as styles from "@/components/ui/ModalTour.css";
 import * as tourStyles from "./BacklogTourModal.css";
 import { LifecycleDiagram } from "./BacklogEmptyState";
@@ -65,38 +65,29 @@ export function BacklogTourModal({ isOpen, onComplete }: BacklogTourModalProps) 
     onComplete(dontShowAgain);
   };
 
-  const handleOpenChange = (open: boolean) => {
-    if (open) {
-      setStep(1);
-      setDontShowAgain(true);
-    } else {
-      onComplete(dontShowAgain);
-    }
-  };
-
   return (
-    <Dialog.Root open={isOpen} onOpenChange={handleOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className={styles.overlay} />
-        <Dialog.Content
-          className={styles.content}
-          aria-describedby="backlog-tour-step-description"
-          data-testid="backlog-tour-modal"
-        >
-          <Dialog.Title className={styles.headline}>
-            {step === 1 && "How backlog items work"}
-            {step === 2 && "Filling out the form"}
-            {step === 3 && "What happens after you hit Create"}
-            {step === 4 && "Skip planning / Skip review gate"}
-          </Dialog.Title>
+    <ModalFrame
+      open={isOpen}
+      onClose={() => onComplete(dontShowAgain)}
+      described
+      testIds={{ panel: "backlog-tour-modal" }}
+    >
+      <div className={tourStyles.tourBody}>
+        <ModalHeading className={styles.headline}>
+          {step === 1 && "How backlog items work"}
+          {step === 2 && "Filling out the form"}
+          {step === 3 && "What happens after you hit Create"}
+          {step === 4 && "Skip planning / Skip review gate"}
+        </ModalHeading>
 
-          <StepIndicator current={step} total={LAST_STEP} />
+        <StepIndicator current={step} total={LAST_STEP} />
 
-          <button className={styles.skipButton} onClick={handleSkip} aria-label="Skip tour">{/* analytics-exempt */}
-            Skip
-          </button>
+        <button className={styles.skipButton} onClick={handleSkip} aria-label="Skip tour">{/* analytics-exempt */}
+          Skip
+        </button>
 
-          <div id="backlog-tour-step-description">
+        <ModalBlurb asChild>
+          <div>
             {step === 1 && (
               <>
                 <p className={styles.body}>
@@ -150,40 +141,40 @@ export function BacklogTourModal({ isOpen, onComplete }: BacklogTourModalProps) 
               </>
             )}
           </div>
+        </ModalBlurb>
 
-          <div className={styles.footer}>
-            <div>
-              {step > 1 && (
-                <button className={styles.secondaryButton} onClick={handleBack}>{/* analytics-exempt */}
-                  Back
-                </button>
-              )}
-            </div>
-
-            <div className={styles.footerRight}>
-              {step < LAST_STEP ? (
-                <button className={styles.primaryButton} onClick={handleNext}>{/* analytics-exempt */}
-                  Next
-                </button>
-              ) : (
-                <>
-                  <label className={styles.checkboxRow}>
-                    <input
-                      type="checkbox"
-                      checked={dontShowAgain}
-                      onChange={(e) => setDontShowAgain(e.target.checked)}
-                    />
-                    <span className={styles.checkboxLabel}>Don&apos;t show this again</span>
-                  </label>
-                  <button className={styles.primaryButton} onClick={handleDone}>{/* analytics-exempt */}
-                    Got it
-                  </button>
-                </>
-              )}
-            </div>
+        <div className={styles.footer}>
+          <div>
+            {step > 1 && (
+              <button className={styles.secondaryButton} onClick={handleBack}>{/* analytics-exempt */}
+                Back
+              </button>
+            )}
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+
+          <div className={styles.footerRight}>
+            {step < LAST_STEP ? (
+              <button className={styles.primaryButton} onClick={handleNext}>{/* analytics-exempt */}
+                Next
+              </button>
+            ) : (
+              <>
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    checked={dontShowAgain}
+                    onChange={(e) => setDontShowAgain(e.target.checked)}
+                  />
+                  <span className={styles.checkboxLabel}>Don&apos;t show this again</span>
+                </label>
+                <button className={styles.primaryButton} onClick={handleDone}>{/* analytics-exempt */}
+                  Got it
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </ModalFrame>
   );
 }

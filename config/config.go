@@ -396,6 +396,9 @@ type Config struct {
 	// "in_progress" at the same time. 0 = use the default (2). Values above
 	// maxConcurrentBacklogWorkItemsHardCeiling are clamped to the ceiling.
 	MaxConcurrentBacklogWorkItems int `json:"max_concurrent_backlog_work_items,omitempty"`
+	// BacklogCircuitBreaker tunes the triage/dequeue failure breaker; zero values keep
+	// the defaults documented on BacklogCircuitBreakerConfig.
+	BacklogCircuitBreaker BacklogCircuitBreakerConfig `json:"backlog_circuit_breaker,omitempty"`
 	// AutoSpawnReadyItems controls whether "ready" backlog items (post-triage, plan
 	// approved or SkipPlanning) automatically claim a free WIP slot and spawn a work
 	// session — in priority order (P1 first) — the moment one is free, without a
@@ -517,6 +520,10 @@ type Config struct {
 	// github.com) with their own OAuth App client IDs, enabling device-flow login,
 	// PR polling, and link detection against those hosts. Empty means github.com only.
 	GitHubEnterpriseHosts []GitHubEnterpriseHost `json:"github_enterprise_hosts,omitempty"`
+	// GitHubHostAliases maps an alternate hostname of a GitHub Enterprise instance to
+	// its canonical one, e.g. {"github.example.com": "git.example.com"}, so pasted
+	// links on either name resolve to the account stored under the canonical host.
+	GitHubHostAliases map[string]string `json:"github_host_aliases,omitempty"`
 
 	// StreamHubSessionOverrides forces the terminal-multi-connection-streaming
 	// project's PathHubOwned resolution for specific named tmux sessions,

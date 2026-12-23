@@ -1,7 +1,8 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useDialogFocusTrap } from "@/lib/hooks/useDialogFocusTrap";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
+import { useMediaQuery } from "@/lib/hooks/useMediaQuery";
 import type { PrActionResult, PrFailureKind } from "@/lib/pr/actionResult";
 import * as s from "./PullRequestDialogs.css";
 
@@ -32,20 +33,29 @@ interface FrameProps {
   busy?: boolean;
 }
 
-/** Focus-trapped modal that is a bottom sheet at phone width. Esc and backdrop cancel unless busy. */
+const PHONE = "(max-width: 480px)";
+
+/** ModalFrame that is a bottom sheet at phone width. Esc and backdrop cancel unless busy. */
 function DialogFrame({ title, onClose, children, testId, onSubmit, initialFocus, busy }: FrameProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const titleId = useId();
-  useDialogFocusTrap({ dialogRef: ref, initialFocusRef: initialFocus, onEscape: () => { if (!busy) onClose(); } });
+  const phone = useMediaQuery(PHONE);
   return (
-    <div className={s.backdrop} onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className={s.sheet} data-testid={testId}>
-        <h4 id={titleId} className={s.title}>{title}</h4>
+    <ModalFrame
+      onClose={onClose}
+      variant={phone ? "sheet" : "dialog"}
+      size="sm"
+      dismissible={!busy}
+      focus={{ initial: initialFocus }}
+      testIds={{ panel: testId }}
+    >
+      <div className={s.sheet}>
+        <ModalHeading asChild>
+          <h4 className={s.title}>{title}</h4>
+        </ModalHeading>
         <form onSubmit={onSubmit ?? ((e) => e.preventDefault())} className={s.form}>
           {children}
         </form>
       </div>
-    </div>
+    </ModalFrame>
   );
 }
 

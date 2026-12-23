@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -114,7 +115,14 @@ func (h *peerHelpHandlers) requestHelp(ctx context.Context, caller string, req m
 		return h.createErrorResult(err), nil
 	}
 	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID, domain.PeerHelpTTL); err != nil {
-		h.abort(ctx, row.ID)
+		if h.abortUnlessArmed(ctx, deps, caller, row.ID) {
+			// A repeat ask: the request stands. Re-prompt, since the first prompt may not have been delivered.
+			out := RequestHelpResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, Peer: peer, State: peerStateWaiting}
+			if peer != peerHuman {
+				out.Delivery, out.DeliveryReason = h.promptPeer(ctx, deps, caller, peer, row.ID, question)
+			}
+			return mcpkit.OkResult(out), nil
+		}
 		return scheduleErrorResult(err), nil
 	}
 	h.gate.Metrics.Inc(wakes.MetricPeerHelp, peerStateWaiting)
@@ -202,6 +210,27 @@ func (h *peerHelpHandlers) scheduleAnswerWake(ctx context.Context, deps *WakeToo
 		ExpiresAt: &expires, Generation: gen,
 	})
 	return err
+}
+
+// abortUnlessArmed handles a failed wake arm: a repeat ask resolves to the open
+// row, so it is withdrawn only when the asker verifiably has no live wake for it.
+// It reports whether a live wake was found.
+func (h *peerHelpHandlers) abortUnlessArmed(ctx context.Context, deps *WakeToolDeps, asker, requestID string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	rows, err := deps.Backend.ListByOwner(ctx, asker)
+	if err != nil {
+		log.Warn("kept request: could not check for an armed wake", "request_id", requestID, "error", err)
+		return false
+	}
+	want := domain.GuidanceAnsweredSpec{GuidanceRequestID: requestID}
+	armed := slices.ContainsFunc(rows, func(w *domain.WakeTriggerData) bool {
+		return w.Spec == want && !w.Status.IsTerminal()
+	})
+	if !armed {
+		h.abort(ctx, requestID)
+	}
+	return armed
 }
 
 // abort withdraws a request whose answer wake could not be armed, so the

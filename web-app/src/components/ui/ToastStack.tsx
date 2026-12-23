@@ -1,6 +1,7 @@
 // +feature: notification-toast-stack
 "use client";
 
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { NotificationToast } from "@/components/ui/NotificationToast";
 import {
@@ -21,7 +22,8 @@ import { useAnnounce } from "@/lib/hooks/useAnnounce";
 import { useAuditLog } from "@/lib/hooks/useAuditLog";
 import type { ToastTimerRegistry } from "@/lib/hooks/useToastTimers";
 import { MOVE_UNDO_TIMER_ID } from "@/lib/contexts/toastTray";
-import { getStackTopOffset, subscribeStackTopOffset } from "@/lib/utils/toastDock";
+import { getQueueTrayHeight, getStackTopOffset, subscribeQueueTrayHeight, subscribeStackTopOffset } from "@/lib/utils/toastDock";
+import { hasQueueTraySlot, setQueueTraySlot } from "@/lib/utils/queueTraySlot";
 import { readTerminalCursor } from "@/lib/terminal/cursorRect";
 import { bottomRightFootprint, deckAnchor, type DeckAnchor } from "@/components/ui/toastDeckAnchor";
 import { BELL_SETTINGS_EVENT, readFloatingBell, readPinnedCollapseMs } from "@/lib/utils/deckSettings";
@@ -218,7 +220,7 @@ function useDesktopDeckAnchor(enabled: boolean, deckRef: React.RefObject<HTMLDiv
   return enabled ? anchor : "bottom-right";
 }
 
-/** "Moved N to tray - Undo", paused while hovered or focused so it cannot vanish under a tap. */
+/** "Moved N notifications to the tray - Undo" (Undo restores exactly that batch), paused while hovered or focused so it cannot vanish under a tap. */
 function UndoBar({ count, timers, onUndo }: { count: number; timers: ToastTimerRegistry; onUndo: () => void }) {
   const pause = (reason: string) => timers.pause(MOVE_UNDO_TIMER_ID, reason);
   const resume = (reason: string) => timers.resume(MOVE_UNDO_TIMER_ID, reason);
@@ -239,7 +241,7 @@ function UndoBar({ count, timers, onUndo }: { count: number; timers: ToastTimerR
       onFocus={() => pause("focus")}
       onBlur={() => resume("focus")}
     >
-      <span>Moved {count} to tray</span>
+      <span>{`Moved ${count} ${count === 1 ? "notification" : "notifications"} to the tray`}</span>
       <button
         type="button"
         className={undoAction}
@@ -262,16 +264,28 @@ function useFloatingBellEnabled(): boolean {
   return useSyncExternalStore(subscribeBellSettings, readFloatingBell, () => false);
 }
 
+/** Hands the deck element to the detail tray, which renders it in its slot; renders nothing itself. */
+function TraySlotPublisher({ children }: { children: ReactNode }) {
+  useEffect(() => setQueueTraySlot(children));
+  // Clear what we showed, but never re-mark the slot mounted after the tray itself has gone.
+  useEffect(() => () => { if (hasQueueTraySlot()) setQueueTraySlot(null); }, []);
+  return null;
+}
+
 /** The capped deck: at most `cap` cards and a "+N more" chip for the rest. */
 function Deck({ toasts, timers, onRemove, onOpenTray }: DeckProps) {
   const viewport = useDeckViewport();
   const { isOffline } = useNotificationConnectivity();
   const { movedToTray, isPanelOpen } = useNotificationState();
   const { moveAllToTray, undoMoveToTray } = useNotificationCommands();
-  const cap = toastCapFor(viewport);
-  const { visible, overflow, pinnedCount } = partitionToasts(toasts, cap);
   const onPhone = !viewport.isInnerScreen;
+  const hasSlot = useSyncExternalStore(subscribeQueueTrayHeight, hasQueueTraySlot, () => false);
+  // In the detail tray's strip the deck is always the one-line entry: cards there would squeeze the terminal.
+  const inTray = onPhone && hasSlot;
+  const cap = inTray ? 0 : toastCapFor(viewport);
+  const { visible, overflow, pinnedCount } = partitionToasts(toasts, cap);
   const topOffset = useSyncExternalStore(subscribeStackTopOffset, getStackTopOffset, () => null);
+  const trayHeight = useSyncExternalStore(subscribeQueueTrayHeight, getQueueTrayHeight, () => 0);
   const deckRef = useRef<HTMLDivElement>(null);
   const hasContent = visible.length > 0 || overflow > 0 || movedToTray !== null;
   const desktopAnchor = useDesktopDeckAnchor(!onPhone && hasContent, deckRef);
@@ -287,9 +301,12 @@ function Deck({ toasts, timers, onRemove, onOpenTray }: DeckProps) {
   const keepsEntry = onPhone && phoneEntryShown && !floatingHandleIsEntry;
   if (!hasContent && !keepsEntry) return null;
 
-  // Phone: top dock under the session tab row when one is published, else above the bottom nav.
-  let placement: keyof typeof deckPlacement;
+  // Phone: above the queue action tray when one is mounted (never over Approve/Deny or Prev/Next); else the top
+  // dock under the session tab row when one is published, else above the bottom nav.
+  let placement: keyof typeof deckPlacement | "mobileInTray";
   if (!onPhone) placement = desktopAnchor === "top-right" ? "desktopTopRight" : "desktop";
+  else if (inTray) placement = "mobileInTray";
+  else if (trayHeight > 0) placement = "mobileAboveTray";
   else placement = topOffset !== null ? "mobileTop" : "mobileBottom";
   // With the keyboard open the cap is 0: one 40px strip with a verb, "Open tray - M need you".
   const needYou = `${pinnedCount} ${pinnedCount === 1 ? "needs" : "need"} you`;
@@ -317,10 +334,10 @@ function Deck({ toasts, timers, onRemove, onOpenTray }: DeckProps) {
 
   const entryContent = liveContent === "none" && keepsEntry ? "bell" : liveContent;
 
-  return (
+  const deck = (
     <div
       ref={deckRef}
-      className={`${deckPlacement[placement]} ${isPanelOpen ? (onPhone ? deckBehindTray : deckBesideTray) : ""}`}
+      className={`${placement === "mobileInTray" ? "" : deckPlacement[placement]} ${isPanelOpen ? (onPhone ? deckBehindTray : deckBesideTray) : ""}`}
       data-testid="toast-stack"
       data-placement={placement}
       data-gesture-ignore
@@ -361,6 +378,7 @@ function Deck({ toasts, timers, onRemove, onOpenTray }: DeckProps) {
       )}
     </div>
   );
+  return inTray ? <TraySlotPublisher>{deck}</TraySlotPublisher> : deck;
 }
 
 /**

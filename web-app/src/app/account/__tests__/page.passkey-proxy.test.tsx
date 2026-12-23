@@ -219,12 +219,12 @@ describe("account page, dialog accessibility and revoke feedback", () => {
     render(<AccountPage />);
     const opener = await addButton();
     await userEvent.click(opener);
-    expect(await screen.findByRole("dialog")).toHaveAttribute("aria-labelledby", "add-proxy-passkey-title");
+    expect(await screen.findByRole("dialog", { name: /^Add a passkey for/ })).toBeInTheDocument();
 
     await userEvent.keyboard("{Escape}");
 
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(opener).toHaveFocus();
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it("AccountPage_should_StayOpen_When_EscapePressedMidRequest", async () => {
@@ -326,7 +326,9 @@ describe("account page, dialog accessibility and revoke feedback", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Generate Invite" }));
 
     await screen.findByText("Install the CA certificate on the new device");
-    expect(screen.getByRole("dialog")).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add New Device" })).toHaveFocus());
   });
 
   it("AccountPage_should_LabelConfirmRevoke_When_LastPasskeyAndCommandAvailable", async () => {
@@ -351,17 +353,18 @@ describe("account page, session ended during registration", () => {
 });
 
 describe("account page, modal keyboard handling", () => {
-  it("AccountPage_should_FocusLastElement_When_ShiftTabPressedWithFocusOutsideDialog", async () => {
+  it("AccountPage_should_WrapFocusToFirstElement_When_TabPressedOnLastElement", async () => {
     render(<AccountPage />);
     await userEvent.click(await addButton());
     const dialog = await screen.findByRole("dialog");
-    (document.activeElement as HTMLElement).blur();
-    document.body.focus();
+    const buttons = Array.from(dialog.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled])"));
+    buttons[buttons.length - 1].focus();
 
+    await userEvent.keyboard("{Tab}");
+
+    expect(buttons[0]).toHaveFocus();
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-
-    expect(screen.getByRole("button", { name: "Add passkey" })).toHaveFocus();
-    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    expect(buttons[buttons.length - 1]).toHaveFocus();
   });
 
   it("AccountPage_should_PreventDefaultOnEscape_When_DialogCloses", async () => {

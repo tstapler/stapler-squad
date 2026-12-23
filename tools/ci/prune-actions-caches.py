@@ -9,6 +9,10 @@ Policy (see docs/reference/ci-job-budget.md, "Cache policy"):
   * Anything left over is dropped oldest-used-first until the total is under TARGET_GB, still
     never touching the newest default-branch entry of a family still in use (idle > 7 d it goes too).
   * bench-* entries are zero-byte baseline markers and are left alone.
+  * bazel-cache-proxy pack/manifest entries (<prefix>-pack-<run>-<attempt>-<hex>-f<N>-<i>) are one
+    chain, not N copies of a family: a manifest lists every pack, so dropping all but the newest
+    two erases the rest of the cache. On the default branch they leave only when idle for
+    MAIN_MAX_AGE_DAYS, or last, when the size target forces it.
 
 Dry run by default; pass --apply to delete. Needs an authenticated `gh`.
 """
@@ -30,6 +34,13 @@ TARGET_GB = 7.5
 PROTECTED_PREFIXES = ("bench-",)
 # Restores take the newest dated go-* entry, so an older one only uses quota the Bazel cache needs.
 SINGLE_ENTRY_PREFIXES = ("go-",)
+
+_PROXY_CHAIN = re.compile(r"-(pack|manifest)-\d+-\d+-[0-9a-f]+-f\d+")
+
+
+def is_proxy_chain(key: str) -> bool:
+    return _PROXY_CHAIN.search(key) is not None
+
 
 _FAMILY_STRIPS = (
     re.compile(r"-[0-9a-f]{16,}.*$"),  # content hash, and anything after it
@@ -91,8 +102,13 @@ def plan(
 
     main_by_family: dict[str, list[Cache]] = {}
     for c in caches:
-        if c.ref == default_ref:
-            main_by_family.setdefault(c.family, []).append(c)
+        if c.ref != default_ref:
+            continue
+        if is_proxy_chain(c.key):
+            if now - c.accessed > timedelta(days=MAIN_MAX_AGE_DAYS):
+                doomed[c.id] = f"{c.key}: proxy cache chain entry not used for >{MAIN_MAX_AGE_DAYS}d"
+            continue
+        main_by_family.setdefault(c.family, []).append(c)
     newest_main = set()
     for fam, rows in main_by_family.items():
         rows.sort(key=lambda c: c.created, reverse=True)
@@ -140,7 +156,7 @@ def plan(
                 and c.id not in protected_main
                 and not c.key.startswith(PROTECTED_PREFIXES)
             ),
-            key=lambda c: c.accessed,
+            key=lambda c: (is_proxy_chain(c.key), c.accessed),
         )
         for c in spare:
             if remaining <= target_bytes:

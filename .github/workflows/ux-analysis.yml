@@ -1,14 +1,22 @@
 name: UX Analysis
 
 # Story 5: UX Analysis Automation
-# Runs on PRs touching web-app/src or the web build/serve path. Non-blocking advisory step.
-# - Axe Core: WCAG 2.1 AA (critical/serious violations block)
+# Opt-in on PRs (label `run-ux-analysis`), plus nightly and on push to main. Per-PR Axe moved into the
+# `e2e` job (bazel-e2e.yml force-includes accessibility.spec.ts on the web paths below), so Lighthouse
+# and the Claude screenshot analysis are the only things this adds (ci-cutover-plan.md, S9; accepted
+# coverage change). Results land in the job summary; the PR comment is for the labelled PR run only.
+# - Axe Core: WCAG 2.1 AA (critical/serious violations fail this run)
 # - Lighthouse CI: performance score < 70 warns
 # - Claude vision: advisory UX analysis (skipped if no API key)
 
 on:
   workflow_dispatch:
   pull_request:
+    branches: [main]
+    types: [labeled]
+  schedule:
+    - cron: '53 6 * * *'
+  push:
     branches: [main]
     paths:
       - 'web-app/src/**'
@@ -32,12 +40,15 @@ permissions:
 # superseded run outright is safe here — this is a single-job,
 # pull_request-only workflow with no unrelated work to preserve.
 concurrency:
-  group: ux-analysis-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ux-analysis-${{ github.event.pull_request.number || github.run_id }}
+  # An unrelated label starts a run that skips its job; it must not cancel a labelled run in flight.
+  cancel-in-progress: ${{ github.event_name != 'pull_request' || github.event.label.name == 'run-ux-analysis' }}
 
 jobs:
   ux-analysis:
     name: UX Analysis (Axe + Lighthouse + Claude)
+    # Any other label added to a PR starts this workflow and skips the job.
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ux-analysis'
     runs-on: ubuntu-24.04  # Playwright has no chromium build for ubuntu-26.04 (ubuntu-latest); remove when playwright-core adds ubuntu26.04 (check its hostPlatform table / release notes)
     # This job runs in parallel with other jobs, never blocks main build.
     # Typical runtime is 6-9 min; 10 min cancelled otherwise-green runs (#1221, #1206).
@@ -62,7 +73,7 @@ jobs:
       # (Makefile's ASDF_STAMP check), even when proto-gen itself is a cached
       # no-op — without this the Playwright global-setup's rebuild
       # (tests/e2e/helpers/test-server.ts) fails with "go/buf/bun not found"
-      # before any test runs. Mirrors build.yml's buf setup.
+      # before any test runs. Mirrors lint.yml's buf setup.
       - name: Cache buf binary
         uses: actions/cache@v6
         with:
@@ -145,7 +156,7 @@ jobs:
               console.log(Math.round(lhr.categories.performance.score * 100));
             } catch(e) { console.log('unknown'); }
           " 2>/dev/null || echo "unknown")
-          echo "score=${SCORE}" >> $GITHUB_OUTPUT
+          echo "score=${SCORE}" >> "$GITHUB_OUTPUT"
         continue-on-error: true  # Lighthouse is non-blocking (warning only)
 
       - name: Capture screenshots for Claude analysis
@@ -170,7 +181,7 @@ jobs:
             ts-node tools/ux-analysis/analyze.ts \
               /tmp/screenshot-main.png \
               /tmp/screenshot-review-queue.png \
-              --pr ${{ github.event.number }} \
+              --pr ${{ github.event.number || 0 }} \
               --feature ui:main-page \
               --output docs/qa || true
           fi
@@ -185,6 +196,23 @@ jobs:
             kill "$(cat /tmp/server.pid)" 2>/dev/null || true
           fi
           pkill -f "stapler-squad.*e2e-local" 2>/dev/null || true
+
+      - name: Write the UX analysis summary
+        if: always() && github.event_name != 'pull_request'
+        env:
+          LIGHTHOUSE_SCORE: ${{ steps.lighthouse.outputs.score }}
+          UX_FINDINGS_COUNT: ${{ steps.screenshots.outputs.findings_count }}
+          AXE_RESULT: ${{ steps.axe.outcome }}
+        run: |
+          {
+            echo "## UX Analysis (${GITHUB_EVENT_NAME})"
+            echo
+            echo "| Check | Result |"
+            echo "|-------|--------|"
+            echo "| Axe Core (WCAG 2.1 AA) | ${AXE_RESULT} |"
+            echo "| Lighthouse performance | ${LIGHTHOUSE_SCORE:-unknown} (warning if < 70) |"
+            echo "| Claude UX analysis findings | ${UX_FINDINGS_COUNT:-not run} |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post UX analysis PR comment
         if: always() && github.event_name == 'pull_request'

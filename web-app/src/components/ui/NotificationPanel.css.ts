@@ -1,5 +1,6 @@
 import { style, styleVariants, globalStyle } from "@vanilla-extract/css";
 import { vars, breakpoints, zIndex } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export const header = style({
   display: "flex",
@@ -938,7 +939,7 @@ export const trayVariant = styleVariants({
       borderTopLeftRadius: "12px",
       borderTopRightRadius: "12px",
       // The bottom nav's measured height already includes the inset; pad only what it does not cover (TS-7).
-      paddingBottom: "max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--bottom-nav-height, 0px)))",
+      paddingBottom: "max(0px, calc(var(--safe-area-bottom, 0px) - var(--bottom-nav-height, 0px)))",
       // Height and bottom follow the keyboard, so ease them; transform stays the open/close motion.
       transition:
         "transform 0.25s ease-out, height 0.2s ease-out, bottom 0.2s ease-out, visibility 0s linear 0.25s",
@@ -962,7 +963,7 @@ export const trayVariant = styleVariants({
       width: "min(360px, 50vw)",
       paddingRight: "env(safe-area-inset-right, 0px)",
       paddingTop: "env(safe-area-inset-top, 0px)",
-      paddingBottom: "env(safe-area-inset-bottom, 0px)",
+      paddingBottom: "var(--safe-area-bottom, 0px)",
       transform: "translateX(100%)",
       borderLeft: `1px solid ${vars.color.borderColor}`,
       selectors: { '&[data-state="open"]': { transform: "translateX(0)" } },
@@ -980,8 +981,7 @@ globalStyle('html[data-tray-pinned="true"] #main-content', {
 });
 
 export const sheetScrim = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   zIndex: zIndex.slideOver,
   background: "transparent",
 });

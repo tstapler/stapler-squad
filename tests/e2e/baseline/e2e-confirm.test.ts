@@ -124,9 +124,9 @@ describe("e2e-confirm merge through the comparator", () => {
   });
 });
 
-// Where CI runs the confirmation rerun (not on pull_request, see build.yml), one failing Bun run of a baseline
+// Where CI runs the confirmation rerun (not on pull_request, see e2e-full.yml), one failing Bun run of a baseline
 // 'flaky' test that hard-fails on every attempt blocks only if the rerun does not clear it, or there are
-// over MAX_CONFIRM_TESTS candidates. Attempts like passed,failed (last failed, not all failed) gate without a rerun.
+// over MAX_CONFIRM_TESTS candidates. Attempts like passed,failed (last failed, not all failed) get the same rerun.
 describe("e2e-confirm and baseline 'flaky' tests", () => {
   const failOnce = () => {
     const input = { baseline: { specs: [{ spec: FILE, project: "chromium", title: "t", class: "flaky" as const }] }, expectedDiff: { entries: [] }, nextReport: null };
@@ -146,6 +146,39 @@ describe("e2e-confirm and baseline 'flaky' tests", () => {
   ])("FC2: when the rerun %s, the gate exit code follows", (_, rerun, exitCode) => {
     const r = failOnce();
     expect(compare({ ...r.input, bunReports: [r.bunReport] }).exitCode).toBe(1);
+    const merged = mergeConfirmation(r.bunReport, [report(rerun)], r.selection);
+    expect(compare({ ...r.input, bunReports: [merged.report] }).exitCode).toBe(exitCode);
+  });
+});
+
+// Every spec written since the baseline was recorded is absent from it, and the comparator fails such a test on any
+// failed attempt, even one a retry cleared. It must get the isolated rerun like any other gate failure.
+describe("e2e-confirm and tests absent from the baseline", () => {
+  const FLAKED: Att = [{ retry: 0, status: "failed" }, { retry: 1, status: "passed" }];
+  const absent = (tests: Record<string, Att>) => {
+    const input = { baseline: { specs: [] }, expectedDiff: { entries: [] }, nextReport: null };
+    const bunReport = report(tests);
+    const { findings, exitCode } = compare({ ...input, bunReports: [bunReport] });
+    return { input, bunReport, exitCode, selection: selectCandidates(findings, bunReport) };
+  };
+
+  test("AB1: a test that failed once and passed on retry gates, so it is selected for the rerun", () => {
+    const r = absent({ ok: PASS, flaked: FLAKED });
+    expect(r.exitCode).toBe(1);
+    expect(r.selection.candidates.map((c) => c.title)).toEqual(["flaked"]);
+  });
+
+  test("AB2: a skipped test is not selected", () => {
+    expect(absent({ skipped: SKIP }).selection.status).toBe("none");
+  });
+
+  test.each<[string, Record<string, Att>, number]>([
+    ["passes first time", { flaked: PASS }, 0],
+    ["needs a retry again", { flaked: FLAKED }, 1],
+    ["fails", { flaked: HARD }, 1],
+    ["never reaches it", {}, 1],
+  ])("AB3: when the rerun %s, the gate exit code follows", (_, rerun, exitCode) => {
+    const r = absent({ flaked: FLAKED });
     const merged = mergeConfirmation(r.bunReport, [report(rerun)], r.selection);
     expect(compare({ ...r.input, bunReports: [merged.report] }).exitCode).toBe(exitCode);
   });

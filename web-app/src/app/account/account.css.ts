@@ -118,24 +118,11 @@ export const ghostButton = style({
 });
 
 // Modal overlay
-export const modalOverlay = style({
-  position: "fixed",
-  inset: 0,
-  background: vars.color.overlayBackground,
-  zIndex: 1200,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  padding: vars.space["4"],
-});
-
 export const modal = style({
-  background: vars.color.cardBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
   padding: vars.space["6"],
-  width: "100%",
-  maxWidth: "480px",
   display: "flex",
   flexDirection: "column",
   gap: vars.space["4"],

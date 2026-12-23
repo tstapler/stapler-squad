@@ -98,24 +98,12 @@ export const popoverCard = style({
   flexShrink: 0,
 });
 
-export const overlay = style({
-  position: "fixed",
-  inset: 0,
-  zIndex: zIndex.modal,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  background: "rgba(0, 0, 0, 0.6)",
-});
-
+// The ModalFrame panel owns the surface and bounds the height; this is its scrolling body.
 export const overlayPanel = style({
-  width: "min(1100px, 92vw)",
-  maxHeight: "86vh",
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
   padding: vars.space["4"],
-  background: vars.color.background,
-  border: `1px solid ${vars.color.borderColor}`,
-  borderRadius: vars.radii.lg,
   outline: "none",
 });
 

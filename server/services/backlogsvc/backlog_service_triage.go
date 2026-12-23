@@ -559,8 +559,8 @@ func (s *BacklogService) SpawnSessionFromItem(
 
 // CheckStartable reports why an operator start of item would be refused. Jules
 // dispatch asks before it creates anything, because its own transition runs
-// after the billed call. It writes nothing to the item beyond the stuck record
-// an epic hold leaves. in_progress items need no transition.
+// after the billed call. A refusal can leave a stuck record and notification
+// (epic hold, rework cap). in_progress items need no transition.
 func (s *BacklogService) CheckStartable(ctx context.Context, item *backlogdto.BacklogItemData) error {
 	if item.ItemType == epicplan.ItemTypeEpic {
 		return fmt.Errorf("item is an epic: dispatch one of its children instead")
@@ -2672,6 +2672,11 @@ func (s *BacklogService) respawnTriage(ctx context.Context, itemID string, apply
 		return nil
 	}
 
+	if applyGate && s.TriageHeld(itemID) {
+		log.Debug("[AutoRespawnTriage] skipping item: triage circuit hold active", "item", itemID)
+		return nil
+	}
+
 	if applyGate {
 		sessions, listErr := s.storage.ListItemSessions(ctx, itemID)
 		if listErr != nil {
@@ -2825,6 +2830,9 @@ func (s *BacklogService) MaybeTriggerTriage(ctx context.Context, itemID string, 
 		return false
 	}
 	if s.storage != nil && s.triageHeldByDenial(ctx, itemID) {
+		return false
+	}
+	if s.TriageHeld(itemID) {
 		return false
 	}
 	if s.storage != nil && s.skipTriageForNewItem(ctx, itemID) {

@@ -138,7 +138,8 @@ describe("AccessibleView over a windowed buffer", () => {
     await screen.findByText("Lines 1-500 of about 144000");
     expect(t.reads).toHaveLength(1);
     expect(t.reads[0]).toMatchObject({ anchorLine: 1, dir: "fwd", wantLines: 500 });
-    expect(screen.getAllByTestId("accessible-view-line")).toHaveLength(500);
+    // The pager label commits before the line rows do, so wait for the rows rather than reading them at once.
+    await waitFor(() => expect(screen.getAllByTestId("accessible-view-line")).toHaveLength(500));
     expect(handle?.windowed).toBe(file);
 
     // A failed page announces politely and offers Retry; the retry is another single read.

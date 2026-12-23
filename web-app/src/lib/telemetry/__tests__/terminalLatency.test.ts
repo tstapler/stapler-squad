@@ -1,5 +1,6 @@
 import type { AnalyticsEvent } from "@/lib/analytics/types";
 import {
+  type TermLatencyStage,
   createTerminalLatencyProbe,
   ECHO_MIN_GAP_MS,
   ECHO_TIMEOUT_MS,
@@ -167,5 +168,15 @@ describe("terminal latency probe", () => {
     runFrame();
     runFrame();
     expect(stages()).toContain("ttfp_first_paint:5016");
+  });
+});
+
+describe("select-to-ready stage union", () => {
+  it("accepts the seven select-to-ready stage names", () => {
+    const stages: TermLatencyStage[] = [
+      "select_ready_cold", "select_ready_snapshot", "select_ready_warm", "select_to_mount",
+      "mount_to_connect", "connect_to_first_data", "first_data_to_paint",
+    ];
+    expect(new Set(stages).size).toBe(7);
   });
 });

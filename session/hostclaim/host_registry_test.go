@@ -628,3 +628,36 @@ func TestADR002PointerFile_should_ExistAtDocsAdrPath_When_RepoChecked(t *testing
 		t.Errorf("canonical decision record missing: %v", err)
 	}
 }
+
+// `workspace pair` runs in a CLI process and writes the registry file; the running server must
+// pick the entry up without a restart, or it answers 401 not_enrolled until one.
+func TestHostRegistry_Lookup_should_ReloadFromDiskOnAMiss_ThrottledSoUnknownHostsCannotForceReads(t *testing.T) {
+	stateDir := t.TempDir()
+	clock := &fakeClock{now: time.Now()}
+	server, err := NewHostRegistryWithClock(stateDir, DefaultHostRegistryTTL, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli, err := NewHostRegistryWithClock(stateDir, DefaultHostRegistryTTL, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := LoadOrCreateHostIdentity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, ok := server.Lookup(peer.ID); ok {
+		t.Fatal("unknown peer found before it was enrolled")
+	}
+	if _, _, err := cli.Advertise(newTestAdvertisement(t, peer, []string{"peer:8444"}, clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := server.Lookup(peer.ID); ok {
+		t.Fatal("a miss inside the throttle window must not re-read the file")
+	}
+	clock.Advance(2 * time.Second)
+	if _, ok := server.Lookup(peer.ID); !ok {
+		t.Fatal("the entry the CLI wrote was not picked up on a miss after the throttle window")
+	}
+}

@@ -365,6 +365,14 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"CreateRemote":           "remote:create",
 	"DeleteRemote":           "remote:delete",
 	"UpdateRemote":           "remote:update",
+	"ListSSHAliases":         "remote:list-ssh-aliases",
+	"ResolveSSHAlias":        "remote:resolve-ssh-alias",
+	// Session move RPCs (SessionMoveService in session_move.proto).
+	"CheckSessionMove":  "session-move:check",
+	"StartSessionMove":  "session-move:start",
+	"GetSessionMove":    "session-move:get",
+	"ListSessionMoves":  "session-move:list",
+	"CancelSessionMove": "session-move:cancel",
 	// Headless call RPC (HeadlessService in headless.proto). Found via
 	// TestMethodToIDCompleteness after that test was switched from a hardcoded proto file
 	// list to globbing proto/session/v1/*.proto -- headless.proto was invisible to every

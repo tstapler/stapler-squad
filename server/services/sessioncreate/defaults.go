@@ -68,7 +68,7 @@ func (h *Handler) resolveAliasSessionDefaults(
 	// Read session type directly from the alias config — it is an alias-specific
 	// property, not a cascading default, so it is not part of ResolvedDefaults.
 	if alias := config.FindAlias(cfg, msg.AliasName); alias != nil {
-		aliasSessionType = alias.SessionType
+		aliasSessionType = domain.SessionType(alias.SessionType)
 	}
 	return program, autoYes, resolved.CLIFlags, resolvedPath, aliasSessionType, nil
 }
@@ -238,6 +238,14 @@ func (h *Handler) EnterpriseHosts(cfg *config.Config) []string {
 	}
 	for _, a := range cachedAccounts {
 		addHost(a.Host)
+	}
+	// addHost collapses an alias onto its canonical host; the URL pattern also has
+	// to recognise the alias spelling a user pastes.
+	for _, alias := range domain.HostAliasNames() {
+		if !seenHosts[alias] {
+			seenHosts[alias] = true
+			hosts = append(hosts, alias)
+		}
 	}
 	return hosts
 }

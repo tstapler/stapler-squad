@@ -727,7 +727,7 @@ test: gen-gate-strict ensure-tools proto-gen $(BIN_TMUX) $(GOTESTSUM_BIN) ## Run
 	# fixed wall-clock budgets (destroyChainTimeout, mux list-session timeouts),
 	# causing intermittent failures under `make test` that never reproduced in
 	# isolation -- same root cause as test-integration's existing -p 1 scoping
-	# below and CI's -race -p 1 coverage step (.github/workflows/build.yml). -p 1
+	# below and CI's old -race -p 1 coverage step (now Bazel's race config). -p 1
 	# serializes just these three packages against each other; everything else
 	# still runs in parallel via the second invocation.
 	# STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 matches CI's existing override
@@ -877,7 +877,7 @@ test-delivery-guards: ensure-tools proto-gen ent-gen ## Run the sinkguard-tagged
 endif
 
 # The run half has no tool/codegen prerequisites so CI can call it directly
-# after downloading the generated-code artifact (build.yml, go-guards).
+# after `bazel run //:sync-gen` (bazel.yml's coverage shards).
 test-delivery-guards-run: $(GOTESTSUM_BIN)
 	@set -e; for d in $$(grep -rl --include='*_test.go' '^//go:build sinkguard' server session cmd pkg 2>/dev/null | xargs -r -n1 dirname | sort -u); do \
 		names=$$(grep -h -oE '^func (Test[A-Za-z0-9_]+)' $$(grep -l '^//go:build sinkguard' $$d/*_test.go) | sed 's/^func //' | paste -sd'|' -); \
@@ -1088,6 +1088,21 @@ vet-tags: ## go vet every opt-in feature build tag in one pass (needs gen/, sess
 	@test -n "$(VET_TAGS)" || { echo "vet-tags: derived build-tag list is empty (is this a git checkout?)" >&2; exit 1; }
 	@echo "go vet -tags=$(VET_TAGS) ./..."
 	go vet -tags=$(VET_TAGS) ./...
+
+# Rollback guard: with the fork's `replace` dropped, the ssqstock build of the pack-move packages must
+# still compile and pass (docs/how-to/roll-back-go-git-fork.md). A -modfile under .cache/ (git-ignored,
+# rewritten each run) keeps go.mod untouched; -mod=mod lets it record stock go-git's checksums in that
+# copy's go.sum only. Needs network for stock go-git; neither package imports gen/ or session/ent, so no prerequisites.
+SSQSTOCK_DIR := .cache/ssqstock
+.PHONY: test-ssqstock
+test-ssqstock: ## build, vet and test ./session/git ./session/movegit with -tags ssqstock against stock go-git (no fork replace)
+	@mkdir -p $(SSQSTOCK_DIR) && \
+	grep -v '^replace github.com/go-git/go-git/v5 =>' go.mod > $(SSQSTOCK_DIR)/go.mod && cp go.sum $(SSQSTOCK_DIR)/go.sum && \
+	! grep -q 'tstapler/go-git' $(SSQSTOCK_DIR)/go.mod && \
+	for c in build vet test; do \
+		echo "go $$c -tags ssqstock (stock go-git) ./session/git/ ./session/movegit/"; \
+		GOFLAGS=-mod=mod go $$c -modfile=$(SSQSTOCK_DIR)/go.mod -tags ssqstock ./session/git/ ./session/movegit/ || exit 1; \
+	done
 
 vet: gen-gate-strict ensure-tools proto-gen server/web/dist vet-tags ## Run go vet with all analyzers, default build and every opt-in feature tag
 	go vet ./...

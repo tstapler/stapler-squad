@@ -67,10 +67,6 @@ func (s *GuidanceRequestService) toProto(d *domain.GuidanceRequestData) *session
 	if p == nil || d.Source != domain.QuestionSourceHook && d.Source != domain.QuestionSourceAgentMCP {
 		return out
 	}
-	// An item-scope answer applies to the item, whatever became of the session that asked.
-	if d.Source == domain.QuestionSourceAgentMCP && d.Scope == domain.RequestScopeBacklogItem {
-		return out
-	}
 	if d.Status() != domain.GuidanceRequestStatusCancelled {
 		out.SessionArchived = p.archived(askerSessionOf(d))
 	}

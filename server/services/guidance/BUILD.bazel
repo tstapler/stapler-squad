@@ -41,7 +41,6 @@ go_test(
     srcs = [
         "guidance_ack_detector_test.go",
         "guidance_answerer_test.go",
-        "guidance_delivery_probes_test.go",
         "guidance_request_mirror_proto_test.go",
         "guidance_request_service_test.go",
         "guidance_session_reaper_test.go",

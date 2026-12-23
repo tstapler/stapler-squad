@@ -34,6 +34,7 @@ genrule(
         "gen/proto/go/session/v1/remote.pb.go",
         "gen/proto/go/session/v1/rum_bundle.pb.go",
         "gen/proto/go/session/v1/session.pb.go",
+        "gen/proto/go/session/v1/session_move.pb.go",
         "gen/proto/go/session/v1/session_summary.pb.go",
         "gen/proto/go/session/v1/sessionv1connect/backlog.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/backlog_flow.connect.go",
@@ -49,6 +50,7 @@ genrule(
         "gen/proto/go/session/v1/sessionv1connect/remote.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/rum_bundle.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/session.connect.go",
+        "gen/proto/go/session/v1/sessionv1connect/session_move.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/session_summary.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/tymux_rollout.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/unfinished.connect.go",
@@ -95,6 +97,7 @@ go_library(
         "gen/proto/go/session/v1/remote.pb.go",
         "gen/proto/go/session/v1/rum_bundle.pb.go",
         "gen/proto/go/session/v1/session.pb.go",
+        "gen/proto/go/session/v1/session_move.pb.go",
         "gen/proto/go/session/v1/session_summary.pb.go",
         "gen/proto/go/session/v1/tymux_rollout.pb.go",
         "gen/proto/go/session/v1/types.pb.go",
@@ -127,6 +130,7 @@ go_library(
         "gen/proto/go/session/v1/sessionv1connect/remote.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/rum_bundle.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/session.connect.go",
+        "gen/proto/go/session/v1/sessionv1connect/session_move.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/session_summary.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/tymux_rollout.connect.go",
         "gen/proto/go/session/v1/sessionv1connect/unfinished.connect.go",
@@ -142,8 +146,10 @@ go_library(
 
 # TypeScript half of buf.gen.yaml as a tree artifact equal to web-app/src/gen (bazel-bin/proto/session/v1/ts).
 # protoc-gen-es comes from the pinned Bun install (ADR-003). The consuming web actions carry
-# no-remote-cache because that install is not proven byte-reproducible (Story 7.7); the BufGenTs action itself matched
+# no-remote-cache while the web build output is unproven (Story 7.7); the BufGenTs action itself matched
 # in every scheduled determinism run (bazel-determinism.yml, 2026-11-27 to 2026-12-01) and carries no tag.
+# //web-app:jest is remote-cacheable: the node_modules tree is byte-identical across clean installs
+# (nested .bun/*/node_modules/.bin links are pruned in bun_install, which bun otherwise links nondeterministically).
 buf_gen_ts(
     name = "session_ts",
     srcs = [":protos"],

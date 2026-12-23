@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
-import { registry, ShortcutContext, Shortcut } from "@/lib/shortcuts/shortcutRegistry";
+import { useState, useEffect, useRef } from "react";
+import { ModalFrame, ModalHeading } from "./ModalFrame";
+import { registry, type ShortcutContext, type Shortcut } from "@/lib/shortcuts/shortcutRegistry";
 import { Kbd } from "./Kbd";
 import { FILES_CHORDS } from "@/lib/hooks/filesChords";
 import { chordLabel, useLayoutMap } from "@/lib/hooks/chordLabels";
 import {
-  backdrop,
   dialog,
   dialogHeader,
   dialogTitle,
@@ -38,54 +38,10 @@ interface KeyboardShortcutOverlayProps {
 export function KeyboardShortcutOverlay({ isOpen, onClose }: KeyboardShortcutOverlayProps) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
 
-  // Register Escape to close while overlay is open
+  // Start every open with an empty search.
   useEffect(() => {
-    if (!isOpen) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", handler, { capture: true });
-    return () => document.removeEventListener("keydown", handler, { capture: true });
-  }, [isOpen, onClose]);
-
-  // Focus search on open
-  useEffect(() => {
-    if (isOpen) {
-      setQuery("");
-      requestAnimationFrame(() => searchRef.current?.focus());
-    }
-  }, [isOpen]);
-
-  // Focus trap
-  useEffect(() => {
-    if (!isOpen || !dialogRef.current) return;
-    const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-      'button, input, [tabindex]:not([tabindex="-1"])'
-    );
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-
-    const trap = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
-      if (e.shiftKey) {
-        if (document.activeElement === first) {
-          e.preventDefault();
-          last?.focus();
-        }
-      } else {
-        if (document.activeElement === last) {
-          e.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-    document.addEventListener("keydown", trap);
-    return () => document.removeEventListener("keydown", trap);
+    if (isOpen) setQuery("");
   }, [isOpen]);
 
   const layout = useLayoutMap();
@@ -115,20 +71,14 @@ export function KeyboardShortcutOverlay({ isOpen, onClose }: KeyboardShortcutOve
   if (!isOpen) return null;
 
   return (
-    <div className={backdrop} onClick={onClose} aria-hidden="false">
-      <div
-        ref={dialogRef}
-        className={dialog}
-        role="dialog"
-        aria-label="Keyboard shortcuts"
-        aria-modal="true"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalFrame onClose={onClose} size="lg" focus={{ initial: searchRef }} testIds={{ panel: "keyboard-shortcuts-dialog", overlay: "keyboard-shortcuts-overlay" }}>
+      <div className={dialog}>
         <div className={dialogHeader}>
-          <h2 className={dialogTitle}>Keyboard Shortcuts</h2>
+          <ModalHeading className={dialogTitle}>Keyboard Shortcuts</ModalHeading>
+          {// analytics-exempt
           <button className={closeButton} onClick={onClose} aria-label="Close">
             ✕
-          </button>
+          </button>}
         </div>
 
         <input
@@ -185,6 +135,6 @@ export function KeyboardShortcutOverlay({ isOpen, onClose }: KeyboardShortcutOve
           )}
         </div>
       </div>
-    </div>
+    </ModalFrame>
   );
 }

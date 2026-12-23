@@ -83,6 +83,15 @@ const TriageEndReasonFanoutCeiling = "fanout_ceiling"
 // TriageEndReasonCostCeiling is the end_reason for headless.ErrCostCeilingExceeded.
 const TriageEndReasonCostCeiling = "cost_ceiling"
 
+// ReviewEndReasonCapabilitySelfCheckFailed is the end_reason of a review spawn refused
+// because the codebase-read capability self-check failed (the spawn fails loudly instead
+// of recording an UNVERIFIABLE verdict).
+const ReviewEndReasonCapabilitySelfCheckFailed = "capability_self_check_failed"
+
+// ReviewEndReasonCodebaseDirMissing is the end_reason of a review spawn refused because
+// no diff could be computed and the codebase-read directory does not exist on disk.
+const ReviewEndReasonCodebaseDirMissing = "codebase_dir_missing"
+
 // TriageEndReasonParseError is the end_reason when the triage call returned but its
 // output held no parseable result.
 const TriageEndReasonParseError = "parse_error"

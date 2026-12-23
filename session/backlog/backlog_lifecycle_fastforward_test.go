@@ -206,31 +206,36 @@ func TestRefreshWorkSessionGitActivity_should_CountRebasedCommits_When_NotOnMain
 	assert.Equal(t, rebased, got.LastCommitSha)
 }
 
-// Legacy rows have no BaseCommitSha, so the commit count is the only evidence.
-func TestMostRecentWorkCommitShippedToMain_should_UseCommitCount_When_BaseCommitShaEmpty(t *testing.T) {
+// Legacy rows have no BaseCommitSha: the branch is judged from the worktree's
+// base, whatever the stored count says.
+func TestMostRecentWorkCommitShippedToMain_should_JudgeFromWorktreeBase_When_BaseCommitShaEmpty(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		count       int
-		wantShipped bool
-	}{
-		"no commits":  {count: 0, wantShipped: false},
-		"has commits": {count: 3, wantShipped: true},
+	for name, authoredOnBranch := range map[string]bool{
+		"own commit landed":                  true,
+		"stale count over main's own commit": false,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			storage, cleanup := createTestStorage(t)
 			defer cleanup()
 			ctx := context.Background()
-			repoPath, _, mainTip := fastForwardedRepo(t)
-			itemID, workIS := workItem(t, storage, repoPath, "", domain.BacklogStatusInProgress)
-			if tc.count > 0 {
-				require.NoError(t, storage.UpdateItemSessionGitActivity(ctx, workIS.ID, mainTip, "", time.Now(), tc.count))
+			repoPath, _ := setupBounceMainRepo(t)
+			runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+			if !authoredOnBranch {
+				runGitTestCmd(t, repoPath, "checkout", "main")
 			}
+			tip := commitFile(t, repoPath, "fix.txt", "the fix")
+			runGitTestCmd(t, repoPath, "checkout", "main")
+			runGitTestCmd(t, repoPath, "merge", ffBranch)
+			runGitTestCmd(t, repoPath, "checkout", ffBranch)
+			runGitTestCmd(t, repoPath, "merge", "main")
+			itemID, workIS := workItem(t, storage, repoPath, "", domain.BacklogStatusInProgress)
+			require.NoError(t, storage.UpdateItemSessionGitActivity(ctx, workIS.ID, tip, "", time.Now(), 3))
 
 			sha, shipped := NewBacklogLifecycleListener(storage).mostRecentWorkCommitShippedToMain(ctx, itemID, repoPath)
 
-			assert.Equal(t, mainTip, sha)
-			assert.Equal(t, tc.wantShipped, shipped)
+			assert.Equal(t, tip, sha)
+			assert.Equal(t, authoredOnBranch, shipped)
 		})
 	}
 }
@@ -838,4 +843,84 @@ func TestReconcilePRPending_should_NotCloseAsSuperseded_When_FastForwardedFromNo
 	supersededOnFFBranch(t, storage, repoPath, baseSHA)
 
 	assert.False(t, reconcileSuperseded(t, storage, repoPath, "master"))
+}
+
+// A legacy row's stored count must not close a PR once the branch holds only
+// main's commits.
+func TestReconcilePRPending_should_NotCloseAsSuperseded_When_LegacyRowCountIsStale(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	repoPath, baseSHA := setupBounceMainRepo(t)
+	runGitTestCmd(t, repoPath, "branch", ffBranch)
+	tip := commitFile(t, repoPath, "other.txt", "someone else's commit")
+	runGitTestCmd(t, repoPath, "checkout", ffBranch)
+	runGitTestCmd(t, repoPath, "merge", "main")
+	addOrigin(t, repoPath, "tstapler/stapler-squad")
+	item, workIS := supersededItem(t, storage, repoPath, "", 342)
+	attachWorktree(t, storage, repoPath, ffBranch, baseSHA)
+	require.NoError(t, storage.UpdateItemSessionGitActivity(ctx, workIS.ID, tip, "", time.Now(), 1))
+
+	assert.False(t, reconcileSuperseded(t, storage, repoPath, "main"))
+
+	fetched, err := storage.GetBacklogItem(ctx, item.ID)
+	require.NoError(t, err)
+	assert.Equal(t, string(domain.BacklogStatusPRPending), fetched.Status)
+}
+
+// With the session row gone, the ItemSession's own branch name is the only one
+// left; without it, main's commits must not count as this session's.
+func TestCloseIfSupersededByMain_should_RequireOwnCommit_When_WorktreeRowMissing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		branchName string
+		ownCommit  bool
+		wantClosed bool
+	}{
+		"branch kept, own commit landed": {branchName: ffBranch, ownCommit: true, wantClosed: true},
+		"branch kept, only main's":       {branchName: ffBranch},
+		"no branch name, only main's":    {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+			ctx := context.Background()
+			repoPath, baseSHA := setupBounceMainRepo(t)
+			runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+			if !tc.ownCommit {
+				runGitTestCmd(t, repoPath, "checkout", "main")
+			}
+			tip := commitFile(t, repoPath, "fix.txt", "the fix")
+			runGitTestCmd(t, repoPath, "checkout", "main")
+			runGitTestCmd(t, repoPath, "merge", ffBranch)
+			runGitTestCmd(t, repoPath, "checkout", ffBranch)
+			runGitTestCmd(t, repoPath, "merge", "main")
+			addOrigin(t, repoPath, "owner/repo")
+			item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
+				Title: "session row deleted", Status: string(domain.BacklogStatusPRPending), RepoPath: repoPath,
+			})
+			require.NoError(t, err)
+			workIS, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
+				ItemID: item.ID, SessionUUID: "deleted-session", SessionRole: instance.SessionRoleWork, BranchName: tc.branchName,
+			})
+			require.NoError(t, err)
+			require.NoError(t, storage.SetItemSessionBaseCommit(ctx, workIS.ID, baseSHA))
+			require.NoError(t, storage.UpdateItemSessionGitActivity(ctx, workIS.ID, tip, "", time.Now(), 1))
+			prURL, prNumber := "https://github.com/owner/repo/pull/7", 7
+			updated, err := storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrURL: &prURL, PrNumber: &prNumber}, nil)
+			require.NoError(t, err)
+			listener := NewBacklogLifecycleListener(storage)
+			stubMatchingPRByNumberFinder(listener, ffBranch)
+			checker := &fakePRPendingChecker{status: &git.PRStatus{IsClosed: true}}
+			work := lastWorkSummary(t, storage, item.ID)
+
+			listener.closeIfSupersededByMain(ctx, checker, updated)
+			_, authoredErr := listener.authoredWork(ctx, repoPath, item.ID, []backlogdto.ItemSessionSummary{work}, &work, tip)
+
+			assert.Equal(t, tc.wantClosed, checker.closeCalled)
+			assert.Equal(t, tc.branchName == "", authoredErr != nil, "no branch is 'cannot tell', not 'no'")
+		})
+	}
 }

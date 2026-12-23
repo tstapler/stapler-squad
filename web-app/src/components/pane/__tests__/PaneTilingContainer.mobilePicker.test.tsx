@@ -59,6 +59,34 @@ describe("mobile picker sheet", () => {
     expect(screen.queryByTestId("mobile-picker-new-pane")).toBeNull();
   });
 
+  it("is a labelled modal sheet focused on open; Escape and a backdrop press cancel it", async () => {
+    const state: PaneState = {
+      root: { type: "split", id: "s", direction: "vertical", ratio: 0.5, first: leaf("p1"), second: leaf("p2") },
+      focusedPaneId: "p1",
+      zoomedPaneId: null,
+    };
+    const props = { sessions: [{ id: "session-X" } as Session], paneState: state, dispatch: jest.fn() };
+    const open = async (view: ReturnType<typeof render>, version: number) => {
+      await act(async () => {
+        view.rerender(<PaneTilingContainer {...props} externalSessionAssign={{ sessionId: "session-X", version }} />);
+      });
+    };
+
+    const view = render(<PaneTilingContainer {...props} externalSessionAssign={null} />);
+    await open(view, 1);
+    const dialog = screen.getByRole("dialog", { name: "Open session in…" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(document.activeElement).toBe(dialog.querySelector("[tabindex='-1']"));
+
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await open(view, 2);
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    fireEvent.pointerDown(screen.getByTestId("mobile-pane-picker-backdrop"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("lists Open existing pane first when the session is already in a pane, and focuses it", async () => {
     const held: LeafPane = { ...leaf("p2"), sessionId: "session-X" };
     const state: PaneState = {

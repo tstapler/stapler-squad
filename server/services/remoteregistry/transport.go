@@ -46,8 +46,39 @@ type HostKeyPresenter interface {
 	PresentHostKey(ctx context.Context) (ssh.PublicKey, error)
 }
 
+// HostKeyTarget says where a transport's trusted host key is stored and what a trust decision shows.
+type HostKeyTarget struct {
+	// Identity is the known-hosts host the key is stored under.
+	Identity string
+	// Binding digests what the key vouches for.
+	Binding string
+	// Prompt names the host in the trust prompt, such as "Host h:22, reached through jump".
+	Prompt string
+}
+
+// HostKeyTargeter is an optional Transport capability for kinds whose known-hosts entry is not the
+// default per-remote identity (an alias remote pins its final hop). A Registry transport always has
+// the method; ErrNoHostKeyTarget says the wrapped kind uses the default identity.
+type HostKeyTargeter interface {
+	HostKeyTarget(ctx context.Context) (HostKeyTarget, error)
+}
+
+// ErrNoHostKeyTarget is returned by a leased Transport whose kind has no custom host-key target.
+var ErrNoHostKeyTarget = errors.New("remote transport uses the default host key identity")
+
 // ErrNoHostKeyPresenter is returned by a leased Transport whose kind cannot present a host key.
 var ErrNoHostKeyPresenter = errors.New("remote transport cannot present a host key")
+
+// shutdowner is an optional Transport capability: Shutdown force-ends connections that Close leaves
+// pooled for a replacement transport to reuse (the stdio kind's wrapper processes).
+type shutdowner interface{ Shutdown() }
+
+// Shutdown forwards to the wrapped Transport when its kind has anything to force-end.
+func (t *leasedTransport) Shutdown() {
+	if s, ok := t.Transport.(shutdowner); ok {
+		s.Shutdown()
+	}
+}
 
 // lease counts the work a Transport still has in flight (Run calls and open streams) so the
 // Registry can close it once idle, and force-closes the streams at the drain deadline.
@@ -158,6 +189,17 @@ func (t *leasedTransport) PresentHostKey(ctx context.Context) (ssh.PublicKey, er
 	t.lease.acquire()
 	defer t.lease.release()
 	return p.PresentHostKey(ctx)
+}
+
+// HostKeyTarget forwards to the wrapped Transport, counting the resolution as in-flight work.
+func (t *leasedTransport) HostKeyTarget(ctx context.Context) (HostKeyTarget, error) {
+	h, ok := t.Transport.(HostKeyTargeter)
+	if !ok {
+		return HostKeyTarget{}, ErrNoHostKeyTarget
+	}
+	t.lease.acquire()
+	defer t.lease.release()
+	return h.HostKeyTarget(ctx)
 }
 
 // Probe forwards to the wrapped Transport, counting the probe as in-flight work.

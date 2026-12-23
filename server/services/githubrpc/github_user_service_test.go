@@ -15,6 +15,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	gh "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session/domain"
 )
 
 func newTestGitHubUserService(t *testing.T) *GitHubUserService {
@@ -226,3 +227,15 @@ func TestToProtoListUserPRsResponse_should_CarryAccountStatusesOnListAndWatchEve
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+// Mutates the process-global alias table, so it must not run in parallel.
+func TestListGitHubAccounts_should_ListAliasSpellingRaw_When_HostAliasConfigured(t *testing.T) {
+	domain.SetHostAliases(map[string]string{"github.netflix.net": "git.netflix.net"})
+	t.Cleanup(func() { domain.SetHostAliases(nil) })
+	svc := newTestGitHubUserService(t)
+
+	resp, err := svc.ListGitHubAccounts(context.Background(),
+		connect.NewRequest(&sessionv1.ListGitHubAccountsRequest{}))
+	require.NoError(t, err)
+	assert.Contains(t, resp.Msg.EnterpriseHosts, "github.netflix.net")
+}

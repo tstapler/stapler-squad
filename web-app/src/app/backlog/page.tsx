@@ -14,6 +14,7 @@ import { BacklogItemForm } from "@/components/backlog/BacklogItemForm";
 import { BacklogEmptyState, FilterZeroState, FooterNudge } from "@/components/backlog/BacklogEmptyState";
 import { VaguenessPromptModal } from "@/components/backlog/VaguenessPromptModal";
 import { BacklogTourModal } from "@/components/backlog/BacklogTourModal";
+import { ModalFrame } from "@/components/ui/ModalFrame";
 import { useBacklogTour } from "@/components/backlog/useBacklogTour";
 import { GitHubIssuePicker } from "@/components/backlog/GitHubIssuePicker";
 import { ClaimedElsewhereNotice, type ClaimedElsewhereEntry } from "@/components/backlog/ClaimedElsewhereNotice";
@@ -1103,17 +1104,13 @@ function BacklogPageInner() {
 
       {/* New Item Modal */}
       {showForm && (
-        <div
-          className={styles.modalOverlay}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Create new backlog item"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) { setShowForm(false); setGithubIssueUrl(""); setGithubImportError(null); }
-          }}
-          data-testid="backlog-form-modal"
+        <ModalFrame
+          onClose={() => { setShowForm(false); setGithubIssueUrl(""); setGithubImportError(null); }}
+          size="lg"
+          label="Create new backlog item"
+          testIds={{ panel: "backlog-form-modal" }}
         >
-          <div className={styles.modalBox} onClick={(e) => e.stopPropagation()}>
+          <div className={styles.modalBox}>
             <h2 className={styles.modalTitle}>New Backlog Item</h2>
             {/* Mode toggle */}
             <div style={{ display: "flex", gap: "8px", marginBottom: "16px" }}>
@@ -1200,7 +1197,7 @@ function BacklogPageInner() {
               </form>
             )}
           </div>
-        </div>
+        </ModalFrame>
       )}
 
       {/* First-visit walkthrough */}
