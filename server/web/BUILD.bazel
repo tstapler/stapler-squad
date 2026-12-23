@@ -10,6 +10,8 @@ copy_directory(
     src = "//web-app:dist",
     out = "dist",
     visibility = ["//:__pkg__"],  # the otel weave embeds it
+    # tag-reason: a 0.1 s copy of 41 MB (10 MB zstd) that costs more cache than it saves; cache sizing began in (#2117).
+    tags = ["no-remote-cache"],
 )
 
 go_library(
@@ -17,6 +19,8 @@ go_library(
     srcs = ["embed.go"],
     embedsrcs = [":dist_staged"],
     importpath = "github.com/tstapler/stapler-squad/server/web",
+    # tag-reason: a 2 s compile whose 41 MB output (9 MB zstd) costs more cache than it saves; cache sizing began in (#2117).
+    tags = ["no-remote-cache"],
     visibility = ["//visibility:public"],
 )
 
