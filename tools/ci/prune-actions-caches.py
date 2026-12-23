@@ -9,6 +9,8 @@ Policy (see docs/reference/ci-job-budget.md, "Cache policy"):
   * Anything left over is dropped oldest-used-first until the total is under TARGET_GB, still
     never touching the newest default-branch entry of a family still in use (idle > 7 d it goes too).
   * bench-* entries are zero-byte baseline markers and are left alone.
+  * Under size pressure, superseded proxy chains go first: after a rewrite (a flush whose packs are
+    at least REWRITE_FRACTION of the largest earlier flush's) earlier flushes' entries are dead weight.
   * bazel-cache-proxy pack/manifest entries (<prefix>-pack-<run>-<attempt>-<hex>-f<N>-<i>) are one
     chain, not N copies of a family: a manifest lists every pack, so dropping all but the newest
     two erases the rest of the cache. On the default branch they leave only when idle for
@@ -31,11 +33,12 @@ KEEP_MAIN = 2
 PR_MAX_AGE_DAYS = 3
 MAIN_MAX_AGE_DAYS = 7
 TARGET_GB = 7.5
+REWRITE_FRACTION = 0.5
 PROTECTED_PREFIXES = ("bench-",)
 # Restores take the newest dated go-* entry, so an older one only uses quota the Bazel cache needs.
 SINGLE_ENTRY_PREFIXES = ("go-",)
 
-_PROXY_CHAIN = re.compile(r"-(pack|manifest)-\d+-\d+-[0-9a-f]+-f\d+")
+_PROXY_CHAIN = re.compile(r"-(pack|manifest)-(\d+-\d+-[0-9a-f]+-f\d+)")
 
 
 def is_proxy_chain(key: str) -> bool:
@@ -69,6 +72,28 @@ class Cache:
     @property
     def family(self) -> str:
         return family_of(self.key)
+
+
+def superseded_chain_ids(caches: list[Cache]) -> set[int]:
+    """Ids of proxy entries written before the latest rewrite of their prefix.
+
+    Names do not say which packs a manifest lists, so a rewrite is inferred from its size. A wrong
+    guess costs a degraded restore, after which the proxy rewrites the chain.
+    """
+    chains: dict[tuple[str, str], dict[str, list[Cache]]] = {}
+    for c in caches:
+        m = _PROXY_CHAIN.search(c.key)
+        if m:
+            chains.setdefault((c.ref, c.key[: m.start()]), {}).setdefault(m.group(2), []).append(c)
+    out: set[int] = set()
+    for flushes in chains.values():
+        ordered = sorted(flushes.values(), key=lambda rows: min(c.created for c in rows))
+        sizes = [sum(c.size for c in rows) for rows in ordered]
+        for i in range(len(ordered) - 1, 0, -1):
+            if sizes[i] >= REWRITE_FRACTION * max(sizes[:i]):
+                out.update(c.id for rows in ordered[:i] for c in rows)
+                break
+    return out
 
 
 def parse_time(s: str) -> datetime:
@@ -148,6 +173,7 @@ def plan(
 
     remaining = sum(c.size for c in caches if c.id not in doomed)
     if remaining > target_bytes:
+        superseded = superseded_chain_ids(caches)
         spare = sorted(
             (
                 c
@@ -156,12 +182,13 @@ def plan(
                 and c.id not in protected_main
                 and not c.key.startswith(PROTECTED_PREFIXES)
             ),
-            key=lambda c: (is_proxy_chain(c.key), c.accessed),
+            key=lambda c: (c.id not in superseded, is_proxy_chain(c.key), c.accessed),
         )
         for c in spare:
             if remaining <= target_bytes:
                 break
-            doomed[c.id] = f"over {target_bytes / 1e9:.1f} GB target: oldest-used first"
+            why = "superseded proxy chain" if c.id in superseded else "oldest-used first"
+            doomed[c.id] = f"over {target_bytes / 1e9:.1f} GB target: {why}"
             remaining -= c.size
 
     return [(by_id[i], r) for i, r in doomed.items()]

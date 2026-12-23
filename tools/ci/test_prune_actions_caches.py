@@ -75,6 +75,19 @@ class PruneTest(unittest.TestCase):
         newest = cache("web-node-modules-Linux-20261109", mb=3000)
         self.assertEqual(set(run([idle, pack, other, newest])), {idle.id, other.id})
 
+    def test_size_cap_drops_a_rewritten_chain_before_a_less_recently_used_live_one(self):
+        old = [cache(f"bazel-main-pack-1-1-ab-f1-{i}", mb=1000, age_days=2) for i in range(3)]
+        new = [cache(f"bazel-main-pack-2-1-cd-f1-{i}", mb=700, age_days=1) for i in range(3)]
+        append = cache("bazel-main-pack-3-1-ef-f1-0", mb=100)
+        race = cache("bazel-main-race-pack-2-1-99-f1-0", mb=1200, age_days=1, used_days=1)
+        doomed = prune.plan(old + new + [append, race], NOW, MAIN, lambda n: False, int(3.5e9))
+        self.assertEqual({c.id for c, _ in doomed}, {c.id for c in old})
+
+    def test_small_appends_do_not_supersede_the_chain_they_extend(self):
+        base = cache("bazel-main-race-pack-1-1-ab-f1-0", mb=1200, age_days=1)
+        append = cache("bazel-main-race-pack-2-1-cd-f1-0", mb=10)
+        self.assertEqual(prune.superseded_chain_ids([base, append]), set())
+
     def test_empty(self):
         self.assertEqual(run([]), {})
 
