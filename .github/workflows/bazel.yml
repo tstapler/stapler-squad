@@ -223,6 +223,10 @@ jobs:
         if: steps.scope.outputs.code == 'true'
         run: bash tools/bzl/check-platform-targets.sh
 
+      - name: Weave cache key check
+        if: steps.scope.outputs.code == 'true'
+        run: bash tools/bzl/check-weave-cache-key.sh
+
       # The woven build runs from a committed otelc overlay; this fails when go.mod, go.sum, the otelc version or the
       # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6).
       - name: Otel overlay drift check
