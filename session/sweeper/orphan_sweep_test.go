@@ -243,6 +243,18 @@ func TestReconcileOrphans_should_ReapTrueOrphan_When_OlderThanMinAge(t *testing.
 	require.Equal(t, []string{"=staplersquad_ghost"}, f.killTargets(), "only the true orphan is killed, with an exact-match target")
 }
 
+// ssq-mux sessions run in the user's own terminal, carry no STAPLER_SESSION_UUID, and their
+// DB row ("<dir> (External #pid)") derives a different tmux name, so only the prefix identifies them.
+func TestReconcileOrphans_should_NotKill_When_SessionIsOwnedBySsqMux(t *testing.T) {
+	t.Parallel()
+	row := liveInstance("staplersquad_proj(External#42)")
+	f := &fakeTmux{list: "staplersquad_ext_proj_claude_42|1793909015\n", envFails: true, envErr: "unknown variable: STAPLER_SESSION_UUID"}
+
+	reconcileOrphanedTmuxSessions([]*instance.Instance{row}, 0, f.run, sweepNow)
+
+	require.Empty(t, f.killTargets())
+}
+
 func TestReconcileOrphans_should_SkipOrphan_When_YoungOrCreatedUnparseable(t *testing.T) {
 	t.Parallel()
 	young := sweepNow().Add(-time.Minute).Unix()

@@ -186,6 +186,9 @@ var safeSessionNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // still carries a separator.
 var mangledSuffixRe = regexp.MustCompile(`_\d{9,}$`)
 
+// muxSessionPrefix starts every ssq-mux session name (mux.GenerateSessionName, mux.RunWithName).
+const muxSessionPrefix = tmux.TmuxPrefix + "ext_"
+
 // sweepVerdict is the decision for one candidate tmux session.
 type sweepVerdict int
 
@@ -243,7 +246,8 @@ func parseSessionLine(line string) (sessionLine, bool) {
 
 // classifyByName applies the name-only rules: ours?, known?, fused-epoch artifact?
 func (k knownSessions) classifyByName(name string) sweepVerdict {
-	if name == "" || !strings.HasPrefix(name, tmux.TmuxPrefix) {
+	// ssq-mux owns its sessions' lifetime: they host a process in the user's terminal.
+	if name == "" || !strings.HasPrefix(name, tmux.TmuxPrefix) || strings.HasPrefix(name, muxSessionPrefix) {
 		return verdictIgnore
 	}
 	if !safeSessionNameRe.MatchString(name) {
