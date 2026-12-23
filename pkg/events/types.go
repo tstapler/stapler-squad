@@ -1,6 +1,7 @@
 package events
 
 import (
+	"reflect"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/detection"
@@ -170,7 +171,8 @@ const FieldStatus = "status"
 // SessionRef is the consumer-side view of a session carried on an Event.
 // *instance.Instance satisfies it; consumers needing more than this recover
 // the concrete type with a type assertion at the edge (never on the bus).
-// Callers must not pass a typed-nil pointer: a nil SessionRef means "no session".
+// A typed-nil pointer is normalized to a nil SessionRef by the constructors and
+// EventBus.Publish, so `event.Session != nil` is safe for consumers.
 type SessionRef interface {
 	Snapshot() *domain.InstanceSnapshot
 	GetStableID() string
@@ -229,12 +231,24 @@ type Event struct {
 	WorkflowPayload *WorkflowEventPayload
 }
 
+// nilIfTypedNil turns an interface holding a nil pointer (e.g. a nil
+// *instance.Instance) into a true nil interface; other values pass through.
+func nilIfTypedNil(sess SessionRef) SessionRef {
+	if sess == nil {
+		return nil
+	}
+	if v := reflect.ValueOf(sess); v.Kind() == reflect.Ptr && v.IsNil() {
+		return nil
+	}
+	return sess
+}
+
 // NewSessionCreatedEvent creates an event for session creation.
 func NewSessionCreatedEvent(sess SessionRef) *Event {
 	return &Event{
 		Type:      EventSessionCreated,
 		Timestamp: time.Now(),
-		Session:   sess,
+		Session:   nilIfTypedNil(sess),
 	}
 }
 
@@ -243,7 +257,7 @@ func NewSessionUpdatedEvent(sess SessionRef, updatedFields []string) *Event {
 	return &Event{
 		Type:          EventSessionUpdated,
 		Timestamp:     time.Now(),
-		Session:       sess,
+		Session:       nilIfTypedNil(sess),
 		UpdatedFields: updatedFields,
 	}
 }
@@ -261,7 +275,7 @@ func NewSessionUpdatedEventWithDetection(
 	return &Event{
 		Type:                EventSessionUpdated,
 		Timestamp:           time.Now(),
-		Session:             sess,
+		Session:             nilIfTypedNil(sess),
 		UpdatedFields:       updatedFields,
 		DetectedStatusTyped: detectedStatus,
 		DetectedContext:     detectedContext,

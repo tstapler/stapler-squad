@@ -85,6 +85,8 @@ func (eb *EventBus) SetPublishFilter(f func(*Event) bool) {
 // Events are sent asynchronously and non-blocking. If a subscriber's buffer is full,
 // the event is dropped for that subscriber to prevent blocking other subscribers.
 func (eb *EventBus) Publish(event *Event) {
+	event.Session = nilIfTypedNil(event.Session)
+
 	// A rejected event is dropped before Seq assignment so replay cannot resurrect it.
 	if f := eb.publishFilter.Load(); f != nil && !(*f)(event) {
 		return
