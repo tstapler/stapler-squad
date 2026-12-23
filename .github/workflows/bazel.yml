@@ -246,6 +246,17 @@ jobs:
             echo "bazel-real: read the first failing target in the test step" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # Per-phase timing table from the --profile written by the test step (and the BEP's cache hit ratio). Reporting only.
+      - name: Timing summary (profile)
+        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          [ -f profile.gz ] || { echo "no profile.gz, skipping timing summary"; exit 0; }
+          bazel build --config=ci --lockfile_mode=error //tools/ci/profilesummary
+          bazel-bin/tools/ci/profilesummary/profilesummary_/profilesummary -profile profile.gz -bep bep.json -top 8 | tee -a "$GITHUB_STEP_SUMMARY"
+
       # Driver metrics and the cache-credential counter from the BEP (Task 7.1a); a ::warning shows on auth failures.
       - name: Build metrics (bazel-trend)
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
