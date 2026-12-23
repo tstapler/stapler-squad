@@ -9,9 +9,9 @@ copy_directory(
     name = "dist_staged",
     src = "//web-app:dist",
     out = "dist",
-    visibility = ["//:__pkg__"],  # the otel weave embeds it
     # tag-reason: a 0.1 s copy of 41 MB (10 MB zstd) that costs more cache than it saves; cache sizing began in (#2117).
     tags = ["no-remote-cache"],
+    visibility = ["//:__pkg__"],  # the otel weave embeds it
 )
 
 go_library(
