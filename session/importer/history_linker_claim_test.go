@@ -62,22 +62,59 @@ func TestHistoryLinker_LinkedSession_KeepsOwnConversation(t *testing.T) {
 	assert.Equal(t, claimOther, inst.GetClaudeSession().ConversationUUID, "own file must not count as claimed")
 }
 
-func TestHistoryLinker_LinkedSession_ClearMovesToUnclaimedNotSiblingFile(t *testing.T) {
+// In a shared directory a newer unclaimed transcript cannot be attributed to anyone,
+// so linked sessions keep their own link (tmux crash: every session took the newest file).
+func TestHistoryLinker_ScanAll_should_KeepLinks_When_DirectoryIsSharedAndNewerTranscriptAppears(t *testing.T) {
+	t.Parallel()
+	f := newLinkerFixture(t, "/repo/shared")
+	aPath := f.write(t, claimOldStart, "{}", time.Hour)
+	bPath := f.write(t, claimSibling, "{}", 30*time.Minute)
+	f.write(t, claimOther, "{}", time.Second) // newest, unclaimed
+
+	a := instance.NewWithData(fields.Data{Title: "a", Path: "/repo/shared", Status: domain.Active, EverHadConversationHistory: true})
+	a.SetHistoryInfo(claimOldStart, aPath)
+	b := instance.NewWithData(fields.Data{Title: "b", Path: "/repo/shared", Status: domain.Active, EverHadConversationHistory: true})
+	b.SetHistoryInfo(claimSibling, bPath)
+	f.linker.SetInstances([]*instance.Instance{a, b})
+
+	f.linker.ScanAll()
+
+	assert.Equal(t, claimOldStart, a.GetConversationUUID())
+	assert.Equal(t, claimSibling, b.GetConversationUUID())
+}
+
+func TestHistoryLinker_NeverLinked_should_StayUnlinked_When_SeveralTranscriptsAreEligibleInSharedDir(t *testing.T) {
+	t.Parallel()
+	f := newLinkerFixture(t, "/repo/shared")
+	f.write(t, claimOldStart, "{}", time.Hour)
+	f.write(t, claimOther, "{}", time.Second)
+
+	a := instance.NewWithData(fields.Data{Title: "a", Path: "/repo/shared", Status: domain.Active, EverHadConversationHistory: true})
+	b := instance.NewWithData(fields.Data{Title: "b", Path: "/repo/shared", Status: domain.Active, EverHadConversationHistory: true})
+	f.linker.SetInstances([]*instance.Instance{a, b})
+
+	f.linker.ScanAll()
+
+	assert.False(t, a.HasClaudeSession())
+	assert.False(t, b.HasClaudeSession())
+}
+
+// An archived neighbor writes nothing, so it must not stop a lone session following /clear.
+func TestHistoryLinker_LinkedSession_should_FollowClear_When_OnlyNeighborIsArchived(t *testing.T) {
 	t.Parallel()
 	f := newLinkerFixture(t, "/repo/shared")
 	oldPath := f.write(t, claimOldStart, "{}", time.Hour)
-	f.write(t, claimOther, "{}", 2*time.Second)                // post-/clear conversation
-	siblingPath := f.write(t, claimSibling, "{}", time.Second) // newest, owned by sibling
+	f.write(t, claimOther, "{}", time.Second)
 
-	sibling := instance.NewWithData(fields.Data{Title: "sibling", Path: "/repo/shared", Status: domain.Active})
-	sibling.SetHistoryInfo(claimSibling, siblingPath)
-	inst := instance.NewWithData(fields.Data{Title: "cleared", Path: "/repo/shared", Status: domain.Active, EverHadConversationHistory: true})
-	inst.SetHistoryInfo(claimOldStart, oldPath)
-	f.linker.SetInstances([]*instance.Instance{sibling, inst})
+	archivedAt := f.now.Add(-time.Hour)
+	gone := instance.NewWithData(fields.Data{Title: "gone", Path: "/repo/shared", Status: domain.Stopped, ArchivedAt: &archivedAt})
+	live := instance.NewWithData(fields.Data{Title: "live", Path: "/repo/shared", Status: domain.Active, EverHadConversationHistory: true})
+	live.SetHistoryInfo(claimOldStart, oldPath)
+	f.linker.SetInstances([]*instance.Instance{gone, live})
 
-	f.linker.correlateSession(inst, true)
+	f.linker.ScanAll()
 
-	assert.Equal(t, claimOther, inst.GetClaudeSession().ConversationUUID)
+	assert.Equal(t, claimOther, live.GetConversationUUID())
 }
 
 // Original incident: the newest file is an unclaimed conversation that began

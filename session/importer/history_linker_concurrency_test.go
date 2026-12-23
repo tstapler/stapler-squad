@@ -133,7 +133,6 @@ func TestHistoryLinker_Commit_should_NotDoubleLink_When_SiblingClaimsBetweenDete
 func TestHistoryLinker_Commit_should_Reselect_When_ChosenConversationWasClaimed(t *testing.T) {
 	t.Parallel()
 	f := newLinkerFixture(t, "/repo/reselect")
-	f.write(t, claimOwnStart, "{}", 5*time.Second)
 	newest := f.write(t, claimOther, "{}", time.Second)
 	a := instance.NewWithData(fields.Data{Title: "a", Path: "/repo/reselect", Status: domain.Active})
 	a.SetProcessManagerForTest(panePIDCountingPM{calls: new(atomic.Int64)})
@@ -143,6 +142,7 @@ func TestHistoryLinker_Commit_should_Reselect_When_ChosenConversationWasClaimed(
 	info, viaPath := f.linker.detectLink(a, false)
 	require.Equal(t, claimOther, info.ConversationUUID)
 	b.SetHistoryInfo(claimOther, newest)
+	f.write(t, claimOwnStart, "{}", 5*time.Second)
 
 	committed := f.linker.commitLink(a, info, viaPath, false)
 

@@ -1,14 +1,18 @@
 package tmux
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/shirou/gopsutil/v4/process"
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
 )
 
@@ -23,9 +27,9 @@ var resolvedClientBinaries sync.Map // socket string -> string (binary path)
 // targeting serverSocket, so this process's own client always speaks the
 // same protocol version as whatever server it's actually about to talk to.
 //
-// TMUX_BIN, if set, always wins -- unchanged from Binary()'s own precedent,
-// for tests and operators who want to pin a specific binary regardless of
-// what's already running.
+// TMUX_BIN wins (unless older than the shipped tmux, see tmuxBinOverride), for
+// tests and operators who want to pin a specific binary regardless of what's
+// already running.
 //
 // Otherwise: if a tmux server is ALREADY running on serverSocket (e.g. a
 // long-lived shared default-socket server this process didn't start), this
@@ -51,7 +55,7 @@ var resolvedClientBinaries sync.Map // socket string -> string (binary path)
 // socket_owner_linux.go's /proc reads) is the only mechanism, and where it
 // isn't available this simply degrades to the pre-existing behavior.
 func ResolveClientForSocket(serverSocket string) string {
-	if bin := os.Getenv("TMUX_BIN"); bin != "" {
+	if bin := tmuxBinOverride(); bin != "" {
 		return bin
 	}
 	// Under test, every socket is a freshly minted, per-test/per-process
@@ -157,4 +161,67 @@ func tmuxSocketFilePath(socket string) (string, error) {
 		dir = "/tmp"
 	}
 	return filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), name), nil
+}
+
+// pinnedTmuxPath returns the tmux this build ships, "" if unavailable. It is
+// nil without the embed_tmux tag, where there is no pin to compare against.
+var pinnedTmuxPath func() string
+
+var vettedOverrides sync.Map // TMUX_BIN value -> vetted path ("" = ignored)
+
+// tmuxBinOverride returns TMUX_BIN, or "" if it is unset or names a tmux older
+// than the shipped one: a stale 3.4 segfaulted the server, losing every session.
+func tmuxBinOverride() string {
+	bin := os.Getenv("TMUX_BIN")
+	if bin == "" || pinnedTmuxPath == nil {
+		return bin
+	}
+	if v, ok := vettedOverrides.Load(bin); ok {
+		return v.(string)
+	}
+	vetted := vetTmuxOverride(bin, pinnedTmuxPath(), tmuxVersionOf)
+	vettedOverrides.Store(bin, vetted)
+	return vetted
+}
+
+func vetTmuxOverride(override, pinned string, version func(bin string) string) string {
+	if override == "" || pinned == "" {
+		return override
+	}
+	got, want := version(override), version(pinned)
+	if !tmuxVersionOlder(got, want) {
+		return override
+	}
+	log.Error("ignoring TMUX_BIN: it is older than the tmux this build ships; unset it",
+		"tmux_bin", override, "tmux_bin_version", got, "shipped_version", want)
+	return ""
+}
+
+var tmuxVersionNumber = regexp.MustCompile(`(\d+)\.(\d+)([a-z]?)`)
+
+// tmuxVersionOlder reports a < b for `tmux -V` output; false if either is unparseable.
+func tmuxVersionOlder(a, b string) bool {
+	x, y := tmuxVersionNumber.FindStringSubmatch(a), tmuxVersionNumber.FindStringSubmatch(b)
+	if x == nil || y == nil {
+		return false
+	}
+	for i := 1; i <= 2; i++ {
+		m, _ := strconv.Atoi(x[i])
+		n, _ := strconv.Atoi(y[i])
+		if m != n {
+			return m < n
+		}
+	}
+	return x[3] < y[3]
+}
+
+// tmuxVersionOf returns `bin -V` output, "" if it cannot be run.
+func tmuxVersionOf(bin string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := safeexec.CommandContext(ctx, bin, "-V").Output()
+	if err != nil {
+		return ""
+	}
+	return normalizeTmuxVersion(string(out))
 }

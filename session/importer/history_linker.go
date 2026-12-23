@@ -387,14 +387,12 @@ func (hl *HistoryLinker) detectLink(inst *instance.Instance, alreadyLinked bool)
 	// Use the effective root dir (worktree path for worktree sessions) so we look in
 	// the right ~/.claude/projects/ subdirectory, not the base repository path.
 	//
-	// Skip this fallback for already-linked Paused or Hibernated sessions: the
-	// "most recently modified" heuristic is wrong when other sessions have run in
-	// the same directory after the pause, because their newer JSONL files would
-	// replace the correct stored UUID with a different session's conversation UUID.
-	// Active sessions still use the fallback so that /clear-triggered UUID changes
-	// (new conversation file created while the session is live) are detected promptly.
-	pathFallbackAllowed := !alreadyLinked ||
-		(inst.Status != domain.Paused && inst.Status != domain.Hibernated && inst.Status != domain.Stopped)
+	// Skip this fallback for archived sessions (they write nothing) and for
+	// already-linked sessions that aren't running: a newer file is someone else's.
+	// Active ones use it to follow /clear; see detectUnclaimedByPath for shared dirs.
+	snap := inst.Snapshot()
+	pathFallbackAllowed := snap.ArchivedAt == nil && (!alreadyLinked ||
+		(snap.Status != domain.Paused && snap.Status != domain.Hibernated && snap.Status != domain.Stopped))
 	if info == nil && pathFallbackAllowed {
 		if effectivePath := inst.GetEffectiveRootDir(); effectivePath != "" {
 			info, err = hl.detectUnclaimedByPath(inst, effectivePath, !alreadyLinked)
@@ -478,9 +476,16 @@ func (hl *HistoryLinker) claimedByOther(inst *instance.Instance, uuid string) bo
 }
 
 // detectUnclaimedByPath is DetectByPath minus conversations linked to another
-// monitored instance and, for a never-linked session, ones that began before it
-// existed. Returns nil, nil when no candidate qualifies.
+// monitored instance. A never-linked session takes one only under the rules of
+// claudeproc.PickAdoptable. A linked session in a shared directory takes none: a
+// newer file there cannot be attributed (e.g. a sibling's, after /clear).
+// Returns nil, nil when no candidate qualifies.
 func (hl *HistoryLinker) detectUnclaimedByPath(inst *instance.Instance, path string, neverLinked bool) (*claudeproc.HistoryFileInfo, error) {
+	shared := hl.sharesDirectory(inst, path)
+	if shared && !neverLinked {
+		return nil, nil //nolint:nilnil
+	}
+
 	candidates, err := hl.detector.DetectAllByPath(path)
 	if err != nil || len(candidates) == 0 {
 		return nil, err
@@ -495,32 +500,34 @@ func (hl *HistoryLinker) detectUnclaimedByPath(inst *instance.Instance, path str
 			claimed[uuid] = true
 		}
 	}
-
-	// Linked sessions are excluded: a resume_id session's file carries pre-creation
-	// timestamps. Sessions that lost their UUID before EverHadConversationHistory
-	// existed are not protected from this filter.
-	var notBefore time.Time
-	if snap := inst.Snapshot(); neverLinked && !snap.EverHadConversationHistory {
-		notBefore = snap.CreatedAt
-	}
-
-	for i := range candidates {
-		if claimed[candidates[i].ConversationUUID] {
+	unclaimed := candidates[:0]
+	for _, c := range candidates {
+		if claimed[c.ConversationUUID] {
 			log.Debug("HistoryLinker: skipping conversation owned by another session",
-				"session", inst.Title, "conv_uuid", candidates[i].ConversationUUID)
+				"session", inst.Title, "conv_uuid", c.ConversationUUID)
 			continue
 		}
-		if notBefore.IsZero() {
-			return &candidates[i], nil
-		}
-		if started, ok := claudeproc.JsonlStartTime(candidates[i].HistoryFilePath); ok && started.Before(notBefore) {
-			log.Debug("HistoryLinker: skipping conversation that predates session",
-				"session", inst.Title, "conv_uuid", candidates[i].ConversationUUID)
-			continue
-		}
-		return &candidates[i], nil
+		unclaimed = append(unclaimed, c)
 	}
-	return nil, nil //nolint:nilnil
+
+	if neverLinked {
+		return claudeproc.PickAdoptable(unclaimed, path, inst.AdoptionFilter(shared)), nil
+	}
+	if len(unclaimed) == 0 {
+		return nil, nil //nolint:nilnil
+	}
+	return &unclaimed[0], nil
+}
+
+// sharesDirectory reports whether another unarchived monitored instance works in dir.
+func (hl *HistoryLinker) sharesDirectory(inst *instance.Instance, dir string) bool {
+	for _, other := range hl.Instances() {
+		if other != inst && other.Snapshot().ArchivedAt == nil &&
+			filepath.Clean(other.GetEffectiveRootDir()) == filepath.Clean(dir) {
+			return true
+		}
+	}
+	return false
 }
 
 // recordMiss increments the miss counter for a session and schedules the next
