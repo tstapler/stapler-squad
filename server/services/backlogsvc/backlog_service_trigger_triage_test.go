@@ -239,7 +239,9 @@ func TestTriggerTriage_ParseErrorAtCap_TripsCircuitImmediately(t *testing.T) {
 		sessions, listErr := storage.ListItemSessions(t.Context(), item.ID)
 		return listErr == nil && len(sessions) == 1 && sessions[0].EndReason == "triage_circuit_tripped"
 	}, 30*time.Second, 50*time.Millisecond)
-	_, open, err := storage.OpenStuckState(t.Context(), item.ID, domain.StuckReasonOrphanedTriage)
-	require.NoError(t, err)
-	assert.True(t, open, "orphaned_triage stuck row opened at trip time")
+	// The end reason is written before tripTriageCircuit's MarkStuck, so the row lands slightly later.
+	require.Eventually(t, func() bool {
+		_, open, stuckErr := storage.OpenStuckState(t.Context(), item.ID, domain.StuckReasonOrphanedTriage)
+		return stuckErr == nil && open
+	}, 30*time.Second, 50*time.Millisecond, "orphaned_triage stuck row opened at trip time")
 }
