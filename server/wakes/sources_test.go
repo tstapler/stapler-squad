@@ -430,3 +430,14 @@ func TestSchedule_should_RefuseGuidanceAnswered_When_RequestHasNoAsker(t *testin
 	assert.Contains(t, err.Error(), "is not yours")
 	r.requireNoRows("session-a")
 }
+
+// An empty owner equals an empty asker, so only the explicit empty-asker clause refuses it.
+func TestAuthorizeGuidanceRequest_should_RefuseEmptyOwner_When_RequestHasNoAsker(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.guidance.open("gNone", "")
+
+	err := r.d.authorizeGuidanceRequest(context.Background(), "", "gNone")
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Contains(t, err.Error(), "is not yours")
+}
