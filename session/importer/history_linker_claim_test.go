@@ -152,6 +152,25 @@ func TestHistoryLinker_LinkedSession_should_KeepItsLink_When_ItsPaneIsDead(t *te
 	assert.Equal(t, claimOldStart, inst.GetConversationUUID())
 }
 
+// An archived twin claiming the same id must not push a session off its own link.
+func TestHistoryLinker_LinkedSession_should_KeepItsLink_When_AnotherRecordClaimsTheSameConversation(t *testing.T) {
+	t.Parallel()
+	f := newLinkerFixture(t, "/repo/twin")
+	ownPath := f.write(t, claimOldStart, "{}", time.Hour)
+	f.write(t, claimOther, "{}", time.Second)
+
+	archivedAt := f.now.Add(-time.Hour)
+	twin := instance.NewWithData(fields.Data{Title: "twin", Path: "/repo/twin", Status: domain.Stopped, ArchivedAt: &archivedAt})
+	twin.SetHistoryInfo(claimOldStart, ownPath)
+	a := instance.NewWithData(fields.Data{Title: "a", Path: "/repo/twin", Status: domain.Active})
+	a.SetHistoryInfo(claimOldStart, ownPath)
+	f.linker.SetInstances([]*instance.Instance{twin, a})
+
+	f.linker.ScanAll()
+
+	assert.Equal(t, claimOldStart, a.GetConversationUUID())
+}
+
 func TestHistoryLinker_LinkedSession_should_FillItsHistoryPath_When_DirectoryIsShared(t *testing.T) {
 	t.Parallel()
 	f := newLinkerFixture(t, "/repo/shared")

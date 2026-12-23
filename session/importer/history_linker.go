@@ -448,7 +448,9 @@ func (hl *HistoryLinker) commitLinkLocked(inst *instance.Instance, info *claudep
 	if viaPath && !alreadyLinked && inst.HasClaudeSession() {
 		return nil
 	}
-	if viaPath && hl.claimedByOther(inst, info.ConversationUUID) {
+	// A session's own link stands even if another record claims it too.
+	ownLink := alreadyLinked && info.ConversationUUID == inst.GetClaudeConversationUUID()
+	if viaPath && !ownLink && hl.claimedByOther(inst, info.ConversationUUID) {
 		redo, err := hl.detectUnclaimedByPath(inst, inst.GetEffectiveRootDir(), !alreadyLinked, true)
 		if err != nil {
 			log.Warn("HistoryLinker: path-based re-detect error", "session", inst.Title, "err", err)
