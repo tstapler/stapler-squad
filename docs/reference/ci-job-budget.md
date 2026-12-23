@@ -61,7 +61,7 @@ Deleted: `build.yml`, `main-ci.yml`, `mcp-integration.yml`, `fallback-canary.yml
 | `main-ci.yml` `test-tmux`, `test-rest` | Full `-race` suite with pinned tmux 3.8 and the xterm.js oracle | `Full race suite (main)` (Bazel `--config=race`, every `go_test`, no `-short`). ACCEPTED GAP: the pinned tmux 3.8 and socat are not passed to these tests (only the fidelity and PTY steps build them), so tmux- and socat-dependent tests use the runner's tmux or skip, plus the push-only tymux fidelity corpus and first-paint e2e step with `FIDELITY_REQUIRE_ORACLE=1` (the oracle's `node_modules` are not in the Bazel sandbox, so it runs natively like the PTY stress) |
 | `main-ci.yml` `test` (global 60% coverage gate) | `go-test-coverage` threshold over `server`, `session`, `config` | ACCEPTED GAP: no Bazel coverage gate exists yet. `make test-coverage` stays for local use |
 | `main-ci.yml` `build` (5-platform matrix) | Cross-compile linux amd64/arm64, darwin amd64/arm64, windows amd64 | `bazel` on main builds linux amd64 and windows amd64/arm64 (and the PE header test). `bazel-macos.yml` builds darwin arm64 and amd64 but only on macOS-specific paths, non-blocking, and has never run. ACCEPTED GAP: linux/arm64 and a Go-change-triggered darwin build (no Bazel platform for either) |
-| `mcp-integration.yml` | `server/mcp` (`-race`) and `server/services` integration suites | `bazel-coverage` `integration` shard (`MCP integration`, `Services integration`), PR and push |
+| `mcp-integration.yml` | `server/mcp` (`-race`) and `server/services` integration suites | `bazel-coverage` `mcp` and `services` shards (`MCP integration`, `Services integration`), PR and push |
 | `fallback-canary.yml` | Weekly `make ready` and `make build` plus e2e shard 1 without Bazel; `pass-set-equality` | Retired by owner decision: the make fallback is no longer proven in CI (ACCEPTED). The Makefile and the native `go build`/`go test` loop stay for local development |
 | `nightly.yml` `integration-coverage` | `go test -race -tags integration ./...` with a coverage profile (advisory) | `nightly.yml` `integration`: Bazel `--config=integration` over every `go_test` (advisory, no `-race`). ACCEPTED GAP: no coverage profile artifact, and tymuxd-backed `-tags integration` tests (`session/tymux`) skip because no `TYMUXD_BIN`, tmux or socat is provided |
 | `nightly.yml` `e2e-secondary-browsers` | Firefox and WebKit projects (advisory) | `e2e-full.yml` `e2e secondary browsers`, against the Bazel-built binary (now with the seed tools set) |
@@ -251,3 +251,17 @@ Queue wait over 819 jobs: median 2 s, p90 57 s, p99 212 s; 17.8% waited over 30 
 ### `bazel-coverage` split into parallel shards (2026-12-17)
 
 A PR's critical path was the serial `bazel-coverage` job (52 min in run 49972640170: select 4.5, race 22, services 8, MCP 6, smoke 6, guards 3). It is now three matrix jobs on separate runners, `coverage (race)`, `coverage (integration)` (MCP + services) and `coverage (guards)` (guards, oracle, scanner, smoke), plus a small aggregator job that keeps the required check name `bazel-coverage`. Expected PR wall: about 28 min (select + race) instead of 52. Cost: three runners instead of one, each repeating checkout and select. Branch protection is unchanged because only the aggregator is required; `count-pr-checks.py` now reports three more non-required checks. Rollback: revert the commit.
+
+### Non-e2e wall-clock cuts (2026-12-23)
+
+Measured on 147 successful PR runs since 2026-12-22 (`gh api repos/tstapler/stapler-squad/actions/runs/<id>/jobs`, step medians). Root causes and fixes:
+
+| Job | Cause (median) | Fix |
+|---|---|---|
+| `pr-guards` | `Guard scripts` 160 s, of which `tools/bzl/check-test-tags.sh` ran about 100 s: a bash loop forking `grep`/`tr` per line of every BUILD file | One awk pass, 0.1 s; fails closed if awk errors; `check-test-tags_test.sh` unchanged and passing |
+| `coverage (*)` | `Select the affected targets` 100 s in each of 3 shards: it ran before the remote cache proxy started, so 44 actions compiled locally | Proxy and cache flags now start before the selector |
+| `coverage (integration)` | MCP 600 s + services 570 s run serially in one shard (1361 s wall, the PR critical path) | Split into `coverage (mcp)` and `coverage (services)`; the required `bazel-coverage` aggregator is unchanged (one more non-required check) |
+| `gates` | Every PR ran the Go and web gate families | `scope` step: a Go-only diff skips jscpd, Storybook and codemod tests (about 90 s); a `web-app/`-only diff skips golangci-lint (both passes), custom lint, vet-tags, ssqstock (about 200 s). Push, dispatch, workflow or other path changes run everything; main pushes always run all |
+| `trial (*)` | Baseline ran before cold, serially | Baseline is its own job (same check name) beside cold; warm still follows cold |
+
+Not changed: the integration and race configs compile cold on PRs (330 of 2788 actions remote hits) because main never populates the remote cache for those configs; fixing it needs a second cache prefix and the 10 GB quota has no room. `autofix` is 2 minutes and not on the critical path.

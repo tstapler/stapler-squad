@@ -45,7 +45,7 @@ FNR == 1 { prev = "" }
   if (hit != "" && prev !~ reason && line !~ reason && !((FILENAME " " hit) in base))
     printf "FAIL %s:%d: tag \"%s\" needs a '"'"'# tag-reason: <text> (#<issue>)'"'"' comment on this or the preceding line\n", FILENAME, FNR, hit
   prev = line
-}' "${list[@]}")
+}' "${list[@]}") || { echo "FAIL: awk scan errored; the tag check did not run" >&2; exit 2; }
 if [ -z "$out" ]; then echo PASS; exit 0; fi
 printf '%s\n' "$out"
 exit 1
