@@ -463,25 +463,47 @@ jobs:
           # Never saves: only the `bazel` job writes the one disk-cache entry the 10 GB repo quota has room for.
           cache-save: false
 
-      # Proxy and cache flags come before the selector so its `bazel build` can read the remote cache. Measured: no gain yet,
-      # its 44 toolchain actions still run locally (0 remote hits, 75-110 s per shard); cause not found.
-      # Reads the remote cache the `bazel` job writes on main; never uploads (the proxy's last writer wins per prefix).
+      # Race-config compile actions never match the `bazel` job's default-config entries (the config changes every action key), so
+      # the race shard has its own prefix: main's full -race run writes it, PR race shards (and any shard) read bazel-main only.
+      # A separate prefix because the proxy's last writer wins per prefix. Other shards read bazel-main and never upload.
+      - name: Remote cache role for this shard
+        id: cacheprefix
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_PREFIX: ${{ inputs.cache_prefix }}
+        run: |
+          prefix=bazel-main; upload=false
+          if [ "$SHARD" = race ]; then
+            base=bazel-main
+            [[ $INPUT_PREFIX =~ ^exp-[A-Za-z0-9._-]{1,100}$ ]] && base=$INPUT_PREFIX  # a dispatch experiment stays under exp-
+            prefix="$base-race"
+            if [ "$EVENT" != pull_request ] && { [ "$REF" = refs/heads/main ] || [ "$base" != bazel-main ]; }; then upload=true; fi
+          fi
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"; echo "upload=$upload" >> "$GITHUB_OUTPUT"
+          echo "remote cache: prefix=$prefix upload=$upload"
+
       - name: Start the remote cache proxy
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # a failed cargo install leaves the shard on an uncached build
         uses: ./.github/actions/bazel-cache-proxy/start
         with:
-          prefix: bazel-main
-          upload: 'false'
+          prefix: ${{ steps.cacheprefix.outputs.prefix }}
+          upload: ${{ steps.cacheprefix.outputs.upload }}
 
       - name: Options for the coverage steps
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        env:
+          CACHE_UPLOAD: ${{ steps.cacheprefix.outputs.upload }}
+          SHARD: ${{ matrix.shard }}
         run: |
           if [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ]; then
             for _ in $(seq 300); do curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1 && break; sleep 1; done
             if curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1; then
               # Inline the policy: `bazel query` does not resolve build:ci-cache-read, so --config= fails there.
-              echo "build --remote_cache=http://127.0.0.1:9090/cache --remote_upload_local_results=false --experimental_remote_cache_eviction_retries=5" >> "$HOME/.bazelrc"
+              echo "build --remote_cache=http://127.0.0.1:9090/cache --remote_upload_local_results=$CACHE_UPLOAD --experimental_remote_cache_eviction_retries=5" >> "$HOME/.bazelrc"
               sed -n 's/^build:ci-cache-read /build /p' .bazelrc >> "$HOME/.bazelrc"
             fi
           fi
@@ -489,9 +511,11 @@ jobs:
           # Not /usr/local/lib/android: a Bazel repository rule fails if the SDK ANDROID_HOME names is gone.
           sudo rm -rf /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          # Race test binaries are ~10 GB of a full -race run's upload (83 blobs over 100 MB) and relink in seconds; keep them out of the cache.
+          [ "$SHARD" = race ] && echo "build --modify_execution_info=GoLink=+no-remote-cache" >> "$HOME/.bazelrc"
           cat >> "$HOME/.bazelrc" <<EOF
           common --lockfile_mode=error
-          build --config=ci --remote_upload_local_results=false
+          build --config=ci --remote_upload_local_results=${CACHE_UPLOAD:-false}
           test --test_env=HOME=$RUNNER_TEMP/home --sandbox_writable_path=$RUNNER_TEMP/home --test_env=GO_TEST_WRAP_TESTV=1
           EOF
 
@@ -743,6 +767,10 @@ jobs:
           ' || rc=$?
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: release smoke exceeded 10m"; fi
           exit "$rc"
+
+      - name: Publish and report the remote cache
+        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        uses: ./.github/actions/bazel-cache-proxy/flush
 
       - name: Coverage results
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
