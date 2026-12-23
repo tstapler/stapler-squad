@@ -116,3 +116,15 @@ func TestRunJSONOutput(t *testing.T) {
 }
 
 func writeFile(p, s string) error { return os.WriteFile(p, []byte(s), 0o644) }
+
+// Shape captured from a real Bazel 9 BEP: "total" aggregates every other entry (71 = 50 + 21).
+const totalEntryBEP = `{"id":{"buildMetrics":{}},"buildMetrics":{"actionSummary":{"runnerCount":[{"name":"total","count":71},{"name":"disk cache hit","count":50,"execKind":"Remote"},{"name":"internal","count":21}]},"timingMetrics":{"wallTimeInMs":"1000"}}}
+`
+
+func TestTotalRunnerEntryIsNotCountedAsSpawns(t *testing.T) {
+	t.Parallel()
+	s := summarize(t, totalEntryBEP)
+	if s.Spawns != 50 || s.CacheHits != 50 || s.CacheHitRatio != 1 {
+		t.Fatalf("spawns=%d hits=%d ratio=%v, want 50/50/1", s.Spawns, s.CacheHits, s.CacheHitRatio)
+	}
+}
