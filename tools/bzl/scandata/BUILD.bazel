@@ -290,6 +290,7 @@ filegroup(
         "//tools/ci/guardpaths:go_sources",
         "//tools/ci/protobreaking:go_sources",
         "//tools/ci/selectionfanin:go_sources",
+        "//tools/ci/selectormiss:go_sources",
         "//tools/docscoverage/cmd/docscoverage:go_sources",
         "//tools/docscoverage/internal/changed:go_sources",
         "//tools/docscoverage/internal/check:go_sources",
