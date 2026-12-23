@@ -1,9 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
 
-// Plain primary is below 4.5:1 on cardBackground in the light, cyberpunk77 and clean themes.
-const accentText = `color-mix(in srgb, ${vars.color.primary} 75%, ${vars.color.textPrimary})`;
-
 export const nav = style({
   position: "fixed",
   bottom: 0,
@@ -56,7 +53,7 @@ export const navItem = style({
 });
 
 export const navItemActive = style({
-  color: accentText,
+  color: vars.color.accentText,
 
   selectors: {
     "&:hover": {
@@ -83,7 +80,7 @@ export const newSessionButton = style({
   justifyContent: "center",
   minHeight: "64px",
   fontSize: vars.fontSize.xs,
-  color: accentText,
+  color: vars.color.accentText,
   background: "transparent",
   border: "none",
   cursor: "pointer",
@@ -217,11 +214,12 @@ export const moreSheetItem = style({
     "&:hover": {
       background: vars.color.hoverBackground,
     },
+    "&:focus-visible": { outline: `2px solid ${vars.color.primary}`, outlineOffset: "-2px" },
   },
 });
 
 export const moreSheetItemActive = style({
-  color: accentText,
+  color: vars.color.accentText,
   fontWeight: "600",
 });
 
@@ -285,7 +283,6 @@ export const moreSheetSignOut = style({
   minHeight: "44px",
   selectors: {
     "&[aria-disabled=true]": { cursor: "default" },
-    "&:focus-visible": { outline: `2px solid ${vars.color.primary}`, outlineOffset: "-2px" },
   },
 });
 
