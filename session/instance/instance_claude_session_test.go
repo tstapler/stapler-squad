@@ -143,6 +143,19 @@ func TestForgetResumeConversation_should_ClearTheUUIDAndHistoryPathUnderTheLocks
 	assert.True(t, snap.EverHadConversationHistory, "unlike ClearConversationState it keeps the history flag")
 }
 
+// A resume whose transcript is gone must not be retried forever.
+func TestStart_should_ForgetTheStaleConversation_When_ItsTranscriptIsGone(t *testing.T) {
+	t.Parallel()
+	f := newDisplayFixture(t)
+	f.inst.historyDetector = newClaimFixture(t, f.inst.GetEffectiveRootDir()).detector
+	f.inst.SetHistoryInfo("stale", "/history/stale.jsonl")
+
+	require.NoError(t, f.inst.Start(false))
+
+	assert.Empty(t, f.inst.GetConversationUUID())
+	assert.Empty(t, f.inst.Snapshot().HistoryFilePath)
+}
+
 // A shared directory cannot be re-detected from, so the resumed id is the only record of it.
 func TestStart_should_KeepTheResumedConversation_When_ColdRestoringInASharedDirectory(t *testing.T) {
 	t.Parallel()

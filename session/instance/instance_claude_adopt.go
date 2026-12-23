@@ -1,6 +1,9 @@
 package instance
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
@@ -21,6 +24,16 @@ func (i *Instance) detectAdoptableByPath(detector *claudeproc.HistoryFileDetecto
 	filter := i.AdoptionFilter(false)
 	filter.OwnedByOther = i.conversationOwnershipGuard
 	return claudeproc.PickAdoptable(candidates, path, filter), nil
+}
+
+// resumedTranscriptMissing reports that the recorded history file no longer exists,
+// so resuming it again could only fail. An unrecorded path proves nothing.
+func resumedTranscriptMissing(historyFile string) bool {
+	if historyFile == "" {
+		return false
+	}
+	_, err := os.Stat(historyFile)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // AdoptionFilter returns the rules for adopting a path-detected conversation,

@@ -1011,9 +1011,12 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 					logPTYUnavailableIfUnexpected("cold-restored session: pty attach failed, controller and sendkeys unavailable", i.Title, ptyErr)
 				}
 			}
-			// The resumed id stays: a shared directory can't be re-detected from. A
-			// stale one is cleared by recoverFromStaleResume, a changed one by the linker.
-			i.TryExtractConversationUUID() // no-op when already linked
+			// The resumed id stays unless its transcript is gone: a shared directory can't
+			// be re-detected from, and there the linker doesn't follow a newer file either.
+			if resumedTranscriptMissing(record.HistoryFile(&i.rec)) {
+				record.ForgetResumeConversation(&i.rec)
+			}
+			i.TryExtractConversationUUID() // no-op when still linked
 		} else {
 			// HotRestore: tmux never died, so nothing was ever at risk of loss.
 			reviveOutcome = domain.ReviveOutcomeResumeLive

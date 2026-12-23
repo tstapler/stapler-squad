@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/stretchr/testify/assert"
 )
 
@@ -140,4 +142,23 @@ func TestVetTmuxOverride_should_RejectOnlyAnOlderTmux_When_APinIsKnown(t *testin
 			assert.Equal(t, tc.want, vetTmuxOverride(tc.override, tc.pinned, version))
 		})
 	}
+}
+
+// Not parallel: sets TMUX_BIN and the package's pin.
+func TestBinary_should_IgnoreAnOlderTMUXBIN_When_TheBuildPinsATmux(t *testing.T) {
+	dir := t.TempDir()
+	fake := func(name, version string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho 'tmux "+version+"'\n"), 0o755))
+		return path
+	}
+	pinned, stale := fake("tmux-pinned", "3.8"), fake("tmux-stale", "3.4")
+	prev := pinnedTmuxPath
+	pinnedTmuxPath = func() string { return pinned }
+	t.Cleanup(func() { pinnedTmuxPath = prev })
+	t.Setenv("TMUX_BIN", stale)
+
+	assert.Empty(t, tmuxBinOverride())
+	assert.NotEqual(t, stale, Binary())
+	assert.NotEqual(t, stale, ResolveClientForSocket("irrelevant"))
 }

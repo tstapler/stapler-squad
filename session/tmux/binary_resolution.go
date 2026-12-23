@@ -82,6 +82,7 @@ func ResolveClientForSocket(serverSocket string) string {
 				"socket", resolved, "pinnedBinary", bin, "serverBinary", path)
 		}
 		bin = path
+		warnOldServer(resolved, path)
 	}
 	resolvedClientBinaries.Store(resolved, bin)
 	return bin
@@ -179,8 +180,15 @@ func tmuxBinOverride() string {
 	if v, ok := vettedOverrides.Load(bin); ok {
 		return v.(string)
 	}
-	vetted := vetTmuxOverride(bin, pinnedTmuxPath(), tmuxVersionOf)
-	vettedOverrides.Store(bin, vetted)
+	probed := true
+	vetted := vetTmuxOverride(bin, pinnedTmuxPath(), func(path string) string {
+		v := tmuxVersionOf(path)
+		probed = probed && v != ""
+		return v
+	})
+	if probed { // a probe that timed out on a loaded host must not stick
+		vettedOverrides.Store(bin, vetted)
+	}
 	return vetted
 }
 
@@ -195,6 +203,18 @@ func vetTmuxOverride(override, pinned string, version func(bin string) string) s
 	log.Error("ignoring TMUX_BIN: it is older than the tmux this build ships; unset it",
 		"tmux_bin", override, "tmux_bin_version", got, "shipped_version", want)
 	return ""
+}
+
+// warnOldServer logs when the running server is older than the shipped tmux: it
+// keeps being used, since replacing it would kill its sessions.
+func warnOldServer(socket, serverBinary string) {
+	if pinnedTmuxPath == nil {
+		return
+	}
+	if got, want := tmuxVersionOf(serverBinary), tmuxVersionOf(pinnedTmuxPath()); tmuxVersionOlder(got, want) {
+		log.Error("running tmux server is older than the tmux this build ships; restart it when its sessions can be lost",
+			"socket", socket, "server_binary", serverBinary, "server_version", got, "shipped_version", want)
+	}
 }
 
 var tmuxVersionNumber = regexp.MustCompile(`(\d+)\.(\d+)([a-z]?)`)

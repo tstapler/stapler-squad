@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/proccontract"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -110,11 +112,72 @@ func TestHistoryLinker_LinkedSession_should_FollowClear_When_OnlyNeighborIsArchi
 	gone := instance.NewWithData(fields.Data{Title: "gone", Path: "/repo/shared", Status: domain.Stopped, ArchivedAt: &archivedAt})
 	live := instance.NewWithData(fields.Data{Title: "live", Path: "/repo/shared", Status: domain.Active, EverHadConversationHistory: true})
 	live.SetHistoryInfo(claimOldStart, oldPath)
+	live.SetProcessManagerForTest(livePanePM{})
 	f.linker.SetInstances([]*instance.Instance{gone, live})
 
 	f.linker.ScanAll()
 
 	assert.Equal(t, claimOther, live.GetConversationUUID())
+}
+
+// One transcript, two unlinked sessions: it could be either one's.
+func TestHistoryLinker_NeverLinked_should_StayUnlinked_When_AnotherUnlinkedSessionSharesTheDir(t *testing.T) {
+	t.Parallel()
+	f := newLinkerFixture(t, "/repo/shared")
+	f.write(t, claimOther, "{}", time.Second)
+
+	a := instance.NewWithData(fields.Data{Title: "a", Path: "/repo/shared", Status: domain.Active})
+	b := instance.NewWithData(fields.Data{Title: "b", Path: "/repo/shared", Status: domain.Active})
+	f.linker.SetInstances([]*instance.Instance{a, b})
+
+	f.linker.ScanAll()
+
+	assert.False(t, a.HasClaudeSession())
+	assert.False(t, b.HasClaudeSession())
+}
+
+// With its pane gone a session cannot have run /clear, so a newer file is not its own.
+func TestHistoryLinker_LinkedSession_should_KeepItsLink_When_ItsPaneIsDead(t *testing.T) {
+	t.Parallel()
+	f := newLinkerFixture(t, "/repo/lone")
+	oldPath := f.write(t, claimOldStart, "{}", time.Hour)
+	f.write(t, claimOther, "{}", time.Second)
+
+	inst := instance.NewWithData(fields.Data{Title: "lone", Path: "/repo/lone", Status: domain.Active})
+	inst.SetHistoryInfo(claimOldStart, oldPath)
+	f.linker.SetInstances([]*instance.Instance{inst})
+
+	f.linker.ScanAll()
+
+	assert.Equal(t, claimOldStart, inst.GetConversationUUID())
+}
+
+func TestHistoryLinker_LinkedSession_should_FillItsHistoryPath_When_DirectoryIsShared(t *testing.T) {
+	t.Parallel()
+	f := newLinkerFixture(t, "/repo/shared")
+	ownPath := f.write(t, claimOldStart, "{}", time.Hour)
+	f.write(t, claimOther, "{}", time.Second)
+
+	a := instance.NewWithData(fields.Data{Title: "a", Path: "/repo/shared", Status: domain.Active})
+	a.SetClaudeSession(&domain.ClaudeSessionData{ConversationUUID: claimOldStart})
+	b := instance.NewWithData(fields.Data{Title: "b", Path: "/repo/shared", Status: domain.Active})
+	f.linker.SetInstances([]*instance.Instance{a, b})
+
+	f.linker.correlateSession(a, true)
+
+	assert.Equal(t, claimOldStart, a.GetConversationUUID())
+	assert.Equal(t, ownPath, a.Snapshot().HistoryFilePath)
+}
+
+func TestHistoryLinker_should_ThrottleRescans_When_TheSameFileKeepsBeingWritten(t *testing.T) {
+	t.Parallel()
+	hl := NewHistoryLinker(nil, nil)
+	now := time.Now()
+
+	assert.False(t, hl.recentlyRescanned("/p/a.jsonl", now))
+	assert.True(t, hl.recentlyRescanned("/p/a.jsonl", now.Add(time.Second)))
+	assert.False(t, hl.recentlyRescanned("/p/b.jsonl", now.Add(time.Second)), "a new file is not throttled")
+	assert.False(t, hl.recentlyRescanned("/p/a.jsonl", now.Add(historyLinkerRescanInterval)))
 }
 
 // Original incident: the newest file is an unclaimed conversation that began
@@ -166,6 +229,7 @@ func TestHistoryLinker_PredatingConversation_AcceptedWhenNotFreshlyUnlinked(t *t
 			if tt.prep != nil {
 				tt.prep(tt.inst, path)
 			}
+			tt.inst.SetProcessManagerForTest(livePanePM{})
 			f.linker.SetInstances([]*instance.Instance{tt.inst})
 
 			f.linker.correlateSession(tt.inst, true)
@@ -253,3 +317,8 @@ func newLinkerFixture(t *testing.T, repoPath string) *linkerFixture {
 	f := newClaimFixture(t, repoPath)
 	return &linkerFixture{claimFixture: f, linker: NewHistoryLinker(f.detector, nil)}
 }
+
+// livePanePM reports a running pane process that has no transcript open.
+type livePanePM struct{ proccontract.ProcessManager }
+
+func (livePanePM) GetPanePID() (int32, error) { return 1, nil }

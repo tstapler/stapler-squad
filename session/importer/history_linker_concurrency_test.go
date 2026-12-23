@@ -71,9 +71,9 @@ func TestHistoryLinker_Correlate_should_NotBlockOtherSessions_When_OneDetectionI
 	<-slowDone
 }
 
-// Two unlinked sessions in one directory, one unclaimed conversation: exactly one
-// may take it however the goroutines interleave.
-func TestHistoryLinker_Correlate_should_LinkConversationToExactlyOneSession_When_RacingSiblings(t *testing.T) {
+// Nothing says which unlinked sibling a transcript belongs to, so none may take it
+// however the goroutines interleave.
+func TestHistoryLinker_Correlate_should_LinkNone_When_UnlinkedSiblingsRace(t *testing.T) {
 	t.Parallel()
 	for round := 0; round < 50; round++ {
 		f := newLinkerFixture(t, "/repo/race")
@@ -101,7 +101,7 @@ func TestHistoryLinker_Correlate_should_LinkConversationToExactlyOneSession_When
 				linked++
 			}
 		}
-		require.Equal(t, 1, linked, "round %d: conversation linked to %d sessions", round, linked)
+		require.Zero(t, linked, "round %d: ambiguous conversation linked to %d sessions", round, linked)
 	}
 }
 
@@ -113,7 +113,7 @@ func TestHistoryLinker_Commit_should_NotDoubleLink_When_SiblingClaimsBetweenDete
 	path := f.write(t, claimOther, "{}", time.Second)
 	a := instance.NewWithData(fields.Data{Title: "a", Path: "/repo/commit", Status: domain.Active})
 	a.SetProcessManagerForTest(panePIDCountingPM{calls: new(atomic.Int64)})
-	b := instance.NewWithData(fields.Data{Title: "b", Path: "/repo/commit", Status: domain.Active})
+	b := instance.NewWithData(fields.Data{Title: "b", Path: "/repo/elsewhere", Status: domain.Active})
 	f.linker.SetInstances([]*instance.Instance{a, b})
 
 	info, viaPath := f.linker.detectLink(a, false)
@@ -136,7 +136,7 @@ func TestHistoryLinker_Commit_should_Reselect_When_ChosenConversationWasClaimed(
 	newest := f.write(t, claimOther, "{}", time.Second)
 	a := instance.NewWithData(fields.Data{Title: "a", Path: "/repo/reselect", Status: domain.Active})
 	a.SetProcessManagerForTest(panePIDCountingPM{calls: new(atomic.Int64)})
-	b := instance.NewWithData(fields.Data{Title: "b", Path: "/repo/reselect", Status: domain.Active})
+	b := instance.NewWithData(fields.Data{Title: "b", Path: "/repo/elsewhere", Status: domain.Active})
 	f.linker.SetInstances([]*instance.Instance{a, b})
 
 	info, viaPath := f.linker.detectLink(a, false)
