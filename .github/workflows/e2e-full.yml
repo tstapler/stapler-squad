@@ -114,7 +114,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: bash tests/e2e/scripts/plan-e2e-shards.sh
 
-  # The binary comes from the same Bazel build as bazel-e2e.yml's `e2e` job (stamped, web UI embedded, no generated code
+  # The binary comes from the same Bazel build as bazel-e2e.yml's `binary` job (stamped, web UI embedded, no generated code
   # in the tree); the shards download it instead of each rebuilding it.
   e2e-binary:
     name: e2e binary (Bazel build)
