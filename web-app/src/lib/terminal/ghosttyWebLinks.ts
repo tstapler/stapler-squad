@@ -87,7 +87,56 @@ function rowChars(line: BufferLineLike, y: number): RowChars {
   return { text: text.slice(0, contentLen), at: at.slice(0, contentLen) };
 }
 
-/** The rows around `y` that one logical line spans, per the xterm addon's windowing rules. */
+/** Leading indent of a hard-broken URL continuation (Claude Code's UI indents its wrapped lines by a few cells). */
+const MAX_CONTINUATION_INDENT = 4;
+
+/** True when the row's content reaches the last column, so a UI that broke the line had no room left. */
+function isFullWidth(line: BufferLineLike, row: RowChars): boolean {
+  const lastCell = row.at[row.at.length - 1];
+  return !!lastCell && lastCell.x >= line.length - 2;
+}
+
+/** `row` minus a 1-4 cell indent, or undefined when it has no such indent or nothing after it. */
+function withoutIndent(row: RowChars): RowChars | undefined {
+  const indent = row.text.length - row.text.trimStart().length;
+  if (indent < 1 || indent > MAX_CONTINUATION_INDENT || indent >= row.text.length) return undefined;
+  return { text: row.text.slice(indent), at: row.at.slice(indent) };
+}
+
+/**
+ * A URL a UI broke with a real newline (no `isWrapped`): `prev` is full-width and ends inside an unfinished
+ * `http(s)://` token (or is itself such a continuation), and `next` is a short indent followed by a space-free run.
+ * Returns `next` without the indent, or undefined when it is not a continuation (unrelated lines are never glued).
+ */
+function hardBrokenContinuation(prev: BufferLineLike, prevRow: RowChars, next: RowChars): RowChars | undefined {
+  if (!isFullWidth(prev, prevRow)) return undefined;
+  const lastToken = prevRow.text.slice(prevRow.text.lastIndexOf(" ") + 1);
+  const prevOwn = withoutIndent(prevRow);
+  const prevIsUrlOrContinuation = /^(https?|HTTPS?):[/]{2}/.test(lastToken) || (!!prevOwn && !prevOwn.text.includes(" "));
+  return prevIsUrlOrContinuation ? withoutIndent(next) : undefined;
+}
+
+/** Rows above `y` (top first, indents stripped) that a hard-broken URL ending on `y` started on; [] if none. */
+function hardBrokenAbove(buffer: BufferLike, y: number, current: RowChars): RowChars[] {
+  const chain: RowChars[] = [];
+  let below = current;
+  for (let top = y - 1; top >= 0 && chain.length < 64; top--) {
+    const l = buffer.getLine(top);
+    const lower = buffer.getLine(top + 1);
+    if (!l || !lower || lower.isWrapped) return [];
+    const row = rowChars(l, top);
+    if (!hardBrokenContinuation(l, row, below)) return [];
+    const lastToken = row.text.slice(row.text.lastIndexOf(" ") + 1);
+    if (/^(https?|HTTPS?):[/]{2}/.test(lastToken)) return [row, ...chain];
+    const own = withoutIndent(row);
+    if (!own) return [];
+    chain.unshift(own);
+    below = row;
+  }
+  return [];
+}
+
+/** The rows around `y` that one logical line spans, per the xterm addon's windowing rules plus hard-broken URLs. */
 function windowRows(buffer: BufferLike, y: number): RowChars[] {
   const line = buffer.getLine(y);
   if (!line) return [];
@@ -103,13 +152,24 @@ function windowRows(buffer: BufferLike, y: number): RowChars[] {
     }
     above.reverse();
   }
-  const rows = [...above, current];
+  let rows = [...above, current];
+  // Hard-broken continuation of the rows above: the URL starts on an earlier row and this one is indent plus the rest.
+  if (!line.isWrapped) {
+    const stripped = withoutIndent(current);
+    const prefix = stripped ? hardBrokenAbove(buffer, y, current) : [];
+    if (stripped && prefix.length) rows = [...prefix, stripped];
+  }
   let length = 0;
-  for (let bottom = y + 1, l = buffer.getLine(bottom); l && l.isWrapped && length < MAX_WINDOW_CHARS; l = buffer.getLine(++bottom)) {
+  for (let bottom = y + 1, l = buffer.getLine(bottom); l && length < MAX_WINDOW_CHARS; l = buffer.getLine(++bottom)) {
     const row = rowChars(l, bottom);
-    length += row.text.length;
-    rows.push(row);
-    if (row.text.includes(" ")) break;
+    const tail = rows[rows.length - 1];
+    const prev = buffer.getLine(bottom - 1);
+    const hard = !l.isWrapped && prev ? hardBrokenContinuation(prev, tail, row) : undefined;
+    if (!l.isWrapped && !hard) break;
+    const next = hard ?? row;
+    length += next.text.length;
+    rows.push(next);
+    if (next.text.includes(" ")) break;
   }
   return rows;
 }
