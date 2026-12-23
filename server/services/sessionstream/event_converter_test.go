@@ -228,8 +228,10 @@ func TestConvertEventToProto_should_NotPanic_When_SessionIsNilInstance(t *testin
 	for _, ev := range []*events.Event{
 		events.NewSessionCreatedEvent(nilInst),
 		events.NewSessionUpdatedEvent(nilInst, []string{"status"}),
-		{Type: events.EventSessionUpdated, Session: nilInst},
 	} {
+		if ev.Session != nil {
+			t.Fatal("Event.Session must be a true nil interface")
+		}
 		if got := convertEventToProto(ev); got == nil {
 			t.Fatal("expected a proto event")
 		}

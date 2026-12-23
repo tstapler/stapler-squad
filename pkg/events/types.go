@@ -237,7 +237,7 @@ func nilIfTypedNil(sess SessionRef) SessionRef {
 	if sess == nil {
 		return nil
 	}
-	if v := reflect.ValueOf(sess); v.Kind() == reflect.Ptr && v.IsNil() {
+	if v := reflect.ValueOf(sess); v.Kind() == reflect.Pointer && v.IsNil() {
 		return nil
 	}
 	return sess
