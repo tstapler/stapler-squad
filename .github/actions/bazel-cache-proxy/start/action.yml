@@ -6,7 +6,7 @@ description: >
 inputs:
   rev:
     description: bazel-cache-proxy commit to build (cargo install --git ... --rev)
-    default: 9e59e7eaf346f5d0d346c5e10b74fefcf2b4de81
+    default: c258e399dc657350dd22acd0c36015e380d8c4a7
   prefix:
     description: Cache key prefix; include the workflow/job so unrelated caches stay apart
     required: true
