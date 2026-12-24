@@ -41,3 +41,21 @@ func TestFailureExitsOneAndUnknownGateIsUsageError(t *testing.T) {
 		t.Fatalf("%d", code)
 	}
 }
+
+func TestBuildFlagsReachTheGazelleBuild(t *testing.T) {
+	t.Parallel()
+	got := strings.Join(Gates("--config=ci", "--remote_cache=x")[0].Cmd, " ")
+	if want := "bazel run --config=ci --remote_cache=x //:gazelle -- -mode=diff"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestRunReadsBuildFlagsFromTheEnvironment(t *testing.T) {
+	t.Setenv("BAZEL_BUILD_FLAGS", "--config=ci --remote_cache=x")
+	var seen string
+	var out, errb bytes.Buffer
+	run([]string{"gazelle"}, func(cmd []string) (string, int) { seen = strings.Join(cmd, " "); return "", 0 }, &out, &errb)
+	if !strings.HasPrefix(seen, "bazel run --config=ci --remote_cache=x //:gazelle") {
+		t.Fatalf("got %q", seen)
+	}
+}
