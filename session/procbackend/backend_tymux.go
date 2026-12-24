@@ -46,7 +46,10 @@ func NewTymuxBackend(mgr tymux.TymuxManager) *TymuxBackend {
 func (b *TymuxBackend) TymuxManager() tymux.TymuxManager { return b.mgr }
 
 // WireLaunch records the program tymuxd must spawn; without it tymuxd runs a bare $SHELL (BUG-113).
-func (b *TymuxBackend) WireLaunch(spec proccontract.LaunchSpec) { b.mgr.SetCommand(spec.Command) }
+func (b *TymuxBackend) WireLaunch(spec proccontract.LaunchSpec) {
+	b.mgr.SetCommand(spec.Command)
+	b.mgr.AppendEnv(spec.SessionEnv...)
+}
 
 // AppendLaunchEnv forwards KEY=VALUE env to tymuxd's CreateSessionRequest.Env.
 // tymuxd persists it in plaintext session records, so never pass secrets.

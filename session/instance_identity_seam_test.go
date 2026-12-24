@@ -31,6 +31,7 @@ type seamFakeTymux struct {
 
 func (f *seamFakeTymux) SetStoredSessionID(id string)       { f.gotStoredID = id }
 func (f *seamFakeTymux) SetSessionLabel(string)             {}
+func (f *seamFakeTymux) AppendEnv(...string)                {}
 func (f *seamFakeTymux) SetCommand(launchcmd.LaunchCommand) {}
 func (f *seamFakeTymux) GetSessionIdentifier() string       { return f.id }
 func (f *seamFakeTymux) PersistedSessionID() string {
