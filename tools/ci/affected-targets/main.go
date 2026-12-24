@@ -208,18 +208,17 @@ func (g *bazelGraph) InGraph(label string) bool {
 	return err == nil
 }
 
-// rules returns every rule that depends on seeds, with its kind ("go_test"). rdeps over //... is the one
+// rules returns every non-manual rule that depends on seeds, with its kind ("go_test"). Manual rules are left out
+// because //... skips them, and naming one explicitly would build it anyway. rdeps over //... is the one
 // expensive query (it walks the whole graph), so both Builds and Tests share one evaluation per seed set.
 func (g *bazelGraph) rules(seeds []string) (map[string]string, error) {
 	key := strings.Join(seeds, " ")
 	if g.memoKey == key && g.memo != nil {
 		return g.memo, nil
 	}
-	cmd := exec.Command(g.bazel, g.queryArgs("--output=label_kind",
-		fmt.Sprintf(`kind(".* rule", rdeps(//..., set(%s)))`, key))...)
-	cmd.Dir = g.root
 	defer g.timed("rdeps")()
-	out, err := cmd.Output()
+	out, err := g.run(g.bazel, g.queryArgs("--output=label_kind",
+		fmt.Sprintf(`kind(".* rule", rdeps(//..., set(%s)))`, key))...)
 	if err != nil {
 		return nil, err
 	}
@@ -231,8 +230,25 @@ func (g *bazelGraph) rules(seeds []string) (map[string]string, error) {
 			m[f[2]] = f[0]
 		}
 	}
+	if err := g.dropManual(m); err != nil {
+		return nil, err
+	}
 	g.memoKey, g.memo = key, m
 	return m, nil
+}
+
+func (g *bazelGraph) dropManual(m map[string]string) error {
+	if len(m) == 0 {
+		return nil
+	}
+	manual, err := g.query(fmt.Sprintf(`attr(tags, manual, set(%s))`, strings.Join(sortedKeys(m), " ")))
+	if err != nil {
+		return err
+	}
+	for _, l := range manual {
+		delete(m, l)
+	}
+	return nil
 }
 
 func (g *bazelGraph) Builds(seeds []string) ([]string, error) {
@@ -240,29 +256,7 @@ func (g *bazelGraph) Builds(seeds []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	all := make([]string, 0, len(m))
-	for l := range m {
-		all = append(all, l)
-	}
-	sort.Strings(all)
-	if len(all) == 0 {
-		return nil, nil
-	}
-	manual, err := g.query(fmt.Sprintf(`attr(tags, manual, set(%s))`, strings.Join(all, " ")))
-	if err != nil {
-		return nil, err
-	}
-	skip := map[string]bool{}
-	for _, l := range manual {
-		skip[l] = true
-	}
-	var out []string
-	for _, l := range all {
-		if !skip[l] {
-			out = append(out, l)
-		}
-	}
-	return out, nil
+	return sortedKeys(m), nil
 }
 
 func (g *bazelGraph) Tests(seeds []string) ([]string, error) {
