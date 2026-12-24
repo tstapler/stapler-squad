@@ -47,8 +47,13 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     const onResize = logViewport('resize');
     const onScroll = logViewport('scroll');
 
+    // Loaded on demand (the bundle-growth gate is 1 KB); a transition before it arrives ships without the report.
+    let report = () => '';
+    void import('@/lib/viewport/keyboardReport').then(m => { report = () => { try { return m.describeKeyboardReport(); } catch { return ''; } }; });
+
     let frame = 0;
     let lastKeyboardOpen = false;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -84,7 +89,12 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         const logOpen = zoomed ? lastKeyboardOpen : kb > 100 || (lastKeyboardOpen && kb >= 60);
         if (logOpen !== lastKeyboardOpen) {
           lastKeyboardOpen = logOpen;
-          console.warn(`[viewport] keyboard=${lastKeyboardOpen ? 'open' : 'closed'} kb=${Math.round(kb)} ${describeDevice()}`);
+          console.warn(`[viewport] keyboard=${lastKeyboardOpen ? 'open' : 'closed'} kb=${Math.round(kb)} ${describeDevice()} ${report()}`);
+          // The IME animates after the first resize; one reading once it has settled is the one worth comparing to the screenshot.
+          clearTimeout(settleTimer);
+          if (lastKeyboardOpen) {
+            settleTimer = setTimeout(() => console.warn(`[viewport] settled kb=${Math.round(Math.max(0, window.innerHeight - vv.height - vv.offsetTop))} ${report()}`), 800);
+          }
         }
       });
     };
@@ -100,6 +110,7 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       vv.removeEventListener('resize', update);
       vv.removeEventListener('scroll', update);
       cancelAnimationFrame(frame);
+      clearTimeout(settleTimer);
       document.documentElement.style.removeProperty('--nav-clearance');
       document.documentElement.style.removeProperty('--safe-area-bottom');
       document.documentElement.style.removeProperty('--viewport-offset-top');
