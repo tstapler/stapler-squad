@@ -8,6 +8,7 @@
  * docs/how-to/test-mobile-keyboard-layout.md for the opt-in emulator run that uses a real Gboard.
  */
 import { devices, expect, test, type Page } from "@playwright/test";
+import { baseUrl } from "./helpers/base-url";
 import { ReviewQueuePage } from "./pages/ReviewQueuePage";
 
 const { defaultBrowserType: _browserType, ...phone } = devices["Pixel 7"];
@@ -82,5 +83,44 @@ test.describe("detail modal fills the visible area above the soft keyboard", () 
     await expect.poll(() => deadBand(page)).toBeLessThanOrEqual(1);
     const bottom = await page.evaluate(() => document.querySelector('[role="dialog"][aria-label]')?.getBoundingClientRect().bottom ?? 0);
     expect(bottom).toBeLessThanOrEqual(HEIGHT - KEYBOARD + 1);
+  });
+});
+
+/**
+ * The owner's phone on 2026-12-24 (Chrome page zoom about 67%: innerWidth 662 with dpr 1.632, screen 444 wide) reported
+ * vv=662x706 of innerHeight 1119 with the keyboard open. The screenshot put the modal's bottom on the visual viewport's bottom
+ * and Gboard's top 136 device px (83 CSS px) lower, so our CSS adds no band of its own at those numbers: the shortfall is in
+ * the reported visual viewport. These tests pin the first half (no band of ours) and the shipped diagnostic line.
+ */
+const OWNER = { width: 662, height: 1119, keyboard: 413, dpr: 1.632 };
+
+test.describe("owner phone numbers: zoomed-out layout, 413 px keyboard", () => {
+  test.use({ ...phone, viewport: { width: OWNER.width, height: OWNER.height }, deviceScaleFactor: OWNER.dpr });
+
+  test("the review-queue detail modal ends on the visual viewport's bottom, and the shipped line says gap=0", async ({ page }) => {
+    const lines: string[] = [];
+    page.on("console", (msg) => { if (msg.text().startsWith("[viewport]")) lines.push(msg.text()); });
+    await openDetail(page);
+    await setSafeAreaBottom(page, STALE_INSET);
+    await setKeyboard(page, OWNER.keyboard);
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.vkb)).toBe("1");
+    await expect.poll(() => deadBand(page)).toBeLessThanOrEqual(1);
+    await expect.poll(() => lines.find((l) => l.startsWith("[viewport] keyboard=open") && l.includes("gap="))).toMatch(/kb=413 .*vk=\S+ lvh=\d+ svh=\d+ dvh=\d+ dlgBottom=70[56] vvBottom=706 gap=[01]/);
+  });
+
+  test("a ModalFrame bottom sheet docks on the visual viewport's bottom", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("stapler-squad:onboarded", "true"));
+    await page.goto(`${baseUrl()}/artifacts`, { waitUntil: "domcontentloaded" });
+    await page.getByTestId("artifacts-filters-button").click();
+    const sheet = page.getByTestId("artifacts-filter-sheet");
+    await expect(sheet).toBeVisible();
+    await setSafeAreaBottom(page, STALE_INSET);
+    await setKeyboard(page, OWNER.keyboard);
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.vkb)).toBe("1");
+    // The sheet docks at bottom: --keyboard-height, so its bottom edge is the visual viewport's bottom exactly when that variable is right.
+    await expect.poll(() => sheet.evaluate((el) => {
+      const vv = window.visualViewport;
+      return vv ? Math.abs(Math.round(vv.offsetTop + vv.height - el.getBoundingClientRect().bottom)) : null;
+    })).toBe(0);
   });
 });

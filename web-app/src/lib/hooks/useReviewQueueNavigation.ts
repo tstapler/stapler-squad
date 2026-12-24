@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { ReviewItem } from "@/gen/session/v1/types_pb";
+import { getSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 
 interface UseReviewQueueNavigationOptions {
   items: ReviewItem[];
@@ -25,6 +26,8 @@ interface UseReviewQueueNavigationReturn {
  * Provides keyboard shortcuts for navigating through the review queue:
  * - `]` - Go to next item
  * - `[` - Go to previous item
+ *
+ * Both are inert while single-character shortcuts are turned off in Settings.
  *
  * **Features:**
  * - Circular navigation (wraps around at ends)
@@ -113,6 +116,8 @@ export function useReviewQueueNavigation(
     if (!enableKeyboardShortcuts) return;
 
     const handleKeyPress = (e: KeyboardEvent) => {
+      if (!getSingleCharEnabled()) return;
+
       // Ignore if user is typing in an input field
       if (
         e.target instanceof HTMLInputElement ||

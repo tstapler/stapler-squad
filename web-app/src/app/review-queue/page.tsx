@@ -35,6 +35,7 @@ import { QueueDenseChrome } from "@/components/sessions/queue/QueueDenseChrome";
 import { QueueShortcutHelp } from "@/components/sessions/queue/QueueShortcutHelp";
 import { useQueueSequence } from "@/components/sessions/queue/useQueueSequence";
 import { useQueueDenseKeys } from "@/components/sessions/queue/useQueueDenseKeys";
+import { getSingleCharEnabled, useSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { useOpensAskFirst, useQueueDetail } from "@/components/sessions/queue/useQueueDetail";
 import { useQueueWriteGate } from "@/components/sessions/queue/useQueueWriteGate";
 import type { SelectionOrigin } from "@/lib/telemetry/selectToReady";
@@ -147,6 +148,7 @@ function ReviewQueueContent() {
 
   useEffect(() => { reviewQueueItemsRef.current = reviewQueueItems; }, [reviewQueueItems]);
   useEffect(() => { selectedSessionRef.current = selectedSession; }, [selectedSession]);
+  const singleCharEnabled = useSingleCharEnabled();
   const wide = useMediaQuery(WIDE_DETAIL_QUERY); // read once here and passed down
   const opensAskFirst = useOpensAskFirst(density === "dense", wide);
   const queueItemsRef = useRef<ReviewItem[]>([]);
@@ -196,7 +198,7 @@ function ReviewQueueContent() {
 
   // Global keyboard shortcuts for this page
   useKeyboard({
-    ...(dense ? {} : { "?": () => setIsHelpOpen((v) => !v) }), // dense: useQueueDenseKeys owns ?, [ and ]
+    ...(dense ? {} : { "?": () => { if (getSingleCharEnabled()) setIsHelpOpen((v) => !v); } }), // dense: useQueueDenseKeys owns ?, [ and ]
     Escape: () => {
       if (dense && !isHelpOpen) return; // dense: usePaneEscape closes the detail; both firing would navigate twice
       if (isHelpOpen) {
@@ -571,8 +573,11 @@ function ReviewQueueContent() {
                 { keys: "[", description: "Previous queue item" },
                 { keys: ["Shift", "→"], description: "Next session (in modal)" },
                 { keys: ["Shift", "←"], description: "Previous session (in modal)" },
-              ]}
+              ].filter((h) => singleCharEnabled || !["?", "]", "["].includes(String(h.keys)))}
             />}
+            {!dense && singleCharEnabled && (
+              <p>You can turn off the single-character shortcuts in Settings, under Keyboard shortcuts.</p>
+            )}
           </div>
         </ModalFrame>
       )}
@@ -582,7 +587,7 @@ function ReviewQueueContent() {
         className={styles.helpButton}
         onClick={() => setIsHelpOpen(true)}
         aria-label="Show keyboard shortcuts"
-        title="Keyboard shortcuts (?)"
+        title={singleCharEnabled ? "Keyboard shortcuts (?)" : "Keyboard shortcuts"}
       >{/* analytics-exempt */}
         ?
       </button>
