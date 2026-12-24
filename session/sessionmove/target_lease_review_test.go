@@ -459,7 +459,12 @@ func TestKeepLeaseAlive_should_SurviveAPanickingStore(t *testing.T) {
 	t.Parallel()
 	_, b, _ := leaseHost(t)
 	warned := make(chan MoveWarning, 4)
-	b.svc.OnWarning = func(w MoveWarning) { warned <- w }
+	b.svc.OnWarning = func(w MoveWarning) {
+		select {
+		case warned <- w:
+		default: // every tick warns: a blocking send on a full channel would deadlock stop()
+		}
+	}
 	b.svc.Store = panicStore{b.svc.Store}
 	b.svc.TargetLease = 3 * time.Millisecond
 

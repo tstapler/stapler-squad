@@ -50,6 +50,15 @@ func TestGitRunner_should_KillGrandchildren_When_ContextCancelled(t *testing.T) 
 	case <-time.After(20 * time.Second):
 		t.Fatal("Run did not return after cancel")
 	}
-	require.Eventually(t, func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH },
+	require.Eventually(t, func() bool { return processDead(pid) },
 		10*time.Second, 20*time.Millisecond, "grandchild %d survived cancellation", pid)
+}
+
+// processDead also accepts a zombie: an orphan is reaped by whichever subreaper adopts it, on its own schedule.
+func processDead(pid int) bool {
+	if syscall.Kill(pid, 0) == syscall.ESRCH {
+		return true
+	}
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat") // absent on darwin
+	return err == nil && strings.Contains(string(stat), ") Z ")
 }
