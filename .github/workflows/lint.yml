@@ -200,7 +200,14 @@ jobs:
           PKGS: ${{ steps.pkgs.outputs.lint_pkgs }}
         run: |
           # shellcheck disable=SC2086  # PKGS is a space-separated package list
-          golangci-lint run --allow-parallel-runners --timeout=14m --max-issues-per-linter=0 --max-same-issues=0 $PKGS
+          rc=0
+          golangci-lint run --allow-parallel-runners --timeout=14m --max-issues-per-linter=0 --max-same-issues=0 $PKGS || rc=$?
+          # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
+          if [ "$rc" -eq 4 ]; then
+            echo "::error::CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 14m budget"
+            echo "CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 14m budget" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
       # gocyclo/gocognit/funlen/revive(file-length-limit) flag files/functions getting too
       # big or too complex — the shape that let session/backlog_lifecycle.go grow to 4930
@@ -234,18 +241,17 @@ jobs:
           PKGS: ${{ steps.pkgs.outputs.complexity_pkgs }}
         run: |
           # shellcheck disable=SC2086  # PKGS is a space-separated package list
+          rc=0
           golangci-lint run --allow-parallel-runners --timeout=14m --max-issues-per-linter=0 --max-same-issues=0 \
-            --enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main $PKGS
+            --enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main $PKGS || rc=$?
+          # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
+          if [ "$rc" -eq 4 ]; then
+            echo "::error::CI-BUDGET-EXCEEDED: 'go-lint-complexity' exceeded its 14m budget"
+            echo "CI-BUDGET-EXCEEDED: 'go-lint-complexity' exceeded its 14m budget" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
       - wait-all: true
-
-      # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
-      - name: Report CI budget exceeded (golangci-lint)
-        if: ${{ !cancelled() && steps.golangci-lint.outcome == 'cancelled' }}  # a step timeout, not a superseded run
-        run: |
-          echo "::error::CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget"
-          echo "CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget" >> "$GITHUB_STEP_SUMMARY"
-          exit 1
 
       # The other gate jobs restore this entry, so the writer also compiles what they compile (main, once a day).
       - name: Warm the build cache for the other gate jobs
