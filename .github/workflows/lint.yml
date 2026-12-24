@@ -8,6 +8,7 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - '.golangci.yml'
       - 'proto/**'
       - 'web-app/**.css'
       - 'web-app/**.ts'
@@ -54,6 +55,7 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - '.golangci.yml'
       - 'proto/**'
       - 'web-app/**.css'
       - 'web-app/**.ts'
@@ -95,9 +97,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # Four jobs: golangci-lint, the other Go and repo gates, the web gates, and `gates`, which keeps the check name.
+  # Two jobs. `golangci` (the only writer of the Go caches, main only) runs golangci-lint's two passes side by side.
+  # `gates` runs the other Go and repo gates with the read-only web gates in background steps.
   # Steps after codegen use `!cancelled()` so one failing linter does not hide the others.
-  # The only job that saves the Go caches (main only).
   golangci:
     name: gates (golangci-lint)
     runs-on: ubuntu-latest
@@ -119,29 +121,6 @@ jobs:
           # Blobless: full commit/tree history (merge-base and origin/main resolve)
           # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
           filter: blob:none
-
-      # Inline, not a local action: actions are read from the checked-out PR head, which an older branch lacks.
-      # A Go-only diff skips the web-app-only gates and a web-app-only diff skips the Go lint gates.
-      - name: Scope (which gate families does this diff touch?)
-        id: scope
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          go=true; web=true
-          if [ -n "$BASE_SHA" ] && files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA") && [ -n "$files" ]; then
-            go=false; web=false
-            while IFS= read -r f; do
-              case "$f" in
-                web-app/*.go) go=true; web=true ;;
-                web-app/*) web=true ;;
-                *.go|go.mod|go.sum) go=true ;;
-                *) go=true; web=true ;;
-              esac
-            done <<<"$files"
-          fi
-          echo "go=$go" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
-          echo "gate families: go=$go web=$web"
 
       - name: Runner utilization sampler
         uses: ./.github/actions/runner-utilization
@@ -176,6 +155,30 @@ jobs:
         with:
           buf-template: buf.gen.yaml
 
+      - name: Install golangci-lint
+        if: ${{ !cancelled() }}
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.11.4
+          install-only: true
+          skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
+
+      # A finding depends only on a package and its dependencies, so a PR lints the changed packages and
+      # their importers (the new-code gate: the changed packages). Pushes and global inputs lint ./...
+      - name: Scope (which packages can this diff change findings in?)
+        id: pkgs
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail  # a failed gatescope must fail the job, not leave the outputs unset
+          # The checkout is the PR head, which may predate tools/ci/gatescope: then select everything.
+          if [ -d tools/ci/gatescope ]; then
+            go run ./tools/ci/gatescope packages -base "$BASE_SHA" -head "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT"
+          else
+            printf 'lint_pkgs=./...\ncomplexity_pkgs=./...\n' >> "$GITHUB_OUTPUT"
+          fi
+
       # Soft-timeout wrapper (16m, below this job's hard timeout-minutes ceiling):
       # golangci-lint-action is a `uses:` step, so it can't be wrapped with the shell
       # `timeout` utility directly — instead this uses GHA's native step-level
@@ -187,24 +190,24 @@ jobs:
       # whole-codebase lint pass, unscoped, vs. the new-code-only gate below).
       # --timeout=14m: with no restored cache this pass takes 359-626s (18 runs, 2026-11-28), so 10m
       # failed clean runs. Keep it below timeout-minutes so golangci-lint reports the timeout itself.
+      # Both golangci-lint passes are single-threaded (.golangci.yml run.concurrency), so they run side by side.
       - name: golangci-lint
-        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
+        background: true
+        if: ${{ !cancelled() && steps.pkgs.outputs.lint_pkgs != '' }}
         id: golangci-lint
         timeout-minutes: 16
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.11.4
-          args: --timeout=14m --max-issues-per-linter=0 --max-same-issues=0
-          skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
-          only-new-issues: false
-
-      # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
-      - name: Report CI budget exceeded (golangci-lint)
-        if: always() && steps.golangci-lint.outcome == 'cancelled'
+        env:
+          PKGS: ${{ steps.pkgs.outputs.lint_pkgs }}
         run: |
-          echo "::error::CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget"
-          echo "CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget" >> "$GITHUB_STEP_SUMMARY"
-          exit 1
+          # shellcheck disable=SC2086  # PKGS is a space-separated package list
+          rc=0
+          golangci-lint run --allow-parallel-runners --timeout=14m --max-issues-per-linter=0 --max-same-issues=0 $PKGS || rc=$?
+          # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
+          if [ "$rc" -eq 4 ]; then
+            echo "::error::CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 14m budget"
+            echo "CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 14m budget" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
       # gocyclo/gocognit/funlen/revive(file-length-limit) flag files/functions getting too
       # big or too complex — the shape that let session/backlog_lifecycle.go grow to 4930
@@ -232,13 +235,23 @@ jobs:
       # tripped the 5m limit right after reporting "0 issues" -- a runner-speed
       # timeout, not a finding.
       - name: golangci-lint (complexity/size/duplication gate — new code only)
-        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.11.4
-          args: --timeout=10m --max-issues-per-linter=0 --max-same-issues=0 --enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main
-          skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
-          only-new-issues: false
+        if: ${{ !cancelled() && steps.pkgs.outputs.complexity_pkgs != '' }}
+        timeout-minutes: 16
+        env:
+          PKGS: ${{ steps.pkgs.outputs.complexity_pkgs }}
+        run: |
+          # shellcheck disable=SC2086  # PKGS is a space-separated package list
+          rc=0
+          golangci-lint run --allow-parallel-runners --timeout=14m --max-issues-per-linter=0 --max-same-issues=0 \
+            --enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main $PKGS || rc=$?
+          # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
+          if [ "$rc" -eq 4 ]; then
+            echo "::error::CI-BUDGET-EXCEEDED: 'go-lint-complexity' exceeded its 14m budget"
+            echo "CI-BUDGET-EXCEEDED: 'go-lint-complexity' exceeded its 14m budget" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+
+      - wait-all: true
 
       # The other gate jobs restore this entry, so the writer also compiles what they compile (main, once a day).
       - name: Warm the build cache for the other gate jobs
@@ -268,9 +281,12 @@ jobs:
           label: lint-golangci
 
   lint:
-    name: gates (go and repo)
+    name: gates
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read  # the bundle-growth baseline download
     steps:
       # fetch-depth: 0 (full history, all branches) is required so `origin/main` is
       # resolvable locally for the complexity gate's --new-from-rev=origin/main below —
@@ -289,29 +305,6 @@ jobs:
           # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
           filter: blob:none
 
-      # Inline, not a local action: actions are read from the checked-out PR head, which an older branch lacks.
-      # A Go-only diff skips the web-app-only gates and a web-app-only diff skips the Go lint gates.
-      - name: Scope (which gate families does this diff touch?)
-        id: scope
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          go=true; web=true
-          if [ -n "$BASE_SHA" ] && files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA") && [ -n "$files" ]; then
-            go=false; web=false
-            while IFS= read -r f; do
-              case "$f" in
-                web-app/*.go) go=true; web=true ;;
-                web-app/*) web=true ;;
-                *.go|go.mod|go.sum) go=true ;;
-                *) go=true; web=true ;;
-              esac
-            done <<<"$files"
-          fi
-          echo "go=$go" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
-          echo "gate families: go=$go web=$web"
-
       - name: Runner utilization sampler
         uses: ./.github/actions/runner-utilization
 
@@ -322,6 +315,21 @@ jobs:
           go-version-file: 'go.mod'
           scope: lint
           golangci-cache: 'true'
+
+      # A Go-only diff skips the web gates and a web-app-only diff skips the Go gates (tools/ci/gatescope).
+      - name: Scope (which gate families does this diff touch?)
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail  # a failed gatescope must fail the job, not leave the outputs unset
+          # The checkout is the PR head, which may predate tools/ci/gatescope: then select everything.
+          if [ -d tools/ci/gatescope ]; then
+            go run ./tools/ci/gatescope families -base "$BASE_SHA" -head "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT"
+          else
+            printf 'go=true\nweb=true\n' >> "$GITHUB_OUTPUT"
+          fi
 
       # Generated code is gitignored (see #445): generated inline here (was a separate
       # lint-prepare job + artifact hand-off, i.e. two more checks per run).
@@ -343,6 +351,133 @@ jobs:
       - uses: ./.github/actions/prepare-stub
         with:
           buf-template: buf.gen.yaml
+
+      # ── web lint (was the separate web-lint job; same checkout/codegen/bun install as above) ──
+      # Only the suites //web-app:jest ignores (they read paths outside Bazel packages); the rest run in
+      # `bazel`. tools/ci-gates asserts this list equals web-app/BUILD.bazel ignore_patterns.
+      - name: npx jest
+        background: true
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
+        working-directory: web-app
+        run: npx jest --ci --maxWorkers=4 --testPathPatterns 'src/lib/__tests__/e2e_isolation_guard\.test|src/lib/__tests__/e2e_notification_conventions\.test|src/lib/__tests__/notification_docs_exist\.test|src/lib/__tests__/notification_plan_docs\.test|src/lib/files/analytics/__tests__/events\.test|src/lib/terminal/__tests__/conformance/conformance\.(xterm|ghostty)\.test'
+
+      # The other four Jest projects (//web-app:jest runs only `web-app`); the old full `npx jest` ran all five.
+      - name: npx jest (non-web-app projects)
+        background: true
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
+        timeout-minutes: 10
+        working-directory: web-app
+        run: npx jest --ci --maxWorkers=4 --selectProjects eslint-plugin-analytics dev-stack build e2e-dev-mode
+
+      # Codemod liveness tests (node --test, no Jest project yet); needs the pinned ast-grep from bun install.
+      - name: Codemod tests
+        background: true
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
+        working-directory: web-app
+        run: bun run test:codemods
+
+      # jscpd (web-app/src duplication) — blocking (2026-08-24). Config lives in
+      # web-app/.jscpd.json: minLines/minTokens tuned to 20/200 (empirically verified —
+      # every finding at that size across the whole repo was real, actionable duplication,
+      # not boilerplate/token noise), plus a 0.1% --threshold. Unlike golangci-lint's
+      # --new-from-rev, jscpd has no native git-diff scoping, so this is a ratchet against
+      # an absolute threshold rather than new-code-only — the threshold sits just above the
+      # ~0.09% baseline that's irreducible (jest.mock(...) registration calls can't be
+      # extracted into a shared function; babel-jest hoists them per-file), not at zero.
+      # Long-term, true diff-aware cross-file duplicate detection belongs in kibitzer
+      # (github.com/tstapler/kibitzer) — see tstapler/kibitzer#28.
+      - name: jscpd (web-app duplication)
+        background: true
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
+        working-directory: web-app
+        run: bun run lint:duplicates
+
+      # Soft-timeout wrapper (16m, below this job's hard timeout-minutes ceiling):
+      # this is this job's longest-running step. The whole original step body is wrapped
+      # unchanged in a function so `timeout` can bound it as a single command.
+      # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
+      - name: ESLint (no-100vh, mobile regression rules)
+        background: true
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
+        working-directory: web-app
+        run: |
+          run_eslint() {
+            # Only lint files changed by this push/PR, failing on any warning there — so the
+            # repo's ~1450 pre-existing warnings do not block unrelated changes. Push events
+            # diff against github.event.before (the commit before this push); PRs and
+            # pushes share one code path below.
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            if [ -z "$BASE_SHA" ]; then
+              CANDIDATE="${{ github.event.before }}"
+              # event.before is all-zeros on a new branch's first push (no prior commit to
+              # diff against) — fall back to a full scan in that case, same as before.
+              if [ -n "$CANDIDATE" ] && [ "$CANDIDATE" != "0000000000000000000000000000000000000000" ] \
+                && git cat-file -e "$CANDIDATE" 2>/dev/null; then
+                BASE_SHA="$CANDIDATE"
+              fi
+            fi
+            if [ -n "$BASE_SHA" ]; then
+              # Pathspecs are resolved relative to cwd (this step's
+              # working-directory: web-app), but git diff --name-only always
+              # prints repo-root-relative paths -- so 'web-app/**.ts' here
+              # looked for web-app/web-app/**.ts and never matched anything,
+              # silently no-op'ing this entire step on every run (found
+              # 2026-09-04: verified by diffing two real historical commits
+              # with 44 actual TS/TSX changes between them -- the old
+              # pathspec matched 0, '**.ts'/'**.tsx' matched all 44).
+              CHANGED=$(git diff --name-only "$BASE_SHA"...HEAD \
+                -- '**.ts' '**.tsx' 2>/dev/null \
+                | grep -E '\.(ts|tsx)$' | sed 's|^web-app/||' || true)
+              if [ -z "$CHANGED" ]; then
+                echo "No TS/TSX files changed — skipping ESLint"
+                exit 0
+              fi
+              # Any warning in a changed file fails (--max-warnings 0, scripts/eslint-gate.sh).
+              # Files deleted by the diff are dropped; eslint errors on a missing path.
+              FILES=()
+              while IFS= read -r f; do
+                [ -n "$f" ] && [ -f "$f" ] && FILES+=("$f")
+              done <<< "$CHANGED"
+              if [ "${#FILES[@]}" -eq 0 ]; then
+                echo "Changed TS/TSX files were all deleted — skipping ESLint"
+                exit 0
+              fi
+              bash scripts/eslint-gate.sh "${FILES[@]}"
+            else
+              # Whole-repo run: errors fail, the ~1450 pre-existing warnings do not.
+              bun run lint:eslint
+            fi
+          }
+          export -f run_eslint
+          timeout 16m bash -c run_eslint || {
+            rc=$?
+            [ "$rc" -eq 124 ] || exit "$rc" # lint findings, not a timeout
+            echo "::error::CI-BUDGET-EXCEEDED: 'web-lint' exceeded its 16m budget"; echo "CI-BUDGET-EXCEEDED: 'web-lint' exceeded its 16m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+
+      - name: CSS lint (stylelint + undefined variable check)
+        background: true
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
+        working-directory: web-app
+        run: bun run lint:css
+
+      # Advisory: kibitzer's findings on the changed lines. Never fails the job.
+      - name: kibitzer (advisory, changed lines only)
+        background: true
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          KIBITZER_URL: https://github.com/tstapler/kibitzer/releases/download/v0.1.34/kibitzer-x86_64-unknown-linux-gnu.tar.xz
+          KIBITZER_SHA256: d788c92553e77d951ab83022f37d7d06a786acd3f60cc0aaaf7540c8e823d086
+        run: |
+          [ -d tools/ci/kibitzerdiff ] || { echo "branch predates tools/ci/kibitzerdiff"; exit 0; }
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kibitzer.tar.xz" "$KIBITZER_URL"
+          echo "$KIBITZER_SHA256  $RUNNER_TEMP/kibitzer.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/kibitzer"
+          tar -xJf "$RUNNER_TEMP/kibitzer.tar.xz" -C "$RUNNER_TEMP/kibitzer" --strip-components=1
+          go run ./tools/ci/kibitzerdiff -kibitzer "$RUNNER_TEMP/kibitzer/kibitzer" -base "$BASE_SHA" -head "$HEAD_SHA"
 
       # Folded in from the former proto-breaking and shell-lint jobs. Cheap, but each was a
       # separate runner and a separate check.
@@ -420,6 +555,9 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
         run: make test-ssqstock
 
+      # Everything below rewrites files or node_modules that the background gates read.
+      - wait-all: true
+
       - name: Check formatting (PR-changed files only)
         if: ${{ !cancelled() }}
         run: |
@@ -470,7 +608,7 @@ jobs:
             fi
           done
           # Also validate the typed catalog
-          cd web-app && bun install --frozen-lockfile --silent && bun run validate-catalog
+          cd web-app && bun run validate-catalog
 
       # Docs coverage (ADR-005): report-only while docsCoverageEnforce is false in .github/promo-flags.json.
       # Push-only: base is github.event.before; other events report only. PRs run this in
@@ -501,197 +639,8 @@ jobs:
           path: docs-coverage-trend.json
           retention-days: 90
 
-      - name: Runner utilization report
-        if: always()
-        uses: ./.github/actions/runner-utilization/report
-        with:
-          label: lint
-
-  # actions: read lets the bundle growth gate download main's stats artifact.
-  web:
-    name: gates (web)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      # fetch-depth: 0 (full history, all branches) is required so `origin/main` is
-      # resolvable locally for the complexity gate's --new-from-rev=origin/main below —
-      # see that step's comment for why.
-      #
-      # ref: pins the checkout to the PR's actual head commit, not GitHub's synthetic
-      # refs/pull/N/merge (actions/checkout's default for pull_request events, which tracks
-      # main's current tip independently of base.sha) — see web-lint's identical comment
-      # for the full failure mode this avoids (PR #1144's gofmt diff below has the same bug
-      # shape as web-lint's file-scoped ESLint diff).
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          # Blobless: full commit/tree history (merge-base and origin/main resolve)
-          # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
-          filter: blob:none
-
-      # Inline, not a local action: actions are read from the checked-out PR head, which an older branch lacks.
-      # A Go-only diff skips the web-app-only gates and a web-app-only diff skips the Go lint gates.
-      - name: Scope (which gate families does this diff touch?)
-        id: scope
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          go=true; web=true
-          if [ -n "$BASE_SHA" ] && files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA") && [ -n "$files" ]; then
-            go=false; web=false
-            while IFS= read -r f; do
-              case "$f" in
-                web-app/*.go) go=true; web=true ;;
-                web-app/*) web=true ;;
-                *.go|go.mod|go.sum) go=true ;;
-                *) go=true; web=true ;;
-              esac
-            done <<<"$files"
-          fi
-          echo "go=$go" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
-          echo "gate families: go=$go web=$web"
-
-      - name: Runner utilization sampler
-        uses: ./.github/actions/runner-utilization
-
-      - name: Set up Go
-        id: go
-        uses: ./.github/actions/setup-go-cached
-        with:
-          go-version-file: 'go.mod'
-          scope: lint  # restore only
-          golangci-cache: 'true'  # part of the path list the entry was saved with
-
-      # Generated code is gitignored (see #445): generated inline here (was a separate
-      # lint-prepare job + artifact hand-off, i.e. two more checks per run).
-      - name: Set up Bun
-        uses: ./.github/actions/setup-bun
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-
-      # web-lint's Jest tests jest.mock() modules under web-app/src/gen/ — module resolution
-      # needs the file to exist even for a mocked import. That needs
-      # web-app/node_modules/.bin/protoc-gen-es, so web-app deps install before buf generate.
-      - name: Install web-app dependencies
-        working-directory: web-app
-        run: bun install --frozen-lockfile
-
-      - uses: ./.github/actions/prepare-stub
-        with:
-          buf-template: buf.gen.yaml
-
-      # ── web lint (was the separate web-lint job; same checkout/codegen/bun install as above) ──
-      # Only the suites //web-app:jest ignores (they read paths outside Bazel packages); the rest run in
-      # `bazel`. tools/ci-gates asserts this list equals web-app/BUILD.bazel ignore_patterns.
-      - name: npx jest
-        if: ${{ !cancelled() }}
-        working-directory: web-app
-        run: npx jest --ci --maxWorkers=4 --testPathPatterns 'src/lib/__tests__/e2e_isolation_guard\.test|src/lib/__tests__/e2e_notification_conventions\.test|src/lib/__tests__/notification_docs_exist\.test|src/lib/__tests__/notification_plan_docs\.test|src/lib/files/analytics/__tests__/events\.test|src/lib/terminal/__tests__/conformance/conformance\.(xterm|ghostty)\.test'
-
-      # The other four Jest projects (//web-app:jest runs only `web-app`); the old full `npx jest` ran all five.
-      - name: npx jest (non-web-app projects)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        working-directory: web-app
-        run: npx jest --ci --maxWorkers=4 --selectProjects eslint-plugin-analytics dev-stack build e2e-dev-mode
-
-      # Codemod liveness tests (node --test, no Jest project yet); needs the pinned ast-grep from bun install.
-      - name: Codemod tests
-        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
-        working-directory: web-app
-        run: bun run test:codemods
-
-      # jscpd (web-app/src duplication) — blocking (2026-08-24). Config lives in
-      # web-app/.jscpd.json: minLines/minTokens tuned to 20/200 (empirically verified —
-      # every finding at that size across the whole repo was real, actionable duplication,
-      # not boilerplate/token noise), plus a 0.1% --threshold. Unlike golangci-lint's
-      # --new-from-rev, jscpd has no native git-diff scoping, so this is a ratchet against
-      # an absolute threshold rather than new-code-only — the threshold sits just above the
-      # ~0.09% baseline that's irreducible (jest.mock(...) registration calls can't be
-      # extracted into a shared function; babel-jest hoists them per-file), not at zero.
-      # Long-term, true diff-aware cross-file duplicate detection belongs in kibitzer
-      # (github.com/tstapler/kibitzer) — see tstapler/kibitzer#28.
-      - name: jscpd (web-app duplication)
-        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
-        working-directory: web-app
-        run: bun run lint:duplicates
-
-      # Soft-timeout wrapper (16m, below this job's hard timeout-minutes ceiling):
-      # this is this job's longest-running step. The whole original step body is wrapped
-      # unchanged in a function so `timeout` can bound it as a single command.
-      # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
-      - name: ESLint (no-100vh, mobile regression rules)
-        if: ${{ !cancelled() }}
-        working-directory: web-app
-        run: |
-          run_eslint() {
-            # Only lint files changed by this push/PR, failing on any warning there — so the
-            # repo's ~1450 pre-existing warnings do not block unrelated changes. Push events
-            # diff against github.event.before (the commit before this push); PRs and
-            # pushes share one code path below.
-            BASE_SHA="${{ github.event.pull_request.base.sha }}"
-            if [ -z "$BASE_SHA" ]; then
-              CANDIDATE="${{ github.event.before }}"
-              # event.before is all-zeros on a new branch's first push (no prior commit to
-              # diff against) — fall back to a full scan in that case, same as before.
-              if [ -n "$CANDIDATE" ] && [ "$CANDIDATE" != "0000000000000000000000000000000000000000" ] \
-                && git cat-file -e "$CANDIDATE" 2>/dev/null; then
-                BASE_SHA="$CANDIDATE"
-              fi
-            fi
-            if [ -n "$BASE_SHA" ]; then
-              # Pathspecs are resolved relative to cwd (this step's
-              # working-directory: web-app), but git diff --name-only always
-              # prints repo-root-relative paths -- so 'web-app/**.ts' here
-              # looked for web-app/web-app/**.ts and never matched anything,
-              # silently no-op'ing this entire step on every run (found
-              # 2026-09-04: verified by diffing two real historical commits
-              # with 44 actual TS/TSX changes between them -- the old
-              # pathspec matched 0, '**.ts'/'**.tsx' matched all 44).
-              CHANGED=$(git diff --name-only "$BASE_SHA"...HEAD \
-                -- '**.ts' '**.tsx' 2>/dev/null \
-                | grep -E '\.(ts|tsx)$' | sed 's|^web-app/||' || true)
-              if [ -z "$CHANGED" ]; then
-                echo "No TS/TSX files changed — skipping ESLint"
-                exit 0
-              fi
-              # Any warning in a changed file fails (--max-warnings 0, scripts/eslint-gate.sh).
-              # Files deleted by the diff are dropped; eslint errors on a missing path.
-              FILES=()
-              while IFS= read -r f; do
-                [ -n "$f" ] && [ -f "$f" ] && FILES+=("$f")
-              done <<< "$CHANGED"
-              if [ "${#FILES[@]}" -eq 0 ]; then
-                echo "Changed TS/TSX files were all deleted — skipping ESLint"
-                exit 0
-              fi
-              bash scripts/eslint-gate.sh "${FILES[@]}"
-            else
-              # Whole-repo run: errors fail, the ~1450 pre-existing warnings do not.
-              bun run lint:eslint
-            fi
-          }
-          export -f run_eslint
-          timeout 16m bash -c run_eslint || {
-            rc=$?
-            [ "$rc" -eq 124 ] || exit "$rc" # lint findings, not a timeout
-            echo "::error::CI-BUDGET-EXCEEDED: 'web-lint' exceeded its 16m budget"; echo "CI-BUDGET-EXCEEDED: 'web-lint' exceeded its 16m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
-
-      - name: CSS lint (stylelint + undefined variable check)
-        if: ${{ !cancelled() }}
-        working-directory: web-app
-        run: bun run lint:css
-
       - name: Validate feature catalog (typed feature registry)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
         working-directory: web-app
         run: |
           # 1. TypeScript compile check on the features catalog — catches unknown FeatureId references
@@ -702,7 +651,7 @@ jobs:
       # ── web build checks and registry (retired build.yml's web-checks and test-affected) ──
       # Retried once: wall time is a budget (maxWallMs) and a loaded runner can miss it.
       - name: make web-build (unminified, the Makefile default)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
         timeout-minutes: 10
         env:
           WEB_MINIFY: '0'
@@ -720,7 +669,7 @@ jobs:
       # it never reaches the embedded server/web/dist. build.ts runs verify-output itself.
       - name: Minified size build and budget check
         id: min-build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
         timeout-minutes: 10
         working-directory: web-app
         run: |
@@ -731,7 +680,7 @@ jobs:
       # (first run, expired artifact, push to main) skips it; the absolute ceilings in budgets.json applied above.
       # The baseline artifact is uploaded by this job on push to main (step below).
       - name: Upload build stats (baseline for the PR growth gate)
-        if: ${{ !cancelled() && github.event_name == 'push' }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' && github.event_name == 'push' }}
         timeout-minutes: 5
         continue-on-error: true  # an artifact outage must not fail a green push
         uses: actions/upload-artifact@v7
@@ -741,7 +690,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Download main's build stats (baseline)
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.min-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' && github.event_name == 'pull_request' && steps.min-build.outcome == 'success' }}
         timeout-minutes: 5
         continue-on-error: true
         working-directory: web-app
@@ -757,13 +706,13 @@ jobs:
           gh run download "$run" --repo "$GITHUB_REPOSITORY" --name web-build-bun-stats --dir .build/baseline
 
       - name: Bundle growth vs main
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.min-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' && github.event_name == 'pull_request' && steps.min-build.outcome == 'success' }}
         timeout-minutes: 5
         working-directory: web-app
         run: bun build/compare-stats-cli.ts .build/stats-minified.json .build/baseline
 
       - name: Walk every built file against the auth exemption
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
         timeout-minutes: 10
         env:
           REQUIRE_BUILT_OUT: '1'
@@ -771,7 +720,7 @@ jobs:
 
       # bun#44713: a first plain install after a lockfile edit can still rewrite it.
       - name: Lockfile is stable across repeated installs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
         timeout-minutes: 5
         working-directory: web-app
         run: |
@@ -780,7 +729,7 @@ jobs:
           git diff --exit-code -- bun.lock
 
       - name: Dependency screen
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.web != 'false' }}
         timeout-minutes: 5
         working-directory: web-app
         run: bun run check:dependency-screen
@@ -789,18 +738,6 @@ jobs:
         if: always()
         uses: ./.github/actions/runner-utilization/report
         with:
-          label: web-lint
+          label: lint
 
-  gates:
-    name: gates
-    needs: [golangci, lint, web]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: All gate jobs passed
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "gate jobs: $RESULTS"
-          [ "$RESULTS" = "success success success" ]
+  # actions: read lets the bundle growth gate download main's stats artifact.

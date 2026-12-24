@@ -21,7 +21,7 @@ function bazelIgnorePatterns() {
 
 function workflowPatterns() {
   const doc = yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'lint.yml'), 'utf8'));
-  const step = doc.jobs.web.steps.find((s) => s.name === 'npx jest');
+  const step = doc.jobs.lint.steps.find((s) => s.name === 'npx jest');
   assert.ok(step, 'step "npx jest" not found in lint.yml');
   const m = /--testPathPatterns '([^']*)'/.exec(step.run);
   assert.ok(m, 'no --testPathPatterns in the npx jest step');
@@ -38,7 +38,7 @@ test('lintJest_should_CoverEveryJestProject_ExactlyOnce', () => {
   const cfg = fs.readFileSync(path.join(ROOT, 'web-app', 'jest.config.js'), 'utf8');
   const projects = [...cfg.matchAll(/displayName:\s*"([^"]+)"/g)].map((m) => m[1]);
   const doc = yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'lint.yml'), 'utf8'));
-  const step = doc.jobs.web.steps.find((s) => s.name === 'npx jest (non-web-app projects)');
+  const step = doc.jobs.lint.steps.find((s) => s.name === 'npx jest (non-web-app projects)');
   assert.ok(step, 'non-web-app Jest step not found');
   const m = /--selectProjects ([^\n]+)/.exec(step.run);
   assert.ok(m, 'no --selectProjects in the step');
