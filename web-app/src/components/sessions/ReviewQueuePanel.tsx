@@ -1635,12 +1635,10 @@ export function ReviewQueuePanel({
       </QueueFilterShell>
 
       <div className={itemsClass}>
-        {dense ? (
-          <DenseQueueBody items={items} currentIndex={currentIndex} roving={roving} queue={queue} gate={writeGate}
-            autoResolvedRules={autoResolvedRules} onOpen={openFromDense}>
-            {renderListArea()}
-          </DenseQueueBody>
-        ) : renderListArea()}
+        <DenseQueueBody dense={dense} items={items} currentIndex={currentIndex} roving={roving} queue={queue} gate={writeGate}
+          autoResolvedRules={autoResolvedRules} onOpen={openFromDense}>
+          {renderListArea()}
+        </DenseQueueBody>
       </div>
 
       {/* Epic 2.4: shared Create Pull Request modal — same component + behavior as

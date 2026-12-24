@@ -22,7 +22,10 @@ function mount(approveRequest = jest.fn().mockResolvedValue(undefined), density:
   return { ...view, deps };
 }
 
-afterEach(() => jest.useRealTimers());
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
 
 describe("useQueueDecisions", () => {
   it("runDecision approves, then acknowledges the session", async () => {
@@ -90,6 +93,7 @@ describe("useQueueDecisions", () => {
     await act(async () => { result.current.runDecision("sess-1", approvalId, "approve"); });
     rerender({ allItems: [makeApprovalItem("sess-1", { pending_approval_id: "newer" }), other] });
     await act(async () => { land(); });
+    expect(deps.approveRequest).toHaveBeenCalledWith(approvalId);
     expect(deps.acknowledgeSession).not.toHaveBeenCalled();
   });
 
@@ -97,9 +101,37 @@ describe("useQueueDecisions", () => {
     jest.useFakeTimers();
     const { result, rerender, deps } = mount();
     act(() => result.current.skipDenseRow(other, [approval, other]));
-    rerender({ allItems: [approval, makeApprovalItem("sess-2")] });
+    const newAsk = makeApprovalItem("sess-2");
+    rerender({ allItems: [approval, newAsk] });
+    expect(result.current.withoutSkipped([approval, newAsk])).toEqual([approval, newAsk]);
     await act(async () => { jest.advanceTimersByTime(6_000); });
     expect(deps.skipSession).not.toHaveBeenCalled();
+  });
+
+  it("does not report its own skip as resolved elsewhere", async () => {
+    jest.useFakeTimers();
+    const { result, rerender } = mount();
+    act(() => result.current.skipDenseRow(other, [approval, other]));
+    await act(async () => { jest.advanceTimersByTime(6_000); });
+    rerender({ allItems: [approval] });
+    expect(result.current.elsewhere).toBeNull();
+  });
+
+  it("forgets a failed skip, so a later departure is reported", async () => {
+    jest.useFakeTimers();
+    const { result, deps } = mount();
+    deps.skipSession.mockRejectedValue(new Error("nope"));
+    act(() => result.current.skipDenseRow(other, [approval, other]));
+    await act(async () => { jest.advanceTimersByTime(6_000); });
+    expect(result.current.locallyResolved.current.has("sess-2")).toBe(false);
+  });
+
+  it("clears the resolved-elsewhere notice after six seconds", () => {
+    jest.useFakeTimers();
+    const { result, rerender } = mount();
+    rerender({ allItems: [approval] });
+    act(() => { jest.advanceTimersByTime(6_000); });
+    expect(result.current.elsewhere).toBeNull();
   });
 
   it("neither hides rows nor reports departures in the legacy layout", () => {

@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { DEFAULT_SORT_FIELD, useQueueFilters } from "../useQueueFilters";
+import { GroupingStrategy } from "@/lib/grouping/strategies";
 import { Priority } from "@/gen/session/v1/types_pb";
 
 const mockReplace = jest.fn();
@@ -10,6 +11,8 @@ jest.mock("@/lib/nav", () => ({
   useRouter: () => ({ replace: mockReplace }),
   useSearchParams: () => mockSearchParams,
 }));
+
+type Filters = ReturnType<typeof useQueueFilters>;
 
 const mount = (query = "") => {
   mockSearchParams = new URLSearchParams(query);
@@ -32,21 +35,23 @@ describe("useQueueFilters", () => {
 
   it("sorts by severity, not queue order, when the URL names no sort", () => {
     const { result } = mount();
-    expect(result.current.sortField).toBe(DEFAULT_SORT_FIELD);
-    expect(DEFAULT_SORT_FIELD).not.toBe("default");
+    expect(result.current.sortField).toBe("severity");
+    expect(DEFAULT_SORT_FIELD).toBe("severity");
     expect(result.current.activeFilterCount).toBe(0);
   });
 
   it("clearAllFilters empties every Set and removes the URL keys", () => {
     const query = ["priority=1", "priorityExclude=2", "reason=1", "reasonExclude=2", "severity=high", "severityExclude=low",
-      "program=a", "programExclude=b", "category=c", "categoryExclude=d", "tag=e", "tagExclude=f", "pr=has-pr", "diverged=1", "q=x", "sort=name"].join("&");
+      "program=a", "programExclude=b", "category=c", "categoryExclude=d", "tag=e", "tagExclude=f", "pr=has-pr", "diverged=1", "q=x", "sort=name", "dir=desc", `group=${GroupingStrategy.Tag}`].join("&");
     const { result } = mount(query);
-    expect(result.current.activeFilterCount).toBe(16);
+    expect(result.current.activeFilterCount).toBe(17);
     act(() => result.current.clearAllFilters());
     const sets = (Object.values(result.current) as unknown[]).filter((v): v is Set<unknown> => v instanceof Set);
     expect(sets).toHaveLength(12);
     expect(sets.every((s) => s.size === 0)).toBe(true);
     expect(result.current.activeFilterCount).toBe(0);
+    expect(result.current.sortDirection).toBe("asc");
+    expect(result.current.groupingStrategy).toBe(GroupingStrategy.None);
     expect([...lastUrl().keys()]).toEqual([]);
   });
 
@@ -59,6 +64,29 @@ describe("useQueueFilters", () => {
     expect(state()).toEqual([[], ["high"]]);
     act(() => result.current.handleFilterBySeverity("high"));
     expect(state()).toEqual([[], []]);
+  });
+
+  it.each([
+    ["sort", "name", (f: Filters) => f.handleSortFieldChange("name"), (f: Filters) => f.sortField],
+    ["dir", "desc", (f: Filters) => f.handleSortDirectionChange("desc"), (f: Filters) => f.sortDirection],
+    ["group", GroupingStrategy.Tag, (f: Filters) => f.handleGroupingStrategyChange(GroupingStrategy.Tag), (f: Filters) => f.groupingStrategy],
+    ["pr", "has-pr", (f: Filters) => f.handlePrFilterChange("has-pr"), (f: Filters) => f.prFilter],
+    ["diverged", "1", (f: Filters) => f.handleDivergedOnlyChange(true), (f: Filters) => (f.divergedOnly ? "1" : "")],
+  ])("writes %s to the URL, and a remount reads it back", (key, value, change, read) => {
+    const first = mount();
+    act(() => change(first.result.current));
+    expect(lastUrl().get(key)).toBe(value);
+    expect(read(mount(lastUrl().toString()).result.current)).toBe(value);
+  });
+
+  it("drops a pending search write when the filters are cleared", () => {
+    jest.useFakeTimers();
+    const { result } = mount();
+    act(() => result.current.handleSearchTextChange("abc"));
+    act(() => result.current.clearAllFilters());
+    mockReplace.mockClear();
+    act(() => { jest.advanceTimersByTime(300); });
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it("updates search text at once but debounces the URL write", () => {

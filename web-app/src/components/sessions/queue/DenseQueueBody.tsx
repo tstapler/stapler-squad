@@ -50,6 +50,8 @@ export function DenseQueueAnnouncements({ roving, queue }: { roving: Roving; que
 interface DenseQueueBodyProps {
   /** The tiered list (or its empty state), shared with the legacy layout. */
   children: ReactNode;
+  /** Adds the tray. The wrapper itself stays in both layouts so a flag flip does not remount the list. */
+  dense: boolean;
   items: ReviewItem[];
   currentIndex: number;
   roving: Roving;
@@ -59,15 +61,15 @@ interface DenseQueueBodyProps {
   onOpen: (sessionId: string) => void;
 }
 
-/** The dense layout's list area: the list and the phone tray. */
-export function DenseQueueBody({ children, items, currentIndex, roving, queue, gate, autoResolvedRules, onOpen }: DenseQueueBodyProps) {
+/** The list area: the list, plus the phone tray in the dense layout. */
+export function DenseQueueBody({ children, dense, items, currentIndex, roving, queue, gate, autoResolvedRules, onOpen }: DenseQueueBodyProps) {
   const { decisions, runDecision, skipDenseRow } = queue;
   return (
     <>
       {children}
-      <QueueListTray items={items} activeId={roving.activeId ?? items[currentIndex]?.sessionId} gate={gate} decisions={decisions}
+      {dense && <QueueListTray items={items} activeId={roving.activeId ?? items[currentIndex]?.sessionId} gate={gate} decisions={decisions}
         onSkip={(it) => skipDenseRow(it, items)} onDecide={(it, id, v) => runDecision(it.sessionId, id, v)}
-        onOpen={onOpen} onMove={focusRowSoon} autoResolvedRule={(id) => autoResolvedRules[id]} />
+        onOpen={onOpen} onMove={focusRowSoon} autoResolvedRule={(id) => autoResolvedRules[id]} />}
     </>
   );
 }
