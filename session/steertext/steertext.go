@@ -144,3 +144,5 @@ func TruncateUTF8Bytes(s string, maxBytes int) string {
 	}
 	return cut
 }
+
+// CI timing measurement; this branch is not for merging.
