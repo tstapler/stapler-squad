@@ -106,11 +106,9 @@ func TestSlackInteractiveRoute_ResolvesApproval_When_ApprovalEnabledAndSignature
 func TestSlackInteractiveRoute_Returns404_When_ApprovalDisabled(t *testing.T) {
 	setSlackInteractiveTestConfig(t, false)
 
-	origDistFS := getWebDistFS
-	getWebDistFS = func() (fs.FS, error) {
+	webDist := func() (fs.FS, error) {
 		return fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>spa</title>")}}, nil
 	}
-	t.Cleanup(func() { getWebDistFS = origDistFS })
 
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
@@ -122,7 +120,7 @@ func TestSlackInteractiveRoute_Returns404_When_ApprovalDisabled(t *testing.T) {
 		ToolName:  "Bash",
 	}))
 
-	srv := newShutdownOnCleanupServer(t, "localhost:0", deps)
+	srv := newShutdownOnCleanupServer(t, "localhost:0", deps, webDist)
 
 	payloadJSON := `{"actions":[{"action_id":"approve","value":"appr-int-2:allow"}]}`
 	body := "payload=" + url.QueryEscape(payloadJSON)

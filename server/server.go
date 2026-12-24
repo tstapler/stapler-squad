@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"entgo.io/ent/dialect"
 
@@ -63,7 +64,6 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/wakerpc"
 	"github.com/tstapler/stapler-squad/server/services/webhooktrigger"
 	"github.com/tstapler/stapler-squad/server/services/wsconn"
-	"github.com/tstapler/stapler-squad/server/web"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/autonomous"
@@ -231,10 +231,10 @@ func newServerBase(addr string) (*Server, context.Context) {
 // Violating this order causes nil pointer panics or silent failures.
 // Dependency construction is encapsulated in BuildDependencies (server/dependencies.go).
 // See docs/tasks/architecture-refactor.md for the ongoing simplification plan.
-func NewServerWithDeps(addr string, deps *ServerDependencies) *Server {
+func NewServerWithDeps(addr string, deps *ServerDependencies, webDist WebDistFunc) *Server {
 	srv, connCtx := newServerBase(addr)
 	wireDepsIntoServer(srv, deps, connCtx)
-	registerStaticRoutes(srv)
+	registerStaticRoutes(srv, webDist)
 	srv.registerChangelogHandlers(deps.SessionService).Start(connCtx)
 	return srv
 }
@@ -1640,12 +1640,13 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	}
 }
 
-// getWebDistFS is a test seam so tests need not depend on a built web-app.
-var getWebDistFS = web.GetDistFS //nolint:gochecknoglobals
+// WebDistFunc returns the web UI's static files. main passes web.GetDistFS: this package must not
+// import server/web, or every web-only change rebuilds and retests it. nil serves no UI.
+type WebDistFunc func() (fs.FS, error)
 
 // registerStaticRoutes mounts routes that are always registered regardless of
 // whether dependencies were successfully built (image upload, server-info, web UI).
-func registerStaticRoutes(srv *Server) {
+func registerStaticRoutes(srv *Server, webDist WebDistFunc) {
 	// Register file upload endpoint — saves clipboard files to a temp directory
 	// so the terminal process can reference them by path (e.g. for Claude Code image paste).
 	pasteDir := filepath.Join(os.TempDir(), "stapler-paste")
@@ -1663,7 +1664,11 @@ func registerStaticRoutes(srv *Server) {
 	log.Info("Registered server-info handler at /api/server-info")
 
 	// Serve web UI static files
-	distFS, err := getWebDistFS()
+	if webDist == nil {
+		log.Warn("No web UI filesystem provided; not serving the web UI")
+		return
+	}
+	distFS, err := webDist()
 	if err != nil {
 		log.Error("Failed to load web UI filesystem", "err", err)
 	} else {
