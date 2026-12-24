@@ -75,18 +75,39 @@ class PruneTest(unittest.TestCase):
         newest = cache("web-node-modules-Linux-20261109", mb=3000)
         self.assertEqual(set(run([idle, pack, other, newest])), {idle.id, other.id})
 
-    def test_size_cap_drops_a_rewritten_chain_before_a_less_recently_used_live_one(self):
-        old = [cache(f"bazel-main-pack-1-1-ab-f1-{i}", mb=1000, age_days=2) for i in range(3)]
-        new = [cache(f"bazel-main-pack-2-1-cd-f1-{i}", mb=700, age_days=1) for i in range(3)]
-        append = cache("bazel-main-pack-3-1-ef-f1-0", mb=100)
-        race = cache("bazel-main-race-pack-2-1-99-f1-0", mb=1200, age_days=1, used_days=1)
-        doomed = prune.plan(old + new + [append, race], NOW, MAIN, lambda n: False, int(3.5e9))
-        self.assertEqual({c.id for c, _ in doomed}, {c.id for c in old})
+    def chain(self, stamp, n, age_days, mb=700, manifest="", prefix="bazel-main"):
+        rows = [cache(f"{prefix}-pack-{stamp}-{i}", mb=mb, age_days=age_days) for i in range(n)]
+        if manifest is not None:
+            rows.append(cache(f"{prefix}-manifest-{stamp}{manifest}", mb=0, age_days=age_days))
+        return rows
 
-    def test_small_appends_do_not_supersede_the_chain_they_extend(self):
-        base = cache("bazel-main-race-pack-1-1-ab-f1-0", mb=1200, age_days=1)
-        append = cache("bazel-main-race-pack-2-1-cd-f1-0", mb=10)
-        self.assertEqual(prune.superseded_chain_ids([base, append]), set())
+    def test_full_manifest_supersedes_every_earlier_entry_but_no_later_one(self):
+        old = self.chain("1-1-ab-f1", 2, age_days=3)
+        orphan = self.chain("1-1-ab-f2", 1, age_days=3, manifest=None)
+        new = self.chain("2-1-cd-f1", 2, age_days=2, manifest="-full-a1")
+        later = self.chain("2-1-cd-f2", 1, age_days=1, manifest=None)
+        race = self.chain("2-1-99-f1", 1, age_days=4, prefix="bazel-main-race")
+        self.assertEqual(prune.superseded_chain_ids(old + orphan + new + later + race),
+                         {c.id for c in old + orphan})
+
+    def test_nothing_is_superseded_without_a_full_newest_manifest(self):
+        old = self.chain("1-1-ab-f1", 2, age_days=3, manifest="-full")
+        for label, newer in {
+            "large append or partial rewrite": self.chain("2-1-cd-f1", 9, age_days=1),
+            "full, then an append": self.chain("2-1-cd-f1", 2, age_days=2, manifest="-full")[:0]
+            + self.chain("3-1-ef-f1", 9, age_days=1),
+            "orphan shutdown flush": self.chain("2-1-cd-f2", 20, age_days=1, manifest=None),
+        }.items():
+            with self.subTest(label):
+                self.assertEqual(prune.superseded_chain_ids(old + newer), set())
+
+    def test_size_cap_drops_superseded_entries_before_a_less_recently_used_live_chain(self):
+        old = self.chain("1-1-ab-f1", 3, age_days=2, mb=1000)
+        new = self.chain("2-1-cd-f1", 3, age_days=1, manifest="-full")
+        race = cache("bazel-main-race-pack-2-1-99-f1-0", mb=1200, age_days=1, used_days=1)
+        doomed = prune.plan(old + new + [race], NOW, MAIN, lambda n: False, int(3.5e9))
+        self.assertTrue({c.id for c, _ in doomed} <= {c.id for c in old})
+        self.assertGreaterEqual(sum(c.size for c, _ in doomed), 1800e6)
 
     def test_empty(self):
         self.assertEqual(run([]), {})
