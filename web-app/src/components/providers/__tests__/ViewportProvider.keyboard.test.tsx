@@ -19,6 +19,8 @@ const flushFrame = () => act(async () => { await new Promise((r) => requestAnima
 
 describe("ViewportProvider soft keyboard publication", () => {
   afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
     const root = document.documentElement;
     root.style.removeProperty("--nav-clearance");
     root.style.removeProperty("--safe-area-bottom");
@@ -114,5 +116,24 @@ describe("ViewportProvider soft keyboard publication", () => {
     view.unmount();
     expect(document.documentElement.style.getPropertyValue("--vv-top")).toBe("");
     expect(document.documentElement.style.getPropertyValue("--vv-height")).toBe("");
+  });
+
+  it("ships one open line and one settled line, each with the keyboard report, and one closed line", async () => {
+    jest.useFakeTimers();
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 1119 });
+    const { vv, fire } = stubVisualViewport(706, 0);
+    render(<ViewportProvider />);
+    await act(async () => { await import("@/lib/viewport/keyboardReport"); });
+    await act(async () => { jest.advanceTimersByTime(50); });
+    await act(async () => { jest.advanceTimersByTime(900); });
+    const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[viewport]"));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/keyboard=open kb=413 .* gap=/);
+    expect(lines[1]).toMatch(/^\[viewport\] settled kb=413 .* vvBottom=706/);
+    vv.height = 1119;
+    fire();
+    await act(async () => { jest.advanceTimersByTime(50); });
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[viewport] keyboard=closed"))).toHaveLength(1);
   });
 });
