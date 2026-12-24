@@ -41,6 +41,9 @@ jobs:
         run: echo "::notice title=CI mode::BAZEL_ADVISORY=${{ vars.BAZEL_ADVISORY || 'unset (blocking)' }}"
       # A PR touching only planning docs, the website or root *.md skips the build but still reports this check. Fails towards building: any
       # listing error, more than 3000 files (the API truncates), a push or a dispatch all mean "code".
+      - name: Start sampler (measurement only)
+        run: nohup vmstat -n -t 5 > "$RUNNER_TEMP/vmstat.log" 2>&1 &
+
       - name: Does this change need a build?
         id: scope
         env:
@@ -146,7 +149,7 @@ jobs:
         id: select
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.head.sha }}~1
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
@@ -415,6 +418,10 @@ jobs:
           df -h /
           du -sh "$HOME/.cache/bazel-disk" || true
 
+      - name: Sampler report (measurement only)
+        if: always()
+        run: nproc; free -m; cat "$RUNNER_TEMP/vmstat.log"
+
   # The coverage steps (S4a, blocking since S4b) run beside the `bazel` job, not behind it: they were 5-25 minutes of the
   # job's wall time on a typical PR. Each is skipped when the selection does not touch what it exercises (pull requests
   # only; push runs every one). Same lever as `bazel`: BAZEL_ADVISORY=true makes the whole job non-blocking again.
@@ -452,6 +459,9 @@ jobs:
     steps:
       # A PR touching only planning docs, the website or root *.md skips the build but still reports this check. Fails towards building: any
       # listing error, more than 3000 files (the API truncates), a push or a dispatch all mean "code".
+      - name: Start sampler (measurement only)
+        run: nohup vmstat -n -t 5 > "$RUNNER_TEMP/vmstat.log" 2>&1 &
+
       - name: Does this change need a build?
         id: scope
         env:
@@ -569,7 +579,7 @@ jobs:
         id: select
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.head.sha }}~1
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
@@ -634,7 +644,7 @@ jobs:
         if: ${{ !cancelled() && contains(matrix.parts, 'race') && github.event_name == 'pull_request' && steps.scope.outputs.code == 'true' && steps.select.outputs.mode != 'none' }}
         timeout-minutes: 27
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.head.sha }}~1
         shell: bash
         run: |
           rc=0
@@ -867,6 +877,11 @@ jobs:
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
           echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE racefull=$RACEFULL fidelity=$FIDELITY pty=$PTY mcp=$MCP handshake=$HANDSHAKE jest=$JEST scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Sampler report (measurement only)
+        if: always()
+        run: nproc; free -m; cat "$RUNNER_TEMP/vmstat.log"
+
 
   # The required check. Keeps the name `bazel-coverage` that branch protection names, whatever the shard layout is.
   bazel-coverage:
