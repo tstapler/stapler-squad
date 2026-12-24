@@ -172,7 +172,7 @@ mode review and initial prompts add one paragraph pointing at `schedule_wake`.
 The existing ban on the client-side wake tool and `/loop` stays in the text.
 With the row off the prompts are byte-identical to before
 (`session/backlog/testdata/wake_prompt/`). `TestPollingToolReferencesInGo_*`
-(`session/wake_polling_guard_test.go`) pins the lines per Go file that mention
+(`tools/sourceguards/session/wake_polling_guard_test.go`) pins the lines per Go file that mention
 the banned tool.
 
 ### Flag flips apply at runtime

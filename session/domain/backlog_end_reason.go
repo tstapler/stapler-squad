@@ -58,7 +58,7 @@ var lifecycleExitReasons = map[string]string{
 // lifecycle event to a closed end_reason value; known is false for a string no
 // producer is documented to send. Producers are session/instance,
 // session/review_queue_poller.go, session/tmux control mode, session/tymux and
-// the native process backend; session/lifecycle_reason_scan_test.go checks them.
+// the native process backend; tools/sourceguards/session/lifecycle_reason_scan_test.go checks them.
 func LookupLifecycleExitReason(raw string) (endReason string, known bool) {
 	if r, ok := lifecycleExitReasons[raw]; ok {
 		return r, true
