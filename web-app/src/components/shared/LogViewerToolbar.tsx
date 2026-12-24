@@ -26,6 +26,8 @@ interface LogViewerToolbarProps {
   liveTailEnabled?: boolean;
   isFollowing?: boolean;
   onLiveTailChange?: (enabled: boolean) => void;
+  /** When set, shows a button that opens the shortcut help. */
+  onOpenShortcutHelp?: () => void;
 }
 
 /**
@@ -50,6 +52,7 @@ export function LogViewerToolbar({
   liveTailEnabled = false,
   isFollowing = false,
   onLiveTailChange,
+  onOpenShortcutHelp,
 }: LogViewerToolbarProps) {
   // T3: narrow-screen expanded state
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
@@ -133,6 +136,13 @@ export function LogViewerToolbar({
         <div className={searchExpandableRow} style={{ flex: 1 }}>
           {searchInputEl}
         </div>
+
+        {onOpenShortcutHelp && (
+          // analytics-exempt
+          <button type="button" className={searchDoneButton} onClick={onOpenShortcutHelp}>
+            Shortcuts
+          </button>
+        )}
       </div>
 
       {/*

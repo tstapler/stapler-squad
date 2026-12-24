@@ -1,4 +1,5 @@
 import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
+import { useSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { panel, title, table, row, keyCell, descCell, kbd, closeButton } from "./ShortcutHelpOverlay.css";
 
 const SHORTCUTS = [
@@ -16,6 +17,7 @@ interface ShortcutHelpOverlayProps {
 }
 
 export function ShortcutHelpOverlay({ isOpen, onClose }: ShortcutHelpOverlayProps) {
+  const singleCharEnabled = useSingleCharEnabled();
   if (!isOpen) return null;
 
   return (
@@ -24,7 +26,7 @@ export function ShortcutHelpOverlay({ isOpen, onClose }: ShortcutHelpOverlayProp
         <ModalHeading className={title}>Keyboard Shortcuts</ModalHeading>
         <table className={table}>
           <tbody>
-            {SHORTCUTS.map((s) => (
+            {SHORTCUTS.filter((s) => singleCharEnabled || s.key !== "?").map((s) => (
               <tr key={s.key} className={row}>
                 <td className={keyCell}>
                   <kbd className={kbd}>{s.key}</kbd>

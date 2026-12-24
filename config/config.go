@@ -396,6 +396,9 @@ type Config struct {
 	// "in_progress" at the same time. 0 = use the default (2). Values above
 	// maxConcurrentBacklogWorkItemsHardCeiling are clamped to the ceiling.
 	MaxConcurrentBacklogWorkItems int `json:"max_concurrent_backlog_work_items,omitempty"`
+	// BacklogCircuitBreaker tunes the triage/dequeue failure breaker; zero values keep
+	// the defaults documented on BacklogCircuitBreakerConfig.
+	BacklogCircuitBreaker BacklogCircuitBreakerConfig `json:"backlog_circuit_breaker,omitempty"`
 	// AutoSpawnReadyItems controls whether "ready" backlog items (post-triage, plan
 	// approved or SkipPlanning) automatically claim a free WIP slot and spawn a work
 	// session — in priority order (P1 first) — the moment one is free, without a

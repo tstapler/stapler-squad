@@ -1,13 +1,13 @@
 package events
 
 import (
+	"reflect"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 )
 
@@ -168,6 +168,17 @@ type RemoteHealthEventPayload struct {
 // use this instead of the bare "status" string literal.
 const FieldStatus = "status"
 
+// SessionRef is the consumer-side view of a session carried on an Event.
+// *instance.Instance satisfies it; consumers needing more than this recover
+// the concrete type with a type assertion at the edge (never on the bus).
+// A typed-nil pointer is normalized to a nil SessionRef by the constructors and
+// EventBus.Publish, so `event.Session != nil` is safe for consumers.
+type SessionRef interface {
+	Snapshot() *domain.InstanceSnapshot
+	GetStableID() string
+	Started() bool
+}
+
 // Event represents a session state change event.
 // This is the internal Go representation that will be converted to protobuf events.
 type Event struct {
@@ -178,7 +189,7 @@ type Event struct {
 	// Timestamp when the event occurred
 	Timestamp time.Time
 	// Session affected by the event (may be nil for delete events)
-	Session *instance.Instance
+	Session SessionRef
 	// SessionID for delete events when Session is nil
 	SessionID string
 	// UpdatedFields tracks which fields were modified (for update events).
@@ -220,21 +231,33 @@ type Event struct {
 	WorkflowPayload *WorkflowEventPayload
 }
 
+// nilIfTypedNil turns an interface holding a nil pointer (e.g. a nil
+// *instance.Instance) into a true nil interface; other values pass through.
+func nilIfTypedNil(sess SessionRef) SessionRef {
+	if sess == nil {
+		return nil
+	}
+	if v := reflect.ValueOf(sess); v.Kind() == reflect.Pointer && v.IsNil() {
+		return nil
+	}
+	return sess
+}
+
 // NewSessionCreatedEvent creates an event for session creation.
-func NewSessionCreatedEvent(sess *instance.Instance) *Event {
+func NewSessionCreatedEvent(sess SessionRef) *Event {
 	return &Event{
 		Type:      EventSessionCreated,
 		Timestamp: time.Now(),
-		Session:   sess,
+		Session:   nilIfTypedNil(sess),
 	}
 }
 
 // NewSessionUpdatedEvent creates an event for session updates.
-func NewSessionUpdatedEvent(sess *instance.Instance, updatedFields []string) *Event {
+func NewSessionUpdatedEvent(sess SessionRef, updatedFields []string) *Event {
 	return &Event{
 		Type:          EventSessionUpdated,
 		Timestamp:     time.Now(),
-		Session:       sess,
+		Session:       nilIfTypedNil(sess),
 		UpdatedFields: updatedFields,
 	}
 }
@@ -244,7 +267,7 @@ func NewSessionUpdatedEvent(sess *instance.Instance, updatedFields []string) *Ev
 // Use this instead of NewSessionUpdatedEvent when the detection state is known
 // and should be propagated to frontend clients (e.g. the UpdateSession RPC path).
 func NewSessionUpdatedEventWithDetection(
-	sess *instance.Instance,
+	sess SessionRef,
 	updatedFields []string,
 	detectedStatus detection.DetectedStatus,
 	detectedContext string,
@@ -252,7 +275,7 @@ func NewSessionUpdatedEventWithDetection(
 	return &Event{
 		Type:                EventSessionUpdated,
 		Timestamp:           time.Now(),
-		Session:             sess,
+		Session:             nilIfTypedNil(sess),
 		UpdatedFields:       updatedFields,
 		DetectedStatusTyped: detectedStatus,
 		DetectedContext:     detectedContext,

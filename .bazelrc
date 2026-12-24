@@ -46,6 +46,9 @@ build:ci --test_output=errors
 # average action concurrency 1.9, critical path 629s of 1676s wall). Later --local_resources for the same resource wins.
 build:ci --local_resources=cpu=HOST_CPUS
 build:ci --local_resources=memory=HOST_RAM*.75
+# No DWARF in compiled .a files: 16-21% smaller (raw and zstd-3) on the two packages measured; the link step
+# still writes its own symbol table, so pprof and stack traces are unaffected.
+build:ci --@rules_go//go/config:gc_goopts=-dwarf=false
 
 # Remote cache for CI. A cache outage must cost seconds, not minutes. The failure policy is
 # timeout + retries + circuit breaker; --remote_local_fallback is a no-op for a cache-only setup

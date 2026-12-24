@@ -205,3 +205,71 @@ describe("attachGhosttyTouch", () => {
     expect(() => term.element?.querySelector("canvas")?.dispatchEvent(bare)).not.toThrow();
   });
 });
+
+describe("attachGhosttyTouch selection loupe callbacks", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it("reports the long-press point, each drag move, and one end on release", () => {
+    const { term, touch } = setup();
+    const onSelectionMove = jest.fn();
+    const onSelectionEnd = jest.fn();
+    attachGhosttyTouch(term, { onLink: jest.fn(), onSelectionMove, onSelectionEnd });
+    touch("touchstart", 5, 5);
+    expect(onSelectionMove).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(LONG_PRESS_MS);
+    expect(onSelectionMove).toHaveBeenLastCalledWith(5, 5);
+    touch("touchmove", 60, 5);
+    expect(onSelectionMove).toHaveBeenLastCalledWith(60, 5);
+    expect(onSelectionEnd).not.toHaveBeenCalled();
+    touch("touchend", 60, 5);
+    expect(onSelectionEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("never shows the loupe for a scroll drag or a tap", () => {
+    const { term, touch } = setup();
+    const onSelectionMove = jest.fn();
+    const onSelectionEnd = jest.fn();
+    attachGhosttyTouch(term, { onLink: jest.fn(), onSelectionMove, onSelectionEnd });
+    touch("touchstart", 5, 100);
+    touch("touchmove", 5, 150);
+    touch("touchend", 5, 150);
+    touch("touchstart");
+    touch("touchend");
+    expect(onSelectionMove).not.toHaveBeenCalled();
+    expect(onSelectionEnd).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["touchcancel", (touch: (t: string) => void) => touch("touchcancel")],
+    ["a new touch", (touch: (t: string) => void) => touch("touchstart")],
+  ])("ends the loupe on %s", (_name, act) => {
+    const { term, touch } = setup();
+    const onSelectionEnd = jest.fn();
+    attachGhosttyTouch(term, { onLink: jest.fn(), onSelectionMove: jest.fn(), onSelectionEnd });
+    touch("touchstart");
+    jest.advanceTimersByTime(LONG_PRESS_MS);
+    act(touch);
+    expect(onSelectionEnd).toHaveBeenCalled();
+  });
+
+  it("ends the loupe when disposed or the tab is hidden mid-selection", () => {
+    const { term, touch } = setup();
+    const onSelectionEnd = jest.fn();
+    const dispose = attachGhosttyTouch(term, { onLink: jest.fn(), onSelectionMove: jest.fn(), onSelectionEnd });
+    touch("touchstart");
+    jest.advanceTimersByTime(LONG_PRESS_MS);
+    dispose();
+    expect(onSelectionEnd).toHaveBeenCalledTimes(1);
+
+    const second = setup();
+    const end2 = jest.fn();
+    attachGhosttyTouch(second.term, { onLink: jest.fn(), onSelectionMove: jest.fn(), onSelectionEnd: end2 });
+    second.touch("touchstart");
+    jest.advanceTimersByTime(LONG_PRESS_MS);
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+    expect(end2).toHaveBeenCalledTimes(1);
+  });
+});

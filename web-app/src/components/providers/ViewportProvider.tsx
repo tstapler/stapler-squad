@@ -47,8 +47,13 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     const onResize = logViewport('resize');
     const onScroll = logViewport('scroll');
 
+    // Loaded on demand (the bundle-growth gate is 1 KB); a transition before it arrives ships without the report.
+    let report = () => '';
+    void import('@/lib/viewport/keyboardReport').then(m => { report = () => { try { return m.describeKeyboardReport(); } catch { return ''; } }; });
+
     let frame = 0;
     let lastKeyboardOpen = false;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -84,7 +89,12 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         const logOpen = zoomed ? lastKeyboardOpen : kb > 100 || (lastKeyboardOpen && kb >= 60);
         if (logOpen !== lastKeyboardOpen) {
           lastKeyboardOpen = logOpen;
-          console.warn(`[viewport] keyboard=${lastKeyboardOpen ? 'open' : 'closed'} kb=${Math.round(kb)} ${describeDevice()}`);
+          console.warn(`[viewport] keyboard=${lastKeyboardOpen ? 'open' : 'closed'} kb=${Math.round(kb)} ${describeDevice()} ${report()}`);
+          // The IME animates after the first resize; one reading once it has settled is the one worth comparing to the screenshot.
+          clearTimeout(settleTimer);
+          if (lastKeyboardOpen) {
+            settleTimer = setTimeout(() => console.warn(`[viewport] settled kb=${Math.round(Math.max(0, window.innerHeight - vv.height - vv.offsetTop))} ${report()}`), 800);
+          }
         }
       });
     };
@@ -100,6 +110,7 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       vv.removeEventListener('resize', update);
       vv.removeEventListener('scroll', update);
       cancelAnimationFrame(frame);
+      clearTimeout(settleTimer);
       document.documentElement.style.removeProperty('--nav-clearance');
       document.documentElement.style.removeProperty('--safe-area-bottom');
       document.documentElement.style.removeProperty('--viewport-offset-top');
@@ -111,11 +122,22 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
 
   useEffect(() => {
     // Loaded on demand so the diagnostic costs the initial bundle nothing (the bundle-growth gate is 1 KB).
-    if (new URLSearchParams(window.location.search).get('kbdebug') !== '1') return;
+    const kbdebug = new URLSearchParams(window.location.search).get('kbdebug');
+    if (kbdebug !== '1' && kbdebug !== 'lab') return;
     let uninstall: (() => void) | undefined;
     let cancelled = false;
-    void import('@/lib/viewport/keyboardDebug').then(m => {
-      if (!cancelled) uninstall = m.installKeyboardDebug();
+    void import('@/lib/viewport/keyboardDebug').then(async m => {
+      if (cancelled) return;
+      const off = m.installKeyboardDebug(window, kbdebug === '1');
+      let lab: (() => void) | undefined;
+      try {
+        lab = kbdebug === 'lab' ? (await import('@/lib/viewport/keyboardLab')).installKeyboardLab() : undefined;
+      } catch (err) {
+        off();
+        throw err;
+      }
+      uninstall = () => { off(); lab?.(); };
+      if (cancelled) uninstall();
     });
     return () => {
       cancelled = true;

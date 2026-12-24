@@ -12,9 +12,18 @@ runs:
         # Cache problems must not fail the build: report and continue.
         {
           echo '### Bazel cache proxy'
-          { curl -fsS --max-time 300 -X POST http://127.0.0.1:9090/admin/flush && echo; } | sed 's/^/flush: /' || echo "flush failed (see proxy log)"
+          { curl -fsS --max-time 360 -X POST http://127.0.0.1:9090/admin/flush && echo; } | sed 's/^/flush: /' || echo "flush failed (see proxy log)"
           echo '```'; curl -fsS --max-time 10 http://127.0.0.1:9090/metrics | grep -E '^bazel_cache_(lookups|put)' || true; echo '```'
+          # /admin/stats exists only in proxy revisions after PR #16; an older pin answers 404 and prints nothing.
+          curl -fsS --max-time 10 http://127.0.0.1:9090/admin/stats 2>/dev/null | sed 's/^/stats: /' || true
         } | tee -a "$GITHUB_STEP_SUMMARY"
+        # A degraded restore or many CAS 404s means action results point at evicted blobs (Bazel counts those as failed calls).
+        if grep -q 'degraded.*=.*true' "$dir/proxy.log" 2>/dev/null; then
+          echo "::warning::bazel cache proxy restored degraded (packs missing); expect CAS 404s and an early circuit breaker"
+        fi
+        curl -fsS --max-time 10 http://127.0.0.1:9090/metrics 2>/dev/null | awk '
+          /^bazel_cache_lookups_total\{op="get",kind="cas"/ { if ($0 ~ /result="miss"/) m+=$NF; else h+=$NF }
+          END { if (m+h > 0 && m/(m+h) > 0.2) printf "::warning::bazel cache CAS miss ratio %.0f%% (%d of %d gets): dangling action results\n", 100*m/(m+h), m, m+h }' || true
         # Blob sizes in the local store, so the persisted set can be tuned by bytes.
         {
           echo '### Cache blob sizes'; echo '```'
@@ -23,5 +32,11 @@ runs:
             END { for (k in c) printf "%-8s %6d blobs %8.0f MB\n", k, c[k], s[k]/1e6; printf "total    %6d blobs %8.0f MB\n", n, t/1e6 }' | sort
           echo '```'
         } | tee -a "$GITHUB_STEP_SUMMARY" || true
-        kill "$(cat "$dir/pid")" 2>/dev/null || true
+        # Wait for the exit: a shutdown flush still uploading when the job ends leaves packs no manifest lists.
+        pid=$(cat "$dir/pid")
+        kill "$pid" 2>/dev/null || true
+        for _ in $(seq 340); do
+          case $(ps -o stat= -p "$pid" 2>/dev/null) in ''|Z*) break ;; esac
+          sleep 1
+        done
         grep -E "restored|no cache manifest|WARN|ERROR" "$dir/proxy.log" | tail -20 || true

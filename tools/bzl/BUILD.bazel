@@ -7,8 +7,10 @@ load("//tools/bzl:go_test_test.bzl", "go_test_bzl_test_suite")
 
 exports_files([
     "ent.bzl",
+    "global-inputs.txt",
     "go_test.bzl",
     "go_test_test.bzl",
+    "non-bazel-inputs.txt",
     "otel_weave_hermetic.sh",
     "sync_gen.sh",
 ])

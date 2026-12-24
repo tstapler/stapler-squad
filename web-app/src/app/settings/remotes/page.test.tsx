@@ -10,6 +10,7 @@ import { useFeatureFlag } from "@/lib/contexts/FeatureFlagsContext";
 import { getAuthStatus } from "@/lib/auth/passkey";
 
 jest.mock("@/lib/hooks/useRemotesService", () => ({ useRemotesService: jest.fn() }));
+jest.mock("@/lib/hooks/useSshAliasApi", () => ({ useSshAliasApi: jest.fn() }));
 jest.mock("@/lib/contexts/FeatureFlagsContext", () => ({ useFeatureFlag: jest.fn() }));
 jest.mock("@/lib/auth/passkey", () => ({ getAuthStatus: jest.fn() }));
 jest.mock("@/components/analytics/PageViewTracker", () => ({ PageViewTracker: () => null }));

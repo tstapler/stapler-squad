@@ -235,3 +235,20 @@ filegroup(
         "//tools/bzl/scandata:__pkg__",
     ],
 )
+
+# The MCP tree for the guard tests that scan only it (markerstore, notify, remote), so a Go change elsewhere does
+# not select them the way the module-wide //tools/bzl/scandata:module_go_sources would.
+filegroup(
+    name = "tree_go_sources",
+    srcs = [
+        ":go_sources",
+        "//server/mcp/backlogtools:go_sources",
+        "//server/mcp/internal/mcptest:go_sources",
+        "//server/mcp/mcpkit:go_sources",
+    ],
+    visibility = [
+        "//server/services/notify:__pkg__",
+        "//server/services/remote:__pkg__",
+        "//session/markerstore:__pkg__",
+    ],
+)

@@ -48,7 +48,7 @@ export function formatKeyboardGeometry(g: Record<string, string>): string {
 }
 
 /** Installs the overlay and returns its uninstall function. */
-export function installKeyboardDebug(win: Window = window): () => void {
+export function installKeyboardDebug(win: Window = window, withPanel = true): () => void {
   const doc = win.document;
   const vv = win.visualViewport;
   const panel = doc.createElement("pre");
@@ -64,7 +64,7 @@ export function installKeyboardDebug(win: Window = window): () => void {
   const vvLine = line("red", "vv-bottom");
   const innerLine = line("lime", "inner-bottom");
   const frameLine = line("cyan", "frame-bottom");
-  doc.body.append(panel, vvLine, innerLine, frameLine);
+  doc.body.append(...(withPanel ? [panel] : []), vvLine, innerLine, frameLine);
 
   let shipped = 0;
   let last = "";

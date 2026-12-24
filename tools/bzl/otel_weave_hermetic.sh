@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sandboxed otelc weave (spike S15b), run by tools/bzl/otel_weave_hermetic.bzl with one @paramfile (one arg per line):
 #   MODE GO OUT, then repeated flags: --overlay F  --src F  --gen F  --ent F  --web F  --stage F  --tag T
-#   --modcache F  --otelc F  --status F  --target GOOS/GOARCH (the modcache action gets neither --status nor --target, so it is shared across platforms).
+#   --modcache F  --otelc F  --status F (only passed under --stamp)  --target GOOS/GOARCH (the modcache action gets neither --status nor --target, so it is shared across platforms).
 #   MODE is modcache (go mod download of the overlay go.mod/go.sum into the tarball OUT; the only step that may touch
 #   the network, go.sum verifies it), otelc (build the otelc toolexec binary once into OUT, shared by every weave) or
 #   weave (toolexec build of the declared source tree using that otelc binary).
@@ -114,7 +114,7 @@ sed -e "s#@SRC@#$src#g" -e "s#@GOROOT@#$goroot#g" -e "s#@MODCACHE@#$modcache#g" 
   "$src/.otelc-build/matched.json.tmpl" >"$src/.otelc-build/matched.json"
 rm "$src/.otelc-build/matched.json.tmpl"
 
-get() { awk -v k="$1" '$1==k {sub(/^[^ ]+ /,""); print}' "$exec_root/$status"; }
+get() { [ -n "$status" ] || return 0; awk -v k="$1" '$1==k {sub(/^[^ ]+ /,""); print}' "$exec_root/$status"; }
 ldflags=""
 if [ -n "$(get STABLE_GIT_VERSION)" ]; then
   p=github.com/tstapler/stapler-squad/pkg/buildinfo

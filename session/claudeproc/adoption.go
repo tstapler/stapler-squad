@@ -54,7 +54,8 @@ func PickAdoptable(candidates []HistoryFileInfo, path string, filter AdoptionFil
 			return c
 		}
 		if eligible != nil {
-			log.Warn("tryextractconversationuuid: several conversations could belong to this session in a shared directory, not guessing",
+			// Debug: the history linker re-asks on every scan of an unlinked session.
+			log.Debug("tryextractconversationuuid: several conversations could belong to this session in a shared directory, not guessing",
 				"session", filter.SessionTitle, "path", path)
 			return nil
 		}

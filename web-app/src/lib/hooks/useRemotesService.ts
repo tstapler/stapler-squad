@@ -66,6 +66,8 @@ export interface CreateRemoteInput {
   kind?: string;
   command?: string[];
   target?: string;
+  /** The ssh_config Host alias for kind "sshconfig". */
+  alias?: string;
   envPassthrough?: string[];
   /** UX contract only: must be true for command-bearing kinds; never treated as authorization. */
   acknowledgeTrust?: boolean;
@@ -83,6 +85,7 @@ function commandFields(input: CreateRemoteInput) {
     kind: input.kind,
     command: input.command ?? [],
     target: input.target ?? "",
+    alias: input.alias ?? "",
     envPassthrough: input.envPassthrough ?? [],
     acknowledgeTrust: input.acknowledgeTrust ?? false,
   };

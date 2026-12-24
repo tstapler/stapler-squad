@@ -5,7 +5,6 @@ MODULE.bazel.lock
 .bazelrc*
 .bazelversion
 .bazelignore
-BUILD.bazel
 WORKSPACE*
 tools/bzl/**
 # Exemptions (a `!glob` line): Go tool sources and their data are ordinary packages, so reverse deps select their
@@ -16,11 +15,13 @@ tools/bzl/**
 !tools/bzl/hand-build-files.txt
 !tools/bzl/**/BUILD.bazel
 tools/bazel
-.github/workflows/bazel*.yml
+# Only bazel.yml is the PR bazel job; the other bazel-*.yml workflows run their own jobs and are linted by workflow-lint.
+.github/workflows/bazel.yml
 go.mod
 go.sum
 proto/**
 buf.yaml
 buf.gen.yaml
 .golangci.yml
-**/*.bzl
+# **/*.bzl is not global: outside tools/bzl/** a .bzl change selects the targets whose definition it changes
+# (tools/ci/affected-targets/definitions.go); module-extension, repository-rule and toolchain .bzl widen there.

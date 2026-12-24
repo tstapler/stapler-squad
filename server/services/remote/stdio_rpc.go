@@ -131,7 +131,19 @@ func (s *RemoteService) trustSavedCommandRemote(ctx context.Context, rc *config.
 			ErrorMessage: fmt.Sprintf("fingerprint mismatch: %q is currently presenting %s, not the %s you were shown -- refusing to trust; the key may have changed", rc.Name, actual, fingerprint),
 		}), nil
 	}
-	if err := s.knownHosts.TrustBound(remotespec.HostKeyIdentity(kind, rc.Name), key, remotespec.IdentityBinding(kind, rc.Target, rc.Command)); err != nil {
+	identity, binding := remotespec.HostKeyIdentity(kind, rc.Name), remotespec.IdentityBinding(kind, rc.Target, rc.Command)
+	if tt, ok := tr.(remoteregistry.HostKeyTargeter); ok {
+		target, terr := tt.HostKeyTarget(ctx)
+		switch {
+		case terr == nil:
+			identity, binding = target.Identity, target.Binding
+		case !errors.Is(terr, remoteregistry.ErrNoHostKeyTarget):
+			return connect.NewResponse(&sessionv1.TrustRemoteHostKeyResponse{
+				ErrorMessage: fmt.Sprintf("could not resolve where %q's host key is pinned: %v", rc.Name, terr),
+			}), nil
+		}
+	}
+	if err := s.knownHosts.TrustBound(identity, key, binding); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record host key: %w", err))
 	}
 	// The form confirms a trust with an immediate test; that test checks state trust just changed,

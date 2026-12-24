@@ -21,6 +21,8 @@ type Client struct {
 
 type ClientOption func(*Client) error
 
+// WithClientTimeout replaces defaultClientTimeout as the bound on one Classify
+// call, connecting included.
 func WithClientTimeout(timeout time.Duration) ClientOption {
 	return func(c *Client) error {
 		if timeout <= 0 {
@@ -35,8 +37,19 @@ func NewClient(endpoint HookEndpoint, options ...ClientOption) (*Client, error) 
 	if endpoint.SocketPath == "" || endpoint.InstanceFingerprint == "" || endpoint.ProtocolVersion == 0 {
 		return nil, errors.New("hookipc: complete endpoint is required")
 	}
-	dialer := &net.Dialer{Timeout: defaultClientTimeout}
-	transport := &http.Transport{
+	client := &Client{
+		endpoint: endpoint,
+		client:   &http.Client{Timeout: defaultClientTimeout},
+	}
+	for _, option := range options {
+		if err := option(client); err != nil {
+			return nil, err
+		}
+	}
+	// http.Transport detaches a dial from its request's deadline, so the dialer
+	// needs its own bound. Built after the options so both follow the same timeout.
+	dialer := &net.Dialer{Timeout: client.client.Timeout}
+	client.client.Transport = &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "unix", endpoint.SocketPath)
 		},
@@ -44,18 +57,6 @@ func NewClient(endpoint HookEndpoint, options ...ClientOption) (*Client, error) 
 		MaxIdleConns:        16,
 		MaxIdleConnsPerHost: 16,
 		IdleConnTimeout:     30 * time.Second,
-	}
-	client := &Client{
-		endpoint: endpoint,
-		client: &http.Client{
-			Transport: transport,
-			Timeout:   defaultClientTimeout,
-		},
-	}
-	for _, option := range options {
-		if err := option(client); err != nil {
-			return nil, err
-		}
 	}
 	return client, nil
 }
