@@ -165,8 +165,10 @@ func validateBackendOverride(backendOverride domain.ProcessManagerBackend) error
 // initTmuxSession creates (or reuses) the tmux.TmuxSession object without starting it.
 // Reuse needs HasSession() AND (cached IsAlive() OR IsBackendProcessAlive()): the pointer
 // stays non-nil after the tmux server dies, which once skipped the --resume rebuild (#791).
+// A closed handle is never reused: liveness can still answer "alive" just after our own kill.
 func (i *Instance) initTmuxSession() {
-	if i.pm().HasSession() && (i.pm().IsAlive() || i.Terminal().IsBackendProcessAlive()) {
+	closed, ok := proccontract.CapabilityOf[proccontract.ClosedReporter](i.pm())
+	if !(ok && closed.Closed()) && i.pm().HasSession() && (i.pm().IsAlive() || i.Terminal().IsBackendProcessAlive()) {
 		log.Info("reusing existing tmux session", "session", i.Title)
 		return
 	}
