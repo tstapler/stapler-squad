@@ -58,3 +58,31 @@ func TestStorage_should_KeepTheConversation_When_SavedWithoutOneAndNothingWasCle
 	require.NoError(t, err)
 	assert.Equal(t, "11111111-2222-3333-4444-555555555555", id)
 }
+
+// Resuming the cleared conversation on purpose makes it an ordinary link again: a later
+// write from a partial load, which carries no conversation, must not delete it.
+func TestStorage_should_KeepARelinkedConversation_When_ArchivedByID(t *testing.T) {
+	t.Parallel()
+	const conversation = "11111111-2222-3333-4444-555555555555"
+	storage, cleanup := createTestStorage(t)
+	t.Cleanup(cleanup)
+	data := domain.InstanceData{
+		Title: "relinked", UUID: "squad-relinked", Path: "/repo", Status: domain.Paused, Program: "claude",
+		ClaudeSession: domain.ClaudeSessionData{ConversationUUID: conversation},
+	}
+	require.NoError(t, storage.Repo.Create(t.Context(), data))
+	instances, err := storage.LoadInstances()
+	require.NoError(t, err)
+	instances[0].ClearConversationState()
+	require.NoError(t, storage.UpdateInstance(instances[0]))
+	instances[0].SetLiveHistoryInfo(conversation, "/p/c.jsonl", time.Now().Add(time.Second))
+	require.NoError(t, storage.UpdateInstance(instances[0]))
+
+	archived, err := storage.ArchiveInstanceDataByID("squad-relinked", time.Now())
+	require.NoError(t, err)
+	require.True(t, archived)
+
+	id, err := storage.Repo.GetClaudeConversationUUIDBySessionUUID(t.Context(), "relinked")
+	require.NoError(t, err)
+	assert.Equal(t, conversation, id)
+}

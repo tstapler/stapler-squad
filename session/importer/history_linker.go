@@ -602,8 +602,7 @@ func (hl *HistoryLinker) detectUnclaimedByPath(inst *instance.Instance, path str
 			claimed[uuid] = true
 		}
 	}
-	// A cleared conversation is off limits, unless a live record has linked it again since.
-	if cleared, _ := inst.ClearedConversation(); cleared != inst.GetClaudeConversationUUID() {
+	if cleared, _ := inst.ClearedConversation(); cleared != "" {
 		claimed[cleared] = true
 	}
 	unclaimed := candidates[:0]

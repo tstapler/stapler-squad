@@ -31,6 +31,7 @@ type seamFakeTymux struct {
 
 func (f *seamFakeTymux) SetStoredSessionID(id string)       { f.gotStoredID = id }
 func (f *seamFakeTymux) SetSessionLabel(string)             {}
+func (f *seamFakeTymux) AppendEnv(...string)                {}
 func (f *seamFakeTymux) SetCommand(launchcmd.LaunchCommand) {}
 func (f *seamFakeTymux) GetSessionIdentifier() string       { return f.id }
 func (f *seamFakeTymux) PersistedSessionID() string {
@@ -243,7 +244,6 @@ type releasingTymux struct {
 func (f *releasingTymux) HasSession() bool            { return f.attached }
 func (f *releasingTymux) SetSessionLabel(l string)    { f.label = l }
 func (f *releasingTymux) ReleaseAdoptedSession() bool { f.released++; return true }
-func (f *releasingTymux) AppendEnv(...string)         {}
 
 func restoredTymuxWith(t *testing.T, fake tymux.TymuxManager, title string) *instance.Instance {
 	t.Helper()

@@ -114,6 +114,14 @@ func SetConversationClearedAt(r *Record, at time.Time) {
 	r.core.claude.clearedAt = at
 }
 
+// relinked forgets the cleared conversation once it is linked again, so that no later save
+// or path guess treats the link as cleared. The caller holds c.mu.
+func (c *claudeState) relinked() {
+	if uuid := c.uuid(); uuid != "" && uuid == c.clearedUUID {
+		c.clearedUUID = ""
+	}
+}
+
 // commit applies set and publishes the snapshot under the instance lock, so it is ordered against
 // the legacy direct-lock writers and the actor's snapshot build, and the published snapshot does
 // not stay stale until an unrelated mutation. The caller holds claudeState.mu.
@@ -121,6 +129,7 @@ func (r *Record) commit(set func(*Record)) *domain.InstanceSnapshot {
 	r.core.mu.Lock()
 	defer r.core.mu.Unlock()
 	set(r)
+	r.core.claude.relinked()
 	snap := BuildSnapshot(r)
 	r.core.snapshot.Store(snap)
 	return snap
@@ -291,6 +300,7 @@ func (r *Record) updateClaudeSession(update func(c *claudeState) bool) {
 		if !update(&r.core.claude) {
 			return nil
 		}
+		r.core.claude.relinked()
 		return r.core.claude.savedCallback
 	}()
 	if cb != nil {
