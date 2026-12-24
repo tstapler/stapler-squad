@@ -39,23 +39,16 @@ func (s bigPayloadStub) GetFileContent(context.Context, *connect.Request[session
 	return connect.NewResponse(&sessionv1.GetFileContentResponse{Content: s.content, Encoding: "utf-8"}), nil
 }
 
-// goSourceText concatenates distinct non-test Go files so the sample is real,
+// goSourceText concatenates distinct Go files of this package so the sample is real,
 // non-repeating code (a repeated file would overstate the compression ratio).
 func goSourceText(t *testing.T, size int) string {
 	t.Helper()
+	// Test files are included: the leaf packages' sources are not in this test's Bazel data.
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	sort.Strings(files)
-	// The leaf packages follow: the hub alone is under 1 MiB since the leaf extractions.
-	leafFiles, err := filepath.Glob("*/*.go")
-	require.NoError(t, err)
-	sort.Strings(leafFiles)
-	files = append(files, leafFiles...)
 	var b strings.Builder
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
 		src, err := os.ReadFile(f)
 		require.NoError(t, err)
 		b.Write(src)

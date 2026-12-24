@@ -87,8 +87,8 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//server/services:__pkg__",
         "//session:__pkg__",
         "//session/unfinished:__subpackages__",
+        "//tools/sourceguards/services:__pkg__",
     ],
 )

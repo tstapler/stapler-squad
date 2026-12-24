@@ -7,7 +7,7 @@ import (
 )
 
 // scannerTests names the go_test rule in each scanner package whose data must list every leaf.
-var scannerTests = map[string]string{"session": "session_test", "server/services": "services_test"}
+var scannerTests = map[string]string{"session": "session_test", "tools/sourceguards/services": "services_test"}
 
 var strRe = regexp.MustCompile(`"([^"]*)"`)
 

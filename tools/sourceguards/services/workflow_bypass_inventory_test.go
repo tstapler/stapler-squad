@@ -1,4 +1,4 @@
-package services
+package servicesguards
 
 // workflow_bypass_inventory_test.go is the repo-wide inventory of every call
 // to a backlog status-write primitive (ADR-007 D9, Story 1.2.3b). It walks the
