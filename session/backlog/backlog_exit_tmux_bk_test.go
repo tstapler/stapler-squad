@@ -84,7 +84,7 @@ func newTmuxExitRunning(t *testing.T, role string, status domain.BacklogStatus, 
 	server := testutil.CreateIsolatedTmuxServer(t)
 	dir := t.TempDir()
 	script := filepath.Join(dir, "program.sh")
-	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\n"+prelude+"\nwhile [ -e \"$0\" ] && [ ! -s \"$1\" ]; do sleep 0.05; done\nexit \"$(cat \"$1\")\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\n"+prelude+"\nn=0\nwhile [ -e \"$0\" ] && [ ! -s \"$1\" ] && [ $n -lt 2400 ]; do n=$((n+1)); sleep 0.05; done\nexit \"$(cat \"$1\")\"\n"), 0o755))
 	release := filepath.Join(dir, "release")
 
 	storage, cleanup := createTestStorage(t)
@@ -248,7 +248,9 @@ func TestRealTmux_should_KeepAControllerAndStaySilent_When_WorkspaceSwitchRestar
 // restart. That once made the restart reuse the closed tmux handle and lose the controller.
 func TestRealTmux_should_KeepAController_When_TheOldProgramOutlivesTheRestart(t *testing.T) {
 	t.Parallel()
-	f := newTmuxExitRunning(t, "triage", domain.BacklogStatusIdea, "trap '' HUP")
+	f := newTmuxExitRunning(t, "triage", domain.BacklogStatusIdea, "trap '' HUP; : > \"$1.ready\"")
+	require.NoError(t, wait.WaitForCondition(func() bool { _, err := os.Stat(f.release + ".ready"); return err == nil },
+		wait.WaitConfig{Timeout: 20 * time.Second, PollInterval: 20 * time.Millisecond, Description: "HUP trapped"}))
 
 	_, err := f.inst.SwitchWorkspace(instance.WorkspaceSwitchRequest{Type: instance.SwitchTypeRevision, Target: "unused"})
 
