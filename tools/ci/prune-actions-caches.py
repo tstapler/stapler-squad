@@ -36,8 +36,8 @@ TARGET_GB = 7.5
 # A peer may still be about to publish packs it uploaded just before a rewrite.
 SUPERSEDE_GRACE = timedelta(minutes=10)
 PROTECTED_PREFIXES = ("bench-",)
-# Restores take the newest dated go-* entry, so an older one only uses quota the Bazel cache needs.
-SINGLE_ENTRY_PREFIXES = ("go-",)
+# Restores take the newest go-* / gomod-* entry, so an older one only uses quota the Bazel cache needs.
+SINGLE_ENTRY_PREFIXES = ("go-", "gomod-")
 
 _PROXY_CHAIN = re.compile(r"-(pack|manifest)-(\d+-\d+-[0-9a-f]+-f\d+)")
 _FULL_MANIFEST = re.compile(r"-full(-a\d+)?$")

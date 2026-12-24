@@ -6,6 +6,7 @@ load("//tools/bzl:ent_test.bzl", "ent_gen_action_test")
 load("//tools/bzl:go_test_test.bzl", "go_test_bzl_test_suite")
 
 exports_files([
+    "check-platform-targets.sh",
     "ent.bzl",
     "global-inputs.txt",
     "go_test.bzl",
