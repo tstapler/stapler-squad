@@ -102,7 +102,7 @@ test("e2e-full.yml push paths treat e2e-only edits as relevant", () => {
   for (const p of ["tests/e2e/**", "web-app/tests/e2e/**"]) assert.ok(pushPaths.includes(`- '${p}'`), `push paths is missing ${p}`);
 });
 
-test("the merged lint job pins checkout to the PR head, not the stale default merge ref", () => {
+test("every lint gate job pins checkout to the PR head, not the stale default merge ref", () => {
   // actions/checkout defaults to GitHub's synthetic refs/pull/N/merge for pull_request
   // events, which tracks main's CURRENT tip independently of base.sha (captured once, at
   // the PR's last push). Once main advances past base.sha, each job's `git diff
@@ -110,7 +110,7 @@ test("the merged lint job pins checkout to the PR head, not the stale default me
   // in between — surfaced 2026-10-22 as unrelated pre-existing warnings failing an
   // unrelated PR (#1144). Each job's checkout step must pin `ref:` to the actual head SHA.
   const lines = read(".github/workflows/lint.yml").split("\n");
-  for (const job of ["lint"]) {
+  for (const job of ["golangci", "lint", "web"]) {
     const start = lines.findIndex((l) => l === `  ${job}:`);
     assert.ok(start !== -1, job);
     const rest = lines.slice(start + 1);
