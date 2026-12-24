@@ -61,6 +61,12 @@ export class BacklogPage {
     return this.page.locator('[data-testid="backlog-table-row"]');
   }
 
+  // Rows render only after "Loading…", so an immediate count() reads 0 on a backlog that has items.
+  async countLoadedRows(): Promise<number> {
+    await expect(this.getTableRows().first().or(this.emptyState).or(this.filterZeroState).first()).toBeVisible();
+    return this.getTableRows().count();
+  }
+
   // ---------------------------------------------------------------------------
   // Sort / group by repository
   // ---------------------------------------------------------------------------
