@@ -365,14 +365,13 @@ func (hl *HistoryLinker) followLiveRecord(inst *instance.Instance, records []cla
 	if !ok || (snap.Program != "" && !programkind.IsClaude(snap.Program)) {
 		return false
 	}
-	info, found := hl.detector.Transcript(rec)
-	if !found {
+	// Until the process is restarted, it still reports the conversation the user
+	// cleared, and may go on appending to it.
+	if cleared, at := inst.ClearedConversation(); rec.SessionID == cleared && rec.StartedAt <= at.UnixMilli() {
 		return true
 	}
-	// Until the process is restarted, it can still report the conversation the
-	// user just cleared.
-	clearedAt := inst.AdoptionFilter(false).ClearedAt
-	if !clearedAt.IsZero() && rec.StartedAt <= clearedAt.UnixMilli() && !info.ModTime.After(clearedAt) {
+	info, found := hl.detector.Transcript(rec)
+	if !found {
 		return true
 	}
 	hl.commitLink(inst, info, false, inst.HasClaudeSession())

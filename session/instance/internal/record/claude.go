@@ -23,6 +23,8 @@ type claudeState struct {
 	// clearedAt records when ClearConversationState last ran, so path-based detection does not
 	// resurrect a JSONL predating an explicit "start fresh". In memory only (ADR-001, Consequences).
 	clearedAt time.Time
+	// clearedUUID is the conversation that call dropped. In memory only, like clearedAt.
+	clearedUUID string
 	// savedCallback fires when a conversation UUID is discovered; the service layer saves on it.
 	savedCallback func()
 }
@@ -149,12 +151,22 @@ func (r *Record) ClearConversationState() {
 	defer r.core.claude.mu.Unlock()
 	r.commit(func(r *Record) {
 		if r.core.claude.session != nil {
+			if uuid := r.core.claude.session.ConversationUUID; uuid != "" {
+				r.core.claude.clearedUUID = uuid
+			}
 			r.core.claude.session.ConversationUUID = ""
 		}
 		r.HistoryFilePath = ""
 		r.EverHadConversationHistory = false
 		r.core.claude.clearedAt = time.Now()
 	})
+}
+
+// ClearedConversation returns what ClearConversationState last dropped, and when.
+func ClearedConversation(r *Record) (uuid string, at time.Time) {
+	r.core.claude.mu.RLock()
+	defer r.core.claude.mu.RUnlock()
+	return r.core.claude.clearedUUID, r.core.claude.clearedAt
 }
 
 // CommitConversation records a detected conversation and its history file and returns the

@@ -3,7 +3,7 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=50 loc=9956 imports=60
 session/instance files=52 loc=9744 imports=56
-session/instance/internal/record files=9 loc=1845 imports=2
+session/instance/internal/record files=9 loc=1901 imports=2
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=6 loc=1646 imports=3
 session/cmdtransport files=8 loc=783 imports=3

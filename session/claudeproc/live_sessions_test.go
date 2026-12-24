@@ -70,6 +70,8 @@ func TestMatchPane(t *testing.T) {
 		{"child of the pane", tree, []LiveSession{rec(200, "5", liveA)}, "squad_x", liveA},
 		{"pane process itself", tree, []LiveSession{rec(100, "", liveA)}, "squad_x", ""},
 		{"nearest wins over nested claude", tree, []LiveSession{rec(300, "7", liveB), rec(200, "5", liveA)}, "squad_x", liveA},
+		{"headless run under the pane, parent record missing", tree,
+			[]LiveSession{{PID: 300, ProcStart: "7", SessionID: liveB, Entrypoint: "sdk-cli"}}, "squad_x", ""},
 		{"two equally near is a guess", tree, []LiveSession{rec(200, "5", liveA), rec(201, "6", liveB)}, "squad_x", ""},
 		{"not under the pane", tree, []LiveSession{rec(900, "8", liveA)}, "squad_x", ""},
 		{"reused pid", tree, []LiveSession{rec(200, "4", liveA)}, "squad_x", ""},

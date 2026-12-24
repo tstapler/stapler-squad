@@ -139,8 +139,37 @@ func TestHistoryLinker_should_NotRelinkAClearedConversation_When_TheProcessPreda
 	f.linker.SetInstances([]*instance.Instance{a})
 	f.running(t, "a", 100, claimOldStart)
 	a.ClearConversationState()
+	f.write(t, claimOldStart, "{}", -time.Minute) // the process keeps appending
 
 	f.linker.ScanAll()
 
 	assert.False(t, a.HasClaudeSession())
+}
+
+// A record speaks only for a running Claude session.
+func TestHistoryLinker_should_IgnoreTheRecord_When_SessionIsNotALiveClaude(t *testing.T) {
+	t.Parallel()
+	for name, data := range map[string]fields.Data{
+		"another program": {Status: domain.Active, Program: "aider"},
+		"paused":          {Status: domain.Paused},
+		"archived":        {Status: domain.Active, ArchivedAt: new(time.Time)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLiveFixture(t)
+			// Older than the linked file, so only the record could move the link.
+			f.write(t, claimOther, "{}", time.Hour)
+			f.write(t, claimOldStart, "{}", time.Second)
+			data.Title, data.Path, data.EverHadConversationHistory = "a", "/repo/shared", true
+			inst := instance.NewWithData(data)
+			inst.SetProcessManagerForTest(panePM{pid: 100, name: "squad_a"})
+			inst.SetHistoryInfo(claimOldStart, filepath.Join(f.dir, claimOldStart+".jsonl"))
+			f.linker.SetInstances([]*instance.Instance{inst})
+			f.running(t, "a", 100, claimOther)
+
+			f.linker.ScanAll()
+
+			assert.Equal(t, claimOldStart, inst.GetClaudeConversationUUID())
+		})
+	}
 }

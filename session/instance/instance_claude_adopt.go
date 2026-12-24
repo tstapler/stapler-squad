@@ -36,6 +36,11 @@ func resumedTranscriptMissing(historyFile string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
+// ClearedConversation returns the conversation the user last cleared, and when.
+func (i *Instance) ClearedConversation() (uuid string, at time.Time) {
+	return record.ClearedConversation(&i.rec)
+}
+
 // AdoptionFilter returns the rules for adopting a path-detected conversation,
 // without an ownership check. sharedDir says another session works in the same
 // directory, which makes even a worktree non-exclusive.

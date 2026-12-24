@@ -28,6 +28,8 @@ type LiveSession struct {
 	CWD       string `json:"cwd"`
 	Tmux      string `json:"tmux"` // "<tmux session>:@<window>.%<pane>", empty outside tmux
 	StartedAt int64  `json:"startedAt"`
+	// Entrypoint is "sdk-*" for headless runs such as `claude -p`.
+	Entrypoint string `json:"entrypoint"`
 
 	ancestors []int32 // PID and its parents, filled by the first MatchPane that needs them
 }
@@ -71,7 +73,9 @@ func (d *HistoryFileDetector) LiveSessions() []LiveSession {
 
 // MatchPane returns the record of the Claude process running in the pane: the
 // verified one closest to panePID in the process tree (deeper ones are Claude
-// processes that Claude itself started). tmuxName, when both sides have one, must
+// processes that Claude itself started). A headless run counts only as the pane
+// process itself, so one Claude started cannot stand in for a parent whose record
+// is missing. tmuxName, when both sides have one, must
 // agree. ok is false when nothing matches or two records are equally close. It
 // remembers each process's ancestry in records, so one slice serves one scan on
 // one goroutine.
@@ -90,7 +94,7 @@ func (d *HistoryFileDetector) MatchPane(records []LiveSession, panePID int32, tm
 			rec.ancestors = ancestry(tree, rec.PID)
 		}
 		depth := slices.Index(rec.ancestors, panePID)
-		if depth < 0 || depth > best || !sameProcess(tree, *rec) {
+		if depth < 0 || depth > best || (depth > 0 && strings.HasPrefix(rec.Entrypoint, "sdk")) || !sameProcess(tree, *rec) {
 			continue
 		}
 		tied = depth == best
