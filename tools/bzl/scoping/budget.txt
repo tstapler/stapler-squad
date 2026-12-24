@@ -35,8 +35,8 @@ session/programkind files=1 loc=105 imports=1
 session/canonical files=1 loc=125 imports=0
 session/sessionevents files=1 loc=85 imports=2
 session/repopath files=6 loc=1469 imports=9
-session/claudeproc files=10 loc=1730 imports=4
-session/proccontract files=6 loc=701 imports=9
+session/claudeproc files=10 loc=1806 imports=4
+session/proccontract files=7 loc=726 imports=9
 session/shells files=3 loc=1123 imports=4
 session/sessiongoal files=1 loc=183 imports=1
 session/display files=3 loc=294 imports=4
@@ -45,7 +45,7 @@ session/driverrun files=1 loc=200 imports=2
 session/restartguard files=1 loc=85 imports=1
 session/statusmgr files=2 loc=460 imports=4
 session/pisession files=6 loc=1345 imports=8
-session/launch files=7 loc=1184 imports=6
+session/launch files=8 loc=1225 imports=7
 session/pane files=5 loc=981 imports=11
 session/scrollfwd files=11 loc=989 imports=7
 session/prset files=7 loc=990 imports=5
@@ -192,7 +192,7 @@ server/services/sessioncreate files=17 loc=3441 imports=40
 server/services/workspacerpc files=1 loc=604 imports=15
 server/services/workflowrpc files=3 loc=1100 imports=14
 server/services/reviewqueuerpc files=1 loc=423 imports=10
-server/services/checkpointrpc files=1 loc=230 imports=7
+server/services/checkpointrpc files=2 loc=249 imports=8
 server/services/wakerpc files=2 loc=410 imports=6
 server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=95 imports=2

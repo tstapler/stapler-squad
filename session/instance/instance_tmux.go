@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/internal/termlat"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -92,7 +93,7 @@ func (i *Instance) wireTmuxSession(command launchcmd.LaunchCommand) {
 		}
 		return session
 	}
-	i.processManager.WireLaunch(proccontract.LaunchSpec{Program: program, Command: command, NewTmuxSession: newTmuxSession})
+	i.processManager.WireLaunch(proccontract.LaunchSpec{Program: program, Command: command, NewTmuxSession: newTmuxSession, SessionEnv: launch.SessionEnv(snap.UUID)})
 }
 
 // updateProcessManagerForRestart swaps i.processManager and persists

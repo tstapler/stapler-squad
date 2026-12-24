@@ -12,6 +12,9 @@ type AdoptionFilter struct {
 	SessionTitle string
 	// ClearedAt, when set, rejects files not modified since the last explicit clear.
 	ClearedAt time.Time
+	// ClearedUUID is the conversation that clear dropped. Its old process may still append to
+	// it, so the modification time alone does not rule it out.
+	ClearedUUID string
 	// NotBefore, when set, rejects conversations that began earlier.
 	NotBefore time.Time
 	// ExclusiveDir marks a directory only this session writes, so its newest conversation is its own.
@@ -26,6 +29,9 @@ func PickAdoptable(candidates []HistoryFileInfo, path string, filter AdoptionFil
 	var eligible *HistoryFileInfo
 	for idx := range candidates {
 		c := &candidates[idx]
+		if c.ConversationUUID == filter.ClearedUUID {
+			continue
+		}
 		if !filter.ClearedAt.IsZero() {
 			if st, statErr := os.Stat(c.HistoryFilePath); statErr == nil && !st.ModTime().After(filter.ClearedAt) {
 				log.Debug("tryextractconversationuuid: found jsonl predates last explicit clear, skipping recovery",
