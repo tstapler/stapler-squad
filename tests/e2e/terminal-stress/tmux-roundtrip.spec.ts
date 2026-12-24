@@ -174,15 +174,20 @@ async function readRenderedText(page: Page): Promise<string> {
 /**
  * Return the column count xterm reports: screen width over cell width, read from the helper
  * textarea that xterm sizes to the cursor cell. Works with any renderer.
+ * Returns 0 while it cannot be measured (mid-relayout), so polls can retry.
  */
-async function measureXtermCols(page: Page): Promise<number> {
-  const cols = await page.evaluate(() => {
+async function readXtermCols(page: Page): Promise<number> {
+  return page.evaluate(() => {
     const screen = document.querySelector('.xterm-screen') as HTMLElement | null;
     const input = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null;
     const cellWidth = parseFloat(input?.style.width ?? '');
     if (!screen || !(cellWidth > 0)) return 0;
     return Math.round(screen.getBoundingClientRect().width / cellWidth);
   });
+}
+
+async function measureXtermCols(page: Page): Promise<number> {
+  const cols = await readXtermCols(page);
   expect(cols, 'could not measure xterm columns').toBeGreaterThan(0);
   return cols;
 }
@@ -193,7 +198,8 @@ async function expectPtyWidthToMatchXterm(page: Page, session: string): Promise<
     .poll(
       async () => {
         const { stdout } = await tmux(['display-message', '-p', '-t', session, '#{pane_width}'], 3000);
-        return Math.abs(parseInt(stdout, 10) - (await measureXtermCols(page)));
+        const cols = await readXtermCols(page);
+        return cols ? Math.abs(parseInt(stdout, 10) - cols) : Infinity;
       },
       { message: 'PTY width diverged from xterm width — TIOCSWINSZ may not have fired', timeout: 10_000 },
     )
@@ -429,7 +435,8 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
     await page.setViewportSize({ width: narrowWidth, height: viewport?.height ?? 720 });
 
     await expect
-      .poll(() => measureXtermCols(page), {
+      .poll(async () => (await readXtermCols(page)) || Infinity, {
+        timeout: 10_000,
         message: `Cols did not decrease from ${colsBefore} after viewport shrink — ResizeObserver may not have fired`,
       })
       .toBeLessThan(colsBefore);
@@ -439,7 +446,7 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
 
     // Restore original viewport
     await page.setViewportSize({ width: viewport?.width ?? 1280, height: viewport?.height ?? 720 });
-    await expect.poll(() => measureXtermCols(page)).toBeGreaterThan(colsAfterShrink);
+    await expect.poll(() => readXtermCols(page), { timeout: 10_000 }).toBeGreaterThan(colsAfterShrink);
     await expectPtyWidthToMatchXterm(page, tmuxSession);
 
     const colsAfterRestore = await measureXtermCols(page);
