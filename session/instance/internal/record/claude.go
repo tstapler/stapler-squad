@@ -23,6 +23,8 @@ type claudeState struct {
 	// clearedAt records when ClearConversationState last ran, so path-based detection does not
 	// resurrect a JSONL predating an explicit "start fresh". In memory only (ADR-001, Consequences).
 	clearedAt time.Time
+	// clearedUUID is the conversation that call dropped. In memory only, like clearedAt.
+	clearedUUID string
 	// savedCallback fires when a conversation UUID is discovered; the service layer saves on it.
 	savedCallback func()
 }
@@ -149,12 +151,22 @@ func (r *Record) ClearConversationState() {
 	defer r.core.claude.mu.Unlock()
 	r.commit(func(r *Record) {
 		if r.core.claude.session != nil {
+			if uuid := r.core.claude.session.ConversationUUID; uuid != "" {
+				r.core.claude.clearedUUID = uuid
+			}
 			r.core.claude.session.ConversationUUID = ""
 		}
 		r.HistoryFilePath = ""
 		r.EverHadConversationHistory = false
 		r.core.claude.clearedAt = time.Now()
 	})
+}
+
+// ClearedConversation returns what ClearConversationState last dropped, and when.
+func ClearedConversation(r *Record) (uuid string, at time.Time) {
+	r.core.claude.mu.RLock()
+	defer r.core.claude.mu.RUnlock()
+	return r.core.claude.clearedUUID, r.core.claude.clearedAt
 }
 
 // CommitConversation records a detected conversation and its history file and returns the
@@ -181,7 +193,17 @@ func CommitReviveOutcome(r *Record, outcome domain.ReviveOutcome) {
 // rather than on the next incidental full save: a pane killed before that would otherwise resume
 // with no UUID to pass to --resume.
 func SetHistoryInfo(r *Record, conversationUUID, historyFilePath string) bool {
-	changed, cb := r.setHistoryInfo(conversationUUID, historyFilePath)
+	changed, cb := r.setHistoryInfo(conversationUUID, historyFilePath, time.Time{})
+	if cb != nil {
+		cb()
+	}
+	return changed
+}
+
+// SetLiveHistoryInfo is SetHistoryInfo for what a running process reports: it refuses the cleared
+// conversation from a process that started before the clear, atomically with the write.
+func SetLiveHistoryInfo(r *Record, conversationUUID, historyFilePath string, processStarted time.Time) bool {
+	changed, cb := r.setHistoryInfo(conversationUUID, historyFilePath, processStarted)
 	if cb != nil {
 		cb()
 	}
@@ -189,7 +211,8 @@ func SetHistoryInfo(r *Record, conversationUUID, historyFilePath string) bool {
 }
 
 // setHistoryInfo writes the pair and returns the callback to fire, nil unless the UUID changed.
-func (r *Record) setHistoryInfo(conversationUUID, historyFilePath string) (bool, func()) {
+// A non-zero processStarted applies SetLiveHistoryInfo's refusal.
+func (r *Record) setHistoryInfo(conversationUUID, historyFilePath string, processStarted time.Time) (bool, func()) {
 	c := &r.core.claude
 	// Fast path under RLock: the history linker calls this on every scan tick and most ticks
 	// change nothing, so don't block every reader for that. Re-checked under the exclusive lock.
@@ -202,6 +225,9 @@ func (r *Record) setHistoryInfo(conversationUUID, historyFilePath string) (bool,
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !processStarted.IsZero() && conversationUUID == c.clearedUUID && !processStarted.After(c.clearedAt) {
+		return false, nil
+	}
 	currentUUID := c.uuid()
 	if currentUUID == conversationUUID && r.HistoryFilePath == historyFilePath {
 		return false, nil

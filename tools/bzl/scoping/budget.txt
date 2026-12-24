@@ -3,14 +3,14 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=50 loc=9956 imports=60
 session/instance files=52 loc=9744 imports=56
-session/instance/internal/record files=9 loc=1845 imports=2
+session/instance/internal/record files=9 loc=1901 imports=2
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=6 loc=1646 imports=3
 session/cmdtransport files=8 loc=783 imports=3
 session/sshconfig files=5 loc=736 imports=2
 session/domain/remotespec files=7 loc=491 imports=0
 session/tmux files=32 loc=9610 imports=8
-session/procbackend files=9 loc=2229 imports=10
+session/procbackend files=9 loc=2300 imports=10
 session/historyadapters files=9 loc=1815 imports=9
 session/webhookstore files=4 loc=583 imports=5
 session/guidancestore files=8 loc=1112 imports=9
@@ -35,7 +35,7 @@ session/programkind files=1 loc=105 imports=1
 session/canonical files=1 loc=125 imports=0
 session/sessionevents files=1 loc=85 imports=2
 session/repopath files=6 loc=1469 imports=9
-session/claudeproc files=9 loc=1517 imports=4
+session/claudeproc files=10 loc=1730 imports=4
 session/proccontract files=6 loc=701 imports=9
 session/shells files=3 loc=1123 imports=4
 session/sessiongoal files=1 loc=183 imports=1
@@ -65,7 +65,7 @@ session/unfinished/internal/commitwalk files=6 loc=613 imports=0
 session/ptydiscovery files=2 loc=957 imports=7
 session/historyregistry files=1 loc=55 imports=0
 session/workspacequery files=1 loc=160 imports=2
-session/importer files=13 loc=2260 imports=15
+session/importer files=13 loc=2329 imports=15
 session/itemsources files=8 loc=1731 imports=7
 session/backlog files=15 loc=9012 imports=26
 session/backlog/chains files=3 loc=733 imports=9
