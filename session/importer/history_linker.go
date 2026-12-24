@@ -334,6 +334,9 @@ func (hl *HistoryLinker) scanAllSessions() {
 // guessing from history files only for those no record speaks for.
 func (hl *HistoryLinker) correlateAll(instances []*instance.Instance, force bool) {
 	records := hl.detector.LiveSessions()
+	var unrecorded []*instance.Instance
+	// Every recorded link is committed before any guess, so a guess cannot take
+	// the conversation another session's process has just switched to.
 	for _, inst := range instances {
 		if hl.followLiveRecord(inst, records) {
 			hl.mu.Lock()
@@ -341,6 +344,9 @@ func (hl *HistoryLinker) correlateAll(instances []*instance.Instance, force bool
 			hl.mu.Unlock()
 			continue
 		}
+		unrecorded = append(unrecorded, inst)
+	}
+	for _, inst := range unrecorded {
 		hl.correlateSession(inst, force)
 	}
 }
@@ -374,7 +380,7 @@ func (hl *HistoryLinker) followLiveRecord(inst *instance.Instance, records []cla
 	if !found {
 		return true
 	}
-	hl.commitLink(inst, info, false, inst.HasClaudeSession())
+	hl.commitLiveLink(inst, info, rec.StartedAt)
 	return true
 }
 
@@ -466,6 +472,19 @@ func (hl *HistoryLinker) detectLink(inst *instance.Instance, alreadyLinked bool)
 		}
 	}
 	return info, viaPath
+}
+
+// commitLiveLink is commitLink for a live record: the instance refuses a
+// conversation cleared since the caller looked.
+func (hl *HistoryLinker) commitLiveLink(inst *instance.Instance, info *claudeproc.HistoryFileInfo, startedAtMs int64) {
+	prevPath := inst.Snapshot().HistoryFilePath
+	hl.claimMu.Lock()
+	logLinkChange(inst, info, inst.HasClaudeSession())
+	inst.SetLiveHistoryInfo(info.ConversationUUID, info.HistoryFilePath, time.UnixMilli(startedAtMs))
+	hl.claimMu.Unlock()
+	if path := inst.Snapshot().HistoryFilePath; path != "" && path != prevPath {
+		hl.notifyFileCallbacks(path)
+	}
 }
 
 // commitLink publishes info to inst under claimMu and returns what was

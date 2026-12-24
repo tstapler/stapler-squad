@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -54,7 +55,7 @@ func TestMatchPane(t *testing.T) {
 	// 100 is the pane shell, 200 its claude, 300 a claude started by that claude; 900 is unrelated.
 	tree := fakeTree{
 		parents: map[int32]int32{100: 1, 200: 100, 201: 100, 300: 200, 900: 1},
-		tokens:  map[int32]string{200: "5", 201: "6", 300: "7", 900: "8"},
+		tokens:  map[int32]string{100: "4", 200: "5", 201: "6", 300: "7", 900: "8"},
 		created: map[int32]int64{200: 1000, 201: 1000, 300: 1000, 900: 1000},
 	}
 	rec := func(pid int32, start, id string) LiveSession {
@@ -68,7 +69,11 @@ func TestMatchPane(t *testing.T) {
 		want    string // "" = no match
 	}{
 		{"child of the pane", tree, []LiveSession{rec(200, "5", liveA)}, "squad_x", liveA},
-		{"pane process itself", tree, []LiveSession{rec(100, "", liveA)}, "squad_x", ""},
+		{"pane process itself", tree, []LiveSession{rec(100, "4", liveA)}, "squad_x", liveA},
+		{"headless run as the pane process", tree,
+			[]LiveSession{{PID: 100, ProcStart: "4", SessionID: liveB, Entrypoint: "sdk-cli"}}, "squad_x", liveB},
+		{"no procfs, record without startedAt", fakeTree{parents: tree.parents, created: tree.created},
+			[]LiveSession{{PID: 200, SessionID: liveA}}, "squad_x", ""},
 		{"nearest wins over nested claude", tree, []LiveSession{rec(300, "7", liveB), rec(200, "5", liveA)}, "squad_x", liveA},
 		{"headless run under the pane, parent record missing", tree,
 			[]LiveSession{{PID: 300, ProcStart: "7", SessionID: liveB, Entrypoint: "sdk-cli"}}, "squad_x", ""},
@@ -108,9 +113,15 @@ func TestLiveSessions_should_SkipUnusableFiles(t *testing.T) {
 		"3.json":  `{"sessionId":"` + liveB + `"}`,
 		"4.json":  `{"pid":"four"`,
 		"1.x.key": `secret`,
+		"5.json":  `{"pid":5,"sessionId":"` + liveB + `","pad":"` + strings.Repeat("x", liveMaxRecordBytes) + `"}`,
 	} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
 	}
+
+	require.NoError(t, os.Symlink("/dev/zero", filepath.Join(dir, "6.json")))
+	target := filepath.Join(home, "elsewhere.json")
+	require.NoError(t, os.WriteFile(target, []byte(`{"pid":7,"sessionId":"`+liveB+`"}`), 0o600))
+	require.NoError(t, os.Symlink(target, filepath.Join(dir, "7.json")), "only regular files are read")
 
 	got := d.LiveSessions()
 	require.Len(t, got, 1)

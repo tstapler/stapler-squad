@@ -119,16 +119,15 @@ func TestHistoryLinker_should_NotGuess_When_LiveConversationHasNoTranscript(t *t
 func TestHistoryLinker_should_FallBack_When_RecordDoesNotMatchThePane(t *testing.T) {
 	t.Parallel()
 	f := newLiveFixture(t)
-	f.write(t, claimOldStart, "{}", time.Hour)
 	f.write(t, claimOther, "{}", time.Second)
-	a := f.session("a", 100, claimOldStart)
-	b := f.session("b", 200, claimSibling)
-	f.linker.SetInstances([]*instance.Instance{a, b})
-	f.running(t, "a", 300, claimOther) // under some other pane
+	a := instance.NewWithData(fields.Data{Title: "a", Path: "/repo/shared", Status: domain.Active})
+	a.SetProcessManagerForTest(panePM{pid: 100, name: "squad_a"})
+	f.linker.SetInstances([]*instance.Instance{a})
+	f.running(t, "a", 300, claimOldStart) // under some other pane
 
 	f.linker.ScanAll()
 
-	assert.Equal(t, claimOldStart, a.GetClaudeConversationUUID())
+	assert.Equal(t, claimOther, a.GetClaudeConversationUUID(), "the path scan still links")
 }
 
 func TestHistoryLinker_should_NotRelinkAClearedConversation_When_TheProcessPredatesTheClear(t *testing.T) {
@@ -172,4 +171,37 @@ func TestHistoryLinker_should_IgnoreTheRecord_When_SessionIsNotALiveClaude(t *te
 			assert.Equal(t, claimOldStart, inst.GetClaudeConversationUUID())
 		})
 	}
+}
+
+// The unlinked sibling is listed first, so only the order of passes keeps it from
+// taking the conversation a just switched to.
+func TestHistoryLinker_should_CommitRecordsBeforeGuessing(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	f.write(t, claimOldStart, "{}", time.Hour)
+	f.write(t, claimOther, "{}", time.Second)
+	a := f.session("a", 100, claimOldStart)
+	b := instance.NewWithData(fields.Data{Title: "b", Path: "/repo/shared", Status: domain.Active})
+	b.SetProcessManagerForTest(panePM{pid: 200, name: "squad_b"})
+	f.linker.SetInstances([]*instance.Instance{b, a})
+	f.running(t, "a", 100, claimOther)
+
+	f.linker.ScanAll()
+
+	assert.Equal(t, claimOther, a.GetClaudeConversationUUID())
+	assert.NotEqual(t, claimOther, b.GetClaudeConversationUUID())
+}
+
+// The write itself refuses a cleared conversation, whatever the caller saw earlier.
+func TestSetLiveHistoryInfo_should_RefuseTheClearedConversation_When_TheProcessPredatesTheClear(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewWithData(fields.Data{Title: "a", Status: domain.Active})
+	inst.SetHistoryInfo(claimOldStart, "/p/old.jsonl")
+	inst.ClearConversationState()
+
+	inst.SetLiveHistoryInfo(claimOldStart, "/p/old.jsonl", time.Now().Add(-time.Hour))
+	assert.False(t, inst.HasClaudeSession())
+
+	inst.SetLiveHistoryInfo(claimOldStart, "/p/old.jsonl", time.Now().Add(time.Second))
+	assert.Equal(t, claimOldStart, inst.GetClaudeConversationUUID(), "a restarted process may resume it")
 }

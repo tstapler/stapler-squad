@@ -193,7 +193,17 @@ func CommitReviveOutcome(r *Record, outcome domain.ReviveOutcome) {
 // rather than on the next incidental full save: a pane killed before that would otherwise resume
 // with no UUID to pass to --resume.
 func SetHistoryInfo(r *Record, conversationUUID, historyFilePath string) bool {
-	changed, cb := r.setHistoryInfo(conversationUUID, historyFilePath)
+	changed, cb := r.setHistoryInfo(conversationUUID, historyFilePath, time.Time{})
+	if cb != nil {
+		cb()
+	}
+	return changed
+}
+
+// SetLiveHistoryInfo is SetHistoryInfo for what a running process reports: it refuses the cleared
+// conversation from a process that started before the clear, atomically with the write.
+func SetLiveHistoryInfo(r *Record, conversationUUID, historyFilePath string, processStarted time.Time) bool {
+	changed, cb := r.setHistoryInfo(conversationUUID, historyFilePath, processStarted)
 	if cb != nil {
 		cb()
 	}
@@ -201,7 +211,8 @@ func SetHistoryInfo(r *Record, conversationUUID, historyFilePath string) bool {
 }
 
 // setHistoryInfo writes the pair and returns the callback to fire, nil unless the UUID changed.
-func (r *Record) setHistoryInfo(conversationUUID, historyFilePath string) (bool, func()) {
+// A non-zero processStarted applies SetLiveHistoryInfo's refusal.
+func (r *Record) setHistoryInfo(conversationUUID, historyFilePath string, processStarted time.Time) (bool, func()) {
 	c := &r.core.claude
 	// Fast path under RLock: the history linker calls this on every scan tick and most ticks
 	// change nothing, so don't block every reader for that. Re-checked under the exclusive lock.
@@ -214,6 +225,9 @@ func (r *Record) setHistoryInfo(conversationUUID, historyFilePath string) (bool,
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !processStarted.IsZero() && conversationUUID == c.clearedUUID && !processStarted.After(c.clearedAt) {
+		return false, nil
+	}
 	currentUUID := c.uuid()
 	if currentUUID == conversationUUID && r.HistoryFilePath == historyFilePath {
 		return false, nil

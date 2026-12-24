@@ -2,6 +2,7 @@ package claudeproc
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,8 @@ import (
 const (
 	// liveStartSkewMs tolerates clock steps between process creation and the record's startedAt.
 	liveStartSkewMs = 2000
+	// liveMaxRecordBytes caps one record; real ones are about 1 KiB.
+	liveMaxRecordBytes = 64 << 10
 	// liveMaxAncestors bounds the walk from a Claude process up to its pane process.
 	liveMaxAncestors = 16
 )
@@ -55,10 +58,11 @@ func (d *HistoryFileDetector) LiveSessions() []LiveSession {
 	}
 	var records []LiveSession
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		// Regular files only: opening a FIFO would block the linker for good.
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name())) // #nosec G304 -- entry of a fixed directory
+		data, err := readCapped(filepath.Join(dir, entry.Name()), liveMaxRecordBytes)
 		if err != nil {
 			continue
 		}
@@ -69,6 +73,16 @@ func (d *HistoryFileDetector) LiveSessions() []LiveSession {
 		records = append(records, rec)
 	}
 	return records
+}
+
+// readCapped reads at most limit bytes; a longer record fails to parse.
+func readCapped(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- entry of a fixed directory
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() //nolint:errcheck
+	return io.ReadAll(io.LimitReader(f, limit))
 }
 
 // MatchPane returns the record of the Claude process running in the pane: the
