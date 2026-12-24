@@ -2,6 +2,8 @@ import { globalStyle, style } from "@vanilla-extract/css";
 import { PHONE_MODAL_QUERY } from "./phoneModalQuery";
 import { mobileKey, mobileKeyRow, mobileKeyboard } from "@/components/sessions/TerminalOutput.css";
 
+export const passthrough = style({ display: "contents" });
+
 // `display: contents` adds no box, so wrapping the page cannot change any container height; only the
 // custom properties below differ from legacy. --rq-vh and --rq-modal-pad-bottom are read (with legacy
 // fallbacks) by app/review-queue/page.css.ts.

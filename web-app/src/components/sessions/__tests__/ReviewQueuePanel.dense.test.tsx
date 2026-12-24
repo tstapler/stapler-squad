@@ -73,6 +73,17 @@ describe("ReviewQueuePanel density seam", () => {
     expect(screen.queryByTestId("queue-live-region")).toBeNull();
   });
 
+  it("keeps the list's sections mounted when the density flips", () => {
+    provide([...items, makeReviewItem({ sessionId: "low", priority: Priority.LOW })]);
+    const view = render(<ReviewQueuePanel density="legacy" />);
+    const section = () => screen.getByText("Informational (1)");
+    const before = section();
+    view.rerender(<ReviewQueuePanel density="dense" />);
+    expect(section()).toBe(before);
+    view.rerender(<ReviewQueuePanel density="legacy" />);
+    expect(section()).toBe(before);
+  });
+
   it("dense renders rows in a list with the legacy testids", () => {
     render(<ReviewQueuePanel density="dense" />);
     const list = screen.getAllByRole("list")[0];

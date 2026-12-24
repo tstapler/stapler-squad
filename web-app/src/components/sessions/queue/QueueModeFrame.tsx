@@ -11,13 +11,13 @@ interface QueueModeFrameProps {
 }
 
 /**
- * Scopes the dense layout's viewport variables (ADR-041) to the review-queue page. Legacy density renders
- * the children untouched, so flag-off markup and computed styles are unchanged.
+ * Scopes the dense layout's viewport variables (ADR-041) to the review-queue page. Legacy density gets a
+ * box-less wrapper with no variables: the same element in both layouts, so a flag flip does not remount the page.
  */
 export function QueueModeFrame({ density, children }: QueueModeFrameProps) {
-  if (density !== "dense") return <>{children}</>;
+  const dense = density === "dense";
   return (
-    <div className={styles.frame} data-testid="queue-mode-frame">
+    <div className={dense ? styles.frame : styles.passthrough} data-testid={dense ? "queue-mode-frame" : undefined}>
       {children}
     </div>
   );

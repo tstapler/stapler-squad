@@ -117,9 +117,19 @@ describe("QueueDenseChrome", () => {
 });
 
 describe("QueueModeFrame", () => {
-  it("adds no wrapper at legacy density", () => {
-    const { container } = render(<QueueModeFrame density="legacy"><p data-testid="child" /></QueueModeFrame>);
-    expect(container.firstElementChild).toBe(screen.getByTestId("child"));
+  it("adds no frame at legacy density", () => {
+    render(<QueueModeFrame density="legacy"><p data-testid="child" /></QueueModeFrame>);
+    expect(screen.queryByTestId("queue-mode-frame")).toBeNull();
+  });
+
+  it("keeps its children mounted when the density flips", () => {
+    const frame = (density: "legacy" | "dense") => <QueueModeFrame density={density}><p data-testid="child" /></QueueModeFrame>;
+    const { rerender } = render(frame("legacy"));
+    const child = screen.getByTestId("child");
+    rerender(frame("dense"));
+    expect(screen.getByTestId("child")).toBe(child);
+    rerender(frame("legacy"));
+    expect(screen.getByTestId("child")).toBe(child);
   });
 
   it("wraps children in one frame element at dense density", () => {
