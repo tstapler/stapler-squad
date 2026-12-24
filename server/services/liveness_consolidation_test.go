@@ -398,17 +398,31 @@ func TestConversationOwnedByOtherLiveSession_should_ReportOwnership_When_LiveSib
 		assert.False(t, owned, "path overlap alone must never be enough -- the sibling must own this exact UUID")
 	})
 
-	t.Run("dead sibling: not reported owned", func(t *testing.T) {
-		t.Parallel()
-		dead := newDeadProbeInstance(t, "dead-"+t.Name(), sharedPath)
-		dead.SetHistoryInfo(conversationUUID, filepath.Join(sharedPath, conversationUUID+".jsonl"))
+	owns := func(t *testing.T, sibling *instance.Instance) bool {
+		t.Helper()
 		poller := svctest.NewEmptyPoller()
-		poller.SetInstances([]*instance.Instance{dead})
+		poller.SetInstances([]*instance.Instance{sibling})
 		svc := &SessionService{ReviewQueuePoller: poller}
-
 		_, owned := svc.ConversationOwnedByOtherLiveSession(conversationOwnershipQuery{selfUUID: "self-uuid", conversationUUID: conversationUUID, path: sharedPath})
+		return owned
+	}
 
-		assert.False(t, owned, "a no-longer-live sibling must not block adoption")
+	t.Run("dead sibling keeps its own conversation: every pane is dead after a tmux crash", func(t *testing.T) {
+		t.Parallel()
+		dead := instance.NewWithData(fields.Data{Title: "dead-" + t.Name(), Path: sharedPath, Status: domain.Active})
+		dead.SetHistoryInfo(conversationUUID, filepath.Join(sharedPath, conversationUUID+".jsonl"))
+
+		assert.True(t, owns(t, dead))
+	})
+
+	t.Run("dead unlinked sibling in the directory: the conversation could be its own", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, owns(t, instance.NewWithData(fields.Data{Title: "unlinked-" + t.Name(), Path: sharedPath, Status: domain.Active})))
+	})
+
+	t.Run("unlinked sibling elsewhere: no claim", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, owns(t, instance.NewWithData(fields.Data{Title: "elsewhere-" + t.Name(), Path: t.TempDir(), Status: domain.Active})))
 	})
 }
 

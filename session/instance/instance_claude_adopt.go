@@ -1,6 +1,9 @@
 package instance
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
@@ -18,8 +21,25 @@ func (i *Instance) detectAdoptableByPath(detector *claudeproc.HistoryFileDetecto
 		return nil, err
 	}
 
-	clearedAt := record.ConversationClearedAt(&i.rec)
+	filter := i.AdoptionFilter(false)
+	filter.OwnedByOther = i.conversationOwnershipGuard
+	return claudeproc.PickAdoptable(candidates, path, filter), nil
+}
 
+// resumedTranscriptMissing reports that the recorded history file no longer exists,
+// so resuming it again could only fail. An unrecorded path proves nothing.
+func resumedTranscriptMissing(historyFile string) bool {
+	if historyFile == "" {
+		return false
+	}
+	_, err := os.Stat(historyFile)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// AdoptionFilter returns the rules for adopting a path-detected conversation,
+// without an ownership check. sharedDir says another session works in the same
+// directory, which makes even a worktree non-exclusive.
+func (i *Instance) AdoptionFilter(sharedDir bool) claudeproc.AdoptionFilter {
 	var notBefore time.Time
 	if snap := i.Snapshot(); !snap.EverHadConversationHistory {
 		notBefore = snap.CreatedAt
@@ -27,11 +47,10 @@ func (i *Instance) detectAdoptableByPath(detector *claudeproc.HistoryFileDetecto
 
 	// A worktree is this session's own directory, so its newest conversation is its own.
 	// Any other directory can hold several sessions' conversations: never guess there.
-	return claudeproc.PickAdoptable(candidates, path, claudeproc.AdoptionFilter{
+	return claudeproc.AdoptionFilter{
 		SessionTitle: i.Title,
-		ClearedAt:    clearedAt,
+		ClearedAt:    record.ConversationClearedAt(&i.rec),
 		NotBefore:    notBefore,
-		ExclusiveDir: i.gitManager.HasWorktree(),
-		OwnedByOther: i.conversationOwnershipGuard,
-	}), nil
+		ExclusiveDir: !sharedDir && i.gitManager.HasWorktree(),
+	}
 }

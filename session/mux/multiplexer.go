@@ -751,7 +751,7 @@ func RunWithName(command string, args []string, sessionName string) (int, error)
 	var m *Multiplexer
 	if sessionName != "" {
 		// Ensure the name follows our naming convention
-		if len(sessionName) < 15 || sessionName[:16] != "staplersquad_ext" {
+		if !strings.HasPrefix(sessionName, "staplersquad_ext_") {
 			sessionName = "staplersquad_ext_" + sanitizeForTmux(sessionName)
 		}
 		m = NewMultiplexerWithName(command, args, sessionName)

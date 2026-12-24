@@ -9,7 +9,7 @@ session/sshtransport files=6 loc=1646 imports=3
 session/cmdtransport files=8 loc=783 imports=3
 session/sshconfig files=5 loc=736 imports=2
 session/domain/remotespec files=7 loc=491 imports=0
-session/tmux files=32 loc=9267 imports=8
+session/tmux files=32 loc=9610 imports=8
 session/procbackend files=9 loc=2229 imports=10
 session/historyadapters files=9 loc=1815 imports=9
 session/webhookstore files=4 loc=583 imports=5
@@ -65,7 +65,7 @@ session/unfinished/internal/commitwalk files=6 loc=613 imports=0
 session/ptydiscovery files=2 loc=957 imports=7
 session/historyregistry files=1 loc=55 imports=0
 session/workspacequery files=1 loc=160 imports=2
-session/importer files=13 loc=2173 imports=15
+session/importer files=13 loc=2260 imports=15
 session/itemsources files=8 loc=1731 imports=7
 session/backlog files=15 loc=9012 imports=26
 session/backlog/chains files=3 loc=733 imports=9
@@ -109,7 +109,7 @@ server/services/anthropicwire files=6 loc=828 imports=7
 server/services/approvalkit files=1 loc=469 imports=2
 session/driver files=8 loc=1941 imports=17
 session/external files=3 loc=1229 imports=10
-session/sweeper files=3 loc=892 imports=7
+session/sweeper files=3 loc=940 imports=7
 session/autonomous files=11 loc=2672 imports=18
 session/diagnose files=2 loc=327 imports=2
 session/tagpoller files=1 loc=416 imports=6

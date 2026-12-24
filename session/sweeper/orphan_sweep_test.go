@@ -167,6 +167,7 @@ type fakeTmux struct {
 	listErr  error
 	envErr   string // stderr returned for show-environment ("" = succeed with no UUID line)
 	envFails bool
+	panes    string // list-panes output (pane_dead flags)
 	calls    [][]string
 }
 
@@ -186,6 +187,8 @@ func (f *fakeTmux) run(_ context.Context, args ...string) ([]byte, string, error
 			return nil, "", nil
 		}
 		return []byte(f.list), "", f.listErr
+	case "list-panes":
+		return []byte(f.panes), "", nil
 	case "show-environment":
 		if f.envFails {
 			return nil, f.envErr, errors.New("exit status 1")
@@ -241,6 +244,28 @@ func TestReconcileOrphans_should_ReapTrueOrphan_When_OlderThanMinAge(t *testing.
 	reconcileOrphanedTmuxSessions([]*instance.Instance{live}, 5*time.Minute, f.run, sweepNow)
 
 	require.Equal(t, []string{"=staplersquad_ghost"}, f.killTargets(), "only the true orphan is killed, with an exact-match target")
+}
+
+// ssq-mux sessions run in the user's own terminal, carry no STAPLER_SESSION_UUID, and their
+// DB row ("<dir> (External #pid)") derives a different tmux name, so no row vouches for them.
+func TestReconcileOrphans_should_ReapMuxSession_Only_When_EveryPaneIsDead(t *testing.T) {
+	t.Parallel()
+	const name = "staplersquad_ext_proj_claude_42"
+	for _, tc := range []struct {
+		panes string
+		want  []string
+	}{
+		{"0\n", nil},
+		{"1\n0\n", nil},
+		{"", nil}, // unsure
+		{"1\n", []string{"=" + name}},
+	} {
+		f := &fakeTmux{list: name + "|1793909015\n", envFails: true, envErr: "unknown variable: STAPLER_SESSION_UUID", panes: tc.panes}
+
+		reconcileOrphanedTmuxSessions(nil, 0, f.run, sweepNow)
+
+		require.Equal(t, tc.want, f.killTargets(), "panes %q", tc.panes)
+	}
 }
 
 func TestReconcileOrphans_should_SkipOrphan_When_YoungOrCreatedUnparseable(t *testing.T) {
