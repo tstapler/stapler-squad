@@ -9,7 +9,9 @@ if [ -n "${BAZEL_REAL:-}" ]; then bz=tools/bazel; else bz=bazel; fi
 
 # This is the PR's blocking full-graph analysis (pr-guards skips its own when the `bazel` job runs this).
 rc=0
-out=$($bz build --nobuild --keep_going //... 2>&1) || rc=$?
+lock=()
+[ -n "${CI:-}" ] && lock=(--lockfile_mode=error)  # as every other CI bazel call
+out=$($bz build --nobuild --keep_going ${lock[@]+"${lock[@]}"} //... 2>&1) || rc=$?
 errs=$(grep -c '^ERROR' <<<"$out")
 if [ "$rc" -ne 0 ] || [ "$errs" -ne 0 ]; then
   printf '%s\n' "$out" | grep -A3 '^ERROR\|^FATAL' >&2 || printf '%s\n' "$out" | tail -n 30 >&2

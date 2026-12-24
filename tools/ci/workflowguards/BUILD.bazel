@@ -11,6 +11,7 @@ go_test(
         "//:Makefile",
         "//.github:workflows",
         "//:go.mod",
+        "//tools/bzl:check-platform-targets.sh",
     ],
     deps = [
         "//internal/reporoot",

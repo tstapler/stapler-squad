@@ -71,6 +71,13 @@ func TestFullGraphAnalysisRunsOnEveryPR(t *testing.T) {
 	if got := stepRunning(t, bazel, "check-platform-targets.sh").If; got != "steps.scope.outputs.code == 'true'" {
 		t.Errorf("bazel job's platform target check has if %q; pr-guards assumes it runs whenever code == 'true'", got)
 	}
+	script, err := os.ReadFile(filepath.Join(root, "tools/bzl/check-platform-targets.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), "$bz build --nobuild --keep_going ${lock[@]+\"${lock[@]}\"} //...") {
+		t.Error("check-platform-targets.sh no longer analyses //..., which pr-guards relies on")
+	}
 	const skipOnly = "(steps.scope.outputs.code != 'true' || vars.BAZEL_ADVISORY == 'true')"
 	if got := stepRunning(t, guards, "--nobuild //...").If; !strings.Contains(got, skipOnly) {
 		t.Errorf("pr-guards analysis step must run when the bazel job does not cover it: if %q lacks %q", got, skipOnly)

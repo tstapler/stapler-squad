@@ -597,7 +597,7 @@ jobs:
           retention-days: 90
 
       - name: Save Go cache
-        if: ${{ steps.go.outputs.save == 'true' || steps.go.outputs.mod-save == 'true' }}
+        if: ${{ !cancelled() && (steps.go.outputs.save == 'true' || steps.go.outputs.mod-save == 'true') }}
         timeout-minutes: 8
         continue-on-error: true  # a cache problem is not a lint failure
         uses: ./.github/actions/save-go-cache

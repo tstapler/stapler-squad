@@ -246,7 +246,7 @@ jobs:
 
       # Analysis errors (visibility, missing deps) must block (#1690). The required `bazel` job analyses //... in
       # tools/bzl/check-platform-targets.sh, so this runs only when that job skips its build or is advisory.
-      # No --keep_going: with --nobuild it silently skips the failing target.
+      # No --keep_going here; check-platform-targets.sh uses it and so also checks the exit status and ERROR lines.
       - name: Set up Bazel (repository cache)
         if: ${{ !cancelled() && github.event.action != 'labeled' && github.event.action != 'unlabeled' && (steps.scope.outputs.code != 'true' || vars.BAZEL_ADVISORY == 'true') }}
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
