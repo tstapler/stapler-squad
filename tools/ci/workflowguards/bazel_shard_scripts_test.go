@@ -36,12 +36,14 @@ func coverageStep(t *testing.T, name string) string {
 	return ""
 }
 
-// runStep runs a step script the way Actions does, in a directory holding affected.txt.
+// runStep runs a step script the way Actions does, in a directory holding affected.txt (none for "-").
 func runStep(t *testing.T, script, affected, path string, env ...string) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "affected.txt"), []byte(affected), 0o600); err != nil {
-		t.Fatal(err)
+	if affected != "-" {
+		if err := os.WriteFile(filepath.Join(dir, "affected.txt"), []byte(affected), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	output := filepath.Join(dir, "output")
 	cmd := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
@@ -49,7 +51,7 @@ func runStep(t *testing.T, script, affected, path string, env ...string) (string
 	cmd.Env = append([]string{"PATH=" + path + os.Getenv("PATH"), "GITHUB_OUTPUT=" + output}, env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("%v: %s", err, out)
+		return string(out) + err.Error(), ""
 	}
 	set, err := os.ReadFile(output)
 	if err != nil && !os.IsNotExist(err) {
@@ -94,6 +96,7 @@ func TestRaceStep_should_AlwaysAddServerMCP_When_ItsGateIsOpen(t *testing.T) {
 		"subset with mcp": {"//server:server_test\n", "subset", "true", "//server:server_test //server/mcp/...", "nothing"},
 		"everything":      {"//...\n", "all", "", "//server/mcp/...", "//server:server_test"},
 		"nothing":         {"", "none", "false", "nothing to race", "bazel test"},
+		"selector died":   {"-", "all", "", "exit status 1", "bazel test"},
 	} {
 		out, _ := runStep(t, script, c.affected, bin+string(os.PathListSeparator), "MODE="+c.mode, "MCP="+c.mcp)
 		if !strings.Contains(out, c.want) || strings.Contains(out, c.not) {

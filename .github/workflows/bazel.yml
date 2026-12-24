@@ -665,6 +665,8 @@ jobs:
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
           timeout --signal=INT --kill-after=1m 25m bash -eo pipefail -c '
           affected_tests() {
+            # No file means the selector never ran to completion: fail rather than pass without racing.
+            [ -f affected.txt ] || { echo "::error::no affected.txt; the selector did not run" >&2; return 1; }
             [ "$MODE" != none ] || return 0
             mapfile -t sel < <(grep "^//" affected.txt || true)
             [ "${#sel[@]}" -gt 0 ] || return 0
