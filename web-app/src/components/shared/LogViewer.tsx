@@ -1,5 +1,6 @@
 "use client";
 
+import { getSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { useEffect, useRef, useState, useCallback, useImperativeHandle, forwardRef } from "react";
 import type { LogEntry as ProtoLogEntry } from "@/gen/session/v1/session_pb";
 import { useLogViewer, type LogViewerTimeRange, type LogEntry } from "@/lib/hooks/useLogViewer";
@@ -139,7 +140,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
           setLiveTailEnabled(!liveTailEnabledRef.current);
           break;
         case "?":
-          setShowShortcutHelp((prev) => !prev);
+          if (getSingleCharEnabled()) setShowShortcutHelp((prev) => !prev);
           break;
         case "j":
         case "ArrowDown": {

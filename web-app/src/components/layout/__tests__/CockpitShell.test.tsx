@@ -1,5 +1,6 @@
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { registry } from "@/lib/shortcuts/shortcutRegistry";
 import { setSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { CockpitShell } from "../CockpitShell";
 
@@ -61,13 +62,14 @@ describe("CockpitShell", () => {
       expect(screen.getByTestId("overlay")).toBeInTheDocument();
     });
 
-    it("[ and ? are unregistered while off, and come back without a remount", () => {
+    it("[ and ? lose their keys but keep their actions while off, and come back without a remount", () => {
       render(<CockpitShell>x</CockpitShell>);
       act(() => setSingleCharEnabled(false));
       fireEvent.keyDown(document.body, { key: "[" });
       fireEvent.keyDown(document.body, { key: "?" });
       expect(mockToggleDrawer).not.toHaveBeenCalled();
       expect(screen.queryByTestId("overlay")).not.toBeInTheDocument();
+      expect(registry.getPalette().map((p) => p.id)).toEqual(expect.arrayContaining(["nav:toggle-drawer", "shortcuts:open"]));
       act(() => setSingleCharEnabled(true));
       fireEvent.keyDown(document.body, { key: "[" });
       expect(mockToggleDrawer).toHaveBeenCalledTimes(1);

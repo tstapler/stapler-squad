@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { registry, ShortcutContext, Shortcut } from "@/lib/shortcuts/shortcutRegistry";
 import {
   chordFromEvent,
@@ -129,6 +129,8 @@ function SingleCharSetting() {
 }
 
 export function KeyboardShortcutsTab() {
+  // Re-render when a registration changes, e.g. the switch below drops the `[` and `?` keys.
+  useSyncExternalStore(registry.subscribe, registry.getPalette, registry.getPalette);
   const allShortcuts = registry.getAll();
 
   return (
@@ -146,7 +148,7 @@ export function KeyboardShortcutsTab() {
                 <span className={styles.shortcutLabel}>{s.label}</span>
                 <span>
                   {s.sequence && s.key !== undefined && <Kbd size="sm">{`Leader ${s.sequence.join(" ")}`}</Kbd>}{" "}
-                  <Kbd size="sm">{formatKey(s)}</Kbd>
+                  {formatKey(s) && <Kbd size="sm">{formatKey(s)}</Kbd>}
                 </span>
               </div>
             ))}

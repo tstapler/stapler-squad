@@ -14,6 +14,9 @@ describe("QueueShortcutHelp", () => {
     setSingleCharEnabled(false);
     render(<QueueShortcutHelp />);
     expect(screen.queryByTestId("queue-help-single-char-note")).not.toBeInTheDocument();
+    expect(screen.queryByText("Show or hide this help")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Next \/ previous item; questions/)).not.toBeInTheDocument();
+    expect(screen.getByText("Undo the last skip while its notice is showing")).toBeInTheDocument();
   });
 
   it("lists every row of the dense key map", () => {

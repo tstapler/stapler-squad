@@ -8,8 +8,12 @@ import { useSyncExternalStore } from "react";
 export const SINGLE_CHAR_STORAGE_KEY = "ssq.singleCharShortcuts";
 export const SINGLE_CHAR_CONFIG_EVENT = "ssq:single-char-shortcuts-changed";
 
+/** Holds the choice for this page only when storage refuses the write. */
+let unsaved: boolean | null = null;
+
 /** On unless the user turned it off, including when storage is unreadable. */
 export function getSingleCharEnabled(): boolean {
+  if (unsaved !== null) return unsaved;
   try {
     return localStorage.getItem(SINGLE_CHAR_STORAGE_KEY) !== "false";
   } catch {
@@ -20,8 +24,9 @@ export function getSingleCharEnabled(): boolean {
 export function setSingleCharEnabled(enabled: boolean): void {
   try {
     localStorage.setItem(SINGLE_CHAR_STORAGE_KEY, String(enabled));
+    unsaved = null;
   } catch {
-    // storage blocked: the setting cannot persist, so the default stays in effect
+    unsaved = enabled;
   }
   window.dispatchEvent(new Event(SINGLE_CHAR_CONFIG_EVENT));
 }

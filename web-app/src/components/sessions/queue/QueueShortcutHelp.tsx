@@ -11,7 +11,7 @@ export function QueueShortcutHelp() {
   const singleCharEnabled = useSingleCharEnabled();
   return (
     <>
-      <KeyboardHints hints={[...DENSE_KEY_MAP]} />
+      <KeyboardHints hints={DENSE_KEY_MAP.filter((r) => singleCharEnabled || !["?", "] / ["].includes(String(r.keys)))} />
       <p className={helpNote} data-testid="queue-help-note">Shortcuts are off while a text field or the terminal has focus.</p>
       {singleCharEnabled && (
         <p className={helpNote} data-testid="queue-help-single-char-note">

@@ -39,22 +39,23 @@ export function CockpitShell({ children }: CockpitShellProps) {
 
   useNotificationShortcuts();
   const singleCharEnabled = useSingleCharEnabled();
+  const helpLabel = singleCharEnabled ? "Keyboard shortcuts (?)" : "Keyboard shortcuts";
 
   // Global: [ → toggle nav drawer
   useShortcut("nav:toggle-drawer", {
-    key: "[",
+    key: singleCharEnabled ? "[" : undefined, // the action stays in the command bar and overlay
     context: "global",
     label: "Toggle navigation drawer",
     action: toggleDrawer,
-  }, singleCharEnabled);
+  });
 
   // Global: ? → open keyboard shortcut overlay
   useShortcut("shortcuts:open", {
-    key: "?",
+    key: singleCharEnabled ? "?" : undefined,
     context: "global",
     label: "Show keyboard shortcuts",
     action: openShortcuts,
-  }, singleCharEnabled);
+  });
 
   // Listen for the custom event dispatched by OnboardingModal "View all shortcuts" link
   useEffect(() => {
@@ -86,10 +87,10 @@ export function CockpitShell({ children }: CockpitShellProps) {
       <CommandBar />
       <KeyboardShortcutOverlay isOpen={shortcutsOpen} onClose={closeShortcuts} />
       {showFloatingShortcutsButton && (
-        <Tooltip label="Keyboard shortcuts (?)" side="left" helpSlug="keyboard-shortcuts">
+        <Tooltip label={helpLabel} side="left" helpSlug="keyboard-shortcuts">
         <button
           onClick={openShortcuts}
-          aria-label="Keyboard shortcuts (?)"
+          aria-label={helpLabel}
           style={{
             position: "fixed",
             bottom: "1.5rem",

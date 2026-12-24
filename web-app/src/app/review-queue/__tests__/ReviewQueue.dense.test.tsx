@@ -51,6 +51,7 @@ jest.mock("@/lib/contexts/SessionServiceContext", () => ({ useSessionServiceCont
 import { useReviewQueueContext } from "@/lib/contexts/ReviewQueueContext";
 import { useSessionServiceContext } from "@/lib/contexts/SessionServiceContext";
 import ReviewQueuePage from "../page";
+import { setSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { useKeyboard } from "@/lib/hooks/useKeyboard";
 
 const session = (id: string) => ({ id, title: id, path: `/w/${id}`, workingDir: `/w/${id}`, branch: "main", program: "claude", tags: [] }) as unknown as Session;
@@ -309,11 +310,15 @@ describe("legacy ? with single-character shortcuts setting", () => {
   it("opens the help while on and not while off", () => {
     mockDensity = "legacy";
     const view = mount();
-    localStorage.setItem("ssq.singleCharShortcuts", "false");
+    act(() => setSingleCharEnabled(false));
     pressHelp();
     expect(view.queryByText("Keyboard Shortcuts")).toBeNull();
-    localStorage.setItem("ssq.singleCharShortcuts", "true");
+    act(() => setSingleCharEnabled(true));
     pressHelp();
     expect(view.queryByText("Keyboard Shortcuts")).not.toBeNull();
+    expect(view.queryByText("Next queue item")).not.toBeNull();
+    act(() => setSingleCharEnabled(false));
+    expect(view.queryByText("Next queue item")).toBeNull();
+    expect(view.queryByText("Close dialog or modal")).not.toBeNull();
   });
 });
