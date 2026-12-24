@@ -119,18 +119,22 @@ describe("useQueueDecisions", () => {
 
   it("forgets a failed skip, so a later departure is reported", async () => {
     jest.useFakeTimers();
-    const { result, deps } = mount();
+    const { result, rerender, deps } = mount();
     deps.skipSession.mockRejectedValue(new Error("nope"));
     act(() => result.current.skipDenseRow(other, [approval, other]));
     await act(async () => { jest.advanceTimersByTime(6_000); });
-    expect(result.current.locallyResolved.current.has("sess-2")).toBe(false);
+    expect(deps.skipSession).toHaveBeenCalledWith("sess-2");
+    rerender({ allItems: [approval] });
+    expect(result.current.elsewhere).toEqual({ kind: "elsewhere", count: 1 });
   });
 
   it("clears the resolved-elsewhere notice after six seconds", () => {
     jest.useFakeTimers();
     const { result, rerender } = mount();
     rerender({ allItems: [approval] });
-    act(() => { jest.advanceTimersByTime(6_000); });
+    act(() => { jest.advanceTimersByTime(5_999); });
+    expect(result.current.elsewhere).not.toBeNull();
+    act(() => { jest.advanceTimersByTime(1); });
     expect(result.current.elsewhere).toBeNull();
   });
 

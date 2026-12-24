@@ -50,7 +50,7 @@ export function DenseQueueAnnouncements({ roving, queue }: { roving: Roving; que
 interface DenseQueueBodyProps {
   /** The tiered list (or its empty state), shared with the legacy layout. */
   children: ReactNode;
-  /** Adds the tray. The wrapper itself stays in both layouts so a flag flip does not remount the list. */
+  /** Adds the phone tray. */
   dense: boolean;
   items: ReviewItem[];
   currentIndex: number;
