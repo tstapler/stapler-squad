@@ -101,7 +101,7 @@ INFERRED, not verified: the closed layout viewport is 1826 px but the area under
 
 ### Reading the next report
 
-The `[viewport]` line (shipped once on each keyboard transition, plus `[viewport] settled` 800 ms after an open) now also carries `outer`, `zoom` (`screen.width / innerWidth`; only meaningful for Android page zoom, desktop browser zoom moves both sides), `vk=<top>/<height>` (`virtualKeyboard.boundingRect`, `+o` when `overlaysContent`), `lvh/svh/dvh` (heights of 100lvh/100svh/100dvh), `dlgBottom` (topmost `[role=dialog]`), `vvBottom` and `gap` (`vvBottom - dlgBottom`):
+The `[viewport]` line (shipped once on each keyboard transition, plus `[viewport] settled` 800 ms after an open) now also carries `outer`, `zoom` (`screen.width / innerWidth`; only meaningful for Android page zoom, desktop browser zoom moves both sides), `vk=<top>/<height>` (`virtualKeyboard.boundingRect`, `+o` when `overlaysContent`), `lvh/svh/dvh` (heights of 100lvh/100svh/100dvh), `dlgBottom` (last labelled `[role=dialog][aria-label]` with a box, in DOM order), `vvBottom` and `gap` (`vvBottom - dlgBottom`):
 
 ```
 grep -h '\[viewport\]' ~/.stapler-squad/workspaces/*/logs/staplersquad.log | grep -E 'keyboard=open|settled' | tail
