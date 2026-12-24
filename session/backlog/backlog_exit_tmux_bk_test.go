@@ -72,13 +72,19 @@ func newTmuxExitAs(t *testing.T, role string) *tmuxExit {
 
 func newTmuxExitIn(t *testing.T, role string, status domain.BacklogStatus) *tmuxExit {
 	t.Helper()
+	return newTmuxExitRunning(t, role, status, "")
+}
+
+// newTmuxExitRunning is newTmuxExitIn with a shell line run before the program waits.
+func newTmuxExitRunning(t *testing.T, role string, status domain.BacklogStatus, prelude string) *tmuxExit {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts real tmux sessions")
 	}
 	server := testutil.CreateIsolatedTmuxServer(t)
 	dir := t.TempDir()
 	script := filepath.Join(dir, "program.sh")
-	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nwhile [ ! -s \"$1\" ]; do sleep 0.05; done\nexit \"$(cat \"$1\")\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\n"+prelude+"\nwhile [ -e \"$0\" ] && [ ! -s \"$1\" ]; do sleep 0.05; done\nexit \"$(cat \"$1\")\"\n"), 0o755))
 	release := filepath.Join(dir, "release")
 
 	storage, cleanup := createTestStorage(t)
@@ -236,6 +242,18 @@ func TestRealTmux_should_KeepAControllerAndStaySilent_When_WorkspaceSwitchRestar
 	assert.NotSame(t, before, f.inst.GetController())
 	assert.Never(t, func() bool { return len(f.exits.seen()) > 0 }, 500*time.Millisecond, 20*time.Millisecond)
 	assert.Nil(t, f.row(t).EndedAt)
+}
+
+// The old program outlives kill-session, so the pane-PID check still says "alive" during the
+// restart. That once made the restart reuse the closed tmux handle and lose the controller.
+func TestRealTmux_should_KeepAController_When_TheOldProgramOutlivesTheRestart(t *testing.T) {
+	t.Parallel()
+	f := newTmuxExitRunning(t, "triage", domain.BacklogStatusIdea, "trap '' HUP")
+
+	_, err := f.inst.SwitchWorkspace(instance.WorkspaceSwitchRequest{Type: instance.SwitchTypeRevision, Target: "unused"})
+
+	require.NoError(t, err)
+	require.NotNil(t, f.inst.GetController())
 }
 
 // killFromOutside removes the tmux session behind the app's back, so only the PTY EOF reports it.
