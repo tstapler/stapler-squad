@@ -2646,6 +2646,9 @@ linters:
         linters: [gochecknoglobals]
       - path: "^server/"
         linters: [gochecknoglobals]
+      # Source guards moved here from server/ and session/ keep those packages' exemption.
+      - path: "^tools/sourceguards/"
+        linters: [gochecknoglobals]
       - path: "^cmd/"
         linters: [gochecknoglobals]
       - path: "^main\\.go"

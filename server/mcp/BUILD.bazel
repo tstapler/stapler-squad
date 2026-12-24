@@ -228,11 +228,11 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//server/services:__pkg__",
         "//server/services/notify:__pkg__",
         "//session:__pkg__",
         "//session/markerstore:__pkg__",
         "//tools/bzl/scandata:__pkg__",
+        "//tools/sourceguards/services:__pkg__",
     ],
 )
 
