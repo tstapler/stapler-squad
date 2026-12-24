@@ -484,3 +484,16 @@ func TestWorkflowOnlyChangeSelectsNothingForBazelJob(t *testing.T) {
 		t.Fatalf("the bazel job's own workflow must stay global: %v", res.Targets)
 	}
 }
+
+func TestWebEmbedRebuildDoesNotOpenServerGates(t *testing.T) {
+	t.Parallel()
+	res := Result{Targets: []string{"//server/web:web_test"}, Builds: []string{"//:stapler-squad", "//server/web:dist_staged", "//server/web:web", "//server/web:web_test"}}
+	g := Gates(res, []Change{{"web-app/src/app.tsx", Modified}})
+	if g["guards"] != "false" || g["services"] != "false" || g["mcp"] != "false" || g["smoke"] != "true" {
+		t.Fatalf("web embed rebuild: %v", g)
+	}
+	res.Builds = append(res.Builds, "//server:server")
+	if g := Gates(res, nil); g["guards"] != "true" {
+		t.Fatalf("a real server rebuild must still open guards: %v", g)
+	}
+}

@@ -377,6 +377,11 @@ var gatePrefixes = map[string][]string{
 	"smoke":    {"//:stapler-squad"},
 }
 
+// webEmbedPrefix is the embedded web UI. A web-only change rebuilds it, but no gated Go package imports it
+// (scoping boundaries: `server !server/web`), so it must not open the "//server/" gates. "smoke" still
+// fires through //:stapler-squad.
+const webEmbedPrefix = "//server/web:"
+
 // scannerPrefix is a separate Go module Bazel does not build, so it is gated on changed paths.
 const scannerPrefix = "tools/scanner/"
 
@@ -395,6 +400,9 @@ func Gates(res Result, changes []Change) map[string]string {
 	for name, prefixes := range gatePrefixes {
 		hit := false
 		for _, b := range res.Builds {
+			if strings.HasPrefix(b, webEmbedPrefix) {
+				continue
+			}
 			for _, pre := range prefixes {
 				hit = hit || strings.HasPrefix(b, pre)
 			}

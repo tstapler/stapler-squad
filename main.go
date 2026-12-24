@@ -30,6 +30,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/warren"
 	"github.com/tstapler/stapler-squad/profiling"
 	"github.com/tstapler/stapler-squad/server"
+	"github.com/tstapler/stapler-squad/server/web"
 	serverauth "github.com/tstapler/stapler-squad/server/auth"
 	mcpserver "github.com/tstapler/stapler-squad/server/mcp"
 	"github.com/tstapler/stapler-squad/server/middleware"
@@ -486,7 +487,7 @@ var (
 					return err
 				}
 
-				srv = server.NewServerWithDeps(address, rt.ToServerDeps())
+				srv = server.NewServerWithDeps(address, rt.ToServerDeps(), web.GetDistFS)
 				backlogSvc = rt.BacklogService
 				srv.SetHostnames(hostnames)
 
