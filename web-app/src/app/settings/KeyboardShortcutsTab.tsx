@@ -11,6 +11,7 @@ import {
   resetLeaderConfig,
   setLeaderConfig,
 } from "@/lib/shortcuts/leaderConfig";
+import { setSingleCharEnabled, useSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { commandBarController } from "@/lib/shortcuts/commandBarController";
 import { Kbd } from "@/components/ui/Kbd";
 import * as styles from "./settings.css";
@@ -102,12 +103,38 @@ function LeaderKeySetting() {
   );
 }
 
+/** WCAG 2.1.4 off switch for `]`, `[` and `?`. */
+function SingleCharSetting() {
+  const enabled = useSingleCharEnabled();
+  return (
+    <section className={styles.shortcutsContextSection} data-testid="single-char-setting">
+      <h3 className={styles.shortcutsContextHeading}>Single-character shortcuts</h3>
+      <label className={styles.shortcutRow}>
+        <span className={styles.shortcutLabel}>Enable single-character shortcuts</span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={enabled}
+          onChange={(e) => setSingleCharEnabled(e.target.checked)}
+          aria-describedby="single-char-description"
+          data-testid="single-char-switch"
+        />
+      </label>
+      <p id="single-char-description">
+        Covers ] and [ (next and previous review queue item, [ also toggles the navigation drawer) and ?
+        (shortcut help). Turn this off if speech input or stray key presses trigger them.
+      </p>
+    </section>
+  );
+}
+
 export function KeyboardShortcutsTab() {
   const allShortcuts = registry.getAll();
 
   return (
     <div className={styles.shortcutsTable}>
       <LeaderKeySetting />
+      <SingleCharSetting />
       {CONTEXTS.map((ctx) => {
         const shortcuts = allShortcuts[ctx];
         if (!shortcuts || shortcuts.length === 0) return null;

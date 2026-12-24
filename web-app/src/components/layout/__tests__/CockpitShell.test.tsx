@@ -1,6 +1,9 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { setSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { CockpitShell } from "../CockpitShell";
+
+const mockToggleDrawer = jest.fn();
 
 jest.mock("@/lib/nav", () => jest.requireActual("@/lib/nav/impl.memory"));
 
@@ -13,15 +16,11 @@ jest.mock("../BottomNav", () => ({
 }));
 
 jest.mock("@/components/ui/KeyboardShortcutOverlay", () => ({
-  KeyboardShortcutOverlay: () => null,
-}));
-
-jest.mock("@/lib/shortcuts/useShortcut", () => ({
-  useShortcut: jest.fn(),
+  KeyboardShortcutOverlay: ({ isOpen }: { isOpen: boolean }) => (isOpen ? <div data-testid="overlay" /> : null),
 }));
 
 jest.mock("@/lib/contexts/NavigationContext", () => ({
-  useNavigation: () => ({ isDrawerOpen: true, toggleDrawer: jest.fn() }),
+  useNavigation: () => ({ isDrawerOpen: true, toggleDrawer: mockToggleDrawer }),
 }));
 
 describe("CockpitShell", () => {
@@ -46,5 +45,32 @@ describe("CockpitShell", () => {
     // Both must be in the DOM so CSS can switch between them.
     expect(screen.getByTestId("drawer-nav")).toBeInTheDocument();
     expect(screen.getByTestId("bottom-nav")).toBeInTheDocument();
+  });
+
+  describe("single-character shortcuts setting", () => {
+    beforeEach(() => {
+      localStorage.clear();
+      mockToggleDrawer.mockClear();
+    });
+
+    it("[ and ? fire while on", () => {
+      render(<CockpitShell>x</CockpitShell>);
+      fireEvent.keyDown(document.body, { key: "[" });
+      fireEvent.keyDown(document.body, { key: "?" });
+      expect(mockToggleDrawer).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("overlay")).toBeInTheDocument();
+    });
+
+    it("[ and ? are unregistered while off, and come back without a remount", () => {
+      render(<CockpitShell>x</CockpitShell>);
+      act(() => setSingleCharEnabled(false));
+      fireEvent.keyDown(document.body, { key: "[" });
+      fireEvent.keyDown(document.body, { key: "?" });
+      expect(mockToggleDrawer).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("overlay")).not.toBeInTheDocument();
+      act(() => setSingleCharEnabled(true));
+      fireEvent.keyDown(document.body, { key: "[" });
+      expect(mockToggleDrawer).toHaveBeenCalledTimes(1);
+    });
   });
 });

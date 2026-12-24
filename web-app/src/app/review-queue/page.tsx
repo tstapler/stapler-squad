@@ -35,6 +35,7 @@ import { QueueDenseChrome } from "@/components/sessions/queue/QueueDenseChrome";
 import { QueueShortcutHelp } from "@/components/sessions/queue/QueueShortcutHelp";
 import { useQueueSequence } from "@/components/sessions/queue/useQueueSequence";
 import { useQueueDenseKeys } from "@/components/sessions/queue/useQueueDenseKeys";
+import { getSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { useOpensAskFirst, useQueueDetail } from "@/components/sessions/queue/useQueueDetail";
 import { useQueueWriteGate } from "@/components/sessions/queue/useQueueWriteGate";
 import type { SelectionOrigin } from "@/lib/telemetry/selectToReady";
@@ -196,7 +197,7 @@ function ReviewQueueContent() {
 
   // Global keyboard shortcuts for this page
   useKeyboard({
-    ...(dense ? {} : { "?": () => setIsHelpOpen((v) => !v) }), // dense: useQueueDenseKeys owns ?, [ and ]
+    ...(dense ? {} : { "?": () => { if (getSingleCharEnabled()) setIsHelpOpen((v) => !v); } }), // dense: useQueueDenseKeys owns ?, [ and ]
     Escape: () => {
       if (dense && !isHelpOpen) return; // dense: usePaneEscape closes the detail; both firing would navigate twice
       if (isHelpOpen) {

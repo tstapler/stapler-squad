@@ -7,6 +7,7 @@ import { BottomNav } from "./BottomNav";
 import { KeyboardShortcutOverlay } from "@/components/ui/KeyboardShortcutOverlay";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useShortcut } from "@/lib/shortcuts/useShortcut";
+import { useSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { useNotificationShortcuts } from "@/lib/shortcuts/useNotificationShortcuts";
 import { CommandBar } from "@/components/command-bar/CommandBar";
 import { useNavigation } from "@/lib/contexts/NavigationContext";
@@ -37,6 +38,7 @@ export function CockpitShell({ children }: CockpitShellProps) {
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
 
   useNotificationShortcuts();
+  const singleCharEnabled = useSingleCharEnabled();
 
   // Global: [ → toggle nav drawer
   useShortcut("nav:toggle-drawer", {
@@ -44,7 +46,7 @@ export function CockpitShell({ children }: CockpitShellProps) {
     context: "global",
     label: "Toggle navigation drawer",
     action: toggleDrawer,
-  });
+  }, singleCharEnabled);
 
   // Global: ? → open keyboard shortcut overlay
   useShortcut("shortcuts:open", {
@@ -52,7 +54,7 @@ export function CockpitShell({ children }: CockpitShellProps) {
     context: "global",
     label: "Show keyboard shortcuts",
     action: openShortcuts,
-  });
+  }, singleCharEnabled);
 
   // Listen for the custom event dispatched by OnboardingModal "View all shortcuts" link
   useEffect(() => {
