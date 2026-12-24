@@ -23,3 +23,5 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   document.body.removeChild(el);
   return ok;
 }
+
+// CI timing measurement; this branch is not for merging.
