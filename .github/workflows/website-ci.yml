@@ -44,9 +44,12 @@ permissions:
   contents: read
 
 jobs:
-  checks:
+  # Four kinds of job so each stays under 10 minutes: unit and content checks, the smoke site build, one browser
+  # suite per runner (Lighthouse scores need a runner to themselves), and `checks`, which keeps the check name.
+  unit:
+    name: website unit
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
 
@@ -73,6 +76,53 @@ jobs:
       - name: Verify features.json is current
         working-directory: website
         run: node scripts/build-features.mjs && git diff --exit-code -- src/content/features.json
+
+      # CI-only (deploy-website.yml records full media in its own jobs): smoke-record
+      # the hero clip so the site build has a manifest and one tour to render.
+      - name: "Smoke: fetch submodules"
+        run: git submodule update --init --depth 1
+
+      - name: "Smoke: set up Go"
+        uses: ./.github/actions/setup-go-cached
+        with:
+          go-version-file: 'go.mod'
+
+      # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner.
+      - name: "Smoke: install media tools"
+        uses: tstapler/bazel-toolbox/setup-tools@0905150cbcd101d35ecd9dd63b7e6d015d71d7aa # bazel-toolbox#4
+        with:
+          tools: ffmpeg ffprobe rsvg-convert cwebp jq tmux tesseract
+
+      - name: "Smoke: video post-processing tests"
+        env:
+          REQUIRE_MEDIA_TOOLS: '1'
+        run: scripts/demo-post-process.test.sh
+
+      # Same scan as deploy-website.yml's "OCR the committed website media": a PR that adds or
+      # replaces a committed image or video is scanned before it can merge.
+      - name: "Smoke: OCR the committed website media"
+        run: |
+          go build -o "$RUNNER_TEMP/termcheck" ./tools/promo/cmd/termcheck
+          scripts/ocr-scan-media.sh "$RUNNER_TEMP/termcheck" "$RUNNER_TEMP/committed-ocr" 50 website/public/features
+
+  site:
+    name: website build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # ratchet:actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        working-directory: website
+        run: bun install --frozen-lockfile
 
       # CI-only (deploy-website.yml records full media in its own jobs): smoke-record
       # the hero clip so the site build has a manifest and one tour to render.
@@ -115,18 +165,6 @@ jobs:
         with:
           tools: ffmpeg ffprobe rsvg-convert cwebp jq tmux tesseract
 
-      - name: "Smoke: video post-processing tests"
-        env:
-          REQUIRE_MEDIA_TOOLS: '1'
-        run: scripts/demo-post-process.test.sh
-
-      # Same scan as deploy-website.yml's "OCR the committed website media": a PR that adds or
-      # replaces a committed image or video is scanned before it can merge.
-      - name: "Smoke: OCR the committed website media"
-        run: |
-          go build -o "$RUNNER_TEMP/termcheck" ./tools/promo/cmd/termcheck
-          scripts/ocr-scan-media.sh "$RUNNER_TEMP/termcheck" "$RUNNER_TEMP/committed-ocr" 50 website/public/features
-
       # `--scenario all` runs the whole seeder against this server, as deploy does.
       - name: "Smoke: record the dashboard-lifecycle clip"
         env:
@@ -157,6 +195,48 @@ jobs:
           TOURS_MEDIA_MODE: smoke
         run: node scripts/check-readme-links.mjs
 
+      - name: "Smoke: upload the built site"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: website-smoke-site
+          path: |
+            website/dist
+            website/public/clips
+            website/public/shots
+            website/public/media-manifest.json
+          if-no-files-found: error
+          retention-days: 1
+
+  browser:
+    name: website ${{ matrix.suite }}
+    needs: site
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [lighthouse-desktop, lighthouse-mobile, ux]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # ratchet:actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        working-directory: website
+        run: bun install --frozen-lockfile
+
+      - name: "Smoke: download the built site"
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: website-smoke-site
+          path: website
+
       # Backgrounded with its output redirected: left attached, the server
       # holds the step's output pipe open and the step never completes.
       - name: Start preview server
@@ -167,22 +247,27 @@ jobs:
             || { cat /tmp/preview.log; exit 1; }
 
       - name: Lighthouse CI (desktop)
+        if: matrix.suite == 'lighthouse-desktop'
         working-directory: website
         run: bun run lhci:desktop:ci
 
       - name: Lighthouse CI (mobile)
+        if: matrix.suite == 'lighthouse-mobile'
         working-directory: website
         run: bun run lhci:mobile:ci
 
       - name: Install Playwright browsers
+        if: matrix.suite == 'ux'
         working-directory: website
         run: npx playwright install chromium --with-deps
 
       - name: Accessibility scan (axe-core)
+        if: matrix.suite == 'ux'
         working-directory: website
         run: bun run test:a11y:ci
 
       - name: E2E UX acceptance tests
+        if: matrix.suite == 'ux'
         working-directory: website
         # tests/helpers/tour-expectations.ts derives the expected tours from this mode (default: deploy).
         env:
@@ -193,3 +278,17 @@ jobs:
         working-directory: website
         if: always()
         run: bun run preview:stop
+
+  checks:
+    name: checks
+    needs: [unit, site, browser]
+    if: ${{ always() }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: "Smoke: all website jobs passed"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "website jobs: $RESULTS"
+          [ "$RESULTS" = "success success success" ]
