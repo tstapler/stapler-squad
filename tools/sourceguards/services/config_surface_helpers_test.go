@@ -1,4 +1,4 @@
-package services
+package servicesguards
 
 import (
 	"fmt"
@@ -15,7 +15,6 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 )
 
 // surfaceID names one user-settable config surface, e.g. "quota.enabled",
@@ -215,9 +214,4 @@ func TestNoCall(t *testing.T) {}`
 	if len(ok) != 0 {
 		t.Errorf("valid registry reported errors: %v", ok)
 	}
-}
-
-func TestAssertConfigChangesBehavior_PassesWhenObservableDiffers(t *testing.T) {
-	t.Parallel()
-	svctest.AssertConfigChangesBehavior(t, func(v any) any { return v.(int) > 5 }, 1, 10)
 }
