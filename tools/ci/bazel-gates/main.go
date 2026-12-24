@@ -2,6 +2,8 @@
 // same text the pre-commit hook uses, so an agent can fix drift without reading CI logs.
 //
 //	bazel-gates [gazelle] [mod-tidy] [gen-freshness]   (default: all three, in that order)
+//
+// BAZEL_BUILD_FLAGS (space separated) is added to the gazelle build; CI passes its remote cache flags there.
 package main
 
 import (
@@ -10,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // Gate is one freshness check: Cmd must exit 0 when nothing drifted.
@@ -19,10 +22,11 @@ type Gate struct {
 	Remedy string
 }
 
-// Gates are the three gates in run order.
-func Gates() []Gate {
+// Gates are the three gates in run order. buildFlags go to the gate that builds (gazelle).
+func Gates(buildFlags ...string) []Gate {
+	gazelle := append(append([]string{"bazel", "run"}, buildFlags...), "//:gazelle", "--", "-mode=diff")
 	return []Gate{
-		{"gazelle", []string{"bazel", "run", "//:gazelle", "--", "-mode=diff"}, "Run: make gazelle"},
+		{"gazelle", gazelle, "Run: make gazelle"},
 		{"mod-tidy", []string{"sh", "-c", "bazel mod tidy --lockfile_mode=update && git diff --exit-code -- MODULE.bazel MODULE.bazel.lock"}, "Run: bazel mod tidy"},
 		{"gen-freshness", []string{"make", "gen-freshness"}, "run: make sync"},
 	}
@@ -59,7 +63,7 @@ func osRunner(cmd []string) (string, int) {
 func main() { os.Exit(run(os.Args[1:], osRunner, os.Stdout, os.Stderr)) }
 
 func run(args []string, r Runner, stdout, stderr io.Writer) int {
-	all := Gates()
+	all := Gates(strings.Fields(os.Getenv("BAZEL_BUILD_FLAGS"))...)
 	sel := all
 	if len(args) > 0 {
 		sel = nil
