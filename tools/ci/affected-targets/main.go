@@ -223,15 +223,23 @@ func (g *bazelGraph) rules(seeds []string) (map[string]string, error) {
 			return nil, err
 		}
 	}
+	// A reference left dangling by the diff does not fail this query as rdeps did; pr-guards' `build --nobuild //...`
+	// is what turns such a PR red.
 	for _, s := range seeds {
-		if !strings.HasSuffix(s, ":all") && !g.graph.known(s) && !g.InGraph(s) {
+		pkg, all := strings.CutSuffix(s, ":all")
+		seen := g.graph.known(s) || (all && len(g.graph.packages[pkg]) > 0)
+		if !seen && !g.InGraph(s) {
 			return nil, fmt.Errorf("%s is not in the build graph", s)
 		}
 	}
 	out := g.graph.dependents(seeds)
 	// The one edge the main-repo graph cannot show: rules_go's nogo alias points back at our analyzer, which every
 	// Go compile runs.
-	if m := nogoLabel.FindStringSubmatch(g.readModuleText()); m != nil {
+	if module := g.readModuleText(); strings.Contains(module, "go_sdk.nogo(") {
+		m := nogoLabel.FindStringSubmatch(module)
+		if m == nil || g.graph.kinds[m[1]] == "" {
+			return nil, fmt.Errorf("cannot tell which target go_sdk.nogo names")
+		}
 		if _, ok := out[m[1]]; ok {
 			return nil, fmt.Errorf("%s reaches every Go compile", m[1])
 		}
