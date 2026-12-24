@@ -26,7 +26,7 @@ export function describeKeyboardReport(win: Window = window): string {
   const doc = win.document;
   const vv = win.visualViewport;
   // Last labelled dialog with a real box: DOM order is not z-order, but one modal is open at a time in practice.
-  const boxes = Array.from(doc.querySelectorAll('[role="dialog"][aria-label]'), (d) => d.getBoundingClientRect()).filter((b) => b.height > 0);
+  const boxes = Array.from(doc.querySelectorAll('[role=dialog][aria-label]'), (d) => d.getBoundingClientRect()).filter((b) => b.height > 0);
   const dialogBottom = boxes.length ? boxes[boxes.length - 1].bottom : undefined;
   const vvBottom = vv ? vv.offsetTop + vv.height : undefined;
   const vk = (win.navigator as Navigator & { virtualKeyboard?: VirtualKeyboardLike }).virtualKeyboard;
