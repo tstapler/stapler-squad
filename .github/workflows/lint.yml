@@ -602,7 +602,8 @@ jobs:
         continue-on-error: true  # a cache problem is not a lint failure
         uses: ./.github/actions/save-go-cache
         with:
-          save: ${{ steps.go.outputs.save }}
+          # A failed run leaves a partial build cache, and an exact-key hit would keep it all day.
+          save: ${{ steps.go.outputs.save == 'true' && job.status == 'success' }}
           path: ${{ steps.go.outputs.cache-path }}
           key: ${{ steps.go.outputs.cache-key }}
           mod-save: ${{ steps.go.outputs.mod-save }}
