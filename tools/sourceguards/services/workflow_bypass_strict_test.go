@@ -1,4 +1,4 @@
-package services
+package servicesguards
 
 // workflow_bypass_strict_test.go is the strict half of the bypass inventory
 // (ADR-007 D9, Story 1.5.9a). The inventory test in workflow_bypass_inventory_test.go

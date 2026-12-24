@@ -1,4 +1,4 @@
-package session
+package sessionguards
 
 import (
 	"io/fs"

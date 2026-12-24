@@ -37,12 +37,12 @@ alias(
     visibility = ["//visibility:public"],
 )
 
-# Read by session's legacy item-PR reader scan.
+# Read by the session guards' legacy item-PR reader scan.
 filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//server/services:__pkg__",
-        "//session:__pkg__",
+        "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )
