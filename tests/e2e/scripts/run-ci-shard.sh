@@ -99,7 +99,8 @@ if [ "$selection_mode" = 1 ]; then
     # Listed, so a spec whose every test is baseline-skipped is not handed to a shard as its only file.
     stress_json=$(E2E_STRESS_ONLY=1 npx playwright test --list --reporter=json --project=chromium --project=chromium-dom ${skip_args[@]+"${skip_args[@]}"} 2>"$list_err") \
       || { cat "$list_err" >&2; fail_plan "playwright --list (stress) failed"; }
-    stress_files=$(printf '%s' "$stress_json" | spec_files | grep -Fxf <(printf '%s\n' "$E2E_SPEC_SELECTION") || true)
+    stress_listed=$(printf '%s' "$stress_json" | spec_files) || fail_plan "could not read the stress spec list"
+    stress_files=$(printf '%s\n' "$stress_listed" | grep -Fxf <(printf '%s\n' "$E2E_SPEC_SELECTION") || true)
     stress_assigned=$(printf '%s\n' "$stress_files" | bun scripts/shard-assign.ts assign --shard "$shard" --total "$total") \
       || fail_plan "shard-assign (stress) failed"
     while IFS= read -r line; do [ -n "$line" ] && stress_args+=("$line"); done <<<"$stress_assigned"

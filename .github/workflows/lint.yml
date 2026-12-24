@@ -31,7 +31,6 @@ on:
       - '.gitmodules'
       - '.github/actions/prepare/**'
       - '.github/actions/prepare-stub/**'
-      - '.github/actions/lint-scope/**'
       - '.github/actions/setup-go-cached/**'
       - '.github/actions/save-go-cache/**'
       - 'docs/registry/**'
@@ -78,7 +77,6 @@ on:
       - '.gitmodules'
       - '.github/actions/prepare/**'
       - '.github/actions/prepare-stub/**'
-      - '.github/actions/lint-scope/**'
       - '.github/actions/setup-go-cached/**'
       - '.github/actions/save-go-cache/**'
       - 'docs/registry/**'
@@ -99,7 +97,7 @@ concurrency:
 jobs:
   # Four jobs: golangci-lint, the other Go and repo gates, the web gates, and `gates`, which keeps the check name.
   # Steps after codegen use `!cancelled()` so one failing linter does not hide the others.
-  # The only job that saves the Go caches (main only): golangci-lint compiles everything the other two need.
+  # The only job that saves the Go caches (main only).
   golangci:
     name: gates (golangci-lint)
     runs-on: ubuntu-latest
@@ -122,9 +120,28 @@ jobs:
           # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
           filter: blob:none
 
+      # Inline, not a local action: actions are read from the checked-out PR head, which an older branch lacks.
+      # A Go-only diff skips the web-app-only gates and a web-app-only diff skips the Go lint gates.
       - name: Scope (which gate families does this diff touch?)
         id: scope
-        uses: ./.github/actions/lint-scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          go=true; web=true
+          if [ -n "$BASE_SHA" ] && files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA") && [ -n "$files" ]; then
+            go=false; web=false
+            while IFS= read -r f; do
+              case "$f" in
+                web-app/*.go) go=true; web=true ;;
+                web-app/*) web=true ;;
+                *.go|go.mod|go.sum) go=true ;;
+                *) go=true; web=true ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "gate families: go=$go web=$web"
 
       - name: Runner utilization sampler
         uses: ./.github/actions/runner-utilization
@@ -223,6 +240,13 @@ jobs:
           skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
           only-new-issues: false
 
+      # The other gate jobs restore this entry, so the writer also compiles what they compile (main, once a day).
+      - name: Warm the build cache for the other gate jobs
+        if: ${{ steps.go.outputs.save == 'true' }}
+        timeout-minutes: 15
+        continue-on-error: true  # those gates report their own failures
+        run: make lint-custom vet-tags test-ssqstock
+
       - name: Save Go cache
         if: ${{ !cancelled() && (steps.go.outputs.save == 'true' || steps.go.outputs.mod-save == 'true') }}
         timeout-minutes: 8
@@ -265,9 +289,28 @@ jobs:
           # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
           filter: blob:none
 
+      # Inline, not a local action: actions are read from the checked-out PR head, which an older branch lacks.
+      # A Go-only diff skips the web-app-only gates and a web-app-only diff skips the Go lint gates.
       - name: Scope (which gate families does this diff touch?)
         id: scope
-        uses: ./.github/actions/lint-scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          go=true; web=true
+          if [ -n "$BASE_SHA" ] && files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA") && [ -n "$files" ]; then
+            go=false; web=false
+            while IFS= read -r f; do
+              case "$f" in
+                web-app/*.go) go=true; web=true ;;
+                web-app/*) web=true ;;
+                *.go|go.mod|go.sum) go=true ;;
+                *) go=true; web=true ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "gate families: go=$go web=$web"
 
       - name: Runner utilization sampler
         uses: ./.github/actions/runner-utilization
@@ -490,9 +533,28 @@ jobs:
           # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
           filter: blob:none
 
+      # Inline, not a local action: actions are read from the checked-out PR head, which an older branch lacks.
+      # A Go-only diff skips the web-app-only gates and a web-app-only diff skips the Go lint gates.
       - name: Scope (which gate families does this diff touch?)
         id: scope
-        uses: ./.github/actions/lint-scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          go=true; web=true
+          if [ -n "$BASE_SHA" ] && files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA") && [ -n "$files" ]; then
+            go=false; web=false
+            while IFS= read -r f; do
+              case "$f" in
+                web-app/*.go) go=true; web=true ;;
+                web-app/*) web=true ;;
+                *.go|go.mod|go.sum) go=true ;;
+                *) go=true; web=true ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "gate families: go=$go web=$web"
 
       - name: Runner utilization sampler
         uses: ./.github/actions/runner-utilization
@@ -502,7 +564,8 @@ jobs:
         uses: ./.github/actions/setup-go-cached
         with:
           go-version-file: 'go.mod'
-          scope: web
+          scope: lint  # restore only
+          golangci-cache: 'true'  # part of the path list the entry was saved with
 
       # Generated code is gitignored (see #445): generated inline here (was a separate
       # lint-prepare job + artifact hand-off, i.e. two more checks per run).

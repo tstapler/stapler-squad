@@ -55,6 +55,9 @@ test('bazelE2e_E2eJob_should_BeBlockingUnlessBazelAdvisoryIsTrue', () => {
   const job = loadWorkflow('bazel-e2e.yml').jobs.e2e;
   assert.equal(job.name, 'e2e');
   assert.equal(job['continue-on-error'], "${{ vars.BAZEL_ADVISORY == 'true' }}");
+  const shards = loadWorkflow('bazel-e2e.yml').jobs['e2e-shard'];
+  assert.equal(shards['continue-on-error'], job['continue-on-error']);
+  assert.ok(job.needs.includes('e2e-shard'), 'the e2e status must depend on the shards');
 });
 
 test('e2eFull_ShouldRunOnPushAndCalls_But_NotOnPullRequests', () => {
