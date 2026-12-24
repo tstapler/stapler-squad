@@ -72,7 +72,9 @@ describe("CockpitShell", () => {
       expect(registry.getPalette().map((p) => p.id)).toEqual(expect.arrayContaining(["nav:toggle-drawer", "shortcuts:open"]));
       act(() => setSingleCharEnabled(true));
       fireEvent.keyDown(document.body, { key: "[" });
+      fireEvent.keyDown(document.body, { key: "?" });
       expect(mockToggleDrawer).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("overlay")).toBeInTheDocument();
     });
   });
 });

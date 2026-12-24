@@ -36,6 +36,7 @@ interface LogViewerProps {
 export interface LogViewerHandle {
   /** Re-fetches from the server — for a page-level "Refresh" action. */
   refresh: () => void;
+  openShortcutHelp: () => void;
 }
 
 /**
@@ -74,7 +75,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
     refresh,
   } = useLogViewer(source, sessionId, { timeRange, limit });
 
-  useImperativeHandle(ref, () => ({ refresh }), [refresh]);
+  useImperativeHandle(ref, () => ({ refresh, openShortcutHelp: () => setShowShortcutHelp(true) }), [refresh]);
 
   useEffect(() => {
     onStateChange?.({ logs, rawEntries, totalCount: serverTotalCount, lastRefresh, error });

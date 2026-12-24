@@ -71,6 +71,16 @@ describe("LogViewer", () => {
     expect(view.queryByTestId("help-open")).not.toBeNull();
   });
 
+  it("opens the shortcut help through the ref while single-character shortcuts are off", () => {
+    mockGetLogs.mockResolvedValue({ entries: [], totalCount: 0 });
+    const ref = createRef<LogViewerHandle>();
+    const view = render(<LogViewer source="app" ref={ref} />);
+    act(() => setSingleCharEnabled(false));
+    act(() => ref.current?.openShortcutHelp());
+    expect(view.queryByTestId("help-open")).not.toBeNull();
+    act(() => setSingleCharEnabled(true));
+  });
+
   it("reports logs, rawEntries, and error via onStateChange after a successful fetch", async () => {
     mockGetLogs.mockResolvedValueOnce({ entries: [protoEntry("hello")], totalCount: 1 });
     const onStateChange = jest.fn();

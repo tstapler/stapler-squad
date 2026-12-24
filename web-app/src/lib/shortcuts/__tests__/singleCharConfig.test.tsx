@@ -24,4 +24,26 @@ describe("singleCharConfig", () => {
     });
     expect(result.current).toBe(true);
   });
+
+  describe("when storage fails", () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+      setSingleCharEnabled(true); // a successful write clears the in-memory fallback
+    });
+
+    it("keeps the choice for this page if setItem throws", () => {
+      jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("quota");
+      });
+      setSingleCharEnabled(false);
+      expect(getSingleCharEnabled()).toBe(false);
+    });
+
+    it("stays on if getItem throws", () => {
+      jest.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+        throw new Error("denied");
+      });
+      expect(getSingleCharEnabled()).toBe(true);
+    });
+  });
 });

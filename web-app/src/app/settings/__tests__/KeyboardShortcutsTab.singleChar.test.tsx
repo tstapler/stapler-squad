@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import axe from "axe-core";
+import { registry } from "@/lib/shortcuts/shortcutRegistry";
 import { getSingleCharEnabled, setSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { KeyboardShortcutsTab } from "../KeyboardShortcutsTab";
 
@@ -25,5 +26,20 @@ describe("KeyboardShortcutsTab single-character shortcuts switch", () => {
     expect(toggle()).not.toBeChecked();
     const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(results.violations).toEqual([]);
+  });
+
+  it("drops the Kbd when a shortcut is re-registered without a key", () => {
+    const shortcut = { label: "Keyless probe", context: "global" as const, action: () => {} };
+    let cleanup = registry.register("test:keyless", { ...shortcut, key: "?" });
+    render(<KeyboardShortcutsTab />);
+    const row = () => screen.getByText("Keyless probe").parentElement!;
+    expect(row().querySelector("kbd")).toHaveTextContent("?");
+
+    act(() => {
+      cleanup();
+      cleanup = registry.register("test:keyless", { ...shortcut, key: undefined });
+    });
+    expect(row().querySelector("kbd")).toBeNull();
+    act(() => cleanup());
   });
 });
