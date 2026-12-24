@@ -6,7 +6,7 @@ description: >
 inputs:
   rev:
     description: bazel-cache-proxy commit to build (cargo install --git ... --rev)
-    default: 5f718d3c1617a2135cacf40aaf53b0a197697f66
+    default: dc09307a89a2b9c458369febd37c629dd0be67a7
   prefix:
     description: Cache key prefix; include the workflow/job so unrelated caches stay apart
     required: true
@@ -41,7 +41,9 @@ runs:
         upload=true
         if [[ $UPLOAD_INPUT == false || ( $UPLOAD_INPUT == auto && $EVENT == pull_request ) ]]; then upload=false; fi
         dir="$RUNNER_TEMP/bazel-cache-proxy"; mkdir -p "$dir"
-        # eviction_policy "lru": the proxy defaults to "value", held back until one main run shows no regression.
+        # eviction_policy "value" keeps the outputs that are costliest to rebuild per byte; "lru" is the rollback.
+        # 64 packs: 48 x 256 MiB equalled the 12 GiB LRU, so nearly every publish rewrote the whole cache and dropped the oldest packs.
+        # Level 3: on 1.16 GB of real Go outputs it compressed 3.4x faster than the default 9 for 10% larger packs.
         # 12 GiB LRU: a cold main build stores ~11.6 GB (main runs 51283669318..51331275444); at 8 GiB the LRU evicted CAS blobs but kept their action results, so after a restore every lookup missed. 256 MiB packs so the 226 MB woven binary persists; the 1 GB otel_modcache.tar still cannot.
         # 330 s shutdown / 300 s upload deadline: the 120 s default left 90 s, which the flush spent before one CAS pack landed, so jest and weave results never published (main runs 51171030944, 51178797336).
         cat >"$dir/config.toml" <<TOML
@@ -54,9 +56,10 @@ runs:
         upload = $upload
         max_local_bytes = "12 GiB"
         max_pack_bytes = "256 MiB"
-        max_packs = 48
+        max_packs = 64
+        compression_level = 3
         flush_deadline_secs = 300
-        eviction_policy = "lru"
+        eviction_policy = "value"
         TOML
         "$HOME/.cache/bazel-cache-proxy-bin/bin/bazel-cache-proxy" serve --config "$dir/config.toml" >"$dir/proxy.log" 2>&1 &
         echo "$!" >"$dir/pid"
