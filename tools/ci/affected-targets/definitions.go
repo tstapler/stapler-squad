@@ -72,7 +72,7 @@ func ruleDigests(out string) (map[string]string, map[string]string) {
 
 // changedRules returns the head rules that are new or differ from base, and an error when one of them is a
 // build-configuring kind that rdeps cannot see. A rule removed at head selects nothing itself: whoever depended
-// on it must have been edited too, and the graph-wide analysis in pr-guards catches a dangling label.
+// on it must have been edited too, and the bazel job's graph-wide analysis catches a dangling label.
 func changedRules(base, head string) ([]string, error) {
 	bd, bk := ruleDigests(base)
 	hd, hk := ruleDigests(head)

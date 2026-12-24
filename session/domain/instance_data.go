@@ -189,6 +189,10 @@ type InstanceData struct {
 	// History file linkage for cold restore
 	HistoryFilePath string `json:"history_file_path,omitempty"`
 
+	// The last "Clear conversation state": what was dropped, and when.
+	ConversationClearedUUID string    `json:"conversation_cleared_uuid,omitempty"`
+	ConversationClearedAt   time.Time `json:"conversation_cleared_at,omitempty"`
+
 	// EverHadConversationHistory and LastReviveOutcome persist the
 	// session-revive-uuid-loss AC3 signal across full process restarts, not
 	// just tmux restarts — see Instance.EverHadConversationHistory.

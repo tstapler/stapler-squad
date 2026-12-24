@@ -31,6 +31,8 @@ on:
       - '.gitmodules'
       - '.github/actions/prepare/**'
       - '.github/actions/prepare-stub/**'
+      - '.github/actions/setup-go-cached/**'
+      - '.github/actions/save-go-cache/**'
       - 'docs/registry/**'
       - 'tools/ci-gates/**'
       - 'tools/scanner/**'
@@ -75,6 +77,8 @@ on:
       - '.gitmodules'
       - '.github/actions/prepare/**'
       - '.github/actions/prepare-stub/**'
+      - '.github/actions/setup-go-cached/**'
+      - '.github/actions/save-go-cache/**'
       - 'docs/registry/**'
       - 'tools/ci-gates/**'
       - 'tools/scanner/**'
@@ -91,20 +95,13 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Four jobs: golangci-lint, the other Go and repo gates, the web gates, and `gates`, which keeps the check name.
   # Steps after codegen use `!cancelled()` so one failing linter does not hide the others.
-  # One job (was five: lint-prepare, proto-breaking, shell-lint, go-lint, web-lint): every one of them
-  # re-checked-out, re-set-up Go/Bun and shared generated code through an artifact. Serial steps add
-  # ~4 min versus the old parallel shape, still well under the e2e shards that dominate PR wall time.
-  lint:
-    name: gates
+  # The only job that saves the Go caches (main only).
+  golangci:
+    name: gates (golangci-lint)
     runs-on: ubuntu-latest
-    # 75m: the plan's fallback. Measured serial total is about 30 min (lint 1440 s + web checks 170 s + registry/ci-gates), but
-    # the per-step caps can sum past 60, so the job cap covers a stalled run.
-    timeout-minutes: 75
-    # actions: read lets the bundle growth gate download main's stats artifact.
-    permissions:
-      contents: read
-      actions: read
+    timeout-minutes: 45
     steps:
       # fetch-depth: 0 (full history, all branches) is required so `origin/main` is
       # resolvable locally for the complexity gate's --new-from-rev=origin/main below —
@@ -122,8 +119,9 @@ jobs:
           # Blobless: full commit/tree history (merge-base and origin/main resolve)
           # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
           filter: blob:none
-      # A PR that only touches Go sources skips the web-app-only gates below, and a PR that only touches web-app/ skips the Go
-      # lint gates. Anything else, a push, a dispatch or a git error runs everything (the gates read `!= 'false'`).
+
+      # Inline, not a local action: actions are read from the checked-out PR head, which an older branch lacks.
+      # A Go-only diff skips the web-app-only gates and a web-app-only diff skips the Go lint gates.
       - name: Scope (which gate families does this diff touch?)
         id: scope
         env:
@@ -155,6 +153,174 @@ jobs:
           go-version-file: 'go.mod'
           scope: lint
           save: 'true'
+          golangci-cache: 'true'
+
+      # Generated code is gitignored (see #445): generated inline here (was a separate
+      # lint-prepare job + artifact hand-off, i.e. two more checks per run).
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # web-lint's Jest tests jest.mock() modules under web-app/src/gen/ — module resolution
+      # needs the file to exist even for a mocked import. That needs
+      # web-app/node_modules/.bin/protoc-gen-es, so web-app deps install before buf generate.
+      - name: Install web-app dependencies
+        working-directory: web-app
+        run: bun install --frozen-lockfile
+
+      - uses: ./.github/actions/prepare-stub
+        with:
+          buf-template: buf.gen.yaml
+
+      # Soft-timeout wrapper (16m, below this job's hard timeout-minutes ceiling):
+      # golangci-lint-action is a `uses:` step, so it can't be wrapped with the shell
+      # `timeout` utility directly — instead this uses GHA's native step-level
+      # timeout-minutes (which only kills this one step's process, not the whole job;
+      # subsequent steps still run) paired with an always()-guarded follow-up step that
+      # emits the marker when — and only when — this step's own outcome is 'cancelled'
+      # (a genuine lint failure reports outcome 'failure' instead, so it's never
+      # mistaken for a budget breach). This is this job's longest-running step (a full
+      # whole-codebase lint pass, unscoped, vs. the new-code-only gate below).
+      # --timeout=14m: with no restored cache this pass takes 359-626s (18 runs, 2026-11-28), so 10m
+      # failed clean runs. Keep it below timeout-minutes so golangci-lint reports the timeout itself.
+      - name: golangci-lint
+        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
+        id: golangci-lint
+        timeout-minutes: 16
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.11.4
+          args: --timeout=14m --max-issues-per-linter=0 --max-same-issues=0
+          skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
+          only-new-issues: false
+
+      # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
+      - name: Report CI budget exceeded (golangci-lint)
+        if: always() && steps.golangci-lint.outcome == 'cancelled'
+        run: |
+          echo "::error::CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget"
+          echo "CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      # gocyclo/gocognit/funlen/revive(file-length-limit) flag files/functions getting too
+      # big or too complex — the shape that let session/backlog_lifecycle.go grow to 4930
+      # lines before anyone noticed (see the code-hotspot-analysis skill + the split PR that
+      # added this step). dupl flags copy-pasted blocks — the "Duplicated/Divergent Logic"
+      # failure mode (see quality:reflect-and-fix's Level 0 gate, added 2026-08-24 after a
+      # resize fix landed at one call site and silently missed two others). Thresholds live
+      # in .golangci.yml's settings block. Run as a separate step (not folded into the block
+      # above) because it needs new-issues-only filtering — the repo has pre-existing
+      # violations of all 5 of these in files this step doesn't touch, and failing on those
+      # would block unrelated PRs. `make lint`/`make ci` are deliberately unaffected (none of
+      # these 5 linters are in .golangci.yml's enable: list).
+      #
+      # Uses golangci-lint's native --new-from-rev (git-based) instead of the action's own
+      # only-new-issues: true. only-new-issues fetches the PR diff from the GitHub REST API
+      # (pulls.get with the diff media type), which hard-caps at 20000 changed lines — past
+      # that it 406s and the action silently falls back to reporting EVERY issue in the
+      # whole repo instead of just new ones (see golangci/golangci-lint-action#996). PR #381
+      # hit this: a large merge-driven diff (~161k lines, almost entirely from generated
+      # session/ent/*.go files this branch has untracked but main still has committed)
+      # blew past the cap and flooded the check with ~90 unrelated pre-existing violations.
+      # --new-from-rev computes the diff via local git instead (no API, no line cap) —
+      # requires fetch-depth: 0 above so origin/main is resolvable.
+      # 10m, not 5m: a wide diff (e.g. one touching session/tmux) took ~310s and
+      # tripped the 5m limit right after reporting "0 issues" -- a runner-speed
+      # timeout, not a finding.
+      - name: golangci-lint (complexity/size/duplication gate — new code only)
+        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.11.4
+          args: --timeout=10m --max-issues-per-linter=0 --max-same-issues=0 --enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main
+          skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
+          only-new-issues: false
+
+      # The other gate jobs restore this entry, so the writer also compiles what they compile (main, once a day).
+      - name: Warm the build cache for the other gate jobs
+        if: ${{ steps.go.outputs.save == 'true' }}
+        timeout-minutes: 15
+        continue-on-error: true  # those gates report their own failures
+        run: make lint-custom vet-tags test-ssqstock
+
+      - name: Save Go cache
+        if: ${{ !cancelled() && (steps.go.outputs.save == 'true' || steps.go.outputs.mod-save == 'true') }}
+        timeout-minutes: 8
+        continue-on-error: true  # a cache problem is not a lint failure
+        uses: ./.github/actions/save-go-cache
+        with:
+          # A failed run leaves a partial build cache, and an exact-key hit would keep it all day.
+          save: ${{ steps.go.outputs.save == 'true' && job.status == 'success' }}
+          path: ${{ steps.go.outputs.cache-path }}
+          key: ${{ steps.go.outputs.cache-key }}
+          mod-save: ${{ steps.go.outputs.mod-save }}
+          mod-path: ${{ steps.go.outputs.mod-path }}
+          mod-key: ${{ steps.go.outputs.mod-key }}
+
+      - name: Runner utilization report
+        if: always()
+        uses: ./.github/actions/runner-utilization/report
+        with:
+          label: lint-golangci
+
+  lint:
+    name: gates (go and repo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # fetch-depth: 0 (full history, all branches) is required so `origin/main` is
+      # resolvable locally for the complexity gate's --new-from-rev=origin/main below —
+      # see that step's comment for why.
+      #
+      # ref: pins the checkout to the PR's actual head commit, not GitHub's synthetic
+      # refs/pull/N/merge (actions/checkout's default for pull_request events, which tracks
+      # main's current tip independently of base.sha) — see web-lint's identical comment
+      # for the full failure mode this avoids (PR #1144's gofmt diff below has the same bug
+      # shape as web-lint's file-scoped ESLint diff).
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          # Blobless: full commit/tree history (merge-base and origin/main resolve)
+          # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
+          filter: blob:none
+
+      # Inline, not a local action: actions are read from the checked-out PR head, which an older branch lacks.
+      # A Go-only diff skips the web-app-only gates and a web-app-only diff skips the Go lint gates.
+      - name: Scope (which gate families does this diff touch?)
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          go=true; web=true
+          if [ -n "$BASE_SHA" ] && files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA") && [ -n "$files" ]; then
+            go=false; web=false
+            while IFS= read -r f; do
+              case "$f" in
+                web-app/*.go) go=true; web=true ;;
+                web-app/*) web=true ;;
+                *.go|go.mod|go.sum) go=true ;;
+                *) go=true; web=true ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "gate families: go=$go web=$web"
+
+      - name: Runner utilization sampler
+        uses: ./.github/actions/runner-utilization
+
+      - name: Set up Go
+        id: go
+        uses: ./.github/actions/setup-go-cached
+        with:
+          go-version-file: 'go.mod'
+          scope: lint
           golangci-cache: 'true'
 
       # Generated code is gitignored (see #445): generated inline here (was a separate
@@ -236,70 +402,6 @@ jobs:
           go test -count=1 -v -run '^TestServicesCap_' ./tools/bzl/scoping | tee "$RUNNER_TEMP/services-cap-pin.txt"
           grep -q '^--- PASS: TestServicesCap_ShouldPinCIWiring ' "$RUNNER_TEMP/services-cap-pin.txt"
 
-      # Soft-timeout wrapper (16m, below this job's hard timeout-minutes ceiling):
-      # golangci-lint-action is a `uses:` step, so it can't be wrapped with the shell
-      # `timeout` utility directly — instead this uses GHA's native step-level
-      # timeout-minutes (which only kills this one step's process, not the whole job;
-      # subsequent steps still run) paired with an always()-guarded follow-up step that
-      # emits the marker when — and only when — this step's own outcome is 'cancelled'
-      # (a genuine lint failure reports outcome 'failure' instead, so it's never
-      # mistaken for a budget breach). This is this job's longest-running step (a full
-      # whole-codebase lint pass, unscoped, vs. the new-code-only gate below).
-      # --timeout=14m: with no restored cache this pass takes 359-626s (18 runs, 2026-11-28), so 10m
-      # failed clean runs. Keep it below timeout-minutes so golangci-lint reports the timeout itself.
-      - name: golangci-lint
-        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
-        id: golangci-lint
-        timeout-minutes: 16
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.11.4
-          args: --timeout=14m --max-issues-per-linter=0 --max-same-issues=0
-          skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
-          only-new-issues: false
-
-      # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
-      - name: Report CI budget exceeded (golangci-lint)
-        if: always() && steps.golangci-lint.outcome == 'cancelled'
-        run: |
-          echo "::error::CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget"
-          echo "CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget" >> "$GITHUB_STEP_SUMMARY"
-          exit 1
-
-      # gocyclo/gocognit/funlen/revive(file-length-limit) flag files/functions getting too
-      # big or too complex — the shape that let session/backlog_lifecycle.go grow to 4930
-      # lines before anyone noticed (see the code-hotspot-analysis skill + the split PR that
-      # added this step). dupl flags copy-pasted blocks — the "Duplicated/Divergent Logic"
-      # failure mode (see quality:reflect-and-fix's Level 0 gate, added 2026-08-24 after a
-      # resize fix landed at one call site and silently missed two others). Thresholds live
-      # in .golangci.yml's settings block. Run as a separate step (not folded into the block
-      # above) because it needs new-issues-only filtering — the repo has pre-existing
-      # violations of all 5 of these in files this step doesn't touch, and failing on those
-      # would block unrelated PRs. `make lint`/`make ci` are deliberately unaffected (none of
-      # these 5 linters are in .golangci.yml's enable: list).
-      #
-      # Uses golangci-lint's native --new-from-rev (git-based) instead of the action's own
-      # only-new-issues: true. only-new-issues fetches the PR diff from the GitHub REST API
-      # (pulls.get with the diff media type), which hard-caps at 20000 changed lines — past
-      # that it 406s and the action silently falls back to reporting EVERY issue in the
-      # whole repo instead of just new ones (see golangci/golangci-lint-action#996). PR #381
-      # hit this: a large merge-driven diff (~161k lines, almost entirely from generated
-      # session/ent/*.go files this branch has untracked but main still has committed)
-      # blew past the cap and flooded the check with ~90 unrelated pre-existing violations.
-      # --new-from-rev computes the diff via local git instead (no API, no line cap) —
-      # requires fetch-depth: 0 above so origin/main is resolvable.
-      # 10m, not 5m: a wide diff (e.g. one touching session/tmux) took ~310s and
-      # tripped the 5m limit right after reporting "0 issues" -- a runner-speed
-      # timeout, not a finding.
-      - name: golangci-lint (complexity/size/duplication gate — new code only)
-        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.11.4
-          args: --timeout=10m --max-issues-per-linter=0 --max-same-issues=0 --enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main
-          skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
-          only-new-issues: false
-
       # Project-specific go/analysis passes in tools/lint (norawexec, notimesleeptest, ...).
       # Not covered by golangci-lint; also runs under `make lint` and `make ci`.
       - name: Custom lint (tools/lint analyzers)
@@ -342,6 +444,149 @@ jobs:
             exit 1
           fi
           echo "All changed Go files are properly formatted"
+
+      - name: Run CI comment-gate unit tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: cd tools/ci-gates && bun install --silent && bun run test
+
+      # `git diff --exit-code` on the regenerated files is an exact-match drift check.
+      - name: Check new RPCs have tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          make registry-generate
+          git diff --exit-code docs/registry/features/ || {
+            echo "Registry out of date — run: make registry-generate"
+            exit 1
+          }
+          # --diff-filter=A: only files *added* relative to origin/main are a new RPC; a handler
+          # moved to another file only bumps an existing untested feature file and must not block.
+          NEW_FILES=$(git diff --name-only --diff-filter=A origin/main -- 'docs/registry/features/backend/**' 2>/dev/null || true)
+          for f in $NEW_FILES; do
+            if [ -f "$f" ] && jq -e '.tested == false' "$f" > /dev/null 2>&1; then
+              echo "ERROR: New RPC $f has no test (tested: false). Add a test and set tested: true."
+              exit 1
+            fi
+          done
+          # Also validate the typed catalog
+          cd web-app && bun install --frozen-lockfile --silent && bun run validate-catalog
+
+      # Docs coverage (ADR-005): report-only while docsCoverageEnforce is false in .github/promo-flags.json.
+      # Push-only: base is github.event.before; other events report only. PRs run this in
+      # backlog-scaffolding-guard.yml's always-run pr-guards job instead.
+      - name: Docs coverage (report-only)
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            push) BASE="$EVENT_BEFORE" ;;
+            *) BASE=none ;;
+          esac
+          # docsCoverageEnforce comes from the base blob, never the PR tree; absent means false.
+          ENFORCE=$(go run ./tools/docscoverage/cmd/docscoverage enforce -base "$BASE")
+          go run ./tools/docscoverage/cmd/docscoverage -base "$BASE" -trend-out docs-coverage-trend.json || {
+            rc=$?
+            if [ "$ENFORCE" = "true" ]; then exit "$rc"; fi
+            echo "::warning::docscoverage exited $rc; report-only because docsCoverageEnforce is false"
+          }
+
+      # One trend row per main push; deploy-website.yml's weekly notify job reads the last 8 (Task 4.1.4b).
+      - name: Upload docs-coverage trend
+        if: ${{ github.event_name == 'push' && hashFiles('docs-coverage-trend.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-coverage-trend
+          path: docs-coverage-trend.json
+          retention-days: 90
+
+      - name: Runner utilization report
+        if: always()
+        uses: ./.github/actions/runner-utilization/report
+        with:
+          label: lint
+
+  # actions: read lets the bundle growth gate download main's stats artifact.
+  web:
+    name: gates (web)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # fetch-depth: 0 (full history, all branches) is required so `origin/main` is
+      # resolvable locally for the complexity gate's --new-from-rev=origin/main below —
+      # see that step's comment for why.
+      #
+      # ref: pins the checkout to the PR's actual head commit, not GitHub's synthetic
+      # refs/pull/N/merge (actions/checkout's default for pull_request events, which tracks
+      # main's current tip independently of base.sha) — see web-lint's identical comment
+      # for the full failure mode this avoids (PR #1144's gofmt diff below has the same bug
+      # shape as web-lint's file-scoped ESLint diff).
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          # Blobless: full commit/tree history (merge-base and origin/main resolve)
+          # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
+          filter: blob:none
+
+      # Inline, not a local action: actions are read from the checked-out PR head, which an older branch lacks.
+      # A Go-only diff skips the web-app-only gates and a web-app-only diff skips the Go lint gates.
+      - name: Scope (which gate families does this diff touch?)
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          go=true; web=true
+          if [ -n "$BASE_SHA" ] && files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA") && [ -n "$files" ]; then
+            go=false; web=false
+            while IFS= read -r f; do
+              case "$f" in
+                web-app/*.go) go=true; web=true ;;
+                web-app/*) web=true ;;
+                *.go|go.mod|go.sum) go=true ;;
+                *) go=true; web=true ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "gate families: go=$go web=$web"
+
+      - name: Runner utilization sampler
+        uses: ./.github/actions/runner-utilization
+
+      - name: Set up Go
+        id: go
+        uses: ./.github/actions/setup-go-cached
+        with:
+          go-version-file: 'go.mod'
+          scope: lint  # restore only
+          golangci-cache: 'true'  # part of the path list the entry was saved with
+
+      # Generated code is gitignored (see #445): generated inline here (was a separate
+      # lint-prepare job + artifact hand-off, i.e. two more checks per run).
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # web-lint's Jest tests jest.mock() modules under web-app/src/gen/ — module resolution
+      # needs the file to exist even for a mocked import. That needs
+      # web-app/node_modules/.bin/protoc-gen-es, so web-app deps install before buf generate.
+      - name: Install web-app dependencies
+        working-directory: web-app
+        run: bun install --frozen-lockfile
+
+      - uses: ./.github/actions/prepare-stub
+        with:
+          buf-template: buf.gen.yaml
 
       # ── web lint (was the separate web-lint job; same checkout/codegen/bun install as above) ──
       # Only the suites //web-app:jest ignores (they read paths outside Bazel packages); the rest run in
@@ -540,73 +785,22 @@ jobs:
         working-directory: web-app
         run: bun run check:dependency-screen
 
-      - name: Run CI comment-gate unit tests
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: cd tools/ci-gates && bun install --silent && bun run test
-
-      # `git diff --exit-code` on the regenerated files is an exact-match drift check.
-      - name: Check new RPCs have tests
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: |
-          make registry-generate
-          git diff --exit-code docs/registry/features/ || {
-            echo "Registry out of date — run: make registry-generate"
-            exit 1
-          }
-          # --diff-filter=A: only files *added* relative to origin/main are a new RPC; a handler
-          # moved to another file only bumps an existing untested feature file and must not block.
-          NEW_FILES=$(git diff --name-only --diff-filter=A origin/main -- 'docs/registry/features/backend/**' 2>/dev/null || true)
-          for f in $NEW_FILES; do
-            if [ -f "$f" ] && jq -e '.tested == false' "$f" > /dev/null 2>&1; then
-              echo "ERROR: New RPC $f has no test (tested: false). Add a test and set tested: true."
-              exit 1
-            fi
-          done
-          # Also validate the typed catalog
-          cd web-app && bun install --frozen-lockfile --silent && bun run validate-catalog
-
-      # Docs coverage (ADR-005): report-only while docsCoverageEnforce is false in .github/promo-flags.json.
-      # Push-only: base is github.event.before; other events report only. PRs run this in
-      # backlog-scaffolding-guard.yml's always-run pr-guards job instead.
-      - name: Docs coverage (report-only)
-        if: ${{ github.event_name != 'pull_request' }}
-        env:
-          EVENT_BEFORE: ${{ github.event.before }}
-        run: |
-          case "$GITHUB_EVENT_NAME" in
-            push) BASE="$EVENT_BEFORE" ;;
-            *) BASE=none ;;
-          esac
-          # docsCoverageEnforce comes from the base blob, never the PR tree; absent means false.
-          ENFORCE=$(go run ./tools/docscoverage/cmd/docscoverage enforce -base "$BASE")
-          go run ./tools/docscoverage/cmd/docscoverage -base "$BASE" -trend-out docs-coverage-trend.json || {
-            rc=$?
-            if [ "$ENFORCE" = "true" ]; then exit "$rc"; fi
-            echo "::warning::docscoverage exited $rc; report-only because docsCoverageEnforce is false"
-          }
-
-      # One trend row per main push; deploy-website.yml's weekly notify job reads the last 8 (Task 4.1.4b).
-      - name: Upload docs-coverage trend
-        if: ${{ github.event_name == 'push' && hashFiles('docs-coverage-trend.json') != '' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: docs-coverage-trend
-          path: docs-coverage-trend.json
-          retention-days: 90
-
-      - name: Save Go cache
-        if: ${{ steps.go.outputs.save == 'true' }}
-        timeout-minutes: 5
-        continue-on-error: true  # a cache problem is not a lint failure
-        uses: ./.github/actions/save-go-cache
-        with:
-          path: ${{ steps.go.outputs.cache-path }}
-          key: ${{ steps.go.outputs.cache-key }}
-
       - name: Runner utilization report
         if: always()
         uses: ./.github/actions/runner-utilization/report
         with:
-          label: lint
+          label: web-lint
+
+  gates:
+    name: gates
+    needs: [golangci, lint, web]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All gate jobs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "gate jobs: $RESULTS"
+          [ "$RESULTS" = "success success success" ]

@@ -83,8 +83,8 @@ func (i *Instances) UpdateSkipping(ctx context.Context, data domain.InstanceData
 		}
 	}
 
-	if data.ClaudeSession.ConversationUUID != "" && !skip.Claude {
-		if err := i.upsertClaudeSessionRow(ctx, tx, sess, data); err != nil {
+	if !skip.Claude {
+		if err := i.syncClaudeSessionRow(ctx, tx, sess, data); err != nil {
 			return err
 		}
 	}
@@ -267,6 +267,9 @@ func setSessionLifecycleFields(sessionUpdate *ent.SessionUpdateOne, data domain.
 	} else {
 		sessionUpdate.ClearWorkflowID()
 	}
+	if !data.ConversationClearedAt.IsZero() {
+		sessionUpdate.SetConversationClearedUUID(data.ConversationClearedUUID).SetConversationClearedAt(data.ConversationClearedAt)
+	}
 	if data.ArchivedAt != nil {
 		sessionUpdate.SetArchivedAt(*data.ArchivedAt)
 	} else {
@@ -379,6 +382,25 @@ func (i *Instances) replaceSessionTags(ctx context.Context, tx *ent.Tx, sess *en
 		if err := tx.Session.UpdateOne(sess).AddTagIDs(tagIDs...).Exec(ctx); err != nil {
 			return fmt.Errorf("failed to associate tags: %w", err)
 		}
+	}
+	return nil
+}
+
+// syncClaudeSessionRow stores the linked conversation. An empty UUID alone proves nothing
+// (partial loads have one too), so the row is removed only when it holds the cleared one.
+func (i *Instances) syncClaudeSessionRow(ctx context.Context, tx *ent.Tx, sess *ent.Session, data domain.InstanceData) error {
+	if data.ClaudeSession.ConversationUUID != "" {
+		return i.upsertClaudeSessionRow(ctx, tx, sess, data)
+	}
+	if data.ConversationClearedUUID == "" {
+		return nil
+	}
+	cleared := claudesession.And(claudesession.HasSessionWith(session.ID(sess.ID)), claudesession.ClaudeSessionID(data.ConversationClearedUUID))
+	if _, err := tx.ClaudeMetadata.Delete().Where(claudemetadata.HasClaudeSessionWith(cleared)).Exec(ctx); err != nil {
+		return fmt.Errorf("failed to delete cleared claude metadata: %w", err)
+	}
+	if _, err := tx.ClaudeSession.Delete().Where(cleared).Exec(ctx); err != nil {
+		return fmt.Errorf("failed to delete cleared claude session: %w", err)
 	}
 	return nil
 }

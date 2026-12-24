@@ -10,8 +10,8 @@ import (
 )
 
 // Only absolute "//pkg:go_sources" literals in BUILD.bazel files are scanned. References from .bzl macros,
-// relative ":go_sources" and "@repo//" labels are not; the blocking full-graph analysis step in
-// pr-guards (`bazel build --nobuild //...`) is the backstop for those.
+// relative ":go_sources" and "@repo//" labels are not; the blocking `bazel build --nobuild //...` in the
+// `bazel` job (tools/bzl/check-platform-targets.sh, or pr-guards when that job skips) is the backstop for those.
 
 const consumerVisibilityHint = "(add the referrer to that filegroup's visibility)"
 

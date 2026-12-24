@@ -90,6 +90,10 @@ func sessionToInstanceData(sess *ent.Session) *domain.InstanceData {
 	data.RemoteName = sess.RemoteName
 	data.WorkflowID = sess.WorkflowID
 	data.ArchivedAt = sess.ArchivedAt
+	data.ConversationClearedUUID = sess.ConversationClearedUUID
+	if sess.ConversationClearedAt != nil {
+		data.ConversationClearedAt = *sess.ConversationClearedAt
+	}
 	data.CreationEpoch = sess.CreationEpoch
 	if sess.CreationProgressUpdatedAt != nil {
 		data.CreationProgressUpdatedAt = *sess.CreationProgressUpdatedAt

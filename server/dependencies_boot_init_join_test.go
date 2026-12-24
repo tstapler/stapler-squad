@@ -74,7 +74,7 @@ func TestShutdown_ShouldJoinStopBootInit_WhenServerBuiltWithDeps(t *testing.T) {
 		<-release
 		orig()
 	}
-	srv := NewServerWithDeps("localhost:0", deps)
+	srv := NewServerWithDeps("localhost:0", deps, nil)
 
 	shutdownDone := make(chan error, 1)
 	go func() { shutdownDone <- srv.Shutdown() }()

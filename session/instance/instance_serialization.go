@@ -259,6 +259,7 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 	// Always wire the squad session ID from Instance.UUID so the API response
 	// always carries both identifiers in the ClaudeSession sub-object.
 	data.ClaudeSession.SquadSessionID = snap.UUID
+	data.ConversationClearedUUID, data.ConversationClearedAt = record.ClearedConversation(&i.rec)
 	data.PiSession = i.piState.Data()
 
 	return data
@@ -612,6 +613,7 @@ func instanceFromDataWith(data domain.InstanceData, deferStart bool, resolve pro
 		claudeSessionCopy := data.ClaudeSession
 		*instance.claudeSessionRef() = &claudeSessionCopy
 	}
+	record.RestoreClearedConversation(&instance.rec, data.ConversationClearedUUID, data.ConversationClearedAt)
 	instance.piState.Restore(data.PiSession)
 
 	// Auto-detect worktree info for migration (existing sessions without this info)

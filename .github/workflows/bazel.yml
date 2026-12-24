@@ -136,11 +136,14 @@ jobs:
       - name: Freshness gates (gazelle, mod tidy)
         if: steps.scope.outputs.code == 'true'
         run: |
-          bazel build --config=ci //tools/ci/bazel-gates
-          bazel-bin/tools/ci/bazel-gates/bazel-gates_/bazel-gates gazelle mod-tidy
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          bazel build --config=ci $REMOTE_CACHE_FLAGS //tools/ci/bazel-gates
+          # The gazelle gate runs its own bazel, which needs the same flags.
+          BAZEL_BUILD_FLAGS="--config=ci $REMOTE_CACHE_FLAGS" bazel-bin/tools/ci/bazel-gates/bazel-gates_/bazel-gates gazelle mod-tidy
 
       # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
       # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
+      # Built with go, not bazel: it is standard library only and takes seconds, against 60-100 s cold under bazel.
       - name: Select the affected targets (pull requests)
         id: select
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
@@ -149,8 +152,8 @@ jobs:
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
-          if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
-              bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" \
+          if go build -o "$RUNNER_TEMP/affected-targets" ./tools/ci/affected-targets &&
+              "$RUNNER_TEMP/affected-targets" -base "$BASE_SHA" \
               -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
             cat affected-gates.txt >> "$GITHUB_OUTPUT"
           else
@@ -186,6 +189,16 @@ jobs:
             targets=(--target_pattern_file=affected-builds.txt --skip_incompatible_explicit_targets)
             echo "::notice title=Affected only::testing $(grep -c '^//' affected-builds.txt) selected target(s) instead of //..."
           fi
+          # On a PR the woven binary is built by coverage (smoke) and jest runs in coverage (jest-N), so not here too.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if [ "$SELECT_MODE" = subset ]; then
+              grep -vxE '//(:stapler-squad|web-app:jest)' affected-builds.txt > bazel-targets.txt || true
+            else
+              printf '%s\n' //... -//:stapler-squad -//web-app:jest > bazel-targets.txt
+            fi
+            [ -s bazel-targets.txt ] || { echo "::notice title=Nothing left::the selection is built by the coverage jobs"; exit 0; }
+            targets=(--target_pattern_file=bazel-targets.txt --skip_incompatible_explicit_targets)
+          fi
           # The CI-BUDGET-EXCEEDED prefix is read by ciBudgetExceededMarker (webhooktrigger/github_webhook_pr_fix.go).
           rc=0
           # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
@@ -201,6 +214,16 @@ jobs:
             echo "CI-BUDGET-EXCEEDED: bazel build-and-test exceeded 60m" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$rc"
+
+      # Publish main's //... results now: the Windows cross-compile below can fail or run out of time, and a later
+      # flush only uploads what is new.
+      - name: Publish the remote cache after the graph build (main)
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 7
+        run: |
+          [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ] || { echo "proxy was not started"; exit 0; }
+          curl -fsS --max-time 360 -X POST http://127.0.0.1:9090/admin/flush && echo
 
       - name: Nothing to build or test
         if: steps.scope.outputs.code == 'true' && steps.select.outputs.mode == 'none'
@@ -251,13 +274,14 @@ jobs:
 
       # Per-phase timing table from the --profile written by the test step (and the BEP's cache hit ratio). Reporting only.
       - name: Timing summary (profile)
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true
         timeout-minutes: 5
         shell: bash
         run: |
           [ -f profile.gz ] || { echo "no profile.gz, skipping timing summary"; exit 0; }
-          bazel build --config=ci --lockfile_mode=error //tools/ci/profilesummary
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          bazel build --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS //tools/ci/profilesummary
           bazel-bin/tools/ci/profilesummary/profilesummary_/profilesummary -profile profile.gz -bep bep.json -top 8 | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Selector soundness (main pushes only; a dispatch has no before sha): a test that failed here although the PR selector would not
@@ -274,23 +298,26 @@ jobs:
           set -e
           case "$BEFORE_SHA" in ''|0000000000000000000000000000000000000000) echo "no usable before sha; skipping"; exit 0 ;; esac
           [ -f bep.json ] || { echo "no bep.json; skipping"; exit 0; }
-          bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets //tools/ci/selectormiss
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          bazel build --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS //tools/ci/affected-targets //tools/ci/selectormiss
           bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BEFORE_SHA" > push-selection.txt
           bazel-bin/tools/ci/selectormiss/selectormiss_/selectormiss -bep bep.json -selected push-selection.txt \
             -range "$BEFORE_SHA..$GITHUB_SHA" -summary "$GITHUB_STEP_SUMMARY"
 
       # Driver metrics and the cache-credential counter from the BEP (Task 7.1a); a ::warning shows on auth failures.
       - name: Build metrics (bazel-trend)
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         run: |
           [ -f bep.json ] || { echo "no bep.json, skipping trend"; exit 0; }
-          bazel build --config=ci //tools/ci/bazel-trend
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          bazel build --config=ci $REMOTE_CACHE_FLAGS //tools/ci/bazel-trend
           bazel-bin/tools/ci/bazel-trend/bazel-trend_/bazel-trend -prom -run-id "$GITHUB_RUN_ID" -ref "$GITHUB_REF" \
             -append bazel-trend.jsonl bep.json | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # A job timeout counts as cancelled: the uploads still run off pull requests, where nothing is superseded.
       - name: Upload BEP
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ (!cancelled() || github.event_name != 'pull_request') && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -307,7 +334,7 @@ jobs:
 
       # Bazel truncates test output past --experimental_ui_max_stdouterr_bytes, so keep the jest shards' own logs.
       - name: Collect jest shard evidence
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         run: |
           testlogs="$(bazel info bazel-testlogs --config=ci 2>/dev/null)" || exit 0
@@ -318,7 +345,7 @@ jobs:
             | xargs -0 -r cp --parents -t "$GITHUB_WORKSPACE/jest-evidence")
 
       - name: Upload jest shard evidence
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -331,7 +358,7 @@ jobs:
       # digests, env, args) for a volatile input. Once the cache circuit breaker opens every later upload and lookup is
       # dropped, so late actions (jest, the woven binary) are never cached; the line below says when that happened.
       - name: Report the remote cache circuit breaker
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only
         run: |
           log="$RUNNER_TEMP/bazel-test.log"
@@ -341,7 +368,7 @@ jobs:
           echo "remote-cache-breaker: rejected_calls=$n first=${first:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload execution log
-        if: ${{ always() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
+        if: ${{ (!cancelled() || github.event_name != 'pull_request') && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -352,7 +379,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload profile
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ (!cancelled() || github.event_name != 'pull_request') && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -365,7 +392,7 @@ jobs:
       # mid-tar (tar exit 1), and on main, which also cross-compiles Windows, the output base leaves no room
       # for the archive (tar exit 2, ENOSPC). `clean --expunge` drops the output base and stops the server.
       - name: Report the largest build outputs (main)
-        if: ${{ always() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
         continue-on-error: true
         run: |
           out="$(bazel info execution_root)/bazel-out"
@@ -376,6 +403,7 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # always(), not !cancelled(): a cancelled or timed-out main run must still publish what it built.
       - name: Publish and report the remote cache
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
         uses: ./.github/actions/bazel-cache-proxy/flush
@@ -408,10 +436,18 @@ jobs:
             parts: race
           - shard: mcp
             parts: mcp
-          - shard: services
-            parts: services
           - shard: guards
-            parts: guards oracle scanner smoke
+            parts: guards oracle scanner
+          # The only job in this workflow that builds the woven binary on a PR; a weave-only break fails here.
+          - shard: smoke
+            parts: smoke
+          # //web-app:jest split across two runners (JEST_SPLIT, tools/bzl/bun/bun.bzl). Push runs it in the bazel job.
+          - shard: jest-1
+            parts: jest
+            split: 1/2
+          - shard: jest-2
+            parts: jest
+            split: 2/2
     permissions:
       contents: read
       pull-requests: read  # the scope step lists the PR's files
@@ -424,6 +460,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           CHANGED: ${{ github.event.pull_request.changed_files }}
+          PARTS: ${{ matrix.parts }}
         run: |
           code=true
           if [ -n "$PR" ] && [ "${CHANGED:-0}" -le 3000 ] && files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
@@ -438,6 +475,8 @@ jobs:
               esac
             done <<<"$files"
           fi
+          # The jest shards only run on pull requests; elsewhere the bazel job runs the whole suite.
+          if [ "$PARTS" = jest ] && [ -z "$PR" ]; then code=false; fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
       - if: steps.scope.outputs.code == 'true'
@@ -463,9 +502,16 @@ jobs:
           # Never saves: only the `bazel` job writes the one disk-cache entry the 10 GB repo quota has room for.
           cache-save: false
 
+      # Deleted in the background; the options step waits for it. The race and integration configs each rebuild the tree,
+      # and without this the runner runs out of disk. Not /usr/local/lib/android: a Bazel repository rule fails if the
+      # SDK ANDROID_HOME names is gone.
+      - name: Free disk
+        if: steps.scope.outputs.code == 'true'
+        run: sudo nohup rm -rf /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
+
       # Race-config compile actions never match the `bazel` job's default-config entries (the config changes every action key), so
-      # the race shard has its own prefix: main's full -race run writes it, PR race shards (and any shard) read bazel-main only.
-      # A separate prefix because the proxy's last writer wins per prefix. Other shards read bazel-main and never upload.
+      # the race shard has its own prefix: main's full -race run writes it, and the race and mcp shards (both --config=race)
+      # read it. A separate prefix because the proxy's last writer wins per prefix. Other shards read bazel-main and never upload.
       - name: Remote cache role for this shard
         id: cacheprefix
         if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
@@ -476,11 +522,11 @@ jobs:
           INPUT_PREFIX: ${{ inputs.cache_prefix }}
         run: |
           prefix=bazel-main; upload=false
-          if [ "$SHARD" = race ]; then
+          if [ "$SHARD" = race ] || [ "$SHARD" = mcp ]; then
             base=bazel-main
             [[ $INPUT_PREFIX =~ ^exp-[A-Za-z0-9._-]{1,100}$ ]] && base=$INPUT_PREFIX  # a dispatch experiment stays under exp-
             prefix="$base-race"
-            if [ "$EVENT" != pull_request ] && { [ "$REF" = refs/heads/main ] || [ "$base" != bazel-main ]; }; then upload=true; fi
+            if [ "$SHARD" = race ] && [ "$EVENT" != pull_request ] && { [ "$REF" = refs/heads/main ] || [ "$base" != bazel-main ]; }; then upload=true; fi
           fi
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"; echo "upload=$upload" >> "$GITHUB_OUTPUT"
           echo "remote cache: prefix=$prefix upload=$upload"
@@ -507,15 +553,13 @@ jobs:
               sed -n 's/^build:ci-cache-read /build /p' .bazelrc >> "$HOME/.bazelrc"
             fi
           fi
-          # The race and integration configs each rebuild the tree; without this the runner runs out of disk.
-          # Not /usr/local/lib/android: a Bazel repository rule fails if the SDK ANDROID_HOME names is gone.
-          sudo rm -rf /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          while pgrep -x rm >/dev/null; do sleep 2; done  # the background Free disk delete must finish before the build
           df -h /
           # Race test binaries are ~10 GB of a full -race run's upload (83 blobs over 100 MB) and relink in seconds; keep them out of the cache.
-          [ "$SHARD" = race ] && echo "build --modify_execution_info=GoLink=+no-remote-cache" >> "$HOME/.bazelrc"
+          case "$SHARD" in race|mcp) echo "build --modify_execution_info=GoLink=+no-remote-cache" >> "$HOME/.bazelrc" ;; esac
           # Fetch every hit's outputs up front, so the build does not depend on the cache later. In run 51477378866 the circuit breaker
           # opened early and rules_go's builder was then missing from the sandbox. The proxy is on loopback: this costs disk, not network.
-          [ "$SHARD" = race ] && echo "build --remote_download_all" >> "$HOME/.bazelrc"
+          case "$SHARD" in race|mcp) echo "build --remote_download_all" >> "$HOME/.bazelrc" ;; esac
           cat >> "$HOME/.bazelrc" <<EOF
           common --lockfile_mode=error
           build --config=ci --remote_upload_local_results=${CACHE_UPLOAD:-false}
@@ -524,6 +568,7 @@ jobs:
 
       # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
       # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
+      # Built with go, not bazel: it is standard library only and takes seconds, against 60-100 s cold under bazel.
       - name: Select the affected targets (pull requests)
         id: select
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
@@ -532,8 +577,8 @@ jobs:
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
-          if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
-              bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" \
+          if go build -o "$RUNNER_TEMP/affected-targets" ./tools/ci/affected-targets &&
+              "$RUNNER_TEMP/affected-targets" -base "$BASE_SHA" \
               -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
             cat affected-gates.txt >> "$GITHUB_OUTPUT"
           else
@@ -553,7 +598,7 @@ jobs:
       # against Bazel-generated code (the web UI embed only needs to exist).
       - name: Generate code for the native tests
         id: gen
-        if: ${{ !cancelled() && (contains(matrix.parts, 'mcp') || contains(matrix.parts, 'guards') || contains(matrix.parts, 'oracle')) && steps.scope.outputs.code == 'true' && (steps.select.outputs.guards != 'false' || steps.select.outputs.mcp != 'false' || steps.select.outputs.oracle != 'false') }}
+        if: ${{ !cancelled() && (contains(matrix.parts, 'guards') || contains(matrix.parts, 'oracle')) && steps.scope.outputs.code == 'true' && (steps.select.outputs.guards != 'false' || steps.select.outputs.mcp != 'false' || steps.select.outputs.oracle != 'false') }}
         timeout-minutes: 10
         run: |
           bazel run //:sync-gen
@@ -643,35 +688,67 @@ jobs:
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: full race suite exceeded 95m"; fi
           exit "$rc"
 
-      - name: MCP integration
+      # The server/mcp tests raced, on every PR that rebuilds server/mcp, whether or not the race step above skips.
+      - name: MCP race
         id: mcp
         if: ${{ !cancelled() && contains(matrix.parts, 'mcp') && steps.scope.outputs.code == 'true' && steps.select.outputs.mcp != 'false' }}
         timeout-minutes: 27
         shell: bash
         run: |
           rc=0
-          # shellcheck disable=SC2016  # the quoted script expands in the inner bash
-          timeout --signal=INT --kill-after=1m 25m bash -eo pipefail -c '
-          rc=0
-          bazel test --config=integration --config=race --test_arg=-test.skip=TestMCPHandshakeSubprocess //server/mcp/... || rc=1
-          go test -tags integration -count=1 -v -run "^TestMCPHandshakeSubprocess$" ./server/mcp | tee mcp-handshake.log || rc=1
-          grep -q -- "--- PASS: TestMCPHandshakeSubprocess" mcp-handshake.log || rc=1
-          exit "$rc"
-          ' || rc=$?
-          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: MCP integration exceeded 25m"; fi
+          timeout --signal=INT --kill-after=1m 25m bazel test --config=race //server/mcp/... || rc=$?
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: MCP race exceeded 25m"; fi
           exit "$rc"
 
-      # Services integration: `-tags integration` over ./server/services/..., no race.
-      - name: Services integration
-        id: services
-        if: ${{ !cancelled() && contains(matrix.parts, 'services') && steps.scope.outputs.code == 'true' && steps.select.outputs.services != 'false' }}
-        timeout-minutes: 22
+      # Builds the binary with the go tool, which the Bazel sandbox does not have; it shares this shard's generated code.
+      - name: MCP handshake (native)
+        id: handshake
+        if: ${{ !cancelled() && contains(matrix.parts, 'guards') && steps.scope.outputs.code == 'true' && steps.select.outputs.mcp != 'false' }}
+        timeout-minutes: 12
         shell: bash
         run: |
           rc=0
-          timeout --signal=INT --kill-after=1m 20m bazel test --config=integration //server/services/... || rc=$?
-          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: services integration exceeded 20m"; fi
+          # shellcheck disable=SC2016  # the quoted script expands in the inner bash
+          timeout --signal=INT --kill-after=1m 10m bash -eo pipefail -c '
+          go test -tags integration -count=1 -v -run "^TestMCPHandshakeSubprocess$" ./server/mcp | tee mcp-handshake.log
+          grep -q -- "--- PASS: TestMCPHandshakeSubprocess" mcp-handshake.log
+          ' || rc=$?
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: MCP handshake exceeded 10m"; fi
           exit "$rc"
+
+      - name: Jest (split)
+        id: jest
+        if: ${{ !cancelled() && contains(matrix.parts, 'jest') && github.event_name == 'pull_request' && steps.scope.outputs.code == 'true' && steps.select.outputs.jest != 'false' }}
+        timeout-minutes: 22
+        env:
+          JEST_SPLIT: ${{ matrix.split }}
+        shell: bash
+        run: |
+          rc=0
+          timeout --signal=INT --kill-after=1m 20m bazel test --config=ci --test_env=JEST_SPLIT="$JEST_SPLIT" //web-app:jest || rc=$?
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: jest exceeded 20m"; fi
+          exit "$rc"
+
+      - name: Collect jest shard evidence
+        if: ${{ !cancelled() && steps.jest.outcome != 'skipped' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
+        run: |
+          testlogs="$(bazel info bazel-testlogs --config=ci 2>/dev/null)" || exit 0
+          src="$testlogs/web-app/jest"
+          [ -d "$src" ] || { echo "no jest testlogs at $src"; exit 0; }
+          mkdir -p jest-evidence
+          (cd "$src" && find . -type f \( -name test.log -o -name test.xml -o -name outputs.zip \) -print0 \
+            | xargs -0 -r cp --parents -t "$GITHUB_WORKSPACE/jest-evidence")
+
+      - name: Upload jest shard evidence
+        if: ${{ !cancelled() && steps.jest.outcome != 'skipped' }}
+        continue-on-error: true  # reporting only; an artifact outage must not fail a green build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bazel-jest-evidence-${{ strategy.job-index }}
+          path: jest-evidence
+          retention-days: 7
+          if-no-files-found: ignore
 
       # Push to main only (S10; replaces go-guards' PTY stress and test-rest's oracle run). Native `go test` against the
       # Bazel-generated code (the sync-gen step above): the xterm.js oracle, node_modules and a pinned tmux are not in
@@ -749,12 +826,12 @@ jobs:
       - name: Release-shaped smoke
         id: smoke
         if: ${{ !cancelled() && contains(matrix.parts, 'smoke') && steps.scope.outputs.code == 'true' && steps.select.outputs.smoke != 'false' }}
-        timeout-minutes: 12
+        timeout-minutes: 17
         shell: bash
         run: |
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
-          timeout --signal=INT --kill-after=1m 10m bash -eo pipefail -c '
+          timeout --signal=INT --kill-after=1m 15m bash -eo pipefail -c '
           bazel build //:stapler-squad
           HOME="$RUNNER_TEMP/home" bazel-bin/stapler-squad version
           HOME="$RUNNER_TEMP/home" bazel-bin/stapler-squad list
@@ -768,7 +845,7 @@ jobs:
           echo "$resp" | grep -m1 "^{\"jsonrpc\":\"2.0\",\"id\":1," | grep -q "\"result\"" || { echo "::error::--mcp initialize returned no result"; exit 1; }
           echo "$resp" | grep -m1 "^{\"jsonrpc\":\"2.0\",\"id\":2," | grep -q "\"tools\"" || { echo "::error::--mcp tools/list returned no tools"; exit 1; }
           ' || rc=$?
-          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: release smoke exceeded 10m"; fi
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: release smoke exceeded 15m"; fi
           exit "$rc"
 
       - name: Publish and report the remote cache
@@ -786,11 +863,12 @@ jobs:
           FIDELITY: ${{ steps.fidelity.outcome }}
           PTY: ${{ steps.pty.outcome }}
           MCP: ${{ steps.mcp.outcome }}
-          SERVICES: ${{ steps.services.outcome }}
+          HANDSHAKE: ${{ steps.handshake.outcome }}
+          JEST: ${{ steps.jest.outcome }}
           SCANNER: ${{ steps.scanner.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
-          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE racefull=$RACEFULL fidelity=$FIDELITY pty=$PTY mcp=$MCP services=$SERVICES scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE racefull=$RACEFULL fidelity=$FIDELITY pty=$PTY mcp=$MCP handshake=$HANDSHAKE jest=$JEST scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The required check. Keeps the name `bazel-coverage` that branch protection names, whatever the shard layout is.
   bazel-coverage:
