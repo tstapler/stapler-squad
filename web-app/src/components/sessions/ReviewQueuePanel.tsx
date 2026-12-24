@@ -12,7 +12,6 @@ import { useApprovalsContext } from "@/lib/contexts/ApprovalsContext";
 import { useSessionServiceContext } from "@/lib/contexts/SessionServiceContext";
 import { useReviewQueueNavigation } from "@/lib/hooks/useReviewQueueNavigation";
 import { useGenerateRule } from "@/lib/hooks/useGenerateRule";
-import { useFilterState } from "@/lib/hooks/useFilterState";
 import { useFocusRestoreOnRemoval } from "@/lib/hooks/useFocusRestoreOnRemoval";
 import { GroupingStrategy, GroupingStrategyLabels, groupSessions } from "@/lib/grouping/strategies";
 import { parseGitHubRef } from "@/lib/github/urlParser";
@@ -30,22 +29,27 @@ import { deriveWorkingState } from "@/lib/utils/deriveWorkingState";
 import type { EscalationCategory } from "@/lib/sessions/escalationCategory";
 import { riskLevelRank } from "@/lib/sessions/riskLevel";
 import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
-import { ReviewQueueRow } from "./queue/ReviewQueueRow";
-import { QueueLiveRegion } from "./queue/QueueLiveRegion";
+import { DenseQueueBody, DenseQueueRow } from "./queue/DenseQueueBody";
 import { attentionSummary, needsDecision, needsDecisionCount, orderNeedsFirst } from "./queue/queueCounting";
 import { useRovingRows } from "./queue/useRovingRows";
-import { QueueUndoSnackbar } from "./queue/QueueUndoSnackbar";
 import { QueueDecisionNote } from "./queue/QueueDecisionActions";
 import { QueueDenseHeader } from "./queue/QueueDenseHeader";
 import { QueueFilterShell } from "./queue/QueueFilterSheet";
-import { QueueListTray } from "./queue/QueueListTray";
 import { useInlineRowActions } from "./queue/useInlineRowActions";
 import { denseEmptyNote, denseItemActions, densePanel } from "./queue/QueueChrome.css";
 import { useQueueWriteGate } from "./queue/useQueueWriteGate";
-import { decisionKey, useDecisionRunner } from "./queue/useDecisionRunner";
-import { askKey, selectRowFields } from "./queue/reviewRowFields";
-import { useSkipUndo, type SkipNotice } from "./queue/useSkipUndo";
-import { consumeResolvedHere, type WriteGate } from "./queue/queueFeedback";
+import { decisionKey } from "./queue/useDecisionRunner";
+import { selectRowFields } from "./queue/reviewRowFields";
+import type { WriteGate } from "./queue/queueFeedback";
+import { focusRowSoon, useQueueDecisions } from "./queue/useQueueDecisions";
+import {
+  REVIEW_GROUPING_STRATEGIES,
+  SEVERITY_FILTER_VALUES,
+  UNRECORDED_SEVERITY,
+  severityFilterKey,
+  useQueueFilters,
+  type SortField,
+} from "./queue/useQueueFilters";
 import { SeverityBadge, getRiskLevelInfo } from "./SeverityBadge";
 import {
   panel,
@@ -119,17 +123,6 @@ import {
 import { Button } from "@/components/ui";
 import { CollapsibleSection } from "@/components/ui/Collapsible";
 
-function focusRowSoon(sessionId: string | undefined): void {
-  if (!sessionId) return;
-  const testId = `review-item-${sessionId}`;
-  requestAnimationFrame(() => {
-    const row = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="review-item-"]')).find((el) => el.dataset.testid === testId);
-    row?.focus();
-  });
-}
-
-const NO_IDS: ReadonlySet<string> = new Set();
-
 interface ReviewQueuePanelProps {
   onSessionClick?: (sessionId: string) => void;
   onSkipSession?: (sessionId: string) => Promise<void>;
@@ -162,72 +155,8 @@ interface ReviewQueuePanelProps {
  * ```
  */
 
-type SortField = "default" | "severity" | "priority" | "age" | "diffSize" | "name";
-
-// URL query param keys, persisted/restored via useFilterState for shareable/bookmarkable filter state.
-// The `*Exclude` keys hold the exclude side of each dimension's include/exclude/neutral cycle.
-const FILTER_URL_KEYS = [
-  "priority",
-  "priorityExclude",
-  "reason",
-  "reasonExclude",
-  "severity",
-  "severityExclude",
-  "program",
-  "programExclude",
-  "category",
-  "categoryExclude",
-  "tag",
-  "tagExclude",
-  "pr",
-  "diverged",
-  "q",
-  "sort",
-  "dir",
-  "group",
-] as const;
-
-// Grouping strategies that map onto fields ReviewItem actually carries (no project/workflow/session-type data).
-const REVIEW_GROUPING_STRATEGIES = [
-  GroupingStrategy.None,
-  GroupingStrategy.Category,
-  GroupingStrategy.Tag,
-  GroupingStrategy.Branch,
-  GroupingStrategy.Program,
-  GroupingStrategy.Status,
-];
-
-const SORT_FIELDS: SortField[] = ["severity", "priority", "age", "diffSize", "name"];
-
-// The baseline default sort (AC3: severity-first). Referenced everywhere "severity is the
-// no-filter-applied sort" matters (initial state fallback, URL suppression, clear-all reset,
-// active-filter-count exemption) so a future change to the default only needs one edit.
-const DEFAULT_SORT_FIELD: SortField = "severity";
-
-// Sentinel Set/URL member for "risk_level metadata key absent" — kept distinct from the
-// literal empty string since parseStrSet/joinSet drop empty strings on the comma-joined
-// URL round trip. Never confused with a real RiskLevel value.
-const UNRECORDED_SEVERITY = "unrecorded";
-
-// The 4 known RiskLevel values plus UNRECORDED_SEVERITY, in default-sort-order — drives the
-// severity filter chip set. Unrecorded gets its own chip (design/ux.md Surface 3) rather than
-// being omitted, since an unrecorded-severity item must still be reachable via the filter UI.
-const SEVERITY_FILTER_VALUES = ["critical", "high", "medium", "low", UNRECORDED_SEVERITY] as const;
-
-// The known, filterable RiskLevel values (SEVERITY_FILTER_VALUES minus the sentinel) —
-// derived once so severityFilterKey and SEVERITY_FILTER_VALUES can't drift apart.
-const KNOWN_RISK_LEVELS = new Set<string>(SEVERITY_FILTER_VALUES.filter((v) => v !== UNRECORDED_SEVERITY));
-
-// Buckets any value outside the known RiskLevel set (absent, "", or an unrecognized future
-// value) into UNRECORDED_SEVERITY, so every item is always reachable through one of the
-// SEVERITY_FILTER_VALUES chips — a future/unrecognized risk_level can't become its own
-// unfilterable key (PR #411 review finding).
 function reviewQueueEvent(name: string, labels?: Record<string, string>): AnalyticsEvent {
   return { name, category: "user_action", component: "ReviewQueuePanel", labels };
-}
-
-function severityFilterKey(riskLevel: string | undefined): string {
-  return riskLevel && KNOWN_RISK_LEVELS.has(riskLevel) ? riskLevel : UNRECORDED_SEVERITY;
 }
 
 // Category -> emoji prefix for the escalation reason line (WCAG 1.4.1 — not color-only).
@@ -271,36 +200,6 @@ export function isCreateRuleEligibleCategory(category: string | undefined): bool
 /** Row actions that have no other home on a phone or beside the pane: Create Rule and the PR controls. */
 const rowHasExtras = (q: ReviewItem) => q.reason === AttentionReason.TASK_COMPLETE || (!!q.metadata?.["pending_approval_id"] && !!q.metadata?.["tool_input_command"] && isCreateRuleEligibleCategory(q.metadata?.["escalation_reason_category"]));
 
-function joinSet(set: Set<string> | Set<number>): string | undefined {
-  return set.size > 0 ? [...set].join(",") : undefined;
-}
-
-function parseNumSet(v: string | undefined): Set<number> {
-  return new Set(
-    v
-      ? v
-          .split(",")
-          .filter(Boolean)
-          .map(Number)
-          .filter((n) => Number.isFinite(n))
-      : []
-  );
-}
-
-function parseStrSet(v: string | undefined): Set<string> {
-  return new Set(v ? v.split(",").filter(Boolean) : []);
-}
-
-// Resolves the initial sortField from the URL. "default" (natural queue order) is a valid,
-// explicitly-selectable SortField that SORT_FIELDS deliberately excludes (it's the pre-AC3
-// baseline this feature replaced) — checked first so an old bookmarked `?sort=default` URL
-// still round-trips. Any other missing/unrecognized value falls back to DEFAULT_SORT_FIELD.
-function resolveInitialSortField(urlSort: string | undefined): SortField {
-  if (urlSort === "default") return "default";
-  if (urlSort && (SORT_FIELDS as string[]).includes(urlSort)) return urlSort as SortField;
-  return DEFAULT_SORT_FIELD;
-}
-
 // Groups one tier's items via groupSessions() (the same grouping engine SessionList uses) by
 // bridging each ReviewItem to a minimal Session — shared by both the "Needs a decision" and
 // "Informational" tiers (Task 3.2.1a/b) so grouping isn't a parallel implementation per tier.
@@ -336,50 +235,6 @@ function reviewItemToSession(item: ReviewItem): Session {
   });
 }
 
-function toggleInSet<T>(set: Set<T>, value: T): Set<T> {
-  const next = new Set(set);
-  if (next.has(value)) {
-    next.delete(value);
-  } else {
-    next.add(value);
-  }
-  return next;
-}
-
-// Cycles a single value through neutral -> include -> exclude -> neutral across a paired
-// include/exclude Set for one filter dimension. Each Set stays mutually exclusive for any
-// given value (a value is never in both at once).
-function cycleFilterValue<T>(
-  include: Set<T>,
-  exclude: Set<T>,
-  value: T
-): { include: Set<T>; exclude: Set<T> } {
-  const nextInclude = new Set(include);
-  const nextExclude = new Set(exclude);
-  if (include.has(value)) {
-    nextInclude.delete(value);
-    nextExclude.add(value);
-  } else if (exclude.has(value)) {
-    nextExclude.delete(value);
-  } else {
-    nextInclude.add(value);
-  }
-  return { include: nextInclude, exclude: nextExclude };
-}
-
-// Counts distinct non-empty values of `pick(item)` (string or string[]) across items, sorted by frequency desc.
-function countByField(items: ReviewItem[], pick: (item: ReviewItem) => string | string[]): [string, number][] {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    const values = pick(item);
-    for (const v of Array.isArray(values) ? values : [values]) {
-      if (!v) continue;
-      counts.set(v, (counts.get(v) ?? 0) + 1);
-    }
-  }
-  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
-}
-
 export function ReviewQueuePanel({
   onSessionClick,
   onSkipSession,
@@ -409,40 +264,6 @@ export function ReviewQueuePanel({
   const [activeRuleItemId, setActiveRuleItemId] = useState<string | null>(null);
   const [ruleSaved, setRuleSaved] = useState(false);
   const { suggestions, loading: ruleLoading, error: ruleError, generate: generateRule, clear: clearRule } = useGenerateRule();
-  // Filter/sort/group state is persisted to URL query params (shareable/bookmarkable),
-  // seeded once from the URL on mount; local state is the source of truth thereafter.
-  const { filterState: urlFilters, setFilter: setUrlFilter, clearFilters: clearUrlFilters } = useFilterState(FILTER_URL_KEYS);
-
-  // Combinable multi-select filters — each dimension is a Set; empty Set = "no filter applied".
-  // Each also has a paired `*Exclude` Set (neutral -> include -> exclude -> neutral cycle,
-  // see cycleFilterValue) so a value can be explicitly hidden rather than only included.
-  const [priorityFilter, setPriorityFilter] = useState<Set<Priority>>(() => parseNumSet(urlFilters.priority) as Set<Priority>);
-  const [priorityExcludeFilter, setPriorityExcludeFilter] = useState<Set<Priority>>(() => parseNumSet(urlFilters.priorityExclude) as Set<Priority>);
-  const [reasonFilter, setReasonFilter] = useState<Set<AttentionReason>>(() => parseNumSet(urlFilters.reason) as Set<AttentionReason>);
-  const [reasonExcludeFilter, setReasonExcludeFilter] = useState<Set<AttentionReason>>(() => parseNumSet(urlFilters.reasonExclude) as Set<AttentionReason>);
-  const [severityFilter, setSeverityFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.severity));
-  const [severityExcludeFilter, setSeverityExcludeFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.severityExclude));
-  const [programFilter, setProgramFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.program));
-  const [programExcludeFilter, setProgramExcludeFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.programExclude));
-  const [categoryFilter, setCategoryFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.category));
-  const [categoryExcludeFilter, setCategoryExcludeFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.categoryExclude));
-  const [tagFilter, setTagFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.tag));
-  const [tagExcludeFilter, setTagExcludeFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.tagExclude));
-  const [prFilter, setPrFilter] = useState<"all" | "has-pr" | "no-pr">(() =>
-    urlFilters.pr === "has-pr" || urlFilters.pr === "no-pr" ? urlFilters.pr : "all"
-  );
-  const [divergedOnly, setDivergedOnly] = useState(() => urlFilters.diverged === "1");
-  const [searchText, setSearchText] = useState(() => urlFilters.q ?? "");
-  // Default sort is "severity" (highest risk first, AC3) — "default" (natural
-  // server/queue order) remains a selectable option but is no longer the fallback when no
-  // sort param is present in the URL.
-  const [sortField, setSortField] = useState<SortField>(() => resolveInitialSortField(urlFilters.sort));
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">(() => (urlFilters.dir === "desc" ? "desc" : "asc"));
-  const [groupingStrategy, setGroupingStrategy] = useState<GroupingStrategy>(() =>
-    urlFilters.group && REVIEW_GROUPING_STRATEGIES.includes(urlFilters.group as GroupingStrategy)
-      ? (urlFilters.group as GroupingStrategy)
-      : GroupingStrategy.None
-  );
   const { track } = useAnalytics();
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   // Track whether queue ever had items so we can show "all done" vs generic empty state
@@ -470,6 +291,19 @@ export function ReviewQueuePanel({
     acknowledgeSessions,
     autoResolvedRules,
   } = useReviewQueueContext();
+
+  const {
+    priorityFilter, priorityExcludeFilter, reasonFilter, reasonExcludeFilter,
+    severityFilter, severityExcludeFilter, programFilter, programExcludeFilter,
+    categoryFilter, categoryExcludeFilter, tagFilter, tagExcludeFilter,
+    prFilter, divergedOnly, searchText, sortField, sortDirection, groupingStrategy,
+    handleFilterByPriority, handleFilterByReason, handleFilterBySeverity,
+    handleFilterByProgram, handleFilterByCategory, handleFilterByTag,
+    handlePrFilterChange, handleDivergedOnlyChange, handleSearchTextChange,
+    handleSortFieldChange, handleSortDirectionChange, handleGroupingStrategyChange,
+    bySeverity, availablePrograms, availableCategories, availableTags,
+    activeFilterCount, clearAllFilters,
+  } = useQueueFilters(allItems);
 
   // ─── Snapshot-on-enter pattern ────────────────────────────────────────────
   // Captures the session IDs present when the user enters the queue.
@@ -665,23 +499,6 @@ export function ReviewQueuePanel({
     sortDirection,
   ]);
 
-  // Distinct values available for the Program/Category/Tag multi-select filters,
-  // with counts computed from the full (unfiltered) queue.
-  // Per-severity-value counts (including the UNRECORDED_SEVERITY bucket) for the filter
-  // chip counts — computed client-side from the unfiltered queue, mirroring availablePrograms.
-  const bySeverity = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of allItems) {
-      const key = severityFilterKey(item.metadata?.["risk_level"]);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    return counts;
-  }, [allItems]);
-
-  const availablePrograms = useMemo(() => countByField(allItems, (i) => i.program), [allItems]);
-  const availableCategories = useMemo(() => countByField(allItems, (i) => i.category), [allItems]);
-  const availableTags = useMemo(() => countByField(allItems, (i) => i.tags), [allItems]);
-
   // Single-item skip: routes through the onSkipSession prop override when given (e.g. the
   // review page's own dismissal logic), otherwise the hook's acknowledgeSession. Shared by
   // the per-row Skip button below so the onSkipSession-or-acknowledgeSession branch isn't
@@ -696,36 +513,19 @@ export function ReviewQueuePanel({
 
   const ownWriteGate = useQueueWriteGate(!!error, lastUpdatedAt, density === "dense" && !sharedWriteGate);
   const writeGate = sharedWriteGate ?? ownWriteGate;
-  const decisions = useDecisionRunner();
-  const locallyResolved = useRef(new Set<string>());
-  // The ask each skipped row had when Skip was pressed: acknowledging is by session, so a different ask
-  // that arrived during the Undo window must be left in the queue, not swallowed.
-  const skippedAsks = useRef(new Map<string, string>());
-  const liveItems = useRef(allItems);
-  liveItems.current = allItems;
-  const skipUndo = useSkipUndo({
-    commit: async (batch) => {
-      const current = new Map(allItems.map((i) => [i.sessionId, askKey(i)]));
-      const ids = batch.filter((id) => !current.has(id) || current.get(id) === skippedAsks.current.get(id));
-      // Marked before the write: the store may drop the row before the call resolves, and that is not "elsewhere".
-      const failed: string[] = [];
-      ids.forEach((id) => locallyResolved.current.add(id));
-      await Promise.all(ids.map((id) => skipSession(id).catch(() => { failed.push(id); locallyResolved.current.delete(id); })));
-      return { failed };
-    },
-    isQueued: (id) => allItems.some((i) => i.sessionId === id),
-  });
+  // Approval actions for APPROVAL_PENDING items
+  const { approve: approveRequest, deny: denyRequest } = useApprovalsContext();
+  const queue = useQueueDecisions({ density, allItems, skipSession, acknowledgeSession, onAcknowledged, approveRequest, denyRequest });
+  const { decisions, skipUndo, locallyResolved, runDecision, skipRows, skipDenseRow, withoutSkipped } = queue;
   const dense = density === "dense";
   const inlineActions = useInlineRowActions();
-  const hiddenIds = dense ? skipUndo.hiddenIds : NO_IDS;
 
   // Items that are in the snapshot (stable ordered list for the main queue)
   const items = useMemo(() => {
-    const stillSkipped = (item: ReviewItem) => hiddenIds.has(item.sessionId) && skippedAsks.current.get(item.sessionId) === askKey(item);
-    const visible = hiddenIds.size === 0 ? allFilteredItems : allFilteredItems.filter((item) => !stillSkipped(item));
+    const visible = withoutSkipped(allFilteredItems);
     if (reviewingIdsSnapshot === null) return visible;
     return visible.filter((item) => reviewingIdsSnapshot.has(item.sessionId));
-  }, [allFilteredItems, reviewingIdsSnapshot, hiddenIds]);
+  }, [allFilteredItems, reviewingIdsSnapshot, withoutSkipped]);
 
   // New items not yet in snapshot — shown in the refresh banner
   const newItemsCount = useMemo(() => {
@@ -812,8 +612,7 @@ export function ReviewQueuePanel({
     }
     if (dense) {
       // One batch with one Undo; partial failures come back as a single "N could not be skipped".
-      skippableItems.forEach((it) => skippedAsks.current.set(it.sessionId, askKey(it)));
-      skipUndo.skip(skippableItems.map((it) => it.sessionId));
+      skipRows(skippableItems);
       return;
     }
     setIsBulkSkipping(true);
@@ -843,10 +642,7 @@ export function ReviewQueuePanel({
     } finally {
       setIsBulkSkipping(false);
     }
-  }, [skippableItems, isBulkSkipping, onSkipSession, acknowledgeSessions, onAcknowledged, dense, skipUndo]);
-
-  // Approval actions for APPROVAL_PENDING items
-  const { approve: approveRequest, deny: denyRequest } = useApprovalsContext();
+  }, [skippableItems, isBulkSkipping, onSkipSession, acknowledgeSessions, onAcknowledged, dense, skipRows]);
 
   // Acknowledge only once the decision lands: after a failure the approval is still pending,
   // so its item must stay.
@@ -862,25 +658,6 @@ export function ReviewQueuePanel({
     },
     [acknowledgeSession, onAcknowledged]
   );
-
-  // Items that leave the queue without this window acting on them were handled elsewhere; say so once.
-  const knownIds = useRef<Set<string> | null>(null);
-  const [elsewhere, setElsewhere] = useState<SkipNotice | null>(null);
-  useEffect(() => {
-    if (density !== "dense") return;
-    const now = new Set(allItems.map((i) => i.sessionId));
-    const before = knownIds.current;
-    knownIds.current = now;
-    if (!before) return;
-    const gone = [...before].filter((id) => !now.has(id) && !locallyResolved.current.has(id) && !consumeResolvedHere(id));
-    for (const id of before) if (!now.has(id)) locallyResolved.current.delete(id);
-    if (gone.length > 0) setElsewhere({ kind: "elsewhere", count: gone.length });
-  }, [allItems, density]);
-  useEffect(() => {
-    if (!elsewhere) return;
-    const t = setTimeout(() => setElsewhere(null), 6000);
-    return () => clearTimeout(t);
-  }, [elsewhere]);
 
   const roving = useRovingRows(useMemo(() => items.map((i) => i.sessionId), [items]), { enabled: density === "dense", total: denseChrome?.sequenceTotal, actedOnHere: (id) => skipUndo.hiddenIds.has(id) || locallyResolved.current.has(id) });
   // Keyboard navigation
@@ -987,129 +764,6 @@ export function ReviewQueuePanel({
     }
   };
 
-  // Six filter dimensions (priority/reason/severity/program/category/tag) each need an
-  // identical include/exclude/neutral cycle handler: cycle the value via cycleFilterValue,
-  // write both resulting Sets to state, and persist both to the URL. Factored into one
-  // generic builder — called once per dimension below — instead of six near-identical
-  // hand-written handlers (interface-pollution-checklist.md smell #5 doesn't apply here:
-  // this generic has 6 real call sites, not 1).
-  function makeFilterCycleHandler<T extends string | number>(
-    include: Set<T>,
-    exclude: Set<T>,
-    setInclude: (s: Set<T>) => void,
-    setExclude: (s: Set<T>) => void,
-    includeKey: (typeof FILTER_URL_KEYS)[number],
-    excludeKey: (typeof FILTER_URL_KEYS)[number]
-  ): (value: T) => void {
-    return (value: T) => {
-      const next = cycleFilterValue(include, exclude, value);
-      setInclude(next.include);
-      setExclude(next.exclude);
-      setUrlFilter(includeKey, joinSet(next.include as Set<string> | Set<number>));
-      setUrlFilter(excludeKey, joinSet(next.exclude as Set<string> | Set<number>));
-    };
-  }
-
-  const handleFilterByPriority = makeFilterCycleHandler(
-    priorityFilter, priorityExcludeFilter, setPriorityFilter, setPriorityExcludeFilter, "priority", "priorityExclude"
-  );
-
-  const handleFilterByReason = makeFilterCycleHandler(
-    reasonFilter, reasonExcludeFilter, setReasonFilter, setReasonExcludeFilter, "reason", "reasonExclude"
-  );
-
-  const handleFilterBySeverity = makeFilterCycleHandler(
-    severityFilter, severityExcludeFilter, setSeverityFilter, setSeverityExcludeFilter, "severity", "severityExclude"
-  );
-
-  const handleFilterByProgram = makeFilterCycleHandler(
-    programFilter, programExcludeFilter, setProgramFilter, setProgramExcludeFilter, "program", "programExclude"
-  );
-
-  const handleFilterByCategory = makeFilterCycleHandler(
-    categoryFilter, categoryExcludeFilter, setCategoryFilter, setCategoryExcludeFilter, "category", "categoryExclude"
-  );
-
-  const handleFilterByTag = makeFilterCycleHandler(
-    tagFilter, tagExcludeFilter, setTagFilter, setTagExcludeFilter, "tag", "tagExclude"
-  );
-
-  const handlePrFilterChange = (value: "all" | "has-pr" | "no-pr") => {
-    setPrFilter(value);
-    setUrlFilter("pr", value === "all" ? undefined : value);
-  };
-
-  const handleDivergedOnlyChange = (value: boolean) => {
-    setDivergedOnly(value);
-    setUrlFilter("diverged", value ? "1" : undefined);
-  };
-
-  // Local `searchText` state updates immediately so filtering stays responsive on every
-  // keystroke, but the URL write (which triggers router.replace()) is debounced to avoid
-  // a history/navigation update per character typed.
-  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const handleSearchTextChange = (value: string) => {
-    setSearchText(value);
-    if (searchDebounceRef.current) {
-      clearTimeout(searchDebounceRef.current);
-    }
-    searchDebounceRef.current = setTimeout(() => {
-      setUrlFilter("q", value || undefined);
-    }, 300);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (searchDebounceRef.current) {
-        clearTimeout(searchDebounceRef.current);
-      }
-    };
-  }, []);
-
-  const handleSortFieldChange = (value: SortField) => {
-    setSortField(value);
-    // DEFAULT_SORT_FIELD is omitted from the URL like "default" used to be, so a plain/
-    // no-param URL still resolves to severity sort via resolveInitialSortField's fallback.
-    setUrlFilter("sort", value === DEFAULT_SORT_FIELD ? undefined : value);
-  };
-
-  const handleSortDirectionChange = (value: "asc" | "desc") => {
-    setSortDirection(value);
-    setUrlFilter("dir", value === "asc" ? undefined : value);
-  };
-
-  const handleGroupingStrategyChange = (value: GroupingStrategy) => {
-    setGroupingStrategy(value);
-    setUrlFilter("group", value === GroupingStrategy.None ? undefined : value);
-  };
-
-  const clearAllFilters = useCallback(() => {
-    if (searchDebounceRef.current) {
-      clearTimeout(searchDebounceRef.current);
-      searchDebounceRef.current = null;
-    }
-    setPriorityFilter(new Set());
-    setPriorityExcludeFilter(new Set());
-    setReasonFilter(new Set());
-    setReasonExcludeFilter(new Set());
-    setSeverityFilter(new Set());
-    setSeverityExcludeFilter(new Set());
-    setProgramFilter(new Set());
-    setProgramExcludeFilter(new Set());
-    setCategoryFilter(new Set());
-    setCategoryExcludeFilter(new Set());
-    setTagFilter(new Set());
-    setTagExcludeFilter(new Set());
-    setPrFilter("all");
-    setDivergedOnly(false);
-    setSearchText("");
-    setSortField(DEFAULT_SORT_FIELD);
-    setSortDirection("asc");
-    setGroupingStrategy(GroupingStrategy.None);
-    clearUrlFilters();
-  }, [clearUrlFilters]);
-
   const summaryCount = useMemo(() => {
     const parts: string[] = [];
     const reasonFormatters: [AttentionReason, (n: number) => string][] = [
@@ -1130,49 +784,10 @@ export function ReviewQueuePanel({
     return parts.join(", ");
   }, [byReason]);
 
-  const activeFilterCount =
-    priorityFilter.size +
-    priorityExcludeFilter.size +
-    reasonFilter.size +
-    reasonExcludeFilter.size +
-    severityFilter.size +
-    severityExcludeFilter.size +
-    programFilter.size +
-    programExcludeFilter.size +
-    categoryFilter.size +
-    categoryExcludeFilter.size +
-    tagFilter.size +
-    tagExcludeFilter.size +
-    (prFilter !== "all" ? 1 : 0) +
-    (divergedOnly ? 1 : 0) +
-    (searchText.trim() ? 1 : 0) +
-    // Only count as an active filter when the user has deviated from DEFAULT_SORT_FIELD
-    // (mirrors "default"'s old exemption before this feature).
-    (sortField !== DEFAULT_SORT_FIELD ? 1 : 0) +
-    (groupingStrategy !== GroupingStrategy.None ? 1 : 0);
-
   const activeFilterLabel = activeFilterCount > 0 ? `Filter (${activeFilterCount})` : "Filter";
 
   const hasActiveFilter = activeFilterCount > 0;
 
-  const runDecision = (sessionId: string, approvalId: string, op: () => Promise<void>) =>
-    decisions.run(decisionKey(sessionId, approvalId), async () => {
-      locallyResolved.current.add(sessionId);
-      await op().catch((err: unknown) => { locallyResolved.current.delete(sessionId); throw err; });
-    }, () => {
-      // A newer approval raised on this session meanwhile is a different ask; this decision must not acknowledge it away.
-      const now = liveItems.current.find((i) => i.sessionId === sessionId)?.metadata?.["pending_approval_id"];
-      if (now && now !== approvalId) return;
-      void acknowledgeSession(sessionId);
-      onAcknowledged?.(sessionId);
-    });
-  // The Skip button unmounts with its row, so hand focus to the neighbour before the row leaves.
-  const skipDenseRow = (queueItem: ReviewItem) => {
-    const at = items.findIndex((i) => i.sessionId === queueItem.sessionId);
-    focusRowSoon((items[at + 1] ?? items[at - 1])?.sessionId);
-    skippedAsks.current.set(queueItem.sessionId, askKey(queueItem));
-    skipUndo.skip([queueItem.sessionId]);
-  };
   const renderItemActions = (queueItem: ReviewItem, isAutoResolved: boolean, autoResolvedRuleName?: string, approvalId?: string) => {
     const phase = decisions.phaseFor(decisionKey(queueItem.sessionId, approvalId));
     const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending" || phase.phase === "sent" || phase.phase === "handled");
@@ -1191,7 +806,7 @@ export function ReviewQueuePanel({
               onClick={(e) => {
                 e.stopPropagation();
                 if (decisionBlocked) return;
-                if (dense) runDecision(queueItem.sessionId, approvalId, () => approveRequest(approvalId));
+                if (dense) runDecision(queueItem.sessionId, approvalId, "approve");
                 else acknowledgeOnSuccess(approveRequest(approvalId), queueItem.sessionId);
               }}
               title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Approve this tool-use request"}
@@ -1208,7 +823,7 @@ export function ReviewQueuePanel({
               onClick={(e) => {
                 e.stopPropagation();
                 if (decisionBlocked) return;
-                if (dense) runDecision(queueItem.sessionId, approvalId, () => denyRequest(approvalId));
+                if (dense) runDecision(queueItem.sessionId, approvalId, "deny");
                 else acknowledgeOnSuccess(denyRequest(approvalId), queueItem.sessionId);
               }}
               title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Deny this tool-use request"}
@@ -1251,7 +866,7 @@ export function ReviewQueuePanel({
             data-decision={dense ? "" : undefined}
             onClick={(e) => {
               e.stopPropagation();
-              if (dense) skipDenseRow(queueItem);
+              if (dense) skipDenseRow(queueItem, items);
               else void skipSession(queueItem.sessionId);
             }}
             title="Acknowledge session (remove from queue)"
@@ -1317,6 +932,8 @@ export function ReviewQueuePanel({
     );
   };
 
+  const openFromDense = (sessionId: string) => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(sessionId); };
+
   const renderQueueItem = (queueItem: ReviewItem, index: number) => {
     // Epic 2.3.2 / ux.md Surface 9: an item reconciled while visible is disabled
     // in place (dimmed, actions disabled, named banner) for its ~5s display
@@ -1328,10 +945,8 @@ export function ReviewQueuePanel({
 
     if (density === "dense") {
       return (
-        <ReviewQueueRow key={queueItem.sessionId} item={queueItem} current={roving.activeId !== null ? roving.activeId === queueItem.sessionId : index === currentIndex}
-          onOpen={() => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(queueItem.sessionId); }}
-          roving={roving.getRowProps(queueItem.sessionId)} autoResolvedRule={autoResolvedRuleName}
-          focusedIdRef={focusedSessionIdRef}
+        <DenseQueueRow key={queueItem.sessionId} item={queueItem} roving={roving} isNavCurrent={index === currentIndex}
+          autoResolvedRule={autoResolvedRuleName} focusedIdRef={focusedSessionIdRef} onOpen={openFromDense}
           actions={inlineActions || rowHasExtras(queueItem) ? renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId) : undefined} />
       );
     }
@@ -1511,6 +1126,111 @@ export function ReviewQueuePanel({
       </>
     );
 
+  const renderListArea = () =>
+    loading && items.length === 0 ? (
+      <div className={loadingClass}>Loading review queue...</div>
+    ) : allNeedsDecisionCount > 0 && needsDecisionItems.length === 0 ? (
+      // Task 3.2.1c step 2 (Product Triad Review round-5 blocker fix, ux.md AC18): fires
+      // whenever unfiltered urgent/high/medium items exist but the active filter has
+      // hidden all of them from this tier — regardless of whether `informationalItems`
+      // is also empty (e.g. a `reasonFilter` that empties the whole queue at once).
+      // Takes precedence over the legacy whole-list `items.length === 0` branch below.
+      <>
+        <div className={groupSection} data-testid="needs-decision-hidden-by-filter">
+          <h3 className={groupHeading}>Needs a decision</h3>
+          <div className={emptyClass}>
+            <p>
+              {allNeedsDecisionCount} item{allNeedsDecisionCount === 1 ? "" : "s"} need
+              {allNeedsDecisionCount === 1 ? "s" : ""} a decision, but{" "}
+              {allNeedsDecisionCount === 1 ? "is" : "are"} hidden by your filter
+            </p>
+            <Button intent="secondary" size="md" onClick={clearAllFilters}>
+              Clear filter
+            </Button>
+          </div>
+        </div>
+        {informationalItems.length > 0 && (
+          <CollapsibleSection
+            key={informationalOpenByDefault ? "open" : "closed"}
+            sectionKey="review-queue-informational"
+            title={`Informational (${informationalItems.length})`}
+            defaultExpanded={informationalOpenByDefault}
+          >
+            {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
+          </CollapsibleSection>
+        )}
+      </>
+    ) : items.length === 0 ? (
+      // Legacy whole-list empty states — now reachable only once allNeedsDecisionCount
+      // is itself 0 (the branch above already caught every case where it's nonzero).
+      // Copy unchanged from before Epic 3.2's tiering (Task 3.2.1c step 3).
+      hasActiveFilter ? (
+        <div className={emptyClass}>
+          <p>No items match the current filter.</p>
+          <p className={emptySubtext}>
+            {totalItems} {totalItems === 1 ? "item" : "items"} in queue
+          </p>
+          <Button
+            intent="secondary"
+            size="md"
+            onClick={clearAllFilters}
+          >
+            Clear filter
+          </Button>
+        </div>
+      ) : hadItems ? (
+        <div className={`${emptyClass} ${completionState}`}>
+          <p className={completionIcon}>[✓]</p>
+          <p>All done! 0 items remaining.</p>
+          <p className={emptySubtext}>
+            Queue cleared.
+          </p>
+        </div>
+      ) : (
+        <div className={emptyClass}>
+          <p>No sessions need attention!</p>
+          <p className={emptySubtext}>
+            All sessions are running smoothly.
+          </p>
+        </div>
+      )
+    ) : (
+      // Task 3.2.1b: normal two-tier render — "Needs a decision" always expanded,
+      // "Informational" collapsed by default (reusing Collapsible.tsx, not a new
+      // accordion). Reachable here means allNeedsDecisionCount === 0 whenever
+      // needsDecisionItems is empty (the filter-hidden branch above already caught the
+      // allNeedsDecisionCount > 0 case), so an empty tier here is the genuine "All caught
+      // up" case (Surface 8), not a filter artifact.
+      <>
+        <div className={groupSection}>
+          <h3 className={groupHeading}>Needs a decision</h3>
+          {needsDecisionItems.length === 0 ? (
+            dense && informationalItems.length > 0 ? (
+              <p className={denseEmptyNote} data-testid="needs-decision-empty">✓ Nothing needs a decision. Informational items are below.</p>
+            ) : (
+              <div className={`${emptyClass} ${completionState}`} data-testid="needs-decision-empty">
+                <p className={completionIcon}>✓</p>
+                <p>All caught up</p>
+                <p className={emptySubtext}>Nothing needs your attention right now</p>
+              </div>
+            )
+          ) : (
+            renderTierItems(needsDecisionItems, groupedNeedsDecisionItems, "Needs a decision")
+          )}
+        </div>
+        {informationalItems.length > 0 && (
+          <CollapsibleSection
+            key={informationalOpenByDefault ? "open" : "closed"}
+            sectionKey="review-queue-informational"
+            title={`Informational (${informationalItems.length})`}
+            defaultExpanded={informationalOpenByDefault}
+          >
+            {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
+          </CollapsibleSection>
+        )}
+      </>
+    );
+
   // Task 3.2.1d (AC38): only take over the whole panel when there is no last-known-good
   // data to fall back on (first-load failure). `lastUpdatedAt === null` means exactly
   // "never completed a successful fetch" — unlike `allItems.length === 0`, it doesn't
@@ -1544,11 +1264,6 @@ export function ReviewQueuePanel({
       <div aria-live="polite" aria-atomic="true" className={visuallyHidden}>
         {liveAnnouncement}
       </div>
-      {density === "dense" && <QueueLiveRegion message={roving.announcement} version={roving.announcementVersion} />}
-      {density === "dense" && (
-        <QueueUndoSnackbar notice={skipUndo.notice ?? elsewhere} canUndo={skipUndo.canUndo} onUndo={() => focusRowSoon(skipUndo.undo()[0])}
-          onDismiss={() => { skipUndo.dismiss(); setElsewhere(null); }} />
-      )}
       {dense ? (
         <QueueDenseHeader count={needsDecisionItems.length} infoCount={informationalItems.length} oldestSeconds={oldestAgeSeconds} headingRef={panelHeadingRef}
           filter={{ count: activeFilterCount, open: isFiltersOpen, buttonRef: filterButtonRef, onOpen: () => { track(reviewQueueEvent("review_queue_filters_toggled", { open: String(!isFiltersOpen) })); setIsFiltersOpen((o) => !o); } }}
@@ -1919,111 +1634,12 @@ export function ReviewQueuePanel({
       </QueueFilterShell>
 
       <div className={itemsClass}>
-        {loading && items.length === 0 ? (
-          <div className={loadingClass}>Loading review queue...</div>
-        ) : allNeedsDecisionCount > 0 && needsDecisionItems.length === 0 ? (
-          // Task 3.2.1c step 2 (Product Triad Review round-5 blocker fix, ux.md AC18): fires
-          // whenever unfiltered urgent/high/medium items exist but the active filter has
-          // hidden all of them from this tier — regardless of whether `informationalItems`
-          // is also empty (e.g. a `reasonFilter` that empties the whole queue at once).
-          // Takes precedence over the legacy whole-list `items.length === 0` branch below.
-          <>
-            <div className={groupSection} data-testid="needs-decision-hidden-by-filter">
-              <h3 className={groupHeading}>Needs a decision</h3>
-              <div className={emptyClass}>
-                <p>
-                  {allNeedsDecisionCount} item{allNeedsDecisionCount === 1 ? "" : "s"} need
-                  {allNeedsDecisionCount === 1 ? "s" : ""} a decision, but{" "}
-                  {allNeedsDecisionCount === 1 ? "is" : "are"} hidden by your filter
-                </p>
-                <Button intent="secondary" size="md" onClick={clearAllFilters}>
-                  Clear filter
-                </Button>
-              </div>
-            </div>
-            {informationalItems.length > 0 && (
-              <CollapsibleSection
-                key={informationalOpenByDefault ? "open" : "closed"}
-                sectionKey="review-queue-informational"
-                title={`Informational (${informationalItems.length})`}
-                defaultExpanded={informationalOpenByDefault}
-              >
-                {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
-              </CollapsibleSection>
-            )}
-          </>
-        ) : items.length === 0 ? (
-          // Legacy whole-list empty states — now reachable only once allNeedsDecisionCount
-          // is itself 0 (the branch above already caught every case where it's nonzero).
-          // Copy unchanged from before Epic 3.2's tiering (Task 3.2.1c step 3).
-          hasActiveFilter ? (
-            <div className={emptyClass}>
-              <p>No items match the current filter.</p>
-              <p className={emptySubtext}>
-                {totalItems} {totalItems === 1 ? "item" : "items"} in queue
-              </p>
-              <Button
-                intent="secondary"
-                size="md"
-                onClick={clearAllFilters}
-              >
-                Clear filter
-              </Button>
-            </div>
-          ) : hadItems ? (
-            <div className={`${emptyClass} ${completionState}`}>
-              <p className={completionIcon}>[✓]</p>
-              <p>All done! 0 items remaining.</p>
-              <p className={emptySubtext}>
-                Queue cleared.
-              </p>
-            </div>
-          ) : (
-            <div className={emptyClass}>
-              <p>No sessions need attention!</p>
-              <p className={emptySubtext}>
-                All sessions are running smoothly.
-              </p>
-            </div>
-          )
-        ) : (
-          // Task 3.2.1b: normal two-tier render — "Needs a decision" always expanded,
-          // "Informational" collapsed by default (reusing Collapsible.tsx, not a new
-          // accordion). Reachable here means allNeedsDecisionCount === 0 whenever
-          // needsDecisionItems is empty (the filter-hidden branch above already caught the
-          // allNeedsDecisionCount > 0 case), so an empty tier here is the genuine "All caught
-          // up" case (Surface 8), not a filter artifact.
-          <>
-            <div className={groupSection}>
-              <h3 className={groupHeading}>Needs a decision</h3>
-              {needsDecisionItems.length === 0 ? (
-                dense && informationalItems.length > 0 ? (
-                  <p className={denseEmptyNote} data-testid="needs-decision-empty">✓ Nothing needs a decision. Informational items are below.</p>
-                ) : (
-                  <div className={`${emptyClass} ${completionState}`} data-testid="needs-decision-empty">
-                    <p className={completionIcon}>✓</p>
-                    <p>All caught up</p>
-                    <p className={emptySubtext}>Nothing needs your attention right now</p>
-                  </div>
-                )
-              ) : (
-                renderTierItems(needsDecisionItems, groupedNeedsDecisionItems, "Needs a decision")
-              )}
-            </div>
-            {informationalItems.length > 0 && (
-              <CollapsibleSection
-                key={informationalOpenByDefault ? "open" : "closed"}
-                sectionKey="review-queue-informational"
-                title={`Informational (${informationalItems.length})`}
-                defaultExpanded={informationalOpenByDefault}
-              >
-                {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
-              </CollapsibleSection>
-            )}
-          </>
-        )}
-        {dense && <QueueListTray items={items} activeId={roving.activeId ?? items[currentIndex]?.sessionId} gate={writeGate} decisions={decisions} onSkip={skipDenseRow}
-          onDecide={(it, id, v) => runDecision(it.sessionId, id, () => (v === "approve" ? approveRequest(id) : denyRequest(id)))} onOpen={(id) => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(id); }} onMove={focusRowSoon} autoResolvedRule={(id) => autoResolvedRules[id]} />}
+        {dense ? (
+          <DenseQueueBody items={items} currentIndex={currentIndex} roving={roving} queue={queue} gate={writeGate}
+            autoResolvedRules={autoResolvedRules} onOpen={openFromDense}>
+            {renderListArea()}
+          </DenseQueueBody>
+        ) : renderListArea()}
       </div>
 
       {/* Epic 2.4: shared Create Pull Request modal — same component + behavior as
