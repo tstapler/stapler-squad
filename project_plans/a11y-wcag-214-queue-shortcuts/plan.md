@@ -162,3 +162,15 @@ the registry dispatcher from eating Space. What about the toggle's own Space bar
 *Response:* `data-shortcuts="keep"` is exactly the mechanism `shortcutRegistry.ts` uses for
 checkboxes (line 345-347). The registry's `dispatch` skips Space/Enter on these elements so the
 native checkbox toggle fires as expected.
+
+## Implementation notes (2026-12-24)
+
+Approach 1 (off switch) was taken: the backlog acceptance criteria specify it. Where the build differs from the plan above:
+
+- Window handlers read `getSingleCharEnabled()` at keypress time, so no option is threaded through `useQueueDenseKeys` or `useReviewQueueNavigation`.
+- `CockpitShell` drops the `key` instead of unregistering, so both actions stay in the command bar and shortcut lists.
+- Two handlers the plan missed are also gated: the legacy `?` in `app/review-queue/page.tsx` and `?` in `LogViewer` (reachable from a queue item's Logs tab).
+- Both help overlays hide the rows for switched-off keys.
+- The switch has no `data-shortcuts="keep"`; the registry already ignores keys on inputs.
+- Follow-up, not in scope: `n` (omnibar) and the log viewer's `/ g G = j k` are still single-character shortcuts.
+- Pre-existing: the registry matches `?` only with `shiftKey` false, so the cockpit `?` likely never fires from a US keyboard.
