@@ -17,6 +17,7 @@ func TestFamilies(t *testing.T) {
 		{"go file under web-app", []string{"web-app/x.go"}, true, true},
 		{"both", []string{"a.go", "web-app/b.ts"}, true, true},
 		{"auth exemption is walked by the web gates", []string{"server/middleware/auth.go"}, true, true},
+		{"auth exemption dependencies reach the web gates", []string{"log/a.go", "config/workspacepath/a.go"}, true, true},
 		{"unknown runs everything", []string{"web-app/b.ts", "proto/x.proto"}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,6 +56,7 @@ func TestSelectPackages(t *testing.T) {
 		{"lint config is global", []string{".golangci.yml"}, all, nil},
 		{"a global Go file is still gated on its own lines", []string{"leaf/a.go", "proto/x.proto", "mid/x.go", ".github/x.go"}, all, []string{"./leaf", "./mid"}},
 		{"ent schema is global", []string{"session/ent/schema/a.go"}, all, nil},
+		{"ent codegen flags are global", []string{"tools/bzl/ent/ent_flags.txt"}, all, nil},
 		{"unknown file is global", []string{"tools/x.unknownext"}, all, nil},
 		{"build tooling text files select nothing", []string{"tools/bzl/scoping/budget.txt", "tools/bzl/x.bzl"}, nil, nil},
 	} {
