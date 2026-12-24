@@ -9,6 +9,7 @@ on:
       - 'go.sum'
       - 'Makefile'
       - '.golangci.yml'
+      - 'tools/bzl/ent/ent_flags.txt'
       - 'proto/**'
       - 'web-app/**.css'
       - 'web-app/**.ts'
@@ -56,6 +57,7 @@ on:
       - 'go.sum'
       - 'Makefile'
       - '.golangci.yml'
+      - 'tools/bzl/ent/ent_flags.txt'
       - 'proto/**'
       - 'web-app/**.css'
       - 'web-app/**.ts'
@@ -163,11 +165,6 @@ jobs:
           install-only: true
           skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
 
-      # install-only skips the action's own verify, and `run` ignores unknown keys (a misspelt threshold passes).
-      - name: Verify golangci-lint config
-        if: ${{ !cancelled() }}
-        run: golangci-lint config verify
-
       # A finding depends only on a package and its dependencies, so a PR lints the changed packages and
       # their importers (the new-code gate: the changed packages). Pushes and global inputs lint ./...
       - name: Scope (which packages can this diff change findings in?)
@@ -183,6 +180,11 @@ jobs:
           else
             printf 'lint_pkgs=./...\ncomplexity_pkgs=./...\n' >> "$GITHUB_OUTPUT"
           fi
+
+      # install-only skips the action's own verify, and `run` ignores unknown keys (a misspelt threshold passes).
+      - name: Verify golangci-lint config
+        if: ${{ !cancelled() }}
+        run: golangci-lint config verify
 
       # Soft-timeout wrapper (16m, below this job's hard timeout-minutes ceiling):
       # golangci-lint-action is a `uses:` step, so it can't be wrapped with the shell
