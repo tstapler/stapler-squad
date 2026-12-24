@@ -1,5 +1,5 @@
 "use client";
-// +feature: review-queue-severity-sort-filter
+// +feature: review-queue
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReviewItem } from "@/gen/session/v1/types_pb";

@@ -29,7 +29,7 @@ import { deriveWorkingState } from "@/lib/utils/deriveWorkingState";
 import type { EscalationCategory } from "@/lib/sessions/escalationCategory";
 import { riskLevelRank } from "@/lib/sessions/riskLevel";
 import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
-import { DenseQueueBody, DenseQueueRow } from "./queue/DenseQueueBody";
+import { DenseQueueAnnouncements, DenseQueueBody, DenseQueueRow } from "./queue/DenseQueueBody";
 import { attentionSummary, needsDecision, needsDecisionCount, orderNeedsFirst } from "./queue/queueCounting";
 import { useRovingRows } from "./queue/useRovingRows";
 import { QueueDecisionNote } from "./queue/QueueDecisionActions";
@@ -41,7 +41,7 @@ import { useQueueWriteGate } from "./queue/useQueueWriteGate";
 import { decisionKey } from "./queue/useDecisionRunner";
 import { selectRowFields } from "./queue/reviewRowFields";
 import type { WriteGate } from "./queue/queueFeedback";
-import { focusRowSoon, useQueueDecisions } from "./queue/useQueueDecisions";
+import { useQueueDecisions } from "./queue/useQueueDecisions";
 import {
   REVIEW_GROUPING_STRATEGIES,
   SEVERITY_FILTER_VALUES,
@@ -1264,6 +1264,7 @@ export function ReviewQueuePanel({
       <div aria-live="polite" aria-atomic="true" className={visuallyHidden}>
         {liveAnnouncement}
       </div>
+      {dense && <DenseQueueAnnouncements roving={roving} queue={queue} />}
       {dense ? (
         <QueueDenseHeader count={needsDecisionItems.length} infoCount={informationalItems.length} oldestSeconds={oldestAgeSeconds} headingRef={panelHeadingRef}
           filter={{ count: activeFilterCount, open: isFiltersOpen, buttonRef: filterButtonRef, onOpen: () => { track(reviewQueueEvent("review_queue_filters_toggled", { open: String(!isFiltersOpen) })); setIsFiltersOpen((o) => !o); } }}

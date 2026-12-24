@@ -7,9 +7,9 @@ const approval = makeApprovalItem("sess-1");
 const approvalId = approval.metadata["pending_approval_id"];
 const other = makeReviewItem({ sessionId: "sess-2" });
 
-function mount(approveRequest = jest.fn().mockResolvedValue(undefined)) {
+function mount(approveRequest = jest.fn().mockResolvedValue(undefined), density: "dense" | "legacy" = "dense") {
   const deps = {
-    density: "dense" as const,
+    density,
     skipSession: jest.fn().mockResolvedValue(undefined),
     acknowledgeSession: jest.fn(),
     onAcknowledged: jest.fn(),
@@ -26,8 +26,11 @@ afterEach(() => jest.useRealTimers());
 
 describe("useQueueDecisions", () => {
   it("runDecision approves, then acknowledges the session", async () => {
-    const { result, deps } = mount();
+    let land = () => {};
+    const { result, deps } = mount(jest.fn(() => new Promise<void>((resolve) => { land = resolve; })));
     await act(async () => { result.current.runDecision("sess-1", approvalId, "approve"); });
+    expect(deps.acknowledgeSession).not.toHaveBeenCalled();
+    await act(async () => { land(); });
     expect(deps.approveRequest).toHaveBeenCalledWith(approvalId);
     expect(deps.denyRequest).not.toHaveBeenCalled();
     expect(deps.acknowledgeSession).toHaveBeenCalledWith("sess-1");
@@ -51,8 +54,9 @@ describe("useQueueDecisions", () => {
     act(() => result.current.skipDenseRow(other, [approval, other]));
     expect(result.current.skipUndo.hiddenIds.has("sess-2")).toBe(true);
     expect(result.current.withoutSkipped([approval, other])).toEqual([approval]);
+    await act(async () => { jest.advanceTimersByTime(5_999); });
     expect(deps.skipSession).not.toHaveBeenCalled();
-    await act(async () => { jest.advanceTimersByTime(6_000); });
+    await act(async () => { jest.advanceTimersByTime(1); });
     expect(deps.skipSession).toHaveBeenCalledWith("sess-2");
   });
 
@@ -67,6 +71,42 @@ describe("useQueueDecisions", () => {
     const { result, rerender } = mount();
     await act(async () => { result.current.runDecision("sess-1", approvalId, "approve"); });
     rerender({ allItems: [other] });
+    expect(result.current.elsewhere).toBeNull();
+  });
+
+  it("leaves the session in the queue when the decision fails", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    const { result, deps } = mount();
+    deps.denyRequest.mockRejectedValue(new Error("nope"));
+    await act(async () => { result.current.runDecision("sess-1", approvalId, "deny"); });
+    expect(deps.denyRequest).toHaveBeenCalledWith(approvalId);
+    expect(deps.acknowledgeSession).not.toHaveBeenCalled();
+    expect(result.current.locallyResolved.current.has("sess-1")).toBe(false);
+  });
+
+  it("does not acknowledge away a newer approval raised while the decision was in flight", async () => {
+    let land = () => {};
+    const { result, rerender, deps } = mount(jest.fn(() => new Promise<void>((resolve) => { land = resolve; })));
+    await act(async () => { result.current.runDecision("sess-1", approvalId, "approve"); });
+    rerender({ allItems: [makeApprovalItem("sess-1", { pending_approval_id: "newer" }), other] });
+    await act(async () => { land(); });
+    expect(deps.acknowledgeSession).not.toHaveBeenCalled();
+  });
+
+  it("does not skip away a different ask that arrived during the Undo window", async () => {
+    jest.useFakeTimers();
+    const { result, rerender, deps } = mount();
+    act(() => result.current.skipDenseRow(other, [approval, other]));
+    rerender({ allItems: [approval, makeApprovalItem("sess-2")] });
+    await act(async () => { jest.advanceTimersByTime(6_000); });
+    expect(deps.skipSession).not.toHaveBeenCalled();
+  });
+
+  it("neither hides rows nor reports departures in the legacy layout", () => {
+    const { result, rerender } = mount(undefined, "legacy");
+    act(() => result.current.skipRows([other]));
+    expect(result.current.withoutSkipped([approval, other])).toEqual([approval, other]);
+    rerender({ allItems: [approval] });
     expect(result.current.elsewhere).toBeNull();
   });
 });

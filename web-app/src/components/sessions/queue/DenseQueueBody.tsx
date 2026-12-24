@@ -12,6 +12,7 @@ import { focusRowSoon, type useQueueDecisions } from "./useQueueDecisions";
 import type { useRovingRows } from "./useRovingRows";
 
 type Roving = ReturnType<typeof useRovingRows>;
+type Queue = ReturnType<typeof useQueueDecisions>;
 
 interface DenseQueueRowProps {
   item: ReviewItem;
@@ -34,26 +35,35 @@ export function DenseQueueRow({ item, roving, isNavCurrent, autoResolvedRule, fo
   );
 }
 
+/** Announcements and the Undo snackbar; rendered above the header so Undo keeps its place in the tab order. */
+export function DenseQueueAnnouncements({ roving, queue }: { roving: Roving; queue: Queue }) {
+  const { skipUndo, elsewhere, setElsewhere } = queue;
+  return (
+    <>
+      <QueueLiveRegion message={roving.announcement} version={roving.announcementVersion} />
+      <QueueUndoSnackbar notice={skipUndo.notice ?? elsewhere} canUndo={skipUndo.canUndo} onUndo={() => focusRowSoon(skipUndo.undo()[0])}
+        onDismiss={() => { skipUndo.dismiss(); setElsewhere(null); }} />
+    </>
+  );
+}
+
 interface DenseQueueBodyProps {
   /** The tiered list (or its empty state), shared with the legacy layout. */
   children: ReactNode;
   items: ReviewItem[];
   currentIndex: number;
   roving: Roving;
-  queue: ReturnType<typeof useQueueDecisions>;
+  queue: Queue;
   gate: WriteGate;
   autoResolvedRules: Record<string, string>;
   onOpen: (sessionId: string) => void;
 }
 
-/** The dense layout's list area: announcements, the Undo snackbar, the list and the phone tray. */
+/** The dense layout's list area: the list and the phone tray. */
 export function DenseQueueBody({ children, items, currentIndex, roving, queue, gate, autoResolvedRules, onOpen }: DenseQueueBodyProps) {
-  const { skipUndo, elsewhere, setElsewhere, decisions, runDecision, skipDenseRow } = queue;
+  const { decisions, runDecision, skipDenseRow } = queue;
   return (
     <>
-      <QueueLiveRegion message={roving.announcement} version={roving.announcementVersion} />
-      <QueueUndoSnackbar notice={skipUndo.notice ?? elsewhere} canUndo={skipUndo.canUndo} onUndo={() => focusRowSoon(skipUndo.undo()[0])}
-        onDismiss={() => { skipUndo.dismiss(); setElsewhere(null); }} />
       {children}
       <QueueListTray items={items} activeId={roving.activeId ?? items[currentIndex]?.sessionId} gate={gate} decisions={decisions}
         onSkip={(it) => skipDenseRow(it, items)} onDecide={(it, id, v) => runDecision(it.sessionId, id, v)}
