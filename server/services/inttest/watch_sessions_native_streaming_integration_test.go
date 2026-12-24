@@ -237,7 +237,7 @@ func TestWatchSessions_should_DeliverMultipleEventsOverNativeHTTP2Stream_When_Ca
 
 	deps := newNarrowServerDeps(t)
 
-	srv := server.NewServerWithDeps("localhost:0", deps)
+	srv := server.NewServerWithDeps("localhost:0", deps, nil)
 
 	tlsCfg, caPool := testutil.BuildSelfSignedTLSFixture(t, []string{"127.0.0.1", "localhost"})
 

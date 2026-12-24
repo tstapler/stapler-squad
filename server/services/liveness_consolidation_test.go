@@ -565,6 +565,7 @@ type storedSessionTymux struct {
 func (storedSessionTymux) SetStoredSessionID(string)          {}
 func (storedSessionTymux) SetSessionLabel(string)             {}
 func (storedSessionTymux) SetCommand(launchcmd.LaunchCommand) {}
+func (storedSessionTymux) AppendEnv(...string)                {}
 func (storedSessionTymux) HasSession() bool                   { return false }
 func (storedSessionTymux) IsAlive() bool                      { return false }
 func (storedSessionTymux) StoredSessionLive() bool            { return true }

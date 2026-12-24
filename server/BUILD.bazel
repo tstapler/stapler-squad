@@ -177,7 +177,6 @@ go_library(
         "//server/services/workflowrpc",
         "//server/services/wsconn",
         "//server/wakes",
-        "//server/web",
         "//server/workflows",
         "//session",
         "//session/artifacts",

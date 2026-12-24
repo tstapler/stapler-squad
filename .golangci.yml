@@ -139,6 +139,14 @@ linters:
           deny:
             - pkg: "github.com/tstapler/stapler-squad/server/services/fsops/fsopstest"
               desc: "server/services/fsops/fsopstest holds test fixtures; import it from _test.go files only"
+        # main wires the embed; an import from server would make every web-only change rebuild and retest it.
+        server_no_web_embed:
+          files:
+            - "**/server/**"
+            - "!**/server/web/**"
+          deny:
+            - pkg: "github.com/tstapler/stapler-squad/server/web$"
+              desc: "server takes the web UI as a WebDistFunc from main; importing server/web retests the server on every web change"
         push_no_services:
           files:
             - "**/server/push/**"

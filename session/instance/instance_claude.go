@@ -230,7 +230,7 @@ func (i *Instance) SupportsTranscript() bool {
 // functions take their own.
 func (i *Instance) TryExtractConversationUUID() {
 	// Skip if we already have a conversation UUID.
-	if i.HasClaudeSession() {
+	if i.HasClaudeSession() || i.IsRemote() {
 		return
 	}
 
