@@ -95,9 +95,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # Four jobs: golangci-lint, the other Go and repo gates, the web gates, and `gates`, which keeps the check name.
+  # Five jobs: golangci-lint, the complexity gate, the other Go and repo gates, the web gates, and `gates`, which keeps the check name.
   # Steps after codegen use `!cancelled()` so one failing linter does not hide the others.
-  # The only job that saves the Go caches (main only).
+  # `golangci` is the only job that saves the Go caches (main only).
   golangci:
     name: gates (golangci-lint)
     runs-on: ubuntu-latest
@@ -206,6 +206,120 @@ jobs:
           echo "CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget" >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
+      - name: Warm the lint cache for the complexity gate
+        if: ${{ !cancelled() && steps.go.outputs.save == 'true' }}
+        continue-on-error: true  # gates (complexity) reports its findings
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.11.4
+          args: --timeout=10m --max-issues-per-linter=0 --max-same-issues=0 --enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main
+          skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
+          only-new-issues: false
+
+      # The other gate jobs restore this entry, so the writer also compiles what they compile (main, once a day).
+      - name: Warm the build cache for the other gate jobs
+        if: ${{ steps.go.outputs.save == 'true' }}
+        timeout-minutes: 15
+        continue-on-error: true  # those gates report their own failures
+        run: make lint-custom vet-tags test-ssqstock
+
+      - name: Save Go cache
+        if: ${{ !cancelled() && (steps.go.outputs.save == 'true' || steps.go.outputs.mod-save == 'true') }}
+        timeout-minutes: 8
+        continue-on-error: true  # a cache problem is not a lint failure
+        uses: ./.github/actions/save-go-cache
+        with:
+          # A failed run leaves a partial build cache, and an exact-key hit would keep it all day.
+          save: ${{ steps.go.outputs.save == 'true' && job.status == 'success' }}
+          path: ${{ steps.go.outputs.cache-path }}
+          key: ${{ steps.go.outputs.cache-key }}
+          mod-save: ${{ steps.go.outputs.mod-save }}
+          mod-path: ${{ steps.go.outputs.mod-path }}
+          mod-key: ${{ steps.go.outputs.mod-key }}
+
+      - name: Runner utilization report
+        if: always()
+        uses: ./.github/actions/runner-utilization/report
+        with:
+          label: lint-golangci
+
+  complexity:
+    name: gates (complexity)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # fetch-depth: 0 (full history, all branches) is required so `origin/main` is
+      # resolvable locally for the complexity gate's --new-from-rev=origin/main below —
+      # see that step's comment for why.
+      #
+      # ref: pins the checkout to the PR's actual head commit, not GitHub's synthetic
+      # refs/pull/N/merge (actions/checkout's default for pull_request events, which tracks
+      # main's current tip independently of base.sha) — see web-lint's identical comment
+      # for the full failure mode this avoids (PR #1144's gofmt diff below has the same bug
+      # shape as web-lint's file-scoped ESLint diff).
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          # Blobless: full commit/tree history (merge-base and origin/main resolve)
+          # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
+          filter: blob:none
+
+      # Inline, not a local action: actions are read from the checked-out PR head, which an older branch lacks.
+      # A Go-only diff skips the web-app-only gates and a web-app-only diff skips the Go lint gates.
+      - name: Scope (which gate families does this diff touch?)
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          go=true; web=true
+          if [ -n "$BASE_SHA" ] && files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA") && [ -n "$files" ]; then
+            go=false; web=false
+            while IFS= read -r f; do
+              case "$f" in
+                web-app/*.go) go=true; web=true ;;
+                web-app/*) web=true ;;
+                *.go|go.mod|go.sum) go=true ;;
+                *) go=true; web=true ;;
+              esac
+            done <<<"$files"
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"; echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "gate families: go=$go web=$web"
+
+      - name: Runner utilization sampler
+        uses: ./.github/actions/runner-utilization
+
+      - name: Set up Go
+        id: go
+        uses: ./.github/actions/setup-go-cached
+        with:
+          go-version-file: 'go.mod'
+          scope: lint
+          golangci-cache: 'true'
+
+      # Generated code is gitignored (see #445): generated inline here (was a separate
+      # lint-prepare job + artifact hand-off, i.e. two more checks per run).
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # web-lint's Jest tests jest.mock() modules under web-app/src/gen/ — module resolution
+      # needs the file to exist even for a mocked import. That needs
+      # web-app/node_modules/.bin/protoc-gen-es, so web-app deps install before buf generate.
+      - name: Install web-app dependencies
+        working-directory: web-app
+        run: bun install --frozen-lockfile
+
+      - uses: ./.github/actions/prepare-stub
+        with:
+          buf-template: buf.gen.yaml
+
       # gocyclo/gocognit/funlen/revive(file-length-limit) flag files/functions getting too
       # big or too complex — the shape that let session/backlog_lifecycle.go grow to 4930
       # lines before anyone noticed (see the code-hotspot-analysis skill + the split PR that
@@ -240,32 +354,11 @@ jobs:
           skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
           only-new-issues: false
 
-      # The other gate jobs restore this entry, so the writer also compiles what they compile (main, once a day).
-      - name: Warm the build cache for the other gate jobs
-        if: ${{ steps.go.outputs.save == 'true' }}
-        timeout-minutes: 15
-        continue-on-error: true  # those gates report their own failures
-        run: make lint-custom vet-tags test-ssqstock
-
-      - name: Save Go cache
-        if: ${{ !cancelled() && (steps.go.outputs.save == 'true' || steps.go.outputs.mod-save == 'true') }}
-        timeout-minutes: 8
-        continue-on-error: true  # a cache problem is not a lint failure
-        uses: ./.github/actions/save-go-cache
-        with:
-          # A failed run leaves a partial build cache, and an exact-key hit would keep it all day.
-          save: ${{ steps.go.outputs.save == 'true' && job.status == 'success' }}
-          path: ${{ steps.go.outputs.cache-path }}
-          key: ${{ steps.go.outputs.cache-key }}
-          mod-save: ${{ steps.go.outputs.mod-save }}
-          mod-path: ${{ steps.go.outputs.mod-path }}
-          mod-key: ${{ steps.go.outputs.mod-key }}
-
       - name: Runner utilization report
         if: always()
         uses: ./.github/actions/runner-utilization/report
         with:
-          label: lint-golangci
+          label: lint-complexity
 
   lint:
     name: gates (go and repo)
@@ -793,7 +886,7 @@ jobs:
 
   gates:
     name: gates
-    needs: [golangci, lint, web]
+    needs: [golangci, complexity, lint, web]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -803,4 +896,4 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "gate jobs: $RESULTS"
-          [ "$RESULTS" = "success success success" ]
+          [ "$RESULTS" = "success success success success" ]
