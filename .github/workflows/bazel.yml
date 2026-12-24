@@ -143,6 +143,7 @@ jobs:
 
       # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
       # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
+      # Built with go, not bazel: it is standard library only and takes seconds, against 60-100 s cold under bazel.
       - name: Select the affected targets (pull requests)
         id: select
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
@@ -151,9 +152,8 @@ jobs:
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
-          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
-          if bazel build --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS //tools/ci/affected-targets &&
-              bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" \
+          if go build -o "$RUNNER_TEMP/affected-targets" ./tools/ci/affected-targets &&
+              "$RUNNER_TEMP/affected-targets" -base "$BASE_SHA" \
               -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
             cat affected-gates.txt >> "$GITHUB_OUTPUT"
           else
@@ -532,6 +532,7 @@ jobs:
 
       # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
       # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
+      # Built with go, not bazel: it is standard library only and takes seconds, against 60-100 s cold under bazel.
       - name: Select the affected targets (pull requests)
         id: select
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
@@ -540,8 +541,8 @@ jobs:
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
-          if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
-              bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" \
+          if go build -o "$RUNNER_TEMP/affected-targets" ./tools/ci/affected-targets &&
+              "$RUNNER_TEMP/affected-targets" -base "$BASE_SHA" \
               -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
             cat affected-gates.txt >> "$GITHUB_OUTPUT"
           else
