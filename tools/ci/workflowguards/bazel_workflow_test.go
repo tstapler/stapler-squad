@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,5 +90,48 @@ func TestBazelWorkflow_should_KeepGateFlagsAndAlwaysFlush(t *testing.T) {
 	}
 	if !gates || flushes == 0 {
 		t.Errorf("gate build flags set = %v, flush steps = %d", gates, flushes)
+	}
+}
+
+// The bazel job leaves these out on pull requests, so a coverage shard has to run them.
+func TestBazelWorkflow_should_RunElsewhere_When_TheBazelJobExcludesATarget(t *testing.T) {
+	t.Parallel()
+	root, err := reporoot.Find()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, ".github/workflows/bazel.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Strategy struct {
+				Matrix struct{ Include []map[string]string }
+			}
+			Steps []struct{ Name, Run string }
+		}
+	}
+	if err := yaml.Unmarshal(raw, &wf); err != nil {
+		t.Fatal(err)
+	}
+	var parts, splits []string
+	for _, m := range wf.Jobs["coverage"].Strategy.Matrix.Include {
+		parts = append(parts, strings.Fields(m["parts"])...)
+		if m["split"] != "" {
+			splits = append(splits, m["split"])
+		}
+	}
+	if !slices.Contains(parts, "smoke") || !slices.Equal(splits, []string{"1/2", "2/2"}) {
+		t.Errorf("parts %v, jest splits %v: want a smoke shard and both halves of jest", parts, splits)
+	}
+	runs := ""
+	for _, s := range wf.Jobs["coverage"].Steps {
+		runs += s.Run + "\n"
+	}
+	for _, want := range []string{"bazel build //:stapler-squad", "--test_env=JEST_SPLIT=", "//web-app:jest", "//server/mcp/...", "TestMCPHandshakeSubprocess"} {
+		if !strings.Contains(runs, want) {
+			t.Errorf("no coverage step runs %q", want)
+		}
 	}
 }
