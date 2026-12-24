@@ -72,9 +72,7 @@ jobs:
 
       - name: Set up Go
         if: steps.scope.outputs.code == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: 'go.mod'
+        uses: ./.github/actions/setup-go-cached
 
       - name: Set up Bazel
         if: steps.scope.outputs.code == 'true'
@@ -227,7 +225,7 @@ jobs:
 
       - name: Nothing to build or test
         if: steps.scope.outputs.code == 'true' && steps.select.outputs.mode == 'none'
-        run: echo "::notice title=Nothing affected::the diff touches no Bazel input; the graph-wide analysis runs in pr-guards"
+        run: echo "::notice title=Nothing affected::the diff touches no Bazel input; the platform target check below still analyses //..."
 
       # Windows is cross-compile only (ADR-005). The cross targets are `manual` (tools/bzl/windows/BUILD.bazel)
       # because building them nogo-validates the whole closure per arch; so they build only off pull requests.
@@ -488,9 +486,7 @@ jobs:
 
       - name: Set up Go
         if: steps.scope.outputs.code == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: 'go.mod'
+        uses: ./.github/actions/setup-go-cached
 
       - name: Set up Bazel
         if: steps.scope.outputs.code == 'true'
