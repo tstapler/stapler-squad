@@ -44,8 +44,67 @@ permissions:
   contents: read
 
 jobs:
-  # The unit and content checks run in background steps of the smoke site build. Then one browser
+  # Four kinds of job so each stays under 10 minutes: unit and content checks, the smoke site build, one browser
   # suite per runner (Lighthouse scores need a runner to themselves), and `checks`, which keeps the check name.
+  unit:
+    name: website unit
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # ratchet:actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        working-directory: website
+        run: bun install --frozen-lockfile
+
+      - name: Unit tests
+        working-directory: website
+        run: bun run test:unit
+
+      - name: Verify content sync
+        working-directory: website
+        run: bun run sync-content -- --check
+
+      - name: Verify features.json is current
+        working-directory: website
+        run: node scripts/build-features.mjs && git diff --exit-code -- src/content/features.json
+
+      # CI-only (deploy-website.yml records full media in its own jobs): smoke-record
+      # the hero clip so the site build has a manifest and one tour to render.
+      - name: "Smoke: fetch submodules"
+        run: git submodule update --init --depth 1
+
+      - name: "Smoke: set up Go"
+        uses: ./.github/actions/setup-go-cached
+        with:
+          go-version-file: 'go.mod'
+
+      # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner.
+      - name: "Smoke: install media tools"
+        uses: tstapler/bazel-toolbox/setup-tools@0905150cbcd101d35ecd9dd63b7e6d015d71d7aa # bazel-toolbox#4
+        with:
+          tools: ffmpeg ffprobe rsvg-convert cwebp jq tmux tesseract
+
+      - name: "Smoke: video post-processing tests"
+        env:
+          REQUIRE_MEDIA_TOOLS: '1'
+        run: scripts/demo-post-process.test.sh
+
+      # Same scan as deploy-website.yml's "OCR the committed website media": a PR that adds or
+      # replaces a committed image or video is scanned before it can merge.
+      - name: "Smoke: OCR the committed website media"
+        run: |
+          go build -o "$RUNNER_TEMP/termcheck" ./tools/promo/cmd/termcheck
+          scripts/ocr-scan-media.sh "$RUNNER_TEMP/termcheck" "$RUNNER_TEMP/committed-ocr" 50 website/public/features
+
   site:
     name: website build
     runs-on: ubuntu-22.04
@@ -105,38 +164,6 @@ jobs:
         uses: tstapler/bazel-toolbox/setup-tools@0905150cbcd101d35ecd9dd63b7e6d015d71d7aa # bazel-toolbox#4
         with:
           tools: ffmpeg ffprobe rsvg-convert cwebp jq tmux tesseract
-
-      - name: Unit tests
-        background: true
-        working-directory: website
-        run: bun run test:unit
-
-      - name: Verify content sync
-        background: true
-        working-directory: website
-        run: bun run sync-content -- --check
-
-      - name: Verify features.json is current
-        background: true
-        working-directory: website
-        run: node scripts/build-features.mjs && git diff --exit-code -- src/content/features.json
-
-      - name: "Smoke: video post-processing tests"
-        background: true
-        env:
-          REQUIRE_MEDIA_TOOLS: '1'
-        run: scripts/demo-post-process.test.sh
-
-      # Same scan as deploy-website.yml's "OCR the committed website media": a PR that adds or
-      # replaces a committed image or video is scanned before it can merge.
-      - name: "Smoke: OCR the committed website media"
-        background: true
-        run: |
-          go build -o "$RUNNER_TEMP/termcheck" ./tools/promo/cmd/termcheck
-          scripts/ocr-scan-media.sh "$RUNNER_TEMP/termcheck" "$RUNNER_TEMP/committed-ocr" 50 website/public/features
-
-      # The recording is timing-sensitive, and the site build rewrites what the checks read.
-      - wait-all: true
 
       # `--scenario all` runs the whole seeder against this server, as deploy does.
       - name: "Smoke: record the dashboard-lifecycle clip"
@@ -254,7 +281,7 @@ jobs:
 
   checks:
     name: checks
-    needs: [site, browser]
+    needs: [unit, site, browser]
     if: ${{ always() }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
@@ -264,4 +291,4 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "website jobs: $RESULTS"
-          [ "$RESULTS" = "success success" ]
+          [ "$RESULTS" = "success success success" ]

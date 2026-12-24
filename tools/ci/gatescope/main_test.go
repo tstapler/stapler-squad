@@ -51,10 +51,11 @@ func TestSelectPackages(t *testing.T) {
 		{"deleted package still lints its importers", []string{"gone/a.go"}, []string{"./other"}, nil},
 		{"embedded file in a package", []string{"mid/data.json"}, []string{"./mid", "./top"}, []string{"./mid"}},
 		{"docs and web files select nothing", []string{"docs/a.md", "web-app/a.ts", "leaf/BUILD.bazel"}, nil, nil},
-		{"module file is global", []string{"leaf/a.go", "go.mod"}, all, all},
-		{"lint config is global", []string{".golangci.yml"}, all, all},
-		{"ent schema is global", []string{"session/ent/schema/a.go"}, all, all},
-		{"unknown file is global", []string{"tools/x.unknownext"}, all, all},
+		{"module file is global for the full pass only", []string{"leaf/a.go", "go.mod"}, all, []string{"./leaf"}},
+		{"lint config is global", []string{".golangci.yml"}, all, nil},
+		{"a global Go file is still gated on its own lines", []string{"leaf/a.go", "proto/x.proto", "mid/x.go", ".github/x.go"}, all, []string{"./leaf", "./mid"}},
+		{"ent schema is global", []string{"session/ent/schema/a.go"}, all, nil},
+		{"unknown file is global", []string{"tools/x.unknownext"}, all, nil},
 		{"build tooling text files select nothing", []string{"tools/bzl/scoping/budget.txt", "tools/bzl/x.bzl"}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -171,6 +171,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          set -euo pipefail  # a failed gatescope must fail the job, not leave the outputs unset
           # The checkout is the PR head, which may predate tools/ci/gatescope: then select everything.
           if [ -d tools/ci/gatescope ]; then
             go run ./tools/ci/gatescope packages -base "$BASE_SHA" -head "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT"
@@ -228,6 +229,7 @@ jobs:
       # timeout, not a finding.
       - name: golangci-lint (complexity/size/duplication gate — new code only)
         if: ${{ !cancelled() && steps.pkgs.outputs.complexity_pkgs != '' }}
+        timeout-minutes: 16
         env:
           PKGS: ${{ steps.pkgs.outputs.complexity_pkgs }}
         run: |
@@ -239,7 +241,7 @@ jobs:
 
       # keep this marker prefix in sync with ciBudgetExceededMarker in server/services/webhooktrigger/github_webhook_pr_fix.go
       - name: Report CI budget exceeded (golangci-lint)
-        if: always() && steps.golangci-lint.outcome == 'cancelled'
+        if: ${{ !cancelled() && steps.golangci-lint.outcome == 'cancelled' }}  # a step timeout, not a superseded run
         run: |
           echo "::error::CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget"
           echo "CI-BUDGET-EXCEEDED: 'go-lint' exceeded its 16m budget" >> "$GITHUB_STEP_SUMMARY"
@@ -315,6 +317,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          set -euo pipefail  # a failed gatescope must fail the job, not leave the outputs unset
           # The checkout is the PR head, which may predate tools/ci/gatescope: then select everything.
           if [ -d tools/ci/gatescope ]; then
             go run ./tools/ci/gatescope families -base "$BASE_SHA" -head "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT"

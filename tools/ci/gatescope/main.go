@@ -93,8 +93,9 @@ type pkg struct {
 }
 
 // selectPackages returns the lint package arguments: full is every changed package plus its transitive
-// importers (a finding depends only on a package and its dependencies), changed is the changed packages
-// alone (the new-code gate only reports changed lines). Either is empty when no Go package is affected.
+// importers (a finding depends only on a package and its dependencies), changed is the packages with
+// changed files (the new-code gate only reports changed lines, whatever else the diff touches). Either is
+// empty when no Go package is affected.
 func selectPackages(files []string, module string, pkgs []pkg) (full, changed []string) {
 	known := map[string]bool{}
 	importers := map[string][]string{}
@@ -107,19 +108,19 @@ func selectPackages(files []string, module string, pkgs []pkg) (full, changed []
 		}
 	}
 	seeds := map[string]bool{}
+	global := false
 	for _, f := range files {
+		global = global || globalForLint(f)
 		switch {
-		case globalForLint(f):
-			return []string{everything}, []string{everything}
 		case strings.HasSuffix(f, ".go"):
 			// A deleted package has no entry of its own but still has importers.
 			seeds[path.Join(module, path.Dir(f))] = true
-		case noLintEffect(f):
+		case globalForLint(f), noLintEffect(f):
 		case known[path.Join(module, path.Dir(f))]:
 			seeds[path.Join(module, path.Dir(f))] = true // possibly embedded
 		case strings.Contains(f, "/testdata/"):
 		default:
-			return []string{everything}, []string{everything}
+			global = true
 		}
 	}
 	reach := map[string]bool{}
@@ -136,7 +137,11 @@ func selectPackages(files []string, module string, pkgs []pkg) (full, changed []
 		reach[p] = true
 		queue = append(queue, importers[p]...)
 	}
-	return dirArgs(reach, known, module), dirArgs(seeds, known, module)
+	full = dirArgs(reach, known, module)
+	if global {
+		full = []string{everything}
+	}
+	return full, dirArgs(seeds, known, module)
 }
 
 func dirArgs(set, known map[string]bool, module string) []string {
