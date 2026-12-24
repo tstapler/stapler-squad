@@ -43,9 +43,6 @@ jest.mock("./VirtualLogList", () => ({
 jest.mock("./JumpToLatestButton", () => ({
   JumpToLatestButton: () => null,
 }));
-jest.mock("./LogViewerToolbar", () => ({
-  LogViewerToolbar: () => <div data-testid="toolbar-stub" />,
-}));
 jest.mock("./ShortcutHelpOverlay", () => ({
   ShortcutHelpOverlay: ({ isOpen }: { isOpen?: boolean }) => (isOpen ? <div data-testid="help-open" /> : null),
 }));
@@ -77,6 +74,16 @@ describe("LogViewer", () => {
     const view = render(<LogViewer source="app" ref={ref} />);
     act(() => setSingleCharEnabled(false));
     act(() => ref.current?.openShortcutHelp());
+    expect(view.queryByTestId("help-open")).not.toBeNull();
+    act(() => setSingleCharEnabled(true));
+  });
+
+  it("gives the session tab a shortcut help button only while single-character shortcuts are off", () => {
+    mockGetLogs.mockResolvedValue({ entries: [], totalCount: 0 });
+    const view = render(<LogViewer source="session" sessionId="s1" />);
+    expect(view.queryByRole("button", { name: "Shortcuts" })).toBeNull();
+    act(() => setSingleCharEnabled(false));
+    fireEvent.click(view.getByRole("button", { name: "Shortcuts" }));
     expect(view.queryByTestId("help-open")).not.toBeNull();
     act(() => setSingleCharEnabled(true));
   });
