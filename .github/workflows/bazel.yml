@@ -438,7 +438,7 @@ jobs:
             parts: mcp
           - shard: guards
             parts: guards oracle scanner
-          # The only PR job that builds the woven binary; a weave-only break fails here.
+          # The only job in this workflow that builds the woven binary on a PR; a weave-only break fails here.
           - shard: smoke
             parts: smoke
           # //web-app:jest split across two runners (JEST_SPLIT, tools/bzl/bun/bun.bzl). Push runs it in the bazel job.
@@ -460,6 +460,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           CHANGED: ${{ github.event.pull_request.changed_files }}
+          PARTS: ${{ matrix.parts }}
         run: |
           code=true
           if [ -n "$PR" ] && [ "${CHANGED:-0}" -le 3000 ] && files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
@@ -474,6 +475,8 @@ jobs:
               esac
             done <<<"$files"
           fi
+          # The jest shards only run on pull requests; elsewhere the bazel job runs the whole suite.
+          if [ "$PARTS" = jest ] && [ -z "$PR" ]; then code=false; fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
       - if: steps.scope.outputs.code == 'true'

@@ -125,6 +125,14 @@ func TestBazelWorkflow_should_RunElsewhere_When_TheBazelJobExcludesATarget(t *te
 	if !slices.Contains(parts, "smoke") || !slices.Equal(splits, []string{"1/2", "2/2"}) {
 		t.Errorf("parts %v, jest splits %v: want a smoke shard and both halves of jest", parts, splits)
 	}
+	excluded := false
+	for _, s := range wf.Jobs["bazel"].Steps {
+		excluded = excluded || strings.Contains(s.Run, "grep -vxE '//(:stapler-squad|web-app:jest)' affected-builds.txt") &&
+			strings.Contains(s.Run, "//... -//:stapler-squad -//web-app:jest >")
+	}
+	if !excluded {
+		t.Error("the bazel job's PR exclusions changed; give each excluded target a coverage shard and update this test")
+	}
 	runs := ""
 	for _, s := range wf.Jobs["coverage"].Steps {
 		runs += s.Run + "\n"
