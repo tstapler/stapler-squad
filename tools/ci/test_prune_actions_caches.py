@@ -78,7 +78,7 @@ class PruneTest(unittest.TestCase):
     def chain(self, stamp, n, age_days, mb=700, manifest="", prefix="bazel-main"):
         rows = [cache(f"{prefix}-pack-{stamp}-{i}", mb=mb, age_days=age_days) for i in range(n)]
         if manifest is not None:
-            rows.append(cache(f"{prefix}-manifest-{stamp}{manifest}", mb=0, age_days=age_days))
+            rows.append(cache(f"{prefix}-manifest-{stamp}{manifest}", mb=0.004, age_days=age_days))
         return rows
 
     def test_full_manifest_supersedes_every_earlier_entry_but_no_later_one(self):
@@ -94,12 +94,27 @@ class PruneTest(unittest.TestCase):
         old = self.chain("1-1-ab-f1", 2, age_days=3, manifest="-full")
         for label, newer in {
             "large append or partial rewrite": self.chain("2-1-cd-f1", 9, age_days=1),
-            "full, then an append": self.chain("2-1-cd-f1", 2, age_days=2, manifest="-full")[:0]
-            + self.chain("3-1-ef-f1", 9, age_days=1),
             "orphan shutdown flush": self.chain("2-1-cd-f2", 20, age_days=1, manifest=None),
         }.items():
             with self.subTest(label):
                 self.assertEqual(prune.superseded_chain_ids(old + newer), set())
+
+    def test_in_flight_peer_packs_uploaded_just_before_the_rewrite_are_kept(self):
+        old = self.chain("1-1-ab-f1", 2, age_days=3)
+        peer = self.chain("2-1-ee-f1", 2, age_days=1.001, manifest=None)
+        new = self.chain("3-1-cd-f1", 2, age_days=1, manifest="-full")
+        self.assertEqual(prune.superseded_chain_ids(old + peer + new), {c.id for c in old})
+
+    def test_tagged_packs_and_retried_manifests_belong_to_their_flush(self):
+        old = self.chain("1-1-ab-f1", 2, age_days=3)
+        tagged = [cache(f"bazel-main-pack-2-1-cd-f1{tag}-0", age_days=1) for tag in ("c1", "a")]
+        manifest = cache("bazel-main-manifest-2-1-cd-f1r1-full", mb=0.004, age_days=1)
+        self.assertEqual(prune.superseded_chain_ids(old + tagged + [manifest]), {c.id for c in old})
+
+    def test_an_empty_manifest_supersedes_nothing(self):
+        old = self.chain("1-1-ab-f1", 2, age_days=3)
+        empty = cache("bazel-main-manifest-2-1-cd-f1-full", mb=0, age_days=1)
+        self.assertEqual(prune.superseded_chain_ids(old + [empty]), set())
 
     def test_size_cap_drops_superseded_entries_before_a_less_recently_used_live_chain(self):
         old = self.chain("1-1-ab-f1", 3, age_days=2, mb=1000)
