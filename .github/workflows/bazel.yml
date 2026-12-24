@@ -513,6 +513,9 @@ jobs:
           df -h /
           # Race test binaries are ~10 GB of a full -race run's upload (83 blobs over 100 MB) and relink in seconds; keep them out of the cache.
           [ "$SHARD" = race ] && echo "build --modify_execution_info=GoLink=+no-remote-cache" >> "$HOME/.bazelrc"
+          # Fetch every hit's outputs up front, so the build does not depend on the cache later. In run 51477378866 the circuit breaker
+          # opened early and rules_go's builder was then missing from the sandbox. The proxy is on loopback: this costs disk, not network.
+          [ "$SHARD" = race ] && echo "build --remote_download_all" >> "$HOME/.bazelrc"
           cat >> "$HOME/.bazelrc" <<EOF
           common --lockfile_mode=error
           build --config=ci --remote_upload_local_results=${CACHE_UPLOAD:-false}
