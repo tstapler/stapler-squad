@@ -110,7 +110,7 @@ test("every lint gate job pins checkout to the PR head, not the stale default me
   // in between — surfaced 2026-10-22 as unrelated pre-existing warnings failing an
   // unrelated PR (#1144). Each job's checkout step must pin `ref:` to the actual head SHA.
   const lines = read(".github/workflows/lint.yml").split("\n");
-  for (const job of ["golangci", "complexity", "lint", "web"]) {
+  for (const job of ["golangci", "lint"]) {
     const start = lines.findIndex((l) => l === `  ${job}:`);
     assert.ok(start !== -1, job);
     const rest = lines.slice(start + 1);

@@ -340,9 +340,10 @@ test('websiteCiWorkflow_should_RunTheSameChecksAsDeploy_When_YamlParsed', () => 
     .filter((step) => !DEPLOY_ONLY.includes(step.name ?? ''));
   assert.ok(deployChecks.some((step) => step.name === 'Stop preview server'));
   // The CI jobs split the deploy's build job, so compare the set of checks, not one job's sequence.
-  const ciSteps = Object.values(ci.jobs).flatMap((job) => job.steps);
+  // `wait-all` only joins background steps; it is not a check.
+  const ciSteps = Object.values(ci.jobs).flatMap((job) => job.steps).filter((step) => !('wait-all' in step));
   const key = (step: Step): string => {
-    const { if: _if, ...rest } = withoutMediaMode(step) as Step & { if?: string };
+    const { if: _if, background: _bg, ...rest } = withoutMediaMode(step) as Step & { if?: string; background?: boolean };
     // `if` differs only by the matrix leg that runs a browser suite; "Stop preview server" keeps deploy's always().
     return JSON.stringify(step.name === 'Stop preview server' ? withoutMediaMode(step) : rest);
   };
@@ -377,7 +378,7 @@ test('websiteCiWorkflow_should_SmokeRecordOneClipAgainstItsOwnBinary_When_YamlPa
   for (const trigger of ['website/**', 'tests/e2e/website-demos/**', 'tests/demo/**']) {
     assert.ok(ci.on.pull_request.paths.includes(trigger), `smoke trigger path ${trigger}`);
   }
-  assert.deepEqual(Object.keys(ci.jobs), ['unit', 'site', 'browser', 'checks'], 'website-ci check budget: six checks');
+  assert.deepEqual(Object.keys(ci.jobs), ['site', 'browser', 'checks'], 'website-ci check budget: five checks');
   for (const job of Object.values(ci.jobs)) assert.ok((job['timeout-minutes'] ?? 0) <= 30);
 });
 
@@ -768,7 +769,7 @@ test('buildJob_should_OcrEveryCommittedMediaFileUnderWebsitePublic', () => {
   const step = stepNamed(loadDeploy().jobs.build, 'OCR the committed website media');
   const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
   const scanned = (run: string) => run.match(/ocr-scan-media\.sh .*? 50 (.+)$/m)?.[1].split(/\s+/) ?? [];
-  const ciStep = stepNamed(ci.jobs.unit, 'Smoke: OCR the committed website media');
+  const ciStep = stepNamed(ci.jobs.site, 'Smoke: OCR the committed website media');
   assert.deepEqual(scanned(runOf(ciStep)), scanned(runOf(step)), 'the PR gate scans what deploy scans');
 
   const media = /\.(png|webp|jpe?g|gif|webm|mp4)$/i;
@@ -853,7 +854,7 @@ test('ocrScans_should_RequireAtLeastFiftyRecognisedWords_Everywhere', () => {
   const runs = [
     runOf(stepNamed(doc.jobs.record, 'OCR the shots and scan for banned terms')),
     runOf(stepNamed(doc.jobs.build, 'OCR the committed website media')),
-    runOf(stepNamed(ci.jobs.unit, 'Smoke: OCR the committed website media')),
+    runOf(stepNamed(ci.jobs.site, 'Smoke: OCR the committed website media')),
   ];
   for (const run of runs) {
     const minWords = Number(run.replace(/\\\n/g, ' ').match(/ocr-scan-media\.sh\s+\S+\s+\S+\s+(\d+)\s/)?.[1]);
@@ -868,7 +869,7 @@ test('mediaWorkflows_should_ShareOneToolboxPin_And_NotAptInstallItsTools_When_Ya
   const record = toolbox(deploy.jobs.record.steps);
   const smoke = toolbox(Object.values(ci.jobs).flatMap((job) => job.steps));
   assert.equal(record.length, 1);
-  assert.equal(smoke.length, 2, 'the unit job (media script tests, OCR) and the site job (recording)');
+  assert.equal(smoke.length, 1);
   // A PR smoke run must record with the same tools as the deploy.
   for (const step of smoke) assert.deepEqual(step.with, record[0].with);
   const build = toolbox(deploy.jobs.build.steps);

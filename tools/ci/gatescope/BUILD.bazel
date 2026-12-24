@@ -1,0 +1,21 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "gatescope_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/tstapler/stapler-squad/tools/ci/gatescope",
+    visibility = ["//visibility:private"],
+)
+
+go_binary(
+    name = "gatescope",
+    embed = [":gatescope_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "gatescope_test",
+    srcs = ["main_test.go"],
+    embed = [":gatescope_lib"],
+)

@@ -1,0 +1,6 @@
+# actionlint does not know step parallelism yet (`background`, `wait-all`; GitHub changelog 2026-06-25).
+paths:
+  .github/workflows/{lint,website-ci}.yml:
+    ignore:
+      - 'unexpected key "background" for step'
+      - 'step must run script with "run" section or run action with "uses" section'
