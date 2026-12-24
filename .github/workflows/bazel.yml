@@ -136,8 +136,10 @@ jobs:
       - name: Freshness gates (gazelle, mod tidy)
         if: steps.scope.outputs.code == 'true'
         run: |
-          bazel build --config=ci //tools/ci/bazel-gates
-          bazel-bin/tools/ci/bazel-gates/bazel-gates_/bazel-gates gazelle mod-tidy
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          bazel build --config=ci $REMOTE_CACHE_FLAGS //tools/ci/bazel-gates
+          # The gazelle gate runs its own bazel, which needs the same flags.
+          BAZEL_BUILD_FLAGS="--config=ci $REMOTE_CACHE_FLAGS" bazel-bin/tools/ci/bazel-gates/bazel-gates_/bazel-gates gazelle mod-tidy
 
       # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
       # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
@@ -149,7 +151,8 @@ jobs:
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
-          if bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets &&
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          if bazel build --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS //tools/ci/affected-targets &&
               bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BASE_SHA" \
               -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
             cat affected-gates.txt >> "$GITHUB_OUTPUT"
@@ -251,13 +254,14 @@ jobs:
 
       # Per-phase timing table from the --profile written by the test step (and the BEP's cache hit ratio). Reporting only.
       - name: Timing summary (profile)
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true
         timeout-minutes: 5
         shell: bash
         run: |
           [ -f profile.gz ] || { echo "no profile.gz, skipping timing summary"; exit 0; }
-          bazel build --config=ci --lockfile_mode=error //tools/ci/profilesummary
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          bazel build --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS //tools/ci/profilesummary
           bazel-bin/tools/ci/profilesummary/profilesummary_/profilesummary -profile profile.gz -bep bep.json -top 8 | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Selector soundness (main pushes only; a dispatch has no before sha): a test that failed here although the PR selector would not
@@ -274,23 +278,25 @@ jobs:
           set -e
           case "$BEFORE_SHA" in ''|0000000000000000000000000000000000000000) echo "no usable before sha; skipping"; exit 0 ;; esac
           [ -f bep.json ] || { echo "no bep.json; skipping"; exit 0; }
-          bazel build --config=ci --lockfile_mode=error //tools/ci/affected-targets //tools/ci/selectormiss
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          bazel build --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS //tools/ci/affected-targets //tools/ci/selectormiss
           bazel-bin/tools/ci/affected-targets/affected-targets_/affected-targets -base "$BEFORE_SHA" > push-selection.txt
           bazel-bin/tools/ci/selectormiss/selectormiss_/selectormiss -bep bep.json -selected push-selection.txt \
             -range "$BEFORE_SHA..$GITHUB_SHA" -summary "$GITHUB_STEP_SUMMARY"
 
       # Driver metrics and the cache-credential counter from the BEP (Task 7.1a); a ::warning shows on auth failures.
       - name: Build metrics (bazel-trend)
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         run: |
           [ -f bep.json ] || { echo "no bep.json, skipping trend"; exit 0; }
-          bazel build --config=ci //tools/ci/bazel-trend
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          bazel build --config=ci $REMOTE_CACHE_FLAGS //tools/ci/bazel-trend
           bazel-bin/tools/ci/bazel-trend/bazel-trend_/bazel-trend -prom -run-id "$GITHUB_RUN_ID" -ref "$GITHUB_REF" \
             -append bazel-trend.jsonl bep.json | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload BEP
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -307,7 +313,7 @@ jobs:
 
       # Bazel truncates test output past --experimental_ui_max_stdouterr_bytes, so keep the jest shards' own logs.
       - name: Collect jest shard evidence
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         run: |
           testlogs="$(bazel info bazel-testlogs --config=ci 2>/dev/null)" || exit 0
@@ -318,7 +324,7 @@ jobs:
             | xargs -0 -r cp --parents -t "$GITHUB_WORKSPACE/jest-evidence")
 
       - name: Upload jest shard evidence
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -331,7 +337,7 @@ jobs:
       # digests, env, args) for a volatile input. Once the cache circuit breaker opens every later upload and lookup is
       # dropped, so late actions (jest, the woven binary) are never cached; the line below says when that happened.
       - name: Report the remote cache circuit breaker
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only
         run: |
           log="$RUNNER_TEMP/bazel-test.log"
@@ -341,7 +347,7 @@ jobs:
           echo "remote-cache-breaker: rejected_calls=$n first=${first:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload execution log
-        if: ${{ always() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -352,7 +358,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload profile
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -365,7 +371,7 @@ jobs:
       # mid-tar (tar exit 1), and on main, which also cross-compiles Windows, the output base leaves no room
       # for the archive (tar exit 2, ENOSPC). `clean --expunge` drops the output base and stops the server.
       - name: Report the largest build outputs (main)
-        if: ${{ always() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
         continue-on-error: true
         run: |
           out="$(bazel info execution_root)/bazel-out"
@@ -376,6 +382,7 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # always(), not !cancelled(): a cancelled or timed-out main run must still publish what it built.
       - name: Publish and report the remote cache
         if: ${{ always() && steps.scope.outputs.code == 'true' }}
         uses: ./.github/actions/bazel-cache-proxy/flush
