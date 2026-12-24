@@ -13,7 +13,7 @@ const goodGroup = `filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//session:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
         "//tools/sourceguards/services:__pkg__",
     ],
 )
@@ -21,7 +21,7 @@ const goodGroup = `filegroup(
 
 const leafLabel = `"//session/leaf:go_sources"`
 
-const aggVis = `["//tools/sourceguards/services:__pkg__", "//session:__pkg__"]`
+const aggVis = `["//tools/sourceguards/services:__pkg__", "//tools/sourceguards/session:__pkg__"]`
 
 func aggregator(srcs ...string) string {
 	quoted := make([]string, len(srcs))
@@ -72,7 +72,7 @@ func fixture(t *testing.T, leafBuild, data, deps string) string {
 	t.Helper()
 	root := t.TempDir()
 	data += "\n        \"" + aggregatorLabel + "\","
-	write(t, root, "session/BUILD.bazel", buildWith("session_test", data, deps))
+	write(t, root, "tools/sourceguards/session/BUILD.bazel", buildWith("session_test", data, deps))
 	write(t, root, "tools/sourceguards/services/BUILD.bazel", buildWith("services_test", data, deps))
 	write(t, root, "tools/bzl/scandata/BUILD.bazel", aggregator())
 	write(t, root, noBuildFile, "# header comment\n")
@@ -109,7 +109,7 @@ func TestCheck_ShouldFlagMissingDataEntry_WhenScannerPackageDoesNotListLeaf(t *t
 	got, err := check(fixture(t, goodGroup, "", ""))
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	require.Contains(t, got[1], "tools/sourceguards/services/BUILD.bazel go_test services_test data")
+	require.Contains(t, got[0], "tools/sourceguards/services/BUILD.bazel go_test services_test data")
 }
 
 func TestCheck_ShouldFlagCommentedOutDataEntry(t *testing.T) {
@@ -130,10 +130,10 @@ func TestCheck_ShouldFlagLabelInOtherTargetData_WhenNotInScannerTest(t *testing.
 	t.Parallel()
 	root := fixture(t, goodGroup, "        "+leafLabel+",", "")
 	other := buildWith("other_test", "        "+leafLabel+",", "")
-	write(t, root, "session/BUILD.bazel", buildWith("session_test", `"`+aggregatorLabel+`",`, "")+other)
+	write(t, root, "tools/sourceguards/session/BUILD.bazel", buildWith("session_test", `"`+aggregatorLabel+`",`, "")+other)
 	got, err := check(root)
 	require.NoError(t, err)
-	require.Equal(t, []string{"session/leaf: go_sources not in session/BUILD.bazel go_test session_test data"}, got)
+	require.Equal(t, []string{"session/leaf: go_sources not in tools/sourceguards/session/BUILD.bazel go_test session_test data"}, got)
 }
 
 func TestCheck_ShouldFlagPrivateVisibility(t *testing.T) {
@@ -141,8 +141,8 @@ func TestCheck_ShouldFlagPrivateVisibility(t *testing.T) {
 	got, err := check(fixture(t, visGroup(`["//visibility:private"]`), "        "+leafLabel+",", ""))
 	require.NoError(t, err)
 	require.Equal(t, []string{
-		"session/leaf: go_sources not visible to //session",
 		"session/leaf: go_sources not visible to //tools/sourceguards/services",
+		"session/leaf: go_sources not visible to //tools/sourceguards/session",
 	}, got)
 }
 
@@ -207,7 +207,7 @@ func TestCheck_ShouldFlagModulePackage_WhenNotInAggregator(t *testing.T) {
 
 func TestCheck_ShouldFlagModulePackage_WhenNotVisibleToScandata(t *testing.T) {
 	t.Parallel()
-	private := strings.Replace(scandataGroup, `"//tools/bzl/scandata:__pkg__"`, `"//session:__pkg__"`, 1)
+	private := strings.Replace(scandataGroup, `"//tools/bzl/scandata:__pkg__"`, `"//tools/sourceguards/session:__pkg__"`, 1)
 	got, err := check(moduleFixture(t, private, "//server/adapters:go_sources"))
 	require.NoError(t, err)
 	require.Equal(t, []string{"server/adapters: go_sources not visible to //tools/bzl/scandata"}, got)
@@ -216,13 +216,13 @@ func TestCheck_ShouldFlagModulePackage_WhenNotVisibleToScandata(t *testing.T) {
 func TestCheck_ShouldFlagAggregator_WhenMissingFromScannerDataOrInvisible(t *testing.T) {
 	t.Parallel()
 	root := moduleFixture(t, scandataGroup, "//server/adapters:go_sources")
-	write(t, root, "session/BUILD.bazel", buildWith("session_test", "        "+leafLabel+",", ""))
-	write(t, root, "tools/bzl/scandata/BUILD.bazel", strings.Replace(aggregator("//server/adapters:go_sources"), aggVis, `["//session:__pkg__"]`, 1))
+	write(t, root, "tools/sourceguards/session/BUILD.bazel", buildWith("session_test", "        "+leafLabel+",", ""))
+	write(t, root, "tools/bzl/scandata/BUILD.bazel", strings.Replace(aggregator("//server/adapters:go_sources"), aggVis, `["//tools/sourceguards/session:__pkg__"]`, 1))
 	got, err := check(root)
 	require.NoError(t, err)
 	require.Equal(t, []string{
 		aggregatorLabel + ": module_go_sources not visible to //tools/sourceguards/services",
-		aggregatorLabel + ": not in session/BUILD.bazel go_test session_test data",
+		aggregatorLabel + ": not in tools/sourceguards/session/BUILD.bazel go_test session_test data",
 	}, got)
 }
 
@@ -302,7 +302,7 @@ func consumerFixture(t *testing.T, leafVis string) string {
 
 func TestCheck_ShouldFlagGoSourcesReference_WhenReferrerNotInVisibility(t *testing.T) {
 	t.Parallel()
-	got, err := check(consumerFixture(t, `["//tools/sourceguards/services:__pkg__", "//session:__pkg__"]`))
+	got, err := check(consumerFixture(t, `["//tools/sourceguards/services:__pkg__", "//tools/sourceguards/session:__pkg__"]`))
 	require.NoError(t, err)
 	require.Equal(t, []string{"session/consumer: //session/leaf:go_sources not visible to //session/consumer " + consumerVisibilityHint}, got)
 }
@@ -322,7 +322,7 @@ func TestCheck_ShouldFlagGoSourcesReferenceAsUnsupported_WhenVisibilityIsVariabl
 
 func TestCheck_ShouldPassGoSourcesReference_WhenReferrerInVisibility(t *testing.T) {
 	t.Parallel()
-	got, err := check(consumerFixture(t, `["//tools/sourceguards/services:__pkg__", "//session:__pkg__", "//session/consumer:__pkg__"]`))
+	got, err := check(consumerFixture(t, `["//tools/sourceguards/services:__pkg__", "//tools/sourceguards/session:__pkg__", "//session/consumer:__pkg__"]`))
 	require.NoError(t, err)
 	require.Empty(t, got)
 }

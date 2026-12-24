@@ -73,7 +73,7 @@ filegroup(
     srcs = glob(["*.go"]),
     visibility = [
         "//server/services/approvals:__pkg__",
-        "//session:__pkg__",
         "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )
