@@ -9,6 +9,7 @@ on:
       - 'go.sum'
       - 'Makefile'
       - '.golangci.yml'
+      - 'tools/bzl/ent/ent_flags.txt'
       - 'proto/**'
       - 'web-app/**.css'
       - 'web-app/**.ts'
@@ -56,6 +57,7 @@ on:
       - 'go.sum'
       - 'Makefile'
       - '.golangci.yml'
+      - 'tools/bzl/ent/ent_flags.txt'
       - 'proto/**'
       - 'web-app/**.css'
       - 'web-app/**.ts'
@@ -178,6 +180,11 @@ jobs:
           else
             printf 'lint_pkgs=./...\ncomplexity_pkgs=./...\n' >> "$GITHUB_OUTPUT"
           fi
+
+      # install-only skips the action's own verify, and `run` ignores unknown keys (a misspelt threshold passes).
+      - name: Verify golangci-lint config
+        if: ${{ !cancelled() }}
+        run: golangci-lint config verify
 
       # Soft-timeout wrapper (16m, below this job's hard timeout-minutes ceiling):
       # golangci-lint-action is a `uses:` step, so it can't be wrapped with the shell
@@ -614,7 +621,7 @@ jobs:
       # Push-only: base is github.event.before; other events report only. PRs run this in
       # backlog-scaffolding-guard.yml's always-run pr-guards job instead.
       - name: Docs coverage (report-only)
-        if: ${{ github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         env:
           EVENT_BEFORE: ${{ github.event.before }}
         run: |
@@ -632,7 +639,7 @@ jobs:
 
       # One trend row per main push; deploy-website.yml's weekly notify job reads the last 8 (Task 4.1.4b).
       - name: Upload docs-coverage trend
-        if: ${{ github.event_name == 'push' && hashFiles('docs-coverage-trend.json') != '' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && hashFiles('docs-coverage-trend.json') != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: docs-coverage-trend

@@ -47,9 +47,11 @@ func shards(mode string, estimatedSeconds int) []int {
 func families(files []string) (goGates, webGates bool) {
 	for _, f := range files {
 		switch {
-		// The web gates walk the built UI against the server's auth exemption and static handler.
+		// The web gates walk the built UI against the server's auth exemption and static handler,
+		// which compile against log and config/workspacepath.
 		case strings.HasSuffix(f, ".go") && (strings.HasPrefix(f, "web-app/") ||
-			strings.HasPrefix(f, "server/middleware/") || strings.HasPrefix(f, "server/web/")):
+			strings.HasPrefix(f, "server/middleware/") || strings.HasPrefix(f, "server/web/") ||
+			strings.HasPrefix(f, "log/") || strings.HasPrefix(f, "config/workspacepath/")):
 			return true, true
 		case strings.HasPrefix(f, "web-app/"):
 			webGates = true
@@ -65,7 +67,8 @@ func families(files []string) (goGates, webGates bool) {
 // globalForLint reports files whose effect on lint findings is not limited to their own package.
 func globalForLint(f string) bool {
 	switch f {
-	case "go.mod", "go.sum", ".golangci.yml", ".golangci.yaml", "Makefile", "buf.yaml", "buf.gen.yaml":
+	case "go.mod", "go.sum", ".golangci.yml", ".golangci.yaml", "Makefile", "buf.yaml", "buf.gen.yaml",
+		"tools/bzl/ent/ent_flags.txt": // changes the generated ent code
 		return true
 	}
 	return strings.HasPrefix(f, "proto/") || strings.HasPrefix(f, ".github/") || strings.HasPrefix(f, "session/ent/schema/")
