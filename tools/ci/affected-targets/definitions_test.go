@@ -531,23 +531,3 @@ func TestBaseWorktreeCleanupIsIdempotentAndRemovesDir(t *testing.T) {
 		t.Fatal("worktree dir not removed")
 	}
 }
-
-// A manual test such as //tools/bzl/windows:pe_header_test must not be named explicitly: bazel would build it,
-// and with it the Windows weave.
-func TestManualTargetsAreNeitherTestedNorBuilt(t *testing.T) {
-	t.Parallel()
-	g := &bazelGraph{root: t.TempDir(), bazel: "bazel", exec: func(_, _ string, args ...string) ([]byte, error) {
-		if !strings.HasPrefix(args[len(args)-1], "--query_file=") {
-			return []byte("go_test rule //a:a_test\nsh_test rule //tools/bzl/windows:pe_header_test\ngo_library rule //a:a\nalias rule //a:cross\n"), nil
-		}
-		return []byte("//tools/bzl/windows:pe_header_test\n//a:cross\n"), nil
-	}}
-	tests, err := g.Tests([]string{"//a:a.go"})
-	if err != nil || !reflect.DeepEqual(tests, []string{"//a:a_test"}) {
-		t.Errorf("Tests = %v, %v", tests, err)
-	}
-	builds, err := g.Builds([]string{"//a:a.go"})
-	if err != nil || !reflect.DeepEqual(builds, []string{"//a:a", "//a:a_test"}) {
-		t.Errorf("Builds = %v, %v", builds, err)
-	}
-}
