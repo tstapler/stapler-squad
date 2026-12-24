@@ -32,5 +32,11 @@ runs:
             END { for (k in c) printf "%-8s %6d blobs %8.0f MB\n", k, c[k], s[k]/1e6; printf "total    %6d blobs %8.0f MB\n", n, t/1e6 }' | sort
           echo '```'
         } | tee -a "$GITHUB_STEP_SUMMARY" || true
-        kill "$(cat "$dir/pid")" 2>/dev/null || true
+        # Wait for the exit: a shutdown flush still uploading when the job ends leaves packs no manifest lists.
+        pid=$(cat "$dir/pid")
+        kill "$pid" 2>/dev/null || true
+        for _ in $(seq 340); do
+          case $(ps -o stat= -p "$pid" 2>/dev/null) in ''|Z*) break ;; esac
+          sleep 1
+        done
         grep -E "restored|no cache manifest|WARN|ERROR" "$dir/proxy.log" | tail -20 || true

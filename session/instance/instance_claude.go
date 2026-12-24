@@ -326,6 +326,13 @@ func (i *Instance) RunWithResume(ctx context.Context, message string) (string, e
 	return result, nil
 }
 
+// SetLiveHistoryInfo is SetHistoryInfo for a running process's report; see record.SetLiveHistoryInfo.
+func (i *Instance) SetLiveHistoryInfo(conversationUUID, historyFilePath string, processStarted time.Time) {
+	if record.SetLiveHistoryInfo(&i.rec, conversationUUID, historyFilePath, processStarted) {
+		log.ForSession(i.Title).Info("conversation uuid set", "uuid", conversationUUID, "history", historyFilePath)
+	}
+}
+
 // SetHistoryInfo updates the conversation UUID and history file path; see record.SetHistoryInfo.
 // A no-op when both are already set.
 func (i *Instance) SetHistoryInfo(conversationUUID, historyFilePath string) {
