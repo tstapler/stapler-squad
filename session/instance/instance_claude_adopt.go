@@ -56,9 +56,11 @@ func (i *Instance) AdoptionFilter(sharedDir bool) claudeproc.AdoptionFilter {
 
 	// A worktree is this session's own directory, so its newest conversation is its own.
 	// Any other directory can hold several sessions' conversations: never guess there.
+	clearedUUID, clearedAt := record.ClearedConversation(&i.rec)
 	return claudeproc.AdoptionFilter{
 		SessionTitle: i.Title,
-		ClearedAt:    record.ConversationClearedAt(&i.rec),
+		ClearedAt:    clearedAt,
+		ClearedUUID:  clearedUUID,
 		NotBefore:    notBefore,
 		ExclusiveDir: !sharedDir && i.gitManager.HasWorktree(),
 	}

@@ -3,6 +3,7 @@ package importer
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -89,4 +90,29 @@ func TestHistoryLinker_should_NotLinkLocalHistory_When_SessionIsRemote(t *testin
 	f.linker.ScanAll()
 
 	assert.False(t, a.HasClaudeSession())
+}
+
+// The cleared conversation's old process may append to it and then exit.
+func TestHistoryLinker_should_NotReadoptTheClearedConversation_When_ItWasWrittenAfterTheClear(t *testing.T) {
+	t.Parallel()
+	for name, linkedAfter := range map[string]string{"never relinked": "", "relinked": claimOther} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLiveFixture(t)
+			f.write(t, claimOldStart, "{}", time.Hour)
+			a := f.session("a", 100, claimOldStart)
+			a.ClearConversationState()
+			if linkedAfter != "" {
+				f.write(t, linkedAfter, "{}", time.Minute)
+				a.SetHistoryInfo(linkedAfter, filepath.Join(f.dir, linkedAfter+".jsonl"))
+			}
+			// Alone in its directory, so the path guess follows the newest file.
+			f.linker.SetInstances([]*instance.Instance{a})
+			f.write(t, claimOldStart, "{}", -time.Minute)
+
+			f.linker.ScanAll()
+
+			assert.Equal(t, linkedAfter, a.GetClaudeConversationUUID())
+		})
+	}
 }

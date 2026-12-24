@@ -243,6 +243,7 @@ type releasingTymux struct {
 func (f *releasingTymux) HasSession() bool            { return f.attached }
 func (f *releasingTymux) SetSessionLabel(l string)    { f.label = l }
 func (f *releasingTymux) ReleaseAdoptedSession() bool { f.released++; return true }
+func (f *releasingTymux) AppendEnv(...string)         {}
 
 func restoredTymuxWith(t *testing.T, fake tymux.TymuxManager, title string) *instance.Instance {
 	t.Helper()

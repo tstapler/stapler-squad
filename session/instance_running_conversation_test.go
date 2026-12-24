@@ -17,7 +17,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 )
 
-type aliveInspector struct{ fixturetest.MockProcessInspector }
+type aliveInspector struct {
+	fixturetest.MockProcessInspector
+}
 
 func (*aliveInspector) ParentPID(int32) (int32, error)  { return 1, nil }
 func (*aliveInspector) CreateTime(int32) (int64, error) { return 0, nil }
