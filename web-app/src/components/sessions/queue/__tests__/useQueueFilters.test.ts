@@ -6,6 +6,7 @@ const mockReplace = jest.fn();
 let mockSearchParams = new URLSearchParams();
 
 jest.mock("@/lib/nav", () => ({
+  ...jest.requireActual("@/lib/nav/impl.memory"),
   useRouter: () => ({ replace: mockReplace }),
   useSearchParams: () => mockSearchParams,
 }));
