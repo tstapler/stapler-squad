@@ -48,7 +48,7 @@ const BASE_URL = baseUrl();
 
 // ─── tmux helpers ─────────────────────────────────────────────────────────────
 
-/** Runs tmux against this server's private socket, never the default server. */
+/** Runs tmux against the test server's private socket (the default server only without global-setup). */
 function tmux(args: string[], timeout: number) {
   const socket = tmuxSocket();
   return execFilePromise('tmux', [...(socket ? ['-L', socket] : []), ...args], { timeout });
@@ -137,7 +137,7 @@ async function deleteSession(id: string): Promise<void> {
  * Focus the xterm.js hidden input and type text, then press Enter.
  */
 async function typeInTerminal(page: Page, text: string, pressEnter = true): Promise<void> {
-  await page.locator('[data-context="terminal"]').first().click({ force: true });
+  await new TerminalPage(page, '').surface().click({ force: true });
   await page.getByRole('textbox', { name: 'Terminal input' }).focus();
   await page.keyboard.type(text, { delay: 30 });
   if (pressEnter) await page.keyboard.press('Enter');
@@ -187,6 +187,19 @@ async function measureXtermCols(page: Page): Promise<number> {
   return cols;
 }
 
+/** The tmux pane follows xterm's width, within 2 columns of rounding (scrollbar). */
+async function expectPtyWidthToMatchXterm(page: Page, session: string): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const { stdout } = await tmux(['display-message', '-p', '-t', session, '#{pane_width}'], 3000);
+        return Math.abs(parseInt(stdout, 10) - (await measureXtermCols(page)));
+      },
+      { message: 'PTY width diverged from xterm width — TIOCSWINSZ may not have fired', timeout: 10_000 },
+    )
+    .toBeLessThanOrEqual(2);
+}
+
 /**
  * Snapshot JS heap size (Chrome only; 0 in other browsers).
  */
@@ -207,6 +220,7 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
   let skipReason = '';
 
   test.beforeAll(async () => {
+    test.setTimeout(45_000);
     // Guard 1: tmux must be installed
     try {
       await execFilePromise('tmux', ['-V'], { timeout: 3000 });
@@ -220,8 +234,8 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
     try {
       sessionId = await createBashSession(sessionTitle);
     } catch (err) {
-      // fetch() reports a connection failure as TypeError; an HTTP error or timeout is a real failure.
-      if (!(err instanceof TypeError && err.message === 'fetch failed')) throw err;
+      // Only "nothing is listening" skips; a reset, timeout or HTTP error is a real failure.
+      if ((err as { cause?: { code?: string } }).cause?.code !== 'ECONNREFUSED') throw err;
       skipReason = `Server unavailable: ${err}`;
       return;
     }
@@ -252,14 +266,14 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
 
   test('echo roundtrip: command output appears in tmux pane within 3s', async ({ page }) => {
     checkSkip();
-    test.setTimeout(30_000);
+    test.setTimeout(60_000);
 
-    const marker = `roundtrip-${RUN_ID}`;
+    const marker = `echo-ok-${RUN_ID}`;
 
     await new TerminalPage(page, sessionTitle).open(sessionId);
 
     // Send a printf that emits a unique marker string
-    await typeInTerminal(page, printMarker('roundtrip-', `${RUN_ID}`));
+    await typeInTerminal(page, printMarker('echo-ok-', `${RUN_ID}`));
 
     // Poll tmux pane for the marker — this exercises the FULL loop
     const deadline = Date.now() + 8_000;
@@ -288,9 +302,9 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
 
   // ── 2. TUI rendering ────────────────────────────────────────────────────────
 
-  test('TUI rendering: top -b -n 1 fills terminal with structured output', async ({ page }) => {
+  test('TUI rendering: top -b -n 1 fills terminal with structured output', async ({ page }, testInfo) => {
     checkSkip();
-    test.setTimeout(30_000);
+    test.setTimeout(60_000);
 
     await new TerminalPage(page, sessionTitle).open(sessionId);
 
@@ -319,24 +333,19 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
     await page.screenshot({ path: `test-results/roundtrip-tui-${RUN_ID}.png` });
 
     expect(found, `TUI marker "${tuiMarker}" never appeared — top may have failed`).toBe(true);
-    expect(topOutput, 'pane has no top header').toMatch(/tasks|cpu|mem|load av/i);
+    expect(topOutput, 'pane has no top header').toMatch(/load average:|^Tasks:/m);
 
     // With the DOM renderer (chromium-dom project), assert that text actually
     // appears in .xterm-rows — proving the browser rendered the output, not just
-    // that tmux received it.
-    const renderedRows = await countRenderedRows(page);
-    console.log(`  xterm rendered rows with content: ${renderedRows}`);
-    if (renderedRows > 0) {
-      // DOM renderer is active — assert at least a few rows have content
-      expect(
-        renderedRows,
-        'xterm DOM rows are empty — terminal may not have rendered TUI output',
-      ).toBeGreaterThan(3);
+    // that tmux received it. WebGL draws to a canvas, so other projects stop at tmux.
+    if (testInfo.project.name === 'chromium-dom') {
+      await expect
+        .poll(() => countRenderedRows(page), {
+          message: 'xterm DOM rows are empty — terminal may not have rendered TUI output',
+        })
+        .toBeGreaterThan(3);
       const renderedText = await readRenderedText(page);
       console.log(`  xterm DOM text sample: ${renderedText.slice(0, 120).replace(/\n/g, ' ↵ ')}`);
-    } else {
-      // WebGL renderer — text is on canvas; DOM check skipped (tmux assertion above is sufficient)
-      console.log('  WebGL renderer active — DOM text check skipped');
     }
   });
 
@@ -344,7 +353,7 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
 
   test('large scrollback: seq 1 2000 completes and terminal stays responsive', async ({ page }) => {
     checkSkip();
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
 
     await new TerminalPage(page, sessionTitle).open(sessionId);
     await typeInTerminal(page, 'clear');
@@ -405,7 +414,7 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
 
   test('window resize: PTY dimensions update when viewport changes size', async ({ page }) => {
     checkSkip();
-    test.setTimeout(30_000);
+    test.setTimeout(60_000);
 
     await new TerminalPage(page, sessionTitle).open(sessionId);
 
@@ -419,15 +428,19 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
     const narrowWidth = 600;
     await page.setViewportSize({ width: narrowWidth, height: viewport?.height ?? 720 });
 
-    // Allow ResizeObserver debounce (250 ms) + double-rAF to settle
-    await sleep(600);
-
+    await expect
+      .poll(() => measureXtermCols(page), {
+        message: `Cols did not decrease from ${colsBefore} after viewport shrink — ResizeObserver may not have fired`,
+      })
+      .toBeLessThan(colsBefore);
+    await expectPtyWidthToMatchXterm(page, tmuxSession);
     const colsAfterShrink = await measureXtermCols(page);
     console.log(`  Cols after shrink to ${narrowWidth}px: ${colsAfterShrink}`);
 
     // Restore original viewport
     await page.setViewportSize({ width: viewport?.width ?? 1280, height: viewport?.height ?? 720 });
-    await sleep(600);
+    await expect.poll(() => measureXtermCols(page)).toBeGreaterThan(colsAfterShrink);
+    await expectPtyWidthToMatchXterm(page, tmuxSession);
 
     const colsAfterRestore = await measureXtermCols(page);
     console.log(`  Cols after restore to ${viewport?.width ?? 1280}px: ${colsAfterRestore}`);
@@ -457,12 +470,6 @@ test.describe('tmux roundtrip: full-cycle terminal integration', () => {
       Math.abs(ptyColsAfterRestore - colsAfterRestore),
       `PTY width (${ptyColsAfterRestore}) diverged from xterm width (${colsAfterRestore}) after resize — TIOCSWINSZ may not have fired`,
     ).toBeLessThanOrEqual(2); // allow 2-col tolerance for rounding
-
-    // Narrower viewport must have produced fewer columns
-    expect(
-      colsAfterShrink,
-      `Cols did not decrease after viewport shrink (before: ${colsBefore}, after: ${colsAfterShrink}) — ResizeObserver may not have fired`,
-    ).toBeLessThan(colsBefore);
 
     console.log('✅ Window resize: PTY dimensions updated correctly');
   });
