@@ -178,9 +178,7 @@ mkdir -p "$TEST_UNDECLARED_OUTPUTS_DIR"
 SHARD=""
 if [ "${{TEST_TOTAL_SHARDS:-0}}" -gt 1 ]; then
   [ -z "${{TEST_SHARD_STATUS_FILE:-}}" ] || touch "$TEST_SHARD_STATUS_FILE"
-  # CI splits the suite across runners: JEST_SPLIT=i/n runs the i-th of n slices, cut into this target's shards.
-  SPLIT="${{JEST_SPLIT:-1/1}}"
-  SHARD="--shard=$(( (${{SPLIT%/*}} - 1) * TEST_TOTAL_SHARDS + TEST_SHARD_INDEX + 1 ))/$(( ${{SPLIT#*/}} * TEST_TOTAL_SHARDS ))"
+  SHARD="--shard=$((TEST_SHARD_INDEX + 1))/$TEST_TOTAL_SHARDS"
 fi
 bun x jest --selectProjects web-app --ci --no-coverage --maxWorkers=2 --reporters=summary $SHARD {ignore} --json --outputFile="$TEST_UNDECLARED_OUTPUTS_DIR/jest.json" {tests}
 """
