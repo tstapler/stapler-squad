@@ -79,7 +79,7 @@ func printFooter(problems []string) {
 	}
 	if fixable {
 		fmt.Fprintln(os.Stderr, "Run `go run ./tools/bzl/scandata -fix .` to add missing go_sources filegroups (including session/ leaves and their\n"+
-			"label in the go_test data of session/BUILD.bazel and tools/sourceguards/services/BUILD.bazel) and regenerate the aggregator.")
+			"label in the go_test data of tools/sourceguards/{session,services}/BUILD.bazel) and regenerate the aggregator.")
 	}
 	if visibility {
 		fmt.Fprintln(os.Stderr, "For a go_sources reference that is not visible: -fix does not change visibility. Add the referencing package's\n"+

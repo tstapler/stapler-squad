@@ -49,7 +49,7 @@ go_test(
     ],
 )
 
-# Read by session's legacy item-PR reader scan and the PullRequestState write-allow-list scan.
+# Read by the session guards' legacy item-PR reader scan and the PullRequestState write-allow-list scan.
 filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
