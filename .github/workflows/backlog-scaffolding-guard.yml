@@ -61,9 +61,10 @@ jobs:
         id: scope
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANGED_COUNT: ${{ github.event.pull_request.changed_files }}
         run: |
           set -euo pipefail
-          CHANGED=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')
+          CHANGED=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
           # Any added or modified file can contain a banned term, so only a deletion-only or empty
           # diff is skipped. Cheap to over-run; the point of the step is a result on every PR.
           if [ -z "$CHANGED" ]; then
@@ -72,6 +73,23 @@ jobs:
           else
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           fi
+
+          # Same rule as bazel.yml's "Does this change need a build?" step (tools/ci/workflowguards compares the two):
+          # code=true means the `bazel` job runs its platform target check, which analyses //... already.
+          code=true
+          if [ "${CHANGED_COUNT:-0}" -le 3000 ] && [ -n "$CHANGED" ]; then
+            code=false
+            while IFS= read -r f; do
+              case "$f" in
+                CHANGELOG.md) code=true ;;     # embedded in the binary
+                project_plans/*|website/*) ;;  # in .bazelignore; docs/ is not skipped because tests read it
+                */*) code=true ;;
+                *.md) ;;
+                *) code=true ;;
+              esac
+            done <<<"$CHANGED"
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
       - name: Check PR diff for backlog scaffolding files
         if: ${{ !cancelled() && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
@@ -226,17 +244,18 @@ jobs:
           bash tools/bzl/check-test-tags.sh
           go run ./tools/bzl/scandata .
 
-      # Analysis errors (visibility, missing deps) are deterministic and cheap, but the non-blocking `bazel` job
-      # hid them (#1690). No --keep_going: with --nobuild it silently skips the failing target.
+      # Analysis errors (visibility, missing deps) must block (#1690). The required `bazel` job analyses //... in
+      # tools/bzl/check-platform-targets.sh, so this runs only when that job skips its build or is advisory.
+      # No --keep_going: with --nobuild it silently skips the failing target.
       - name: Set up Bazel (repository cache)
-        if: ${{ !cancelled() && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
+        if: ${{ !cancelled() && github.event.action != 'labeled' && github.event.action != 'unlabeled' && (steps.scope.outputs.code != 'true' || vars.BAZEL_ADVISORY == 'true') }}
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
           repository-cache: true
 
       - name: Analyze the full graph
-        if: ${{ !cancelled() && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
+        if: ${{ !cancelled() && github.event.action != 'labeled' && github.event.action != 'unlabeled' && (steps.scope.outputs.code != 'true' || vars.BAZEL_ADVISORY == 'true') }}
         run: bazel build --config=ci --lockfile_mode=error --nobuild //...
 
       # Agent-enablement and reviewability guards (Stories 11.1-11.8). Pure shell, no Bazel build.

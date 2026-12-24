@@ -1,15 +1,27 @@
-name: 'Save the Go module + build cache'
+name: 'Save the Go module and build caches'
 description: >
   Last step of the writer job, with setup-go-cached's outputs: trims GOCACHE, then saves. An explicit
   step, not a post step, so it does not depend on how deeply it is nested.
 
 inputs:
+  save:
+    description: setup-go-cached's save output (build cache).
+    default: 'false'
   path:
     description: setup-go-cached's cache-path output.
     required: true
   key:
     description: setup-go-cached's cache-key output.
     required: true
+  mod-save:
+    description: setup-go-cached's mod-save output (module cache).
+    default: 'false'
+  mod-path:
+    description: setup-go-cached's mod-path output.
+    default: ''
+  mod-key:
+    description: setup-go-cached's mod-key output.
+    default: ''
   max-build-cache-mb:
     # Race archives for server, session and config are 3838 MB and non-race ./... 3974 MB (about 6:1
     # under zstd). A cap near the writer's own output makes the trim drop it before it is saved.
@@ -20,13 +32,28 @@ runs:
   using: composite
   steps:
     - name: Trim Go build cache
+      if: inputs.save == 'true'
       shell: bash
       env:
         MAX_MB: ${{ inputs.max-build-cache-mb }}
       run: ./tools/ci/trim-go-cache.sh "$(go env GOCACHE)" "$MAX_MB"
 
-    - name: Save Go caches
+    - name: Save Go build cache
+      if: inputs.save == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ inputs.path }}
         key: ${{ inputs.key }}
+
+    # Start from empty so versions dropped from go.sum do not accumulate across restore-key hits.
+    - name: Refill the module cache from go.sum
+      if: inputs.mod-save == 'true'
+      shell: bash
+      run: go clean -modcache && go mod download
+
+    - name: Save Go module cache
+      if: inputs.mod-save == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.mod-path }}
+        key: ${{ inputs.mod-key }}

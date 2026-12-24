@@ -3,6 +3,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_test(
     name = "workflowguards_test",
     srcs = [
+        "analysis_coverage_test.go",
         "budget_marker_test.go",
         "checkout_test.go",
     ],

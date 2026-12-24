@@ -7,9 +7,13 @@ set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 if [ -n "${BAZEL_REAL:-}" ]; then bz=tools/bazel; else bz=bazel; fi
 
-errs=$($bz build --nobuild --keep_going //... 2>&1 | grep -c '^ERROR')
-if [ "$errs" -ne 0 ]; then
-  echo "check-platform-targets: $errs ERROR lines from 'bazel build --nobuild --keep_going //...'" >&2
+# This is the PR's blocking full-graph analysis (pr-guards skips its own when the `bazel` job runs this).
+rc=0
+out=$($bz build --nobuild --keep_going //... 2>&1) || rc=$?
+errs=$(grep -c '^ERROR' <<<"$out")
+if [ "$rc" -ne 0 ] || [ "$errs" -ne 0 ]; then
+  printf '%s\n' "$out" | grep -A3 '^ERROR\|^FATAL' >&2 || printf '%s\n' "$out" | tail -n 30 >&2
+  echo "check-platform-targets: exit $rc, $errs ERROR lines from 'bazel build --nobuild --keep_going //...'" >&2
   exit 1
 fi
 

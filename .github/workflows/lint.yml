@@ -597,13 +597,17 @@ jobs:
           retention-days: 90
 
       - name: Save Go cache
-        if: ${{ steps.go.outputs.save == 'true' }}
-        timeout-minutes: 5
+        if: ${{ steps.go.outputs.save == 'true' || steps.go.outputs.mod-save == 'true' }}
+        timeout-minutes: 8
         continue-on-error: true  # a cache problem is not a lint failure
         uses: ./.github/actions/save-go-cache
         with:
+          save: ${{ steps.go.outputs.save }}
           path: ${{ steps.go.outputs.cache-path }}
           key: ${{ steps.go.outputs.cache-key }}
+          mod-save: ${{ steps.go.outputs.mod-save }}
+          mod-path: ${{ steps.go.outputs.mod-path }}
+          mod-key: ${{ steps.go.outputs.mod-key }}
 
       - name: Runner utilization report
         if: always()
