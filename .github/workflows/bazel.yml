@@ -146,7 +146,7 @@ jobs:
         id: select
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.head.sha }}~1
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
@@ -500,7 +500,7 @@ jobs:
         id: select
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.head.sha }}~1
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
