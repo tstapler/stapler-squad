@@ -190,7 +190,7 @@ func (cs *CheckpointService) ClearConversationState(
 
 	instance.ClearConversationState()
 
-	if err := cs.storage.SaveInstances([]*instancepkg.Instance{instance}); err != nil {
+	if err := cs.persistCleared(instance); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to persist cleared state: %w", err))
 	}
 
@@ -201,6 +201,17 @@ func (cs *CheckpointService) ClearConversationState(
 		Success: true,
 		Message: fmt.Sprintf("Conversation state cleared for session '%s'", instance.Title),
 	}), nil
+}
+
+// persistCleared writes the cleared state. SaveInstances skips a session that has not
+// started, which a session that fails to resume is.
+func (cs *CheckpointService) persistCleared(inst *instancepkg.Instance) error {
+	if w, ok := cs.storage.(interface {
+		UpdateInstance(*instancepkg.Instance) error
+	}); ok && !inst.Started() {
+		return w.UpdateInstance(inst)
+	}
+	return cs.storage.SaveInstances([]*instancepkg.Instance{inst})
 }
 
 // checkpointToProto converts a session.Checkpoint to its proto representation.

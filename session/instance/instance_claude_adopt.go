@@ -23,7 +23,11 @@ func (i *Instance) detectAdoptableByPath(detector *claudeproc.HistoryFileDetecto
 
 	filter := i.AdoptionFilter(false)
 	filter.OwnedByOther = i.conversationOwnershipGuard
-	return claudeproc.PickAdoptable(candidates, path, filter), nil
+	picked := claudeproc.PickAdoptable(candidates, path, filter)
+	if picked != nil && detector.IsRunning(picked.ConversationUUID) {
+		return nil, nil //nolint:nilnil // another live process is writing it
+	}
+	return picked, nil
 }
 
 // resumedTranscriptMissing reports that the recorded history file no longer exists,

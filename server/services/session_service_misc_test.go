@@ -114,6 +114,7 @@ func TestClearConversationState_Success(t *testing.T) {
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 	})
+	inst.SetHistoryInfo("11111111-2222-3333-4444-555555555555", "/tmp/test/c.jsonl")
 	require.NoError(t, fix.storage.AddInstance(inst))
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
@@ -122,6 +123,12 @@ func TestClearConversationState_Success(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	assert.True(t, resp.Msg.Success)
+
+	// The session never started, which SaveInstances would silently skip.
+	stored, err := fix.storage.LoadInstances()
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	assert.Empty(t, stored[0].GetClaudeConversationUUID())
 }
 
 // ---------------------------------------------------------------------------

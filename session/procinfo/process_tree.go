@@ -30,6 +30,19 @@ func (p *ProcessInspector) ParentPID(pid int32) (int32, error) {
 	return ppid, nil
 }
 
+// Environ returns pid's environment. It fails on platforms gopsutil cannot read it on (macOS).
+func (p *ProcessInspector) Environ(pid int32) ([]string, error) {
+	proc, err := process.NewProcess(pid)
+	if err != nil {
+		return nil, fmt.Errorf("process %d not found: %w", pid, err)
+	}
+	env, err := proc.Environ()
+	if err != nil {
+		return nil, fmt.Errorf("cannot read environment of pid %d: %w", pid, err)
+	}
+	return env, nil
+}
+
 // StartToken returns the kernel start time of pid in clock ticks since boot
 // (field 22 of /proc/<pid>/stat). ok is false where there is no procfs.
 func (p *ProcessInspector) StartToken(pid int32) (string, bool) {

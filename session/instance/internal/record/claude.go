@@ -21,9 +21,9 @@ type claudeState struct {
 	// session is persisted and used to re-attach.
 	session *domain.ClaudeSessionData
 	// clearedAt records when ClearConversationState last ran, so path-based detection does not
-	// resurrect a JSONL predating an explicit "start fresh". In memory only (ADR-001, Consequences).
+	// resurrect a JSONL predating an explicit "start fresh".
 	clearedAt time.Time
-	// clearedUUID is the conversation that call dropped. In memory only, like clearedAt.
+	// clearedUUID is the conversation that call dropped.
 	clearedUUID string
 	// savedCallback fires when a conversation UUID is discovered; the service layer saves on it.
 	savedCallback func()
@@ -167,6 +167,13 @@ func ClearedConversation(r *Record) (uuid string, at time.Time) {
 	r.core.claude.mu.RLock()
 	defer r.core.claude.mu.RUnlock()
 	return r.core.claude.clearedUUID, r.core.claude.clearedAt
+}
+
+// RestoreClearedConversation reloads what ClearConversationState dropped before a restart.
+func RestoreClearedConversation(r *Record, uuid string, at time.Time) {
+	r.core.claude.mu.Lock()
+	defer r.core.claude.mu.Unlock()
+	r.core.claude.clearedUUID, r.core.claude.clearedAt = uuid, at
 }
 
 // CommitConversation records a detected conversation and its history file and returns the
