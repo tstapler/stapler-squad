@@ -659,7 +659,9 @@ jobs:
           if [ "${#sel[@]}" -gt 130 ]; then echo "::notice title=Race skipped::${#sel[@]} server/session Go tests affected (cap 130); full -race runs on main"; exit 0; fi
           echo "racing ${#sel[@]} Go test target(s)"
           rc=0
-          bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets --test_arg=-test.short "${sel[@]}" || rc=$?
+          # Race doubles the default per-size timeouts, as on main (backlogsvc_test exceeds its 300s moderate cap).
+          bazel test --config=race --build_tests_only --keep_going --skip_incompatible_explicit_targets --test_arg=-test.short \
+            --test_timeout=120,600,1800,3600 "${sel[@]}" || rc=$?
           [ "$rc" -ne 4 ] || { echo "no test targets in the selection"; rc=0; }
           exit "$rc"
           ' || rc=$?
