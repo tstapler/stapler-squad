@@ -7,33 +7,11 @@ import { QueueListTray } from "./QueueListTray";
 import { QueueLiveRegion } from "./QueueLiveRegion";
 import { QueueUndoSnackbar } from "./QueueUndoSnackbar";
 import type { WriteGate } from "./queueFeedback";
-import { ReviewQueueRow } from "./ReviewQueueRow";
 import { focusRowSoon, type useQueueDecisions } from "./useQueueDecisions";
 import type { useRovingRows } from "./useRovingRows";
 
 type Roving = ReturnType<typeof useRovingRows>;
 type Queue = ReturnType<typeof useQueueDecisions>;
-
-interface DenseQueueRowProps {
-  item: ReviewItem;
-  roving: Roving;
-  /** Whether keyboard navigation sits on this row, used until a row has been focused. */
-  isNavCurrent: boolean;
-  autoResolvedRule?: string;
-  focusedIdRef: { current: string | null };
-  onOpen: (sessionId: string) => void;
-  actions?: ReactNode;
-}
-
-export function DenseQueueRow({ item, roving, isNavCurrent, autoResolvedRule, focusedIdRef, onOpen, actions }: DenseQueueRowProps) {
-  return (
-    <ReviewQueueRow item={item} current={roving.activeId !== null ? roving.activeId === item.sessionId : isNavCurrent}
-      onOpen={() => onOpen(item.sessionId)}
-      roving={roving.getRowProps(item.sessionId)} autoResolvedRule={autoResolvedRule}
-      focusedIdRef={focusedIdRef}
-      actions={actions} />
-  );
-}
 
 /** Announcements and the Undo snackbar; rendered above the header so Undo keeps its place in the tab order. */
 export function DenseQueueAnnouncements({ roving, queue }: { roving: Roving; queue: Queue }) {

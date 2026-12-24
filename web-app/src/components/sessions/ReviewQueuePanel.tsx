@@ -29,7 +29,8 @@ import { deriveWorkingState } from "@/lib/utils/deriveWorkingState";
 import type { EscalationCategory } from "@/lib/sessions/escalationCategory";
 import { riskLevelRank } from "@/lib/sessions/riskLevel";
 import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
-import { DenseQueueAnnouncements, DenseQueueBody, DenseQueueRow } from "./queue/DenseQueueBody";
+import { DenseQueueAnnouncements, DenseQueueBody } from "./queue/DenseQueueBody";
+import { ReviewQueueRow } from "./queue/ReviewQueueRow";
 import { attentionSummary, needsDecision, needsDecisionCount, orderNeedsFirst } from "./queue/queueCounting";
 import { useRovingRows } from "./queue/useRovingRows";
 import { QueueDecisionNote } from "./queue/QueueDecisionActions";
@@ -119,6 +120,7 @@ import {
   autoResolvedItem,
   autoResolvedBanner,
   autoResolvedBannerLink,
+  rowsPassthrough,
 } from "./ReviewQueuePanel.css";
 import { Button } from "@/components/ui";
 import { CollapsibleSection } from "@/components/ui/Collapsible";
@@ -945,15 +947,18 @@ export function ReviewQueuePanel({
 
     if (density === "dense") {
       return (
-        <DenseQueueRow key={queueItem.sessionId} item={queueItem} roving={roving} isNavCurrent={index === currentIndex}
-          autoResolvedRule={autoResolvedRuleName} focusedIdRef={focusedSessionIdRef} onOpen={openFromDense}
+        <ReviewQueueRow key={queueItem.sessionId} item={queueItem}
+          current={roving.activeId !== null ? roving.activeId === queueItem.sessionId : index === currentIndex}
+          onOpen={() => openFromDense(queueItem.sessionId)} roving={roving.getRowProps(queueItem.sessionId)}
+          autoResolvedRule={autoResolvedRuleName} focusedIdRef={focusedSessionIdRef}
           actions={inlineActions || rowHasExtras(queueItem) ? renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId) : undefined} />
       );
     }
 
     return (
-    <div
+    <ReviewQueueRow
       key={queueItem.sessionId}
+      legacy
       className={`${item} ${isAutoResolved ? autoResolvedItem : ""}`}
       data-testid={index === currentIndex ? "current-item" : "review-item"}
       data-session-id={queueItem.sessionId}
@@ -1087,7 +1092,7 @@ export function ReviewQueuePanel({
         </div>
       </div>
       {renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId)}
-    </div>
+    </ReviewQueueRow>
     );
   };
 
@@ -1097,8 +1102,11 @@ export function ReviewQueuePanel({
   // `items` array) rather than a tier-local loop index, so keyboard-nav "current item"
   // highlighting stays correct regardless of which tier an item landed in.
   // Each list gets a distinct name (tier, then group) so a screen reader's list menu is not N identical entries.
-  const denseList = (rows: React.ReactNode, label: string, count: number) =>
-    density === "dense" ? <div role="list" aria-label={`${label}, ${count} ${count === 1 ? "item" : "items"}`}>{rows}</div> : <>{rows}</>;
+  // The same element in both layouts (box-less in legacy), so a flag flip keeps the rows' parent.
+  const denseList = (rows: React.ReactNode, label: string, count: number) => (
+    <div className={dense ? undefined : rowsPassthrough} role={dense ? "list" : undefined}
+      aria-label={dense ? `${label}, ${count} ${count === 1 ? "item" : "items"}` : undefined}>{rows}</div>
+  );
 
   const renderTierItems = (
     tierItems: ReviewItem[],
