@@ -4,6 +4,7 @@ go_test(
     name = "workflowguards_test",
     srcs = [
         "analysis_coverage_test.go",
+        "bazel_shard_scripts_test.go",
         "bazel_workflow_test.go",
         "budget_marker_test.go",
         "checkout_test.go",
