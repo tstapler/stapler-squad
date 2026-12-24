@@ -37,6 +37,14 @@ type LiveSession struct {
 	ancestors []int32 // PID and its parents, filled by the first MatchPane that needs them
 }
 
+// sessionEnvKey is set on every process of a session by launch.ExtraEnv.
+const sessionEnvKey = "STAPLER_SESSION_UUID"
+
+// processEnv is what MatchSession additionally needs; without it nothing matches.
+type processEnv interface {
+	Environ(pid int32) ([]string, error)
+}
+
 // processTree is what matching a record to a pane needs from the process inspector.
 type processTree interface {
 	ParentPID(pid int32) (int32, error)
@@ -118,6 +126,54 @@ func (d *HistoryFileDetector) MatchPane(records []LiveSession, panePID int32, tm
 		return LiveSession{}, false
 	}
 	return match, true
+}
+
+// MatchSession returns the record of the Claude process carrying sessionUUID in its
+// environment, for backends with no pane PID. Claude processes that Claude started
+// inherit it, so only one with no such ancestor counts, and never a headless one.
+// ok is false when none or several qualify.
+func (d *HistoryFileDetector) MatchSession(records []LiveSession, sessionUUID string) (match LiveSession, ok bool) {
+	tree, isTree := d.inspector.(processTree)
+	env, hasEnv := d.inspector.(processEnv)
+	if !isTree || !hasEnv || sessionUUID == "" {
+		return LiveSession{}, false
+	}
+	owned := make(map[int32]*LiveSession)
+	for i := range records {
+		rec := &records[i]
+		if !sameProcess(tree, *rec) {
+			continue
+		}
+		vars, err := env.Environ(rec.PID)
+		if err == nil && slices.Contains(vars, sessionEnvKey+"="+sessionUUID) {
+			owned[rec.PID] = rec
+		}
+	}
+	found := 0
+	for pid, rec := range owned {
+		if rec.ancestors == nil {
+			rec.ancestors = ancestry(tree, pid)
+		}
+		nested := slices.ContainsFunc(rec.ancestors[1:], func(parent int32) bool { return owned[parent] != nil })
+		if !nested && !strings.HasPrefix(rec.Entrypoint, "sdk") {
+			match, found = *rec, found+1
+		}
+	}
+	if found != 1 {
+		return LiveSession{}, false
+	}
+	return match, true
+}
+
+// IsRunning reports whether a live Claude process says it is in the conversation.
+func (d *HistoryFileDetector) IsRunning(conversationUUID string) bool {
+	tree, ok := d.inspector.(processTree)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(d.LiveSessions(), func(rec LiveSession) bool {
+		return rec.SessionID == conversationUUID && sameProcess(tree, rec)
+	})
 }
 
 // ancestry lists pid and then each of its parents.

@@ -21,9 +21,9 @@ type claudeState struct {
 	// session is persisted and used to re-attach.
 	session *domain.ClaudeSessionData
 	// clearedAt records when ClearConversationState last ran, so path-based detection does not
-	// resurrect a JSONL predating an explicit "start fresh". In memory only (ADR-001, Consequences).
+	// resurrect a JSONL predating an explicit "start fresh".
 	clearedAt time.Time
-	// clearedUUID is the conversation that call dropped. In memory only, like clearedAt.
+	// clearedUUID is the conversation that call dropped.
 	clearedUUID string
 	// savedCallback fires when a conversation UUID is discovered; the service layer saves on it.
 	savedCallback func()
@@ -114,6 +114,14 @@ func SetConversationClearedAt(r *Record, at time.Time) {
 	r.core.claude.clearedAt = at
 }
 
+// relinked forgets the cleared conversation once it is linked again, so that no later save
+// or path guess treats the link as cleared. The caller holds c.mu.
+func (c *claudeState) relinked() {
+	if uuid := c.uuid(); uuid != "" && uuid == c.clearedUUID {
+		c.clearedUUID = ""
+	}
+}
+
 // commit applies set and publishes the snapshot under the instance lock, so it is ordered against
 // the legacy direct-lock writers and the actor's snapshot build, and the published snapshot does
 // not stay stale until an unrelated mutation. The caller holds claudeState.mu.
@@ -121,6 +129,7 @@ func (r *Record) commit(set func(*Record)) *domain.InstanceSnapshot {
 	r.core.mu.Lock()
 	defer r.core.mu.Unlock()
 	set(r)
+	r.core.claude.relinked()
 	snap := BuildSnapshot(r)
 	r.core.snapshot.Store(snap)
 	return snap
@@ -167,6 +176,13 @@ func ClearedConversation(r *Record) (uuid string, at time.Time) {
 	r.core.claude.mu.RLock()
 	defer r.core.claude.mu.RUnlock()
 	return r.core.claude.clearedUUID, r.core.claude.clearedAt
+}
+
+// RestoreClearedConversation reloads what ClearConversationState dropped before a restart.
+func RestoreClearedConversation(r *Record, uuid string, at time.Time) {
+	r.core.claude.mu.Lock()
+	defer r.core.claude.mu.Unlock()
+	r.core.claude.clearedUUID, r.core.claude.clearedAt = uuid, at
 }
 
 // CommitConversation records a detected conversation and its history file and returns the
@@ -284,6 +300,7 @@ func (r *Record) updateClaudeSession(update func(c *claudeState) bool) {
 		if !update(&r.core.claude) {
 			return nil
 		}
+		r.core.claude.relinked()
 		return r.core.claude.savedCallback
 	}()
 	if cb != nil {

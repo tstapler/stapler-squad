@@ -59,6 +59,7 @@ go_test(
         "history_linker_event_owner_test.go",
         "history_linker_event_test.go",
         "history_linker_live_test.go",
+        "history_linker_running_test.go",
         "history_linker_test.go",
         "history_watcher_fds_unix_test.go",
         "history_watcher_fsevents_darwin_test.go",

@@ -38,6 +38,7 @@ go_test(
         "history_detector_test.go",
         "history_fork_test.go",
         "last_assistant_test.go",
+        "live_sessions_env_test.go",
         "live_sessions_test.go",
         "main_test.go",
         "stale_resume_detector_test.go",

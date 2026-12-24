@@ -333,8 +333,8 @@ func TestGatesSkipOnlyForPreciseSelections(t *testing.T) {
 	if sess["guards"] != "true" || sess["mcp"] != "false" {
 		t.Fatalf("session change: %v", sess)
 	}
-	if sv := Gates(Select([]Change{{"server/services/x.go", Modified}}, rules, graph()), nil); sv["services"] == "" {
-		t.Fatalf("services gate missing: %v", sv)
+	if w := Gates(Result{Targets: []string{"//web-app:jest"}, Builds: []string{"//web-app:jest"}}, nil); w["jest"] != "true" || w["smoke"] != "false" {
+		t.Fatalf("jest only: %v", w)
 	}
 	if got := FormatGates(map[string]string{"b": "x", "a": "y"}); got != "a=y\nb=x\n" {
 		t.Fatalf("format: %q", got)
