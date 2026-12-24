@@ -38,6 +38,10 @@ class PruneTest(unittest.TestCase):
         rows = [cache(f"go-test-ubuntu24-x64-2026110{d}", age_days=10 - d) for d in range(1, 4)]
         self.assertEqual(sorted(run(rows)), [rows[0].id, rows[1].id])
 
+    def test_keeps_only_the_newest_module_cache(self):
+        rows = [cache("gomod-Linux-x64-" + str(d) * 64, age_days=10 - d, used_days=0) for d in range(1, 3)]
+        self.assertEqual(sorted(run(rows)), [rows[0].id])
+
     def test_keeps_newest_two_per_family_and_never_the_newest(self):
         rows = [cache(f"web-node-modules-Linux-2026110{d}", age_days=10 - d) for d in range(1, 6)]
         doomed = run(rows)
