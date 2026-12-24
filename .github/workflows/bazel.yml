@@ -295,8 +295,9 @@ jobs:
           bazel-bin/tools/ci/bazel-trend/bazel-trend_/bazel-trend -prom -run-id "$GITHUB_RUN_ID" -ref "$GITHUB_REF" \
             -append bazel-trend.jsonl bep.json | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # A job timeout counts as cancelled: the uploads still run off pull requests, where nothing is superseded.
       - name: Upload BEP
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        if: ${{ (!cancelled() || github.event_name != 'pull_request') && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -347,7 +348,7 @@ jobs:
           echo "remote-cache-breaker: rejected_calls=$n first=${first:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload execution log
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
+        if: ${{ (!cancelled() || github.event_name != 'pull_request') && steps.scope.outputs.code == 'true' && github.event_name != 'pull_request' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -358,7 +359,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload profile
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        if: ${{ (!cancelled() || github.event_name != 'pull_request') && steps.scope.outputs.code == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

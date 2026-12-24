@@ -69,3 +69,25 @@ func TestBazelWorkflow_should_UseTheRemoteCache_When_TheBazelJobBuilds(t *testin
 		t.Fatal("found no bazel build in the bazel job; the guard is not reading the workflow")
 	}
 }
+
+// The gazelle gate runs bazel itself, and a timed-out main run must still publish its cache.
+func TestBazelWorkflow_should_KeepGateFlagsAndAlwaysFlush(t *testing.T) {
+	t.Parallel()
+	gates, flushes := false, 0
+	for job, j := range readBazelWorkflow(t).Jobs {
+		for _, s := range j.Steps {
+			if strings.Contains(s.Run, `BAZEL_BUILD_FLAGS="--config=ci $REMOTE_CACHE_FLAGS"`) {
+				gates = true
+			}
+			if s.Name == "Publish and report the remote cache" {
+				flushes++
+				if !strings.Contains(s.If, "always()") {
+					t.Errorf("job %q: the cache flush must keep always()", job)
+				}
+			}
+		}
+	}
+	if !gates || flushes == 0 {
+		t.Errorf("gate build flags set = %v, flush steps = %d", gates, flushes)
+	}
+}
