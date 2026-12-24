@@ -370,6 +370,7 @@ go_test(
         "//:go.mod",
         "//scripts:ssq-hook-handler",
         "//scripts:ssq-notify",
+        "//server/services/qareply:pane_reply_core.go",
         "//session/mux:hooks.go",
         "//session/sshremote:approval_relay.go",
         "//session/testdata:all",
