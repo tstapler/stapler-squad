@@ -90,3 +90,24 @@ func TestChangeThatReachesNogoIsAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A nogo declaration the walk cannot resolve must not be skipped.
+func TestUnreadableNogoDeclarationIsAnError(t *testing.T) {
+	t.Parallel()
+	for _, module := range []string{`go_sdk.nogo(includes = [], nogo = "//a:a")`, `go_sdk.nogo(nogo = "//a")`} {
+		g := graphFixture(t)
+		if err := os.WriteFile(filepath.Join(g.root, "MODULE.bazel"), []byte(module), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := g.Builds([]string{"//d:x.go"}); err == nil {
+			t.Errorf("%s: got %v", module, got)
+		}
+	}
+}
+
+func TestAllSeedOfUnknownPackageIsAnError(t *testing.T) {
+	t.Parallel()
+	if got, err := graphFixture(t).Builds([]string{"//nowhere:all"}); err == nil {
+		t.Fatalf("got %v", got)
+	}
+}
