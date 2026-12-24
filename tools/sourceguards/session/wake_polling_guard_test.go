@@ -1,4 +1,4 @@
-package session
+package sessionguards
 
 import (
 	"bufio"
@@ -9,8 +9,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 )
+
+// Same value as sessiontest.ClientWakeToolToken, which is internal to session/. Split so this
+// file does not count as a mention.
+const clientWakeToolToken = "Schedule" + "Wakeup"
 
 // pollingReferences is the number of lines per Go file that mention the
 // client-side wake tool (counts verified 2026-10-17). Every one is a prompt
@@ -55,7 +58,7 @@ func TestPollingToolReferencesInGo_should_MatchTheExplicitPerFileMap(t *testing.
 			return nil
 		}
 		seenDirs[filepath.ToSlash(filepath.Dir(mustRel(t, root, path)))] = true
-		n, countErr := countLinesWith(path, sessiontest.ClientWakeToolToken)
+		n, countErr := countLinesWith(path, clientWakeToolToken)
 		if countErr != nil {
 			return countErr
 		}

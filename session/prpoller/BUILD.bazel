@@ -71,7 +71,7 @@ go_test(
     ],
 )
 
-# Read by session/legacy_pr_readers_test.go.
+# Read by tools/sourceguards/session/legacy_pr_readers_test.go.
 exports_files(
     ["pr_status_poller.go"],
     visibility = ["//session:__pkg__"],
@@ -82,7 +82,7 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//session:__pkg__",
         "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )

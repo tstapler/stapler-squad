@@ -91,12 +91,12 @@ go_test(
     ],
 )
 
-# Read by session's legacy item-PR reader scan and server/services' workflow-bypass scanners.
+# Read by the session guards' legacy item-PR reader scan and server/services' workflow-bypass scanners.
 filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//session:__pkg__",
         "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )
