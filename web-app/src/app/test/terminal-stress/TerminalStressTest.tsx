@@ -524,7 +524,7 @@ export function TerminalStressTest() {
       </div>
 
       {/* Layout: Metrics and Terminal side by side */}
-      <div style={{ display: 'grid', gridTemplateColumns: '350px 1fr', gap: '20px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '350px minmax(0, 1fr)', gap: '20px' }}>
         {/* Metrics Panel */}
         <div
           data-testid="metrics-panel"
@@ -703,16 +703,17 @@ export function TerminalStressTest() {
 
         {/* Terminal */}
         <div
-          ref={terminalRef}
           data-testid="terminal-container"
           style={{
             border: '1px solid #374151',
             borderRadius: '8px',
             background: '#1e1e1e',
             padding: '8px',
-            minHeight: '500px',
           }}
-        />
+        >
+          {/* FitAddon sizes rows from this box: a padded or content-sized one grows by a row on every fit. */}
+          <div ref={terminalRef} style={{ height: '500px', overflow: 'hidden' }} />
+        </div>
       </div>
 
       {/* Test expectations */}
