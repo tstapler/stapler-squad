@@ -878,12 +878,14 @@ endif
 
 # The run half has no tool/codegen prerequisites so CI can call it directly
 # after `bazel run //:sync-gen` (bazel.yml's coverage shards).
+# One `go test` over every guarded directory: the packages compile and run in parallel. -run is the union of the guard
+# names, so a same-named test elsewhere in those directories also runs.
 test-delivery-guards-run: $(GOTESTSUM_BIN)
-	@set -e; for d in $$(grep -rl --include='*_test.go' '^//go:build sinkguard' server session cmd pkg 2>/dev/null | xargs -r -n1 dirname | sort -u); do \
-		names=$$(grep -h -oE '^func (Test[A-Za-z0-9_]+)' $$(grep -l '^//go:build sinkguard' $$d/*_test.go) | sed 's/^func //' | paste -sd'|' -); \
-		[ -n "$$names" ] || continue; \
-		$(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -tags sinkguard -timeout 20m -run "^($$names)$$" ./$$d; \
-	done
+	@set -e; files=$$(grep -rl --include='*_test.go' '^//go:build sinkguard' server session cmd pkg); \
+	dirs=$$(echo "$$files" | xargs -r -n1 dirname | sort -u | sed 's|^|./|'); \
+	names=$$(grep -h -oE '^func (Test[A-Za-z0-9_]+)' $$files | sed 's/^func //' | sort -u | paste -sd'|' -); \
+	[ -n "$$names" ] || { echo "no sinkguard tests found" >&2; exit 1; }; \
+	$(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -tags sinkguard -timeout 20m -run "^($$names)$$" $$dirs
 
 test-triage-harness: proto-gen ## Run all backlog triage harness phases (no UI/browser needed)
 	go test -v -tags=harness -run TestTriageHarness ./server/services/backlogsvc/

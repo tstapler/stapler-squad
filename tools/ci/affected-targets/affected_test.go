@@ -424,6 +424,7 @@ func TestCheckedInGlobalInputsVerdicts(t *testing.T) {
 		{"third_party/ghostty/ghostty_wasm.bzl", false},
 		{"session/BUILD.bazel", false},
 		{"web-app/BUILD.bazel", false},
+		{".golangci.yml", false}, // only golangci-lint (lint.yml) reads it
 	}
 	for _, c := range cases {
 		if got := isGlobal(r.Global, c.path); got != c.global {
