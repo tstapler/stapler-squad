@@ -72,5 +72,6 @@ func TestRestoreProcess_should_WaitForRestart_When_TerminalOpensDuringOne(t *tes
 	case err := <-restored:
 		assert.NoError(t, err)
 	case <-time.After(5 * time.Second):
+		t.Fatal("RestoreProcess did not return after Restart finished")
 	}
 }

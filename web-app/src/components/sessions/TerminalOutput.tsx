@@ -58,6 +58,7 @@ import { isSessionRetiredError, isWorktreeMissingError } from "@/lib/utils/backo
 import { createClient } from "@connectrpc/connect";
 import { getConnectTransport } from "@/lib/api/transport";
 import { SessionService } from "@/gen/session/v1/session_pb";
+import { SessionStatus } from "@/gen/session/v1/types_pb";
 import * as styles from "./TerminalOutput.css";
 
 interface TerminalOutputProps {
@@ -87,6 +88,8 @@ interface TerminalOutputProps {
    * rule (Story 5.1); this is the client half, never the guarantee.
    */
   readOnly?: boolean;
+  /** Status of this terminal's session; returning to ACTIVE reconnects a refused terminal. */
+  sessionStatus?: SessionStatus;
 }
 
 // Minimum dimensions considered "real" — anything smaller is a transient value
@@ -132,7 +135,7 @@ function blockedToastCopy(reason: ScrollBlockedReason, program: string): string 
   }
 }
 
-export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSessionName, isVisible, windowActive = true, shellId, onShellStatusChange, scheduleResync, readOnly = false }: TerminalOutputProps) {
+export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSessionName, isVisible, windowActive = true, shellId, onShellStatusChange, scheduleResync, sessionStatus, readOnly = false }: TerminalOutputProps) {
   const { track } = useAnalytics();
   const trackRef = useRef(track);
   trackRef.current = track;
@@ -907,6 +910,15 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     bumpConnectionEpoch();
     handleHookReconnect();
   }, [bumpConnectionEpoch, handleHookReconnect]);
+  // Only on the change into ACTIVE: a refusal while the status already reads ACTIVE must not loop.
+  const lastSessionStatusRef = useRef(sessionStatus);
+  useEffect(() => {
+    if (sessionStatus === undefined) return;
+    const previous = lastSessionStatusRef.current;
+    lastSessionStatusRef.current = sessionStatus;
+    if (previous === undefined || previous === sessionStatus || sessionStatus !== SessionStatus.ACTIVE) return;
+    if (isHardFailed && isSessionRetiredError(error)) reconnectViaHook();
+  }, [sessionStatus, isHardFailed, error, reconnectViaHook]);
   const [isRetryingSession, setIsRetryingSession] = useState(false);
   // Feeds the keep-alive "Connecting <title>..." placeholder (components/window/ConnectingPlaceholder).
   const connectionStatus: TerminalConnectionStatus = connectionAttempts >= 5
@@ -2363,7 +2375,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
               </>
             ) : isSessionRetiredError(error) ? (
               <>
-                This session is paused or archived. Resume it, then{" "}
+                This session is paused, crashed or archived. Resume it, then{" "}
                 <button onClick={reconnectViaHook}>reconnect</button>.
               </>
             ) : (

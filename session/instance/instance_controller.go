@@ -525,6 +525,10 @@ func (i *Instance) tryReattachPTY(dead *claudectl.ClaudeController) (done, exite
 	if err := i.StartController(); err != nil {
 		log.Warn("pty reattach: controller did not start", "session", i.Title, "err", err)
 	}
+	// Pause does not take restartMu: drop a controller registered behind its back.
+	if i.Snapshot().Status != domain.Active {
+		i.StopController()
+	}
 	return true, false
 }
 
