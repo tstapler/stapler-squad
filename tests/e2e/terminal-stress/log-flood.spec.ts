@@ -13,7 +13,7 @@ import {
 } from './helpers';
 
 // Frame counts and frame times follow the runner's requestAnimationFrame rate, so CI asserts that every
-// scheduled line was parsed and that no single stall froze the page. Frame-time floors run off CI (issue #1182).
+// scheduled line was parsed and that no gap between writes froze the page. Frame-time floors run off CI (issue #1182).
 const FREEZE_LIMIT_MS = 5000;
 
 test.describe('Log Flood Tests', () => {
