@@ -1,4 +1,5 @@
 name: Bazel
+# measurement control (temporary)
 
 # `bazel` is the blocking signal (ci-cutover-plan.md, S2/S3); the Bazel repo guards live in
 # backlog-scaffolding-guard.yml's `pr-guards`. Action pins are SHAs (version in the trailing comment).
