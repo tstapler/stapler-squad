@@ -158,7 +158,7 @@ func TestRealTmux_should_ReportTheExit_When_KilledWhileReattachWaits(t *testing.
 	require.NoError(t, wait.WaitForCondition(func() bool { c := f.inst.GetController(); return c != nil && c != first },
 		wait.WaitConfig{Timeout: 20 * time.Second, PollInterval: 20 * time.Millisecond, Description: "reattached"}))
 	f.detachPTY(t)
-	time.Sleep(time.Second) // inside the pacing window, with no state to poll
+	time.Sleep(time.Second) //nolint:notimesleeptest lands the kill inside the real reattach pacing window, which exposes no state to poll
 
 	f.killFromOutside(t)
 
