@@ -462,7 +462,7 @@ jobs:
                 "completed success "*) echo "bazel-rest passed"; exit 0 ;;
                 completed*)
                   # PR-fix automation reads the marker off each failed check: a slow sibling must not look broken here.
-                  if gh api "repos/$GITHUB_REPOSITORY/check-runs/${row##* }/annotations" --jq '.[].message' | grep -q '^CI-BUDGET-EXCEEDED:'; then
+                  if gh api "repos/$GITHUB_REPOSITORY/check-runs/${row##* }/annotations" --jq '.[].message' | grep '^CI-BUDGET-EXCEEDED:' >/dev/null; then  # not -q: SIGPIPE fails the pipe
                     echo "::error::CI-BUDGET-EXCEEDED: bazel-rest exceeded its budget"
                   fi
                   echo "::error::bazel-rest did not pass ($row)"; exit 1 ;;
@@ -472,7 +472,7 @@ jobs:
             else
               errors=$((errors + 1))
             fi
-            [ "$errors" -lt 20 ] || { echo "::error::could not read the bazel-rest job"; exit 1; }
+            [ "$errors" -lt 60 ] || { echo "::error::could not read the bazel-rest job"; exit 1; }
             sleep "${POLL_SECONDS:-30}"
           done
 
