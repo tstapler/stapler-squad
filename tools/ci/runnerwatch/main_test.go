@@ -85,21 +85,15 @@ func TestVictimNeedsAProcessWorthKilling(t *testing.T) {
 	}
 }
 
-func TestGuardKillsAfterTwoLowSamplesAndOnlyAFewTimes(t *testing.T) {
+func TestGuardActsOnlyAfterTwoLowSamplesInARow(t *testing.T) {
 	t.Parallel()
 	g := guard{minAvailMB: 100}
 	for _, avail := range []int{50, 200, 50, 0, 50} {
 		if g.observe(avail) {
-			t.Fatalf("killed at %d without two low samples in a row", avail)
+			t.Fatalf("acted at %d without two low samples in a row", avail)
 		}
 	}
-	kills := 0
-	for range 20 {
-		if g.observe(50) {
-			kills++
-		}
-	}
-	if kills != maxKills {
-		t.Fatalf("%d kills", kills)
+	if !g.observe(50) {
+		t.Fatal("did not act on the second low sample")
 	}
 }

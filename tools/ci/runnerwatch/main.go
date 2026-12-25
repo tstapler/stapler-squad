@@ -30,7 +30,7 @@ const (
 
 type guard struct{ minAvailMB, low, kills int }
 
-// observe reports whether to kill now: two low samples in a row, so a short spike kills nothing.
+// observe reports whether to act now: two low samples in a row, so a short spike kills nothing.
 func (g *guard) observe(availMB int) bool {
 	// availMB is 0 when meminfo is unreadable.
 	if availMB <= 0 || availMB >= g.minAvailMB {
@@ -38,11 +38,10 @@ func (g *guard) observe(availMB int) bool {
 		return false
 	}
 	g.low++
-	if g.low < 2 || g.kills >= maxKills {
+	if g.low < 2 {
 		return false
 	}
 	g.low = 0
-	g.kills++
 	return true
 }
 
@@ -70,8 +69,11 @@ func main() {
 		if g.observe(s.availMB) {
 			fmt.Println("::warning title=runnerwatch::memory nearly exhausted")
 			report(os.Stdout, s, 20)
-			if p, ok := victim(s.procs, os.Getpid(), os.Getuid()); ok {
+			if p, ok := victim(s.procs, os.Getpid(), os.Getuid()); ok && g.kills < maxKills {
 				err := syscall.Kill(p.pid, syscall.SIGKILL)
+				if err == nil {
+					g.kills++
+				}
 				fmt.Printf("::error title=runnerwatch::killed pid %d (%d MB, error %v): %s\n", p.pid, p.rssMB, err, p.cmdline)
 			}
 		}
