@@ -6,7 +6,7 @@ on:
   push:
     branches: [ main ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, tmp/measure-base ]
   workflow_dispatch:
     inputs:
       cache_prefix:
