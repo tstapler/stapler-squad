@@ -279,6 +279,7 @@ jobs:
           bash tools/bzl/annotate-deps_test.sh
           bash tools/bzl/bazel-disk-alarm_test.sh
           bash tools/ci/bazel-trend_test.sh
+          bash tools/ci/push-data-branch_test.sh
           bash scripts/git-merge-bazel-lock_test.sh
           bash .claude/skills/worktree-disk-cleanup/bazel-orphan-outputbases_test.sh
 

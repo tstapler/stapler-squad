@@ -1633,7 +1633,7 @@ Serialising shared files: `Makefile` (8.x, 2.4b, 3.6a, 5.2a, 9.1a), `.bazelrc` (
 ##### Task 4.9c: Nightly uncached flake job (cost S)
 - Pre-mortem #3. `.github/workflows/bazel-nightly-flake.yml` runs on `main` on a schedule: `bazel test //... --nocache_test_results --runs_per_test=3 --test_tag_filters=-manual`. Results append to `soak-ledger.yaml` with the attribution classes of Story 7.6 so a flake that PR CI never reported becomes a ledger row. After the Story 8.6 flip, the weekly canary also asserts the make-path pass set equals the Bazel pass set (Task 8.5b).
 - Files: `.github/workflows/bazel-nightly-flake.yml`
-- Verify: `actionlint .github/workflows/bazel-nightly-flake.yml` exits 0; a dispatched run appends rows to `soak-ledger.yaml`.
+- Verify: `actionlint .github/workflows/bazel-nightly-flake.yml` exits 0; a run on `main` appends its row to `soak-ledger.yaml` on the branch `ci-soak-ledger` (moved off `main` on 2026-12-25, when required checks refused the push).
 
 ---
 
