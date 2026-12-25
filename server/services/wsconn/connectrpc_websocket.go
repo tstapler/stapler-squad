@@ -4298,16 +4298,13 @@ func sendEndStreamSuccess(stream *connectWebSocketStream) {
 	}
 }
 
-// endStreamErrorCode picks the ConnectRPC error code string for an
-// EndStream error frame. FailedPrecondition for a missing working directory
-// (see handleTmuxRestoreFailure) is deliberately distinct from the default
-// Internal every other stream error gets: the frontend
-// (useTerminalStream.ts's isWorktreeMissingError) matches on this code to
-// stop retrying immediately instead of burning its whole reconnect budget
-// against a directory that won't reappear on its own. Extracted from
-// sendEndStreamError as a pure function so this selection is unit-testable
-// without a real WebSocket stream.
+// endStreamErrorCode picks the ConnectRPC code of an EndStream error frame. The web client
+// (backoff.ts) stops retrying on failed_precondition (missing working directory), aborted
+// (retired session) and not_found, so no other error may carry them.
 func endStreamErrorCode(err error) string {
+	if errors.Is(err, instance.ErrSessionRetired) {
+		return connect.CodeAborted.String()
+	}
 	if errors.Is(err, tmux.ErrWorkDirMissing) || errors.Is(err, errPrewarmSkipped) {
 		return connect.CodeFailedPrecondition.String()
 	}

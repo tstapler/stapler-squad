@@ -228,6 +228,11 @@ type Instance struct {
 	// claimant is HotRestoreIfLive, so it cannot interleave with a restart.
 	// See restartForRetry (session/driver).
 	retryInFlight atomic.Bool
+	// restartMu is write-held by Restart and Resume so a terminal attach cannot start the pane
+	// under them, or be refused for a session about to be running.
+	restartMu sync.RWMutex
+	// lastPTYReattach (unix nanos) paces reattachDetachedPTY.
+	lastPTYReattach atomic.Int64
 	// hotRestoreMu serializes HotRestoreIfLive for this instance.
 	hotRestoreMu deadlock.Mutex
 	// hotAttaching is set for the duration of a HotRestoreIfLive Start: the backing
@@ -1628,6 +1633,8 @@ func (i *Instance) Resume() error {
 	if i.IsDeleted() {
 		return ErrSessionDeleted // a paused record on its way out gets no pane
 	}
+	i.restartMu.Lock()
+	defer i.restartMu.Unlock()
 	// Status is actor-managed; use Snapshot() to avoid racing with concurrent actor writes.
 	if i.Snapshot().Status != domain.Paused {
 		return fmt.Errorf("can only resume paused instances")
@@ -1887,6 +1894,8 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	if i.IsDeleted() {
 		return ErrSessionDeleted
 	}
+	i.restartMu.Lock()
+	defer i.restartMu.Unlock()
 
 	// A PermanentlyFailed/Failed session that never started this process (boot Start
 	// rejected the transition) is still an explicit-user restart target; reset it the

@@ -2,10 +2,13 @@ package backlog
 
 import (
 	"context"
+	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -81,4 +84,83 @@ func TestRealTmux_should_AttachAPTY_When_RestoringAKilledSession(t *testing.T) {
 
 	_, err := f.inst.Terminal().RestoredPTY()
 	require.NoError(t, err)
+}
+
+// A viewer leaving and another arriving must leave control mode able to report.
+func TestRealTmux_should_ReportAControlModeExit_When_ViewerReattached(t *testing.T) {
+	t.Parallel()
+	f := newTmuxExit(t)
+	f.attachControlMode(t)
+	require.NoError(t, f.inst.Terminal().StopControlMode())
+
+	f.requireControlModeReport(t)
+}
+
+// `tmux attach -d` detaches our PTY client while the program keeps running.
+func TestRealTmux_should_StayActive_When_AnotherClientDetachesThePTY(t *testing.T) {
+	t.Parallel()
+	f := newTmuxExit(t)
+	f.detachPTY(t)
+
+	assert.Never(t, func() bool { return len(f.exits.seen()) > 0 }, 3*time.Second, 20*time.Millisecond)
+	assert.Equal(t, domain.Active, f.inst.GetLifecycleStatus())
+	assert.Nil(t, f.row(t).EndedAt)
+
+	// The reattached PTY still witnesses the exit that follows.
+	f.killFromOutside(t)
+	f.waitRow(t, "row ended", ended)
+	assert.Equal(t, []string{"pty-eof"}, f.exits.seen())
+}
+
+// detachPTY takes the session over with `attach -d`, as a second terminal would.
+func (f *tmuxExit) detachPTY(t *testing.T) {
+	t.Helper()
+	attach := safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", f.socket, "attach-session", "-d", "-t", f.sessionName(t))
+	attach.Env = append(os.Environ(), "TERM=xterm-256color", "TMUX=")
+	tty, err := pty.Start(attach)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = attach.Process.Kill()
+		_ = attach.Wait()
+		_ = tty.Close()
+	})
+	go func() { _, _ = io.Copy(io.Discard, tty) }()
+}
+
+func (f *tmuxExit) requireExitWithoutRelaunch(t *testing.T) {
+	t.Helper()
+	f.waitRow(t, "row ended", ended)
+	assert.Equal(t, []string{"pty-eof"}, f.exits.seen())
+	assert.Never(t, func() bool {
+		return f.inst.Terminal().IsBackendProcessAlive() && f.inst.Snapshot().Status == domain.Active
+	},
+		2*time.Second, 20*time.Millisecond, "the killed session was relaunched")
+}
+
+// A program that outlives the hangup is still a killed session, not a detached client.
+func TestRealTmux_should_NotRelaunch_When_KilledProgramIgnoresTheHangup(t *testing.T) {
+	t.Parallel()
+	f := newTmuxExitRunning(t, "triage", domain.BacklogStatusIdea, "trap '' HUP; : > \"$1.ready\"")
+	require.NoError(t, wait.WaitForCondition(func() bool { _, err := os.Stat(f.release + ".ready"); return err == nil },
+		wait.WaitConfig{Timeout: 20 * time.Second, PollInterval: 20 * time.Millisecond, Description: "HUP trapped"}))
+
+	f.killFromOutside(t)
+
+	f.requireExitWithoutRelaunch(t)
+}
+
+// The second detach waits out the reattach pacing; a kill in that wait is still an exit.
+func TestRealTmux_should_ReportTheExit_When_KilledWhileReattachWaits(t *testing.T) {
+	t.Parallel()
+	f := newTmuxExit(t)
+	first := f.inst.GetController()
+	f.detachPTY(t)
+	require.NoError(t, wait.WaitForCondition(func() bool { c := f.inst.GetController(); return c != nil && c != first },
+		wait.WaitConfig{Timeout: 20 * time.Second, PollInterval: 20 * time.Millisecond, Description: "reattached"}))
+	f.detachPTY(t)
+	time.Sleep(time.Second) //nolint:notimesleeptest lands the kill inside the real reattach pacing window, which exposes no state to poll
+
+	f.killFromOutside(t)
+
+	f.requireExitWithoutRelaunch(t)
 }

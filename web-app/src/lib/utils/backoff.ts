@@ -131,6 +131,14 @@ export function isWorktreeMissingError(err: unknown): err is ConnectError {
   return err instanceof ConnectError && err.code === Code.FailedPrecondition;
 }
 
+/**
+ * True if the server refused to attach because the session is paused or archived
+ * (endStreamErrorCode sends Code.Aborted only for that). Retrying cannot help.
+ */
+export function isSessionRetiredError(err: unknown): err is ConnectError {
+  return err instanceof ConnectError && err.code === Code.Aborted;
+}
+
 // ---------------------------------------------------------------------------
 // Connect-timeout policy: per-attempt duration cap (foreground vs. background),
 // distinct from BackoffState's delay-between-attempts above.

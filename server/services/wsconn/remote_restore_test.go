@@ -91,3 +91,9 @@ func TestEnsureHubBackendAlive_should_RestoreOnRemoteHost_When_RemoteSessionMiss
 	assert.True(t, alive, "a restored remote session is alive without a local PTY")
 	assert.True(t, host.created, "the tmux session must be recreated on the remote host")
 }
+
+// The client stops retrying on this code alone, so a retired session must carry it.
+func TestEndStreamErrorCode_should_BeAborted_When_TheSessionIsRetired(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "aborted", endStreamErrorCode(handleTmuxRestoreFailure(nil, instance.ErrSessionRetired)))
+}

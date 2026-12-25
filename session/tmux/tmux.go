@@ -291,7 +291,7 @@ type TmuxSession struct {
 
 	// Exit detection: fired when the session exits unexpectedly (not via StopControlMode).
 	// onExit is called at most once until ResetExitOnce re-arms it (guarded by exitReported).
-	// intentionalStop distinguishes operator-initiated StopControlMode() from crashes.
+	// intentionalStop marks a Close(); StopControlMode shows in its closed doneCh instead.
 	// Must not be called while mu (on the owning Instance) is held.
 	onExit          func(reason string)
 	exitReported    atomic.Bool
@@ -484,6 +484,21 @@ func (t *TmuxSession) reportExit(reason string) {
 	}
 }
 
+// ProgramRunning asks tmux, uncached, whether the program may still be running.
+func (t *TmuxSession) ProgramRunning() bool { return t.paneStillRunning() }
+
+// ReattachPTY replaces a PTY client that ended while the program runs. It only ever attaches,
+// so a session that has gone stays gone.
+func (t *TmuxSession) ReattachPTY() error {
+	if err := t.attachPTYAfterRestore(); err != nil {
+		return err
+	}
+	if t.lockedPTMX() == nil {
+		return fmt.Errorf("no PTY attached to session '%s'", t.sanitizedName)
+	}
+	return nil
+}
+
 // paneStillRunning asks tmux, uncached, whether the program may still be running: a control
 // client can end (detach-client, an SSH drop) while it runs on.
 func (t *TmuxSession) paneStillRunning() bool {
@@ -523,7 +538,7 @@ func (t *TmuxSession) commandRunner() CommandRunner {
 }
 
 // ResetExitOnce resets the exit callback so it can fire again after a session restart.
-// Also clears intentionalStop so the next StopControlMode() correctly guards the callback.
+// Also clears intentionalStop, which a reused handle would otherwise keep from a Close().
 // Resets control mode refcount/cmd/exited so a stale dead process left by a prior crash
 // does not corrupt the next Start/Stop cycle.
 // Call this before reusing a TmuxSession object for a restarted session.

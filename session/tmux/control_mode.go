@@ -341,10 +341,6 @@ func (t *TmuxSession) StopControlMode() error {
 		return nil // Not running (or already stopped by a prior call).
 	}
 
-	// Mark as intentional before closing anything so that the scanner-EOF path
-	// in readControlModeOutput() knows not to fire the onExit callback.
-	t.intentionalStop.Store(true)
-
 	// Signal termination — close controlModeDone under a lock to prevent
 	// a panic if readControlModeOutput's unilateral-exit path has already nilled
 	// this channel before we reach teardown.
@@ -450,26 +446,16 @@ func (t *TmuxSession) classifyControlModeExit() lifecycle.Reason {
 	return lifecycle.ReasonTransportDrop
 }
 
-// endControlModeGenerationV2 ends the span for this generation (decrementing
-// session_lifecycle_active_generations and tagging session_lifecycle_ends_total
-// with reason) and fires onExit at most once, if reason.ShouldFireExitCallback()
-// says so. Guarded by t.exitReported so it's safe to call from every v2 exit
-// route (the scan loop's %exit/%session-closed detection, the scanner-EOF
-// fallback, and the doneCh-closed shutdown branch) without double-counting,
-// regardless of which one reaches it first for a given generation.
+// endControlModeGenerationV2 ends the span for this generation and fires onExit, if
+// reason.ShouldFireExitCallback() says so and no earlier exit was reported. Callers
+// call it once per generation; only a reported exit uses up t.exitReported.
 func (t *TmuxSession) endControlModeGenerationV2(span trace.Span, reason lifecycle.Reason, message string) {
-	if t.exitReported.Load() {
-		return
-	}
 	if reason.ShouldFireExitCallback() && t.paneStillRunning() {
 		lifecycle.EndGeneration(span, "tmux_control_mode", lifecycle.ReasonTransportDrop)
 		return
 	}
-	if !t.exitReported.CompareAndSwap(false, true) {
-		return
-	}
 	lifecycle.EndGeneration(span, "tmux_control_mode", reason)
-	if reason.ShouldFireExitCallback() && t.onExit != nil {
+	if reason.ShouldFireExitCallback() && t.exitReported.CompareAndSwap(false, true) && t.onExit != nil {
 		t.onExit(message)
 	}
 }
@@ -575,6 +561,14 @@ func (t *TmuxSession) readControlModeOutput(doneCh chan struct{}, stdout io.Read
 		}
 	}
 
+	// Read before teardown closes it: here only StopControlMode can have.
+	stopped := false
+	select {
+	case <-doneCh:
+		stopped = true
+	default:
+	}
+
 	owner := t.teardownControlModeGeneration(doneCh)
 	if !owner {
 		// A newer generation owns the shared state and the exit callback; this
@@ -587,13 +581,17 @@ func (t *TmuxSession) readControlModeOutput(doneCh chan struct{}, stdout io.Read
 
 	// Scanner-EOF fallback: if the pipe closed without a %exit notification (e.g. the
 	// tmux server crashed or the process was killed), fire the onExit callback here.
-	// intentionalStop guards against false-positive fires during clean StopControlMode().
+	// A StopControlMode or Close of our own is not an exit.
 	if v2Enabled {
 		if !spanEnded {
-			t.endControlModeGenerationV2(span, t.classifyControlModeExit(), "control-mode-pipe-closed")
+			reason := t.classifyControlModeExit()
+			if stopped {
+				reason = lifecycle.ReasonDeliberateClose
+			}
+			t.endControlModeGenerationV2(span, reason, "control-mode-pipe-closed")
 		}
 	} else {
-		if !t.intentionalStop.Load() {
+		if !stopped && !t.intentionalStop.Load() {
 			t.reportExit("control-mode-pipe-closed")
 		}
 	}
