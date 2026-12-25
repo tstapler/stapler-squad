@@ -659,6 +659,7 @@ jobs:
             [ "$RUN_ORACLE" = true ] || return 0
             suite oracle 12 'git oracle' 'make test-oracle BUILD_SYSTEM=bazel'
           }
+          # shellcheck disable=SC2329  # invoked by the trap
           print_logs() {
             for name in guards handshake oracle; do
               [ -f "$name.log" ] || continue
