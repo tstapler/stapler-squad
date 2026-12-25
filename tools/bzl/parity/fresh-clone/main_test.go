@@ -4,7 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestDryRunTouchesNothing(t *testing.T) {
@@ -72,5 +76,53 @@ func TestRunRefusesAnExistingOutputBase(t *testing.T) {
 	}
 	if _, err := os.Stat(kept); err != nil {
 		t.Error("removed an output base it did not create")
+	}
+}
+
+// bazelisk does not forward signals, so a signal to fresh-clone alone must reach the whole process group.
+func TestSignalStopsTheBuildsChildren(t *testing.T) {
+	tmp := t.TempDir()
+	pidFile := filepath.Join(tmp, "pid")
+	fake := filepath.Join(tmp, "bazel")
+	script := `#!/bin/sh
+case "$*" in *shutdown*) exit 0 ;; esac
+/bin/sh -c 'trap "exit 1" INT; echo $$ > ` + pidFile + `.tmp; mv ` + pidFile + `.tmp ` + pidFile + `; while :; do sleep 0.05; done'
+`
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil { //nolint:norawexec,norawgitcli // fixture repo
+		t.Skipf("git unavailable: %v %s", err, out)
+	}
+	t.Setenv("BAZEL", fake)
+	t.Setenv("TMPDIR", tmp)
+	code := make(chan int, 1)
+	go func() { code <- run([]string{"-repo", repo}) }()
+	deadline := time.After(20 * time.Second)
+	var raw []byte
+	for len(raw) == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("build never started")
+		case <-time.After(10 * time.Millisecond):
+			raw, _ = os.ReadFile(pidFile)
+		}
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-code:
+		if got != 1 {
+			t.Fatalf("code %d", got)
+		}
+	case <-deadline:
+		t.Fatal("run did not return: the build's child was not signalled")
 	}
 }

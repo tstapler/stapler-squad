@@ -37,7 +37,11 @@ func run(args []string) int {
 	// owned is the one path removed afterwards: the temp dir made here, or a --dir this run created.
 	target, owned := *dir, ""
 	if target == "" {
-		base, err := os.MkdirTemp(tempRoot(), "fc")
+		root := tempRoot()
+		if root != "" {
+			_ = os.MkdirAll(root, 0o755) // a fresh HOME has no cache dir yet; MkdirTemp reports a real failure
+		}
+		base, err := os.MkdirTemp(root, "fc")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "fresh-clone:", err)
 			return 2
@@ -67,27 +71,45 @@ func run(args []string) int {
 		fmt.Printf("+ (cd %s && %v)\n", target, build)
 		return 0
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // Notify would undo nohup
+		signals = append(signals, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
+	if err := runIn(ctx, "", clone); err != nil {
+		// git cleans up a failed clone; anything else at target belongs to someone else.
+		if *dir == "" && !*keep {
+			_ = os.RemoveAll(owned)
+		}
+		fmt.Fprintln(os.Stderr, "fresh-clone: FAIL:", clone, err)
+		return 1
+	}
 	if !*keep {
 		defer remove(bazel, outputBase, target, owned)
 	}
-	for _, c := range []struct {
-		argv []string
-		dir  string
-	}{{clone, ""}, {build, target}} {
-		cmd := exec.CommandContext(ctx, c.argv[0], c.argv[1:]...) //nolint:norawexec // dev-time check, waited on
-		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-		cmd.WaitDelay = time.Minute // then kill, if the interrupt is not honoured
-		cmd.Dir = c.dir
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintln(os.Stderr, "fresh-clone: FAIL:", c.argv, err)
-			return 1
-		}
+	if err := runIn(ctx, target, build); err != nil {
+		fmt.Fprintln(os.Stderr, "fresh-clone: FAIL:", build, err)
+		return 1
 	}
 	fmt.Println("fresh-clone: OK")
 	return 0
+}
+
+// runIn runs argv in its own process group and interrupts the whole group on cancel: bazelisk does not forward
+// signals, so signalling only the child would leave the build running.
+func runIn(ctx context.Context, dir string, argv []string) error {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:norawexec // dev-time check, waited on
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGINT) }
+	cmd.WaitDelay = time.Minute // then kill, if the interrupt is not honoured
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	err := cmd.Run()
+	if ctx.Err() != nil && cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // stragglers
+	}
+	return err
 }
 
 // tempRoot avoids /tmp by default: it is often RAM-backed and a full build's output base is large.
