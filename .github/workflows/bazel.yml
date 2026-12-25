@@ -105,6 +105,28 @@ jobs:
           prefix: ${{ inputs.cache_prefix || 'bazel-main' }}
           # A branch dispatch must not write main's cache: it publishes only under a non-default prefix.
           upload: ${{ (github.ref != 'refs/heads/main' && (inputs.cache_prefix || 'bazel-main') == 'bazel-main') && 'false' || (inputs.cache_upload || 'auto') }}
+      # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
+      # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
+      # Runs while the proxy restores its packs (~60 s), which `bazel query` does not need.
+      # Built with go, not bazel: it is standard library only and takes seconds, against 60-100 s cold under bazel.
+      - name: Select the affected targets (pull requests)
+        id: select
+        if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BAZEL_QUERY_ARGS: --lockfile_mode=error
+        shell: bash
+        run: |
+          if go build -o "$RUNNER_TEMP/affected-targets" ./tools/ci/affected-targets &&
+              "$RUNNER_TEMP/affected-targets" -base "$BASE_SHA" \
+              -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
+            cat affected-gates.txt >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Selector failed::affected-targets errored; running the full graph"
+            echo "mode=all" >> "$GITHUB_OUTPUT"
+          fi
+          echo "affected selection: $(grep -c '^//' affected.txt || true) test target(s), $(grep -c '^//' affected-builds.txt || true) buildable target(s); $(tr '\n' ' ' < affected-gates.txt 2>/dev/null)"
+
       - name: Remote cache flags
         if: steps.scope.outputs.code == 'true'
         env:
@@ -139,27 +161,6 @@ jobs:
           # The gazelle gate runs its own bazel, which needs the same flags.
           BAZEL_BUILD_FLAGS="--config=ci $REMOTE_CACHE_FLAGS" bazel-bin/tools/ci/bazel-gates/bazel-gates_/bazel-gates gazelle mod-tidy
 
-      # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
-      # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
-      # Built with go, not bazel: it is standard library only and takes seconds, against 60-100 s cold under bazel.
-      - name: Select the affected targets (pull requests)
-        id: select
-        if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BAZEL_QUERY_ARGS: --lockfile_mode=error
-        shell: bash
-        run: |
-          if go build -o "$RUNNER_TEMP/affected-targets" ./tools/ci/affected-targets &&
-              "$RUNNER_TEMP/affected-targets" -base "$BASE_SHA" \
-              -builds-out affected-builds.txt -gates-out affected-gates.txt > affected.txt; then
-            cat affected-gates.txt >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=Selector failed::affected-targets errored; running the full graph"
-            echo "mode=all" >> "$GITHUB_OUTPUT"
-          fi
-          echo "affected selection: $(grep -c '^//' affected.txt || true) test target(s), $(grep -c '^//' affected-builds.txt || true) buildable target(s); $(tr '\n' ' ' < affected-gates.txt 2>/dev/null)"
-
       # Isolated HOME with a git identity: tests that commit must not read the runner's HOME.
       - name: Test HOME fixture
         if: steps.scope.outputs.code == 'true'
@@ -188,20 +189,22 @@ jobs:
             echo "::notice title=Affected only::testing $(grep -c '^//' affected-builds.txt) selected target(s) instead of //..."
           fi
           # On a PR the woven binary is built by coverage (smoke) and jest runs in coverage (jest), so not here too.
+          # otel_modcache and otelc_bin only feed the woven binary and cost ~2 core-minutes; coverage (smoke) builds them.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             if [ "$SELECT_MODE" = subset ]; then
-              grep -vxE '//(:stapler-squad|web-app:jest)' affected-builds.txt > bazel-targets.txt || true
+              grep -vxE '//(:stapler-squad|web-app:jest|:otel_modcache|:otelc_bin)' affected-builds.txt > bazel-targets.txt || true
             else
-              printf '%s\n' //... -//:stapler-squad -//web-app:jest > bazel-targets.txt
+              printf '%s\n' //... -//:stapler-squad -//web-app:jest -//:otel_modcache -//:otelc_bin > bazel-targets.txt
             fi
             [ -s bazel-targets.txt ] || { echo "::notice title=Nothing left::the selection is built by the coverage jobs"; exit 0; }
             targets=(--target_pattern_file=bazel-targets.txt --skip_incompatible_explicit_targets)
           fi
+          # More jobs than the 4 vCPUs: test actions mostly wait, and at 4 jobs the runner used under 2 cores while testing.
           # The CI-BUDGET-EXCEEDED prefix is read by ciBudgetExceededMarker (webhooktrigger/github_webhook_pr_fix.go).
           rc=0
           # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
           timeout --signal=INT --kill-after=2m 60m bazel test --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS \
-            --keep_going --build_event_json_file=bep.json --profile=profile.gz \
+            --jobs=6 --local_resources=cpu=6 --keep_going --build_event_json_file=bep.json --profile=profile.gz \
             --execution_log_compact_file=exec.log.zst \
             --test_env=HOME="$RUNNER_TEMP/home" --sandbox_writable_path="$RUNNER_TEMP/home" \
             --test_env=GO_TEST_WRAP_TESTV=1 "${targets[@]}" 2>&1 | tee "$RUNNER_TEMP/bazel-test.log" || rc=$?
@@ -250,15 +253,6 @@ jobs:
       - name: Weave cache key check
         if: steps.scope.outputs.code == 'true'
         run: bash tools/bzl/check-weave-cache-key.sh
-
-      # The woven build runs from a committed otelc overlay; this fails when go.mod, go.sum, the otelc version or the
-      # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6).
-      - name: Otel overlay drift check
-        if: steps.scope.outputs.code == 'true' && steps.select.outputs.mode != 'subset' && steps.select.outputs.mode != 'none'
-        run: |
-          go_sdk="$(bazel info output_base)/external/rules_go++go_sdk+main___download_0_linux_amd64/bin/go"
-          GO="$go_sdk" CHECK=1 bash tools/bzl/otel_overlay/gen.sh
-
 
       # A hint for whoever reads a red run; deliberately no automatic retry, which would hide real failures.
       - name: Failure signature
@@ -622,33 +616,59 @@ jobs:
           mkdir -p server/web/dist
           [ -f server/web/dist/index.html ] || echo stub > server/web/dist/index.html
 
-      - name: Delivery guards
-        id: guards
-        if: ${{ !cancelled() && contains(matrix.parts, 'guards') && steps.need.outputs.run == 'true' && steps.select.outputs.guards != 'false' }}
-        timeout-minutes: 12
+      # The three run together: serially they took ~7.5 minutes. Guards and handshake stay in one chain so the second
+      # reuses the first's Go build cache; the oracle is a Bazel invocation and shares nothing with them.
+      # The handshake builds the binary with the go tool, which the Bazel sandbox does not have.
+      - name: Delivery guards, MCP handshake and git oracle
+        id: parallel
+        if: ${{ !cancelled() && (contains(matrix.parts, 'guards') || contains(matrix.parts, 'oracle')) && steps.need.outputs.run == 'true' }}
+        timeout-minutes: 24
+        env:
+          RUN_GUARDS: ${{ steps.select.outputs.guards != 'false' }}
+          RUN_HANDSHAKE: ${{ steps.select.outputs.mcp != 'false' }}
+          RUN_ORACLE: ${{ steps.select.outputs.oracle != 'false' }}
         shell: bash
         run: |
+          # suite <name> <budget minutes> <label> <script>: logs to <name>.log and records the outcome.
+          suite() {
+            local rc=0
+            timeout --signal=INT --kill-after=1m "$2m" bash -eo pipefail -c "$4" > "$1.log" 2>&1 || rc=$?
+            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: $3 exceeded $2m" >> "$1.log"; fi
+            if [ "$rc" -eq 0 ]; then echo "$1=success" >> "$GITHUB_OUTPUT"; else echo "$1=failure" >> "$GITHUB_OUTPUT"; fi
+            return "$rc"
+          }
+          native() {
+            local rc=0
+            if [ "$RUN_GUARDS" = true ]; then suite guards 10 'delivery guards' 'make test-delivery-guards-run' || rc=1; fi
+            if [ "$RUN_HANDSHAKE" = true ]; then
+              suite handshake 10 'MCP handshake' 'go test -tags integration -count=1 -v -run "^TestMCPHandshakeSubprocess$" ./server/mcp | tee mcp-handshake.log
+              grep -q -- "--- PASS: TestMCPHandshakeSubprocess" mcp-handshake.log' || rc=1
+            fi
+            return "$rc"
+          }
+          oracle() {
+            [ "$RUN_ORACLE" = true ] || return 0
+            suite oracle 12 'git oracle' 'make test-oracle BUILD_SYSTEM=bazel'
+          }
+          native & native_pid=$!
+          oracle & oracle_pid=$!
           rc=0
-          # shellcheck disable=SC2016  # the quoted script expands in the inner bash
-          timeout --signal=INT --kill-after=1m 10m bash -eo pipefail -c '
-          make test-delivery-guards-run
-          ' || rc=$?
-          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: delivery guards exceeded 10m"; fi
+          wait "$native_pid" || rc=1
+          wait "$oracle_pid" || rc=1
+          for name in guards handshake oracle; do
+            [ -f "$name.log" ] || continue
+            echo "::group::$name"; cat "$name.log"; echo "::endgroup::"
+          done
           exit "$rc"
 
-      - name: Git oracle
-        id: oracle
-        if: ${{ !cancelled() && contains(matrix.parts, 'oracle') && steps.need.outputs.run == 'true' && steps.select.outputs.oracle != 'false' }}
-        timeout-minutes: 14
-        shell: bash
+      # Here, not in the `bazel` job, because this shard has spare time.
+      # The woven build runs from a committed otelc overlay; this fails when go.mod, go.sum, the otelc version or the
+      # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6).
+      - name: Otel overlay drift check
+        if: ${{ !cancelled() && contains(matrix.parts, 'race') && steps.need.outputs.run == 'true' && steps.select.outputs.mode != 'subset' && steps.select.outputs.mode != 'none' }}
         run: |
-          rc=0
-          # shellcheck disable=SC2016  # the quoted script expands in the inner bash
-          timeout --signal=INT --kill-after=1m 12m bash -eo pipefail -c '
-          make test-oracle BUILD_SYSTEM=bazel
-          ' || rc=$?
-          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: git oracle exceeded 12m"; fi
-          exit "$rc"
+          go_root="$(bazel run @rules_go//go -- env GOROOT)"
+          GO="$go_root/bin/go" CHECK=1 bash tools/bzl/otel_overlay/gen.sh
 
       # server/mcp is raced on every PR that rebuilds it, even when the rest of the selection is too big to race.
       # server/mcp has no testing.Short() branch, so the shared -test.short does not narrow it.
@@ -717,22 +737,6 @@ jobs:
           exit "$rc"
           ' || rc=$?
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: full race suite exceeded 95m"; fi
-          exit "$rc"
-
-      # Builds the binary with the go tool, which the Bazel sandbox does not have; it shares this shard's generated code.
-      - name: MCP handshake (native)
-        id: handshake
-        if: ${{ !cancelled() && contains(matrix.parts, 'guards') && steps.need.outputs.run == 'true' && steps.select.outputs.mcp != 'false' }}
-        timeout-minutes: 12
-        shell: bash
-        run: |
-          rc=0
-          # shellcheck disable=SC2016  # the quoted script expands in the inner bash
-          timeout --signal=INT --kill-after=1m 10m bash -eo pipefail -c '
-          go test -tags integration -count=1 -v -run "^TestMCPHandshakeSubprocess$" ./server/mcp | tee mcp-handshake.log
-          grep -q -- "--- PASS: TestMCPHandshakeSubprocess" mcp-handshake.log
-          ' || rc=$?
-          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "::error::CI-BUDGET-EXCEEDED: MCP handshake exceeded 10m"; fi
           exit "$rc"
 
       - name: Jest
@@ -873,13 +877,13 @@ jobs:
         if: ${{ !cancelled() && steps.need.outputs.run == 'true' }}
         env:
           GEN: ${{ steps.gen.outcome }}
-          GUARDS: ${{ steps.guards.outcome }}
-          ORACLE: ${{ steps.oracle.outcome }}
+          GUARDS: ${{ steps.parallel.outputs.guards }}
+          ORACLE: ${{ steps.parallel.outputs.oracle }}
           RACE: ${{ steps.race.outcome }}
           RACEFULL: ${{ steps.racefull.outcome }}
           FIDELITY: ${{ steps.fidelity.outcome }}
           PTY: ${{ steps.pty.outcome }}
-          HANDSHAKE: ${{ steps.handshake.outcome }}
+          HANDSHAKE: ${{ steps.parallel.outputs.handshake }}
           JEST: ${{ steps.jest.outcome }}
           SCANNER: ${{ steps.scanner.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
