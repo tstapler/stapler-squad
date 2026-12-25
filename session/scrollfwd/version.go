@@ -40,7 +40,7 @@ var claudeVersionCheckedPaths sync.Map
 // scrollForwardVersionMismatchCheck compares binaryPath's actual
 // `--version` against verifiedAgainstVersion (the version scroll-forwarding's
 // PageUp keybinding was verified against), logging once per binaryPath
-// (LoadOrStore memoizes): log.Info for a patch-only difference, log.Error for
+// (LoadOrStore memoizes): log.Warn for a patch-only difference, log.Error for
 // a major or minor one. Deliberately not volume-gated like scrollForwardKeybindingCanary: a
 // version mismatch means a confirmed input to the scroll-forwarding contract
 // changed, which warrants immediate visibility even from a low-traffic
@@ -72,7 +72,7 @@ func scrollForwardVersionMismatchCheck(ctx context.Context, binaryPath, verified
 
 	// Claude Code auto-updates its patch number often; an error on each one is noise.
 	if sameMajorMinor(actualVersion, verifiedAgainstVersion) {
-		log.Info("scroll_forward: claude patch version differs from the one scroll-forwarding was verified against",
+		log.Warn("scroll_forward: claude patch version differs from the one scroll-forwarding was verified against",
 			"binary_path", binaryPath,
 			"expected_version", verifiedAgainstVersion,
 			"actual_version", actualVersion)
