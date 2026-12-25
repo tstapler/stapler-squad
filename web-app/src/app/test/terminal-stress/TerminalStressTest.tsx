@@ -59,6 +59,7 @@ export function TerminalStressTest() {
     elapsed: 0,
     framesGenerated: 0,
     bytesGenerated: 0,
+    linesProcessed: 0,
   });
 
   // Refs for test control
@@ -184,7 +185,7 @@ export function TerminalStressTest() {
   }, [percentile]);
 
   // Handle frame received
-  const handleFrame = useCallback((frame: GeneratorFrame) => {
+  const handleFrame = useCallback((frame: GeneratorFrame, onParsed?: () => void) => {
     if (!terminal) return;
 
     const now = performance.now();
@@ -200,7 +201,7 @@ export function TerminalStressTest() {
     lastFrameTimeRef.current = now;
 
     // Write frame to terminal
-    terminal.write(frame.content);
+    terminal.write(frame.content, onParsed);
 
     // Update metrics periodically
     if (frameTimesRef.current.length % 10 === 0) {
@@ -216,7 +217,7 @@ export function TerminalStressTest() {
     setStatus('running');
     frameTimesRef.current = [];
     lastFrameTimeRef.current = 0;
-    setProgress({ elapsed: 0, framesGenerated: 0, bytesGenerated: 0 });
+    setProgress({ elapsed: 0, framesGenerated: 0, bytesGenerated: 0, linesProcessed: 0 });
     setRenderMetrics({
       framesRendered: 0,
       frameTimes: [],
@@ -246,8 +247,10 @@ export function TerminalStressTest() {
     const durationMs = config.duration * 1000;
     const targetIntervalMs = 1000 / config.rate;
 
-    // For log flood, use batching
-    const batchSize = config.type === 'log-flood' ? Math.ceil(config.rate / 100) : 1;
+    // A log flood owes rate*duration lines however often requestAnimationFrame fires: each tick writes the backlog.
+    const scheduledLines = config.type === 'log-flood' ? config.rate * config.duration : 0;
+    let emittedLines = 0;
+    let linesProcessed = 0;
 
     // Track last frame time for throttling
     let lastRenderTime = 0;
@@ -258,6 +261,7 @@ export function TerminalStressTest() {
         elapsed,
         framesGenerated: generator.getSequence(),
         bytesGenerated: totalBytesGenerated,
+        linesProcessed,
       });
 
     flushProgressRef.current = () => publishProgress(performance.now() - startTime);
@@ -268,11 +272,27 @@ export function TerminalStressTest() {
       if (signal.aborted) return;
 
       const elapsed = currentTime - startTime;
+      const emit = (batchSize: number) => {
+        const frame = generator.nextFrame(batchSize);
+        const lines = scheduledLines > 0 ? batchSize : 0;
+        emittedLines += lines;
+        totalBytesGenerated += frame.content.length;
+        // xterm runs this once it has parsed the chunk, so the count means "handled", not "queued".
+        handleFrame(frame, () => { linesProcessed += lines; });
+      };
+      const linesDue = () =>
+        Math.min(scheduledLines, Math.floor((elapsed * scheduledLines) / durationMs)) - emittedLines;
+
       if (elapsed >= durationMs) {
-        setStatus('completed');
-        updateMetrics();
-        publishProgress(elapsed);
-        flushProgressRef.current = null;
+        if (linesDue() > 0) emit(linesDue());
+        // Write callbacks run in order, so this one follows every batch above.
+        terminal.write('', () => {
+          if (signal.aborted) return;
+          setStatus('completed');
+          updateMetrics();
+          publishProgress(elapsed);
+          flushProgressRef.current = null;
+        });
         return;
       }
 
@@ -282,9 +302,8 @@ export function TerminalStressTest() {
         lastRenderTime = currentTime;
 
         // Generate and render frame
-        const frame = generator.nextFrame(batchSize);
-        handleFrame(frame);
-        totalBytesGenerated += frame.content.length;
+        const batchSize = scheduledLines > 0 ? linesDue() : 1;
+        if (batchSize > 0) emit(batchSize);
 
         // Update progress (batch updates to reduce React overhead)
         if (frameTimesRef.current.length % 5 === 0) {
@@ -319,7 +338,7 @@ export function TerminalStressTest() {
     setStatus('idle');
     frameTimesRef.current = [];
     lastFrameTimeRef.current = 0;
-    setProgress({ elapsed: 0, framesGenerated: 0, bytesGenerated: 0 });
+    setProgress({ elapsed: 0, framesGenerated: 0, bytesGenerated: 0, linesProcessed: 0 });
     setRenderMetrics({
       framesRendered: 0,
       frameTimes: [],
@@ -582,6 +601,13 @@ export function TerminalStressTest() {
               <span>Bytes Generated</span>
               <span data-testid="bytes-generated" style={{ fontWeight: 600 }}>
                 {formatBytes(progress.bytesGenerated)}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Log Lines Processed</span>
+              <span data-testid="lines-processed" style={{ fontWeight: 600 }}>
+                {progress.linesProcessed}
               </span>
             </div>
 
