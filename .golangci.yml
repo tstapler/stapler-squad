@@ -2,7 +2,7 @@ version: "2"
 
 run:
   # Was 1 while go.mod said go 1.25 and dependencies shipped go1.26-tagged files (v2.11.4 panicked on them).
-  # Set it back to 1 if that panic returns after a dependency requires a newer Go than go.mod's.
+  # Set it back to 1 if a type-checking panic returns, e.g. under a Go newer than the one golangci-lint was built with.
   concurrency: 4
 
 linters:

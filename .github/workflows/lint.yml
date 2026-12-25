@@ -530,15 +530,8 @@ jobs:
       contents: read
       actions: read  # the bundle-growth baseline download
     steps:
-      # fetch-depth: 0 (full history, all branches) is required so `origin/main` is
-      # resolvable locally for the complexity gate's --new-from-rev=origin/main below —
-      # see that step's comment for why.
-      #
-      # ref: pins the checkout to the PR's actual head commit, not GitHub's synthetic
-      # refs/pull/N/merge (actions/checkout's default for pull_request events, which tracks
-      # main's current tip independently of base.sha) — see web-lint's identical comment
-      # for the full failure mode this avoids (PR #1144's gofmt diff below has the same bug
-      # shape as web-lint's file-scoped ESLint diff).
+      # fetch-depth: 0 so the merge base resolves for the changed-files gates. ref: pins the PR's head,
+      # not the synthetic merge ref, whose diff against base.sha widens as main moves.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
