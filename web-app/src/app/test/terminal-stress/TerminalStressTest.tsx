@@ -274,8 +274,9 @@ export function TerminalStressTest() {
       const elapsed = currentTime - startTime;
       const emit = (batchSize: number) => {
         const frame = generator.nextFrame(batchSize);
-        const lines = scheduledLines > 0 ? batchSize : 0;
-        emittedLines += lines;
+        // Counted from the chunk, not from batchSize, so a short batch shows up as missing lines.
+        const lines = scheduledLines > 0 ? frame.content.split('\n').length - 1 : 0;
+        if (scheduledLines > 0) emittedLines += batchSize;
         totalBytesGenerated += frame.content.length;
         // xterm runs this once it has parsed the chunk, so the count means "handled", not "queued".
         handleFrame(frame, () => { linesProcessed += lines; });

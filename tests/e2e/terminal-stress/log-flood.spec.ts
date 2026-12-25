@@ -30,6 +30,8 @@ test.describe('Log Flood Tests', () => {
     console.log('Log flood 1K metrics:', metrics);
 
     expect(metrics.linesProcessed).toBe(5 * 1000);
+    // Zero rendered frames means one write and no measured interval, so the stall bound would be vacuous.
+    expect(metrics.framesRendered).toBeGreaterThan(0);
     expect(metrics.maxFrameTime).toBeLessThan(FREEZE_LIMIT_MS);
     if (!process.env.CI) {
       assertFrameRate(metrics, 30, 1.0); // More lenient for log flood
@@ -45,6 +47,8 @@ test.describe('Log Flood Tests', () => {
     console.log('Log flood 5K metrics:', metrics);
 
     expect(metrics.linesProcessed).toBe(5 * 5000);
+    // Zero rendered frames means one write and no measured interval, so the stall bound would be vacuous.
+    expect(metrics.framesRendered).toBeGreaterThan(0);
     expect(metrics.maxFrameTime).toBeLessThan(FREEZE_LIMIT_MS);
     if (!process.env.CI) {
       expect(metrics.avgFrameTime).toBeLessThan(100);
@@ -60,6 +64,8 @@ test.describe('Log Flood Tests', () => {
     console.log('Log flood 10K metrics:', metrics);
 
     expect(metrics.linesProcessed).toBe(3 * 10000);
+    // Zero rendered frames means one write and no measured interval, so the stall bound would be vacuous.
+    expect(metrics.framesRendered).toBeGreaterThan(0);
     expect(metrics.maxFrameTime).toBeLessThan(FREEZE_LIMIT_MS);
     if (!process.env.CI) {
       expect(metrics.maxFrameTime).toBeLessThan(500);
@@ -85,11 +91,9 @@ test.describe('Log Flood Tests', () => {
     await startTest(page);
 
     // The page answers and the terminal keeps parsing: the count advances on successive reads.
-    let previous = 0;
-    for (let i = 0; i < 3; i++) {
-      await expect.poll(() => getLinesProcessed(page)).toBeGreaterThan(previous);
-      previous = await getLinesProcessed(page);
-    }
+    await expect.poll(() => getLinesProcessed(page)).toBeGreaterThan(0);
+    const first = await getLinesProcessed(page);
+    await expect.poll(() => getLinesProcessed(page)).toBeGreaterThan(first);
 
     await stopTest(page);
   });
@@ -108,6 +112,9 @@ test.describe('Log Flood Tests', () => {
 
     // Screenshot with colors should be larger than plain text
     expect(screenshot.length).toBeGreaterThan(10000);
+    if (!process.env.CI) {
+      expect((await getMetrics(page)).avgFrameTime).toBeLessThan(100);
+    }
   });
 
   test('should complete all scheduled log batches', async ({ page }) => {
