@@ -148,6 +148,7 @@ go_test(
         "control_mode_test.go",
         "directory_restoration_test.go",
         "exec_gate_test.go",
+        "exit_once_test.go",
         "fake_registry_test.go",
         "fork_metrics_test.go",
         "get_pane_dimensions_priority_test.go",

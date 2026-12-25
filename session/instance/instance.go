@@ -829,6 +829,10 @@ func (i *Instance) finishFirstTimeSetup() error {
 // which would be a self-sendSync deadlock.
 func instanceOnExitCallback(i *Instance) func(string) {
 	return func(reason string) {
+		if p, ok := proccontract.CapabilityOf[proccontract.LivePaneProber](i.pm()); ok && p.PaneStillRunning() {
+			log.Info("control client ended but the program is still running", "session", i.Title, "reason", reason)
+			return
+		}
 		// Read the wrapped program's actual exit code/signal before anything else
 		// (including SessionDriver's auto-restart, triggered by the EventExited fire
 		// below) has a chance to kill-session/respawn-pane the dead pane out from
@@ -1332,6 +1336,10 @@ func (i *Instance) IsDeleted() bool {
 // ErrSessionDeleted is returned by a revival of a record that is being deleted.
 var ErrSessionDeleted = errors.New("session is being deleted")
 
+// ErrSessionRetired is returned by RestoreProcess for a paused or archived session whose pane
+// was closed on purpose; only an explicit resume relaunches it.
+var ErrSessionRetired = errors.New("session was paused or archived")
+
 // reopenForRevival is ReopenAfterKill for the revival entry points (RecoverFromStopped, the
 // resume paths, Restart, RetryNow): a record Kill kept must not come back refusing its controller,
 // pi status source and shells. An archived or deleted record stays refused. There is no undo: a
@@ -1661,6 +1669,11 @@ func (i *Instance) Resume() error {
 
 	// Resume starts a pane without going through initTmuxSession, in worktreePath.
 	i.markLaunchDirTrusted(worktreePath)
+
+	// Close() retired the paused handle; a stale "alive" must not send the restore to it.
+	if i.handleRetired() {
+		i.initTmuxSession()
+	}
 
 	// Check if tmux session still exists from pause, otherwise create new one
 	var relaunchedAt time.Time // set when Resume launches a new process

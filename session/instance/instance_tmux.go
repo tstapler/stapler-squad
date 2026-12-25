@@ -91,6 +91,9 @@ func (i *Instance) wireTmuxSession(command launchcmd.LaunchCommand) {
 		if extraEnv := i.buildExtraEnv(); len(extraEnv) > 0 {
 			session.SetExtraEnv(extraEnv)
 		}
+		// Every handle needs its own registration: a first start and a rebuild replace
+		// whatever handle startLocked registered on.
+		session.SetOnExitCallback(instanceOnExitCallback(i))
 		return session
 	}
 	i.processManager.WireLaunch(proccontract.LaunchSpec{Program: program, Command: command, NewTmuxSession: newTmuxSession, SessionEnv: launch.SessionEnv(snap.UUID)})
@@ -162,13 +165,18 @@ func validateBackendOverride(backendOverride domain.ProcessManagerBackend) error
 	return nil
 }
 
+// handleRetired reports a handle Close() has retired: no PTY can be installed on it again.
+func (i *Instance) handleRetired() bool {
+	closed, ok := proccontract.CapabilityOf[proccontract.ClosedReporter](i.pm())
+	return ok && closed.Closed()
+}
+
 // initTmuxSession creates (or reuses) the tmux.TmuxSession object without starting it.
 // Reuse needs HasSession() AND (cached IsAlive() OR IsBackendProcessAlive()): the pointer
 // stays non-nil after the tmux server dies, which once skipped the --resume rebuild (#791).
 // A closed handle is never reused: the pane-PID fallback stays "alive" until the old process exits.
 func (i *Instance) initTmuxSession() {
-	closed, ok := proccontract.CapabilityOf[proccontract.ClosedReporter](i.pm())
-	if (!ok || !closed.Closed()) && i.pm().HasSession() && (i.pm().IsAlive() || i.Terminal().IsBackendProcessAlive()) {
+	if !i.handleRetired() && i.pm().HasSession() && (i.pm().IsAlive() || i.Terminal().IsBackendProcessAlive()) {
 		log.Info("reusing existing tmux session", "session", i.Title)
 		return
 	}
@@ -280,12 +288,35 @@ func (i *Instance) LiveInstance() *LiveInstance { return i.liveInstance.Load() }
 // concrete *tmux.TmuxSession's RestoreWithWorkDir().
 //
 // A destroyed or deleted record is refused: the backend would recreate a pane the delete just
-// killed, and nothing would destroy it again.
+// killed, and nothing would destroy it again. A retired handle is replaced first, except for a
+// session that only an explicit resume may relaunch.
 func (i *Instance) RestoreProcess(workDir string) error {
 	if i.IsDestroyed() || i.IsDeleted() {
 		return ErrSessionDeleted
 	}
+	if i.handleRetired() {
+		// On the actor, so it cannot interleave with a Start or Pause.
+		if err := i.sendSyncErr(func(s *instanceState) error { return replaceRetiredHandleLocked(s) }); err != nil {
+			return err
+		}
+	}
 	return i.pm().RestoreWithWorkDir(workDir)
+}
+
+func replaceRetiredHandleLocked(s *instanceState) error {
+	i := s.inst
+	if i.IsDestroyed() || i.IsDeleted() {
+		return ErrSessionDeleted // both can land while this waits in the mailbox
+	}
+	switch i.liveStatus() {
+	case domain.Paused, domain.Hibernated, domain.Crashed:
+		return ErrSessionRetired
+	}
+	if i.IsArchived() {
+		return ErrSessionRetired
+	}
+	i.initTmuxSession()
+	return nil
 }
 
 // IsRemote reports whether this instance's tmux session runs on a remote

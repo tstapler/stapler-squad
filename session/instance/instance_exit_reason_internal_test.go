@@ -36,3 +36,12 @@ func TestInstanceOnExitCallback_should_ReportThePaneStatus_When_ItIsKnown(t *tes
 		assert.Equal(t, want, domain.ClassifyLifecycleExitReason(listener.reasons[0]), "exit code %d", code)
 	}
 }
+
+// Destroy runs off the actor, so it can land while RestoreProcess waits in the mailbox.
+func TestReplaceRetiredHandle_should_Refuse_When_DestroyLandedWhileQueued(t *testing.T) {
+	t.Parallel()
+	inst := NewWithData(fields.Data{Title: "destroyed", Status: domain.Active})
+	inst.destroyed.Store(true)
+
+	assert.ErrorIs(t, replaceRetiredHandleLocked(&instanceState{inst: inst}), ErrSessionDeleted)
+}
