@@ -10,17 +10,19 @@ describe("bottomExtra", () => {
 
   it.each<[string, Partial<BottomExtraInput>]>([
     ["keyboard closed (lvh 1323 against 1119 is the browser controls)", { keyboardOpen: false, keyboardHeight: 0, lvh: 1323 }],
+    ["a keyboard height reported while the caller says closed", { keyboardOpen: false }],
     ["lvh equals innerHeight (desktop, the Chrome 113 emulator)", { lvh: 1119 }],
     ["lvh below innerHeight (probe unsupported or stale)", { lvh: 0 }],
     ["pinch zoom", { zoomed: true }],
     ["iOS, where lvh - innerHeight is the toolbar", { ios: true }],
-    ["extra not smaller than the keyboard (inconsistent reading)", { keyboardHeight: 84 }],
+    ["extra equal to the keyboard (the phone's browser-controls line: kb 204, extra 204)", { keyboardHeight: 204, lvh: 1119 + 204 }],
+    ["extra over half the keyboard (kb 250, extra 204)", { keyboardHeight: 250, lvh: 1119 + 204 }],
   ])("is 0 for %s", (_name, patch) => {
     expect(bottomExtra({ ...OWNER, ...patch })).toBe(0);
   });
 
   it("caps the extra at 25% of innerHeight", () => {
-    expect(bottomExtra({ ...OWNER, keyboardHeight: 900, lvh: 1119 + 600 })).toBe(279);
+    expect(bottomExtra({ ...OWNER, keyboardHeight: 900, lvh: 1119 + 400 })).toBe(279);
   });
 });
 

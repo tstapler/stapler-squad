@@ -20,8 +20,9 @@ export interface BottomExtraInput {
 export function bottomExtra({ keyboardHeight, keyboardOpen, zoomed, ios, innerHeight, lvh }: BottomExtraInput): number {
   if (!keyboardOpen || zoomed || ios) return 0;
   const extra = Math.round(lvh - innerHeight);
-  // At or above the reported keyboard height the free area would swallow the whole keyboard: not a consistent reading.
-  if (!(extra > 0) || extra >= keyboardHeight) return 0;
+  // Past half the reported keyboard height the free area would swallow most of the keyboard: not a consistent reading
+  // (the phone's own `inner=1323 vv=1119 lvh=1527` line, browser controls hiding, is extra 204 against kb 204).
+  if (!(extra > 0) || extra > keyboardHeight / 2) return 0;
   return Math.min(extra, Math.floor(innerHeight * MAX_SHARE));
 }
 

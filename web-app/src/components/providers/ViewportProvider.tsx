@@ -104,8 +104,8 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         if (logOpen !== lastKeyboardOpen) {
           lastKeyboardOpen = logOpen;
           console.warn(`[viewport] keyboard=${lastKeyboardOpen ? 'open' : 'closed'} kb=${Math.round(kb)} ${describeDevice()} ${report()}`);
-          // The IME animates after the first resize and Chrome's 100lvh follows later; re-measure once it has settled and ship
-          // that reading, the one worth comparing to the screenshot.
+          // The IME animates after the first resize; re-measure (lvh included) once it has settled and ship that reading,
+          // the one worth comparing to the screenshot.
           clearTimeout(settleTimer);
           if (lastKeyboardOpen) {
             settleTimer = setTimeout(() => {
@@ -121,12 +121,15 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     vv.addEventListener('scroll', onScroll);
     vv.addEventListener('resize', update);
     vv.addEventListener('scroll', update);
+    // lvh can move without a visual-viewport event (orientation, browser controls settling with the keyboard open).
+    window.addEventListener('resize', update);
     update();
     return () => {
       vv.removeEventListener('resize', onResize);
       vv.removeEventListener('scroll', onScroll);
       vv.removeEventListener('resize', update);
       vv.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
       cancelAnimationFrame(frame);
       clearTimeout(settleTimer);
       lvhProbe.dispose();

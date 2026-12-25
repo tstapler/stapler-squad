@@ -120,7 +120,7 @@ async function freeAreaBottom(page: Page): Promise<number> {
 test.describe("owner phone numbers: zoomed-out layout, 413 px keyboard, 100lvh 84 px above innerHeight", () => {
   test.use({ ...phone, viewport: { width: OWNER.width, height: OWNER.height }, deviceScaleFactor: OWNER.dpr });
 
-  test("the review-queue detail modal ends on the true free area's bottom, and the shipped line says extra=84 gap=0", async ({ page }) => {
+  test("the review-queue detail modal ends on the true free area's bottom, and the settled line says extra=84 gap=0", async ({ page }) => {
     const lines: string[] = [];
     page.on("console", (msg) => { if (msg.text().startsWith("[viewport]")) lines.push(msg.text()); });
     await emulateLvh(page, OWNER.lvhAboveInner);
@@ -130,7 +130,7 @@ test.describe("owner phone numbers: zoomed-out layout, 413 px keyboard, 100lvh 8
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.vkb)).toBe("1");
     await expect.poll(() => freeAreaBottom(page)).toBe(OWNER.height - OWNER.keyboard + OWNER.lvhAboveInner);
     await expect.poll(() => page.evaluate(() => Math.round(document.querySelector('[role="dialog"][aria-label]')?.getBoundingClientRect().bottom ?? -1))).toBe(790);
-    await expect.poll(() => lines.find((l) => l.startsWith("[viewport] keyboard=open") && l.includes("gap="))).toMatch(/kb=413 .*lvh=1203 svh=\d+ dvh=\d+ dlgBottom=790 vvBottom=706 extra=84 gap=0/);
+    await expect.poll(() => lines.find((l) => l.startsWith("[viewport] settled"))).toMatch(/kb=413 .*lvh=1203 svh=\d+ dvh=\d+ dlgBottom=790 vvBottom=706 extra=84 gap=0/);
   });
 
   test("a ModalFrame bottom sheet docks on the true free area's bottom", async ({ page }) => {
