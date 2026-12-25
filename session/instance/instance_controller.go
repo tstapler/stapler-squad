@@ -16,6 +16,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/detection/ratelimit"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 // StartController creates and starts a claudectl.ClaudeController for this instance,
@@ -92,23 +94,12 @@ func (i *Instance) StartController() error {
 	// Route through the actor mailbox to prevent TOCTOU races on i.Status.
 	controller.SetOnEOFCallback(func() {
 		log.Info("pty eof received from response stream", "session", i.Title)
-		if i.onlyPTYDetached() {
-			go i.reattachDetachedPTY(controller)
+		exitContent := controller.GetExitContent()
+		if _, running := i.runningTmux(); running {
+			go i.reattachDetachedPTY(controller, exitContent)
 			return
 		}
-		exitContent := controller.GetExitContent()
-		i.send(func(s *instanceState) {
-			if s.inst.liveStatus() == domain.Active {
-				if err := transitionToLocked(s, context.Background(), domain.Stopped); err != nil {
-					log.Warn("exit callback transition failed", "session", i.Title, "err", err)
-				}
-			}
-		})
-		i.announceExit("pty-eof")
-
-		if claudeproc.IsStaleResumeExit(i.Program, exitContent) {
-			go i.recoverFromStaleResume()
-		}
+		i.handlePTYExit(exitContent)
 	})
 
 	// Wire status-change listener before Start() so no events are lost.
@@ -488,30 +479,67 @@ func (i *Instance) wireRateLimitCallbacks(ctrl *claudectl.ClaudeController) {
 
 const ptyReattachInterval = 5 * time.Second
 
-// onlyPTYDetached reports a PTY EOF with the program still running (`tmux attach -d`).
-func (i *Instance) onlyPTYDetached() bool {
-	term := i.Terminal()
-	return term.CanFallBackToTmuxSendKeys() && term.IsBackendProcessAlive() && !term.PaneProcessDead()
+// runningTmux returns the tmux handle of a program that is still running, asked of the server
+// uncached: the pane-PID fallback would call a just-killed session alive.
+func (i *Instance) runningTmux() (*tmux.TmuxSession, bool) {
+	acc, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.pm())
+	if !ok {
+		return nil, false
+	}
+	session := acc.TmuxSession()
+	return session, session != nil && session.ProgramRunning()
 }
 
-// reattachDetachedPTY replaces the controller whose PTY client was detached. Paced, so a
+// reattachDetachedPTY reconnects a PTY client that was detached (`tmux attach -d`). Paced, so a
 // client that cannot stay attached is retried rather than spun on.
-func (i *Instance) reattachDetachedPTY(dead *claudectl.ClaudeController) {
-	time.Sleep(time.Until(time.Unix(0, i.lastPTYReattach.Load()).Add(ptyReattachInterval)))
-	i.lastPTYReattach.Store(time.Now().UnixNano())
+func (i *Instance) reattachDetachedPTY(dead *claudectl.ClaudeController, exitContent []byte) {
+	for {
+		time.Sleep(time.Until(time.Unix(0, i.lastPTYReattach.Load()).Add(ptyReattachInterval)))
+		i.lastPTYReattach.Store(time.Now().UnixNano())
+		done, exited := i.tryReattachPTY(dead)
+		if exited {
+			i.handlePTYExit(exitContent) // outside restartMu: a listener may restart
+		}
+		if done {
+			return
+		}
+	}
+}
 
+func (i *Instance) tryReattachPTY(dead *claudectl.ClaudeController) (done, exited bool) {
 	i.restartMu.RLock()
 	defer i.restartMu.RUnlock()
-	if i.GetController() != dead {
-		return // stopped or replaced meanwhile
+	if i.destroyed.Load() || i.GetController() != dead || i.Snapshot().Status != domain.Active {
+		return true, false // stopped, replaced or ended meanwhile
+	}
+	session, running := i.runningTmux()
+	if !running {
+		return true, true
 	}
 	log.Info("pty client detached from a running session; reattaching", "session", i.Title)
-	i.StopController()
-	if err := i.restoreProcessLocked(i.ActiveDir()); err != nil {
-		log.Warn("pty reattach failed", "session", i.Title, "err", err)
-		return
+	if err := session.ReattachPTY(); err != nil {
+		log.Warn("pty reattach failed, retrying", "session", i.Title, "err", err)
+		return false, false
 	}
+	i.StopController()
 	if err := i.StartController(); err != nil {
 		log.Warn("pty reattach: controller did not start", "session", i.Title, "err", err)
+	}
+	return true, false
+}
+
+// handlePTYExit records that the program behind the PTY is gone.
+func (i *Instance) handlePTYExit(exitContent []byte) {
+	i.send(func(s *instanceState) {
+		if s.inst.liveStatus() == domain.Active {
+			if err := transitionToLocked(s, context.Background(), domain.Stopped); err != nil {
+				log.Warn("exit callback transition failed", "session", i.Title, "err", err)
+			}
+		}
+	})
+	i.announceExit("pty-eof")
+
+	if claudeproc.IsStaleResumeExit(i.Program, exitContent) {
+		go i.recoverFromStaleResume()
 	}
 }

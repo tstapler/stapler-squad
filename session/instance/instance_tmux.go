@@ -289,8 +289,7 @@ func (i *Instance) LiveInstance() *LiveInstance { return i.liveInstance.Load() }
 //
 // A destroyed or deleted record is refused: the backend would recreate a pane the delete just
 // killed, and nothing would destroy it again. A retired handle is replaced first, except for a
-// session that only an explicit resume may relaunch. It waits out a Restart, which is between
-// killing one pane and starting the next.
+// session that only an explicit resume may relaunch. It waits out a Restart or Resume.
 func (i *Instance) RestoreProcess(workDir string) error {
 	i.restartMu.RLock()
 	defer i.restartMu.RUnlock()

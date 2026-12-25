@@ -484,6 +484,21 @@ func (t *TmuxSession) reportExit(reason string) {
 	}
 }
 
+// ProgramRunning asks tmux, uncached, whether the program may still be running.
+func (t *TmuxSession) ProgramRunning() bool { return t.paneStillRunning() }
+
+// ReattachPTY replaces a PTY client that ended while the program runs. It only ever attaches,
+// so a session that has gone stays gone.
+func (t *TmuxSession) ReattachPTY() error {
+	if err := t.attachPTYAfterRestore(); err != nil {
+		return err
+	}
+	if t.lockedPTMX() == nil {
+		return fmt.Errorf("no PTY attached to session '%s'", t.sanitizedName)
+	}
+	return nil
+}
+
 // paneStillRunning asks tmux, uncached, whether the program may still be running: a control
 // client can end (detach-client, an SSH drop) while it runs on.
 func (t *TmuxSession) paneStillRunning() bool {
