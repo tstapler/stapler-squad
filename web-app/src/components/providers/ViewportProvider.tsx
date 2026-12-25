@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { mobileDebug } from '@/lib/terminal/mobileDebug';
 import { describeDevice } from '@/lib/telemetry/clientLogShipper';
+import { bottomExtra, createLvhProbe, isIosLike } from '@/lib/viewport/keyboardExtra';
 
 interface ViewportContextValue {
   isMobile: boolean;    // < 600px
@@ -54,46 +55,63 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     let frame = 0;
     let lastKeyboardOpen = false;
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    const lvhProbe = createLvhProbe();
+    const ios = isIosLike();
+    const root = document.documentElement;
+    // Publishes the frame variables and returns the keyboard height and the extra below the visual viewport.
+    const apply = () => {
+      // Must listen to both resize AND scroll events on iOS Safari —
+      // scroll fires during keyboard transitions alongside resize.
+      // Pinch zoom also shrinks the visual viewport; that is not a keyboard, so it reads as closed.
+      const zoomed = (vv.scale ?? 1) > 1.01;
+      const kb = zoomed ? 0 : Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      // Chrome with bottom browser controls can report a visual viewport shorter than the area the keyboard leaves free.
+      const extra = kb > 100 && !zoomed && !ios
+        ? bottomExtra({ keyboardHeight: kb, keyboardOpen: true, zoomed, ios, innerHeight: window.innerHeight, lvh: lvhProbe.read() })
+        : 0;
+      root.style.setProperty('--keyboard-height', `${kb - extra}px`);
+      root.style.setProperty('--vv-bottom-extra', `${extra}px`);
+      root.style.setProperty('--viewport-height', `${vv.height + extra}px`);
+      // A fixed full-screen layer is laid out in the layout viewport, so it needs the visual viewport's offset
+      // to start where the user can see it (Android resizes only the visual viewport for the soft keyboard).
+      root.style.setProperty('--viewport-offset-top', `${vv.offsetTop}px`);
+      // Overlay frame (styles/viewportOverlay.ts): the visible area, but the whole layout viewport while pinch-zoomed,
+      // where the visual viewport is a magnified window a fixed layer must not shrink to.
+      root.style.setProperty('--vv-top', `${zoomed ? 0 : vv.offsetTop}px`);
+      root.style.setProperty('--vv-height', `${zoomed ? window.innerHeight : vv.height + extra}px`);
+      // The bottom nav sits under an open soft keyboard, so its reserved height is dead space for anything docked above it.
+      if (kb > 100) {
+        root.style.setProperty('--nav-clearance', '0px');
+        // The keyboard covers the home-indicator area, so the bottom inset is dead padding under any docked panel.
+        root.style.setProperty('--safe-area-bottom', '0px');
+        root.dataset.vkb = '1';
+      } else {
+        root.style.removeProperty('--nav-clearance');
+        root.style.removeProperty('--safe-area-bottom');
+        delete root.dataset.vkb;
+      }
+      // Small threshold avoids false positives from browser chrome/rounding jitter.
+      setViewport(prev => (prev.isVirtualKeyboardOpen === kb > 100 ? prev : { ...prev, isVirtualKeyboardOpen: kb > 100 }));
+      return { kb, extra, zoomed };
+    };
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        // Must listen to both resize AND scroll events on iOS Safari —
-        // scroll fires during keyboard transitions alongside resize.
-        // Pinch zoom also shrinks the visual viewport; that is not a keyboard, so it reads as closed.
-        const zoomed = (vv.scale ?? 1) > 1.01;
-        const kb = zoomed ? 0 : Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-        document.documentElement.style.setProperty('--keyboard-height', `${kb}px`);
-        document.documentElement.style.setProperty('--viewport-height', `${vv.height}px`);
-        // A fixed full-screen layer is laid out in the layout viewport, so it needs the visual viewport's offset
-        // to start where the user can see it (Android resizes only the visual viewport for the soft keyboard).
-        document.documentElement.style.setProperty('--viewport-offset-top', `${vv.offsetTop}px`);
-        // Overlay frame (styles/viewportOverlay.ts): the visible area, but the whole layout viewport while pinch-zoomed,
-        // where the visual viewport is a magnified window a fixed layer must not shrink to.
-        document.documentElement.style.setProperty('--vv-top', `${zoomed ? 0 : vv.offsetTop}px`);
-        document.documentElement.style.setProperty('--vv-height', `${zoomed ? window.innerHeight : vv.height}px`);
-        // The bottom nav sits under an open soft keyboard, so its reserved height is dead space for anything docked above it.
-        if (kb > 100) {
-          document.documentElement.style.setProperty('--nav-clearance', '0px');
-          // The keyboard covers the home-indicator area, so the bottom inset is dead padding under any docked panel.
-          document.documentElement.style.setProperty('--safe-area-bottom', '0px');
-          document.documentElement.dataset.vkb = '1';
-        } else {
-          document.documentElement.style.removeProperty('--nav-clearance');
-          document.documentElement.style.removeProperty('--safe-area-bottom');
-          delete document.documentElement.dataset.vkb;
-        }
-        // Small threshold avoids false positives from browser chrome/rounding jitter.
-        setViewport(prev => (prev.isVirtualKeyboardOpen === kb > 100 ? prev : { ...prev, isVirtualKeyboardOpen: kb > 100 }));
+        const { kb, zoomed } = apply();
         // One shipped line per keyboard transition: the keyboard's height and any horizontal overflow it causes.
         // Hysteresis (open >100, closed <60) and the zoom exclusion keep a flapping edge from spending the client-log budget.
         const logOpen = zoomed ? lastKeyboardOpen : kb > 100 || (lastKeyboardOpen && kb >= 60);
         if (logOpen !== lastKeyboardOpen) {
           lastKeyboardOpen = logOpen;
           console.warn(`[viewport] keyboard=${lastKeyboardOpen ? 'open' : 'closed'} kb=${Math.round(kb)} ${describeDevice()} ${report()}`);
-          // The IME animates after the first resize; one reading once it has settled is the one worth comparing to the screenshot.
+          // The IME animates after the first resize and Chrome's 100lvh follows later; re-measure once it has settled and ship
+          // that reading, the one worth comparing to the screenshot.
           clearTimeout(settleTimer);
           if (lastKeyboardOpen) {
-            settleTimer = setTimeout(() => console.warn(`[viewport] settled kb=${Math.round(Math.max(0, window.innerHeight - vv.height - vv.offsetTop))} ${report()}`), 800);
+            settleTimer = setTimeout(() => {
+              const settled = apply();
+              console.warn(`[viewport] settled kb=${Math.round(settled.kb)} ${report()}`);
+            }, 800);
           }
         }
       });
@@ -111,6 +129,8 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       vv.removeEventListener('scroll', update);
       cancelAnimationFrame(frame);
       clearTimeout(settleTimer);
+      lvhProbe.dispose();
+      document.documentElement.style.removeProperty('--vv-bottom-extra');
       document.documentElement.style.removeProperty('--nav-clearance');
       document.documentElement.style.removeProperty('--safe-area-bottom');
       document.documentElement.style.removeProperty('--viewport-offset-top');

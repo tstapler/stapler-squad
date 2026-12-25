@@ -21,7 +21,8 @@ function unitHeights(doc: Document): string {
   }
 }
 
-/** `gap` is the visual viewport's bottom minus the last open labelled dialog's bottom: 0 means our CSS adds no band of its own. */
+/** `extra` is what ViewportProvider added below the visual viewport (`lvh - innerHeight` while the keyboard is open).
+ * `gap` is the frame's bottom (`vvBottom + extra`) minus the last open labelled dialog's bottom: 0 means our CSS adds no band of its own. */
 export function describeKeyboardReport(win: Window = window): string {
   const doc = win.document;
   const vv = win.visualViewport;
@@ -29,6 +30,7 @@ export function describeKeyboardReport(win: Window = window): string {
   const boxes = Array.from(doc.querySelectorAll('[role=dialog][aria-label]'), (d) => d.getBoundingClientRect()).filter((b) => b.height > 0);
   const dialogBottom = boxes.length ? boxes[boxes.length - 1].bottom : undefined;
   const vvBottom = vv ? vv.offsetTop + vv.height : undefined;
+  const extra = Number.parseFloat(doc.documentElement.style.getPropertyValue("--vv-bottom-extra")) || 0;
   const vk = (win.navigator as Navigator & { virtualKeyboard?: VirtualKeyboardLike }).virtualKeyboard;
   // Meaningful only for Android page zoom; desktop browser zoom changes both sides.
   const zoom = win.innerWidth > 0 ? win.screen.width / win.innerWidth : undefined;
@@ -39,6 +41,7 @@ export function describeKeyboardReport(win: Window = window): string {
     unitHeights(doc),
     `dlgBottom=${num(dialogBottom)}`,
     `vvBottom=${num(vvBottom)}`,
-    `gap=${dialogBottom === undefined || vvBottom === undefined ? "na" : num(vvBottom - dialogBottom)}`,
+    `extra=${num(extra)}`,
+    `gap=${dialogBottom === undefined || vvBottom === undefined ? "na" : num(vvBottom + extra - dialogBottom)}`,
   ].join(" ");
 }

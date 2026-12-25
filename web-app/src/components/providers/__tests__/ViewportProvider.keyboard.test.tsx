@@ -27,6 +27,9 @@ describe("ViewportProvider soft keyboard publication", () => {
     root.style.removeProperty("--viewport-offset-top");
     root.style.removeProperty("--vv-top");
     root.style.removeProperty("--vv-height");
+    root.style.removeProperty("--vv-bottom-extra");
+    root.style.removeProperty("--viewport-height");
+    root.style.removeProperty("--keyboard-height");
     delete root.dataset.vkb;
   });
 
@@ -135,5 +138,69 @@ describe("ViewportProvider soft keyboard publication", () => {
     fire();
     await act(async () => { jest.advanceTimersByTime(50); });
     expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[viewport] keyboard=closed"))).toHaveLength(1);
+  });
+
+  describe("extra below the visual viewport (100lvh above innerHeight)", () => {
+    // jsdom has no lvh: the probe is the one element with height 100lvh, so its box is what we choose.
+    const stubLvh = (lvh: number) =>
+      jest.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        return { height: (this as HTMLElement).style.height === "100lvh" ? lvh : 0, bottom: 0 } as DOMRect;
+      });
+    const root = () => document.documentElement.style;
+
+    it("adds lvh - innerHeight to the frame and shrinks the keyboard height by it on the owner's numbers", async () => {
+      stubLvh(1203);
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 1119 });
+      stubVisualViewport(706, 0);
+      render(<ViewportProvider />);
+      await flushFrame();
+      expect(root().getPropertyValue("--vv-bottom-extra")).toBe("84px");
+      expect(root().getPropertyValue("--vv-height")).toBe("790px");
+      expect(root().getPropertyValue("--viewport-height")).toBe("790px");
+      expect(root().getPropertyValue("--keyboard-height")).toBe("329px");
+    });
+
+    it.each([
+      ["the keyboard is closed", 1119, 1323],
+      ["lvh equals innerHeight", 706, 1119],
+    ])("publishes 0 when %s", async (_name, vvHeight, lvh) => {
+      stubLvh(lvh);
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 1119 });
+      stubVisualViewport(vvHeight, 0);
+      render(<ViewportProvider />);
+      await flushFrame();
+      expect(root().getPropertyValue("--vv-bottom-extra")).toBe("0px");
+      expect(root().getPropertyValue("--vv-height")).toBe(`${vvHeight}px`);
+    });
+
+    it("publishes 0 under pinch zoom and on iOS", async () => {
+      stubLvh(1203);
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 1119 });
+      stubVisualViewport(706, 0, 2);
+      const zoomed = render(<ViewportProvider />);
+      await flushFrame();
+      expect(root().getPropertyValue("--vv-bottom-extra")).toBe("0px");
+      zoomed.unmount();
+      jest.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)");
+      stubVisualViewport(706, 0);
+      render(<ViewportProvider />);
+      await flushFrame();
+      expect(root().getPropertyValue("--vv-bottom-extra")).toBe("0px");
+      expect(root().getPropertyValue("--vv-height")).toBe("706px");
+    });
+
+    it("re-measures once the keyboard has settled, when Chrome's lvh has caught up", async () => {
+      jest.useFakeTimers();
+      jest.spyOn(console, "warn").mockImplementation(() => {});
+      const lvh = stubLvh(1119);
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 1119 });
+      stubVisualViewport(706, 0);
+      render(<ViewportProvider />);
+      await act(async () => { jest.advanceTimersByTime(50); });
+      expect(root().getPropertyValue("--vv-bottom-extra")).toBe("0px");
+      lvh.mockImplementation(function (this: Element) { return { height: (this as HTMLElement).style.height === "100lvh" ? 1203 : 0 } as DOMRect; });
+      await act(async () => { jest.advanceTimersByTime(900); });
+      expect(root().getPropertyValue("--vv-bottom-extra")).toBe("84px");
+    });
   });
 });
