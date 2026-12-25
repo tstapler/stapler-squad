@@ -99,7 +99,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # Three jobs. `golangci` (the only writer of the Go caches, main only) runs golangci-lint's two passes side by side.
+  # Three jobs. `golangci` (the only writer of the Go caches, main only) runs golangci-lint's two passes.
   # `gates` runs the other Go and repo gates; `web-gates` the web gates and advisory kibitzer.
   # Steps after codegen use `!cancelled()` so one failing linter does not hide the others.
   golangci:
@@ -197,9 +197,9 @@ jobs:
       # whole-codebase lint pass, unscoped, vs. the new-code-only gate below).
       # --timeout=14m: with no restored cache this pass takes 359-626s (18 runs, 2026-11-28), so 10m
       # failed clean runs. Keep it below timeout-minutes so golangci-lint reports the timeout itself.
-      # The two golangci-lint passes run side by side.
+      # The complexity pass runs second to reuse this one's analysis cache: side by side, two full passes
+      # timed out at 14m (run 51691370527).
       - name: golangci-lint
-        background: true
         if: ${{ !cancelled() && steps.pkgs.outputs.lint_pkgs != '' }}
         id: golangci-lint
         timeout-minutes: 16
@@ -257,8 +257,6 @@ jobs:
             echo "CI-BUDGET-EXCEEDED: 'go-lint-complexity' exceeded its 14m budget" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$rc"
-
-      - wait-all: true
 
       # The other gate jobs restore this entry, so the writer also compiles what they compile (main, once a day).
       - name: Warm the build cache for the other gate jobs
