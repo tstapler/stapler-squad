@@ -167,10 +167,11 @@ func TestWaitStep_should_FailUnlessTheOtherHalfPassed(t *testing.T) {
 	for name, c := range map[string]struct {
 		gh, want string
 	}{
-		"passed":    {"echo 'completed success'", "bazel-rest passed"},
-		"failed":    {"echo 'completed failure'", "exit status 1"},
-		"cancelled": {"echo 'completed cancelled'", "exit status 1"},
-		"skipped":   {"echo 'completed skipped'", "exit status 1"},
+		"passed":    {"echo 'completed success 1'", "bazel-rest passed"},
+		"failed":    {"echo 'completed failure 1'", "exit status 1"},
+		"cancelled": {"echo 'completed cancelled 1'", "exit status 1"},
+		"skipped":   {"echo 'completed skipped 1'", "exit status 1"},
+		"slow":      {`case "$2" in *annotations) echo 'CI-BUDGET-EXCEEDED: x' ;; *) echo 'completed failure 1' ;; esac`, "::error::CI-BUDGET-EXCEEDED: bazel-rest"},
 		"missing":   {":", "exit status 1"},
 		"api error": {"exit 1", "exit status 1"},
 	} {

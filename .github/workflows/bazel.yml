@@ -44,6 +44,7 @@ jobs:
       contents: read
       pull-requests: read  # the scope step lists the PR's files
       actions: read  # `bazel` reads `bazel-rest`'s conclusion
+      checks: read  # and its annotations, for the budget marker
     steps:
       - name: CI mode
         run: echo "::notice title=CI mode::BAZEL_ADVISORY=${{ vars.BAZEL_ADVISORY || 'unset (blocking)' }}"
@@ -443,7 +444,9 @@ jobs:
           du -sh "$HOME/.cache/bazel-disk" || true
 
       # `bazel` is the required check name, so it carries the other half's result. A job cannot `needs:` its own matrix
-      # sibling, hence the poll; filter=latest also finds a `bazel-rest` carried over by "re-run failed jobs".
+      # sibling, hence the poll (30s: the GITHUB_TOKEN quota of 1000 requests an hour is shared by every run);
+      # filter=latest also finds a `bazel-rest` carried over by "re-run failed jobs". Re-running only a green
+      # `bazel-rest` leaves this job's earlier success in place.
       - name: Wait for bazel-rest
         if: ${{ success() && matrix.half == 'server' }}
         timeout-minutes: 90
@@ -454,10 +457,15 @@ jobs:
           errors=0
           while true; do
             if row=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
-                --jq '.jobs[] | select(.name == "bazel-rest") | "\(.status) \(.conclusion)"'); then
+                --jq '.jobs[] | select(.name == "bazel-rest") | "\(.status) \(.conclusion) \(.id)"'); then
               case "$row" in
-                "completed success") echo "bazel-rest passed"; exit 0 ;;
-                completed*) echo "::error::bazel-rest did not pass ($row)"; exit 1 ;;
+                "completed success "*) echo "bazel-rest passed"; exit 0 ;;
+                completed*)
+                  # PR-fix automation reads the marker off each failed check: a slow sibling must not look broken here.
+                  if gh api "repos/$GITHUB_REPOSITORY/check-runs/${row##* }/annotations" --jq '.[].message' | grep -q '^CI-BUDGET-EXCEEDED:'; then
+                    echo "::error::CI-BUDGET-EXCEEDED: bazel-rest exceeded its budget"
+                  fi
+                  echo "::error::bazel-rest did not pass ($row)"; exit 1 ;;
                 "") errors=$((errors + 1)) ;;
                 *) errors=0 ;;
               esac
@@ -465,7 +473,7 @@ jobs:
               errors=$((errors + 1))
             fi
             [ "$errors" -lt 20 ] || { echo "::error::could not read the bazel-rest job"; exit 1; }
-            sleep "${POLL_SECONDS:-15}"
+            sleep "${POLL_SECONDS:-30}"
           done
 
 
