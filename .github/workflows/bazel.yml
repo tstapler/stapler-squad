@@ -254,6 +254,15 @@ jobs:
         if: steps.scope.outputs.code == 'true'
         run: bash tools/bzl/check-weave-cache-key.sh
 
+      # The woven build runs from a committed otelc overlay; this fails when go.mod, go.sum, the otelc version or the
+      # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6).
+      - name: Otel overlay drift check
+        if: steps.scope.outputs.code == 'true' && steps.select.outputs.mode != 'subset' && steps.select.outputs.mode != 'none'
+        run: |
+          go_sdk="$(bazel info output_base)/external/rules_go++go_sdk+main___download_0_linux_amd64/bin/go"
+          GO="$go_sdk" CHECK=1 bash tools/bzl/otel_overlay/gen.sh
+
+
       # A hint for whoever reads a red run; deliberately no automatic retry, which would hide real failures.
       - name: Failure signature
         if: ${{ (failure() || cancelled()) && steps.scope.outputs.code == 'true' }}
@@ -660,15 +669,6 @@ jobs:
             echo "::group::$name"; cat "$name.log"; echo "::endgroup::"
           done
           exit "$rc"
-
-      # Here, not in the `bazel` job, because this shard has spare time.
-      # The woven build runs from a committed otelc overlay; this fails when go.mod, go.sum, the otelc version or the
-      # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6).
-      - name: Otel overlay drift check
-        if: ${{ !cancelled() && contains(matrix.parts, 'race') && steps.need.outputs.run == 'true' && steps.select.outputs.mode != 'subset' && steps.select.outputs.mode != 'none' }}
-        run: |
-          go_root="$(bazel run @rules_go//go -- env GOROOT)"
-          GO="$go_root/bin/go" CHECK=1 bash tools/bzl/otel_overlay/gen.sh
 
       # server/mcp is raced on every PR that rebuilds it, even when the rest of the selection is too big to race.
       # server/mcp has no testing.Short() branch, so the shared -test.short does not narrow it.
