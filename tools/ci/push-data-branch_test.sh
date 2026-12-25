@@ -27,6 +27,7 @@ setup() {
 }
 # hook <ref>: the remote refuses pushes to <ref>, and counts them.
 hook() {
+  # shellcheck disable=SC2016  # expanded by the hook
   printf '#!/bin/sh\nwhile read -r _ _ ref; do if [ "$ref" = %s ]; then echo x >>%s; echo GH006 >&2; exit 1; fi; done\n' \
     "$1" "$work/refused" >"$work/remote.git/hooks/pre-receive"
   chmod +x "$work/remote.git/hooks/pre-receive"
@@ -41,7 +42,7 @@ expect() { # <description> <want rc> <want rows> <want output substring>
   [ "$(rows)" = "$3" ] || fail "$1: rows are '$(rows)', want '$3'"
   [[ "$out" == *"$4"* ]] || fail "$1: output lacks '$4': $out"
   [ "$(main_sha)" = "$main_before" ] || fail "$1: main moved"
-  [ -z "$(git -C "$work/ci" worktree list --porcelain | grep -c '^worktree ' | grep -v '^1$')" ] || fail "$1: worktree left behind"
+  [ "$(git -C "$work/ci" worktree list | wc -l)" -eq 1 ] || fail "$1: worktree left behind"
 }
 # shellcheck disable=SC2016  # expanded by the inner shell
 append='grep -qx row1 "$DATA_DIR/rows.txt" || echo row1 >>"$DATA_DIR/rows.txt"'
