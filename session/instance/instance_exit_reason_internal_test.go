@@ -36,3 +36,21 @@ func TestInstanceOnExitCallback_should_ReportThePaneStatus_When_ItIsKnown(t *tes
 		assert.Equal(t, want, domain.ClassifyLifecycleExitReason(listener.reasons[0]), "exit code %d", code)
 	}
 }
+
+// Destroy runs off the actor, so it can land while RestoreProcess waits in the mailbox.
+func TestReplaceRetiredHandle_should_Refuse_When_DestroyLandedWhileQueued(t *testing.T) {
+	t.Parallel()
+	inst := NewWithData(fields.Data{Title: "destroyed", Status: domain.Active})
+	inst.destroyed.Store(true)
+
+	assert.ErrorIs(t, replaceRetiredHandleLocked(&instanceState{inst: inst}), ErrSessionDeleted)
+}
+
+// A concurrent restore already installed a live handle: nothing to replace or refuse.
+func TestReplaceRetiredHandle_should_DoNothing_When_TheHandleWasAlreadyReplaced(t *testing.T) {
+	t.Parallel()
+	inst := NewWithData(fields.Data{Title: "replaced", Status: domain.Paused})
+	inst.SetProcessManagerForTest(noopProcessManager{})
+
+	assert.NoError(t, replaceRetiredHandleLocked(&instanceState{inst: inst}))
+}

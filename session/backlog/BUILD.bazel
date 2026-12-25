@@ -63,6 +63,7 @@ go_test(
         "background_outcome_bk_test.go",
         "backlog_denied_guard_bk_test.go",
         "backlog_end_reason_bk_test.go",
+        "backlog_exit_rebuilt_handle_test.go",
         "backlog_exit_tmux_bk_test.go",
         "backlog_integration_bk_test.go",
         "backlog_item_prs_fixture_test.go",

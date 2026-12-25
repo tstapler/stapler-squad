@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -289,11 +290,11 @@ type TmuxSession struct {
 	inCmdResp      bool                 // true while inside a %begin/%end block; reader goroutine only
 
 	// Exit detection: fired when the session exits unexpectedly (not via StopControlMode).
-	// onExit is called at most once per TmuxSession lifetime (guarded by onExitOnce).
+	// onExit is called at most once until ResetExitOnce re-arms it (guarded by exitReported).
 	// intentionalStop distinguishes operator-initiated StopControlMode() from crashes.
 	// Must not be called while mu (on the owning Instance) is held.
 	onExit          func(reason string)
-	onExitOnce      sync.Once
+	exitReported    atomic.Bool
 	intentionalStop atomic.Bool
 
 	// ExtraEnv holds additional KEY=VALUE pairs to pass as -e flags to tmux new-session.
@@ -464,11 +465,42 @@ func serverNotRunning(output []byte) bool {
 }
 
 // SetOnExitCallback registers a function called when the session exits unexpectedly.
-// The callback fires at most once per TmuxSession lifetime (guarded by sync.Once).
+// The callback fires at most once per TmuxSession lifetime (guarded by exitReported).
 // It is NOT called when StopControlMode() is the cause of the exit.
 // The callback must not be called while the owning Instance's mu is held.
 func (t *TmuxSession) SetOnExitCallback(fn func(reason string)) {
 	t.onExit = fn
+}
+
+// reportExit fires onExit once. Not a sync.Once: the callback waits on the instance actor,
+// which may call ResetExitOnce meanwhile, and replacing a Once inside its Do is fatal.
+// An ignored report leaves the guard armed for the real exit.
+func (t *TmuxSession) reportExit(reason string) {
+	if t.onExit == nil || t.exitReported.Load() || t.paneStillRunning() {
+		return
+	}
+	if t.exitReported.CompareAndSwap(false, true) {
+		t.onExit(reason)
+	}
+}
+
+// paneStillRunning asks tmux, uncached, whether the program may still be running: a control
+// client can end (detach-client, an SSH drop) while it runs on.
+func (t *TmuxSession) paneStillRunning() bool {
+	if runner := t.commandRunner(); runner.IsRemote() {
+		ctx, cancel := context.WithTimeout(context.Background(), ExistenceCheckTimeout)
+		defer cancel()
+		exists, err := t.remoteSessionState(ctx, runner)
+		return exists || err != nil // an unreachable host is no evidence of an exit
+	}
+	if t.cmdExec == nil {
+		return false // struct-literal sessions, as commandRunner allows for
+	}
+	cmd := t.buildTmuxCommand("list-panes", "-t", "="+t.sanitizedName+":", "-F", "#{pane_dead}")
+	output, err := runGated(context.Background(), t.serverSocket, func() ([]byte, error) {
+		return t.cmdExec.Output(cmd)
+	})
+	return err == nil && slices.Contains(strings.Fields(string(output)), "0")
 }
 
 // GetSanitizedName returns the tmux session name as it appears in `tmux list-sessions`.
@@ -496,7 +528,7 @@ func (t *TmuxSession) commandRunner() CommandRunner {
 // does not corrupt the next Start/Stop cycle.
 // Call this before reusing a TmuxSession object for a restarted session.
 func (t *TmuxSession) ResetExitOnce() {
-	t.onExitOnce = sync.Once{}
+	t.exitReported.Store(false)
 	t.intentionalStop.Store(false)
 	t.controlModeSubMu.Lock()
 	t.controlModeRefCount = 0

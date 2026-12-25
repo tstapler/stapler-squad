@@ -258,8 +258,8 @@ func TestRealTmux_should_KeepAController_When_TheOldProgramOutlivesTheRestart(t 
 	require.NotNil(t, f.inst.GetController())
 }
 
-// killFromOutside removes the tmux session behind the app's back, so only the PTY EOF reports it.
-func (f *tmuxExit) killFromOutside(t *testing.T) {
+// sessionName is the instance's tmux session on its private server.
+func (f *tmuxExit) sessionName(t *testing.T) string {
 	t.Helper()
 	names, err := safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", f.socket, "list-sessions", "-F", "#{session_name}").Output()
 	require.NoError(t, err)
@@ -270,8 +270,13 @@ func (f *tmuxExit) killFromOutside(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, target)
+	return target
+}
 
-	require.NoError(t, safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", f.socket, "kill-session", "-t", target).Run())
+// killFromOutside removes the tmux session behind the app's back, so only the PTY EOF reports it.
+func (f *tmuxExit) killFromOutside(t *testing.T) {
+	t.Helper()
+	require.NoError(t, safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", f.socket, "kill-session", "-t", f.sessionName(t)).Run())
 }
 
 func TestRealTmux_should_NotCallItACrash_When_OnlyThePTYEnds(t *testing.T) {
