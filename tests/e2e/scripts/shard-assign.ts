@@ -46,11 +46,11 @@ const median = (xs: number[]): number => {
 };
 
 /** Every file lands on exactly one shard; unknown files cost the median so a new spec cannot be ignored. */
-export function assignShards(files: string[], timings: Timings, total: number): string[][] {
+export function assignShards(files: string[], timings: Timings, total: number, preload: number[] = []): string[][] {
   const known = Object.values(timings.specSeconds);
   const fallback = median(known);
   const cost = (f: string) => timings.specSeconds[f] ?? fallback;
-  const shards: { files: string[]; load: number }[] = Array.from({ length: total }, () => ({ files: [], load: 0 }));
+  const shards: { files: string[]; load: number }[] = Array.from({ length: total }, (_, i) => ({ files: [], load: preload[i] ?? 0 }));
   const order = [...new Set(files)].sort((a, b) => cost(b) - cost(a) || a.localeCompare(b));
   for (const f of order) {
     const target = shards.reduce((best, s) => (s.load < best.load ? s : best), shards[0]);
@@ -60,9 +60,14 @@ export function assignShards(files: string[], timings: Timings, total: number): 
   return shards.map((s) => s.files.sort());
 }
 
-export function shardLoads(files: string[], timings: Timings, total: number): number[] {
+export function shardLoads(files: string[], timings: Timings, total: number, preload: number[] = []): number[] {
   const fallback = median(Object.values(timings.specSeconds));
-  return assignShards(files, timings, total).map((fs_) => fs_.reduce((n, f) => n + (timings.specSeconds[f] ?? fallback), 0));
+  return assignShards(files, timings, total, preload).map((fs_, i) => fs_.reduce((n, f) => n + (timings.specSeconds[f] ?? fallback), preload[i] ?? 0));
+}
+
+/** The one-worker stress pass, in the parallel pass's units: a stress second holds a shard as long as `workers` parallel ones. */
+export function stressPreload(stressFiles: string[], timings: Timings, total: number, workers: number): number[] {
+  return stressFiles.length === 0 ? [] : shardLoads(stressFiles, timings, total).map((s) => s * workers);
 }
 
 /**
@@ -102,8 +107,11 @@ if (require.main === module) {
     const total = Number(arg(rest, "total"));
     const timings = JSON.parse(fs.readFileSync(arg(rest, "timings", `${__dirname}/../shard-timings.json`), "utf8")) as Timings;
     const files = fs.readFileSync(0, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
-    const assigned = assignShards(files, timings, total);
-    const loads = shardLoads(files, timings, total);
+    const stressList = arg(rest, "stress-files", "");
+    const stressFiles = stressList ? fs.readFileSync(stressList, "utf8").split("\n").map((l) => l.trim()).filter(Boolean) : [];
+    const preload = stressPreload(stressFiles, timings, total, Math.max(1, Number(process.env.E2E_WORKERS) || 1));
+    const assigned = assignShards(files, timings, total, preload);
+    const loads = shardLoads(files, timings, total, preload);
     console.error(`shard-assign: shard ${shard}/${total}: ${assigned[shard - 1].length} files, estimated ${loads[shard - 1]}s of test time (all shards: ${loads.join("s, ")}s)`);
     for (const line of shardLines(assigned[shard - 1], rest.includes("--raw"))) console.log(line);
   } else if (cmd === "drift") {

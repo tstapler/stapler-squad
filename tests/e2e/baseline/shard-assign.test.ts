@@ -1,4 +1,4 @@
-import { assignShards, fileFilter, planDrift, shardLines, shardLoads, timingsFromReport } from "../scripts/shard-assign";
+import { assignShards, fileFilter, planDrift, shardLines, shardLoads, stressPreload, timingsFromReport } from "../scripts/shard-assign";
 
 const timings = { specSeconds: { "big.spec.ts": 900, "mid-a.spec.ts": 300, "mid-b.spec.ts": 300, "small-a.spec.ts": 100, "small-b.spec.ts": 100, "tiny.spec.ts": 10 } };
 const files = Object.keys(timings.specSeconds);
@@ -21,6 +21,14 @@ describe("shard-assign", () => {
 
   test("SA4: assignment is deterministic regardless of input order", () => {
     expect(assignShards([...files].reverse(), timings, 3)).toEqual(assignShards(files, timings, 3));
+  });
+
+  test("SA9: a shard that carries the stress pass gets correspondingly less parallel work", () => {
+    const t = { specSeconds: { "stress.spec.ts": 100, "a.spec.ts": 200, "b.spec.ts": 200, "c.spec.ts": 200 } };
+    const preload = stressPreload(["stress.spec.ts"], t, 2, 3);
+    expect(preload).toEqual([300, 0]);
+    expect(assignShards(["a.spec.ts", "b.spec.ts", "c.spec.ts"], t, 2, preload)).toEqual([["c.spec.ts"], ["a.spec.ts", "b.spec.ts"]]);
+    expect(stressPreload([], t, 2, 3)).toEqual([]);
   });
 
   test("SA5: the file filter is anchored so files.spec.ts cannot also select profiles.spec.ts", () => {
