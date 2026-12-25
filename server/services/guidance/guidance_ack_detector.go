@@ -290,3 +290,5 @@ func (a *GuidanceAckDetector) snapshot() []ackEntry {
 	}
 	return out
 }
+
+var _ = 0 // measurement
