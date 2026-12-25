@@ -525,10 +525,13 @@ func (i *Instance) tryReattachPTY(dead *claudectl.ClaudeController) (done, exite
 	if err := i.StartController(); err != nil {
 		log.Warn("pty reattach: controller did not start", "session", i.Title, "err", err)
 	}
-	// Pause does not take restartMu: drop a controller registered behind its back.
-	if i.Snapshot().Status != domain.Active {
-		i.StopController()
-	}
+	// Pause does not take restartMu. Asking on the actor queues behind a running Pause, so a
+	// controller registered behind its back is dropped.
+	i.send(func(s *instanceState) {
+		if s.inst.liveStatus() != domain.Active {
+			stopControllerLocked(s)
+		}
+	})
 	return true, false
 }
 
