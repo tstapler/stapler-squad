@@ -125,8 +125,8 @@ func TestBazelWorkflow_should_RunElsewhere_When_TheBazelJobExcludesATarget(t *te
 	excluded := false
 	for _, s := range wf.Jobs["bazel"].Steps {
 		// otel_modcache and otelc_bin are inputs of //:stapler-squad, so the smoke shard's build covers them.
-		excluded = excluded || strings.Contains(s.Run, "grep -vxE '//(:stapler-squad|web-app:jest|:otel_modcache|:otelc_bin)' affected-builds.txt") &&
-			strings.Contains(s.Run, "//... -//:stapler-squad -//web-app:jest -//:otel_modcache -//:otelc_bin >")
+		excluded = excluded || strings.Contains(s.Run, "grep -vxE '//(:stapler-squad|web-app:jest|:otel_modcache|:otelc_bin)' > bazel-targets.txt") &&
+			strings.Contains(s.Run, "//... -//server/... -//:stapler-squad -//web-app:jest -//:otel_modcache -//:otelc_bin >")
 	}
 	if !excluded {
 		t.Error("the bazel job's PR exclusions changed; give each excluded target a coverage shard and update this test")
