@@ -1,0 +1,92 @@
+# Soak ledger (Story 7.6): one row per Bazel nightly flake run, appended by .github/workflows/bazel-nightly-flake.yml.
+# This branch holds only this record; main, which refuses direct pushes, held it until 2026-12-25.
+# Rule (tools/bzl/soak, `soak-check`): over the last soak_runs_n runs, zero unattributed failures, zero
+# bazel-real failures in the last soak_consecutive_green_k runs, and PARITY: PASS.
+# Failure attribution: flake (needs bug: BUG-<n>) | bazel-real | infra | generated-file-race (reported
+# separately, driven to zero by Story 7.8). Values below are the owner-confirmed defaults (owner-attestations.yaml).
+# The rows from nightly-49709092479-1 to nightly-51716226436-1 were restored from their run logs.
+schema: 1
+soak_runs_n: 30
+soak_consecutive_green_k: 10
+queue_timeout_seconds: 900
+runs:
+  - run_id: nightly-42952269557-1
+    result: fail
+  - run_id: nightly-43147714636-1
+    result: fail
+  - run_id: nightly-43358438943-1
+    result: fail
+  - run_id: nightly-43551133646-1
+    result: pass
+  - run_id: nightly-43672023655-1
+    result: pass
+  - run_id: nightly-43798111440-1
+    result: fail
+  - run_id: nightly-44009658793-1
+    result: pass
+  - run_id: nightly-44229927905-1
+    result: fail
+  - run_id: nightly-44450912660-1
+    result: pass
+  - run_id: nightly-44667242763-1
+    result: fail
+  - run_id: nightly-44860683284-1
+    result: pass
+  - run_id: nightly-44980276284-1
+    result: fail
+  - run_id: nightly-45105741744-1
+    result: fail
+  - run_id: nightly-45539610716-1
+    result: pass
+  - run_id: nightly-45748529526-1
+    result: fail
+  - run_id: nightly-46102456034-1
+    result: fail
+  - run_id: nightly-46346999008-1
+    result: fail
+  - run_id: nightly-46802861080-1
+    result: pass
+  - run_id: nightly-47028081095-1
+    result: fail
+  - run_id: nightly-47258810452-1
+    result: pass
+  - run_id: nightly-47472824445-1
+    result: pass
+  - run_id: nightly-47602925800-1
+    result: fail
+  - run_id: nightly-47978264569-1
+    result: pass
+  - run_id: nightly-48220972494-1
+    result: pass
+  - run_id: nightly-48464515153-1
+    result: fail
+  - run_id: nightly-48705876275-1
+    result: pass
+  - run_id: nightly-48925011633-1
+    result: fail
+  - run_id: nightly-49061573053-1
+    result: pass
+  - run_id: nightly-49205662875-1
+    result: fail
+  - run_id: nightly-49455093972-1
+    result: pass
+  - run_id: nightly-49709092479-1
+    result: pass
+  - run_id: nightly-49966602983-1
+    result: pass
+  - run_id: nightly-50216385498-1
+    result: pass
+  - run_id: nightly-50436889859-1
+    result: fail
+  - run_id: nightly-50575068298-1
+    result: pass
+  - run_id: nightly-50720772107-1
+    result: fail
+  - run_id: nightly-50962192814-1
+    result: pass
+  - run_id: nightly-51236762495-1
+    result: fail
+  - run_id: nightly-51499561397-1
+    result: pass
+  - run_id: nightly-51716226436-1
+    result: pass
