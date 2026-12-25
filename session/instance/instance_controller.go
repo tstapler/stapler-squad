@@ -92,6 +92,10 @@ func (i *Instance) StartController() error {
 	// Route through the actor mailbox to prevent TOCTOU races on i.Status.
 	controller.SetOnEOFCallback(func() {
 		log.Info("pty eof received from response stream", "session", i.Title)
+		if i.onlyPTYDetached() {
+			go i.reattachDetachedPTY(controller)
+			return
+		}
 		exitContent := controller.GetExitContent()
 		i.send(func(s *instanceState) {
 			if s.inst.liveStatus() == domain.Active {
@@ -479,5 +483,35 @@ func (i *Instance) wireRateLimitCallbacks(ctrl *claudectl.ClaudeController) {
 			}
 			onRecovery(sessionID, success, errMsg)
 		})
+	}
+}
+
+const ptyReattachInterval = 5 * time.Second
+
+// onlyPTYDetached reports a PTY EOF with the program still running (`tmux attach -d`).
+func (i *Instance) onlyPTYDetached() bool {
+	term := i.Terminal()
+	return term.CanFallBackToTmuxSendKeys() && term.IsBackendProcessAlive() && !term.PaneProcessDead()
+}
+
+// reattachDetachedPTY replaces the controller whose PTY client was detached. Paced, so a
+// client that cannot stay attached is retried rather than spun on.
+func (i *Instance) reattachDetachedPTY(dead *claudectl.ClaudeController) {
+	time.Sleep(time.Until(time.Unix(0, i.lastPTYReattach.Load()).Add(ptyReattachInterval)))
+	i.lastPTYReattach.Store(time.Now().UnixNano())
+
+	i.restartMu.RLock()
+	defer i.restartMu.RUnlock()
+	if i.GetController() != dead {
+		return // stopped or replaced meanwhile
+	}
+	log.Info("pty client detached from a running session; reattaching", "session", i.Title)
+	i.StopController()
+	if err := i.restoreProcessLocked(i.ActiveDir()); err != nil {
+		log.Warn("pty reattach failed", "session", i.Title, "err", err)
+		return
+	}
+	if err := i.StartController(); err != nil {
+		log.Warn("pty reattach: controller did not start", "session", i.Title, "err", err)
 	}
 }

@@ -2,10 +2,13 @@ package backlog
 
 import (
 	"context"
+	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -81,4 +84,39 @@ func TestRealTmux_should_AttachAPTY_When_RestoringAKilledSession(t *testing.T) {
 
 	_, err := f.inst.Terminal().RestoredPTY()
 	require.NoError(t, err)
+}
+
+// A viewer leaving and another arriving must leave control mode able to report.
+func TestRealTmux_should_ReportAControlModeExit_When_ViewerReattached(t *testing.T) {
+	t.Parallel()
+	f := newTmuxExit(t)
+	f.attachControlMode(t)
+	require.NoError(t, f.inst.Terminal().StopControlMode())
+
+	f.requireControlModeReport(t)
+}
+
+// `tmux attach -d` detaches our PTY client while the program keeps running.
+func TestRealTmux_should_StayActive_When_AnotherClientDetachesThePTY(t *testing.T) {
+	t.Parallel()
+	f := newTmuxExit(t)
+	attach := safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", f.socket, "attach-session", "-d", "-t", f.sessionName(t))
+	attach.Env = append(os.Environ(), "TERM=xterm-256color", "TMUX=")
+	tty, err := pty.Start(attach)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = attach.Process.Kill()
+		_ = attach.Wait()
+		_ = tty.Close()
+	})
+	go func() { _, _ = io.Copy(io.Discard, tty) }()
+
+	assert.Never(t, func() bool { return len(f.exits.seen()) > 0 }, 3*time.Second, 20*time.Millisecond)
+	assert.Equal(t, domain.Active, f.inst.GetLifecycleStatus())
+	assert.Nil(t, f.row(t).EndedAt)
+
+	// The reattached PTY still witnesses the exit that follows.
+	f.killFromOutside(t)
+	f.waitRow(t, "row ended", ended)
+	assert.Equal(t, []string{"pty-eof"}, f.exits.seen())
 }

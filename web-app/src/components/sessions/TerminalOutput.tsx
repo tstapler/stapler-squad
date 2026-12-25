@@ -54,7 +54,7 @@ import { terminalInputTimer } from "@/lib/telemetry/terminalInputTiming";
 import { useApprovalsContext } from "@/lib/contexts/ApprovalsContext";
 import { useViewport } from "@/components/providers/ViewportProvider";
 import { useInputModeOverride } from "@/lib/hooks/useInputModeOverride";
-import { isWorktreeMissingError } from "@/lib/utils/backoff";
+import { isSessionRetiredError, isWorktreeMissingError } from "@/lib/utils/backoff";
 import { createClient } from "@connectrpc/connect";
 import { getConnectTransport } from "@/lib/api/transport";
 import { SessionService } from "@/gen/session/v1/session_pb";
@@ -2360,6 +2360,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
                 <button onClick={handleRetryNow} disabled={isRetryingSession}>
                   {isRetryingSession ? "Retrying…" : "Retry now"}
                 </button>
+              </>
+            ) : isSessionRetiredError(error) ? (
+              <>
+                This session is paused or archived. Resume it, then{" "}
+                <button onClick={reconnectViaHook}>reconnect</button>.
               </>
             ) : (
               <>Connection lost — <button onClick={reconnectViaHook}>Retry</button></>

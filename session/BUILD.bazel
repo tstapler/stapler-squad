@@ -249,6 +249,7 @@ go_test(
         "instance_snapshot_wiring_test.go",
         "instance_state_wiring_test.go",
         "instance_tagging_race_test.go",
+        "instance_terminal_open_test.go",
         "instance_terminal_test.go",
         "instance_timestamp_signature_test.go",
         "instance_tmux_wiring_test.go",

@@ -164,7 +164,7 @@ func waitReaderDone(t *testing.T, readerDone <-chan struct{}) {
 // newStoppableControlModeTestSession is newControlModeOutputTestSession plus
 // the extra fake-process plumbing (mirroring control_mode_refcount_test.go's
 // newRefcountTestSession) needed so a real StopControlMode() call proceeds
-// past its "not running" nil-check and actually sets intentionalStop.
+// past its "not running" nil-check and actually closes doneCh.
 func newStoppableControlModeTestSession(t *testing.T) (*TmuxSession, io.WriteCloser, *exitRecorder) {
 	t.Helper()
 	sess, pw, rec := newControlModeOutputTestSession(t)

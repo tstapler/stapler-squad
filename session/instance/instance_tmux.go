@@ -289,10 +289,22 @@ func (i *Instance) LiveInstance() *LiveInstance { return i.liveInstance.Load() }
 //
 // A destroyed or deleted record is refused: the backend would recreate a pane the delete just
 // killed, and nothing would destroy it again. A retired handle is replaced first, except for a
-// session that only an explicit resume may relaunch.
+// session that only an explicit resume may relaunch. It waits out a Restart, which is between
+// killing one pane and starting the next.
 func (i *Instance) RestoreProcess(workDir string) error {
+	i.restartMu.RLock()
+	defer i.restartMu.RUnlock()
+	return i.restoreProcessLocked(workDir)
+}
+
+// restoreProcessLocked is RestoreProcess for a caller already holding restartMu.
+func (i *Instance) restoreProcessLocked(workDir string) error {
 	if i.IsDestroyed() || i.IsDeleted() {
 		return ErrSessionDeleted
+	}
+	// A record loaded from storage has a fresh handle, so the retired check below misses it.
+	if i.relaunchRefused() && !i.Terminal().IsBackendProcessAlive() {
+		return ErrSessionRetired
 	}
 	if i.handleRetired() {
 		// On the actor, so it cannot interleave with a Start or Pause.
@@ -311,15 +323,20 @@ func replaceRetiredHandleLocked(s *instanceState) error {
 	if !i.handleRetired() {
 		return nil // a concurrent restore replaced it while this one waited
 	}
-	switch i.liveStatus() {
-	case domain.Paused, domain.Hibernated, domain.Crashed:
-		return ErrSessionRetired
-	}
-	if i.IsArchived() {
+	if i.relaunchRefused() {
 		return ErrSessionRetired
 	}
 	i.initTmuxSession()
 	return nil
+}
+
+// relaunchRefused reports a session that only an explicit resume may relaunch.
+func (i *Instance) relaunchRefused() bool {
+	switch i.Snapshot().Status {
+	case domain.Paused, domain.Hibernated, domain.Crashed:
+		return true
+	}
+	return i.IsArchived()
 }
 
 // IsRemote reports whether this instance's tmux session runs on a remote
