@@ -143,6 +143,12 @@ jobs:
             exit 0
           fi
 
+          # The contrast spec costs about 15 worker-minutes over six themes. A PR that touches no styling or notification code
+          # checks two; e2e-full.yml checks all six on main. An empty value (unknown change) means all six.
+          if [ -s "$tmp/changed.txt" ] && ! grep -qiE '\.css(\.ts)?$|theme|notification|toast|tray|xterm|terminalConfig|mc1|package\.json|bun\.lock' "$tmp/changed.txt"; then
+            export MC1_THEMES=light,dark  # read by the planner below
+            echo "mc1-themes=$MC1_THEMES" >> "$GITHUB_OUTPUT"
+          fi
           (cd tests/e2e && bun scripts/shard-assign.ts assign --raw --shard "$k" --total 5 < "$tmp/specs.txt") > "$tmp/rotation.txt"
           bun tests/e2e/scripts/plan-pr-e2e.ts --specs "$tmp/specs.txt" --selection "$tmp/selection.json" \
             --changed-file "$tmp/changed.txt" --rotation "$tmp/rotation.txt" > "$tmp/plan.json"
@@ -156,11 +162,6 @@ jobs:
             { echo "keep<<E2E_KEEP_EOF"
               sed -n 's#^tests/e2e/\(.*\.spec\.ts\)$#\1#p' "$tmp/changed.txt" | { grep -E '^[A-Za-z0-9._/-]+$' || true; }
               echo "E2E_KEEP_EOF"; } >> "$GITHUB_OUTPUT"
-          fi
-          # The contrast spec costs about 15 worker-minutes over six themes. A PR that touches no styling or notification code
-          # checks two; e2e-full.yml checks all six on main. An empty value (unknown change) means all six.
-          if [ -s "$tmp/changed.txt" ] && ! grep -qiE '\.css(\.ts)?$|theme|notification|toast|mc1|package\.json|bun\.lock' "$tmp/changed.txt"; then
-            echo "mc1-themes=light,dark" >> "$GITHUB_OUTPUT"
           fi
           # Fewer runners for a small selection (tools/ci/gatescope); a branch that predates it takes all four.
           seconds=$(jq -r '.estimatedSeconds | ceil' "$tmp/plan.json")

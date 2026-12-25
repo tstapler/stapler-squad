@@ -1,4 +1,4 @@
-import { assignShards, fileFilter, planDrift, shardLines, shardLoads, stressPreload, timingsFromReport } from "../scripts/shard-assign";
+import { assignShards, fileFilter, forThemeSubset, planDrift, shardLines, shardLoads, stressPreload, timingsFromReport } from "../scripts/shard-assign";
 
 const timings = { specSeconds: { "big.spec.ts": 900, "mid-a.spec.ts": 300, "mid-b.spec.ts": 300, "small-a.spec.ts": 100, "small-b.spec.ts": 100, "tiny.spec.ts": 10 } };
 const files = Object.keys(timings.specSeconds);
@@ -29,6 +29,12 @@ describe("shard-assign", () => {
     expect(preload).toEqual([300, 0]);
     expect(assignShards(["a.spec.ts", "b.spec.ts", "c.spec.ts"], t, 2, preload)).toEqual([["c.spec.ts"], ["a.spec.ts", "b.spec.ts"]]);
     expect(stressPreload([], t, 2, 3)).toEqual([]);
+  });
+
+  test("SA10: a theme subset costs the contrast spec proportionally less", () => {
+    const t = { specSeconds: { "notification-contrast-over-xterm.spec.ts": 900, "a.spec.ts": 50 } };
+    expect(forThemeSubset(t, "light,dark").specSeconds).toEqual({ "notification-contrast-over-xterm.spec.ts": 300, "a.spec.ts": 50 });
+    expect(forThemeSubset(t, "")).toBe(t);
   });
 
   test("SA5: the file filter is anchored so files.spec.ts cannot also select profiles.spec.ts", () => {

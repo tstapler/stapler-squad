@@ -45,6 +45,17 @@ const median = (xs: number[]): number => {
   return s[Math.floor(s.length / 2)];
 };
 
+const CONTRAST_SPEC = "notification-contrast-over-xterm.spec.ts";
+const CONTRAST_THEMES = 6;
+
+/** The recorded duration is for all themes; a run with MC1_THEMES set checks fewer, so it costs proportionally less. */
+export function forThemeSubset(timings: Timings, themes: string | undefined): Timings {
+  const full = timings.specSeconds[CONTRAST_SPEC];
+  if (!themes || full === undefined) return timings;
+  const share = themes.split(",").length / CONTRAST_THEMES;
+  return { specSeconds: { ...timings.specSeconds, [CONTRAST_SPEC]: Math.round(full * share) } };
+}
+
 /** Every file lands on exactly one shard; unknown files cost the median so a new spec cannot be ignored. */
 export function assignShards(files: string[], timings: Timings, total: number, preload: number[] = []): string[][] {
   const known = Object.values(timings.specSeconds);
@@ -105,7 +116,8 @@ if (require.main === module) {
   if (cmd === "assign") {
     const shard = Number(arg(rest, "shard"));
     const total = Number(arg(rest, "total"));
-    const timings = JSON.parse(fs.readFileSync(arg(rest, "timings", `${__dirname}/../shard-timings.json`), "utf8")) as Timings;
+    const recorded = JSON.parse(fs.readFileSync(arg(rest, "timings", `${__dirname}/../shard-timings.json`), "utf8")) as Timings;
+    const timings = forThemeSubset(recorded, process.env.MC1_THEMES);
     const files = fs.readFileSync(0, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
     const stressList = arg(rest, "stress-files", "");
     const stressFiles = stressList ? fs.readFileSync(stressList, "utf8").split("\n").map((l) => l.trim()).filter(Boolean) : [];
