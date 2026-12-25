@@ -68,8 +68,8 @@ func TestFullGraphAnalysisRunsOnEveryPR(t *testing.T) {
 	if got, want := scopeRule(t, guards), scopeRule(t, bazel); !slices.Equal(got, want) {
 		t.Errorf("pr-guards scope rule differs from bazel.yml's:\n got %q\nwant %q", got, want)
 	}
-	if got := stepRunning(t, bazel, "check-platform-targets.sh").If; got != "steps.scope.outputs.code == 'true'" {
-		t.Errorf("bazel job's platform target check has if %q; pr-guards assumes it runs whenever code == 'true'", got)
+	if got := stepRunning(t, bazel, "check-platform-targets.sh").If; got != "steps.scope.outputs.code == 'true' && matrix.half != 'server'" {
+		t.Errorf("bazel job's platform target check has if %q; pr-guards assumes bazel-rest (or a push's single job) runs it whenever code == 'true'", got)
 	}
 	script, err := os.ReadFile(filepath.Join(root, "tools/bzl/check-platform-targets.sh"))
 	if err != nil {

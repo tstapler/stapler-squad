@@ -28,14 +28,22 @@ jobs:
   # Blocking by convention (S3 of project_plans/bazel-conversion/implementation/ci-cutover-plan.md): main has no branch
   # protection, so merge on green. `gh variable set BAZEL_ADVISORY --body true` makes it advisory again (re-run the PR).
   # Holds no write credential, so BEP and the profile are safe to upload (Task 1.3b).
+  # A pull request splits it across two runners: `bazel` builds and tests //server/..., `bazel-rest` everything else plus
+  # the static gates, and `bazel` fails when `bazel-rest` does. A push or dispatch is one `bazel` job (half=all): two
+  # writers on one cache prefix would drop each other's manifest.
   bazel:
-    name: bazel
+    name: ${{ matrix.half == 'rest' && 'bazel-rest' || 'bazel' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        half: ${{ fromJSON(github.event_name == 'pull_request' && '["server","rest"]' || '["all"]') }}
     runs-on: ubuntu-latest
     continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
     timeout-minutes: 180  # kept generous: push p95 was 68 min before the coverage steps moved to bazel-coverage
     permissions:
       contents: read
       pull-requests: read  # the scope step lists the PR's files
+      actions: read  # `bazel` reads `bazel-rest`'s conclusion
     steps:
       - name: CI mode
         run: echo "::notice title=CI mode::BAZEL_ADVISORY=${{ vars.BAZEL_ADVISORY || 'unset (blocking)' }}"
@@ -127,8 +135,34 @@ jobs:
           fi
           echo "affected selection: $(grep -c '^//' affected.txt || true) test target(s), $(grep -c '^//' affected-builds.txt || true) buildable target(s); $(tr '\n' ' ' < affected-gates.txt 2>/dev/null)"
 
-      - name: Remote cache flags
+      # What this runner builds. An empty list stops the server half before it waits for the cache. server/ is the
+      # heaviest subtree (about half the link and test time), so it is the half that gets its own runner.
+      - name: Targets for this half
+        id: half
         if: steps.scope.outputs.code == 'true'
+        env:
+          HALF: ${{ matrix.half }}
+          SELECT_MODE: ${{ steps.select.outputs.mode }}
+        shell: bash
+        run: |
+          # On a PR the woven binary is built by coverage (smoke) and jest runs in coverage (jest), so not here too.
+          # otel_modcache and otelc_bin only feed the woven binary and cost ~2 core-minutes; coverage (smoke) builds them.
+          case "$HALF:${SELECT_MODE:-all}" in
+            all:none) : > bazel-targets.txt ;;
+            all:*) echo //... > bazel-targets.txt ;;  # push and dispatch
+            *:none) : > bazel-targets.txt ;;
+            server:subset) grep -E '^//server[/:]' affected-builds.txt > bazel-targets.txt || true ;;
+            rest:subset) grep -vE '^//server[/:]' affected-builds.txt | grep -vxE '//(:stapler-squad|web-app:jest|:otel_modcache|:otelc_bin)' > bazel-targets.txt || true ;;
+            server:*) echo //server/... > bazel-targets.txt ;;
+            *) printf '%s\n' //... -//server/... -//:stapler-squad -//web-app:jest -//:otel_modcache -//:otelc_bin > bazel-targets.txt ;;
+          esac
+          build=false; [ ! -s bazel-targets.txt ] || build=true
+          # The rest half also runs the static gates, which do not depend on the selection.
+          need=$build; [ "$HALF" = server ] || need=true
+          { echo "build=$build"; echo "need=$need"; } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Remote cache flags
+        if: steps.half.outputs.need == 'true'
         env:
           BAZEL_CACHE_NO_LINK: ${{ vars.BAZEL_CACHE_NO_LINK }}
           BAZEL_SANDBOX_TUNING: ${{ vars.BAZEL_SANDBOX_TUNING }}
@@ -154,7 +188,7 @@ jobs:
       # Gate logic lives in tools/ci/bazel-gates (offline-testable); each failure prints its remedy command.
       # Run the built binary, not `bazel run`: the gazelle gate itself calls bazel and would wait on the server lock.
       - name: Freshness gates (gazelle, mod tidy)
-        if: steps.scope.outputs.code == 'true'
+        if: steps.scope.outputs.code == 'true' && matrix.half != 'server'
         run: |
           # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
           bazel build --config=ci $REMOTE_CACHE_FLAGS //tools/ci/bazel-gates
@@ -163,7 +197,7 @@ jobs:
 
       # Isolated HOME with a git identity: tests that commit must not read the runner's HOME.
       - name: Test HOME fixture
-        if: steps.scope.outputs.code == 'true'
+        if: steps.half.outputs.build == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/home"
           printf '[user]\n\tname = Bazel Test\n\temail = test@example.invalid\n' > "$RUNNER_TEMP/home/.gitconfig"
@@ -175,30 +209,16 @@ jobs:
       # cover tests too. docs/explanation/bazel-parallelism.md has the profile numbers.
       # On a PR with a precise selection (select step: mode=subset) this builds and tests exactly the affected rules
       # from affected-builds.txt: every test rdep plus the binaries and bundles no test depends on (so no
-      # --build_tests_only). Anything else (push, dispatch, mode=all, selector error) runs //....
+      # --build_tests_only). Anything else (push, dispatch, mode=all, selector error) runs the half's wildcard.
       - name: Build and test the affected graph
         id: fulltest
-        if: steps.scope.outputs.code == 'true' && steps.select.outputs.mode != 'none'
+        if: steps.half.outputs.build == 'true'
         env:
           SELECT_MODE: ${{ steps.select.outputs.mode }}
         shell: bash  # pipefail, so tee does not swallow a failure
         run: |
-          targets=(//...)
-          if [ "$SELECT_MODE" = subset ]; then
-            targets=(--target_pattern_file=affected-builds.txt --skip_incompatible_explicit_targets)
-            echo "::notice title=Affected only::testing $(grep -c '^//' affected-builds.txt) selected target(s) instead of //..."
-          fi
-          # On a PR the woven binary is built by coverage (smoke) and jest runs in coverage (jest), so not here too.
-          # otel_modcache and otelc_bin only feed the woven binary and cost ~2 core-minutes; coverage (smoke) builds them.
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            if [ "$SELECT_MODE" = subset ]; then
-              grep -vxE '//(:stapler-squad|web-app:jest|:otel_modcache|:otelc_bin)' affected-builds.txt > bazel-targets.txt || true
-            else
-              printf '%s\n' //... -//:stapler-squad -//web-app:jest -//:otel_modcache -//:otelc_bin > bazel-targets.txt
-            fi
-            [ -s bazel-targets.txt ] || { echo "::notice title=Nothing left::the selection is built by the coverage jobs"; exit 0; }
-            targets=(--target_pattern_file=bazel-targets.txt --skip_incompatible_explicit_targets)
-          fi
+          targets=(--target_pattern_file=bazel-targets.txt --skip_incompatible_explicit_targets)
+          [ "$SELECT_MODE" != subset ] || echo "::notice title=Affected only::testing $(grep -c '^//' bazel-targets.txt) selected target(s) instead of //..."
           # More jobs than the 4 vCPUs: test actions mostly wait, and at 4 jobs the runner used under 2 cores while testing.
           # The CI-BUDGET-EXCEEDED prefix is read by ciBudgetExceededMarker (webhooktrigger/github_webhook_pr_fix.go).
           rc=0
@@ -227,8 +247,8 @@ jobs:
           curl -fsS --max-time 360 -X POST http://127.0.0.1:9090/admin/flush && echo
 
       - name: Nothing to build or test
-        if: steps.scope.outputs.code == 'true' && steps.select.outputs.mode == 'none'
-        run: echo "::notice title=Nothing affected::the diff touches no Bazel input; the platform target check below still analyses //..."
+        if: steps.scope.outputs.code == 'true' && steps.half.outputs.build == 'false'
+        run: echo "::notice title=Nothing affected::no Bazel target to build in this half; bazel-rest still analyses //..."
 
       # Windows is cross-compile only (ADR-005). The cross targets are `manual` (tools/bzl/windows/BUILD.bazel)
       # because building them nogo-validates the whole closure per arch; so they build only off pull requests.
@@ -247,25 +267,29 @@ jobs:
 
       # The windows-only canary must be reported incompatible, not failed (Task 6.1b); analysis only, so it runs on PRs too.
       - name: Platform target check
-        if: steps.scope.outputs.code == 'true'
+        if: steps.scope.outputs.code == 'true' && matrix.half != 'server'
         run: bash tools/bzl/check-platform-targets.sh
 
       - name: Weave cache key check
-        if: steps.scope.outputs.code == 'true'
+        if: steps.scope.outputs.code == 'true' && matrix.half != 'server'
         run: bash tools/bzl/check-weave-cache-key.sh
 
       # The woven build runs from a committed otelc overlay; this fails when go.mod, go.sum, the otelc version or the
       # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6).
       - name: Otel overlay drift check
-        if: steps.scope.outputs.code == 'true' && steps.select.outputs.mode != 'subset' && steps.select.outputs.mode != 'none'
+        if: steps.scope.outputs.code == 'true' && matrix.half != 'server' && steps.select.outputs.mode != 'subset' && steps.select.outputs.mode != 'none'
         run: |
+          # gen.sh reads these from bazel-bin; this half's build does not request them all, so they would not be downloaded.
+          # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
+          bazel build --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS \
+            //proto/session/v1:gen_go //tools/bzl/ent:ent_gen //server/web:dist_staged
           go_sdk="$(bazel info output_base)/external/rules_go++go_sdk+main___download_0_linux_amd64/bin/go"
           GO="$go_sdk" CHECK=1 bash tools/bzl/otel_overlay/gen.sh
 
 
       # A hint for whoever reads a red run; deliberately no automatic retry, which would hide real failures.
       - name: Failure signature
-        if: ${{ (failure() || cancelled()) && steps.scope.outputs.code == 'true' }}
+        if: ${{ (failure() || cancelled()) && steps.half.outputs.need == 'true' }}
         run: |
           if grep -qE 'received a shutdown signal|^Terminated|Temporary failure in name resolution|Unexpected token <' "$RUNNER_TEMP/bazel-test.log" 2>/dev/null; then
             echo "infra-suspect: rerun with: gh run rerun $GITHUB_RUN_ID --failed" >> "$GITHUB_STEP_SUMMARY"
@@ -275,7 +299,7 @@ jobs:
 
       # Per-phase timing table from the --profile written by the test step (and the BEP's cache hit ratio). Reporting only.
       - name: Timing summary (profile)
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.half.outputs.need == 'true' }}
         continue-on-error: true
         timeout-minutes: 5
         shell: bash
@@ -307,7 +331,7 @@ jobs:
 
       # Driver metrics and the cache-credential counter from the BEP (Task 7.1a); a ::warning shows on auth failures.
       - name: Build metrics (bazel-trend)
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.half.outputs.need == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         run: |
           [ -f bep.json ] || { echo "no bep.json, skipping trend"; exit 0; }
@@ -318,12 +342,12 @@ jobs:
 
       # A job timeout counts as cancelled: the uploads still run off pull requests, where nothing is superseded.
       - name: Upload BEP
-        if: ${{ (!cancelled() || github.event_name != 'pull_request') && steps.scope.outputs.code == 'true' }}
+        if: ${{ (!cancelled() || github.event_name != 'pull_request') && steps.half.outputs.need == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bazel-bep
+          name: bazel-bep${{ matrix.half == 'rest' && '-rest' || '' }}
           path: |
             bep.json
             bazel-trend.jsonl
@@ -335,7 +359,7 @@ jobs:
 
       # Bazel truncates test output past --experimental_ui_max_stdouterr_bytes, so keep the jest shards' own logs.
       - name: Collect jest shard evidence
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.half.outputs.need == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         run: |
           testlogs="$(bazel info bazel-testlogs --config=ci 2>/dev/null)" || exit 0
@@ -346,11 +370,11 @@ jobs:
             | xargs -0 -r cp --parents -t "$GITHUB_WORKSPACE/jest-evidence")
 
       - name: Upload jest shard evidence
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.half.outputs.need == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bazel-jest-evidence
+          name: bazel-jest-evidence${{ matrix.half == 'rest' && '-rest' || '' }}
           path: jest-evidence
           retention-days: 7
           if-no-files-found: ignore
@@ -359,7 +383,7 @@ jobs:
       # digests, env, args) for a volatile input. Once the cache circuit breaker opens every later upload and lookup is
       # dropped, so late actions (jest, the woven binary) are never cached; the line below says when that happened.
       - name: Report the remote cache circuit breaker
-        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        if: ${{ !cancelled() && steps.half.outputs.need == 'true' }}
         continue-on-error: true  # reporting only
         run: |
           log="$RUNNER_TEMP/bazel-test.log"
@@ -380,12 +404,12 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload profile
-        if: ${{ (!cancelled() || github.event_name != 'pull_request') && steps.scope.outputs.code == 'true' }}
+        if: ${{ (!cancelled() || github.event_name != 'pull_request') && steps.half.outputs.need == 'true' }}
         continue-on-error: true  # reporting only; an artifact outage must not fail a green build
         timeout-minutes: 5  # an artifact-API outage otherwise stalls the job in retries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bazel-profile
+          name: bazel-profile${{ matrix.half == 'rest' && '-rest' || '' }}
           path: profile.gz
           if-no-files-found: warn
 
@@ -406,7 +430,7 @@ jobs:
 
       # always(), not !cancelled(): a cancelled or timed-out main run must still publish what it built.
       - name: Publish and report the remote cache
-        if: ${{ always() && steps.scope.outputs.code == 'true' }}
+        if: ${{ always() && steps.half.outputs.need == 'true' }}
         uses: ./.github/actions/bazel-cache-proxy/flush
 
       # PRs never save the disk cache, so only main needs the output base gone.
@@ -417,6 +441,33 @@ jobs:
           bazel clean --expunge
           df -h /
           du -sh "$HOME/.cache/bazel-disk" || true
+
+      # `bazel` is the required check name, so it carries the other half's result. A job cannot `needs:` its own matrix
+      # sibling, hence the poll; filter=latest also finds a `bazel-rest` carried over by "re-run failed jobs".
+      - name: Wait for bazel-rest
+        if: ${{ success() && matrix.half == 'server' }}
+        timeout-minutes: 90
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          errors=0
+          while true; do
+            if row=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
+                --jq '.jobs[] | select(.name == "bazel-rest") | "\(.status) \(.conclusion)"'); then
+              case "$row" in
+                "completed success") echo "bazel-rest passed"; exit 0 ;;
+                completed*) echo "::error::bazel-rest did not pass ($row)"; exit 1 ;;
+                "") errors=$((errors + 1)) ;;
+                *) errors=0 ;;
+              esac
+            else
+              errors=$((errors + 1))
+            fi
+            [ "$errors" -lt 20 ] || { echo "::error::could not read the bazel-rest job"; exit 1; }
+            sleep "${POLL_SECONDS:-15}"
+          done
+
 
   # The coverage steps (S4a, blocking since S4b) run beside the `bazel` job, not behind it: they were 5-25 minutes of the
   # job's wall time on a typical PR. Each is skipped when the selection does not touch what it exercises (pull requests

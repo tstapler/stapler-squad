@@ -13,6 +13,11 @@ import (
 
 func coverageStep(t *testing.T, name string) string {
 	t.Helper()
+	return jobStep(t, "coverage", name)
+}
+
+func jobStep(t *testing.T, job, name string) string {
+	t.Helper()
 	root, err := reporoot.Find()
 	if err != nil {
 		t.Fatal(err)
@@ -27,12 +32,12 @@ func coverageStep(t *testing.T, name string) string {
 	if err := yaml.Unmarshal(raw, &wf); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range wf.Jobs["coverage"].Steps {
+	for _, s := range wf.Jobs[job].Steps {
 		if s.Name == name {
 			return s.Run
 		}
 	}
-	t.Fatalf("no coverage step %q", name)
+	t.Fatalf("no %s step %q", job, name)
 	return ""
 }
 
@@ -101,6 +106,81 @@ func TestRaceStep_should_AlwaysAddServerMCP_When_ItsGateIsOpen(t *testing.T) {
 		out, _ := runStep(t, script, c.affected, bin+string(os.PathListSeparator), "MODE="+c.mode, "MCP="+c.mcp)
 		if !strings.Contains(out, c.want) || strings.Contains(out, c.not) {
 			t.Errorf("%s: want %q and not %q in:\n%s", name, c.want, c.not, out)
+		}
+	}
+}
+
+// halfTargets runs the bazel job's target step for one half and returns the pattern file it wrote.
+func halfTargets(t *testing.T, script, half, mode, builds string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "affected-builds.txt"), []byte(builds), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(dir, "output")
+	cmd := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GITHUB_OUTPUT=" + output, "HALF=" + half, "SELECT_MODE=" + mode}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s/%s: %v\n%s", half, mode, err, out)
+	}
+	targets, err := os.ReadFile(filepath.Join(dir, "bazel-targets.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(targets), string(set)
+}
+
+func TestHalfTargets_should_CoverTheSelectionOnce_When_APullRequestIsSplit(t *testing.T) {
+	t.Parallel()
+	script := jobStep(t, "bazel", "Targets for this half")
+	builds := "//server:server_test\n//server/services:services_test\n//serverless:x_test\n//session:session_test\n//:stapler-squad\n//web-app:jest\n"
+	server, _ := halfTargets(t, script, "server", "subset", builds)
+	rest, _ := halfTargets(t, script, "rest", "subset", builds)
+	if server != "//server:server_test\n//server/services:services_test\n" || rest != "//serverless:x_test\n//session:session_test\n" {
+		t.Errorf("subset split: server %q rest %q", server, rest)
+	}
+	server, _ = halfTargets(t, script, "server", "all", "")
+	rest, _ = halfTargets(t, script, "rest", "all", "")
+	if server != "//server/...\n" || !strings.HasPrefix(rest, "//...\n-//server/...\n") {
+		t.Errorf("full split: server %q rest %q", server, rest)
+	}
+	for _, c := range []struct{ half, mode, builds, want string }{
+		{"server", "subset", "//session:session_test\n", "build=false\nneed=false\n"},
+		{"rest", "subset", "//server:server_test\n", "build=false\nneed=true\n"},
+		{"server", "none", "", "build=false\nneed=false\n"},
+		{"all", "", "", "build=true\nneed=true\n"},
+	} {
+		if _, got := halfTargets(t, script, c.half, c.mode, c.builds); got != c.want {
+			t.Errorf("%s/%s: got %q want %q", c.half, c.mode, got, c.want)
+		}
+	}
+}
+
+func TestWaitStep_should_FailUnlessTheOtherHalfPassed(t *testing.T) {
+	t.Parallel()
+	script := jobStep(t, "bazel", "Wait for bazel-rest")
+	for name, c := range map[string]struct {
+		gh, want string
+	}{
+		"passed":    {"echo 'completed success'", "bazel-rest passed"},
+		"failed":    {"echo 'completed failure'", "exit status 1"},
+		"cancelled": {"echo 'completed cancelled'", "exit status 1"},
+		"skipped":   {"echo 'completed skipped'", "exit status 1"},
+		"missing":   {":", "exit status 1"},
+		"api error": {"exit 1", "exit status 1"},
+	} {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+c.gh+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		out, _ := runStep(t, script, "-", bin+string(os.PathListSeparator), "POLL_SECONDS=0")
+		if !strings.Contains(out, c.want) {
+			t.Errorf("%s: want %q in:\n%s", name, c.want, out)
 		}
 	}
 }
