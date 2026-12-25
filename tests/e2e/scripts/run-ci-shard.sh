@@ -69,7 +69,16 @@ if [ -n "${E2E_SPEC_SELECTION:-}" ]; then
   [ -n "$files" ] || fail_plan "E2E_SPEC_SELECTION matched none of the specs Playwright lists"
   echo "run-ci-shard: selection mode, $(printf '%s\n' "$files" | wc -l | tr -d ' ') spec files in play"
 fi
-assigned=$(printf '%s\n' "$files" | bun scripts/shard-assign.ts assign --shard "$shard" --total "$total") \
+# Listed before the parallel plan, which gives the shards that carry a stress spec less parallel work.
+# Listed, so a spec whose every test is baseline-skipped is not handed to a shard as its only file.
+stress_files_list=$(mktemp)
+if [ "$selection_mode" = 1 ] && printf '%s\n' "$E2E_SPEC_SELECTION" | grep -q '^terminal-stress/'; then
+  stress_json=$(E2E_STRESS_ONLY=1 npx playwright test --list --reporter=json --project=chromium --project=chromium-dom ${skip_args[@]+"${skip_args[@]}"} 2>"$list_err") \
+    || { cat "$list_err" >&2; fail_plan "playwright --list (stress) failed"; }
+  stress_listed=$(printf '%s' "$stress_json" | spec_files) || fail_plan "could not read the stress spec list"
+  printf '%s\n' "$stress_listed" | grep -Fxf <(printf '%s\n' "$E2E_SPEC_SELECTION") > "$stress_files_list" || true
+fi
+assigned=$(printf '%s\n' "$files" | bun scripts/shard-assign.ts assign --shard "$shard" --total "$total" --stress-files "$stress_files_list") \
   || fail_plan "shard-assign failed"
 if [ -z "$assigned" ] && [ "$selection_mode" != 1 ]; then
   fail_plan "shard $shard/$total got no spec files"
@@ -95,13 +104,8 @@ remaining_s=$(( budget_s - (SECONDS - start) ))
 stress_args=("--shard=$shard/$total")
 if [ "$selection_mode" = 1 ]; then
   stress_args=()
-  if printf '%s\n' "$E2E_SPEC_SELECTION" | grep -q '^terminal-stress/'; then
-    # Listed, so a spec whose every test is baseline-skipped is not handed to a shard as its only file.
-    stress_json=$(E2E_STRESS_ONLY=1 npx playwright test --list --reporter=json --project=chromium --project=chromium-dom ${skip_args[@]+"${skip_args[@]}"} 2>"$list_err") \
-      || { cat "$list_err" >&2; fail_plan "playwright --list (stress) failed"; }
-    stress_listed=$(printf '%s' "$stress_json" | spec_files) || fail_plan "could not read the stress spec list"
-    stress_files=$(printf '%s\n' "$stress_listed" | grep -Fxf <(printf '%s\n' "$E2E_SPEC_SELECTION") || true)
-    stress_assigned=$(printf '%s\n' "$stress_files" | bun scripts/shard-assign.ts assign --shard "$shard" --total "$total") \
+  if [ -s "$stress_files_list" ]; then
+    stress_assigned=$(bun scripts/shard-assign.ts assign --shard "$shard" --total "$total" <"$stress_files_list") \
       || fail_plan "shard-assign (stress) failed"
     while IFS= read -r line; do [ -n "$line" ] && stress_args+=("$line"); done <<<"$stress_assigned"
   fi
