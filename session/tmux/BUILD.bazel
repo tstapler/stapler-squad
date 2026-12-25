@@ -198,6 +198,7 @@ go_test(
         "@io_opentelemetry_go_otel_sdk_metric//:metric",
         "@io_opentelemetry_go_otel_sdk_metric//metricdata",
         "@io_opentelemetry_go_otel_trace//:trace",
+        "@io_opentelemetry_go_otel_trace//noop",
         "@org_uber_go_goleak//:goleak",
     ] + select({
         "@rules_go//go/platform:aix": [

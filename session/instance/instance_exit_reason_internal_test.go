@@ -45,3 +45,12 @@ func TestReplaceRetiredHandle_should_Refuse_When_DestroyLandedWhileQueued(t *tes
 
 	assert.ErrorIs(t, replaceRetiredHandleLocked(&instanceState{inst: inst}), ErrSessionDeleted)
 }
+
+// A concurrent restore already installed a live handle: nothing to replace or refuse.
+func TestReplaceRetiredHandle_should_DoNothing_When_TheHandleWasAlreadyReplaced(t *testing.T) {
+	t.Parallel()
+	inst := NewWithData(fields.Data{Title: "replaced", Status: domain.Paused})
+	inst.SetProcessManagerForTest(noopProcessManager{})
+
+	assert.NoError(t, replaceRetiredHandleLocked(&instanceState{inst: inst}))
+}

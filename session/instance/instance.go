@@ -829,10 +829,6 @@ func (i *Instance) finishFirstTimeSetup() error {
 // which would be a self-sendSync deadlock.
 func instanceOnExitCallback(i *Instance) func(string) {
 	return func(reason string) {
-		if p, ok := proccontract.CapabilityOf[proccontract.LivePaneProber](i.pm()); ok && p.PaneStillRunning() {
-			log.Info("control client ended but the program is still running", "session", i.Title, "reason", reason)
-			return
-		}
 		// Read the wrapped program's actual exit code/signal before anything else
 		// (including SessionDriver's auto-restart, triggered by the EventExited fire
 		// below) has a chance to kill-session/respawn-pane the dead pane out from

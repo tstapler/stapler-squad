@@ -79,11 +79,6 @@ type ClosedReporter interface {
 	Closed() bool
 }
 
-// LivePaneProber asks, uncached, whether the session's program is still running.
-type LivePaneProber interface {
-	PaneStillRunning() bool
-}
-
 // AltScreenQuerier asks the backend whether the pane shows its alternate screen.
 type AltScreenQuerier interface {
 	IsAlternateScreenActive() (bool, error)

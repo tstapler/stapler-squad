@@ -40,12 +40,6 @@ func (b *TmuxBackend) Closed() bool {
 	return s != nil && s.Closed()
 }
 
-// PaneStillRunning reports whether tmux still has a live pane for the current handle.
-func (b *TmuxBackend) PaneStillRunning() bool {
-	s := b.mgr.Session()
-	return s != nil && s.PaneStillRunning()
-}
-
 // AppendLaunchEnv adds env to the tmux session's launch environment.
 func (b *TmuxBackend) AppendLaunchEnv(env ...string) {
 	if s := b.mgr.Session(); s != nil {
@@ -57,7 +51,6 @@ func (b *TmuxBackend) AppendLaunchEnv(env ...string) {
 
 var (
 	_ proccontract.ClosedReporter       = (*TmuxBackend)(nil)
-	_ proccontract.LivePaneProber       = (*TmuxBackend)(nil)
 	_ proccontract.ExitStatusReporter   = (*TmuxBackend)(nil)
 	_ proccontract.OrphanProber         = (*TmuxBackend)(nil)
 	_ proccontract.PriorityCapturer     = (*TmuxBackend)(nil)

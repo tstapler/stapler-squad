@@ -308,6 +308,9 @@ func replaceRetiredHandleLocked(s *instanceState) error {
 	if i.IsDestroyed() || i.IsDeleted() {
 		return ErrSessionDeleted // both can land while this waits in the mailbox
 	}
+	if !i.handleRetired() {
+		return nil // a concurrent restore replaced it while this one waited
+	}
 	switch i.liveStatus() {
 	case domain.Paused, domain.Hibernated, domain.Crashed:
 		return ErrSessionRetired

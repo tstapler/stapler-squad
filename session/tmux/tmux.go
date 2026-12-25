@@ -474,15 +474,28 @@ func (t *TmuxSession) SetOnExitCallback(fn func(reason string)) {
 
 // reportExit fires onExit once. Not a sync.Once: the callback waits on the instance actor,
 // which may call ResetExitOnce meanwhile, and replacing a Once inside its Do is fatal.
+// An ignored report leaves the guard armed for the real exit.
 func (t *TmuxSession) reportExit(reason string) {
-	if t.exitReported.CompareAndSwap(false, true) && t.onExit != nil {
+	if t.onExit == nil || t.exitReported.Load() || t.paneStillRunning() {
+		return
+	}
+	if t.exitReported.CompareAndSwap(false, true) {
 		t.onExit(reason)
 	}
 }
 
-// PaneStillRunning asks tmux, uncached, whether the session still has a live pane. A control
-// client can end (detach-client, attach -d) while the program runs on.
-func (t *TmuxSession) PaneStillRunning() bool {
+// paneStillRunning asks tmux, uncached, whether the program may still be running: a control
+// client can end (detach-client, an SSH drop) while it runs on.
+func (t *TmuxSession) paneStillRunning() bool {
+	if runner := t.commandRunner(); runner.IsRemote() {
+		ctx, cancel := context.WithTimeout(context.Background(), ExistenceCheckTimeout)
+		defer cancel()
+		exists, err := t.remoteSessionState(ctx, runner)
+		return exists || err != nil // an unreachable host is no evidence of an exit
+	}
+	if t.cmdExec == nil {
+		return false // struct-literal sessions, as commandRunner allows for
+	}
 	cmd := t.buildTmuxCommand("list-panes", "-t", "="+t.sanitizedName+":", "-F", "#{pane_dead}")
 	output, err := runGated(context.Background(), t.serverSocket, func() ([]byte, error) {
 		return t.cmdExec.Output(cmd)

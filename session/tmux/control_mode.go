@@ -458,6 +458,13 @@ func (t *TmuxSession) classifyControlModeExit() lifecycle.Reason {
 // fallback, and the doneCh-closed shutdown branch) without double-counting,
 // regardless of which one reaches it first for a given generation.
 func (t *TmuxSession) endControlModeGenerationV2(span trace.Span, reason lifecycle.Reason, message string) {
+	if t.exitReported.Load() {
+		return
+	}
+	if reason.ShouldFireExitCallback() && t.paneStillRunning() {
+		lifecycle.EndGeneration(span, "tmux_control_mode", lifecycle.ReasonTransportDrop)
+		return
+	}
 	if !t.exitReported.CompareAndSwap(false, true) {
 		return
 	}
@@ -522,7 +529,9 @@ func (t *TmuxSession) readControlModeOutput(doneCh chan struct{}, stdout io.Read
 			// scanned in the narrow window between StopControlMode closing
 			// doneCh and it closing controlModeStdout), not a wedge.
 			if v2Enabled {
-				t.endControlModeGenerationV2(span, lifecycle.ReasonDeliberateClose, "control-mode-stopped")
+				if !spanEnded {
+					t.endControlModeGenerationV2(span, lifecycle.ReasonDeliberateClose, "control-mode-stopped")
+				}
 			}
 			return
 		default:
@@ -580,7 +589,9 @@ func (t *TmuxSession) readControlModeOutput(doneCh chan struct{}, stdout io.Read
 	// tmux server crashed or the process was killed), fire the onExit callback here.
 	// intentionalStop guards against false-positive fires during clean StopControlMode().
 	if v2Enabled {
-		t.endControlModeGenerationV2(span, t.classifyControlModeExit(), "control-mode-pipe-closed")
+		if !spanEnded {
+			t.endControlModeGenerationV2(span, t.classifyControlModeExit(), "control-mode-pipe-closed")
+		}
 	} else {
 		if !t.intentionalStop.Load() {
 			t.reportExit("control-mode-pipe-closed")

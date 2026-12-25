@@ -40,7 +40,7 @@ func (f *tmuxExit) requireControlModeReport(t *testing.T) {
 	require.Len(t, f.exits.seen(), 1)
 }
 
-// `tmux attach -d` drops our control client while the program keeps running.
+// Our control client can be detached while the program keeps running.
 func TestRealTmux_should_StayActive_When_OnlyTheControlClientIsDetached(t *testing.T) {
 	t.Parallel()
 	f := newTmuxExit(t)
@@ -50,6 +50,10 @@ func TestRealTmux_should_StayActive_When_OnlyTheControlClientIsDetached(t *testi
 
 	assert.Never(t, func() bool { return len(f.exits.seen()) > 0 }, 2*time.Second, 20*time.Millisecond)
 	assert.Equal(t, domain.Active, f.inst.GetLifecycleStatus())
+
+	// The ignored detach must not use up the report of the exit that follows.
+	require.NoError(t, f.inst.Terminal().StopControlMode())
+	f.requireControlModeReport(t)
 }
 
 func TestRealTmux_should_ReportAControlModeExit_When_SessionIsNew(t *testing.T) {
