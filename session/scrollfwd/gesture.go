@@ -24,7 +24,7 @@ func NewClaudeGestureForwardStrategy() *GestureForwardStrategy {
 		name: "claude-gesture-forward",
 		capability: ScrollForwardCapability{
 			KeySequencesUp:         [][]byte{pageUpBytes},
-			VerifiedAgainstVersion: "2.1.270",
+			VerifiedAgainstVersion: "2.1.358",
 			KnownFailureModes: []string{
 				"recovers the full session transcript back to the first turn " +
 					"(spike measured 20 PageUp presses across a ~4-turn session " +
