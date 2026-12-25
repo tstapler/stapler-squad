@@ -168,7 +168,7 @@ func validateBackendOverride(backendOverride domain.ProcessManagerBackend) error
 // A closed handle is never reused: the pane-PID fallback stays "alive" until the old process exits.
 func (i *Instance) initTmuxSession() {
 	closed, ok := proccontract.CapabilityOf[proccontract.ClosedReporter](i.pm())
-	if !(ok && closed.Closed()) && i.pm().HasSession() && (i.pm().IsAlive() || i.Terminal().IsBackendProcessAlive()) {
+	if (!ok || !closed.Closed()) && i.pm().HasSession() && (i.pm().IsAlive() || i.Terminal().IsBackendProcessAlive()) {
 		log.Info("reusing existing tmux session", "session", i.Title)
 		return
 	}
