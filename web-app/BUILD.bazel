@@ -138,6 +138,8 @@ bun_jest_test(
         "//tests/e2e:tools/parity-collect.ts",
     ],
     shard_count = 4,
+    # tag-reason: each shard (2 jest workers) peaks near 3.5 GB; undeclared, all four ran beside the whole build and exhausted a 16 GB runner.
+    tags = ["resources:memory:3500"],
 )
 
 filegroup(

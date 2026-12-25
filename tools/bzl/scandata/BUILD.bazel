@@ -292,6 +292,7 @@ filegroup(
         "//tools/ci/kibitzerdiff:go_sources",
         "//tools/ci/profilesummary:go_sources",
         "//tools/ci/protobreaking:go_sources",
+        "//tools/ci/runnerwatch:go_sources",
         "//tools/ci/selectionfanin:go_sources",
         "//tools/ci/selectormiss:go_sources",
         "//tools/docscoverage/cmd/docscoverage:go_sources",
