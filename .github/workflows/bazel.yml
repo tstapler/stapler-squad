@@ -223,10 +223,13 @@ jobs:
           # More jobs than the 4 vCPUs: test actions mostly wait, and at 4 jobs the runner used under 2 cores while testing.
           # The CI-BUDGET-EXCEEDED prefix is read by ciBudgetExceededMarker (webhooktrigger/github_webhook_pr_fix.go).
           # Sampled into the log, and a runaway process is killed before the runner is (tools/ci/runnerwatch).
-          go build -o "$RUNNER_TEMP/runnerwatch" ./tools/ci/runnerwatch
-          "$RUNNER_TEMP/runnerwatch" &
-          watch=$!
-          trap 'kill "$watch" || true' EXIT
+          if go build -o "$RUNNER_TEMP/runnerwatch" ./tools/ci/runnerwatch; then
+            "$RUNNER_TEMP/runnerwatch" &
+            watch=$!
+            trap 'kill "$watch" || true' EXIT
+          else
+            echo "::warning::runnerwatch did not build; running without it"
+          fi
           rc=0
           # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
           timeout --signal=INT --kill-after=2m 60m bazel test --config=ci --lockfile_mode=error $REMOTE_CACHE_FLAGS \
@@ -794,10 +797,13 @@ jobs:
         shell: bash
         run: |
           # Sampled into the log, and a runaway process is killed before the runner is (tools/ci/runnerwatch).
-          go build -o "$RUNNER_TEMP/runnerwatch" ./tools/ci/runnerwatch
-          "$RUNNER_TEMP/runnerwatch" &
-          watch=$!
-          trap 'kill "$watch" || true' EXIT
+          if go build -o "$RUNNER_TEMP/runnerwatch" ./tools/ci/runnerwatch; then
+            "$RUNNER_TEMP/runnerwatch" &
+            watch=$!
+            trap 'kill "$watch" || true' EXIT
+          else
+            echo "::warning::runnerwatch did not build; running without it"
+          fi
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
           timeout --signal=INT --kill-after=1m 95m bash -eo pipefail -c '

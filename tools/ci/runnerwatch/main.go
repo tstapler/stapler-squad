@@ -19,6 +19,31 @@ import (
 type process struct {
 	pid, ppid, uid, rssMB int
 	cmdline               string
+	spare                 bool // the runner agent or the Bazel server
+}
+
+// A kill that frees little would not help, and repeated kills destroy the output the run is meant to keep.
+const (
+	minVictimMB = 500
+	maxKills    = 3
+)
+
+type guard struct{ minAvailMB, low, kills int }
+
+// observe reports whether to kill now: two low samples in a row, so a short spike kills nothing.
+func (g *guard) observe(availMB int) bool {
+	// availMB is 0 when meminfo is unreadable.
+	if availMB <= 0 || availMB >= g.minAvailMB {
+		g.low = 0
+		return false
+	}
+	g.low++
+	if g.low < 2 || g.kills >= maxKills {
+		return false
+	}
+	g.low = 0
+	g.kills++
+	return true
 }
 
 type sample struct {
@@ -36,20 +61,13 @@ func main() {
 	minAvail := flag.Int("min-avail-mb", 1024, "kill the largest job process below this MemAvailable (0 disables)")
 	flag.Parse()
 
-	low := 0
+	g := guard{minAvailMB: *minAvail}
 	for i := 0; ; i++ {
 		s := read(*proc, *dir)
-		if i%*every == 0 {
+		if i%max(*every, 1) == 0 {
 			report(os.Stdout, s, 3)
 		}
-		// Two samples in a row, so a short spike kills nothing. availMB is 0 when meminfo is unreadable.
-		if s.availMB > 0 && s.availMB < *minAvail {
-			low++
-		} else {
-			low = 0
-		}
-		if low >= 2 {
-			low = 0
+		if g.observe(s.availMB) {
 			fmt.Println("::warning title=runnerwatch::memory nearly exhausted")
 			report(os.Stdout, s, 20)
 			if p, ok := victim(s.procs, os.Getpid(), os.Getuid()); ok {
@@ -82,9 +100,7 @@ func victim(procs []process, self, uid int) (process, bool) {
 		keep[pid] = true
 	}
 	for _, p := range procs {
-		protected := keep[p.pid] || p.pid <= 1 || p.uid != uid || strings.Contains(p.cmdline, "Runner.") ||
-			strings.Contains(p.cmdline, "A-server.jar") || strings.HasPrefix(p.cmdline, "bazel(")
-		if !protected && p.rssMB > 0 {
+		if !keep[p.pid] && p.pid > 1 && p.uid == uid && !p.spare && p.rssMB >= minVictimMB {
 			return p, true
 		}
 	}
@@ -115,11 +131,13 @@ func read(proc, dir string) sample {
 		base := filepath.Join(proc, e.Name())
 		status := fields(filepath.Join(base, "status"))
 		raw, _ := os.ReadFile(filepath.Join(base, "cmdline")) // a process may exit mid-scan
-		cmd := strings.TrimSpace(strings.ReplaceAll(string(raw), "\x00", " "))
+		// One line per process: a newline in an argument could start a "::" workflow command in the log.
+		cmd := strings.TrimSpace(strings.NewReplacer("\x00", " ", "\n", " ", "\r", " ").Replace(string(raw)))
 		if cmd == "" {
 			continue
 		}
-		s.procs = append(s.procs, process{pid: pid, ppid: atoi(status["PPid:"]), uid: atoi(status["Uid:"]), rssMB: atoi(status["VmRSS:"]) / 1024, cmdline: shorten(cmd)})
+		s.procs = append(s.procs, process{pid: pid, ppid: atoi(status["PPid:"]), uid: atoi(status["Uid:"]), rssMB: atoi(status["VmRSS:"]) / 1024, cmdline: shorten(cmd),
+			spare: strings.Contains(cmd, "Runner.") || strings.Contains(cmd, "A-server.jar") || strings.HasPrefix(cmd, "bazel(")})
 	}
 	slices.SortFunc(s.procs, func(a, b process) int { return b.rssMB - a.rssMB })
 	return s
