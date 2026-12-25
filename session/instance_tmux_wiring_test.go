@@ -2,16 +2,19 @@ package session
 
 import (
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 // TestIsBackendProcessAlive_UsesNoCacheCheck_UnlikeTmuxAlive is the
@@ -157,6 +160,26 @@ func TestInitTmuxSession_ReuseRequiresAliveNotJustConstructed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A liveness answer can still say "alive" just after our own kill. Close() retires the handle for
+// good (no PTY can ever be installed on it), so reusing it leaves a session without a controller.
+func TestInitTmuxSession_should_Rebuild_When_HandleIsClosedButReportsAlive(t *testing.T) {
+	t.Parallel()
+	cmdExec := tmux.MockCmdExec{
+		RunFunc:            func(*exec.Cmd) error { return nil },
+		OutputFunc:         func(*exec.Cmd) ([]byte, error) { return nil, nil },
+		CombinedOutputFunc: func(*exec.Cmd) ([]byte, error) { return nil, nil },
+	}
+	closed := tmux.NewTmuxSessionWithDeps(t.Name(), "echo", tmux.MakePtyFactory(), cmdExec, tmux.WithRegistry(nil))
+	require.NoError(t, closed.Close())
+	mock := &procbackendtest.MockTmuxManager{HasSessionReturn: true, IsAliveReturn: true, ExistsNoCacheReturn: true, SessionReturn: closed}
+	inst := (instance.NewWithData(fields.Data{Title: "t", Program: "claude", LaunchCommand: "sentinel"})).
+		WithProcessManagerForTest(procbackend.NewTmuxBackend(mock))
+
+	inst.InitTmuxSessionForTest()
+
+	assert.NotEqual(t, "sentinel", inst.LaunchCommand, "a closed handle must be rebuilt")
 }
 
 func TestInstance_CanFallBackToTmuxSendKeys_OnlyForATmuxBackend(t *testing.T) {

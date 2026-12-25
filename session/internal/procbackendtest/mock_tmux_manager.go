@@ -17,6 +17,9 @@ import (
 type MockTmuxManager struct {
 	tmux.TmuxManager
 
+	// Session
+	SessionReturn *tmux.TmuxSession
+
 	// IsAlive
 	IsAliveReturn bool
 	IsAliveCalls  int
@@ -299,7 +302,7 @@ func (m *MockTmuxManager) ResetExitOnce() {
 
 // Provide a no-op Session/SetSession so tests embedding MockTmuxManager
 // that go through code paths accessing tb.Session() don't panic.
-func (m *MockTmuxManager) Session() *tmux.TmuxSession     { return nil }
+func (m *MockTmuxManager) Session() *tmux.TmuxSession     { return m.SessionReturn }
 func (m *MockTmuxManager) SetSession(_ *tmux.TmuxSession) {}
 func (m *MockTmuxManager) DoesSessionExist() bool         { return m.IsAliveReturn }
 func (m *MockTmuxManager) DoesSessionExistNoCache() bool  { return m.ExistsNoCacheReturn }

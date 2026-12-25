@@ -1933,6 +1933,12 @@ func (t *TmuxSession) killSessionIfPresent() []error {
 	return t.killLocalSession(killCtx)
 }
 
+// Closed reports whether Close has run. A closed handle never accepts a PTY again.
+func (t *TmuxSession) Closed() bool {
+	_, _, closed := t.ptySnapshot()
+	return closed
+}
+
 // Close terminates the tmux session and cleans up resources. Takes detachMutex (the
 // established outer lock over ptmxMu, see ptmxMu's doc comment) for its whole body and
 // permanently flips ptyClosed before running any cleanup, so a concurrent
