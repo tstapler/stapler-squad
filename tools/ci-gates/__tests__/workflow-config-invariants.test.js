@@ -86,3 +86,12 @@ test('uxAnalysis_should_RunOnPullRequestsOnlyWhenLabelled', () => {
   assert.ok(doc.on.schedule && doc.on.push);
   assert.match(doc.jobs['ux-analysis'].if, /run-ux-analysis/);
 });
+
+// main has required checks, so GitHub refuses a direct push (GH006): ten nightly rows were lost that way in December 2026.
+test('nightlyFlake_should_RecordItsRowOnTheLedgerBranch_NotOnMain', () => {
+  const step = findStep(loadWorkflow('bazel-nightly-flake.yml'), 'flake', 'Append the run to the soak ledger');
+  assert.match(step.run, /push-data-branch\.sh \$\{DRY_RUN:\+"\$DRY_RUN"\} ci-soak-ledger /);
+  assert.doesNotMatch(step.run, /git push/);
+  assert.equal(step.env.DRY_RUN, "${{ github.ref != 'refs/heads/main' && '--dry-run' || '' }}");
+  assert.equal(step['continue-on-error'], undefined, 'a lost row must turn the run red');
+});
