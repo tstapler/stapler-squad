@@ -1,11 +1,14 @@
 package pipelinemode
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/ent"
@@ -73,5 +76,64 @@ func TestSDDSeed_should_HaveNoPollingOrShipAnywayInstruction(t *testing.T) {
 		"anyway", "looped without", "review looped",
 	} {
 		assert.NotContains(t, text, banned)
+	}
+}
+
+// updateRecorder counts Update calls and optionally fails them.
+type updateRecorder struct {
+	stagecfg.PipelineModeRepository
+	updates int
+	err     error
+}
+
+func (r *updateRecorder) Update(ctx context.Context, id uuid.UUID, in stagecfg.PipelineModeUpdateInput) (*ent.PipelineMode, error) {
+	r.updates++
+	if r.err != nil {
+		return nil, r.err
+	}
+	return r.PipelineModeRepository.Update(ctx, id, in)
+}
+
+func repoHolding(t *testing.T, in stagecfg.PipelineModeCreateInput, updateErr error) *updateRecorder {
+	t.Helper()
+	repo := stagecfg.NewEntPipelineModeRepository(entdbtest.NewClient(t))
+	_, err := repo.Create(t.Context(), in)
+	require.NoError(t, err)
+	return &updateRecorder{PipelineModeRepository: repo, err: updateErr}
+}
+
+func TestEnsureDefaultSDDPipelineMode_should_NotUpdate_When_RowIsCurrent(t *testing.T) {
+	t.Parallel()
+	repo := repoHolding(t, defaultSDDPipelineModeInput(), nil)
+
+	require.NoError(t, EnsureDefaultSDDPipelineMode(t.Context(), repo))
+
+	assert.Zero(t, repo.updates)
+}
+
+func TestEnsureDefaultSDDPipelineMode_should_NotUpdate_When_OnlyNameEdited(t *testing.T) {
+	t.Parallel()
+	edited := firstShippedSeed(t)
+	edited.Name = "My SDD"
+	repo := repoHolding(t, edited, nil)
+
+	require.NoError(t, EnsureDefaultSDDPipelineMode(t.Context(), repo))
+
+	assert.Zero(t, repo.updates)
+}
+
+func TestEnsureDefaultSDDPipelineMode_should_ReturnError_When_UpgradeFails(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("boom")
+	repo := repoHolding(t, firstShippedSeed(t), boom)
+
+	require.ErrorIs(t, EnsureDefaultSDDPipelineMode(t.Context(), repo), boom)
+}
+
+func TestSDDSeed_should_ForbidAPullRequestAtTheReviewCap(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{"initial": SddInitialPromptTemplate, "review": sddReviewCommandTemplate} {
+		assert.Contains(t, text, "STOP and do not open a pull request", name)
+		assert.Contains(t, text, "run /backlog/block", name)
 	}
 }
