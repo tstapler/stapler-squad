@@ -3,7 +3,7 @@
 // +feature: review-queue-severity-sort-filter
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { createPortal } from "react-dom";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { Link } from "@/lib/nav";
 import { routes } from "@/lib/routes";
 import { create } from "@bufbuild/protobuf";
@@ -12,18 +12,44 @@ import { useApprovalsContext } from "@/lib/contexts/ApprovalsContext";
 import { useSessionServiceContext } from "@/lib/contexts/SessionServiceContext";
 import { useReviewQueueNavigation } from "@/lib/hooks/useReviewQueueNavigation";
 import { useGenerateRule } from "@/lib/hooks/useGenerateRule";
-import { useFilterState } from "@/lib/hooks/useFilterState";
 import { useFocusRestoreOnRemoval } from "@/lib/hooks/useFocusRestoreOnRemoval";
 import { GroupingStrategy, GroupingStrategyLabels, groupSessions } from "@/lib/grouping/strategies";
 import { parseGitHubRef } from "@/lib/github/urlParser";
 import { useGitHubEnterpriseHosts } from "@/lib/hooks/useGitHubEnterpriseHosts";
+import { useSessionMultiPR } from "@/lib/features/sessionMultiPr";
+import { useAnalytics } from "@/lib/analytics";
+import type { AnalyticsEvent } from "@/lib/analytics/types";
+import { reviewItemHasOpenPr, reviewItemPr } from "@/lib/pr/reviewItemPr";
 import { ReviewQueueBadge } from "./ReviewQueueBadge";
 import { SuggestedRuleCard } from "./SuggestedRuleCard";
 import { CreatePullRequestModal } from "./CreatePullRequestModal";
-import { Priority, AttentionReason, ReviewItem, WorkingState, SuggestionSource, Session, SessionSchema } from "@/gen/session/v1/types_pb";
+import type { ReviewItem, Session} from "@/gen/session/v1/types_pb";
+import { Priority, AttentionReason, WorkingState, SuggestionSource, SessionSchema } from "@/gen/session/v1/types_pb";
 import { deriveWorkingState } from "@/lib/utils/deriveWorkingState";
 import type { EscalationCategory } from "@/lib/sessions/escalationCategory";
 import { riskLevelRank } from "@/lib/sessions/riskLevel";
+import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
+import { DenseQueueAnnouncements, DenseQueueBody, DenseQueueRow } from "./queue/DenseQueueBody";
+import { attentionSummary, needsDecision, needsDecisionCount, orderNeedsFirst } from "./queue/queueCounting";
+import { useRovingRows } from "./queue/useRovingRows";
+import { QueueDecisionNote } from "./queue/QueueDecisionActions";
+import { QueueDenseHeader } from "./queue/QueueDenseHeader";
+import { QueueFilterShell } from "./queue/QueueFilterSheet";
+import { useInlineRowActions } from "./queue/useInlineRowActions";
+import { denseEmptyNote, denseItemActions, densePanel } from "./queue/QueueChrome.css";
+import { useQueueWriteGate } from "./queue/useQueueWriteGate";
+import { decisionKey } from "./queue/useDecisionRunner";
+import { selectRowFields } from "./queue/reviewRowFields";
+import type { WriteGate } from "./queue/queueFeedback";
+import { useQueueDecisions } from "./queue/useQueueDecisions";
+import {
+  REVIEW_GROUPING_STRATEGIES,
+  SEVERITY_FILTER_VALUES,
+  UNRECORDED_SEVERITY,
+  severityFilterKey,
+  useQueueFilters,
+  type SortField,
+} from "./queue/useQueueFilters";
 import { SeverityBadge, getRiskLevelInfo } from "./SeverityBadge";
 import {
   panel,
@@ -81,7 +107,6 @@ import {
   filterClear,
   autoAdvanceToggle,
   savedIndicator,
-  modalOverlay,
   ruleModalContent,
   divergedBadge,
   searchInput,
@@ -107,6 +132,9 @@ interface ReviewQueuePanelProps {
   onAcknowledged?: (sessionId: string) => void; // Notifies parent when a session is acknowledged (for auto-advance)
   autoAdvance?: boolean;
   onAutoAdvanceChange?: (value: boolean) => void;
+  writeGate?: WriteGate; // dense: the page-level gate, so the list and the detail agree; computed locally when absent
+  density?: QueueDensityMode; // "dense" renders ReviewQueueRow (review_queue_dense_layout)
+  denseChrome?: { lanes?: React.ReactNode; onShowShortcuts?: () => void; sequenceTotal?: number }; // dense only: lane chips under the strip, the overflow menu's help entry
 }
 
 /**
@@ -127,68 +155,8 @@ interface ReviewQueuePanelProps {
  * ```
  */
 
-type SortField = "default" | "severity" | "priority" | "age" | "diffSize" | "name";
-
-// URL query param keys, persisted/restored via useFilterState for shareable/bookmarkable filter state.
-// The `*Exclude` keys hold the exclude side of each dimension's include/exclude/neutral cycle.
-const FILTER_URL_KEYS = [
-  "priority",
-  "priorityExclude",
-  "reason",
-  "reasonExclude",
-  "severity",
-  "severityExclude",
-  "program",
-  "programExclude",
-  "category",
-  "categoryExclude",
-  "tag",
-  "tagExclude",
-  "pr",
-  "diverged",
-  "q",
-  "sort",
-  "dir",
-  "group",
-] as const;
-
-// Grouping strategies that map onto fields ReviewItem actually carries (no project/workflow/session-type data).
-const REVIEW_GROUPING_STRATEGIES = [
-  GroupingStrategy.None,
-  GroupingStrategy.Category,
-  GroupingStrategy.Tag,
-  GroupingStrategy.Branch,
-  GroupingStrategy.Program,
-  GroupingStrategy.Status,
-];
-
-const SORT_FIELDS: SortField[] = ["severity", "priority", "age", "diffSize", "name"];
-
-// The baseline default sort (AC3: severity-first). Referenced everywhere "severity is the
-// no-filter-applied sort" matters (initial state fallback, URL suppression, clear-all reset,
-// active-filter-count exemption) so a future change to the default only needs one edit.
-const DEFAULT_SORT_FIELD: SortField = "severity";
-
-// Sentinel Set/URL member for "risk_level metadata key absent" — kept distinct from the
-// literal empty string since parseStrSet/joinSet drop empty strings on the comma-joined
-// URL round trip. Never confused with a real RiskLevel value.
-const UNRECORDED_SEVERITY = "unrecorded";
-
-// The 4 known RiskLevel values plus UNRECORDED_SEVERITY, in default-sort-order — drives the
-// severity filter chip set. Unrecorded gets its own chip (design/ux.md Surface 3) rather than
-// being omitted, since an unrecorded-severity item must still be reachable via the filter UI.
-const SEVERITY_FILTER_VALUES = ["critical", "high", "medium", "low", UNRECORDED_SEVERITY] as const;
-
-// The known, filterable RiskLevel values (SEVERITY_FILTER_VALUES minus the sentinel) —
-// derived once so severityFilterKey and SEVERITY_FILTER_VALUES can't drift apart.
-const KNOWN_RISK_LEVELS = new Set<string>(SEVERITY_FILTER_VALUES.filter((v) => v !== UNRECORDED_SEVERITY));
-
-// Buckets any value outside the known RiskLevel set (absent, "", or an unrecognized future
-// value) into UNRECORDED_SEVERITY, so every item is always reachable through one of the
-// SEVERITY_FILTER_VALUES chips — a future/unrecognized risk_level can't become its own
-// unfilterable key (PR #411 review finding).
-function severityFilterKey(riskLevel: string | undefined): string {
-  return riskLevel && KNOWN_RISK_LEVELS.has(riskLevel) ? riskLevel : UNRECORDED_SEVERITY;
+function reviewQueueEvent(name: string, labels?: Record<string, string>): AnalyticsEvent {
+  return { name, category: "user_action", component: "ReviewQueuePanel", labels };
 }
 
 // Category -> emoji prefix for the escalation reason line (WCAG 1.4.1 — not color-only).
@@ -229,35 +197,8 @@ export function isCreateRuleEligibleCategory(category: string | undefined): bool
   return !CREATE_RULE_INELIGIBLE_CATEGORIES[category];
 }
 
-function joinSet(set: Set<string> | Set<number>): string | undefined {
-  return set.size > 0 ? [...set].join(",") : undefined;
-}
-
-function parseNumSet(v: string | undefined): Set<number> {
-  return new Set(
-    v
-      ? v
-          .split(",")
-          .filter(Boolean)
-          .map(Number)
-          .filter((n) => Number.isFinite(n))
-      : []
-  );
-}
-
-function parseStrSet(v: string | undefined): Set<string> {
-  return new Set(v ? v.split(",").filter(Boolean) : []);
-}
-
-// Resolves the initial sortField from the URL. "default" (natural queue order) is a valid,
-// explicitly-selectable SortField that SORT_FIELDS deliberately excludes (it's the pre-AC3
-// baseline this feature replaced) — checked first so an old bookmarked `?sort=default` URL
-// still round-trips. Any other missing/unrecognized value falls back to DEFAULT_SORT_FIELD.
-function resolveInitialSortField(urlSort: string | undefined): SortField {
-  if (urlSort === "default") return "default";
-  if (urlSort && (SORT_FIELDS as string[]).includes(urlSort)) return urlSort as SortField;
-  return DEFAULT_SORT_FIELD;
-}
+/** Row actions that have no other home on a phone or beside the pane: Create Rule and the PR controls. */
+const rowHasExtras = (q: ReviewItem) => q.reason === AttentionReason.TASK_COMPLETE || (!!q.metadata?.["pending_approval_id"] && !!q.metadata?.["tool_input_command"] && isCreateRuleEligibleCategory(q.metadata?.["escalation_reason_category"]));
 
 // Groups one tier's items via groupSessions() (the same grouping engine SessionList uses) by
 // bridging each ReviewItem to a minimal Session — shared by both the "Needs a decision" and
@@ -294,50 +235,6 @@ function reviewItemToSession(item: ReviewItem): Session {
   });
 }
 
-function toggleInSet<T>(set: Set<T>, value: T): Set<T> {
-  const next = new Set(set);
-  if (next.has(value)) {
-    next.delete(value);
-  } else {
-    next.add(value);
-  }
-  return next;
-}
-
-// Cycles a single value through neutral -> include -> exclude -> neutral across a paired
-// include/exclude Set for one filter dimension. Each Set stays mutually exclusive for any
-// given value (a value is never in both at once).
-function cycleFilterValue<T>(
-  include: Set<T>,
-  exclude: Set<T>,
-  value: T
-): { include: Set<T>; exclude: Set<T> } {
-  const nextInclude = new Set(include);
-  const nextExclude = new Set(exclude);
-  if (include.has(value)) {
-    nextInclude.delete(value);
-    nextExclude.add(value);
-  } else if (exclude.has(value)) {
-    nextExclude.delete(value);
-  } else {
-    nextInclude.add(value);
-  }
-  return { include: nextInclude, exclude: nextExclude };
-}
-
-// Counts distinct non-empty values of `pick(item)` (string or string[]) across items, sorted by frequency desc.
-function countByField(items: ReviewItem[], pick: (item: ReviewItem) => string | string[]): [string, number][] {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    const values = pick(item);
-    for (const v of Array.isArray(values) ? values : [values]) {
-      if (!v) continue;
-      counts.set(v, (counts.get(v) ?? 0) + 1);
-    }
-  }
-  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
-}
-
 export function ReviewQueuePanel({
   onSessionClick,
   onSkipSession,
@@ -347,13 +244,17 @@ export function ReviewQueuePanel({
   onAcknowledged,
   autoAdvance,
   onAutoAdvanceChange,
+  density = "legacy",
+  writeGate: sharedWriteGate,
+  denseChrome,
 }: ReviewQueuePanelProps) {
   // Epic 2.4: Create PR modal state — holds the sessionId whose modal is open (null = closed),
   // mirroring SessionActionsOverflow.tsx's isCreatePrOpen/createPrTriggerRef pattern (Epic 2.3)
   // so both entry points open the identical shared CreatePullRequestModal (ux.md Surface 1 & 2).
   const [isCreatePrOpen, setIsCreatePrOpen] = useState<string | null>(null);
   const createPrTriggerRef = useRef<HTMLElement | null>(null);
-  const { draftPullRequest, createPullRequest } = useSessionServiceContext();
+  const { draftPullRequest, createPullRequest, sessions: liveSessions } = useSessionServiceContext();
+  const multiPrUi = useSessionMultiPR();
   // ReviewItem carries only a PR URL, not the originating host, so recognize
   // any configured GHE host when parsing it (same source as GitHubEnterpriseURLDetector).
   const { hosts: enterpriseHosts } = useGitHubEnterpriseHosts();
@@ -363,40 +264,7 @@ export function ReviewQueuePanel({
   const [activeRuleItemId, setActiveRuleItemId] = useState<string | null>(null);
   const [ruleSaved, setRuleSaved] = useState(false);
   const { suggestions, loading: ruleLoading, error: ruleError, generate: generateRule, clear: clearRule } = useGenerateRule();
-  // Filter/sort/group state is persisted to URL query params (shareable/bookmarkable),
-  // seeded once from the URL on mount; local state is the source of truth thereafter.
-  const { filterState: urlFilters, setFilter: setUrlFilter, clearFilters: clearUrlFilters } = useFilterState(FILTER_URL_KEYS);
-
-  // Combinable multi-select filters — each dimension is a Set; empty Set = "no filter applied".
-  // Each also has a paired `*Exclude` Set (neutral -> include -> exclude -> neutral cycle,
-  // see cycleFilterValue) so a value can be explicitly hidden rather than only included.
-  const [priorityFilter, setPriorityFilter] = useState<Set<Priority>>(() => parseNumSet(urlFilters.priority) as Set<Priority>);
-  const [priorityExcludeFilter, setPriorityExcludeFilter] = useState<Set<Priority>>(() => parseNumSet(urlFilters.priorityExclude) as Set<Priority>);
-  const [reasonFilter, setReasonFilter] = useState<Set<AttentionReason>>(() => parseNumSet(urlFilters.reason) as Set<AttentionReason>);
-  const [reasonExcludeFilter, setReasonExcludeFilter] = useState<Set<AttentionReason>>(() => parseNumSet(urlFilters.reasonExclude) as Set<AttentionReason>);
-  const [severityFilter, setSeverityFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.severity));
-  const [severityExcludeFilter, setSeverityExcludeFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.severityExclude));
-  const [programFilter, setProgramFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.program));
-  const [programExcludeFilter, setProgramExcludeFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.programExclude));
-  const [categoryFilter, setCategoryFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.category));
-  const [categoryExcludeFilter, setCategoryExcludeFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.categoryExclude));
-  const [tagFilter, setTagFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.tag));
-  const [tagExcludeFilter, setTagExcludeFilter] = useState<Set<string>>(() => parseStrSet(urlFilters.tagExclude));
-  const [prFilter, setPrFilter] = useState<"all" | "has-pr" | "no-pr">(() =>
-    urlFilters.pr === "has-pr" || urlFilters.pr === "no-pr" ? urlFilters.pr : "all"
-  );
-  const [divergedOnly, setDivergedOnly] = useState(() => urlFilters.diverged === "1");
-  const [searchText, setSearchText] = useState(() => urlFilters.q ?? "");
-  // Default sort is "severity" (highest risk first, AC3) — "default" (natural
-  // server/queue order) remains a selectable option but is no longer the fallback when no
-  // sort param is present in the URL.
-  const [sortField, setSortField] = useState<SortField>(() => resolveInitialSortField(urlFilters.sort));
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">(() => (urlFilters.dir === "desc" ? "desc" : "asc"));
-  const [groupingStrategy, setGroupingStrategy] = useState<GroupingStrategy>(() =>
-    urlFilters.group && REVIEW_GROUPING_STRATEGIES.includes(urlFilters.group as GroupingStrategy)
-      ? (urlFilters.group as GroupingStrategy)
-      : GroupingStrategy.None
-  );
+  const { track } = useAnalytics();
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   // Track whether queue ever had items so we can show "all done" vs generic empty state
   const [hadItems, setHadItems] = useState(false);
@@ -424,6 +292,19 @@ export function ReviewQueuePanel({
     autoResolvedRules,
   } = useReviewQueueContext();
 
+  const {
+    priorityFilter, priorityExcludeFilter, reasonFilter, reasonExcludeFilter,
+    severityFilter, severityExcludeFilter, programFilter, programExcludeFilter,
+    categoryFilter, categoryExcludeFilter, tagFilter, tagExcludeFilter,
+    prFilter, divergedOnly, searchText, sortField, sortDirection, groupingStrategy,
+    handleFilterByPriority, handleFilterByReason, handleFilterBySeverity,
+    handleFilterByProgram, handleFilterByCategory, handleFilterByTag,
+    handlePrFilterChange, handleDivergedOnlyChange, handleSearchTextChange,
+    handleSortFieldChange, handleSortDirectionChange, handleGroupingStrategyChange,
+    bySeverity, availablePrograms, availableCategories, availableTags,
+    activeFilterCount, clearAllFilters,
+  } = useQueueFilters(allItems);
+
   // ─── Snapshot-on-enter pattern ────────────────────────────────────────────
   // Captures the session IDs present when the user enters the queue.
   // New items arriving while reviewing appear in a banner rather than being
@@ -437,20 +318,17 @@ export function ReviewQueuePanel({
     }
   }, [allItems, reviewingIdsSnapshot]);
 
-  // Remove acknowledged/resolved items from snapshot (forward-only — no re-injection)
-  useEffect(() => {
-    if (reviewingIdsSnapshot === null) return;
-    const liveIds = new Set(allItems.map((item) => item.sessionId));
-    const pruned = new Set([...reviewingIdsSnapshot].filter((id) => liveIds.has(id)));
-    if (pruned.size !== reviewingIdsSnapshot.size) {
-      setReviewingIdsSnapshot(pruned);
-    }
-  }, [allItems, reviewingIdsSnapshot]);
+  // The snapshot is never pruned on removal: a session that left and came back (STALE, then a
+  // new approval) is the same row updating, not a "new" item to hide behind the banner.
 
   const refreshSnapshot = useCallback(() => {
     setReviewingIdsSnapshot(new Set(allItems.map((item) => item.sessionId)));
     refresh();
   }, [allItems, refresh]);
+  const refreshFrom = (source: "button" | "new_items_banner") => {
+    track(reviewQueueEvent("review_queue_refreshed", { source }));
+    refreshSnapshot();
+  };
   // ─────────────────────────────────────────────────────────────────────────
 
   // ─── Focus management on item removal (design/ux.md AC34) ─────────────────
@@ -461,6 +339,7 @@ export function ReviewQueuePanel({
   // position, or the panel heading if none remain, instead of being dropped.
   // Shared with NotificationItem.tsx's NeedsDecisionSection via useFocusRestoreOnRemoval.
   const panelHeadingRef = useRef<HTMLHeadingElement>(null);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
   const allItemIds = useMemo(() => allItems.map((i) => i.sessionId), [allItems]);
   const resolveReviewItemElement = useCallback(
     (id: string) => document.querySelector<HTMLElement>(`[data-testid="review-item-${id}"]`),
@@ -495,6 +374,16 @@ export function ReviewQueuePanel({
   // so the queue only shows sessions that need user attention.
   // Exception: INPUT_REQUIRED and APPROVAL_PENDING items always show — they need immediate action
   // even though deriveWorkingState maps their subStatus to WorkingState.PROCESSING.
+  // The queue's ReviewItem carries no PR list; look the live session up (by id or title) for it.
+  const liveSessionByItemId = useMemo(() => {
+    const map = new Map<string, Session>();
+    for (const s of liveSessions ?? []) {
+      map.set(s.id, s);
+      if (s.title && !map.has(s.title)) map.set(s.title, s);
+    }
+    return map;
+  }, [liveSessions]);
+
   const allFilteredItems = useMemo(() => {
     let filtered = allItems.filter((item) => {
       const ws = deriveWorkingState(item);
@@ -542,10 +431,9 @@ export function ReviewQueuePanel({
     if (tagExcludeFilter.size > 0) {
       filtered = filtered.filter((item) => !item.tags.some((t) => tagExcludeFilter.has(t)));
     }
-    if (prFilter === "has-pr") {
-      filtered = filtered.filter((item) => !!item.githubPrUrl);
-    } else if (prFilter === "no-pr") {
-      filtered = filtered.filter((item) => !item.githubPrUrl);
+    if (prFilter !== "all") {
+      const wantPr = prFilter === "has-pr";
+      filtered = filtered.filter((item) => reviewItemHasOpenPr(item, liveSessionByItemId.get(item.sessionId), multiPrUi) === wantPr);
     }
     if (divergedOnly) {
       filtered = filtered.filter((item) => item.branchDivergedFromBase);
@@ -603,34 +491,41 @@ export function ReviewQueuePanel({
     tagFilter,
     tagExcludeFilter,
     prFilter,
+    liveSessionByItemId,
+    multiPrUi,
     divergedOnly,
     searchText,
     sortField,
     sortDirection,
   ]);
 
-  // Distinct values available for the Program/Category/Tag multi-select filters,
-  // with counts computed from the full (unfiltered) queue.
-  // Per-severity-value counts (including the UNRECORDED_SEVERITY bucket) for the filter
-  // chip counts — computed client-side from the unfiltered queue, mirroring availablePrograms.
-  const bySeverity = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of allItems) {
-      const key = severityFilterKey(item.metadata?.["risk_level"]);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    return counts;
-  }, [allItems]);
+  // Single-item skip: routes through the onSkipSession prop override when given (e.g. the
+  // review page's own dismissal logic), otherwise the hook's acknowledgeSession. Shared by
+  // the per-row Skip button below so the onSkipSession-or-acknowledgeSession branch isn't
+  // copy-pasted at each call site.
+  const skipSession = useCallback(
+    (sessionId: string) =>
+      Promise.resolve(onSkipSession ? onSkipSession(sessionId) : acknowledgeSession(sessionId)).then(
+        () => onAcknowledged?.(sessionId)
+      ),
+    [onSkipSession, acknowledgeSession, onAcknowledged]
+  );
 
-  const availablePrograms = useMemo(() => countByField(allItems, (i) => i.program), [allItems]);
-  const availableCategories = useMemo(() => countByField(allItems, (i) => i.category), [allItems]);
-  const availableTags = useMemo(() => countByField(allItems, (i) => i.tags), [allItems]);
+  const ownWriteGate = useQueueWriteGate(!!error, lastUpdatedAt, density === "dense" && !sharedWriteGate);
+  const writeGate = sharedWriteGate ?? ownWriteGate;
+  // Approval actions for APPROVAL_PENDING items
+  const { approve: approveRequest, deny: denyRequest } = useApprovalsContext();
+  const queue = useQueueDecisions({ density, allItems, skipSession, acknowledgeSession, onAcknowledged, approveRequest, denyRequest });
+  const { decisions, skipUndo, locallyResolved, runDecision, skipRows, skipDenseRow, withoutSkipped } = queue;
+  const dense = density === "dense";
+  const inlineActions = useInlineRowActions();
 
   // Items that are in the snapshot (stable ordered list for the main queue)
   const items = useMemo(() => {
-    if (reviewingIdsSnapshot === null) return allFilteredItems;
-    return allFilteredItems.filter((item) => reviewingIdsSnapshot.has(item.sessionId));
-  }, [allFilteredItems, reviewingIdsSnapshot]);
+    const visible = withoutSkipped(allFilteredItems);
+    if (reviewingIdsSnapshot === null) return visible;
+    return visible.filter((item) => reviewingIdsSnapshot.has(item.sessionId));
+  }, [allFilteredItems, reviewingIdsSnapshot, withoutSkipped]);
 
   // New items not yet in snapshot — shown in the refresh banner
   const newItemsCount = useMemo(() => {
@@ -664,13 +559,17 @@ export function ReviewQueuePanel({
   // tier, ahead of the existing groupingStrategy — which still applies *within* each tier
   // when selected (design/ux.md Surface 6/7), not instead of the tiering.
   const needsDecisionItems = useMemo(
-    () => items.filter((it) => it.priority !== Priority.LOW),
+    () => items.filter(needsDecision),
     [items]
   );
   const informationalItems = useMemo(
-    () => items.filter((it) => it.priority === Priority.LOW),
+    () => items.filter((it) => !needsDecision(it)),
     [items]
   );
+
+  // Dense layout: with nothing to decide, the informational items are the whole list, so they open by
+  // default instead of leaving a blank void above a collapsed header.
+  const informationalOpenByDefault = dense && needsDecisionItems.length === 0;
 
   // The unfiltered "needs a decision" count — over `allItems` (the pool before any of the
   // priority/reason/severity/program/category/tag/PR/diverged/search filters in
@@ -678,7 +577,7 @@ export function ReviewQueuePanel({
   // distinguish "genuinely zero urgent/high/medium items" from "some exist but the active
   // filter is hiding all of them" (Product Triad Review round-4 blocker fix, ux.md AC18).
   const allNeedsDecisionCount = useMemo(
-    () => allItems.filter((it) => it.priority !== Priority.LOW).length,
+    () => needsDecisionCount(allItems),
     [allItems]
   );
 
@@ -705,22 +604,15 @@ export function ReviewQueuePanel({
   );
   const [isBulkSkipping, setIsBulkSkipping] = useState(false);
 
-  // Single-item skip: routes through the onSkipSession prop override when given (e.g. the
-  // review page's own dismissal logic), otherwise the hook's acknowledgeSession. Shared by
-  // the per-row Skip button below so the onSkipSession-or-acknowledgeSession branch isn't
-  // copy-pasted at each call site.
-  const skipSession = useCallback(
-    (sessionId: string) =>
-      Promise.resolve(onSkipSession ? onSkipSession(sessionId) : acknowledgeSession(sessionId)).then(
-        () => onAcknowledged?.(sessionId)
-      ),
-    [onSkipSession, acknowledgeSession, onAcknowledged]
-  );
-
   const handleSkipAllVisible = useCallback(async () => {
     if (skippableItems.length === 0 || isBulkSkipping) return;
     const count = skippableItems.length;
     if (!window.confirm(`Skip all ${count} visible item${count === 1 ? "" : "s"}? This removes ${count === 1 ? "it" : "them"} from the review queue.`)) {
+      return;
+    }
+    if (dense) {
+      // One batch with one Undo; partial failures come back as a single "N could not be skipped".
+      skipRows(skippableItems);
       return;
     }
     setIsBulkSkipping(true);
@@ -750,11 +642,24 @@ export function ReviewQueuePanel({
     } finally {
       setIsBulkSkipping(false);
     }
-  }, [skippableItems, isBulkSkipping, onSkipSession, acknowledgeSessions, onAcknowledged]);
+  }, [skippableItems, isBulkSkipping, onSkipSession, acknowledgeSessions, onAcknowledged, dense, skipRows]);
 
-  // Approval actions for APPROVAL_PENDING items
-  const { approve: approveRequest, deny: denyRequest } = useApprovalsContext();
+  // Acknowledge only once the decision lands: after a failure the approval is still pending,
+  // so its item must stay.
+  const acknowledgeOnSuccess = useCallback(
+    (decision: Promise<void>, sessionId: string) => {
+      void decision.then(
+        () => {
+          acknowledgeSession(sessionId);
+          onAcknowledged?.(sessionId);
+        },
+        (err: unknown) => console.error("[ReviewQueuePanel] failed to resolve approval:", err)
+      );
+    },
+    [acknowledgeSession, onAcknowledged]
+  );
 
+  const roving = useRovingRows(useMemo(() => items.map((i) => i.sessionId), [items]), { enabled: density === "dense", total: denseChrome?.sequenceTotal, actedOnHere: (id) => skipUndo.hiddenIds.has(id) || locallyResolved.current.has(id) });
   // Keyboard navigation
   const { currentIndex, goToNext, goToPrevious } = useReviewQueueNavigation({
     items,
@@ -762,13 +667,14 @@ export function ReviewQueuePanel({
       // Navigate to the selected session
       onSessionClick?.(item.sessionId);
     },
-    enableKeyboardShortcuts: true,
+    enableKeyboardShortcuts: density !== "dense", // dense: the page owns [ and ] over the one sequence
   });
 
   // Notify parent component when queue items change (for navigation)
   useEffect(() => {
     if (onItemsChange) {
-      onItemsChange(items);
+      // Stepping and auto-advance walk what needs a decision before the informational tail.
+      onItemsChange(orderNeedsFirst(items));
     }
   }, [items, onItemsChange]);
 
@@ -779,6 +685,7 @@ export function ReviewQueuePanel({
     }
   }, [items.length]);
 
+  const attentionText = useMemo(() => attentionSummary(items), [items]);
   // Update live announcement for screen readers when queue changes
   useEffect(() => {
     if (loading) return;
@@ -789,9 +696,9 @@ export function ReviewQueuePanel({
     if (items.length === 0 && hadItems) {
       setLiveAnnouncement('Queue cleared. All items reviewed.');
     } else if (items.length > 0) {
-      setLiveAnnouncement(`${items.length} ${items.length === 1 ? 'item' : 'items'} need attention.`);
+      setLiveAnnouncement(`${attentionText}.`);
     }
-  }, [items.length, hadItems, loading]);
+  }, [items.length, attentionText, hadItems, loading]);
 
   // Format duration in seconds (e.g., averageAgeSeconds, oldestAgeSeconds)
   const formatDuration = (durationSeconds: bigint): string => {
@@ -857,129 +764,6 @@ export function ReviewQueuePanel({
     }
   };
 
-  // Six filter dimensions (priority/reason/severity/program/category/tag) each need an
-  // identical include/exclude/neutral cycle handler: cycle the value via cycleFilterValue,
-  // write both resulting Sets to state, and persist both to the URL. Factored into one
-  // generic builder — called once per dimension below — instead of six near-identical
-  // hand-written handlers (interface-pollution-checklist.md smell #5 doesn't apply here:
-  // this generic has 6 real call sites, not 1).
-  function makeFilterCycleHandler<T extends string | number>(
-    include: Set<T>,
-    exclude: Set<T>,
-    setInclude: (s: Set<T>) => void,
-    setExclude: (s: Set<T>) => void,
-    includeKey: (typeof FILTER_URL_KEYS)[number],
-    excludeKey: (typeof FILTER_URL_KEYS)[number]
-  ): (value: T) => void {
-    return (value: T) => {
-      const next = cycleFilterValue(include, exclude, value);
-      setInclude(next.include);
-      setExclude(next.exclude);
-      setUrlFilter(includeKey, joinSet(next.include as Set<string> | Set<number>));
-      setUrlFilter(excludeKey, joinSet(next.exclude as Set<string> | Set<number>));
-    };
-  }
-
-  const handleFilterByPriority = makeFilterCycleHandler(
-    priorityFilter, priorityExcludeFilter, setPriorityFilter, setPriorityExcludeFilter, "priority", "priorityExclude"
-  );
-
-  const handleFilterByReason = makeFilterCycleHandler(
-    reasonFilter, reasonExcludeFilter, setReasonFilter, setReasonExcludeFilter, "reason", "reasonExclude"
-  );
-
-  const handleFilterBySeverity = makeFilterCycleHandler(
-    severityFilter, severityExcludeFilter, setSeverityFilter, setSeverityExcludeFilter, "severity", "severityExclude"
-  );
-
-  const handleFilterByProgram = makeFilterCycleHandler(
-    programFilter, programExcludeFilter, setProgramFilter, setProgramExcludeFilter, "program", "programExclude"
-  );
-
-  const handleFilterByCategory = makeFilterCycleHandler(
-    categoryFilter, categoryExcludeFilter, setCategoryFilter, setCategoryExcludeFilter, "category", "categoryExclude"
-  );
-
-  const handleFilterByTag = makeFilterCycleHandler(
-    tagFilter, tagExcludeFilter, setTagFilter, setTagExcludeFilter, "tag", "tagExclude"
-  );
-
-  const handlePrFilterChange = (value: "all" | "has-pr" | "no-pr") => {
-    setPrFilter(value);
-    setUrlFilter("pr", value === "all" ? undefined : value);
-  };
-
-  const handleDivergedOnlyChange = (value: boolean) => {
-    setDivergedOnly(value);
-    setUrlFilter("diverged", value ? "1" : undefined);
-  };
-
-  // Local `searchText` state updates immediately so filtering stays responsive on every
-  // keystroke, but the URL write (which triggers router.replace()) is debounced to avoid
-  // a history/navigation update per character typed.
-  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const handleSearchTextChange = (value: string) => {
-    setSearchText(value);
-    if (searchDebounceRef.current) {
-      clearTimeout(searchDebounceRef.current);
-    }
-    searchDebounceRef.current = setTimeout(() => {
-      setUrlFilter("q", value || undefined);
-    }, 300);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (searchDebounceRef.current) {
-        clearTimeout(searchDebounceRef.current);
-      }
-    };
-  }, []);
-
-  const handleSortFieldChange = (value: SortField) => {
-    setSortField(value);
-    // DEFAULT_SORT_FIELD is omitted from the URL like "default" used to be, so a plain/
-    // no-param URL still resolves to severity sort via resolveInitialSortField's fallback.
-    setUrlFilter("sort", value === DEFAULT_SORT_FIELD ? undefined : value);
-  };
-
-  const handleSortDirectionChange = (value: "asc" | "desc") => {
-    setSortDirection(value);
-    setUrlFilter("dir", value === "asc" ? undefined : value);
-  };
-
-  const handleGroupingStrategyChange = (value: GroupingStrategy) => {
-    setGroupingStrategy(value);
-    setUrlFilter("group", value === GroupingStrategy.None ? undefined : value);
-  };
-
-  const clearAllFilters = useCallback(() => {
-    if (searchDebounceRef.current) {
-      clearTimeout(searchDebounceRef.current);
-      searchDebounceRef.current = null;
-    }
-    setPriorityFilter(new Set());
-    setPriorityExcludeFilter(new Set());
-    setReasonFilter(new Set());
-    setReasonExcludeFilter(new Set());
-    setSeverityFilter(new Set());
-    setSeverityExcludeFilter(new Set());
-    setProgramFilter(new Set());
-    setProgramExcludeFilter(new Set());
-    setCategoryFilter(new Set());
-    setCategoryExcludeFilter(new Set());
-    setTagFilter(new Set());
-    setTagExcludeFilter(new Set());
-    setPrFilter("all");
-    setDivergedOnly(false);
-    setSearchText("");
-    setSortField(DEFAULT_SORT_FIELD);
-    setSortDirection("asc");
-    setGroupingStrategy(GroupingStrategy.None);
-    clearUrlFilters();
-  }, [clearUrlFilters]);
-
   const summaryCount = useMemo(() => {
     const parts: string[] = [];
     const reasonFormatters: [AttentionReason, (n: number) => string][] = [
@@ -1000,30 +784,155 @@ export function ReviewQueuePanel({
     return parts.join(", ");
   }, [byReason]);
 
-  const activeFilterCount =
-    priorityFilter.size +
-    priorityExcludeFilter.size +
-    reasonFilter.size +
-    reasonExcludeFilter.size +
-    severityFilter.size +
-    severityExcludeFilter.size +
-    programFilter.size +
-    programExcludeFilter.size +
-    categoryFilter.size +
-    categoryExcludeFilter.size +
-    tagFilter.size +
-    tagExcludeFilter.size +
-    (prFilter !== "all" ? 1 : 0) +
-    (divergedOnly ? 1 : 0) +
-    (searchText.trim() ? 1 : 0) +
-    // Only count as an active filter when the user has deviated from DEFAULT_SORT_FIELD
-    // (mirrors "default"'s old exemption before this feature).
-    (sortField !== DEFAULT_SORT_FIELD ? 1 : 0) +
-    (groupingStrategy !== GroupingStrategy.None ? 1 : 0);
-
   const activeFilterLabel = activeFilterCount > 0 ? `Filter (${activeFilterCount})` : "Filter";
 
   const hasActiveFilter = activeFilterCount > 0;
+
+  const renderItemActions = (queueItem: ReviewItem, isAutoResolved: boolean, autoResolvedRuleName?: string, approvalId?: string) => {
+    const phase = decisions.phaseFor(decisionKey(queueItem.sessionId, approvalId));
+    const decisionBlocked = dense && (writeGate.blocked || phase.phase === "pending" || phase.phase === "sent" || phase.phase === "handled");
+    // aria-disabled keeps the button focusable so the reason in the note below is reachable by keyboard.
+    const blockedAttrs = { ...(dense ? { "data-decision": "" } : {}), ...(decisionBlocked ? { "aria-disabled": true as const, "aria-describedby": `row-decision-note-${queueItem.sessionId}` } : {}) };
+    return (
+      <>
+      <div className={dense ? denseItemActions : itemActions} style={dense ? undefined : { display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        {approvalId && (
+          <>
+            <Button
+              intent="primary"
+              size="lg"
+              disabled={isAutoResolved}
+              {...blockedAttrs}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (decisionBlocked) return;
+                if (dense) runDecision(queueItem.sessionId, approvalId, "approve");
+                else acknowledgeOnSuccess(approveRequest(approvalId), queueItem.sessionId);
+              }}
+              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Approve this tool-use request"}
+              aria-label="Approve"
+              data-testid={`approve-${queueItem.sessionId}`}
+            >
+              ✓ Approve
+            </Button>
+            <Button
+              intent="danger"
+              size="lg"
+              disabled={isAutoResolved}
+              {...blockedAttrs}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (decisionBlocked) return;
+                if (dense) runDecision(queueItem.sessionId, approvalId, "deny");
+                else acknowledgeOnSuccess(denyRequest(approvalId), queueItem.sessionId);
+              }}
+              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Deny this tool-use request"}
+              aria-label="Deny"
+              data-testid={`deny-${queueItem.sessionId}`}
+            >
+              ✗ Deny
+            </Button>
+            {queueItem.metadata?.["tool_input_command"] &&
+              isCreateRuleEligibleCategory(queueItem.metadata?.["escalation_reason_category"]) && (
+              <Button
+                intent="secondary"
+                size="md"
+                disabled={isAutoResolved}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRuleSaved(false);
+                  setActiveRuleItemId(queueItem.sessionId);
+                  void generateRule({
+                    source: SuggestionSource.COMMAND_SAMPLE,
+                    commandSample: queueItem.metadata["tool_input_command"] ?? "",
+                    toolNameFilter: queueItem.metadata?.["tool_name"] ?? "",
+                  });
+                }}
+                title="Generate an auto-approval rule from this command"
+                aria-label="Create Rule"
+                data-testid={`create-rule-${queueItem.sessionId}`}
+              >
+                {dense ? "✦ Rule" : "✦ Create Rule"}
+              </Button>
+            )}
+          </>
+        )}
+        {/* Skip button: only shown for non-approval items.
+            Approval items already have explicit ✓ Approve / ✗ Deny buttons above. */}
+        {!queueItem.metadata?.["pending_approval_id"] && (
+          <Button
+            intent="ghost"
+            size="md"
+            data-decision={dense ? "" : undefined}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (dense) skipDenseRow(queueItem, items);
+              else void skipSession(queueItem.sessionId);
+            }}
+            title="Acknowledge session (remove from queue)"
+            aria-label="Acknowledge session"
+            data-testid={`acknowledge-${queueItem.sessionId}`}
+          >
+            ⏭ Skip
+          </Button>
+        )}
+        {/* Epic 2.4: Create PR trigger — same 3-state machine as SessionActionsOverflow.tsx's
+            (ux.md Surface 1 & 2): State A (enabled, opens CreatePullRequestModal), State B
+            (disabled, no commits ahead), State C (existing PR — link, never reopens the modal). */}
+        {queueItem.reason === AttentionReason.TASK_COMPLETE && (() => {
+          const hasCommitsAhead = queueItem.hasCommitsAhead;
+          const itemPr = reviewItemPr(queueItem, liveSessionByItemId.get(queueItem.sessionId), multiPrUi);
+          const prNumber = itemPr ? (itemPr.number ?? parseGitHubRef(itemPr.url, enterpriseHosts)?.prNumber) : undefined;
+          return (
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", justifyContent: "flex-end", minWidth: 0 }}>
+              {queueItem.branchDivergedFromBase && (
+                <span className={divergedBadge}>
+                  ⚠ Diverged from main
+                </span>
+              )}
+              {itemPr ? (
+                <a
+                  href={itemPr.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => { e.stopPropagation(); track(reviewQueueEvent("review_queue_pr_link_opened")); }}
+                  aria-label={prNumber ? `PR #${prNumber}: ${queueItem.sessionName}` : `View PR: ${queueItem.sessionName}`}
+                  data-testid="github-pr-link"
+                >
+                  {prNumber ? `✅ View PR #${prNumber}` : "✅ View PR"}
+                </a>
+              ) : (
+                <Button
+                  intent="primary"
+                  size="md"
+                  disabled={!hasCommitsAhead}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    createPrTriggerRef.current = e.currentTarget;
+                    setIsCreatePrOpen(queueItem.sessionId);
+                  }}
+                  title={hasCommitsAhead ? "Create a pull request for this session" : "No commits ahead of main yet"}
+                  aria-label="Create PR"
+                  data-testid={`create-pr-trigger-${queueItem.sessionId}`}
+                >
+                  🔀 Create PR
+                </Button>
+              )}
+            </div>
+          );
+        })()}
+      </div>
+      {dense && approvalId && selectRowFields(queueItem, Date.now()).ask.text.endsWith("…") && (
+        <p role="note" data-decision="" data-testid={`row-ask-truncated-${queueItem.sessionId}`}>Command cut off. Open the session to read all of it before approving.</p>
+      )}
+      {dense && approvalId && (
+        <QueueDecisionNote gate={writeGate} phase={phase} id={`row-decision-note-${queueItem.sessionId}`} onRetry={() => decisions.retry(decisionKey(queueItem.sessionId, approvalId))} rowOnly />
+      )}
+      </>
+    );
+  };
+
+  const openItem = (sessionId: string) => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(sessionId); };
 
   const renderQueueItem = (queueItem: ReviewItem, index: number) => {
     // Epic 2.3.2 / ux.md Surface 9: an item reconciled while visible is disabled
@@ -1032,6 +941,15 @@ export function ReviewQueuePanel({
     // autoResolvedRules for the timing/removal side of this.
     const autoResolvedRuleName = autoResolvedRules[queueItem.sessionId];
     const isAutoResolved = !!autoResolvedRuleName;
+    const approvalId = queueItem.metadata?.["pending_approval_id"];
+
+    if (density === "dense") {
+      return (
+        <DenseQueueRow key={queueItem.sessionId} item={queueItem} roving={roving} isNavCurrent={index === currentIndex}
+          autoResolvedRule={autoResolvedRuleName} focusedIdRef={focusedSessionIdRef} onOpen={openItem}
+          actions={inlineActions || rowHasExtras(queueItem) ? renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId) : undefined} />
+      );
+    }
 
     return (
     <div
@@ -1047,7 +965,7 @@ export function ReviewQueuePanel({
     >
       <div
         className={`${itemClickable} ${index === currentIndex ? currentItem : ""}`}
-        onClick={() => onSessionClick?.(queueItem.sessionId)}
+        onClick={() => openItem(queueItem.sessionId)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -1064,6 +982,7 @@ export function ReviewQueuePanel({
             : undefined
         }
       >
+        {/* analytics-exempt */}
         <div className={itemHeader}>
           <h3 className={itemTitle}>{queueItem.sessionName}</h3>
           <ReviewQueueBadge
@@ -1168,132 +1087,7 @@ export function ReviewQueuePanel({
           )}
         </div>
       </div>
-      <div className={itemActions} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-        {queueItem.metadata?.["pending_approval_id"] && (
-          <>
-            <Button
-              intent="primary"
-              size="lg"
-              disabled={isAutoResolved}
-              onClick={(e) => {
-                e.stopPropagation();
-                approveRequest(queueItem.metadata!["pending_approval_id"]).finally(() => {
-                  acknowledgeSession(queueItem.sessionId);
-                  onAcknowledged?.(queueItem.sessionId);
-                });
-              }}
-              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Approve this tool-use request"}
-              aria-label="Approve"
-              data-testid={`approve-${queueItem.sessionId}`}
-            >
-              ✓ Approve
-            </Button>
-            <Button
-              intent="danger"
-              size="lg"
-              disabled={isAutoResolved}
-              onClick={(e) => {
-                e.stopPropagation();
-                denyRequest(queueItem.metadata!["pending_approval_id"]).finally(() => {
-                  acknowledgeSession(queueItem.sessionId);
-                  onAcknowledged?.(queueItem.sessionId);
-                });
-              }}
-              title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Deny this tool-use request"}
-              aria-label="Deny"
-              data-testid={`deny-${queueItem.sessionId}`}
-            >
-              ✗ Deny
-            </Button>
-            {queueItem.metadata?.["tool_input_command"] &&
-              isCreateRuleEligibleCategory(queueItem.metadata?.["escalation_reason_category"]) && (
-              <Button
-                intent="secondary"
-                size="md"
-                disabled={isAutoResolved}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRuleSaved(false);
-                  setActiveRuleItemId(queueItem.sessionId);
-                  void generateRule({
-                    source: SuggestionSource.COMMAND_SAMPLE,
-                    commandSample: queueItem.metadata!["tool_input_command"],
-                    toolNameFilter: queueItem.metadata?.["tool_name"] ?? "",
-                  });
-                }}
-                title="Generate an auto-approval rule from this command"
-                aria-label="Create Rule"
-                data-testid={`create-rule-${queueItem.sessionId}`}
-              >
-                ✦ Create Rule
-              </Button>
-            )}
-          </>
-        )}
-        {/* Skip button: only shown for non-approval items.
-            Approval items already have explicit ✓ Approve / ✗ Deny buttons above. */}
-        {!queueItem.metadata?.["pending_approval_id"] && (
-          <Button
-            intent="ghost"
-            size="md"
-            onClick={(e) => {
-              e.stopPropagation();
-              void skipSession(queueItem.sessionId);
-            }}
-            title="Acknowledge session (remove from queue)"
-            aria-label="Acknowledge session"
-            data-testid={`acknowledge-${queueItem.sessionId}`}
-          >
-            ⏭ Skip
-          </Button>
-        )}
-        {/* Epic 2.4: Create PR trigger — same 3-state machine as SessionActionsOverflow.tsx's
-            (ux.md Surface 1 & 2): State A (enabled, opens CreatePullRequestModal), State B
-            (disabled, no commits ahead), State C (existing PR — link, never reopens the modal). */}
-        {queueItem.reason === AttentionReason.TASK_COMPLETE && (() => {
-          const hasCommitsAhead = queueItem.hasCommitsAhead;
-          const prNumber = queueItem.githubPrUrl
-            ? parseGitHubRef(queueItem.githubPrUrl, enterpriseHosts)?.prNumber
-            : undefined;
-          return (
-            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-              {queueItem.branchDivergedFromBase && (
-                <span className={divergedBadge}>
-                  ⚠ Diverged from main
-                </span>
-              )}
-              {queueItem.githubPrUrl ? (
-                <a
-                  href={queueItem.githubPrUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  aria-label={prNumber ? `PR #${prNumber}: ${queueItem.sessionName}` : `View PR: ${queueItem.sessionName}`}
-                  data-testid="github-pr-link"
-                >
-                  {prNumber ? `✅ View PR #${prNumber}` : "✅ View PR"}
-                </a>
-              ) : (
-                <Button
-                  intent="primary"
-                  size="md"
-                  disabled={!hasCommitsAhead}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    createPrTriggerRef.current = e.currentTarget;
-                    setIsCreatePrOpen(queueItem.sessionId);
-                  }}
-                  title={hasCommitsAhead ? "Create a pull request for this session" : "No commits ahead of main yet"}
-                  aria-label="Create PR"
-                  data-testid={`create-pr-trigger-${queueItem.sessionId}`}
-                >
-                  🔀 Create PR
-                </Button>
-              )}
-            </div>
-          );
-        })()}
-      </div>
+      {renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId)}
     </div>
     );
   };
@@ -1303,9 +1097,14 @@ export function ReviewQueuePanel({
   // Always resolves the render index via `indexById` (position within the flat, whole-queue
   // `items` array) rather than a tier-local loop index, so keyboard-nav "current item"
   // highlighting stays correct regardless of which tier an item landed in.
+  // Each list gets a distinct name (tier, then group) so a screen reader's list menu is not N identical entries.
+  const denseList = (rows: React.ReactNode, label: string, count: number) =>
+    density === "dense" ? <div role="list" aria-label={`${label}, ${count} ${count === 1 ? "item" : "items"}`}>{rows}</div> : <>{rows}</>;
+
   const renderTierItems = (
     tierItems: ReviewItem[],
-    grouped: ReturnType<typeof groupTierItems>
+    grouped: ReturnType<typeof groupTierItems>,
+    tierName: string,
   ) =>
     grouped ? (
       <>
@@ -1314,16 +1113,121 @@ export function ReviewQueuePanel({
             <h4 className={groupHeading}>
               {group.displayName} ({group.items.length})
             </h4>
-            {group.items.map((queueItem) =>
+            {denseList(group.items.map((queueItem) =>
               renderQueueItem(queueItem, indexById.get(queueItem.sessionId) ?? -1)
-            )}
+            ), `${tierName}: ${group.displayName}`, group.items.length)}
           </div>
         ))}
       </>
     ) : (
       <>
-        {tierItems.map((queueItem) =>
+        {denseList(tierItems.map((queueItem) =>
           renderQueueItem(queueItem, indexById.get(queueItem.sessionId) ?? -1)
+        ), tierName, tierItems.length)}
+      </>
+    );
+
+  const renderListArea = () =>
+    loading && items.length === 0 ? (
+      <div className={loadingClass}>Loading review queue...</div>
+    ) : allNeedsDecisionCount > 0 && needsDecisionItems.length === 0 ? (
+      // Task 3.2.1c step 2 (Product Triad Review round-5 blocker fix, ux.md AC18): fires
+      // whenever unfiltered urgent/high/medium items exist but the active filter has
+      // hidden all of them from this tier — regardless of whether `informationalItems`
+      // is also empty (e.g. a `reasonFilter` that empties the whole queue at once).
+      // Takes precedence over the legacy whole-list `items.length === 0` branch below.
+      <>
+        <div className={groupSection} data-testid="needs-decision-hidden-by-filter">
+          <h3 className={groupHeading}>Needs a decision</h3>
+          <div className={emptyClass}>
+            <p>
+              {allNeedsDecisionCount} item{allNeedsDecisionCount === 1 ? "" : "s"} need
+              {allNeedsDecisionCount === 1 ? "s" : ""} a decision, but{" "}
+              {allNeedsDecisionCount === 1 ? "is" : "are"} hidden by your filter
+            </p>
+            <Button intent="secondary" size="md" onClick={clearAllFilters}>
+              Clear filter
+            </Button>
+          </div>
+        </div>
+        {informationalItems.length > 0 && (
+          <CollapsibleSection
+            key={informationalOpenByDefault ? "open" : "closed"}
+            sectionKey="review-queue-informational"
+            title={`Informational (${informationalItems.length})`}
+            defaultExpanded={informationalOpenByDefault}
+          >
+            {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
+          </CollapsibleSection>
+        )}
+      </>
+    ) : items.length === 0 ? (
+      // Legacy whole-list empty states — now reachable only once allNeedsDecisionCount
+      // is itself 0 (the branch above already caught every case where it's nonzero).
+      // Copy unchanged from before Epic 3.2's tiering (Task 3.2.1c step 3).
+      hasActiveFilter ? (
+        <div className={emptyClass}>
+          <p>No items match the current filter.</p>
+          <p className={emptySubtext}>
+            {totalItems} {totalItems === 1 ? "item" : "items"} in queue
+          </p>
+          <Button
+            intent="secondary"
+            size="md"
+            onClick={clearAllFilters}
+          >
+            Clear filter
+          </Button>
+        </div>
+      ) : hadItems ? (
+        <div className={`${emptyClass} ${completionState}`}>
+          <p className={completionIcon}>[✓]</p>
+          <p>All done! 0 items remaining.</p>
+          <p className={emptySubtext}>
+            Queue cleared.
+          </p>
+        </div>
+      ) : (
+        <div className={emptyClass}>
+          <p>No sessions need attention!</p>
+          <p className={emptySubtext}>
+            All sessions are running smoothly.
+          </p>
+        </div>
+      )
+    ) : (
+      // Task 3.2.1b: normal two-tier render — "Needs a decision" always expanded,
+      // "Informational" collapsed by default (reusing Collapsible.tsx, not a new
+      // accordion). Reachable here means allNeedsDecisionCount === 0 whenever
+      // needsDecisionItems is empty (the filter-hidden branch above already caught the
+      // allNeedsDecisionCount > 0 case), so an empty tier here is the genuine "All caught
+      // up" case (Surface 8), not a filter artifact.
+      <>
+        <div className={groupSection}>
+          <h3 className={groupHeading}>Needs a decision</h3>
+          {needsDecisionItems.length === 0 ? (
+            dense && informationalItems.length > 0 ? (
+              <p className={denseEmptyNote} data-testid="needs-decision-empty">✓ Nothing needs a decision. Informational items are below.</p>
+            ) : (
+              <div className={`${emptyClass} ${completionState}`} data-testid="needs-decision-empty">
+                <p className={completionIcon}>✓</p>
+                <p>All caught up</p>
+                <p className={emptySubtext}>Nothing needs your attention right now</p>
+              </div>
+            )
+          ) : (
+            renderTierItems(needsDecisionItems, groupedNeedsDecisionItems, "Needs a decision")
+          )}
+        </div>
+        {informationalItems.length > 0 && (
+          <CollapsibleSection
+            key={informationalOpenByDefault ? "open" : "closed"}
+            sectionKey="review-queue-informational"
+            title={`Informational (${informationalItems.length})`}
+            defaultExpanded={informationalOpenByDefault}
+          >
+            {renderTierItems(informationalItems, groupedInformationalItems, "Informational")}
+          </CollapsibleSection>
         )}
       </>
     );
@@ -1352,7 +1256,7 @@ export function ReviewQueuePanel({
     : null;
 
   return (
-    <div className={panel} data-testid="review-queue">
+    <div className={dense ? `${panel} ${densePanel}` : panel} data-testid="review-queue">
       {/* Signals the initial fetch has resolved, independent of whether the
           queue ended up empty — tests and other consumers use this to know
           when it's safe to make assertions about queue contents. */}
@@ -1361,6 +1265,16 @@ export function ReviewQueuePanel({
       <div aria-live="polite" aria-atomic="true" className={visuallyHidden}>
         {liveAnnouncement}
       </div>
+      {dense && <DenseQueueAnnouncements roving={roving} queue={queue} />}
+      {dense ? (
+        <QueueDenseHeader count={needsDecisionItems.length} infoCount={informationalItems.length} oldestSeconds={oldestAgeSeconds} headingRef={panelHeadingRef}
+          filter={{ count: activeFilterCount, open: isFiltersOpen, buttonRef: filterButtonRef, onOpen: () => { track(reviewQueueEvent("review_queue_filters_toggled", { open: String(!isFiltersOpen) })); setIsFiltersOpen((o) => !o); } }}
+          refresh={{ failing: showStalenessIndicator, lastUpdatedAt, newCount: newItemsCount, busy: loading, onRefresh: () => refreshFrom("button"), onShowNew: () => refreshFrom("new_items_banner"),
+            onRetry: () => { track(reviewQueueEvent("review_queue_refresh_retried")); refresh(); } }}
+          autoAdvance={onAutoAdvanceChange ? { value: autoAdvance ?? true, onChange: onAutoAdvanceChange } : undefined}
+          skipAll={skippableItems.length > 0 || isBulkSkipping ? { count: skippableItems.length, busy: isBulkSkipping, onSkipAll: handleSkipAllVisible } : null}
+          onShowShortcuts={denseChrome?.onShowShortcuts} lanes={denseChrome?.lanes} />
+      ) : (<>
       <div className={header}>
         <div className={titleRow}>
           <h2 className={title} ref={panelHeadingRef} tabIndex={-1}>
@@ -1385,7 +1299,7 @@ export function ReviewQueuePanel({
             </label>
           )}
           <button
-            onClick={refreshSnapshot}
+            onClick={() => refreshFrom("button")}
             className={refreshButton}
             disabled={loading}
             aria-label="Refresh review queue"
@@ -1417,7 +1331,7 @@ export function ReviewQueuePanel({
         {showStalenessIndicator && (
           <div className={stalenessIndicator} role="status" data-testid="review-queue-staleness">
             Last updated {stalenessLabel} ago ·{" "}
-            <button type="button" className={stalenessRetry} onClick={refresh}>
+            <button type="button" className={stalenessRetry} onClick={() => { track(reviewQueueEvent("review_queue_refresh_retried")); refresh(); }}>
               Retry
             </button>
           </div>
@@ -1434,7 +1348,7 @@ export function ReviewQueuePanel({
         {newItemsCount > 0 && (
           <button
             className={newItemsBanner}
-            onClick={refreshSnapshot}
+            onClick={() => refreshFrom("new_items_banner")}
             aria-label={`${newItemsCount} new item${newItemsCount !== 1 ? "s" : ""} added. Click to refresh the list.`}
           >
             {newItemsCount} new item{newItemsCount !== 1 ? "s" : ""} added — click to refresh
@@ -1446,7 +1360,7 @@ export function ReviewQueuePanel({
         <div className={filterToggleRow}>
           <button
             className={`${filterToggle} ${hasActiveFilter ? filterToggleActive : ""}`}
-            onClick={() => setIsFiltersOpen((o) => !o)}
+            onClick={() => { track(reviewQueueEvent("review_queue_filters_toggled", { open: String(!isFiltersOpen) })); setIsFiltersOpen((o) => !o); }}
             aria-expanded={isFiltersOpen}
             aria-controls="review-queue-filters"
           >
@@ -1455,7 +1369,7 @@ export function ReviewQueuePanel({
           {hasActiveFilter && (
             <button
               className={filterClear}
-              onClick={clearAllFilters}
+              onClick={() => { track(reviewQueueEvent("review_queue_filters_cleared")); clearAllFilters(); }}
               aria-label="Clear active filter"
             >
               ✕ Clear
@@ -1476,7 +1390,9 @@ export function ReviewQueuePanel({
           )}
         </div>
       )}
+      </>)}
 
+      <QueueFilterShell dense={dense} open={isFiltersOpen} activeCount={activeFilterCount} onClear={() => { track(reviewQueueEvent("review_queue_filters_cleared")); clearAllFilters(); }} onClose={() => { track(reviewQueueEvent("review_queue_filters_toggled", { open: "false" })); setIsFiltersOpen(false); }} returnFocusRef={filterButtonRef}>
       {isFiltersOpen && (
         <div id="review-queue-filters" className={filters}>
           <div className={filterGroup}>
@@ -1503,7 +1419,7 @@ export function ReviewQueuePanel({
                     <button
                       key={priority}
                       className={`${filterButton} ${priorityFilter.has(priority) ? filterButtonActive : isExcluded ? filterButtonExcluded : ""}`}
-                      onClick={() => handleFilterByPriority(priority)}
+                      onClick={() => { track(reviewQueueEvent("review_queue_filter_changed", { dimension: "priority" })); handleFilterByPriority(priority); }}
                       disabled={priorityCount === 0}
                       aria-pressed={priorityFilter.has(priority)}
                       title={isExcluded ? "Excluded — click to clear" : "Click to include, click again to exclude"}
@@ -1539,13 +1455,13 @@ export function ReviewQueuePanel({
                   <button
                     key={reason}
                     className={`${filterButton} ${reasonFilter.has(reason) ? filterButtonActive : isExcluded ? filterButtonExcluded : ""}`}
-                    onClick={() => handleFilterByReason(reason)}
+                    onClick={() => { track(reviewQueueEvent("review_queue_filter_changed", { dimension: "reason" })); handleFilterByReason(reason); }}
                     disabled={reasonCount === 0}
                     aria-pressed={reasonFilter.has(reason)}
                     title={isExcluded ? "Excluded — click to clear" : "Click to include, click again to exclude"}
                   >
                     {isExcluded ? "🚫 " : ""}
-                    {getReasonLabel(reason)} ({reasonCount})
+                    {dense && reason === AttentionReason.IDLE_TIMEOUT ? "Idle timeout" : getReasonLabel(reason)} ({reasonCount})
                   </button>
                 );
               })}
@@ -1563,7 +1479,7 @@ export function ReviewQueuePanel({
                   <button
                     key={severity}
                     className={`${filterButton} ${severityFilter.has(severity) ? filterButtonActive : isExcluded ? filterButtonExcluded : ""}`}
-                    onClick={() => handleFilterBySeverity(severity)}
+                    onClick={() => { track(reviewQueueEvent("review_queue_filter_changed", { dimension: "severity" })); handleFilterBySeverity(severity); }}
                     disabled={severityCount === 0}
                     aria-pressed={severityFilter.has(severity)}
                     title={isExcluded ? "Excluded — click to clear" : "Click to include, click again to exclude"}
@@ -1586,7 +1502,7 @@ export function ReviewQueuePanel({
                     <button
                       key={program}
                       className={`${filterButton} ${programFilter.has(program) ? filterButtonActive : isExcluded ? filterButtonExcluded : ""}`}
-                      onClick={() => handleFilterByProgram(program)}
+                      onClick={() => { track(reviewQueueEvent("review_queue_filter_changed", { dimension: "program" })); handleFilterByProgram(program); }}
                       aria-pressed={programFilter.has(program)}
                       title={isExcluded ? "Excluded — click to clear" : "Click to include, click again to exclude"}
                     >
@@ -1609,7 +1525,7 @@ export function ReviewQueuePanel({
                     <button
                       key={category}
                       className={`${filterButton} ${categoryFilter.has(category) ? filterButtonActive : isExcluded ? filterButtonExcluded : ""}`}
-                      onClick={() => handleFilterByCategory(category)}
+                      onClick={() => { track(reviewQueueEvent("review_queue_filter_changed", { dimension: "category" })); handleFilterByCategory(category); }}
                       aria-pressed={categoryFilter.has(category)}
                       title={isExcluded ? "Excluded — click to clear" : "Click to include, click again to exclude"}
                     >
@@ -1632,7 +1548,7 @@ export function ReviewQueuePanel({
                     <button
                       key={t}
                       className={`${filterButton} ${tagFilter.has(t) ? filterButtonActive : isExcluded ? filterButtonExcluded : ""}`}
-                      onClick={() => handleFilterByTag(t)}
+                      onClick={() => { track(reviewQueueEvent("review_queue_filter_changed", { dimension: "tag" })); handleFilterByTag(t); }}
                       aria-pressed={tagFilter.has(t)}
                       title={isExcluded ? "Excluded — click to clear" : "Click to include, click again to exclude"}
                     >
@@ -1652,7 +1568,7 @@ export function ReviewQueuePanel({
                 <button
                   key={v}
                   className={`${filterButton} ${prFilter === v ? filterButtonActive : ""}`}
-                  onClick={() => handlePrFilterChange(v)}
+                  onClick={() => { track(reviewQueueEvent("review_queue_pr_filter_changed", { value: v })); handlePrFilterChange(v); }}
                   aria-pressed={prFilter === v}
                 >
                   {v === "all" ? "All" : v === "has-pr" ? "Has PR" : "No PR"}
@@ -1660,7 +1576,7 @@ export function ReviewQueuePanel({
               ))}
               <button
                 className={`${filterButton} ${divergedOnly ? filterButtonActive : ""}`}
-                onClick={() => handleDivergedOnlyChange(!divergedOnly)}
+                onClick={() => { track(reviewQueueEvent("review_queue_diverged_filter_toggled", { enabled: String(!divergedOnly) })); handleDivergedOnlyChange(!divergedOnly); }}
                 aria-pressed={divergedOnly}
               >
                 Diverged from base
@@ -1687,7 +1603,11 @@ export function ReviewQueuePanel({
               {sortField !== "default" && (
                 <button
                   className={filterButton}
-                  onClick={() => handleSortDirectionChange(sortDirection === "asc" ? "desc" : "asc")}
+                  onClick={() => {
+                    const next = sortDirection === "asc" ? "desc" : "asc";
+                    track(reviewQueueEvent("review_queue_sort_direction_changed", { direction: next }));
+                    handleSortDirectionChange(next);
+                  }}
                   aria-label={`Sort direction: ${sortDirection === "asc" ? "ascending" : "descending"}`}
                 >
                   {sortDirection === "asc" ? "↑ Asc" : "↓ Desc"}
@@ -1713,103 +1633,15 @@ export function ReviewQueuePanel({
           </div>
         </div>
       )}
+      </QueueFilterShell>
 
       <div className={itemsClass}>
-        {loading && items.length === 0 ? (
-          <div className={loadingClass}>Loading review queue...</div>
-        ) : allNeedsDecisionCount > 0 && needsDecisionItems.length === 0 ? (
-          // Task 3.2.1c step 2 (Product Triad Review round-5 blocker fix, ux.md AC18): fires
-          // whenever unfiltered urgent/high/medium items exist but the active filter has
-          // hidden all of them from this tier — regardless of whether `informationalItems`
-          // is also empty (e.g. a `reasonFilter` that empties the whole queue at once).
-          // Takes precedence over the legacy whole-list `items.length === 0` branch below.
-          <>
-            <div className={groupSection} data-testid="needs-decision-hidden-by-filter">
-              <h3 className={groupHeading}>Needs a decision</h3>
-              <div className={emptyClass}>
-                <p>
-                  {allNeedsDecisionCount} item{allNeedsDecisionCount === 1 ? "" : "s"} need
-                  {allNeedsDecisionCount === 1 ? "s" : ""} a decision, but{" "}
-                  {allNeedsDecisionCount === 1 ? "is" : "are"} hidden by your filter
-                </p>
-                <Button intent="secondary" size="md" onClick={clearAllFilters}>
-                  Clear filter
-                </Button>
-              </div>
-            </div>
-            {informationalItems.length > 0 && (
-              <CollapsibleSection
-                sectionKey="review-queue-informational"
-                title={`Informational (${informationalItems.length})`}
-              >
-                {renderTierItems(informationalItems, groupedInformationalItems)}
-              </CollapsibleSection>
-            )}
-          </>
-        ) : items.length === 0 ? (
-          // Legacy whole-list empty states — now reachable only once allNeedsDecisionCount
-          // is itself 0 (the branch above already caught every case where it's nonzero).
-          // Copy unchanged from before Epic 3.2's tiering (Task 3.2.1c step 3).
-          hasActiveFilter ? (
-            <div className={emptyClass}>
-              <p>No items match the current filter.</p>
-              <p className={emptySubtext}>
-                {totalItems} {totalItems === 1 ? "item" : "items"} in queue
-              </p>
-              <Button
-                intent="secondary"
-                size="md"
-                onClick={clearAllFilters}
-              >
-                Clear filter
-              </Button>
-            </div>
-          ) : hadItems ? (
-            <div className={`${emptyClass} ${completionState}`}>
-              <p className={completionIcon}>[✓]</p>
-              <p>All done! 0 items remaining.</p>
-              <p className={emptySubtext}>
-                Queue cleared.
-              </p>
-            </div>
-          ) : (
-            <div className={emptyClass}>
-              <p>No sessions need attention!</p>
-              <p className={emptySubtext}>
-                All sessions are running smoothly.
-              </p>
-            </div>
-          )
-        ) : (
-          // Task 3.2.1b: normal two-tier render — "Needs a decision" always expanded,
-          // "Informational" collapsed by default (reusing Collapsible.tsx, not a new
-          // accordion). Reachable here means allNeedsDecisionCount === 0 whenever
-          // needsDecisionItems is empty (the filter-hidden branch above already caught the
-          // allNeedsDecisionCount > 0 case), so an empty tier here is the genuine "All caught
-          // up" case (Surface 8), not a filter artifact.
-          <>
-            <div className={groupSection}>
-              <h3 className={groupHeading}>Needs a decision</h3>
-              {needsDecisionItems.length === 0 ? (
-                <div className={`${emptyClass} ${completionState}`} data-testid="needs-decision-empty">
-                  <p className={completionIcon}>✓</p>
-                  <p>All caught up</p>
-                  <p className={emptySubtext}>Nothing needs your attention right now</p>
-                </div>
-              ) : (
-                renderTierItems(needsDecisionItems, groupedNeedsDecisionItems)
-              )}
-            </div>
-            {informationalItems.length > 0 && (
-              <CollapsibleSection
-                sectionKey="review-queue-informational"
-                title={`Informational (${informationalItems.length})`}
-              >
-                {renderTierItems(informationalItems, groupedInformationalItems)}
-              </CollapsibleSection>
-            )}
-          </>
-        )}
+        {dense ? (
+          <DenseQueueBody items={items} currentIndex={currentIndex} roving={roving} queue={queue} gate={writeGate}
+            autoResolvedRules={autoResolvedRules} onOpen={openItem}>
+            {renderListArea()}
+          </DenseQueueBody>
+        ) : renderListArea()}
       </div>
 
       {/* Epic 2.4: shared Create Pull Request modal — same component + behavior as
@@ -1826,26 +1658,21 @@ export function ReviewQueuePanel({
       )}
 
       {/* Epic 4: Create Rule modal */}
-      {activeRuleItemId && createPortal(
-        <div
-          className={modalOverlay}
-          onClick={() => {
+      {activeRuleItemId && (
+        <ModalFrame
+          onClose={() => {
+            track(reviewQueueEvent("review_queue_create_rule_modal_closed"));
             setActiveRuleItemId(null);
             clearRule();
           }}
+          size="lg"
+          testIds={{ panel: "create-rule-modal" }}
         >
-          <div
-            className={ruleModalContent}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Create Auto-Approval Rule"
-            data-testid="create-rule-modal"
-          >
+          <div className={ruleModalContent}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0, fontSize: "1.125rem", fontWeight: 600, color: "var(--text-primary)" }}>
+              <ModalHeading style={{ margin: 0, fontSize: "1.125rem", fontWeight: 600, color: "var(--text-primary)" }}>
                 Create Auto-Approval Rule
-              </h3>
+              </ModalHeading>
               <button
                 style={{
                   background: "none",
@@ -1857,6 +1684,7 @@ export function ReviewQueuePanel({
                   lineHeight: 1,
                 }}
                 onClick={() => {
+                  track(reviewQueueEvent("review_queue_create_rule_modal_closed"));
                   setActiveRuleItemId(null);
                   clearRule();
                 }}
@@ -1913,8 +1741,7 @@ export function ReviewQueuePanel({
               </p>
             )}
           </div>
-        </div>,
-        document.body
+        </ModalFrame>
       )}
     </div>
   );

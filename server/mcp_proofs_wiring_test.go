@@ -13,48 +13,56 @@ import (
 
 	"github.com/tstapler/stapler-squad/envtest"
 	"github.com/tstapler/stapler-squad/pkg/events"
-	"github.com/tstapler/stapler-squad/server/services"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
 // Serial: installs process-wide proofs and a proof provider and sets the state dir.
 func TestWireMCPProofs_should_InstallProviderSweepStaleAndCleanOnDelete(t *testing.T) {
 	dir := envtest.NewIsolatedStateDir(t)
-	keys, err := services.NewHookProofs(dir)
+	keys, err := approvals.NewHookProofs(dir)
 	require.NoError(t, err)
-	prevKeys, prevMcp := services.DefaultHookProofs(), services.DefaultMcpProofs()
-	services.SetDefaultHookProofs(keys)
+	prevKeys, prevMcp := approvals.DefaultHookProofs(), approvals.DefaultMcpProofs()
+	approvals.SetDefaultHookProofs(keys)
+	launch.SetMCPProofProvider(nil) // so only wireMCPProofs can satisfy the launch below
 	t.Cleanup(func() {
-		services.SetDefaultHookProofs(prevKeys)
-		services.SetDefaultMcpProofs(prevMcp)
-		session.SetMCPProofProvider(nil)
+		approvals.SetDefaultHookProofs(prevKeys)
+		approvals.SetDefaultMcpProofs(prevMcp)
+		launch.SetMCPProofProvider(nil)
 	})
 
 	// A stale file for a session that is no longer known, and one for a kept session.
-	stale := services.NewMcpProofs(keys, dir)
+	stale := approvals.NewMcpProofs(keys, dir)
 	require.NoError(t, stale.EnsureFile("dead"))
 	require.NoError(t, stale.EnsureFile("kept"))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	bus := events.NewEventBus(16)
-	deps := &ServerDependencies{EventBus: bus, Instances: []*session.Instance{{UUID: "kept"}}}
+	deps := &ServerDependencies{EventBus: bus, Instances: []*instance.Instance{instance.NewWithData(fields.Data{UUID: "kept"})}}
 	done := make(chan struct{})
 	wireMCPProofs(ctx, deps, func(fn func()) { go func() { fn(); close(done) }() })
 
-	proofs := services.DefaultMcpProofs()
+	proofs := approvals.DefaultMcpProofs()
 	require.NotNil(t, proofs, "self-check passed and proofs were installed")
-	assert.NoFileExists(t, session.MCPProofFilePath(dir, "dead"), "startup sweep")
-	assert.FileExists(t, session.MCPProofFilePath(dir, "kept"))
+	assert.NoFileExists(t, launch.MCPProofFilePath(dir, "dead"), "startup sweep")
+	assert.FileExists(t, launch.MCPProofFilePath(dir, "kept"))
+
+	// A launch now consults the installed provider, which writes the session's proof file.
+	var launcher launch.State
+	launcher.Command(launch.Input{ConfiguredProgram: "claude", SessionUUID: "launched", MCPURLFallback: "http://localhost:8543/mcp"})
+	assert.FileExists(t, launch.MCPProofFilePath(dir, "launched"), "proof provider installed")
 
 	// Deleting a session removes its proof file (the subscriber is asynchronous).
 	require.NoError(t, proofs.EnsureFile("doomed"))
 	bus.Publish(events.NewSessionDeletedEvent("doomed"))
 	wait.RequireEventually(t, func() bool {
-		_, statErr := os.Stat(session.MCPProofFilePath(dir, "doomed"))
+		_, statErr := os.Stat(launch.MCPProofFilePath(dir, "doomed"))
 		return os.IsNotExist(statErr)
 	}, 5*time.Second, 10*time.Millisecond, "proof file removed on session delete")
-	assert.FileExists(t, session.MCPProofFilePath(dir, "kept"), "other sessions untouched")
+	assert.FileExists(t, launch.MCPProofFilePath(dir, "kept"), "other sessions untouched")
 
 	cancel()
 	<-done
@@ -62,49 +70,49 @@ func TestWireMCPProofs_should_InstallProviderSweepStaleAndCleanOnDelete(t *testi
 
 func TestWireMCPProofs_should_InstallNothing_When_HookProofSecretMissing(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
-	prevKeys, prevMcp := services.DefaultHookProofs(), services.DefaultMcpProofs()
-	services.SetDefaultHookProofs(nil)
-	services.SetDefaultMcpProofs(nil)
+	prevKeys, prevMcp := approvals.DefaultHookProofs(), approvals.DefaultMcpProofs()
+	approvals.SetDefaultHookProofs(nil)
+	approvals.SetDefaultMcpProofs(nil)
 	t.Cleanup(func() {
-		services.SetDefaultHookProofs(prevKeys)
-		services.SetDefaultMcpProofs(prevMcp)
+		approvals.SetDefaultHookProofs(prevKeys)
+		approvals.SetDefaultMcpProofs(prevMcp)
 	})
 
 	wireMCPProofs(context.Background(), &ServerDependencies{}, func(func()) {})
 
-	assert.Nil(t, services.DefaultMcpProofs(), "fail closed: nothing verifies")
+	assert.Nil(t, approvals.DefaultMcpProofs(), "fail closed: nothing verifies")
 }
 
 type fakeLiveFinder struct{ live map[string]bool }
 
-func (f fakeLiveFinder) FindLiveInstance(id string) *session.Instance {
+func (f fakeLiveFinder) FindLiveInstance(id string) *instance.Instance {
 	if f.live[id] {
-		return &session.Instance{UUID: id}
+		return instance.NewWithData(fields.Data{UUID: id})
 	}
 	return nil
 }
 
 func TestNewMCPIdentityMiddleware_should_VerifyThroughDefaultProofs(t *testing.T) {
 	dir := envtest.NewIsolatedStateDir(t)
-	keys, err := services.NewHookProofs(dir)
+	keys, err := approvals.NewHookProofs(dir)
 	require.NoError(t, err)
-	proofs := services.NewMcpProofs(keys, dir)
-	prev := services.DefaultMcpProofs()
-	t.Cleanup(func() { services.SetDefaultMcpProofs(prev) })
+	proofs := approvals.NewMcpProofs(keys, dir)
+	prev := approvals.DefaultMcpProofs()
+	t.Cleanup(func() { approvals.SetDefaultMcpProofs(prev) })
 
 	var sawClaim, sawProofHeader bool
 	next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		sawClaim = r.Header.Get("X-Stapler-Session-UUID") == "live"
-		sawProofHeader = r.Header.Get(session.MCPProofHeader) != ""
+		sawProofHeader = r.Header.Get(launch.MCPProofHeader) != ""
 	})
 	mw := newMCPIdentityMiddleware(next, fakeLiveFinder{live: map[string]bool{"live": true}})
 
 	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 	req.Header.Set("X-Stapler-Session-UUID", "live")
-	req.Header.Set(session.MCPProofHeader, proofs.HeaderValue("live"))
+	req.Header.Set(launch.MCPProofHeader, proofs.HeaderValue("live"))
 
 	// Before wiring (no default proofs) the request is simply unverified, never an error.
-	services.SetDefaultMcpProofs(nil)
+	approvals.SetDefaultMcpProofs(nil)
 	mw.ServeHTTP(httptest.NewRecorder(), req)
 	assert.True(t, sawClaim)
 	assert.True(t, sawProofHeader)

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -11,14 +12,19 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/capacity"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session/autonomous"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // newCountingGateService is a SessionService whose delivery gate is attached
 // but not installed on the bus, for tests that only read the visibility index.
 func newCountingGateService(t *testing.T) (*SessionService, *pkgevents.EventBus, *deliverygate.Gate) {
 	t.Helper()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	bus := pkgevents.NewEventBus(16)
 	t.Cleanup(bus.Close)
 	svc := NewSessionService(storage, bus)
@@ -30,13 +36,13 @@ func newCountingGateService(t *testing.T) (*SessionService, *pkgevents.EventBus,
 
 // newHiddenSiteEnv builds a gated service and seeds one hidden session. flagOn
 // pins the global flag explicitly so each test states the state it asserts.
-func newHiddenSiteEnv(t *testing.T, flagOn bool, inst *session.Instance) *crashEnv {
+func newHiddenSiteEnv(t *testing.T, flagOn bool, inst *instance.Instance) *crashEnv {
 	t.Helper()
 	e := newCrashEnv(t, true)
 	require.NoError(t, config.LoadConfig().SetFeatureFlag(config.HiddenSessionGateFeatureFlag, flagOn))
 	gate := e.svc.DeliveryGate()
 	gate.Flags().Reload()
-	gate.SeedFromInstances([]*session.Instance{inst})
+	gate.SeedFromInstances([]*instance.Instance{inst})
 	return e
 }
 
@@ -45,7 +51,7 @@ func newHiddenSiteEnv(t *testing.T, flagOn bool, inst *session.Instance) *crashE
 // for a hidden session, and the routine WARNING/INFO events are dropped by the
 // gate. The session-state sync events still fire.
 func TestHiddenSessionEvents_ShouldDeliverOnlyRecoveryFailure_WhenGateOn(t *testing.T) {
-	inst := &session.Instance{Title: "hidden-sites", UUID: "hidden-sites-uuid", Hidden: true}
+	inst := instance.NewWithData(fields.Data{Title: "hidden-sites", UUID: "hidden-sites-uuid", Hidden: true})
 	e := newHiddenSiteEnv(t, true, inst)
 
 	e.svc.onColdRestoreLostHistory(inst)
@@ -70,7 +76,7 @@ func TestHiddenSessionEvents_ShouldDeliverOnlyRecoveryFailure_WhenGateOn(t *test
 // Rollback: with the gate off every site delivers for a hidden session and the
 // shadow counters record what would have been suppressed.
 func TestHiddenSessionEvents_ShouldDeliverEverything_WhenGateOff(t *testing.T) {
-	inst := &session.Instance{Title: "hidden-sites-off", UUID: "hidden-sites-off-uuid", Hidden: true}
+	inst := instance.NewWithData(fields.Data{Title: "hidden-sites-off", UUID: "hidden-sites-off-uuid", Hidden: true})
 	e := newHiddenSiteEnv(t, false, inst)
 
 	e.svc.onColdRestoreLostHistory(inst)
@@ -96,17 +102,17 @@ func TestHiddenSessionEvents_ShouldDeliverEverything_WhenGateOff(t *testing.T) {
 // "Autonomous fix complete" is routine INFO and is dropped by the gate.
 func TestAutonomous_ShouldDeliverStuckFailureAndDropCompleteInfo_WhenHiddenAndGateOn(t *testing.T) {
 	const title = "hidden-generic-gated"
-	inst := &session.Instance{
-		Title: title, UUID: title + "-uuid", Path: "/tmp/test", Status: session.Paused,
+	inst := instance.NewWithData(fields.Data{
+		Title: title, UUID: title + "-uuid", Path: "/tmp/test", Status: domain.Paused,
 		Program: "claude", AutonomousMode: true, Hidden: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	e := newHiddenSiteEnv(t, true, inst)
 	require.NoError(t, e.svc.storage.AddInstance(inst))
-	e.svc.autonomousSvc.SetInstanceFinder(func(_ string) *session.Instance { return inst })
+	e.svc.AutonomousSvc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
-	e.svc.autonomousSvc.onAutonomousDriverComplete(title, session.AutonomousDriverOutcome{Done: false, Reason: "stuck", Turns: 3})
-	e.svc.autonomousSvc.onAutonomousDriverComplete(title, session.AutonomousDriverOutcome{Done: true, Reason: "all good"})
+	e.svc.AutonomousSvc.OnAutonomousDriverComplete(title, autonomous.AutonomousDriverOutcome{Done: false, Reason: "stuck", Turns: 3})
+	e.svc.AutonomousSvc.OnAutonomousDriverComplete(title, autonomous.AutonomousDriverOutcome{Done: true, Reason: "all good"})
 
 	got := e.collect(t)
 	failures := notificationsOf(got, int32(sessionv1.NotificationType_NOTIFICATION_TYPE_FAILURE))
@@ -119,11 +125,20 @@ func TestAutonomous_ShouldDeliverStuckFailureAndDropCompleteInfo_WhenHiddenAndGa
 // The capacity monitor's guardrail stop is a hard stop: its WARNING carries the
 // failure stamp so a hidden session's termination still delivers.
 func TestCapacityGuardrailStop_ShouldDeliverForHiddenSession_WhenGateOn(t *testing.T) {
-	inst := &session.Instance{Title: "hidden-capacity", UUID: "hidden-capacity-uuid", Hidden: true}
+	inst := instance.NewWithData(fields.Data{Title: "hidden-capacity", UUID: "hidden-capacity-uuid", Hidden: true, Status: domain.Active, Program: "claude"})
+	inst.SetClaudeConversationUUID("hidden-capacity-conv")
 	e := newHiddenSiteEnv(t, true, inst)
-	m := NewCapacityMonitor(CapacityMonitorParams{EventBus: e.bus})
-
-	m.stopForGuardrail(t.Context(), inst, inst.Snapshot(), "cost_budget_exceeded", "Budget exceeded", "stopped")
+	m := capacity.NewCapacityMonitor(capacity.CapacityMonitorParams{
+		Config:       config.CapacityConfig{PollIntervalSeconds: 3600, CostBudgetUSD: 0.000001},
+		EventBus:     e.bus,
+		Poller:       singleInstancePoller{inst},
+		TokenStore:   &recordingTokenStore{},
+		RoleResolver: func(context.Context, string) string { return instance.SessionRoleTriage },
+	})
+	m.RegisterClient("anthropic", providerLimitsStub{"anthropic"})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	m.Start(ctx) // polls once, tripping the pipeline-role cost budget
 
 	got := notificationsOf(e.collect(t), int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING))
 	require.Len(t, got, 1, "stamped hard-stop WARNING must pass the gate for a hidden session")

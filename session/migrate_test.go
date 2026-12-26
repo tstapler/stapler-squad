@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/jsonmigrate"
 )
 
 // TestRollbackMigration_Success tests successful rollback
@@ -18,7 +20,7 @@ func TestRollbackMigration_Success(t *testing.T) {
 
 	// Create backup and a stub database file (simulating any DB file on disk)
 	backupPath := filepath.Join(tmpDir, "backup.json")
-	sessions := []InstanceData{createTestSession("session-1")}
+	sessions := []domain.InstanceData{createTestSession("session-1")}
 	writeJSONFile(t, backupPath, sessions)
 
 	dbPath := filepath.Join(tmpDir, "sessions.db")
@@ -30,7 +32,7 @@ func TestRollbackMigration_Success(t *testing.T) {
 	require.NoError(t, err)
 
 	// Rollback migration
-	err = RollbackMigration(backupPath, dbPath)
+	err = jsonmigrate.RollbackMigration(backupPath, dbPath)
 	assert.NoError(t, err, "Rollback should succeed")
 
 	// Verify DB file removed
@@ -51,7 +53,7 @@ func TestRollbackMigration_NonExistentBackup(t *testing.T) {
 	dbPath := filepath.Join(tmpDir, "sessions.db")
 
 	// Rollback should fail
-	err := RollbackMigration(backupPath, dbPath)
+	err := jsonmigrate.RollbackMigration(backupPath, dbPath)
 	assert.Error(t, err, "Should fail with nonexistent backup")
 	assert.Contains(t, err.Error(), "backup file not found")
 }
@@ -61,7 +63,7 @@ func TestMigrateJSONToEnt_Success(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	jsonPath := filepath.Join(tmpDir, "sessions.json")
-	sessions := []InstanceData{
+	sessions := []domain.InstanceData{
 		createTestSession("ent-session-1"),
 		createTestSession("ent-session-2"),
 		createTestSession("ent-session-3"),
@@ -70,10 +72,10 @@ func TestMigrateJSONToEnt_Success(t *testing.T) {
 
 	entDBPath := filepath.Join(tmpDir, "ent_sessions.db")
 
-	result, err := MigrateJSONToEnt(MigrationOptions{
+	result, err := jsonmigrate.MigrateJSONToEnt(jsonmigrate.MigrationOptions{
 		JSONPath:   jsonPath,
 		SQLitePath: entDBPath,
-	})
+	}, openEntRepositoryForTest)
 
 	require.NoError(t, err)
 	assert.NotNil(t, result)
@@ -105,14 +107,14 @@ func TestMigrateJSONToEnt_EmptyJSON(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	jsonPath := filepath.Join(tmpDir, "empty.json")
-	writeJSONFile(t, jsonPath, []InstanceData{})
+	writeJSONFile(t, jsonPath, []domain.InstanceData{})
 
 	entDBPath := filepath.Join(tmpDir, "ent_sessions.db")
 
-	result, err := MigrateJSONToEnt(MigrationOptions{
+	result, err := jsonmigrate.MigrateJSONToEnt(jsonmigrate.MigrationOptions{
 		JSONPath:   jsonPath,
 		SQLitePath: entDBPath,
-	})
+	}, openEntRepositoryForTest)
 
 	require.NoError(t, err)
 	assert.Equal(t, 0, result.TotalSessions)
@@ -126,7 +128,7 @@ func TestMigrateJSONToEnt_DryRun(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	jsonPath := filepath.Join(tmpDir, "sessions.json")
-	sessions := []InstanceData{
+	sessions := []domain.InstanceData{
 		createTestSession("ent-session-1"),
 		createTestSession("ent-session-2"),
 	}
@@ -134,11 +136,11 @@ func TestMigrateJSONToEnt_DryRun(t *testing.T) {
 
 	entDBPath := filepath.Join(tmpDir, "ent_sessions.db")
 
-	result, err := MigrateJSONToEnt(MigrationOptions{
+	result, err := jsonmigrate.MigrateJSONToEnt(jsonmigrate.MigrationOptions{
 		JSONPath:   jsonPath,
 		SQLitePath: entDBPath,
 		DryRun:     true,
-	})
+	}, openEntRepositoryForTest)
 
 	require.NoError(t, err)
 	assert.Equal(t, 2, result.TotalSessions)
@@ -155,7 +157,7 @@ func TestMigrateJSONToEnt_ForceOverwrite(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	jsonPath := filepath.Join(tmpDir, "sessions.json")
-	sessions := []InstanceData{createTestSession("new-ent-session")}
+	sessions := []domain.InstanceData{createTestSession("new-ent-session")}
 	writeJSONFile(t, jsonPath, sessions)
 
 	entDBPath := filepath.Join(tmpDir, "ent_sessions.db")
@@ -168,19 +170,19 @@ func TestMigrateJSONToEnt_ForceOverwrite(t *testing.T) {
 	oldRepo.Close()
 
 	// Migration without force should fail
-	_, err = MigrateJSONToEnt(MigrationOptions{
+	_, err = jsonmigrate.MigrateJSONToEnt(jsonmigrate.MigrationOptions{
 		JSONPath:       jsonPath,
 		SQLitePath:     entDBPath,
 		ForceOverwrite: false,
-	})
+	}, openEntRepositoryForTest)
 	assert.Error(t, err, "Should fail without ForceOverwrite")
 
 	// Migration with force should succeed
-	result, err := MigrateJSONToEnt(MigrationOptions{
+	result, err := jsonmigrate.MigrateJSONToEnt(jsonmigrate.MigrationOptions{
 		JSONPath:       jsonPath,
 		SQLitePath:     entDBPath,
 		ForceOverwrite: true,
-	})
+	}, openEntRepositoryForTest)
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.MigratedSessions)
 
@@ -200,7 +202,7 @@ func TestValidateEntMigration_Success(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	jsonPath := filepath.Join(tmpDir, "sessions.json")
-	sessions := []InstanceData{
+	sessions := []domain.InstanceData{
 		createTestSession("ent-validate-1"),
 		createTestSession("ent-validate-2"),
 	}
@@ -208,13 +210,13 @@ func TestValidateEntMigration_Success(t *testing.T) {
 
 	entDBPath := filepath.Join(tmpDir, "ent_sessions.db")
 
-	_, err := MigrateJSONToEnt(MigrationOptions{
+	_, err := jsonmigrate.MigrateJSONToEnt(jsonmigrate.MigrationOptions{
 		JSONPath:   jsonPath,
 		SQLitePath: entDBPath,
-	})
+	}, openEntRepositoryForTest)
 	require.NoError(t, err)
 
-	err = ValidateEntMigration(jsonPath, entDBPath)
+	err = jsonmigrate.ValidateEntMigration(jsonPath, entDBPath, openEntRepositoryForTest)
 	assert.NoError(t, err, "Validation should pass for successful Ent migration")
 }
 
@@ -223,7 +225,7 @@ func TestValidateEntMigration_CountMismatch(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	jsonPath := filepath.Join(tmpDir, "sessions.json")
-	sessions := []InstanceData{
+	sessions := []domain.InstanceData{
 		createTestSession("ent-s1"),
 		createTestSession("ent-s2"),
 		createTestSession("ent-s3"),
@@ -239,15 +241,26 @@ func TestValidateEntMigration_CountMismatch(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, createTestSession("ent-s2")))
 	repo.Close()
 
-	err = ValidateEntMigration(jsonPath, entDBPath)
+	err = jsonmigrate.ValidateEntMigration(jsonPath, entDBPath, openEntRepositoryForTest)
 	assert.Error(t, err, "Validation should fail with count mismatch")
 	assert.Contains(t, err.Error(), "session count mismatch")
 }
 
 // Helper function to write JSON file
-func writeJSONFile(t *testing.T, path string, sessions []InstanceData) {
+func writeJSONFile(t *testing.T, path string, sessions []domain.InstanceData) {
 	data, err := json.MarshalIndent(sessions, "", "  ")
 	require.NoError(t, err)
 	err = os.WriteFile(path, data, 0644)
 	require.NoError(t, err)
 }
+
+// openEntRepositoryForTest is the production opener: the real-schema path the cmd scripts use.
+func openEntRepositoryForTest(dbPath string) (jsonmigrate.Repository, error) {
+	repo, err := NewEntRepository(WithDatabasePath(dbPath))
+	if err != nil {
+		return nil, err
+	}
+	return repo, nil
+}
+
+var _ jsonmigrate.Repository = (*EntRepository)(nil)

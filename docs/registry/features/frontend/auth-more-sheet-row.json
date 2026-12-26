@@ -1,0 +1,13 @@
+{
+  "id": "auth:more-sheet-row",
+  "type": "frontend",
+  "description": "Session row and Sign out in the phone More sheet",
+  "component": "MoreSheetAuthRow",
+  "path": "web-app/src/components/layout/MoreSheetAuthRow.tsx",
+  "markerLine": 2,
+  "tested": true,
+  "testIds": [
+    "BottomNav_should_ShowAuthRowAndSignOut_When_MoreSheetOpenAuthenticated"
+  ],
+  "lastModified": "2026-12-01T00:51:02Z"
+}

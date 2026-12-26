@@ -22,12 +22,16 @@ func PruneWorktrees(repoPath string) error {
 		return fmt.Errorf("nativeWorktreePrune: failed to list worktrees for %q: %w", repoPath, err)
 	}
 
+	commonDir, err := ResolveCommonDir(repoPath)
+	if err != nil {
+		return fmt.Errorf("nativeWorktreePrune: %w", err)
+	}
 	var errs []error
 	for _, entry := range entries {
 		if !entry.Prunable {
 			continue
 		}
-		adminDir := filepath.Join(repoPath, ".git", "worktrees", entry.Name)
+		adminDir := filepath.Join(commonDir, "worktrees", entry.Name)
 		if err := os.RemoveAll(adminDir); err != nil {
 			errs = append(errs, fmt.Errorf("nativeWorktreePrune: failed to remove admin dir %q: %w", adminDir, err))
 		}

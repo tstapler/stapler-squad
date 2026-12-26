@@ -11,6 +11,8 @@ const BASE_URL = baseUrl();
 
 async function openInCreationMode(page: import('@playwright/test').Page) {
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 10000 });
+  // A rendered session means the app has mounted; a shortcut pressed before that is dropped.
+  await expect(page.getByTestId('session-row').first()).toBeVisible({ timeout: 15000 });
   await page.keyboard.press('Control+Shift+K');
   await expect(page.getByRole('radiogroup', { name: 'Session type' })).toBeVisible({ timeout: 5000 });
 }

@@ -5,6 +5,10 @@ import "regexp"
 // variantSuffixPattern strips the minor version: claude-sonnet-4-6 → claude-sonnet-4.
 var variantSuffixPattern = regexp.MustCompile(`^(claude-(?:opus|sonnet|haiku)-\d+)-\d+$`)
 
+// ownRatePattern matches minor releases priced apart from their major family
+// (Sonnet 5.5/5.6 cache reads cost half of Sonnet 5's), so they keep their own key.
+var ownRatePattern = regexp.MustCompile(`^claude-sonnet-5-[56]$`)
+
 // legacyModelPattern matches old-style claude-3-opus (date already stripped).
 var legacyModelPattern = regexp.MustCompile(`^claude-(\d+)-(\w+)$`)
 
@@ -17,6 +21,9 @@ func (Anthropic) Normalize(id string) (string, bool) {
 	if m := legacyModelPattern.FindStringSubmatch(id); len(m) == 3 {
 		return "claude-" + m[2] + "-" + m[1], true // claude-3-opus → claude-opus-3
 	}
+	if ownRatePattern.MatchString(id) {
+		return id, true
+	}
 	if m := variantSuffixPattern.FindStringSubmatch(id); len(m) == 2 {
 		return m[1], true
 	}
@@ -27,9 +34,10 @@ func (Anthropic) Normalize(id string) (string, bool) {
 func (Anthropic) Models() []ModelPricing {
 	const verified = "2026-07-27"
 	return []ModelPricing{
-		// Introductory rate through 2026-08-31; steady-state is $3/$15 ($3.75 write,
-		// $0.30 read) — re-verify after that date.
 		{ModelFamily: "claude-sonnet-5", InputPricePerMTok: 2.00, OutputPricePerMTok: 10.00, CacheWritePerMTok: 2.50, CacheReadPerMTok: 0.20, EffectiveDate: verified},
+		// Verified 2026-12-26.
+		{ModelFamily: "claude-sonnet-5-6", InputPricePerMTok: 2.00, OutputPricePerMTok: 10.00, CacheWritePerMTok: 2.50, CacheReadPerMTok: 0.10, EffectiveDate: "2026-12-26"},
+		{ModelFamily: "claude-sonnet-5-5", InputPricePerMTok: 2.00, OutputPricePerMTok: 10.00, CacheWritePerMTok: 2.50, CacheReadPerMTok: 0.10, EffectiveDate: "2026-12-26"},
 		{ModelFamily: "claude-opus-5", InputPricePerMTok: 5.00, OutputPricePerMTok: 25.00, CacheWritePerMTok: 6.25, CacheReadPerMTok: 0.50, EffectiveDate: verified},
 		{ModelFamily: "claude-fable-5", InputPricePerMTok: 10.00, OutputPricePerMTok: 50.00, CacheWritePerMTok: 12.50, CacheReadPerMTok: 1.00, EffectiveDate: verified},
 		// Limited availability (https://anthropic.com/glasswing) but actively priced.

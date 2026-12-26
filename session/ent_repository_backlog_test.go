@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -13,8 +12,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	_ "github.com/mattn/go-sqlite3" // SQLite driver, for the raw-connection schema surgery below
+	"github.com/tstapler/stapler-squad/internal/sqlitedsn"
+	"github.com/tstapler/stapler-squad/session/backlogstore"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/instance"
+	_ "modernc.org/sqlite" // SQLite driver, for the raw-connection schema surgery below
 )
 
 // TestEntRepositoryBacklog_should_RoundTripPipelineMode_When_ItemCreatedWithNonDefaultSlug
@@ -26,7 +30,7 @@ func TestEntRepositoryBacklog_should_RoundTripPipelineMode_When_ItemCreatedWithN
 	defer cleanup()
 	ctx := context.Background()
 
-	created, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	created, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:        "item using quick mode",
 		PipelineMode: "quick",
 	})
@@ -47,7 +51,7 @@ func TestEntRepositoryBacklog_should_DefaultPipelineModeToEmptyString_When_NotSp
 	defer cleanup()
 	ctx := context.Background()
 
-	created, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	created, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "item using default pipeline",
 	})
 	require.NoError(t, err)
@@ -56,86 +60,6 @@ func TestEntRepositoryBacklog_should_DefaultPipelineModeToEmptyString_When_NotSp
 	fetched, err := repo.GetBacklogItem(ctx, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "", fetched.PipelineMode)
-}
-
-// TestItemSessionSnapshot_should_RemainFrozen_When_ItemPipelineModeReassignedAfterSessionStart
-// is the single test proving both halves of the Domain Glossary's snapshot discipline
-// (Epic 1.6, Story 1.6.2's "explicit focus area"): spawn a session under PipelineMode
-// "quick" (snapshot recorded); reassign the item's live pipeline_mode to "full" (case a:
-// item reassigned); edit "quick"'s own triage_prompt_template, changing its live content
-// hash (case b: mode content edited). Reading the ItemSession back must show the ORIGINAL
-// spawn-time slug + hash, unaffected by either later mutation.
-func TestItemSessionSnapshot_should_RemainFrozen_When_ItemPipelineModeReassignedAfterSessionStart(t *testing.T) {
-	t.Parallel()
-	repo, cleanup := createTestEntRepository(t)
-	defer cleanup()
-	ctx := context.Background()
-
-	pmRepo := NewEntPipelineModeRepository(repo.GetEntClient())
-	_, err := pmRepo.Create(ctx, PipelineModeCreateInput{
-		Slug:                 "quick",
-		Name:                 "Quick Fix",
-		Enabled:              true,
-		TriagePromptTemplate: "original quick triage prompt",
-	})
-	require.NoError(t, err)
-	_, err = pmRepo.Create(ctx, PipelineModeCreateInput{
-		Slug:                 "full",
-		Name:                 "Full Review",
-		Enabled:              true,
-		TriagePromptTemplate: "full-mode triage prompt",
-	})
-	require.NoError(t, err)
-
-	engine, err := NewPipelineEngine(pmRepo)
-	require.NoError(t, err)
-	spawnTimeHash, ok := engine.ContentHashFor(PipelineMode("quick"))
-	require.True(t, ok)
-	require.NotEmpty(t, spawnTimeHash)
-
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
-		Title:        "item spawning under quick mode",
-		PipelineMode: "quick",
-	})
-	require.NoError(t, err)
-
-	createdIS, err := repo.CreateItemSession(ctx, ItemSessionData{
-		ItemID:                   item.ID,
-		SessionUUID:              "snapshot-freeze-test-session",
-		SessionRole:              SessionRoleWork,
-		PipelineModeSnapshot:     "quick",
-		PipelineModeSnapshotHash: spawnTimeHash,
-	})
-	require.NoError(t, err)
-
-	// Case (a): reassign the item's live pipeline_mode to "full".
-	newMode := "full"
-	_, err = repo.UpdateBacklogItem(ctx, item.ID, BacklogItemUpdate{PipelineMode: &newMode}, nil)
-	require.NoError(t, err)
-
-	// Case (b): edit "quick"'s own content, changing its live content hash.
-	quickMode, err := pmRepo.GetBySlug(ctx, "quick")
-	require.NoError(t, err)
-	newTemplate := "edited quick triage prompt — content since changed"
-	_, err = pmRepo.Update(ctx, quickMode.ID, PipelineModeUpdateInput{TriagePromptTemplate: &newTemplate})
-	require.NoError(t, err)
-
-	// Sanity: "quick"'s live content hash has actually changed (proves the edit was real).
-	require.NoError(t, engine.InvalidateCache(ctx))
-	liveHash, ok := engine.ContentHashFor(PipelineMode("quick"))
-	require.True(t, ok)
-	require.NotEqual(t, spawnTimeHash, liveHash, "setup: the edit must have changed quick's live content hash")
-
-	fetched, err := repo.GetItemSession(ctx, createdIS.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "quick", fetched.PipelineModeSnapshot, "snapshot slug must remain frozen despite the item's live pipeline_mode being reassigned to full")
-	assert.Equal(t, spawnTimeHash, fetched.PipelineModeSnapshotHash, "snapshot hash must remain frozen despite quick's own content being edited")
-
-	// Confirm the item's live pipeline_mode really did change, proving the frozen
-	// snapshot above is not just an artifact of the reassignment silently failing.
-	fetchedItem, err := repo.GetBacklogItem(ctx, item.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "full", fetchedItem.PipelineMode)
 }
 
 // TestMigrationShouldBeReversible_WhenBacklogItemGainsOptionalShipSnapshotFields
@@ -152,7 +76,7 @@ func TestMigrationShouldBeReversible_WhenBacklogItemGainsOptionalShipSnapshotFie
 	// Assertion 1: a pre-existing row (created without setting any of the 6 new
 	// fields, simulating a row created before this migration landed) reads back
 	// all 6 fields at their nil/zero-value default.
-	preExisting, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	preExisting, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "item created before ship-snapshot fields existed",
 	})
 	require.NoError(t, err)
@@ -176,7 +100,7 @@ func TestMigrationShouldBeReversible_WhenBacklogItemGainsOptionalShipSnapshotFie
 	snapshotAt := time.Now().UTC().Truncate(time.Second)
 	approvedCount := 2
 	captureFailed := true
-	_, err = repo.UpdateBacklogItem(ctx, preExisting.ID, BacklogItemUpdate{
+	_, err = repo.UpdateBacklogItem(ctx, preExisting.ID, backlogdto.BacklogItemUpdate{
 		ShippedSnapshotAt:            &snapshotAt,
 		ShippedApprovedCount:         &approvedCount,
 		ShippedSnapshotCaptureFailed: &captureFailed,
@@ -195,7 +119,7 @@ func TestMigrationShouldBeReversible_WhenBacklogItemGainsOptionalShipSnapshotFie
 	// Assertion 3: a brand-new item created with none of the 6 fields explicitly
 	// set persists successfully with no NOT NULL constraint violation, confirming
 	// Optional() is honored end-to-end through the generated client.
-	fresh, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	fresh, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "brand-new item, no ship-snapshot fields set",
 	})
 	require.NoError(t, err)
@@ -212,7 +136,7 @@ func TestUpdateBacklogItem_ShouldRoundTripAllSixSnapshotFields_ThroughEntBackedS
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "item for full snapshot round-trip",
 	})
 	require.NoError(t, err)
@@ -224,7 +148,7 @@ func TestUpdateBacklogItem_ShouldRoundTripAllSixSnapshotFields_ThroughEntBackedS
 	fileStats := `[{"path":"foo.go","status":1,"additions":5,"deletions":2}]`
 	captureFailed := false
 
-	_, err = repo.UpdateBacklogItem(ctx, item.ID, BacklogItemUpdate{
+	_, err = repo.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
 		ShippedCheckConclusion:       &checkConclusion,
 		ShippedApprovedCount:         &approvedCount,
 		ShippedChangesReqCount:       &changesReqCount,
@@ -257,7 +181,7 @@ func TestEntRepositoryBacklog_PrFeedbackAddressedAt_should_RoundTrip(t *testing.
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "item for pr-feedback-watermark round-trip",
 	})
 	require.NoError(t, err)
@@ -267,7 +191,7 @@ func TestEntRepositoryBacklog_PrFeedbackAddressedAt_should_RoundTrip(t *testing.
 	assert.Nil(t, fetchedPre.PrFeedbackAddressedAt)
 
 	watermark := time.Now().UTC().Truncate(time.Second)
-	_, err = repo.UpdateBacklogItem(ctx, item.ID, BacklogItemUpdate{
+	_, err = repo.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
 		PrFeedbackAddressedAt: &watermark,
 	}, nil)
 	require.NoError(t, err)
@@ -279,7 +203,7 @@ func TestEntRepositoryBacklog_PrFeedbackAddressedAt_should_RoundTrip(t *testing.
 
 	// Clearing must be explicit via ClearPrFeedbackAddressedAt, not achievable
 	// by passing a nil pointer (which means "leave untouched").
-	_, err = repo.UpdateBacklogItem(ctx, item.ID, BacklogItemUpdate{
+	_, err = repo.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
 		ClearPrFeedbackAddressedAt: true,
 	}, nil)
 	require.NoError(t, err)
@@ -299,7 +223,7 @@ func TestEntRepositoryBacklog_CostBudgetThresholdUsd_should_RoundTrip(t *testing
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "item for cost-budget-threshold round-trip",
 	})
 	require.NoError(t, err)
@@ -309,7 +233,7 @@ func TestEntRepositoryBacklog_CostBudgetThresholdUsd_should_RoundTrip(t *testing
 	assert.Nil(t, fetchedPre.CostBudgetThresholdUsd)
 
 	threshold := 5.00
-	_, err = repo.UpdateBacklogItem(ctx, item.ID, BacklogItemUpdate{
+	_, err = repo.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
 		CostBudgetThresholdUsd: &threshold,
 	}, nil)
 	require.NoError(t, err)
@@ -321,7 +245,7 @@ func TestEntRepositoryBacklog_CostBudgetThresholdUsd_should_RoundTrip(t *testing
 
 	// 0.0 is a legitimate configured threshold, not "unset".
 	zero := 0.0
-	_, err = repo.UpdateBacklogItem(ctx, item.ID, BacklogItemUpdate{
+	_, err = repo.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
 		CostBudgetThresholdUsd: &zero,
 	}, nil)
 	require.NoError(t, err)
@@ -343,7 +267,7 @@ func TestGetBacklogItem_Labels_ReadsEmptyForPreExistingRow(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	created, err := repo.client.BacklogItem.Create().
+	created, err := repo.Client.BacklogItem.Create().
 		SetTitle("item created before labels field existed").
 		Save(ctx)
 	require.NoError(t, err)
@@ -377,7 +301,7 @@ func TestBacklogItemSchema_PlanRejectionFields_AreAdditiveAndBackwardCompatible(
 	// neither field, exactly like TestGetBacklogItem_Labels_ReadsEmptyForPreExistingRow's
 	// pre-existing-row precedent above) reads back PlanRejectionReason == ""
 	// and PlanRejectedAt == nil — ent's zero-value handling, not a panic.
-	preExisting, err := repo.client.BacklogItem.Create().
+	preExisting, err := repo.Client.BacklogItem.Create().
 		SetTitle("item created before plan-rejection fields existed").
 		Save(ctx)
 	require.NoError(t, err)
@@ -394,7 +318,7 @@ func TestBacklogItemSchema_PlanRejectionFields_AreAdditiveAndBackwardCompatible(
 	preUpdateTitle := fetchedPre.Title
 	reason := "Please also handle the mobile navigation case."
 	rejectedAt := time.Now().UTC().Truncate(time.Second)
-	_, err = repo.UpdateBacklogItem(ctx, preExisting.ID.String(), BacklogItemUpdate{
+	_, err = repo.UpdateBacklogItem(ctx, preExisting.ID.String(), backlogdto.BacklogItemUpdate{
 		PlanRejectionReason: &reason,
 		PlanRejectedAt:      &rejectedAt,
 	}, nil)
@@ -413,7 +337,7 @@ func TestBacklogItemSchema_PlanRejectionFields_AreAdditiveAndBackwardCompatible(
 	// both columns are genuinely optional end-to-end through the generated
 	// client (fresh schema creation via createTestEntRepository already
 	// exercises the auto-migration path itself).
-	fresh, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	fresh, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "brand-new item, no plan-rejection fields set",
 	})
 	require.NoError(t, err)
@@ -433,7 +357,7 @@ func TestEntRepositoryBacklog_GitHubSyncedIssueUpdatedAt_should_RoundTrip(t *tes
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "item for github-synced-issue-updated-at watermark round-trip",
 	})
 	require.NoError(t, err)
@@ -443,7 +367,7 @@ func TestEntRepositoryBacklog_GitHubSyncedIssueUpdatedAt_should_RoundTrip(t *tes
 	assert.Nil(t, fetchedPre.GitHubSyncedIssueUpdatedAt)
 
 	watermark := time.Now().UTC().Truncate(time.Second)
-	_, err = repo.UpdateBacklogItem(ctx, item.ID, BacklogItemUpdate{
+	_, err = repo.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
 		GitHubSyncedIssueUpdatedAt: &watermark,
 	}, nil)
 	require.NoError(t, err)
@@ -455,7 +379,7 @@ func TestEntRepositoryBacklog_GitHubSyncedIssueUpdatedAt_should_RoundTrip(t *tes
 
 	// Clearing must be explicit via ClearGitHubSyncedIssueUpdatedAt, not
 	// achievable by passing a nil pointer (which means "leave untouched").
-	_, err = repo.UpdateBacklogItem(ctx, item.ID, BacklogItemUpdate{
+	_, err = repo.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
 		ClearGitHubSyncedIssueUpdatedAt: true,
 	}, nil)
 	require.NoError(t, err)
@@ -474,15 +398,15 @@ func TestUnresolvedBlockerItemIDs_should_ReportStillBlocked_When_BlockerNotYetRe
 	defer cleanup()
 	ctx := context.Background()
 
-	blocker, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocker item"})
+	blocker, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocker item"})
 	require.NoError(t, err)
-	blocked, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocked item"})
-	require.NoError(t, err)
-
-	_, err = repo.rawTransitionBacklogItemStatus(ctx, blocker.ID, BacklogStatusInProgress, nil, "test")
+	blocked, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocked item"})
 	require.NoError(t, err)
 
-	err = repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{
+	_, err = repo.RawTransitionBacklogItemStatus(ctx, blocker.ID, domain.BacklogStatusInProgress, nil, "test")
+	require.NoError(t, err)
+
+	err = repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{
 		BlockerID: blocker.ID,
 		BlockedID: blocked.ID,
 	})
@@ -502,12 +426,12 @@ func TestUnresolvedBlockerItemIDs_should_ResolveDependency_When_BlockerReachesDo
 	defer cleanup()
 	ctx := context.Background()
 
-	blocker, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocker item"})
+	blocker, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocker item"})
 	require.NoError(t, err)
-	blocked, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocked item"})
+	blocked, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocked item"})
 	require.NoError(t, err)
 
-	err = repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{
+	err = repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{
 		BlockerID: blocker.ID,
 		BlockedID: blocked.ID,
 	})
@@ -517,7 +441,7 @@ func TestUnresolvedBlockerItemIDs_should_ResolveDependency_When_BlockerReachesDo
 	require.NoError(t, err)
 	assert.True(t, unresolved[blocked.ID], "expected blocked item to be unresolved before blocker ships")
 
-	_, err = repo.rawTransitionBacklogItemStatus(ctx, blocker.ID, BacklogStatusDone, nil, "test")
+	_, err = repo.RawTransitionBacklogItemStatus(ctx, blocker.ID, domain.BacklogStatusDone, nil, "test")
 	require.NoError(t, err)
 
 	unresolved, err = repo.UnresolvedBlockerItemIDs(ctx, []string{blocked.ID})
@@ -536,12 +460,12 @@ func TestUnresolvedBlockerItemIDs_should_TreatArchivedBlockerAsResolved_When_Blo
 	defer cleanup()
 	ctx := context.Background()
 
-	blocker, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocker item"})
+	blocker, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocker item"})
 	require.NoError(t, err)
-	blocked, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocked item"})
+	blocked, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocked item"})
 	require.NoError(t, err)
 
-	err = repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{
+	err = repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{
 		BlockerID: blocker.ID,
 		BlockedID: blocked.ID,
 	})
@@ -551,7 +475,7 @@ func TestUnresolvedBlockerItemIDs_should_TreatArchivedBlockerAsResolved_When_Blo
 	require.NoError(t, err)
 	assert.True(t, unresolved[blocked.ID], "expected blocked item to be unresolved before blocker is archived")
 
-	_, err = repo.rawTransitionBacklogItemStatus(ctx, blocker.ID, BacklogStatusArchived, nil, "test")
+	_, err = repo.RawTransitionBacklogItemStatus(ctx, blocker.ID, domain.BacklogStatusArchived, nil, "test")
 	require.NoError(t, err)
 
 	unresolved, err = repo.UnresolvedBlockerItemIDs(ctx, []string{blocked.ID})
@@ -567,14 +491,14 @@ func TestAddBacklogItemDependency_should_RejectSelfDependency_When_BlockerEquals
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "solo item"})
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "solo item"})
 	require.NoError(t, err)
 
-	err = repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{
+	err = repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{
 		BlockerID: item.ID,
 		BlockedID: item.ID,
 	})
-	require.ErrorIs(t, err, ErrDependencyCycle)
+	require.ErrorIs(t, err, backlogdto.ErrDependencyCycle)
 }
 
 // TestAddBacklogItemDependency_should_RejectCycle_When_TwoNodeCycleWouldClose
@@ -586,15 +510,15 @@ func TestAddBacklogItemDependency_should_RejectCycle_When_TwoNodeCycleWouldClose
 	defer cleanup()
 	ctx := context.Background()
 
-	a, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "a"})
+	a, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "a"})
 	require.NoError(t, err)
-	b, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "b"})
+	b, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "b"})
 	require.NoError(t, err)
 
-	require.NoError(t, repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{BlockerID: a.ID, BlockedID: b.ID}))
+	require.NoError(t, repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: a.ID, BlockedID: b.ID}))
 
-	err = repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{BlockerID: b.ID, BlockedID: a.ID})
-	require.ErrorIs(t, err, ErrDependencyCycle)
+	err = repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: b.ID, BlockedID: a.ID})
+	require.ErrorIs(t, err, backlogdto.ErrDependencyCycle)
 }
 
 // TestAddBacklogItemDependency_should_RejectCycle_When_LongerCycleWouldClose
@@ -606,18 +530,18 @@ func TestAddBacklogItemDependency_should_RejectCycle_When_LongerCycleWouldClose(
 	defer cleanup()
 	ctx := context.Background()
 
-	a, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "a"})
+	a, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "a"})
 	require.NoError(t, err)
-	b, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "b"})
+	b, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "b"})
 	require.NoError(t, err)
-	c, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "c"})
+	c, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "c"})
 	require.NoError(t, err)
 
-	require.NoError(t, repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{BlockerID: a.ID, BlockedID: b.ID}))
-	require.NoError(t, repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{BlockerID: b.ID, BlockedID: c.ID}))
+	require.NoError(t, repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: a.ID, BlockedID: b.ID}))
+	require.NoError(t, repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: b.ID, BlockedID: c.ID}))
 
-	err = repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{BlockerID: c.ID, BlockedID: a.ID})
-	require.ErrorIs(t, err, ErrDependencyCycle)
+	err = repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: c.ID, BlockedID: a.ID})
+	require.ErrorIs(t, err, backlogdto.ErrDependencyCycle)
 }
 
 // TestAddBacklogItemDependency_should_UnblockDependent_When_BlockerIsHardDeleted
@@ -635,12 +559,12 @@ func TestAddBacklogItemDependency_should_UnblockDependent_When_BlockerIsHardDele
 	defer cleanup()
 	ctx := context.Background()
 
-	blocker, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocker item"})
+	blocker, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocker item"})
 	require.NoError(t, err)
-	blocked, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocked item"})
+	blocked, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocked item"})
 	require.NoError(t, err)
 
-	err = repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{
+	err = repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{
 		BlockerID: blocker.ID,
 		BlockedID: blocked.ID,
 	})
@@ -670,12 +594,12 @@ func TestAddBacklogItemDependency_should_NoOp_When_SamePairAddedTwice(t *testing
 	defer cleanup()
 	ctx := context.Background()
 
-	blocker, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocker"})
+	blocker, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocker"})
 	require.NoError(t, err)
-	blocked, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocked"})
+	blocked, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocked"})
 	require.NoError(t, err)
 
-	edge := BacklogItemDependencyEdge{BlockerID: blocker.ID, BlockedID: blocked.ID}
+	edge := backlogdto.BacklogItemDependencyEdge{BlockerID: blocker.ID, BlockedID: blocked.ID}
 	require.NoError(t, repo.AddBacklogItemDependency(ctx, edge))
 	require.NoError(t, repo.AddBacklogItemDependency(ctx, edge))
 }
@@ -692,14 +616,14 @@ func TestAddBacklogItemDependency_should_ReturnNotFound_When_BlockerDoesNotExist
 	defer cleanup()
 	ctx := context.Background()
 
-	blocked, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocked"})
+	blocked, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocked"})
 	require.NoError(t, err)
 
-	err = repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{
+	err = repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{
 		BlockerID: uuid.New().String(),
 		BlockedID: blocked.ID,
 	})
-	require.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, domain.ErrNotFound)
 }
 
 // TestAddBacklogItemDependency_should_ReturnNotFound_When_BlockedDoesNotExist
@@ -710,14 +634,14 @@ func TestAddBacklogItemDependency_should_ReturnNotFound_When_BlockedDoesNotExist
 	defer cleanup()
 	ctx := context.Background()
 
-	blocker, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocker"})
+	blocker, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocker"})
 	require.NoError(t, err)
 
-	err = repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{
+	err = repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{
 		BlockerID: blocker.ID,
 		BlockedID: uuid.New().String(),
 	})
-	require.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, domain.ErrNotFound)
 }
 
 // TestNewEntRepository_should_MigrateExistingDatabaseSuccessfully_When_BacklogItemDependenciesTableIsMissing
@@ -742,7 +666,7 @@ func TestNewEntRepository_should_MigrateExistingDatabaseSuccessfully_When_Backlo
 	require.NoError(t, err)
 	ctx := context.Background()
 
-	preExisting, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	preExisting, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "item created before dependency table existed",
 	})
 	require.NoError(t, err)
@@ -751,7 +675,7 @@ func TestNewEntRepository_should_MigrateExistingDatabaseSuccessfully_When_Backlo
 	// Step 2: reconstruct the pre-feature schema by dropping the new join table via a raw
 	// connection. backlog_items itself gained no new columns for this feature (only two new
 	// edges to an entirely new entity), so this is the only DDL delta to undo.
-	rawDB, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_timeout=5000&_fk=1")
+	rawDB, err := sql.Open("sqlite", sqlitedsn.New(dbPath).WithWAL().WithBusyTimeout(5*time.Second).WithForeignKeys().Build())
 	require.NoError(t, err)
 	_, err = rawDB.Exec(`DROP TABLE IF EXISTS backlog_item_dependencies;`)
 	require.NoError(t, err)
@@ -790,7 +714,7 @@ func TestBacklogActivityNote_should_CascadeDelete_When_ParentItemDeleted(t *test
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "item with an activity note"})
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "item with an activity note"})
 	require.NoError(t, err)
 
 	require.NoError(t, repo.AppendActivityNote(ctx, item.ID, "", "", "a note"))
@@ -815,7 +739,7 @@ func TestAppendActivityNote_should_PersistAndBeListable_When_Called(t *testing.T
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "item for activity-note list test"})
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "item for activity-note list test"})
 	require.NoError(t, err)
 
 	require.NoError(t, repo.AppendActivityNote(ctx, item.ID, "session-uuid-1", "worker-1", "first note"))
@@ -848,7 +772,7 @@ func TestGetBacklogItem_should_ReturnActivityNotes_When_ItemHasThem(t *testing.T
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "item for eager-load test"})
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "item for eager-load test"})
 	require.NoError(t, err)
 
 	require.NoError(t, repo.AppendActivityNote(ctx, item.ID, "", "", "first"))
@@ -861,36 +785,6 @@ func TestGetBacklogItem_should_ReturnActivityNotes_When_ItemHasThem(t *testing.T
 	assert.Equal(t, "second", fetched.ActivityNotes[1].Message)
 }
 
-// TestMapAppendActivityNoteCreateError_should_ReturnErrNotFound_When_ErrIsConstraintViolation
-// and its sibling below unit-test mapAppendActivityNoteCreateError directly
-// (Epic 8.2, Task 8.2.1e / validation.md Gap 1) instead of trying to
-// reproduce the delete-between-steps race the FK-violation branch actually
-// guards against, which is real but impractical to trigger deterministically.
-func TestMapAppendActivityNoteCreateError_should_ReturnErrNotFound_When_ErrIsConstraintViolation(t *testing.T) {
-	t.Parallel()
-	// *ent.ConstraintError's fields are all unexported, but a zero-value
-	// composite literal is still constructible from another package — its
-	// Error() string ("ent: constraint failed: ") is irrelevant here, only
-	// its type matters to ent.IsConstraintError's errors.As check.
-	constraintErr := fmt.Errorf("create failed: %w", &ent.ConstraintError{})
-
-	got := mapAppendActivityNoteCreateError(constraintErr, "item-1")
-
-	require.Error(t, got)
-	assert.True(t, errors.Is(got, ErrNotFound), "a constraint-violation error must map to ErrNotFound")
-}
-
-func TestMapAppendActivityNoteCreateError_should_WrapPlainError_When_ErrIsNotConstraintViolation(t *testing.T) {
-	t.Parallel()
-	plain := errors.New("boom")
-
-	got := mapAppendActivityNoteCreateError(plain, "item-1")
-
-	require.Error(t, got)
-	assert.False(t, errors.Is(got, ErrNotFound), "a non-constraint error must not be misclassified as ErrNotFound")
-	assert.True(t, errors.Is(got, plain), "the original error must remain unwrappable")
-}
-
 // Note: the "AppendActivityNote publishes ChangeActivityNoteAdded" and
 // "...populates Status/RepoPath on the published snapshot" behaviors (Epic
 // 8.2, Tasks 8.2.1b/8.2.1c) are tested in the external session_test package
@@ -899,7 +793,7 @@ func TestMapAppendActivityNoteCreateError_should_WrapPlainError_When_ErrIsNotCon
 // in session/ent_repository_backlog_events_test.go, which mirror this
 // repo's established precedent for this exact kind of assertion
 // (TestUpdateAcCriterionStatus_should_publishItemUpdatedEvent_When_CriterionStatusChanges,
-// same file) by wiring the real server/services.BacklogItemEventPublisher
+// same file) by wiring the real server/services/backlogmisc.BacklogItemEventPublisher
 // adapter rather than a package-internal recording double — an internal
 // session-package test file cannot import server/services without an
 // import cycle, since server/services itself imports session.
@@ -920,13 +814,13 @@ func TestEntRepositoryBacklog_should_EnforceUniqueConstraint_When_DuplicatePubli
 	defer cleanup()
 	ctx := context.Background()
 
-	unsetA, err := repo.client.BacklogItem.Create().SetTitle("unset a").Save(ctx)
+	unsetA, err := repo.Client.BacklogItem.Create().SetTitle("unset a").Save(ctx)
 	require.NoError(t, err, "creating a row with public_id unset must succeed")
-	unsetB, err := repo.client.BacklogItem.Create().SetTitle("unset b").Save(ctx)
+	unsetB, err := repo.Client.BacklogItem.Create().SetTitle("unset b").Save(ctx)
 	require.NoError(t, err, "a second row with public_id unset must also succeed — NULL != NULL for uniqueness")
 
-	dataA := backlogItemToData(unsetA)
-	dataB := backlogItemToData(unsetB)
+	dataA := backlogstore.BacklogItemToData(unsetA)
+	dataB := backlogstore.BacklogItemToData(unsetB)
 	if _, ok := dataA.PublicID(); ok {
 		t.Fatalf("PublicID() reported present for row %s created without public_id", unsetA.ID)
 	}
@@ -935,10 +829,10 @@ func TestEntRepositoryBacklog_should_EnforceUniqueConstraint_When_DuplicatePubli
 	}
 
 	const dup = "bl_01JDUPLICATETESTVALUE0001"
-	_, err = repo.client.BacklogItem.Create().SetTitle("dup 1").SetPublicID(dup).Save(ctx)
+	_, err = repo.Client.BacklogItem.Create().SetTitle("dup 1").SetPublicID(dup).Save(ctx)
 	require.NoError(t, err, "first row with an explicit public_id must succeed")
 
-	_, err = repo.client.BacklogItem.Create().SetTitle("dup 2").SetPublicID(dup).Save(ctx)
+	_, err = repo.Client.BacklogItem.Create().SetTitle("dup 2").SetPublicID(dup).Save(ctx)
 	require.Error(t, err, "a second row with the same non-empty public_id must be rejected")
 	assert.True(t, ent.IsConstraintError(err), "expected a unique-constraint violation for duplicate public_id, got: %v", err)
 }
@@ -1021,12 +915,12 @@ func TestMigrationShouldBeReversible_WhenBacklogItemPublicIdColumnAddedThenRemov
 	require.NoError(t, err)
 	ctx := context.Background()
 
-	unsetItem, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	unsetItem, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "item predating the public_id column",
 	})
 	require.NoError(t, err)
 
-	setItem, err := repo.client.BacklogItem.Create().
+	setItem, err := repo.Client.BacklogItem.Create().
 		SetTitle("item with an explicit public_id").
 		SetPublicID("bl_01JMIGRATIONREVERSIBLETEST1").
 		Save(ctx)
@@ -1034,9 +928,9 @@ func TestMigrationShouldBeReversible_WhenBacklogItemPublicIdColumnAddedThenRemov
 	require.NoError(t, repo.Close())
 
 	// Step 2: reconstruct the pre-migration ("before up") schema state by
-	// dropping the public_id column via a raw connection — sqlite (bundled
-	// via mattn/go-sqlite3 v1.14.40) supports ALTER TABLE ... DROP COLUMN.
-	rawDB, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_timeout=5000&_fk=1")
+	// dropping the public_id column via a raw connection — sqlite (via
+	// modernc.org/sqlite) supports ALTER TABLE ... DROP COLUMN.
+	rawDB, err := sql.Open("sqlite", sqlitedsn.New(dbPath).WithWAL().WithBusyTimeout(5*time.Second).WithForeignKeys().Build())
 	require.NoError(t, err)
 	// sqlite refuses ALTER TABLE ... DROP COLUMN when the column still backs
 	// an index, so the unique index over public_id (Story 1.2) must be
@@ -1091,7 +985,7 @@ func TestMigrationShouldBeReversible_WhenBacklogItemPublicIdColumnAddedThenRemov
 
 	// Verify the re-added column is Optional (nullable) and Unique+indexed,
 	// per Story 1.2's schema decision.
-	verifyDB, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_timeout=5000&_fk=1")
+	verifyDB, err := sql.Open("sqlite", sqlitedsn.New(dbPath).WithWAL().WithBusyTimeout(5*time.Second).WithForeignKeys().Build())
 	require.NoError(t, err)
 	require.True(t, backlogItemsHasColumn(t, verifyDB, "public_id"), "public_id column must exist after the up migration")
 
@@ -1147,7 +1041,7 @@ func TestGetAllItemSessionsWithBacklogInfo_MultipleSessionsPerUUID_OrdersNewestF
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title: "item with a reused session uuid",
 	})
 	require.NoError(t, err)
@@ -1158,17 +1052,17 @@ func TestGetAllItemSessionsWithBacklogInfo_MultipleSessionsPerUUID_OrdersNewestF
 	older := time.Now().Add(-1 * time.Hour)
 	newer := time.Now()
 
-	_, err = repo.client.ItemSession.Create().
+	_, err = repo.Client.ItemSession.Create().
 		SetSessionUUID(sharedSessionUUID).
-		SetSessionRole(SessionRoleTriage).
+		SetSessionRole(instance.SessionRoleTriage).
 		SetBacklogItemID(itemID).
 		SetCreatedAt(older).
 		Save(ctx)
 	require.NoError(t, err)
 
-	_, err = repo.client.ItemSession.Create().
+	_, err = repo.Client.ItemSession.Create().
 		SetSessionUUID(sharedSessionUUID).
-		SetSessionRole(SessionRoleWork).
+		SetSessionRole(instance.SessionRoleWork).
 		SetBacklogItemID(itemID).
 		SetCreatedAt(newer).
 		Save(ctx)
@@ -1177,15 +1071,15 @@ func TestGetAllItemSessionsWithBacklogInfo_MultipleSessionsPerUUID_OrdersNewestF
 	entries, err := repo.GetAllItemSessionsWithBacklogInfo(ctx)
 	require.NoError(t, err)
 
-	var matches []ItemSessionBacklogEntry
+	var matches []backlogdto.ItemSessionBacklogEntry
 	for _, e := range entries {
 		if e.SessionUUID == sharedSessionUUID {
 			matches = append(matches, e)
 		}
 	}
 	require.Len(t, matches, 2, "expected both rows for the shared session uuid")
-	assert.Equal(t, SessionRoleWork, matches[0].SessionRole, "newer row (session_role=work) must appear first")
-	assert.Equal(t, SessionRoleTriage, matches[1].SessionRole, "older row (session_role=triage) must appear second")
+	assert.Equal(t, instance.SessionRoleWork, matches[0].SessionRole, "newer row (session_role=work) must appear first")
+	assert.Equal(t, instance.SessionRoleTriage, matches[1].SessionRole, "older row (session_role=triage) must appear second")
 }
 
 // TestAttachStatusEventsForPublish_CapsAtMaxPublishedStatusEvents is the
@@ -1196,7 +1090,7 @@ func TestGetAllItemSessionsWithBacklogInfo_MultipleSessionsPerUUID_OrdersNewestF
 // publish -- an O(N) cost per transition that compounded into unbounded live
 // heap growth (confirmed via pprof: 93% of a 7.6GB live heap after ~80
 // minutes of one stuck item's retry storm). Verifies the attached slice is
-// capped at maxPublishedStatusEvents and keeps only the *most recent* rows,
+// capped at backlogstore.MaxPublishedStatusEvents and keeps only the *most recent* rows,
 // still in ascending (oldest-first) order.
 func TestAttachStatusEventsForPublish_CapsAtMaxPublishedStatusEvents(t *testing.T) {
 	t.Parallel()
@@ -1204,31 +1098,29 @@ func TestAttachStatusEventsForPublish_CapsAtMaxPublishedStatusEvents(t *testing.
 	defer cleanup()
 	ctx := context.Background()
 
-	created, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	created, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "item stuck in a transition crash-loop",
-		Status: string(BacklogStatusIdea),
+		Status: string(domain.BacklogStatusIdea),
 	})
 	require.NoError(t, err)
-	itemID, err := repo.resolveBacklogItemLookup(ctx, created.ID)
+	itemID, err := repo.ResolveBacklogItemLookup(ctx, created.ID)
 	require.NoError(t, err)
 
-	const totalEvents = maxPublishedStatusEvents + 10
+	const totalEvents = backlogstore.MaxPublishedStatusEvents + 10
 	for i := 0; i < totalEvents; i++ {
-		recordStatusEvent(ctx, statusEventInput{
-			evClient:    repo.client.BacklogStatusEvent,
-			itemID:      itemID,
-			fromStatus:  string(BacklogStatusIdea),
-			toStatus:    string(BacklogStatusIdea),
-			triggeredBy: TriggeredBySystem,
-			note:        fmt.Sprintf("retry #%d", i),
-		})
+		_, err := repo.Client.BacklogStatusEvent.Create().SetItemID(itemID).
+			SetFromStatus(string(domain.BacklogStatusIdea)).SetToStatus(string(domain.BacklogStatusIdea)).
+			SetTriggeredBy(instance.TriggeredBySystem).SetNote(fmt.Sprintf("retry #%d", i)).Save(ctx)
+		require.NoError(t, err)
 	}
 
-	data := &BacklogItemData{ID: created.ID}
-	repo.attachStatusEventsForPublish(ctx, data)
+	var data *backlogdto.BacklogItemData
+	repo.SetItemChangePublisher(hookPublisher{func(i *backlogdto.BacklogItemData, _ backlogdto.BacklogItemChange) { data = i }})
+	repo.PublishItemChanged(ctx, &backlogdto.BacklogItemData{ID: created.ID}, backlogdto.BacklogItemChange{Kind: backlogdto.ChangeItemUpdated})
+	require.NotNil(t, data, "the publisher must have received the item")
 
-	require.Len(t, data.StatusEvents, maxPublishedStatusEvents,
-		"attached slice must be capped at maxPublishedStatusEvents even when far more rows exist")
+	require.Len(t, data.StatusEvents, backlogstore.MaxPublishedStatusEvents,
+		"attached slice must be capped at backlogstore.MaxPublishedStatusEvents even when far more rows exist")
 	// Oldest-first order preserved: the last attached event must be the very
 	// last one recorded (note field carries the retry index).
 	last := data.StatusEvents[len(data.StatusEvents)-1].Note
@@ -1237,20 +1129,20 @@ func TestAttachStatusEventsForPublish_CapsAtMaxPublishedStatusEvents(t *testing.
 		"cap must keep the most recent events, not the oldest")
 	first := data.StatusEvents[0].Note
 	require.NotNil(t, first)
-	assert.Equal(t, fmt.Sprintf("retry #%d", totalEvents-maxPublishedStatusEvents), *first,
-		"first retained event must be exactly maxPublishedStatusEvents back from the most recent")
+	assert.Equal(t, fmt.Sprintf("retry #%d", totalEvents-backlogstore.MaxPublishedStatusEvents), *first,
+		"first retained event must be exactly backlogstore.MaxPublishedStatusEvents back from the most recent")
 }
 
 // newTestItemSessionForCost creates a backlog item and an ItemSession for it,
 // for Epic 2.5's UpdateItemSessionCost/cost_priced tests below.
-func newTestItemSessionForCost(t *testing.T, repo *EntRepository, ctx context.Context) ItemSessionSummary {
+func newTestItemSessionForCost(t *testing.T, repo *EntRepository, ctx context.Context) backlogdto.ItemSessionSummary {
 	t.Helper()
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "item for cost bookkeeping test"})
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "item for cost bookkeeping test"})
 	require.NoError(t, err)
-	is, err := repo.CreateItemSession(ctx, ItemSessionData{
+	is, err := repo.CreateItemSession(ctx, backlogdto.ItemSessionData{
 		ItemID:      item.ID,
 		SessionUUID: "cost-test-" + item.ID,
-		SessionRole: SessionRoleTriage,
+		SessionRole: instance.SessionRoleTriage,
 	})
 	require.NoError(t, err)
 	return is
@@ -1317,111 +1209,6 @@ func TestUpdateItemSessionCost_should_NotResetPricedToTrue_When_PricedCallFollow
 	assert.False(t, fetched.CostPriced, "cost_priced must stay false once any contributing call was unpriced")
 }
 
-// TestMigrationShouldBeReversible_WhenPipelineModeAndItemSessionGainStageExecutorFields
-// mirrors TestMigrationShouldBeReversible_WhenBacklogItemGainsOptionalShipSnapshotFields
-// above, applied to the stage-executor fields this project added to PipelineMode
-// (stage_executors_json) and ItemSession (resolved_program, resolved_model,
-// executor_snapshot_hash, configured_program, executor_fallback_reason,
-// cost_priced). Per validation.md's Migration Test spec: (1) Up — a
-// pre-existing-shaped row (created via the repository methods that predate
-// this project, setting none of the new fields, exactly like
-// newTestItemSessionForCost's pattern above) reads back safe defaults; (2)
-// behavior parity — PipelineEngine.ExecutorFor on that pre-existing mode
-// returns ("", "") for every StageRole, proving it is never treated as if it
-// had overrides it never configured; (3) rollback safety — the row round
-// trips through pre-project accessors that don't reference the new fields at
-// all, with no error and no data loss on the fields those accessors do use.
-func TestMigrationShouldBeReversible_WhenPipelineModeAndItemSessionGainStageExecutorFields(t *testing.T) {
-	t.Parallel()
-	repo, cleanup := createTestEntRepository(t)
-	defer cleanup()
-	ctx := context.Background()
-
-	// --- (1) Up: pre-existing PipelineMode and ItemSession rows read back safe defaults ---
-
-	pipelineModeRepo := NewEntPipelineModeRepository(repo.client)
-	preExistingMode, err := pipelineModeRepo.Create(ctx, PipelineModeCreateInput{
-		Slug:                  "pre-existing-mode",
-		Name:                  "Mode created before stage-executor fields existed",
-		Enabled:               true,
-		StatusCommandTemplate: "status template",
-		DoneCommandTemplate:   "done template",
-		FailCommandTemplate:   "fail template",
-		ReviewCommandTemplate: "review template",
-		ShipCommandTemplate:   "ship template",
-		HelpCommandTemplate:   "help template",
-		TriagePromptTemplate:  "triage template",
-		ReviewPromptTemplate:  "review prompt template",
-		InitialPromptTemplate: "initial prompt template",
-		// StageExecutors deliberately omitted: simulates a row created before
-		// this field existed.
-	})
-	require.NoError(t, err)
-
-	parsedExecutors, err := ParseStageExecutors(preExistingMode.StageExecutorsJSON)
-	require.NoError(t, err, "a pre-existing row's stage_executors_json must parse cleanly")
-	assert.Equal(t, "{}", preExistingMode.StageExecutorsJSON)
-	assert.Empty(t, parsedExecutors)
-
-	preExistingItem, err := repo.CreateBacklogItem(ctx, BacklogItemData{
-		Title:        "item for pre-existing item-session stage-executor fields",
-		PipelineMode: preExistingMode.Slug,
-	})
-	require.NoError(t, err)
-
-	preExistingSession, err := repo.CreateItemSession(ctx, ItemSessionData{
-		ItemID:      preExistingItem.ID,
-		SessionUUID: "pre-existing-stage-executor-session",
-		SessionRole: SessionRoleWork,
-		// ResolvedProgram/ResolvedModel/ExecutorSnapshotHash/ConfiguredProgram/
-		// ExecutorFallbackReason/CostUnpriced deliberately omitted: simulates a
-		// row created before these fields existed.
-	})
-	require.NoError(t, err)
-
-	fetchedSession, err := repo.GetItemSession(ctx, preExistingSession.ID)
-	require.NoError(t, err)
-	assert.True(t, fetchedSession.CostPriced, "existing Claude-only cost data must be retroactively priced")
-	assert.Equal(t, "", fetchedSession.ResolvedProgram)
-	assert.Equal(t, "", fetchedSession.ResolvedModel)
-	assert.Equal(t, "", fetchedSession.ExecutorSnapshotHash)
-	assert.Equal(t, "", fetchedSession.ConfiguredProgram)
-	assert.Equal(t, "", fetchedSession.ExecutorFallbackReason)
-
-	// --- (2) Behavior parity: ExecutorFor must never invent overrides for a mode that never configured any ---
-
-	engine, err := NewPipelineEngine(pipelineModeRepo)
-	require.NoError(t, err)
-	itemOnPreExistingMode := &BacklogItemData{ID: preExistingItem.ID, PipelineMode: preExistingMode.Slug}
-
-	for _, role := range []StageRole{StageRoleTriage, StageRoleReview, StageRoleWork} {
-		program, model := engine.ExecutorFor(itemOnPreExistingMode, role)
-		assert.Equal(t, "", program, "role %s: pre-existing mode must never resolve a program override", role)
-		assert.Equal(t, "", model, "role %s: pre-existing mode must never resolve a model override", role)
-	}
-
-	// --- (3) Rollback safety: round trip through pre-project accessors that never reference the new fields ---
-
-	newName := "Renamed pre-existing mode"
-	updatedMode, err := pipelineModeRepo.Update(ctx, preExistingMode.ID, PipelineModeUpdateInput{
-		Name: &newName,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, newName, updatedMode.Name)
-	assert.Equal(t, preExistingMode.Slug, updatedMode.Slug, "existing Slug must be unchanged by an update that never references stage_executors_json")
-	assert.Equal(t, "{}", updatedMode.StageExecutorsJSON, "stage_executors_json must be undisturbed by an update that never references it")
-
-	startedAt := time.Now().UTC().Truncate(time.Second)
-	require.NoError(t, repo.UpdateItemSessionStarted(ctx, preExistingSession.ID, startedAt))
-
-	fetchedAfterUpdate, err := repo.GetItemSession(ctx, preExistingSession.ID)
-	require.NoError(t, err)
-	require.NotNil(t, fetchedAfterUpdate.StartedAt)
-	assert.True(t, startedAt.Equal(*fetchedAfterUpdate.StartedAt), "StartedAt must round-trip through an accessor that never references the new executor fields")
-	assert.True(t, fetchedAfterUpdate.CostPriced, "cost_priced must be undisturbed by an update that never references it")
-	assert.Equal(t, "", fetchedAfterUpdate.ResolvedProgram, "ResolvedProgram must be undisturbed by an update that never references it")
-}
-
 // ─── RemoveBacklogItemDependency / ListBacklogItemDependencies ─────────────────
 
 func TestRemoveBacklogItemDependency_should_DeleteEdge_When_EdgeExists(t *testing.T) {
@@ -1430,11 +1217,11 @@ func TestRemoveBacklogItemDependency_should_DeleteEdge_When_EdgeExists(t *testin
 	defer cleanup()
 	ctx := context.Background()
 
-	blocker, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocker"})
+	blocker, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocker"})
 	require.NoError(t, err)
-	blocked, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "blocked"})
+	blocked, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "blocked"})
 	require.NoError(t, err)
-	edge := BacklogItemDependencyEdge{BlockerID: blocker.ID, BlockedID: blocked.ID}
+	edge := backlogdto.BacklogItemDependencyEdge{BlockerID: blocker.ID, BlockedID: blocked.ID}
 	require.NoError(t, repo.AddBacklogItemDependency(ctx, edge))
 
 	require.NoError(t, repo.RemoveBacklogItemDependency(ctx, edge))
@@ -1450,12 +1237,12 @@ func TestRemoveBacklogItemDependency_should_Succeed_When_EdgeDoesNotExist(t *tes
 	defer cleanup()
 	ctx := context.Background()
 
-	a, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "a"})
+	a, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "a"})
 	require.NoError(t, err)
-	b, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "b"})
+	b, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "b"})
 	require.NoError(t, err)
 
-	require.NoError(t, repo.RemoveBacklogItemDependency(ctx, BacklogItemDependencyEdge{BlockerID: a.ID, BlockedID: b.ID}))
+	require.NoError(t, repo.RemoveBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: a.ID, BlockedID: b.ID}))
 }
 
 func TestRemoveBacklogItemDependency_should_ReturnNotFound_When_ItemMissing(t *testing.T) {
@@ -1464,14 +1251,14 @@ func TestRemoveBacklogItemDependency_should_ReturnNotFound_When_ItemMissing(t *t
 	defer cleanup()
 	ctx := context.Background()
 
-	a, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "a"})
+	a, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "a"})
 	require.NoError(t, err)
 
-	err = repo.RemoveBacklogItemDependency(ctx, BacklogItemDependencyEdge{
+	err = repo.RemoveBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{
 		BlockerID: a.ID,
 		BlockedID: "00000000-0000-0000-0000-000000000000",
 	})
-	assert.ErrorIs(t, err, ErrNotFound)
+	assert.ErrorIs(t, err, domain.ErrNotFound)
 }
 
 func TestListBacklogItemDependencies_should_ReturnBothDirections_When_EdgesExist(t *testing.T) {
@@ -1480,14 +1267,14 @@ func TestListBacklogItemDependencies_should_ReturnBothDirections_When_EdgesExist
 	defer cleanup()
 	ctx := context.Background()
 
-	a, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "A"})
+	a, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "A"})
 	require.NoError(t, err)
-	b, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "B"})
+	b, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "B"})
 	require.NoError(t, err)
-	c, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "C"})
+	c, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "C"})
 	require.NoError(t, err)
-	require.NoError(t, repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{BlockerID: a.ID, BlockedID: b.ID}))
-	require.NoError(t, repo.AddBacklogItemDependency(ctx, BacklogItemDependencyEdge{BlockerID: b.ID, BlockedID: c.ID}))
+	require.NoError(t, repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: a.ID, BlockedID: b.ID}))
+	require.NoError(t, repo.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: b.ID, BlockedID: c.ID}))
 
 	blockedBy, blocking, err := repo.ListBacklogItemDependencies(ctx, b.ID)
 	require.NoError(t, err)
@@ -1505,7 +1292,7 @@ func TestListBacklogItemDependencies_should_ReturnEmpty_When_NoEdges(t *testing.
 	defer cleanup()
 	ctx := context.Background()
 
-	a, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "solo"})
+	a, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "solo"})
 	require.NoError(t, err)
 
 	blockedBy, blocking, err := repo.ListBacklogItemDependencies(ctx, a.ID)

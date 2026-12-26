@@ -25,9 +25,12 @@ const mockXtermHandle = {
   searchPrevious: jest.fn().mockReturnValue(false),
 };
 
+const mockXtermProps: Array<{ scrollGesture?: { connectionEpoch?: number } }> = [];
+
 jest.mock("../XtermTerminal", () => {
   const React = require("react");
   const XtermTerminal = React.forwardRef((props: any, ref: any) => {
+    mockXtermProps.push(props);
     React.useImperativeHandle(ref, () => mockXtermHandle);
     return React.createElement("div", { "data-testid": "mock-xterm" });
   });
@@ -82,6 +85,10 @@ import { TerminalOutput } from "../TerminalOutput";
 import { TerminalPoolProvider } from "@/lib/terminal/TerminalPool";
 // eslint-disable-next-line import/first
 import { useTerminalStream } from "@/lib/hooks/useTerminalStream";
+// eslint-disable-next-line import/first
+import { Code, ConnectError } from "@connectrpc/connect";
+// eslint-disable-next-line import/first
+import { SessionStatus } from "@/gen/session/v1/types_pb";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -257,6 +264,56 @@ describe("TerminalOutput reconnect banner", () => {
     expect(screen.queryByText(/Reconnecting terminal/)).not.toBeInTheDocument();
   });
 
+  it("TerminalOutput_should_bumpConnectionEpoch_When_hookDrivenReconnectSucceeds", () => {
+    // The hook now owns reconnects (no TerminalOutput retry effect calling bumpConnectionEpoch),
+    // so the re-attach itself must reset gesture/paging state.
+    const mockFn = useTerminalStream as jest.Mock;
+    const epoch = () => mockXtermProps[mockXtermProps.length - 1]?.scrollGesture?.connectionEpoch;
+
+    mockFn.mockReturnValue(makeStreamMock({ isConnected: true }));
+    const { rerender } = renderTerminal();
+    const before = epoch();
+    expect(before).toBeDefined();
+
+    mockFn.mockReturnValue(makeStreamMock({ isConnected: false }));
+    rerender(withPool(<TerminalOutput sessionId="session-abc" baseUrl="/api" isVisible={false} />));
+    mockFn.mockReturnValue(makeStreamMock({ isConnected: true }));
+    rerender(withPool(<TerminalOutput sessionId="session-abc" baseUrl="/api" isVisible={false} />));
+
+    expect(epoch()).toBe((before as number) + 1);
+  });
+
+  it("TerminalOutput_should_offerManualReconnectAfterFiveSeconds_When_connectionIsLost", () => {
+    const mockFn = useTerminalStream as jest.Mock;
+    mockFn.mockReturnValue(makeStreamMock({ isConnected: true }));
+    const { rerender } = renderTerminal();
+
+    mockFn.mockReturnValue(makeStreamMock({ isConnected: false }));
+    rerender(withPool(<TerminalOutput sessionId="session-abc" baseUrl="/api" isVisible={false} />));
+    act(() => { jest.advanceTimersByTime(4900); });
+    expect(screen.queryByRole("button", { name: "Reconnect to terminal" })).not.toBeInTheDocument();
+
+    act(() => { jest.advanceTimersByTime(200); });
+    expect(screen.getByRole("button", { name: "Reconnect to terminal" })).toBeInTheDocument();
+
+    mockFn.mockReturnValue(makeStreamMock({ isConnected: true }));
+    rerender(withPool(<TerminalOutput sessionId="session-abc" baseUrl="/api" isVisible={false} />));
+    expect(screen.queryByRole("button", { name: "Reconnect to terminal" })).not.toBeInTheDocument();
+  });
+
+  it("TerminalOutput_should_showServerUnreachableStateWithRetry_When_hookReportsUnreachable", () => {
+    const connect = jest.fn();
+    (useTerminalStream as jest.Mock).mockReturnValue(
+      makeStreamMock({ isConnected: false, isServerUnreachable: true, connect })
+    );
+    renderTerminal();
+
+    expect(screen.getByText(/Server unreachable, retrying/)).toBeInTheDocument();
+    expect(screen.queryByText(/Terminal unavailable/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect to terminal" }));
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
   it("TerminalOutput_should_notAppendSeparator_When_firstConnect", () => {
     const { TerminalStreamManager } = require("@/lib/terminal/TerminalStreamManager");
     const mockWriteFn = jest.fn();
@@ -335,6 +392,19 @@ describe("TerminalOutput reconnect banner", () => {
     expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
   });
 
+  it("TerminalOutput_should_showHardFailureBanner_When_hardFailedBeforeFirstConnect", () => {
+    (useTerminalStream as jest.Mock).mockReturnValue(
+      makeStreamMock({ isConnected: false, isHardFailed: true })
+    );
+    renderTerminal();
+
+    // No timer advance and no prior connection: the alert must be immediate.
+    expect(screen.getByText(/Connection lost/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reconnect to terminal" })).toBeInTheDocument();
+    expect(screen.queryByText(/Reconnecting terminal/)).not.toBeInTheDocument();
+  });
+
   it("TerminalOutput_should_resetAttemptCounter_When_retryButtonClicked", () => {
     const handleManualReconnect = jest.fn();
     const mockFn = useTerminalStream as jest.Mock;
@@ -352,6 +422,25 @@ describe("TerminalOutput reconnect banner", () => {
     // Click Retry
     const retryButton = screen.getByRole("button", { name: /Retry/i });
     fireEvent.click(retryButton);
+
+    expect(handleManualReconnect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TerminalOutput after a refused attach", () => {
+  it("TerminalOutput_should_reconnectOnce_When_theRefusedSessionBecomesActive", () => {
+    const handleManualReconnect = jest.fn();
+    const error = new ConnectError("session was paused or archived", Code.Aborted);
+    (useTerminalStream as jest.Mock).mockReturnValue(
+      makeStreamMock({ isHardFailed: true, error, handleManualReconnect })
+    );
+    const terminal = (status: SessionStatus) =>
+      withPool(<TerminalOutput sessionId="session-abc" baseUrl="/api" isVisible={false} sessionStatus={status} />);
+    const { rerender } = render(terminal(SessionStatus.PAUSED));
+    expect(handleManualReconnect).not.toHaveBeenCalled();
+
+    rerender(terminal(SessionStatus.ACTIVE));
+    rerender(terminal(SessionStatus.ACTIVE));
 
     expect(handleManualReconnect).toHaveBeenCalledTimes(1);
   });

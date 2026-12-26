@@ -12,6 +12,7 @@ import (
 func StaticFileServer(fileSystem fs.FS, indexFile string) http.Handler {
 	// Create file server with the embedded filesystem
 	fileServer := http.FileServer(http.FS(fileSystem))
+	assets := &assetCompressor{}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Clean the path to prevent directory traversal
@@ -82,6 +83,9 @@ func StaticFileServer(fileSystem fs.FS, indexFile string) http.Handler {
 		if strings.HasPrefix(cleanPath, "/_next/") {
 			// Next.js assets are immutable and can be cached indefinitely
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			if assets.serve(w, r, fileSystem, fsPath) {
+				return
+			}
 		} else if strings.HasSuffix(cleanPath, ".html") {
 			// HTML files should not be cached (for SPA routing)
 			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")

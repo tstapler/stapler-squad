@@ -74,7 +74,7 @@ describe("SessionActionsOverflow focus restoration", () => {
     await waitFor(() => expect(screen.getByRole("menu")).not.toBeNull());
 
     fireEvent.click(screen.getByRole("menuitem", { name: /delete/i }));
-    await waitFor(() => expect(screen.getByRole("dialog", { name: /delete session/i })).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("alertdialog", { name: /delete session/i })).not.toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
@@ -90,7 +90,7 @@ describe("SessionActionsOverflow focus restoration", () => {
 
     fireEvent.click(screen.getByRole("menuitem", { name: "More" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /restart session/i }));
-    await waitFor(() => expect(screen.getByRole("dialog", { name: /restart session/i })).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("alertdialog", { name: /restart session/i })).not.toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 

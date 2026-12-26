@@ -38,7 +38,7 @@ export const vars = createThemeContract({
     primaryText: null,
     // Text on a SOLID primary / success / error fill (Approve, Deny, active filter pill, ...).
     // Separate from primaryText because bright fills (#10b981, #ef4444, dark #2d9cdb) need dark text
-    // while deep fills (wh40k) need white; each pair is >= 4.5:1 (notification-contrast-over-xterm spec).
+    // while deep fills (grimdark) need white; each pair is >= 4.5:1 (notification-contrast-over-xterm spec).
     onPrimaryFill: null,
     onSuccessFill: null,
     onErrorFill: null,
@@ -237,13 +237,16 @@ export const zIndex = {
   bottomNavMoreBackdrop: 1040,
   bottomNavMoreSheet: 1045,
   bottomNav: 1050,
-  mobilePickerBackdrop: 1060,
-  mobilePickerSheet: 1065,
   // Full-page dialog overlays must sit above the bottom nav stack.
   dialog: 1070,
   // Toast sits above dialog-level overlays but below the Radix modal overlay (1100),
   // so notifications are hidden behind modals rather than covering form actions.
   toast: 1080,
   floatingTerminalUI: 1085,
+  terminalSelectionHandle: 1090,
+  terminalMagnifier: 1091,
   tooltip: 1100,
+  // Radix Modal primitive (components/ui/Modal.css.ts): above the tooltip layer so it covers toasts.
+  radixModalOverlay: 1100,
+  radixModalContent: 1101,
 } as const;

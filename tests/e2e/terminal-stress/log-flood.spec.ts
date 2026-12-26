@@ -8,8 +8,13 @@ import {
   stopTest,
   waitForTestCompletion,
   getMetrics,
+  getLinesProcessed,
   assertFrameRate,
 } from './helpers';
+
+// Frame counts and frame times follow the runner's requestAnimationFrame rate, so CI asserts that every
+// scheduled line was parsed and that no gap between writes froze the page. Frame-time floors run off CI (issue #1182).
+const FREEZE_LIMIT_MS = 5000;
 
 test.describe('Log Flood Tests', () => {
   test.beforeEach(async ({ page }) => {
@@ -19,58 +24,52 @@ test.describe('Log Flood Tests', () => {
   test('should handle 1K lines/sec log flood', async ({ page }) => {
     await selectPreset(page, 'LOG_1K');
     await startTest(page);
-
-    // Wait for test to complete (5 seconds)
-    await waitForTestCompletion(page, 10000);
+    await waitForTestCompletion(page, 15000);
 
     const metrics = await getMetrics(page);
     console.log('Log flood 1K metrics:', metrics);
 
-    // Should have processed many frames
-    expect(metrics.framesRendered).toBeGreaterThan(100);
-
-    // At 1K lines/sec for 5 seconds, expect ~500+ batch frames
-    expect(metrics.bytesGenerated).toBeGreaterThan(10000);
-
-    // Frame time should be reasonable (allow slower for log processing)
-    assertFrameRate(metrics, 30, 1.0); // More lenient for log flood
+    expect(metrics.linesProcessed).toBe(5 * 1000);
+    // Zero rendered frames means one write and no measured interval, so the stall bound would be vacuous.
+    expect(metrics.framesRendered).toBeGreaterThan(0);
+    expect(metrics.maxFrameTime).toBeLessThan(FREEZE_LIMIT_MS);
+    if (!process.env.CI) {
+      assertFrameRate(metrics, 30, 1.0); // More lenient for log flood
+    }
   });
 
   test('should handle 5K lines/sec log flood', async ({ page }) => {
     await selectPreset(page, 'LOG_5K');
     await startTest(page);
-
-    // Wait for test to complete (5 seconds)
-    await waitForTestCompletion(page, 10000);
+    await waitForTestCompletion(page, 15000);
 
     const metrics = await getMetrics(page);
     console.log('Log flood 5K metrics:', metrics);
 
-    // Should handle high throughput
-    expect(metrics.framesRendered).toBeGreaterThan(200);
-    expect(metrics.bytesGenerated).toBeGreaterThan(50000);
-
-    // May have slower frame times but should complete
-    expect(metrics.avgFrameTime).toBeLessThan(100); // Max 100ms frame time
+    expect(metrics.linesProcessed).toBe(5 * 5000);
+    // Zero rendered frames means one write and no measured interval, so the stall bound would be vacuous.
+    expect(metrics.framesRendered).toBeGreaterThan(0);
+    expect(metrics.maxFrameTime).toBeLessThan(FREEZE_LIMIT_MS);
+    if (!process.env.CI) {
+      expect(metrics.avgFrameTime).toBeLessThan(100);
+    }
   });
 
   test('should handle 10K lines/sec log flood', async ({ page }) => {
     await selectPreset(page, 'LOG_10K');
     await startTest(page);
-
-    // Wait for test to complete (3 seconds)
-    await waitForTestCompletion(page, 8000);
+    await waitForTestCompletion(page, 15000);
 
     const metrics = await getMetrics(page);
     console.log('Log flood 10K metrics:', metrics);
 
-    // At 10K/sec for 3 seconds = 30K lines expected
-    // Batched at 100 lines per frame = 300 frames expected
-    expect(metrics.framesRendered).toBeGreaterThan(100);
-    expect(metrics.bytesGenerated).toBeGreaterThan(100000);
-
-    // Under extreme load, frame times may spike but max should be bounded
-    expect(metrics.maxFrameTime).toBeLessThan(500); // Max 500ms spike
+    expect(metrics.linesProcessed).toBe(3 * 10000);
+    // Zero rendered frames means one write and no measured interval, so the stall bound would be vacuous.
+    expect(metrics.framesRendered).toBeGreaterThan(0);
+    expect(metrics.maxFrameTime).toBeLessThan(FREEZE_LIMIT_MS);
+    if (!process.env.CI) {
+      expect(metrics.maxFrameTime).toBeLessThan(500);
+    }
   });
 
   test('should maintain scrollback integrity during log flood', async ({ page }) => {
@@ -78,36 +77,23 @@ test.describe('Log Flood Tests', () => {
     await startTest(page);
 
     // Let some logs accumulate
-    await page.waitForTimeout(2000);
+    await expect.poll(() => getLinesProcessed(page), { timeout: 10000 }).toBeGreaterThan(500);
 
-    // Stop and check terminal state
     await stopTest(page);
 
     // Terminal should have content (verify via screenshot size)
     const screenshot = await page.getByTestId('terminal-container').screenshot();
     expect(screenshot.length).toBeGreaterThan(5000);
-
-    // Verify metrics show data was processed
-    const metrics = await getMetrics(page);
-    expect(metrics.bytesGenerated).toBeGreaterThan(0);
   });
 
   test('should not freeze browser during sustained log flood', async ({ page }) => {
     await selectPreset(page, 'LOG_5K');
     await startTest(page);
 
-    // Periodically check that the page is responsive
-    for (let i = 0; i < 5; i++) {
-      await page.waitForTimeout(500);
-
-      // Page should still be responsive - we can read metrics
-      const metrics = await getMetrics(page);
-      expect(metrics.framesRendered).toBeGreaterThan(0);
-
-      // Status should still be running
-      const status = await page.getByTestId('test-status').textContent();
-      expect(status).toBe('running');
-    }
+    // The page answers and the terminal keeps parsing: the count advances on successive reads.
+    await expect.poll(() => getLinesProcessed(page)).toBeGreaterThan(0);
+    const first = await getLinesProcessed(page);
+    await expect.poll(() => getLinesProcessed(page)).toBeGreaterThan(first);
 
     await stopTest(page);
   });
@@ -117,7 +103,7 @@ test.describe('Log Flood Tests', () => {
     await selectPreset(page, 'LOG_1K');
     await startTest(page);
 
-    await page.waitForTimeout(1500);
+    await expect.poll(() => getLinesProcessed(page), { timeout: 10000 }).toBeGreaterThan(500);
 
     // Take screenshot to verify colors are rendering
     const screenshot = await page.getByTestId('terminal-container').screenshot();
@@ -126,12 +112,9 @@ test.describe('Log Flood Tests', () => {
 
     // Screenshot with colors should be larger than plain text
     expect(screenshot.length).toBeGreaterThan(10000);
-
-    const metrics = await getMetrics(page);
-    console.log('Colored log metrics:', metrics);
-
-    // Should process efficiently even with colors
-    expect(metrics.avgFrameTime).toBeLessThan(100);
+    if (!process.env.CI) {
+      expect((await getMetrics(page)).avgFrameTime).toBeLessThan(100);
+    }
   });
 
   test('should complete all scheduled log batches', async ({ page }) => {
@@ -139,17 +122,10 @@ test.describe('Log Flood Tests', () => {
 
     const startTime = Date.now();
     await startTest(page);
-    await waitForTestCompletion(page, 10000);
-    const endTime = Date.now();
+    await waitForTestCompletion(page, 15000);
 
-    const metrics = await getMetrics(page);
-    const actualDuration = endTime - startTime;
-
-    console.log(`Test completed in ${actualDuration}ms, expected ~5000ms`);
-    console.log('Final metrics:', metrics);
-
-    // Test should complete close to expected duration (within 50% variance)
-    expect(actualDuration).toBeLessThan(7500); // 5s + 50% = 7.5s max
-    expect(actualDuration).toBeGreaterThan(4000); // At least 4s
+    // The upper bound is the completion timeout; a tighter one would measure runner speed.
+    expect(Date.now() - startTime).toBeGreaterThan(4000);
+    expect(await getLinesProcessed(page)).toBe(5 * 1000);
   });
 });

@@ -1,0 +1,74 @@
+package backlogsvc
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/middleware"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/launch"
+)
+
+const maxAuditUserAgent = 200
+
+// acActorFromRequest derives the best-available caller identity for an AC mutation.
+//
+// This is a claim about the caller, not proof of who "the owner" is. A request that carries
+// X-Stapler-Session-UUID or a session proof is treated as an agent session (verified only when
+// the proof checks out). A request that passed the auth middleware is recorded with the credential
+// it presented (cookie or bearer token; either may derive from the local API token). Everything
+// else is "unverified": on the local loopback surface an agent's curl and the operator's own CLI
+// look identical, so the absence of an agent header must never be read as "operator".
+func acActorFromRequest(ctx context.Context, h http.Header, peerAddr string) domain.AcActor {
+	actor := domain.AcActor{
+		Class:      domain.AcActorUnverified,
+		Source:     "api",
+		RemoteAddr: truncateAuditField(peerAddr, 100),
+		UserAgent:  truncateAuditField(h.Get("User-Agent"), maxAuditUserAgent),
+	}
+	if h.Get("Sec-Fetch-Site") == "same-origin" {
+		actor.Source = "ui"
+	}
+	sid, proof := strings.TrimSpace(h.Get("X-Stapler-Session-UUID")), h.Get(launch.MCPProofHeader)
+	switch {
+	case sid != "" || proof != "":
+		actor.Class = domain.AcActorAgentSession
+		if _, err := uuid.Parse(sid); err == nil {
+			actor.SessionUUID = sid
+			if p := approvals.DefaultMcpProofs(); p != nil && proof != "" {
+				actor.SessionVerified = p.Verify(sid, proof)
+			}
+		} else {
+			actor.SessionUUID = "(invalid id)" // never echo attacker-controlled text into the trail
+		}
+	case middleware.AuthCredentialKind(ctx) == middleware.CredentialCookie:
+		actor.Class = domain.AcActorAuthenticatedSession
+	case middleware.AuthCredentialKind(ctx) == middleware.CredentialBearer:
+		actor.Class = domain.AcActorAuthenticatedBearer
+	}
+	return actor
+}
+
+func truncateAuditField(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+// recordDeniedAcAttempt appends an audit row for an attempt refused before it reached storage.
+// Failing to write it is logged, never allowed to turn a denial into an allow.
+func (s *BacklogService) recordDeniedAcAttempt(ctx context.Context, itemID string, index int, reason, outcome string) {
+	err := s.storage.RecordAcAudit(ctx, backlogdto.AcAuditEventData{
+		ItemID: itemID, CriterionIndex: index, NewStatus: string(domain.AcStatusWaived), Reason: reason, Outcome: outcome,
+	})
+	if err != nil {
+		log.Warn("failed to record AC audit event", "item", itemID, "outcome", outcome, "err", err)
+	}
+}

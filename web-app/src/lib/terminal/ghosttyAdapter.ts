@@ -7,6 +7,26 @@
 import type { GhosttyCell, Terminal as GhosttyWebTerminal } from "ghostty-web";
 import type { ITerminal } from "./TerminalStreamManager";
 import { createQueryResponder } from "./ghosttyQueryResponder";
+import { createSoftResetRewriter } from "./ghosttySoftReset";
+
+/**
+ * ghostty-web 0.4.0 does not zero WASM memory a freed terminal released, so the next `createTerminal`
+ * shows the old terminal's cells, including in rows that scroll in later (probed: ED 2 does not clear
+ * them, RIS does). Send this to every new terminal before any real output.
+ */
+export const FRESH_TERMINAL_SCRUB = "\x1bc";
+
+/**
+ * ghostty-web's `scrollback` option is a byte budget for its WASM page allocator, not a line count:
+ * passing 5000 held only ~218 lines at 190 columns (probed on 0.4.0: 190 cols cost ~2.9 KB/line; 20 B/col leaves page-granularity headroom).
+ * Sized for a wide terminal so the requested line count survives; narrower terminals fit more.
+ */
+const GHOSTTY_BYTES_PER_COLUMN_PER_LINE = 20;
+const GHOSTTY_ASSUMED_COLUMNS = 200;
+
+export function ghosttyScrollbackBytes(lines: number): number {
+  return Math.max(0, Math.ceil(lines)) * GHOSTTY_ASSUMED_COLUMNS * GHOSTTY_BYTES_PER_COLUMN_PER_LINE;
+}
 
 /** `GhosttyCell.flags` bits, probed against ghostty-web@0.4.0's WASM (bold=1 … faint=128). */
 const FLAG_BOLD = 1;
@@ -102,14 +122,51 @@ export function serializeGhosttyBuffer(term: GhosttyWebTerminal): string {
 }
 
 /**
+ * ghostty-web 0.4.0's `write` ends with `if (viewportY !== 0) scrollToBottom()`, so any output at all yanks a
+ * user who scrolled into history back to the live screen. This write suppresses that snap and instead keeps
+ * the same history line in view as new lines push into scrollback (`viewportY` counts up from the bottom).
+ * A viewport already at the bottom keeps following output; one stranded past a dropped scrollback is reset.
+ * Limit: once scrollback is full, evicted lines leave its length unchanged, so the view cannot be re-anchored.
+ */
+function writeKeepingScroll(term: GhosttyWebTerminal, data: string | Uint8Array): void {
+  const scrolledUp = term.getViewportY() > 0.01; // matches ghostty-web's animation epsilon
+  if (!scrolledUp) {
+    term.write(data);
+    return;
+  }
+  const before = term.wasmTerm?.getScrollbackLength() ?? 0;
+  // An own property shadows the prototype method for this one synchronous write only.
+  const own = Object.getOwnPropertyDescriptor(term, "scrollToBottom");
+  (term as { scrollToBottom: () => void }).scrollToBottom = () => {};
+  try {
+    term.write(data);
+  } finally {
+    if (own) Object.defineProperty(term, "scrollToBottom", own);
+    else delete (term as { scrollToBottom?: () => void }).scrollToBottom;
+  }
+  const after = term.wasmTerm?.getScrollbackLength() ?? 0;
+  const erasedScrollback = typeof data === "string" && data.includes("\x1b[3J"); // a refill can leave length > before
+  if (erasedScrollback || after < before || after === 0 || term.getViewportY() > after) {
+    term.scrollToBottom(); // scrollback was dropped (or refilled from empty): nothing left to anchor to
+    return;
+  }
+  const grown = after - before;
+  if (grown > 0) {
+    term.scrollLines(-grown);
+    // An in-flight wheel animation eases toward an absolute target; move it too or it pulls the view back.
+    const anim = term as unknown as { targetViewportY?: number };
+    if (typeof anim.targetViewportY === "number") anim.targetViewportY = Math.min(after, anim.targetViewportY + grown);
+  }
+}
+
+/**
  * Wraps a ghostty-web `Terminal` in the `ITerminal` contract. ghostty-web's `viewportY` counts
  * lines scrolled up from the bottom while xterm's counts from the top of the buffer, so it is
  * converted. `clear` also drops scrollback, like xterm's. `refresh` is a no-op: ghostty-web repaints from its own render loop.
  */
 export function toITerminal(term: GhosttyWebTerminal): ITerminal {
-  // Captured now: TerminalOutput's debug instrumentation later monkey-patches `write`, and calling the patched
-  // one from here would recurse back into this facade.
-  const rawWrite = term.write.bind(term);
+  // Instrumentation patches this facade's `write`, never the raw terminal's, so calling the raw one cannot recurse.
+  const rawWrite = (data: string | Uint8Array) => writeKeepingScroll(term, data);
   const xtermStyleViewportY = (): number =>
     Math.max(0, term.buffer.active.length - term.rows - term.getViewportY());
   return {
@@ -148,11 +205,18 @@ export function toITerminal(term: GhosttyWebTerminal): ITerminal {
 export function asXtermCompatible(term: GhosttyWebTerminal, onReply?: (data: string) => void): GhosttyWebTerminal {
   const facade = toITerminal(term);
   const responder = createQueryResponder();
+  const softReset = createSoftResetRewriter();
   const overrides: Record<string, unknown> = {
     write: (data: string | Uint8Array, callback?: () => void) => {
       const reply = typeof data === "string" ? responder.feed(data) : "";
       if (reply) onReply?.(reply);
-      facade.write(data, callback);
+      if (typeof data !== "string") {
+        facade.write(data, callback);
+        return;
+      }
+      const active = term.buffer.active;
+      softReset.feed(data, (part) => facade.write(part), () => ({ x: active.cursorX, y: active.cursorY, atLastColumn: active.cursorX === term.cols - 1 }));
+      if (callback) queueMicrotask(callback);
     },
     clear: facade.clear,
     refresh: facade.refresh,

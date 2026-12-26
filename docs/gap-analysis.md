@@ -148,7 +148,7 @@ skip it in future rounds.
 - **status**: open
 - **severity**: high
 - **fingerprint**: GAP-HIBERNATE-sweeper-no-driver-stop
-- **file**: `session/hibernation_sweeper.go`
+- **file**: `session/sweeper/hibernation_sweeper.go`
 - **detail**: sweep() (line 237) and sweepResourcePressure() (line 354) both call `inst.Hibernate(ctx)` directly on the Instance. This transitions the session state and kills the tmux process, but the HibernationSweeper has no reference to the SessionService or its driverRegistry. Any running AutonomousDriver goroutine registered in driverRegistry is left alive after the tmux process is killed. The driver's next attempt to `SendCommandImmediate` to the now-dead controller will fail, causing the driver to exit with a 'stuck' outcome and emit a spurious failure notification to the user. Contrast with the HibernateSession RPC (session_service.go:1505) which correctly calls `s.stopAndDeregisterDriver(instance.Title)` before hibernating. server/server.go constructs NewHibernationSweeper with no driver stopper argument and no way to wire one in.
 - **fix hint**: Add a DriverStopper interface (with a single `StopDriver(sessionTitle string)` method) to the session package. Thread it into HibernationSweeper via a `SetDriverStopper` method or a constructor argument. Call `stopper.StopDriver(inst.Title)` before `inst.Hibernate(ctx)` in both sweep() and sweepResourcePressure(). Wire the SessionService as the implementation in server/server.go after both are constructed.
 
@@ -903,7 +903,7 @@ skip it in future rounds.
 - **severity**: medium
 - **fingerprint**: GAP-CONFIG-NotificationPrefs-PushEnabled-dead
 - **file**: `config/config.go`
-- **detail**: The `NotificationPrefs.PushEnabled` field (config.go:180-182) is documented as controlling whether web push notifications are sent and defaults to false (opt-in). However, `PushService` in `server/services/push_service.go` never reads this field — it sends pushes to all registered subscriptions unconditionally. There is no proto representation and no settings UI for this field. The only code that references `Notifications.PushEnabled` outside of config.go is in `config_test.go`, making this a dead config field.
+- **detail**: The `NotificationPrefs.PushEnabled` field (config.go:180-182) is documented as controlling whether web push notifications are sent and defaults to false (opt-in). However, `PushService` in `server/push/push_service.go` never reads this field — it sends pushes to all registered subscriptions unconditionally. There is no proto representation and no settings UI for this field. The only code that references `Notifications.PushEnabled` outside of config.go is in `config_test.go`, making this a dead config field.
 - **fix hint**: Either (a) add a gate in `PushService.Send` (or similar) that calls `config.LoadConfig().Notifications.PushEnabled` before delivering a notification, or (b) remove the `NotificationPrefs` struct and the `Notifications` field from `Config` since the push subscription mechanism already serves as the opt-in.
 
 ### GAP-113 — `WorkflowProto` has no `autonomous_mode` field — workflow-spawned sessions cannot self-complete
@@ -1001,8 +1001,8 @@ skip it in future rounds.
 ### GAP-124 — Dual escape analytics systems with separate stores
 - **status**: open
 - **severity**: low
-- **files**: `server/services/escape_code_handler.go` (old REST + in-memory),
-  `server/services/analytics_escape_service.go` (new ConnectRPC + ent DB)
+- **files**: `server/services/escapecode/escape_code_handler.go` (old REST + in-memory),
+  `server/services/escapecode/analytics_escape_service.go` (new ConnectRPC + ent DB)
 - **detail**: Two independent tracking paths exist. The nav points to the new SQLite-
   backed one at `/analytics/escape`. The old REST debug page at `/debug/escape-codes`
   uses a completely separate in-memory `EscapeCodeHandler` that requires manual toggling
@@ -1067,7 +1067,7 @@ skip it in future rounds.
 - **severity**: low
 - **fingerprint**: GAP-CONFIG-NotificationPrefs-PushEnabled-dead-field
 - **file**: `config/config.go`
-- **detail**: `Config.Notifications.PushEnabled` (JSON: `push_enabled`) is defined in `config/config.go` with a comment saying it controls whether web push notifications are sent. However, a search of all Go files confirms the field is never read anywhere outside of its declaration. The push notification subsystem (`server/services/push_service.go`) manages subscriptions independently via browser Web Push API and ignores this config flag entirely. The `PushNotificationSettings` UI component also bypasses this field, toggling push subscriptions directly. There is no proto field and no RPC for this config value.
+- **detail**: `Config.Notifications.PushEnabled` (JSON: `push_enabled`) is defined in `config/config.go` with a comment saying it controls whether web push notifications are sent. However, a search of all Go files confirms the field is never read anywhere outside of its declaration. The push notification subsystem (`server/push/push_service.go`) manages subscriptions independently via browser Web Push API and ignores this config flag entirely. The `PushNotificationSettings` UI component also bypasses this field, toggling push subscriptions directly. There is no proto field and no RPC for this config value.
 - **fix hint**: Either (a) remove the dead `NotificationPrefs` struct and `Notifications` field from `Config`, or (b) wire up `cfg.Notifications.PushEnabled` in `push_service.go` to gate whether notifications are delivered, and add a proto field + settings UI toggle to let users control it.
 
 ### GAP-132 — `config.BranchPrefix` has no proto field and no settings UI

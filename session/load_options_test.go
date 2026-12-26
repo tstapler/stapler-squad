@@ -7,14 +7,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/session/domain"
 )
 
-// TestGetWithOptions verifies that GetWithOptions respects LoadOptions: core
+// TestGetWithOptions verifies that GetWithOptions respects domain.LoadOptions: core
 // fields (title, path, status, worktree.RepoPath, diff stats) are always
 // populated directly from the session row, but child-relation fields gated by
-// a LoadOptions flag (e.g. Tags, gated by LoadTags) are only populated when
+// a domain.LoadOptions flag (e.g. Tags, gated by LoadTags) are only populated when
 // that flag — or an option preset that implies it — is set. See
-// applyLoadOptions in ent_repository.go.
+// applyLoadOptions in session/instancestore/reads.go.
 func TestSelectiveLoading(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
@@ -30,27 +31,27 @@ func TestSelectiveLoading(t *testing.T) {
 
 	ctx := context.Background()
 
-	testData := InstanceData{
+	testData := domain.InstanceData{
 		Title:      "test-session",
 		Path:       "/tmp/test",
 		WorkingDir: "/tmp/test",
 		Branch:     "main",
-		Status:     Ready,
+		Status:     domain.Active,
 		Program:    "claude",
-		Worktree: GitWorktreeData{
+		Worktree: domain.GitWorktreeData{
 			RepoPath:      "/tmp/repo",
 			WorktreePath:  "/tmp/worktree",
 			SessionName:   "test-session",
 			BranchName:    "feature",
 			BaseCommitSHA: "abc123",
 		},
-		DiffStats: DiffStatsData{
+		DiffStats: domain.DiffStatsData{
 			Added:   100,
 			Removed: 50,
 			Content: "diff content for test",
 		},
 		Tags: []string{"Frontend", "Urgent"},
-		ClaudeSession: ClaudeSessionData{
+		ClaudeSession: domain.ClaudeSessionData{
 			ConversationUUID: "claude-123",
 			SquadSessionID:   "conv-456",
 			ProjectName:      "my-project",
@@ -60,28 +61,28 @@ func TestSelectiveLoading(t *testing.T) {
 	err = repo.Create(ctx, testData)
 	require.NoError(t, err)
 
-	// EntRepository always loads full data regardless of LoadOptions
+	// EntRepository always loads full data regardless of domain.LoadOptions
 	for _, tc := range []struct {
 		name string
-		opts LoadOptions
+		opts domain.LoadOptions
 	}{
-		{"LoadMinimal", LoadMinimal},
-		{"LoadSummary", LoadSummary},
-		{"LoadFull", LoadFull},
-		{"LoadDiffOnly", LoadDiffOnly},
+		{"LoadMinimal", domain.LoadMinimal},
+		{"LoadSummary", domain.LoadSummary},
+		{"LoadFull", domain.LoadFull},
+		{"LoadDiffOnly", domain.LoadDiffOnly}, //nolint:staticcheck // SA1019: still-deprecated preset kept under test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			session, err := repo.GetWithOptions(ctx, "test-session", tc.opts)
 			require.NoError(t, err)
 
-			// Core fields are always populated regardless of LoadOptions.
+			// Core fields are always populated regardless of domain.LoadOptions.
 			assert.Equal(t, "test-session", session.Title)
 			assert.Equal(t, "/tmp/test", session.Path)
-			assert.Equal(t, Ready, session.Status)
+			assert.Equal(t, domain.Active, session.Status)
 
 			// Child-relation fields are only populated when their gating
-			// LoadOptions flag is set — see applyLoadOptions.
+			// domain.LoadOptions flag is set — see applyLoadOptions.
 			if tc.opts.LoadWorktree {
 				assert.Equal(t, "/tmp/repo", session.Worktree.RepoPath)
 			}
@@ -119,8 +120,8 @@ func TestSelectiveLoading(t *testing.T) {
 // TestBuilderMethods verifies the fluent builder methods work correctly
 func TestBuilderMethods(t *testing.T) {
 	t.Parallel()
-	// Start with LoadMinimal and add what we need
-	options := LoadMinimal.WithTags().WithDiffContent()
+	// Start with domain.LoadMinimal and add what we need
+	options := domain.LoadMinimal.WithTags().WithDiffContent()
 
 	assert.True(t, options.LoadTags, "WithTags should enable tag loading")
 	assert.True(t, options.LoadDiffContent, "WithDiffContent should enable diff content loading")
@@ -129,7 +130,7 @@ func TestBuilderMethods(t *testing.T) {
 	assert.False(t, options.LoadClaudeSession, "Should not enable Claude session unless explicitly set")
 
 	// Remove what we don't need
-	options = LoadFull.WithoutDiffContent()
+	options = domain.LoadFull.WithoutDiffContent()
 
 	assert.True(t, options.LoadWorktree, "Should preserve worktree setting")
 	assert.True(t, options.LoadTags, "Should preserve tags setting")
@@ -156,14 +157,14 @@ func BenchmarkSelectiveLoading(b *testing.B) {
 		largeDiff[i] = 'x'
 	}
 
-	testData := InstanceData{
+	testData := domain.InstanceData{
 		Title:      "bench-session",
 		Path:       "/tmp/test",
 		WorkingDir: "/tmp/test",
 		Branch:     "main",
-		Status:     Ready,
+		Status:     domain.Active,
 		Program:    "claude",
-		DiffStats: DiffStatsData{
+		DiffStats: domain.DiffStatsData{
 			Added:   5000,
 			Removed: 3000,
 			Content: string(largeDiff),
@@ -179,7 +180,7 @@ func BenchmarkSelectiveLoading(b *testing.B) {
 	b.Run("LoadMinimal", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			_, err := repo.GetWithOptions(ctx, "bench-session", LoadMinimal)
+			_, err := repo.GetWithOptions(ctx, "bench-session", domain.LoadMinimal)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -189,7 +190,7 @@ func BenchmarkSelectiveLoading(b *testing.B) {
 	b.Run("LoadSummary", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			_, err := repo.GetWithOptions(ctx, "bench-session", LoadSummary)
+			_, err := repo.GetWithOptions(ctx, "bench-session", domain.LoadSummary)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -199,7 +200,7 @@ func BenchmarkSelectiveLoading(b *testing.B) {
 	b.Run("LoadFull", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			_, err := repo.GetWithOptions(ctx, "bench-session", LoadFull)
+			_, err := repo.GetWithOptions(ctx, "bench-session", domain.LoadFull)
 			if err != nil {
 				b.Fatal(err)
 			}

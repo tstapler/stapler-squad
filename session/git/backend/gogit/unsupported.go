@@ -53,6 +53,10 @@ func (*Backend) Status(context.Context, backend.RepoLocation, backend.Intent) (b
 	return backend.StatusResult{}, notImplemented(backend.OpStatus)
 }
 
+func (*Backend) ListSubmodules(context.Context, backend.RepoLocation) ([]backend.RepoPath, error) {
+	return nil, notImplemented(backend.OpListSubmodules)
+}
+
 func (*Backend) ListUntracked(context.Context, backend.RepoLocation) ([]backend.RepoPath, error) {
 	return nil, notImplemented(backend.OpListUntracked)
 }

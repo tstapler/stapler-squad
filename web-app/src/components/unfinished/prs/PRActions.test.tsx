@@ -1,5 +1,5 @@
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { create } from "@bufbuild/protobuf";
 import axe from "axe-core";
 import { PRActionResponseSchema } from "@/gen/session/v1/github_user_pb";
@@ -76,9 +76,9 @@ describe("PRCard actions", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("pr-close-confirm"));
     });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("denied");
-    expect(screen.getByTestId("pr-close-button")).toHaveFocus();
+    await waitFor(() => expect(screen.getByTestId("pr-close-button")).toHaveFocus());
   });
 
   it("prCard_should_DisableButtonsWhileMergeInFlight", async () => {
@@ -116,10 +116,10 @@ describe("PRCard actions", () => {
     const client = fakeClient();
     render(<PRCard pr={makePR()} actionClient={client} />);
     fireEvent.click(screen.getByTestId("pr-close-button"));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     expect(client.closePRDirect).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
 
     fireEvent.click(screen.getByTestId("pr-close-button"));
     await act(async () => {
@@ -127,6 +127,38 @@ describe("PRCard actions", () => {
     });
     expect(client.closePRDirect).toHaveBeenCalledWith(expect.objectContaining({ number: 42 }));
     expect(screen.queryByTestId("github-pr-card")).toBeNull();
+  });
+
+  it("prCard_should_CloseDialogOnEscapeAndBackdropAndRestoreFocus_When_Idle", async () => {
+    render(<PRCard pr={makePR()} actionClient={fakeClient()} />);
+    fireEvent.click(screen.getByTestId("pr-close-button"));
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("pr-close-button")).toHaveFocus());
+
+    fireEvent.click(screen.getByTestId("pr-close-button"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("prCard_should_IgnoreEscapeAndBackdrop_When_CloseInFlight", async () => {
+    let resolve!: () => void;
+    const client = fakeClient({
+      closePRDirect: jest.fn(() => new Promise((r) => (resolve = () => r(create(PRActionResponseSchema))))),
+    });
+    render(<PRCard pr={makePR()} actionClient={client} />);
+    fireEvent.click(screen.getByTestId("pr-close-button"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("pr-close-confirm"));
+    });
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(document.body);
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    await act(async () => resolve());
   });
 
   it("prCard_should_CallDraftRPCs_When_Toggled", async () => {

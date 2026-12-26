@@ -38,7 +38,7 @@ function TwoOpenerHarness() {
           triggerRef.current = e.currentTarget;
           setOpen(true);
         }}
-      >
+      >{/* analytics-exempt */}
         View Changes
       </button>
       <button
@@ -47,7 +47,7 @@ function TwoOpenerHarness() {
           triggerRef.current = e.currentTarget;
           setOpen(true);
         }}
-      >
+      >{/* analytics-exempt */}
         View Diff
       </button>
       {open && <ReviewChangesModal itemId="item-1" onClose={() => setOpen(false)} triggerRef={triggerRef} />}
@@ -69,7 +69,7 @@ describe("ReviewChangesModal focus return", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /close changes viewer/i }));
 
-    expect(document.activeElement).toBe(screen.getByTestId("view-changes-opener"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("view-changes-opener")));
   });
 
   it("ReviewChangesModal_should_RestoreFocusToViewDiffButtonNotViewChanges_When_OpenedFromViewDiffAndClosed", async () => {
@@ -80,7 +80,7 @@ describe("ReviewChangesModal focus return", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /close changes viewer/i }));
 
-    expect(document.activeElement).toBe(screen.getByTestId("view-diff-opener"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("view-diff-opener")));
     expect(document.activeElement).not.toBe(screen.getByTestId("view-changes-opener"));
   });
 });

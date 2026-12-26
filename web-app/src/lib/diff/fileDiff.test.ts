@@ -33,6 +33,17 @@ describe("extractFileDiff", () => {
     expect(extractFileDiff(renamed, "new.ts")).toMatchObject({ added: 1, removed: 1 });
     expect(extractFileDiff(renamed, "old.ts")).toBeNull();
   });
+  it("matches sections that have no ---/+++ lines: mode only, binary, binary rename", () => {
+    const d = [
+      "diff --git a/mode.sh b/mode.sh", "old mode 100644", "new mode 100755",
+      "diff --git a/x b/y.png b/x b/y.png", "index 1..2 100644", "Binary files a/x b/y.png and b/x b/y.png differ",
+      "diff --git a/old.png b/new.png", "similarity index 100%", "rename from old.png", "rename to new.png", "",
+    ].join("\n");
+    expect(extractFileDiff(d, "mode.sh")?.content).toContain("new mode 100755");
+    expect(extractFileDiff(d, "x b/y.png")?.content).toContain("Binary files");
+    expect(extractFileDiff(d, "new.png")?.content).toContain("rename to new.png");
+    expect(extractFileDiff(d, "old.png")).toBeNull();
+  });
   it("extracts a deleted file's section", () => {
     const deleted = [
       "diff --git a/gone.ts b/gone.ts", "deleted file mode 100644", "--- a/gone.ts", "+++ /dev/null",

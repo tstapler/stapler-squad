@@ -28,7 +28,7 @@ jq -r 'select(.session=="my-session-title")' ~/.stapler-squad/logs/staplersquad.
 ```
 
 **Note:** the backlog/triage/review call sites (`server/services/backlog_service_triage.go`,
-`server/services/backlog_service_trigger_triage.go`, `session/backlog_lifecycle.go`,
+`server/services/backlogsvc/triage/trigger_triage.go`, `session/backlog_lifecycle.go`,
 `session/backlog_lifecycle_triage.go`) used to log through the older
 `log.InfoLog()/ErrorLog().Printf(...)` API, which wrote a plain
 `[pid-...] LEVEL:timestamp file:line: [Tag] message key=val ...` line — not a
@@ -87,7 +87,7 @@ shows the start line, the raw LLM output on a parse failure (also durably
 saved under `~/.stapler-squad/headless-failures/`, and linked from the
 backlog item detail page's failure notice once `end_reason` is set — see
 `classifyHeadlessCallError` and the parse-failure branch in
-`server/services/backlog_service_trigger_triage.go`), and any
+`server/services/backlogsvc/triage/trigger_triage.go`), and any
 `reconcileOrphanedTriageItems`/`AutoRespawnTriage` follow-up lines for the
 same item, all in one pass — no need to correlate timestamps by hand.
 
@@ -159,7 +159,7 @@ of an underlying poll/retry loop, forever. Before adding a log line inside
 anything that runs on a ticker, in a retry loop, or per-item in a bulk
 operation, ask:
 
-1. **Does this repeat for state that hasn't changed?** `session/health.go`'s
+1. **Does this repeat for state that hasn't changed?** `session/autonomous/health.go`'s
    `SessionHealthChecker` reloads every instance from storage every ~15s;
    `session/instance_serialization.go`'s worktree-missing detection used to
    re-fire its Warn on every single reload for the same already-paused

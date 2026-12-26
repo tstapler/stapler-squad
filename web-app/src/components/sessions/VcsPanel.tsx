@@ -28,10 +28,10 @@ export function VcsPanel({ onNavigateToFile, session, onBrowseFiles }: VcsPanelP
   useEffect(() => { ensureDiff(); }, [ensureDiff]);
   const { track } = useAnalytics();
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const freshDiff = useMemo(
-    () => (selectedFile ? extractFileDiff(diff?.content ?? "", selectedFile) : null),
-    [diff?.content, selectedFile],
-  );
+  const freshDiff = useMemo(() => {
+    const section = selectedFile ? extractFileDiff(diff?.content ?? "", selectedFile) : null;
+    return section && { ...section, contextLines: diff?.contextLines };
+  }, [diff?.content, diff?.contextLines, selectedFile]);
   // Keep showing the last good diff while a context-expand refetch is in flight so it can't kick the user to the file list.
   const lastGoodRef = useRef<{ path: string; diff: NonNullable<typeof freshDiff> } | null>(null);
   if (selectedFile && freshDiff) lastGoodRef.current = { path: selectedFile, diff: freshDiff };
@@ -43,7 +43,7 @@ export function VcsPanel({ onNavigateToFile, session, onBrowseFiles }: VcsPanelP
     if (selectedFile && !selectedDiff) setSelectedFile(null);
   }, [selectedFile, selectedDiff]);
 
-  // Fall back to the Files tab when the diff has nothing for this path (not loaded yet, binary, ignored).
+  // Fall back to the Files tab when the diff has nothing for this path (not loaded yet, ignored).
   const handleViewFileDiff = (path: string) => {
     if (extractFileDiff(diff?.content ?? "", path)) setSelectedFile(path);
     else onNavigateToFile?.(path);
@@ -101,6 +101,7 @@ export function VcsPanel({ onNavigateToFile, session, onBrowseFiles }: VcsPanelP
           onBack={() => setSelectedFile(null)}
           onOpenFile={onNavigateToFile}
           contextLines={diffContextLines}
+          contentContextLines={selectedDiff.contextLines}
           onContextLinesChange={setDiffContextLines}
         />
       </div>

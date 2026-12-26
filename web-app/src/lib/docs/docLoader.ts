@@ -18,6 +18,7 @@ export const DOC_FILES = [
   "notifications",
   "tagging-rules",
   "workflows",
+  "signing-in",
 ];
 
 export async function loadDocs(): Promise<DocEntry[]> {

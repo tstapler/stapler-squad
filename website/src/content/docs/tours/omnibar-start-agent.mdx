@@ -1,0 +1,43 @@
+---
+title: Start an agent from the omnibar
+description: Use grouped aliases, directory completion and slash commands to start a session from the omnibar.
+tour:
+  title: Start an agent from the omnibar
+  outcome: Go from Ctrl+K to a running agent with a saved alias, a flag and a first prompt.
+  clip: omnibar-start-agent
+  features: ["alias:invoke", "session-create-omnibar"]
+  helpDoc: help/use-the-omnibar
+  order: 9
+  category: Organisation
+  audience: Anyone who starts sessions often
+  durationMin: 2
+  steps:
+    - text: Press Ctrl+K (Cmd+K on macOS) and type @ to browse your aliases.
+      shot: omnibar-start-agent-1
+      alt: The omnibar with @ typed, listing aliases under Shop and Infrastructure groups, followed by saved workflows.
+      caption: Marker 1 shows the @ in the omnibar. Aliases are listed under their groups, with saved workflows below.
+      narration: Typing the at sign opens a list of aliases, grouped under Shop and Infrastructure.
+      why: An alias saves the directory and program so you do not retype them.
+    - text: Type @sh, press Tab to complete the alias, then add a session name and --model sonnet.
+      shot: omnibar-start-agent-2
+      alt: The omnibar showing the resolved alias shop, with fix-checkout as the session name and the model flag appended.
+      caption: Marker 1 shows the resolved alias and the appended flag. Marker 2 shows the session name taken from your text.
+      narration: The alias resolves to the checkout service directory, the extra text becomes the session name and the flag is appended.
+      why: Anything from the first double dash is passed to the agent program.
+    - text: Without an alias, type a path such as ~/shop/ to see the matching directories.
+      shot: omnibar-start-agent-3
+      alt: The omnibar with a home-relative path typed and the directories below it listed for completion.
+      caption: Marker 1 shows the typed path, with the matching directories listed under it.
+      narration: Typing a path lists the directories inside it, ready to complete.
+    - text: Open Advanced Options to check the Program list, then type / in First Prompt and pick a slash command.
+      shot: omnibar-start-agent-4
+      alt: The creation form with the first prompt suggesting the ship-check slash command and the Program list set to Demo agent.
+      caption: Marker 1 shows the slash command suggestion. Marker 2 shows the Program list, here set to a demo agent.
+      narration: The first prompt suggests a user slash command, and the program is chosen from a list under Advanced Options.
+    - text: Press Create Session. The agent starts and receives your first prompt.
+      shot: omnibar-start-agent-5
+      alt: The new fix-checkout session open on its terminal, showing the demo agent's sample output.
+      caption: The new session is open on its terminal. The output shown is canned sample text.
+      narration: The terminal of the new session shows the agent answering the first prompt.
+      annotated: false
+---

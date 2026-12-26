@@ -49,7 +49,7 @@ const (
 )
 
 // AllowedFeatureKeys is the set of feature keys accepted by the MCP-exposed RunHeadlessCall path
-// (server/services/headless_service.go). FeatureKeyTriage is intentionally excluded — triage calls
+// (server/services/backlogmisc/headless_service.go). FeatureKeyTriage is intentionally excluded — triage calls
 // go through BacklogService.TriggerTriage → Pool.CallBlocking directly, bypassing the
 // MCP gate. This prevents triage from being triggered via the public headless API.
 var AllowedFeatureKeys = map[FeatureKey]bool{
@@ -226,7 +226,7 @@ const CodebaseReadAllowedTools = "Read,Grep,Glob"
 // whatever text was last written and exits, discarding any subagent that reports
 // running "in the background" rather than actually blocking the call until done.
 // This paragraph is deliberately in the shared system prompt (not only the
-// sdd-mode-specific TriagePromptTemplate in pipeline_mode_seed.go) so the same
+// sdd-mode-specific TriagePromptTemplate in pipelinemode/pipeline_mode_seed.go) so the same
 // guard applies to every pipeline mode's triage content, not just "sdd" — see that
 // file's sddTriagePromptTemplate for the mode-specific reinforcement of the same
 // rule.
@@ -234,9 +234,7 @@ const headlessTriageSystemPrompt = `You are a senior software architect performi
 
 This is a single, non-interactive call with no later turn: once you stop producing tool calls, this process exits and whatever text you last wrote becomes the final, and only, result. If any tool or subagent you use reports that it is running in the background, you must still wait for it to actually finish and produce its real output before you continue - poll or re-check within this same call rather than assuming a future message will notify you, because no future message is coming. Never end your response with a status update describing work still in progress (for example "I will wait for its completion" or "running in the background") - that text would become this call's entire final output, with none of the underlying work actually finished. Before you send your final message, check it yourself: if it does not start with an opening curly brace and is not the complete JSON object described below, you are not done yet - go back, actually wait for every subagent to finish, and only then write the JSON.
 
-Use at most 4 parallel research subagents for a single triage pass. More than that increases the odds that this call ends on a status update instead of the real result: a live 6-subagent wave for one item repeatedly ended with exactly the status-update failure warned about above, burning real cost on every retry without ever producing usable triage output.
-
-When you have multiple subagents running in parallel, do not re-check status after every individual one reports back - each subagent's completion already interrupts your wait automatically the moment it happens, so calling a status/list tool or re-arming a watch per notification only adds a wasted turn that re-reads this entire call's accumulated context from scratch. Only check overall status when you actually need it to decide what to do next (for example, before starting a phase that depends on a whole batch of prior results) - wait for the full batch you dispatched together rather than checking in on its members one at a time.
+Do NOT use the Agent tool and do NOT launch background subagents, background tasks or polling loops. Do all research yourself with the Read, Grep, Glob and Bash tools in this one turn: a call that ends on a "waiting for agents" status update loses all of that work and burns real cost on every retry without ever producing usable triage output.
 
 Rules:
 1. Write all planning files to the artifact directory specified in the user prompt.
@@ -303,24 +301,21 @@ func GenerateAcceptanceCriteria(ctx context.Context, pool PoolClient, title, des
 // conversational non-answer (PR #174: "Empty diff — nothing to describe. Do you
 // want me to check the branch/PR directly...") instead of a usable body. Callers
 // should fall back to a boilerplate body on this error, same as any other.
-// Returns the drafted body and the USD cost of the call (0 on error) — callers
-// with a session to attribute it to should persist it, e.g. via
-// session.CostSinkForSessionUUID.
-func DraftPRDescription(ctx context.Context, pool PoolClient, itemTitle, itemDescription, diff, branchName string) (string, float64, error) {
+// The call's cost goes to sink, as with CallBlocking.
+func DraftPRDescription(ctx context.Context, pool PoolClient, itemTitle, itemDescription, diff, branchName string, sink CostSink) (string, error) {
 	if strings.TrimSpace(diff) == "" {
-		return "", 0, fmt.Errorf("DraftPRDescription: empty diff, nothing to describe")
+		return "", fmt.Errorf("DraftPRDescription: empty diff, nothing to describe")
 	}
 	if len(diff) > maxDiffSizePR {
 		diff = diff[:maxDiffSizePR]
 	}
 	userPrompt := fmt.Sprintf("Backlog item: %s\n\nProblem statement:\n%s\n\nBranch: %s\n\nDiff:\n%s",
 		itemTitle, itemDescription, branchName, diff)
-	var cost float64
-	raw, err := pool.CallBlocking(ctx, FeatureKeyPRDescription, prDescriptionSystemPrompt, userPrompt, CallOptions{}, func(usd float64, _ bool) { cost = usd })
+	raw, err := pool.CallBlocking(ctx, FeatureKeyPRDescription, prDescriptionSystemPrompt, userPrompt, CallOptions{}, sink)
 	if err != nil {
-		return "", cost, fmt.Errorf("DraftPRDescription: %w", err)
+		return "", fmt.Errorf("DraftPRDescription: %w", err)
 	}
-	return raw, cost, nil
+	return raw, nil
 }
 
 // SuggestCommitMessage calls the LLM to generate a Conventional Commit message.
@@ -407,7 +402,7 @@ Always end your output with a '## Active Task' heading naming the concrete next 
 // session package's ClaudeConversationMessage type here: session already
 // imports session/headless (e.g. session/backlog_lifecycle.go), so the
 // reverse import would be a cycle. Callers in package session pass in their
-// session.TranscriptWindow's Head/Middle/Tail slices converted to this
+// summaries.TranscriptWindow's Head/Middle/Tail slices converted to this
 // structurally-equivalent (Role, Content) shape.
 type HandoffTranscriptMessage struct {
 	Role    string
@@ -442,7 +437,7 @@ func renderHandoffMessages(messages []HandoffTranscriptMessage, placeholder stri
 // Tail-derived "## Active Task" section is still needed either way.
 //
 // Takes head/middle/tail as []HandoffTranscriptMessage rather than a
-// session.TranscriptWindow: see HandoffTranscriptMessage's doc comment for
+// summaries.TranscriptWindow: see HandoffTranscriptMessage's doc comment for
 // why (import cycle — session already imports session/headless).
 //
 // The returned string always begins with referenceOnlyPrefix, verbatim, so a

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import type { NamedWindow, WindowId } from "@/lib/window/windowTypes";
+import { ModalFrame } from "@/components/ui/ModalFrame";
 import * as styles from "@/styles/window/windowOverview.css";
 import { WindowPreviewCard, type SessionTitleLookup } from "./WindowLayoutPreview";
 
@@ -23,36 +24,25 @@ export function WindowOverview({
 }: WindowOverviewProps) {
   const panelRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    panelRef.current?.focus();
-  }, []);
-
   const select = (id: WindowId) => {
     onSwitch(id);
     onClose();
   };
 
   return (
-    <div
-      className={styles.overlay}
-      data-testid="window-overview"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalFrame
+      onClose={onClose}
+      variant="dialog"
+      size="xl"
+      label="Workspace overview"
+      focus={{ initial: panelRef }}
+      testIds={{ panel: "window-overview", overlay: "window-overview-backdrop" }}
     >
       <div
         ref={panelRef}
         className={styles.overlayPanel}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Window overview"
         tabIndex={-1}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            onClose();
-            return;
-          }
           const target = /^[1-9]$/.test(e.key) ? windows[Number(e.key) - 1] : undefined;
           if (target) {
             e.preventDefault();
@@ -60,7 +50,7 @@ export function WindowOverview({
           }
         }}
       >
-        <div className={styles.overlayHint}>Click a window or press 1–9 to switch · Esc to close</div>
+        <div className={styles.overlayHint}>Click a workspace or press 1–9 to switch · Esc to close</div>
         <div className={styles.overlayGrid}>
           {windows.map((w, i) => (
             <WindowPreviewCard
@@ -74,6 +64,6 @@ export function WindowOverview({
           ))}
         </div>
       </div>
-    </div>
+    </ModalFrame>
   );
 }

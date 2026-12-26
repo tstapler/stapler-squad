@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"golang.org/x/sync/singleflight"
 
@@ -20,11 +22,11 @@ import (
 )
 
 // githubPriorityAdmissionFlagName gates AdmitOrigin's rejection branch below.
-// server/services/feature_flag_service.go's knownFeatureFlags registers this
+// server/services/flagsvc/feature_flag_specs.go's flag Specs registers this
 // same literal under its own githubPriorityAdmissionFlagName constant — github
 // cannot import server/services (that would be a cycle; server/services
 // already imports github), so the name is duplicated here rather than shared,
-// mirroring session/instance_tmux.go's terminalResyncExecGateFastLaneFlagName
+// mirroring session/pane/capture.go's terminalResyncExecGateFastLaneFlagName
 // precedent. Keep both constants' string values in sync if this flag is ever
 // renamed. Default off — see plan.md's Risk Control section for the dated
 // flip trigger.
@@ -48,7 +50,7 @@ const githubPriorityAdmissionFlagName = "github:priority-admission-control"
 // into ghHTTPClient's Transport literal, so SetGHHTTPBaseTransportForTest can
 // swap it for a test-supplied http.RoundTripper while the telemetry and
 // rate-limit layers above it keep running unchanged.
-var ghInnerTransport = &rateLimitTransport{next: defaultBaseTransport()}
+var ghInnerTransport = &rateLimitTransport{next: &ghCLIRoundTripper{next: defaultBaseTransport()}}
 
 var ghHTTPClient = &http.Client{
 	Timeout: 30 * time.Second,
@@ -83,7 +85,7 @@ func (t *rateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// token was rate limited. A caller retrying (e.g. report_duplicate's
 	// GitHub verification, manually re-invoked by an agent) just re-drew an
 	// identical 403 every time instead of getting an actionable resume time.
-	if limited, until := DefaultRateLimiter.IsLimited(); limited {
+	if limited, until := DefaultRateLimiter.IsLimitedFor(req.URL.Host, ResourceForRequest(req)); limited {
 		return nil, fmt.Errorf("github: rate limited until %s, skipping request to avoid another guaranteed failure", until.Format(time.RFC3339))
 	}
 
@@ -111,20 +113,18 @@ func (t *rateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return resp, err
 }
 
-// IsTransientRequestError reports whether err is this package's own
-// pre-emptive rejection — IsLimited()'s rate-limit fail-fast or AdmitOrigin's
-// priority admission-control rejection, both raised above before the request
-// was ever dispatched — as opposed to a definitive response from the GitHub
-// API (a real 404, a genuine field mismatch, etc.). Matches by substring
-// against the exact literals this file generates, mirroring the equivalent
-// check already in session/pr_status_poller.go's handleFetchError. A caller
-// gating an irreversible decision on a GitHub lookup (e.g. backlog's
-// merged-PR ownership re-verification, session/backlog_lifecycle_pr.go) must
-// treat this as "retry later," never as a negative verdict — the request was
-// never sent, so it answers nothing about the thing being checked.
+// IsTransientRequestError reports whether err is a rate-limit refusal from
+// GitHub or this package's own pre-emptive rejection (IsLimited()'s fail-fast or
+// AdmitOrigin's admission control, matched by the literals above), as opposed to
+// a definitive answer (a real 404, a field mismatch, etc.). A caller gating an
+// irreversible decision on a lookup must retry later, never read this as a
+// negative verdict.
 func IsTransientRequestError(err error) bool {
 	if err == nil {
 		return false
+	}
+	if errors.Is(err, ErrRateLimited) {
+		return true
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "rate limited until") || strings.Contains(msg, "admission control rejected")
@@ -252,7 +252,7 @@ func getGHToken(_ context.Context) string {
 		}
 	}
 	tokVal, _, _ := ghTokenSF.Do("keychain-token", func() (any, error) {
-		return GetKeychainToken(), nil
+		return rawKeychainToken(), nil
 	})
 	tok := tokVal.(string)
 	if tok != "" {
@@ -276,7 +276,7 @@ func newGHRequestForHost(ctx context.Context, host, path string) (*http.Request,
 // when no host/username is specified; a non-github.com host without a
 // username resolves to any token configured for that host.
 func getGHTokenForAccount(ctx context.Context, account AccountRef) string {
-	if account.Host == "" || IsGitHubCom(account.Host) {
+	if account.Host == "" || domain.IsGitHubCom(account.Host) {
 		if account.Username != "" {
 			if tok := GetKeychainTokenForAccount(account.Host, account.Username); tok != "" {
 				return tok
@@ -287,7 +287,7 @@ func getGHTokenForAccount(ctx context.Context, account AccountRef) string {
 	if account.Username != "" {
 		return GetKeychainTokenForAccount(account.Host, account.Username)
 	}
-	return GetKeychainTokenForHost(account.Host)
+	return rawKeychainTokenForHost(account.Host)
 }
 
 // newGHRequestForHostWithToken creates a GET request to host's REST API
@@ -407,6 +407,14 @@ func isGHRateLimited(resp *http.Response) bool {
 	return resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0"
 }
 
+// rateLimitResponse is a response GitHub refused for rate limiting. It matches
+// ErrRateLimited and keeps its own message.
+type rateLimitResponse string
+
+func (e rateLimitResponse) Error() string { return string(e) }
+
+func (rateLimitResponse) Is(target error) bool { return target == ErrRateLimited }
+
 // classifyGHResponse inspects a non-2xx GitHub REST API response and returns
 // an appropriately classified error, reading (or draining) resp.Body as
 // needed. Callers must check resp.StatusCode == http.StatusOK themselves
@@ -426,35 +434,41 @@ func classifyGHResponse(resp *http.Response, notFoundMsg string, sentinels bool)
 	case http.StatusUnauthorized:
 		body, _ := io.ReadAll(resp.Body)
 		if sentinels {
-			return fmt.Errorf("%w: unauthorized (401): %s", ErrGitHubAccessDenied, strings.TrimSpace(string(body)))
+			return fmt.Errorf("%w: unauthorized (401): %s", ErrGitHubAccessDenied, redactedSnippet(body, 300))
 		}
-		return fmt.Errorf("GitHub API: unauthorized (401): %s", strings.TrimSpace(string(body)))
+		return fmt.Errorf("GitHub API: unauthorized (401): %s", redactedSnippet(body, 300))
 	case http.StatusNotFound:
 		if notFoundMsg != "" {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			return fmt.Errorf("%w: %s", ErrGitHubRefNotFound, notFoundMsg)
 		}
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("GitHub API: unexpected status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("GitHub API: unexpected status %d: %s", resp.StatusCode, redactedSnippet(body, 300))
 	case http.StatusForbidden:
 		if resp.Header.Get("Retry-After") != "" {
+			// A gateway (e.g. Varnish) in front of GHES also sends Retry-After on a
+			// 403 HTML block page; that is not GitHub's secondary rate limit.
+			if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				return fmt.Errorf("GitHub API: blocked by gateway (403, %s) — token likely missing or invalid", resp.Header.Get("Server"))
+			}
 			_, _ = io.Copy(io.Discard, resp.Body)
-			return errors.New("GitHub API: secondary rate limit (403)")
+			return rateLimitResponse("GitHub API: secondary rate limit (403)")
 		}
 		if resp.Header.Get("X-RateLimit-Remaining") == "0" {
 			_, _ = io.Copy(io.Discard, resp.Body)
-			return errors.New("GitHub API: primary rate limit exhausted (403)")
+			return rateLimitResponse("GitHub API: primary rate limit exhausted (403)")
 		}
 		body, _ := io.ReadAll(resp.Body)
 		if sentinels {
-			return fmt.Errorf("%w: forbidden (403): %s", ErrGitHubAccessDenied, strings.TrimSpace(string(body)))
+			return fmt.Errorf("%w: forbidden (403): %s", ErrGitHubAccessDenied, redactedSnippet(body, 300))
 		}
-		return fmt.Errorf("GitHub API: forbidden (403): %s", strings.TrimSpace(string(body)))
+		return fmt.Errorf("GitHub API: forbidden (403): %s", redactedSnippet(body, 300))
 	case http.StatusTooManyRequests:
 		_, _ = io.Copy(io.Discard, resp.Body)
-		return errors.New("GitHub API: rate limited (429)")
+		return rateLimitResponse("GitHub API: rate limited (429)")
 	default:
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("GitHub API: unexpected status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("GitHub API: unexpected status %d: %s", resp.StatusCode, redactedSnippet(body, 300))
 	}
 }

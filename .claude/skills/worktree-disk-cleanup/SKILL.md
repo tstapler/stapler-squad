@@ -26,7 +26,7 @@ a dedicated git worktree per headless SDD triage run (branch name
 `<prefix>triage-<item-id>`, path matching `*/worktrees/triage-<item-id>*`)
 purely at the git level — it has no `Instance` row, no `Worktree` ent row, and
 is therefore invisible to every one of stapler-squad's own automated sweeps
-(`session/worktree_consistency_sweep.go`, `SessionRetentionSweeper`,
+(`session/wtconsistency/sweep.go`, `SessionRetentionSweeper`,
 `HibernationSweeper`). **This skill is the only thing in the whole system
 that can see it, which makes it the only thing that can protect it.**
 
@@ -75,6 +75,29 @@ Parse the porcelain output into `{path, branch, head}` records (skip the
 `bare`/main entry). Cross-reference each branch against `prs.json` by
 `headRefName`. Exclude every worktree Step 0 flagged as Keep before doing
 anything else with the remaining list.
+
+## Step 1b — Liveness gate (before classifying anything)
+
+```bash
+.claude/skills/worktree-disk-cleanup/worktree-liveness.sh <path>   # one line: VERDICT path reasons
+```
+
+Run it on every worktree. It checks (a) any process whose cwd is inside the tree
+(Claude Code, shells, dev servers), (b) stapler-squad sessions in every state DB
+(`~/.stapler-squad/sessions.db`, `instances/*`, `workspaces/*`) whose `worktrees.worktree_path`,
+`existing_worktree` or `path` match, and (c) a Claude transcript or HEAD reflog touched in the
+last `RECENT_HOURS` (default 2).
+
+| Verdict | Meaning | Action |
+|---|---|---|
+| `LIVE` | process running, or Active/Creating/Hibernated/Restoring session points at it | Keep. Never remove, never snapshot-and-remove |
+| `CONFIGURED` | non-archived Paused/Stopped session still references it | Keep unless the user approves; removal also strands that session's worktree row |
+| `RECENT` | transcript or reflog activity within the window | Keep this round |
+| `IDLE` | no signal | Continue to Step 2 |
+
+Cloud/remote Claude sessions run in their own checkouts and never use local worktrees, so
+they need no check. Run the script from a context where your own shell isn't inside the target
+(it will report your own process as `LIVE`).
 
 ## Step 2 — Classify each worktree
 
@@ -143,19 +166,67 @@ Launch all of these in one message (parallel `Agent` calls) so they run
 concurrently — they're read-only investigations, cheap on haiku, and
 independent of each other.
 
-## Step 4 — Removal
+## Step 3b — Triage the "Manual review" bucket (dirty with real diffs)
+
+Snapshot first (Step 4's `worktree-salvage.sh`, which is non-destructive), then dispatch one
+read-only agent per snapshot (`model: haiku`, parallel) with the export dir
+(`~/.stapler-squad/salvage/<name>-<ts>/`: `meta.txt`, `uncommitted.patch`, `commits.patch`).
+Each agent decides whether the work is still worth keeping by checking:
+- does `git apply --check --reverse uncommitted.patch` succeed on current `main` (already landed)?
+- do the touched files/functions still exist, and does `git log main --since=<snapshot base date> -- <files>`
+  show the same area rewritten or the feature shipped another way (grep for the new symbols/tests)?
+- for `commits.patch`: `git cherry main <branch>` and `git log --all --grep` for equivalents.
+- is it anything other than throwaway (scratch notes, debug prints, a half-done approach superseded
+  by a merged PR)? SDD `project_plans/**` content is never throwaway.
+
+Each ends with exactly one line: `VERDICT: SUPERSEDED - <evidence>`, `VERDICT: KEEP - <what's
+unique>` or `VERDICT: UNSURE - <question for the user>`. Present the user a table (worktree,
+verdict, one-line evidence, export dir) to review; `SUPERSEDED` ones are removal candidates, all
+others stay. Sanity-check each `SUPERSEDED` claim by opening the cited commit/PR yourself.
+
+## Step 4 — Snapshot, then remove
+
+Every worktree with real uncommitted work or commits not on a remote/merged branch is snapshotted
+before removal:
+
+```bash
+out=$(.claude/skills/worktree-disk-cleanup/worktree-salvage.sh <path> [base-ref]) || { echo "KEEP: snapshot failed"; continue; }
+```
+
+This writes `refs/salvage/<name>/<ts>` (in the shared object DB; survives worktree removal;
+restore with `git worktree add <path> <ref>`) and a review tree at
+`~/.stapler-squad/salvage/<name>-<ts>/` (`uncommitted.patch`, `commits.patch`, `stat.txt`,
+`meta.txt`). It drops build junk and files over 5MB (listed in `meta.txt`), and exits nonzero
+without verifying a non-empty patch. **A nonzero exit means the worktree is kept.** Exit 2 =
+nothing to salvage (clean), fine to remove. Purge salvage refs/dirs older than 60 days only
+after the user agrees.
 
 ```bash
 git worktree remove --force <path>   # --force needed: junk/dirty files block a plain remove
 git worktree prune -v                # clean up stale worktree admin metadata afterward
 ```
 
-Never touch the `manual_review` or `keep` buckets without the user's
+Never touch the `manual_review` or `keep` buckets, or any `LIVE`/`CONFIGURED`/`RECENT` worktree
+from Step 1b, without the user's
 explicit go-ahead — that bucket is where real unshipped work lives. Get
 confirmation on removal *scope* (which buckets) before running any
 `git worktree remove`, even when every entry in a bucket looks safe — this
 is a bulk destructive operation over other people's (or your own past
 sessions') work.
+
+### Unattended mode (`UNATTENDED=true`)
+
+When the invoking prompt contains `UNATTENDED=true`, no human is present, so do not ask or
+wait for confirmation (a blocked prompt leaves the scheduled session Active forever):
+
+- The prompt itself is the pre-authorization, **for the Safe bucket only** (MERGED/CLOSED PR,
+  dirty files are build junk only). Run Step 4's snapshot, then remove. Before each removal print
+  `Auto-removing Safe-bucket worktree <path>: <PR state> #<N>`.
+- Classification (Steps 0-2, including the Step 1b liveness gate) is unchanged; it only skips
+  the scope confirmation.
+- **Manual-review and Keep buckets, and anything LIVE/CONFIGURED/RECENT, are never deleted.**
+  Emit a summary (path, bucket, reason) and stop. Do not call AskUserQuestion.
+- Apply the same rule to Step 5: report node_modules candidates, delete none.
 
 ## Step 5 — Prune orphaned shared node_modules directories
 
@@ -217,3 +288,37 @@ for triage worktrees.
   (repo-relative), and ad hoc paths like `~/tmp-verify/*` — `git worktree
   list --porcelain` is the only reliable source of truth, not a directory
   listing.
+
+## Bazel output bases
+
+Removing a worktree does not remove its Bazel output base under `~/.cache/bazel/_bazel_$USER/<hash>/`
+(bases kept inside a worktree as `.bazel-out` go with `git worktree remove`). Orphan bases are found by their
+`DO_NOT_BUILD_HERE` file, which holds the workspace path and no trailing newline.
+
+```bash
+bash .claude/skills/worktree-disk-cleanup/bazel-orphan-outputbases.sh          # dry run: lists, removes nothing
+bash .claude/skills/worktree-disk-cleanup/bazel-orphan-outputbases.sh --apply  # remove orphan bases
+bash .claude/skills/worktree-disk-cleanup/bazel-orphan-outputbases.sh --apply --tmp  # also stale /tmp/ssq-* dirs
+```
+
+The dry run also reports install bases older than 30 days (Bazel collects them itself; the script only reports),
+the shared disk cache size against its 100 GB GC cap, and stale test temp directories. `--apply` never touches a
+base whose workspace exists, the shared disk cache, or the repository cache. `bazel shutdown` cannot be used on an
+orphan (its workspace is gone), so the script kills the server named by `server/server.pid.txt` only when
+`/proc/<pid>/cmdline` carries `--output_base=<base>`, waits for it to exit, then removes the base.
+
+## Scheduling / automation
+
+A scheduled workflow (e.g. `worktree-disk-cleanup-nightly`) has nobody to answer the Step 4
+confirmation. Its prompt MUST begin with `UNATTENDED=true`. The nightly workflow is stored in the
+DB (not in this repo); as of 2026-11-19 its `command` opens with exactly:
+
+> UNATTENDED=true — no human is present; never ask for confirmation or call AskUserQuestion. The
+> skill's unattended mode (SKILL.md, "Unattended mode") pre-authorizes Safe-bucket removal only.
+
+followed by the Step 0-2 instructions and a Safe-bucket-only auto-removal policy. Check with
+`sqlite3 -readonly <workspace>/sessions.db "select command from workflows where slug='worktree-disk-cleanup-nightly'"`;
+re-apply with `update_workflow` if it was reset.
+
+As a backstop, the workflow retention enforcer archives workflow sessions left Active past
+`archive_after_hours` (`server/workflows/retention.go`, Phase 0).

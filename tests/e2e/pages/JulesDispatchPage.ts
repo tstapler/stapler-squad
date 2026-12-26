@@ -14,8 +14,8 @@ const BASE_URL = baseUrl();
  * Assumes the caller already navigated to a backlog item's detail page
  * (BacklogItemDetailPage.openItemByTitle) where the item is eligible for
  * dispatch — see JulesDispatchGate in ActionsSection.tsx for the gating
- * precedence (feature off -> no key -> session already open -> no known
- * branch -> enabled) that controls whether/how the trigger button renders.
+ * precedence (feature off -> no key -> session already open ->
+ * enabled) that controls whether/how the trigger button renders.
  */
 export class JulesDispatchPage {
   readonly page: Page;
@@ -23,6 +23,7 @@ export class JulesDispatchPage {
   readonly triggerReason: Locator;
   readonly dialog: Locator;
   readonly branchInput: Locator;
+  readonly newBranchNote: Locator;
   readonly promptInput: Locator;
   readonly egressCheckbox: Locator;
   readonly submitButton: Locator;
@@ -35,6 +36,7 @@ export class JulesDispatchPage {
     this.triggerReason = page.getByTestId("dispatch-to-jules-reason");
     this.dialog = page.getByTestId("jules-dispatch-dialog");
     this.branchInput = page.getByTestId("jules-dispatch-branch");
+    this.newBranchNote = page.getByTestId("jules-dispatch-new-branch");
     this.promptInput = page.getByTestId("jules-dispatch-prompt");
     this.egressCheckbox = page.getByTestId("jules-dispatch-egress-checkbox");
     this.submitButton = page.getByTestId("jules-dispatch-submit");

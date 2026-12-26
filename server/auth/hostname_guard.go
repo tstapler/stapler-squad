@@ -25,7 +25,7 @@ const (
 // negativeHostnameCache remembers hostnames that recently failed
 // hostnameValidator so repeated attempts for the same bad hostname don't
 // each re-trigger a DNS lookup. Mirrors GitignoreCache's bounded-TTL,
-// evict-oldest-on-insert design (server/services/gitignore_cache.go).
+// evict-oldest-on-insert design (server/services/fileops/gitignore_cache.go).
 type negativeHostnameCache struct {
 	mu      sync.Mutex
 	entries map[string]time.Time // hostname -> failedAt
@@ -121,7 +121,7 @@ func (l *sourceIPLimiter) evictOldestLocked() {
 }
 
 // sourceIP extracts the client IP from a request, stripping the port if
-// present. Mirrors IsLocalhostRequest's RemoteAddr handling (handlers.go).
+// present.
 func sourceIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

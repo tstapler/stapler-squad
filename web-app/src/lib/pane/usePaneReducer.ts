@@ -1,7 +1,7 @@
 "use client";
 
 import { useReducer, useEffect, useRef } from "react";
-import { PaneState, PaneAction } from "./paneTypes";
+import type { PaneState, PaneAction } from "./paneTypes";
 import { paneReducer, initialPaneState, getAllLeaves, findLeaf } from "./paneReducer";
 import { savePaneLayout, clearPaneLayout, loadPaneLayout, validateAndRepair } from "./usePaneLayout";
 
@@ -96,9 +96,22 @@ export function usePaneReducer(
     if (!hasStale) return;
 
     const repairedRoot = validateAndRepair(state.root, validIds);
+
+    // If the focused pane's session was deleted, move focus to the session-list
+    // pane so narrow viewports (which show only the focused pane) don't land on
+    // an empty detail pane.
+    const focusedLeaf = findLeaf(state.root, state.focusedPaneId);
+    const focusedWasRepaired =
+      focusedLeaf !== null &&
+      focusedLeaf.sessionId !== null &&
+      !validIds.has(focusedLeaf.sessionId);
+    const listPaneId = getAllLeaves(repairedRoot).find((l) => l.viewKind === "session-list")?.id;
+    const focusedPaneId =
+      focusedWasRepaired && listPaneId ? listPaneId : state.focusedPaneId;
+
     dispatch({
       type: "RESTORE_LAYOUT",
-      state: { ...state, root: repairedRoot },
+      state: { ...state, root: repairedRoot, focusedPaneId },
     });
   }, [sessions]); // eslint-disable-line react-hooks/exhaustive-deps
 

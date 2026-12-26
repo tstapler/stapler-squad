@@ -1,15 +1,11 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 import {
-  animatedOverlay,
-  animatedModal,
   animatedHeader,
   animatedTitle,
   animatedSubtitleBase,
 } from "@/styles/modalChrome.css";
 
-export const overlay = animatedOverlay;
-export const modal = animatedModal;
 export const header = animatedHeader;
 export const title = animatedTitle;
 export const subtitle = animatedSubtitleBase;

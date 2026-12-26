@@ -73,7 +73,8 @@ func ScanByUserOptions() ([]*DiscoveredSession, error) {
 
 	scanCtx, scanCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer scanCancel()
-	args := prependIsolatedSocket([]string{"list-sessions", "-F", format})
+	// -u: without a UTF-8 locale, tmux >= 3.7 prints "_" for the tab separators in -F output.
+	args := prependIsolatedSocket([]string{"-u", "list-sessions", "-F", format})
 	cmd := safeexec.CommandContext(scanCtx, tmux.Binary(), args...)
 	out, err := cmd.Output()
 	if err != nil {

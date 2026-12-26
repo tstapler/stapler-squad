@@ -15,8 +15,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/session/dbpool"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	ssent "github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/ent/hook"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // TestEntRepository_CreateAndGet tests basic create and get operations
@@ -81,7 +85,7 @@ func TestEntRepository_Update(t *testing.T) {
 
 	// Modify session
 	session.Branch = "feature-branch"
-	session.Status = Paused
+	session.Status = domain.Paused
 	session.Category = "Updated"
 
 	// Update session
@@ -92,7 +96,7 @@ func TestEntRepository_Update(t *testing.T) {
 	retrieved, err := repo.Get(ctx, session.Title)
 	require.NoError(t, err)
 	assert.Equal(t, "feature-branch", retrieved.Branch)
-	assert.Equal(t, Paused, retrieved.Status)
+	assert.Equal(t, domain.Paused, retrieved.Status)
 	assert.Equal(t, "Updated", retrieved.Category)
 }
 
@@ -129,7 +133,7 @@ func TestEntRepository_Delete_WithShells(t *testing.T) {
 	err := repo.Create(ctx, session)
 	require.NoError(t, err)
 
-	_, err = repo.CreateShell(ctx, session.Title, ShellData{
+	err = repo.CreateShell(ctx, session.Title, domain.ShellData{
 		ID:              uuid.NewString(),
 		Name:            "shell-1",
 		Command:         "bash",
@@ -180,9 +184,9 @@ func TestEntRepository_ListByStatus(t *testing.T) {
 
 	// Create sessions with different statuses
 	running := createTestSession("running-session")
-	running.Status = Running
+	running.Status = domain.Active
 	paused := createTestSession("paused-session")
-	paused.Status = Paused
+	paused.Status = domain.Paused
 
 	err := repo.Create(ctx, running)
 	require.NoError(t, err)
@@ -190,13 +194,13 @@ func TestEntRepository_ListByStatus(t *testing.T) {
 	require.NoError(t, err)
 
 	// Query running sessions
-	runningSessions, err := repo.ListByStatus(ctx, Running)
+	runningSessions, err := repo.ListByStatus(ctx, domain.Active)
 	require.NoError(t, err)
 	assert.Len(t, runningSessions, 1)
 	assert.Equal(t, "running-session", runningSessions[0].Title)
 
 	// Query paused sessions
-	pausedSessions, err := repo.ListByStatus(ctx, Paused)
+	pausedSessions, err := repo.ListByStatus(ctx, domain.Paused)
 	require.NoError(t, err)
 	assert.Len(t, pausedSessions, 1)
 	assert.Equal(t, "paused-session", pausedSessions[0].Title)
@@ -239,7 +243,7 @@ func TestEntRepository_Worktree(t *testing.T) {
 
 	// Create session with worktree
 	session := createTestSession("worktree-session")
-	session.Worktree = GitWorktreeData{
+	session.Worktree = domain.GitWorktreeData{
 		RepoPath:      "/path/to/repo",
 		WorktreePath:  "/path/to/worktree",
 		SessionName:   "test-session",
@@ -259,7 +263,7 @@ func TestEntRepository_Worktree(t *testing.T) {
 }
 
 // TestEntRepository_ListWithOptions_RespectsLoadWorktree verifies that
-// ListWithOptions honors LoadOptions.LoadWorktree instead of always
+// ListWithOptions honors domain.LoadOptions.LoadWorktree instead of always
 // eager-loading every edge regardless of the requested options.
 func TestEntRepository_ListWithOptions_RespectsLoadWorktree(t *testing.T) {
 	t.Parallel()
@@ -269,7 +273,7 @@ func TestEntRepository_ListWithOptions_RespectsLoadWorktree(t *testing.T) {
 	ctx := context.Background()
 
 	session := createTestSession("list-with-options-worktree")
-	session.Worktree = GitWorktreeData{
+	session.Worktree = domain.GitWorktreeData{
 		RepoPath:      "/path/to/repo",
 		WorktreePath:  "/path/to/worktree",
 		SessionName:   "test-session",
@@ -280,14 +284,14 @@ func TestEntRepository_ListWithOptions_RespectsLoadWorktree(t *testing.T) {
 	err := repo.Create(ctx, session)
 	require.NoError(t, err)
 
-	// LoadMinimal should skip worktree loading entirely.
-	minimal, err := repo.ListWithOptions(ctx, LoadMinimal)
+	// domain.LoadMinimal should skip worktree loading entirely.
+	minimal, err := repo.ListWithOptions(ctx, domain.LoadMinimal)
 	require.NoError(t, err)
 	require.Len(t, minimal, 1)
-	assert.Equal(t, GitWorktreeData{}, minimal[0].Worktree)
+	assert.Equal(t, domain.GitWorktreeData{}, minimal[0].Worktree)
 
-	// LoadOptions{LoadWorktree: true} should load it.
-	full, err := repo.ListWithOptions(ctx, LoadOptions{LoadWorktree: true})
+	// domain.LoadOptions{LoadWorktree: true} should load it.
+	full, err := repo.ListWithOptions(ctx, domain.LoadOptions{LoadWorktree: true})
 	require.NoError(t, err)
 	require.Len(t, full, 1)
 	assert.Equal(t, session.Worktree.RepoPath, full[0].Worktree.RepoPath)
@@ -296,7 +300,7 @@ func TestEntRepository_ListWithOptions_RespectsLoadWorktree(t *testing.T) {
 }
 
 // TestEntRepository_ListWithOptions_RespectsLoadTags verifies that
-// ListWithOptions only loads session tags when LoadOptions.LoadTags is set.
+// ListWithOptions only loads session tags when domain.LoadOptions.LoadTags is set.
 func TestEntRepository_ListWithOptions_RespectsLoadTags(t *testing.T) {
 	t.Parallel()
 	repo, cleanup := createTestEntRepository(t)
@@ -310,19 +314,19 @@ func TestEntRepository_ListWithOptions_RespectsLoadTags(t *testing.T) {
 	err := repo.Create(ctx, session)
 	require.NoError(t, err)
 
-	minimal, err := repo.ListWithOptions(ctx, LoadMinimal)
+	minimal, err := repo.ListWithOptions(ctx, domain.LoadMinimal)
 	require.NoError(t, err)
 	require.Len(t, minimal, 1)
 	assert.Empty(t, minimal[0].Tags)
 
-	full, err := repo.ListWithOptions(ctx, LoadOptions{LoadTags: true})
+	full, err := repo.ListWithOptions(ctx, domain.LoadOptions{LoadTags: true})
 	require.NoError(t, err)
 	require.Len(t, full, 1)
 	assert.ElementsMatch(t, session.Tags, full[0].Tags)
 }
 
 // TestEntRepository_ListWithOptions_RespectsLoadDiffStats verifies that
-// ListWithOptions only loads diff stats when LoadOptions.LoadDiffStats (or
+// ListWithOptions only loads diff stats when domain.LoadOptions.LoadDiffStats (or
 // LoadDiffContent) is set.
 func TestEntRepository_ListWithOptions_RespectsLoadDiffStats(t *testing.T) {
 	t.Parallel()
@@ -332,7 +336,7 @@ func TestEntRepository_ListWithOptions_RespectsLoadDiffStats(t *testing.T) {
 	ctx := context.Background()
 
 	session := createTestSession("list-with-options-diffstats")
-	session.DiffStats = DiffStatsData{
+	session.DiffStats = domain.DiffStatsData{
 		Added:   100,
 		Removed: 50,
 		Content: "diff content here",
@@ -341,12 +345,12 @@ func TestEntRepository_ListWithOptions_RespectsLoadDiffStats(t *testing.T) {
 	err := repo.Create(ctx, session)
 	require.NoError(t, err)
 
-	minimal, err := repo.ListWithOptions(ctx, LoadMinimal)
+	minimal, err := repo.ListWithOptions(ctx, domain.LoadMinimal)
 	require.NoError(t, err)
 	require.Len(t, minimal, 1)
-	assert.Equal(t, DiffStatsData{}, minimal[0].DiffStats)
+	assert.Equal(t, domain.DiffStatsData{}, minimal[0].DiffStats)
 
-	full, err := repo.ListWithOptions(ctx, LoadOptions{LoadDiffStats: true})
+	full, err := repo.ListWithOptions(ctx, domain.LoadOptions{LoadDiffStats: true})
 	require.NoError(t, err)
 	require.Len(t, full, 1)
 	assert.Equal(t, session.DiffStats.Added, full[0].DiffStats.Added)
@@ -371,22 +375,22 @@ func TestEntRepository_FindByIDWithOptions(t *testing.T) {
 
 	t.Run("matches by title", func(t *testing.T) {
 		t.Parallel()
-		found, err := repo.FindByIDWithOptions(ctx, "find-by-id-title", LoadMinimal)
+		found, err := repo.FindByIDWithOptions(ctx, "find-by-id-title", domain.LoadMinimal)
 		require.NoError(t, err)
 		assert.Equal(t, "find-by-id-title", found.Title)
 	})
 
 	t.Run("matches by UUID", func(t *testing.T) {
 		t.Parallel()
-		found, err := repo.FindByIDWithOptions(ctx, "find-by-id-uuid-123", LoadMinimal)
+		found, err := repo.FindByIDWithOptions(ctx, "find-by-id-uuid-123", domain.LoadMinimal)
 		require.NoError(t, err)
 		assert.Equal(t, "find-by-id-title", found.Title)
 	})
 
 	t.Run("returns ErrInstanceDataNotFound when no match", func(t *testing.T) {
 		t.Parallel()
-		found, err := repo.FindByIDWithOptions(ctx, "no-such-session", LoadMinimal)
-		require.ErrorIs(t, err, ErrInstanceDataNotFound)
+		found, err := repo.FindByIDWithOptions(ctx, "no-such-session", domain.LoadMinimal)
+		require.ErrorIs(t, err, domain.ErrInstanceDataNotFound)
 		assert.Nil(t, found)
 	})
 
@@ -395,15 +399,15 @@ func TestEntRepository_FindByIDWithOptions(t *testing.T) {
 	// matching an arbitrary row that has never been assigned a UUID.
 	t.Run("returns ErrInstanceDataNotFound for empty id rather than matching an unassigned-UUID row", func(t *testing.T) {
 		t.Parallel()
-		found, err := repo.FindByIDWithOptions(ctx, "", LoadMinimal)
-		require.ErrorIs(t, err, ErrInstanceDataNotFound)
+		found, err := repo.FindByIDWithOptions(ctx, "", domain.LoadMinimal)
+		require.ErrorIs(t, err, domain.ErrInstanceDataNotFound)
 		assert.Nil(t, found)
 	})
 }
 
 // TestEntRepository_ListWithOptions_RespectsLoadClaudeSession verifies that
 // ListWithOptions only loads Claude session data (and its metadata) when
-// LoadOptions.LoadClaudeSession is set.
+// domain.LoadOptions.LoadClaudeSession is set.
 func TestEntRepository_ListWithOptions_RespectsLoadClaudeSession(t *testing.T) {
 	t.Parallel()
 	repo, cleanup := createTestEntRepository(t)
@@ -412,12 +416,12 @@ func TestEntRepository_ListWithOptions_RespectsLoadClaudeSession(t *testing.T) {
 	ctx := context.Background()
 
 	session := createTestSession("list-with-options-claude-session")
-	session.ClaudeSession = ClaudeSessionData{
+	session.ClaudeSession = domain.ClaudeSessionData{
 		ConversationUUID: "claude-123",
 		SquadSessionID:   "conv-456",
 		ProjectName:      "test-project",
 		LastAttached:     time.Now(),
-		Settings: ClaudeSettings{
+		Settings: domain.ClaudeSettings{
 			AutoReattach: true,
 		},
 		Metadata: map[string]string{
@@ -428,12 +432,12 @@ func TestEntRepository_ListWithOptions_RespectsLoadClaudeSession(t *testing.T) {
 	err := repo.Create(ctx, session)
 	require.NoError(t, err)
 
-	minimal, err := repo.ListWithOptions(ctx, LoadMinimal)
+	minimal, err := repo.ListWithOptions(ctx, domain.LoadMinimal)
 	require.NoError(t, err)
 	require.Len(t, minimal, 1)
 	assert.Empty(t, minimal[0].ClaudeSession.ConversationUUID)
 
-	full, err := repo.ListWithOptions(ctx, LoadOptions{LoadClaudeSession: true})
+	full, err := repo.ListWithOptions(ctx, domain.LoadOptions{LoadClaudeSession: true})
 	require.NoError(t, err)
 	require.Len(t, full, 1)
 	assert.Equal(t, session.ClaudeSession.ConversationUUID, full[0].ClaudeSession.ConversationUUID)
@@ -451,7 +455,7 @@ func TestEntRepository_DiffStats(t *testing.T) {
 
 	// Create session with diff stats
 	session := createTestSession("diffstats-session")
-	session.DiffStats = DiffStatsData{
+	session.DiffStats = domain.DiffStatsData{
 		Added:   100,
 		Removed: 50,
 		Content: "diff content here",
@@ -478,12 +482,12 @@ func TestEntRepository_ClaudeSession(t *testing.T) {
 
 	// Create session with Claude session data
 	session := createTestSession("claude-session")
-	session.ClaudeSession = ClaudeSessionData{
+	session.ClaudeSession = domain.ClaudeSessionData{
 		ConversationUUID: "claude-123",
 		SquadSessionID:   "conv-456",
 		ProjectName:      "test-project",
 		LastAttached:     time.Now(),
-		Settings: ClaudeSettings{
+		Settings: domain.ClaudeSettings{
 			AutoReattach:          true,
 			PreferredSessionName:  "my-session",
 			CreateNewOnMissing:    false,
@@ -649,7 +653,7 @@ func TestEntRepository_UUID_EmptyDefaultDoesNotBreakList(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 
-	byTitle := make(map[string]InstanceData)
+	byTitle := make(map[string]domain.InstanceData)
 	for _, d := range all {
 		byTitle[d.Title] = d
 	}
@@ -674,7 +678,7 @@ func TestUpdateReviewQueueState_SingleStatement(t *testing.T) {
 
 	// Install interceptor that counts ent Query (SELECT) operations.
 	var selectCount int32
-	repo.client.Intercept(ssent.InterceptFunc(func(next ssent.Querier) ssent.Querier {
+	repo.Client.Intercept(ssent.InterceptFunc(func(next ssent.Querier) ssent.Querier {
 		return ssent.QuerierFunc(func(ctx context.Context, q ssent.Query) (ssent.Value, error) {
 			atomic.AddInt32(&selectCount, 1)
 			return next.Query(ctx, q)
@@ -709,7 +713,7 @@ func TestUpdateSessionMetadata_SingleStatement(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, sess))
 
 	var selectCount int32
-	repo.client.Intercept(ssent.InterceptFunc(func(next ssent.Querier) ssent.Querier {
+	repo.Client.Intercept(ssent.InterceptFunc(func(next ssent.Querier) ssent.Querier {
 		return ssent.QuerierFunc(func(ctx context.Context, q ssent.Query) (ssent.Value, error) {
 			atomic.AddInt32(&selectCount, 1)
 			return next.Query(ctx, q)
@@ -812,7 +816,7 @@ func TestTaggingRuleSchema_should_CreateTableWithAllFields_When_SchemaCreateRuns
 	defer cleanup()
 	ctx := context.Background()
 
-	created, err := repo.client.TaggingRule.Create().
+	created, err := repo.Client.TaggingRule.Create().
 		SetRuleID("schema-test-rule").
 		SetName("Schema test rule").
 		SetBranchPattern("^(bugfix|fix)/").
@@ -824,7 +828,7 @@ func TestTaggingRuleSchema_should_CreateTableWithAllFields_When_SchemaCreateRuns
 		Save(ctx)
 	require.NoError(t, err)
 
-	fetched, err := repo.client.TaggingRule.Get(ctx, created.ID)
+	fetched, err := repo.Client.TaggingRule.Get(ctx, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "schema-test-rule", fetched.RuleID)
 	assert.Equal(t, "Schema test rule", fetched.Name)
@@ -863,12 +867,12 @@ func TestTaggingRuleSchema_should_CreateIdempotently_When_SchemaCreateRunsTwice(
 	// Serialized via EntSchemaCreateMu — see its doc comment: Atlas has
 	// package-level state that races under t.Parallel() across independent
 	// clients.
-	EntSchemaCreateMu.Lock()
+	dbpool.EntSchemaCreateMu.Lock()
 	require.NoError(t, client.Schema.Create(ctx))
 
 	// Second Schema.Create call must be idempotent — no error, no duplicate index.
 	require.NoError(t, client.Schema.Create(ctx))
-	EntSchemaCreateMu.Unlock()
+	dbpool.EntSchemaCreateMu.Unlock()
 
 	// Sibling table remains intact and queryable — the additive table did not
 	// disturb it.
@@ -879,22 +883,6 @@ func TestTaggingRuleSchema_should_CreateIdempotently_When_SchemaCreateRunsTwice(
 	ruleCount, err := client.TaggingRule.Query().Count(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 0, ruleCount)
-}
-
-// createTestEntRepository is a thin wrapper around NewTestEntRepository
-// (testing.go) kept so the ~90 existing `repo, cleanup := createTestEntRepository(t)`
-// call sites in this package don't need touching. NewTestEntRepository
-// already registers its own t.Cleanup, so the returned cleanup func is a
-// no-op retained only for call-site compatibility.
-func createTestEntRepository(t *testing.T) (*EntRepository, func()) {
-	repo := NewTestEntRepository(t)
-
-	ctx := context.Background()
-	sessions, err := repo.List(ctx)
-	require.NoError(t, err, "Failed to list sessions")
-	require.Empty(t, sessions, "Database should be empty but has %d sessions", len(sessions))
-
-	return repo, func() {}
 }
 
 func TestEntRepository_should_PersistPinned_AcrossCreateAndUnrelatedUpdate(t *testing.T) {
@@ -928,9 +916,9 @@ func TestEntRepository_Delete_StampsConversationUUIDOnItemSessions(t *testing.T)
 	data.UUID = "sess-uuid-1"
 	data.ClaudeSession.ConversationUUID = "conv-uuid-1"
 	require.NoError(t, repo.Create(ctx, data))
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "stamp item", Status: string(BacklogStatusInProgress)})
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "stamp item", Status: string(domain.BacklogStatusInProgress)})
 	require.NoError(t, err)
-	_, err = repo.CreateItemSession(ctx, ItemSessionData{ItemID: item.ID, SessionUUID: "sess-uuid-1", SessionRole: SessionRoleWork})
+	_, err = repo.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: "sess-uuid-1", SessionRole: instance.SessionRoleWork})
 	require.NoError(t, err)
 
 	require.NoError(t, repo.Delete(ctx, data.Title))
@@ -951,12 +939,12 @@ func TestEntRepository_DeleteBacklogItem_PreservesCostInLedger(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "ledger item", Status: string(BacklogStatusInProgress)})
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "ledger item", Status: string(domain.BacklogStatusInProgress)})
 	require.NoError(t, err)
-	is, err := repo.CreateItemSession(ctx, ItemSessionData{
+	is, err := repo.CreateItemSession(ctx, backlogdto.ItemSessionData{
 		ItemID:           item.ID,
 		SessionUUID:      "headless-review-1",
-		SessionRole:      SessionRoleReview,
+		SessionRole:      instance.SessionRoleReview,
 		ConversationUUID: "conv-ledger-1",
 		EstimatedCostUsd: 1.23,
 	})
@@ -973,7 +961,7 @@ func TestEntRepository_DeleteBacklogItem_PreservesCostInLedger(t *testing.T) {
 	require.Len(t, ledger, 1)
 	assert.Equal(t, "conv-ledger-1", ledger[0].ConversationUUID)
 	assert.Equal(t, "headless-review-1", ledger[0].SessionUUID)
-	assert.Equal(t, SessionRoleReview, ledger[0].SessionRole)
+	assert.Equal(t, instance.SessionRoleReview, ledger[0].SessionRole)
 	assert.Equal(t, item.ID, ledger[0].ItemID)
 	assert.Equal(t, "ledger item", ledger[0].ItemTitle)
 	assert.InDelta(t, 1.23, ledger[0].EstimatedCostUsd, 0.001)
@@ -991,19 +979,19 @@ func TestEntRepository_DeleteBacklogItem_RollsBackOnMidSequenceFailure(t *testin
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "rollback item", Status: string(BacklogStatusInProgress)})
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "rollback item", Status: string(domain.BacklogStatusInProgress)})
 	require.NoError(t, err)
-	is, err := repo.CreateItemSession(ctx, ItemSessionData{
+	is, err := repo.CreateItemSession(ctx, backlogdto.ItemSessionData{
 		ItemID:           item.ID,
 		SessionUUID:      "headless-review-rollback",
-		SessionRole:      SessionRoleReview,
+		SessionRole:      instance.SessionRoleReview,
 		ConversationUUID: "conv-rollback-1",
 		EstimatedCostUsd: 4.56,
 	})
 	require.NoError(t, err)
 
 	injectedErr := errors.New("simulated failure deleting the backlog item")
-	repo.client.BacklogItem.Use(func(next ssent.Mutator) ssent.Mutator {
+	repo.Client.BacklogItem.Use(func(next ssent.Mutator) ssent.Mutator {
 		return hook.BacklogItemFunc(func(ctx context.Context, m *ssent.BacklogItemMutation) (ssent.Value, error) {
 			if m.Op() == ssent.OpDeleteOne {
 				return nil, injectedErr
@@ -1040,9 +1028,9 @@ func TestEntRepository_DeletedItemSessionCost_SessionUUIDIsUnique(t *testing.T) 
 	ctx := context.Background()
 
 	create := func() error {
-		return repo.client.DeletedItemSessionCost.Create().
+		return repo.Client.DeletedItemSessionCost.Create().
 			SetSessionUUID("dup-session-uuid").
-			SetSessionRole(SessionRoleReview).
+			SetSessionRole(instance.SessionRoleReview).
 			SetItemID("some-item-id").
 			SetItemTitle("some item").
 			SetEstimatedCostUsd(1).
@@ -1062,9 +1050,9 @@ func TestEntRepository_UpdateItemSessionConversationUUID_RoundTrips(t *testing.T
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "conv item", Status: string(BacklogStatusInProgress)})
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "conv item", Status: string(domain.BacklogStatusInProgress)})
 	require.NoError(t, err)
-	is, err := repo.CreateItemSession(ctx, ItemSessionData{ItemID: item.ID, SessionUUID: "headless-triage-x", SessionRole: SessionRoleTriage})
+	is, err := repo.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: "headless-triage-x", SessionRole: instance.SessionRoleTriage})
 	require.NoError(t, err)
 
 	require.NoError(t, repo.UpdateItemSessionConversationUUID(ctx, is.ID, "conv-triage-1"))

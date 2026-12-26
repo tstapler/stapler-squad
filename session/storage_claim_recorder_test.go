@@ -10,14 +10,17 @@ import (
 	"time"
 
 	ssqlog "github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/hostclaim"
 )
 
 type fakeClaimRecorder struct {
-	calls []ClaimRecord
+	calls []hostclaim.ClaimRecord
 	err   error
 }
 
-func (f *fakeClaimRecorder) RecordClaim(_ context.Context, record ClaimRecord) error {
+func (f *fakeClaimRecorder) RecordClaim(_ context.Context, record hostclaim.ClaimRecord) error {
 	f.calls = append(f.calls, record)
 	return f.err
 }
@@ -31,11 +34,11 @@ func newClaimTestStorage(t *testing.T) *Storage {
 	return storage
 }
 
-func createItemWithURL(t *testing.T, storage *Storage, externalURL string) *BacklogItemData {
+func createItemWithURL(t *testing.T, storage *Storage, externalURL string) *backlogdto.BacklogItemData {
 	t.Helper()
-	item, err := storage.CreateBacklogItem(context.Background(), BacklogItemData{
+	item, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{
 		Title:       "claim recorder test",
-		Status:      string(BacklogStatusInProgress),
+		Status:      string(domain.BacklogStatusInProgress),
 		ExternalURL: externalURL,
 	})
 	if err != nil {
@@ -137,7 +140,7 @@ func TestStorage_CreateBacklogItem_should_PopulateRealClaimIndexEntry_When_Using
 
 func TestNewClaimIndexRecorder_should_ReturnError_When_IdentityOrIndexMissing(t *testing.T) {
 	index := newTestClaimIndex(t, t.TempDir(), &fakeClock{now: time.Now()})
-	if _, err := NewClaimIndexRecorder(HostIdentity{}, index, nil, "h", nil); err == nil {
+	if _, err := NewClaimIndexRecorder(hostclaim.HostIdentity{}, index, nil, "h", nil); err == nil {
 		t.Errorf("zero identity: error = nil, want error")
 	}
 	if _, err := NewClaimIndexRecorder(newTestIdentity(t), nil, nil, "h", nil); err == nil {

@@ -31,6 +31,7 @@ const (
 
 	// DefaultOTLPHTTPEndpoint is the default OTLP/HTTP collector endpoint used
 	// to relay browser-originated spans/metrics (see OTLPHTTPEndpoint below).
+	// Must be http://: 4318 is plaintext OTLP/HTTP, and otlptracehttp defaults to https otherwise.
 	DefaultOTLPHTTPEndpoint = "http://localhost:4318"
 )
 

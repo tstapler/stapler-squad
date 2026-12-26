@@ -2,19 +2,12 @@
  * Tests for VaguenessPromptModal component (T-12, cases 1–5).
  *
  * The modal is shown by BacklogItemForm when description.length < 80 && acCriteria.length === 0.
- * It renders via createPortal to document.body and has no escape-key dismissal.
+ * It renders through ModalFrame (portal to document.body) and has no escape or backdrop dismissal.
  */
 
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { VaguenessPromptModal } from "./VaguenessPromptModal";
-
-// useFocusTrap.ts's own Tab-wrap behavior has its own dedicated suite
-// (useFocusTrap.test.tsx) run against the real hook — mocked here so this
-// file only asserts what's actually this component's responsibility: that
-// it wires the hook onto its dialog ref with the trap active.
-const useFocusTrapSpy = jest.fn();
-jest.mock("@/lib/hooks/useFocusTrap", () => ({ useFocusTrap: (...args: unknown[]) => useFocusTrapSpy(...args) }));
 
 // ---------------------------------------------------------------------------
 // Test 1: Modal renders when description is short and no AC present
@@ -141,22 +134,30 @@ describe("VaguenessPromptModal_has_no_escape_dismiss", () => {
   });
 });
 
-describe("VaguenessPromptModal_traps_focus_via_useFocusTrap", () => {
-  beforeEach(() => useFocusTrapSpy.mockReset());
+describe("VaguenessPromptModal_focus_and_dismissal", () => {
+  it("VaguenessPromptModal_should_focusPrimaryButton_When_Opened", () => {
+    render(<VaguenessPromptModal itemTitle="Vague item" onRefine={jest.fn()} onProceed={jest.fn()} />);
+    expect(screen.getByTestId("vagueness-refine-button")).toHaveFocus();
+  });
 
-  it("VaguenessPromptModal_should_activateFocusTrapOnItsDialogRef", () => {
-    render(
-      <VaguenessPromptModal
-        itemTitle="Vague item"
-        onRefine={jest.fn()}
-        onProceed={jest.fn()}
-      />
-    );
+  it("VaguenessPromptModal_should_ignoreBackdropPointerDown", async () => {
+    const onRefine = jest.fn();
+    const onProceed = jest.fn();
+    render(<VaguenessPromptModal itemTitle="Vague item" onRefine={onRefine} onProceed={onProceed} />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(document.body);
+    expect(onRefine).not.toHaveBeenCalled();
+    expect(onProceed).not.toHaveBeenCalled();
+    expect(screen.getByTestId("vagueness-prompt-modal")).toBeInTheDocument();
+  });
 
-    expect(useFocusTrapSpy).toHaveBeenCalled();
-    const [refArg, isActiveArg] = useFocusTrapSpy.mock.calls[0];
-    expect(refArg.current).toBeInstanceOf(HTMLElement);
-    expect(refArg.current?.getAttribute("role")).toBe("dialog");
-    expect(isActiveArg).toBe(true);
+  it("VaguenessPromptModal_should_restoreFocusToOpener_When_Unmounted", async () => {
+    const opener = document.createElement("button");
+    document.body.appendChild(opener);
+    opener.focus();
+    const { unmount } = render(<VaguenessPromptModal itemTitle="Vague item" onRefine={jest.fn()} onProceed={jest.fn()} />);
+    unmount();
+    await waitFor(() => expect(opener).toHaveFocus());
+    opener.remove();
   });
 });

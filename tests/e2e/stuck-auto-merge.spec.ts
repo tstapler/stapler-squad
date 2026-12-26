@@ -202,9 +202,12 @@ for (const vp of VIEWPORTS) {
     // session/backlog_lifecycle_pr_test.go. Here a notification with the producer's title and message is
     // published through SendNotification and the e2e proves the surface and the dismissal control.
     test("preflight_notification_should_appear_in_notification_list_and_be_removable", async ({ page, request }) => {
-      const title = `Auto-merge unavailable ${vp.width}`;
+      // Unique per run: "Remove notification" only drops the row from the page, so an earlier project's record stays
+      // on this server, satisfies the poll below at once and can sit below the page's first 50 rows.
+      const run = `${vp.width}-${Date.now()}`;
+      const title = `Auto-merge unavailable ${run}`;
       await sendNotification(request, BASE_URL, {
-        sessionId: `e2e-preflight-${vp.width}`,
+        sessionId: `e2e-preflight-${run}`,
         type: "INFO",
         title,
         message: "Repo tstapler/stapler-squad does not allow auto-merge. PR will still be created.",

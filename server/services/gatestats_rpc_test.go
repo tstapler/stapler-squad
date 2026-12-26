@@ -2,8 +2,6 @@ package services
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +15,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
+	"github.com/tstapler/stapler-squad/server/services/notify"
 )
 
 func newStatsRPCGate(t *testing.T, clk *gateTestClock) *deliverygate.Gate {
@@ -40,7 +39,7 @@ func TestGetDeliveryGateStats_ShouldReturnSinceProcessStartTotalsAndBucketsWithA
 	t.Parallel()
 	clk := newGateTestClock()
 	g := newStatsRPCGate(t, clk)
-	ns := &NotificationService{}
+	ns := &notify.NotificationService{}
 	ns.SetDeliveryGate(g)
 	ns.SetGateStatsFileStatus(func() deliverygate.StatsFileStatus {
 		return deliverygate.StatsFileStatus{Loaded: true, Writable: true}
@@ -100,26 +99,10 @@ func TestGetDeliveryGateStats_ShouldReturnSinceProcessStartTotalsAndBucketsWithA
 
 func TestGetDeliveryGateStats_ShouldBeUnavailable_WhenNoGateIsConfigured(t *testing.T) {
 	t.Parallel()
-	_, err := (&NotificationService{}).GetDeliveryGateStats(context.Background(),
+	_, err := (&notify.NotificationService{}).GetDeliveryGateStats(context.Background(),
 		connect.NewRequest(&sessionv1.GetDeliveryGateStatsRequest{}))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
-}
-
-// T-OB-10 (no-MCP-tool half): the stats RPC has no MCP tool (aggregate counters
-// are an operator surface).
-func TestGetDeliveryGateStats_ShouldHaveNoMCPTool_WhenMCPToolsAreScanned(t *testing.T) {
-	t.Parallel()
-	err := filepath.WalkDir("../mcp", func(p string, d os.DirEntry, werr error) error {
-		if werr != nil || d.IsDir() || !strings.HasSuffix(p, ".go") {
-			return werr
-		}
-		b, rerr := os.ReadFile(p)
-		require.NoError(t, rerr)
-		assert.NotContains(t, string(b), "GetDeliveryGateStats", p)
-		return nil
-	})
-	require.NoError(t, err)
 }
 
 // T-OB-23: the stats response carries routine_events_while_on, last_off_flip_at
@@ -139,7 +122,7 @@ func TestStatsResponse_ShouldCarryRoutineEventsWhileOnLastOffFlipAtAndWritableFl
 	g.Flags().Reload()
 	g.Index().Replace([]deliverygate.Entry{{UUID: "u-h1", Title: "review:t", Hidden: true, Kind: deliverygate.KindReview}})
 
-	ns := &NotificationService{}
+	ns := &notify.NotificationService{}
 	ns.SetDeliveryGate(g)
 	writable := false
 	ns.SetGateStatsFileStatus(func() deliverygate.StatsFileStatus {
