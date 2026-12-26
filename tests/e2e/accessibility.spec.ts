@@ -1267,14 +1267,6 @@ test.describe('Accessibility — multi-window (WCAG 2.1 AA)', () => {
       // WindowTabStrip or a component this sweep touches.
       .exclude('[aria-label^="Switch pane"]')
       .exclude('[aria-label="Bottom navigation"]')
-      // Each tab nests a real, focusable <button> ("×") inside its own
-      // role="tab" element, which axe's nested-interactive rule flags.
-      // WindowTabStrip.tsx's WindowTabButton doc comment covers why: it
-      // mirrors ShellTabLabel's identical tab-with-inline-actions structure
-      // (SessionDetailView.tsx's shell tabs), an established, pre-existing
-      // pattern in this codebase rather than a new tradeoff introduced by
-      // the multi-window feature.
-      .disableRules(['nested-interactive'])
       .analyze();
 
     const criticalViolations = results.violations.filter(

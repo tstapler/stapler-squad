@@ -123,6 +123,7 @@ describe("WindowTabStrip", () => {
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} />);
 
     expect(screen.queryByRole("button", { name: "Close Alpha" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("window-tab-close-win-1")).not.toBeInTheDocument();
   });
 
   it("calls onClose when the close button is clicked, without triggering onSwitch", () => {

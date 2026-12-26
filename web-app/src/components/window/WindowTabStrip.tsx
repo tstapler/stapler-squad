@@ -254,9 +254,6 @@ function WindowTabButton({
   tabRef,
 }: WindowTabButtonProps) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    // Ignore keys that bubbled up from the nested close button — only the
-    // tab itself (not its child) should respond to these.
-    if (e.target !== e.currentTarget) return;
     if (e.key === "F2") {
       onBeginEdit(w.id, w.name);
     } else if (e.key === "Delete") {
