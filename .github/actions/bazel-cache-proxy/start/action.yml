@@ -13,11 +13,6 @@ inputs:
   upload:
     description: Publish new blobs on flush. Defaults to true except on pull_request runs.
     default: auto
-  wait:
-    description: >
-      Wait about 10 s for the listener. 'false' returns at once so the restore overlaps later setup steps;
-      the caller must then poll /healthz before building.
-    default: 'true'
 runs:
   using: composite
   steps:
@@ -41,7 +36,6 @@ runs:
         PREFIX: ${{ inputs.prefix }}
         UPLOAD_INPUT: ${{ inputs.upload }}
         EVENT: ${{ github.event_name }}
-        WAIT: ${{ inputs.wait }}
       run: |
         [[ $PREFIX =~ ^[A-Za-z0-9._-]{1,128}$ ]] || { echo "::error::prefix must match [A-Za-z0-9._-]{1,128}"; exit 1; }
         upload=true
@@ -69,7 +63,6 @@ runs:
         TOML
         "$HOME/.cache/bazel-cache-proxy-bin/bin/bazel-cache-proxy" serve --config "$dir/config.toml" >"$dir/proxy.log" 2>&1 &
         echo "$!" >"$dir/pid"
-        [[ $WAIT == false ]] && exit 0
         for _ in $(seq 50); do curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1 && exit 0; sleep 0.2; done
         echo "::warning::bazel-cache-proxy did not become healthy; builds will run without a remote cache"
         cat "$dir/proxy.log"
