@@ -59,6 +59,16 @@ const SecOnFail = `FAIL or PARTIAL: fix the noted gaps in this same session and 
 
 func OnFailSection() string { return fmt.Sprintf(SecOnFail, domain.MaxSameSessionReviewAttempts) }
 
+// secOnFailAskOwner is SecOnFail for the seeded sdd mode: at the cap it asks the owner
+// instead of shipping unreviewed work. Takes MaxSameSessionReviewAttempts.
+const secOnFailAskOwner = `FAIL or PARTIAL: fix the noted gaps in this same session and run ¦/backlog/review¦ again. ` +
+	`Its request_review call reports which attempt you are on out of %d allowed in THIS session. The count is tracked server-side, so trust what it reports rather than counting your own calls. ` +
+	`Once it says you have hit the cap, STOP: do not open a pull request. Call the request_owner_action MCP tool (item_id, a question that includes the unresolved findings and your evidence, allowed_responses) and end your turn.`
+
+func onFailAskOwnerSection() string {
+	return fmt.Sprintf(secOnFailAskOwner, domain.MaxSameSessionReviewAttempts)
+}
+
 const SecDoneNote = `Call report_progress with item_id={{item_id}}, criteria_index={{criteria_index}}, status=pass. ` +
 	`Before calling this, run the command or test that proves the criterion. Include the optional note parameter with that exact command and its one-line result ` +
 	`(for example "go test ./session -run TestX: ok"). If you only read the code, say so, and do not report pass for anything you have not executed. ` +
@@ -76,12 +86,28 @@ const SecShipIntro = `You are ready to ship your work as a pull request — eith
 
 Before shipping, run ¦/backlog/status¦. Every criterion must be done or waived. If one is neither, use request_owner_action rather than shipping around it.`
 
+const secShipStepCreate = `1. Create the pull request: run ¦/github:pr-ship¦. It drives the PR through local CI, code review, remote CI, and merge-conflict resolution. It will stop short of actually merging, because the final merge is left to the human reviewer.`
+
+const secShipStepReport = `Report the PR back onto this backlog item — REQUIRED, do not skip: call the report_pr_created MCP tool with item_id={{item_id}}, pr_url=<the PR URL printed by ¦/github:pr-ship¦ or ¦gh pr create¦>, pr_number=<the PR number>, and summary=<2-3 sentences: what changed and why>. You created each PR yourself, so nothing else will ever report it back to the item record. Skipping this step leaves the item stuck in review with a real PR that is invisible to the reviewer and the operator.`
+
 const SecShipSteps = `Steps:
-1. Create the pull request: run ¦/github:pr-ship¦. It drives the PR through local CI, code review, remote CI, and merge-conflict resolution. It will stop short of actually merging, because the final merge is left to the human reviewer.
+` + secShipStepCreate + `
 2. Once ¦/github:pr-ship¦ reports all gates green: if this work has NOT already received a PASS verdict (you are shipping because review looped without converging, not because it passed), request the automated review with the PR number included by running ¦/backlog/review¦ with a 2-3 sentence summary of what was built and the PR number. If review already returned PASS before you got here, skip this step. Running it again will fail because the item is no longer in_progress, and there is nothing left for it to check.
-3. Report the PR back onto this backlog item — REQUIRED, do not skip: call the report_pr_created MCP tool with item_id={{item_id}}, pr_url=<the PR URL printed by ¦/github:pr-ship¦ or ¦gh pr create¦>, pr_number=<the PR number>, and summary=<2-3 sentences: what changed and why>. You created each PR yourself, so nothing else will ever report it back to the item record. Skipping this step leaves the item stuck in review with a real PR that is invisible to the reviewer and the operator.
+3. ` + secShipStepReport + `
 
 If the repository has no GitHub remote, run ¦gh pr create¦ manually. Do NOT use ¦--fill¦, which just concatenates commit messages with no test plan. Write ¦--title¦ in Conventional Commits format and a ¦--body¦ with a Summary section (why this change was made, from the backlog item), a What Changed bullet list, and a Test plan checklist of concrete verification steps. Then run ¦/backlog/review¦, then step 3 above to report the PR.`
+
+// secShipPassOnly is the seeded sdd mode's ship text: SecShipIntro and SecShipSteps
+// without the route that ships after review failed to converge.
+const secShipPassOnly = `You are ready to ship your work as a pull request, because ¦/backlog/review¦ returned PASS or the owner asked you to ship.
+
+Before shipping, run ¦/backlog/status¦. Every criterion must be done or waived. If one is neither, use request_owner_action rather than shipping around it.
+
+Steps:
+` + secShipStepCreate + `
+2. ` + secShipStepReport + `
+
+If the repository has no GitHub remote, run ¦gh pr create¦ manually. Do NOT use ¦--fill¦, which just concatenates commit messages with no test plan. Write ¦--title¦ in Conventional Commits format and a ¦--body¦ with a Summary section (why this change was made, from the backlog item), a What Changed bullet list, and a Test plan checklist of concrete verification steps. Then run step 2 above to report the PR.`
 
 const HelpOwnerActionLine = `request_owner_action (MCP tool) — ask the owner to decide, or to waive a criterion you cannot meet (waive_criterion_index=N)`
 
