@@ -283,7 +283,7 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save session: %v", err), ""), nil
 	}
 
-	detail := instanceToDetail(inst)
+	detail := instanceToDetail(inst, lh.publicURL)
 	return mcpkit.OkResult(CreateSessionResult{
 		MCPResult:      mcpkit.MCPResult{Success: true},
 		Session:        &detail,
@@ -467,7 +467,7 @@ func (lh *lifecycleHandlers) pauseSession(ctx context.Context, req mcpgo.CallToo
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
 	}
 
-	detail := instanceToDetail(inst)
+	detail := instanceToDetail(inst, lh.publicURL)
 	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Session: &detail, Warnings: warnings}), nil
 }
 
@@ -501,7 +501,7 @@ func (lh *lifecycleHandlers) resumeSession(ctx context.Context, req mcpgo.CallTo
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
 	}
 
-	detail := instanceToDetail(inst)
+	detail := instanceToDetail(inst, lh.publicURL)
 	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Session: &detail}), nil
 }
 
@@ -652,7 +652,7 @@ func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallTo
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
 	}
 
-	detail := instanceToDetail(inst)
+	detail := instanceToDetail(inst, lh.publicURL)
 	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Session: &detail}), nil
 }
 

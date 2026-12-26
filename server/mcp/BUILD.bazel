@@ -132,6 +132,7 @@ go_test(
         "tools_diagnose_test.go",
         "tools_discovery_proof_test.go",
         "tools_discovery_test.go",
+        "tools_discovery_uiurl_test.go",
         "tools_github_test.go",
         "tools_goal_port_test.go",
         "tools_goal_test.go",
