@@ -758,14 +758,14 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 			if diffErr != nil {
 				log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR GetGitDiff for description item=%s: %v; using fallback body", item.ID, diffErr)
 			} else {
-				drafted, draftCostUSD, draftErr := headless.DraftPRDescription(ctx, pool, item.Title, item.Description, diff, wt.BranchName)
-				if draftCostUSD > 0 {
-					// DraftPRDescription is Claude-only today, so its cost is always
-					// authoritative.
-					if costErr := l.storage.UpdateItemSessionCost(ctx, is.ID, draftCostUSD, true); costErr != nil {
+				drafted, draftErr := headless.DraftPRDescription(ctx, pool, item.Title, item.Description, diff, wt.BranchName, func(usd float64, priced bool) {
+					if usd <= 0 && priced {
+						return
+					}
+					if costErr := l.storage.UpdateItemSessionCost(ctx, is.ID, usd, priced); costErr != nil {
 						log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR failed to persist PR-description cost item=%s: %v", item.ID, costErr)
 					}
-				}
+				})
 				if draftErr != nil {
 					log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR DraftPRDescription item=%s: %v; using fallback body", item.ID, draftErr)
 				} else if drafted != "" {

@@ -398,21 +398,27 @@ func TestClientWriters_ItemSessionCostWriters_should_AccumulateAndStickUnpriced(
 	uid := uuid.MustParse(id)
 
 	require.NoError(t, repo.UpdateItemSessionCost(ctx, id, 1.5, true))
-	require.NoError(t, repo.AddHeadlessCostBySessionUUID(ctx, "sess-cost", 0.5))
+	require.NoError(t, repo.AddHeadlessCostBySessionUUID(ctx, "sess-cost", 0.5, true))
 	row, err := repo.Client.ItemSession.Get(ctx, uid)
 	require.NoError(t, err)
 	assert.InDelta(t, 2.0, row.EstimatedCostUsd, 1e-9, "priced calls add up")
 	assert.True(t, row.CostPriced)
 
-	require.NoError(t, repo.AddHeadlessCostBySessionUUID(ctx, "sess-cost", 0), "zero usd is a no-op")
-	require.NoError(t, repo.AddHeadlessCostBySessionUUID(ctx, "sess-cost", -3), "negative usd is a no-op")
-	require.NoError(t, repo.AddHeadlessCostBySessionUUID(ctx, "no-such-session", 4), "unknown session is not an error")
+	require.NoError(t, repo.AddHeadlessCostBySessionUUID(ctx, "sess-cost", 0, true), "zero usd is a no-op")
+	require.NoError(t, repo.AddHeadlessCostBySessionUUID(ctx, "sess-cost", -3, true), "negative usd is a no-op")
+	require.NoError(t, repo.AddHeadlessCostBySessionUUID(ctx, "no-such-session", 4, true), "unknown session is not an error")
 
 	require.NoError(t, repo.UpdateItemSessionCost(ctx, id, 9, false))
 	require.NoError(t, repo.UpdateItemSessionCost(ctx, id, 1, true))
 	row, err = repo.Client.ItemSession.Get(ctx, uid)
 	require.NoError(t, err)
 	assert.InDelta(t, 3.0, row.EstimatedCostUsd, 1e-9, "an unpriced call adds nothing")
+
+	other := newItemSession(t, repo, ctx, item.ID, "sess-unpriced", domain.SessionRoleWork)
+	require.NoError(t, repo.AddHeadlessCostBySessionUUID(ctx, "sess-unpriced", 0, false))
+	row, err = repo.Client.ItemSession.Get(ctx, uuid.MustParse(other))
+	require.NoError(t, err)
+	assert.False(t, row.CostPriced, "an unpriced $0 call must not read as free")
 	assert.False(t, row.CostPriced, "cost_priced stays false once any call was unpriced")
 }
 

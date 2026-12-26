@@ -205,13 +205,12 @@ func (s *PRCreationService) DraftPullRequest(
 		// mirroring RunOneShot's existing guard — never panic on a nil pool.
 		if s.headlessPool != nil {
 			draftCtx, draftCancel := context.WithTimeout(ctx, draftPRDescriptionTimeout)
-			draftedBody, draftCostUSD, draftErr := headless.DraftPRDescription(draftCtx, s.headlessPool, inst.Title, sessionGoalText(inst), diff, wt.GetBranchName())
-			draftCancel()
+			costSink := headless.CostSink(headless.DiscardCost)
 			if concreteStorage, ok := s.storage.(*session.Storage); ok {
-				// DraftPRDescription is Claude-only today (session/headless/features.go),
-				// so its cost is always authoritative.
-				session.CostSinkForSessionUUID(concreteStorage, inst.UUID)(draftCostUSD, true)
+				costSink = session.CostSinkForSessionUUID(concreteStorage, inst.UUID)
 			}
+			draftedBody, draftErr := headless.DraftPRDescription(draftCtx, s.headlessPool, inst.Title, sessionGoalText(inst), diff, wt.GetBranchName(), costSink)
+			draftCancel()
 			if draftErr != nil {
 				log.Warn("DraftPullRequest: DraftPRDescription failed, using fallback body", "session", req.Msg.SessionId, "err", draftErr)
 			} else {
