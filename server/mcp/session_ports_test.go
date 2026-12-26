@@ -409,7 +409,9 @@ func TestCreateSessionForPR_should_ReturnUIURL_When_PublicURLConfigured(t *testi
 			res, err := gh.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "pr-ui-url", 14, nil)))
 			require.NoError(t, err)
 
-			assert.Equal(t, want, mcptest.ParseResult(t, res)["ui_url"])
+			m := mcptest.ParseResult(t, res)
+			assert.Equal(t, want, m["ui_url"])
+			assert.Equal(t, want, m["session"].(map[string]any)["ui_url"])
 		})
 	}
 }
@@ -423,7 +425,9 @@ func TestCreateSessionForPR_should_LinkTheExistingSessionByStableID_When_PRAlrea
 	res, err := gh.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "pr-existing", 16, nil)))
 	require.NoError(t, err)
 
-	assert.Equal(t, "https://workspace.example.com/?session=existing-uuid", mcptest.ParseResult(t, res)["ui_url"])
+	m := mcptest.ParseResult(t, res)
+	assert.Equal(t, "https://workspace.example.com/?session=existing-uuid", m["ui_url"])
+	assert.Equal(t, m["ui_url"], m["session"].(map[string]any)["ui_url"])
 }
 
 func TestCreateSessionForPR_should_OmitUIURL_When_PublicURLUnset(t *testing.T) {

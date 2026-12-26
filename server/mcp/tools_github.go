@@ -194,7 +194,7 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 						return mcpkit.OkResult(CreateSessionForPRResult{
 							MCPResult: mcpkit.MCPResult{Success: true},
 							Session:   &detail,
-							UIURL:     sessionUIURL(gh.publicURL, inst.GetStableID()),
+							UIURL:     detail.UIURL,
 						}), nil
 					}
 				}
@@ -266,6 +266,7 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 				ID:     sessionID,
 				Title:  title,
 				Status: domain.Creating.String(),
+				UIURL:  uiURL,
 			}},
 			StillCreating:  true,
 			ProgramWarning: programWarning,

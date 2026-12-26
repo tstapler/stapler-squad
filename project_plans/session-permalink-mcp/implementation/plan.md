@@ -1,5 +1,7 @@
 # Implementation Plan: Session Permalinks Through MCP API
 
+> **Correction (implementation):** the link is `?session=<stable id>` (`GetStableID()`), not the title as written below. The UI matches the ID first, and a title link breaks on rename.
+
 **Project**: session-permalink-mcp  
 **Complexity**: 2 (additive feature, existing pattern, 4 files touched)  
 **Estimated diff**: ~60 lines changed + ~40 lines of new tests

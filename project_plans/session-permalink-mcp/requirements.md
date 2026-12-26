@@ -1,5 +1,7 @@
 # Requirements: Expose Session Permalinks Through the MCP API
 
+> **Correction (implementation):** the link is `?session=<stable id>` (`GetStableID()`), not the title as written below. The UI matches the ID first, and a title link breaks on rename.
+
 ## Problem
 
 The `search_sessions`, `get_session`, and `list_sessions` MCP tools return session metadata (ID, title, status, tags, branch, paths) but no stable link to the corresponding session in the Stapler Squad UI. An agent that finds a session cannot give a user a clickable handoff link.
