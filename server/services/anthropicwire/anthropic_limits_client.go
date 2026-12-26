@@ -187,6 +187,7 @@ var anthropicContextWindows = map[string]int{
 	"claude-sonnet-4-5":          200_000,
 	"claude-haiku-4-5-20251001":  200_000,
 	"claude-3-5-sonnet-20241022": 200_000,
+	"claude-sonnet-5":            1_000_000, // also matches 5-5 and 5-6
 }
 
 func (c *AnthropicLimitsClient) ModelContextWindow(model string) int {
