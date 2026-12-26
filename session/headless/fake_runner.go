@@ -8,10 +8,9 @@ import (
 )
 
 // FakeRunner is a test double for ClaudeRunner. It returns scripted responses
-// in order and records call arguments for inspection. For a first call
-// (stream-json), the response is scanned for a line whose top-level "type"
-// field is "result", matching firstCallJSONResult's schema; otherwise (a
-// resumed call) it's returned as plain text, line by line.
+// in order and records call arguments for inspection. A response is scanned as
+// stream-json for a line whose top-level "type" field is "result", matching
+// resultEvent's schema.
 type FakeRunner struct {
 	mu        sync.Mutex
 	responses []string

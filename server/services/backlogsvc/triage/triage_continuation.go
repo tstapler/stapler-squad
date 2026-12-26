@@ -23,21 +23,20 @@ func isMidTaskStatus(raw string) bool {
 	return !strings.Contains(raw, "{")
 }
 
-// continueTriageAfterStatus makes exactly one follow-up call after a "Waiting..." end of
-// turn. It returns the continuation's raw output (or the original raw on error) and the
-// cost incurred; never retries again.
-func (h *TriageHandlers) continueTriageAfterStatus(caller headless.PoolClient, itemID, prompt, model, workDir, priorRaw string) (string, float64) {
+// continueTriageAfterStatus makes one follow-up call after a "Waiting..." end of turn, returning
+// its raw output (the original on error), its cost and whether that cost is known.
+func (h *TriageHandlers) continueTriageAfterStatus(caller headless.PoolClient, itemID, prompt, model, workDir, priorRaw string) (raw string, cost float64, priced bool) {
+	priced = true // stays true when no call runs, so nothing was spent
 	ctx, cancel := context.WithTimeout(h.shutdownCtx, continuationBudget)
 	defer cancel()
-	var cost float64
 	raw, err := caller.CallBlocking(ctx, headless.FeatureKeyTriage, headless.HeadlessTriageSystemPrompt(),
 		prompt+continuationSuffix,
 		headless.CallOptions{WorkDir: workDir, Model: model},
-		func(usd float64, _ bool) { cost += usd })
+		func(usd float64, ok bool) { cost, priced = usd, ok })
 	if err != nil {
 		log.Warn("[TriggerTriage] continuation call failed", "item", itemID, "error", err)
-		return priorRaw, cost
+		return priorRaw, cost, priced
 	}
 	log.Info("[TriggerTriage] continuation call after mid-task status", "item", itemID, "rawLen", len(raw))
-	return raw, cost
+	return raw, cost, priced
 }
