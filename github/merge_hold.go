@@ -17,7 +17,11 @@ import (
 
 // mainHistoryDepth bounds how far back a required check's latest completed
 // result is looked for: a busy default branch's head is usually still pending.
-const mainHistoryDepth = 10
+// mainHistoryFetch is larger because history interleaves merged PR commits.
+const (
+	mainHistoryDepth = 10
+	mainHistoryFetch = 100
+)
 
 // CheckResult is a required check's latest completed result on the default branch.
 type CheckResult int
@@ -53,6 +57,12 @@ type mainCheckNode struct {
 }
 
 type mainHistoryCommit struct {
+	OID     string `json:"oid"`
+	Parents struct {
+		Nodes []struct {
+			OID string `json:"oid"`
+		} `json:"nodes"`
+	} `json:"parents"`
 	StatusCheckRollup *struct {
 		Contexts struct {
 			Nodes []mainCheckNode `json:"nodes"`
@@ -60,14 +70,14 @@ type mainHistoryCommit struct {
 	} `json:"statusCheckRollup"`
 }
 
-const mainHistoryQuery = `query($owner:String!,$repo:String!,$depth:Int!){repository(owner:$owner,name:$repo){defaultBranchRef{name target{... on Commit{history(first:$depth){nodes{statusCheckRollup{contexts(first:100){nodes{... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}}}}`
+const mainHistoryQuery = `query($owner:String!,$repo:String!,$depth:Int!){repository(owner:$owner,name:$repo){defaultBranchRef{name target{... on Commit{history(first:$depth){nodes{oid parents(first:1){nodes{oid}} statusCheckRollup{contexts(first:100){nodes{... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}}}}`
 
 // GetMainHealth reads the default branch's required checks (branch protection
 // and rulesets) and each one's latest completed result.
 func GetMainHealth(ctx context.Context, ref RepoRef) (MainHealth, error) {
 	out, err := runGHFor(ctx, ref, "merge_hold.history", "api", "graphql",
 		"-f", "query="+mainHistoryQuery, "-f", "owner="+ref.Owner(), "-f", "repo="+ref.Repo(),
-		"-F", "depth="+strconv.Itoa(mainHistoryDepth))
+		"-F", "depth="+strconv.Itoa(mainHistoryFetch))
 	if err != nil {
 		return MainHealth{}, err
 	}
@@ -96,7 +106,33 @@ func GetMainHealth(ctx context.Context, ref RepoRef) (MainHealth, error) {
 	if err != nil {
 		return MainHealth{}, err
 	}
-	return MainHealth{Branch: head.Name, Required: latestResults(required, head.Target.History.Nodes)}, nil
+	return MainHealth{Branch: head.Name, Required: latestResults(required, firstParentChain(head.Target.History.Nodes, mainHistoryDepth))}, nil
+}
+
+// firstParentChain keeps the commits that were the branch's own tip, newest
+// first. Commits a merge brought in carry their PR's check results, which say
+// nothing about the branch.
+func firstParentChain(commits []mainHistoryCommit, depth int) []mainHistoryCommit {
+	if len(commits) == 0 {
+		return nil
+	}
+	byOID := make(map[string]mainHistoryCommit, len(commits))
+	for _, c := range commits {
+		byOID[c.OID] = c
+	}
+	chain := []mainHistoryCommit{commits[0]}
+	for len(chain) < depth {
+		parents := chain[len(chain)-1].Parents.Nodes
+		if len(parents) == 0 {
+			break
+		}
+		next, ok := byOID[parents[0].OID]
+		if !ok {
+			break
+		}
+		chain = append(chain, next)
+	}
+	return chain
 }
 
 func requiredChecks(ctx context.Context, ref RepoRef, branch string) ([]string, error) {

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +21,7 @@ type fakeGitHub struct {
 	check      github.CheckResult
 	healthErr  error
 	disableErr error
+	enableErr  error
 	calls      []string
 }
 
@@ -37,6 +40,9 @@ func (f *fakeGitHub) OpenPRs(context.Context, github.RepoRef) ([]github.OpenPR, 
 
 func (f *fakeGitHub) EnableAutoMerge(_ context.Context, _ github.RepoRef, n int, method string) error {
 	f.calls = append(f.calls, fmt.Sprintf("enable %d %s", n, method))
+	if f.enableErr != nil {
+		return f.enableErr
+	}
 	f.open[n] = method
 	return nil
 }
@@ -58,6 +64,8 @@ type rig struct {
 	ports  Ports
 	path   string
 	holder *Hold
+	// targets is what the next sweep sees.
+	targets *Targets
 }
 
 func newRig(t *testing.T, open map[int]string, tracked ...int) *rig {
@@ -67,8 +75,9 @@ func newRig(t *testing.T, open map[int]string, tracked ...int) *rig {
 	r := &rig{gh: &fakeGitHub{open: open, check: github.CheckPassing}, repo: repo, path: filepath.Join(t.TempDir(), "hold.json")}
 	targets := Targets{Repos: []github.RepoRef{repo}}
 	for _, n := range tracked {
-		targets.PRs = append(targets.PRs, TrackedPR{Repo: repo, Number: n})
+		targets.PRs = append(targets.PRs, TrackedPR{Repo: repo, Number: n, Active: true})
 	}
+	r.targets = &targets
 	r.ports = Ports{
 		Switch:    func() bool { return r.on },
 		WatchMain: func() bool { return true },
@@ -104,7 +113,7 @@ func TestSweep_should_DisarmAndRearmTrackedPRs_When_SwitchFlips(t *testing.T) {
 
 func TestSweep_should_ArmDeferredPR_When_Released(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, map[int]string{4: ""})
+	r := newRig(t, map[int]string{4: ""}, 4)
 	r.on = true
 	r.holder.Defer(r.repo, 4)
 	r.sweep()
@@ -167,4 +176,79 @@ func TestSweep_should_ForgetClosedPR_And_NotifyOnce_When_DisarmFails(t *testing.
 	r.on = false
 	r.sweep()
 	assert.Empty(t, r.gh.calls)
+}
+
+func TestSweep_should_NotRearm_When_ItemIsNoLongerActive(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{1: "SQUASH"}, 1)
+	r.on = true
+	r.sweep()
+
+	r.on = false
+	r.targets.PRs[0].Active = false
+	r.sweep()
+	assert.Equal(t, "", r.gh.open[1])
+	r.sweep()
+	assert.Empty(t, r.gh.calls)
+}
+
+func TestSweep_should_GiveUpRearming_When_ItKeepsFailing(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{1: "SQUASH"}, 1)
+	r.on = true
+	r.sweep()
+
+	r.on = false
+	r.gh.enableErr = errors.New("auto-merge is not allowed")
+	for range maxReleaseAttempts {
+		r.sweep()
+	}
+	assert.Equal(t, []string{"Backlog auto-merge hold failed"}, r.notes)
+	r.sweep()
+	assert.Empty(t, r.gh.calls)
+}
+
+func TestHeld_should_MatchAcrossGitHubHostSpellings(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{})
+	explicit, err := github.NewRepoRefWithHost("o", "r", "github.com")
+	require.NoError(t, err)
+	r.targets.Repos = []github.RepoRef{explicit, r.repo}
+	r.gh.check = github.CheckFailing
+	r.sweep()
+
+	assert.True(t, r.holder.Held(r.repo))
+	assert.True(t, r.holder.Held(explicit))
+	assert.Len(t, r.notes, 1)
+}
+
+func TestRun_should_SweepAgainAtOnce_When_SwitchChanges(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{})
+	var on atomic.Bool
+	sweeps := make(chan bool, 16)
+	r.ports.Switch = on.Load
+	r.ports.Targets = func(context.Context) (Targets, error) {
+		sweeps <- on.Load()
+		return Targets{}, nil
+	}
+	h := New(r.path, r.ports)
+	h.pollEvery, h.sweepEvery = time.Millisecond, time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); h.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	next := func() bool {
+		select {
+		case v := <-sweeps:
+			return v
+		case <-time.After(5 * time.Second):
+			t.Fatal("no sweep")
+			return false
+		}
+	}
+	assert.False(t, next(), "first sweep")
+	on.Store(true)
+	assert.True(t, next(), "a flip does not wait for the next interval")
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/domain"
 )
 
 // state survives restarts, so a red-main hold stays and disarmed PRs are re-armed.
@@ -36,8 +37,17 @@ type deferredPR struct {
 	Method string    `json:"method"`
 }
 
+// hostOf spells github.com as "": a PR URL and a git remote parse to different
+// spellings, and both must be the same repository here.
+func hostOf(r github.RepoRef) string {
+	if domain.IsGitHubCom(r.Host()) {
+		return ""
+	}
+	return r.Host()
+}
+
 func toSaved(r github.RepoRef) savedRepo {
-	return savedRepo{Owner: r.Owner(), Repo: r.Repo(), Host: r.Host()}
+	return savedRepo{Owner: r.Owner(), Repo: r.Repo(), Host: hostOf(r)}
 }
 
 func (s savedRepo) ref() (github.RepoRef, bool) {
@@ -46,7 +56,7 @@ func (s savedRepo) ref() (github.RepoRef, bool) {
 }
 
 func repoKey(r github.RepoRef) string {
-	return strings.ToLower(r.Host() + "/" + r.Owner() + "/" + r.Repo())
+	return strings.ToLower(hostOf(r) + "/" + r.Owner() + "/" + r.Repo())
 }
 
 func prKey(r github.RepoRef, number int) string { return repoKey(r) + "#" + strconv.Itoa(number) }

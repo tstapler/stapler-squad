@@ -18,12 +18,17 @@ import (
 const (
 	pollEvery  = 5 * time.Second
 	sweepEvery = 60 * time.Second
+	// maxReleaseAttempts stops retrying a PR that can never be re-armed.
+	maxReleaseAttempts = 10
 )
 
 // TrackedPR is one pull request the backlog pipeline owns.
 type TrackedPR struct {
 	Repo   github.RepoRef
 	Number int
+	// Active is false once its item is finished or abandoned: it is still
+	// disarmed while held, but never re-armed.
+	Active bool
 }
 
 // Targets is what a sweep looks at: the repositories whose default branch
@@ -57,15 +62,18 @@ type Hold struct {
 	ports Ports
 	path  string
 
+	pollEvery, sweepEvery time.Duration
+
 	mu    sync.Mutex
 	state state
-	// failureNotified keeps a repeating disarm/re-arm failure to one notification.
-	failureNotified map[string]bool
+	// failures counts consecutive disarm/re-arm failures per PR, so a repeating
+	// one notifies once.
+	failures map[string]int
 }
 
 // New loads the persisted hold state from path (a missing file is empty state).
 func New(path string, ports Ports) *Hold {
-	return &Hold{ports: ports, path: path, state: loadState(path), failureNotified: map[string]bool{}}
+	return &Hold{ports: ports, path: path, pollEvery: pollEvery, sweepEvery: sweepEvery, state: loadState(path), failures: map[string]int{}}
 }
 
 // Held reports whether auto-merge must not be armed for repo.
@@ -87,7 +95,7 @@ func (h *Hold) Defer(repo github.RepoRef, number int) {
 
 // Run sweeps every minute, and within seconds of the owner's switch changing.
 func (h *Hold) Run(ctx context.Context) {
-	ticker := time.NewTicker(pollEvery)
+	ticker := time.NewTicker(h.pollEvery)
 	defer ticker.Stop()
 	var last time.Time
 	lastSwitch := h.ports.Switch()
@@ -97,7 +105,7 @@ func (h *Hold) Run(ctx context.Context) {
 			return
 		case now := <-ticker.C:
 			on := h.ports.Switch()
-			if on == lastSwitch && now.Sub(last) < sweepEvery {
+			if on == lastSwitch && now.Sub(last) < h.sweepEvery {
 				continue
 			}
 			last, lastSwitch = now, on
@@ -133,17 +141,21 @@ func (h *Hold) Sweep(ctx context.Context) {
 	for _, r := range targets.Repos {
 		repos[repoKey(r)] = r
 	}
-	tracked := map[string][]int{}
+	tracked := map[string][]TrackedPR{}
 	for _, pr := range targets.PRs {
 		key := repoKey(pr.Repo)
 		repos[key] = pr.Repo
-		tracked[key] = append(tracked[key], pr.Number)
+		tracked[key] = append(tracked[key], pr)
+	}
+	watched := map[string]bool{}
+	for _, r := range targets.Repos {
+		watched[repoKey(r)] = true
 	}
 	for key, r := range h.rememberedRepos() {
 		repos[key] = r
 	}
 	for key, repo := range repos {
-		if watch || h.isRed(key) {
+		if (watch && watched[key]) || h.isRed(key) {
 			h.checkMain(ctx, repo)
 		}
 		h.syncPRs(ctx, repo, tracked[key])
@@ -195,7 +207,7 @@ func nextFailing(before []string, required map[string]github.CheckResult) []stri
 	return failing
 }
 
-func (h *Hold) syncPRs(ctx context.Context, repo github.RepoRef, tracked []int) {
+func (h *Hold) syncPRs(ctx context.Context, repo github.RepoRef, tracked []TrackedPR) {
 	held := h.Held(repo)
 	deferred := h.deferred(repo)
 	if len(deferred) == 0 && (!held || len(tracked) == 0) {
@@ -213,13 +225,24 @@ func (h *Hold) syncPRs(ctx context.Context, repo github.RepoRef, tracked []int) 
 	if held {
 		h.disarm(ctx, repo, tracked, armed)
 	}
+	active := map[int]bool{}
+	for _, pr := range tracked {
+		active[pr.Number] = active[pr.Number] || pr.Active
+	}
 	for number, method := range deferred {
-		h.release(ctx, repo, number, method, armed, held)
+		current, isOpen := armed[number]
+		switch {
+		case !isOpen || !active[number]:
+			h.forget(repo, number)
+		case !held:
+			h.release(ctx, repo, number, method, current)
+		}
 	}
 }
 
-func (h *Hold) disarm(ctx context.Context, repo github.RepoRef, tracked []int, armed map[int]string) {
-	for _, number := range tracked {
+func (h *Hold) disarm(ctx context.Context, repo github.RepoRef, tracked []TrackedPR, armed map[int]string) {
+	for _, pr := range tracked {
+		number := pr.Number
 		method := armed[number]
 		if method == "" {
 			continue
@@ -235,20 +258,14 @@ func (h *Hold) disarm(ctx context.Context, repo github.RepoRef, tracked []int, a
 	}
 }
 
-// release forgets a recorded PR that is no longer open, and arms it again once
-// its repository is no longer held.
-func (h *Hold) release(ctx context.Context, repo github.RepoRef, number int, method string, open map[int]string, held bool) {
-	current, isOpen := open[number]
-	if !isOpen {
-		h.forget(repo, number)
-		return
-	}
-	if held {
-		return
-	}
+// release arms a recorded PR again, unless someone else already has.
+func (h *Hold) release(ctx context.Context, repo github.RepoRef, number int, method, current string) {
 	if current == "" {
 		if err := h.ports.GitHub.EnableAutoMerge(ctx, repo, number, method); err != nil {
-			h.fail(repo, number, "could not be set to auto-merge again after the hold; merge it manually", err)
+			if h.fail(repo, number, "could not be set to auto-merge again after the hold; merge it manually", err) >= maxReleaseAttempts {
+				h.forget(repo, number)
+				h.succeeded(repo, number)
+			}
 			return
 		}
 		log.InfoLog().Printf("[MergeHold] %s#%d auto-merge re-armed", repo, number)
@@ -257,22 +274,24 @@ func (h *Hold) release(ctx context.Context, repo github.RepoRef, number int, met
 	h.forget(repo, number)
 }
 
-func (h *Hold) fail(repo github.RepoRef, number int, what string, err error) {
+// fail records a failure and returns how many in a row the PR has had.
+func (h *Hold) fail(repo github.RepoRef, number int, what string, err error) int {
 	log.WarningLog().Printf("[MergeHold] %s#%d %s: %v", repo, number, what, err)
 	key := prKey(repo, number)
 	h.mu.Lock()
-	seen := h.failureNotified[key]
-	h.failureNotified[key] = true
+	h.failures[key]++
+	count := h.failures[key]
 	h.mu.Unlock()
-	if !seen {
+	if count == 1 {
 		h.ports.Notify("Backlog auto-merge hold failed", fmt.Sprintf("%s PR #%d %s (%v).", repo, number, what, err), true)
 	}
+	return count
 }
 
 func (h *Hold) succeeded(repo github.RepoRef, number int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.failureNotified, prKey(repo, number))
+	delete(h.failures, prKey(repo, number))
 }
 
 // Status is the hold's reason for the settings page, "" when main holds nothing.

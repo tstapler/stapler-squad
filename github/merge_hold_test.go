@@ -43,3 +43,22 @@ func TestLatestResults_should_Fail_When_AnyRunOfTheNameFailsOnThatCommit(t *test
 	passed := latestResults([]string{"s"}, []mainHistoryCommit{commit(mainCheckNode{Context: "s", State: "SUCCESS"}, run("s", "CANCELLED"))})
 	assert.Equal(t, CheckPassing, passed["s"])
 }
+
+func TestFirstParentChain_should_SkipCommitsAMergeBroughtIn(t *testing.T) {
+	t.Parallel()
+	node := func(oid string, parents ...string) mainHistoryCommit {
+		c := mainHistoryCommit{OID: oid}
+		for _, p := range parents {
+			c.Parents.Nodes = append(c.Parents.Nodes, struct {
+				OID string `json:"oid"`
+			}{p})
+		}
+		return c
+	}
+	history := []mainHistoryCommit{node("merge", "base", "pr"), node("pr", "base"), node("base", "old"), node("old")}
+	got := make([]string, 0, 2)
+	for _, c := range firstParentChain(history, 2) {
+		got = append(got, c.OID)
+	}
+	assert.Equal(t, []string{"merge", "base"}, got)
+}

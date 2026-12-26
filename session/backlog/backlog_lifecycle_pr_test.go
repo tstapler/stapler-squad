@@ -3,6 +3,7 @@ package backlog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -691,4 +692,30 @@ func TestDeferAutoMergeIfHeld_should_DeferOnlyWhileHeld(t *testing.T) {
 	hold.held = true
 	assert.True(t, l.deferAutoMergeIfHeld("", prURL, 7))
 	assert.Equal(t, []int{7}, hold.deferred)
+}
+
+func TestMergeHoldTargets_should_MarkOnlyOpenItemsActive(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	for i, status := range []domain.BacklogStatus{domain.BacklogStatusPRPending, domain.BacklogStatusArchived} {
+		number := i + 1
+		repoName := fmt.Sprintf("r%d", number)
+		item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: repoName, Status: string(status)})
+		require.NoError(t, err)
+		prURL := fmt.Sprintf("https://github.com/o/%s/pull/%d", repoName, number)
+		require.NoError(t, storage.SetItemPRFieldsWithLink(ctx, item.ID, prURL, number, domain.AttachSourcePRCreationService))
+	}
+
+	targets, err := NewBacklogLifecycleListener(storage).MergeHoldTargets(ctx)
+	require.NoError(t, err)
+
+	active := map[string]bool{}
+	for _, pr := range targets.PRs {
+		active[pr.Repo.Repo()] = pr.Active
+	}
+	assert.Equal(t, map[string]bool{"r1": true, "r2": false}, active)
+	require.Len(t, targets.Repos, 1, "only open work has its default branch watched")
+	assert.Equal(t, "r1", targets.Repos[0].Repo())
 }
