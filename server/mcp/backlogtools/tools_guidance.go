@@ -36,7 +36,14 @@ type GuidanceRequestResult struct {
 	// answer is waiting even though nothing was pushed to its pane.
 	AnsweredAt    string `json:"answered_at,omitempty"`
 	DeliveryState string `json:"delivery_state,omitempty"`
+	// WakeOnAnswer is set by create_guidance_request: true when this session will
+	// be prompted on the answer, else WakeUnavailable says why it must poll.
+	WakeOnAnswer    bool   `json:"wake_on_answer,omitempty"`
+	WakeUnavailable string `json:"wake_unavailable,omitempty"`
 }
+
+// AnswerWakeArmer arms asker's wake for the answer to requestID.
+type AnswerWakeArmer func(ctx context.Context, asker, requestID string) error
 
 // guidanceRequestToResult converts the repository's plain data view into the
 // MCP tool result shape.
@@ -169,6 +176,8 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 		QuestionText: questionText,
 		QuestionType: questionType,
 		Options:      parseGuidanceOptionsArg(args),
+		// Without an asker the request cannot wake anyone.
+		AskerSessionUUID: callerUUID,
 		// TODO(phase 4): thread through config.GetGuidanceRequestPendingCap()
 		// once it lands; 0 falls back to domain.DefaultGuidanceRequestPendingCap.
 	}
@@ -198,7 +207,22 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 	if ambiguous, _ := args["criteria_ambiguity"].(bool); ambiguous {
 		h.routeEpicChildQuestion(ctx, data)
 	}
-	return mcpkit.OkResult(guidanceRequestToResult(data)), nil
+	res := guidanceRequestToResult(data)
+	h.wakeOnAnswer(ctx, callerUUID, data, &res)
+	return mcpkit.OkResult(res), nil
+}
+
+// wakeOnAnswer arms the caller's answer wake and records the outcome on res.
+func (h *backlogHandlers) wakeOnAnswer(ctx context.Context, asker string, data *domain.GuidanceRequestData, res *GuidanceRequestResult) {
+	if h.armAnswerWake == nil {
+		res.WakeUnavailable = "wakes are not available in this process"
+		return
+	}
+	if err := h.armAnswerWake(ctx, asker, data.ID); err != nil {
+		res.WakeUnavailable = err.Error()
+		return
+	}
+	res.WakeOnAnswer = true
 }
 
 func isEscalationText(questionText string, payload domain.QuestionPayload) bool {
@@ -226,7 +250,7 @@ func (h *backlogHandlers) routeEpicChildQuestion(ctx context.Context, data *doma
 func (h *backlogHandlers) createStructuredGuidanceRequest(ctx context.Context, in domain.CreateGuidanceRequestInput, payload domain.QuestionPayload) (*domain.GuidanceRequestData, error) {
 	params := domain.GuidanceRequestParams{
 		Scope: in.Scope, SessionUUID: in.SessionUUID, QuestionText: in.QuestionText,
-		QuestionType: in.QuestionType, Options: in.Options, Payload: payload,
+		QuestionType: in.QuestionType, Options: in.Options, Payload: payload, AskerSessionUUID: in.AskerSessionUUID,
 	}
 	if in.ItemID != nil {
 		params.ItemID = in.ItemID.String()
@@ -271,7 +295,7 @@ func (h *backlogHandlers) getGuidanceRequest(ctx context.Context, req mcpgo.Call
 func registerGuidanceTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 	s.AddTool(
 		mcpgo.NewTool("create_guidance_request",
-			mcpgo.WithDescription("Ask the human a structured question durably — the request survives session restarts/respawns. Poll or re-check via get_guidance_request for the answer once notified/resumed. Use scope=backlog-item when the question concerns a specific backlog item this session is linked to (see link_session_to_item), scope=session when it concerns only this session's own work, or scope=standalone otherwise. Re-asking the identical question_text for the same scope resolves to the existing open request instead of creating a duplicate."),
+			mcpgo.WithDescription("Ask the human a structured question durably — the request survives session restarts/respawns. The owner is notified, and you are woken when it is answered (wake_on_answer=true in the result), so do not poll; otherwise re-check with get_guidance_request. Use scope=backlog-item when the question concerns a specific backlog item this session is linked to (see link_session_to_item), scope=session when it concerns only this session's own work, or scope=standalone otherwise. Re-asking the identical question_text for the same scope resolves to the existing open request instead of creating a duplicate."),
 			mcpgo.WithString("scope",
 				mcpgo.Required(),
 				mcpgo.Enum("backlog-item", "session", "standalone"),

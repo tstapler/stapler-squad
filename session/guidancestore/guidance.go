@@ -126,6 +126,9 @@ func (r *Repo) CreateMirroredGuidanceRequest(ctx context.Context, req domain.Gui
 		Scope: p.Scope, SessionUUID: p.SessionUUID, QuestionText: p.QuestionText,
 		QuestionType: p.QuestionType, Options: p.Options, Cap: capLimit, Mirror: &p,
 	}
+	if p.Source == domain.QuestionSourceAgentMCP {
+		in.AskerSessionUUID = p.AskerSessionUUID // coalescing keys on it
+	}
 	if p.ItemID != "" {
 		itemID, err := uuid.Parse(p.ItemID)
 		if err != nil {
@@ -172,7 +175,11 @@ func (r *Repo) createGuidanceRequest(ctx context.Context, in domain.CreateGuidan
 	}
 	r.cache.invalidate() // the mutation hook ran before this commit
 	r.publishGuidanceChange(ctx, row.Scope, row.ScopeKey)
-	return guidanceRequestToData(row), nil
+	data := guidanceRequestToData(row)
+	if resolvedID == candidateID && guidanceInputSource(in) == domain.QuestionSourceAgentMCP {
+		r.notifyCreated(ctx, data)
+	}
+	return data, nil
 }
 
 // validateCreateGuidanceRequestInput fails fast (before any DB round trip) on

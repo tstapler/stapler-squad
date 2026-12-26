@@ -2,6 +2,7 @@ package backlogtools
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -306,4 +307,56 @@ func TestGetGuidanceRequest_should_ReturnTheStoredAnswer_When_AnswerWasSavedForA
 	assert.Equal(t, "Redis", m["answer"])
 	assert.Equal(t, "saved_for_later", m["delivery_state"])
 	assert.NotEmpty(t, m["answered_at"])
+}
+
+func TestCreateGuidanceRequest_should_RecordAskerAndArmWake_ForEveryScopeAndShape(t *testing.T) {
+	t.Parallel()
+	structured := []interface{}{map[string]interface{}{
+		"text": "Which?", "options": []interface{}{map[string]interface{}{"label": "a"}, map[string]interface{}{"label": "b"}},
+	}}
+	tests := map[string]map[string]interface{}{
+		"standalone": {"scope": "standalone", "question_text": "Q?", "question_type": "yes-no"},
+		"session":    {"scope": "session", "question_text": "Q?", "question_type": "yes-no"},
+		"structured": {"scope": "standalone", "questions": structured},
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			storage := mcptest.NewTestBacklogStorage(t)
+			callerUUID := uuid.New().String()
+			var armed []string
+			h := &backlogHandlers{storage: storage, guidance: storage, armAnswerWake: func(_ context.Context, asker, id string) error {
+				armed = append(armed, asker, id)
+				return nil
+			}}
+
+			result, err := h.createGuidanceRequest(mcpkit.WithSessionUUID(context.Background(), callerUUID), mcptest.MakeToolReq(args))
+			require.NoError(t, err)
+
+			m := mcptest.ParseResult(t, result)
+			require.True(t, m["success"].(bool), "%v", m)
+			assert.Equal(t, true, m["wake_on_answer"])
+			row, err := storage.GetGuidanceRequest(context.Background(), uuid.MustParse(m["id"].(string)))
+			require.NoError(t, err)
+			assert.Equal(t, callerUUID, row.AskerSessionUUID)
+			assert.Equal(t, []string{callerUUID, row.ID}, armed)
+		})
+	}
+}
+
+func TestCreateGuidanceRequest_should_KeepTheRequestAndSayWhy_When_WakeCannotBeArmed(t *testing.T) {
+	t.Parallel()
+	storage := mcptest.NewTestBacklogStorage(t)
+	h := &backlogHandlers{storage: storage, guidance: storage, armAnswerWake: func(context.Context, string, string) error {
+		return errors.New("wakes are turned off")
+	}}
+
+	result, err := h.createGuidanceRequest(mcpkit.WithSessionUUID(context.Background(), uuid.New().String()),
+		mcptest.MakeToolReq(map[string]interface{}{"scope": "standalone", "question_text": "Q?", "question_type": "yes-no"}))
+	require.NoError(t, err)
+
+	m := mcptest.ParseResult(t, result)
+	require.True(t, m["success"].(bool), "%v", m)
+	assert.Equal(t, "wakes are turned off", m["wake_unavailable"])
+	assert.Nil(t, m["wake_on_answer"])
 }
