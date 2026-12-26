@@ -190,11 +190,11 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 			if loadErr == nil {
 				for _, inst := range instances {
 					if inst.Title == pr.SessionIDs[0] {
-						detail := instanceToDetail(inst)
+						detail := instanceToDetail(inst, gh.publicURL)
 						return mcpkit.OkResult(CreateSessionForPRResult{
 							MCPResult: mcpkit.MCPResult{Success: true},
 							Session:   &detail,
-							UIURL:     sessionUIURL(gh.publicURL, inst.GetStableID()),
+							UIURL:     detail.UIURL,
 						}), nil
 					}
 				}
@@ -266,6 +266,7 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 				ID:     sessionID,
 				Title:  title,
 				Status: domain.Creating.String(),
+				UIURL:  uiURL,
 			}},
 			StillCreating:  true,
 			ProgramWarning: programWarning,
@@ -290,7 +291,7 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save session: %v", err), ""), nil
 	}
 
-	detail := instanceToDetail(inst)
+	detail := instanceToDetail(inst, gh.publicURL)
 	return mcpkit.OkResult(CreateSessionForPRResult{
 		MCPResult:      mcpkit.MCPResult{Success: true},
 		Session:        &detail,

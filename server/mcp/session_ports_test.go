@@ -181,12 +181,16 @@ func TestCreateSession_should_ReportStillCreatingAndSkipHooks_When_AwaitTimesOut
 	f := newRecordingSessionRPC()
 	f.awaitErr = domain.ErrCreationAwaitTimeout
 
-	res, err := lifecycleOver(f).createSessionWithAwaitTimeout(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "t-timeout", nil)), 7*time.Second)
+	lh := lifecycleOver(f)
+	lh.publicURL = "https://squad.example.com"
+	res, err := lh.createSessionWithAwaitTimeout(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "t-timeout", nil)), 7*time.Second)
 	require.NoError(t, err)
 
 	m := mcptest.ParseResult(t, res)
 	assert.True(t, m["success"].(bool))
 	assert.True(t, m["still_creating"].(bool))
+	assert.Equal(t, "https://squad.example.com/?session=created-id", m["ui_url"])
+	assert.Equal(t, m["ui_url"], m["session"].(map[string]interface{})["ui_url"])
 	assert.Equal(t, "created-id", f.awaitID, "awaits the id CreateSession returned")
 	assert.Equal(t, 7*time.Second, f.awaitTimeout)
 	assert.Zero(t, f.injected, "no hook injection before the pipeline reached Active")
@@ -409,7 +413,9 @@ func TestCreateSessionForPR_should_ReturnUIURL_When_PublicURLConfigured(t *testi
 			res, err := gh.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "pr-ui-url", 14, nil)))
 			require.NoError(t, err)
 
-			assert.Equal(t, want, mcptest.ParseResult(t, res)["ui_url"])
+			m := mcptest.ParseResult(t, res)
+			assert.Equal(t, want, m["ui_url"])
+			assert.Equal(t, want, m["session"].(map[string]any)["ui_url"])
 		})
 	}
 }
@@ -423,7 +429,9 @@ func TestCreateSessionForPR_should_LinkTheExistingSessionByStableID_When_PRAlrea
 	res, err := gh.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "pr-existing", 16, nil)))
 	require.NoError(t, err)
 
-	assert.Equal(t, "https://workspace.example.com/?session=existing-uuid", mcptest.ParseResult(t, res)["ui_url"])
+	m := mcptest.ParseResult(t, res)
+	assert.Equal(t, "https://workspace.example.com/?session=existing-uuid", m["ui_url"])
+	assert.Equal(t, m["ui_url"], m["session"].(map[string]any)["ui_url"])
 }
 
 func TestCreateSessionForPR_should_OmitUIURL_When_PublicURLUnset(t *testing.T) {
