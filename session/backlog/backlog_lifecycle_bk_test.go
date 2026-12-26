@@ -5066,3 +5066,21 @@ func TestPushAndCreatePR_should_ArmAutoMerge_Only_When_NotHeld(t *testing.T) {
 		})
 	}
 }
+
+func TestPushAndCreatePR_should_DisarmAutoMerge_When_HoldComesOnWhileArming(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	item, is := newPushAndCreatePRTestFixture(t, storage)
+
+	listener := NewBacklogLifecycleListener(storage)
+	creator := &fakePRCreator{createURL: "https://github.com/o/r/pull/321", createNumber: 321}
+	listener.SetPRCreatorFactory(func(_, _, _, _, _ string) prCreator { return creator })
+	hold := &recordingMergeHold{comesOnAfter: 1}
+	listener.SetMergeHold(hold)
+
+	listener.pushAndCreatePR(context.Background(), item, is)
+
+	assert.True(t, creator.autoMergeCalled)
+	assert.Equal(t, []int{321}, hold.disarmed)
+}

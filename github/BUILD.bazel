@@ -92,6 +92,7 @@ go_test(
         "keychain_marker_test.go",
         "keychain_test.go",
         "main_test.go",
+        "merge_hold_gateway_test.go",
         "merge_hold_test.go",
         "pr_comments_test.go",
         "pr_draft_test.go",

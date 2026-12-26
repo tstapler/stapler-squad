@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -22,6 +23,8 @@ type fakeGitHub struct {
 	healthErr  error
 	disableErr error
 	enableErr  error
+	openErr    error
+	onEnable   func()
 	calls      []string
 }
 
@@ -35,11 +38,14 @@ func (f *fakeGitHub) OpenPRs(context.Context, github.RepoRef) ([]github.OpenPR, 
 	for n, m := range f.open {
 		prs = append(prs, github.OpenPR{Number: n, AutoMergeMethod: m})
 	}
-	return prs, nil
+	return prs, f.openErr
 }
 
 func (f *fakeGitHub) EnableAutoMerge(_ context.Context, _ github.RepoRef, n int, method string) error {
 	f.calls = append(f.calls, fmt.Sprintf("enable %d %s", n, method))
+	if f.onEnable != nil {
+		f.onEnable()
+	}
 	if f.enableErr != nil {
 		return f.enableErr
 	}
@@ -61,6 +67,7 @@ type rig struct {
 	gh     *fakeGitHub
 	repo   github.RepoRef
 	notes  []string
+	bodies []string
 	ports  Ports
 	path   string
 	holder *Hold
@@ -81,9 +88,11 @@ func newRig(t *testing.T, open map[int]string, tracked ...int) *rig {
 	r.ports = Ports{
 		Switch:    func() bool { return r.on },
 		WatchMain: func() bool { return true },
-		Targets:   func(context.Context) (Targets, error) { return targets, nil },
+		Targets:   func(context.Context) (Targets, error) { return *r.targets, nil },
 		GitHub:    r.gh,
-		Notify:    func(title, _ string, _ bool) { r.notes = append(r.notes, title) },
+		Notify: func(title, body string, _ bool) {
+			r.notes, r.bodies = append(r.notes, title), append(r.bodies, body)
+		},
 	}
 	r.holder = New(r.path, r.ports)
 	return r
@@ -251,4 +260,186 @@ func TestRun_should_SweepAgainAtOnce_When_SwitchChanges(t *testing.T) {
 	assert.False(t, next(), "first sweep")
 	on.Store(true)
 	assert.True(t, next(), "a flip does not wait for the next interval")
+}
+
+func TestSweep_should_KeepPR_When_DeferredWhileTargetsAreListed(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{4: ""}, 4)
+	r.targets.PRs[0].Active = false // the listing predates the item reopening
+	r.on = true
+	r.ports.Targets = func(context.Context) (Targets, error) {
+		r.holder.Defer(r.repo, 4)
+		return *r.targets, nil
+	}
+	r.holder = New(r.path, r.ports)
+	r.sweep()
+
+	r.on = false
+	r.targets.PRs[0].Active = true
+	r.ports.Targets = func(context.Context) (Targets, error) { return *r.targets, nil }
+	r.holder = New(r.path, r.ports)
+	r.sweep()
+	assert.Equal(t, "SQUASH", r.gh.open[4])
+}
+
+func TestSweep_should_NeitherForgetNorArm_When_DeferredPRIsMissingFromTargets(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{4: ""}, 4)
+	r.holder.Defer(r.repo, 4)
+	listed := r.targets.PRs
+	r.targets.PRs = nil
+	r.sweep()
+	assert.Equal(t, "", r.gh.open[4])
+
+	r.targets.PRs = listed
+	r.sweep()
+	assert.Equal(t, "SQUASH", r.gh.open[4])
+}
+
+func TestSweep_should_StopRearming_When_SwitchComesOnMidSweep(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{1: "", 2: ""}, 1, 2)
+	r.holder.Defer(r.repo, 1)
+	r.holder.Defer(r.repo, 2)
+	r.gh.onEnable = func() { r.on = true }
+	r.sweep()
+	assert.Len(t, r.gh.calls, 2, "list and one enable")
+
+	r.gh.onEnable = nil
+	r.sweep()
+	r.on = false
+	r.sweep()
+	assert.Equal(t, map[int]string{1: "SQUASH", 2: "SQUASH"}, r.gh.open)
+}
+
+func TestDisarm_should_DisableNow_And_RearmOnRelease(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{1: "SQUASH"}, 1)
+	r.holder.Disarm(context.Background(), r.repo, 1)
+	assert.Equal(t, "", r.gh.open[1])
+	r.sweep()
+	assert.Equal(t, "SQUASH", r.gh.open[1])
+}
+
+func TestSweep_should_SetUnreadableStateAside_And_TellTheOwner(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{1: ""}, 1)
+	require.NoError(t, os.WriteFile(r.path, []byte("{broken"), 0o600))
+	r.holder = New(r.path, r.ports)
+	r.sweep()
+	r.holder.Defer(r.repo, 1)
+	r.sweep()
+
+	kept, err := os.ReadFile(r.path + ".corrupt")
+	require.NoError(t, err)
+	assert.Equal(t, "{broken", string(kept))
+	assert.Equal(t, []string{"Backlog auto-merge hold state was lost"}, r.notes)
+}
+
+func TestSweep_should_NotifyOnce_When_MainCheckKeepsFailing(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{})
+	r.gh.healthErr = errors.New("forbidden")
+	for range healthFailureLimit - 1 {
+		r.sweep()
+	}
+	assert.Empty(t, r.notes)
+	for range healthFailureLimit {
+		r.sweep()
+	}
+	assert.Equal(t, []string{"Backlog cannot check main"}, r.notes)
+
+	r.gh.healthErr = nil
+	r.sweep()
+	r.gh.healthErr = errors.New("forbidden")
+	for range healthFailureLimit {
+		r.sweep()
+	}
+	assert.Len(t, r.notes, 2, "a success restarts the count")
+}
+
+func TestSweep_should_StillSayMergeManually_When_DisarmFailedEarlier(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{1: "SQUASH"}, 1)
+	r.on = true
+	r.gh.disableErr = errors.New("timeout")
+	r.sweep()
+
+	r.gh.open[1] = "" // the disable had applied after all
+	r.on = false
+	r.gh.enableErr = errors.New("not allowed")
+	r.sweep()
+	require.Len(t, r.bodies, 2)
+	assert.Contains(t, r.bodies[1], "merge it manually")
+}
+
+func TestSweep_should_StateTheLimits_When_MainTurnsRed(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{})
+	r.gh.check = github.CheckFailing
+	r.sweep()
+	require.Len(t, r.bodies, 1)
+	assert.Contains(t, r.bodies[0], "owner switch off does not clear")
+	assert.Contains(t, r.bodies[0], "`gh pr merge` is not blocked")
+}
+
+func TestSweep_should_TryRearmingExactlyTheLimit(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{1: ""}, 1)
+	r.holder.Defer(r.repo, 1)
+	r.gh.enableErr = errors.New("not allowed")
+	enables := 0
+	r.gh.onEnable = func() { enables++ }
+	for range maxReleaseAttempts + 3 {
+		r.sweep()
+	}
+	assert.Equal(t, maxReleaseAttempts, enables)
+}
+
+func TestSweep_should_KeepDeferredPR_When_ListingOpenPRsFails(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{1: ""}, 1)
+	r.holder.Defer(r.repo, 1)
+	r.gh.openErr = errors.New("rate limited")
+	r.sweep()
+	assert.Equal(t, []string{"list"}, r.gh.calls)
+
+	r.gh.openErr = nil
+	r.sweep()
+	assert.Equal(t, "SQUASH", r.gh.open[1])
+}
+
+func TestSweep_should_ReleaseRedRepo_When_NoTargetsRemainAfterRestart(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{})
+	r.gh.check = github.CheckFailing
+	r.sweep()
+
+	r.targets = &Targets{}
+	r.gh.check = github.CheckPassing
+	r.holder = New(r.path, r.ports)
+	assert.True(t, r.holder.Held(r.repo))
+	r.sweep()
+	assert.False(t, r.holder.Held(r.repo))
+}
+
+func TestNextFailing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before   []string
+		required map[string]github.CheckResult
+		want     []string
+	}{
+		"failing holds":                {nil, map[string]github.CheckResult{"a": github.CheckFailing}, []string{"a"}},
+		"unknown alone does not hold":  {nil, map[string]github.CheckResult{"a": github.CheckUnknown}, nil},
+		"unknown keeps a held check":   {[]string{"a"}, map[string]github.CheckResult{"a": github.CheckUnknown}, []string{"a"}},
+		"passing releases":             {[]string{"a"}, map[string]github.CheckResult{"a": github.CheckPassing}, nil},
+		"absent releases":              {[]string{"a"}, map[string]github.CheckResult{}, nil},
+		"sorted, others not inherited": {[]string{"b"}, map[string]github.CheckResult{"c": github.CheckFailing, "b": github.CheckUnknown, "a": github.CheckUnknown}, []string{"b", "c"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, nextFailing(tc.before, tc.required))
+		})
+	}
 }

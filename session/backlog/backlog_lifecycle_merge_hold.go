@@ -3,6 +3,7 @@ package backlog
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
@@ -17,6 +18,7 @@ import (
 type MergeHold interface {
 	Held(repo github.RepoRef) bool
 	Defer(repo github.RepoRef, number int)
+	Disarm(ctx context.Context, repo github.RepoRef, number int)
 }
 
 // SetMergeHold wires the auto-merge stop control.
@@ -29,24 +31,34 @@ func (l *BacklogLifecycleListener) SetMergeHold(h MergeHold) {
 // deferAutoMergeIfHeld reports whether the PR's auto-merge must be left unarmed,
 // recording it for the hold to arm on release.
 func (l *BacklogLifecycleListener) deferAutoMergeIfHeld(repoPath, prURL string, prNumber int) bool {
+	hold, repo, held := l.mergeHeld(repoPath, prURL)
+	if held && repo.IsValid() {
+		hold.Defer(repo, prNumber)
+	}
+	return held
+}
+
+// disarmIfHeld takes back an auto-merge just armed if the hold came on meanwhile.
+func (l *BacklogLifecycleListener) disarmIfHeld(ctx context.Context, repoPath, prURL string, prNumber int) {
+	hold, repo, held := l.mergeHeld(repoPath, prURL)
+	if held && repo.IsValid() {
+		hold.Disarm(ctx, repo, prNumber)
+	}
+}
+
+func (l *BacklogLifecycleListener) mergeHeld(repoPath, prURL string) (MergeHold, github.RepoRef, bool) {
 	l.repoSettingsMu.Lock()
 	hold := l.mergeHold
 	l.repoSettingsMu.Unlock()
 	if hold == nil {
-		return false
+		return nil, github.RepoRef{}, false
 	}
 	repo, err := repopath.ResolvePRRepo(prURL, repoPath)
 	if err != nil {
 		repo = github.RepoRef{}
 	}
 	// Asked even for an unresolved repository, so the owner's switch never fails open.
-	if !hold.Held(repo) {
-		return false
-	}
-	if repo.IsValid() {
-		hold.Defer(repo, prNumber)
-	}
-	return true
+	return hold, repo, hold.Held(repo)
 }
 
 // Enabled reports whether the backlog feature is on.
@@ -57,7 +69,7 @@ const mergeHoldPageSize = 500
 // MergeHoldTargets lists every backlog PR (including ones agents opened or armed
 // themselves) and the repositories with work that could still merge.
 func (l *BacklogLifecycleListener) MergeHoldTargets(ctx context.Context) (mergehold.Targets, error) {
-	b := targetBuilder{remotes: map[string]github.RepoRef{}, prs: map[mergehold.TrackedPR]int{}, repos: map[github.RepoRef]bool{}}
+	b := targetBuilder{remotes: map[string]github.RepoRef{}, prs: map[string]int{}, repos: map[github.RepoRef]bool{}}
 	for offset := 0; ; offset += mergeHoldPageSize {
 		items, err := l.storage.ListBacklogItems(ctx, backlogdto.BacklogItemFilter{Limit: mergeHoldPageSize, Offset: offset})
 		if err != nil {
@@ -88,28 +100,41 @@ func (l *BacklogLifecycleListener) addMergeHoldItem(ctx context.Context, b *targ
 		return
 	}
 	for _, pr := range prs {
-		b.addPR(pr.URL, pr.Ref.Number(), true)
+		b.addRef(pr.Ref, true)
 	}
 }
 
 type targetBuilder struct {
 	targets mergehold.Targets
-	remotes map[string]github.RepoRef   // repo path -> origin, zero when unreadable
-	prs     map[mergehold.TrackedPR]int // inactive form -> index in targets.PRs
+	remotes map[string]github.RepoRef // repo path -> origin, zero when unreadable
+	prs     map[string]int            // lowercased repo#number -> index in targets.PRs
 	repos   map[github.RepoRef]bool
 }
 
 func (b *targetBuilder) addPR(prURL string, number int, active bool) {
-	repo, ok := repopath.PRURLRepo(prURL)
-	if !ok || number <= 0 {
-		return
+	if repo, ok := repopath.PRURLRepo(prURL); ok && number > 0 {
+		b.add(repo, number, active)
 	}
-	key := mergehold.TrackedPR{Repo: repo, Number: number}
+}
+
+// addRef adds a linked PR by its ref, since a link need not carry a URL.
+func (b *targetBuilder) addRef(pr domain.PRRef, active bool) {
+	host := pr.Host()
+	if domain.IsGitHubCom(host) {
+		host = "" // RepoRef spells github.com as ""
+	}
+	if repo, err := github.NewRepoRefWithHost(pr.Owner(), pr.Repo(), host); err == nil {
+		b.add(repo, pr.Number(), active)
+	}
+}
+
+func (b *targetBuilder) add(repo github.RepoRef, number int, active bool) {
+	key := strings.ToLower(fmt.Sprintf("%s/%s/%s#%d", repo.Host(), repo.Owner(), repo.Repo(), number))
 	i, seen := b.prs[key]
 	if !seen {
 		i = len(b.targets.PRs)
 		b.prs[key] = i
-		b.targets.PRs = append(b.targets.PRs, key)
+		b.targets.PRs = append(b.targets.PRs, mergehold.TrackedPR{Repo: repo, Number: number})
 	}
 	if active {
 		b.targets.PRs[i].Active = true

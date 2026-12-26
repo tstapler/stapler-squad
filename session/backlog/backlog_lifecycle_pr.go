@@ -853,6 +853,7 @@ func (l *BacklogLifecycleListener) armAutoMerge(ctx context.Context, g prCreator
 		}
 	} else {
 		log.InfoLog().Printf("[BacklogLifecycle] pushAndCreatePR item=%s PR #%d auto-merge enabled", item.ID, prNumber)
+		l.disarmIfHeld(ctx, repoPath, prURL, prNumber)
 	}
 }
 
