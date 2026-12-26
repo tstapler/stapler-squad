@@ -36,7 +36,7 @@ func (unusedPermissionHandler) HandlePermissionRequest(http.ResponseWriter, *htt
 func relayGoroutines() int {
 	buf := make([]byte, 1<<20)
 	n := runtime.Stack(buf, true)
-	return strings.Count(string(buf[:n]), "sshremote.(*RemoteApprovalRelay).Start.func1 in goroutine")
+	return strings.Count(string(buf[:n]), "(*RemoteApprovalRelay).Start.func1 in goroutine")
 }
 
 // loopbackRemote is an execution target whose SSH server runs in this process
