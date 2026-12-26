@@ -76,15 +76,6 @@ jobs:
           # A dispatch with pr_number must test the same code its spec selection comes from.
           ref: ${{ inputs.pr_number && format('refs/pull/{0}/merge', inputs.pr_number) || '' }}
 
-      # Reads the remote cache the `bazel` job writes on main, so the compiled packages and web dist are fetched, not rebuilt.
-      - name: Start the remote cache proxy
-        continue-on-error: true  # a failed cargo install leaves the build uncached, as before
-        uses: ./.github/actions/bazel-cache-proxy/start
-        with:
-          prefix: bazel-main
-          upload: 'false'
-          wait: 'false'  # restore during setup and spec selection; "Remote cache flags" polls
-
       - name: Set up Bun
         uses: ./.github/actions/setup-bun
 
@@ -95,6 +86,14 @@ jobs:
           disk-cache: false  # bazel.yml no longer saves a disk cache; the remote cache proxy below serves it
           repository-cache: true
           cache-save: false  # restore only: this job never runs on main
+
+      # Reads the remote cache the `bazel` job writes on main, so the compiled packages and web dist are fetched, not rebuilt.
+      - name: Start the remote cache proxy
+        continue-on-error: true  # a failed cargo install leaves the build uncached, as before
+        uses: ./.github/actions/bazel-cache-proxy/start
+        with:
+          prefix: bazel-main
+          upload: 'false'
 
       - name: Read pinned Playwright version
         id: pw
@@ -192,9 +191,6 @@ jobs:
             if curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1; then
               echo "build --remote_cache=http://127.0.0.1:9090/cache --remote_upload_local_results=false --experimental_remote_cache_eviction_retries=5" >> "$HOME/.bazelrc"
               sed -n 's/^build:ci-cache-read /build /p' .bazelrc >> "$HOME/.bazelrc"
-            else
-              echo "::warning::remote cache proxy is not healthy; building without it"
-              tail -n 40 "$RUNNER_TEMP/bazel-cache-proxy/proxy.log" || true
             fi
           fi
 
