@@ -194,7 +194,9 @@ func (h *peerHelpHandlers) prepareWaiverRequest(ctx context.Context, itemID stri
 		}
 		responses = append(responses, domain.OwnerActionWaiveResponse)
 	}
-	return responses, domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(idx) + question, nil
+	// The text is quoted because the web UI numbers criteria from 1, so the number alone misleads.
+	return responses, domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(idx) + question +
+		fmt.Sprintf("\n\nCriterion to be waived: %q", criteria[pos].Text), nil
 }
 
 // optionalIntArg reads a JSON number argument as an int; ok is false when absent.

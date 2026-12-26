@@ -49,6 +49,7 @@ go_test(
         "attached_images_test.go",
         "commands_bk_test.go",
         "context_bk_test.go",
+        "engine_ac_index_test.go",
         "engine_bk_test.go",
         "engine_characterization_test.go",
         "mode_validation_bk_test.go",
