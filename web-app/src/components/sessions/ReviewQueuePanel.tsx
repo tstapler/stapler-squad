@@ -965,7 +965,6 @@ export function ReviewQueuePanel({
     >
       <div
         className={`${itemClickable} ${index === currentIndex ? currentItem : ""}`}
-        // analytics-exempt: openItem tracks
         onClick={() => openItem(queueItem.sessionId)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -983,6 +982,7 @@ export function ReviewQueuePanel({
             : undefined
         }
       >
+        {/* analytics-exempt */}
         <div className={itemHeader}>
           <h3 className={itemTitle}>{queueItem.sessionName}</h3>
           <ReviewQueueBadge
