@@ -16,7 +16,7 @@ import (
 // currentSDDSeedHash is the seed version: the hash of the shipped default. When the
 // default changes, move this value into previousSDDSeedHashes and record the new one,
 // otherwise installs holding the old text are treated as edited and never upgraded.
-const currentSDDSeedHash = "5fe0dbdd8f205c97843d66484a95e6cc7a2133291b0ded73f9b4a3884b599c19"
+const currentSDDSeedHash = "92411f1499b2a0f632b83c657118c2d4b765ce70c3e3cedd610d72ae0411b199"
 
 // previousSDDSeedHashes are the hashes of every default shipped before the current one.
 var previousSDDSeedHashes = []string{
@@ -61,7 +61,7 @@ func upgradeSDDPipelineMode(ctx context.Context, repo stagecfg.PipelineModeRepos
 		return nil
 	}
 	if !slices.Contains(previousSDDSeedHashes, have) {
-		log.WarningLog().Printf("[PipelineEngine] a newer default %q pipeline mode exists, but this row was edited so it was left alone. To take the new default, delete the mode in /settings/pipeline-modes and restart.", row.Slug)
+		log.WarningLog().Printf("[PipelineEngine] the %q pipeline mode differs from this version's default and matches no earlier one (edited, or written by a newer version), so it was left alone. To take this default, delete the mode in /settings/pipeline-modes and restart. Deleting also drops its enabled and stage executor settings.", row.Slug)
 		return nil
 	}
 	if _, err := repo.Update(ctx, row.ID, stagecfg.PipelineModeUpdateInput{

@@ -175,7 +175,7 @@ var sddHelpCommandTemplate = `# Available Backlog Commands (sdd pipeline mode)
 - /backlog/done-N and /backlog/fail-N for each of the {{criteria_count}} acceptance
 criteria (see /backlog/status for the numbered list of valid N values)
 - /backlog/review - Run sdd:6-verify, then submit for review with a summary
-- /backlog/ship - Create a PR with /github:pr-ship and submit for review
+- /backlog/ship - Create a PR with /github:pr-ship and report it, after review passes
 - /backlog/block - Report that you're stuck and hand this item back (not for bugs you can fix yourself)
 - /backlog/duplicate - Report this item is already covered by an existing PR, issue, or commit
 - ` + HelpOwnerActionLine + `
@@ -219,13 +219,12 @@ skills normally do. ` + SecTriageCriteriaCheck + `
 Important: this is a single, non-interactive call with no later turn. Once you stop
 producing tool calls, this process exits immediately and whatever text you last wrote
 becomes the final result of the whole triage attempt - there is no follow-up message
-coming to resume you. sdd:2-research, sdd:3-plan, and sdd:4-validate each dispatch
-several subagents. Run them in the foreground, all of a phase's subagents in one message,
-so that tool call returns only when every result is in. Do not start them in the
-background, and do not spend turns checking on their status. Do not end your response
-with a status update describing work still in progress, because that sentence would
-become this entire call's output, with none of the research, plan, or validation
-actually written.
+coming to resume you. Any subagent you dispatch for sdd:2-research, sdd:3-plan, or
+sdd:4-validate must run in the foreground, a phase's subagents in one message, so that
+tool call returns only when every result is in. Do not start them in the background, and
+do not spend turns checking on their status. Do not end your response with a status
+update describing work still in progress, because that sentence would become this entire
+call's output, with none of the research, plan, or validation actually written.
 
 Budget: this call is hard-stopped by the host if it runs past a ceiling on total turns or
 subagents (several hundred turns / over a hundred subagents), and a stopped call loses
