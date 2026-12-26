@@ -73,30 +73,6 @@ describe("ReviewQueuePanel density seam", () => {
     expect(screen.queryByTestId("queue-live-region")).toBeNull();
   });
 
-  it("keeps the list's sections mounted when the density flips", () => {
-    provide([...items, makeReviewItem({ sessionId: "low", priority: Priority.LOW })]);
-    const view = render(<ReviewQueuePanel density="legacy" />);
-    const section = () => screen.getByText("Informational (1)");
-    const before = section();
-    view.rerender(<ReviewQueuePanel density="dense" />);
-    expect(section()).toBe(before);
-    view.rerender(<ReviewQueuePanel density="legacy" />);
-    expect(section()).toBe(before);
-  });
-
-  it("keeps each row's node when the density flips", () => {
-    provide([...items, makeReviewItem({ sessionId: "sess-3", sessionName: "Idle three" })]);
-    const view = render(<ReviewQueuePanel density="legacy" />);
-    const rows = () => Array.from(view.container.querySelectorAll("[data-session-id]"));
-    const before = rows();
-    expect(before.length).toBeGreaterThan(1);
-    for (const density of ["dense", "legacy"] as const) {
-      view.rerender(<ReviewQueuePanel density={density} />);
-      expect(rows()).toHaveLength(before.length);
-      rows().forEach((row, i) => expect(row).toBe(before[i]));
-    }
-  });
-
   it("dense renders rows in a list with the legacy testids", () => {
     render(<ReviewQueuePanel density="dense" />);
     const list = screen.getAllByRole("list")[0];

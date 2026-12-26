@@ -32,7 +32,7 @@ type unusedPermissionHandler struct{}
 func (unusedPermissionHandler) HandlePermissionRequest(http.ResponseWriter, *http.Request) {}
 
 // relayGoroutines counts live goroutines of remote approval relays. It matches
-// "created by": one not yet scheduled shows Start.gowrapN, not the method name.
+// "created by": one not yet scheduled shows Start.func1.gowrapN, not the method name.
 func relayGoroutines() int {
 	buf := make([]byte, 1<<20)
 	n := runtime.Stack(buf, true)
@@ -78,7 +78,8 @@ func TestSetupRemoteApprovalHooks_ShouldStopTheRelay_When_HookInjectionFails(t *
 	err = f.handler().setupRemoteApprovalHooks(inst, "/srv/work", inst.Title)
 
 	require.ErrorContains(t, err, "inject remote hook config")
-	require.Equal(t, int32(2), duringInjection.Load(), "the relay must have been running while the hook was injected")
+	require.Equal(t, int32(2), duringInjection.Load(), // watchReconnects and run
+		"the relay must have been running while the hook was injected")
 	// Stop returns at wg.Done, just before the goroutines leave the stack dump.
 	assert.Eventually(t, func() bool { return relayGoroutines() == 0 }, 5*time.Second, time.Millisecond,
 		"the relay must be stopped when injection fails")

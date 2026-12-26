@@ -149,3 +149,11 @@ Stories 1 and 2 can be developed in parallel (no dependency between them). Story
 | jscpd regression if two hook files share boilerplate patterns | Low | Each hook is under 150 lines; stay above minLines/minTokens threshold |
 | Panel still exceeds `revive file-length-limit` (1000 lines) | Certain (pre-existing) | Document as pre-existing; this PR does not worsen it |
 | Test mocks need updating for new hook boundaries | Medium | New hooks are thin wrappers; existing mocks cover their dependencies |
+
+## Deviations from the plan (recorded at verification)
+
+- **Story 3 split.** `renderItemActions` still closes over panel state, so the panel builds the rows and passes the
+  list to `DenseQueueBody` as `children`. The body renders the list and tray; the live region and Undo snackbar are
+  `DenseQueueAnnouncements` (same file), rendered above the header to keep Undo's place in the tab order.
+- **Layout-flip remount not changed.** Keeping nodes mounted across a `review_queue_dense_layout` flip needs extra
+  `display: contents` wrappers at legacy density, which breaks the identical flag-off output requirement. Follow-up.

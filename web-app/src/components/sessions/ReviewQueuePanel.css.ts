@@ -698,6 +698,3 @@ export const divergedBadge = style({
   whiteSpace: "nowrap",
   pointerEvents: "none", // a label, not a control: a tap on it belongs to the row beneath
 });
-
-// Legacy layout's row container: adds no box.
-export const rowsPassthrough = style({ display: "contents" });

@@ -1,15 +1,14 @@
 "use client";
 // +feature: review-queue
 
-import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { ReviewItem } from "@/gen/session/v1/types_pb";
 import { visuallyHidden } from "@/styles/a11y.css";
 import { selectRowFields } from "./reviewRowFields";
 import type { RovingRowProps } from "./useRovingRows";
 import * as styles from "./ReviewQueueRow.css";
 
-interface DenseRowProps {
-  legacy?: false;
+interface ReviewQueueRowProps {
   item: ReviewItem;
   /** Injected for tests; defaults to the wall clock. */
   nowMs?: number;
@@ -24,19 +23,13 @@ interface DenseRowProps {
   actions?: ReactNode;
 }
 
-/** The legacy layout's row: its own markup inside the same component, so a layout flip keeps the row's node. */
-type ReviewQueueRowProps = DenseRowProps | ({ legacy: true } & ComponentPropsWithoutRef<"div">);
-
 /**
  * Dense queue row (R2 provisional E). The whole row is one button; the `data-testid` contract of the legacy
  * row (`current-item`/`review-item` wrapper, `review-item-<id>` target) is kept.
  */
-export function ReviewQueueRow(props: ReviewQueueRowProps) {
-  if (props.legacy) {
-    const { legacy, ...attributes } = props;
-    return <div {...attributes} />;
-  }
-  const { item, nowMs = Date.now(), current, onOpen, roving, autoResolvedRule, focusedIdRef, actions } = props;
+export function ReviewQueueRow({
+  item, nowMs = Date.now(), current, onOpen, roving, autoResolvedRule, focusedIdRef, actions,
+}: ReviewQueueRowProps) {
   const f = selectRowFields(item, nowMs);
   return (
     <div

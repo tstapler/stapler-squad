@@ -176,8 +176,6 @@ export function useQueueFilters(allItems: ReviewItem[]) {
       : GroupingStrategy.None
   );
 
-  // Distinct values available for the Program/Category/Tag multi-select filters,
-  // with counts computed from the full (unfiltered) queue.
   // Per-severity-value counts (including the UNRECORDED_SEVERITY bucket) for the filter
   // chip counts — computed client-side from the unfiltered queue, mirroring availablePrograms.
   const bySeverity = useMemo(() => {
@@ -189,6 +187,8 @@ export function useQueueFilters(allItems: ReviewItem[]) {
     return counts;
   }, [allItems]);
 
+  // Distinct values available for the Program/Category/Tag multi-select filters,
+  // with counts computed from the full (unfiltered) queue.
   const availablePrograms = useMemo(() => countByField(allItems, (i) => i.program), [allItems]);
   const availableCategories = useMemo(() => countByField(allItems, (i) => i.category), [allItems]);
   const availableTags = useMemo(() => countByField(allItems, (i) => i.tags), [allItems]);

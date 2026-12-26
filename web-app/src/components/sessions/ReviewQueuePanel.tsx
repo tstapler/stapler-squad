@@ -29,8 +29,7 @@ import { deriveWorkingState } from "@/lib/utils/deriveWorkingState";
 import type { EscalationCategory } from "@/lib/sessions/escalationCategory";
 import { riskLevelRank } from "@/lib/sessions/riskLevel";
 import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
-import { DenseQueueAnnouncements, DenseQueueBody } from "./queue/DenseQueueBody";
-import { ReviewQueueRow } from "./queue/ReviewQueueRow";
+import { DenseQueueAnnouncements, DenseQueueBody, DenseQueueRow } from "./queue/DenseQueueBody";
 import { attentionSummary, needsDecision, needsDecisionCount, orderNeedsFirst } from "./queue/queueCounting";
 import { useRovingRows } from "./queue/useRovingRows";
 import { QueueDecisionNote } from "./queue/QueueDecisionActions";
@@ -120,7 +119,6 @@ import {
   autoResolvedItem,
   autoResolvedBanner,
   autoResolvedBannerLink,
-  rowsPassthrough,
 } from "./ReviewQueuePanel.css";
 import { Button } from "@/components/ui";
 import { CollapsibleSection } from "@/components/ui/Collapsible";
@@ -934,7 +932,7 @@ export function ReviewQueuePanel({
     );
   };
 
-  const openFromDense = (sessionId: string) => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(sessionId); };
+  const openItem = (sessionId: string) => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(sessionId); };
 
   const renderQueueItem = (queueItem: ReviewItem, index: number) => {
     // Epic 2.3.2 / ux.md Surface 9: an item reconciled while visible is disabled
@@ -947,18 +945,15 @@ export function ReviewQueuePanel({
 
     if (density === "dense") {
       return (
-        <ReviewQueueRow key={queueItem.sessionId} item={queueItem}
-          current={roving.activeId !== null ? roving.activeId === queueItem.sessionId : index === currentIndex}
-          onOpen={() => openFromDense(queueItem.sessionId)} roving={roving.getRowProps(queueItem.sessionId)}
-          autoResolvedRule={autoResolvedRuleName} focusedIdRef={focusedSessionIdRef}
+        <DenseQueueRow key={queueItem.sessionId} item={queueItem} roving={roving} isNavCurrent={index === currentIndex}
+          autoResolvedRule={autoResolvedRuleName} focusedIdRef={focusedSessionIdRef} onOpen={openItem}
           actions={inlineActions || rowHasExtras(queueItem) ? renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId) : undefined} />
       );
     }
 
     return (
-    <ReviewQueueRow
+    <div
       key={queueItem.sessionId}
-      legacy
       className={`${item} ${isAutoResolved ? autoResolvedItem : ""}`}
       data-testid={index === currentIndex ? "current-item" : "review-item"}
       data-session-id={queueItem.sessionId}
@@ -970,7 +965,8 @@ export function ReviewQueuePanel({
     >
       <div
         className={`${itemClickable} ${index === currentIndex ? currentItem : ""}`}
-        onClick={() => { track(reviewQueueEvent("review_queue_item_opened")); onSessionClick?.(queueItem.sessionId); }}
+        // analytics-exempt: openItem tracks
+        onClick={() => openItem(queueItem.sessionId)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -1092,7 +1088,7 @@ export function ReviewQueuePanel({
         </div>
       </div>
       {renderItemActions(queueItem, isAutoResolved, autoResolvedRuleName, approvalId)}
-    </ReviewQueueRow>
+    </div>
     );
   };
 
@@ -1102,11 +1098,8 @@ export function ReviewQueuePanel({
   // `items` array) rather than a tier-local loop index, so keyboard-nav "current item"
   // highlighting stays correct regardless of which tier an item landed in.
   // Each list gets a distinct name (tier, then group) so a screen reader's list menu is not N identical entries.
-  // The same element in both layouts (box-less in legacy), so a flag flip keeps the rows' parent.
-  const denseList = (rows: React.ReactNode, label: string, count: number) => (
-    <div className={dense ? undefined : rowsPassthrough} role={dense ? "list" : undefined}
-      aria-label={dense ? `${label}, ${count} ${count === 1 ? "item" : "items"}` : undefined}>{rows}</div>
-  );
+  const denseList = (rows: React.ReactNode, label: string, count: number) =>
+    density === "dense" ? <div role="list" aria-label={`${label}, ${count} ${count === 1 ? "item" : "items"}`}>{rows}</div> : <>{rows}</>;
 
   const renderTierItems = (
     tierItems: ReviewItem[],
@@ -1643,10 +1636,12 @@ export function ReviewQueuePanel({
       </QueueFilterShell>
 
       <div className={itemsClass}>
-        <DenseQueueBody dense={dense} items={items} currentIndex={currentIndex} roving={roving} queue={queue} gate={writeGate}
-          autoResolvedRules={autoResolvedRules} onOpen={openFromDense}>
-          {renderListArea()}
-        </DenseQueueBody>
+        {dense ? (
+          <DenseQueueBody items={items} currentIndex={currentIndex} roving={roving} queue={queue} gate={writeGate}
+            autoResolvedRules={autoResolvedRules} onOpen={openItem}>
+            {renderListArea()}
+          </DenseQueueBody>
+        ) : renderListArea()}
       </div>
 
       {/* Epic 2.4: shared Create Pull Request modal — same component + behavior as
