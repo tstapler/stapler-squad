@@ -65,7 +65,7 @@ func OnFailSection() string { return fmt.Sprintf(SecOnFail, domain.MaxSameSessio
 const secOnFailAskOwner = `FAIL or PARTIAL: fix the noted gaps in this same session and run ¦/backlog/review¦ again. ` +
 	`Count your request_review calls: after %d in THIS session without a PASS, STOP and do not open a pull request. ` +
 	`Call the request_owner_action MCP tool (item_id, allowed_responses, and a question under 500 characters that states the unresolved findings and your evidence), then end your turn. ` +
-	`If that tool is refused or unavailable, run ¦/backlog/block¦ with the same findings instead.`
+	`If that tool is refused or unavailable, run ¦/backlog/block¦ with the same findings instead (correct here even though its own text mentions external blockers).`
 
 func onFailAskOwnerSection() string {
 	return fmt.Sprintf(secOnFailAskOwner, domain.MaxSameSessionReviewAttempts)
@@ -107,7 +107,7 @@ Before shipping, run ¦/backlog/status¦. Every criterion must be done or waived
 
 Steps:
 ` + secShipStepCreate + `
-2. If review has not returned PASS (the owner asked you to ship), run ¦/backlog/review¦ with a 2-3 sentence summary and the PR number, so the item is in review and can accept the PR. Otherwise skip this step.
+2. If review has not returned PASS (the owner asked you to ship), run ¦/backlog/review¦ with a 2-3 sentence summary and the PR number, so the item is in review and can accept the PR, then continue with step 3 before ending your turn. Otherwise skip this step.
 3. ` + secShipStepReport + `
 
 If the repository has no GitHub remote, run ¦gh pr create¦ manually. Do NOT use ¦--fill¦, which just concatenates commit messages with no test plan. Write ¦--title¦ in Conventional Commits format and a ¦--body¦ with a Summary section (why this change was made, from the backlog item), a What Changed bullet list, and a Test plan checklist of concrete verification steps. Then run steps 2 and 3 above.`

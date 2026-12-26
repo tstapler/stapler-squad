@@ -16,7 +16,7 @@ import (
 // currentSDDSeedHash is the seed version: the hash of the shipped default. When the
 // default changes, move this value into previousSDDSeedHashes and record the new one,
 // otherwise installs holding the old text are treated as edited and never upgraded.
-const currentSDDSeedHash = "92411f1499b2a0f632b83c657118c2d4b765ce70c3e3cedd610d72ae0411b199"
+const currentSDDSeedHash = "aa89c204597dc0ce999dddf04b30c03f771094c38fffaa252e7e37e384c3a633"
 
 // previousSDDSeedHashes are the hashes of every default shipped before the current one.
 var previousSDDSeedHashes = []string{
