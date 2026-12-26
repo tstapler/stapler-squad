@@ -58,12 +58,43 @@ func TestEscalateVerdictToOwner_should_AskOnce_And_HonourTheAnswer(t *testing.T)
 	require.Len(t, rows, 1, "the sweep must not raise a duplicate request")
 	idx, isWaiver := domain.ParseOwnerActionWaiver(rows[0].QuestionText)
 	assert.True(t, isWaiver)
-	assert.Equal(t, 0, idx)
+	assert.Equal(t, []int{0}, idx)
 	assert.Contains(t, rows[0].Options, domain.OwnerActionWaiveResponse)
 
 	_, err = storage.AnswerGuidanceRequest(ctx, mustParseUUID(t, rows[0].ID), ownerChoiceFixed)
 	require.NoError(t, err)
 	assert.False(t, svc.EscalateVerdictToOwner(ctx, item, flagged), "owner fixed it: rework may proceed")
+}
+
+func TestEscalateVerdictToOwner_should_NameEveryFlaggedCriterion(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := newTestHandlers(t, activeSessionUUIDPrimary, "claude")
+	ctx := context.Background()
+	item, err := svc.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "t", Status: string(domain.BacklogStatusReview), AcceptanceCriteria: "[]"})
+	require.NoError(t, err)
+	flagged := []domain.CriterionVerdict{
+		{CriterionIndex: 0, FailureClass: domain.FailureClassUnattainable, Evidence: "no repro"},
+		{CriterionIndex: 1, FailureClass: domain.FailureClassEnvironmental, Evidence: "no creds"},
+		{CriterionIndex: 3, FailureClass: domain.FailureClassUnrelatedFailure, Evidence: "flake"},
+	}
+
+	require.True(t, svc.EscalateVerdictToOwner(ctx, item, flagged))
+	rows, _, _, err := svc.storage.ListGuidanceRequestsForScope(ctx, domain.RequestScopeBacklogItem, item.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	for _, want := range []string{"criterion 0", "no repro", "criterion 1", "no creds", "criterion 3", "flake"} {
+		assert.Contains(t, rows[0].QuestionText, want)
+	}
+	marked, ok := domain.ParseOwnerActionWaiver(rows[0].QuestionText)
+	require.True(t, ok)
+	assert.Equal(t, []int{0, 3}, marked, "an environmental failure is named but not offered for waiver")
+
+	_, err = svc.storage.AnswerGuidanceRequest(ctx, mustParseUUID(t, rows[0].ID), "close it out")
+	require.NoError(t, err)
+	require.True(t, svc.EscalateVerdictToOwner(ctx, item, flagged))
+	rows, _, _, err = svc.storage.ListGuidanceRequestsForScope(ctx, domain.RequestScopeBacklogItem, item.ID, 0)
+	require.NoError(t, err)
+	assert.Len(t, rows, 2, "an answer that applied nothing is asked again")
 }
 
 func mustParseUUID(t *testing.T, id string) uuid.UUID {

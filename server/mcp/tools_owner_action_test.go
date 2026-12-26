@@ -138,7 +138,7 @@ func TestRequestOwnerAction_should_MarkWaiverTarget_And_AddWaiveResponse(t *test
 	require.NoError(t, err)
 	idx, ok := domain.ParseOwnerActionWaiver(row.QuestionText)
 	assert.True(t, ok)
-	assert.Equal(t, 1, idx)
+	assert.Equal(t, []int{1}, idx)
 	assert.JSONEq(t, `["record waiver","provide evidence","Waive criterion"]`, row.Options)
 }
 

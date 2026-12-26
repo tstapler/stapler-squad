@@ -2,11 +2,15 @@ package guidance
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
@@ -151,6 +155,129 @@ func TestAnswerAs_should_WaiveCriterion_Only_When_OwnerPicksWaiveResponse(t *tes
 	_, applied, err = svc.AnswerAs(ctx, ask(1), domain.OwnerActionWaiveResponse, HumanAnswerer())
 	require.NoError(t, err)
 	assert.True(t, applied)
+}
+
+// ownerActionFixture is an item with four pending criteria and a way to raise owner-action requests.
+func ownerActionFixture(t *testing.T) (*GuidanceRequestService, func(asker string) string, func() []domain.AcStatus, func() string) {
+	t.Helper()
+	storage := svctest.CreateTestStorage(t)
+	svc := NewGuidanceRequestService(storage, nil, nil)
+	ctx := context.Background()
+	criteria := make([]domain.AcCriterion, 4)
+	for i := range criteria {
+		criteria[i] = domain.AcCriterion{Index: i, Text: "c", Status: domain.AcStatusPending}
+	}
+	raw, err := domain.SerializeAcCriteria(criteria)
+	require.NoError(t, err)
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "w", Status: string(domain.BacklogStatusInProgress), AcceptanceCriteria: raw})
+	require.NoError(t, err)
+	itemID := uuid.MustParse(item.ID)
+	ask := func(asker string) string {
+		row, err := storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
+			Scope: domain.RequestScopeBacklogItem, ItemID: &itemID, AskerSessionUUID: asker, QuestionType: domain.QuestionTypeMultipleChoice,
+			QuestionText: domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(1, 2) + "unattainable",
+			Options:      `["Waive criterion","Leave it"]`,
+		})
+		require.NoError(t, err)
+		return row.ID
+	}
+	statuses := func() []domain.AcStatus {
+		got, err := storage.GetBacklogItem(ctx, item.ID)
+		require.NoError(t, err)
+		cs, err := domain.ParseAcCriteria(got.AcceptanceCriteria)
+		require.NoError(t, err)
+		out := make([]domain.AcStatus, len(cs))
+		for i, c := range cs {
+			out[i] = c.Status
+		}
+		return out
+	}
+	notes := func() string {
+		got, err := storage.GetBacklogItem(ctx, item.ID)
+		require.NoError(t, err)
+		var b strings.Builder
+		for _, n := range got.ActivityNotes {
+			b.WriteString(n.Message + "\n")
+		}
+		return b.String()
+	}
+	return svc, ask, statuses, notes
+}
+
+func answerRPC(t *testing.T, svc *GuidanceRequestService, id, answer, agentSession string) (*sessionv1.AnswerGuidanceRequestResponse, error) {
+	t.Helper()
+	req := connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: answer})
+	if agentSession != "" {
+		req.Header().Set("X-Stapler-Session-UUID", agentSession)
+	}
+	resp, err := svc.AnswerGuidanceRequest(context.Background(), req)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg, nil
+}
+
+var (
+	pending = domain.AcStatusPending
+	waived  = domain.AcStatusWaived
+)
+
+func TestAnswerGuidanceRequest_should_WaiveEveryNamedCriterion_When_OneAnswerNamesThem(t *testing.T) {
+	t.Parallel()
+	for answer, want := range map[string][]domain.AcStatus{
+		"close: waive AC1-3":            {pending, waived, waived, waived},
+		"waive criteria 0 and 3":        {waived, pending, pending, waived},
+		domain.OwnerActionWaiveResponse: {pending, waived, waived, pending},
+	} {
+		svc, ask, statuses, _ := ownerActionFixture(t)
+		resp, err := answerRPC(t, svc, ask(""), answer, "")
+		require.NoError(t, err)
+		assert.Empty(t, resp.GetNotAppliedReason(), answer)
+		assert.Equal(t, want, statuses(), answer)
+	}
+}
+
+func TestAnswerGuidanceRequest_should_ReportAndNoteNotApplied_When_TheAnswerChangesNothing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ answer, asker string }{
+		{"close: waive the last ones", ""},
+		{"looks fine to me", ""},
+		{"waive AC 9", ""},
+		{"do not waive AC1", "worker"},
+	} {
+		svc, ask, statuses, notes := ownerActionFixture(t)
+		resp, err := answerRPC(t, svc, ask(tc.asker), tc.answer, "")
+		require.NoError(t, err)
+		assert.NotEmpty(t, resp.GetNotAppliedReason(), tc.answer)
+		assert.Contains(t, notes(), "not applied", tc.answer)
+		assert.Equal(t, []domain.AcStatus{pending, pending, pending, pending}, statuses(), tc.answer)
+	}
+}
+
+func TestAnswerGuidanceRequest_should_StaySilent_When_TheAnswerIsOfferedOrReadByTheAsker(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ answer, asker string }{{"Leave it", ""}, {"use the other fixture", "worker"}} {
+		svc, ask, _, notes := ownerActionFixture(t)
+		resp, err := answerRPC(t, svc, ask(tc.asker), tc.answer, "")
+		require.NoError(t, err)
+		assert.Empty(t, resp.GetNotAppliedReason(), tc.answer)
+		assert.NotContains(t, notes(), "not applied", tc.answer)
+	}
+}
+
+func TestAnswerGuidanceRequest_should_RefuseAndWaiveNothing_When_CallerIsAnAgent(t *testing.T) {
+	t.Parallel()
+	for _, answer := range []string{domain.OwnerActionWaiveResponse, "waive AC 0-3"} {
+		svc, ask, statuses, _ := ownerActionFixture(t)
+		id := ask("")
+		_, err := answerRPC(t, svc, id, answer, "5d1c8ec3-3f6b-4c0e-9a3e-0a6b4d6b1f11")
+		require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), answer)
+		assert.Equal(t, []domain.AcStatus{pending, pending, pending, pending}, statuses(), answer)
+		// The request is still open for the owner.
+		resp, err := answerRPC(t, svc, id, answer, "")
+		require.NoError(t, err)
+		assert.True(t, resp.GetApplied())
+	}
 }
 
 func TestAnswerAsSession_should_AnswerAsThatSession_When_ItIsTheNamedAnswerer(t *testing.T) {

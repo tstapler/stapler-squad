@@ -13,6 +13,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/qareply"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
 // NotificationActionWiring is what WireNotificationActions needs beyond the
@@ -73,6 +75,10 @@ func (s *SessionService) InvokeNotificationAction(
 		return connect.NewResponse(&sessionv1.InvokeNotificationActionResponse{
 			Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_FLAG_OFF, Detail: flagsvc.FlagOffMessage,
 		}), nil
+	}
+	// The guidance adapter builds a header-less inner request, so carry the identity in ctx.
+	if launch.IsAgentRequest(req.Header()) {
+		ctx = domain.WithAcActor(ctx, domain.AcActor{Class: domain.AcActorAgentSession, Source: "api"})
 	}
 	resp, err := s.actionDispatcher.Invoke(ctx, notifyactions.ActionCall{Msg: req.Msg, Peer: req.Peer().Addr, Header: req.Header()})
 	if err != nil {

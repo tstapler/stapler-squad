@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -42,26 +43,20 @@ func FlaggedForOwner(perCriterionJSON string, criteria []domain.AcCriterion) []d
 	return out
 }
 
-// EscalateVerdictToOwner raises one owner-action request for the first flagged criterion
+// EscalateVerdictToOwner raises one owner-action request naming every flagged criterion
 // instead of reopening the worker blindly. It returns true when the item should stay in
 // review (a request is pending or was just raised). With nothing flagged it returns false.
 func (s *DeliveryHandlers) EscalateVerdictToOwner(ctx context.Context, item *backlogdto.BacklogItemData, flagged []domain.CriterionVerdict) bool {
 	if len(flagged) == 0 {
 		return false
 	}
-	v := flagged[0]
 	id, err := uuid.Parse(item.ID)
 	if err != nil {
 		return false
 	}
-	responses := []string{ownerChoiceFixed, ownerChoiceLeave}
-	question := fmt.Sprintf("Reviewer says criterion %d cannot be fixed by more rework (%s). %s", v.CriterionIndex, classLabel(v), v.Evidence)
-	if v.ProposedWaiver || v.FailureClass == domain.FailureClassUnattainable || v.FailureClass == domain.FailureClassUnrelatedFailure {
-		responses = append([]string{domain.OwnerActionWaiveResponse}, responses...)
-		question = domain.FormatOwnerActionWaiver(v.CriterionIndex) + question
-	}
+	question, responses := escalationQuestion(flagged)
 	questionText := domain.OwnerActionQuestionPrefix + question
-	if prior, found := s.priorEscalation(ctx, item.ID, questionText); found {
+	if prior, found := s.priorEscalation(ctx, item.ID, questionText, responses); found {
 		return prior.Answer != ownerChoiceFixed
 	}
 	row, err := s.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
@@ -88,15 +83,36 @@ func (s *DeliveryHandlers) EscalateVerdictToOwner(ctx context.Context, item *bac
 	return true
 }
 
+// escalationQuestion names each flagged criterion and marks the ones the owner may waive.
+func escalationQuestion(flagged []domain.CriterionVerdict) (question string, responses []string) {
+	responses = []string{ownerChoiceFixed, ownerChoiceLeave}
+	var waivable []int
+	parts := make([]string, len(flagged))
+	for i, v := range flagged {
+		parts[i] = fmt.Sprintf("Reviewer says criterion %d cannot be fixed by more rework (%s). %s", v.CriterionIndex, classLabel(v), v.Evidence)
+		if v.ProposedWaiver || v.FailureClass == domain.FailureClassUnattainable || v.FailureClass == domain.FailureClassUnrelatedFailure {
+			waivable = append(waivable, v.CriterionIndex)
+		}
+	}
+	question = strings.Join(parts, "\n")
+	if len(waivable) > 0 {
+		responses = append([]string{domain.OwnerActionWaiveResponse}, responses...)
+		question = domain.FormatOwnerActionWaiver(waivable...) + question
+	}
+	return question, responses
+}
+
 // priorEscalation finds an earlier request with the same text, so a sweep that re-runs the
 // router neither re-asks a pending question nor re-asks one the owner already answered.
-func (s *DeliveryHandlers) priorEscalation(ctx context.Context, itemID, questionText string) (*domain.GuidanceRequestData, bool) {
+// An answer that is none of responses applied nothing, so that row does not count.
+func (s *DeliveryHandlers) priorEscalation(ctx context.Context, itemID, questionText string, responses []string) (*domain.GuidanceRequestData, bool) {
 	rows, _, _, err := s.storage.ListGuidanceRequestsForScope(ctx, domain.RequestScopeBacklogItem, itemID, 0)
 	if err != nil {
 		return nil, false
 	}
 	for _, r := range rows {
-		if r.QuestionText == questionText {
+		unapplied := r.Answer != "" && !slices.Contains(responses, r.Answer)
+		if r.QuestionText == questionText && !unapplied {
 			return r, true
 		}
 	}
