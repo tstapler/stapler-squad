@@ -65,23 +65,25 @@ type CallOptions struct {
 	MaxSubagents int
 	// MaxCostUSD aborts the call with ErrCostCeilingExceeded once the estimated
 	// spend (from assistant-line token usage, priced via tokens.PricingTable)
-	// exceeds it, regardless of elapsed time. Zero disables the check. Only
-	// enforced on a session's first (stream-json) call, which WorkDir calls always are.
+	// exceeds it, regardless of elapsed time. Zero disables the check.
 	MaxCostUSD float64
 	// MaxTokens is the same backstop in raw tokens (all four categories summed),
 	// robust to pricing-table drift. Zero disables it.
 	MaxTokens int64
 }
 
-// firstCallJSONResult is the JSON schema of the terminal `"type":"result"` line
+// resultEvent is the JSON schema of the terminal `"type":"result"` line
 // from claude -p --output-format stream-json --verbose. The cost field is
 // total_cost_usd, not cost_usd (which doesn't exist) — verified against the
 // live CLI.
-type firstCallJSONResult struct {
+type resultEvent struct {
 	SessionID string  `json:"session_id"`
 	Result    string  `json:"result"`
 	IsError   bool    `json:"is_error"`
-	CostUSD   float64 `json:"total_cost_usd"`
+	CostUSD   float64 `json:"total_cost_usd"` // session total, see sessionTotal
+
+	Usage      tokenCounts                 `json:"usage"`
+	ModelUsage map[string]modelTokenCounts `json:"modelUsage"`
 }
 
 // claudeFallbackDirs lists standard install locations to check for the claude
@@ -176,14 +178,19 @@ func newPoolWithRunner(cfg PoolConfig, runner ClaudeRunner, claudeBin string) *P
 	}
 }
 
-// acquireSession reads current session state for key and builds the subprocess args
-// (flags only — the user prompt is passed via stdin by the caller, not in args).
-// It increments callCount under lock before returning.
-// Returns isFirstCall=true when this call should use --output-format json.
+// acquireSession reads the session state for key and plans the call (argv flags
+// only; the user prompt is passed via stdin). It increments callCount under lock
+// before returning. A session is resumed only with the model and system prompt
+// it was started with; a change to either starts a new one.
 //
 // IMPORTANT: the per-key mutex is held only long enough to read/write state —
 // it is NOT held during subprocess execution to avoid deadlocks.
-func (p *Pool) acquireSession(key FeatureKey, systemPrompt, model string) (isFirstCall bool, args []string) {
+func (p *Pool) acquireSession(key FeatureKey, systemPrompt, model string) *callPlan {
+	// Effective model: per-call override > pool default.
+	if model == "" {
+		model = p.cfg.DefaultModel
+	}
+
 	p.mu.Lock()
 	keyMu := p.acquireKeyMu(key)
 	if _, ok := p.sessions[key]; !ok {
@@ -197,61 +204,41 @@ func (p *Pool) acquireSession(key FeatureKey, systemPrompt, model string) (isFir
 	p.mu.Lock()
 	state := p.sessions[key]
 
-	// Determine if we need a fresh session (first call or rotation due to errors/max calls).
-	needsRotation := state.sessionID == "" ||
-		state.callCount >= p.cfg.MaxCallsPerSession ||
-		state.consecutiveErrors >= maxConsecutiveErrors
+	// Determine if we need a fresh session (rotation due to errors, max calls or changed settings).
+	needsRotation := state.sessionID != "" && (state.callCount >= p.cfg.MaxCallsPerSession ||
+		state.consecutiveErrors >= maxConsecutiveErrors ||
+		state.model != model || state.systemPrompt != systemPrompt)
 
-	if needsRotation && state.sessionID != "" {
+	if needsRotation {
 		// Reset the state in place.
 		state.sessionID = ""
 		state.callCount = 0
 		state.consecutiveErrors = 0
 	}
 
-	sessionID := state.sessionID
+	plan := &callPlan{resumeID: state.sessionID, model: model, systemPrompt: systemPrompt}
+	if plan.resumeID != "" {
+		plan.base = state.total
+	}
 	state.callCount++
 	p.mu.Unlock()
 
-	// Effective model: per-call override > pool default.
-	effectiveModel := model
-	if effectiveModel == "" {
-		effectiveModel = p.cfg.DefaultModel
+	// stream-json (one JSON object per line: system init, assistant messages,
+	// tool_use/tool_result, and a terminal "result" event carrying
+	// session_id/is_error/result/total_cost_usd) gives call() a per-line activity
+	// signal for idleTimeout and usage for the cost ceiling. --verbose is
+	// required: the CLI rejects --print with --output-format=stream-json
+	// otherwise (confirmed against the live binary).
+	// A resume repeats --model and --system-prompt: without --model the CLI
+	// switches to its default model.
+	plan.args = []string{"-p", "--output-format", "stream-json", "--verbose", "--system-prompt", systemPrompt, "--exclude-dynamic-system-prompt-sections"}
+	if model != "" {
+		plan.args = append(plan.args, "--model", model)
 	}
-
-	if sessionID == "" {
-		// First call: stream-json output (one JSON object per line — system init,
-		// assistant messages, tool_use/tool_result, and a terminal "result" event
-		// carrying session_id/is_error/result/total_cost_usd) rather than a single
-		// blocking JSON object. This gives call() a real per-line activity signal
-		// for idleTimeout detection (pool.go) instead of an opaque "wait for the
-		// whole subprocess to finish or don't" — see call()'s isFirstCall branch.
-		// --verbose is required: the CLI rejects --print with
-		// --output-format=stream-json otherwise (confirmed empirically against
-		// the live binary, not documented anywhere clearly enough to trust
-		// without checking).
-		isFirstCall = true
-		args = []string{"-p", "--output-format", "stream-json", "--verbose", "--system-prompt", systemPrompt, "--exclude-dynamic-system-prompt-sections"}
-		if effectiveModel != "" {
-			args = append(args, "--model", effectiveModel)
-		}
-	} else {
-		// Resumed call: plain output (line-at-a-time streaming).
-		isFirstCall = false
-		args = []string{"-p", "--resume", sessionID, "--exclude-dynamic-system-prompt-sections"}
+	if plan.resumeID != "" {
+		plan.args = append(plan.args, "--resume", plan.resumeID)
 	}
-
-	return isFirstCall, args
-}
-
-// storeSessionID stores the session ID captured from a first-call JSON response.
-func (p *Pool) storeSessionID(key FeatureKey, sessionID string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if state, ok := p.sessions[key]; ok {
-		state.sessionID = sessionID
-		state.consecutiveErrors = 0
-	}
+	return plan
 }
 
 // recordSuccess resets the consecutive error counter for key.
@@ -298,7 +285,7 @@ func (p *Pool) Call(ctx context.Context, key FeatureKey, systemPrompt, userPromp
 // call is the internal implementation shared by Call and CallWithOptions.
 // model is the effective model override; runner is the subprocess launcher to use.
 func (p *Pool) call(ctx context.Context, key FeatureKey, systemPrompt, userPrompt, model string, runner ClaudeRunner, ceiling costCeiling) (<-chan StreamChunk, error) {
-	isFirstCall, args := p.acquireSession(key, systemPrompt, model)
+	plan := p.acquireSession(key, systemPrompt, model)
 
 	// Pass the user prompt via stdin so it does not appear in /proc/<pid>/cmdline.
 	// This prevents leaking diff content (which may contain sensitive paths or tokens)
@@ -330,7 +317,7 @@ func (p *Pool) call(ctx context.Context, key FeatureKey, systemPrompt, userPromp
 		return ch, fmt.Errorf("headless pool: %w", ErrPoolSaturated)
 	}
 
-	stdout, stop, err := runner.Run(ctx, args, stdinReader)
+	stdout, stop, err := runner.Run(ctx, plan.args, stdinReader)
 	if err != nil {
 		<-p.concurrencySem // release on startup failure
 		p.decrementCallCount(key)
@@ -344,7 +331,15 @@ func (p *Pool) call(ctx context.Context, key FeatureKey, systemPrompt, userPromp
 		defer func() { <-p.concurrencySem }()
 		defer func() { _ = stop() }()
 
+		// Runs before the chunk is delivered, so a caller's next call sees it.
+		abandon := func(chunk StreamChunk) {
+			if chunk.Err != nil && !plan.settled {
+				p.dropSession(key, plan.resumeID)
+			}
+		}
+
 		send := func(chunk StreamChunk) bool {
+			abandon(chunk)
 			select {
 			case ch <- chunk:
 				return true
@@ -361,31 +356,28 @@ func (p *Pool) call(ctx context.Context, key FeatureKey, systemPrompt, userPromp
 		// buffered send below never blocks in practice; the default case is a
 		// safety net, not an expected outcome.
 		sendFinal := func(chunk StreamChunk) {
+			abandon(chunk)
 			select {
 			case ch <- chunk:
 			default:
 			}
 		}
 
-		cio := callIO{stop: stop, send: send, sendFinal: sendFinal, ceiling: ceiling}
-		if isFirstCall {
-			p.readFirstCallStream(ctx, key, stdout, cio)
-			return
-		}
-		p.readResumedCallStream(ctx, key, stdout, cio)
+		cio := callIO{stop: stop, send: send, sendFinal: sendFinal, ceiling: ceiling, plan: plan}
+		p.readCallStream(ctx, key, stdout, cio)
 	}()
 
 	return ch, nil
 }
 
-// callIO bundles the plumbing readFirstCallStream/readResumedCallStream (and
-// their helpers) need to terminate a call and deliver chunks, so passing it
+// callIO bundles the plumbing readCallStream (and its helpers) needs to terminate a call and deliver chunks, so passing it
 // around doesn't blow past the parameter-count gate.
 type callIO struct {
 	stop      func() error
 	send      func(StreamChunk) bool
 	sendFinal func(StreamChunk)
 	ceiling   costCeiling
+	plan      *callPlan
 }
 
 // streamLine is one line of subprocess stdout read by startLineScanner, or a
@@ -396,7 +388,7 @@ type streamLine struct {
 }
 
 // startLineScanner reads stdout line by line in a background goroutine so
-// readFirstCallStream/readResumedCallStream can select on a line arriving
+// readCallStream can select on a line arriving
 // against ctx cancellation and idleTimeout, instead of blocking on a
 // synchronous Scan() that ctx cancellation can't interrupt. drain must be
 // called once the caller stops reading from the returned channel so the
@@ -451,9 +443,9 @@ func resetIdleTimer(t *time.Timer, d time.Duration) {
 }
 
 // sendAccumulatedTextThenErr sends text (if non-empty) as a Text chunk, then
-// finalErr as the terminal Err chunk — the shared shape for every first-call
+// finalErr as the terminal Err chunk — the shared shape for every
 // failure path that still has real partial output worth persisting (see
-// readFirstCallStream/finishFirstCall).
+// readCallStream/finishCall).
 func sendAccumulatedTextThenErr(send func(StreamChunk) bool, text string, finalErr error) {
 	if trimmed := strings.TrimSpace(text); trimmed != "" {
 		if !send(StreamChunk{Text: trimmed}) {
@@ -474,7 +466,7 @@ func (p *Pool) recordErrorAndMaybeRotate(key FeatureKey) {
 
 // terminateStream stops the subprocess, drains any buffered lines, and sends
 // err as the terminal chunk — the shared shutdown path for idle-timeout and
-// ctx-cancellation on both the first-call and resumed-call scan loops.
+// ctx-cancellation.
 func terminateStream(cio callIO, drainLines func(), err error) {
 	_ = cio.stop()
 	drainLines()
@@ -493,17 +485,17 @@ func terminateStreamKeepingText(cio callIO, drainLines func(), text string, err 
 	cio.sendFinal(StreamChunk{Err: fmt.Errorf("headless call ended: %w", err), Done: true})
 }
 
-// firstCallScanResult is what scanFirstCallLines collected before the stream
+// scanResult is what scanStream collected before the stream
 // ended normally (not via idle timeout, ctx cancellation, or the output cap).
-type firstCallScanResult struct {
+type scanResult struct {
 	allText    string
 	resultLine string
 }
 
-// firstCallScanState is the mutable per-line state threaded through
-// scanFirstCallLines — bundled into a struct so handleFirstCallLine doesn't
+// scanState is the mutable per-line state threaded through
+// scanStream — bundled into a struct so handleStreamLine doesn't
 // blow past the parameter-count gate.
-type firstCallScanState struct {
+type scanState struct {
 	idleTimer  *time.Timer
 	allText    *strings.Builder
 	resultLine *string
@@ -512,16 +504,16 @@ type firstCallScanState struct {
 	usage      *usageAccumulator // nil when no ceiling is set
 }
 
-// handleFirstCallLine processes one successfully-scanned line: resets the
+// handleStreamLine processes one successfully-scanned line: resets the
 // idle timer, accumulates allText, enforces the cumulative output cap, and
 // records resultLine on the first line whose structural type is "result".
 // Returns true once the output cap has been exceeded and the terminal chunk
 // already sent — the caller must stop looping in that case.
-func (p *Pool) handleFirstCallLine(state firstCallScanState, lr streamLine, cio callIO) bool {
+func (p *Pool) handleStreamLine(state scanState, lr streamLine, cio callIO) bool {
 	resetIdleTimer(state.idleTimer, idleTimeout)
 	state.allText.WriteString(lr.text)
 	state.allText.WriteByte('\n')
-	if state.allText.Len() > maxFirstCallOutputBytes {
+	if state.allText.Len() > maxCallOutputBytes {
 		// Cumulative cap independent of the per-line scanner buffer cap
 		// (startLineScanner): a long-running, non-idle stream could otherwise
 		// grow this buffer unbounded before idleTimeout would catch it.
@@ -550,18 +542,18 @@ func (p *Pool) handleFirstCallLine(state firstCallScanState, lr streamLine, cio 
 	return false
 }
 
-// scanFirstCallLines runs the idle-timeout-guarded scan loop for a first call
+// scanStream runs the idle-timeout-guarded scan loop for a call
 // (--output-format stream-json): system init, assistant messages,
 // tool_use/tool_result, and a terminal "result" event. ok is false if the
 // call was already terminated on this path (idle timeout, ctx cancellation,
 // or the output cap) — the final chunk has already been sent via
 // cio.sendFinal, and the caller must not send anything further.
-func (p *Pool) scanFirstCallLines(ctx context.Context, key FeatureKey, stdout io.Reader, cio callIO) (result firstCallScanResult, ok bool) {
+func (p *Pool) scanStream(ctx context.Context, key FeatureKey, stdout io.Reader, cio callIO) (result scanResult, ok bool) {
 	lines, drainLines := startLineScanner(stdout)
 
 	var allText strings.Builder
 	var resultLine string
-	state := firstCallScanState{idleTimer: time.NewTimer(idleTimeout), allText: &allText, resultLine: &resultLine, drainLines: drainLines}
+	state := scanState{idleTimer: time.NewTimer(idleTimeout), allText: &allText, resultLine: &resultLine, drainLines: drainLines}
 	if p.fanout.enabled() {
 		state.fanout = newFanoutCounter(p.fanout)
 	}
@@ -574,7 +566,7 @@ func (p *Pool) scanFirstCallLines(ctx context.Context, key FeatureKey, stdout io
 		select {
 		case lr, more := <-lines:
 			if !more {
-				return firstCallScanResult{allText: allText.String(), resultLine: resultLine}, true
+				return scanResult{allText: allText.String(), resultLine: resultLine}, true
 			}
 			if lr.err != nil {
 				// A subprocess killed mid-write (e.g. OOM-killed) can still have
@@ -582,44 +574,41 @@ func (p *Pool) scanFirstCallLines(ctx context.Context, key FeatureKey, stdout io
 				// deliver it rather than discarding it (see sendAccumulatedTextThenErr).
 				p.recordErrorAndMaybeRotate(key)
 				sendAccumulatedTextThenErr(cio.send, allText.String(), lr.err)
-				return firstCallScanResult{}, false
+				return scanResult{}, false
 			}
-			if p.handleFirstCallLine(state, lr, cio) {
-				return firstCallScanResult{}, false
+			if p.handleStreamLine(state, lr, cio) {
+				return scanResult{}, false
 			}
 		case <-state.idleTimer.C:
 			// No new output line for idleTimeout: a real, distinct-from-a-
 			// hard-deadline "this call is stalled" signal — see idleTimeout's
 			// doc comment (pool.go).
 			terminateStream(cio, drainLines, ErrIdleTimeout)
-			return firstCallScanResult{}, false
+			return scanResult{}, false
 		case <-ctx.Done():
 			// Kill subprocess to unblock the scan, then wait for it to exit.
 			terminateStream(cio, drainLines, ctx.Err())
-			return firstCallScanResult{}, false
+			return scanResult{}, false
 		}
 	}
 }
 
-// sendFirstCallSuccess stores the session ID for future resume calls and
-// delivers the successful result's text and cost.
-func (p *Pool) sendFirstCallSuccess(key FeatureKey, result firstCallJSONResult, cio callIO) {
-	if result.SessionID != "" {
-		p.storeSessionID(key, result.SessionID)
-	}
+// sendSuccess delivers the successful result's text and this call's cost.
+func (p *Pool) sendSuccess(key FeatureKey, result resultEvent, cio callIO) {
+	usd, priced := p.settle(key, cio.plan, result)
 	p.recordSuccess(key)
 	if result.Result != "" {
 		if !cio.send(StreamChunk{Text: result.Result}) {
 			return
 		}
 	}
-	cio.send(StreamChunk{Done: true, CostUSD: result.CostUSD, ConversationID: result.SessionID})
+	cio.send(StreamChunk{Done: true, CostUSD: usd, Priced: priced, ConversationID: result.SessionID})
 }
 
-// finishFirstCall interprets a first call's scan result once the stream has
+// finishCall interprets a call's scan result once the stream has
 // ended normally: parses the terminal result line and sends the resulting
 // success/error chunk(s).
-func (p *Pool) finishFirstCall(key FeatureKey, scanRes firstCallScanResult, cio callIO) {
+func (p *Pool) finishCall(key FeatureKey, scanRes scanResult, cio callIO) {
 	if scanRes.resultLine == "" {
 		// The stream ended (subprocess exited) without ever producing a
 		// terminal "result" event — treat the whole accumulated output as
@@ -629,27 +618,28 @@ func (p *Pool) finishFirstCall(key FeatureKey, scanRes firstCallScanResult, cio 
 		return
 	}
 
-	var result firstCallJSONResult
+	var result resultEvent
 	if jsonErr := json.Unmarshal([]byte(scanRes.resultLine), &result); jsonErr != nil {
 		p.recordErrorAndMaybeRotate(key)
-		sendAccumulatedTextThenErr(cio.send, scanRes.allText, fmt.Errorf("first-call result-line JSON parse: %w", jsonErr))
+		sendAccumulatedTextThenErr(cio.send, scanRes.allText, fmt.Errorf("result-line JSON parse: %w", jsonErr))
 		return
 	}
 
 	// claude -p sets is_error=true when the LLM returns an error response.
 	if result.IsError {
+		usd, priced := p.settle(key, cio.plan, result)
 		p.recordErrorAndMaybeRotate(key)
-		cio.send(StreamChunk{Err: fmt.Errorf("claude reported error: %s", strings.TrimSpace(result.Result)), Done: true})
+		cio.send(StreamChunk{Err: fmt.Errorf("claude reported error: %s", strings.TrimSpace(result.Result)), Done: true, CostUSD: usd, Priced: priced})
 		return
 	}
 
-	p.sendFirstCallSuccess(key, result, cio)
+	p.sendSuccess(key, result, cio)
 }
 
-// readFirstCallStream drives a first call's stream-json scan to completion
+// readCallStream drives a call's stream-json scan to completion
 // and reports the outcome via cio.
-func (p *Pool) readFirstCallStream(ctx context.Context, key FeatureKey, stdout io.Reader, cio callIO) {
-	scanRes, ok := p.scanFirstCallLines(ctx, key, stdout, cio)
+func (p *Pool) readCallStream(ctx context.Context, key FeatureKey, stdout io.Reader, cio callIO) {
+	scanRes, ok := p.scanStream(ctx, key, stdout, cio)
 	if !ok {
 		return
 	}
@@ -658,70 +648,7 @@ func (p *Pool) readFirstCallStream(ctx context.Context, key FeatureKey, stdout i
 		cio.sendFinal(StreamChunk{Err: fmt.Errorf("headless call ended: %w", ctx.Err()), Done: true})
 		return
 	}
-	p.finishFirstCall(key, scanRes, cio)
-}
-
-// handleResumedCallLine processes one line for readResumedCallStream:
-// resets the idle timer and forwards the line as a Text chunk, or reports a
-// scan error (recordSuccess on a clean io.EOF, recordError/rotate
-// otherwise). Returns true once the call has ended and the caller must stop
-// looping.
-//
-// bufio.Scanner strips line terminators, so every line after the first is
-// forwarded with a leading "\n"; concatenating the chunks then reproduces the
-// original stdout (minus any trailing newline) instead of collapsing it to
-// one line. *sawLine tracks whether a line has been forwarded yet.
-func (p *Pool) handleResumedCallLine(key FeatureKey, idleTimer *time.Timer, lr streamLine, cio callIO, sawLine *bool) bool {
-	if lr.err != nil {
-		if errors.Is(lr.err, io.EOF) {
-			p.recordSuccess(key)
-			cio.send(StreamChunk{Done: true})
-			return true
-		}
-		p.recordErrorAndMaybeRotate(key)
-		cio.send(StreamChunk{Err: lr.err, Done: true})
-		return true
-	}
-	resetIdleTimer(idleTimer, idleTimeout)
-	text := lr.text
-	if *sawLine {
-		text = "\n" + text
-	}
-	*sawLine = true
-	return !cio.send(StreamChunk{Text: text})
-}
-
-// readResumedCallStream scans a resumed call's plain-text stdout line by
-// line, forwarding each line as its own Text chunk. Shares
-// scanFirstCallLines's idle-timer-per-line protection: before this, only a
-// session's first call had any progress detection, leaving every later call
-// in a session — most real call volume — defended only by ctx's own (much
-// larger) deadline.
-func (p *Pool) readResumedCallStream(ctx context.Context, key FeatureKey, stdout io.Reader, cio callIO) {
-	lines, drainLines := startLineScanner(stdout)
-	idleTimer := time.NewTimer(idleTimeout)
-	defer idleTimer.Stop()
-
-	sawLine := false
-	for {
-		select {
-		case lr, more := <-lines:
-			if !more {
-				p.recordSuccess(key)
-				cio.send(StreamChunk{Done: true})
-				return
-			}
-			if p.handleResumedCallLine(key, idleTimer, lr, cio, &sawLine) {
-				return
-			}
-		case <-idleTimer.C:
-			terminateStream(cio, drainLines, ErrIdleTimeout)
-			return
-		case <-ctx.Done():
-			terminateStream(cio, drainLines, ctx.Err())
-			return
-		}
-	}
+	p.finishCall(key, scanRes, cio)
 }
 
 // CallWithOptions is like Call but allows overriding model and working directory.
@@ -732,7 +659,7 @@ func (p *Pool) readResumedCallStream(ctx context.Context, key FeatureKey, stdout
 // pool-level cap.
 //
 // When opts.WorkDir is empty, opts.Model is forwarded to the pool's acquireSession
-// so the correct model is used for the first-call (session-initialisation) request.
+// so the correct model is used for the request.
 func (p *Pool) CallWithOptions(ctx context.Context, key FeatureKey, systemPrompt, userPrompt string, opts CallOptions) (<-chan StreamChunk, error) {
 	if opts.NoTools && opts.WorkDir == "" {
 		ch := make(chan StreamChunk)
@@ -828,17 +755,17 @@ func DiscardCost(float64, bool) {}
 // PermissionMode; the zero value reproduces the simplest call shape. sink is
 // always invoked with the cost in USD reported by claude, parsed from the JSON
 // result at no extra cost — pass DiscardCost if the caller has nowhere to put it.
-// Claude's total_cost_usd is always authoritative when the CLI call completes, so
-// sink always fires with priced=true here; a false value only ever comes from a
-// non-Claude adapter (see GeminiCaller).
+// priced is false (and usd 0) when the call ended without a result event, or a
+// resumed session's running total could not be split (see settle). A call
+// aborted by a cost ceiling reports the estimated spend.
 func (p *Pool) CallBlocking(ctx context.Context, key FeatureKey, systemPrompt, userPrompt string, opts CallOptions, sink CostSink) (string, error) {
 	ch, err := p.CallWithOptions(ctx, key, systemPrompt, userPrompt, opts)
 	if err != nil {
 		return "", err
 	}
-	text, cost, conversationID, err := drainChannelWithCost(ch)
+	text, cost, priced, conversationID, err := drainChannelWithCost(ch)
 	if sink != nil {
-		sink(cost, true)
+		sink(cost, priced)
 	}
 	if opts.OnConversationID != nil && conversationID != "" {
 		opts.OnConversationID(conversationID)
@@ -847,30 +774,27 @@ func (p *Pool) CallBlocking(ctx context.Context, key FeatureKey, systemPrompt, u
 }
 
 // drainChannelWithCost collects all StreamChunk text from ch until Done=true or
-// Err!=nil, along with the CostUSD and ConversationID reported on the Done chunk.
-func drainChannelWithCost(ch <-chan StreamChunk) (string, float64, string, error) {
+// Err!=nil, along with the cost and ConversationID reported on the terminal chunk.
+func drainChannelWithCost(ch <-chan StreamChunk) (text string, costUSD float64, priced bool, conversationID string, err error) {
 	var sb strings.Builder
-	var costUSD float64
-	var conversationID string
 	for chunk := range ch {
 		if chunk.Err != nil {
 			var cerr *CostCeilingError
 			if errors.As(chunk.Err, &cerr) {
 				// The terminal chunk carries no cost; report the spend at abort.
-				costUSD = cerr.SpendUSD
+				return sb.String(), cerr.SpendUSD, true, conversationID, chunk.Err
 			}
-			return sb.String(), costUSD, conversationID, chunk.Err
+			return sb.String(), chunk.CostUSD, chunk.Priced, conversationID, chunk.Err
 		}
 		if chunk.Text != "" {
 			sb.WriteString(chunk.Text)
 		}
 		if chunk.Done {
-			costUSD = chunk.CostUSD
-			conversationID = chunk.ConversationID
+			costUSD, priced, conversationID = chunk.CostUSD, chunk.Priced, chunk.ConversationID
 			break
 		}
 	}
 	for range ch {
 	}
-	return sb.String(), costUSD, conversationID, nil
+	return sb.String(), costUSD, priced, conversationID, nil
 }
