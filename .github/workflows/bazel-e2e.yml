@@ -1,8 +1,10 @@
 name: Bazel e2e
 
-# The one PR e2e check: targeted specs plus a rotating fifth of the suite, against the Bazel-built binary
-# (ci-cutover-plan.md, S8a/S9). Blocking unless the repo variable BAZEL_ADVISORY is 'true'. The full 5-shard
-# run is e2e-full.yml on push to main and nightly.yml, with its binary built the same way as below. It never writes the Bazel cache (tools/bzl/wfcachecheck
+# The PR e2e check: targeted specs plus a rotating fifth of the suite, split over up to 4 runners and joined by the
+# `e2e` job (ci-cutover-plan.md, S8a/S9). Blocking unless the repo variable BAZEL_ADVISORY is 'true'.
+# The server under test is the uninstrumented //:stapler-squad_plain, which builds much faster than the shipped
+# otelc-woven //:stapler-squad. PRs exercise the woven binary in bazel.yml's release-shaped smoke, and e2e-full.yml
+# (push to main, nightly.yml) runs the whole suite against it. It never writes the Bazel cache (tools/bzl/wfcachecheck
 # enforces that). Path-filtered: a docs-only PR gets no `e2e` status, so never make it a required check
 # (a required check that never reports blocks the PR). Action pins are SHAs.
 on:
@@ -63,6 +65,8 @@ jobs:
       specs: ${{ steps.plan.outputs.specs }}
       skip-baseline: ${{ steps.plan.outputs.skip-baseline }}
       keep: ${{ steps.plan.outputs.keep }}
+      shards: ${{ steps.plan.outputs.shards }}
+      mc1-themes: ${{ steps.plan.outputs.mc1-themes }}
       playwright-version: ${{ steps.pw.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,7 +87,7 @@ jobs:
           repository-cache: true
           cache-save: false  # restore only: this job never runs on main
 
-      # Reads the remote cache the `bazel` job writes on main, so the woven binary and web dist are fetched, not rebuilt.
+      # Reads the remote cache the `bazel` job writes on main, so the compiled packages and web dist are fetched, not rebuilt.
       - name: Start the remote cache proxy
         continue-on-error: true  # a failed cargo install leaves the build uncached, as before
         uses: ./.github/actions/bazel-cache-proxy/start
@@ -139,6 +143,12 @@ jobs:
             exit 0
           fi
 
+          # The contrast spec costs about 15 worker-minutes over six themes. A PR that touches no styling or notification code
+          # checks two; e2e-full.yml checks all six on main. An empty value (unknown change) means all six.
+          if [ -s "$tmp/changed.txt" ] && ! grep -qiE '\.css(\.ts)?$|theme|notification|toast|tray|xterm|terminalConfig|mc1|package\.json|bun\.lock' "$tmp/changed.txt"; then
+            export MC1_THEMES=light,dark  # read by the planner below
+            echo "mc1-themes=$MC1_THEMES" >> "$GITHUB_OUTPUT"
+          fi
           (cd tests/e2e && bun scripts/shard-assign.ts assign --raw --shard "$k" --total 5 < "$tmp/specs.txt") > "$tmp/rotation.txt"
           bun tests/e2e/scripts/plan-pr-e2e.ts --specs "$tmp/specs.txt" --selection "$tmp/selection.json" \
             --changed-file "$tmp/changed.txt" --rotation "$tmp/rotation.txt" > "$tmp/plan.json"
@@ -152,6 +162,13 @@ jobs:
             { echo "keep<<E2E_KEEP_EOF"
               sed -n 's#^tests/e2e/\(.*\.spec\.ts\)$#\1#p' "$tmp/changed.txt" | { grep -E '^[A-Za-z0-9._/-]+$' || true; }
               echo "E2E_KEEP_EOF"; } >> "$GITHUB_OUTPUT"
+          fi
+          # Fewer runners for a small selection (tools/ci/gatescope); a branch that predates it takes all four.
+          seconds=$(jq -r '.estimatedSeconds | ceil' "$tmp/plan.json")
+          if [ -f tools/ci/gatescope/main.go ]; then
+            GO111MODULE=off GOTOOLCHAIN=local go run tools/ci/gatescope/main.go shards -mode "$mode" -seconds "$seconds" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo 'shards=[1,2,3,4]' >> "$GITHUB_OUTPUT"
           fi
           echo "**e2e: mode $mode**, rotation fifth $k/5, $count specs, estimated $(jq .estimatedSeconds "$tmp/plan.json")s on 3 workers," \
             "$(jq .trimmed "$tmp/plan.json") rotation specs trimmed (Playwright $PLAYWRIGHT_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -185,13 +202,13 @@ jobs:
         run: |
           for i in 1 2; do
             bazel build --config=ci --stamp --workspace_status_command=tools/bzl/workspace_status.sh --lockfile_mode=error \
-              --remote_upload_local_results=false //:stapler-squad //server/web:dist_staged \
+              --remote_upload_local_results=false //:stapler-squad_plain //server/web:dist_staged \
               //tests/demo/seed //tests/e2e/seed-hidden //tests/e2e/sshd //tools/bzl/e2eguard && break
             [ "$i" = 1 ] || exit 1
             echo "retrying once"
           done
           mkdir -p out
-          cp -L bazel-bin/stapler-squad out/stapler-squad
+          cp -L bazel-bin/stapler-squad_plain_/stapler-squad_plain out/stapler-squad
           cp -L bazel-bin/tests/demo/seed/seed_/seed out/seed-demo
           cp -L bazel-bin/tests/e2e/seed-hidden/seed-hidden_/seed-hidden out/seed-hidden
           cp -L bazel-bin/tests/e2e/sshd/sshd_/sshd out/e2e-sshd
@@ -220,8 +237,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  e2e:
-    name: e2e
+  e2e-shard:
+    name: e2e shard ${{ matrix.shard }}
     needs: binary
     # Mode none (no change can affect e2e): the binary job built nothing and wrote the summary.
     if: needs.binary.outputs.mode != '' && needs.binary.outputs.mode != 'none'
@@ -230,6 +247,10 @@ jobs:
     # Blocking since S9. `gh variable set BAZEL_ADVISORY --body true` turns it back into an advisory job.
     continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.binary.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -297,12 +318,13 @@ jobs:
           E2E_SPEC_SELECTION: ${{ needs.binary.outputs.specs }}
           E2E_SKIP_BASELINE_FAIL: ${{ needs.binary.outputs.skip-baseline }}
           E2E_KEEP_SPECS: ${{ needs.binary.outputs.keep }}
+          MC1_THEMES: ${{ needs.binary.outputs.mc1-themes }}
         run: |
           # An empty selection would make run-ci-shard.sh run the full suite.
           [ -n "$E2E_SPEC_SELECTION" ] || { echo "::error::empty spec selection"; exit 1; }
           cd tests/e2e
           rc=0
-          timeout 40m bash scripts/run-ci-shard.sh 1 1 || rc=$?
+          timeout 40m bash scripts/run-ci-shard.sh ${{ matrix.shard }} ${{ strategy.job-total }} || rc=$?
           if [ "$rc" -eq 124 ]; then
             echo "::error::CI-BUDGET-EXCEEDED: e2e exceeded 40m"
             echo "CI-BUDGET-EXCEEDED: e2e exceeded 40m" >> "$GITHUB_STEP_SUMMARY"
@@ -322,9 +344,26 @@ jobs:
         timeout-minutes: 5
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-reports
+          name: e2e-reports-${{ matrix.shard }}
           path: |
             tests/e2e/blob-report
             tests/e2e/shard-report*.json
           if-no-files-found: warn
           retention-days: 7
+
+  # The one `e2e` status for the PR, whatever the shard count. Skipped only in mode none.
+  e2e:
+    name: e2e
+    needs: [binary, e2e-shard]
+    if: ${{ !cancelled() && needs.binary.outputs.mode != 'none' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
+    steps:
+      - name: All e2e shards passed
+        env:
+          BINARY: ${{ needs.binary.result }}
+          SHARDS: ${{ needs.e2e-shard.result }}
+        run: |
+          echo "binary: $BINARY, shards: $SHARDS"
+          [ "$BINARY" = success ] && [ "$SHARDS" = success ]

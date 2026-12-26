@@ -9,7 +9,7 @@ type ScrollForwardCapability struct {
 	// own transcript upward, in the order they must be written.
 	KeySequencesUp [][]byte
 	// VerifiedAgainstVersion records the CLI version the spike (Story 1.2.1)
-	// confirmed this strategy against.
+	// or a later live check last confirmed this strategy against.
 	VerifiedAgainstVersion string
 	// KnownFailureModes documents situations where forwarding is expected to
 	// silently do nothing or behave unexpectedly, for UX/support reference.

@@ -38,7 +38,10 @@ type sessionBackoff struct {
 // their Claude JSONL history files. It populates Instance.claudeSession.ConversationUUID
 // and Instance.HistoryFilePath when a conversation file is detected.
 //
-// Detection uses two complementary paths:
+// Claude Code's live-session record (see followLiveRecord) is authoritative and is
+// checked for every running session on every scan, linked or not. Remote sessions
+// write their records and transcripts on another host and are not linked. Without one,
+// detection uses two complementary paths:
 //   - Polling (every 5 s): scans all running sessions via proc_pidinfo open-files
 //   - fsnotify (fast path): watcher callback fires as soon as a new JSONL is created
 //
@@ -314,22 +317,75 @@ func (hl *HistoryLinker) scanAllOnce() {
 	copy(snapshot, hl.instances)
 	hl.mu.Unlock()
 
-	for _, inst := range snapshot {
-		hl.correlateSession(inst, true)
-	}
+	hl.correlateAll(snapshot, true)
 }
 
-// scanAllSessions is the polling-loop variant: skips already-linked sessions to
-// avoid unnecessary proc_pidinfo calls on every 5 s tick.
+// scanAllSessions is the polling-loop variant: apart from the live-record check,
+// it skips already-linked sessions to avoid proc_pidinfo calls on every 5 s tick.
 func (hl *HistoryLinker) scanAllSessions() {
 	hl.mu.RLock()
 	snapshot := make([]*instance.Instance, len(hl.instances))
 	copy(snapshot, hl.instances)
 	hl.mu.RUnlock()
 
-	for _, inst := range snapshot {
-		hl.correlateSession(inst, false)
+	hl.correlateAll(snapshot, false)
+}
+
+// correlateAll reads Claude's live records once and correlates each instance,
+// guessing from history files only for those no record speaks for.
+func (hl *HistoryLinker) correlateAll(instances []*instance.Instance, force bool) {
+	records := hl.detector.LiveSessions()
+	var unrecorded []*instance.Instance
+	// Every recorded link is committed before any guess, so a guess cannot take
+	// the conversation another session's process has just switched to.
+	for _, inst := range instances {
+		if hl.followLiveRecord(inst, records) {
+			hl.mu.Lock()
+			delete(hl.backoffs, inst.Title)
+			hl.mu.Unlock()
+			continue
+		}
+		unrecorded = append(unrecorded, inst)
 	}
+	for _, inst := range unrecorded {
+		hl.correlateSession(inst, force)
+	}
+}
+
+// followLiveRecord links inst to the conversation its running Claude process
+// reports, which follows /clear and /resume even in a shared directory. It
+// returns true when such a record exists, even if nothing could be linked yet
+// (a new conversation has no transcript until its first message), because a
+// path guess would then be wrong. Remote sessions never match; a backend without a
+// pane PID (tymux) matches by the session UUID in the process environment.
+func (hl *HistoryLinker) followLiveRecord(inst *instance.Instance, records []claudeproc.LiveSession) bool {
+	snap := inst.Snapshot()
+	if len(records) == 0 || snap.Status != domain.Active || snap.ArchivedAt != nil || inst.IsRemote() {
+		return false
+	}
+	var rec claudeproc.LiveSession
+	var ok bool
+	if pid, err := inst.Terminal().GetPanePID(); err == nil {
+		rec, ok = hl.detector.MatchPane(records, pid, inst.GetTmuxSessionName())
+	} else {
+		rec, ok = hl.detector.MatchSession(records, snap.UUID)
+	}
+	// Checked after the match because it reads config from disk. It stops another
+	// agent's nested `claude -p` from being taken for that session's conversation.
+	if !ok || (snap.Program != "" && !programkind.IsClaude(snap.Program)) {
+		return false
+	}
+	// Until the process is restarted, it still reports the conversation the user
+	// cleared, and may go on appending to it.
+	if cleared, at := inst.ClearedConversation(); rec.SessionID == cleared && rec.StartedAt <= at.UnixMilli() {
+		return true
+	}
+	info, found := hl.detector.Transcript(rec)
+	if !found {
+		return true
+	}
+	hl.commitLiveLink(inst, info, rec.StartedAt)
+	return true
 }
 
 // correlateSession detects a history file for inst and updates its fields if found.
@@ -342,6 +398,10 @@ func (hl *HistoryLinker) scanAllSessions() {
 // re-checked so that UUID changes from /clear are detected and stored promptly. This
 // ensures cold restores use the correct --resume UUID rather than a stale pre-/clear one.
 func (hl *HistoryLinker) correlateSession(inst *instance.Instance, force bool) {
+	// Local panes and history files say nothing about a process on another host.
+	if inst.IsRemote() {
+		return
+	}
 	alreadyLinked := inst.HasClaudeSession()
 
 	// In non-force polling mode, skip already-linked sessions for performance.
@@ -420,6 +480,19 @@ func (hl *HistoryLinker) detectLink(inst *instance.Instance, alreadyLinked bool)
 		}
 	}
 	return info, viaPath
+}
+
+// commitLiveLink is commitLink for a live record: the instance refuses a
+// conversation cleared since the caller looked.
+func (hl *HistoryLinker) commitLiveLink(inst *instance.Instance, info *claudeproc.HistoryFileInfo, startedAtMs int64) {
+	prevPath := inst.Snapshot().HistoryFilePath
+	hl.claimMu.Lock()
+	logLinkChange(inst, info, inst.HasClaudeSession())
+	inst.SetLiveHistoryInfo(info.ConversationUUID, info.HistoryFilePath, time.UnixMilli(startedAtMs))
+	hl.claimMu.Unlock()
+	if path := inst.Snapshot().HistoryFilePath; path != "" && path != prevPath {
+		hl.notifyFileCallbacks(path)
+	}
 }
 
 // commitLink publishes info to inst under claimMu and returns what was
@@ -529,6 +602,9 @@ func (hl *HistoryLinker) detectUnclaimedByPath(inst *instance.Instance, path str
 			claimed[uuid] = true
 		}
 	}
+	if cleared, _ := inst.ClearedConversation(); cleared != "" {
+		claimed[cleared] = true
+	}
 	unclaimed := candidates[:0]
 	for _, c := range candidates {
 		if claimed[c.ConversationUUID] {
@@ -539,13 +615,19 @@ func (hl *HistoryLinker) detectUnclaimedByPath(inst *instance.Instance, path str
 		unclaimed = append(unclaimed, c)
 	}
 
-	if neverLinked {
-		return claudeproc.PickAdoptable(unclaimed, path, inst.AdoptionFilter(shared)), nil
+	var picked *claudeproc.HistoryFileInfo
+	switch {
+	case neverLinked:
+		picked = claudeproc.PickAdoptable(unclaimed, path, inst.AdoptionFilter(shared))
+	case len(unclaimed) > 0:
+		picked = &unclaimed[0]
 	}
-	if len(unclaimed) == 0 {
+	// inst has no record of its own here, so a running conversation is someone else's.
+	// Refused after picking: dropping it earlier would turn an ambiguous choice into a guess.
+	if picked != nil && picked.ConversationUUID != inst.GetClaudeConversationUUID() && hl.detector.IsRunning(picked.ConversationUUID) {
 		return nil, nil //nolint:nilnil
 	}
-	return &unclaimed[0], nil
+	return picked, nil
 }
 
 // directorySharers reports whether another unarchived instance that may run Claude

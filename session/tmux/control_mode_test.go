@@ -164,7 +164,7 @@ func waitReaderDone(t *testing.T, readerDone <-chan struct{}) {
 // newStoppableControlModeTestSession is newControlModeOutputTestSession plus
 // the extra fake-process plumbing (mirroring control_mode_refcount_test.go's
 // newRefcountTestSession) needed so a real StopControlMode() call proceeds
-// past its "not running" nil-check and actually sets intentionalStop.
+// past its "not running" nil-check and actually closes doneCh.
 func newStoppableControlModeTestSession(t *testing.T) (*TmuxSession, io.WriteCloser, *exitRecorder) {
 	t.Helper()
 	sess, pw, rec := newControlModeOutputTestSession(t)
@@ -417,7 +417,7 @@ func assertLifecycleScenarios(t *testing.T) {
 }
 
 // TestReadControlModeOutput_LifecycleV2Enabled_EndsGenerationExactlyOnceAcrossThreeCallSites
-// is REQ-16: regardless of which of the 3 onExitOnce-guarded sites reaches it
+// is REQ-16: regardless of which of the 3 exitReported-guarded sites reaches it
 // first, session_lifecycle_ends_total{subsystem="tmux_control_mode"} must
 // increment by exactly 1 per generation -- never 0 (missed) or 2+ (double
 // counted, the Architecture Review Blocker this migration fixes).

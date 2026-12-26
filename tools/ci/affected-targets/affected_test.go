@@ -333,8 +333,8 @@ func TestGatesSkipOnlyForPreciseSelections(t *testing.T) {
 	if sess["guards"] != "true" || sess["mcp"] != "false" {
 		t.Fatalf("session change: %v", sess)
 	}
-	if sv := Gates(Select([]Change{{"server/services/x.go", Modified}}, rules, graph()), nil); sv["services"] == "" {
-		t.Fatalf("services gate missing: %v", sv)
+	if w := Gates(Result{Targets: []string{"//web-app:jest"}, Builds: []string{"//web-app:jest"}}, nil); w["jest"] != "true" || w["smoke"] != "false" {
+		t.Fatalf("jest only: %v", w)
 	}
 	if got := FormatGates(map[string]string{"b": "x", "a": "y"}); got != "a=y\nb=x\n" {
 		t.Fatalf("format: %q", got)
@@ -424,6 +424,7 @@ func TestCheckedInGlobalInputsVerdicts(t *testing.T) {
 		{"third_party/ghostty/ghostty_wasm.bzl", false},
 		{"session/BUILD.bazel", false},
 		{"web-app/BUILD.bazel", false},
+		{".golangci.yml", false}, // only golangci-lint (lint.yml) reads it
 	}
 	for _, c := range cases {
 		if got := isGlobal(r.Global, c.path); got != c.global {
@@ -482,5 +483,18 @@ func TestWorkflowOnlyChangeSelectsNothingForBazelJob(t *testing.T) {
 	}
 	if res = Select([]Change{{".github/workflows/bazel.yml", Modified}}, r, graph()); !reflect.DeepEqual(res.Targets, []string{"//..."}) {
 		t.Fatalf("the bazel job's own workflow must stay global: %v", res.Targets)
+	}
+}
+
+func TestWebEmbedRebuildDoesNotOpenServerGates(t *testing.T) {
+	t.Parallel()
+	res := Result{Targets: []string{"//server/web:web_test"}, Builds: []string{"//:stapler-squad", "//server/web:dist_staged", "//server/web:web", "//server/web:web_test"}}
+	g := Gates(res, []Change{{"web-app/src/app.tsx", Modified}})
+	if g["guards"] != "false" || g["mcp"] != "false" || g["smoke"] != "true" {
+		t.Fatalf("web embed rebuild: %v", g)
+	}
+	res.Builds = append(res.Builds, "//server:server")
+	if g := Gates(res, nil); g["guards"] != "true" {
+		t.Fatalf("a real server rebuild must still open guards: %v", g)
 	}
 }

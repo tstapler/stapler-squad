@@ -51,6 +51,8 @@ jest.mock("@/lib/contexts/SessionServiceContext", () => ({ useSessionServiceCont
 import { useReviewQueueContext } from "@/lib/contexts/ReviewQueueContext";
 import { useSessionServiceContext } from "@/lib/contexts/SessionServiceContext";
 import ReviewQueuePage from "../page";
+import { setSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
+import { useKeyboard } from "@/lib/hooks/useKeyboard";
 
 const session = (id: string) => ({ id, title: id, path: `/w/${id}`, workingDir: `/w/${id}`, branch: "main", program: "claude", tags: [] }) as unknown as Session;
 const item = (id: string, reason: AttentionReason) =>
@@ -296,5 +298,27 @@ describe("dense desktop master-detail (R1 V3)", () => {
     fireEvent.keyDown(view.getByRole("dialog"), { key: "Escape" });
     expect(mockBack.mock.calls.length + mockReplace.mock.calls.length).toBe(1);
     expect(view.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("legacy ? with single-character shortcuts setting", () => {
+  const pressHelp = () => {
+    const calls = (useKeyboard as jest.Mock).mock.calls;
+    act(() => calls[calls.length - 1][0]["?"]());
+  };
+
+  it("opens the help while on and not while off", () => {
+    mockDensity = "legacy";
+    const view = mount();
+    act(() => setSingleCharEnabled(false));
+    pressHelp();
+    expect(view.queryByText("Keyboard Shortcuts")).toBeNull();
+    act(() => setSingleCharEnabled(true));
+    pressHelp();
+    expect(view.queryByText("Keyboard Shortcuts")).not.toBeNull();
+    expect(view.queryByText("Next queue item")).not.toBeNull();
+    act(() => setSingleCharEnabled(false));
+    expect(view.queryByText("Next queue item")).toBeNull();
+    expect(view.queryByText("Close dialog or modal")).not.toBeNull();
   });
 });

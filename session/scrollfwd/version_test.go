@@ -92,6 +92,33 @@ func TestScrollForwardVersionMismatchCheck_should_LogNothing_When_InstalledVersi
 	}
 }
 
+func TestScrollForwardVersionMismatchCheck_should_LogWarnNotError_When_OnlyPatchDiffers(t *testing.T) {
+	h := fixturetest.InstallRecordingHandler(t)
+	runner := &fakeVersionCommandRunner{out: []byte("2.1.999 (Claude Code)\n")}
+	binaryPath := "/usr/local/bin/claude-patch-" + uniqueTestKey(t)
+
+	scrollForwardVersionMismatchCheck(context.Background(), binaryPath, "2.1.270", runner)
+
+	if errs := h.RecordsAtLevel(slog.LevelError); len(errs) != 0 {
+		t.Fatalf("got %d log.Error records, want 0 for a patch-only difference", len(errs))
+	}
+	if warns := h.RecordsAtLevel(slog.LevelWarn); len(warns) != 1 {
+		t.Fatalf("got %d log.Warn records, want exactly 1", len(warns))
+	}
+}
+
+func TestScrollForwardVersionMismatchCheck_should_LogError_When_OnlyMajorDiffers(t *testing.T) {
+	h := fixturetest.InstallRecordingHandler(t)
+	runner := &fakeVersionCommandRunner{out: []byte("3.1.270\n")}
+	binaryPath := "/usr/local/bin/claude-major-" + uniqueTestKey(t)
+
+	scrollForwardVersionMismatchCheck(context.Background(), binaryPath, "2.1.270", runner)
+
+	if errs := h.RecordsAtLevel(slog.LevelError); len(errs) != 1 {
+		t.Fatalf("got %d log.Error records, want exactly 1", len(errs))
+	}
+}
+
 // TestScrollForwardVersionMismatchCheck_should_LogWarnNotError_When_VersionLookupFails
 // is REQ-14b's lookup-failure case: a run error (binary not found, non-zero
 // exit) is a lower-severity condition than a confirmed mismatch, not the same

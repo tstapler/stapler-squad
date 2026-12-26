@@ -48,7 +48,7 @@ jest.mock('@connectrpc/connect', () => {
   return {
     createClient: () => ({ streamTerminal: mockStreamTerminal }),
     ConnectError,
-    Code: { Unauthenticated: 16, NotFound: 5, FailedPrecondition: 9 },
+    Code: { Unauthenticated: 16, NotFound: 5, FailedPrecondition: 9, Aborted: 10 },
   };
 });
 
@@ -709,6 +709,30 @@ describe('useTerminalStream — auto-reconnect', () => {
     // No reconnect attempt should follow — shouldReconnectRef was never
     // exhausted via backoff, it was set false immediately.
     expect(callCount).toBe(callCountSnapshot);
+  });
+
+  it('connect_should_notReconnect_When_theSessionIsPausedOrArchived', async () => {
+    const { ConnectError } = require('@connectrpc/connect');
+    let callCount = 0;
+    mockStreamTerminal.mockImplementation(() => {
+      callCount++;
+      return {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            const err = new ConnectError('session was paused or archived');
+            err.code = 10;
+            throw err;
+          },
+        }),
+      };
+    });
+
+    const { result } = renderHook(() => useTerminalStream(RECONNECT_OPTIONS));
+    await act(async () => { result.current.connect(); });
+    await waitFor(() => expect(result.current.isHardFailed).toBe(true));
+    await act(async () => { jest.advanceTimersByTime(35000); });
+
+    expect(callCount).toBe(1);
   });
 
   it('connect_should_notReconnect_When_wsClosesWithCode4001', async () => {

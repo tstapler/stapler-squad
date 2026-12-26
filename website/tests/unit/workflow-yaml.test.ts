@@ -1,6 +1,8 @@
 // Structural assertions on .github/workflows/deploy-website.yml and
 // website-ci.yml: the PR gate must run the same checks as the deploy, and the
 // deploy must record clips without committing anything. Parsed with js-yaml.
+// Assertions on any other workflow belong in tools/ci-gates/__tests__, which runs on every workflow change;
+// this file runs only when website-ci.yml's paths match.
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -58,6 +60,7 @@ type Job = {
 type Workflow = { on: Record<string, unknown>; jobs: Record<string, Job> };
 
 const loadDeploy = (): Workflow => yaml.load(readFileSync(DEPLOY_WEBSITE_WORKFLOW_PATH, UTF8)) as Workflow;
+const runOf = (step: Step): string => String((step as Step & { run?: string }).run ?? '');
 const needsOf = (job: Job): string[] => (Array.isArray(job.needs) ? job.needs : job.needs ? [job.needs] : []);
 const stepNamed = (job: Job, name: string): Step => {
   const step = job.steps.find((candidate) => candidate.name === name);
@@ -201,16 +204,6 @@ test('deployWorkflow_should_BoundJobRuntimes_When_YamlParsed', () => {
   }
 });
 
-// Legacy publishing is retired: no demo-publish workflow and no demo-gifs-latest release reference.
-test('workflows_should_NotReferenceRetiredDemoPublish_When_Scanned', () => {
-  const dir = path.join(repoRoot, '.github/workflows');
-  assert.ok(!existsSync(path.join(dir, 'demo-publish.yml')), 'demo-publish.yml must be deleted');
-  for (const file of readdirSync(dir)) {
-    const text = readFileSync(path.join(dir, file), UTF8);
-    assert.ok(!/(?<!website-)demo-gifs-latest/.test(text), `${file} references the retired demo-gifs-latest release`);
-  }
-});
-
 // Phase 6, Story 6.3.1: deploy-website.yml's build job must run its
 // blocking checks in the exact dependency order plan.md specifies --
 // sync-content verify (before anything reads the CuratedDocs it checks) ->
@@ -339,9 +332,20 @@ test('websiteCiWorkflow_should_RunTheSameChecksAsDeploy_When_YamlParsed', () => 
     .slice(0, publishAt)
     .filter((step) => !DEPLOY_ONLY.includes(step.name ?? ''));
   assert.ok(deployChecks.some((step) => step.name === 'Stop preview server'));
-  const ciChecks = ci.jobs.checks.steps.filter((step) => !step.name?.startsWith(CI_ONLY_PREFIX));
-  assert.deepEqual(ciChecks.map(withoutMediaMode), deployChecks);
-  assert.ok(ci.jobs.checks.steps.some((step) => step.name?.startsWith(CI_ONLY_PREFIX)), 'smoke steps exist');
+  // The CI jobs split the deploy's build job, so compare the set of checks, not one job's sequence.
+  const ciSteps = Object.values(ci.jobs).flatMap((job) => job.steps);
+  const key = (step: Step): string => {
+    const { if: _if, ...rest } = withoutMediaMode(step) as Step & { if?: string };
+    // `if` differs only by the matrix leg that runs a browser suite; "Stop preview server" keeps deploy's always().
+    return JSON.stringify(step.name === 'Stop preview server' ? withoutMediaMode(step) : rest);
+  };
+  const ciChecks = new Set(ciSteps.filter((step) => !step.name?.startsWith(CI_ONLY_PREFIX)).map(key));
+  assert.deepEqual([...ciChecks].sort(), [...new Set(deployChecks.map(key))].sort());
+  assert.ok(ciSteps.some((step) => step.name?.startsWith(CI_ONLY_PREFIX)), 'smoke steps exist');
+  for (const suite of (ci.jobs.browser as Job & { strategy: { matrix: { suite: string[] } } }).strategy.matrix.suite) {
+    assert.ok(ciSteps.some((step) => (step as Step & { if?: string }).if === `matrix.suite == '${suite}'`), `${suite} runs a step`);
+  }
+  assert.deepEqual([...(ci.jobs.checks as Job & { needs: string[] }).needs].sort(), Object.keys(ci.jobs).filter((id) => id !== 'checks').sort());
 });
 
 // Cross-cutting 6c: TOURS_MEDIA_MODE=smoke is set only by website-ci, on the site build and the e2e step that derives its expectations from it.
@@ -349,23 +353,25 @@ test('websiteCiWorkflow_should_SmokeRecordOneClipAgainstItsOwnBinary_When_YamlPa
   const ciText = readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8);
   const ci = yaml.load(ciText) as Workflow & { on: { pull_request: { paths: string[] } } };
 
-  const withMode = ci.jobs.checks.steps.filter((step) => step.env?.TOURS_MEDIA_MODE !== undefined);
+  const ciSteps = Object.values(ci.jobs).flatMap((job) => job.steps);
+  const withMode = ciSteps.filter((step) => step.env?.TOURS_MEDIA_MODE !== undefined);
   assert.deepEqual(withMode.map((step) => step.name), ['Build site', 'Check README links', 'E2E UX acceptance tests']);
   assert.ok(withMode.every((step) => step.env?.TOURS_MEDIA_MODE === 'smoke'));
   assert.ok(!/TOURS_MEDIA_MODE/.test(readFileSync(DEPLOY_WEBSITE_WORKFLOW_PATH, UTF8)), 'deploy builds in the default deploy mode');
 
-  const record = ci.jobs.checks.steps.find((step) => step.name === 'Smoke: record the dashboard-lifecycle clip');
+  const record = ciSteps.find((step) => step.name === 'Smoke: record the dashboard-lifecycle clip');
   assert.ok(record, 'smoke record step exists');
   assert.match(record.run ?? '', /--only dashboard-lifecycle --smoke/);
   assert.match(record.run ?? '', /--scenario all/, 'smoke runs the same seeder scenarios as deploy');
-  assert.ok(ci.jobs.checks.steps.some((step) => step.run?.includes('go build -o stapler-squad')), 'binary is built from the PR');
-  assert.ok(!ci.jobs.checks.steps.some((step) => step.uses?.includes('download-artifact')), 'no 1-day-retention binary download');
+  assert.ok(ciSteps.some((step) => step.run?.includes('go build -o stapler-squad')), 'binary is built from the PR');
+  const downloads = ciSteps.filter((step) => step.uses?.includes('download-artifact')).map((step) => step.with?.name);
+  assert.deepEqual(downloads, ['website-smoke-site'], 'only this run\'s own site: no 1-day-retention binary download');
 
   for (const trigger of ['website/**', 'tests/e2e/website-demos/**', 'tests/demo/**']) {
     assert.ok(ci.on.pull_request.paths.includes(trigger), `smoke trigger path ${trigger}`);
   }
-  assert.equal(Object.keys(ci.jobs).length, 1, 'website-ci stays one job (check budget)');
-  assert.ok((ci.jobs.checks['timeout-minutes'] ?? 0) <= 30);
+  assert.deepEqual(Object.keys(ci.jobs), ['unit', 'site', 'browser', 'checks'], 'website-ci check budget: six checks');
+  for (const job of Object.values(ci.jobs)) assert.ok((job['timeout-minutes'] ?? 0) <= 30);
 });
 
 // Story 1.1.2: the deploy job needs id-token: write to mint the OIDC token
@@ -400,116 +406,6 @@ test('deployWorkflow_should_PlanEveryRecordableId_When_ShardPlanRuns', () => {
   assert.deepEqual(extras, legacy, 'legacy clips in clips.ts must be passed to shard-plan with -extra');
   assert.ok(!/-shotlists-dir/.test(run), 'shotlists/ is planned from its default directory');
   assert.ok(readdirSync(path.join(repoRoot, 'tests/e2e/website-demos/shotlists')).length > 0);
-});
-
-// docscoverage must never fall back to its merge-base default in CI: each event names its base
-// (Task 4.1.4a). github.event.before is the push base here; pull requests run it in the always-run
-// pr-guards job with HEAD^1 (see the guard-workflow tests below).
-test('lintWorkflow_should_PassExplicitBasePerEvent_When_DocsCoverageStepParsed', () => {
-  const build = yaml.load(readFileSync(path.join(repoRoot, '.github/workflows/lint.yml'), UTF8)) as Workflow;
-  const steps = Object.values(build.jobs).flatMap((job) => job.steps ?? []);
-  const step = steps.find((candidate) => candidate.name?.startsWith('Docs coverage'));
-  assert.ok(step, 'lint.yml has a Docs coverage step');
-  const run = String((step as Step & { run?: string }).run);
-
-  assert.equal(step.if, "${{ github.event_name != 'pull_request' }}", 'PRs run docs coverage in pr-guards, not lint.yml');
-  assert.ok(!/pull_request\)/.test(run), 'no pull_request arm: that case lives in pr-guards');
-  assert.match(run, /push\)\s*BASE="\$EVENT_BEFORE"/);
-  assert.match(run, /\*\)\s*BASE=none/);
-  assert.match(run, /docscoverage -base "\$BASE"/);
-  assert.match(run, /docscoverage enforce -base "\$BASE"/, 'the enforce flag is read from the base blob, not the PR tree');
-  assert.ok(!/promo-flags\.json/.test(run), 'the step does not read the flags file from the working tree');
-  assert.equal(step.env?.EVENT_BEFORE, '${{ github.event.before }}');
-});
-
-// Task 4.1.4b: lint.yml uploads the trend artifact on push; the weekly notify run reads it.
-test('workflows_should_ProduceAndConsumeDocsCoverageTrend_When_YamlParsed', () => {
-  const build = yaml.load(readFileSync(path.join(repoRoot, '.github/workflows/lint.yml'), UTF8)) as Workflow;
-  const upload = Object.values(build.jobs)
-    .flatMap((job) => job.steps ?? [])
-    .find((step) => step.name === 'Upload docs-coverage trend');
-  assert.ok(upload, 'lint.yml uploads the trend artifact');
-  assert.equal(upload.with?.name, 'docs-coverage-trend');
-
-  const trend = loadDeploy().jobs.notify.steps.find((step) => step.name === 'Docs coverage trend check');
-  assert.ok(trend, 'notify has a trend step');
-  assert.match(String(trend.if), /schedule/);
-  assert.match(String((trend as Step & { run?: string }).run), /docscoverage trend/);
-});
-
-// ---------------------------------------------------------------------------------------------
-// backlog-scaffolding-guard.yml: the always-run PR guard workflow (Tasks 1.1.4b0, 1.1.4b, 2.1.1b, 2.1.1c).
-
-const GUARD_WORKFLOW_PATH = path.join(repoRoot, '.github/workflows/backlog-scaffolding-guard.yml');
-// One job holds the diff guards, the promo guards and the Bazel guards (ci-cutover-plan.md S5).
-const PROMO_GUARD_JOB_ID = 'pr-guards';
-const loadGuard = (): Workflow => yaml.load(readFileSync(GUARD_WORKFLOW_PATH, UTF8)) as Workflow;
-const runOf = (step: Step): string => String((step as Step & { run?: string }).run ?? '');
-
-test('guardWorkflow_should_HaveNoPathFilterAndNeverUsePullRequestTarget_When_Parsed', () => {
-  const text = readFileSync(GUARD_WORKFLOW_PATH, UTF8);
-  const pr = loadGuard().on.pull_request as Record<string, unknown>;
-  assert.ok(pr, 'runs on pull_request');
-  assert.ok(!('paths' in pr) && !('paths-ignore' in pr), 'a path filter would leave a docs-only PR with no result');
-  assert.ok(!/^[^#\n]*pull_request_target/m.test(text), 'pull_request_target would run PR code with write-scoped secrets');
-  assert.deepEqual(pr.types, ['opened', 'synchronize', 'reopened', 'edited', 'labeled', 'unlabeled']);
-  assert.equal(loadGuard().on.pull_request_target, undefined);
-});
-
-test('guardWorkflow_should_GiveTheJobReadOnlyPermissionsAndNoOtherJobs_When_Parsed', () => {
-  const doc = loadGuard();
-  assert.deepEqual(Object.keys(doc.jobs), [PROMO_GUARD_JOB_ID], 'pr-guards is the only job');
-  assert.deepEqual(doc.jobs[PROMO_GUARD_JOB_ID]?.permissions, { contents: 'read', 'pull-requests': 'read', issues: 'read' });
-});
-
-test('guardWorkflow_should_NotRerunScaffoldingChecksOnUnrelatedLabelEvents_When_Parsed', () => {
-  const job = loadGuard().jobs[PROMO_GUARD_JOB_ID];
-  assert.match(String(job.if), /github\.event\.label\.name == 'allow-media'/);
-  for (const name of ['Check PR diff for backlog scaffolding files', 'Check PR diff for committed generated protobuf files', 'PR title is a Conventional Commit']) {
-    const step = job.steps.find((candidate) => candidate.name === name);
-    assert.ok(step, `${name} exists`);
-    assert.match(String(step.if), /^\$\{\{ !cancelled\(\) && github\.event\.action != 'labeled' && github\.event\.action != 'unlabeled' \}\}$/, name);
-  }
-});
-
-test('guardWorkflow_should_RunEveryStepAfterAnEarlierFailure_When_Parsed', () => {
-  const job = loadGuard().jobs[PROMO_GUARD_JOB_ID];
-  for (const step of job.steps.slice(1)) {
-    if (step.uses || /^(Fetch base and head)/.test(step.name ?? '')) continue; // setup steps: a failure there fails the job anyway
-    assert.match(String(step.if), /!cancelled\(\)/, `${step.name} must not skip after an earlier failure`);
-  }
-});
-
-test('guardWorkflow_should_BuildAPrebuiltBinaryOnADepthTwoCheckout_When_PromoGuardsParsed', () => {
-  const job = loadGuard().jobs[PROMO_GUARD_JOB_ID];
-  assert.ok(job, `job ${PROMO_GUARD_JOB_ID} exists`);
-  assert.ok(job['timeout-minutes'] && job['timeout-minutes'] >= 20, 'timeout covers the Bazel analysis step');
-  const checkout = job.steps.find((step) => step.uses?.includes('actions/checkout'));
-  assert.equal(checkout?.with?.['fetch-depth'], 2, 'depth 2 from the start: merge commit plus its base parent');
-  assert.equal(checkout?.if, undefined, 'unconditional: the Bazel guards need the tree on every PR');
-  assert.ok(job.steps.some((step) => step.uses?.includes('setup-go-cached')), 'Go module and build cache restore');
-  const build = job.steps.find((step) => runOf(step).includes('go build -o'));
-  assert.match(runOf(build as Step), /promoguard/);
-  assert.equal(job.steps[0].id, 'scope', 'first step decides relevance so the check always reports');
-});
-
-test('guardWorkflow_should_ReadEveryGateInputFromTheBaseBlob_When_PromoGuardsParsed', () => {
-  const job = loadGuard().jobs[PROMO_GUARD_JOB_ID];
-  const term = job.steps.find((step) => step.name?.startsWith('Banned-term scan'));
-  const media = job.steps.find((step) => step.name?.startsWith('Binary media guard'));
-  const flagsStep = job.steps.find((step) => step.id === 'flags');
-  assert.match(runOf(term as Step), /termcheck -mode=source -base HEAD\^1/);
-  assert.match(runOf(media as Step), /mediaguard -base HEAD\^1/);
-  assert.match(runOf(media as Step), /-events-json/, 'override authority is judged from the issue events');
-  assert.match(runOf(flagsStep as Step), /promoguard" flags -base HEAD\^1/, 'kill switch from the base blob');
-  for (const step of [term, media]) {
-    assert.match(String(step?.['continue-on-error']), /steps\.flags\.outputs\.enforce != 'true'/, 'guardsEnforce kill switch');
-  }
-  const docs = job.steps.find((step) => step.name?.startsWith('Docs coverage'));
-  assert.match(runOf(docs as Step), /docscoverage" -base HEAD\^1/);
-  for (const step of job.steps) {
-    assert.ok(!/promo-flags\.json|CODEOWNERS|allowlist\.txt/.test(runOf(step)), 'no step reads a gate input from the PR tree');
-  }
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -755,7 +651,7 @@ test('buildJob_should_OcrEveryCommittedMediaFileUnderWebsitePublic', () => {
   const step = stepNamed(loadDeploy().jobs.build, 'OCR the committed website media');
   const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
   const scanned = (run: string) => run.match(/ocr-scan-media\.sh .*? 50 (.+)$/m)?.[1].split(/\s+/) ?? [];
-  const ciStep = stepNamed(ci.jobs.checks, 'Smoke: OCR the committed website media');
+  const ciStep = stepNamed(ci.jobs.unit, 'Smoke: OCR the committed website media');
   assert.deepEqual(scanned(runOf(ciStep)), scanned(runOf(step)), 'the PR gate scans what deploy scans');
 
   const media = /\.(png|webp|jpe?g|gif|webm|mp4)$/i;
@@ -840,7 +736,7 @@ test('ocrScans_should_RequireAtLeastFiftyRecognisedWords_Everywhere', () => {
   const runs = [
     runOf(stepNamed(doc.jobs.record, 'OCR the shots and scan for banned terms')),
     runOf(stepNamed(doc.jobs.build, 'OCR the committed website media')),
-    runOf(stepNamed(ci.jobs.checks, 'Smoke: OCR the committed website media')),
+    runOf(stepNamed(ci.jobs.unit, 'Smoke: OCR the committed website media')),
   ];
   for (const run of runs) {
     const minWords = Number(run.replace(/\\\n/g, ' ').match(/ocr-scan-media\.sh\s+\S+\s+\S+\s+(\d+)\s/)?.[1]);
@@ -853,11 +749,11 @@ test('mediaWorkflows_should_ShareOneToolboxPin_And_NotAptInstallItsTools_When_Ya
   const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
   const toolbox = (steps: Step[]) => steps.filter((step) => step.uses?.startsWith('tstapler/bazel-toolbox/setup-tools@'));
   const record = toolbox(deploy.jobs.record.steps);
-  const smoke = toolbox(ci.jobs.checks.steps);
+  const smoke = toolbox(Object.values(ci.jobs).flatMap((job) => job.steps));
   assert.equal(record.length, 1);
-  assert.equal(smoke.length, 1);
+  assert.equal(smoke.length, 2, 'the unit job (media script tests, OCR) and the site job (recording)');
   // A PR smoke run must record with the same tools as the deploy.
-  assert.deepEqual(smoke[0].with, record[0].with);
+  for (const step of smoke) assert.deepEqual(step.with, record[0].with);
   const build = toolbox(deploy.jobs.build.steps);
   const video = yaml.load(readFileSync(path.join(path.dirname(WEBSITE_CI_WORKFLOW_PATH), 'e2e-video.yml'), UTF8)) as Workflow;
   const gifs = toolbox(Object.values(video.jobs).flatMap((job) => job.steps ?? []));

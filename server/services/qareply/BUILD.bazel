@@ -105,3 +105,9 @@ filegroup(
     srcs = glob(["*.go"]),
     visibility = ["//tools/bzl/scandata:__pkg__"],
 )
+
+# Read by the sinkguard test TestUiExceptionEntryPoints in services_test.
+exports_files(
+    ["pane_reply_core.go"],
+    visibility = ["//server/services:__pkg__"],
+)

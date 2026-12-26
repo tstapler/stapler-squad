@@ -112,6 +112,7 @@ go_library(
         "//server/services/federation",
         "//server/services/webhooks",
         "//server/tlscert",
+        "//server/web",
         "//session",
         "//session/deeplink",
         "//session/detection",

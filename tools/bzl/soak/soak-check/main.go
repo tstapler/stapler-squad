@@ -1,4 +1,6 @@
 // Command soak-check validates soak-ledger.yaml and prints the Story 7.6 soak verdict.
+// The ledger is on the branch ci-soak-ledger: `git show origin/ci-soak-ledger:soak-ledger.yaml > /tmp/l.yaml`, then
+// `soak-check -file /tmp/l.yaml`.
 // Exit 0 soak met, 1 not met, 2 ledger invalid or unreadable.
 package main
 
@@ -11,7 +13,7 @@ import (
 )
 
 func main() {
-	file := flag.String("file", "project_plans/bazel-conversion/implementation/soak-ledger.yaml", "ledger file")
+	file := flag.String("file", "soak-ledger.yaml", "ledger file")
 	parity := flag.Bool("parity-pass", false, "the parity gate currently prints PARITY: PASS")
 	validateOnly := flag.Bool("validate", false, "only validate the schema")
 	flag.Parse()

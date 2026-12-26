@@ -23,7 +23,11 @@ func (i *Instance) detectAdoptableByPath(detector *claudeproc.HistoryFileDetecto
 
 	filter := i.AdoptionFilter(false)
 	filter.OwnedByOther = i.conversationOwnershipGuard
-	return claudeproc.PickAdoptable(candidates, path, filter), nil
+	picked := claudeproc.PickAdoptable(candidates, path, filter)
+	if picked != nil && detector.IsRunning(picked.ConversationUUID) {
+		return nil, nil //nolint:nilnil // another live process is writing it
+	}
+	return picked, nil
 }
 
 // resumedTranscriptMissing reports that the recorded history file no longer exists,
@@ -34,6 +38,11 @@ func resumedTranscriptMissing(historyFile string) bool {
 	}
 	_, err := os.Stat(historyFile)
 	return errors.Is(err, fs.ErrNotExist)
+}
+
+// ClearedConversation returns the conversation the user last cleared, and when.
+func (i *Instance) ClearedConversation() (uuid string, at time.Time) {
+	return record.ClearedConversation(&i.rec)
 }
 
 // AdoptionFilter returns the rules for adopting a path-detected conversation,
@@ -47,9 +56,11 @@ func (i *Instance) AdoptionFilter(sharedDir bool) claudeproc.AdoptionFilter {
 
 	// A worktree is this session's own directory, so its newest conversation is its own.
 	// Any other directory can hold several sessions' conversations: never guess there.
+	clearedUUID, clearedAt := record.ClearedConversation(&i.rec)
 	return claudeproc.AdoptionFilter{
 		SessionTitle: i.Title,
-		ClearedAt:    record.ConversationClearedAt(&i.rec),
+		ClearedAt:    clearedAt,
+		ClearedUUID:  clearedUUID,
 		NotBefore:    notBefore,
 		ExclusiveDir: !sharedDir && i.gitManager.HasWorktree(),
 	}

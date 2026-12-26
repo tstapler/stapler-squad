@@ -207,6 +207,9 @@ func setSessionCreateGitHubFields(sessionCreate *ent.SessionCreate, data domain.
 	if data.ClonedRepoPath != "" {
 		sessionCreate.SetClonedRepoPath(data.ClonedRepoPath)
 	}
+	if !data.ConversationClearedAt.IsZero() {
+		sessionCreate.SetConversationClearedUUID(data.ConversationClearedUUID).SetConversationClearedAt(data.ConversationClearedAt)
+	}
 	if data.ArchivedAt != nil {
 		sessionCreate.SetArchivedAt(*data.ArchivedAt)
 	}

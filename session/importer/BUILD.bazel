@@ -58,6 +58,8 @@ go_test(
         "history_linker_concurrency_test.go",
         "history_linker_event_owner_test.go",
         "history_linker_event_test.go",
+        "history_linker_live_test.go",
+        "history_linker_running_test.go",
         "history_linker_test.go",
         "history_watcher_fds_unix_test.go",
         "history_watcher_fsevents_darwin_test.go",
@@ -149,7 +151,7 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//server/services:__pkg__",
-        "//session:__pkg__",
+        "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )

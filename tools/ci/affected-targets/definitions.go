@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -72,7 +73,7 @@ func ruleDigests(out string) (map[string]string, map[string]string) {
 
 // changedRules returns the head rules that are new or differ from base, and an error when one of them is a
 // build-configuring kind that rdeps cannot see. A rule removed at head selects nothing itself: whoever depended
-// on it must have been edited too, and the graph-wide analysis in pr-guards catches a dangling label.
+// on it must have been edited too, and the bazel job's graph-wide analysis catches a dangling label.
 func changedRules(base, head string) ([]string, error) {
 	bd, bk := ruleDigests(base)
 	hd, hk := ruleDigests(head)
@@ -283,16 +284,16 @@ func (g *bazelGraph) checkLoadClosure(reverse, forward []string, moduleText stri
 // compareDefinitions digests the packages at HEAD and at the merge base (detached worktree) and returns the
 // seeds that differ.
 func (g *bazelGraph) compareDefinitions(mergeBase string, pkgs []string) ([]string, error) {
-	head, err := g.buildText(g.root, pkgs)
+	head, err := g.buildText(func(args ...string) ([]byte, error) { return g.runIn(g.root, g.bazel, args...) }, pkgs)
 	if err != nil {
 		return nil, err
 	}
-	dir, cleanup, err := g.baseWorktree(mergeBase)
+	inBase, cleanup, err := g.baseWorktree(mergeBase)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
-	base, err := g.buildText(dir, pkgs)
+	base, err := g.buildText(inBase, pkgs)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +327,7 @@ func (g *bazelGraph) baseFile(mergeBase, f string) (string, bool, error) {
 	return text, true, nil
 }
 
-// reapStale removes registered worktrees and leftover directories from killed earlier runs.
+// reapStale removes worktrees, Bazel servers and output bases left by killed earlier runs.
 func (g *bazelGraph) reapStale() {
 	_, _ = g.git("worktree", "prune")
 	parent := g.scratchDir()
@@ -336,15 +337,50 @@ func (g *bazelGraph) reapStale() {
 			continue
 		}
 		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
-			dir := filepath.Join(parent, e.Name())
-			_, _ = g.git("worktree", "remove", "--force", dir)
-			_ = os.RemoveAll(dir)
+			g.removeBase(filepath.Join(parent, e.Name()))
 		}
 	}
 	_, _ = g.git("worktree", "prune")
 }
 
 const baseDirPrefix = "affected-base-"
+
+// A base scratch directory holds the worktree and its own Bazel output base, so removing the directory cannot
+// leave an output base behind. The disk and repository caches live elsewhere and survive.
+const (
+	baseWorktreeName   = "worktree"
+	baseOutputBaseName = "output-base"
+)
+
+func outputBaseFlag(scratch string) string {
+	return "--output_base=" + filepath.Join(scratch, baseOutputBaseName)
+}
+
+// removeBase stops the scratch directory's Bazel server and deletes it. It also handles the older layout, where
+// the scratch directory was itself the worktree.
+func (g *bazelGraph) removeBase(scratch string) {
+	wt := filepath.Join(scratch, baseWorktreeName)
+	if _, err := os.Stat(filepath.Join(scratch, baseOutputBaseName)); err == nil {
+		_, _ = g.runIn(wt, g.bazel, outputBaseFlag(scratch), "shutdown")
+	}
+	_, _ = g.git("worktree", "remove", "--force", wt)
+	_, _ = g.git("worktree", "remove", "--force", scratch)
+	if err := removeTree(scratch); err != nil {
+		fmt.Fprintf(os.Stderr, "affected-targets: could not remove %s: %v\n", scratch, err)
+	}
+}
+
+// removeTree is os.RemoveAll for trees with read-only directories, which Bazel leaves in an output base. WalkDir
+// does not follow symlinks, so nothing outside the tree is changed.
+func removeTree(dir string) error {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
+}
 
 func (g *bazelGraph) scratchDir() string {
 	if g.scratch != "" {
@@ -356,48 +392,74 @@ func (g *bazelGraph) scratchDir() string {
 	return os.TempDir()
 }
 
-// baseWorktree checks the merge base out into a throwaway detached worktree outside the repository. A killed
-// run leaves only a worktree that `git worktree prune` removes; the working tree is never touched.
-func (g *bazelGraph) baseWorktree(mergeBase string) (string, func(), error) {
+// bazelRun runs a Bazel command in one of the two compared workspaces.
+type bazelRun func(args ...string) ([]byte, error)
+
+// baseWorktree checks the merge base out into a throwaway detached worktree outside the repository and returns
+// a runner for Bazel commands there; cleanup removes the worktree and its output base. An interrupt cleans up
+// too, after the command in flight ends. A killed run's directory waits for reapStale in a later DefinitionSeeds. The working tree is never touched.
+func (g *bazelGraph) baseWorktree(mergeBase string) (bazelRun, func(), error) {
 	parent := g.scratchDir()
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return "", nil, err
-	}
-	dir, err := os.MkdirTemp(parent, baseDirPrefix)
-	if err != nil {
-		return "", nil, err
-	}
-	var once sync.Once
-	cleanup := func() {
-		once.Do(func() {
-			_, _ = g.runIn(dir, g.bazel, "shutdown")
-			_, _ = g.git("worktree", "remove", "--force", dir)
-			_ = os.RemoveAll(dir)
-		})
-	}
-	if _, err := g.git("worktree", "add", "--detach", "--force", dir, mergeBase); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", nil, err
+		return nil, nil, err
 	}
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	watched := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // Notify would undo nohup
+		watched = append(watched, syscall.SIGHUP)
+	}
+	signal.Notify(sigs, watched...)
+	scratch, err := os.MkdirTemp(parent, baseDirPrefix)
+	if err != nil {
+		signal.Stop(sigs)
+		return nil, nil, err
+	}
+	dir := filepath.Join(scratch, baseWorktreeName)
+	// mu makes removal wait for the command in flight and refuses later ones, which would recreate the output base.
+	var mu sync.Mutex
+	var once sync.Once
+	removed := false
+	remove := func() {
+		once.Do(func() {
+			mu.Lock()
+			defer mu.Unlock()
+			removed = true
+			g.removeBase(scratch)
+		})
+	}
+	run := func(args ...string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if removed {
+			return nil, fmt.Errorf("base worktree already removed")
+		}
+		return g.runIn(dir, g.bazel, append([]string{outputBaseFlag(scratch)}, args...)...)
+	}
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-sigs:
-			cleanup()
+			remove()
 			os.Exit(1)
 		case <-done:
 		}
 	}()
 	var stop sync.Once
-	return dir, func() { stop.Do(func() { signal.Stop(sigs); close(done) }); cleanup() }, nil
+	cleanup := func() {
+		remove()
+		stop.Do(func() { signal.Stop(sigs); close(done) })
+	}
+	if _, err := g.git("worktree", "add", "--detach", "--force", dir, mergeBase); err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return run, cleanup, nil
 }
 
-func (g *bazelGraph) buildText(dir string, pkgs []string) (map[string]string, error) {
+func (g *bazelGraph) buildText(run bazelRun, pkgs []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, p := range pkgs {
-		b, err := g.runIn(dir, g.bazel, g.queryArgs("--output=build", p+":all")...)
+		b, err := run(g.queryArgs("--output=build", p+":all")...)
 		if err != nil {
 			return nil, fmt.Errorf("query %s:all: %w", p, err)
 		}

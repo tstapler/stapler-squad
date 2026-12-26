@@ -17,7 +17,7 @@ import (
 )
 
 func main() {
-	file := flag.String("file", "project_plans/bazel-conversion/implementation/soak-ledger.yaml", "ledger file")
+	file := flag.String("file", "soak-ledger.yaml", "ledger file")
 	runID := flag.String("run-id", "", "run_id of the new row")
 	exit := flag.Int("exit-code", -1, "exit code of `bazel test`")
 	flag.Parse()

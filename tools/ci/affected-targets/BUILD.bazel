@@ -8,6 +8,7 @@ go_library(
         "definitions.go",
         "loadgraph.go",
         "main.go",
+        "rulegraph.go",
         "starlarkscan.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/tools/ci/affected-targets",
@@ -26,6 +27,7 @@ go_test(
         "affected_test.go",
         "definitions_integration_test.go",
         "definitions_test.go",
+        "rulegraph_test.go",
     ],
     data = [
         "//tools/bzl:global-inputs.txt",

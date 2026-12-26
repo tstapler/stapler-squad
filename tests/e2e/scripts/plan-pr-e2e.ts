@@ -6,7 +6,7 @@
 //       selection.json is select-specs.ts's output; JSON on stdout. Exits non-zero if no spec is selected.
 import * as fs from "fs";
 import { SAFETY_NET_SPECS, expandGlobs, select, type Selection } from "./select-specs";
-import type { Timings } from "./shard-assign";
+import { forThemeSubset, type Timings } from "./shard-assign";
 
 export const AXE_SPEC = "accessibility.spec.ts";
 /** Every path ux-analysis.yml triggers on (its push paths), since Axe now runs only here on PRs. */
@@ -59,7 +59,7 @@ function main(argv: string[]): number {
   };
   const lines = (f: string) => fs.readFileSync(f, "utf8").split("\n").map((s) => s.trim()).filter(Boolean);
   const selection = JSON.parse(fs.readFileSync(arg("--selection"), "utf8")) as Selection;
-  const timings = JSON.parse(fs.readFileSync(`${__dirname}/../shard-timings.json`, "utf8")) as Timings;
+  const timings = forThemeSubset(JSON.parse(fs.readFileSync(`${__dirname}/../shard-timings.json`, "utf8")) as Timings, process.env.MC1_THEMES);
   const rotation = lines(arg("--rotation"));
   if (selection.mode !== "none" && rotation.length === 0) {
     console.error("::error::plan-pr-e2e: the rotation fifth is empty");

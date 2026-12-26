@@ -11,7 +11,8 @@
 # Raw test failures stay report-only; the caller still checks for blob reports and runs
 # assert-e2e-report.mjs on both JSON reports.
 # PR runs may set E2E_SPEC_SELECTION (newline-separated spec paths from scripts/select-specs.ts): only those files are
-# planned across the shards, and the stress pass runs only the selected terminal-stress specs, on shard 1. Unset = full suite.
+# planned across the shards, and so are the selected terminal-stress specs (each shard is its own runner, so they stay
+# one-at-a-time and no shard carries all of them). Unset = full suite.
 # PR runs set E2E_SKIP_BASELINE_FAIL=1: tests the baseline records as class "fail" are excluded via --grep-invert
 # (scripts/baseline-skip.ts) from the plan and both passes; the skipped set is printed and appended to the step summary.
 # Spec files in E2E_KEEP_SPECS (the PR's own changed specs) are never skipped.
@@ -54,7 +55,11 @@ if [ "${E2E_SKIP_BASELINE_FAIL:-}" = 1 ]; then
   printf '%s\n' "$skip_summary"
   [ -n "${GITHUB_STEP_SUMMARY:-}" ] && printf '%s\n' "$skip_summary" >> "$GITHUB_STEP_SUMMARY"
 fi
-files=$(printf '%s' "$list_json" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const r=JSON.parse(d);const s=new Set();const w=x=>{(x.specs||[]).forEach(p=>s.add(p.file));(x.suites||[]).forEach(w)};(r.suites||[]).forEach(w);console.log([...s].join("\n"))})') \
+# Spec files named by a `playwright test --list --reporter=json` report on stdin.
+spec_files() {
+  node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const r=JSON.parse(d);const s=new Set();const w=x=>{(x.specs||[]).forEach(p=>s.add(p.file));(x.suites||[]).forEach(w)};(r.suites||[]).forEach(w);console.log([...s].join("\n"))})'
+}
+files=$(printf '%s' "$list_json" | spec_files) \
   || fail_plan "could not read the spec list from playwright --list"
 [ -n "$files" ] || fail_plan "playwright --list returned no spec files"
 selection_mode=0
@@ -64,7 +69,16 @@ if [ -n "${E2E_SPEC_SELECTION:-}" ]; then
   [ -n "$files" ] || fail_plan "E2E_SPEC_SELECTION matched none of the specs Playwright lists"
   echo "run-ci-shard: selection mode, $(printf '%s\n' "$files" | wc -l | tr -d ' ') spec files in play"
 fi
-assigned=$(printf '%s\n' "$files" | bun scripts/shard-assign.ts assign --shard "$shard" --total "$total") \
+# Listed before the parallel plan, which gives the shards that carry a stress spec less parallel work.
+# Listed, so a spec whose every test is baseline-skipped is not handed to a shard as its only file.
+stress_files_list=$(mktemp)
+if [ "$selection_mode" = 1 ] && printf '%s\n' "$E2E_SPEC_SELECTION" | grep -q '^terminal-stress/'; then
+  stress_json=$(E2E_STRESS_ONLY=1 npx playwright test --list --reporter=json --project=chromium --project=chromium-dom ${skip_args[@]+"${skip_args[@]}"} 2>"$list_err") \
+    || { cat "$list_err" >&2; fail_plan "playwright --list (stress) failed"; }
+  stress_listed=$(printf '%s' "$stress_json" | spec_files) || fail_plan "could not read the stress spec list"
+  printf '%s\n' "$stress_listed" | grep -Fxf <(printf '%s\n' "$E2E_SPEC_SELECTION") > "$stress_files_list" || true
+fi
+assigned=$(printf '%s\n' "$files" | bun scripts/shard-assign.ts assign --shard "$shard" --total "$total" --stress-files "$stress_files_list") \
   || fail_plan "shard-assign failed"
 if [ -z "$assigned" ] && [ "$selection_mode" != 1 ]; then
   fail_plan "shard $shard/$total got no spec files"
@@ -90,8 +104,10 @@ remaining_s=$(( budget_s - (SECONDS - start) ))
 stress_args=("--shard=$shard/$total")
 if [ "$selection_mode" = 1 ]; then
   stress_args=()
-  if [ "$shard" = 1 ]; then
-    while IFS= read -r line; do [ -n "$line" ] && stress_args+=("tests/e2e/${line//./\\.}\$"); done < <(printf '%s\n' "$E2E_SPEC_SELECTION" | grep '^terminal-stress/' || true)
+  if [ -s "$stress_files_list" ]; then
+    stress_assigned=$(bun scripts/shard-assign.ts assign --shard "$shard" --total "$total" <"$stress_files_list") \
+      || fail_plan "shard-assign (stress) failed"
+    while IFS= read -r line; do [ -n "$line" ] && stress_args+=("$line"); done <<<"$stress_assigned"
   fi
   if [ "${#stress_args[@]}" -eq 0 ]; then
     echo "run-ci-shard: selection mode, no stress specs selected for shard $shard; skipping the stress pass"

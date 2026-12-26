@@ -487,7 +487,7 @@ func TestServer_should_WriteRealPortIntoSessionHooksAndMCPURL_When_StartedWithPo
 		t.Fatalf("BuildDependencies: %v", err)
 	}
 
-	srv := NewServerWithDeps("localhost:0", deps)
+	srv := NewServerWithDeps("localhost:0", deps, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

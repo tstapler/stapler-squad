@@ -37,6 +37,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
 	"github.com/tstapler/stapler-squad/server/services/federation"
 	"github.com/tstapler/stapler-squad/server/tlscert"
+	"github.com/tstapler/stapler-squad/server/web"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -486,7 +487,7 @@ var (
 					return err
 				}
 
-				srv = server.NewServerWithDeps(address, rt.ToServerDeps())
+				srv = server.NewServerWithDeps(address, rt.ToServerDeps(), web.GetDistFS)
 				backlogSvc = rt.BacklogService
 				srv.SetHostnames(hostnames)
 
