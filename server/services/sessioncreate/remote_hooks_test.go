@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	gliderssh "github.com/gliderlabs/ssh"
 	"github.com/stretchr/testify/assert"
@@ -30,11 +31,12 @@ type unusedPermissionHandler struct{}
 
 func (unusedPermissionHandler) HandlePermissionRequest(http.ResponseWriter, *http.Request) {}
 
-// relayLoops counts the running poll loops of remote approval relays.
-func relayLoops() int {
+// relayGoroutines counts live goroutines of remote approval relays. It matches
+// "created by": one not yet scheduled shows Start.gowrapN, not the method name.
+func relayGoroutines() int {
 	buf := make([]byte, 1<<20)
 	n := runtime.Stack(buf, true)
-	return strings.Count(string(buf[:n]), "sshremote.(*RemoteApprovalRelay).run(")
+	return strings.Count(string(buf[:n]), "sshremote.(*RemoteApprovalRelay).Start.func1 in goroutine")
 }
 
 // loopbackRemote is an execution target whose SSH server runs in this process
@@ -64,7 +66,7 @@ func TestSetupRemoteApprovalHooks_ShouldStopTheRelay_When_HookInjectionFails(t *
 	// Not t.Parallel(): counts relay goroutines of the whole process.
 	var duringInjection atomic.Int32
 	target, pool := loopbackRemote(t, func(s gliderssh.Session) {
-		duringInjection.Store(int32(relayLoops())) //nolint:gosec // a goroutine count
+		duringInjection.Store(int32(relayGoroutines())) //nolint:gosec // a goroutine count
 		_ = s.Exit(1)
 	})
 	f := newFixture(t)
@@ -76,8 +78,10 @@ func TestSetupRemoteApprovalHooks_ShouldStopTheRelay_When_HookInjectionFails(t *
 	err = f.handler().setupRemoteApprovalHooks(inst, "/srv/work", inst.Title)
 
 	require.ErrorContains(t, err, "inject remote hook config")
-	require.Equal(t, int32(1), duringInjection.Load(), "the relay must have been running while the hook was injected")
-	assert.Equal(t, 0, relayLoops(), "the relay must be stopped when injection fails")
+	require.Equal(t, int32(2), duringInjection.Load(), "the relay must have been running while the hook was injected")
+	// Stop returns at wg.Done, just before the goroutines leave the stack dump.
+	assert.Eventually(t, func() bool { return relayGoroutines() == 0 }, 5*time.Second, time.Millisecond,
+		"the relay must be stopped when injection fails")
 }
 
 // loopbackFactory serves the loopback target's runner and PTY factory as the ssh kind's
