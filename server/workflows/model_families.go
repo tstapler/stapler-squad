@@ -10,13 +10,13 @@ import (
 )
 
 // DefaultModelFamilies returns the hardcoded family alias → concrete model ID
-// map, e.g. "sonnet" → "claude-sonnet-4-6". Keep in sync with the frontend's
+// map, e.g. "sonnet" → "claude-sonnet-5-6". Keep in sync with the frontend's
 // MODEL_FAMILIES (web-app/src/lib/constants/programs.ts) so every alias the UI
 // offers actually resolves.
 func DefaultModelFamilies() map[string]string {
 	return map[string]string{
 		"opus":   "claude-opus-4-8",
-		"sonnet": "claude-sonnet-4-6",
+		"sonnet": "claude-sonnet-5-6",
 		"haiku":  "claude-haiku-4-5-20251001",
 	}
 }
