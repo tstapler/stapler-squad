@@ -287,9 +287,12 @@ filegroup(
         "//tools/ci/bazel-gates:go_sources",
         "//tools/ci/bazel-trend:go_sources",
         "//tools/ci/citime:go_sources",
+        "//tools/ci/gatescope:go_sources",
         "//tools/ci/guardpaths:go_sources",
+        "//tools/ci/kibitzerdiff:go_sources",
         "//tools/ci/profilesummary:go_sources",
         "//tools/ci/protobreaking:go_sources",
+        "//tools/ci/runnerwatch:go_sources",
         "//tools/ci/selectionfanin:go_sources",
         "//tools/ci/selectormiss:go_sources",
         "//tools/docscoverage/cmd/docscoverage:go_sources",
@@ -341,8 +344,8 @@ filegroup(
     visibility = [
         "//server/deliverygate:__pkg__",
         "//server/mcp:__pkg__",
-        "//session:__pkg__",
         "//tools/ci/guardpaths:__pkg__",
         "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )

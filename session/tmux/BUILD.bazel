@@ -142,12 +142,14 @@ go_test(
         "control_mode_dispatch_test.go",
         "control_mode_donech_close_test.go",
         "control_mode_interleaved_start_stop_test.go",
+        "control_mode_reattach_test.go",
         "control_mode_refcount_test.go",
         "control_mode_remote_exit_reap_test.go",
         "control_mode_server_command_test.go",
         "control_mode_test.go",
         "directory_restoration_test.go",
         "exec_gate_test.go",
+        "exit_once_test.go",
         "fake_registry_test.go",
         "fork_metrics_test.go",
         "get_pane_dimensions_priority_test.go",
@@ -197,6 +199,7 @@ go_test(
         "@io_opentelemetry_go_otel_sdk_metric//:metric",
         "@io_opentelemetry_go_otel_sdk_metric//metricdata",
         "@io_opentelemetry_go_otel_trace//:trace",
+        "@io_opentelemetry_go_otel_trace//noop",
         "@org_uber_go_goleak//:goleak",
     ] + select({
         "@rules_go//go/platform:aix": [
@@ -253,7 +256,7 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//session:__pkg__",
         "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )

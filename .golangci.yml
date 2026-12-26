@@ -1,8 +1,9 @@
 version: "2"
 
 run:
-  # ponytail: single-threaded to avoid golangci-lint v2.11.4 race on //go:build go1.26 files
-  concurrency: 1
+  # Was 1 while go.mod said go 1.25 and dependencies shipped go1.26-tagged files (v2.11.4 panicked on them).
+  # Set it back to 1 if a type-checking panic returns, e.g. under a Go newer than the one golangci-lint was built with.
+  concurrency: 4
 
 linters:
   enable:

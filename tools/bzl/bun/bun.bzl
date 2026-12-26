@@ -174,15 +174,14 @@ if [ -s "$(rp {repo_manifest})" ]; then tar -chf - -C "$RF/_main" -T "$(rp {repo
 cp -al "$NM/." "$W/node_modules" 2>/dev/null || cp -a "$NM/." "$W/node_modules"
 {gencmd}cd "$W"
 mkdir -p "$TEST_UNDECLARED_OUTPUTS_DIR"
+# workerIdleMemoryLimit: workers grew to ~1.8 GB each and 4 shards together exhausted a 16 GB CI runner.
 # Bazel's shard protocol: TEST_TOTAL_SHARDS/TEST_SHARD_INDEX (0-based); jest's --shard is 1-based.
 SHARD=""
 if [ "${{TEST_TOTAL_SHARDS:-0}}" -gt 1 ]; then
   [ -z "${{TEST_SHARD_STATUS_FILE:-}}" ] || touch "$TEST_SHARD_STATUS_FILE"
-  # CI splits the suite across runners: JEST_SPLIT=i/n runs the i-th of n slices, cut into this target's shards.
-  SPLIT="${{JEST_SPLIT:-1/1}}"
-  SHARD="--shard=$(( (${{SPLIT%/*}} - 1) * TEST_TOTAL_SHARDS + TEST_SHARD_INDEX + 1 ))/$(( ${{SPLIT#*/}} * TEST_TOTAL_SHARDS ))"
+  SHARD="--shard=$((TEST_SHARD_INDEX + 1))/$TEST_TOTAL_SHARDS"
 fi
-bun x jest --selectProjects web-app --ci --no-coverage --maxWorkers=2 --reporters=summary $SHARD {ignore} --json --outputFile="$TEST_UNDECLARED_OUTPUTS_DIR/jest.json" {tests}
+bun x jest --selectProjects web-app --ci --no-coverage --maxWorkers=2 --workerIdleMemoryLimit=1GB --reporters=summary $SHARD {ignore} --json --outputFile="$TEST_UNDECLARED_OUTPUTS_DIR/jest.json" {tests}
 """
 
 def _bun_jest_test_impl(ctx):

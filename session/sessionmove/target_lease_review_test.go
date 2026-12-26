@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -455,23 +456,39 @@ func (panicStore) ExtendDeadline(context.Context, movespec.MoveID, time.Time) er
 	panic("store port exploded")
 }
 
+// warningLog keeps every warning and never blocks. The heartbeat reports from its own goroutine and stop waits
+// for that goroutine, so a handler that blocks (a send on a full channel) deadlocks stop.
+type warningLog struct {
+	mu    sync.Mutex
+	codes []string
+}
+
+func (l *warningLog) add(w MoveWarning) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.codes = append(l.codes, w.Code)
+}
+
+func (l *warningLog) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.codes)
+}
+
 func TestKeepLeaseAlive_should_SurviveAPanickingStore(t *testing.T) {
 	t.Parallel()
 	_, b, _ := leaseHost(t)
-	warned := make(chan MoveWarning, 4)
-	b.svc.OnWarning = func(w MoveWarning) {
-		select {
-		case warned <- w:
-		default: // every tick warns: a blocking send on a full channel would deadlock stop()
-		}
-	}
+	var warned warningLog
+	b.svc.OnWarning = warned.add
 	b.svc.Store = panicStore{b.svc.Store}
 	b.svc.TargetLease = 3 * time.Millisecond
 
 	stop := b.svc.keepLeaseAlive(context.Background(), "m") // the initial renewal panics in the caller's goroutine
-	require.Eventually(t, func() bool { return len(warned) >= 2 }, 5*time.Second, time.Millisecond, "heartbeat ticks panic too")
+	require.Eventually(t, func() bool { return len(warned.all()) >= 2 }, 5*time.Second, time.Millisecond, "heartbeat ticks panic too")
 	stop()
-	assert.Equal(t, "lease_renew_panic", (<-warned).Code)
+	for _, code := range warned.all() {
+		assert.Equal(t, "lease_renew_panic", code)
+	}
 }
 
 func TestReconcile_should_ForgetNoticeAndStallState_When_TheyAreSettled(t *testing.T) {

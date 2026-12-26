@@ -22,6 +22,5 @@ go.sum
 proto/**
 buf.yaml
 buf.gen.yaml
-.golangci.yml
 # **/*.bzl is not global: outside tools/bzl/** a .bzl change selects the targets whose definition it changes
 # (tools/ci/affected-targets/definitions.go); module-extension, repository-rule and toolchain .bzl widen there.

@@ -129,13 +129,14 @@ func TestBzlRisky(t *testing.T) {
 // --output=build //pkg:all` prints pkg/BUILD.bazel followed by third_party/m.bzl (a macro body stand-in) from the
 // directory the command ran in; `--query_file` queries answer with rb.
 type fakeRepo struct {
-	root     string
-	base     map[string]string
-	rb       []string
-	calls    [][]string
-	failBase bool
-	gitFails bool
-	inGraph  bool
+	defaultOutputRoot string // when set, base-worktree Bazel commands create an output base
+	root              string
+	base              map[string]string
+	rb                []string
+	calls             [][]string
+	failBase          bool
+	gitFails          bool
+	inGraph           bool
 }
 
 func (f *fakeRepo) disk(rel string) string {
@@ -173,6 +174,13 @@ func (f *fakeRepo) exec(dir, name string, args ...string) ([]byte, error) {
 		}
 		return nil, errors.New("unexpected git " + args[0])
 	}
+	outputBase := ""
+	if len(args) > 0 && strings.HasPrefix(args[0], "--output_base=") {
+		outputBase, args = strings.TrimPrefix(args[0], "--output_base="), args[1:]
+	}
+	if dir != f.root && f.defaultOutputRoot != "" {
+		f.writeOutputBase(dir, outputBase)
+	}
 	if len(args) > 0 && args[0] == "shutdown" {
 		return nil, nil
 	}
@@ -197,6 +205,18 @@ func (f *fakeRepo) exec(dir, name string, args ...string) ([]byte, error) {
 	pkg := strings.TrimSuffix(strings.TrimPrefix(last, "//"), ":all")
 	read := func(rel string) string { b, _ := os.ReadFile(filepath.Join(dir, rel)); return string(b) }
 	return []byte(read(pkg+"/BUILD.bazel") + read("third_party/m.bzl")), nil
+}
+
+// writeOutputBase mimics Bazel: a command creates an output base, under the user's default root unless the flag
+// names one, and leaves read-only directories in it.
+func (f *fakeRepo) writeOutputBase(workspace, flag string) {
+	if flag == "" {
+		flag = filepath.Join(f.defaultOutputRoot, filepath.Base(workspace))
+	}
+	ro := filepath.Join(flag, "external", "repo")
+	_ = os.MkdirAll(ro, 0o755)
+	_ = os.WriteFile(filepath.Join(ro, "f"), nil, 0o444)
+	_ = os.Chmod(ro, 0o555)
 }
 
 func newRepo(t *testing.T, base, head map[string]string) (*fakeRepo, string) {
@@ -519,15 +539,74 @@ func TestReapStaleRemovesOnlyOldBaseDirs(t *testing.T) {
 }
 
 func TestBaseWorktreeCleanupIsIdempotentAndRemovesDir(t *testing.T) {
-	f := &fakeRepo{}
-	g := &bazelGraph{root: t.TempDir(), scratch: t.TempDir(), bazel: "bazel", exec: f.exec}
-	dir, cleanup, err := g.baseWorktree("BASE")
+	root := t.TempDir()
+	f := &fakeRepo{root: root, defaultOutputRoot: t.TempDir()}
+	g := &bazelGraph{root: root, scratch: t.TempDir(), bazel: "bazel", exec: f.exec}
+	run, cleanup, err := g.baseWorktree("BASE")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cleanup()
 	cleanup()
-	if _, err := os.Stat(dir); err == nil {
-		t.Fatal("worktree dir not removed")
+	// A command after removal (the main goroutine racing an interrupt) would recreate the output base.
+	if _, err := run("query", "//..."); err == nil {
+		t.Error("command ran after the base was removed")
 	}
+	assertEmptyDir(t, g.scratch)
+	assertEmptyDir(t, f.defaultOutputRoot)
+}
+
+func assertEmptyDir(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		t.Errorf("left behind: %s", filepath.Join(dir, e.Name()))
+	}
+}
+
+func TestDefinitionSeedsLeaveNoBaseOutputBase(t *testing.T) {
+	t.Parallel()
+	for name, failBase := range map[string]bool{"success": false, "base query fails": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			build := func(src string) string { return "filegroup(\n    name = \"x\",\n    srcs = [\"" + src + "\"],\n)\n" }
+			f, root := newRepo(t, map[string]string{"pkg/BUILD.bazel": build("a")}, map[string]string{"pkg/BUILD.bazel": build("b")})
+			f.defaultOutputRoot, f.failBase = t.TempDir(), failBase
+			scratch := t.TempDir()
+			g := &bazelGraph{root: root, bazel: "bazel", base: "main", exec: f.exec, scratch: scratch}
+			if _, err := g.DefinitionSeeds([]string{"pkg/BUILD.bazel"}); (err != nil) != failBase {
+				t.Fatalf("err = %v", err)
+			}
+			assertEmptyDir(t, scratch)
+			assertEmptyDir(t, f.defaultOutputRoot)
+		})
+	}
+}
+
+// A killed run leaves its scratch directory; the next run stops that server and deletes the output base.
+func TestReapStaleRemovesAKilledRunsOutputBase(t *testing.T) {
+	t.Parallel()
+	scratch := t.TempDir()
+	stale := filepath.Join(scratch, baseDirPrefix+"killed")
+	f := &fakeRepo{root: scratch}
+	f.writeOutputBase("", filepath.Join(stale, baseOutputBaseName))
+	past := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(stale, past, past); err != nil {
+		t.Fatal(err)
+	}
+	var stopped []string
+	g := &bazelGraph{root: scratch, scratch: scratch, bazel: "bazel", exec: func(dir, name string, args ...string) ([]byte, error) {
+		if name == "bazel" {
+			stopped = append(stopped, strings.Join(args, " "))
+		}
+		return f.exec(dir, name, args...)
+	}}
+	g.reapStale()
+	if want := []string{outputBaseFlag(stale) + " shutdown"}; !reflect.DeepEqual(stopped, want) {
+		t.Errorf("bazel calls = %v, want %v", stopped, want)
+	}
+	assertEmptyDir(t, scratch)
 }

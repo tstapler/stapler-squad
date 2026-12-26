@@ -61,6 +61,12 @@ export class BacklogPage {
     return this.page.locator('[data-testid="backlog-table-row"]');
   }
 
+  // Rows render only after "Loading…", so an immediate count() reads 0 on a backlog that has items.
+  async countLoadedRows(): Promise<number> {
+    await expect(this.getTableRows().first().or(this.emptyState).or(this.filterZeroState).first()).toBeVisible();
+    return this.getTableRows().count();
+  }
+
   // ---------------------------------------------------------------------------
   // Sort / group by repository
   // ---------------------------------------------------------------------------
@@ -88,7 +94,8 @@ export class BacklogPage {
   // The empty-state CTA opens the same new-item modal as the "+ New Item" button
   // (the old inline empty-state form was removed).
   async openEmptyStateForm() {
-    await this.emptyCtaButton.click();
+    // A board whose items are all hidden by the default filters has no rows and no empty-state CTA.
+    await this.emptyCtaButton.or(this.newItemButton).first().click();
     await this.page.waitForSelector('[data-testid="backlog-form-modal"]', { timeout: 5000 });
   }
 

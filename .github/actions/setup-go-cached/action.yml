@@ -9,8 +9,10 @@ inputs:
   go-version-file:
     default: 'go.mod'
   scope:
-    description: Build-cache family, e.g. test or lint. Each family is one entry per day.
-    default: 'test'
+    description: >-
+      Build-cache family, e.g. lint. Each family is one entry per day. Empty restores modules only: set it
+      only when some job on main saves that family.
+    default: ''
   save:
     description: "'true' on the one job per family that populates the entry on main."
     default: 'false'
@@ -85,6 +87,7 @@ runs:
 
     - name: Restore Go build cache
       id: restore
+      if: inputs.scope != ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.cache-path }}
@@ -96,13 +99,14 @@ runs:
       shell: bash
       env:
         WANT: ${{ inputs.save }}
+        SCOPE: ${{ inputs.scope }}
         HIT: ${{ steps.restore.outputs.cache-hit }}
         MOD_HIT: ${{ steps.modules.outputs.cache-hit }}
         DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
       run: |
         save=false; mod_save=false
         if [ "$WANT" = "true" ] && [ "$GITHUB_REF" = "$DEFAULT_REF" ]; then
-          [ "$HIT" = "true" ] || save=true
+          [ "$HIT" = "true" ] || [ -z "$SCOPE" ] || save=true
           [ "$MOD_HIT" = "true" ] || mod_save=true
         fi
         { echo "save=$save"; echo "mod-save=$mod_save"; } >> "$GITHUB_OUTPUT"

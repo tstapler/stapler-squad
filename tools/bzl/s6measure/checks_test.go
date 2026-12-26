@@ -815,3 +815,29 @@ func TestRejectsTmpScratchDir(t *testing.T) {
 		t.Fatal("-dir is required")
 	}
 }
+
+// Bazel leaves read-only directories that stop a plain RemoveAll; DropWT must still clear both output bases.
+func TestDropWTRemovesReadOnlyOutputBases(t *testing.T) {
+	root := t.TempDir()
+	wt, ob := filepath.Join(root, "wt"), filepath.Join(root, "ob")
+	for _, d := range []string{ob, filepath.Join(wt, ".bazel-out")} {
+		ro := filepath.Join(d, "ro")
+		if err := os.MkdirAll(ro, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ro, "f"), nil, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(ro, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
+	}
+	removeTree(ob)
+	removeTree(filepath.Join(wt, ".bazel-out"))
+	for _, d := range []string{ob, filepath.Join(wt, ".bazel-out")} {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Errorf("%s survived: %v", d, err)
+		}
+	}
+}

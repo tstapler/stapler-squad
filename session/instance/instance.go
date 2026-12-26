@@ -228,6 +228,11 @@ type Instance struct {
 	// claimant is HotRestoreIfLive, so it cannot interleave with a restart.
 	// See restartForRetry (session/driver).
 	retryInFlight atomic.Bool
+	// restartMu is write-held by Restart and Resume so a terminal attach cannot start the pane
+	// under them, or be refused for a session about to be running.
+	restartMu sync.RWMutex
+	// lastPTYReattach (unix nanos) paces reattachDetachedPTY.
+	lastPTYReattach atomic.Int64
 	// hotRestoreMu serializes HotRestoreIfLive for this instance.
 	hotRestoreMu deadlock.Mutex
 	// hotAttaching is set for the duration of a HotRestoreIfLive Start: the backing
@@ -1332,6 +1337,10 @@ func (i *Instance) IsDeleted() bool {
 // ErrSessionDeleted is returned by a revival of a record that is being deleted.
 var ErrSessionDeleted = errors.New("session is being deleted")
 
+// ErrSessionRetired is returned by RestoreProcess for a paused or archived session whose pane
+// was closed on purpose; only an explicit resume relaunches it.
+var ErrSessionRetired = errors.New("session was paused or archived")
+
 // reopenForRevival is ReopenAfterKill for the revival entry points (RecoverFromStopped, the
 // resume paths, Restart, RetryNow): a record Kill kept must not come back refusing its controller,
 // pi status source and shells. An archived or deleted record stays refused. There is no undo: a
@@ -1624,6 +1633,8 @@ func (i *Instance) Resume() error {
 	if i.IsDeleted() {
 		return ErrSessionDeleted // a paused record on its way out gets no pane
 	}
+	i.restartMu.Lock()
+	defer i.restartMu.Unlock()
 	// Status is actor-managed; use Snapshot() to avoid racing with concurrent actor writes.
 	if i.Snapshot().Status != domain.Paused {
 		return fmt.Errorf("can only resume paused instances")
@@ -1661,6 +1672,11 @@ func (i *Instance) Resume() error {
 
 	// Resume starts a pane without going through initTmuxSession, in worktreePath.
 	i.markLaunchDirTrusted(worktreePath)
+
+	// Close() retired the paused handle; a stale "alive" must not send the restore to it.
+	if i.handleRetired() {
+		i.initTmuxSession()
+	}
 
 	// Check if tmux session still exists from pause, otherwise create new one
 	var relaunchedAt time.Time // set when Resume launches a new process
@@ -1878,6 +1894,8 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	if i.IsDeleted() {
 		return ErrSessionDeleted
 	}
+	i.restartMu.Lock()
+	defer i.restartMu.Unlock()
 
 	// A PermanentlyFailed/Failed session that never started this process (boot Start
 	// rejected the transition) is still an explicit-user restart target; reset it the

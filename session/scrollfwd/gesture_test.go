@@ -30,7 +30,7 @@ func TestGestureForwardStrategy(t *testing.T) {
 
 			cap := tt.strategy.Capability()
 			assert.Equal(t, [][]byte{pageUpBytes}, cap.KeySequencesUp)
-			assert.Equal(t, "2.1.270", cap.VerifiedAgainstVersion)
+			assert.Equal(t, "2.1.358", cap.VerifiedAgainstVersion)
 			assert.NotEmpty(t, cap.KnownFailureModes)
 		})
 	}

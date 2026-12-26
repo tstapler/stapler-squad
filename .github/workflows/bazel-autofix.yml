@@ -36,9 +36,7 @@ jobs:
           token: ${{ secrets.BAZEL_REPAIR_TOKEN || github.token }}
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: 'go.mod'
+        uses: ./.github/actions/setup-go-cached
 
       - name: Set up Bazel
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2

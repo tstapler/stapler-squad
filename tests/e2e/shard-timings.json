@@ -214,6 +214,15 @@
   "terminal-stress/large-payload.spec.ts": 138,
   "terminal-stress/log-flood.spec.ts": 211,
   "terminal-stress/memory-leak.spec.ts": 102,
-  "terminal-stress/tmux-roundtrip.spec.ts": 1
+  "terminal-stress/tmux-roundtrip.spec.ts": 1,
+  "bottom-nav-more-sheet.spec.ts": 3,
+  "modal-cluster-a.spec.ts": 233,
+  "modal-frame.spec.ts": 58,
+  "modal-mobile-viewport-backlog.spec.ts": 122,
+  "modal-mobile-viewport.spec.ts": 160,
+  "review-queue-detail-phone.spec.ts": 47,
+  "review-queue-phone-layout.spec.ts": 61,
+  "review-queue-toast-chip-placement.spec.ts": 195,
+  "terminal-link-tap-mobile.spec.ts": 19
  }
 }

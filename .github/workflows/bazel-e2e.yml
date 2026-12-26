@@ -1,6 +1,6 @@
 name: Bazel e2e
 
-# The PR e2e check: targeted specs plus a rotating fifth of the suite, split over 4 runners and joined by the
+# The PR e2e check: targeted specs plus a rotating fifth of the suite, split over up to 4 runners and joined by the
 # `e2e` job (ci-cutover-plan.md, S8a/S9). Blocking unless the repo variable BAZEL_ADVISORY is 'true'.
 # The server under test is the uninstrumented //:stapler-squad_plain, which builds much faster than the shipped
 # otelc-woven //:stapler-squad. PRs exercise the woven binary in bazel.yml's release-shaped smoke, and e2e-full.yml
@@ -65,6 +65,8 @@ jobs:
       specs: ${{ steps.plan.outputs.specs }}
       skip-baseline: ${{ steps.plan.outputs.skip-baseline }}
       keep: ${{ steps.plan.outputs.keep }}
+      shards: ${{ steps.plan.outputs.shards }}
+      mc1-themes: ${{ steps.plan.outputs.mc1-themes }}
       playwright-version: ${{ steps.pw.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -141,6 +143,12 @@ jobs:
             exit 0
           fi
 
+          # The contrast spec costs about 15 worker-minutes over six themes. A PR that touches no styling or notification code
+          # checks two; e2e-full.yml checks all six on main. An empty value (unknown change) means all six.
+          if [ -s "$tmp/changed.txt" ] && ! grep -qiE '\.css(\.ts)?$|theme|notification|toast|tray|xterm|terminalConfig|mc1|package\.json|bun\.lock' "$tmp/changed.txt"; then
+            export MC1_THEMES=light,dark  # read by the planner below
+            echo "mc1-themes=$MC1_THEMES" >> "$GITHUB_OUTPUT"
+          fi
           (cd tests/e2e && bun scripts/shard-assign.ts assign --raw --shard "$k" --total 5 < "$tmp/specs.txt") > "$tmp/rotation.txt"
           bun tests/e2e/scripts/plan-pr-e2e.ts --specs "$tmp/specs.txt" --selection "$tmp/selection.json" \
             --changed-file "$tmp/changed.txt" --rotation "$tmp/rotation.txt" > "$tmp/plan.json"
@@ -154,6 +162,13 @@ jobs:
             { echo "keep<<E2E_KEEP_EOF"
               sed -n 's#^tests/e2e/\(.*\.spec\.ts\)$#\1#p' "$tmp/changed.txt" | { grep -E '^[A-Za-z0-9._/-]+$' || true; }
               echo "E2E_KEEP_EOF"; } >> "$GITHUB_OUTPUT"
+          fi
+          # Fewer runners for a small selection (tools/ci/gatescope); a branch that predates it takes all four.
+          seconds=$(jq -r '.estimatedSeconds | ceil' "$tmp/plan.json")
+          if [ -f tools/ci/gatescope/main.go ]; then
+            GO111MODULE=off GOTOOLCHAIN=local go run tools/ci/gatescope/main.go shards -mode "$mode" -seconds "$seconds" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo 'shards=[1,2,3,4]' >> "$GITHUB_OUTPUT"
           fi
           echo "**e2e: mode $mode**, rotation fifth $k/5, $count specs, estimated $(jq .estimatedSeconds "$tmp/plan.json")s on 3 workers," \
             "$(jq .trimmed "$tmp/plan.json") rotation specs trimmed (Playwright $PLAYWRIGHT_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -235,7 +250,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]  # the total is passed to run-ci-shard.sh below
+        shard: ${{ fromJSON(needs.binary.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -303,12 +318,13 @@ jobs:
           E2E_SPEC_SELECTION: ${{ needs.binary.outputs.specs }}
           E2E_SKIP_BASELINE_FAIL: ${{ needs.binary.outputs.skip-baseline }}
           E2E_KEEP_SPECS: ${{ needs.binary.outputs.keep }}
+          MC1_THEMES: ${{ needs.binary.outputs.mc1-themes }}
         run: |
           # An empty selection would make run-ci-shard.sh run the full suite.
           [ -n "$E2E_SPEC_SELECTION" ] || { echo "::error::empty spec selection"; exit 1; }
           cd tests/e2e
           rc=0
-          timeout 40m bash scripts/run-ci-shard.sh ${{ matrix.shard }} 4 || rc=$?
+          timeout 40m bash scripts/run-ci-shard.sh ${{ matrix.shard }} ${{ strategy.job-total }} || rc=$?
           if [ "$rc" -eq 124 ]; then
             echo "::error::CI-BUDGET-EXCEEDED: e2e exceeded 40m"
             echo "CI-BUDGET-EXCEEDED: e2e exceeded 40m" >> "$GITHUB_STEP_SUMMARY"

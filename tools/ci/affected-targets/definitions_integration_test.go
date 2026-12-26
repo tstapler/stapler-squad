@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,9 +9,6 @@ import (
 	"testing"
 )
 
-// TestDefinitionSeedsAgainstRealBazelAndGit runs the actual git and `bazel query` command lines (rbuildfiles with
-// its universe, --output=build in a detached base worktree) on a fixture workspace, so a faked exec cannot hide a
-// query Bazel rejects. Opt in with AFFECTED_REAL_BAZEL=<bazel binary>; CI's go_test has neither on its path.
 // realFixture commits base then head into a throwaway git repository (with a minimal Bazel module) and returns a
 // graph bound to the real bazel and git.
 func realFixture(t *testing.T, bazel string, base, head map[string]string) *bazelGraph {
@@ -43,7 +41,40 @@ func realFixture(t *testing.T, bazel string, base, head map[string]string) *baze
 	git("add", ".")
 	git("commit", "-q", "-m", "head")
 	t.Setenv("BAZEL_QUERY_ARGS", "--lockfile_mode=off")
-	return &bazelGraph{root: root, bazel: bazel, base: "HEAD~1", scratch: t.TempDir()}
+	g := &bazelGraph{root: root, bazel: isolatedBazel(t, bazel, root), base: "HEAD~1", scratch: t.TempDir()}
+	t.Cleanup(func() {
+		if left, _ := os.ReadDir(g.scratch); len(left) != 0 {
+			t.Errorf("base scratch not removed: %v", left)
+		}
+	})
+	return g
+}
+
+// isolatedBazel wraps bazel so the fixture's own queries use a throwaway output base, not one in the user's
+// Bazel root that would outlive the test. A later --output_base (the base worktree's) still wins.
+func isolatedBazel(t *testing.T, bazel, root string) string {
+	t.Helper()
+	// Not t.TempDir: its cleanup fails on the read-only directories Bazel leaves.
+	tmp, err := os.MkdirTemp("", "affected-fixture-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(tmp, "bazel")
+	script := fmt.Sprintf("#!/bin/sh\nexec %q --output_base=%q \"$@\"\n", bazel, filepath.Join(tmp, "output-base"))
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cmd := exec.Command(wrapper, "shutdown")
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Logf("bazel shutdown: %v\n%s", err, out)
+		}
+		if err := removeTree(tmp); err != nil {
+			t.Error(err)
+		}
+	})
+	return wrapper
 }
 
 func realBazel(t *testing.T) string {

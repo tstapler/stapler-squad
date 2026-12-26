@@ -1119,6 +1119,7 @@ export function SessionDetailView({
                       windowActive={windowActive}
                       scheduleResync={getScheduleResync(poolId)}
                       readOnly={hiddenPoolIdsRef.current.has(poolId)}
+                      sessionStatus={poolId === session.id ? session.status : undefined}
                     />
                   </div>
                 ))}

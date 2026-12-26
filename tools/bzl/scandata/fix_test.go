@@ -33,7 +33,7 @@ func TestFix_ShouldKeepAggregatorVisibleToItsConsumers_WhenPackageReferencesIt(t
 	got := readFile(t, root, "tools/bzl/scandata/BUILD.bazel")
 	require.Contains(t, got, `"//server/deliverygate:__pkg__"`)
 	require.Contains(t, got, `"//tools/sourceguards/services:__pkg__"`)
-	require.Contains(t, got, `"//session:__pkg__"`)
+	require.Contains(t, got, `"//tools/sourceguards/session:__pkg__"`)
 	after, err := check(root)
 	require.NoError(t, err)
 	require.Empty(t, after)
@@ -82,7 +82,7 @@ func TestFix_ShouldAddSessionLeafFilegroupAndDataEntries_WhenLeafUncovered(t *te
 			}
 
 			snapshot := map[string]string{}
-			for _, rel := range []string{"session/BUILD.bazel", "tools/sourceguards/services/BUILD.bazel", "session/leaf/BUILD.bazel", "tools/bzl/scandata/BUILD.bazel"} {
+			for _, rel := range []string{"tools/sourceguards/session/BUILD.bazel", "tools/sourceguards/services/BUILD.bazel", "session/leaf/BUILD.bazel", "tools/bzl/scandata/BUILD.bazel"} {
 				snapshot[rel] = readFile(t, root, rel)
 			}
 			require.NoError(t, fix(root))
@@ -108,7 +108,7 @@ func TestFix_ShouldInsertIntoMultiLineGlobDataList_WhenScannerUsesIt(t *testing.
 func TestFix_ShouldErr_WhenScannerTestHasNoDataList(t *testing.T) {
 	t.Parallel()
 	root := fixture(t, "go_library(name = \"leaf\")\n", "", "")
-	write(t, root, "session/BUILD.bazel", "go_test(\n    name = \"session_test\",\n)\n")
+	write(t, root, "tools/sourceguards/session/BUILD.bazel", "go_test(\n    name = \"session_test\",\n)\n")
 	require.ErrorContains(t, fix(root), "no data attribute")
 }
 
@@ -150,9 +150,9 @@ func TestFix_ShouldNotDuplicateLabel_WhenAlreadyListedInAnyShape(t *testing.T) {
 			problems, err := check(root)
 			require.NoError(t, err)
 			require.Empty(t, problems)
-			snap := readFile(t, root, "session/BUILD.bazel")
+			snap := readFile(t, root, "tools/sourceguards/session/BUILD.bazel")
 			require.NoError(t, fix(root))
-			require.Equal(t, snap, readFile(t, root, "session/BUILD.bazel"), "second fix changes nothing")
+			require.Equal(t, snap, readFile(t, root, "tools/sourceguards/session/BUILD.bazel"), "second fix changes nothing")
 		})
 	}
 }
@@ -163,8 +163,8 @@ func TestFix_ShouldReportAndRemoveStaleSessionLeafLabel_WhenLeafDeleted(t *testi
 	got, err := check(root)
 	require.NoError(t, err)
 	require.Equal(t, []string{
-		"//session/gone:go_sources: stale go_sources entry in session/BUILD.bazel go_test session_test data (no such session leaf)",
 		"//session/gone:go_sources: stale go_sources entry in tools/sourceguards/services/BUILD.bazel go_test services_test data (no such session leaf)",
+		"//session/gone:go_sources: stale go_sources entry in tools/sourceguards/session/BUILD.bazel go_test session_test data (no such session leaf)",
 	}, got)
 
 	require.NoError(t, fix(root))
@@ -176,9 +176,9 @@ func TestFix_ShouldReportAndRemoveStaleSessionLeafLabel_WhenLeafDeleted(t *testi
 	after, err := check(root)
 	require.NoError(t, err)
 	require.Empty(t, after)
-	snap := readFile(t, root, "session/BUILD.bazel")
+	snap := readFile(t, root, "tools/sourceguards/session/BUILD.bazel")
 	require.NoError(t, fix(root))
-	require.Equal(t, snap, readFile(t, root, "session/BUILD.bazel"), "second fix changes nothing")
+	require.Equal(t, snap, readFile(t, root, "tools/sourceguards/session/BUILD.bazel"), "second fix changes nothing")
 }
 
 func TestCheck_ShouldReportStaleAggregatorEntry_WhenPackageGone(t *testing.T) {

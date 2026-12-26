@@ -115,20 +115,18 @@ func TestBazelWorkflow_should_RunElsewhere_When_TheBazelJobExcludesATarget(t *te
 	if err := yaml.Unmarshal(raw, &wf); err != nil {
 		t.Fatal(err)
 	}
-	var parts, splits []string
+	var parts []string
 	for _, m := range wf.Jobs["coverage"].Strategy.Matrix.Include {
 		parts = append(parts, strings.Fields(m["parts"])...)
-		if m["split"] != "" {
-			splits = append(splits, m["split"])
-		}
 	}
-	if !slices.Contains(parts, "smoke") || !slices.Equal(splits, []string{"1/2", "2/2"}) {
-		t.Errorf("parts %v, jest splits %v: want a smoke shard and both halves of jest", parts, splits)
+	if !slices.Contains(parts, "smoke") || !slices.Contains(parts, "jest") {
+		t.Errorf("parts %v: want a smoke shard and a jest shard", parts)
 	}
 	excluded := false
 	for _, s := range wf.Jobs["bazel"].Steps {
-		excluded = excluded || strings.Contains(s.Run, "grep -vxE '//(:stapler-squad|web-app:jest)' affected-builds.txt") &&
-			strings.Contains(s.Run, "//... -//:stapler-squad -//web-app:jest >")
+		// otel_modcache and otelc_bin are inputs of //:stapler-squad, so the smoke shard's build covers them.
+		excluded = excluded || strings.Contains(s.Run, "grep -vxE '//(:stapler-squad|web-app:jest|:otel_modcache|:otelc_bin)' > bazel-targets.txt") &&
+			strings.Contains(s.Run, "//... -//server/... -//:stapler-squad -//web-app:jest -//:otel_modcache -//:otelc_bin >")
 	}
 	if !excluded {
 		t.Error("the bazel job's PR exclusions changed; give each excluded target a coverage shard and update this test")
@@ -137,7 +135,7 @@ func TestBazelWorkflow_should_RunElsewhere_When_TheBazelJobExcludesATarget(t *te
 	for _, s := range wf.Jobs["coverage"].Steps {
 		runs += s.Run + "\n"
 	}
-	for _, want := range []string{"bazel build //:stapler-squad", "--test_env=JEST_SPLIT=", "//web-app:jest", "//server/mcp/...", "TestMCPHandshakeSubprocess"} {
+	for _, want := range []string{"bazel build //:stapler-squad", "//web-app:jest", "//server/mcp/...", "TestMCPHandshakeSubprocess"} {
 		if !strings.Contains(runs, want) {
 			t.Errorf("no coverage step runs %q", want)
 		}
