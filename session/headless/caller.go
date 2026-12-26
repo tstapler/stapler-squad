@@ -667,7 +667,7 @@ func (p *Pool) CallWithOptions(ctx context.Context, key FeatureKey, systemPrompt
 		close(ch)
 		return ch, errors.New("CallWithOptions: NoTools requires WorkDir (one-shot path); refusing to run with full tool access")
 	}
-	// Resolved here, not in call(): the WorkDir branch's one-shot pool has no FeatureModel.
+	// Resolved here, not in call(): callOneShot's throwaway pool has no FeatureModel.
 	opts.Model = p.modelFor(key, opts.Model)
 	if opts.WorkDir != "" || opts.FreshSession {
 		return p.callOneShot(ctx, key, systemPrompt, userPrompt, opts)
