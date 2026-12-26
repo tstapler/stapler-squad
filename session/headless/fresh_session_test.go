@@ -11,7 +11,7 @@ import (
 func TestCallBlocking_should_NeitherResumeNorStoreASession_When_FreshSession(t *testing.T) {
 	t.Parallel()
 	result := `{"type":"result","session_id":"shared-1","result":"ok"}`
-	runner := NewFakeRunner(result, `{"type":"result","session_id":"fresh-1","result":"ok"}`, "ok")
+	runner := NewFakeRunner(result, `{"type":"result","session_id":"fresh-1","result":"ok"}`, result)
 	pool := NewPoolWithRunner(PoolConfig{}, runner)
 	call := func(opts CallOptions) {
 		t.Helper()
