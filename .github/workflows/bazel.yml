@@ -79,22 +79,6 @@ jobs:
           # Blobless: history without ~16GB of old blobs, which can outlast the job timeout.
           filter: blob:none
 
-      - name: Set up Go
-        if: steps.scope.outputs.code == 'true'
-        uses: ./.github/actions/setup-go-cached
-
-      - name: Set up Bazel
-        if: steps.scope.outputs.code == 'true'
-        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
-        with:
-          bazelisk-cache: true
-          # No disk cache: the GitHub-Actions-cache-backed remote cache below carries the action cache. The repo variable
-          # BAZEL_DISK_CACHE=true brings the ~6 GB disk-cache restore/save back as a rollback.
-          disk-cache: ${{ vars.BAZEL_DISK_CACHE == 'true' && github.workflow || 'false' }}
-          repository-cache: true
-          # Only main saves: a PR-scoped 6 GB save evicts main's cache from the 10 GB repo quota, so every PR ran cold.
-          cache-save: ${{ github.ref == 'refs/heads/main' }}
-
       # Remote cache in the repo's own GitHub Actions cache (tstapler/bazel-cache-proxy). Main writes, PRs only read (the
       # start action's upload=auto), so a PR never evicts main's blobs. A proxy that fails to start leaves the build on the
       # disk cache alone.
@@ -111,9 +95,27 @@ jobs:
         continue-on-error: true  # a failed cargo install must leave the build on the disk cache
         uses: ./.github/actions/bazel-cache-proxy/start
         with:
+          wait: 'false'  # restore while Go and Bazel are set up; "Remote cache flags" polls
           prefix: ${{ inputs.cache_prefix || 'bazel-main' }}
           # A branch dispatch must not write main's cache: it publishes only under a non-default prefix.
           upload: ${{ (github.ref != 'refs/heads/main' && (inputs.cache_prefix || 'bazel-main') == 'bazel-main') && 'false' || (inputs.cache_upload || 'auto') }}
+
+      - name: Set up Go
+        if: steps.scope.outputs.code == 'true'
+        uses: ./.github/actions/setup-go-cached
+
+      - name: Set up Bazel
+        if: steps.scope.outputs.code == 'true'
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          # No disk cache: the GitHub-Actions-cache-backed remote cache below carries the action cache. The repo variable
+          # BAZEL_DISK_CACHE=true brings the ~6 GB disk-cache restore/save back as a rollback.
+          disk-cache: ${{ vars.BAZEL_DISK_CACHE == 'true' && github.workflow || 'false' }}
+          repository-cache: true
+          # Only main saves: a PR-scoped 6 GB save evicts main's cache from the 10 GB repo quota, so every PR ran cold.
+          cache-save: ${{ github.ref == 'refs/heads/main' }}
+
       # PRs run only what the diff affects (tools/ci/affected-targets); push, dispatch and a failing selector run //....
       # Gates are `!= 'false'` so a missing output (push, selector error) means "run".
       # Runs while the proxy restores its packs (~60 s), which `bazel query` does not need.
@@ -168,7 +170,7 @@ jobs:
           BAZEL_CACHE_NO_LINK: ${{ vars.BAZEL_CACHE_NO_LINK }}
           BAZEL_SANDBOX_TUNING: ${{ vars.BAZEL_SANDBOX_TUNING }}
         run: |
-          # The proxy restores its packs before the listener binds, and the start action waits only about 10 s.
+          # The proxy restores its packs before the listener binds, and the start step does not wait for it.
           if [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ]; then
           for _ in $(seq 300); do curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1 && break; sleep 1; done
           fi
@@ -183,6 +185,7 @@ jobs:
             echo "REMOTE_CACHE_FLAGS=$flags" >> "$GITHUB_ENV"
           else
             echo "::warning::remote cache proxy is not healthy; building without it"
+            tail -n 40 "$RUNNER_TEMP/bazel-cache-proxy/proxy.log" || true
             echo "REMOTE_CACHE_FLAGS=--remote_upload_local_results=false" >> "$GITHUB_ENV"
           fi
 
@@ -549,6 +552,37 @@ jobs:
           # Blobless: history without ~16GB of old blobs, which can outlast the job timeout.
           filter: blob:none
 
+      # Race-config compile actions never match the `bazel` job's default-config entries (the config changes every action key), so
+      # the race shard has its own prefix: main's full -race run writes it and PRs read it.
+      # A separate prefix because the proxy's last writer wins per prefix. Other shards read bazel-main and never upload.
+      - name: Remote cache role for this shard
+        id: cacheprefix
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_PREFIX: ${{ inputs.cache_prefix }}
+        run: |
+          prefix=bazel-main; upload=false
+          if [ "$SHARD" = race ]; then
+            base=bazel-main
+            [[ $INPUT_PREFIX =~ ^exp-[A-Za-z0-9._-]{1,100}$ ]] && base=$INPUT_PREFIX  # a dispatch experiment stays under exp-
+            prefix="$base-race"
+            if [ "$EVENT" != pull_request ] && { [ "$REF" = refs/heads/main ] || [ "$base" != bazel-main ]; }; then upload=true; fi
+          fi
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"; echo "upload=$upload" >> "$GITHUB_OUTPUT"
+          echo "remote cache: prefix=$prefix upload=$upload"
+
+      - name: Start the remote cache proxy
+        if: ${{ !cancelled() && steps.scope.outputs.code == 'true' }}
+        continue-on-error: true  # a failed cargo install leaves the shard on an uncached build
+        uses: ./.github/actions/bazel-cache-proxy/start
+        with:
+          wait: 'false'  # restore during setup and selection; the options step polls
+          prefix: ${{ steps.cacheprefix.outputs.prefix }}
+          upload: ${{ steps.cacheprefix.outputs.upload }}
+
       - name: Set up Go
         if: steps.scope.outputs.code == 'true'
         uses: ./.github/actions/setup-go-cached
@@ -617,36 +651,6 @@ jobs:
         if: steps.need.outputs.run == 'true'
         run: sudo nohup rm -rf /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
 
-      # Race-config compile actions never match the `bazel` job's default-config entries (the config changes every action key), so
-      # the race shard has its own prefix: main's full -race run writes it and PRs read it.
-      # A separate prefix because the proxy's last writer wins per prefix. Other shards read bazel-main and never upload.
-      - name: Remote cache role for this shard
-        id: cacheprefix
-        if: ${{ !cancelled() && steps.need.outputs.run == 'true' }}
-        env:
-          SHARD: ${{ matrix.shard }}
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          INPUT_PREFIX: ${{ inputs.cache_prefix }}
-        run: |
-          prefix=bazel-main; upload=false
-          if [ "$SHARD" = race ]; then
-            base=bazel-main
-            [[ $INPUT_PREFIX =~ ^exp-[A-Za-z0-9._-]{1,100}$ ]] && base=$INPUT_PREFIX  # a dispatch experiment stays under exp-
-            prefix="$base-race"
-            if [ "$EVENT" != pull_request ] && { [ "$REF" = refs/heads/main ] || [ "$base" != bazel-main ]; }; then upload=true; fi
-          fi
-          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"; echo "upload=$upload" >> "$GITHUB_OUTPUT"
-          echo "remote cache: prefix=$prefix upload=$upload"
-
-      - name: Start the remote cache proxy
-        if: ${{ !cancelled() && steps.need.outputs.run == 'true' }}
-        continue-on-error: true  # a failed cargo install leaves the shard on an uncached build
-        uses: ./.github/actions/bazel-cache-proxy/start
-        with:
-          prefix: ${{ steps.cacheprefix.outputs.prefix }}
-          upload: ${{ steps.cacheprefix.outputs.upload }}
-
       - name: Options for the coverage steps
         if: ${{ !cancelled() && steps.need.outputs.run == 'true' }}
         env:
@@ -659,6 +663,9 @@ jobs:
               # Inline the policy: `bazel query` does not resolve build:ci-cache-read, so --config= fails there.
               echo "build --remote_cache=http://127.0.0.1:9090/cache --remote_upload_local_results=$CACHE_UPLOAD --experimental_remote_cache_eviction_retries=5" >> "$HOME/.bazelrc"
               sed -n 's/^build:ci-cache-read /build /p' .bazelrc >> "$HOME/.bazelrc"
+            else
+              echo "::warning::remote cache proxy is not healthy; building without it"
+              tail -n 40 "$RUNNER_TEMP/bazel-cache-proxy/proxy.log" || true
             fi
           fi
           while pgrep -x rm >/dev/null; do sleep 2; done  # the background Free disk delete must finish before the build
