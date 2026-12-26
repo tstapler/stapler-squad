@@ -105,7 +105,7 @@ func (b *Backlog) mutateAcCriterion(ctx context.Context, itemID string, criterio
 
 	pos := domain.AcPosition(criteria, criterionIndex)
 	if pos < 0 {
-		return reject("", fmt.Errorf("%w: index %d (len=%d)", backlogdto.ErrAcCriterionOutOfRange, criterionIndex, len(criteria)))
+		return reject("", fmt.Errorf("%w: no criterion numbered %d (valid: %v)", backlogdto.ErrAcCriterionOutOfRange, criterionIndex, domain.AcNumbers(criteria)))
 	}
 	prev := string(criteria[pos].Status)
 	if err := mutate(&criteria[pos]); err != nil {

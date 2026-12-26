@@ -606,6 +606,15 @@ func AcPosition(criteria []AcCriterion, index int) int {
 	return slices.IndexFunc(criteria, func(c AcCriterion) bool { return c.Index == index })
 }
 
+// AcNumbers lists the criteria's printed numbers, in slice order.
+func AcNumbers(criteria []AcCriterion) []int {
+	numbers := make([]int, len(criteria))
+	for i, c := range criteria {
+		numbers[i] = c.Index
+	}
+	return numbers
+}
+
 // SerializeAcCriteria serializes acceptance criteria to an AcCriteriaJSON value.
 func SerializeAcCriteria(criteria []AcCriterion) (AcCriteriaJSON, error) {
 	b, err := json.Marshal(criteria)

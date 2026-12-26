@@ -3085,13 +3085,13 @@ func registerBacklogTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 
 	s.AddTool(
 		mcpgo.NewTool("report_progress",
-			mcpgo.WithDescription("Update one acceptance criterion status during implementation. Role: work only — do not call from triage or review sessions. Call after completing each AC criterion: status=pass marks it done, fail marks it blocked, in_progress marks it active. Use criteria_index=0 for the first criterion."),
+			mcpgo.WithDescription("Update one acceptance criterion status during implementation. Role: work only — do not call from triage or review sessions. Call after completing each AC criterion: status=pass marks it done, fail marks it blocked, in_progress marks it active. Use the number get_backlog_item shows for the criterion as criteria_index."),
 			mcpgo.WithString("item_id",
 				mcpgo.Description("UUID of the backlog item"),
 				mcpgo.Required(),
 			),
 			mcpgo.WithNumber("criteria_index",
-				mcpgo.Description("Zero-based index of the acceptance criterion to update (0 = first criterion)"),
+				mcpgo.Description("Number of the acceptance criterion to update, as shown by get_backlog_item"),
 				mcpgo.Required(),
 				mcpgo.Min(0),
 			),

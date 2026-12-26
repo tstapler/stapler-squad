@@ -20,7 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
 
-var renderedCriterion = regexp.MustCompile(`(?m)^(\d+)\. (?:\[[^\]]*\] )?(crit-\w+)`)
+var renderedCriterion = regexp.MustCompile(`(?m)(?:^|: |; )(\d+)[.:] (?:\[[^\]]*\] )?(crit-\w+)`)
 
 // renderedIndexes extracts "crit-x" -> printed number from a rendered checklist.
 func renderedIndexes(text string) map[string]int {
@@ -69,6 +69,10 @@ func TestAcceptanceCriteriaNumbering_AgreesAcrossSurfaces(t *testing.T) {
 
 			require.Equal(t, want, renderedIndexes(domain.BuildAcChecklist(criteria)), "initial prompt")
 
+			require.Equal(t, want, renderedIndexes(unmetAcCriteriaError(item).Error()), "request_review rejection")
+			require.Equal(t, want, renderedIndexes(pipeline.BuildHeadlessTriagePrompt(item, t.TempDir())), "triage prompt")
+			require.Equal(t, want, renderedIndexes(pipeline.BuildHeadlessReviewPrompt(item, criteria, "diff", false, "", pipeline.ReviewContextExtras{})), "review prompt")
+
 			dir := t.TempDir()
 			require.NoError(t, pipeline.WriteSlashCommands(nil, item, dir))
 			paths, err := filepath.Glob(filepath.Join(dir, ".claude", "commands", "backlog", "*-[0-9]*.md"))
@@ -85,7 +89,12 @@ func TestAcceptanceCriteriaNumbering_AgreesAcrossSurfaces(t *testing.T) {
 			slices.Sort(names)
 			require.Equal(t, []string{"done-0.md", fmt.Sprintf("done-%d.md", b), "fail-0.md", fmt.Sprintf("fail-%d.md", b)}, names)
 
-			require.NoError(t, storage.UpdateAcCriterionStatus(ctx, item.ID, want["crit-b"], "done", ""))
+			callerCtx, _ := linkedSession(t, storage, item.ID, "work")
+			res, err := h.reportProgress(callerCtx, mcptest.MakeToolReq(map[string]interface{}{
+				"item_id": item.ID, "criteria_index": float64(want["crit-b"]), "status": "pass",
+			}))
+			require.NoError(t, err)
+			require.False(t, res.IsError, "report_progress result")
 			after, err := storage.GetBacklogItem(ctx, item.ID)
 			require.NoError(t, err)
 			updated, err := domain.ParseAcCriteria(after.AcceptanceCriteria)

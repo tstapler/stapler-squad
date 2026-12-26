@@ -46,7 +46,7 @@ func registerOwnerActionTools(s *mcpserver.MCPServer, h *peerHelpHandlers) {
 		mcpgo.WithArray("allowed_responses", mcpgo.Required(),
 			mcpgo.Description("The responses the owner may pick, e.g. [\"record waiver\", \"provide evidence\", \"approve\", \"reject\"]."),
 			mcpgo.Items(map[string]any{"type": "string"})),
-		mcpgo.WithNumber("waive_criterion_index", mcpgo.Description("Optional 0-based index of an acceptance criterion you cannot honestly satisfy "+
+		mcpgo.WithNumber("waive_criterion_index", mcpgo.Description("Optional number (as shown by get_backlog_item) of an acceptance criterion you cannot honestly satisfy "+
 			"(e.g. it depends on an unrelated flaky test, or on a failure that will not reproduce). The \""+domain.OwnerActionWaiveResponse+"\" "+
 			"response is added for you; when the owner picks it the criterion is waived automatically (audited) and you are woken with the answer. "+
 			"Put the evidence in question, since the owner decides from it.")),
