@@ -362,7 +362,7 @@ func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallTool
 	criteria, parseErr := domain.ParseAcCriteria(item.AcceptanceCriteria)
 	if parseErr == nil && len(criteria) > 0 {
 		sb.WriteString("## Acceptance Criteria\n")
-		for i, c := range criteria {
+		for _, c := range criteria {
 			var marker string
 			switch c.Status {
 			case "done":
@@ -372,7 +372,7 @@ func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallTool
 			default:
 				marker = "[ ]"
 			}
-			fmt.Fprintf(&sb, "%d. %s %s\n", i+1, marker, pipeline.SanitizeForAgentContext(c.Text, 500))
+			fmt.Fprintf(&sb, "%d. %s %s\n", c.Index, marker, pipeline.SanitizeForAgentContext(c.Text, 500))
 		}
 		sb.WriteString("\n")
 	}

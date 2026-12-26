@@ -181,10 +181,11 @@ func (h *peerHelpHandlers) prepareWaiverRequest(ctx context.Context, itemID stri
 		return nil, "", mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load item: %v", err), "")
 	}
 	criteria, err := domain.ParseAcCriteria(item.AcceptanceCriteria)
-	if err != nil || idx < 0 || idx >= len(criteria) {
+	pos := domain.AcPosition(criteria, idx)
+	if err != nil || pos < 0 {
 		return nil, "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("waive_criterion_index %d is not a criterion of this item (it has %d)", idx, len(criteria)), "")
 	}
-	if st := criteria[idx].Status; st == domain.AcStatusDone || st == domain.AcStatusWaived {
+	if st := criteria[pos].Status; st == domain.AcStatusDone || st == domain.AcStatusWaived {
 		return nil, "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("criterion %d is already %s; nothing to waive", idx, st), "")
 	}
 	if !slices.Contains(responses, domain.OwnerActionWaiveResponse) {

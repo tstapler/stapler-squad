@@ -31,10 +31,8 @@ func FlaggedForOwner(perCriterionJSON string, criteria []domain.AcCriterion) []d
 	}
 	var out []domain.CriterionVerdict
 	for _, v := range verdicts {
-		if !v.NeedsOwner() || v.CriterionIndex < 0 || v.CriterionIndex >= len(criteria) {
-			continue
-		}
-		if st := criteria[v.CriterionIndex].Status; st == domain.AcStatusDone || st == domain.AcStatusWaived {
+		pos := domain.AcPosition(criteria, v.CriterionIndex)
+		if !v.NeedsOwner() || pos < 0 || criteria[pos].Status.IsSatisfied() {
 			continue
 		}
 		out = append(out, v)

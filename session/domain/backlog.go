@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -585,7 +586,24 @@ func ParseAcCriteria(raw AcCriteriaJSON) ([]AcCriterion, error) {
 	if err := json.Unmarshal([]byte(raw), &criteria); err != nil {
 		return nil, err
 	}
+	// Colliding indexes cannot identify a criterion, so number those lists by position.
+	// Unique indexes, gaps included, are kept.
+	seen := make(map[int]bool, len(criteria))
+	for _, c := range criteria {
+		seen[c.Index] = true
+	}
+	if len(seen) < len(criteria) {
+		for i := range criteria {
+			criteria[i].Index = i
+		}
+	}
 	return criteria, nil
+}
+
+// AcPosition returns the slice position of the criterion numbered index, or -1. That number is
+// what every surface prints, so callers must not use it as a slice position directly.
+func AcPosition(criteria []AcCriterion, index int) int {
+	return slices.IndexFunc(criteria, func(c AcCriterion) bool { return c.Index == index })
 }
 
 // SerializeAcCriteria serializes acceptance criteria to an AcCriteriaJSON value.
