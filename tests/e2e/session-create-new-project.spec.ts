@@ -48,7 +48,7 @@ test.describe('new project session creation', () => {
     const omnibar = new OmnibarPage(page);
     await omnibar.open();
     await omnibar.selectType('new_project');
-    await page.getByRole('textbox', { name: /^Session Name/ }).fill('test-project');
+    await omnibar.sessionName.fill('test-project');
 
     // Neither field filled — submit disabled
     await expect(omnibar.submitButton).toBeDisabled();
@@ -92,7 +92,7 @@ test.describe('new project session creation', () => {
     await omnibar.open();
     await omnibar.selectType('new_project');
 
-    await page.getByRole('textbox', { name: /^Session Name/ }).fill('e2e-new-project');
+    await omnibar.sessionName.fill(`e2e-new-project-${test.info().project.name}-${Date.now()}`);
     await page.getByLabel('Parent Directory *').fill(slotTmp('e2e-projects'));
     await page.getByLabel('Project Name *').fill('test-repo');
 
@@ -146,8 +146,8 @@ test.describe('directory mode path confirmation', () => {
     await omnibar.selectType('directory');
 
     // Fill in a path that definitely doesn't exist
-    await page.locator('input[aria-label="Session source input"]').fill(missingDir('xyz'));
-    await page.getByRole('textbox', { name: /^Session Name/ }).fill('e2e-dir-confirm');
+    await omnibar.input.fill(missingDir('xyz'));
+    await omnibar.sessionName.fill('e2e-dir-confirm');
 
     await expect(omnibar.submitButton).toBeEnabled({ timeout: 3000 });
     await omnibar.submitButton.click();
@@ -164,8 +164,8 @@ test.describe('directory mode path confirmation', () => {
     await omnibar.open();
     await omnibar.selectType('directory');
 
-    await page.locator('input[aria-label="Session source input"]').fill(missingDir('abc'));
-    await page.getByRole('textbox', { name: /^Session Name/ }).fill('e2e-dir-cancel');
+    await omnibar.input.fill(missingDir('abc'));
+    await omnibar.sessionName.fill('e2e-dir-cancel');
 
     await expect(omnibar.submitButton).toBeEnabled({ timeout: 3000 });
     await omnibar.submitButton.click();
@@ -183,8 +183,8 @@ test.describe('directory mode path confirmation', () => {
     await omnibar.open();
     await omnibar.selectType('directory');
 
-    await page.locator('input[aria-label="Session source input"]').fill(missingDir('def'));
-    await page.getByRole('textbox', { name: /^Session Name/ }).fill(`e2e-dir-confirm-create-${test.info().project.name}`);
+    await omnibar.input.fill(missingDir('def'));
+    await omnibar.sessionName.fill(`e2e-dir-confirm-create-${test.info().project.name}-${Date.now()}`);
 
     await expect(omnibar.submitButton).toBeEnabled({ timeout: 3000 });
     await omnibar.submitButton.click();

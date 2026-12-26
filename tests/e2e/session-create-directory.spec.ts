@@ -35,7 +35,7 @@ test.describe('directory session creation', () => {
     await omnibar.selectType('directory');
 
     // Main input is empty — submit must be disabled regardless of session name
-    await page.getByRole('textbox', { name: /^Session Name/ }).fill('my-dir-session');
+    await omnibar.sessionName.fill('my-dir-session');
     await expect(omnibar.submitButton).toBeDisabled();
   });
 
@@ -45,7 +45,7 @@ test.describe('directory session creation', () => {
     await omnibar.selectType('directory');
 
     // Type a local path — triggers LocalPath detection and auto-fills session name
-    await page.locator('input[aria-label="Session source input"]').fill('/tmp');
+    await omnibar.input.fill('/tmp');
 
     // Wait until detection enables the submit button (avoids arbitrary sleep)
     await expect(omnibar.submitButton).toBeEnabled({ timeout: 3000 });
@@ -71,7 +71,7 @@ test.describe('directory session creation', () => {
     const omnibar = new OmnibarPage(page);
     await omnibar.open();
     await omnibar.selectType('directory');
-    await page.locator('input[aria-label="Session source input"]').fill('/tmp');
+    await omnibar.input.fill('/tmp');
     await expect(omnibar.submitButton).toBeEnabled({ timeout: 3000 });
 
     const requestPromise = page.waitForRequest(
@@ -99,7 +99,7 @@ test.describe('directory session creation', () => {
     const omnibar = new OmnibarPage(page);
     await omnibar.open();
     await omnibar.selectType('directory');
-    await page.locator('input[aria-label="Session source input"]').fill('/tmp');
+    await omnibar.input.fill('/tmp');
     await expect(omnibar.submitButton).toBeEnabled({ timeout: 3000 });
 
     // Held until the pending state has been observed, so the abort cannot outrun it.
@@ -113,6 +113,8 @@ test.describe('directory session creation', () => {
     await omnibar.submitButton.click();
     await expect(omnibar.submitButton).toHaveText('Creating...');
     failRequest();
+
+    await expect(page.getByTestId('omnibar-create-error')).toBeVisible();
 
     // Once the (simulated) timeout fires, the button must re-enable — not
     // stay grayed out indefinitely.

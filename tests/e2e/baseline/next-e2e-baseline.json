@@ -9,11 +9,11 @@
   ],
   "nextVersion": "15.3.2",
   "playwrightVersion": "1.56.1",
-  "specCount": 2693,
+  "specCount": 2517,
   "counts": {
-   "fail": 85,
+   "fail": 87,
    "pass": 2197,
-   "skipped": 170,
+   "skipped": 168,
    "flaky": 65
   }
  },
@@ -11731,22 +11731,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -11759,22 +11743,6 @@
    "title": "alias:invoke > alias:browse_should_showEmptyState_When_atSignTypedAndNoAliasesConfigured",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -11801,22 +11769,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -11829,22 +11781,6 @@
    "title": "alias:invoke > alias:browse_should_showEmptyState_When_atSignTypedAndNoAliasesConfigured",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -47031,22 +46967,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -47129,22 +47049,6 @@
    "title": "launcher-presets > launcher-presets_should_CreateSessionWithPresetProgram_When_RowClickedAndFormSubmitted",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -56228,22 +56132,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -56263,22 +56151,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -56368,22 +56240,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": null
@@ -56394,22 +56250,6 @@
    "title": "one-off session creation > creation panel stays visible while typing session name",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -56434,22 +56274,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": null
@@ -56460,22 +56284,6 @@
    "title": "one-off session creation > shows one-off option in creation panel",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -56500,22 +56308,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": null
@@ -56526,22 +56318,6 @@
    "title": "one-off session creation > creation panel stays visible while typing session name",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -56566,22 +56342,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": null
@@ -56592,22 +56352,6 @@
    "title": "one-off session creation > shows one-off option in creation panel",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92163,22 +91907,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92191,22 +91919,6 @@
    "title": "directory session creation > CreateSession request carries a bounded Connect-Timeout-Ms header",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92233,22 +91945,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92261,22 +91957,6 @@
    "title": "directory session creation > hides branch controls when directory is selected",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92303,22 +91983,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92338,22 +92002,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92366,22 +92014,6 @@
    "title": "directory session creation > submit is disabled without a path",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92408,22 +92040,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92436,22 +92052,6 @@
    "title": "directory session creation > CreateSession request carries a bounded Connect-Timeout-Ms header",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92478,22 +92078,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92506,22 +92090,6 @@
    "title": "directory session creation > hides branch controls when directory is selected",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92548,22 +92116,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92576,22 +92128,6 @@
    "title": "directory session creation > shows working directory field for directory mode",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92618,22 +92154,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92646,22 +92166,6 @@
    "title": "existing worktree session creation > existing worktree option is selectable",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92688,22 +92192,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92716,22 +92204,6 @@
    "title": "existing worktree session creation > hides branch controls when existing worktree is selected",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92758,22 +92230,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92786,22 +92242,6 @@
    "title": "existing worktree session creation > shows working directory field for existing worktree mode",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92828,22 +92268,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92856,22 +92280,6 @@
    "title": "existing worktree session creation > submit is disabled when worktree path is empty",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92898,22 +92306,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92926,22 +92318,6 @@
    "title": "existing worktree session creation > falls back to manual entry when ListWorktrees hangs",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -92968,22 +92344,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -92996,22 +92356,6 @@
    "title": "existing worktree session creation > sends existing worktree type with worktree path in payload",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93038,22 +92382,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93066,22 +92394,6 @@
    "title": "existing worktree session creation > shows worktree path input when existing worktree is selected",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93108,22 +92420,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93136,22 +92432,6 @@
    "title": "directory mode path confirmation > T-E2E-NP-009: shows confirmation dialog when directory path does not exist",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93178,22 +92458,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93206,22 +92470,6 @@
    "title": "directory mode path confirmation > T-E2E-NP-011: confirming sends request with createIfMissing=true",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93248,22 +92496,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93276,22 +92508,6 @@
    "title": "new project session creation > T-E2E-NP-002: selecting New Project shows parent dir and project name fields",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93318,22 +92534,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93346,22 +92546,6 @@
    "title": "new project session creation > T-E2E-NP-004: submit is disabled until both parent dir and project name are filled",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93388,22 +92572,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93416,22 +92584,6 @@
    "title": "new project session creation > T-E2E-NP-006: switching \"Open as\" to Directory hides branch field",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93458,22 +92610,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93486,22 +92622,6 @@
    "title": "new project session creation > T-E2E-NP-008: hides the path detection input when New Project is selected",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93528,22 +92648,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93556,22 +92660,6 @@
    "title": "directory mode path confirmation > T-E2E-NP-010: cancelling the confirmation dialog closes it without creating session",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93598,22 +92686,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93626,22 +92698,6 @@
    "title": "new project session creation > T-E2E-NP-001: New Project radio button is visible in creation panel",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93668,22 +92724,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93696,22 +92736,6 @@
    "title": "new project session creation > T-E2E-NP-003: path preview updates as user types parent dir and project name",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93738,22 +92762,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93766,22 +92774,6 @@
    "title": "new project session creation > T-E2E-NP-005: \"Open as\" radio group defaults to New Worktree",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -93808,22 +92800,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93843,22 +92819,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -93871,22 +92831,6 @@
    "title": "new project session creation > T-E2E-NP-008: hides the path detection input when New Project is selected",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -94007,22 +92951,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -94035,22 +92963,6 @@
    "title": "new worktree session creation > sends new worktree type with branch in payload",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -94218,22 +93130,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -94246,22 +93142,6 @@
    "title": "new worktree session creation > sends new worktree type with branch in payload",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -106185,13 +105065,17 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium",
    "title": "Touch targets — session detail (mobile) > mobile keyboard keys are ≥44×44px",
-   "class": "skipped",
+   "class": "fail",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "failed"
+      },
+      {
+       "retry": 1,
+       "status": "failed"
       }
      ]
     },
@@ -106199,7 +105083,11 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "failed"
+      },
+      {
+       "retry": 1,
+       "status": "failed"
       }
      ]
     },
@@ -106207,7 +105095,11 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "failed"
+      },
+      {
+       "retry": 1,
+       "status": "failed"
       }
      ]
     }
@@ -106222,22 +105114,6 @@
    "title": "Touch targets — session detail (mobile) > session more-actions button is ≥44×44px",
    "class": "skipped",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "skipped"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "skipped"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -106264,22 +105140,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -106292,22 +105152,6 @@
    "title": "Touch targets — sessions list page (mobile) > bottom nav items are ≥44px tall",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -106334,22 +105178,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -106362,22 +105190,6 @@
    "title": "Touch targets — sessions list page (mobile) > new session button is ≥44×44px",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -106404,22 +105216,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -106432,22 +105228,6 @@
    "title": "Touch targets — sessions list page (mobile) > session row overflow (\"More session actions\") button is ≥44×44px",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -106535,13 +105315,17 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium-dom",
    "title": "Touch targets — session detail (mobile) > mobile keyboard keys are ≥44×44px",
-   "class": "skipped",
+   "class": "fail",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "failed"
+      },
+      {
+       "retry": 1,
+       "status": "failed"
       }
      ]
     },
@@ -106549,7 +105333,11 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "failed"
+      },
+      {
+       "retry": 1,
+       "status": "failed"
       }
      ]
     },
@@ -106557,7 +105345,11 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "failed"
+      },
+      {
+       "retry": 1,
+       "status": "failed"
       }
      ]
     }
@@ -106572,22 +105364,6 @@
    "title": "Touch targets — session detail (mobile) > session more-actions button is ≥44×44px",
    "class": "skipped",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "skipped"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "skipped"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -106614,22 +105390,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -106642,22 +105402,6 @@
    "title": "Touch targets — sessions list page (mobile) > bottom nav items are ≥44px tall",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -106684,22 +105428,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -106712,22 +105440,6 @@
    "title": "Touch targets — sessions list page (mobile) > new session button is ≥44×44px",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {
@@ -106754,22 +105466,6 @@
        "status": "passed"
       }
      ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
     }
    ],
    "routesVisited": [
@@ -106782,22 +105478,6 @@
    "title": "Touch targets — sessions list page (mobile) > session row overflow (\"More session actions\") button is ≥44×44px",
    "class": "pass",
    "runs": [
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "passed"
-      }
-     ]
-    },
     {
      "attempts": [
       {

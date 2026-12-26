@@ -32,7 +32,7 @@ test.describe('new worktree session creation', () => {
     const omnibar = new OmnibarPage(page);
     await omnibar.open();
 
-    await page.getByRole('textbox', { name: /^Session Name/ }).fill('my-feature');
+    await omnibar.sessionName.fill('my-feature');
     const branchInput = page.getByLabel(/Git Branch/i);
     await expect(branchInput).toBeVisible();
     await expect(branchInput).toBeDisabled();
@@ -58,7 +58,7 @@ test.describe('new worktree session creation', () => {
     await omnibar.open();
 
     // Type a local path — triggers detection and auto-fills session name (used as branch)
-    await page.locator('input[aria-label="Session source input"]').fill('/tmp');
+    await omnibar.input.fill('/tmp');
     await expect(omnibar.submitButton).toBeEnabled({ timeout: 3000 });
 
     const requestPromise = page.waitForRequest(

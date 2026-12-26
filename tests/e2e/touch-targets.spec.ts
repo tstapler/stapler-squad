@@ -152,7 +152,7 @@ test.describe('Touch targets — sessions list page (mobile)', () => {
 // ─── Session detail page (mobile) ────────────────────────────────────────────
 
 test.describe('Touch targets — session detail (mobile)', () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
   let sessionId: string;
 
@@ -169,16 +169,11 @@ test.describe('Touch targets — session detail (mobile)', () => {
   });
 
   test.afterEach(async () => {
-    await new SessionClient(baseUrl()).deleteSession(sessionId, true);
+    if (sessionId) await new SessionClient(baseUrl()).deleteSession(sessionId, true);
+    sessionId = '';
   });
 
   test('terminal toolbar toggle is ≥44×44px', async ({ page }) => {
-    const toggle = page.getByTestId('toolbar-toggle');
-    const visible = await toggle.isVisible().catch(() => false);
-    if (!visible) {
-      test.skip(true, 'No session open — toolbar toggle not visible');
-      return;
-    }
     await assertTouchTarget(page, 'toolbar-toggle', 'Terminal toolbar toggle');
   });
 
@@ -197,15 +192,11 @@ test.describe('Touch targets — session detail (mobile)', () => {
   });
 
   test('mobile keyboard keys are ≥44×44px', async ({ page }) => {
+    const show = page.getByRole('button', { name: 'Show mobile keyboard' });
+    if (await show.isVisible()) await show.click();
     const keys = page.getByTestId('mobile-key');
+    await expect(keys.first()).toBeVisible();
     const count = await keys.count();
-    if (count === 0) {
-      test.skip(
-        true,
-        'No mobile keyboard keys found — keyboard overlay not visible on this viewport',
-      );
-      return;
-    }
 
     for (let i = 0; i < count; i++) {
       const box = await keys.nth(i).boundingBox();

@@ -18,16 +18,18 @@ const ADVANCED_TYPES: ReadonlySet<SessionType> = new Set(['existing_worktree', '
 /** The omnibar's creation panel. */
 export class OmnibarPage {
   readonly input: Locator;
+  readonly sessionName: Locator;
   readonly typeGroup: Locator;
   readonly submitButton: Locator;
 
   constructor(private readonly page: Page) {
     this.input = page.getByRole('combobox', { name: 'Session source input' });
+    this.sessionName = page.getByRole('textbox', { name: /^Session Name/ });
     this.typeGroup = page.getByRole('radiogroup', { name: 'Session Type' });
     this.submitButton = page.getByTestId('omnibar-create-session-button');
   }
 
-  /** Loads the app and opens the omnibar in creation mode. */
+  /** Loads the app and opens the omnibar in creation mode. Needs at least one (seeded) session. */
   async open(): Promise<void> {
     await this.page.goto(baseUrl(), { waitUntil: 'domcontentloaded' });
     // A rendered session means the app has mounted; a shortcut pressed before that is dropped.

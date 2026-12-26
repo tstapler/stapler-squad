@@ -46,8 +46,8 @@ test.describe('existing worktree session creation', () => {
     await omnibar.selectType('existing_worktree');
 
     // Provide path + name — but no existingWorktree path
-    await page.locator('input[aria-label="Session source input"]').fill('/tmp');
-    await page.getByRole('textbox', { name: /^Session Name/ }).fill('my-worktree-session');
+    await omnibar.input.fill('/tmp');
+    await omnibar.sessionName.fill('my-worktree-session');
 
     // canSubmit requires existingWorktree.trim() to be non-empty for this mode
     await expect(omnibar.submitButton).toBeDisabled();
@@ -58,9 +58,9 @@ test.describe('existing worktree session creation', () => {
     await omnibar.open();
     await omnibar.selectType('existing_worktree');
 
-    await page.locator('input[aria-label="Session source input"]').fill('/tmp');
+    await omnibar.input.fill('/tmp');
     // Wait for detection (auto-fills session name, but does NOT enable submit yet — worktree required)
-    await expect(page.getByRole('textbox', { name: /^Session Name/ })).not.toHaveValue('', { timeout: 3000 });
+    await expect(omnibar.sessionName).not.toHaveValue('', { timeout: 3000 });
 
     // Fill the existing worktree path (text input, no worktrees pre-seeded in test server)
     await page.getByLabel('Existing Worktree Path').fill('/tmp/worktree');
@@ -96,7 +96,7 @@ test.describe('existing worktree session creation', () => {
     });
 
     await omnibar.selectType('existing_worktree');
-    await page.locator('input[aria-label="Session source input"]').fill('/tmp');
+    await omnibar.input.fill('/tmp');
 
     // Loading state shows first...
     await expect(page.getByText(/Scanning for git worktrees/i)).toBeVisible({ timeout: 3000 });

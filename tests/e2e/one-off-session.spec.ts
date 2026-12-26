@@ -26,7 +26,7 @@ test.describe('one-off session creation', () => {
     await expect(page.getByPlaceholder(/path|directory|repo/i)).not.toBeVisible();
 
     // Session name input must still be visible and required
-    await expect(page.getByRole('textbox', { name: /^Session Name/ })).toBeVisible();
+    await expect(omnibar.sessionName).toBeVisible();
   });
 
   test('creation panel stays visible while typing session name', async ({ page }) => {
@@ -38,7 +38,7 @@ test.describe('one-off session creation', () => {
 
     await omnibar.selectType('one_off');
 
-    const nameInput = page.getByRole('textbox', { name: /^Session Name/ });
+    const nameInput = omnibar.sessionName;
     await expect(nameInput).toBeVisible({ timeout: 5000 });
 
     // Type character-by-character — each keystroke previously triggered the bug
@@ -58,7 +58,7 @@ test.describe('one-off session creation', () => {
 
     // Select One-off and fill title via the labelled Session Name field
     await omnibar.selectType('one_off');
-    await page.getByRole('textbox', { name: /^Session Name/ }).fill('e2e-one-off-test');
+    await omnibar.sessionName.fill(`e2e-one-off-test-${test.info().project.name}-${Date.now()}`);
 
     // Intercept the CreateSession RPC to verify one_off is set
     const requestPromise = page.waitForRequest(

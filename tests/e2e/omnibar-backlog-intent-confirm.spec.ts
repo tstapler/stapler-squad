@@ -13,7 +13,8 @@ test.describe('Omnibar Backlog Intent Intake Confirmation', () => {
     // Detection is debounced and Enter is ignored until it applies, so press until the review replaces the input.
     const backlogForm = page.getByTestId('backlog-item-form');
     await expect(async () => {
-      if (await omnibar.input.isVisible()) await omnibar.input.press('Enter');
+      // The review can replace the input mid-press; toBeHidden below decides the outcome.
+      if (await omnibar.input.isVisible()) await omnibar.input.press('Enter', { timeout: 1000 }).catch(() => {});
       await expect(omnibar.input).toBeHidden({ timeout: 1000 });
     }).toPass({ timeout: 10000 });
     await expect(backlogForm).toBeVisible({ timeout: 15000 });
