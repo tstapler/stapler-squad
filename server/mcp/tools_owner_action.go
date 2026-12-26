@@ -109,7 +109,7 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 		}
 		return scheduleErrorResult(err), nil
 	}
-	h.notifyOwnerAction(itemID, row.ID, question)
+	h.notifyOwnerAction(itemID, row.ID, strings.TrimPrefix(questionText, domain.OwnerActionQuestionPrefix))
 	return ok, nil
 }
 
@@ -194,9 +194,10 @@ func (h *peerHelpHandlers) prepareWaiverRequest(ctx context.Context, itemID stri
 		}
 		responses = append(responses, domain.OwnerActionWaiveResponse)
 	}
-	// The text is quoted because the web UI numbers criteria from 1, so the number alone misleads.
-	return responses, domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(idx) + question +
-		fmt.Sprintf("\n\nCriterion to be waived: %q", criteria[pos].Text), nil
+	// The criterion is quoted (the web UI numbers from 1) and goes first, so the agent's
+	// question cannot push it out of the clamped view or pose as it.
+	return responses, domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(idx) +
+		fmt.Sprintf("Criterion to be waived: %q\n\n", criteria[pos].Text) + question, nil
 }
 
 // optionalIntArg reads a JSON number argument as an int; ok is false when absent.

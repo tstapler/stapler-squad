@@ -139,7 +139,8 @@ func TestRequestOwnerAction_should_MarkWaiverTarget_And_AddWaiveResponse(t *test
 	idx, ok := domain.ParseOwnerActionWaiver(row.QuestionText)
 	assert.True(t, ok)
 	assert.Equal(t, 1, idx)
-	assert.Contains(t, row.QuestionText, `Criterion to be waived: "criterion B"`)
+	assert.Contains(t, row.QuestionText, "[waive AC 1] Criterion to be waived: \"criterion B\"\n\n",
+		"the real criterion precedes the agent's question")
 	assert.JSONEq(t, `["record waiver","provide evidence","Waive criterion"]`, row.Options)
 }
 
