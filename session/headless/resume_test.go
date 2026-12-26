@@ -3,6 +3,8 @@ package headless
 import (
 	"context"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,8 +16,11 @@ import (
 // CLI's per-session running totals (totalUSD, sessionTokens) and this call's
 // own token usage (callTokens), the shape observed from claude 2.1.358.
 func resultStream(totalUSD float64, sessionTokens, callTokens int) string {
-	return fmt.Sprintf(`{"type":"result","session_id":"sess-r","result":"ok","is_error":false,"total_cost_usd":%g,"usage":{"input_tokens":%d},"modelUsage":{"claude-haiku-4-5":{"inputTokens":%d}}}`+"\n",
-		totalUSD, callTokens, sessionTokens)
+	split := func(n int) []any { return []any{n / 10, n / 10, n / 10, n - 3*(n/10)} }
+	args := append(append([]any{totalUSD}, split(callTokens)...), split(sessionTokens)...)
+	return fmt.Sprintf(`{"type":"result","session_id":"sess-r","result":"ok","is_error":false,"total_cost_usd":%g,`+
+		`"usage":{"input_tokens":%d,"output_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d},`+
+		`"modelUsage":{"claude-haiku-4-5":{"inputTokens":%d,"outputTokens":%d,"cacheCreationInputTokens":%d,"cacheReadInputTokens":%d}}}`+"\n", args...)
 }
 
 type recordedCost struct {
@@ -80,6 +85,8 @@ func TestPool_should_ReportUnpriced_When_SessionTotalWasNotRestored(t *testing.T
 		"total fell":                 resultStream(0.01, 150, 50),
 		"tokens cover only the call": resultStream(0.09, 50, 50),
 		"no result line":             "plain text\n",
+		// Each token category counts: one short of prior + this call.
+		"one token short": resultStream(0.09, 149, 50),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -142,4 +149,86 @@ func TestPool_should_RecordCost_When_ResumedCallReportsAnError(t *testing.T) {
 	require.ErrorContains(t, err, "boom")
 	assert.True(t, got.priced)
 	assert.InDelta(t, 0.03, got.usd, 1e-9)
+}
+
+func TestPool_should_StartNewSession_When_ResumedCallEndsWithoutResult(t *testing.T) {
+	t.Parallel()
+	runner := NewFakeRunner(resultStream(0.05, 100, 100), "partial\n", resultStream(0.02, 40, 40))
+	pool := NewPoolWithRunner(PoolConfig{}, runner)
+	for range 3 {
+		_, _ = callCost(t, pool, "sys", CallOptions{})
+	}
+	assert.Contains(t, runner.ArgsForCall(1), "--resume")
+	assert.NotContains(t, runner.ArgsForCall(2), "--resume")
+}
+
+// cancelOnResume cancels the caller's context as a resumed call starts and
+// keeps its stdout open, so the call ends through the cancellation path.
+type cancelOnResume struct {
+	*FakeRunner
+	cancel context.CancelFunc
+}
+
+func (r cancelOnResume) Run(ctx context.Context, args []string, stdin io.Reader) (io.ReadCloser, func() error, error) {
+	stdout, stop, err := r.FakeRunner.Run(ctx, args, stdin)
+	if !slices.Contains(args, "--resume") {
+		return stdout, stop, err
+	}
+	pr, pw := io.Pipe()
+	r.cancel()
+	return pr, pw.Close, nil
+}
+
+func TestPool_should_StartNewSession_When_ResumedCallIsCancelled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runner := cancelOnResume{NewFakeRunner(resultStream(0.05, 100, 100), "", resultStream(0.02, 40, 40)), cancel}
+	pool := NewPoolWithRunner(PoolConfig{}, runner)
+	_, err := callCost(t, pool, "sys", CallOptions{})
+	require.NoError(t, err)
+
+	_, err = pool.CallBlocking(ctx, FeatureKeyCustom, "sys", "hi", CallOptions{}, DiscardCost)
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = callCost(t, pool, "sys", CallOptions{})
+	require.NoError(t, err)
+	assert.NotContains(t, runner.ArgsForCall(2), "--resume")
+}
+
+func TestPool_should_NotKeepSession_When_FirstCallReportsAnError(t *testing.T) {
+	t.Parallel()
+	failed := `{"type":"result","session_id":"sess-r","result":"boom","is_error":true,"total_cost_usd":0.08}` + "\n"
+	runner := NewFakeRunner(failed, resultStream(0.02, 40, 40))
+	pool := NewPoolWithRunner(PoolConfig{}, runner)
+
+	got, err := callCost(t, pool, "sys", CallOptions{})
+	require.Error(t, err)
+	assert.Equal(t, recordedCost{0.08, true}, got)
+	_, err = callCost(t, pool, "sys", CallOptions{})
+	require.NoError(t, err)
+	assert.NotContains(t, runner.ArgsForCall(1), "--resume")
+}
+
+func TestPool_should_KeepNewSession_When_AStaleResumeSettles(t *testing.T) {
+	t.Parallel()
+	pool := NewPoolWithRunner(PoolConfig{}, NewFakeRunner())
+	pool.settle(FeatureKeyCustom, pool.acquireSession(FeatureKeyCustom, "a", ""), resultEvent{SessionID: "old", CostUSD: 0.05})
+	stale := pool.acquireSession(FeatureKeyCustom, "a", "")
+	pool.settle(FeatureKeyCustom, pool.acquireSession(FeatureKeyCustom, "b", ""), resultEvent{SessionID: "new", CostUSD: 0.01})
+
+	_, priced := pool.settle(FeatureKeyCustom, stale, resultEvent{SessionID: "old", CostUSD: 0.07})
+	assert.False(t, priced)
+	assert.Equal(t, "new", pool.acquireSession(FeatureKeyCustom, "b", "").resumeID)
+}
+
+func TestPool_should_DropSession_When_SessionTotalRegresses(t *testing.T) {
+	t.Parallel()
+	runner := NewFakeRunner(resultStream(0.05, 100, 100), resultStream(0.01, 50, 50), resultStream(0.09, 200, 40))
+	pool := NewPoolWithRunner(PoolConfig{}, runner)
+	for range 3 {
+		_, err := callCost(t, pool, "sys", CallOptions{})
+		require.NoError(t, err)
+	}
+	assert.NotContains(t, runner.ArgsForCall(2), "--resume")
 }

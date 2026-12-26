@@ -67,12 +67,14 @@ func (p *Pool) settle(key FeatureKey, plan *callPlan, result resultEvent) (usd f
 		state.sessionID, state.callCount = "", 0
 		return 0, false
 	}
-	state.total = total
 	u := result.Usage
 	callTokens := u.In + u.Out + u.CacheWrite + u.CacheRead
 	if total.costUSD < plan.base.costUSD || total.tokens < plan.base.tokens+callTokens {
+		// A total that was not restored is no baseline for the next call either.
+		state.sessionID, state.callCount = "", 0
 		return 0, false
 	}
+	state.total = total
 	return total.costUSD - plan.base.costUSD, true
 }
 

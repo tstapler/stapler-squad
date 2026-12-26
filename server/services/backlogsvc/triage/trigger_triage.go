@@ -669,9 +669,11 @@ func (h *TriageHandlers) TriggerTriage(
 
 		if isMidTaskStatus(raw) {
 			var contCost float64
-			raw, contCost = h.continueTriageAfterStatus(triageCaller, itemID, triagePrompt, triageResolvedModel, triageWorkDir, raw)
-			if contCost > 0 {
+			var contPriced bool
+			raw, contCost, contPriced = h.continueTriageAfterStatus(triageCaller, itemID, triagePrompt, triageResolvedModel, triageWorkDir, raw)
+			if contCost > 0 || !contPriced {
 				triageCostUSD += contCost
+				triageCostPriced = triageCostPriced && contPriced
 				_ = h.storage.UpdateItemSessionCost(cleanupCtx, isID, triageCostUSD, triageCostPriced)
 			}
 		}

@@ -223,14 +223,9 @@ func (p *Pool) acquireSession(key FeatureKey, systemPrompt, model string) *callP
 	state.callCount++
 	p.mu.Unlock()
 
-	// stream-json (one JSON object per line: system init, assistant messages,
-	// tool_use/tool_result, and a terminal "result" event carrying
-	// session_id/is_error/result/total_cost_usd) gives call() a per-line activity
-	// signal for idleTimeout and usage for the cost ceiling. --verbose is
-	// required: the CLI rejects --print with --output-format=stream-json
-	// otherwise (confirmed against the live binary).
-	// A resume repeats --model and --system-prompt: without --model the CLI
-	// switches to its default model.
+	// stream-json gives a per-line activity signal, usage for the cost ceiling and
+	// a terminal "result" event; the CLI requires --verbose with it. A resume must
+	// repeat --model, or the CLI switches to its default model.
 	plan.args = []string{"-p", "--output-format", "stream-json", "--verbose", "--system-prompt", systemPrompt, "--exclude-dynamic-system-prompt-sections"}
 	if model != "" {
 		plan.args = append(plan.args, "--model", model)
@@ -330,6 +325,12 @@ func (p *Pool) call(ctx context.Context, key FeatureKey, systemPrompt, userPromp
 		defer close(ch)
 		defer func() { <-p.concurrencySem }()
 		defer func() { _ = stop() }()
+		// Backstop for a terminal chunk that was never sent (ctx done first).
+		defer func() {
+			if !plan.settled {
+				p.dropSession(key, plan.resumeID)
+			}
+		}()
 
 		// Runs before the chunk is delivered, so a caller's next call sees it.
 		abandon := func(chunk StreamChunk) {
