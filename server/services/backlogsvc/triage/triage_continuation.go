@@ -26,6 +26,7 @@ func isMidTaskStatus(raw string) bool {
 // continueTriageAfterStatus makes one follow-up call after a "Waiting..." end of turn, returning
 // its raw output (the original on error), its cost and whether that cost is known.
 func (h *TriageHandlers) continueTriageAfterStatus(caller headless.PoolClient, itemID, prompt, model, workDir, priorRaw string) (raw string, cost float64, priced bool) {
+	priced = true // stays true when no call runs, so nothing was spent
 	ctx, cancel := context.WithTimeout(h.shutdownCtx, continuationBudget)
 	defer cancel()
 	raw, err := caller.CallBlocking(ctx, headless.FeatureKeyTriage, headless.HeadlessTriageSystemPrompt(),

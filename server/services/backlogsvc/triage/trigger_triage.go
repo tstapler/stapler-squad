@@ -672,9 +672,8 @@ func (h *TriageHandlers) TriggerTriage(
 			var contPriced bool
 			raw, contCost, contPriced = h.continueTriageAfterStatus(triageCaller, itemID, triagePrompt, triageResolvedModel, triageWorkDir, raw)
 			if contCost > 0 || !contPriced {
-				triageCostUSD += contCost
-				triageCostPriced = triageCostPriced && contPriced
-				_ = h.storage.UpdateItemSessionCost(cleanupCtx, isID, triageCostUSD, triageCostPriced)
+				// Additive: the first call's cost is already on the row.
+				_ = h.storage.UpdateItemSessionCost(cleanupCtx, isID, contCost, contPriced)
 			}
 		}
 

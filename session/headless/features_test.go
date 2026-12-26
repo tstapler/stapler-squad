@@ -78,7 +78,7 @@ func TestDraftPRDescription_ReturnsText_WhenFakeRunnerResponds(t *testing.T) {
 	runner := NewFakeRunner(resp)
 	pool := NewPoolWithRunner(PoolConfig{}, runner)
 
-	result, _, err := DraftPRDescription(context.Background(), pool, "Fix flaky test", "The test flaked under CI load.", "diff content", "feat/my-feature")
+	result, err := DraftPRDescription(context.Background(), pool, "Fix flaky test", "The test flaked under CI load.", "diff content", "feat/my-feature", DiscardCost)
 	require.NoError(t, err)
 	assert.Equal(t, prText, result)
 }
@@ -91,7 +91,7 @@ func TestDraftPRDescription_TruncatesDiff_WhenOver40000Bytes(t *testing.T) {
 	runner := NewFakeRunner(resp)
 	pool := NewPoolWithRunner(PoolConfig{}, runner)
 
-	_, _, err := DraftPRDescription(context.Background(), pool, "Title", "Description", bigDiff, "branch")
+	_, err := DraftPRDescription(context.Background(), pool, "Title", "Description", bigDiff, "branch", DiscardCost)
 	require.NoError(t, err)
 
 	// Inspect what was passed to the runner.
@@ -114,7 +114,7 @@ func TestDraftPRDescription_Error_WhenDiffEmpty(t *testing.T) {
 	runner := NewFakeRunner()
 	pool := NewPoolWithRunner(PoolConfig{}, runner)
 
-	_, _, err := DraftPRDescription(context.Background(), pool, "Title", "Description", "   ", "branch")
+	_, err := DraftPRDescription(context.Background(), pool, "Title", "Description", "   ", "branch", DiscardCost)
 	assert.Error(t, err)
 	assert.Equal(t, 0, runner.CallCount(), "LLM should never be called for an empty diff")
 }

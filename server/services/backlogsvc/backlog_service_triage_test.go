@@ -5614,6 +5614,31 @@ func TestTriggerTriage_should_EmitBudgetWarningLogLine_When_CostCrossesItemThres
 	assert.Contains(t, logged, "spent=5.05")
 }
 
+// The session row's cost is additive, so the continuation must add only its own call.
+func TestTriggerTriage_should_CountEachCallOnce_When_AContinuationRuns(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	pool := &fakeHeadlessPool{responses: []string{"Waiting for research agents...", validTriageJSON()}, cost: 0.15}
+	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
+	svc.SetHeadlessPool(pool)
+	item, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{
+		Title: "continuation cost", Status: string(domain.BacklogStatusIdea), RepoPath: t.TempDir(),
+	})
+	require.NoError(t, err)
+
+	_, err = svc.TriggerTriage(t.Context(), connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: item.ID}))
+	require.NoError(t, err)
+
+	wait.RequireEventually(t, func() bool {
+		sessions, listErr := storage.ListItemSessions(t.Context(), item.ID)
+		return listErr == nil && len(sessions) == 1 && sessions[0].EndedAt != nil
+	}, 10*time.Second, 50*time.Millisecond, "triage should finish")
+	sessions, err := storage.ListItemSessions(t.Context(), item.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, pool.callCount())
+	assert.InDelta(t, 0.30, sessions[0].EstimatedCostUsd, 1e-9)
+}
+
 // TestTriggerTriage_should_AutoApprovePlan_When_AutoApprovePlanSet is a
 // regression/coverage test for the opt-in "auto-approve plan" automation
 // setting: an item with AutoApprovePlan=true must have PlanApproved set true
