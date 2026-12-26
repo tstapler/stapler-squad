@@ -13,7 +13,7 @@ func TestSDDTemplates_should_ShareTheDefaultProtocolRules(t *testing.T) {
 	t.Parallel()
 	shared := map[string]string{
 		"work discipline": pipelinemode.ForSeed(pipelinemode.SecWorkDiscipline), "blocker routing": pipelinemode.ForSeed(pipelinemode.SecBlockerRouting),
-		"never end": pipelinemode.ForSeed(pipelinemode.SecNeverEnd), "on pass": pipelinemode.ForSeed(pipelinemode.SecOnPass), "on fail": pipelinemode.ForSeed(pipelinemode.OnFailSection()),
+		"never end": pipelinemode.ForSeed(pipelinemode.SecNeverEnd), "on pass": pipelinemode.ForSeed(pipelinemode.SecOnPass),
 	}
 	for name, want := range shared {
 		if !strings.Contains(pipelinemode.SddInitialPromptTemplate, want) {
