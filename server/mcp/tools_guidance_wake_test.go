@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
+	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -45,4 +47,36 @@ func TestArmAnswerWake_should_Fail_When_WakesAreOff(t *testing.T) {
 
 	require.Error(t, h.armAnswerWake(context.Background(), "asker", uuid.NewString()))
 	assert.Empty(t, backend.scheduled)
+}
+
+// An aborted request must not have paged the owner; an armed one pages once.
+func TestHumanRequests_should_AnnounceOnlyAfterTheWakeIsArmed(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{mcpkit.ToolRequestHelp, mcpkit.ToolRequestOwnerAction} {
+		for name, scheduleErr := range map[string]error{"armed": nil, "refused": wakes.ErrUnavailable} {
+			t.Run(tool+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				r := newToolRig(t)
+				sid := uuid.NewString()
+				args := map[string]any{"peer": "human", "question": "Ship it?"}
+				if tool == mcpkit.ToolRequestOwnerAction {
+					args = ownerActionArgs(r.linkedItem(sid))
+				}
+				var announced []string
+				r.storage.SetGuidanceCreatedHook(func(_ context.Context, d *domain.GuidanceRequestData) { announced = append(announced, d.ID) })
+				r.backend.scheduleErr = func(int, wakes.ScheduleRequest) error {
+					assert.Empty(t, announced, "announced before the wake was armed")
+					return scheduleErr
+				}
+
+				m := r.call(as(sid), tool, args)
+
+				if scheduleErr != nil {
+					assert.Empty(t, announced)
+					return
+				}
+				assert.Equal(t, []string{m["request_id"].(string)}, announced)
+			})
+		}
+	}
 }

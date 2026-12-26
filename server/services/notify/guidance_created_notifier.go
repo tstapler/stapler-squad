@@ -42,7 +42,7 @@ func guidanceCreatedNotifier(bus *events.EventBus, slack slackSend) func(context
 		if ownerAction {
 			title = "Owner action requested"
 		}
-		question, _ = secretscan.RedactSecrets(question) // it leaves the machine
+		question = secretscan.RedactForModel(question) // it leaves the machine
 
 		meta := map[string]string{"guidance_request_id": d.ID}
 		subject, path := d.AskerSessionUUID, "/"

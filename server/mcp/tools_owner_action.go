@@ -85,7 +85,9 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 		}
 	}
 	id, _ := uuid.Parse(itemID)
+	announce := func() {}
 	row, err := h.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
+		HoldAnnouncement: func(a func()) { announce = a },
 		Scope:            domain.RequestScopeBacklogItem,
 		ItemID:           &id,
 		AskerSessionUUID: caller,
@@ -107,6 +109,7 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 		}
 		return scheduleErrorResult(err), nil
 	}
+	announce() // only once the wake is armed: an aborted request must not page the owner
 	return ok, nil
 }
 

@@ -107,7 +107,8 @@ func (h *peerHelpHandlers) requestHelp(ctx context.Context, caller string, req m
 			return rejection, nil
 		}
 	}
-	row, err := h.createRequest(ctx, deps, caller, peer, question)
+	announce := func() {}
+	row, err := h.createRequest(ctx, deps, caller, peer, question, func(a func()) { announce = a })
 	if err != nil {
 		return h.createErrorResult(err), nil
 	}
@@ -122,6 +123,7 @@ func (h *peerHelpHandlers) requestHelp(ctx context.Context, caller string, req m
 		}
 		return scheduleErrorResult(err), nil
 	}
+	announce() // only once the wake is armed: an aborted request must not page the owner
 	h.gate.Metrics.Inc(wakes.MetricPeerHelp, peerStateWaiting)
 	out := RequestHelpResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, Peer: peer, State: peerStateWaiting}
 	if peer != peerHuman {
@@ -162,11 +164,11 @@ func (h *peerHelpHandlers) rejectPeer(ctx context.Context, deps *WakeToolDeps, c
 	return nil
 }
 
-func (h *peerHelpHandlers) createRequest(ctx context.Context, deps *WakeToolDeps, caller, peer, question string) (*domain.GuidanceRequestData, error) {
+func (h *peerHelpHandlers) createRequest(ctx context.Context, deps *WakeToolDeps, caller, peer, question string, hold func(func())) (*domain.GuidanceRequestData, error) {
 	if peer == peerHuman {
 		return h.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
 			Scope: domain.RequestScopeSession, SessionUUID: caller, AskerSessionUUID: caller,
-			QuestionText: question, QuestionType: domain.QuestionTypeShortAnswer,
+			QuestionText: question, QuestionType: domain.QuestionTypeShortAnswer, HoldAnnouncement: hold,
 		})
 	}
 	req, err := domain.NewGuidanceRequest(domain.GuidanceRequestParams{

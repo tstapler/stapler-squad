@@ -30,10 +30,19 @@ type CreatedHook func(ctx context.Context, data *domain.GuidanceRequestData)
 // rows are announced by their own pipelines.
 func (r *Repo) SetGuidanceCreatedHook(fn CreatedHook) { r.created.Store(&fn) }
 
-func (r *Repo) notifyCreated(ctx context.Context, data *domain.GuidanceRequestData) {
-	if fn := r.created.Load(); fn != nil && *fn != nil {
-		(*fn)(context.WithoutCancel(ctx), data)
+// announce runs the created hook for data, or passes it to hold to run later.
+func (r *Repo) announce(ctx context.Context, hold func(func()), data *domain.GuidanceRequestData) {
+	fn := r.created.Load()
+	if fn == nil || *fn == nil {
+		return
 	}
+	ctx = context.WithoutCancel(ctx)
+	run := func() { (*fn)(ctx, data) }
+	if hold != nil {
+		hold(run)
+		return
+	}
+	run()
 }
 
 // New returns a Repo over client, which must already hold the migrated schema.

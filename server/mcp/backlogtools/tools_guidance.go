@@ -178,8 +178,14 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 		Options:      parseGuidanceOptionsArg(args),
 		// Without an asker the request cannot wake anyone.
 		AskerSessionUUID: callerUUID,
+		AskerPolicy:      domain.AskerShared,
 		// TODO(phase 4): thread through config.GetGuidanceRequestPendingCap()
 		// once it lands; 0 falls back to domain.DefaultGuidanceRequestPendingCap.
+	}
+	// callerUUID is a client claim; only a proven one may be woken or take over a row.
+	_, verified := mcpkit.VerifiedCallerSessionUUID(ctx)
+	if verified {
+		in.AskerPolicy = domain.AskerTakesOver
 	}
 	if errRes := h.applyGuidanceRequestScopeFields(ctx, args, callerUUID, &in); errRes != nil {
 		return errRes, nil
@@ -208,7 +214,11 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 		h.routeEpicChildQuestion(ctx, data)
 	}
 	res := guidanceRequestToResult(data)
-	h.wakeOnAnswer(ctx, callerUUID, data, &res)
+	if verified {
+		h.wakeOnAnswer(ctx, callerUUID, data, &res)
+	} else {
+		res.WakeUnavailable = mcpkit.IdentityUnverifiedMessage
+	}
 	return mcpkit.OkResult(res), nil
 }
 
@@ -250,7 +260,8 @@ func (h *backlogHandlers) routeEpicChildQuestion(ctx context.Context, data *doma
 func (h *backlogHandlers) createStructuredGuidanceRequest(ctx context.Context, in domain.CreateGuidanceRequestInput, payload domain.QuestionPayload) (*domain.GuidanceRequestData, error) {
 	params := domain.GuidanceRequestParams{
 		Scope: in.Scope, SessionUUID: in.SessionUUID, QuestionText: in.QuestionText,
-		QuestionType: in.QuestionType, Options: in.Options, Payload: payload, AskerSessionUUID: in.AskerSessionUUID,
+		QuestionType: in.QuestionType, Options: in.Options, Payload: payload,
+		AskerSessionUUID: in.AskerSessionUUID, AskerPolicy: in.AskerPolicy,
 	}
 	if in.ItemID != nil {
 		params.ItemID = in.ItemID.String()
