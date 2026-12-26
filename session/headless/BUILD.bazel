@@ -45,6 +45,7 @@ go_test(
         "fanout_test.go",
         "feature_model_test.go",
         "features_test.go",
+        "fresh_session_test.go",
         "gemini_caller_test.go",
         "integration_test.go",
         "pool_test.go",

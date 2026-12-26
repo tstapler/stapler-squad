@@ -30,6 +30,10 @@ type CallOptions struct {
 	WorkDir string
 	// Model overrides the pool's DefaultModel for this call only.
 	Model string
+	// FreshSession starts a new conversation for this call and never stores it for
+	// resume. Set it when the input belongs to one item: a FeatureKey's session is
+	// shared by every caller of that key. WorkDir calls are always fresh.
+	FreshSession bool
 	// TimeoutSecs is unused by Pool directly — callers wrap ctx with WithTimeout.
 	TimeoutSecs int
 	// AllowedTools scopes a WorkDir-bearing call to a specific comma-separated
@@ -726,13 +730,9 @@ func (p *Pool) readResumedCallStream(ctx context.Context, key FeatureKey, stdout
 
 // CallWithOptions is like Call but allows overriding model and working directory.
 //
-// When opts.WorkDir is non-empty a fresh one-shot subprocess is used (bypassing
-// session caching, which is invalid across directory changes). The parent pool's
-// concurrency semaphore is still acquired so WorkDir calls count against the
-// pool-level cap.
-//
-// When opts.WorkDir is empty, opts.Model is forwarded to the pool's acquireSession
-// so the correct model is used for the first-call (session-initialisation) request.
+// A WorkDir or FreshSession call runs one-shot (session caching is invalid across
+// directory changes). Otherwise the key's session is resumed and opts.Model is
+// forwarded so the first call uses the right model.
 func (p *Pool) CallWithOptions(ctx context.Context, key FeatureKey, systemPrompt, userPrompt string, opts CallOptions) (<-chan StreamChunk, error) {
 	if opts.NoTools && opts.WorkDir == "" {
 		ch := make(chan StreamChunk)
@@ -741,71 +741,85 @@ func (p *Pool) CallWithOptions(ctx context.Context, key FeatureKey, systemPrompt
 	}
 	// Resolved here, not in call(): the WorkDir branch's one-shot pool has no FeatureModel.
 	opts.Model = p.modelFor(key, opts.Model)
-	if opts.WorkDir != "" {
-		pr, ok := p.runner.(*ProcessRunner)
-		if !ok {
-			ch := make(chan StreamChunk)
-			close(ch)
-			return ch, fmt.Errorf("CallWithOptions: WorkDir requires a ProcessRunner; got %T", p.runner)
-		}
-
-		// Acquire parent semaphore so WorkDir calls count toward the overall cap,
-		// bounded by maxQueueWait like call()'s own acquire — the oneShot pool
-		// below never blocks on its own semaphore, so without this bound here
-		// the BUG-093 queue-wait fix would never actually apply to a WorkDir
-		// caller (triage, review, PR creation, approval classification).
-		queueCtx, queueCancel := context.WithTimeout(ctx, maxQueueWait)
-		defer queueCancel()
-		select {
-		case p.concurrencySem <- struct{}{}:
-		case <-queueCtx.Done():
-			ch := make(chan StreamChunk)
-			close(ch)
-			if err := ctx.Err(); err != nil {
-				return ch, err
-			}
-			return ch, fmt.Errorf("headless pool: %w", ErrPoolSaturated)
-		}
-
-		dirRunner := pr.WithWorkDir(opts.WorkDir)
-		if opts.AllowedTools != "" || opts.PermissionMode != "" || opts.DisallowedTools != "" {
-			dirRunner = dirRunner.WithToolAccess(opts.AllowedTools, opts.PermissionMode, opts.DisallowedTools)
-		}
-		if opts.MCPConfig != "" {
-			dirRunner = dirRunner.WithMCPConfig(opts.MCPConfig)
-		}
-		if opts.NoTools {
-			dirRunner = dirRunner.WithNoTools()
-		}
-		oneShot := NewPoolWithRunner(PoolConfig{MaxCallsPerSession: 1, MaxConcurrentSessions: 1, DefaultModel: opts.Model}, dirRunner)
-		oneShot.fanout = FanoutLimits{MaxTurns: opts.MaxTurns, MaxSubagents: opts.MaxSubagents}
-		innerCh, err := oneShot.call(ctx, key, systemPrompt, userPrompt, opts.Model, oneShot.runner, costCeiling{maxUSD: opts.MaxCostUSD, maxTokens: opts.MaxTokens})
-		if err != nil {
-			<-p.concurrencySem
-			return innerCh, err
-		}
-
-		// Proxy the inner channel, releasing the parent semaphore when done.
-		// A plain blocking send (not a select racing ctx.Done()) is deliberate:
-		// drainChannelWithCost's reader always ranges over outCh until it's
-		// closed, regardless of ctx state, so this never blocks in practice —
-		// and once ctx is Done, a racing select would have a real chance of
-		// picking the ctx.Done() case over a ready send and silently dropping
-		// the inner goroutine's terminal error chunk (see call()'s sendFinal),
-		// which is exactly the failure this proxy must not reintroduce.
-		outCh := make(chan StreamChunk, 16)
-		go func() {
-			defer close(outCh)
-			defer func() { <-p.concurrencySem }()
-			for chunk := range innerCh {
-				outCh <- chunk
-			}
-		}()
-		return outCh, nil
+	if opts.WorkDir != "" || opts.FreshSession {
+		return p.callOneShot(ctx, key, systemPrompt, userPrompt, opts)
 	}
 
-	// No WorkDir override: use the pool's session reuse path, forwarding opts.Model.
+	// Shared path: the key's session is resumed, forwarding opts.Model.
 	return p.call(ctx, key, systemPrompt, userPrompt, opts.Model, p.runner, costCeiling{maxUSD: opts.MaxCostUSD, maxTokens: opts.MaxTokens})
+}
+
+// workDirRunner returns the pool's runner scoped to opts.WorkDir and its tool options.
+func (p *Pool) workDirRunner(opts CallOptions) (ClaudeRunner, error) {
+	pr, ok := p.runner.(*ProcessRunner)
+	if !ok {
+		return nil, fmt.Errorf("CallWithOptions: WorkDir requires a ProcessRunner; got %T", p.runner)
+	}
+	dirRunner := pr.WithWorkDir(opts.WorkDir)
+	if opts.AllowedTools != "" || opts.PermissionMode != "" || opts.DisallowedTools != "" {
+		dirRunner = dirRunner.WithToolAccess(opts.AllowedTools, opts.PermissionMode, opts.DisallowedTools)
+	}
+	if opts.MCPConfig != "" {
+		dirRunner = dirRunner.WithMCPConfig(opts.MCPConfig)
+	}
+	if opts.NoTools {
+		dirRunner = dirRunner.WithNoTools()
+	}
+	return dirRunner, nil
+}
+
+// callOneShot runs one call in a throwaway pool, so no session is resumed or kept.
+// The parent's semaphore is still held, so these calls count toward its cap.
+func (p *Pool) callOneShot(ctx context.Context, key FeatureKey, systemPrompt, userPrompt string, opts CallOptions) (<-chan StreamChunk, error) {
+	runner, fanout := p.runner, p.fanout
+	if opts.WorkDir != "" {
+		var err error
+		if runner, err = p.workDirRunner(opts); err != nil {
+			ch := make(chan StreamChunk)
+			close(ch)
+			return ch, err
+		}
+		fanout = FanoutLimits{MaxTurns: opts.MaxTurns, MaxSubagents: opts.MaxSubagents}
+	}
+
+	// Bounded by maxQueueWait like call()'s own acquire — the oneShot pool below
+	// never blocks on its own semaphore, so without this bound the BUG-093
+	// queue-wait fix would not apply to these callers.
+	queueCtx, queueCancel := context.WithTimeout(ctx, maxQueueWait)
+	defer queueCancel()
+	select {
+	case p.concurrencySem <- struct{}{}:
+	case <-queueCtx.Done():
+		ch := make(chan StreamChunk)
+		close(ch)
+		if err := ctx.Err(); err != nil {
+			return ch, err
+		}
+		return ch, fmt.Errorf("headless pool: %w", ErrPoolSaturated)
+	}
+
+	oneShot := NewPoolWithRunner(PoolConfig{MaxCallsPerSession: 1, MaxConcurrentSessions: 1, DefaultModel: opts.Model}, runner)
+	oneShot.fanout = fanout
+	innerCh, err := oneShot.call(ctx, key, systemPrompt, userPrompt, opts.Model, oneShot.runner, costCeiling{maxUSD: opts.MaxCostUSD, maxTokens: opts.MaxTokens})
+	if err != nil {
+		<-p.concurrencySem
+		return innerCh, err
+	}
+
+	// Proxy the inner channel, releasing the parent semaphore when done.
+	// A plain blocking send (not a select racing ctx.Done()) is deliberate:
+	// drainChannelWithCost's reader always ranges over outCh until it's closed,
+	// so this never blocks in practice — and once ctx is Done, a racing select
+	// could drop the inner goroutine's terminal error chunk (see call()'s sendFinal).
+	outCh := make(chan StreamChunk, 16)
+	go func() {
+		defer close(outCh)
+		defer func() { <-p.concurrencySem }()
+		for chunk := range innerCh {
+			outCh <- chunk
+		}
+	}()
+	return outCh, nil
 }
 
 // CostSink receives the USD cost of a completed CallBlocking call, plus whether
