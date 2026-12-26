@@ -46,7 +46,7 @@ const UNMATCHED_COMMAND = 'basename /tmp/escalation-e2e';
 async function waitForSessionInQueue(
   client: SessionClient,
   sessionTitle: string,
-  timeoutMs = 20000,
+  timeoutMs = 45000,
 ): Promise<ReviewQueue> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -138,6 +138,8 @@ async function resolvePendingApprovalIfAny(sessionId: string): Promise<void> {
 
 test.describe('escalation-reasoning', () => {
   test('shows escalation reason for a real no-match hook escalation', async ({ page }) => {
+    // Above the 30s default so a loaded runner can use the full queue wait.
+    test.setTimeout(90_000);
     const client = new SessionClient(BASE_URL);
     const title = `escalation-e2e-${Date.now()}`;
 

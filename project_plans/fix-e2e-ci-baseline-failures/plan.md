@@ -119,3 +119,13 @@ Both PRs can be opened simultaneously; Task 7 follows after both merge.
 | up-next-tabs overflow fix hides content (overflow:hidden on wrong element) | Medium | Medium | Use DOM measurement to verify content is accessible, not just visually hidden |
 | Jules/remote-workspaces triage entries require issue refs that don't exist yet | Low | Low | Create the issues first; they can be stubs |
 | CI baseline re-record runs against a different commit and picks up new noise | Low | Medium | Pin to a known-good SHA before re-recording |
+
+## Reconciliation at implementation time (main a1ba869)
+
+Checked against [E2E full run 52017501055](https://github.com/tstapler/stapler-squad/actions/runs/52017501055):
+
+- Tasks 5 and 6 dropped: `jules-settings` and `remote-workspaces` pass, so both features exist and there is nothing to defer.
+- Tasks 1-3 applied as hardening; those specs already pass there.
+- Task 4: the overflow was the auth-method tab row in the add-account panel (23px); it now wraps.
+- Added: the one flaky `unfinished-work` row. Dismiss consumed the shared fixture, and Reattach skipped itself when another item sorted first.
+- Task 7: no re-record; only the two repaired `up-next-tabs` rows move to `pass`.

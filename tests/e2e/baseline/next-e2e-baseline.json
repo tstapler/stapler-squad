@@ -11,8 +11,8 @@
   "playwrightVersion": "1.56.1",
   "specCount": 2693,
   "counts": {
-   "fail": 319,
-   "pass": 2142,
+   "fail": 317,
+   "pass": 2144,
    "skipped": 166,
    "flaky": 66
   }
@@ -109402,7 +109402,7 @@
    "spec": "up-next-tabs.spec.ts",
    "project": "chromium",
    "title": "Up Next tabs > narrow screen > upNext_should_HaveNoHorizontalOverflowAt320px_When_PRsPanelNotConnected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -109846,7 +109846,7 @@
    "spec": "up-next-tabs.spec.ts",
    "project": "chromium-dom",
    "title": "Up Next tabs > narrow screen > upNext_should_HaveNoHorizontalOverflowAt320px_When_PRsPanelNotConnected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
