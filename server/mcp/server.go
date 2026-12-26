@@ -242,7 +242,7 @@ func RunServer(
 func registerDiscoveryTools(s *mcpserver.MCPServer, d *discoveryHandlers) {
 	s.AddTool(
 		mcpgo.NewTool("list_sessions",
-			mcpgo.WithDescription("List Stapler Squad sessions. Returns a page of sessions with summary info. Prefer search_sessions when looking for a specific session — it is faster and returns less context. Default limit is 10 to avoid filling LLM context."),
+			mcpgo.WithDescription("List Stapler Squad sessions. Returns a page of sessions with summary info. Prefer search_sessions when looking for a specific session — it is faster and returns less context. Default limit is 10 to avoid filling LLM context. Each session includes ui_url (a link to it in the web UI) when STAPLER_SQUAD_PUBLIC_URL is configured."),
 			mcpgo.WithString("status_filter",
 				mcpgo.Description("Filter by status: running, paused, ready, loading, needs_approval"),
 				mcpgo.Enum("running", "paused", "ready", "loading", "needs_approval"),
@@ -262,7 +262,7 @@ func registerDiscoveryTools(s *mcpserver.MCPServer, d *discoveryHandlers) {
 
 	s.AddTool(
 		mcpgo.NewTool("get_session",
-			mcpgo.WithDescription("Get full details for a single Stapler Squad session by ID. Does not include terminal output — use read_session_output for that."),
+			mcpgo.WithDescription("Get full details for a single Stapler Squad session by ID. Does not include terminal output — use read_session_output for that. Includes ui_url (a link to the session in the web UI) when STAPLER_SQUAD_PUBLIC_URL is configured."),
 			mcpgo.WithString("session_id",
 				mcpgo.Description("Session ID (title) of the session to retrieve"),
 				mcpgo.Required(),
@@ -273,7 +273,7 @@ func registerDiscoveryTools(s *mcpserver.MCPServer, d *discoveryHandlers) {
 
 	s.AddTool(
 		mcpgo.NewTool("search_sessions",
-			mcpgo.WithDescription("Search sessions by text query or tags. Prefer this over list_sessions when looking for a specific session. Matches against title, path, branch, and tags."),
+			mcpgo.WithDescription("Search sessions by text query or tags. Prefer this over list_sessions when looking for a specific session. Matches against title, path, branch, and tags. Each session includes ui_url (a link to it in the web UI) when STAPLER_SQUAD_PUBLIC_URL is configured."),
 			mcpgo.WithString("query",
 				mcpgo.Description("Search query matched against title, path, branch, and tags"),
 				mcpgo.Required(),

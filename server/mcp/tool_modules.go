@@ -90,7 +90,9 @@ func registerModules(s *mcpserver.MCPServer, mods []ToolModule) {
 }
 
 func newDiscoveryModule(store session.InstanceStore) ToolModule {
-	return toolModuleFunc(func(s *mcpserver.MCPServer) { registerDiscoveryTools(s, &discoveryHandlers{store: store}) })
+	return toolModuleFunc(func(s *mcpserver.MCPServer) {
+		registerDiscoveryTools(s, &discoveryHandlers{store: store, publicURL: publicURLFromEnv()})
+	})
 }
 
 func newLifecycleModule(store session.InstanceStore, svc SessionLifecycle, diagnoseCheck diagnoseCallerCheck, createLimiter *tokenBucket) ToolModule {

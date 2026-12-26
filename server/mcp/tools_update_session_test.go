@@ -73,6 +73,7 @@ func TestUpdateSession_Title_RenamesTheExistingRow(t *testing.T) {
 	occupant := newLiveOccupant(t, before, t.TempDir())
 	lh := newWorktreeGuardHandlers(t, occupant)
 	occupant.Program = "claude"
+	lh.publicURL = "https://squad.example.com"
 	require.NoError(t, lh.store.AddInstance(occupant))
 	rows, err := lh.store.ListInstanceData()
 	require.NoError(t, err)
@@ -83,7 +84,10 @@ func TestUpdateSession_Title_RenamesTheExistingRow(t *testing.T) {
 		"title":      after,
 	}))
 	require.NoError(t, err)
-	require.True(t, mcptest.ParseResult(t, res)["success"].(bool))
+	m := mcptest.ParseResult(t, res)
+	require.True(t, m["success"].(bool))
+	assert.Equal(t, "https://squad.example.com/?session="+occupant.GetStableID(),
+		m["session"].(map[string]interface{})["ui_url"], "the link is by stable ID, so a rename keeps it")
 
 	rows, err = lh.store.ListInstanceData()
 	require.NoError(t, err)
