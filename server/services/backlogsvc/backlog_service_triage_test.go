@@ -3760,9 +3760,9 @@ func TestSpawnSessionFromItem_should_SetInstanceProgramViaInstanceOptions_When_W
 	require.Equal(t, 1, creator.callCount(),
 		"the override must reach instance creation via this single spawn call, never a follow-up SwitchProgram/Restart call")
 	call := creator.calls[0]
-	assert.Equal(t, "claude --model claude-sonnet-4-6 --effort medium", call.programOverride,
+	assert.Equal(t, "claude --model claude-sonnet-5-6 --effort medium", call.programOverride,
 		"family:sonnet must resolve to the concrete model ID via ResolveExecutorProgram, threaded as the programOverride argument")
-	assert.Equal(t, "claude --model claude-sonnet-4-6 --effort medium", call.inst.Program,
+	assert.Equal(t, "claude --model claude-sonnet-5-6 --effort medium", call.inst.Program,
 		"the spawned Instance must actually run on the resolved program, proving InstanceOptions.Program (not a post-hoc call) carried it")
 	assert.Contains(t, call.prompt, "kickoff: work-stage override item",
 		"the item's kickoff prompt must still be delivered in the same call that carries the program override — not dropped or raced")
@@ -3770,7 +3770,7 @@ func TestSpawnSessionFromItem_should_SetInstanceProgramViaInstanceOptions_When_W
 	sessions, listErr := storage.ListItemSessions(ctx, itemID)
 	require.NoError(t, listErr)
 	require.Len(t, sessions, 1)
-	assert.Equal(t, "claude-sonnet-4-6", sessions[0].ResolvedModel)
+	assert.Equal(t, "claude-sonnet-5-6", sessions[0].ResolvedModel)
 	assert.Empty(t, sessions[0].ResolvedProgram, "no program was explicitly configured on the stage executor, only a model")
 	assert.Equal(t, pipeline.ComputeExecutorHash("", "family:sonnet"), sessions[0].ExecutorSnapshotHash,
 		"must hash the RAW pre-ResolveModel model value, never the resolved concrete model ID")
@@ -4388,7 +4388,7 @@ func TestTriggerTriage_should_UseConfiguredTriageModel_When_PipelineModeIsDefaul
 		return pool.callCount() == 1
 	}, 5*time.Second, 50*time.Millisecond, "expected exactly one headless triage call")
 
-	assert.Equal(t, "claude-sonnet-4-6", pool.firstCall().model, "unpinned triage must use the configured default model, not the account default")
+	assert.Equal(t, "claude-sonnet-5-6", pool.firstCall().model, "unpinned triage must use the configured default model, not the account default")
 }
 
 // TestTriggerTriage_should_UseUnmodifiedRetriagePrompt_When_RetriagingRegardlessOfPipelineMode

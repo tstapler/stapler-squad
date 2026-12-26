@@ -238,6 +238,9 @@ func TestAnthropicContextWindow(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, 200_000, AnthropicContextWindow("claude-opus-4-5"))
 	assert.Equal(t, 200_000, AnthropicContextWindow("unknown-model"))
+	for _, m := range []string{"claude-sonnet-5", "claude --model claude-sonnet-5-6 --effort medium"} {
+		assert.Equal(t, 1_000_000, AnthropicContextWindow(m), m)
+	}
 	assert.Equal(t, 200_000, (&AnthropicLimitsClient{}).ModelContextWindow("claude-sonnet-4-5"))
 }
 
