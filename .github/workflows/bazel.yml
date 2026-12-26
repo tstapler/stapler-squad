@@ -185,6 +185,7 @@ jobs:
             echo "REMOTE_CACHE_FLAGS=$flags" >> "$GITHUB_ENV"
           else
             echo "::warning::remote cache proxy is not healthy; building without it"
+            tail -n 40 "$RUNNER_TEMP/bazel-cache-proxy/proxy.log" || true
             echo "REMOTE_CACHE_FLAGS=--remote_upload_local_results=false" >> "$GITHUB_ENV"
           fi
 
@@ -664,6 +665,7 @@ jobs:
               sed -n 's/^build:ci-cache-read /build /p' .bazelrc >> "$HOME/.bazelrc"
             else
               echo "::warning::remote cache proxy is not healthy; building without it"
+              tail -n 40 "$RUNNER_TEMP/bazel-cache-proxy/proxy.log" || true
             fi
           fi
           while pgrep -x rm >/dev/null; do sleep 2; done  # the background Free disk delete must finish before the build

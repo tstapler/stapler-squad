@@ -194,6 +194,7 @@ jobs:
               sed -n 's/^build:ci-cache-read /build /p' .bazelrc >> "$HOME/.bazelrc"
             else
               echo "::warning::remote cache proxy is not healthy; building without it"
+              tail -n 40 "$RUNNER_TEMP/bazel-cache-proxy/proxy.log" || true
             fi
           fi
 
