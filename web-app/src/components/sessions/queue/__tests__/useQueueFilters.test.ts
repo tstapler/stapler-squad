@@ -33,6 +33,27 @@ describe("useQueueFilters", () => {
     expect(result.current.activeFilterCount).toBe(3);
   });
 
+  it("seeds each include and exclude Set from its own URL key", () => {
+    const { result } = mount("priority=1&priorityExclude=2&reason=1&reasonExclude=2&severity=high&severityExclude=low&program=a&programExclude=b&category=c&categoryExclude=d&tag=e&tagExclude=f");
+    const r = result.current;
+    expect([r.priorityFilter, r.priorityExcludeFilter, r.reasonFilter, r.reasonExcludeFilter, r.severityFilter, r.severityExcludeFilter,
+      r.programFilter, r.programExcludeFilter, r.categoryFilter, r.categoryExcludeFilter, r.tagFilter, r.tagExcludeFilter].map((s) => [...s]))
+      .toEqual([[1], [2], [1], [2], ["high"], ["low"], ["a"], ["b"], ["c"], ["d"], ["e"], ["f"]]);
+  });
+
+  it("still honours a bookmarked ?sort=default", () => {
+    expect(mount("sort=default").result.current.sortField).toBe("default");
+  });
+
+  it("drops a pending search write on unmount", () => {
+    jest.useFakeTimers();
+    const { result, unmount } = mount();
+    act(() => result.current.handleSearchTextChange("abc"));
+    unmount();
+    act(() => { jest.advanceTimersByTime(300); });
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
   it("sorts by severity, not queue order, when the URL names no sort", () => {
     const { result } = mount();
     expect(result.current.sortField).toBe("severity");

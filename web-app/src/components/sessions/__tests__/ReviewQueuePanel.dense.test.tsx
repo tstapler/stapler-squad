@@ -148,6 +148,15 @@ describe("ReviewQueuePanel dense feedback and gating", () => {
     expect(screen.getByTestId("queue-decision-note")).toHaveTextContent("Needs connection");
   });
 
+  it("sends nothing when a blocked Approve or Deny is clicked", () => {
+    setOnline(false);
+    render(<ReviewQueuePanel density="dense" />);
+    fireEvent.click(screen.getByTestId("approve-sess-9"));
+    fireEvent.click(screen.getByTestId("deny-sess-9"));
+    expect(mockApprove).not.toHaveBeenCalled();
+    expect(mockDeny).not.toHaveBeenCalled();
+  });
+
   it("disables writes with Needs fresh data once a failing refresh is over 4 minutes old, and not before", () => {
     provide(items, { error: new Error("poll failed"), lastUpdatedAt: Date.now() - 100_000 });
     const { unmount } = render(<ReviewQueuePanel density="dense" />);
@@ -221,6 +230,24 @@ describe("ReviewQueuePanel dense feedback and gating", () => {
 describe("ReviewQueuePanel dense skip with Undo", () => {
   beforeEach(() => { jest.useFakeTimers(); provide([items[1], makeReviewItem({ sessionId: "sess-3", sessionName: "Idle three" })]); });
   afterEach(() => jest.useRealTimers());
+
+  it("moves focus back to the restored row on Undo", () => {
+    render(<ReviewQueuePanel density="dense" />);
+    fireEvent.click(screen.getByTestId("acknowledge-sess-2"));
+    act(() => { jest.advanceTimersByTime(50); });
+    expect(document.activeElement).toBe(screen.getByTestId("review-item-sess-3"));
+    fireEvent.click(screen.getByTestId("queue-undo"));
+    act(() => { jest.advanceTimersByTime(50); });
+    expect(document.activeElement).toBe(screen.getByTestId("review-item-sess-2"));
+  });
+
+  it("dismisses the resolved-elsewhere notice", () => {
+    const { rerender } = render(<ReviewQueuePanel density="dense" />);
+    provide([items[1]]);
+    rerender(<ReviewQueuePanel density="dense" />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss message" }));
+    expect(screen.queryByTestId("queue-snackbar")).toBeNull();
+  });
 
   it("removes the row at once, writes after the window and Undo restores without a write", async () => {
     render(<ReviewQueuePanel density="dense" />);

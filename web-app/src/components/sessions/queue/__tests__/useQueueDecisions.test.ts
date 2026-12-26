@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { useQueueDecisions } from "../useQueueDecisions";
+import { markResolvedHere } from "../queueFeedback";
 import { makeApprovalItem, makeReviewItem } from "./queueFixtures";
 import type { ReviewItem } from "@/gen/session/v1/types_pb";
 
@@ -126,6 +127,43 @@ describe("useQueueDecisions", () => {
     expect(deps.skipSession).toHaveBeenCalledWith("sess-2");
     rerender({ allItems: [approval] });
     expect(result.current.elsewhere).toEqual({ kind: "elsewhere", count: 1 });
+  });
+
+  it("counts a skip as its own as soon as the write starts, before it settles", async () => {
+    jest.useFakeTimers();
+    const { result, rerender, deps } = mount();
+    deps.skipSession.mockReturnValue(new Promise<void>(() => {}));
+    act(() => result.current.skipDenseRow(other, [approval, other]));
+    await act(async () => { jest.advanceTimersByTime(6_000); });
+    rerender({ allItems: [approval] });
+    expect(result.current.elsewhere).toBeNull();
+  });
+
+  it("stays quiet about a session resolved from the detail pane", () => {
+    const { result, rerender } = mount();
+    markResolvedHere("sess-2");
+    rerender({ allItems: [approval] });
+    expect(result.current.elsewhere).toBeNull();
+  });
+
+  it("reports a session that was resolved here, came back and was then handled elsewhere", async () => {
+    const { result, rerender } = mount();
+    await act(async () => { result.current.runDecision("sess-1", approvalId, "approve"); });
+    rerender({ allItems: [other] });
+    rerender({ allItems: [approval, other] });
+    rerender({ allItems: [other] });
+    expect(result.current.elsewhere).toEqual({ kind: "elsewhere", count: 1 });
+  });
+
+  it("hands focus to the neighbouring row on Skip", () => {
+    jest.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => { cb(0); return 0; });
+    const row = document.body.appendChild(document.createElement("div"));
+    row.dataset.testid = "review-item-sess-1";
+    row.tabIndex = -1;
+    const { result } = mount();
+    act(() => result.current.skipDenseRow(other, [approval, other]));
+    expect(document.activeElement).toBe(row);
+    row.remove();
   });
 
   it("clears the resolved-elsewhere notice after six seconds", () => {
