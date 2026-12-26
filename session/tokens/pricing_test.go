@@ -163,16 +163,16 @@ func TestEstimateCost_WhenSonnet5Model_ExpectExactPrice(t *testing.T) {
 	pt := DefaultPricingTable()
 
 	result := &ParseResult{
-		PrimaryModel: "claude-sonnet-5-6",
+		PrimaryModel: "claude-sonnet-5-20250929",
 		TotalInput:   1_000_000,
 		TotalOutput:  1_000_000,
 		TurnTimeline: []TurnStats{
-			{Model: "claude-sonnet-5-6", Input: 1_000_000, Output: 1_000_000},
+			{Model: "claude-sonnet-5-20250929", Input: 1_000_000, Output: 1_000_000},
 		},
 	}
 
 	cost, unpriced := pt.EstimateCost(result)
-	// claude-sonnet-5 introductory rate (through 2026-08-31): $2/MTok input +
+	// claude-sonnet-5 rate: $2/MTok input +
 	// $10/MTok output = $12/MTok for 1M each. Verified 2026-07-27 against
 	// https://platform.claude.com/docs/en/about-claude/pricing.
 	assert.InDelta(t, 12.0, cost, 0.0001)
@@ -191,6 +191,20 @@ func TestEstimateCost_WhenSonnet5Model_ExpectExactPrice(t *testing.T) {
 	assert.Less(t, sonnet5.InputPricePerMTok, sonnet4.InputPricePerMTok*5)
 	assert.Greater(t, sonnet5.OutputPricePerMTok, sonnet4.OutputPricePerMTok*0.2)
 	assert.Less(t, sonnet5.OutputPricePerMTok, sonnet4.OutputPricePerMTok*5)
+}
+
+func TestEstimateCost_WhenSonnet55Or56_ExpectOwnCacheReadRate(t *testing.T) {
+	t.Parallel()
+	pt := DefaultPricingTable()
+
+	for _, model := range []string{"claude-sonnet-5-5", "claude-sonnet-5-6", "claude-sonnet-5-6-20261201"} {
+		cost, unpriced := pt.EstimateCost(&ParseResult{TurnTimeline: []TurnStats{
+			{Model: model, Input: 1_000_000, Output: 1_000_000, CacheCreation: 1_000_000, CacheRead: 1_000_000},
+		}})
+		// $2 input + $10 output + $2.50 cache write + $0.10 cache read.
+		assert.InDelta(t, 14.60, cost, 0.0001, model)
+		assert.Empty(t, unpriced, model)
+	}
 }
 
 func TestDefaultPricingTable_WhenSonnet5EntryPresent_ExpectAllRateFieldsPopulated(t *testing.T) {
