@@ -181,12 +181,16 @@ func TestCreateSession_should_ReportStillCreatingAndSkipHooks_When_AwaitTimesOut
 	f := newRecordingSessionRPC()
 	f.awaitErr = domain.ErrCreationAwaitTimeout
 
-	res, err := lifecycleOver(f).createSessionWithAwaitTimeout(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "t-timeout", nil)), 7*time.Second)
+	lh := lifecycleOver(f)
+	lh.publicURL = "https://squad.example.com"
+	res, err := lh.createSessionWithAwaitTimeout(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "t-timeout", nil)), 7*time.Second)
 	require.NoError(t, err)
 
 	m := mcptest.ParseResult(t, res)
 	assert.True(t, m["success"].(bool))
 	assert.True(t, m["still_creating"].(bool))
+	assert.Equal(t, "https://squad.example.com/?session=created-id", m["ui_url"])
+	assert.Equal(t, m["ui_url"], m["session"].(map[string]interface{})["ui_url"])
 	assert.Equal(t, "created-id", f.awaitID, "awaits the id CreateSession returned")
 	assert.Equal(t, 7*time.Second, f.awaitTimeout)
 	assert.Zero(t, f.injected, "no hook injection before the pipeline reached Active")
