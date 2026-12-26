@@ -76,7 +76,7 @@ func (s *GuidanceRequestService) applyOwnerAnswer(ctx context.Context, data *dom
 	}
 	reason := strings.Join(refused, "; ")
 	if reason != "" {
-		s.note(ctx, itemID, fmt.Sprintf("Owner answer to request %s was not applied: %s", data.ID, reason))
+		s.note(ctx, itemID, fmt.Sprintf("Owner answer was not applied: %s (request %s)", reason, data.ID))
 		if s.notifier != nil {
 			s.notifier.Notify(itemID, "Your answer was not applied", truncateForNotification(reason),
 				int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INPUT_REQUIRED), true, true)
