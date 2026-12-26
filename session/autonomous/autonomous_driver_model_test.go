@@ -12,6 +12,17 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
+// keyRecorder notes each feature key before delegating to the real pool.
+type keyRecorder struct {
+	pool HeadlessPoolClient
+	keys chan headless.FeatureKey
+}
+
+func (r keyRecorder) CallBlocking(ctx context.Context, key headless.FeatureKey, sys, user string, opts headless.CallOptions, sink headless.CostSink) (string, error) {
+	r.keys <- key
+	return r.pool.CallBlocking(ctx, key, sys, user, opts, sink)
+}
+
 // The driver's feature key carries a per-session suffix; the autonomous_fix
 // model pin and user override must still reach the claude argv.
 func TestAutonomousDriver_run_should_useAutonomousFixModel_When_FeatureKeyIsSuffixed(t *testing.T) {
@@ -37,10 +48,11 @@ func TestAutonomousDriver_run_should_useAutonomousFixModel_When_FeatureKeyIsSuff
 			inst := instance.NewWithData(fields.Data{Title: "test-model", UUID: "abcdefgh-9999"})
 			cc, _ := claudectl.NewClaudeController(inst)
 			inst.SetControllerForTest(cc)
+			keys := make(chan headless.FeatureKey, 1)
 			driver := &AutonomousDriver{
 				inst:                   inst,
 				controller:             cc,
-				headlessPool:           pool,
+				headlessPool:           keyRecorder{pool: pool, keys: keys},
 				goal:                   "fix login",
 				maxTurns:               1,
 				idleSettlePollInterval: testIdleSettlePollInterval,
@@ -62,6 +74,18 @@ func TestAutonomousDriver_run_should_useAutonomousFixModel_When_FeatureKeyIsSuff
 			}
 			if !runner.ArgsContainSequence(0, "--model", tc.wantModel) {
 				t.Errorf("want --model %s, argv: %v", tc.wantModel, runner.ArgsForCall(0))
+			}
+			key := <-keys
+			if want := headless.FeatureKeyAutonomousFix + ":abcdefgh"; key != want {
+				t.Errorf("want per-session key %q, got %q", want, key)
+			}
+			selector := headless.NewSelector(func() headless.BackendSettings {
+				return headless.BackendSettings{PerFeature: map[string]string{
+					string(headless.FeatureKeyAutonomousFix): headless.BackendConsolette,
+				}}
+			})
+			if got := selector.Requested(key); got != headless.BackendConsolette {
+				t.Errorf("want the autonomous_fix backend override, got %q", got)
 			}
 		})
 	}
