@@ -807,21 +807,7 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 	// operator must merge it manually, so this needs a notification, not just a log line
 	// (same silent-failure pattern found and fixed elsewhere in this codebase — see
 	// docs/tasks/backlog-feature-improvement.md).
-	preflightSent := l.autoMergePreflight(wt.RepoPath, item.ID)
-	if autoErr := g.EnablePRAutoMerge(ctx, prNumber); autoErr != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR auto-merge item=%s pr=%d: %v", item.ID, prNumber, autoErr)
-		// A preflight sent for this PR already covers it: one message per PR.
-		if !preflightSent {
-			l.notify(item.ID,
-				"Auto-merge not enabled",
-				fmt.Sprintf("%s — PR #%d could not be set to auto-merge (%v). It will need to be merged manually once checks pass.", item.Title, prNumber, autoErr),
-				8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
-				false, true, // urgent, important — needs eventual manual merge, but only once checks pass
-			)
-		}
-	} else {
-		log.InfoLog().Printf("[BacklogLifecycle] pushAndCreatePR item=%s PR #%d auto-merge enabled", item.ID, prNumber)
-	}
+	l.armAutoMerge(ctx, g, item, wt.RepoPath, prURL, prNumber)
 
 	// Request a GitHub Copilot review so async Copilot feedback has a chance
 	// to land before the item goes unwatched at pr_pending. Best-effort: a
@@ -845,6 +831,29 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 		return
 	}
 	log.InfoLog().Printf("[BacklogLifecycle] pushAndCreatePR item=%s → pr_pending (PR #%d %s)", item.ID, prNumber, prURL)
+}
+
+// armAutoMerge sets the PR to auto-merge, unless the hold is on.
+func (l *BacklogLifecycleListener) armAutoMerge(ctx context.Context, g prCreator, item *backlogdto.BacklogItemData, repoPath, prURL string, prNumber int) {
+	if l.deferAutoMergeIfHeld(repoPath, prURL, prNumber) {
+		log.InfoLog().Printf("[BacklogLifecycle] pushAndCreatePR item=%s PR #%d auto-merge held", item.ID, prNumber)
+		return
+	}
+	preflightSent := l.autoMergePreflight(repoPath, item.ID)
+	if autoErr := g.EnablePRAutoMerge(ctx, prNumber); autoErr != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR auto-merge item=%s pr=%d: %v", item.ID, prNumber, autoErr)
+		// A preflight sent for this PR already covers it: one message per PR.
+		if !preflightSent {
+			l.notify(item.ID,
+				"Auto-merge not enabled",
+				fmt.Sprintf("%s — PR #%d could not be set to auto-merge (%v). It will need to be merged manually once checks pass.", item.Title, prNumber, autoErr),
+				8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
+				false, true, // urgent, important — needs eventual manual merge, but only once checks pass
+			)
+		}
+	} else {
+		log.InfoLog().Printf("[BacklogLifecycle] pushAndCreatePR item=%s PR #%d auto-merge enabled", item.ID, prNumber)
+	}
 }
 
 func prePRCommitMessage(itemTitle string) string {

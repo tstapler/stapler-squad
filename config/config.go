@@ -678,6 +678,15 @@ func EffectiveAutonomousDriverReadoption(cfg *Config) bool {
 	return cfg.GetFeatureFlagWithDefault(AutonomousDriverReadoptionFeatureFlag, autonomousDriverReadoptionDefault)
 }
 
+// BacklogAutoMergeHoldFeatureFlag is the owner's stop switch for backlog
+// auto-merge. Off by default and live-settable.
+const BacklogAutoMergeHoldFeatureFlag = "backlog:auto-merge-hold"
+
+// BacklogAutoMergeHold reads the switch from disk, so a flip needs no restart.
+func BacklogAutoMergeHold() bool {
+	return LoadConfig().GetFeatureFlag(BacklogAutoMergeHoldFeatureFlag)
+}
+
 // WorkflowEngineShadowFeatureFlag and the per-class enforce flags select the
 // backlog workflow engine mode (session.ModeFromFlags): shadow compares the
 // configured engine against today's answer without changing anything; an

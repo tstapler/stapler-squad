@@ -666,3 +666,29 @@ func TestPrFixReopen_should_RecordClosedTriggerWithoutCountingUnknown_When_PRClo
 	assert.Equal(t, []string{markerstore.PRFixTriggerClosed}, triggerValuesFor(t, er, item.ID))
 	assert.Equal(t, before, markerstore.PRFixTriggerUnknownCount(), "closed branch must not move the unknown counter")
 }
+
+type recordingMergeHold struct {
+	held     bool
+	deferred []int
+}
+
+func (h *recordingMergeHold) Held(github.RepoRef) bool { return h.held }
+func (h *recordingMergeHold) Defer(_ github.RepoRef, number int) {
+	h.deferred = append(h.deferred, number)
+}
+
+func TestDeferAutoMergeIfHeld_should_DeferOnlyWhileHeld(t *testing.T) {
+	t.Parallel()
+	const prURL = "https://github.com/o/r/pull/7"
+	l := &BacklogLifecycleListener{}
+	assert.False(t, l.deferAutoMergeIfHeld("", prURL, 7), "no hold wired")
+
+	hold := &recordingMergeHold{}
+	l.SetMergeHold(hold)
+	assert.False(t, l.deferAutoMergeIfHeld("", prURL, 7))
+	assert.Empty(t, hold.deferred)
+
+	hold.held = true
+	assert.True(t, l.deferAutoMergeIfHeld("", prURL, 7))
+	assert.Equal(t, []int{7}, hold.deferred)
+}
