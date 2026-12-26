@@ -486,3 +486,13 @@ export class OmnibarPage {
 **New files**: 1 (`tests/e2e/pages/OmnibarPage.ts`)
 **Modified files**: 10 spec files + 1 baseline JSON = 11 files
 **Production files modified**: 0
+
+---
+
+## Implementation notes (2026-12-26, after rebasing 4,134 commits onto main)
+
+Where the work departed from the plan above, which predates that rebase:
+
+- Onboarding is dismissed globally by `playwright.config.ts`, so `OmnibarPage` adds no init script; readiness is a rendered session row.
+- Label renames were only part of the failures. Also changed since: payload enums are strings, one-off sends `sessionType` instead of `oneOff`, a missing path shows an inline card (the dialog is now only a fallback), and a phone shows one cockpit pane at a time with no `session-header`.
+- Baseline rows were reclassified (82 `pass`, 4 `skipped`) from a local run, not removed.

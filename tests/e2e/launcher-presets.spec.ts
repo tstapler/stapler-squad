@@ -15,6 +15,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { test, expect } from "@playwright/test";
+import { OmnibarPage } from './pages/OmnibarPage';
 import { SessionClient } from "./helpers/session-client";
 import { baseUrl, testDir } from './helpers/base-url';
 
@@ -59,7 +60,8 @@ test.describe("launcher-presets", () => {
 
     // "Temporary (no git)" needs only a session name — no repo path/detection required —
     // the simplest session type for exercising the preset-select-then-submit flow.
-    await page.getByRole("radio", { name: /Temporary \(no git\)/ }).click();
+    const omnibar = new OmnibarPage(page);
+    await omnibar.selectType("one_off");
 
     const sessionTitle = `preset-e2e-${Date.now()}`;
     await page.getByLabel("Session Name *").fill(sessionTitle);
@@ -73,7 +75,7 @@ test.describe("launcher-presets", () => {
     await expect(chip).toContainText("E2E No-Op");
     await expect(chip).toContainText("true");
 
-    await page.getByTestId("omnibar-footer-submit").click();
+    await omnibar.submitButton.click();
     await page.waitForURL(/[?&]session=/, { timeout: 15000 });
 
     const sessionId = new URL(page.url()).searchParams.get("session");

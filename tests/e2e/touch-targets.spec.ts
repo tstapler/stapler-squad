@@ -18,7 +18,11 @@ const _features = [
  */
 
 import { test, expect, Page } from '@playwright/test';
+import { SessionDetailPage } from './pages/SessionDetailPage';
+import { SessionsPage } from './pages/SessionsPage';
 import { WindowTabStripPage } from './pages/WindowTabStripPage';
+import { SessionClient } from './helpers/session-client';
+import { baseUrl } from './helpers/base-url';
 
 const MIN_PX = 44;
 
@@ -51,7 +55,9 @@ test.describe('Touch targets — sessions list page (mobile)', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
-    await page.waitForSelector('[aria-label="Search sessions"], nav', {
+    // A phone shows one pane at a time, and the home page opens on an empty one.
+    await new SessionsPage(page).showSessionListPaneOnPhone();
+    await expect(page.locator('[data-testid="session-row"], [data-testid="session-card"]').first()).toBeVisible({
       timeout: 15000,
     });
   });
@@ -74,10 +80,10 @@ test.describe('Touch targets — sessions list page (mobile)', () => {
   });
 
   test('new session button is ≥44×44px', async ({ page }) => {
+    // The phone's primary control: the session list header has a second, smaller "+" with the same name.
     const btn = page
-      .getByRole('button', { name: /new session/i })
-      .or(page.getByTestId('new-session-button'))
-      .first();
+      .getByRole('navigation', { name: 'Bottom navigation' })
+      .getByRole('button', { name: 'Create new session' });
     await expect(btn).toBeVisible();
     const box = await btn.boundingBox();
     expect(box).not.toBeNull();
@@ -148,25 +154,22 @@ test.describe('Touch targets — sessions list page (mobile)', () => {
 test.describe('Touch targets — session detail (mobile)', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
+  let sessionId: string;
+
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-    await page.waitForSelector('[aria-label="Search sessions"]', {
-      timeout: 15000,
+    const session = await new SessionClient(baseUrl()).createSession({
+      title: `e2e-touch-${Date.now()}`,
+      path: '/tmp',
+      program: 'bash',
     });
+    sessionId = session.id;
+    await new SessionDetailPage(page).gotoSession(sessionId);
+    // The terminal's own toolbar, not session-header: a cockpit pane renders SessionDetail without one.
+    await expect(page.getByTestId('toolbar-toggle')).toBeVisible({ timeout: 15000 });
+  });
 
-    // Navigate into the first available session, if any.
-    const firstSession = page
-      .getByTestId('session-card')
-      .or(page.locator('[class*="sessionCard"]'))
-      .first();
-
-    const hasSession = (await firstSession.count()) > 0;
-    if (hasSession) {
-      await firstSession.click();
-      await page.waitForSelector('[data-testid="session-header"]', {
-        timeout: 10000,
-      });
-    }
+  test.afterEach(async () => {
+    await new SessionClient(baseUrl()).deleteSession(sessionId, true);
   });
 
   test('terminal toolbar toggle is ≥44×44px', async ({ page }) => {
@@ -183,7 +186,7 @@ test.describe('Touch targets — session detail (mobile)', () => {
     const btn = page.getByTestId('more-actions-button');
     const visible = await btn.isVisible().catch(() => false);
     if (!visible) {
-      test.skip(true, 'No session open — more-actions button not visible');
+      test.skip(true, 'SessionDetail header (and its more-actions button) is not rendered inside a cockpit pane');
       return;
     }
     await assertTouchTarget(
