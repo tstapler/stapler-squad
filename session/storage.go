@@ -1726,8 +1726,8 @@ func (s *Storage) UpdateItemSessionBranch(ctx context.Context, id string, branch
 
 // AddHeadlessCostBySessionUUID adds usd to the estimated_cost_usd of the ItemSession
 // for sessionUUID, if any. See EntRepository.AddHeadlessCostBySessionUUID.
-func (s *Storage) AddHeadlessCostBySessionUUID(ctx context.Context, sessionUUID string, usd float64) error {
-	return s.Repo.AddHeadlessCostBySessionUUID(ctx, sessionUUID, usd)
+func (s *Storage) AddHeadlessCostBySessionUUID(ctx context.Context, sessionUUID string, usd float64, priced bool) error {
+	return s.Repo.AddHeadlessCostBySessionUUID(ctx, sessionUUID, usd, priced)
 }
 
 // GetItemSessionBySessionAndItem looks up an ItemSession by both sessionUUID and backlog item ID.

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// ErrFanoutCeilingExceeded is returned when a first-call stream crossed its
+// ErrFanoutCeilingExceeded is returned when a call's stream crossed its
 // configured turn or subagent ceiling (CallOptions.MaxTurns/MaxSubagents).
 // Unwrap a *FanoutCeilingError from the returned error for the counters.
 var ErrFanoutCeilingExceeded = errors.New("headless pool: fan-out ceiling exceeded")

@@ -301,24 +301,21 @@ func GenerateAcceptanceCriteria(ctx context.Context, pool PoolClient, title, des
 // conversational non-answer (PR #174: "Empty diff — nothing to describe. Do you
 // want me to check the branch/PR directly...") instead of a usable body. Callers
 // should fall back to a boilerplate body on this error, same as any other.
-// Returns the drafted body and the USD cost of the call (0 on error) — callers
-// with a session to attribute it to should persist it, e.g. via
-// session.CostSinkForSessionUUID.
-func DraftPRDescription(ctx context.Context, pool PoolClient, itemTitle, itemDescription, diff, branchName string) (string, float64, error) {
+// The call's cost goes to sink, as with CallBlocking.
+func DraftPRDescription(ctx context.Context, pool PoolClient, itemTitle, itemDescription, diff, branchName string, sink CostSink) (string, error) {
 	if strings.TrimSpace(diff) == "" {
-		return "", 0, fmt.Errorf("DraftPRDescription: empty diff, nothing to describe")
+		return "", fmt.Errorf("DraftPRDescription: empty diff, nothing to describe")
 	}
 	if len(diff) > maxDiffSizePR {
 		diff = diff[:maxDiffSizePR]
 	}
 	userPrompt := fmt.Sprintf("Backlog item: %s\n\nProblem statement:\n%s\n\nBranch: %s\n\nDiff:\n%s",
 		itemTitle, itemDescription, branchName, diff)
-	var cost float64
-	raw, err := pool.CallBlocking(ctx, FeatureKeyPRDescription, prDescriptionSystemPrompt, userPrompt, CallOptions{}, func(usd float64, _ bool) { cost = usd })
+	raw, err := pool.CallBlocking(ctx, FeatureKeyPRDescription, prDescriptionSystemPrompt, userPrompt, CallOptions{}, sink)
 	if err != nil {
-		return "", cost, fmt.Errorf("DraftPRDescription: %w", err)
+		return "", fmt.Errorf("DraftPRDescription: %w", err)
 	}
-	return raw, cost, nil
+	return raw, nil
 }
 
 // SuggestCommitMessage calls the LLM to generate a Conventional Commit message.
