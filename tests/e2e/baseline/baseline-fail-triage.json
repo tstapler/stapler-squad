@@ -209,6 +209,20 @@
     "route-focus-and-announce.spec.ts",
     "visual-regression.spec.ts"
    ]
+  },
+  {
+   "id": "window-switcher-and-jump-to-session",
+   "rows": 31,
+   "issue": "https://github.com/tstapler/stapler-squad/issues/1240",
+   "rootCause": "Rows as filed on the Next build of 961107063. The Next build is gone (PR 1385). Rename textbox (window-switch-a11y, multi-window-cross-tab): handleWindowSwitchCommitted stole focus from the rename input, fixed in PR 1415, which also fixed stale assertions. Fixed in the 1240 PR: a11y-responsiveness-states was a real nested-interactive violation (close button inside role=tab); window-keepalive was the tab hover preview covering the pane header the test clicked. jump-to-session no longer reproduces; its cause was not determined.",
+   "specs": {
+    "window-switch-a11y.spec.ts": 24,
+    "a11y-responsiveness-states.spec.ts": 2,
+    "window-keepalive.spec.ts": 2,
+    "multi-window-cross-tab.spec.ts": 2,
+    "jump-to-session.spec.ts": 1
+   },
+   "coveredBy1208": []
   }
  ]
 }

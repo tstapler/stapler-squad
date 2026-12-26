@@ -5,6 +5,7 @@ import type { NamedWindow, WindowId } from "@/lib/window/windowTypes";
 import { workspaceDisplayName, uniqueWorkspaceLabels } from "@/lib/window/workspaceName";
 import { WindowPreviewCard, type SessionTitleLookup } from "./WindowLayoutPreview";
 import * as overviewStyles from "@/styles/window/windowOverview.css";
+import { visuallyHidden } from "@/styles/a11y.css";
 import { GESTURE_MOVEMENT_THRESHOLD_PX } from "@/lib/window/windowGestureConstants";
 import { useWindowSwipe } from "@/lib/window/useWindowSwipe";
 import type { WindowSwitchTrigger } from "@/lib/window/useWindowFocusMemory";
@@ -193,6 +194,10 @@ interface WindowTabCloseButtonProps {
   onClose: (id: WindowId) => void;
 }
 
+/**
+ * Pointer-only "×" inside the tab. Not a <button>: an interactive control nested in role="tab" fails axe's
+ * nested-interactive. Keyboard closes with Delete; screen readers use the hidden button beside the tablist.
+ */
 function WindowTabCloseButton({
   id,
   name,
@@ -200,15 +205,10 @@ function WindowTabCloseButton({
   onClose,
 }: WindowTabCloseButtonProps) {
   return (
-    <button
+    <span
       className={windowTabCloseButton({ active: isActive })}
       data-testid={`window-tab-close-${id}`}
-      // Roving tabindex (WAI-ARIA APG "tabs" pattern) means the tablist is a
-      // single stop in page Tab order; a native button defaults to tabIndex
-      // 0 and would add a second, per-tab stop. Closing is still reachable
-      // via mouse/touch here or via the tab's own Delete key (handleKeyDown).
-      tabIndex={-1}
-      aria-label={`Close ${name}`}
+      aria-hidden="true"
       title={`Close ${name}`}
       onClick={(e) => {
         e.stopPropagation();
@@ -217,7 +217,7 @@ function WindowTabCloseButton({
     >
       {/* analytics-exempt */}
       &times;
-    </button>
+    </span>
   );
 }
 
@@ -240,18 +240,8 @@ interface WindowTabButtonProps {
   tabRef: (id: WindowId, el: HTMLDivElement | null) => void;
 }
 
-// A <div role="tab"> rather than a native <button> — the close "×" control
-// must live inside the tab's own DOM subtree (nesting it as a sibling makes
-// it a direct, non-"tab"-role child of the parent role="tablist", which
-// fails axe's aria-required-children rule) and a real <button> cannot be
-// nested inside another <button>. `aria-label={w.name}` keeps this
-// element's own accessible name pinned to just the window name rather than
-// accumulating the nested close button's "Close <name>" text via
-// name-from-content. The nested real <button> still trips axe's separate
-// nested-interactive rule; this mirrors ShellTabLabel's identical
-// tab-with-inline-actions structure (SessionDetailView.tsx's shell tab
-// button), an established, pre-existing pattern in this codebase rather
-// than a new tradeoff introduced here.
+// A <div role="tab"> rather than a native <button> so the pointer "×" can live inside the tab's own DOM
+// subtree. `aria-label` pins the accessible name to the label, without the "×".
 function WindowTabButton({
   window: w,
   label,
@@ -292,6 +282,7 @@ function WindowTabButton({
       // Only the selected tab's panel is guaranteed to be in the DOM (the keep-alive host adds the rest).
       aria-controls={isActive ? windowPanelDomId(w.id) : undefined}
       aria-label={label}
+      aria-keyshortcuts={showClose ? "Delete" : undefined}
       tabIndex={isActive ? 0 : -1}
       data-testid={`window-tab-${w.id}`}
       className={windowTabButton({ active: isActive })}
@@ -481,6 +472,8 @@ const WindowTabStripInner = forwardRef<
     tabNodesRef.current.get(target.id)?.focus();
   };
 
+  const currentIndex = windows.findIndex((w) => w.id === currentWindowId);
+
   return (
     <>
       <div
@@ -528,6 +521,18 @@ const WindowTabStripInner = forwardRef<
             />
           ))}
         </div>
+        {/* Outside the tablist (aria-required-children); acts on the current workspace only. */}
+        {windows.length > 1 && currentIndex !== -1 && (
+          <button
+            className={visuallyHidden}
+            data-testid="window-close-current"
+            tabIndex={-1}
+            onClick={() => onClose(currentWindowId)}
+          >
+            {/* analytics-exempt */}
+            Close {labels[currentIndex]}
+          </button>
+        )}
         <button
           className={windowAddButton}
           data-testid="window-add-button"

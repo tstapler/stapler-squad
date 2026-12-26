@@ -57,3 +57,8 @@ PR #1385 / #1415.
 
 Three of four gates are already met. The item can be closed once the triage
 documentation is added.
+
+## Revision (implementation)
+
+Checks for the revised plan: `WindowTabStrip` Jest tests; the five item specs on `chromium` and `chromium-dom`
+with `--repeat-each=2`; the window tab strip cases in `accessibility.spec.ts`.

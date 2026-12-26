@@ -11,8 +11,8 @@
   "playwrightVersion": "1.56.1",
   "specCount": 2693,
   "counts": {
-   "fail": 319,
-   "pass": 2142,
+   "fail": 315,
+   "pass": 2146,
    "skipped": 166,
    "flaky": 66
   }
@@ -22,7 +22,7 @@
    "spec": "a11y-responsiveness-states.spec.ts",
    "project": "chromium",
    "title": "axeSweep_should_ReportNoWcagAaViolations_When_3RetainedWindows",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -67,7 +67,7 @@
    "spec": "a11y-responsiveness-states.spec.ts",
    "project": "chromium-dom",
    "title": "axeSweep_should_ReportNoWcagAaViolations_When_3RetainedWindows",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -114321,7 +114321,7 @@
    "spec": "window-keepalive.spec.ts",
    "project": "chromium",
    "title": "window keep-alive: hidden windows stay mounted but inert > keypress_should_BeHandledOnce_When_TwoWindowsMounted",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -114399,7 +114399,7 @@
    "spec": "window-keepalive.spec.ts",
    "project": "chromium-dom",
    "title": "window keep-alive: hidden windows stay mounted but inert > keypress_should_BeHandledOnce_When_TwoWindowsMounted",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [

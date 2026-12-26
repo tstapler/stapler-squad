@@ -115,7 +115,7 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1"), makeWindow("win-2", "Window 2")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} />);
 
-    expect(screen.getByRole("button", { name: "Close Workspace 2" })).toBeInTheDocument();
+    expect(screen.getByTestId("window-tab-close-win-2")).toHaveAttribute("title", "Close Workspace 2");
   });
 
   it("does not render a close button when only one window exists", () => {
@@ -130,7 +130,7 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Alpha"), makeWindow("win-2", "Beta")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-2" {...handlers} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Close Alpha" }));
+    fireEvent.click(screen.getByTestId("window-tab-close-win-1"));
     expect(handlers.onClose).toHaveBeenCalledWith("win-1");
     expect(handlers.onSwitch).not.toHaveBeenCalled();
   });
@@ -140,7 +140,7 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Alpha"), makeWindow("win-2", "Beta")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-2" {...handlers} />);
 
-    const closeButton = screen.getByRole("button", { name: "Close Alpha" });
+    const closeButton = screen.getByTestId("window-tab-close-win-1");
     expect(() => {
       fireEvent.click(closeButton);
       fireEvent.click(closeButton);
@@ -148,6 +148,19 @@ describe("WindowTabStrip", () => {
     expect(handlers.onClose).toHaveBeenCalledTimes(2);
     expect(handlers.onClose).toHaveBeenNthCalledWith(1, "win-1");
     expect(handlers.onClose).toHaveBeenNthCalledWith(2, "win-1");
+  });
+
+  it("offers screen readers a close button for the current workspace, outside the tablist", () => {
+    const handlers = makeHandlers();
+    const windows = [makeWindow("win-1", "Alpha"), makeWindow("win-2", "Beta")];
+    render(<WindowTabStrip windows={windows} currentWindowId="win-2" {...handlers} />);
+
+    const button = screen.getByRole("button", { name: "Close Beta" });
+    expect(screen.getByRole("tablist")).not.toContainElement(button);
+    expect(screen.getByRole("tab", { name: "Beta" }).querySelector("button")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Beta" })).toHaveAttribute("aria-keyshortcuts", "Delete");
+    fireEvent.click(button);
+    expect(handlers.onClose).toHaveBeenCalledWith("win-2");
   });
 
   it("calls onClose when Delete is pressed on a focused tab, and ignores Backspace", () => {

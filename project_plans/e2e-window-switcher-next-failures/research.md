@@ -65,47 +65,17 @@ PR #1415 also fixed two stale assertions in window-switch-a11y:
 2. `tablistKeys_should_KeepFocusOnTargetTab`: Tab from the active window tab now lands on
    the "New window" button (outside the tabpanel). Fixed to Tab until focus is inside the panel.
 
-## Finding 4: a11y-responsiveness-states.spec.ts (axe violations)
+## Findings 4-6 (corrected during implementation)
 
-**INFERRED** (no specific fix PR identified): With 3 retained windows and
-`window_keep_alive` ON, axe finds WCAG AA violations. The most likely cause: when
-`WindowTabEditor` renders during rename, the `<input>` appears as a direct child of
-`role="tablist"`, violating aria-required-children (`role="tab"` only). This would
-trigger axe's `aria-required-children` rule at WCAG 4.1.2 level.
+The earlier "Next SSR timing, passes on Bun" explanations were wrong. An empty `bun-expected-diff.json` does
+not show a spec passes: baseline-`fail` rows are excluded from the gate without being listed there.
 
-However, since the Next build no longer exists and the Bun runs of these specs pass
-(bun-expected-diff.json entries: []), this may be a timing-dependent issue: on the Next
-build, the axe sweep ran mid-rename, while the Bun build's render speed avoids the window.
-
-**Status**: Not directly fixed by an identifiable PR. Needs a Bun CI run to confirm
-current pass status.
-
-## Finding 5: window-keepalive.spec.ts (pane-leaf count mismatch)
-
-The failing test `keypress_should_BeHandledOnce_When_TwoWindowsMounted` splits a pane
-with `Ctrl+\` and asserts the active window's pane-leaf count increases by exactly 1
-while the hidden window stays unchanged.
-
-**INFERRED** root cause: With `window_keep_alive` ON, both windows are mounted in the
-DOM. If the keydown handler fires on both, the count in the hidden window may increment
-too. The timing-dependence (Next-only failure) suggests a render-order difference between
-Next and Bun: the hidden window's event listener may attach differently under SSR hydration.
-
-**Status**: No dedicated fix PR identified. Bun runs pass per bun-expected-diff.json.
-
-## Finding 6: jump-to-session.spec.ts (role-picker click timeout)
-
-The failing test `switches the open terminal to a different role via the role picker`
-clicks `jump-to-session-role-item-work`. The menu uses `createPortal` to render into
-`document.body` and the button has `data-testid={jump-to-session-role-item-${s.role}}`.
-
-**INFERRED** root cause: The role menu opens but `jump-to-session-role-item-work` is not
-found in time. The `roleOptions` array drives the menu items; if `sessionRole` values
-don't match the expected string "work", the testId would be `jump-to-session-role-item-`
-+ the actual value. Under the Next SSR path, the intercepted `GetBacklogItem` response
-injection via `page.route` may arrive late, causing the menu to render with no items.
-
-**Status**: One fail out of 6 runs (one `fail`, one `flaky` in the baseline). Bun runs pass.
+- **a11y-responsiveness-states**: VERIFIED failing on Bun (E2E full runs 52017501055 and 52011320325, and
+  locally). axe `nested-interactive`: the close `<button>` sat inside each `role="tab"`.
+- **window-keepalive** (`keypress_should_BeHandledOnce_When_TwoWindowsMounted`): VERIFIED failing in the same
+  runs. The tab hover preview opened under the parked pointer and intercepted the pane-header click. Reproduced
+  locally by waiting for `window-hover-preview` before clicking.
+- **jump-to-session**: passes in both runs and locally. Original cause not determined.
 
 ## Component Architecture Note
 
@@ -127,10 +97,8 @@ absolute positioning or a portal), but that is beyond the scope of this item.
 | multi-window-cross-tab fill timeout | Same focus-steal root cause | PR #1415 |
 | window-switch-a11y stale assertions | Tab-sequence and scoping bugs | PR #1415 |
 | All 5 specs on "Next build" | Next build removed | PR #1385 |
-| a11y-responsiveness axe violations | Likely timing (Next SSR); passes on Bun | No dedicated PR needed |
-| window-keepalive pane-leaf mismatch | Likely timing (Next SSR); passes on Bun | No dedicated PR needed |
-| jump-to-session role-picker timeout | Likely timing / route interception; passes on Bun | No dedicated PR needed |
+| a11y-responsiveness axe violations | Real nested-interactive violation | This item |
+| window-keepalive click timeout | Hover preview covers pane header | This item |
+| jump-to-session role-picker timeout | Not determined; no longer reproduces | - |
 
-**Conclusion**: This item is effectively resolved. The only open work is:
-1. Adding a triage entry to `baseline-fail-triage.json` documenting the resolution.
-2. Confirming that the 5 specs all pass on the current Bun build in CI.
+**Remaining work**: fix the two live failures, then add the triage entry and update the four baseline rows.
