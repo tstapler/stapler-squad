@@ -669,10 +669,11 @@ func (h *TriageHandlers) TriggerTriage(
 
 		if isMidTaskStatus(raw) {
 			var contCost float64
-			raw, contCost = h.continueTriageAfterStatus(triageCaller, itemID, triagePrompt, triageResolvedModel, triageWorkDir, raw)
-			if contCost > 0 {
-				triageCostUSD += contCost
-				_ = h.storage.UpdateItemSessionCost(cleanupCtx, isID, triageCostUSD, triageCostPriced)
+			var contPriced bool
+			raw, contCost, contPriced = h.continueTriageAfterStatus(triageCaller, itemID, triagePrompt, triageResolvedModel, triageWorkDir, raw)
+			if contCost > 0 || !contPriced {
+				// Additive: the first call's cost is already on the row.
+				_ = h.storage.UpdateItemSessionCost(cleanupCtx, isID, contCost, contPriced)
 			}
 		}
 

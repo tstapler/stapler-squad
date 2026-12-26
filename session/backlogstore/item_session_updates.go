@@ -282,11 +282,11 @@ func (b *Backlog) UpdateItemSessionBranch(ctx context.Context, id string, branch
 }
 
 // AddHeadlessCostBySessionUUID looks up the most recent ItemSession for sessionUUID
-// and adds usd to its estimated_cost_usd. A no-op (nil error) when usd <= 0 or when
+// and records the call's cost as UpdateItemSessionCost does. A no-op (nil error) when a priced usd <= 0 or when
 // sessionUUID has no ItemSession at all — most interactive sessions aren't
 // backlog-linked, and that's an expected, not exceptional, outcome here.
-func (b *Backlog) AddHeadlessCostBySessionUUID(ctx context.Context, sessionUUID string, usd float64) error {
-	if usd <= 0 {
+func (b *Backlog) AddHeadlessCostBySessionUUID(ctx context.Context, sessionUUID string, usd float64, priced bool) error {
+	if priced && usd <= 0 {
 		return nil
 	}
 	is, err := b.GetItemSessionBySessionUUID(ctx, sessionUUID)
@@ -296,10 +296,7 @@ func (b *Backlog) AddHeadlessCostBySessionUUID(ctx context.Context, sessionUUID 
 		}
 		return err
 	}
-	// CostSinkForSessionUUID (the sole caller of this method) already discards
-	// unpriced results before reaching here, so every call arriving at this
-	// point is Claude-authoritative.
-	return b.UpdateItemSessionCost(ctx, is.ID, usd, true)
+	return b.UpdateItemSessionCost(ctx, is.ID, usd, priced)
 }
 
 // SetItemSessionBaseCommit records the worktree's pre-work HEAD SHA for the
