@@ -27,6 +27,8 @@ type Deps struct {
 	RefParser        TrackerRefParser
 	PRCheckerFactory func(repoPath string) StuckReportPRChecker
 	GitHub           mcpkit.GitHub
+	// ArmAnswerWake wakes a session when its guidance request is answered.
+	ArmAnswerWake AnswerWakeArmer
 }
 
 // Toolset is the one handler set shared by the backlog, stuck-report and guidance tools.
@@ -59,5 +61,6 @@ func New(d Deps) Toolset {
 		refParser:        d.RefParser,
 		prCheckerFactory: d.PRCheckerFactory,
 		github:           d.GitHub,
+		armAnswerWake:    d.ArmAnswerWake,
 	}}
 }
