@@ -316,7 +316,9 @@ test.describe('unfinished-work', () => {
     await expect(dismissBtn).toBeVisible({ timeout: 3000 });
     await dismissBtn.click();
 
-    await dismissRequest;
+    const body = (await dismissRequest).postDataJSON();
+    expect(body.repoPath).toBeTruthy();
+    expect(body.branch).toBeTruthy();
   });
 
   test('unfinished-work > scan completed event updates last-scanned timestamp', async ({ page }) => {
