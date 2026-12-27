@@ -282,6 +282,18 @@ func TestSelectVet_should_VetImporters_OnlyWhenTheSwapChangesTheAPI(t *testing.T
 		{"new exported method on a shared type", map[string]string{"probe.go": "package git\nfunc (w *Worktree) Probe() {}\n"}, stockSrc, true},
 		{"shared signature differs", nil, strings.Replace(stockSrc, "(int64, error)", "(int, error)", 1), true},
 		{"shared type differs", map[string]string{"probe.go": "package git\ntype impl struct{ A int }\n"}, stockSrc + "type impl struct{}\n", true},
+		{"added type parameter", map[string]string{"probe.go": "package git\nfunc F[T, U any]() {}\n"}, stockSrc + "func F[T any]() {}\n", true},
+		{"one-sided unexported method on a shared type", map[string]string{"probe.go": "package git\nfunc (w *Worktree) seal() {}\n"}, stockSrc, true},
+		{"exported bool constant differs", map[string]string{"probe.go": "package git\nconst Flag = true\n"}, stockSrc + "const Flag = false\n", true},
+		{"unexported bool constant used elsewhere", map[string]string{"probe.go": "package git\nconst Flag = available\n"}, stockSrc + "const Flag = available\n", true},
+		{"same name, different import",
+			map[string]string{"probe.go": "package git\nimport \"m/a/v2\"\nfunc F() lib.T { return lib.T{} }\n"},
+			stockSrc + "func F() lib.T { return lib.T{} }\n", true},
+		{"same alias, different import",
+			map[string]string{"probe.go": "package git\nimport lib \"m/a\"\nfunc F() lib.T { return lib.T{} }\n"},
+			strings.Replace(stockSrc, `import "io"`, "import (\n\"io\"\nlib \"m/b\"\n)", 1) + "func F() lib.T { return lib.T{} }\n", true},
+		{"method declared through an alias", map[string]string{"probe.go": "package git\ntype w = Worktree\nfunc (w) Seal() {}\n"}, stockSrc, true},
+		{"cgo file", map[string]string{"probe.go": "package git\nimport \"C\"\n"}, stockSrc, true},
 		{"unparsable file", map[string]string{"probe.go": "package"}, stockSrc, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -312,5 +324,20 @@ func TestSelectVet_should_VetImporters_OnlyWhenTheSwapChangesTheAPI(t *testing.T
 				t.Fatalf("selectVet = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+func TestSelectVet_should_VetImporters_When_TheTagsLeaveAPackageEmpty(t *testing.T) {
+	t.Parallel()
+	gone := pkg{ImportPath: "m/gone", GoFiles: []string{"a.go"}}
+	caller := pkg{ImportPath: "m/caller", GoFiles: []string{"a.go"}, TestGoFiles: []string{"a_test.go"}, Imports: []string{"m/gone"}}
+	for name, tagged := range map[string][]pkg{
+		"omitted from the tagged listing": {caller},
+		"listed with no files":            {caller, {ImportPath: "m/gone"}},
+	} {
+		got := selectVet([]string{"gone/a.go"}, "m", []pkg{gone, caller}, tagged)
+		if !reflect.DeepEqual(got, []string{"./caller"}) {
+			t.Errorf("%s: selectVet = %v, want ./caller", name, got)
+		}
 	}
 }

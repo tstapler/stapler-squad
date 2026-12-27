@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -230,19 +231,24 @@ func (p pkg) importedFiles() []string {
 type decls struct {
 	sigs  map[string]string
 	types map[string]bool
+	// bools holds constants declared alone as true or false, whose value may not matter.
+	bools map[string]string
+	// unresolved is set when a signature has a qualifier that names no known import.
+	unresolved bool
 }
 
 func (d decls) visible(key string, other decls) bool {
-	recv, method, isMethod := strings.Cut(key, ".")
+	recv, _, isMethod := strings.Cut(key, ".")
 	if !isMethod {
 		return ast.IsExported(key)
 	}
-	// A type that only this side declares cannot be named by the files both builds share.
-	return ast.IsExported(method) && (!d.types[recv] || other.types[recv])
+	// A type that only this side declares cannot be named by the files both builds share. Any other
+	// method counts, exported or not: it can satisfy an interface importers use.
+	return !d.types[recv] || other.types[recv]
 }
 
 func parseDecls(dir string, files []string) (decls, error) {
-	d := decls{sigs: map[string]string{}, types: map[string]bool{}}
+	d := decls{sigs: map[string]string{}, types: map[string]bool{}, bools: map[string]string{}}
 	fset := token.NewFileSet()
 	for _, name := range files {
 		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.SkipObjectResolution)
@@ -259,7 +265,13 @@ func parseDecls(dir string, files []string) (decls, error) {
 	return d, nil
 }
 
-// qualifyImports rewrites "alias.Name" to the import path, so equal signatures name equal types.
+var (
+	identifier   = regexp.MustCompile(`^[\pL_][\pL\pN_]*$`)
+	majorVersion = regexp.MustCompile(`^v[0-9]+$`)
+)
+
+// qualifyImports rewrites "alias.Name" to the import path, so equal signatures name equal types. It
+// fails for cgo, dot imports, and an import whose package name the path does not give away.
 func qualifyImports(file *ast.File) error {
 	imports := map[string]string{}
 	for _, spec := range file.Imports {
@@ -267,9 +279,11 @@ func qualifyImports(file *ast.File) error {
 		name := path.Base(p)
 		if spec.Name != nil {
 			name = spec.Name.Name
+		} else if !identifier.MatchString(name) || majorVersion.MatchString(name) {
+			return fmt.Errorf("cannot tell the package name of %s", p)
 		}
-		if name == "." {
-			return fmt.Errorf("dot import of %s", p)
+		if p == "C" || name == "." {
+			return fmt.Errorf("cannot compare a file importing %s as %s", p, name)
 		}
 		imports[name] = p
 	}
@@ -306,9 +320,27 @@ func fieldTypes(fset *token.FileSet, list *ast.FieldList) string {
 	return strings.Join(out, ",")
 }
 
-func (d decls) add(fset *token.FileSet, decl ast.Decl) {
+// resolve notes a qualifier that qualifyImports did not rewrite.
+func (d *decls) resolve(nodes ...ast.Node) {
+	for _, node := range nodes {
+		ast.Inspect(node, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if x, ok := sel.X.(*ast.Ident); ok && !strings.HasPrefix(x.Name, `"`) {
+					d.unresolved = true
+				}
+			}
+			return true
+		})
+	}
+}
+
+func (d *decls) add(fset *token.FileSet, decl ast.Decl) {
 	switch decl := decl.(type) {
 	case *ast.FuncDecl:
+		d.resolve(decl.Type)
+		if decl.Recv != nil {
+			d.resolve(decl.Recv)
+		}
 		key, recv := decl.Name.Name, fieldTypes(fset, decl.Recv)
 		if recv != "" {
 			base, _, _ := strings.Cut(strings.TrimPrefix(recv, "*"), "[")
@@ -316,21 +348,34 @@ func (d decls) add(fset *token.FileSet, decl ast.Decl) {
 		}
 		var typeParams []string
 		if list := decl.Type.TypeParams; list != nil {
+			// Names too: the parameter and result types refer to them.
 			for _, f := range list.List {
-				typeParams = append(typeParams, render(fset, f.Type))
+				for _, name := range f.Names {
+					typeParams = append(typeParams, name.Name+" "+render(fset, f.Type))
+				}
 			}
 		}
 		d.sigs[key] = fmt.Sprintf("func %s [%s](%s)(%s)", recv, strings.Join(typeParams, ","),
 			fieldTypes(fset, decl.Type.Params), fieldTypes(fset, decl.Type.Results))
 	case *ast.GenDecl:
+		if decl.Tok == token.IMPORT {
+			return
+		}
+		d.resolve(decl)
 		for _, spec := range decl.Specs {
 			switch spec := spec.(type) {
 			case *ast.TypeSpec:
-				d.types[spec.Name.Name] = true
+				// A method on an alias belongs to the aliased type, which the other build may share.
+				d.types[spec.Name.Name] = !spec.Assign.IsValid()
 				d.sigs[spec.Name.Name] = "type " + render(fset, spec)
 			case *ast.ValueSpec:
 				for i, name := range spec.Names {
 					d.sigs[name.Name] = valueSig(fset, decl, spec, i)
+					if decl.Tok == token.CONST && len(decl.Specs) == 1 && i < len(spec.Values) {
+						if v := render(fset, spec.Values[i]); v == "true" || v == "false" {
+							d.bools[name.Name] = v
+						}
+					}
 				}
 			}
 		}
@@ -347,15 +392,29 @@ func valueSig(fset *token.FileSet, decl *ast.GenDecl, spec *ast.ValueSpec, i int
 		sig += render(fset, spec.Type)
 	}
 	if i < len(spec.Values) {
-		value := render(fset, spec.Values[i])
-		if value == "true" || value == "false" {
-			value = "bool" // which boolean it is cannot change what type-checks
-		}
-		sig += " = " + value
+		sig += " = " + render(fset, spec.Values[i])
 	} else {
 		sig += " = " + render(fset, spec) // no value, or one call assigning several names
 	}
 	return sig
+}
+
+// mentions counts the identifier in a package's non-test files; 2 stands for "cannot tell".
+func mentions(p pkg, name string) int {
+	count := 0
+	for _, f := range p.importedFiles() {
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(p.Dir, f), nil, parser.SkipObjectResolution)
+		if err != nil {
+			return 2
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && id.Name == name {
+				count++
+			}
+			return true
+		})
+	}
+	return count
 }
 
 // apiNeutral reports whether an importer type-checks the same against either build of a package:
@@ -374,6 +433,16 @@ func apiNeutral(plain, tagged pkg) bool {
 	if err := errors.Join(aerr, berr); err != nil {
 		fmt.Fprintln(os.Stderr, "gatescope: cannot compare the builds of", tagged.ImportPath+":", err)
 		return false
+	}
+	if a.unresolved || b.unresolved {
+		return false
+	}
+	// An unexported bool constant that nothing else mentions cannot change what type-checks.
+	for name, value := range a.bools {
+		if other, ok := b.bools[name]; ok && other != value && !ast.IsExported(name) &&
+			mentions(plain, name) == 1 && mentions(tagged, name) == 1 {
+			a.sigs[name], b.sigs[name] = "unused bool", "unused bool"
+		}
 	}
 	matches := func(x, y decls) bool {
 		for key, sig := range x.sigs {
@@ -398,14 +467,21 @@ func selectVet(files []string, module string, plain, tagged []pkg) []string {
 
 	importers := map[string][]string{}
 	var queue []string
-	differs := map[string]bool{}
+	differs, built := map[string]bool{}, map[string]bool{}
 	for _, p := range tagged {
 		for _, dep := range p.Imports {
 			importers[dep] = append(importers[dep], p.ImportPath)
 		}
 		was := untagged[p.ImportPath]
 		differs[p.ImportPath] = strings.Join(p.files(), " ") != strings.Join(was.files(), " ")
-		if !slices.Equal(p.importedFiles(), was.importedFiles()) && !apiNeutral(was, p) {
+		built[p.ImportPath] = len(p.importedFiles()) > 0
+		if built[p.ImportPath] && !slices.Equal(p.importedFiles(), was.importedFiles()) && !apiNeutral(was, p) {
+			queue = append(queue, p.ImportPath)
+		}
+	}
+	// A package the tags leave empty breaks whatever imports it, and the tagged listing may omit it.
+	for _, p := range plain {
+		if len(p.importedFiles()) > 0 && !built[p.ImportPath] {
 			queue = append(queue, p.ImportPath)
 		}
 	}
