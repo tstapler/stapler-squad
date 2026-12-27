@@ -225,8 +225,8 @@ var (
 func TestAnswerGuidanceRequest_should_WaiveEveryNamedCriterion_When_OneAnswerNamesThem(t *testing.T) {
 	t.Parallel()
 	for answer, want := range map[string][]domain.AcStatus{
-		"close: waive AC1-3":            {pending, waived, waived, waived},
-		"waive criteria 0 and 3":        {waived, pending, pending, waived},
+		"close: waive AC2-4":            {pending, waived, waived, waived},
+		"waive criteria 1 and 4":        {waived, pending, pending, waived},
 		domain.OwnerActionWaiveResponse: {pending, waived, waived, pending},
 	} {
 		svc, ask, statuses, _ := ownerActionFixture(t)
@@ -254,6 +254,15 @@ func TestAnswerGuidanceRequest_should_ReportAndNoteNotApplied_When_TheAnswerChan
 	}
 }
 
+func TestAnswerGuidanceRequest_should_UseTheNumbersShownOnTheItem_When_NotingTheOutcome(t *testing.T) {
+	t.Parallel()
+	svc, ask, _, notes := ownerActionFixture(t)
+	resp, err := answerRPC(t, svc, ask(""), "waive AC 2, 9", "")
+	require.NoError(t, err)
+	assert.Equal(t, "criterion 9: the item has no such criterion", resp.GetNotAppliedReason())
+	assert.Contains(t, notes(), "Owner waived acceptance criteria 2 via")
+}
+
 func TestAnswerGuidanceRequest_should_StaySilent_When_TheAnswerIsOfferedOrReadByTheAsker(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ answer, asker string }{{"Leave it", ""}, {"use the other fixture", "worker"}} {
@@ -267,7 +276,7 @@ func TestAnswerGuidanceRequest_should_StaySilent_When_TheAnswerIsOfferedOrReadBy
 
 func TestAnswerGuidanceRequest_should_RefuseAndWaiveNothing_When_CallerIsAnAgent(t *testing.T) {
 	t.Parallel()
-	for _, answer := range []string{domain.OwnerActionWaiveResponse, "waive AC 0-3"} {
+	for _, answer := range []string{domain.OwnerActionWaiveResponse, "waive AC 1-4"} {
 		svc, ask, statuses, _ := ownerActionFixture(t)
 		id := ask("")
 		_, err := answerRPC(t, svc, id, answer, "5d1c8ec3-3f6b-4c0e-9a3e-0a6b4d6b1f11")

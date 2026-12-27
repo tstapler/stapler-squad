@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// maxWaiverIndex bounds a typed directive so a range like "AC0-999999999" cannot expand.
-const maxWaiverIndex = 199
+// maxWaiverNumber bounds a typed directive so a range like "AC0-999999999" cannot expand.
+const maxWaiverNumber = 200
 
 var (
 	// The whole answer must be the directive, so "do not waive AC1" can never match.
@@ -18,8 +18,8 @@ var (
 )
 
 // ParseWaiverDirective reads an owner's typed answer such as "close: waive AC1-4" or
-// "waive criteria 0, 2 and 3". Indices are the 0-based criterion indices shown on the
-// item, returned sorted and unique. ok is false unless every named criterion parses.
+// "waive criteria 1, 3 and 4". Typed numbers are the 1-based ones the item shows; the
+// result is 0-based indices, sorted and unique. ok is false unless every number parses.
 func ParseWaiverDirective(answer string) (indices []int, ok bool) {
 	m := waiverDirective.FindStringSubmatch(answer)
 	if m == nil {
@@ -33,11 +33,11 @@ func ParseWaiverDirective(answer string) (indices []int, ok bool) {
 		}
 		from, errFrom := strconv.Atoi(lo)
 		to, errTo := strconv.Atoi(hi)
-		if errFrom != nil || errTo != nil || from > to || to > maxWaiverIndex {
+		if errFrom != nil || errTo != nil || from < 1 || from > to || to > maxWaiverNumber {
 			return nil, false
 		}
 		for i := from; i <= to; i++ {
-			indices = append(indices, i)
+			indices = append(indices, i-1)
 		}
 	}
 	if len(indices) == 0 || !waiverSeparator.MatchString(waiverRange.ReplaceAllString(list, " ")) {
@@ -46,6 +46,10 @@ func ParseWaiverDirective(answer string) (indices []int, ok bool) {
 	slices.Sort(indices)
 	return slices.Compact(indices), true
 }
+
+// CriterionNumber is how a 0-based criterion index is written for the owner, matching
+// the numbering of the item's criteria list.
+func CriterionNumber(index int) int { return index + 1 }
 
 // MentionsWaiver reports whether an answer talks about waiving, so one that did not parse
 // is reported to the owner rather than silently stored.

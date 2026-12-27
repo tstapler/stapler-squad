@@ -89,7 +89,7 @@ func escalationQuestion(flagged []domain.CriterionVerdict) (question string, res
 	var waivable []int
 	parts := make([]string, len(flagged))
 	for i, v := range flagged {
-		parts[i] = fmt.Sprintf("Reviewer says criterion %d cannot be fixed by more rework (%s). %s", v.CriterionIndex, classLabel(v), v.Evidence)
+		parts[i] = fmt.Sprintf("Reviewer says criterion %d cannot be fixed by more rework (%s). %s", domain.CriterionNumber(v.CriterionIndex), classLabel(v), v.Evidence)
 		if v.ProposedWaiver || v.FailureClass == domain.FailureClassUnattainable || v.FailureClass == domain.FailureClassUnrelatedFailure {
 			waivable = append(waivable, v.CriterionIndex)
 		}

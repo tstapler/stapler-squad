@@ -3,6 +3,7 @@ package guidance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -14,7 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
 
-const waiverFormatHint = `type "waive AC 1, 3" or "waive AC 1-4" (0-based criterion numbers)`
+const waiverFormatHint = `type "waive AC 1, 3" or "waive AC 1-4", numbered as on the item's criteria list`
 
 func isOwnerAction(data *domain.GuidanceRequestData) bool {
 	return strings.HasPrefix(data.QuestionText, domain.OwnerActionQuestionPrefix)
@@ -72,7 +73,7 @@ func (s *GuidanceRequestService) applyOwnerAnswer(ctx context.Context, data *dom
 		return ""
 	}
 	if len(waived) > 0 {
-		s.note(ctx, itemID, fmt.Sprintf("Owner waived acceptance criteria %s via owner-action request %s", joinInts(waived), data.ID))
+		s.note(ctx, itemID, fmt.Sprintf("Owner waived acceptance criteria %s via owner-action request %s", joinNumbers(waived), data.ID))
 	}
 	reason := strings.Join(refused, "; ")
 	if reason != "" {
@@ -119,7 +120,11 @@ func (s *GuidanceRequestService) waive(ctx context.Context, data *domain.Guidanc
 	for _, idx := range indices {
 		if err := s.storage.WaiveAcCriterion(domain.WithAcActor(ctx, actor), itemID, idx, reason); err != nil {
 			log.Warn("[GuidanceRequest] waiver refused", "item", itemID, "criterion", idx, "err", err)
-			refused = append(refused, fmt.Sprintf("criterion %d: %v", idx, err))
+			why := err.Error()
+			if errors.Is(err, backlogdto.ErrAcCriterionOutOfRange) {
+				why = "the item has no such criterion" // the error text carries the 0-based index
+			}
+			refused = append(refused, fmt.Sprintf("criterion %d: %s", domain.CriterionNumber(idx), why))
 			continue
 		}
 		waived = append(waived, idx)
@@ -133,10 +138,10 @@ func (s *GuidanceRequestService) note(ctx context.Context, itemID, text string) 
 	}
 }
 
-func joinInts(v []int) string {
-	out := make([]string, len(v))
-	for i, n := range v {
-		out[i] = strconv.Itoa(n)
+func joinNumbers(indices []int) string {
+	out := make([]string, len(indices))
+	for i, idx := range indices {
+		out[i] = strconv.Itoa(domain.CriterionNumber(idx))
 	}
 	return strings.Join(out, ", ")
 }

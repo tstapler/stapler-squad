@@ -82,7 +82,7 @@ func TestEscalateVerdictToOwner_should_NameEveryFlaggedCriterion(t *testing.T) {
 	rows, _, _, err := svc.storage.ListGuidanceRequestsForScope(ctx, domain.RequestScopeBacklogItem, item.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	for _, want := range []string{"criterion 0", "no repro", "criterion 1", "no creds", "criterion 3", "flake"} {
+	for _, want := range []string{"[waive criterion 1, 4]", "criterion 1 cannot", "no repro", "criterion 2 cannot", "no creds", "criterion 4 cannot", "flake"} {
 		assert.Contains(t, rows[0].QuestionText, want)
 	}
 	marked, ok := domain.ParseOwnerActionWaiver(rows[0].QuestionText)

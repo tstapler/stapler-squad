@@ -296,6 +296,18 @@ func TestTransitionGuard_should_RejectQueuedToInProgress_When_PlanArtifactsPathI
 	}
 }
 
+func TestFormatOwnerActionWaiver_should_ShowOneBasedNumbers(t *testing.T) {
+	t.Parallel()
+	if got := FormatOwnerActionWaiver(0, 2); got != "[waive criterion 1, 3] " {
+		t.Fatalf("FormatOwnerActionWaiver(0, 2) = %q", got)
+	}
+	// A row raised before the change carries the 0-based "AC" marker.
+	legacy, ok := ParseOwnerActionWaiver(OwnerActionQuestionPrefix + "[waive AC 0] x")
+	if !ok || len(legacy) != 1 || legacy[0] != 0 {
+		t.Fatalf("legacy marker = %v, %v; want [0], true", legacy, ok)
+	}
+}
+
 func TestParseOwnerActionWaiver_should_RoundTripOnlyMarkedOwnerActionQuestions(t *testing.T) {
 	t.Parallel()
 	q := OwnerActionQuestionPrefix + FormatOwnerActionWaiver(4) + "AC4 hostage to unrelated flake"
@@ -310,6 +322,7 @@ func TestParseOwnerActionWaiver_should_RoundTripOnlyMarkedOwnerActionQuestions(t
 	}
 
 	for name, text := range map[string]string{
+		"zero number":     OwnerActionQuestionPrefix + "[waive criterion 0] y",
 		"no prefix":       FormatOwnerActionWaiver(4) + "x",
 		"no marker":       OwnerActionQuestionPrefix + "plain question",
 		"marker mid-text": OwnerActionQuestionPrefix + "see [waive AC 4] later",
