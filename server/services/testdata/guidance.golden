@@ -265,11 +265,11 @@ list saved => {"requests":[{"answer":"a","answeredAt":"<time>","answererKind":"h
 waive idx=1 answer="Keep" applied=true ok ac=pending,pending resumed=[]
 waive notes=[]
 waive idx=1 answer="Waive criterion" applied=true ok ac=pending,waived resumed=[<id43>]
-waive notes=["Owner waived acceptance criterion 1 via owner-action request <id44>"]
-waive idx=1 answer="Waive criterion" applied=true ok ac=pending,waived resumed=[]
-waive notes=["Owner chose to waive criterion 1 (request <id45>) but the waiver was not applied: acceptance criterion is already waived" "Owner waived acceptance criterion 1 via owner-action request <id44>"]
-waive idx=9 answer="Waive criterion" applied=true ok ac=pending,waived resumed=[]
-waive notes=["Owner chose to waive criterion 1 (request <id45>) but the waiver was not applied: acceptance criterion is already waived" "Owner chose to waive criterion 9 (request <id46>) but the waiver was not applied: acceptance criterion index out of range: index 9 (len=2)" "Owner waived acceptance criterion 1 via owner-action request <id44>"]
+waive notes=["Owner waived acceptance criteria 2 via owner-action request <id44>"]
+waive idx=1 answer="Waive criterion" applied=true ok ac=pending,waived resumed=[<id43>]
+waive notes=["Owner answer was not applied: criterion 2: acceptance criterion is already waived (request <id45>)" "Owner waived acceptance criteria 2 via owner-action request <id44>"]
+waive idx=9 answer="Waive criterion" applied=true ok ac=pending,waived resumed=[<id43>]
+waive notes=["Owner answer was not applied: criterion 10: the item has no such criterion (request <id46>)" "Owner answer was not applied: criterion 2: acceptance criterion is already waived (request <id45>)" "Owner waived acceptance criteria 2 via owner-action request <id44>"]
 cancelPeer bad applied=false notPeer=false status= heard=[] error: invalid guidance request id: invalid UUID length: 3
 cancelPeer <id1> applied=false notPeer=false status= heard=[] error: not found: guidance request <id1>
 cancelPeer <id47> applied=false notPeer=true status=pending reason= heard=[] error: not a peer help request

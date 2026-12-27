@@ -163,6 +163,9 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 	if questionText == "" && payload.IsZero() {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question_text is required (or pass questions)", ""), nil
 	}
+	if impersonatesOwnerAction(questionText, payload) {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question_text must not start with an owner-action or waiver marker", "Use request_owner_action to ask for a waiver."), nil
+	}
 	questionType := domain.QuestionType(fmt.Sprint(args["question_type"]))
 	if _, given := args["question_type"]; !given && !payload.IsZero() {
 		questionType = domain.QuestionTypeMultipleChoice
@@ -233,6 +236,13 @@ func (h *backlogHandlers) wakeOnAnswer(ctx context.Context, asker string, data *
 		return
 	}
 	res.WakeOnAnswer = true
+}
+
+func impersonatesOwnerAction(questionText string, payload domain.QuestionPayload) bool {
+	if domain.ImpersonatesOwnerAction(questionText) {
+		return true
+	}
+	return !payload.IsZero() && domain.ImpersonatesOwnerAction(payload.Questions()[0].Text)
 }
 
 func isEscalationText(questionText string, payload domain.QuestionPayload) bool {

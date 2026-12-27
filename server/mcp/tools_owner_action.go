@@ -77,6 +77,9 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 	if errRes := h.checkOwnerActionItem(ctx, caller, itemID); errRes != nil {
 		return errRes, nil
 	}
+	if domain.ImpersonatesOwnerAction(question) || slices.ContainsFunc(responses, namesWaiver) {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question and allowed_responses must not carry a waiver marker or directive", "Set waive_criterion_index to ask for a waiver."), nil
+	}
 	questionText := domain.OwnerActionQuestionPrefix + question
 	if idx, ok := optionalIntArg(args, "waive_criterion_index"); ok {
 		var errRes *mcpgo.CallToolResult
@@ -111,6 +114,12 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 	}
 	announce() // only once the wake is armed: an aborted request must not page the owner
 	return ok, nil
+}
+
+// namesWaiver reports a response that would waive criteria when the owner clicked it.
+func namesWaiver(response string) bool {
+	_, ok := domain.ParseWaiverDirective(response)
+	return ok
 }
 
 func parseOwnerActionArgs(args map[string]any) (itemID, question string, responses []string, errRes *mcpgo.CallToolResult) {

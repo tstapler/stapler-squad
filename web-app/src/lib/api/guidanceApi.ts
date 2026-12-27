@@ -106,7 +106,7 @@ export const guidanceApi = connectApi.injectEndpoints({
       },
       providesTags: ["GuidanceRequests"],
     }),
-    answerGuidanceRequest: builder.mutation<{ applied: boolean }, { id: string; answer: string }>({
+    answerGuidanceRequest: builder.mutation<{ applied: boolean; notAppliedReason?: string }, { id: string; answer: string }>({
       queryFn: async ({ id, answer }) => {
         try {
           const client = getClient();
@@ -115,7 +115,7 @@ export const guidanceApi = connectApi.injectEndpoints({
           // request (server-side dedup guard) — callers must surface that, not treat it
           // as a normal success.
           const response = await client.answerGuidanceRequest(req);
-          return { data: { applied: response.applied } };
+          return { data: { applied: response.applied, notAppliedReason: response.notAppliedReason } };
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Failed to submit answer";
           return { error: { status: -1, error: msg } };

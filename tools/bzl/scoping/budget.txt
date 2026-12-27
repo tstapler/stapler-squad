@@ -24,7 +24,7 @@ session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6
 session/analyticsstore files=1 loc=271 imports=5
 session/instancestore files=10 loc=1856 imports=12
-session/domain files=54 loc=6648 imports=0
+session/domain files=57 loc=6758 imports=0
 session/sessionpr files=6 loc=1900 imports=14
 session/backlogstore files=33 loc=6687 imports=21
 session/claudectl files=3 loc=1400 imports=9
@@ -88,7 +88,7 @@ server/services/backlogsvc/epicflow files=4 loc=560 imports=7
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=6 loc=1076 imports=12
 server/services/backlogsvc/reads files=5 loc=1226 imports=15
-server/services/backlogsvc/steer files=8 loc=1425 imports=18
+server/services/backlogsvc/steer files=9 loc=1485 imports=19
 server/services/backlogsvc/triage files=12 loc=2859 imports=28
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
@@ -115,7 +115,7 @@ session/diagnose files=2 loc=327 imports=2
 session/tagpoller files=1 loc=416 imports=6
 session/paneactivity files=1 loc=222 imports=3
 session/registry files=1 loc=346 imports=5
-session/pipelinemode files=4 loc=815 imports=4
+session/pipelinemode files=6 loc=942 imports=6
 session/claudehistory files=3 loc=624 imports=1
 session/steertext files=1 loc=146 imports=0
 session/conflictretry files=1 loc=171 imports=0
@@ -157,10 +157,10 @@ server/services/taggingrules files=4 loc=781 imports=9
 server/services/healthnotify files=2 loc=382 imports=7
 server/services/streamhubrollout files=1 loc=170 imports=4
 server/services/domainage files=4 loc=1904 imports=2
-server/services/guidance files=6 loc=1290 imports=10
+server/services/guidance files=8 loc=1464 imports=13
 server/services/notify files=14 loc=2659 imports=22
 server/services/approvals files=13 loc=3781 imports=28
-server/services/notifyactions files=7 loc=1259 imports=17
+server/services/notifyactions files=8 loc=1300 imports=18
 server/services/qareply files=9 loc=1734 imports=16
 server/services/rules files=7 loc=3378 imports=12
 server/services/prs files=9 loc=897 imports=15
