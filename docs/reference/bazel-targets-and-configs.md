@@ -127,7 +127,7 @@ runs all 17 analyzers from `tools/lint` (the rules in `.claude/rules/*.md`); a f
 |---|---|
 | `//tools/bzl/nogo:<analyzer>` | Twin library: the same `tools/lint/<analyzer>/analyzer.go` (referenced, never copied) compiled against the root `x/tools`. nogo links the root `x/tools`, and the isolated `tools/lint` module's copy would be a second one at link time. |
 | `ANALYZERS` in `tools/bzl/nogo/BUILD.bazel` | The twin list. `make nogo-twins-check` (also run by `make lint-custom`) fails when it, the `tools/lint/*/analyzer.go` directories and `cmd/linter`'s imports disagree. |
-| `tools/bzl/nogo/nogo_config.json` | `_base.exclude_files`: `external/`, `bazel-out/` (generated code) and `tools/lint/` (not linted by `make lint-custom` either). The analyzers scope themselves by package path and file name. |
+| `tools/bzl/nogo/nogo_config.json` | `_base.exclude_files`: `^external/`, `^bazel-out/` (generated code), `^tools/lint/`, `^tools/ci/` and the build helpers under `tools/bzl/`. Patterns are unanchored regexes over the exec-root path, so keep the `^`; `tools/bzl/nogotwins` fails on a skipped file that `make lint-custom-pr` does not lint. The analyzers scope themselves by package path and file name. |
 | `//tools/bzl/nogo/testdata:seed_<analyzer>` | One seeded violation per analyzer, all `manual`. `make nogo-seed-check` builds them and requires each to fail with its own analyzer's finding. |
 | `//tools/lint/<analyzer>:<analyzer>_test` | The analysistest fixtures; `gotool.Setup(t)` lets them run under Bazel instead of skipping. |
 

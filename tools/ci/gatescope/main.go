@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -211,22 +212,57 @@ func selectPackages(files []string, module string, pkgs []pkg) (full, changed []
 	return full, dirArgs(seeds, known, module)
 }
 
-// selectVet returns the packages `go vet -tags` must cover: those whose compiled files differ between
-// the plain listing and the tagged one (golangci's govet already vets the rest) and the diff can affect.
+// importedFiles are the files of a package that its importers see.
+func (p pkg) importedFiles() string {
+	p.TestGoFiles, p.XTestGoFiles = nil, nil
+	return strings.Join(p.files(), " ")
+}
+
+// selectVet returns the packages `go vet -tags` must cover, among those the diff can affect: the ones
+// whose compiled files differ between the plain listing and the tagged one, and the ones that compile
+// against a package whose non-test files differ. golangci's govet already vets the rest.
 func selectVet(files []string, module string, plain, tagged []pkg) []string {
-	untagged := map[string]string{}
+	untagged := map[string]pkg{}
 	for _, p := range plain {
-		untagged[p.ImportPath] = strings.Join(p.files(), " ")
+		untagged[p.ImportPath] = p
 	}
 	reach, _, global := affected(files, module, tagged)
-	optIn := map[string]bool{}
+
+	importers := map[string][]string{}
+	var queue []string
+	differs := map[string]bool{}
 	for _, p := range tagged {
-		now := p.files()
-		if len(now) > 0 && strings.Join(now, " ") != untagged[p.ImportPath] && (global || reach[p.ImportPath]) {
-			optIn[p.ImportPath] = true
+		for _, dep := range p.Imports {
+			importers[dep] = append(importers[dep], p.ImportPath)
+		}
+		was := untagged[p.ImportPath]
+		differs[p.ImportPath] = strings.Join(p.files(), " ") != strings.Join(was.files(), " ")
+		if p.importedFiles() != was.importedFiles() {
+			queue = append(queue, p.ImportPath)
 		}
 	}
-	return dirArgs(optIn, optIn, module)
+	// seesTags holds the packages whose non-test build is, or imports, one the tags change.
+	seesTags := map[string]bool{}
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		if seesTags[p] {
+			continue
+		}
+		seesTags[p] = true
+		queue = append(queue, importers[p]...)
+	}
+
+	vet := map[string]bool{}
+	for _, p := range tagged {
+		uses := func(dep string) bool { return seesTags[dep] }
+		selected := differs[p.ImportPath] || seesTags[p.ImportPath] ||
+			slices.ContainsFunc(p.TestImports, uses) || slices.ContainsFunc(p.XTestImports, uses)
+		if selected && len(p.files()) > 0 && (global || reach[p.ImportPath]) {
+			vet[p.ImportPath] = true
+		}
+	}
+	return dirArgs(vet, vet, module)
 }
 
 // stockTargets are the packages `make test-ssqstock` builds, vets and tests.

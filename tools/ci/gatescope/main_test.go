@@ -114,6 +114,11 @@ func TestSelectVet(t *testing.T) {
 		{ImportPath: "m/swap", GoFiles: []string{"fork.go"}},
 		{ImportPath: "m/unrelated", GoFiles: []string{"a.go"}},
 		{ImportPath: "m/helper", GoFiles: []string{"a.go"}},
+		{ImportPath: "m/user", GoFiles: []string{"a.go"}, Imports: []string{"m/swap"}},
+		{ImportPath: "m/indirect", GoFiles: []string{"a.go"}, Imports: []string{"m/user"}},
+		{ImportPath: "m/testimp", GoFiles: []string{"a.go"}, XTestImports: []string{"m/user"}},
+		{ImportPath: "m/viatest", GoFiles: []string{"a.go"}, Imports: []string{"m/testimp"}},
+		{ImportPath: "m/ofhelper", GoFiles: []string{"a.go"}, Imports: []string{"m/tagged"}},
 	}
 	tagged := []pkg{
 		{ImportPath: "m/leaf", GoFiles: []string{"a.go"}},
@@ -123,8 +128,14 @@ func TestSelectVet(t *testing.T) {
 		{ImportPath: "m/helper", GoFiles: []string{"a.go"}},
 		{ImportPath: "m/tagonly", XTestGoFiles: []string{"x_test.go"}},
 		{ImportPath: "m/excluded"},
+		{ImportPath: "m/user", GoFiles: []string{"a.go"}, Imports: []string{"m/swap"}},
+		{ImportPath: "m/indirect", GoFiles: []string{"a.go"}, Imports: []string{"m/user"}},
+		{ImportPath: "m/testimp", GoFiles: []string{"a.go"}, XTestImports: []string{"m/user"}},
+		{ImportPath: "m/viatest", GoFiles: []string{"a.go"}, Imports: []string{"m/testimp"}},
+		{ImportPath: "m/ofhelper", GoFiles: []string{"a.go"}, Imports: []string{"m/tagged"}},
 	}
-	optIn := []string{"./swap", "./tagged", "./tagonly"}
+	// tagged and tagonly differ only in test files, so their importers are not selected.
+	optIn := []string{"./indirect", "./swap", "./tagged", "./tagonly", "./testimp", "./user"}
 	for _, tc := range []struct {
 		name  string
 		files []string
@@ -135,6 +146,8 @@ func TestSelectVet(t *testing.T) {
 		{"dependency only a tagged file imports", []string{"helper/a.go"}, []string{"./tagged"}},
 		{"dependency's test file", []string{"leaf/a_test.go"}, nil},
 		{"the tagged file itself", []string{"tagged/h_test.go"}, []string{"./tagged"}},
+		{"swapped file reaches its importers", []string{"swap/stock.go"}, []string{"./indirect", "./swap", "./testimp", "./user"}},
+		{"change in an importer of a swapped package", []string{"user/a.go"}, []string{"./indirect", "./testimp", "./user"}},
 		{"go.mod", []string{"go.mod"}, optIn},
 		{"go.sum", []string{"go.sum"}, optIn},
 		{"Makefile", []string{"Makefile"}, optIn},
