@@ -233,7 +233,8 @@ test.describe("artifacts-view", () => {
       await expect(page).toHaveURL(/\/artifacts$/, { timeout: 2_000 });
     }).toPass({ timeout: 15_000 });
     await expect(artifacts.heading).toBeVisible();
-    await expect(page).toHaveTitle("Artifacts - Stapler Squad");
+    // Unread notifications prefix the title with "(N) ".
+    await expect(page).toHaveTitle(/^(\(\d+\) )?Artifacts - Stapler Squad$/);
   });
 
   test("the omnibar link /artifacts?pr=acme/app%2312 should dispatch FindSessionsByPullRequest and list Tracked before Seen", async () => {
