@@ -11,8 +11,8 @@
   "playwrightVersion": "1.56.1",
   "specCount": 2517,
   "counts": {
-   "fail": 87,
-   "pass": 2197,
+   "fail": 85,
+   "pass": 2199,
    "skipped": 168,
    "flaky": 65
   }
@@ -105065,41 +105065,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium",
    "title": "Touch targets — session detail (mobile) > mobile keyboard keys are ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -105315,41 +105287,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium-dom",
    "title": "Touch targets — session detail (mobile) > mobile keyboard keys are ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }

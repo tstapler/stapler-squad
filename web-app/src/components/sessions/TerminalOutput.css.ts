@@ -480,7 +480,7 @@ export const mobileKeyboard = style({
   display: "flex",
   flexDirection: "column",
   gap: "0.25rem",
-  padding: "0.4rem 0.5rem",
+  padding: "0.4rem 1px",
   paddingBottom: "max(var(--safe-area-bottom, 0px), 0.4rem)",
   background: vars.color.terminalTabsBg,
   borderTop: `1px solid ${vars.color.terminalBorder}`,
@@ -489,15 +489,16 @@ export const mobileKeyboard = style({
 
 export const mobileKeyRow = style({
   display: "flex",
-  gap: "0.3rem",
+  gap: "1px",
   justifyContent: "center",
+  // Eight 44px keys need 359px; a narrower pane wraps instead of shrinking them.
+  flexWrap: "wrap",
 });
 
 export const mobileKey = style({
   flex: 1,
-  // Tighter padding so 7 keys fit per row on a 375 px screen
   padding: "0.45rem 0.25rem",
-  minWidth: 0, // allow flex shrink below content width
+  minWidth: "var(--min-touch-target, 44px)",
   minHeight: "var(--min-touch-target, 44px)",
   display: "flex",
   alignItems: "center",
