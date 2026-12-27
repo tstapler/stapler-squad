@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/tstapler/stapler-squad/internal/reporoot"
@@ -238,5 +239,78 @@ func TestLintActions_should_CoverEveryActionLintWorkflowUses(t *testing.T) {
 		if queue[0] == ".github/workflows/lint.yml" && found == 0 {
 			t.Fatal("found no composite actions in lint.yml")
 		}
+	}
+}
+
+// The session/git shape: an exported API in shared files, one unexported function swapped by tag.
+const forkSrc = `//go:build !ssqstock
+
+package git
+
+import "io"
+
+const available = true
+
+type loader struct{}
+
+func (loader) Load() {}
+
+func negotiate(repo string, w io.Writer) (int64, error) { return 0, nil }
+`
+
+const stockSrc = `//go:build ssqstock
+
+package git
+
+import "io"
+
+const available = false
+
+func negotiate(string, io.Writer) (int64, error) { return 0, nil }
+`
+
+func TestSelectVet_should_VetImporters_OnlyWhenTheSwapChangesTheAPI(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		extra         map[string]string // more files only the plain build compiles
+		stock         string
+		importersSeen bool
+	}{
+		{"unexported swap", nil, stockSrc, false},
+		{"new !ssqstock export", map[string]string{"probe.go": "package git\nfunc Probe() {}\n"}, stockSrc, true},
+		{"new exported method on a shared type", map[string]string{"probe.go": "package git\nfunc (w *Worktree) Probe() {}\n"}, stockSrc, true},
+		{"shared signature differs", nil, strings.Replace(stockSrc, "(int64, error)", "(int, error)", 1), true},
+		{"shared type differs", map[string]string{"probe.go": "package git\ntype impl struct{ A int }\n"}, stockSrc + "type impl struct{}\n", true},
+		{"unparsable file", map[string]string{"probe.go": "package"}, stockSrc, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			files := map[string]string{"fork.go": forkSrc, "stock.go": tc.stock}
+			plainFiles := []string{"fork.go"}
+			for name, src := range tc.extra {
+				files[name] = src
+				plainFiles = append(plainFiles, name)
+			}
+			for name, src := range files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			caller := pkg{ImportPath: "m/caller", GoFiles: []string{"a.go"}, Imports: []string{"m/git"}}
+			logs := pkg{ImportPath: "m/log", GoFiles: []string{"a.go"}}
+			git := func(goFiles []string) pkg {
+				return pkg{ImportPath: "m/git", Dir: dir, GoFiles: goFiles, Imports: []string{"m/log"}}
+			}
+			want := []string{"./git"}
+			if tc.importersSeen {
+				want = []string{"./caller", "./git"}
+			}
+			got := selectVet([]string{"log/a.go"}, "m", []pkg{git(plainFiles), caller, logs}, []pkg{git([]string{"stock.go"}), caller, logs})
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("selectVet = %v, want %v", got, want)
+			}
+		})
 	}
 }

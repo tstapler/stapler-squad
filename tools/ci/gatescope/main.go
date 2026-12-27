@@ -15,12 +15,18 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -123,6 +129,7 @@ func noLintEffect(f string) bool {
 
 type pkg struct {
 	ImportPath   string
+	Dir          string
 	Imports      []string
 	TestImports  []string
 	XTestImports []string
@@ -213,14 +220,175 @@ func selectPackages(files []string, module string, pkgs []pkg) (full, changed []
 }
 
 // importedFiles are the files of a package that its importers see.
-func (p pkg) importedFiles() string {
+func (p pkg) importedFiles() []string {
 	p.TestGoFiles, p.XTestGoFiles = nil, nil
-	return strings.Join(p.files(), " ")
+	return p.files()
+}
+
+// decls is what a set of files declares: each name ("Recv.Method" for methods) with the part of its
+// declaration that type-checking an importer can depend on, and the names that are types.
+type decls struct {
+	sigs  map[string]string
+	types map[string]bool
+}
+
+func (d decls) visible(key string, other decls) bool {
+	recv, method, isMethod := strings.Cut(key, ".")
+	if !isMethod {
+		return ast.IsExported(key)
+	}
+	// A type that only this side declares cannot be named by the files both builds share.
+	return ast.IsExported(method) && (!d.types[recv] || other.types[recv])
+}
+
+func parseDecls(dir string, files []string) (decls, error) {
+	d := decls{sigs: map[string]string{}, types: map[string]bool{}}
+	fset := token.NewFileSet()
+	for _, name := range files {
+		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.SkipObjectResolution)
+		if err != nil {
+			return d, err
+		}
+		if err := qualifyImports(file); err != nil {
+			return d, err
+		}
+		for _, decl := range file.Decls {
+			d.add(fset, decl)
+		}
+	}
+	return d, nil
+}
+
+// qualifyImports rewrites "alias.Name" to the import path, so equal signatures name equal types.
+func qualifyImports(file *ast.File) error {
+	imports := map[string]string{}
+	for _, spec := range file.Imports {
+		p := strings.Trim(spec.Path.Value, `"`)
+		name := path.Base(p)
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		if name == "." {
+			return fmt.Errorf("dot import of %s", p)
+		}
+		imports[name] = p
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if x, ok := sel.X.(*ast.Ident); ok && imports[x.Name] != "" {
+				x.Name = strconv.Quote(imports[x.Name])
+			}
+		}
+		return true
+	})
+	return nil
+}
+
+func render(fset *token.FileSet, node any) string {
+	var b strings.Builder
+	if err := printer.Fprint(&b, fset, node); err != nil {
+		return fmt.Sprintf("unprintable %p", node) // never equal to the other side
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+// fieldTypes renders a parameter list without its names, which callers cannot depend on.
+func fieldTypes(fset *token.FileSet, list *ast.FieldList) string {
+	if list == nil {
+		return ""
+	}
+	var out []string
+	for _, f := range list.List {
+		for range max(1, len(f.Names)) {
+			out = append(out, render(fset, f.Type))
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func (d decls) add(fset *token.FileSet, decl ast.Decl) {
+	switch decl := decl.(type) {
+	case *ast.FuncDecl:
+		key, recv := decl.Name.Name, fieldTypes(fset, decl.Recv)
+		if recv != "" {
+			base, _, _ := strings.Cut(strings.TrimPrefix(recv, "*"), "[")
+			key = base + "." + key
+		}
+		var typeParams []string
+		if list := decl.Type.TypeParams; list != nil {
+			for _, f := range list.List {
+				typeParams = append(typeParams, render(fset, f.Type))
+			}
+		}
+		d.sigs[key] = fmt.Sprintf("func %s [%s](%s)(%s)", recv, strings.Join(typeParams, ","),
+			fieldTypes(fset, decl.Type.Params), fieldTypes(fset, decl.Type.Results))
+	case *ast.GenDecl:
+		for _, spec := range decl.Specs {
+			switch spec := spec.(type) {
+			case *ast.TypeSpec:
+				d.types[spec.Name.Name] = true
+				d.sigs[spec.Name.Name] = "type " + render(fset, spec)
+			case *ast.ValueSpec:
+				for i, name := range spec.Names {
+					d.sigs[name.Name] = valueSig(fset, decl, spec, i)
+				}
+			}
+		}
+	}
+}
+
+func valueSig(fset *token.FileSet, decl *ast.GenDecl, spec *ast.ValueSpec, i int) string {
+	// In a group, iota and omitted values make a constant depend on its neighbours.
+	if decl.Tok == token.CONST && len(decl.Specs) > 1 {
+		return fmt.Sprintf("%d of %s", i, render(fset, decl))
+	}
+	sig := decl.Tok.String() + " "
+	if spec.Type != nil {
+		sig += render(fset, spec.Type)
+	}
+	if i < len(spec.Values) {
+		value := render(fset, spec.Values[i])
+		if value == "true" || value == "false" {
+			value = "bool" // which boolean it is cannot change what type-checks
+		}
+		sig += " = " + value
+	} else {
+		sig += " = " + render(fset, spec) // no value, or one call assigning several names
+	}
+	return sig
+}
+
+// apiNeutral reports whether an importer type-checks the same against either build of a package:
+// every declaration the two builds swap in either matches by signature or cannot be seen. It assumes
+// both builds of the package itself compile (golangci-lint and the tagged vet of it check that).
+func apiNeutral(plain, tagged pkg) bool {
+	if len(plain.InvalidGoFiles)+len(tagged.InvalidGoFiles) > 0 {
+		return false
+	}
+	before, after := plain.importedFiles(), tagged.importedFiles()
+	only := func(files, other []string) []string {
+		return slices.DeleteFunc(slices.Clone(files), func(f string) bool { return slices.Contains(other, f) })
+	}
+	a, aerr := parseDecls(plain.Dir, only(before, after))
+	b, berr := parseDecls(tagged.Dir, only(after, before))
+	if err := errors.Join(aerr, berr); err != nil {
+		fmt.Fprintln(os.Stderr, "gatescope: cannot compare the builds of", tagged.ImportPath+":", err)
+		return false
+	}
+	matches := func(x, y decls) bool {
+		for key, sig := range x.sigs {
+			if other, both := y.sigs[key]; both && other != sig || !both && x.visible(key, y) {
+				return false
+			}
+		}
+		return true
+	}
+	return matches(a, b) && matches(b, a)
 }
 
 // selectVet returns the packages `go vet -tags` must cover, among those the diff can affect: the ones
 // whose compiled files differ between the plain listing and the tagged one, and the ones that compile
-// against a package whose non-test files differ. golangci's govet already vets the rest.
+// against a package whose API differs under them. golangci's govet already vets the rest.
 func selectVet(files []string, module string, plain, tagged []pkg) []string {
 	untagged := map[string]pkg{}
 	for _, p := range plain {
@@ -237,11 +405,11 @@ func selectVet(files []string, module string, plain, tagged []pkg) []string {
 		}
 		was := untagged[p.ImportPath]
 		differs[p.ImportPath] = strings.Join(p.files(), " ") != strings.Join(was.files(), " ")
-		if p.importedFiles() != was.importedFiles() {
+		if !slices.Equal(p.importedFiles(), was.importedFiles()) && !apiNeutral(was, p) {
 			queue = append(queue, p.ImportPath)
 		}
 	}
-	// seesTags holds the packages whose non-test build is, or imports, one the tags change.
+	// seesTags holds the packages whose API the tags change, and everything importing one.
 	seesTags := map[string]bool{}
 	for len(queue) > 0 {
 		p := queue[0]
@@ -354,7 +522,7 @@ func modulePath() (string, error) {
 }
 
 func listPackages(args ...string) (pkgs []pkg, err error) {
-	fields := "-json=ImportPath,Imports,TestImports,XTestImports,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,InvalidGoFiles"
+	fields := "-json=ImportPath,Dir,Imports,TestImports,XTestImports,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,InvalidGoFiles"
 	out, err := output("go", append([]string{"list", "-e", fields}, args...)...)
 	if err != nil {
 		return nil, err
