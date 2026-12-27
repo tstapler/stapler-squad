@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect, useMemo, useId } from "react";
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useId } from "react";
 import { usePathCompletions } from "@/lib/hooks/usePathCompletions";
 import { useSessionRepoPaths } from "@/lib/hooks/useSessionRepoPaths";
 import { useGitHubEnterpriseHosts } from "@/lib/hooks/useGitHubEnterpriseHosts";
@@ -39,6 +39,26 @@ interface RepoPathInputProps {
 }
 
 const MAX_HISTORY = 5;
+
+/** Visible top and bottom of the nearest scrolling ancestor, limited to the viewport. */
+function scrollParentBounds(el: HTMLElement): { top: number; bottom: number } {
+  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+    const { overflow, overflowY } = window.getComputedStyle(parent);
+    if (/auto|scroll/.test(`${overflow} ${overflowY}`)) {
+      const rect = parent.getBoundingClientRect();
+      return { top: Math.max(rect.top, 0), bottom: Math.min(rect.bottom, window.innerHeight) };
+    }
+  }
+  return { top: 0, bottom: window.innerHeight };
+}
+
+/** True when the list doesn't fit below the field and there is more room above it. */
+function shouldOpenAbove(field: HTMLElement, listHeight: number): boolean {
+  const rect = field.getBoundingClientRect();
+  const bounds = scrollParentBounds(field);
+  const below = bounds.bottom - rect.bottom;
+  return listHeight > below && rect.top - bounds.top > below;
+}
 
 function tildeAbbreviate(p: string): string {
   const m = p.match(/^(\/(?:Users|home)\/[^/]+)(\/.*)?$/);
@@ -138,6 +158,8 @@ export function RepoPathInput({
   const [open, setOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [placementAbove, setPlacementAbove] = useState(false);
 
   const historyPaths = useSessionRepoPaths();
   const { entries: fsEntries, isLoading } = usePathCompletions(value, {
@@ -185,6 +207,13 @@ export function RepoPathInput({
   }, [historyCandidates, resolutions, version, fsEntries]);
 
   const showDropdown = open && (allEntries.length > 0 || isLoading);
+
+  // Re-measured when the row count changes: history and filesystem entries arrive after open.
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const dropdown = dropdownRef.current;
+    setPlacementAbove(!!container && !!dropdown && shouldOpenAbove(container, dropdown.offsetHeight));
+  }, [showDropdown, allEntries.length, isLoading]);
 
   const handleSelect = useCallback(
     (entry: CompletionEntry) => {
@@ -311,7 +340,11 @@ export function RepoPathInput({
         spellCheck={false}
       />
       {showDropdown && (
-        <div className={styles.dropdownWrapper}>
+        <div
+          ref={dropdownRef}
+          className={styles.dropdownWrapper}
+          data-placement={placementAbove ? "above" : undefined}
+        >
           <PathCompletionDropdown
             id={listboxId}
             entries={allEntries}

@@ -352,3 +352,46 @@ describe("RepoPathInput — Tab, Escape default, onEnter, aria-label", () => {
     expect(screen.getByRole("combobox", { name: "Target directory" })).toBeInTheDocument();
   });
 });
+
+describe("RepoPathInput — dropdown placement", () => {
+  const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
+
+  function openInScrollBox(fieldTop: number, overflowY: React.CSSProperties["overflowY"] = "auto") {
+    mockUseSessionRepoPaths.mockReturnValue(["/repo/a"]);
+    jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+    jest
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.dataset.testid === "scroll-box" ? rect(100, 500) : rect(fieldTop, fieldTop + 40);
+      });
+    render(
+      <div data-testid="scroll-box" style={{ overflowY }}>
+        <div>
+          <RepoPathInput value="" onChange={jest.fn()} data-testid="path" />
+        </div>
+      </div>
+    );
+    fireEvent.focus(screen.getByTestId("path"));
+    return screen.getByRole("listbox").closest("[data-testid='path-completion-dropdown']")!
+      .parentElement as HTMLElement;
+  }
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("opens downward when the list fits below the field", () => {
+    expect(openInScrollBox(150)).not.toHaveAttribute("data-placement");
+  });
+
+  it("opens above when the scrolling ancestor has no room below", () => {
+    // jsdom's viewport is 768px tall, so only the ancestor's bottom (500) can cause this.
+    expect(openInScrollBox(400)).toHaveAttribute("data-placement", "above");
+  });
+
+  it("stays below when there is even less room above", () => {
+    expect(openInScrollBox(110)).not.toHaveAttribute("data-placement");
+  });
+
+  it("measures against the viewport without a scrolling ancestor", () => {
+    expect(openInScrollBox(400, "visible")).not.toHaveAttribute("data-placement");
+  });
+});
