@@ -1014,6 +1014,14 @@ lint-custom: $(LINTER_BIN) ## Run project-specific custom linters (entfullscan, 
 	@go -C tools/lint test -count=1 ./norawgitcli/...
 	@echo "custom lint: ok"
 
+# For PRs: Bazel nogo already runs these analyzers on what the PR builds, so only the directories
+# tools/bzl/nogo/nogo_config.json excludes need the native pass.
+lint-custom-pr: $(LINTER_BIN) ## Custom linters on the directories Bazel nogo excludes (CI pull requests)
+	@$(LINTER_BIN) ./tools/ci/... ./tools/bzl/...
+	@go run ./tools/bzl/nogotwins
+	@go -C tools/lint test -count=1 ./norawgitcli/...
+	@echo "custom lint (nogo-excluded directories): ok"
+
 $(LINTER_BIN): $(LINTER_SRC)
 	@mkdir -p $(CURDIR)/bin
 	@go -C tools/lint build -o $(LINTER_BIN) ./cmd/linter
@@ -1086,11 +1094,18 @@ space := $(subst ,, )
 VET_TAGS_EXCLUDE := darwin linux unix windows race embed_tmux embed_tymux tools ignore
 VET_TAGS = $(shell git ls-files -z '*.go' | xargs -0 grep -hoE '^//go:build [a-z0-9_]+$$' | awk '{print $$2}' | sort -u | grep -vxE '$(subst $(space),|,$(VET_TAGS_EXCLUDE))' | paste -sd, -)
 
+# CI narrows this to the tagged packages a PR can affect (tools/ci/gatescope).
+VET_PKGS ?= ./...
+
+.PHONY: print-vet-tags
+print-vet-tags:
+	@echo $(VET_TAGS)
+
 .PHONY: vet-tags
 vet-tags: ## go vet every opt-in feature build tag in one pass (needs gen/, session/ent and server/web/dist already present; make vet provides them)
 	@test -n "$(VET_TAGS)" || { echo "vet-tags: derived build-tag list is empty (is this a git checkout?)" >&2; exit 1; }
-	@echo "go vet -tags=$(VET_TAGS) ./..."
-	go vet -tags=$(VET_TAGS) ./...
+	@echo "go vet -tags=$(VET_TAGS) $(VET_PKGS)"
+	go vet -tags=$(VET_TAGS) $(VET_PKGS)
 
 # Rollback guard: with the fork's `replace` dropped, the ssqstock build of the pack-move packages must
 # still compile and pass (docs/how-to/roll-back-go-git-fork.md). A -modfile under .cache/ (git-ignored,
