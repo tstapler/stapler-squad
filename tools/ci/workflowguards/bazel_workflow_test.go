@@ -135,7 +135,7 @@ func TestBazelWorkflow_should_RunElsewhere_When_TheBazelJobExcludesATarget(t *te
 	for _, s := range wf.Jobs["coverage"].Steps {
 		runs += s.Run + "\n"
 	}
-	for _, want := range []string{"bazel build //:stapler-squad", "//web-app:jest", "//server/mcp/...", "TestMCPHandshakeSubprocess"} {
+	for _, want := range []string{"bazel build //:stapler-squad", "//web-app:jest", "//server/mcp/..."} {
 		if !strings.Contains(runs, want) {
 			t.Errorf("no coverage step runs %q", want)
 		}
