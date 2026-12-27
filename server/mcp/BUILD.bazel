@@ -104,7 +104,6 @@ go_test(
         "proxy_proof_test.go",
         "proxy_test.go",
         "rate_limiter_test.go",
-        "server_integration_test.go",
         "server_test.go",
         "session_ports_nil_test.go",
         "session_ports_test.go",

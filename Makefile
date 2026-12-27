@@ -854,6 +854,7 @@ test-integration: gen-gate-strict ensure-tools proto-gen server/web/dist $(GOTES
 	# Only packages that actually carry integration-tagged test files: the tag adds nothing to the rest, so running
 	# them again here duplicated the whole unit suite (~17.6k tests, 1233 s of a 4657 s `make ready`).
 	$(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -race -tags integration -timeout 20m $(filter-out ./session ./session/tmux,$(INTEGRATION_PKGS))
+	@go test -count=1 ./tests/mcphandshake # skipped under -short, so make test does not cover it
 endif
 
 # Differential oracle tests (go-git fork plan Story 1.3.3): files tagged `//go:build gitoracle`
