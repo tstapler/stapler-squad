@@ -1013,6 +1013,14 @@ lint-custom: $(LINTER_BIN) ## Run project-specific custom linters (entfullscan, 
 	@go -C tools/lint test -count=1 ./norawgitcli/...
 	@echo "custom lint: ok"
 
+# For PRs: Bazel nogo already runs these analyzers on what the PR builds, so only the directories
+# tools/bzl/nogo/nogo_config.json excludes need the native pass.
+lint-custom-pr: $(LINTER_BIN) ## Custom linters on the directories Bazel nogo excludes (CI pull requests)
+	@$(LINTER_BIN) ./tools/ci/... ./tools/bzl/...
+	@go run ./tools/bzl/nogotwins
+	@go -C tools/lint test -count=1 ./norawgitcli/...
+	@echo "custom lint (nogo-excluded directories): ok"
+
 $(LINTER_BIN): $(LINTER_SRC)
 	@mkdir -p $(CURDIR)/bin
 	@go -C tools/lint build -o $(LINTER_BIN) ./cmd/linter

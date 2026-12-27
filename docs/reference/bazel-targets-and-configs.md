@@ -60,7 +60,7 @@ What stays outside Bazel, from [ADR-005](../../project_plans/bazel-conversion/de
 | macOS codesign and TCC identity | The install path signs a copy of the Bazel output at a stable path |
 | Diff- and history-based gates (`dupl --new-from-rev`, complexity gate, `proto-breaking`, jscpd, actionlint, shellcheck) | Wrapped; run after `make sync` |
 | golangci-lint | Wrapped; run after `make sync` |
-| The 17 custom analyzers (`tools/lint`) | Run twice: as `nogo` on every Go target in the Bazel build (twin libraries, [below](#custom-analyzers-nogo)), and by `make lint-custom`, which stays the parity oracle until the Story 8.6 flip |
+| The 17 custom analyzers (`tools/lint`) | `nogo` on every Go target in the Bazel build (twin libraries, [below](#custom-analyzers-nogo)). `make lint-custom` also runs the whole tree on non-PR events; PRs run only `make lint-custom-pr` (the directories `nogo` excludes) |
 | release-please, website and demo deploys, benchmarks, RealClaude harness | Unchanged |
 | goreleaser | Keeps its own `CGO_ENABLED=0 go build`; parity checked by `goreleaser-check.yml` |
 | Homebrew formula | Written by goreleaser |

@@ -400,10 +400,13 @@ jobs:
           grep -q '^--- PASS: TestServicesCap_ShouldPinCIWiring ' "$RUNNER_TEMP/services-cap-pin.txt"
 
       # Project-specific go/analysis passes in tools/lint (norawexec, notimesleeptest, ...).
-      # Not covered by golangci-lint; also runs under `make lint` and `make ci`.
+      # On PRs the Bazel build runs them as nogo, so only nogo's excluded directories are linted here;
+      # other events run the whole tree, which also covers files no Bazel target builds.
       - name: Custom lint (tools/lint analyzers)
         if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
-        run: make lint-custom
+        run: make "$TARGET"
+        env:
+          TARGET: ${{ github.event_name == 'pull_request' && 'lint-custom-pr' || 'lint-custom' }}
 
       # Opt-in build tags (harness, live_github, ...) are invisible to go build/vet ./...;
       # this keeps tagged files from rotting. Tag list is derived in the Makefile.
