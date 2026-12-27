@@ -39,6 +39,11 @@ The item notes: "Most share the Window switcher tablist textbox locator, so one 
 6. `tests/e2e/baseline/baseline-fail-triage.json` is updated with triage entries covering all failing rows.
 7. No new baseline-fail rows are introduced by any fix.
 
+The backlog item's criteria are authoritative where they differ from this list. Research contradicts the
+explanations written into backlog criteria 2-4 (see research.md), so those need an owner decision.
+
+Complexity: 1
+
 ## Out of Scope
 
 - Fixing failures that are unrelated to the window-switcher / jump-to-session cluster.

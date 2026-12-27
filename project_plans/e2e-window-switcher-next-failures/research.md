@@ -50,7 +50,7 @@ calls `focusWindowContent`, which moves focus to the pane — blurring the just-
 input, whose `onBlur` calls `commitRename`, which sets `editingId = null`, unmounting
 the editor. Playwright's subsequent `getByRole('textbox')` sees no visible textbox.
 
-The fix in PR #1415: skip `focusWindowContent` when a tablist `<input>` holds focus.
+The fix, merged as PR #1413 (`60a59ec20`; #1415 repeats the description): skip `focusWindowContent` when a tablist `<input>` holds focus.
 
 **Affects**: window-switch-a11y.spec.ts (24 rows), multi-window-cross-tab.spec.ts (2 rows).
 
@@ -76,6 +76,23 @@ not show a spec passes: baseline-`fail` rows are excluded from the gate without 
   runs. The tab hover preview opened under the parked pointer and intercepted the pane-header click. Reproduced
   locally by waiting for `window-hover-preview` before clicking.
 - **jump-to-session**: passes in both runs and locally. Original cause not determined.
+
+## Finding 7: CI reports and two further races (verified against downloaded `e2e-full-report` JSON)
+
+| Run | Commit | Five specs on chromium / chromium-dom |
+|---|---|---|
+| 52017501055 (main) | `a1ba86978` | a11y axeSweep and keepalive fail; two window-switch-a11y tests flaky |
+| 52143599653 (main) | merge of #2266 | a11y axeSweep and keepalive fail |
+| 52024850124 (this branch) | `2738c91ff` | all pass; `leaderKey_should_Disarm` flaky on chromium-dom |
+
+Both ReducedMotion tests are `expected` on both projects in all three runs.
+
+- **keyboardOnlyFlow** (line 129, `Received: null`, as in run 52017501055): the seeding click moves focus into the
+  pane only after the URL commit, which can land after the test focuses a tab. Forced with a repeated switch, 8x CPU
+  throttle and a 1 s delay after `.focus()`: 30/30 fail without the wait, 30/30 pass with it.
+- **leaderKey_should_Disarm**: `fastForward(4000)` can return before the command bar's idle close renders (bar still
+  in the DOM in 2 of 30 runs at 8x throttle), so `2` can reach an open bar. The final failure was not reproduced
+  locally; the cause of the CI flake is inferred from that window.
 
 ## Component Architecture Note
 
