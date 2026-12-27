@@ -25,7 +25,7 @@ import (
 // binaryEnv names the prebuilt binary Bazel supplies, as a workspace-relative runfiles path.
 const binaryEnv = "SSQ_MCP_HANDSHAKE_BINARY"
 
-var handshakeRan bool
+var handshakeRan bool //nolint:gochecknoglobals // TestMain reads it after the tests run
 
 // TestMain fails a Bazel run in which the handshake never executed (renamed, skipped): a Go test binary with
 // nothing to run passes. A --test_filter run is left alone.

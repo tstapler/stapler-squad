@@ -68,7 +68,7 @@ Deleted: `build.yml`, `main-ci.yml`, `mcp-integration.yml`, `fallback-canary.yml
 | `nightly.yml` `integration-coverage` | `go test -race -tags integration ./...` with a coverage profile (advisory) | `nightly.yml` `integration`: Bazel `--config=integration` over every `go_test` (advisory, no `-race`). ACCEPTED GAP: no coverage profile artifact, and tymuxd-backed `-tags integration` tests (`session/tymux`) skip because no `TYMUXD_BIN`, tmux or socat is provided |
 | `nightly.yml` `e2e-secondary-browsers` | Firefox and WebKit projects (advisory) | `e2e-full.yml` `e2e secondary browsers`, against the Bazel-built binary (now with the seed tools set) |
 
-Still make/native-go in CI, outside this change: `lint.yml` (lint, vet, codegen-dependent gates), `goreleaser-check.yml`, `release*.yml`, `deploy-website.yml`, `ux-analysis.yml`, `e2e-video.yml` and `benchmark.yml` build with `make` or `buf`/`go`. The three native steps in `bazel.yml` (fidelity, PTY stress, and the existing delivery-guard, scanner and MCP-handshake steps) run `go test` against Bazel-generated code because they need the `go` tool, tmux or node modules that the sandbox lacks.
+Still make/native-go in CI, outside this change: `lint.yml` (lint, vet, codegen-dependent gates), `goreleaser-check.yml`, `release*.yml`, `deploy-website.yml`, `ux-analysis.yml`, `e2e-video.yml` and `benchmark.yml` build with `make` or `buf`/`go`. The three native steps in `bazel.yml` (fidelity, PTY stress, and the existing delivery-guard and scanner steps) run `go test` against Bazel-generated code because they need the `go` tool, tmux or node modules that the sandbox lacks.
 
 ## Adding a job without blowing the budget
 
