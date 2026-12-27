@@ -250,6 +250,10 @@ func buildInlineNotification(event *events.Event) (DeliveryNotification, bool) {
 			"timestamp":        time.Now().Unix(),
 			"url":              buildNotificationURL(event.SessionID, event.NotificationID),
 		}
+		// An item's question opens on the item: its event "session" is the item id.
+		if itemID := event.NotificationMetadata["item_id"]; itemID != "" && event.NotificationMetadata["guidance_request_id"] != "" {
+			data["url"] = "/backlog?item=" + url.QueryEscape(itemID)
+		}
 	}
 
 	return DeliveryNotification{
