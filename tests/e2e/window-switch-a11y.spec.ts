@@ -124,6 +124,9 @@ test.describe('window switch: highlight, focus, announcement, tabpanel', () => {
     const region = page.getByTestId('route-announcer');
     const hasAnnouncer = (await region.count()) > 0;
 
+    // seedThreeWindows' last click moves focus into the pane only after the URL commits; wait, or it steals the tab focus.
+    await expect.poll(() => activeElementInsidePanel(page)).toBe(true);
+
     // Step 1: focus the tablist by keyboard; focus is evident on a tab.
     await strip.getActiveTab().focus();
     expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).toBe('tab');
@@ -161,7 +164,10 @@ test.describe('window switch: highlight, focus, announcement, tabpanel', () => {
     const strip = await seedThreeWindows(page);
     await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
     await page.keyboard.press('Alt+w');
+    await expect(page.getByTestId('command-bar')).toBeVisible();
     await page.clock.fastForward(4000);
+    // The idle close renders after fastForward returns; a '2' sent before that still switches.
+    await expect(page.getByTestId('command-bar')).toBeHidden();
     await page.keyboard.press('2');
     await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
     // Control: the same sequence without idle does switch, so the disarm assertion above is not vacuous.
