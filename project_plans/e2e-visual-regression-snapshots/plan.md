@@ -1,7 +1,7 @@
 # Plan: e2e Visual Regression Snapshots
 
 **Date:** 2026-11-04  
-**Status:** Draft
+**Status:** Implemented. Task 8 (workflow_dispatch job) was not done; `docs/how-to/update-visual-snapshots.md` is current.
 
 ---
 

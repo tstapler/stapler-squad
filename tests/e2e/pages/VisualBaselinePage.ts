@@ -37,12 +37,17 @@ export class VisualBaselinePage {
     await this.page.routeWebSocket(/\/api\/session\.v1\.\w+\/Watch\w+/, () => {});
     await this.page.goto('/');
     await expect(this.page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
-    // The heading renders while the list is still loading; this text only renders once it has loaded empty.
-    await expect(this.page.getByText('No sessions yet')).toBeVisible();
+    // The heading renders while the list is still loading; the empty state only renders once it has loaded.
+    await expect(this.page.getByTestId('session-list-empty-state')).toBeVisible();
+    // The 1% pixel tolerance lets the whole sidebar or right pane vanish unnoticed, so assert them.
+    await expect(this.page.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(this.page.getByRole('button', { name: 'Choose a session…' })).toBeVisible();
   }
 
   async openOmnibar(): Promise<void> {
     await this.page.keyboard.press('Meta+k');
     await expect(this.page.getByRole('combobox', { name: 'Session source input' })).toBeVisible();
+    await expect(this.page.getByRole('option', { name: 'New Session' })).toBeVisible();
+    await expect(this.page.getByRole('option', { name: 'Create Backlog Item (AI)' })).toBeVisible();
   }
 }

@@ -2,7 +2,7 @@
 
 Regenerate the PNGs for `tests/e2e/visual-regression.spec.ts` after an intentional UI change.
 Always render them in the CI Playwright image: fonts and SwiftShader differ on a developer host.
-Run every command from the repo root.
+Run every command from the repo root, on a Linux x86_64 host (the binaries run inside the container).
 
 ## 1. Build the binaries
 
@@ -25,8 +25,10 @@ CI uses `mcr.microsoft.com/playwright:v<version>-noble` and installs `tmux`, `un
 ```bash
 PW_VERSION=$(grep -oE '"@playwright/test@[0-9]+\.[0-9]+\.[0-9]+"' tests/e2e/bun.lock | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
 docker build -t ssq-e2e-noble - <<EOF
+FROM oven/bun:$(cat .bun-version) AS bun
 FROM mcr.microsoft.com/playwright:v${PW_VERSION}-noble
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends tmux unzip git && curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash -s bun-v$(cat .bun-version)
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends tmux unzip git
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 EOF
 ```
 
