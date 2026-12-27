@@ -480,7 +480,8 @@ export const mobileKeyboard = style({
   display: "flex",
   flexDirection: "column",
   gap: "0.25rem",
-  padding: "0.4rem 1px",
+  // No side padding beyond the notch insets: the key row needs the full width.
+  padding: "0.4rem var(--safe-area-right, 0px) 0.4rem var(--safe-area-left, 0px)",
   paddingBottom: "max(var(--safe-area-bottom, 0px), 0.4rem)",
   background: vars.color.terminalTabsBg,
   borderTop: `1px solid ${vars.color.terminalBorder}`,
@@ -491,7 +492,7 @@ export const mobileKeyRow = style({
   display: "flex",
   gap: "1px",
   justifyContent: "center",
-  // Eight 44px keys need 359px; a narrower pane wraps instead of shrinking them.
+  // Eight 44px keys and their gaps need 359px; a narrower pane wraps instead of shrinking them.
   flexWrap: "wrap",
 });
 
