@@ -1108,6 +1108,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// GetSlackConfig's last_delivery reflects real review-queue/approval sends,
 	// not just TestSlackWebhook calls against SessionService's own private notifier.
 	deps.SessionService.SetSlackNotifier(deps.SlackNotifier)
+	wireGuidanceCreatedNotifier(deps, hookBaseURLFn)
 	// Wire the notification stamper so approval outcomes persist across page refreshes
 	if notifStore != nil {
 		approvalHandler.SetNotificationStamper(notifStore)
@@ -2393,6 +2394,15 @@ func buildTmuxServerRecoveredNotification() *events.Event {
 		"Connection to the tmux server has been restored. Sessions will resume automatically.",
 		nil,
 	)
+}
+
+// wireGuidanceCreatedNotifier tells the owner about every new question an agent
+// or the platform raises: web and push through the bus, plus Slack.
+func wireGuidanceCreatedNotifier(deps *ServerDependencies, dashboardBaseURL func() string) {
+	if deps.Storage == nil || deps.EventBus == nil {
+		return
+	}
+	deps.Storage.SetGuidanceCreatedHook(notify.NewGuidanceCreatedNotifier(deps.EventBus, deps.SlackNotifier, config.LoadConfig, dashboardBaseURL))
 }
 
 func buildSessionExistenceLookup(storage instanceDataLister, startedAt time.Time) func() map[string]struct{} {

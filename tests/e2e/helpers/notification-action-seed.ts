@@ -92,7 +92,7 @@ export interface SeededGuidance {
   question: string;
 }
 
-/** A standalone guidance request with `options` as one-tap answers, plus the history row that offers it. */
+/** A standalone guidance request with `options` as one-tap answers; the server raises the history row that offers it. */
 export async function seedGuidance(
   request: APIRequestContext,
   baseUrl: string,
@@ -108,12 +108,6 @@ export async function seedGuidance(
   );
   if (!created.ok()) throw new Error(`CreateGuidanceRequest failed: ${created.status()} ${await created.text()}`);
   const { request: row } = (await created.json()) as { request: { id: string } };
-  await sendNotification(request, baseUrl, {
-    sessionId: `e2e-guidance-${question}`,
-    type: 'INFO',
-    title: question,
-    metadata: { guidance_request_id: row.id },
-  });
   await untilPersisted(request, baseUrl, 'guidance_request_id', row.id);
   return { id: row.id, question };
 }

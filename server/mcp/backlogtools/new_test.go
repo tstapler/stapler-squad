@@ -1,6 +1,7 @@
 package backlogtools
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
@@ -24,7 +25,7 @@ type stubRefParser struct{ TrackerRefParser }
 // Every Deps field must reach the handler: a dropped line would silently disable a tool behaviour.
 func TestNew_should_CarryEveryDepIntoTheHandlers(t *testing.T) {
 	t.Parallel()
-	var enabled, live, factory int
+	var enabled, live, factory, armed int
 	d := Deps{
 		Gate:          &mcpkit.CallerIdentityGate{},
 		Storage:       mcptest.NewTestBacklogStorage(t),
@@ -43,6 +44,10 @@ func TestNew_should_CarryEveryDepIntoTheHandlers(t *testing.T) {
 			return nil
 		},
 		GitHub: mcptest.HTTPGitHub{},
+		ArmAnswerWake: func(context.Context, string, string) error {
+			armed++
+			return nil
+		},
 	}
 	depsValue := reflect.ValueOf(d)
 	for i := range depsValue.NumField() {
@@ -50,6 +55,8 @@ func TestNew_should_CarryEveryDepIntoTheHandlers(t *testing.T) {
 	}
 
 	h := New(d).h
+	require.NoError(t, h.armAnswerWake(context.Background(), "asker", "id"))
+	assert.Equal(t, 1, armed)
 
 	assert.Same(t, d.Gate, h.gate)
 	assert.Same(t, d.Storage, h.storage)
