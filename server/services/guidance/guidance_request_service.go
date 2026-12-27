@@ -369,6 +369,10 @@ func (s *GuidanceRequestService) CreateGuidanceRequest(
 		return nil, err
 	}
 
+	if domain.ImpersonatesOwnerAction(msg.GetQuestionText()) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("question_text must not start with an owner-action or waiver marker"))
+	}
+
 	// Cap is a caller-supplied parameter (domain.CreateGuidanceRequestInput.Cap),
 	// not something CreateGuidanceRequest reads from config itself — see that
 	// field's doc comment. 0 falls back to domain.DefaultGuidanceRequestPendingCap

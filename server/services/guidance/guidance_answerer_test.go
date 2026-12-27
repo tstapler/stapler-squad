@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
@@ -305,4 +306,43 @@ func TestAnswerAsSession_should_AnswerAsThatSession_When_ItIsTheNamedAnswerer(t 
 	assert.True(t, applied)
 	assert.Equal(t, "yes", data.Answer)
 	assert.Equal(t, "peer-b", data.AnswererSessionUUID)
+}
+
+func TestAnswerGuidanceRequest_should_WaiveNothing_When_QuestionOrItemDoesNotAllowIt(t *testing.T) {
+	t.Parallel()
+	svc, ask, statuses, notes := ownerActionFixture(t)
+	owned, err := svc.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(ask("")))
+	require.NoError(t, err)
+	plain, err := svc.storage.CreateGuidanceRequest(context.Background(), domain.CreateGuidanceRequestInput{
+		Scope: domain.RequestScopeBacklogItem, ItemID: owned.ItemID, QuestionText: "which fixture?", QuestionType: domain.QuestionTypeShortAnswer,
+	})
+	require.NoError(t, err)
+
+	resp, err := answerRPC(t, svc, plain.ID, "waive AC 1", "")
+	require.NoError(t, err)
+	assert.Contains(t, resp.GetNotAppliedReason(), "not an owner-action request")
+	assert.Equal(t, []domain.AcStatus{pending, pending, pending, pending}, statuses())
+	assert.Contains(t, notes(), "not applied")
+}
+
+func TestAnswerGuidanceRequest_should_Refuse_When_AgentSendsOnlyTheProofHeader(t *testing.T) {
+	t.Parallel()
+	svc, ask, statuses, _ := ownerActionFixture(t)
+	req := connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: ask(""), Answer: "waive AC 1"})
+	req.Header().Set(launch.MCPProofHeader, "x")
+	_, err := svc.AnswerGuidanceRequest(context.Background(), req)
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	assert.Equal(t, []domain.AcStatus{pending, pending, pending, pending}, statuses())
+}
+
+func TestCreateGuidanceRequest_should_Refuse_When_TextImpersonatesAnOwnerAction(t *testing.T) {
+	t.Parallel()
+	svc := NewGuidanceRequestService(svctest.CreateTestStorage(t), nil, nil)
+	for _, text := range []string{domain.OwnerActionQuestionPrefix + "[waive criterion 1] ok?", " [owner action] ok?", "[waive AC 0] ok?"} {
+		_, err := svc.CreateGuidanceRequest(context.Background(), connect.NewRequest(&sessionv1.CreateGuidanceRequestRequest{
+			Scope: sessionv1.GuidanceRequestScope_GUIDANCE_REQUEST_SCOPE_STANDALONE, QuestionText: text,
+			QuestionType: sessionv1.GuidanceQuestionType_GUIDANCE_QUESTION_TYPE_SHORT_ANSWER,
+		}))
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), text)
+	}
 }

@@ -51,6 +51,13 @@ func ParseWaiverDirective(answer string) (indices []int, ok bool) {
 // the numbering of the item's criteria list.
 func CriterionNumber(index int) int { return index + 1 }
 
+// ImpersonatesOwnerAction reports text that only the platform may write: the owner-action
+// prefix or a waiver marker, either of which would turn an owner's answer into a waiver.
+func ImpersonatesOwnerAction(text string) bool {
+	t := strings.ToLower(strings.TrimSpace(text))
+	return strings.HasPrefix(t, strings.ToLower(strings.TrimSpace(OwnerActionQuestionPrefix))) || strings.HasPrefix(t, "[waive ")
+}
+
 // MentionsWaiver reports whether an answer talks about waiving, so one that did not parse
 // is reported to the owner rather than silently stored.
 func MentionsWaiver(answer string) bool {

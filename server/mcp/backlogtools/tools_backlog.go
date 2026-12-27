@@ -1816,7 +1816,7 @@ func attemptedNotMetCriteria(item *backlogdto.BacklogItemData) []string {
 	var out []string
 	for _, c := range criteria {
 		if isAttemptedNotMet(c) {
-			out = append(out, fmt.Sprintf("%d: %s — %s", c.Index, c.Text, strings.TrimSpace(c.Note)))
+			out = append(out, fmt.Sprintf("%d: %s — %s", domain.CriterionNumber(c.Index), c.Text, strings.TrimSpace(c.Note)))
 		}
 	}
 	return out

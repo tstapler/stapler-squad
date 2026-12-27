@@ -59,6 +59,13 @@ func (s *DeliveryHandlers) EscalateVerdictToOwner(ctx context.Context, item *bac
 	if prior, found := s.priorEscalation(ctx, item.ID, questionText, responses); found {
 		return prior.Answer != ownerChoiceFixed
 	}
+	if len(flagged) == 1 {
+		// Rows raised before numbers became 1-based must not be asked a second time.
+		legacy := domain.OwnerActionQuestionPrefix + legacyQuestion(flagged[0])
+		if prior, found := s.priorEscalation(ctx, item.ID, legacy, responses); found {
+			return prior.Answer != ownerChoiceFixed
+		}
+	}
 	row, err := s.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
 		Scope:        domain.RequestScopeBacklogItem,
 		ItemID:       &id,
@@ -90,7 +97,7 @@ func escalationQuestion(flagged []domain.CriterionVerdict) (question string, res
 	parts := make([]string, len(flagged))
 	for i, v := range flagged {
 		parts[i] = fmt.Sprintf("Reviewer says criterion %d cannot be fixed by more rework (%s). %s", domain.CriterionNumber(v.CriterionIndex), classLabel(v), v.Evidence)
-		if v.ProposedWaiver || v.FailureClass == domain.FailureClassUnattainable || v.FailureClass == domain.FailureClassUnrelatedFailure {
+		if waivableVerdict(v) {
 			waivable = append(waivable, v.CriterionIndex)
 		}
 	}
@@ -100,6 +107,19 @@ func escalationQuestion(flagged []domain.CriterionVerdict) (question string, res
 		question = domain.FormatOwnerActionWaiver(waivable...) + question
 	}
 	return question, responses
+}
+
+// legacyQuestion is the single-criterion text earlier releases wrote, numbered from 0.
+func legacyQuestion(v domain.CriterionVerdict) string {
+	q := fmt.Sprintf("Reviewer says criterion %d cannot be fixed by more rework (%s). %s", v.CriterionIndex, classLabel(v), v.Evidence)
+	if waivableVerdict(v) {
+		q = fmt.Sprintf("[waive AC %d] ", v.CriterionIndex) + q
+	}
+	return q
+}
+
+func waivableVerdict(v domain.CriterionVerdict) bool {
+	return v.ProposedWaiver || v.FailureClass == domain.FailureClassUnattainable || v.FailureClass == domain.FailureClassUnrelatedFailure
 }
 
 // priorEscalation finds an earlier request with the same text, so a sweep that re-runs the

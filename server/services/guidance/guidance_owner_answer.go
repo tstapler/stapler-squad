@@ -84,7 +84,7 @@ func (s *GuidanceRequestService) applyOwnerAnswer(ctx context.Context, data *dom
 		}
 	}
 	// An escalation has no asking session to wake, so re-run the review router: it reopens
-	// after a waiver, or asks again for whatever is still flagged.
+	// after a waiver, and re-asks when the answer was not one of the offered ones.
 	if len(waived) > 0 || (reason != "" && data.AskerSessionUUID == "" && isOwnerAction(data)) {
 		if fn := s.waiverResumer.Load(); fn != nil && *fn != nil {
 			(*fn)(context.WithoutCancel(ctx), itemID)
