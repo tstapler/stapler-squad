@@ -47,6 +47,7 @@ var legacyItemPRReaders = map[string]itemPRReader{
 	"session/backlog_item_pr_mirror.go":                           {itemScalarOK, "writes the scalar mirror from ActivePR of the set; the set never reads it back"},
 	"session/backlog_item_prs.go":                                 {itemPRsSeam, "the seam itself: the scalar is only the unrepresented-legacy fallback input"},
 	"session/backlog/backlog_lifecycle.go":                        {itemScalarOK, "merge check on the item's tracked PR number"},
+	"session/backlog/backlog_lifecycle_merge_hold.go":             {itemPRsSeam, "disarms the whole item PR set of open items; the tracked URL also covers items whose set is empty or closed"},
 	"session/backlog/backlog_lifecycle_pr.go":                     {itemScalarOK, "pr_pending reconciler is keyed on the item's tracked PR"},
 	"session/backlog/backlog_lifecycle_pr_cross_repo.go":          {itemScalarOK, "reconciler paths for a tracked PR in another repo"},
 	"session/domain/backlog.go":                                   {itemScalarOK, "domain field definitions and their doc comments"},

@@ -4,11 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/google/uuid"
 	"github.com/tstapler/stapler-squad/config/workspacepath"
 	"github.com/tstapler/stapler-squad/log"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -676,6 +678,34 @@ const autonomousDriverReadoptionDefault = false
 // EffectiveAutonomousDriverReadoption reports the flag; read it at the decision instant.
 func EffectiveAutonomousDriverReadoption(cfg *Config) bool {
 	return cfg.GetFeatureFlagWithDefault(AutonomousDriverReadoptionFeatureFlag, autonomousDriverReadoptionDefault)
+}
+
+// BacklogAutoMergeHoldFeatureFlag is the owner's stop switch for backlog
+// auto-merge. Off by default and live-settable.
+const BacklogAutoMergeHoldFeatureFlag = "backlog:auto-merge-hold"
+
+// lastMergeHold is the switch's last readable value, per config path.
+var lastMergeHold sync.Map //nolint:gochecknoglobals // outlives any one read of config.json
+
+// BacklogAutoMergeHold reads the switch from disk, so a flip needs no restart.
+// It does not use LoadConfig, whose defaults would release the hold on a bad
+// read: the last value stands instead, and a file never read means held.
+func BacklogAutoMergeHold() bool {
+	dir, err := GetConfigDir()
+	if err != nil {
+		log.Warn("auto-merge hold: no config directory, holding", "err", err)
+		return true
+	}
+	path := filepath.Join(dir, ConfigFileName)
+	cfg, err := LoadConfigFromPath(path)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		held := cfg.GetFeatureFlag(BacklogAutoMergeHoldFeatureFlag)
+		lastMergeHold.Store(path, held)
+		return held
+	}
+	log.Warn("auto-merge hold: config unreadable, keeping the last value", "err", err)
+	last, ok := lastMergeHold.Load(path)
+	return !ok || last == true
 }
 
 // WorkflowEngineShadowFeatureFlag and the per-class enforce flags select the
