@@ -16,6 +16,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -1525,16 +1526,22 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 // project_plans/cross-host-claim-dedup/decisions/), and hands backlogSvc and
 // storage the claim checkers. backlogSvc may be nil. Failures disable gossip
 // with a warning rather than aborting remote access.
-func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, hostnames, lanIPs []string, remotePort int, storage *session.Storage, backlogSvc *backlogsvc.BacklogService, sessionSvc *services.SessionService, tlsPin func() string, tlsPinFor func(*http.Request) string, bindMove func(*sessionmove.Service, *movestore.Moves)) {
+//
+// The returned wait blocks until the advertiser, prune and claim-gossip loops
+// have exited, which they do once ctx is cancelled. A loop can still touch
+// configDir after the cancel, so a caller that removes configDir must wait first.
+func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, hostnames, lanIPs []string, remotePort int, storage *session.Storage, backlogSvc *backlogsvc.BacklogService, sessionSvc *services.SessionService, tlsPin func() string, tlsPinFor func(*http.Request) string, bindMove func(*sessionmove.Service, *movestore.Moves)) (wait func()) {
+	var loops sync.WaitGroup
+	wait = loops.Wait
 	hostIdentity, err := hostclaim.LoadOrCreateHostIdentity(configDir)
 	if err != nil {
 		log.Warn("failed to load/create host identity, host advertisement disabled", "err", err)
-		return
+		return wait
 	}
 	hostRegistry, err := hostclaim.NewHostRegistry(configDir, hostclaim.DefaultHostRegistryTTL)
 	if err != nil {
 		log.Warn("failed to open host registry, host advertisement disabled", "err", err)
-		return
+		return wait
 	}
 	selfAddresses := make([]string, 0, len(hostnames)+len(lanIPs))
 	for _, hn := range hostnames {
@@ -1561,28 +1568,28 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 			log.Warn("failed to wire session move", "err", err)
 		}
 	}
-	go advertiser.Run(ctx)
+	loops.Go(func() { advertiser.Run(ctx) })
 	if enableFederationFlag {
 		startSessionFederation(ctx, mux, hostIdentity, hostRegistry, sessionSvc)
 	}
 	pruneTicker := time.NewTicker(hostclaim.DefaultHostAdvertisementInterval)
-	go func() {
+	loops.Go(func() {
 		defer pruneTicker.Stop()
 		hostRegistry.RunPruneLoop(ctx, pruneTicker.C)
-	}()
+	})
 
 	claimIndex, err := hostclaim.NewClaimIndex(configDir, hostRegistry)
 	if err != nil {
 		log.Warn("failed to open claim index, cross-host claim gossip disabled", "err", err)
-		return
+		return wait
 	}
 	claimGossiper, err := hostclaim.NewClaimGossiper(hostIdentity, hostRegistry, claimIndex, selfAddresses, hostclaim.DefaultHostAdvertisementInterval)
 	if err != nil {
 		log.Warn("failed to build claim gossiper, cross-host claim gossip disabled", "err", err)
-		return
+		return wait
 	}
 	serverauth.RegisterClaimAdvertisementRoute(mux, claimIndex, claimGossiper)
-	go claimGossiper.Run(ctx)
+	loops.Go(func() { claimGossiper.Run(ctx) })
 
 	deepLinkHost := ""
 	if len(selfAddresses) > 0 {
@@ -1591,7 +1598,7 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 	recorder, err := session.NewClaimIndexRecorder(hostIdentity, claimIndex, claimGossiper, deepLinkHost, nil)
 	if err != nil {
 		log.Warn("failed to build claim recorder, claims will not be recorded", "err", err)
-		return
+		return wait
 	}
 	storage.SetClaimRecorder(recorder)
 
@@ -1603,6 +1610,7 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 		checker := claimcheck.NewLocalClaimChecker(claimIndex, hostIdentity.ID, hostRegistry).SignLookupsWith(hostIdentity)
 		backlogSvc.SetClaimChecker(checker, checker)
 	}
+	return wait
 }
 
 // wirePeerPairing makes the advertisement carry the TLS leaf pin and registers the pairing
