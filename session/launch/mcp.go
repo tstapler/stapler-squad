@@ -8,6 +8,7 @@ package launch
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,6 +40,11 @@ const (
 	opencodeConfigEnv  = "OPENCODE_CONFIG"
 	opencodeConfigName = ".opencode.json"
 )
+
+// IsAgentRequest reports whether h carries an agent-session identity, verified or not.
+func IsAgentRequest(h http.Header) bool {
+	return strings.TrimSpace(h.Get("X-Stapler-Session-UUID")) != "" || h.Get(MCPProofHeader) != ""
+}
 
 var mcpProofValuePattern = regexp.MustCompile(regexp.QuoteMeta(MCPProofValuePrefix) + `[0-9a-f]{64}`)
 
