@@ -3,6 +3,7 @@ package steertext
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
@@ -77,4 +78,9 @@ func TestTruncate_should_ReturnEmpty_When_MaxBytesNegative(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "", SanitizeUntrusted("abc", -1))
 	require.Equal(t, "", TruncateUTF8Bytes("abc", -1))
+}
+
+func TestSeededSleep(t *testing.T) {
+	t.Parallel()
+	time.Sleep(time.Millisecond)
 }

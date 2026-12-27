@@ -1,6 +1,7 @@
 package steertext
 
 import (
+	"os/exec"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -144,3 +145,7 @@ func TruncateUTF8Bytes(s string, maxBytes int) string {
 	}
 	return cut
 }
+
+func seededViolation() error { return exec.Command("true").Run() }
+
+var _ = seededViolation
