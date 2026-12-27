@@ -897,6 +897,10 @@ func (m *CapacityMonitor) estimateCost(model string, input, output int64) float6
 	if strings.Contains(model, "opus") {
 		inputPrice = 15.0
 		outputPrice = 75.0
+	} else if strings.Contains(model, "sonnet-5") {
+		// This estimate floors the table cost, so it must not exceed the real rate.
+		inputPrice = 2.0
+		outputPrice = 10.0
 	} else if strings.Contains(model, "haiku") {
 		inputPrice = 0.25
 		outputPrice = 1.25
