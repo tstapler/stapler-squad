@@ -4,18 +4,24 @@ import { useEffect, useRef, useCallback, useState } from "react";
 import { createClient } from "@connectrpc/connect";
 import { getWatchTransport } from "@/lib/api/transport";
 import { UnfinishedWorkService } from "@/gen/session/v1/unfinished_pb";
-import { UnfinishedWorktree } from "@/gen/session/v1/types_pb";
+import type { UnfinishedWorktree } from "@/gen/session/v1/types_pb";
 import {
   WatchUnfinishedWorkRequestSchema,
   ScanUnfinishedWorkRequestSchema,
 } from "@/gen/session/v1/unfinished_pb";
 import { create } from "@bufbuild/protobuf";
-import { Timestamp } from "@bufbuild/protobuf/wkt";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
 
 export interface UseUnfinishedWorkReturn {
   worktrees: UnfinishedWorktree[];
   lastScanTime: Date | null;
   isScanning: boolean;
+  /** False until this connection delivers a scanCompleted; before that an empty list means nothing. */
+  hasScanned: boolean;
+  /** Repos the last completed scan could not list. */
+  failedRepos: string[];
+  /** Why the watch stopped delivering; cleared when it reconnects. */
+  watchError: string | null;
   triggerScan: () => Promise<void>;
 }
 
@@ -30,6 +36,9 @@ export function useUnfinishedWork(): UseUnfinishedWorkReturn {
   );
   const [lastScanTime, setLastScanTime] = useState<Date | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const [hasScanned, setHasScanned] = useState(false);
+  const [failedRepos, setFailedRepos] = useState<string[]>([]);
+  const [watchError, setWatchError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -45,8 +54,10 @@ export function useUnfinishedWork(): UseUnfinishedWorkReturn {
     }
     const abort = new AbortController();
     abortRef.current = abort;
+    setWatchError(null);
 
     (async () => {
+      let failure = "the connection closed";
       try {
         const req = create(WatchUnfinishedWorkRequestSchema, {});
         const stream = client.watchUnfinishedWork(req, { signal: abort.signal });
@@ -76,18 +87,25 @@ export function useUnfinishedWork(): UseUnfinishedWorkReturn {
               const ts = completedAt as Timestamp;
               setLastScanTime(new Date(Number(ts.seconds) * 1000));
             }
+            setFailedRepos(event.payload.value.failedRepos);
+            setHasScanned(true);
             setIsScanning(false);
           }
         }
       } catch (err: unknown) {
-        if (abort.signal.aborted) return;
-        // Reconnect after 3s on error
-        reconnectTimerRef.current = setTimeout(() => {
-          if (!abort.signal.aborted) {
-            startWatch();
-          }
-        }, 3000);
+        failure = err instanceof Error ? err.message : String(err);
       }
+      if (abort.signal.aborted) return;
+      setWatchError(failure);
+      // The next connection has to confirm the snapshot again.
+      setHasScanned(false);
+      setIsScanning(false);
+      // Reconnect after 3s, whether the stream failed or ended.
+      reconnectTimerRef.current = setTimeout(() => {
+        if (!abort.signal.aborted) {
+          startWatch();
+        }
+      }, 3000);
     })();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -125,5 +143,5 @@ export function useUnfinishedWork(): UseUnfinishedWorkReturn {
     return tb - ta;
   });
 
-  return { worktrees, lastScanTime, isScanning, triggerScan };
+  return { worktrees, lastScanTime, isScanning, hasScanned, failedRepos, watchError, triggerScan };
 }

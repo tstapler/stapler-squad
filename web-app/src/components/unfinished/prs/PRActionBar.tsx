@@ -3,7 +3,7 @@
 
 import { useRef, useState } from "react";
 import type { UserPR } from "@/gen/session/v1/types_pb";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { useNotificationCommands } from "@/lib/contexts/notificationContexts";
 import { usePRActions, type MergeMethod, type PRActionClient } from "@/lib/hooks/usePRActions";
 import * as styles from "./PRCard.css";
@@ -36,9 +36,7 @@ export function PRActionBar({ pr, client, onGone, onChanged }: PRActionBarProps)
   const { addNotification } = useNotificationCommands();
   const [method, setMethod] = useState<MergeMethod>(readMethod);
   const [confirmingClose, setConfirmingClose] = useState(false);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const closeTriggerRef = useRef<HTMLButtonElement>(null);
-  useFocusTrap(dialogRef, confirmingClose, closeTriggerRef);
 
   const busy = inflight !== null;
   const toast = (message: string) =>
@@ -103,7 +101,7 @@ export function PRActionBar({ pr, client, onGone, onChanged }: PRActionBarProps)
               disabled={busy}
               onClick={merge}
               data-testid="pr-merge-button"
-            >
+            >{/* analytics-exempt */}
               {inflight === "merge" ? "Merging…" : `Merge (${method})`}
             </button>
           </>
@@ -114,7 +112,7 @@ export function PRActionBar({ pr, client, onGone, onChanged }: PRActionBarProps)
           disabled={busy || !pr.nodeId}
           onClick={toggleDraft}
           data-testid="pr-draft-toggle-button"
-        >
+        >{/* analytics-exempt */}
           {pr.isDraft ? "Mark as ready" : "Convert to draft"}
         </button>
         <button
@@ -124,46 +122,44 @@ export function PRActionBar({ pr, client, onGone, onChanged }: PRActionBarProps)
           disabled={busy}
           onClick={() => setConfirmingClose(true)}
           data-testid="pr-close-button"
-        >
+        >{/* analytics-exempt */}
           Close
         </button>
       </div>
       {confirmingClose && (
-        <div
-          ref={dialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={`close-pr-title-${pr.number}`}
-          tabIndex={-1}
-          className={styles.confirmDialog}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setConfirmingClose(false);
-          }}
+        <ModalFrame
+          onClose={() => setConfirmingClose(false)}
+          role="alertdialog"
+          size="sm"
+          dismissible={!busy}
+          focus={{ restore: closeTriggerRef }}
+          testIds={{ panel: `pr-close-dialog-${pr.number}` }}
         >
-          <p id={`close-pr-title-${pr.number}`}>
-            Close PR #{pr.number} without merging?
-          </p>
-          <div className={styles.actionRow}>
-            <button
-              type="button"
-              autoFocus
-              className={styles.actionButton}
-              disabled={busy}
-              onClick={() => setConfirmingClose(false)}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className={styles.dangerActionButton}
-              disabled={busy}
-              onClick={close}
-              data-testid="pr-close-confirm"
-            >
-              Close PR
-            </button>
+          <div className={styles.confirmDialog}>
+            <ModalHeading asChild>
+              <p>Close PR #{pr.number} without merging?</p>
+            </ModalHeading>
+            <div className={styles.actionRow}>
+              <button
+                type="button"
+                className={styles.actionButton}
+                disabled={busy}
+                onClick={() => setConfirmingClose(false)}
+              >{/* analytics-exempt */}
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={styles.dangerActionButton}
+                disabled={busy}
+                onClick={close}
+                data-testid="pr-close-confirm"
+              >{/* analytics-exempt */}
+                Close PR
+              </button>
+            </div>
           </div>
-        </div>
+        </ModalFrame>
       )}
     </>
   );

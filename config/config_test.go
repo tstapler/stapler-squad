@@ -832,7 +832,7 @@ func TestSaveConfigAtomic(t *testing.T) {
 // ".tmp" file, producing a rename failure or a torn write that LoadConfig
 // silently swallows into DefaultConfig() (see saveConfigMu's doc comment).
 // Mirrors TestWriteSettingsAtomic_ConcurrentWritesToSameSettingsPath_NeverProduceCorruptJSON
-// in server/services/hook_injector_test.go.
+// in server/services/approvals/hook_injector_test.go.
 func TestSaveConfig_ConcurrentWritesToSamePath_NeverProduceCorruptJSON(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
@@ -921,6 +921,7 @@ func TestStateSubdirsOrDefault_should_RouteThroughGetConfigDir_When_NoOverride(t
 		{"TriageArtifactDirOrDefault", cfg.TriageArtifactDirOrDefault, "triage-artifacts"},
 		{"HeadlessFailureCaptureDirOrDefault", cfg.HeadlessFailureCaptureDirOrDefault, "headless-failures"},
 		{"BacklogAttachmentDirOrDefault", cfg.BacklogAttachmentDirOrDefault, "backlog-attachments"},
+		{"WorkflowAttachmentDirOrDefault", cfg.WorkflowAttachmentDirOrDefault, "workflow-attachments"},
 		{"PromptCacheDirOrDefault", cfg.PromptCacheDirOrDefault, "prompt-cache"},
 	}
 	for _, tt := range tests {
@@ -1147,9 +1148,9 @@ func TestEscapeAnalyticsDefaults(t *testing.T) {
 		assert.Equal(t, 10000, cfg.EscapeAnalyticsMaxRowsPerSession)
 	})
 
-	t.Run("default RetentionDays is 7 when zero", func(t *testing.T) {
+	t.Run("default RetentionDays is 2 when zero", func(t *testing.T) {
 		cfg := writeAndLoad(t, `{}`)
-		assert.Equal(t, 7, cfg.EscapeAnalyticsRetentionDays)
+		assert.Equal(t, 2, cfg.EscapeAnalyticsRetentionDays)
 	})
 
 	t.Run("explicit values are preserved", func(t *testing.T) {
@@ -1308,7 +1309,7 @@ func TestGetFeatureFlag_knownKeyReturnsValue(t *testing.T) {
 // explicit setting, and SetFeatureFlag round-trips it through the on-disk
 // config.json's feature_flags object.
 func TestFeatureFlag_PiSupport_DefaultsFalseAndPersists(t *testing.T) {
-	t.Run("defaults false on a config with no explicit setting", func(t *testing.T) {
+	t.Run("raw persisted value is false when unset (registry default is on)", func(t *testing.T) {
 		cfg := &Config{FeatureFlags: nil}
 		assert.False(t, cfg.GetFeatureFlag(FeaturePiSupport))
 	})
@@ -1336,14 +1337,15 @@ func TestFeatureFlag_PiSupport_DefaultsFalseAndPersists(t *testing.T) {
 	})
 }
 
-// TestConfig_GetFeatureFlag_should_ReturnFalse_When_AppScrollForwardingClaudeFlagNotSet
+// TestConfig_GetFeatureFlag_should_ReturnRawFalse_When_AppScrollForwardingClaudeFlagNotSet
 // and its "SetFeatureFlag persists" subtest cover REQ-13/Story 1.5.1's two
-// acceptance criteria for terminal:app-scrollback-forwarding:claude: it
-// defaults to false on a config with no explicit setting, and SetFeatureFlag
+// acceptance criteria for terminal:app-scrollback-forwarding:claude: the raw
+// persisted value is false when unset (the effective default is on, applied by
+// the flagsvc registry, not Config), and SetFeatureFlag
 // round-trips it through the on-disk config.json's feature_flags object --
 // mirrors TestFeatureFlag_PiSupport_DefaultsFalseAndPersists' structure.
-func TestConfig_GetFeatureFlag_should_ReturnFalse_When_AppScrollForwardingClaudeFlagNotSet(t *testing.T) {
-	t.Run("defaults false on a config with no explicit setting", func(t *testing.T) {
+func TestConfig_GetFeatureFlag_should_ReturnRawFalse_When_AppScrollForwardingClaudeFlagNotSet(t *testing.T) {
+	t.Run("raw persisted value is false when unset (registry default is on)", func(t *testing.T) {
 		cfg := &Config{FeatureFlags: nil}
 		assert.False(t, cfg.GetFeatureFlag(FeatureAppScrollForwardingClaude))
 	})

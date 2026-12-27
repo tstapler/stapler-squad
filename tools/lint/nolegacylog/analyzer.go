@@ -9,8 +9,8 @@
 // message key=val: %v` — that is NOT valid JSON, so `jq` silently skips it.
 // The modern API writes a real JSON-lines record instead, filterable with
 // `jq -r 'select(.item=="...")'` (see docs/how-to/debug-with-logs.md). We
-// migrated server/services/backlog_service_triage.go,
-// server/services/backlog_service_trigger_triage.go,
+// migrated server/services/backlogsvc/backlog_service_triage.go,
+// server/services/backlogsvc/triage/trigger_triage.go,
 // session/backlog_lifecycle.go, and session/backlog_lifecycle_triage.go
 // wholesale (2026-09-15) after a live incident where the only way to find a
 // failed triage session's diagnostic output was a manual grep across the
@@ -65,10 +65,11 @@ var legacyAccessorNames = map[string]bool{
 // a real risk. Add an entry here whenever another file finishes the same
 // migration.
 var protectedFiles = map[string]bool{
-	"backlog_service_triage.go":         true,
-	"backlog_service_trigger_triage.go": true,
-	"backlog_lifecycle.go":              true,
-	"backlog_lifecycle_triage.go":       true,
+	"backlog_service_triage.go":   true,
+	"headless_run.go":             true,
+	"trigger_triage.go":           true,
+	"backlog_lifecycle.go":        true,
+	"backlog_lifecycle_triage.go": true,
 }
 
 func run(pass *analysis.Pass) (interface{}, error) {

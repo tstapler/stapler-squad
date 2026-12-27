@@ -15,7 +15,7 @@
 
 import React, { useRef } from "react";
 import type { MouseEvent } from "react";
-import { render, fireEvent, waitFor } from "@testing-library/react";
+import { render, fireEvent, waitFor, screen } from "@testing-library/react";
 import { ReviewChangesModal } from "../ReviewChangesModal";
 
 jest.mock("@connectrpc/connect", () => ({
@@ -38,10 +38,10 @@ function Harness() {
 
   return (
     <>
-      <button data-testid="view-changes" onClick={handleOpen}>
+      <button data-testid="view-changes" onClick={handleOpen}>{/* analytics-exempt */}
         View Changes
       </button>
-      <button data-testid="view-diff" onClick={handleOpen}>
+      <button data-testid="view-diff" onClick={handleOpen}>{/* analytics-exempt */}
         View Diff
       </button>
       {open && (
@@ -85,7 +85,7 @@ describe("ReviewChangesModal focus restoration", () => {
     fireEvent.click(getByTestId("view-changes"));
     await waitFor(() => expect(queryByRole("dialog")).not.toBeNull());
 
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 
     await waitFor(() => expect(document.activeElement).toBe(getByTestId("view-changes")));
   });

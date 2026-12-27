@@ -1,0 +1,40 @@
+---
+title: See where the spend goes
+description: Read daily spend, spend by model and waste findings to see where your agents spend time and money.
+tour:
+  title: See where the spend goes
+  outcome: Find out what your agents cost, which models drive it, and where they waste effort.
+  clip: insights-cost
+  features: ["insights-dashboard", "insights-daily-spend-chart", "insights-findings-panel"]
+  helpDoc: help/getting-started
+  order: 6
+  category: History & Debugging
+  audience: Anyone watching agent cost
+  durationMin: 2
+  steps:
+    - text: Open Insights and pick Last 7 days to see daily spend for the period.
+      shot: insights-cost-1
+      alt: The Insights page with a daily spend line chart covering the last seven days of sample data.
+      caption: The daily spend chart covers the selected period.
+      narration: With Last 7 days selected, the daily spend chart plots the cost of each day.
+      quote: Insights
+      annotated: false
+    - text: Check spend by model over time to see which models drive the cost.
+      shot: insights-cost-2
+      alt: The Spend by Model Over Time chart, with one series per model across the same seven days.
+      caption: Marker 1 shows spend by model across the period.
+      narration: The page scrolls to the model chart, which splits each day's spend by model.
+      why: A model that suddenly dominates the chart is the first thing to question.
+      quote: Spend by Model Over Time
+    - text: Read the waste findings for sessions that used too many tokens or missed the prompt cache.
+      shot: insights-cost-3
+      alt: The Waste Findings panel listing sample findings about token ceilings, cache hit rates and starting context size, each naming its session.
+      caption: Marker 1 shows the findings panel, each finding with a one-line reason.
+      narration: The page scrolls to Waste Findings, which lists the sessions worth a second look.
+      quote: Waste Findings
+    - text: Check the activity breakdown to see which kind of work the money went on.
+      shot: insights-cost-4
+      alt: The activity breakdown table, one row per kind of agent activity with its session count and cost.
+      caption: Marker 1 shows the activity breakdown table.
+      narration: The page scrolls to the activity table, which counts sessions and cost for each kind of work.
+---

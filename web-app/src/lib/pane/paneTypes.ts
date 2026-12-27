@@ -45,12 +45,14 @@ export type PaneAction =
   | { type: "CLOSE_PANE";    paneId: PaneId }
   | { type: "RESIZE_PANE";   splitId: PaneId; ratio: number }
   | { type: "FOCUS_PANE";    paneId: PaneId }
-  | { type: "ASSIGN_SESSION"; paneId: PaneId; sessionId: string }
+  | { type: "ASSIGN_SESSION"; paneId: PaneId; sessionId: string; /** Tab of the detail pane an auto-split creates (default terminal). */ tab?: SessionDetailTab }
   | { type: "ASSIGN_TAB";    paneId: PaneId; tab: SessionDetailTab }
   | { type: "ZOOM_PANE";     paneId: PaneId | null }
   | { type: "NUDGE_RESIZE";  paneId: PaneId; direction: "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown"; amountPx: number; containerSizePx: number }
   | { type: "SET_PANE_VIEW"; paneId: PaneId; viewKind: PaneViewKind }
   | { type: "SWAP_PANES";    paneId: PaneId; targetPaneId: PaneId }
   | { type: "RESET_LAYOUT" }
+  /** Re-flows the existing panes for the viewport width; keeps every pane and its session. */
+  | { type: "AUTO_LAYOUT"; viewportWidth: number }
   | { type: "RESTORE_LAYOUT"; state: PaneState }
   | { type: "SPLIT_AND_ASSIGN_SESSION"; paneId: PaneId; sessionId: string; tab: SessionDetailTab; direction?: SplitDirection };

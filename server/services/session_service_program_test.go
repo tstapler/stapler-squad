@@ -9,10 +9,15 @@ import (
 	connect "connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // addHibernatedThenForceActive persists inst with Status=Hibernated (whose reload path
@@ -29,25 +34,25 @@ import (
 // contention from the rest of the parallel test suite, the same class of problem
 // TestResumeCrashedSession_TransitionsCrashedToActive avoids by never synchronously waiting
 // on the real restart it kicks off).
-func addHibernatedThenForceActive(t *testing.T, fix *forkTestFixture, title, path string) *session.Instance {
+func addHibernatedThenForceActive(t *testing.T, fix *forkTestFixture, title, path string) *instance.Instance {
 	t.Helper()
 
-	inst := &session.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      path,
-		Status:    session.Hibernated,
+		Status:    domain.Hibernated,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
 
 	loaded, err := fix.storage.LoadInstances()
 	require.NoError(t, err)
 	for _, li := range loaded {
 		if li.Title == title {
-			li.ForceStatus(session.Active)
-			addInstanceToPoller(fix.poller, li)
+			li.ForceStatus(domain.Active)
+			svctest.AddInstanceToPoller(fix.poller, li)
 			return li
 		}
 	}
@@ -57,7 +62,7 @@ func addHibernatedThenForceActive(t *testing.T, fix *forkTestFixture, title, pat
 
 // findInstanceByTitle returns the instance with the given title from loaded, failing the
 // test if it isn't present.
-func findInstanceByTitle(t *testing.T, loaded []*session.Instance, title string) *session.Instance {
+func findInstanceByTitle(t *testing.T, loaded []*instance.Instance, title string) *instance.Instance {
 	t.Helper()
 	for _, inst := range loaded {
 		if inst.Title == title {
@@ -116,20 +121,20 @@ func TestUpdateSession_ProgramUpdate_StoppedSession_NoRestart(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &session.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "stopped-program-session",
 		Path:      "/tmp/test",
-		Status:    session.Stopped,
+		Status:    domain.Stopped,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
 	loaded, err := fix.storage.LoadInstances()
 	require.NoError(t, err)
 	for _, li := range loaded {
 		if li.Title == "stopped-program-session" {
-			addInstanceToPoller(fix.poller, li)
+			svctest.AddInstanceToPoller(fix.poller, li)
 			break
 		}
 	}
@@ -162,24 +167,24 @@ func TestUpdateSession_ProgramUpdate_EmptyString_ResolvesDefault(t *testing.T) {
 	// this test uses that instead) -- t.Setenv panics if called on a parallel test, and
 	// main's t.Parallel()-only version has no isolation of its own, so combining or
 	// preferring it would reintroduce the exact flake this Setenv call fixes.
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &session.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "default-resolve-session",
 		Path:      "/tmp/test",
-		Status:    session.Stopped,
+		Status:    domain.Stopped,
 		Program:   "aider",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
 	loaded, err := fix.storage.LoadInstances()
 	require.NoError(t, err)
 	for _, li := range loaded {
 		if li.Title == "default-resolve-session" {
-			addInstanceToPoller(fix.poller, li)
+			svctest.AddInstanceToPoller(fix.poller, li)
 			break
 		}
 	}
@@ -275,7 +280,7 @@ collectLoop:
 
 // TestUpdateSessionProgram_RealInstance_SwitchesAndPersists exercises
 // SessionService.UpdateSessionProgram directly against a real SessionService/Instance
-// (not capacity_monitor_test.go's mockSessionSwitcher), verifying the program change
+// (not the capacity package's mockSessionSwitcher), verifying the program change
 // persists to storage.
 func TestUpdateSessionProgram_RealInstance_SwitchesAndPersists(t *testing.T) {
 	t.Parallel()
@@ -343,7 +348,7 @@ func TestUpdateSessionProgram_PublishesPlainEvent_WhenControllerNotRegistered(t 
 	t.Parallel()
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
-	fix.svc.SetStatusManager(session.NewInstanceStatusManager())
+	fix.svc.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
 	addPausedSession(t, fix, "no-controller-session")
 

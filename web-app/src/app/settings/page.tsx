@@ -14,6 +14,7 @@ import { SlackNotificationSettings } from "@/components/settings/SlackNotificati
 import { ThemePicker } from "@/components/settings/ThemePicker";
 import { InputModeSetting } from "@/components/settings/InputModeSetting";
 import { TerminalSettings } from "@/components/settings/TerminalSettings";
+import { ScrollModeSetting } from "@/components/settings/ScrollModeSetting";
 import { ConfigPageContent } from "@/app/config/ConfigPageContent";
 import { KeyboardShortcutsTab } from "./KeyboardShortcutsTab";
 import { usePageView } from "@/lib/analytics/usePageView";
@@ -178,6 +179,9 @@ function SettingsPageInner() {
             </section>
             <section className={styles.section}>
               <TerminalSettings />
+            </section>
+            <section className={styles.section}>
+              <ScrollModeSetting />
             </section>
             <section className={styles.section}>
               <PushNotificationSettings />

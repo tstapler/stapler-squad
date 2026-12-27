@@ -2,7 +2,7 @@
 // +feature: backlog-bulk-actions
 
 import { useEffect, useRef, useState } from "react";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalBlurb, ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { useAnalytics } from "@/lib/analytics";
 import {
   container, selection, count, selectAllButton, clearButton, actions, actionButton, danger, feedback as feedbackClass,
@@ -42,12 +42,10 @@ export function BacklogBulkActions({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [autoImplementSnapshot, setAutoImplementSnapshot] = useState<{ ids: string[]; ineligible: number } | null>(null);
   const autoImplementTriggerRef = useRef<HTMLButtonElement>(null);
-  const autoImplementDialogRef = useRef<HTMLDivElement>(null);
   // Selection can empty while the dialog is open (live removal, filter change); drop the stale snapshot.
   useEffect(() => {
     if (selectedCount === 0) setAutoImplementSnapshot(null);
   }, [selectedCount]);
-  useFocusTrap(autoImplementDialogRef, autoImplementSnapshot !== null, autoImplementTriggerRef);
 
   if (selectedCount === 0) {
     return feedback ? (
@@ -116,20 +114,18 @@ export function BacklogBulkActions({
         </div>
       </div>
       {confirmingDelete && (
-        <div className={styles.overlay} onClick={() => setConfirmingDelete(false)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="backlog-bulk-delete-title"
-            className={styles.dialog}
-            data-testid="backlog-bulk-delete-dialog"
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setConfirmingDelete(false); }}
-          >
-            <h2 id="backlog-bulk-delete-title">Delete {selectedCount} {noun}?</h2>
-            <p>This permanently deletes the selected backlog {noun}. This cannot be undone.</p>
+        <ModalFrame
+          onClose={() => setConfirmingDelete(false)}
+          role="alertdialog"
+          size="sm"
+          described
+          testIds={{ panel: "backlog-bulk-delete-dialog" }}
+        >
+          <div className={styles.dialog}>
+            <ModalHeading className={styles.dialogTitle}>Delete {selectedCount} {noun}?</ModalHeading>
+            <ModalBlurb asChild><p>This permanently deletes the selected backlog {noun}. This cannot be undone.</p></ModalBlurb>
             <div className={styles.dialogActions}>
-              <button type="button" autoFocus className={clearButton} onClick={() => { track({ name: "backlog_bulk_delete_cancel", category: "user_action", component: "BacklogBulkActions" }); setConfirmingDelete(false); }}>
+              <button type="button" className={clearButton} onClick={() => { track({ name: "backlog_bulk_delete_cancel", category: "user_action", component: "BacklogBulkActions" }); setConfirmingDelete(false); }}>
                 Cancel
               </button>
               <button
@@ -142,23 +138,19 @@ export function BacklogBulkActions({
               </button>
             </div>
           </div>
-        </div>
+        </ModalFrame>
       )}
       {autoImplementSnapshot && (
-        <div className={styles.overlay} onClick={() => setAutoImplementSnapshot(null)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="backlog-bulk-auto-implement-title"
-            className={styles.dialog}
-            data-testid="backlog-bulk-auto-implement-dialog"
-            ref={autoImplementDialogRef}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => { if (e.key === "Escape") setAutoImplementSnapshot(null); }}
-          >
-            <h2 id="backlog-bulk-auto-implement-title">
+        <ModalFrame
+          onClose={() => setAutoImplementSnapshot(null)}
+          size="sm"
+          focus={{ restore: autoImplementTriggerRef }}
+          testIds={{ panel: "backlog-bulk-auto-implement-dialog" }}
+        >
+          <div className={styles.dialog}>
+            <ModalHeading className={styles.dialogTitle}>
               Start autonomous implementation for {autoImplementSnapshot.ids.length} {autoImplementSnapshot.ids.length === 1 ? "item" : "items"}?
-            </h2>
+            </ModalHeading>
             {autoImplementSnapshot.ineligible > 0 && (
               <p data-testid="backlog-bulk-auto-implement-ineligible">
                 {autoImplementSnapshot.ineligible} selected {autoImplementSnapshot.ineligible === 1 ? "item is" : "items are"} ineligible (not ready, or plan not approved) and will be skipped.
@@ -168,7 +160,7 @@ export function BacklogBulkActions({
               Sessions will run autonomously without manual steps.
             </p>
             <div className={styles.dialogActions}>
-              <button type="button" autoFocus className={clearButton} onClick={() => { track({ name: "backlog_bulk_auto_implement_cancel", category: "user_action", component: "BacklogBulkActions" }); setAutoImplementSnapshot(null); }}>
+              <button type="button" className={clearButton} onClick={() => { track({ name: "backlog_bulk_auto_implement_cancel", category: "user_action", component: "BacklogBulkActions" }); setAutoImplementSnapshot(null); }}>
                 Cancel
               </button>
               <button
@@ -187,7 +179,7 @@ export function BacklogBulkActions({
               </button>
             </div>
           </div>
-        </div>
+        </ModalFrame>
       )}
     </>
   );

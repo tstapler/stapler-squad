@@ -18,7 +18,7 @@ import fs from 'fs';
 import path from 'path';
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { SessionClient } from './helpers/session-client';
-import { DIALOG_QUESTION, answerGuidanceViaRpc, fakePaneSession, postToolUseInTerminal, seedApproval, seedGuidance, seedQuestionCard } from './helpers/notification-action-seed';
+import { DIALOG_QUESTION, answerGuidanceViaRpc, deleteTrackedSessions, fakePaneSession, postToolUseInTerminal, seedApproval, seedGuidance, seedQuestionCard, trackSessionForCleanup } from './helpers/notification-action-seed';
 import { fakeHiddenSessions, hidden, seedFailureAt, type HiddenFixture } from './pages/HiddenSessionsFake';
 import {
   BackgroundSegment,
@@ -468,7 +468,9 @@ async function hookCard(page: Page, request: APIRequestContext, mode = ''): Prom
 
 /** An agent-created card (a stored answer) on a plain bash session. */
 async function agentCard(page: Page, request: APIRequestContext): Promise<{ card: QuestionCard; session: { id: string; title: string } }> {
-  const session = await new SessionClient(BASE_URL).createSession({ title: unique('agent-q'), path: '/tmp', program: 'bash' });
+  const agentTitle = unique('agent-q');
+  trackSessionForCleanup(agentTitle);
+  const session = await new SessionClient(BASE_URL).createSession({ title: agentTitle, path: '/tmp', program: 'bash' });
   await seedQuestionCard(request, BASE_URL, { sessionId: session.title, source: 'agent_mcp', questions: [{ text: unique('Ship it?'), options: ['Yes', 'No'] }] });
   await openNotificationTray(page, BASE_URL);
   const card = new QuestionCard(page, session.title);
@@ -818,6 +820,7 @@ test.afterAll(async ({ request }) => {
   await setFeatureFlag(request, BASE_URL, INLINE_ACTIONS_FLAG, false);
   await setFeatureFlag(request, BASE_URL, STRUCTURED_FLAG, false);
   await markAllNotificationsRead(request, BASE_URL);
+  await deleteTrackedSessions(new SessionClient(BASE_URL));
 });
 
 /** First cells of the rows of the table under the `### <section> ` heading in ux.md. */

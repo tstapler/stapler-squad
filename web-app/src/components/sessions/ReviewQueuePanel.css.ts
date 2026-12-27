@@ -1,5 +1,6 @@
 import { style, keyframes, globalStyle } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 const queueFadeIn = keyframes({
   from: { opacity: 0, transform: "translateY(4px)" },
@@ -574,8 +575,7 @@ export const filterClear = style({
 });
 
 export const modalOverlay = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: vars.color.overlayBackground,
   display: "flex",
   alignItems: "center",
@@ -596,13 +596,9 @@ export const modalContent = style({
 });
 
 export const ruleModalContent = style({
-  background: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
   padding: "1.5rem",
-  maxWidth: "600px",
-  width: "90%",
-  maxHeight: "90vh",
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
   display: "flex",
   flexDirection: "column",
@@ -697,7 +693,8 @@ export const divergedBadge = style({
   fontSize: vars.fontSize.xs,
   padding: `2px 6px`,
   background: vars.color.warningBg,
-  color: vars.color.warning,
+  color: vars.color.warningText, // warning on warningBg is 1.9:1 in the light theme; this pair is the AA one
   borderRadius: vars.radii.sm,
   whiteSpace: "nowrap",
+  pointerEvents: "none", // a label, not a control: a tap on it belongs to the row beneath
 });

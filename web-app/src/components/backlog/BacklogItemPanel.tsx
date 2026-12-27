@@ -10,6 +10,9 @@ import { useBacklogStream } from "@/components/backlog/BacklogStreamContext";
 import { useAppSelector } from "@/lib/store";
 import { selectBacklogItemById } from "@/lib/store/backlogItemsSlice";
 import { BacklogService } from "@/gen/session/v1/backlog_pb";
+import { WorkflowSuggestionsSection, isApplicableSuggestion } from "@/components/backlog/detail/WorkflowSuggestionsSection";
+import { useFeatureFlag } from "@/lib/contexts/FeatureFlagsContext";
+import { DIAGNOSE_SESSION_PANEL_FLAG } from "@/lib/backlog/sessionKind";
 import { InlineNotice } from "@/components/common/InlineNotice";
 import { ConnectionIndicator } from "./ConnectionIndicator";
 import * as styles from "./BacklogItemPanel.css";
@@ -38,7 +41,8 @@ export function BacklogItemPanel({
   backlogItemId,
   sessionId,
 }: BacklogItemPanelProps) {
-  const { getBacklogItem } = useBacklogService();
+  const { getBacklogItem, dismissWorkflowSuggestion, transitionStatus, archiveBacklogItem } = useBacklogService();
+  const suggestionsEnabled = useFeatureFlag(DIAGNOSE_SESSION_PANEL_FLAG);
   const [open, setOpen] = useState(() => {
     if (typeof window === "undefined") return false;
     return localStorage.getItem(`backlog-panel-${sessionId}`) === "open";
@@ -47,6 +51,10 @@ export function BacklogItemPanel({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const verdictBadge = item?.gateVerdict ? VERDICT_BADGE_CONFIG[item.gateVerdict] : undefined;
+
+  const hasApplicableSuggestion =
+    suggestionsEnabled &&
+    !!item?.workflowSuggestions?.some((w) => !w.dismissed && isApplicableSuggestion(w) && w.targetStatus !== item.status);
 
   const loadItem = useCallback(async () => {
     setLoading(true);
@@ -103,6 +111,7 @@ export function BacklogItemPanel({
   // watches unfiltered and matches events against `backlogItemId`
   // client-side).
   const [terminalState, setTerminalState] = useState<"archived" | "removed" | null>(null);
+  const hasPendingDecision = hasApplicableSuggestion && !terminalState;
 
   useEffect(() => {
     setTerminalState(null);
@@ -156,8 +165,9 @@ export function BacklogItemPanel({
         onClick={toggleOpen}
         data-testid="backlog-panel-toggle"
         aria-expanded={open}
-        aria-label={open ? "Collapse backlog panel" : "Expand backlog panel"}
+        aria-label={(open ? "Collapse backlog panel" : "Expand backlog panel") + (hasPendingDecision ? " (decision pending)" : "")}
       >{/* analytics-exempt */}
+        {hasPendingDecision && <span className={styles.pendingDot} data-testid="backlog-panel-pending-dot" />}
         <span className={styles.toggleIcon}>{open ? "▼" : "▶"}</span>
         {!open && <span className={styles.toggleLabel}>Task</span>}
       </button>
@@ -220,6 +230,15 @@ export function BacklogItemPanel({
                     ))}
                   </ul>
                 </div>
+              )}
+
+              {!terminalState && (
+                <WorkflowSuggestionsSection
+                  item={item}
+                  onDismiss={dismissWorkflowSuggestion}
+                  onTransitionStatus={transitionStatus}
+                  onArchiveItem={archiveBacklogItem}
+                />
               )}
 
               <div className={styles.actions}>

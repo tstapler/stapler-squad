@@ -15,7 +15,7 @@ import (
 
 // writeCapabilityCheckFakeClaudeScript writes a fake `claude` binary that records one
 // invocation per call (by appending a line to countPath) and emits a
-// firstCallJSONResult envelope wrapping resultText. Invoked via
+// resultEvent envelope wrapping resultText. Invoked via
 // NewShellWrappedProcessRunnerForTesting (not exec'd directly by path — see that
 // constructor's doc comment).
 func writeCapabilityCheckFakeClaudeScript(t *testing.T, scriptDir, countPath, resultText string) string {
@@ -205,7 +205,7 @@ func writeSwappableCapabilityCheckFakeClaudeScript(t *testing.T, scriptDir, coun
 	// (as an earlier version of this script did) means the pool never finds a
 	// result line, run() always returns false, and Ensure deterministically
 	// (not flakily) fails to observe the swapped-in success value. total_cost_usd
-	// is the real field name (firstCallJSONResult); cost_usd doesn't exist.
+	// is the real field name (resultEvent); cost_usd doesn't exist.
 	script := fmt.Sprintf(`#!/bin/sh
 cat > /dev/null
 echo call >> %s

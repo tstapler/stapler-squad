@@ -6,12 +6,14 @@ import (
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 type vcsHandlers struct {
 	store session.InstanceStore
+	open  WorktreeOpener // nil: openWorktree reports the worktree unavailable
 }
 
 // DiffStats mirrors git.DiffStats for JSON output.
@@ -23,7 +25,7 @@ type DiffStats struct {
 
 // GetSessionDiffResult is the response for get_session_diff.
 type GetSessionDiffResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Diff      string    `json:"diff"`
 	Stats     DiffStats `json:"stats"`
 	Truncated bool      `json:"truncated"`
@@ -37,7 +39,7 @@ type BranchInfo struct {
 
 // ListSessionBranchesResult is the response for list_session_branches.
 type ListSessionBranchesResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Branches      []BranchInfo `json:"branches"`
 	CurrentBranch string       `json:"current_branch"`
 }
@@ -78,7 +80,7 @@ func (vh *vcsHandlers) getSessionDiff(_ context.Context, req mcpgo.CallToolReque
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	maxBytes := 51200
@@ -96,12 +98,12 @@ func (vh *vcsHandlers) getSessionDiff(_ context.Context, req mcpgo.CallToolReque
 
 	worktree, err := vh.openWorktree(inst)
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("cannot open git worktree: %v", err), "Session may not be worktree-backed"), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("cannot open git worktree: %v", err), "Session may not be worktree-backed"), nil
 	}
 
 	stats := worktree.Diff()
 	if stats.Error != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("git diff failed: %v", stats.Error), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("git diff failed: %v", stats.Error), ""), nil
 	}
 
 	content := stats.Content
@@ -111,8 +113,8 @@ func (vh *vcsHandlers) getSessionDiff(_ context.Context, req mcpgo.CallToolReque
 		truncated = true
 	}
 
-	return okResult(GetSessionDiffResult{
-		MCPResult: MCPResult{Success: true},
+	return mcpkit.OkResult(GetSessionDiffResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		Diff:      content,
 		Stats: DiffStats{
 			FilesChanged: countDiffFiles(content),
@@ -129,7 +131,7 @@ func (vh *vcsHandlers) listSessionBranches(_ context.Context, req mcpgo.CallTool
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	inst, errRes := vh.findInstance(sessionID)
@@ -139,13 +141,13 @@ func (vh *vcsHandlers) listSessionBranches(_ context.Context, req mcpgo.CallTool
 
 	worktree, err := vh.openWorktree(inst)
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("cannot open git worktree: %v", err), "Session may not be worktree-backed"), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("cannot open git worktree: %v", err), "Session may not be worktree-backed"), nil
 	}
 
 	currentBranch := worktree.GetBranchName()
 
-	return okResult(ListSessionBranchesResult{
-		MCPResult:     MCPResult{Success: true},
+	return mcpkit.OkResult(ListSessionBranchesResult{
+		MCPResult:     mcpkit.MCPResult{Success: true},
 		Branches:      []BranchInfo{{Name: currentBranch, Current: true}},
 		CurrentBranch: currentBranch,
 	}), nil
@@ -154,22 +156,25 @@ func (vh *vcsHandlers) listSessionBranches(_ context.Context, req mcpgo.CallTool
 // ---- helpers ----
 
 // findInstance loads all sessions and returns the matching Instance.
-func (vh *vcsHandlers) findInstance(sessionID string) (*session.Instance, *mcpgo.CallToolResult) {
+func (vh *vcsHandlers) findInstance(sessionID string) (*instance.Instance, *mcpgo.CallToolResult) {
 	instances, err := vh.store.LoadInstances()
 	if err != nil {
-		return nil, errResult(ErrInternalError, "failed to load sessions", "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrInternalError, "failed to load sessions", "")
 	}
 	for _, inst := range instances {
 		if inst.MatchesID(sessionID) {
 			return inst, nil
 		}
 	}
-	return nil, errResult(ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID), "Use list_sessions to find available sessions")
+	return nil, mcpkit.ErrResult(mcpkit.ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID), "Use list_sessions to find available sessions")
 }
 
 // openWorktree reconstructs a GitWorktree from the instance's stored paths.
 // This does not require the session to be running.
-func (vh *vcsHandlers) openWorktree(inst *session.Instance) (*git.GitWorktree, error) {
+func (vh *vcsHandlers) openWorktree(inst *instance.Instance) (Worktree, error) {
+	if vh.open == nil {
+		return nil, fmt.Errorf("no worktree opener configured")
+	}
 	ws := inst.Workspace()
 	if ws.ActiveDir == "" {
 		return nil, fmt.Errorf("session has no working directory")
@@ -189,7 +194,11 @@ func (vh *vcsHandlers) openWorktree(inst *session.Instance) (*git.GitWorktree, e
 		// merge-base through git itself, so it does not need the real repo root.
 		repoPath = worktreePath
 	}
-	return git.NewGitWorktreeFromStorage(repoPath, worktreePath, inst.Title, inst.Branch, ""), nil
+	wt := vh.open(repoPath, worktreePath, inst.Title, inst.Branch, "")
+	if wt == nil {
+		return nil, fmt.Errorf("cannot open worktree at %q", worktreePath)
+	}
+	return wt, nil
 }
 
 // countDiffFiles counts the number of changed files in a diff (lines starting with "diff --git").

@@ -5,15 +5,9 @@ import { useEffect, useCallback, useRef, useMemo, useState } from "react";
 import { createClient, ConnectError, Code } from "@connectrpc/connect";
 import { createSessionWatchTransport } from "@/lib/transport/watch-ws-transport";
 import { SessionService } from "@/gen/session/v1/session_pb";
-import { Session, SessionStatus, Shell, NotificationPriority } from "@/gen/session/v1/types_pb";
+import type { Session, Shell, CheckpointProto } from "@/gen/session/v1/types_pb";
+import { SessionStatus, NotificationPriority } from "@/gen/session/v1/types_pb";
 import {
-  CreateSessionRequest,
-  UpdateSessionRequest,
-  PromptHistoryEntry,
-  RunOneShotResponse,
-  DraftPullRequestResponse,
-  CreatePullRequestResponse,
-  SpawnShellRequest,
   RunWorkflowRequestSchema,
   ArchiveSessionRequestSchema,
   UnarchiveSessionRequestSchema,
@@ -23,12 +17,21 @@ import {
 } from "@/gen/session/v1/session_pb";
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { SessionEvent, NotificationEvent } from "@/gen/session/v1/events_pb";
+import type { SessionEvent, NotificationEvent } from "@/gen/session/v1/events_pb";
 import { getApiBaseUrl, createAuthInterceptor } from "@/lib/config";
 import { getWsCloseCode, isNonRetriableConnectError } from "@/lib/utils/backoff";
 import { RefreshCoordinator } from "@/lib/utils/refreshCoordinator";
 import { useWatchStream, type WatchConnectionState } from "@/lib/hooks/useWatchStream";
-import type { ListSessionsResponse } from "@/gen/session/v1/session_pb";
+import type {
+  ListSessionsResponse,
+  CreateSessionRequest,
+  UpdateSessionRequest,
+  PromptHistoryEntry,
+  RunOneShotResponse,
+  DraftPullRequestResponse,
+  CreatePullRequestResponse,
+  SpawnShellRequest,
+} from "@/gen/session/v1/session_pb";
 import { createRpcTimingInterceptor } from "@/lib/telemetry/rpcTiming";
 import { getErrorMessage } from "@/lib/utils/connectError";
 import { useAnalytics } from "@/lib/contexts/AnalyticsContext";
@@ -126,7 +129,7 @@ interface UseSessionServiceReturn {
   /** True once a session list (possibly empty) has been applied; a cold deep link waits on it. */
   hasLoadedOnce: boolean;
   error: Error | null;
-  connectionState: import("@/lib/store/sessionsSlice").ConnectionState;
+  connectionState: ConnectionState;
   /** System-wide memory usage percentage (0–100). Zero when unavailable. */
   systemMemoryPct: number;
 
@@ -163,7 +166,7 @@ interface UseSessionServiceReturn {
   clearConversationState: (id: string) => Promise<boolean>;
   acknowledgeSession: (id: string) => Promise<boolean>;
   createCheckpoint: (sessionId: string, label: string) => Promise<boolean>;
-  listCheckpoints: (sessionId: string) => Promise<import("@/gen/session/v1/types_pb").CheckpointProto[]>;
+  listCheckpoints: (sessionId: string) => Promise<CheckpointProto[]>;
   forkSession: (sessionId: string, checkpointId: string, newTitle: string) => Promise<Session | null>;
 
   // Archive methods
@@ -174,7 +177,11 @@ interface UseSessionServiceReturn {
   listSessionsByWorkflow: (workflowId: string, includeArchived?: boolean) => Promise<Session[]>;
 
   // Workflow methods
-  runWorkflow: (request: { id: string; arg?: string }) => Promise<string | null>;
+  /** `options.onFailure` receives the raw error and replaces the shared error banner. */
+  runWorkflow: (
+    request: { id: string; arg?: string; attachmentPaths?: string[] },
+    options?: { onFailure?: (err: unknown) => void },
+  ) => Promise<string | null>;
 
   // Shell methods
   spawnShell: (request: Partial<SpawnShellRequest>) => Promise<Shell | null>;
@@ -322,7 +329,8 @@ export function useSessionService(
   // List sessions with retry logic
   const listSessions = useCallback(
     async (listOptions?: { category?: string; status?: SessionStatus; includeArchived?: boolean; includeHidden?: boolean }) => {
-      if (!clientRef.current) return;
+      const client = clientRef.current;
+      if (!client) return;
 
       dispatch(setLoading(true));
       dispatch(setError(null));
@@ -330,7 +338,7 @@ export function useSessionService(
       try {
         await refreshCoordinatorRef.current.request(
           () =>
-            clientRef.current!.listSessions(
+            client.listSessions(
               {
                 category: listOptions?.category,
                 status: listOptions?.status,
@@ -980,17 +988,22 @@ export function useSessionService(
   );
 
   const runWorkflow = useCallback(
-    async (request: { id: string; arg?: string }): Promise<string | null> => {
+    async (
+      request: { id: string; arg?: string; attachmentPaths?: string[] },
+      options?: { onFailure?: (err: unknown) => void },
+    ): Promise<string | null> => {
       if (!clientRef.current) return null;
       try {
         const req = create(RunWorkflowRequestSchema, {
           id: request.id,
           arg: request.arg ?? "",
+          attachmentPaths: request.attachmentPaths ?? [],
         });
         const response = await clientRef.current.runWorkflow(req);
         return response.sessionId ?? null;
       } catch (err) {
-        dispatch(setError(err instanceof Error ? err.message : "Failed to run workflow"));
+        if (options?.onFailure) options.onFailure(err);
+        else dispatch(setError(err instanceof Error ? err.message : "Failed to run workflow"));
         return null;
       }
     },
@@ -1179,9 +1192,11 @@ export function useSessionService(
   // detection (see there).
   const subscribeSessions = useCallback(
     async function* (_afterSeq: bigint, signal: AbortSignal): AsyncGenerator<SessionEvent> {
+      const client = clientRef.current;
+      if (!client) throw new Error("session client is not initialised");
       await refreshCoordinatorRef.current.request(
         () =>
-          clientRef.current!.listSessions(
+          client.listSessions(
             {
               category: watchOptionsRef.current?.categoryFilter,
               status: watchOptionsRef.current?.statusFilter,
@@ -1193,7 +1208,7 @@ export function useSessionService(
         },
         { guarded: true }
       );
-      yield* clientRef.current!.watchSessions(
+      yield* client.watchSessions(
         {
           categoryFilter: watchOptionsRef.current?.categoryFilter,
           statusFilter: watchOptionsRef.current?.statusFilter,
@@ -1299,7 +1314,7 @@ export function useSessionService(
   }, [enabled, autoWatch, watchSessions, stopWatching]);
 
   // Browser lifecycle listeners: reconnect on tab visibility restore or
-  // network online. Behind NEXT_PUBLIC_RECONNECT_V2 and, unlike every other
+  // network online. Unlike every other
   // watcher's shared useWatchStream-driven watchdog, active even before the
   // first watchSessions() call (in which case it starts watching, rather
   // than reconnecting an existing stream).
@@ -1324,7 +1339,12 @@ export function useSessionService(
   );
 
   useEffect(() => {
-    if (!enabled || process.env.NEXT_PUBLIC_RECONNECT_V2 !== "true") return;
+    // Only the autoWatch owner (GlobalSessionServiceProvider) may start/refresh a
+    // WatchSessions stream on refocus. Every other useSessionService() caller
+    // (useSessionActions on each card/row/pane) used to register this handler
+    // too and each opened its own socket on the first tab refocus -- hundreds
+    // of WebSockets, past Chrome's per-process limit ("Insufficient resources").
+    if (!enabled || !autoWatch) return;
     document.addEventListener("visibilitychange", handleVisibilityOrOnline);
     window.addEventListener("online", handleVisibilityOrOnline);
     return () => {
@@ -1332,7 +1352,7 @@ export function useSessionService(
       document.removeEventListener("visibilitychange", handleVisibilityOrOnline);
       window.removeEventListener("online", handleVisibilityOrOnline);
     };
-  }, [enabled, handleVisibilityOrOnline]);
+  }, [enabled, autoWatch, handleVisibilityOrOnline]);
 
   // Initial load — only for the watching instance (autoWatch: true).
   // Non-watching callers (useSessionActions, OmnibarContext, etc.) should read

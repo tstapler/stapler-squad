@@ -12,6 +12,7 @@ import { LogViewer, type LogViewerHandle } from "@/components/shared/LogViewer";
 import { ActionBar } from "@/components/ui/ActionBar";
 import { usePageView } from "@/lib/analytics/usePageView";
 import { useAnalytics } from "@/lib/analytics";
+import { useSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import * as styles from "./page.css";
 
 type ViewMode = "table" | "patterns";
@@ -19,6 +20,7 @@ type ViewMode = "table" | "patterns";
 export default function LogsPage() {
   usePageView();
   const { track } = useAnalytics();
+  const singleCharEnabled = useSingleCharEnabled();
 
   // Time range and limit are the two real, wired filters for this page —
   // LogViewer owns search/level filtering itself (see LogViewerToolbar,
@@ -61,8 +63,12 @@ export default function LogsPage() {
     [],
   );
 
-  // "all" means no bound — everything else is a real time-bounded window.
-  const activeTimeRange = timeRange.preset === "all" ? undefined : { start: timeRange.start, end: timeRange.end };
+  // "all" means no bound. Other presets are relative ("last N"), so they stay open-ended
+  // for live tail; only a custom range has a fixed end.
+  const activeTimeRange =
+    timeRange.preset === "all"
+      ? undefined
+      : { start: timeRange.start, end: timeRange.preset ? undefined : timeRange.end };
 
   const removeTimeRangeFilter = () => {
     const preset = TIME_RANGE_PRESETS.find((p) => p.value === "all");
@@ -73,6 +79,13 @@ export default function LogsPage() {
   };
 
   const hasActiveFilters = Boolean(timeRange.preset && timeRange.preset !== "all");
+
+  // A relative window is recomputed from now (the new start re-fetches); anything else re-fetches as is.
+  const refreshLogs = useCallback(() => {
+    const preset = TIME_RANGE_PRESETS.find((p) => p.value === timeRange.preset);
+    if (preset && preset.value !== "all") setTimeRange({ ...preset.getRange(), preset: preset.value });
+    else logViewerRef.current?.refresh();
+  }, [timeRange.preset]);
 
   // LogViewer already implements /, Escape, g, G, =, ?, Cmd+F, and j/k
   // internally (see its own handleKeyDown) for everything scoped to the log
@@ -87,12 +100,12 @@ export default function LogsPage() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "r" && !isInputFocused()) {
         e.preventDefault();
-        logViewerRef.current?.refresh();
+        refreshLogs();
       }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [refreshLogs]);
 
   return (
     <main id="main-content" className={styles.container}>
@@ -106,7 +119,7 @@ export default function LogsPage() {
           <button
             onClick={() => {
               track({ name: "logs_refresh_clicked", category: "user_action" });
-              logViewerRef.current?.refresh();
+              refreshLogs();
             }}
             className={styles.refreshButton}
             aria-label="Refresh logs"
@@ -204,7 +217,11 @@ export default function LogsPage() {
           Showing {logs.length} of {serverTotalCount} log entries
         </span>
         <span className={styles.shortcuts}>
-          <kbd>R</kbd> Refresh • <kbd>/</kbd> Search • <kbd>?</kbd> All shortcuts
+          <kbd>R</kbd> Refresh • <kbd>/</kbd> Search •{" "}
+          {// analytics-exempt
+          <button type="button" className={styles.viewTab} onClick={() => logViewerRef.current?.openShortcutHelp()}>
+            {singleCharEnabled && <kbd>?</kbd>} All shortcuts
+          </button>}
         </span>
       </footer>
     </main>

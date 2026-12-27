@@ -11,6 +11,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/dbpool"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
 )
 
@@ -26,16 +30,16 @@ func TestBacklogStuckStateSchema_should_createTableAndUniqueIndex_When_FreshClie
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "schema test item",
-		Status: string(BacklogStatusReview),
+		Status: string(domain.BacklogStatusReview),
 	})
 	require.NoError(t, err)
 	itemUUID, err := uuid.Parse(item.ID)
 	require.NoError(t, err)
 
 	// First insert succeeds — the table exists and accepts writes.
-	_, err = repo.client.BacklogStuckState.Create().
+	_, err = repo.Client.BacklogStuckState.Create().
 		SetItemID(itemUUID).
 		SetReason("abandoned_review").
 		Save(ctx)
@@ -44,7 +48,7 @@ func TestBacklogStuckStateSchema_should_createTableAndUniqueIndex_When_FreshClie
 	// A second raw (non-upsert) insert with the SAME (item_id, reason) pair
 	// must violate the unique index — proving the index is exactly the
 	// 2-column (item_id, reason) pair, not some other shape.
-	_, err = repo.client.BacklogStuckState.Create().
+	_, err = repo.Client.BacklogStuckState.Create().
 		SetItemID(itemUUID).
 		SetReason("abandoned_review").
 		Save(ctx)
@@ -52,7 +56,7 @@ func TestBacklogStuckStateSchema_should_createTableAndUniqueIndex_When_FreshClie
 
 	// A different reason for the same item is NOT a conflict — confirms the
 	// index is the (item_id, reason) pair, not item_id alone.
-	_, err = repo.client.BacklogStuckState.Create().
+	_, err = repo.Client.BacklogStuckState.Create().
 		SetItemID(itemUUID).
 		SetReason("stale_work").
 		Save(ctx)
@@ -68,23 +72,23 @@ func TestBacklogStuckState_should_cascadeDelete_When_ParentItemDeleted(t *testin
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := repo.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "cascade delete test item",
-		Status: string(BacklogStatusPRPending),
+		Status: string(domain.BacklogStatusPRPending),
 	})
 	require.NoError(t, err)
 
-	applied, err := repo.MarkStuck(ctx, item.ID, "pr_ready_unmerged", BacklogStatusPRPending, "context")
+	applied, err := repo.MarkStuck(ctx, item.ID, "pr_ready_unmerged", domain.BacklogStatusPRPending, "context")
 	require.NoError(t, err)
 	require.True(t, applied)
 
-	count, err := repo.client.BacklogStuckState.Query().Count(ctx)
+	count, err := repo.Client.BacklogStuckState.Query().Count(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 
 	require.NoError(t, repo.DeleteBacklogItem(ctx, item.ID))
 
-	count, err = repo.client.BacklogStuckState.Query().Count(ctx)
+	count, err = repo.Client.BacklogStuckState.Query().Count(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 0, count, "stuck-state rows must be cascade-deleted with their parent item")
 }
@@ -113,12 +117,12 @@ func Test_migration_should_be_reversible(t *testing.T) {
 	// Serialized via EntSchemaCreateMu — see its doc comment: Atlas has
 	// package-level state that races under t.Parallel() across independent
 	// clients.
-	EntSchemaCreateMu.Lock()
+	dbpool.EntSchemaCreateMu.Lock()
 	require.NoError(t, client.Schema.Create(ctx))
 
 	// Second Schema.Create call must be idempotent — no error, no duplicate index.
 	require.NoError(t, client.Schema.Create(ctx))
-	EntSchemaCreateMu.Unlock()
+	dbpool.EntSchemaCreateMu.Unlock()
 
 	// Sibling tables remain intact and queryable — the additive table did not
 	// disturb them.

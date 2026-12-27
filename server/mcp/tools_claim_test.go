@@ -9,33 +9,35 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/tstapler/stapler-squad/server/services"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/hostclaim"
 )
 
 type fakeClaimCheckService struct {
-	verdict services.ClaimVerdict
+	verdict hostclaim.ClaimVerdict
 	err     error
 }
 
-func (f fakeClaimCheckService) LookupCrossHostClaim(context.Context, string) (services.ClaimVerdict, error) {
+func (f fakeClaimCheckService) LookupCrossHostClaim(context.Context, string) (hostclaim.ClaimVerdict, error) {
 	return f.verdict, f.err
 }
 
 func callCheckClaim(t *testing.T, svc claimCheckService, args map[string]interface{}) map[string]interface{} {
 	t.Helper()
 	h := &claimHandlers{svc: svc}
-	res, err := h.checkCrossHostClaim(context.Background(), makeToolReq(args))
+	res, err := h.checkCrossHostClaim(context.Background(), mcptest.MakeToolReq(args))
 	require.NoError(t, err)
-	return parseResult(t, res)
+	return mcptest.ParseResult(t, res)
 }
 
 func TestCheckCrossHostClaimTool_should_ReturnClaimedTrueWithHostAndDeepLink_When_VerdictHeldByOther(t *testing.T) {
-	hostA, err := session.LoadOrCreateHostIdentity(t.TempDir())
+	hostA, err := hostclaim.LoadOrCreateHostIdentity(t.TempDir())
 	require.NoError(t, err)
-	record := session.NewSignedClaimRecord(hostA, "https://github.com/o/r/issues/42", "ssq://hostA/backlog/v1/bl_1", time.Now())
+	record := hostclaim.NewSignedClaimRecord(hostA, "https://github.com/o/r/issues/42", "ssq://hostA/backlog/v1/bl_1", time.Now())
 
-	m := callCheckClaim(t, fakeClaimCheckService{verdict: services.NewHeldByOtherVerdict(record)},
+	m := callCheckClaim(t, fakeClaimCheckService{verdict: hostclaim.NewHeldByOtherVerdict(record)},
 		map[string]interface{}{"external_url": "https://github.com/o/r/issues/42"})
 
 	assert.Equal(t, true, m["success"])
@@ -46,7 +48,7 @@ func TestCheckCrossHostClaimTool_should_ReturnClaimedTrueWithHostAndDeepLink_Whe
 }
 
 func TestCheckCrossHostClaimTool_should_ReturnCheckedFalseNeverClaimedFalseAlone_When_VerdictIndeterminate(t *testing.T) {
-	m := callCheckClaim(t, fakeClaimCheckService{verdict: services.NewIndeterminateVerdict()},
+	m := callCheckClaim(t, fakeClaimCheckService{verdict: hostclaim.NewIndeterminateVerdict()},
 		map[string]interface{}{"external_url": "https://github.com/o/r/issues/42"})
 
 	assert.Equal(t, false, m["claimed"])
@@ -55,7 +57,7 @@ func TestCheckCrossHostClaimTool_should_ReturnCheckedFalseNeverClaimedFalseAlone
 }
 
 func TestCheckCrossHostClaimTool_should_ReturnCheckedTrue_When_VerdictUnclaimed(t *testing.T) {
-	m := callCheckClaim(t, fakeClaimCheckService{verdict: services.NewUnclaimedVerdict()},
+	m := callCheckClaim(t, fakeClaimCheckService{verdict: hostclaim.NewUnclaimedVerdict()},
 		map[string]interface{}{"external_url": "https://github.com/o/r/issues/42"})
 
 	assert.Equal(t, false, m["claimed"])
@@ -64,7 +66,7 @@ func TestCheckCrossHostClaimTool_should_ReturnCheckedTrue_When_VerdictUnclaimed(
 }
 
 func TestCheckCrossHostClaimTool_should_ReportDisabledNotClear_When_FeatureFlagOff(t *testing.T) {
-	m := callCheckClaim(t, fakeClaimCheckService{err: services.ErrCrossHostClaimDedupDisabled},
+	m := callCheckClaim(t, fakeClaimCheckService{err: domain.ErrCrossHostClaimDedupDisabled},
 		map[string]interface{}{"external_url": "https://github.com/o/r/issues/42"})
 
 	assert.Equal(t, false, m["claimed"])
@@ -78,7 +80,7 @@ func TestCheckCrossHostClaimTool_should_RejectMissingExternalURL(t *testing.T) {
 }
 
 func TestCheckCrossHostClaimTool_should_ReturnUnclaimedResult_When_RegisteredAndCalledAgainstRealBacklogServiceWithNoClaims(t *testing.T) {
-	svc := services.NewBacklogService(nil, nil, nil, nil, nil, nil)
+	svc := backlogsvc.NewBacklogService(nil, nil, nil, nil, nil, nil)
 	s := mcpserver.NewMCPServer("test", "0")
 	registerClaimTools(s, &claimHandlers{svc: svc})
 	require.NotNil(t, s.GetTool("check_cross_host_claim"), "tool is registered")
@@ -87,4 +89,10 @@ func TestCheckCrossHostClaimTool_should_ReturnUnclaimedResult_When_RegisteredAnd
 
 	assert.Equal(t, true, m["success"])
 	assert.Equal(t, false, m["claimed"])
+}
+
+func TestNewClaimModule_should_RegisterOnlyWhenBacklogRPCWired(t *testing.T) {
+	t.Parallel()
+	assert.Nil(t, newClaimModule(nil, nil), "a nil interface leaves the claim tool unregistered")
+	assert.NotNil(t, newClaimModule(&backlogsvc.BacklogService{}, nil))
 }

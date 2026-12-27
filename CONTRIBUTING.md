@@ -11,6 +11,8 @@ brew install tmux gh
 ```
 
 > `go`, `buf`, and `node` are installed automatically by the Makefile via Homebrew (or [asdf](https://asdf-vm.com) if you have it).
+>
+> `make build` compiles tmux to embed it. On Ubuntu first run `sudo apt-get install build-essential automake bison pkg-config libevent-dev libncurses-dev` (on macOS the build script installs them via Homebrew), or use `make stapler-squad` for a binary without embedded tmux and tymuxd.
 
 **2. Clone and build**
 

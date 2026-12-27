@@ -16,7 +16,7 @@
  *  12. Skip gate: clicking Cancel in confirmation hides it
  *  13. Skip gate: clicking "Confirm — Skip Gate" calls onSkipGate
  *  14. Skip gate: Escape key in confirmation hides it
- *  15. Skip gate: focus trap — Tab cycles between Cancel and Confirm only
+ *  15. Skip gate: focus starts on Cancel, stays inside, restores to the skip link
  *  16. Criteria list renders when verdict is PARTIAL with criteria
  *  17. UNVERIFIABLE verdict + onReReview provided renders "Re-run Gate" and clicking it calls onReReview
  *  18. UNVERIFIABLE verdict + onReReview omitted hides "Re-run Gate"
@@ -24,7 +24,7 @@
  */
 
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { GateVerdictBox, type GateVerdictBoxWriteProps } from "./GateVerdictBox";
 
@@ -237,7 +237,7 @@ describe("GateVerdictBox — skip gate", () => {
     fireEvent.click(screen.getByRole("button", { name: /Skip gate and mark done without review/i }));
 
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-    expect(screen.getByText(/Skip gate and mark done without review/i)).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog", { name: /Skip gate and mark done without review/i })).toBeInTheDocument();
   });
 
   // ---------------------------------------------------------------------------
@@ -285,55 +285,41 @@ describe("GateVerdictBox — skip gate", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // Test: 15 — Focus trap: Tab cycles between Cancel and Confirm only
+  // Test: 15 — Focus starts on the first action, stays inside, and returns to the skip link
   // ---------------------------------------------------------------------------
 
-  it("GateVerdictBox_should_wrapFocusToCancelButton_When_TabPressedOnConfirmButton", () => {
-    render(<GateVerdictBox {...makeProps({ verdict: "PASS" })} />);
-
-    fireEvent.click(screen.getByRole("button", { name: /Skip gate and mark done without review/i }));
-
-    const cancelBtn = screen.getByRole("button", { name: /^Cancel$/i });
-    const confirmBtn = screen.getByRole("button", { name: /Confirm — Skip Gate/i });
-
-    // useFocusTrap listens at the document level, not on the dialog element
-    confirmBtn.focus();
-    fireEvent.keyDown(document, { key: "Tab", shiftKey: false });
-    expect(cancelBtn).toHaveFocus();
-  });
-
-  it("Shift+Tab in confirmation dialog wraps from Cancel back to Confirm", () => {
-    render(<GateVerdictBox {...makeProps({ verdict: "PASS" })} />);
-
-    fireEvent.click(screen.getByRole("button", { name: /Skip gate and mark done without review/i }));
-
-    const cancelBtn = screen.getByRole("button", { name: /^Cancel$/i });
-    const confirmBtn = screen.getByRole("button", { name: /Confirm — Skip Gate/i });
-
-    cancelBtn.focus();
-    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
-    expect(confirmBtn).toHaveFocus();
-  });
-
-  it("GateVerdictBox_should_RestoreFocusToSkipLink_When_EscapeClosesDialogWithTriggerButtonUnmounted", () => {
+  it("starts focus on Cancel and pulls focus back inside when it moves to the page behind", async () => {
     render(<GateVerdictBox {...makeProps({ verdict: "PASS" })} />);
 
     const skipLink = screen.getByRole("button", { name: /Skip gate and mark done without review/i });
     fireEvent.click(skipLink);
-    // The skip-link trigger button (skipLinkRef) unmounts while the dialog
-    // is open (see the ternary in GateVerdictBox.tsx), so useFocusTrap is
-    // given a separate skipTriggerRef captured at click time — otherwise
-    // its cleanup would try to focus an already-null ref and silently fail
-    // to restore focus at all.
+
+    expect(screen.getByRole("button", { name: /^Cancel$/i })).toHaveFocus();
+    skipLink.focus();
+    await waitFor(() => expect(screen.getByRole("alertdialog")).toContainElement(document.activeElement as HTMLElement));
+  });
+
+  it("closes on a backdrop press", async () => {
+    render(<GateVerdictBox {...makeProps({ verdict: "PASS" })} />);
+    fireEvent.click(screen.getByRole("button", { name: /Skip gate and mark done without review/i }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("GateVerdictBox_should_RestoreFocusToSkipLink_When_EscapeClosesDialog", async () => {
+    render(<GateVerdictBox {...makeProps({ verdict: "PASS" })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Skip gate and mark done without review/i }));
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
 
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Skip gate and mark done without review/i })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Skip gate and mark done without review/i })).toHaveFocus(),
+    );
   });
 });
 
-// ---------------------------------------------------------------------------
-// Test: 16 — Criteria list renders on PARTIAL with criteria
 // ---------------------------------------------------------------------------
 
 describe("GateVerdictBox — criteria list", () => {

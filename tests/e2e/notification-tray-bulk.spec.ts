@@ -111,7 +111,7 @@ test.describe('tray bulk actions with seeded decisions (Story 4.4)', () => {
     const prefix = `tray-clear-${Date.now()}`;
     await seedMixed(request, prefix);
     const tray = await openTray(page);
-    await expect(tray.tray.getByTestId('tray-needs-attention')).toContainText('need attention');
+    await expect(tray.tray.getByTestId('tray-needs-attention')).toContainText('need you');
 
     await tray.clickMenuItem('clear-informational');
     await expect(tray.confirm).toContainText(/\d+ awaiting decision kept/);

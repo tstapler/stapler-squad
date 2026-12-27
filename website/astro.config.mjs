@@ -11,10 +11,16 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Stapler Squad',
-			// The app's own WH40K theme (web-app/src/styles/theme.css.ts); dark only.
-			customCss: ['./src/styles/wh40k.css'],
-			components: { ThemeSelect: './src/components/NoThemeSelect.astro' },
+			// The app's own Grimdark theme (web-app/src/styles/theme.css.ts); dark only.
+			customCss: ['./src/styles/grimdark.css', './src/styles/tours.css'],
+			components: {
+				ThemeSelect: './src/components/NoThemeSelect.astro',
+				// Tour pages (ADR-001): breadcrumb/meta row and clip/steps/footer; pass through for every other page.
+				PageTitle: './src/components/overrides/TourPageTitle.astro',
+				MarkdownContent: './src/components/overrides/TourMarkdownContent.astro',
+			},
 			favicon: '/favicon.svg',
+			routeMiddleware: './src/route-middleware.ts',
 			// One dark code theme: with Expressive Code's default light+dark pair the
 			// light tokens (e.g. #3b61b0, 3.22:1) render on this dark-only theme and
 			// fail axe's contrast check.
@@ -40,11 +46,26 @@ export default defineConfig({
 					items: [{ slug: 'help/features' }],
 				},
 				{
+					label: 'Guides',
+					items: [
+						{ slug: 'help/use-the-omnibar' },
+						{ slug: 'help/use-aliases' },
+						{ slug: 'help/use-saved-workflows' },
+						{ slug: 'help/attach-images-to-workflow-runs' },
+					],
+				},
+				// Smoke-mode unrecorded tours are excluded at the docs loader
+				// (content.config.ts), so they never reach this group.
+				{ label: 'Tours', collapsed: true, items: [{ autogenerate: { directory: 'tours' } }] },
+					// Hand-written pages live in guides/; help/ is generated (sidebar-config.test.ts).
+					{ label: 'Guides', items: [{ slug: 'guides/signing-in' }] },
+				{
 					// Explicit slug list (not `autogenerate: { directory: 'help' }`)
-					// because help/ also holds getting-started.md and features.mdx,
-					// which belong in the groups above, not here.
+					// because help/ also holds getting-started.md, features.mdx and the
+					// guides, which belong in the groups above, not here.
 					label: 'Troubleshooting',
 					items: [
+						{ slug: 'help/add-a-command-remote' },
 						{ slug: 'help/add-user-themes' },
 						{ slug: 'help/debug-with-logs' },
 						{ slug: 'help/dispatch-work-to-google-jules' },

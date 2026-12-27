@@ -31,7 +31,12 @@ export function openTerminalSocket(url: string): PooledSocketLike {
 
 /** True when terminal streams should go through the pool (flag on and the user has not set size 0). */
 export function terminalPoolEnabled(): boolean {
-  return readWsFlag(POOL_FLAG) && readUserPoolSize() !== 0;
+  return terminalPoolActive(readWsFlag(POOL_FLAG));
+}
+
+/** The pool predicate over an already-resolved flag value, so flag parsers share the transport's rule. */
+export function terminalPoolActive(flagOn: boolean): boolean {
+  return flagOn && readUserPoolSize() !== 0;
 }
 
 /** @internal tests */

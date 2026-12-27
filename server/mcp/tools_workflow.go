@@ -9,14 +9,14 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
 // workflowHandlers implements workflow-management MCP tools. Workflows are
 // reusable session-creation presets (e.g. "design doc session") that a
 // session can define once and re-run with a different input each time.
 type workflowHandlers struct {
-	svc *services.SessionService
+	svc WorkflowRPC
 }
 
 // registerWorkflowTools registers the workflow-related MCP tools.
@@ -177,7 +177,7 @@ func workflowToResult(w *sessionv1.WorkflowProto) WorkflowResult {
 }
 
 type CreateWorkflowResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Workflow WorkflowResult `json:"workflow"`
 }
 
@@ -186,15 +186,15 @@ func (h *workflowHandlers) createWorkflow(ctx context.Context, req mcpgo.CallToo
 
 	slug, _ := args["slug"].(string)
 	if slug == "" {
-		return errResult(ErrInvalidArgument, "slug is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "slug is required", ""), nil
 	}
 	name, _ := args["name"].(string)
 	if name == "" {
-		return errResult(ErrInvalidArgument, "name is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "name is required", ""), nil
 	}
 	command, _ := args["command"].(string)
 	if command == "" {
-		return errResult(ErrInvalidArgument, "command is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "command is required", ""), nil
 	}
 
 	sessionType, _ := args["session_type"].(string)
@@ -224,8 +224,8 @@ func (h *workflowHandlers) createWorkflow(ctx context.Context, req mcpgo.CallToo
 		return workflowServiceErrResult(err)
 	}
 
-	return okResult(CreateWorkflowResult{
-		MCPResult: MCPResult{Success: true},
+	return mcpkit.OkResult(CreateWorkflowResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		Workflow:  workflowToResult(resp.Msg.GetWorkflow()),
 	}), nil
 }
@@ -233,7 +233,7 @@ func (h *workflowHandlers) createWorkflow(ctx context.Context, req mcpgo.CallToo
 // --- update_workflow ---
 
 type UpdateWorkflowResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Workflow WorkflowResult `json:"workflow"`
 }
 
@@ -242,7 +242,7 @@ func (h *workflowHandlers) updateWorkflow(ctx context.Context, req mcpgo.CallToo
 
 	id, _ := args["id"].(string)
 	if id == "" {
-		return errResult(ErrInvalidArgument, "id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "id is required", ""), nil
 	}
 
 	protoReq := &sessionv1.UpdateWorkflowRequest{
@@ -267,8 +267,8 @@ func (h *workflowHandlers) updateWorkflow(ctx context.Context, req mcpgo.CallToo
 		return workflowServiceErrResult(err)
 	}
 
-	return okResult(UpdateWorkflowResult{
-		MCPResult: MCPResult{Success: true},
+	return mcpkit.OkResult(UpdateWorkflowResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		Workflow:  workflowToResult(resp.Msg.GetWorkflow()),
 	}), nil
 }
@@ -279,20 +279,20 @@ func (h *workflowHandlers) deleteWorkflow(ctx context.Context, req mcpgo.CallToo
 	args := req.GetArguments()
 	id, _ := args["id"].(string)
 	if id == "" {
-		return errResult(ErrInvalidArgument, "id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "id is required", ""), nil
 	}
 
 	if _, err := h.svc.DeleteWorkflow(ctx, connect.NewRequest(&sessionv1.DeleteWorkflowRequest{Id: id})); err != nil {
 		return workflowServiceErrResult(err)
 	}
 
-	return okResult(MCPResult{Success: true}), nil
+	return mcpkit.OkResult(mcpkit.MCPResult{Success: true}), nil
 }
 
 // --- list_workflows ---
 
 type ListWorkflowsResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Workflows []WorkflowResult `json:"workflows"`
 }
 
@@ -307,8 +307,8 @@ func (h *workflowHandlers) listWorkflows(ctx context.Context, _ mcpgo.CallToolRe
 		out = append(out, workflowToResult(w))
 	}
 
-	return okResult(ListWorkflowsResult{
-		MCPResult: MCPResult{Success: true},
+	return mcpkit.OkResult(ListWorkflowsResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		Workflows: out,
 	}), nil
 }
@@ -316,7 +316,7 @@ func (h *workflowHandlers) listWorkflows(ctx context.Context, _ mcpgo.CallToolRe
 // --- run_workflow ---
 
 type RunWorkflowResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	SessionID string `json:"session_id"`
 }
 
@@ -324,7 +324,7 @@ func (h *workflowHandlers) runWorkflow(ctx context.Context, req mcpgo.CallToolRe
 	args := req.GetArguments()
 	id, _ := args["id"].(string)
 	if id == "" {
-		return errResult(ErrInvalidArgument, "id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "id is required", ""), nil
 	}
 
 	resp, err := h.svc.RunWorkflow(ctx, connect.NewRequest(&sessionv1.RunWorkflowRequest{
@@ -335,8 +335,8 @@ func (h *workflowHandlers) runWorkflow(ctx context.Context, req mcpgo.CallToolRe
 		return workflowServiceErrResult(err)
 	}
 
-	return okResult(RunWorkflowResult{
-		MCPResult: MCPResult{Success: true},
+	return mcpkit.OkResult(RunWorkflowResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		SessionID: resp.Msg.GetSessionId(),
 	}), nil
 }
@@ -385,14 +385,14 @@ func workflowServiceErrResult(err error) (*mcpgo.CallToolResult, error) {
 	if errors.As(err, &connectErr) {
 		switch connectErr.Code() {
 		case connect.CodeNotFound:
-			return errResult(ErrItemNotFound, connectErr.Message(), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, connectErr.Message(), ""), nil
 		case connect.CodeInvalidArgument:
-			return errResult(ErrInvalidArgument, connectErr.Message(), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, connectErr.Message(), ""), nil
 		case connect.CodeAlreadyExists:
-			return errResult(ErrConflict, connectErr.Message(), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrConflict, connectErr.Message(), ""), nil
 		case connect.CodeUnavailable:
-			return errResult(ErrFeatureDisabled, connectErr.Message(), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrFeatureDisabled, connectErr.Message(), ""), nil
 		}
 	}
-	return errResult(ErrInternalError, fmt.Sprintf("workflow operation failed: %v", err), ""), nil
+	return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("workflow operation failed: %v", err), ""), nil
 }

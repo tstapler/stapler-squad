@@ -38,6 +38,9 @@ jest.mock("@/components/settings/StreamHubRolloutPanel", () => ({
 jest.mock("@/components/settings/TymuxRolloutPanel", () => ({
   TymuxRolloutPanel: () => null,
 }));
+jest.mock("@/components/settings/SessionMovePanel", () => ({
+  SessionMovePanel: () => null,
+}));
 
 // The status line has its own test (GateStatusLine.test.tsx); here only its placement matters.
 jest.mock("./GateStatusLine", () => ({

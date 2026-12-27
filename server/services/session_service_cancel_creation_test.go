@@ -11,7 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // Epic 3.2 (async-session-creation): CancelSessionCreation RPC. See
@@ -21,7 +24,7 @@ import (
 // newCancelTestInstance builds a *session.Instance registered with both
 // storage (so CancelSessionCreation's storage.DeleteInstance call has a row
 // to remove) and svc's live poller (so FindLiveInstance resolves it), mirroring
-// newAwaitTestInstance (session_creation_await_test.go) but additionally
+// newAwaitTestInstance (sessioncreate/await_test.go) but additionally
 // persisting to storage — CancelSessionCreation, unlike AwaitCreationTerminal,
 // deletes the storage row on success. wrapLive controls whether the instance
 // is wrapped in a session.LiveInstance: the race test needs the actor mailbox
@@ -29,9 +32,9 @@ import (
 // TryForceStatusIfEpoch; the simpler unit tests don't race anything and use
 // the unlocked direct-call fallback sendSyncErr takes with no live actor
 // registered.
-func newCancelTestInstance(t *testing.T, svc *SessionService, storage *session.Storage, title string, wrapLive bool) *session.Instance {
+func newCancelTestInstance(t *testing.T, svc *SessionService, storage *session.Storage, title string, wrapLive bool) *instance.Instance {
 	t.Helper()
-	inst, err := session.NewInstance(session.InstanceOptions{
+	inst, err := instance.NewInstance(instance.InstanceOptions{
 		Title:   title,
 		Path:    t.TempDir(),
 		Program: "claude",
@@ -39,10 +42,10 @@ func newCancelTestInstance(t *testing.T, svc *SessionService, storage *session.S
 	require.NoError(t, err)
 	require.NoError(t, storage.AddInstance(inst))
 	if wrapLive {
-		live := session.NewLiveInstance(inst)
+		live := instance.NewLiveInstance(inst)
 		t.Cleanup(live.Stop)
 	}
-	svc.reviewQueuePoller.AddInstance(inst)
+	svc.ReviewQueuePoller.AddInstance(inst)
 	return inst
 }
 
@@ -52,9 +55,9 @@ func newCancelTestInstance(t *testing.T, svc *SessionService, storage *session.S
 // GetSession returns NotFound.
 func TestCancelSessionCreation_should_RemoveInstanceAndCleanUp_When_StatusIsCreating(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
-	newCancelTestInstance(t, svc, storage, "cancel-happy-path", false)
+	inst := newCancelTestInstance(t, svc, storage, "cancel-happy-path", false)
 
 	resp, err := svc.CancelSessionCreation(context.Background(), connect.NewRequest(&sessionv1.CancelSessionCreationRequest{
 		Id: "cancel-happy-path",
@@ -63,7 +66,8 @@ func TestCancelSessionCreation_should_RemoveInstanceAndCleanUp_When_StatusIsCrea
 	require.NotNil(t, resp)
 	assert.True(t, resp.Msg.Success)
 
-	assert.Nil(t, svc.reviewQueuePoller.FindInstance("cancel-happy-path"), "instance should be removed from the live poller")
+	assert.Nil(t, svc.ReviewQueuePoller.FindInstance("cancel-happy-path"), "instance should be removed from the live poller")
+	assert.True(t, inst.IsDeleted(), "a cancelled creation's record must be marked deleted before its cleanup")
 
 	_, getErr := svc.GetSession(context.Background(), connect.NewRequest(&sessionv1.GetSessionRequest{
 		Id: "cancel-happy-path",
@@ -74,13 +78,27 @@ func TestCancelSessionCreation_should_RemoveInstanceAndCleanUp_When_StatusIsCrea
 	assert.Equal(t, connect.CodeNotFound, connectErr.Code())
 }
 
+// A failed row delete leaves the session in place, so the mark that cancel set must not stay.
+func TestCancelSessionCreation_should_ClearTheDeletedMark_When_TheRowDeleteFails(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	svc := newCreateTestService(t, storage)
+	inst := newCancelTestInstance(t, svc, storage, "cancel-delete-fails", false)
+	svc.storage = failingDeleteStore{svc.storage}
+
+	_, err := svc.CancelSessionCreation(context.Background(), connect.NewRequest(&sessionv1.CancelSessionCreationRequest{Id: "cancel-delete-fails"}))
+
+	require.Error(t, err)
+	assert.False(t, inst.IsDeleted())
+}
+
 // TestCancelSessionCreation_should_SucceedWithoutPanic_When_CancelFuncIsNil
 // covers Task 3.2.1b-2: an instance whose pipeline goroutine (and CancelFunc)
 // never existed in this process — the post-restart case — must still cancel
 // cleanly rather than nil-pointer-panicking on the CancelFunc call.
 func TestCancelSessionCreation_should_SucceedWithoutPanic_When_CancelFuncIsNil(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 	inst := newCancelTestInstance(t, svc, storage, "cancel-nil-cancelfunc", false)
 
@@ -95,7 +113,7 @@ func TestCancelSessionCreation_should_SucceedWithoutPanic_When_CancelFuncIsNil(t
 		assert.True(t, resp.Msg.Success)
 	})
 
-	assert.Nil(t, svc.reviewQueuePoller.FindInstance("cancel-nil-cancelfunc"))
+	assert.Nil(t, svc.ReviewQueuePoller.FindInstance("cancel-nil-cancelfunc"))
 }
 
 // TestCancelSessionCreation_should_ReturnFailedPrecondition_When_StatusIsActive
@@ -104,11 +122,11 @@ func TestCancelSessionCreation_should_SucceedWithoutPanic_When_CancelFuncIsNil(t
 // untouched.
 func TestCancelSessionCreation_should_ReturnFailedPrecondition_When_StatusIsActive(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 	inst := newCancelTestInstance(t, svc, storage, "cancel-already-active", false)
 	epoch := inst.CreationEpoch()
-	require.True(t, inst.TryForceStatusIfEpoch(epoch, session.Active, ""))
+	require.True(t, inst.TryForceStatusIfEpoch(epoch, domain.Active, ""))
 
 	_, err := svc.CancelSessionCreation(context.Background(), connect.NewRequest(&sessionv1.CancelSessionCreationRequest{
 		Id: "cancel-already-active",
@@ -119,9 +137,9 @@ func TestCancelSessionCreation_should_ReturnFailedPrecondition_When_StatusIsActi
 	assert.Equal(t, connect.CodeFailedPrecondition, connectErr.Code())
 
 	// Instance must be untouched: still present, still Active.
-	require.NotNil(t, svc.reviewQueuePoller.FindInstance("cancel-already-active"))
+	require.NotNil(t, svc.ReviewQueuePoller.FindInstance("cancel-already-active"))
 	status, _ := inst.StatusAndFailureReason()
-	assert.Equal(t, session.Active, status)
+	assert.Equal(t, domain.Active, status)
 }
 
 // TestCancelSessionCreation_should_ResolveDeterministically_When_RacingPipelineSuccess
@@ -133,7 +151,7 @@ func TestCancelSessionCreation_should_ReturnFailedPrecondition_When_StatusIsActi
 // observes Active and returns FailedPrecondition without touching the
 // instance) — never a torn/inconsistent state. Run with `-race -count=50`.
 func TestCancelSessionCreation_should_ResolveDeterministically_When_RacingPipelineSuccess(t *testing.T) {
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 	inst := newCancelTestInstance(t, svc, storage, "cancel-race-test", true)
 	epoch := inst.CreationEpoch()
@@ -142,7 +160,7 @@ func TestCancelSessionCreation_should_ResolveDeterministically_When_RacingPipeli
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		inst.TryForceStatusIfEpoch(epoch, session.Active, "")
+		inst.TryForceStatusIfEpoch(epoch, domain.Active, "")
 	}()
 
 	resp, err := svc.CancelSessionCreation(context.Background(), connect.NewRequest(&sessionv1.CancelSessionCreationRequest{
@@ -150,7 +168,7 @@ func TestCancelSessionCreation_should_ResolveDeterministically_When_RacingPipeli
 	}))
 	wg.Wait()
 
-	stillPresent := svc.reviewQueuePoller.FindInstance("cancel-race-test") != nil
+	stillPresent := svc.ReviewQueuePoller.FindInstance("cancel-race-test") != nil
 
 	if err == nil {
 		// Cancel won the race.
@@ -175,14 +193,14 @@ func TestCancelSessionCreation_should_ResolveDeterministically_When_RacingPipeli
 	assert.Equal(t, connect.CodeFailedPrecondition, connectErr.Code())
 	assert.True(t, stillPresent, "pipeline won: instance must remain present, not deleted")
 	status, _ := inst.StatusAndFailureReason()
-	assert.Equal(t, session.Active, status, "pipeline won: status must be Active, not left mid-transition")
+	assert.Equal(t, domain.Active, status, "pipeline won: status must be Active, not left mid-transition")
 }
 
 // TestCancelSessionCreation_should_ReturnNotFound_When_SessionDoesNotExist
 // pins the not-found path so a bad ID doesn't silently no-op.
 func TestCancelSessionCreation_should_ReturnNotFound_When_SessionDoesNotExist(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 
 	_, err := svc.CancelSessionCreation(context.Background(), connect.NewRequest(&sessionv1.CancelSessionCreationRequest{
@@ -198,7 +216,7 @@ func TestCancelSessionCreation_should_ReturnNotFound_When_SessionDoesNotExist(t 
 // the same fast-fail-on-empty-ID convention DeleteSession uses.
 func TestCancelSessionCreation_should_ReturnInvalidArgument_When_IdIsEmpty(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 
 	_, err := svc.CancelSessionCreation(context.Background(), connect.NewRequest(&sessionv1.CancelSessionCreationRequest{
@@ -219,21 +237,21 @@ func TestCancelSessionCreation_should_ReturnInvalidArgument_When_IdIsEmpty(t *te
 // poller directly rather than going through the real RPC an MCP-style caller
 // actually calls. Given a caller blocked inside AwaitCreationTerminal for an
 // instance, when a concurrent CancelSessionCreation call removes it, the
-// waiter must observe ErrCreationVanished within roughly one poll interval
+// waiter must observe domain.ErrCreationVanished within roughly one poll interval
 // of the deletion, not hang until its own (much longer) timeout.
 func TestCancelSessionCreation_should_ResolveAwaitCreationTerminalPromptly_When_RacingALiveWait(t *testing.T) {
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 	newCancelTestInstance(t, svc, storage, "cancel-await-race", true)
 
 	type awaitResult struct {
-		outcome CreationOutcome
+		outcome domain.CreationOutcome
 		err     error
 	}
 	awaitDone := make(chan awaitResult, 1)
 	start := time.Now()
 	go func() {
-		outcome, err := svc.awaitCreationTerminal(context.Background(), "cancel-await-race", 5*time.Second, 10*time.Millisecond)
+		outcome, err := svc.AwaitCreationTerminal(context.Background(), "cancel-await-race", 5*time.Second)
 		awaitDone <- awaitResult{outcome, err}
 	}()
 
@@ -252,8 +270,8 @@ func TestCancelSessionCreation_should_ResolveAwaitCreationTerminalPromptly_When_
 	select {
 	case res := <-awaitDone:
 		elapsed := time.Since(start)
-		require.ErrorIs(t, res.err, ErrCreationVanished)
-		assert.Equal(t, CreationOutcome{}, res.outcome)
+		require.ErrorIs(t, res.err, domain.ErrCreationVanished)
+		assert.Equal(t, domain.CreationOutcome{}, res.outcome)
 		assert.Less(t, elapsed, 2*time.Second,
 			"the waiter must observe the cancel-driven deletion promptly, not hang until its own 5s timeout")
 	case <-time.After(2 * time.Second):
@@ -267,7 +285,7 @@ func TestCancelSessionCreation_should_ResolveAwaitCreationTerminalPromptly_When_
 // handler, before the async cleanup goroutine), mirroring CancelSessionCreation.
 func TestDeleteSession_should_CancelInFlightPipeline_When_StatusIsCreating(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 	t.Cleanup(func() { svc.Shutdown() })
 	inst := newCancelTestInstance(t, svc, storage, "delete-cancels-creating", false)
@@ -300,7 +318,7 @@ func TestDeleteSession_should_CancelInFlightPipeline_When_StatusIsCreating(t *te
 // has a nil CancelFunc, and DeleteSession must not nil-pointer-panic on it.
 func TestDeleteSession_should_SucceedWithoutPanic_When_CreatingWithNilCancelFunc(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 	t.Cleanup(func() { svc.Shutdown() })
 	inst := newCancelTestInstance(t, svc, storage, "delete-nil-cancelfunc", false)
@@ -322,11 +340,11 @@ func TestDeleteSession_should_SucceedWithoutPanic_When_CreatingWithNilCancelFunc
 // order) -- harmless once the pipeline has already reached a terminal status.
 func TestDeleteSession_should_NotTouchCancelFunc_When_StatusIsNotCreating(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 	t.Cleanup(func() { svc.Shutdown() })
 	inst := newCancelTestInstance(t, svc, storage, "delete-active-session", false)
-	require.True(t, inst.TryForceStatusIfEpoch(inst.CreationEpoch(), session.Active, ""))
+	require.True(t, inst.TryForceStatusIfEpoch(inst.CreationEpoch(), domain.Active, ""))
 	epochBefore := inst.CreationEpoch()
 
 	var mu sync.Mutex

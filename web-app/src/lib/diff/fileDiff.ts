@@ -1,11 +1,15 @@
 import { parseDiff } from "@/lib/utils/parseDiff";
 
-/** The file path a diff section belongs to: new path from `+++ b/`, else old path from `--- a/` (deleted files). */
+/**
+ * The file path a diff section belongs to: new path from `+++ b/`, else old path from `--- a/` (deleted files),
+ * else the section's headers (mode-only and binary sections have neither line).
+ */
 function sectionPath(section: string): string | null {
   const added = section.match(/^\+\+\+ b\/(.*)$/m);
   if (added) return added[1];
   const removed = section.match(/^--- a\/(.*)$/m);
-  return removed ? removed[1] : null;
+  if (removed) return removed[1];
+  return parseDiff(section)[0]?.filename || null;
 }
 
 /** One file's section of a multi-file unified diff, or null when the diff doesn't touch `path`. */

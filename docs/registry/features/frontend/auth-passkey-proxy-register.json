@@ -1,0 +1,14 @@
+{
+  "id": "auth:passkey-proxy-register",
+  "type": "frontend",
+  "description": "Account page action that adds a passkey for the proxy address from a signed-in session, with specific messages for cancelled, rejected-site-name and origin-not-enabled failures",
+  "component": "AddProxyPasskey",
+  "path": "web-app/src/app/account/AddProxyPasskey.tsx",
+  "markerLine": 2,
+  "tested": true,
+  "testIds": [
+    "AccountPage_should_ShowAddButton_When_PasskeyAndLocalCodeOffered",
+    "AccountPage_should_ShowCancelledWithoutAlert_When_NotAllowedError"
+  ],
+  "lastModified": "2026-12-03T00:00:00Z"
+}

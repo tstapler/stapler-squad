@@ -1,0 +1,28 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "daemon",
+    srcs = ["daemon.go"],
+    importpath = "github.com/tstapler/stapler-squad/daemon",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//config",
+        "//log",
+        "//session",
+        "//session/instance",
+        "@com_github_fsnotify_fsnotify//:fsnotify",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":daemon",
+    visibility = ["//visibility:public"],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = ["//tools/bzl/scandata:__pkg__"],
+)

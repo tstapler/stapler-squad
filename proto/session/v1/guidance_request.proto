@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package session.v1;
 
+option go_package = "github.com/tstapler/stapler-squad/gen/proto/go/session/v1";
+
 import "google/protobuf/timestamp.proto";
 
 // GuidanceRequestService lets an agent (an interactive session, headless
@@ -127,6 +129,9 @@ message AnswerGuidanceRequestResponse {
   // when the request was already answered/cancelled by a prior call, in
   // which case request reflects that pre-existing state.
   bool applied = 2;
+  // not_applied_reason is set when the answer was stored but changed nothing
+  // on the backlog item (e.g. unrecognised waiver text); empty otherwise.
+  string not_applied_reason = 3;
 }
 
 message GetGuidanceRequestRequest {

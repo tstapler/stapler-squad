@@ -1,8 +1,8 @@
 "use client";
 
 import type { RefObject } from "react";
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { useState, useEffect, useMemo, useCallback } from "react";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { createClient } from "@connectrpc/connect";
 import { getConnectTransport } from "@/lib/api/transport";
 import { SessionService } from "@/gen/session/v1/session_pb";
@@ -88,9 +88,6 @@ export function WorkspaceSwitchModal({
   const [isSwitching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [switchSuccess, setSwitchSuccess] = useState(false);
-
-  const modalRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(modalRef, true, triggerRef);
 
   const client = useMemo(
     () =>
@@ -210,13 +207,6 @@ export function WorkspaceSwitchModal({
       setSwitching(false);
     }
   };
-
-  // Handle escape key via React synthetic event on the overlay instead of raw DOM listener
-  const handleOverlayKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      onClose();
-    }
-  }, [onClose]);
 
   const renderContent = () => {
     if (loading) {
@@ -467,23 +457,15 @@ export function WorkspaceSwitchModal({
   };
 
   return (
-    <div className={styles.modalOverlay} onClick={onClose} onKeyDown={handleOverlayKeyDown}>
-      <div
-        className={styles.modal}
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="workspace-switch-title"
-        ref={modalRef}
-      >
+    <ModalFrame onClose={onClose} size="lg" focus={{ restore: triggerRef }}>
         {/* Header */}
         <div className={styles.header}>
-          <h2 className={styles.headerTitle} id="workspace-switch-title">
+          <ModalHeading className={styles.headerTitle}>
             <span className={styles.vcsIcon}>
               {getVcsIcon(targets?.vcsType ?? VCSType.VCS_TYPE_UNSPECIFIED)}
             </span>
             Switch Workspace - {sessionName}
-          </h2>
+          </ModalHeading>
           <button className={styles.closeButton} onClick={onClose}>{/* analytics-exempt */}
             ✕
           </button>
@@ -508,7 +490,6 @@ export function WorkspaceSwitchModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalFrame>
   );
 }

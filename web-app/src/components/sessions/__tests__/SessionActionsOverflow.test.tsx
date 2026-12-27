@@ -14,7 +14,8 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { AnalyticsContext } from "@/lib/contexts/AnalyticsContext";
-import { SessionActionsOverflow, fitMenuTop, menuActionLabel } from "../SessionActionsOverflow";
+import { SessionActionsOverflow, menuActionLabel } from "../SessionActionsOverflow";
+import { fitMenuTop } from "@/lib/hooks/useAnchoredMenuPosition";
 import type { Session } from "@/gen/session/v1/types_pb";
 import { SessionStatus, InstanceType } from "@/gen/session/v1/types_pb";
 
@@ -157,7 +158,7 @@ describe("SessionActionsOverflow", () => {
       renderOverflow({ onDelete: jest.fn() });
       openMenu();
       fireEvent.click(screen.getByRole("menuitem", { name: /delete/i }));
-      expect(screen.getByRole("dialog", { name: /delete session/i })).toBeInTheDocument();
+      expect(screen.getByRole("alertdialog", { name: /delete session/i })).toBeInTheDocument();
     });
 
     it("calls onDelete when confirmed in dialog", async () => {
@@ -184,7 +185,7 @@ describe("SessionActionsOverflow", () => {
       renderOverflow({ onRestart: jest.fn() });
       openMenu("More");
       fireEvent.click(screen.getByRole("menuitem", { name: /restart/i }));
-      expect(screen.getByRole("dialog", { name: /restart session/i })).toBeInTheDocument();
+      expect(screen.getByRole("alertdialog", { name: /restart session/i })).toBeInTheDocument();
     });
 
     it("calls onRestart when confirmed", async () => {
@@ -410,7 +411,7 @@ describe("SessionActionsOverflow", () => {
       fireEvent.change(screen.getByRole("combobox"), { target: { value: "aider" } });
       fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
 
-      expect(screen.getByRole("dialog", { name: /change program/i })).toBeInTheDocument();
+      expect(screen.getByRole("alertdialog", { name: /change program/i })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /change & restart/i })).toBeInTheDocument();
       expect(onChangeProgram).not.toHaveBeenCalled();
     });

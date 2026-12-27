@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/testutil"
 )
 
@@ -22,7 +21,7 @@ func TestEventBusBasicSubscribePublish(t *testing.T) {
 	events, subID := bus.Subscribe(ctx)
 
 	// Create a test event
-	testEvent := NewSessionCreatedEvent(&session.Instance{Title: "test-session"})
+	testEvent := NewSessionCreatedEvent(newFakeSession("test-session"))
 
 	// Publish event
 	bus.Publish(testEvent)
@@ -33,8 +32,8 @@ func TestEventBusBasicSubscribePublish(t *testing.T) {
 		if received.Type != EventSessionCreated {
 			t.Errorf("Expected event type %s, got %s", EventSessionCreated, received.Type)
 		}
-		if received.Session.Title != "test-session" {
-			t.Errorf("Expected session title 'test-session', got '%s'", received.Session.Title)
+		if received.Session.Snapshot().Title != "test-session" {
+			t.Errorf("Expected session title 'test-session', got '%s'", received.Session.Snapshot().Title)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Timeout waiting for event")
@@ -322,7 +321,7 @@ func TestEventBusClose(t *testing.T) {
 
 // TestEventBusEventTypes tests all event type constructors.
 func TestEventBusEventTypes(t *testing.T) {
-	testSession := &session.Instance{Title: "test"}
+	testSession := newFakeSession("test")
 
 	tests := []struct {
 		name      string
@@ -365,7 +364,7 @@ func TestEventsSince(t *testing.T) {
 
 	// Publish 5 events.
 	for i := 0; i < 5; i++ {
-		bus.Publish(NewSessionCreatedEvent(&session.Instance{Title: "s"}))
+		bus.Publish(NewSessionCreatedEvent(newFakeSession("s")))
 	}
 
 	// Seq numbers are 1–5 (nextSeq starts at 0, Add(1) gives 1..5).
@@ -399,7 +398,7 @@ func TestEventsSince(t *testing.T) {
 			t.Error("should be nil")
 		}
 		// Publish one more and check Seq increments.
-		e := NewSessionCreatedEvent(&session.Instance{Title: "s"})
+		e := NewSessionCreatedEvent(newFakeSession("s"))
 		bus.Publish(e)
 		if e.Seq != 6 {
 			t.Errorf("expected seq 6, got %d", e.Seq)

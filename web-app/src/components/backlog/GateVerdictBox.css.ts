@@ -315,23 +315,24 @@ export const formActions = style({
 });
 
 export const skipGateConfirmation = style({
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
   display: "flex",
   flexDirection: "column",
   gap: vars.space["3"],
-  padding: vars.space["3"],
-  border: `1px solid ${vars.color.borderMuted}`,
-  borderRadius: vars.radii.md,
-  background: vars.color.surfaceMuted,
-  marginTop: vars.space["2"],
+  padding: vars.space["6"],
 });
 
 export const skipGateWarning = style({
+  margin: 0,
   fontSize: vars.fontSize.sm,
   fontWeight: vars.fontWeight.medium,
   color: vars.color.textSecondary,
 });
 
 export const skipGateBody = style({
+  margin: 0,
   fontSize: vars.fontSize.sm,
   color: vars.color.textMuted,
 });

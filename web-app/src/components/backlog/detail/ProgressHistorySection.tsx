@@ -37,7 +37,7 @@ export function ProgressHistorySection({ item, defaultExpanded }: ProgressHistor
           {visible.map((n) => (
             <div key={n.id} className={styles.progressNoteItem} role="listitem">
               <div className={styles.progressNoteMeta}>
-                <span>Criterion #{n.criterionIndex}</span>
+                <span>Criterion #{n.criterionIndex + 1}</span>
                 <span>·</span>
                 <span>{n.status}</span>
                 {n.createdAt && (
@@ -57,7 +57,7 @@ export function ProgressHistorySection({ item, defaultExpanded }: ProgressHistor
             className={sectionStyles.showMoreButton}
             onClick={showAll}
             data-testid="progress-history-show-more"
-          >
+          >{/* analytics-exempt */}
             Show {remaining} more
           </button>
         )}

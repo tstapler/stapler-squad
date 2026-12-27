@@ -1,41 +1,14 @@
 import { style } from "@vanilla-extract/css";
-import { vars, zIndex } from "@/styles/theme.css";
+import { vars } from "@/styles/theme.css";
 
-export const overlay = style({
-  position: "fixed",
-  inset: 0,
-  backgroundColor: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: zIndex.modal,
-  padding: vars.space["4"],
-});
-
-export const dialog = style({
-  backgroundColor: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
-  boxShadow: vars.shadow.lg,
+export const content = style({
   padding: vars.space["6"],
-  maxWidth: "480px",
-  width: "calc(100% - 2rem)",
   display: "flex",
   flexDirection: "column",
   gap: vars.space["4"],
-  "@media": {
-    "(max-width: 600px)": {
-      // Bottom-sheet layout on mobile per ux.md Surface 3's mobile mock.
-      position: "fixed",
-      left: 0,
-      right: 0,
-      bottom: 0,
-      maxWidth: "100%",
-      width: "100%",
-      borderBottomLeftRadius: 0,
-      borderBottomRightRadius: 0,
-    },
-  },
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
 });
 
 export const heading = style({

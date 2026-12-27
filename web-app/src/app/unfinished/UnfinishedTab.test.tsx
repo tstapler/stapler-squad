@@ -35,9 +35,15 @@ jest.mock("@/lib/config", () => ({
 }));
 
 let mockWorktrees: Array<{ repoName: string; repoPath: string; branch: string; hasUncommitted: boolean; commitsAhead: number; commitsBehind: number }> = [];
+let mockHasScanned = true;
+let mockWatchError: string | null = null;
+let mockFailedRepos: string[] = [];
 jest.mock("@/lib/hooks/useUnfinishedWork", () => ({
   useUnfinishedWork: () => ({
     worktrees: mockWorktrees,
+    hasScanned: mockHasScanned,
+    watchError: mockWatchError,
+    failedRepos: mockFailedRepos,
     lastScanTime: null,
     isScanning: false,
     triggerScan: jest.fn(),
@@ -95,6 +101,9 @@ describe("UnfinishedTab", () => {
     window.localStorage.clear();
     mockUseSearchParams.mockReturnValue(new URLSearchParams());
     mockWorktrees = [];
+    mockHasScanned = true;
+    mockWatchError = null;
+    mockFailedRepos = [];
     mockStuckItems = [];
     mockStuckLastFetched = new Date(0);
     // Default: stream never delivers, so sync tests see no late state updates.
@@ -216,6 +225,21 @@ describe("UnfinishedTab", () => {
     mockStuckLastFetched = null;
     render(<UnfinishedTab />);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Loading unfinished work…", { scanned: false, error: null, failed: [] }],
+    ["Could not load unfinished work: watch down. Retrying…", { scanned: false, error: "watch down", failed: [] }],
+    ["Could not scan: /r/a, /r/b.", { scanned: true, error: null, failed: ["/r/a", "/r/b"] }],
+    ["No unfinished work found. All repos are clean.", { scanned: true, error: null, failed: [] }],
+  ])("unfinishedTab_should_Show %s", (text, state) => {
+    mockUseSearchParams.mockReturnValue(new URLSearchParams({ tab: "worktrees" }));
+    mockHasScanned = state.scanned;
+    mockWatchError = state.error;
+    mockFailedRepos = state.failed;
+    render(<UnfinishedTab />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryAllByText(/All repos are clean/)).toHaveLength(text.includes("clean") ? 1 : 0);
   });
 
   it("unfinishedTab_should_KeepWorktreeFilterDismissSnooze_When_InsideWorktreesTab", () => {

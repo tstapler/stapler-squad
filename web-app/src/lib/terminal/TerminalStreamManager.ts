@@ -106,8 +106,8 @@ export class TerminalStreamManager {
   // Invoked whenever write() detects a full-pane replacement snapshot (see
   // ANSI_SNAPSHOT_PREFIX), after this.terminal.clear() has already run — lets the
   // caller reset state it owns that the manager doesn't (e.g. TerminalOutput.tsx's
-  // scrollback-paging refs).
-  private onFullSnapshot: (() => void) | null = null;
+  // scrollback-paging refs). Receives the snapshot so the caller can tell its content apart.
+  private onFullSnapshot: ((snapshot: string) => void) | null = null;
 
   // Story 1.4.0 — client-local mirror of the server's AltScreenTracker (Task 1.1.1a),
   // observed independently off the same escape sequences already flowing through
@@ -144,7 +144,7 @@ export class TerminalStreamManager {
   }
 
   /** Set a callback invoked whenever a full-pane replacement snapshot is detected in write(). */
-  setOnFullSnapshot(cb: () => void): void {
+  setOnFullSnapshot(cb: (snapshot: string) => void): void {
     this.onFullSnapshot = cb;
   }
 
@@ -237,7 +237,7 @@ export class TerminalStreamManager {
     // replaced by it.
     if (output.startsWith(ANSI_SNAPSHOT_PREFIX)) {
       this.terminal.clear();
-      this.onFullSnapshot?.();
+      this.onFullSnapshot?.(output);
     }
 
     // Track first output

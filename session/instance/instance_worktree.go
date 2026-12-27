@@ -1,0 +1,573 @@
+package instance
+
+// instance_worktree.go contains git/worktree-related methods for Instance.
+// Workspace switching is in instance_workspace.go (already extracted).
+// This file covers git worktree lifecycle, diff stats, and path resolution.
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/repopath"
+
+	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/git/backend"
+	"github.com/tstapler/stapler-squad/session/git/backend/cli"
+	"github.com/tstapler/stapler-squad/session/gitwiring"
+	"github.com/tstapler/stapler-squad/session/gitwt"
+)
+
+// defaultGitBackend serves instances built without an injected backend (tests, legacy
+// construction sites): the CLI over the local runner. Remote locations carry their own runner.
+var defaultGitBackend = sync.OnceValue(func() backend.Backend { return cli.New(gitwiring.NewLocalRunner()) })
+
+// gitBackend returns the injected backend, defaulting to defaultGitBackend. GitBackend is set
+// once at construction and never reassigned, so reading it unlocked is safe.
+func (i *Instance) gitBackend() backend.Backend {
+	if i.GitBackend != nil {
+		return i.GitBackend
+	}
+	return defaultGitBackend()
+}
+
+// location is where path lives for this instance: Remote carrying the execution target's own
+// runner when the target is remote, Local otherwise.
+func (i *Instance) location(path string) backend.RepoLocation {
+	return proccontract.LocationFor(i.executionTarget(), path)
+}
+
+// RepoName returns the name of the git repository.
+// Returns an error if the instance has not been started or has no worktree.
+func (i *Instance) RepoName() (string, error) {
+	if !i.started().Load() {
+		return "", fmt.Errorf("cannot get repo name for instance that has not been started")
+	}
+	if i.gateStatus() == domain.Paused {
+		return "", fmt.Errorf("cannot get repo name for paused instance")
+	}
+	if !i.gitManager.HasWorktree() {
+		return "", fmt.Errorf("gitWorktree is nil")
+	}
+	return i.gitManager.GetRepoName(), nil
+}
+
+// setupFirstTimeWorktree creates or attaches to the git worktree for the session type and
+// publishes the result. The git work is gitwt.Provision; this applies its result under i.mu.
+func (i *Instance) setupFirstTimeWorktree() error {
+	target := i.executionTarget()
+	// Read under i.mu, not Snapshot(): the snapshot is only republished by setters, and callers
+	// (tests, raw-literal instances) may have written these fields since it was last built.
+	i.mu().RLock()
+	in := gitwt.ProvisionInput{
+		SessionType:      i.SessionType,
+		Title:            i.Title,
+		Path:             i.Path,
+		Branch:           i.Branch,
+		ExistingWorktree: i.ExistingWorktree,
+		CreateIfMissing:  i.CreateIfMissing,
+		Remote:           target.IsRemote(),
+		Runner:           target.Runner(),
+		Backend:          i.gitBackend(),
+		Location:         i.location,
+	}
+	i.mu().RUnlock()
+	res, err := gitwt.Provision(in)
+	if err != nil {
+		return err
+	}
+	i.applyProvision(res)
+	return nil
+}
+
+// applyProvision records a Provision result and republishes the snapshot, all under i.mu: the
+// legacy setters that bypass the actor build snapshots on other goroutines, and a snapshot
+// reads Branch and CreationWarning. A new_worktree setup assigns the warning even when empty, so a
+// retry that no longer diverges clears a stale one; the other types keep what CreateSession set.
+func (i *Instance) applyProvision(res gitwt.ProvisionResult) {
+	i.mu().Lock()
+	defer i.mu().Unlock()
+	i.gitManager.SetWorktree(res.Worktree)
+	i.Branch = res.Branch
+	if res.SetsCreationWarning {
+		i.CreationWarning = res.CreationWarning
+	}
+	i.snapshot().Store(BuildSnapshot(i))
+}
+
+// BacklogBranchPrefix is the git branch prefix every backlog work session's
+// branch is created under — the one place this literal is defined. Anything
+// that needs to independently predict or recreate a backlog work session's
+// branch name (e.g. server/services/backlog_service_triage.go's
+// retitleTriageWorktreeToFinalBranch, which renames a triage worktree onto the
+// exact branch a later real spawn will look for) must reference this constant
+// rather than hardcoding "backlog/" — see that function's doc comment for the
+// bug this once caused when the two sides used independently-duplicated logic.
+const BacklogBranchPrefix = "backlog/"
+
+// BacklogWorkBranchName is the full git branch a backlog work session for the
+// given slug lives on. Every writer or predictor of that branch name must go
+// through this, not concatenate BacklogBranchPrefix itself.
+func BacklogWorkBranchName(slug string) string { return BacklogBranchPrefix + slug }
+
+// CreateBacklogWorktree creates a git worktree for a backlog work session.
+// It creates a branch named BacklogBranchPrefix+branchSuffix and returns the
+// on-disk worktree path. The caller is responsible for writing files to the
+// path before spawning the session.
+//
+// A brand-new branch is based on the repo's real default branch's freshly-fetched origin
+// tip (git.ResolveDefaultBranchSHA — tries "main", "master", "develop", "trunk" in turn,
+// since a repo's default branch can be named anything: this repo's own sibling dotfiles
+// project uses "master", not "main"), not repoPath's ambient HEAD
+// (git.NewGitWorktreeWithBranch's default, correct for an interactive "branch off my
+// current checkout" ad-hoc worktree, but wrong here: a queue-driven backlog spawn has no
+// human on a particular branch, and repoPath's own checkout can sit unfetched for days,
+// or be checked out to whatever branch a concurrent process — including another
+// triaging/reporting session sharing this same repoPath — last left it on). A stale
+// ambient HEAD as the recorded base_commit_sha meant every commit that later landed on
+// the default branch between that stale point and whatever this session's HEAD later
+// resolved to got misattributed to the session as its own work (surfaced as
+// inflated/wrong commit_count_since_spawn — see resolveLatestWorkCommit's doc comment
+// for the sibling bug this was found alongside). If every candidate's origin fetch fails
+// (offline, no origin remote), falls back to a local candidate branch's tip — still
+// guaranteed to be the real default branch, just not guaranteed fresh — and only errors
+// out if even that doesn't exist. Never falls back to ambient HEAD: a wrong-but-loud
+// failure beats a spawn silently branching from an unrelated branch.
+//
+// The repair, branch resolution, worktree construction, and setup all run inside a single
+// git.WithRepoWorktreeLock critical section for resolvedRepo. RepairCorruptedGitRepo's
+// os.RemoveAll+re-clone used to run unlocked, racing a concurrent spawn's locked
+// `git worktree add` on the same repo — one process's repair could delete/recreate the repo
+// out from under another process mid-add, surfacing as git's generic "fatal: failed to
+// resolve HEAD as a valid ref". Setup runs via wt.SetupLocked() rather than wt.Setup() here
+// because this goroutine already holds the (non-reentrant) lock.
+// baseBranch, when non-empty, is an explicit opt-in override (BacklogItem.
+// BaseBranch): the branch is resolved by name (origin, falling back to
+// local) instead of the repo's default branch, and any resolution failure
+// (including "branch doesn't exist anywhere") is a hard error — never a
+// silent fallback to the default branch or ambient HEAD, since the caller
+// asked for this branch specifically.
+func CreateBacklogWorktree(repoPath, branchSuffix, baseBranch string) (string, error) {
+	if repoPath == "" {
+		// ResolveSessionPath("") silently resolves to the process's own cwd
+		// (the live server's own checkout) instead of erroring — a BacklogItem
+		// can reach here with RepoPath still "" (nothing upstream requires it;
+		// see SpawnSessionFromItem's own guard), so reject before that happens.
+		return "", fmt.Errorf("CreateBacklogWorktree: repoPath must not be empty")
+	}
+	// ResolveMainRepoRoot anchors everything below (repair, lock, fetch, worktree
+	// add) to the real repo root, not to whatever worktree path repoPath happened
+	// to be stored as — see its doc comment for why that matters (WithRepoWorktreeLock's
+	// lock key and RemoveWorktree's cleanup both key off this path).
+	resolvedRepo, err := repopath.ResolveMainRepoRoot(repoPath)
+	if err != nil {
+		return "", fmt.Errorf("CreateBacklogWorktree: %w", err)
+	}
+
+	var worktreePath string
+	err = git.WithRepoWorktreeLock(resolvedRepo, func() error {
+		if err := repopath.RepairCorruptedGitRepo(resolvedRepo); err != nil {
+			return err
+		}
+		branchName := BacklogWorkBranchName(branchSuffix)
+		var wt *git.GitWorktree
+		var err error
+		var defaultBranch, baseSHA string
+		var resolveErr error
+		if baseBranch != "" {
+			defaultBranch = baseBranch
+			baseSHA, resolveErr = git.ResolveExplicitBranchSHA(resolvedRepo, baseBranch)
+		} else {
+			defaultBranch, baseSHA, resolveErr = git.ResolveWorktreeBaseCommit(resolvedRepo)
+		}
+		switch {
+		case resolveErr != nil && baseBranch != "":
+			return fmt.Errorf("resolve base_branch %q: %w", baseBranch, resolveErr)
+		case resolveErr != nil:
+			return fmt.Errorf("resolve default branch: %w", resolveErr)
+		case baseSHA != "":
+			if baseBranch != "" {
+				log.Debug("CreateBacklogWorktree: branching from explicit base_branch override", "repoPath", resolvedRepo, "baseBranch", baseBranch, "baseSHA", baseSHA)
+			} else {
+				log.Debug("CreateBacklogWorktree: branching from default branch", "repoPath", resolvedRepo, "defaultBranch", defaultBranch, "baseSHA", baseSHA)
+			}
+			wt, _, err = git.NewGitWorktreeFromCommitSHA(resolvedRepo, branchSuffix, branchName, baseSHA)
+		default:
+			// No commits exist anywhere in resolvedRepo yet (IsUnbornRepo), so ambient
+			// HEAD carries no risk of branching from an unrelated branch's work — there
+			// is no other branch. Preserves the auto-create-initial-commit behavior
+			// findGitRepoRoot already provides for a brand-new, never-committed-to repo.
+			log.Warn("no default branch found and repo has no commits yet, branching from empty ambient HEAD", "repoPath", resolvedRepo)
+			wt, _, err = git.NewGitWorktreeWithBranch(resolvedRepo, branchSuffix, branchName)
+		}
+		if err != nil {
+			return err
+		}
+		if err := wt.SetupLocked(); err != nil {
+			return fmt.Errorf("setup: %w", err)
+		}
+		worktreePath = wt.GetWorktreePath()
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("CreateBacklogWorktree: %w", err)
+	}
+	return worktreePath, nil
+}
+
+// resolveStartPath returns the effective start directory, applying WorkingDir on top of basePath.
+// Falls back to basePath if the resolved directory does not exist.
+// For worktree sessions, absolute WorkingDir paths outside the worktree are ignored to prevent
+// stale CWD snapshots (from CaptureCurrentState) from overriding the worktree root.
+func (i *Instance) resolveStartPath(basePath string) string {
+	if i.WorkingDir == "" {
+		return basePath
+	}
+	startPath := i.WorkingDir
+	if !filepath.IsAbs(i.WorkingDir) {
+		startPath = filepath.Join(basePath, i.WorkingDir)
+	} else if i.gitManager.HasWorktree() && PathEscapesRoot(basePath, startPath) {
+		// For worktree sessions, an absolute WorkingDir must be within the worktree.
+		// CaptureCurrentState() can persist the process CWD (e.g. the main repo path
+		// when Claude cd's there) — this is a read-side backstop for that; see
+		// pathEscapesRoot's doc comment for the write-side gate that now also exists
+		// (BUG-033) and for why this check alone isn't sufficient on its own: it only
+		// fires when i.gitManager.HasWorktree() is already true at the moment a
+		// session (re)starts, which is not guaranteed on every restart ordering.
+		log.Warn("working dir is outside worktree, using worktree path", "path", startPath, "worktree", basePath)
+		return basePath
+	}
+	if _, err := os.Stat(startPath); os.IsNotExist(err) {
+		log.Warn("working directory doesn't exist, using fallback", "path", startPath, "fallback", basePath)
+		return basePath
+	}
+	return startPath
+}
+
+// pathEscapesRoot reports whether candidate is outside root (or root/candidate
+// can't be compared at all, treated as escaped — fail closed). Shared by
+// resolveStartPath (read-side backstop) and CaptureCurrentState (write-side
+// gate, BUG-033) so a worktree session's persisted WorkingDir can never
+// silently point outside its own isolated worktree in the first place —
+// see CaptureCurrentState's doc comment for the live incident this closes:
+// an agent that `cd`s into the parent repo (e.g. to "mirror" a branch) had
+// that path captured and persisted with no validation, and depending on
+// gitManager's re-initialization ordering on the next restart, resolveStartPath's
+// own guard could be bypassed, starting the session's next run directly in the
+// shared parent checkout instead of its worktree.
+func PathEscapesRoot(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	return err != nil || strings.HasPrefix(rel, "..")
+}
+
+// GetEffectiveRootDir returns the root directory where this session operates.
+// For worktree sessions, this is the worktree path. For directory sessions, this is Path.
+// Used for injecting configuration files (e.g., .claude/settings.local.json).
+//
+// This returns the worktree path as recorded, without checking whether it
+// still exists on disk — callers that do path-string correlation (e.g.
+// HistoryLinker matching against ~/.claude/projects/<hashed-path>) need the
+// nominal path regardless of whether the directory is currently present. For
+// callers that need to actually read from the filesystem, use
+// Workspace().ExistingDir, which falls back to the repo root when the worktree
+// is gone.
+//
+// Prefer ActiveDir(), which names what this returns.
+func (i *Instance) GetEffectiveRootDir() string {
+	return i.ActiveDir()
+}
+
+// ActiveDir returns Workspace().ActiveDir without computing the rest of the
+// Workspace: the worktree directory when this session has one, else the repo
+// root. Prefer it to Workspace().ActiveDir when the active directory is all you
+// need — Workspace() additionally stats the filesystem to resolve ExistingDir,
+// which callers on hot paths (cmd.Dir, session start, poll loops) should not pay
+// for, and which logs a warning for every paused session whose worktree
+// pause_session removed.
+func (i *Instance) ActiveDir() string {
+	if i.gitManager.HasWorktree() {
+		if p := i.gitManager.GetWorktreePath(); p != "" {
+			return p
+		}
+	}
+	return i.GetPath()
+}
+
+// Workspace returns every path concept this session has, named. See the
+// Workspace type for which field answers which question — in particular
+// ActiveDir to compare sessions, ExistingDir to open files. Prefer it to
+// reading inst.Path directly, which is wrong for worktree sessions.
+func (i *Instance) Workspace() domain.Workspace {
+	repoRoot := i.GetPath()
+	worktreeDir := ""
+	if i.gitManager.HasWorktree() {
+		worktreeDir = i.gitManager.GetWorktreePath()
+	}
+	// Derived from worktreeDir rather than calling ActiveDir(), which would read
+	// the worktree a second time — the two fields must describe one instant.
+	activeDir := worktreeDir
+	if activeDir == "" {
+		activeDir = repoRoot
+	}
+
+	// Only stat when the two can actually differ, so directory sessions cost no
+	// syscall at all.
+	existingDir := activeDir
+	if existingDir != repoRoot {
+		if _, err := os.Stat(existingDir); err != nil {
+			// Debug, not Warn: a paused or finished session's worktree is expected to be gone,
+			// and Workspace() runs on every poll — at Warn this was ~10% of the log.
+			log.Debug("worktree path no longer exists on disk, falling back to repo path", "session", i.GetTitle(), "worktreePath", existingDir)
+			existingDir = repoRoot
+		}
+	}
+	return domain.Workspace{
+		RepoRoot:    repoRoot,
+		WorktreeDir: worktreeDir,
+		ActiveDir:   activeDir,
+		ExistingDir: existingDir,
+	}
+}
+
+// CleanupWorktree removes the git worktree, keeping session intact.
+func (i *Instance) CleanupWorktree() error {
+	if i.gitManager.HasWorktree() {
+		if err := i.gitManager.Cleanup(); err != nil {
+			return fmt.Errorf("failed to cleanup git worktree: %w", err)
+		}
+	}
+	return nil
+}
+
+// GetGitWorktree returns the git worktree for the instance.
+func (i *Instance) GetGitWorktree() (*git.GitWorktree, error) {
+	if !i.started().Load() {
+		return nil, fmt.Errorf("cannot get git worktree for instance that has not been started")
+	}
+	return i.gitManager.GetWorktree(), nil
+}
+
+// HasGitWorktree returns true if the instance has a git worktree.
+func (i *Instance) HasGitWorktree() bool {
+	return i.gitManager.HasWorktree()
+}
+
+// GetBaseCommitSHA returns the commit SHA this session's branch diverged
+// from, falling back to the directory-mode base SHA when there's no worktree
+// (SessionTypeDirectory, the default session type) — mirrors
+// gitwt.Manager.RefreshDiffStats's (session/gitwt/diffstats.go) HasWorktree()-gated pattern. Returns "" if neither is
+// set yet.
+func (i *Instance) GetBaseCommitSHA() string {
+	if i.gitManager.HasWorktree() {
+		return i.gitManager.GetBaseCommitSHA()
+	}
+	return i.gitManager.GetDirBaseSHA()
+}
+
+// SetGitWorktree sets the git worktree for testing purposes.
+func (i *Instance) SetGitWorktree(worktree *git.GitWorktree) {
+	i.gitManager.SetWorktree(worktree)
+	i.started().Store(worktree != nil)
+}
+
+// RecordVCSStatusRequest marks this instance's worktree as recently active
+// for gitwt.WorktreeChangeDetector idle-gating (Story 2.2.2) -- called by
+// WorkspaceService.GetVCSStatus on every call (hit or miss) so a workdir
+// being polled only via GetVCSStatus (never GetSessionDiff) still counts as
+// active for the periodic tick's activeFunc check. No-op if there's no
+// worktree.
+func (i *Instance) RecordVCSStatusRequest() {
+	i.gitManager.RecordRequest()
+}
+
+// RefreshDiffStatsIfStale recomputes diff stats only if the cached value is
+// older than diffStatsCacheTTL — a no-op otherwise. Use for callers that can
+// tolerate a few seconds of staleness (notably the GetSessionDiff RPC, which
+// profiled at ~13% of app-wide CPU since UpdateDiffStats redoes a full diff
+// plus an ahead/behind commit walk unconditionally on every call — mirrors
+// GetVCSStatus's proven TTL-cache pattern). Callers needing a
+// guaranteed-fresh read (daemon.go's AutoYes loop, exit/destroy lifecycle
+// snapshots) must keep calling UpdateDiffStats directly.
+func (i *Instance) RefreshDiffStatsIfStale() error {
+	if i.gitManager.DiffStatsFresh() {
+		return nil
+	}
+	return i.UpdateDiffStats()
+}
+
+// UpdateDiffStats refreshes the cached git diff statistics. The git I/O runs in
+// gitwt.Manager.RefreshDiffStats outside i.mu; only the pause transition takes the write lock.
+func (i *Instance) UpdateDiffStats() error {
+	i.mu().RLock()
+	in := gitwt.DiffStatsInput{
+		Started:    i.started().Load(),
+		Paused:     i.Status == domain.Paused,
+		WorkingDir: i.WorkingDir,
+	}
+	if in.WorkingDir == "" {
+		in.WorkingDir = i.Path
+	}
+	i.mu().RUnlock()
+
+	out := i.gitManager.RefreshDiffStats(in)
+	if out.NeedsPause {
+		i.pauseForMissingWorktree()
+	}
+	return out.Err
+}
+
+// pauseForMissingWorktree moves the session to Paused once its worktree directory is gone.
+func (i *Instance) pauseForMissingWorktree() {
+	i.mu().Lock()
+	var transitionErr error
+	didTransition := i.Status != domain.Paused
+	if didTransition {
+		transitionErr = i.transitionTo(context.Background(), domain.Paused)
+	}
+	i.mu().Unlock()
+	if didTransition {
+		log.Warn("worktree directory doesn't exist, marking as paused", "session", i.Title)
+	}
+	if transitionErr != nil {
+		log.Warn("failed to transition to paused", "session", i.Title, "err", transitionErr)
+	}
+}
+
+// GetDiffStats returns the current git diff statistics.
+func (i *Instance) GetDiffStats() *git.DiffStats {
+	i.mu().RLock()
+	defer i.mu().RUnlock()
+	return i.gitManager.GetDiffStats()
+}
+
+// GetHasCommitsAhead returns the cached signal for whether the session's
+// branch currently has commits ahead of its base branch (see UpdateDiffStats,
+// which refreshes it on the same cadence as diff stats).
+func (i *Instance) GetHasCommitsAhead() bool {
+	i.mu().RLock()
+	defer i.mu().RUnlock()
+	return i.gitManager.GetHasCommitsAhead()
+}
+
+// SetDirBaseSHA sets the base commit SHA used to compute diff stats for
+// directory-mode sessions (sessions without an isolated git worktree).
+func (i *Instance) SetDirBaseSHA(sha string) {
+	i.mu().Lock()
+	defer i.mu().Unlock()
+	i.gitManager.SetDirBaseSHA(sha)
+}
+
+// GetWorkingDirectory returns Workspace().ActiveDir. Despite the name it does
+// not read the Instance.WorkingDir field, which is the user's relative
+// subdirectory (see resolveStartPath).
+//
+// Deprecated: use ActiveDir(), or Workspace().ExistingDir to open a file.
+func (i *Instance) GetWorkingDirectory() string {
+	return i.ActiveDir()
+}
+
+// DetectAndPopulateWorktreeInfo detects if the instance path is a worktree
+// and populates the IsWorktree, MainRepoPath, GitHubOwner, and GitHubRepo fields.
+//
+// Writes route through applyWorktreeDetectionLocked, closing the write/write
+// race against setGitHubResolutionLocked. The i.Path read below deliberately
+// stays raw, not i.GetPath() -- see the comment at that line for why.
+//
+// This is useful for sessions created from existing worktrees where we want to
+// display the actual repository information in the UI.
+//
+// IMPORTANT: For sessions with git worktrees, we check BOTH paths:
+// 1. The worktree path (gitWorktree.GetWorktreePath()) - to detect IsWorktree and MainRepoPath
+// 2. The original path (i.Path) - as fallback for GitHub owner/repo if worktree detection fails
+//
+// This is necessary because:
+// - i.Path is the main repository path (e.g., ~/Documents/personal-wiki)
+// - gitWorktree.GetWorktreePath() is the actual worktree (e.g., ~/.stapler-squad/worktrees/...)
+// - The main repo has .git as a directory; the worktree has .git as a file pointing to the main repo
+func (i *Instance) DetectAndPopulateWorktreeInfo() error {
+	detectPath := i.worktreeDetectPath()
+	if detectPath == "" {
+		return nil
+	}
+
+	info, err := repopath.DetectWorktree(detectPath)
+	if err != nil {
+		return err
+	}
+	return i.applyWorktreeInfo(info)
+}
+
+// worktreeDetectPath is the path worktree detection probes: the worktree for a
+// worktree session, otherwise i.Path.
+// Deliberately raw, not GetPath(): a session-creation/retry caller sets
+// i.Path raw without republishing the snapshot before this runs, so
+// GetPath() observed stale data and regressed
+// TestBackgroundResolutionPipeline_*/TestSessionService_RetrySession_*/
+// TestTriggerTriage_* when tried.
+func (i *Instance) worktreeDetectPath() string {
+	if i.gitManager.HasWorktree() {
+		if worktreePath := i.gitManager.GetWorktreePath(); worktreePath != "" {
+			return worktreePath
+		}
+	}
+	return i.Path
+}
+
+// applyWorktreeInfo publishes a detection result through the instance actor.
+func (i *Instance) applyWorktreeInfo(info *repopath.WorktreeInfo) error {
+	return i.sendSyncErr(func(s *instanceState) error {
+		applyWorktreeDetectionLocked(s, info)
+		return nil
+	})
+}
+
+// populateWorktreeInfoOnLoad fills worktree/GitHub info while the instance is
+// still goroutine-local (inside instanceFromData). Without a registered
+// WorktreeEnricher it detects synchronously, as before; with one it applies a
+// cached result if ready and otherwise leaves the fields empty for the next load.
+func (i *Instance) populateWorktreeInfoOnLoad() {
+	enricher := repopath.ActiveWorktreeEnricher()
+	if enricher == nil {
+		if err := i.DetectAndPopulateWorktreeInfo(); err != nil {
+			log.Warn("failed to detect worktree info", "session", i.Title, "err", err)
+		} else if i.GitHubOwner != "" {
+			log.Info("auto-detected github info", "session", i.Title, "owner", i.GitHubOwner, "repo", i.GitHubRepo, "worktree", i.IsWorktree)
+		}
+		return
+	}
+	path := i.worktreeDetectPath()
+	if path == "" {
+		return
+	}
+	cached, ready := enricher.Result(path)
+	if !ready {
+		enricher.Request(path)
+		return
+	}
+	if cached.Err != nil {
+		log.Debug("worktree detection failed (cached)", "session", i.Title, "err", cached.Err)
+		return
+	}
+	info := cached.Info
+	if info.IsEmptyDetection() {
+		// "No .git here" can be stale (a recreated worktree) and would flip a persisted IsWorktree.
+		return
+	}
+	if err := i.applyWorktreeInfo(info); err != nil {
+		log.Warn("failed to apply cached worktree info", "session", i.Title, "err", err)
+	} else if i.GitHubOwner != "" {
+		log.Info("auto-detected github info", "session", i.Title, "owner", i.GitHubOwner, "repo", i.GitHubRepo, "worktree", i.IsWorktree)
+	}
+}
+
+// GitManager returns the instance's git worktree manager. It is an accessor
+// (not a snapshot field) because the manager is a behaviour object.
+func (i *Instance) GitManager() *gitwt.Manager {
+	return &i.gitManager
+}

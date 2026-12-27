@@ -4,7 +4,7 @@
  * immediately with no confirmation.
  */
 
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { TagEditor } from "../TagEditor";
 
 describe("TagEditor — removal confirmation (Story 6.2.2)", () => {
@@ -49,6 +49,26 @@ describe("TagEditor — removal confirmation (Story 6.2.2)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Remove tag Bugfix" }));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep" })));
+  });
+
+  it("TagEditor_should_CollapseTheConfirmationFirst_When_EscapePressedWhileItIsOpen", async () => {
+    const onCancel = jest.fn();
+    render(
+      <TagEditor
+        tags={["Bugfix"]}
+        tagProvenance={{ Bugfix: "seed-bugfix" }}
+        tagRuleNames={{ "seed-bugfix": "Bugfix branch" }}
+        onSave={jest.fn()}
+        onCancel={onCancel}
+        sessionTitle="My Session"
+      />
+    );
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove tag Bugfix" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Keep" }), { key: "Escape" });
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
   it("TagEditor_should_CancelWithNoChange_When_KeepClicked", () => {

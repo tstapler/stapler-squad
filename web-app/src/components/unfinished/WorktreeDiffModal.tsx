@@ -1,12 +1,11 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@connectrpc/connect";
 import { getConnectTransport } from "@/lib/api/transport";
 import { UnfinishedWorkService } from "@/gen/session/v1/unfinished_pb";
 import { DiffRenderer } from "@/components/shared/DiffRenderer";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame } from "@/components/ui/ModalFrame";
 import * as styles from "./WorktreeDiffModal.css";
 
 interface WorktreeDiffModalProps {
@@ -50,24 +49,8 @@ export function WorktreeDiffModal({ repoPath, branch, repoName, onClose }: Workt
 
   useEffect(() => { fetchDiff(); }, [fetchDiff]);
 
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [onClose]);
-
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(dialogRef, true);
-
-  const modalContent = (
-    <div
-      ref={dialogRef}
-      className={styles.overlay}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Diff for ${repoName} / ${branch}`}
-    >
+  return (
+    <ModalFrame onClose={onClose} size="xl" label={`Diff for ${repoName} / ${branch}`} testIds={{ panel: "worktree-diff-modal" }}>
       <div className={styles.modal}>
         <div className={styles.header}>
           <div style={{ overflow: "hidden" }}>
@@ -91,8 +74,6 @@ export function WorktreeDiffModal({ repoPath, branch, repoName, onClose }: Workt
           )}
         </div>
       </div>
-    </div>
+    </ModalFrame>
   );
-
-  return createPortal(modalContent, document.body);
 }

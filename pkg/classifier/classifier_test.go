@@ -545,18 +545,18 @@ func TestClassify_PythonInline_SafeStdlib_Allow(t *testing.T) {
 	// python -c that imports only from the stdlib safelist and avoids dangerous builtins
 	// should be auto-allowed by seed-allow-python-inline-stdlib.
 	cmds := []string{
-		`python3 -c "import json; print(json.dumps({'key': 'val'}))"`,
-		`python3 -c "import re; print(re.findall(r'\d+', 'abc 123'))"`,
-		`python3 -c "import json, sys; print(json.dumps(sys.argv))"`,
-		`python3 -c "import math; print(math.sqrt(2))"`,
-		`python3 -c "import hashlib; print(hashlib.sha256(b'hello').hexdigest())"`,
-		`python3 -c "import collections; c = collections.Counter('hello'); print(c)"`,
-		`python3 -c "import datetime; print(datetime.date.today())"`,
+		`python3 -I -c "import json; print(json.dumps({'key': 'val'}))"`,
+		`python3 -I -c "import re; print(re.findall(r'\d+', 'abc 123'))"`,
+		`python3 -I -c "import json, sys; print(json.dumps(sys.argv))"`,
+		`python3 -I -c "import math; print(math.sqrt(2))"`,
+		`python3 -I -c "import hashlib; print(hashlib.sha256(b'hello').hexdigest())"`,
+		`python3 -I -c "import collections; c = collections.Counter('hello'); print(c)"`,
+		`python3 -I -c "import datetime; print(datetime.date.today())"`,
 		// pathlib read-only operations are safe and should auto-allow.
-		`python3 -c "import pathlib; print(list(pathlib.Path('.').iterdir()))"`,
-		`python3 -c "import pathlib; p = pathlib.Path('.'); print(p.exists())"`,
-		`python3 -c "import pathlib; print(pathlib.Path('/tmp').glob('*.txt'))"`,
-		`python3 -c "import pathlib; print(pathlib.Path('a/b').parent)"`,
+		`python3 -I -c "import pathlib; print(list(pathlib.Path('.').iterdir()))"`,
+		`python3 -I -c "import pathlib; p = pathlib.Path('.'); print(p.exists())"`,
+		`python3 -I -c "import pathlib; print(pathlib.Path('/tmp').glob('*.txt'))"`,
+		`python3 -I -c "import pathlib; print(pathlib.Path('a/b').parent)"`,
 	}
 	for _, cmd := range cmds {
 		payload := PermissionRequestPayload{
@@ -601,7 +601,7 @@ func TestClassify_PythonInlineMultilineSafeStdlib_Allow(t *testing.T) {
 
 	// Multiline python -c that uses only safe stdlib and has no banned patterns in the
 	// actual code should be auto-allowed even when # comment lines are present.
-	multilineSafe := "python3 -c \"\nimport json\n# print last reply too if multiple\nfor t in []: print(t)\n\""
+	multilineSafe := "python3 -I -c \"\nimport json\n# print last reply too if multiple\nfor t in []: print(t)\n\""
 	payload := PermissionRequestPayload{
 		ToolName:  "Bash",
 		ToolInput: map[string]interface{}{"command": multilineSafe},
@@ -620,7 +620,7 @@ func TestClassify_PythonInlineCommentStripping_Allow(t *testing.T) {
 	// Multiline python -c where a whole-line # comment mentions a banned pattern
 	// (open, eval, exec) should still be auto-allowed when the actual code is safe stdlib.
 	// The comment line "# use open() to read" must not trigger the banned-pattern check.
-	safeWithCommentLine := "python3 -c \"\nimport json\n# use open() to read\nprint(json.dumps({}))\n\""
+	safeWithCommentLine := "python3 -I -c \"\nimport json\n# use open() to read\nprint(json.dumps({}))\n\""
 	payload := PermissionRequestPayload{
 		ToolName:  "Bash",
 		ToolInput: map[string]interface{}{"command": safeWithCommentLine},
@@ -3526,7 +3526,7 @@ func TestClassify_MinSessionIdleMinutes_FailsClosed_WhenContextIdleUnset(t *test
 // TestRiskLevel_ValuesAreStableForPersistence guards RiskLevel's iota block against
 // reordering/insertion — the values are persisted as an int column
 // (ApprovalRule.risk_level, session/ent/schema/approvalrule.go) and depended on by the
-// string conversions in server/services (riskLevelString/parseRiskLevel). See the WARNING
+// string conversions (Label, and server/services parseRiskLevel). See the WARNING
 // comment on the RiskLevel type declaration (review-queue-severity, sdd:6-verify Layer 2
 // architecture finding). A future edit that reorders this block would pass every other test
 // in this package but silently corrupt already-persisted rule risk levels; this test exists
@@ -3543,5 +3543,18 @@ func TestRiskLevel_ValuesAreStableForPersistence(t *testing.T) {
 	}
 	if RiskCritical != 3 {
 		t.Errorf("RiskCritical = %d, want 3", RiskCritical)
+	}
+}
+
+func TestRiskLevelLabel_should_ReturnThePersistedString_When_GivenAnyValue(t *testing.T) {
+	t.Parallel()
+	want := map[RiskLevel]string{
+		RiskLow: "low", RiskMedium: "medium", RiskHigh: "high", RiskCritical: "critical",
+		RiskLevel(-1): "medium", RiskLevel(4): "medium",
+	}
+	for level, label := range want {
+		if got := level.Label(); got != label {
+			t.Errorf("RiskLevel(%d).Label() = %q, want %q", level, got, label)
+		}
 	}
 }

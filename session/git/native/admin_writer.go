@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 // AdminFileWriter is the atomic write-temp-then-rename-then-fsync primitive
@@ -74,7 +76,7 @@ func (w *AdminFileWriter) writeTemp(name string, content []byte) (string, error)
 func (w *AdminFileWriter) renameAndSyncDir(tmpPath, name string) error {
 	target := filepath.Join(w.dir, name)
 	if err := os.Rename(tmpPath, target); err != nil {
-		return fmt.Errorf("admin file writer: failed to rename temp file onto %q: %w", target, err)
+		return fmt.Errorf("admin file writer: failed to rename temp file onto %q: %w%s", target, err, w.renameFailureState(tmpPath))
 	}
 
 	dirFile, err := os.Open(w.dir)
@@ -88,4 +90,46 @@ func (w *AdminFileWriter) renameAndSyncDir(tmpPath, name string) error {
 	}
 
 	return nil
+}
+
+// renameFailureState reports which side of a failed rename is missing and, when the admin dir itself is gone, how far up
+// the deletion went. A "no such file" rename after a successful CreateTemp has been seen only on CI (grep CI logs for
+// "admin-file-rename-failed"); the first existing ancestor, its mtime and its entries name what removed the tree.
+func (w *AdminFileWriter) renameFailureState(tmpPath string) string {
+	_, dirErr := os.Stat(w.dir)
+	_, tmpErr := os.Lstat(tmpPath)
+	return fmt.Sprintf(" (admin-file-rename-failed: now=%s dir stat err=%v, temp lstat err=%v, dir entries=%v, ancestors=%s)",
+		time.Now().Format(time.RFC3339Nano), dirErr, tmpErr, dirEntryNames(w.dir), ancestorState(w.dir))
+}
+
+func dirEntryNames(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// ancestorState walks up from dir (.git/worktrees, .git, repo root, ...) reporting each level until the first that
+// exists, whose mtime and entries (capped) are included.
+func ancestorState(dir string) string {
+	const maxEntries = 20
+	var parts []string
+	for cur := filepath.Dir(dir); ; cur = filepath.Dir(cur) {
+		info, err := os.Stat(cur)
+		if err == nil {
+			names := dirEntryNames(cur)
+			if len(names) > maxEntries {
+				names = append(names[:maxEntries], "...")
+			}
+			parts = append(parts, fmt.Sprintf("%s=exists(mtime=%s, entries=%v)", cur, info.ModTime().Format(time.RFC3339Nano), names))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s=missing(%v)", cur, err))
+		if filepath.Dir(cur) == cur {
+			break
+		}
+	}
+	return strings.Join(parts, "; ")
 }

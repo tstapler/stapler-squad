@@ -78,8 +78,7 @@ export interface NotificationCommandsValue {
   /**
    * Remove active toast(s) for the given session ID(s).
    * Does NOT mark history as read — use acknowledgeNotification for that.
-   * Used by useReviewQueueNotifications when a stale/queue item resolves,
-   * so the toast disappears even if auto-minimize hasn't fired yet.
+   * Lets a caller dismiss an item's toast before auto-minimize fires.
    */
   removeToastBySessionId: (sessionId: string | string[]) => void;
   removeFromHistory: (id: string) => void;
