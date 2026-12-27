@@ -346,3 +346,57 @@ func TestCreateGuidanceRequest_should_Refuse_When_TextImpersonatesAnOwnerAction(
 		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), text)
 	}
 }
+
+func TestAnswerGuidanceRequest_should_WaiveTheSecondListedCriterion_When_OwnerTypes2(t *testing.T) {
+	t.Parallel()
+	svc, ask, statuses, _ := ownerActionFixture(t)
+	_, err := answerRPC(t, svc, ask(""), "waive AC 2", "")
+	require.NoError(t, err)
+	assert.Equal(t, []domain.AcStatus{pending, waived, pending, pending}, statuses())
+}
+
+func TestAnswerGuidanceRequest_should_RefuseWaiver_When_ItemIsDoneOrArchived(t *testing.T) {
+	t.Parallel()
+	for _, status := range []domain.BacklogStatus{domain.BacklogStatusDone, domain.BacklogStatusArchived} {
+		storage := svctest.CreateTestStorage(t)
+		svc := NewGuidanceRequestService(storage, nil, nil)
+		ctx := context.Background()
+		raw, err := domain.SerializeAcCriteria([]domain.AcCriterion{{Index: 0, Text: "c", Status: domain.AcStatusPending}})
+		require.NoError(t, err)
+		item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "w", Status: string(status), AcceptanceCriteria: raw})
+		require.NoError(t, err)
+		itemID := uuid.MustParse(item.ID)
+		row, err := storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
+			Scope: domain.RequestScopeBacklogItem, ItemID: &itemID, QuestionType: domain.QuestionTypeShortAnswer,
+			QuestionText: domain.OwnerActionQuestionPrefix + "close it?",
+		})
+		require.NoError(t, err)
+
+		resp, err := answerRPC(t, svc, row.ID, "waive AC 1", "")
+		require.NoError(t, err)
+		assert.Contains(t, resp.GetNotAppliedReason(), "can no longer be waived", status)
+		got, err := storage.GetBacklogItem(ctx, item.ID)
+		require.NoError(t, err)
+		assert.Equal(t, raw, got.AcceptanceCriteria, status)
+	}
+}
+
+func TestAnswerGuidanceRequest_should_AuditEachDeniedCriterion_When_CallerIsAnAgent(t *testing.T) {
+	t.Parallel()
+	svc, ask, _, _ := ownerActionFixture(t)
+	id := ask("")
+	_, err := answerRPC(t, svc, id, "waive AC 2, 4", "5d1c8ec3-3f6b-4c0e-9a3e-0a6b4d6b1f11")
+	require.Error(t, err)
+
+	row, err := svc.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(id))
+	require.NoError(t, err)
+	events, err := svc.storage.ListAcAudit(context.Background(), row.ItemID.String())
+	require.NoError(t, err)
+	var denied []int
+	for _, e := range events {
+		if e.Outcome == "denied:agent_session" {
+			denied = append(denied, e.CriterionIndex)
+		}
+	}
+	assert.ElementsMatch(t, []int{1, 3}, denied)
+}
