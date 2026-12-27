@@ -33,7 +33,7 @@ type PoolConfig struct {
 	DefaultModel string
 
 	// FeatureModel, if set, is consulted on every call (so config edits apply live) for
-	// the model pinned to a feature key. Precedence: per-call opts.Model > FeatureModel
+	// the model pinned to a feature key, passed without its ":suffix". Precedence: per-call opts.Model > FeatureModel
 	// > DefaultModel. The pool only launches claude, so a pin cannot reach another program.
 	FeatureModel func(FeatureKey) string
 }
@@ -44,7 +44,8 @@ func (p *Pool) modelFor(key FeatureKey, explicit string) string {
 		return explicit
 	}
 	if p.cfg.FeatureModel != nil {
-		if m := p.cfg.FeatureModel(key); m != "" {
+		// Settings are keyed by feature; a ":suffix" only separates sessions.
+		if m := p.cfg.FeatureModel(FeatureKey(featureSettingKey(key))); m != "" {
 			return m
 		}
 	}

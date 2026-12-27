@@ -465,7 +465,7 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 		if len(sessionID) < keyLen {
 			keyLen = len(sessionID)
 		}
-		featureKey := headless.FeatureKey("autonomous_fix-" + sessionID[:keyLen])
+		featureKey := headless.FeatureKeyAutonomousFix + headless.FeatureKey(":"+sessionID[:keyLen])
 		resp, err := d.headlessPool.CallBlocking(ctx, featureKey, autonomousSystemPrompt, userPrompt, headless.CallOptions{}, costSink)
 		if err != nil {
 			log.Warn("AutonomousDriver: LLM call failed", "session", sessionName, "turn", turnCount+1, "err", err)
