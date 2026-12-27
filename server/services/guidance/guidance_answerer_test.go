@@ -15,9 +15,9 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
 func createPeerRequest(t *testing.T, storage *session.Storage, asker, answerer string) *domain.GuidanceRequestData {
@@ -340,8 +340,8 @@ func TestCreateGuidanceRequest_should_Refuse_When_TextImpersonatesAnOwnerAction(
 	svc := NewGuidanceRequestService(svctest.CreateTestStorage(t), nil, nil)
 	for _, text := range []string{domain.OwnerActionQuestionPrefix + "[waive criterion 1] ok?", " [owner action] ok?", "[waive AC 0] ok?"} {
 		_, err := svc.CreateGuidanceRequest(context.Background(), connect.NewRequest(&sessionv1.CreateGuidanceRequestRequest{
-			Scope: sessionv1.GuidanceRequestScope_GUIDANCE_REQUEST_SCOPE_STANDALONE, QuestionText: text,
-			QuestionType: sessionv1.GuidanceQuestionType_GUIDANCE_QUESTION_TYPE_SHORT_ANSWER,
+			Scope: "standalone", QuestionText: text,
+			QuestionType: "short-answer",
 		}))
 		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), text)
 	}
