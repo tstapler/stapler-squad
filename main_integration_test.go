@@ -21,9 +21,14 @@ func TestMainWiring_should_StartClaimIndexAndClaimGossiperAlongsideAdvertiser_Wh
 		t.Fatalf("NewStorageWithRepository: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 
-	startHostGossip(ctx, mux, configDir, []string{"hosta.example"}, nil, 8444, storage, nil, nil, nil, nil, nil)
+	wait := startHostGossip(ctx, mux, configDir, []string{"hosta.example"}, nil, 8444, storage, nil, nil, nil, nil, nil)
+	// The claim-gossip loop's first pass reopens claim_index.lock in configDir even after the
+	// cancel, so without the wait it can recreate the file while t.TempDir is being removed.
+	t.Cleanup(func() {
+		cancel()
+		wait()
+	})
 
 	for _, path := range []string{hostclaim.AdvertisementEndpointPath, hostclaim.ClaimAdvertisementEndpointPath} {
 		rec := httptest.NewRecorder()
