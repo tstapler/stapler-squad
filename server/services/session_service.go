@@ -1301,3 +1301,5 @@ func (s *SessionService) setGitBackend(b backend.Backend) {
 
 // Federation returns the federated-sessions view, nil unless host gossip is running.
 func (s *SessionService) Federation() *federation.FederatedSessions { return s.federation }
+
+// CI timing probe; never merged.
