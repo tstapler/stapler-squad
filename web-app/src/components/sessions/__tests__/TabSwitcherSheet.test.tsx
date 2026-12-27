@@ -102,4 +102,45 @@ describe("TabSwitcherSheet", () => {
       for (const b of within(row).getAllByRole("button")) expect(b).toHaveStyle({ minHeight: "44px" });
     }
   });
+
+  describe("dismissal on ModalFrame", () => {
+    const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    const renderSheet = (onDismiss: () => void) =>
+      render(
+        <TabSwitcherSheet
+          buffers={mixed().buffers}
+          activeIndex={0}
+          refusal={null}
+          onSelect={jest.fn()}
+          onClose={jest.fn()} onPin={jest.fn()} onUnpin={jest.fn()} onCloseOthers={jest.fn()} onCopyPath={jest.fn()}
+          onDismiss={onDismiss} onGoToFiles={jest.fn()}
+        />,
+      );
+
+    it("tabSwitcherSheet_should_DismissOnEscapeAndBackdropPress_And_NotOnPressInside", async () => {
+      const onDismiss = jest.fn();
+      renderSheet(onDismiss);
+      await settle();
+      expect(screen.getByRole("dialog", { name: "Open files" })).toHaveAttribute("aria-modal", "true");
+      fireEvent.pointerDown(screen.getByTestId("tab-switcher-sheet"));
+      expect(onDismiss).not.toHaveBeenCalled();
+      fireEvent.pointerDown(screen.getByTestId("tab-switcher-backdrop"));
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(screen.getByTestId("tab-switcher-sheet"), { key: "Escape" });
+      expect(onDismiss).toHaveBeenCalledTimes(2);
+    });
+
+    it("tabSwitcherSheet_should_CloseTheRowMenuFirst_When_EscapeIsPressedWithItOpen", async () => {
+      const onDismiss = jest.fn();
+      renderSheet(onDismiss);
+      await settle();
+      fireEvent.click(rowButton("Actions for a.go"));
+      const item = screen.getByRole("menuitem", { name: /Unpin|Pin/ });
+      fireEvent.keyDown(item, { key: "Escape" });
+      expect(onDismiss).not.toHaveBeenCalled();
+      expect(screen.queryByRole("menu")).toBeNull();
+      fireEvent.keyDown(screen.getByTestId("tab-switcher-sheet"), { key: "Escape" });
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    });
+  });
 });

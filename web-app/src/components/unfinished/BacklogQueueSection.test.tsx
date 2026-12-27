@@ -22,13 +22,6 @@ jest.mock("@/lib/hooks/useBacklogService", () => ({
 const pickerRender = jest.fn();
 let capturedOnSelect: ((owner: string, repo: string, issues: GitHubIssue[]) => void) | null = null;
 let capturedOnCancel: (() => void) | null = null;
-// useFocusTrap.ts's own Tab-wrap behavior has its own dedicated suite
-// (useFocusTrap.test.tsx) run against the real hook — mocked here so this
-// file only asserts what's actually this component's responsibility: that
-// it wires the hook onto its import-dialog ref with the trap active.
-const useFocusTrapSpy = jest.fn();
-jest.mock("@/lib/hooks/useFocusTrap", () => ({ useFocusTrap: (...args: unknown[]) => useFocusTrapSpy(...args) }));
-
 jest.mock("@/components/backlog/GitHubIssuePicker", () => ({
   GitHubIssuePicker: (props: { onSelect: (owner: string, repo: string, issues: GitHubIssue[]) => void; onCancel: () => void }) => {
     pickerRender(props);
@@ -37,7 +30,7 @@ jest.mock("@/components/backlog/GitHubIssuePicker", () => ({
     return (
       <div data-testid="mock-github-issue-picker">
         <input aria-label="Repository" />
-        <button type="button" onClick={props.onCancel}>
+        <button type="button" onClick={props.onCancel}>{/* analytics-exempt */}
           Cancel
         </button>
       </div>
@@ -137,7 +130,7 @@ describe("BacklogQueueSection — imports a selected GitHub issue and reloads th
 
     const issue = makeIssue({ number: 7, url: "" });
     await act(async () => {
-      capturedOnSelect!("octocat", "hello-world", [issue]);
+      capturedOnSelect?.("octocat", "hello-world", [issue]);
     });
 
     await waitFor(() =>
@@ -160,7 +153,7 @@ describe("BacklogQueueSection — imports a selected GitHub issue and reloads th
     fireEvent.click(screen.getByTestId("import-github-issue-button"));
     const issue = makeIssue({ number: 9, url: "https://github.com/octocat/hello-world/issues/9" });
     await act(async () => {
-      capturedOnSelect!("octocat", "hello-world", [issue]);
+      capturedOnSelect?.("octocat", "hello-world", [issue]);
     });
 
     await waitFor(() =>
@@ -180,7 +173,7 @@ describe("BacklogQueueSection — surfaces an error when GitHub issue import fai
     fireEvent.click(screen.getByTestId("import-github-issue-button"));
     const issue = makeIssue({ number: 3, url: "" });
     await act(async () => {
-      capturedOnSelect!("octocat", "hello-world", [issue]);
+      capturedOnSelect?.("octocat", "hello-world", [issue]);
     });
 
     await waitFor(() =>
@@ -251,18 +244,20 @@ describe("BacklogQueueSection — import button keyboard activation does not tog
   });
 });
 
-describe("BacklogQueueSection — import dialog traps focus via useFocusTrap", () => {
-  it("BacklogQueueSection_should_activateFocusTrapOnImportDialogRef_When_ImportOpened", async () => {
+describe("BacklogQueueSection — import dialog", () => {
+  it("BacklogQueueSection_should_startFocusInsideImportDialogAndRestoreItToTheTrigger_When_Cancelled", async () => {
     render(<BacklogQueueSection />);
     await waitFor(() => expect(screen.getByText("Fix flaky test")).toBeInTheDocument());
 
-    fireEvent.click(screen.getByTestId("import-github-issue-button"));
+    const trigger = screen.getByTestId("import-github-issue-button");
+    trigger.focus();
+    fireEvent.click(trigger);
 
-    await waitFor(() => expect(useFocusTrapSpy).toHaveBeenCalledWith(expect.anything(), true));
-    const lastCall = useFocusTrapSpy.mock.calls[useFocusTrapSpy.mock.calls.length - 1];
-    const [refArg, isActiveArg] = lastCall;
-    expect(refArg.current).toBeInstanceOf(HTMLElement);
-    expect(isActiveArg).toBe(true);
+    expect(screen.getByRole("dialog", { name: "Import GitHub Issue" })).toContainElement(document.activeElement as HTMLElement);
+
+    fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    await waitFor(() => expect(screen.queryByTestId("backlog-queue-import-modal")).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it("BacklogQueueSection_should_notCloseImportDialog_When_EscapePressed", async () => {
@@ -272,7 +267,9 @@ describe("BacklogQueueSection — import dialog traps focus via useFocusTrap", (
     fireEvent.click(screen.getByTestId("import-github-issue-button"));
     expect(screen.getByTestId("backlog-queue-import-modal")).toBeInTheDocument();
 
-    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(document.body);
 
     expect(screen.getByTestId("backlog-queue-import-modal")).toBeInTheDocument();
   });

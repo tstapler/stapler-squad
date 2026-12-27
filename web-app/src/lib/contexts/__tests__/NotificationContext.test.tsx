@@ -1,4 +1,6 @@
 import React from "react";
+import type * as FsModule from "fs";
+import type * as PathModule from "path";
 import { renderHook, act } from "@testing-library/react";
 import { NotificationProvider, useNotifications } from "@/lib/contexts/NotificationContext";
 import { TOAST_STALE_MS, ACTIONABLE_TOAST_STALE_MS } from "@/lib/notification-policy";
@@ -901,9 +903,9 @@ describe("NotificationContext", () => {
 
     it("notification_context_should_pass_all_existing_tests_unmodified_and_shrink_below_532_lines", () => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const fs = require("fs") as typeof import("fs");
+      const fs = require("fs") as typeof FsModule;
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const path = require("path") as typeof import("path");
+      const path = require("path") as typeof PathModule;
       const source = fs.readFileSync(path.join(process.cwd(), "src/lib/contexts/NotificationContext.tsx"), "utf8");
       expect(source.split("\n").length).toBeLessThan(532);
     });
@@ -1033,6 +1035,20 @@ describe("Quiet mode (Story 4.5)", () => {
     });
     expect(result.current.notifications).toHaveLength(1);
     expect(result.current.notifications[0].sessionId).toBe("s-err");
+  });
+
+  it("quiet_mode_should_still_toast_a_direct_reply_to_the_operators_click", () => {
+    const { result } = renderHook(() => useNotifications(), { wrapper });
+    act(() => result.current.setQuietMode(true));
+
+    act(() => {
+      result.current.addNotification(
+        makeNotification({ sessionId: "", notificationType: "warning", title: "Focus Window", directReply: true }),
+      );
+    });
+
+    expect(result.current.notifications).toHaveLength(1);
+    expect(result.current.notifications[0].title).toBe("Focus Window");
   });
 
   it("quiet_mode_should_persist_and_survive_a_reload", () => {

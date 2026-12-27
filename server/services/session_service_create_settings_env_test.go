@@ -16,7 +16,9 @@ import (
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/sessiondefaults"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -38,14 +40,14 @@ func TestCreateSession_CustomClaudeProgram_SettingsEnvReachesLaunchedProcess(t *
 	if _, err := exec.LookPath(tmuxBin); err != nil {
 		t.Skip("tmux not available")
 	}
-	withFakeHome(t)
-	withIsolatedStateDir(t)
+	svctest.WithFakeHome(t)
+	svctest.WithIsolatedStateDir(t)
 
 	tmp := t.TempDir()
 	argvOut := filepath.Join(tmp, "argv.txt")
 	pwned := filepath.Join(tmp, "pwned")
 	// Must be named "claude": the --settings override is only appended when the
-	// program is recognised as Claude (session/instance_tmux.go buildClaudeCommand).
+	// program is recognised as Claude (session/launch buildClaudeCommand).
 	fakeClaude := filepath.Join(tmp, "claude")
 	script := "#!/bin/sh\n" +
 		"printf '%s\\n' \"$@\" > '" + argvOut + ".tmp'\n" +
@@ -62,7 +64,7 @@ func TestCreateSession_CustomClaudeProgram_SettingsEnvReachesLaunchedProcess(t *
 	wantEnv := map[string]string{baseURLKey: baseURLVal, hostileKey: hostileVal}
 
 	ctx := context.Background()
-	_, err := NewDefaultsService().UpsertProgramConfig(ctx, connect.NewRequest(&sessionv1.UpsertProgramConfigRequest{
+	_, err := sessiondefaults.NewDefaultsService().UpsertProgramConfig(ctx, connect.NewRequest(&sessionv1.UpsertProgramConfigRequest{
 		Program: &sessionv1.ProgramConfigProto{
 			Id: "netflix-model-gateway", Label: "Netflix Model Gateway",
 			Command: fakeClaude,
@@ -72,9 +74,9 @@ func TestCreateSession_CustomClaudeProgram_SettingsEnvReachesLaunchedProcess(t *
 	require.NoError(t, err)
 
 	repoDir := t.TempDir()
-	initGitRepoWithCommit(t, repoDir)
+	svctest.InitGitRepoWithCommit(t, repoDir)
 
-	svc := newCreateTestService(t, createTestStorage(t))
+	svc := newCreateTestService(t, svctest.CreateTestStorage(t))
 	resp, err := svc.CreateSession(ctx, connect.NewRequest(&sessionv1.CreateSessionRequest{
 		Title:       "settings-env-repro",
 		Path:        repoDir,
@@ -89,7 +91,7 @@ func TestCreateSession_CustomClaudeProgram_SettingsEnvReachesLaunchedProcess(t *
 	require.NotNil(t, inst)
 
 	wait.RequireEventually(t, func() bool {
-		if session.Status(inst.GetStatus()) == session.Stopped {
+		if domain.Status(inst.GetStatus()) == domain.Stopped {
 			t.Fatalf("session reached Stopped before the fake claude recorded its argv: spawn failed")
 		}
 		_, statErr := os.Stat(argvOut)

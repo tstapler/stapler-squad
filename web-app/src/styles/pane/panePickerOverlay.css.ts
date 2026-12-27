@@ -19,7 +19,7 @@ export const pickerOverlay = style({
   alignItems: "center",
   justifyContent: "center",
   background: "rgba(0,0,0,0.55)",
-  zIndex: 20,
+  zIndex: zIndex.terminalBanner,
   cursor: "pointer",
   animation: `${fadeIn} 80ms ease`,
 });
@@ -29,7 +29,7 @@ export const pickerActionBar = style({
   bottom: 0,
   left: 0,
   right: 0,
-  zIndex: 25,
+  zIndex: zIndex.terminalPaneChrome,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -84,24 +84,22 @@ export const pickerActionKbd = style({
 // Mobile-only bottom sheet shown in place of the desktop picker overlay.
 // z-indices are sourced from the central zIndex map in theme-contract.css.ts;
 // update that map (not these files) when adding new stacking layers.
-export const mobilePickerBackdrop = style({
-  position: "fixed",
-  inset: 0,
-  zIndex: zIndex.mobilePickerBackdrop,
-  background: "rgba(0,0,0,0.5)",
+// Body of the ModalFrame sheet; the frame bounds the height, so only the pane list scrolls.
+export const mobilePickerBody = style({
+  display: "flex",
+  flexDirection: "column",
+  flex: 1,
+  minHeight: 0,
+  padding: `${vars.space["4"]} 0 0`,
+  outline: "none",
 });
 
-export const mobilePickerSheet = style({
-  position: "fixed",
-  left: 0,
-  right: 0,
-  bottom: "calc(var(--bottom-nav-height, 64px) + var(--mobile-pane-tab-strip-height, 0px))",
-  zIndex: zIndex.mobilePickerSheet,
-  background: vars.color.background,
+export const mobilePickerPaneList = style({
+  overflowY: "auto",
+  flex: "1 1 auto",
+  minHeight: 0,
+  overscrollBehavior: "contain",
   borderTop: `1px solid ${vars.color.borderColor}`,
-  borderRadius: `${vars.radii.lg} ${vars.radii.lg} 0 0`,
-  padding: `${vars.space["4"]} 0`,
-  animation: `${slideUp} 180ms ease`,
 });
 
 export const mobilePickerSheetTitle = style({

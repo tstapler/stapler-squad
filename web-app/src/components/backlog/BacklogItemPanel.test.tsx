@@ -24,8 +24,17 @@ jest.mock("@/lib/hooks/useBacklogService", () => ({
   // effect calls it to convert the raw proto item read off the mocked store
   // below into the domain shape this component renders.
   ...jest.requireActual("@/lib/hooks/useBacklogService"),
-  useBacklogService: () => ({ getBacklogItem }),
+  useBacklogService: () => ({
+    getBacklogItem,
+    dismissWorkflowSuggestion: jest.fn().mockResolvedValue(undefined),
+    transitionStatus: jest.fn().mockResolvedValue(null),
+    archiveBacklogItem: jest.fn().mockResolvedValue(true),
+  }),
 }));
+
+let mockDiagnoseFlag = true;
+jest.mock("@/lib/contexts/FeatureFlagsContext", () => ({ useFeatureFlag: () => mockDiagnoseFlag }));
+jest.mock("@/lib/analytics", () => ({ useAnalytics: () => ({ track: jest.fn() }) }));
 
 // Epic 5.4: BacklogItemPanel subscribes via useWatchBacklogItems (unfiltered,
 // just to keep the shared store connected) + a Redux selector (Task 5.4.1b),
@@ -81,6 +90,7 @@ beforeEach(() => {
   getBacklogItem.mockReset();
   mockLiveItemsMap = {};
   mockTerminalStreamEvents = [];
+  mockDiagnoseFlag = true;
   window.localStorage.clear();
 });
 
@@ -255,5 +265,62 @@ describe("BacklogItemPanel — terminal state (Task 5.4.1c)", () => {
 
     expect(screen.queryByTestId("backlog-panel-terminal-notice")).not.toBeInTheDocument();
     expect(screen.getByTestId("backlog-panel-view-full")).toBeInTheDocument();
+  });
+});
+
+describe("BacklogItemPanel — diagnose status-change suggestions", () => {
+  const suggestion = { suggestionId: "s1", actionType: "transition_status", recommendation: "Ship it", targetStatus: "done", sessionUuid: "d1", dismissed: false };
+
+  it("renders the suggestions section with Apply and shows a pending dot on the toggle", async () => {
+    getBacklogItem.mockResolvedValue(makeItem({ workflowSuggestions: [suggestion] }));
+    await renderOpenPanel();
+    expect(screen.getByTestId("workflow-suggestions")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeInTheDocument();
+    expect(screen.getByTestId("backlog-panel-pending-dot")).toBeInTheDocument();
+  });
+
+  it("shows the pending dot while the panel is collapsed", async () => {
+    getBacklogItem.mockResolvedValue(makeItem({ workflowSuggestions: [suggestion] }));
+    render(<BacklogItemPanel backlogItemId="item-1" sessionId="session-1" />);
+    await waitFor(() => expect(screen.getByTestId("backlog-panel-pending-dot")).toBeInTheDocument());
+  });
+
+  it("renders neither section nor dot without active suggestions", async () => {
+    getBacklogItem.mockResolvedValue(makeItem({ workflowSuggestions: [{ ...suggestion, dismissed: true }] }));
+    await renderOpenPanel();
+    expect(screen.queryByTestId("workflow-suggestions")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("backlog-panel-pending-dot")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["an operator_note suggestion", { actionType: "operator_note" }],
+    ["a transition_status suggestion with no target status", { targetStatus: "" }],
+  ])("shows no pending dot for %s", async (_label, override) => {
+    getBacklogItem.mockResolvedValue(makeItem({ workflowSuggestions: [{ ...suggestion, ...override }] }));
+    await renderOpenPanel();
+    expect(screen.queryByTestId("backlog-panel-pending-dot")).not.toBeInTheDocument();
+  });
+
+  it("hides the suggestions section and dot once the item is archived elsewhere", async () => {
+    mockTerminalStreamEvents = [{ event: { case: "itemArchived", value: { itemId: "item-1" } } }];
+    getBacklogItem.mockResolvedValue(makeItem({ workflowSuggestions: [suggestion] }));
+    await renderOpenPanel();
+    await waitFor(() => expect(screen.getByTestId("backlog-panel-terminal-notice")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("backlog-panel-pending-dot")).not.toBeInTheDocument();
+  });
+
+  it("shows no pending dot when the item is already at the suggested status", async () => {
+    getBacklogItem.mockResolvedValue(makeItem({ status: "done", workflowSuggestions: [suggestion] }));
+    await renderOpenPanel();
+    expect(screen.queryByTestId("backlog-panel-pending-dot")).not.toBeInTheDocument();
+  });
+
+  it("hides the dot when the diagnose-session-panel flag is off", async () => {
+    mockDiagnoseFlag = false;
+    getBacklogItem.mockResolvedValue(makeItem({ workflowSuggestions: [suggestion] }));
+    await renderOpenPanel();
+    expect(screen.queryByTestId("backlog-panel-pending-dot")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("workflow-suggestions")).not.toBeInTheDocument();
   });
 });

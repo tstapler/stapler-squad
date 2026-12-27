@@ -266,7 +266,8 @@ export function SessionsTable({
   }, [sortCol]);
 
   const sortIndicator = useCallback(
-    (col: SortColumn) => (sortCol === col ? (sortAsc ? " ↑" : " ↓") : " ↕"),
+    // Non-breaking space: a narrow header wraps between words, never before the arrow.
+    (col: SortColumn) => (sortCol === col ? (sortAsc ? " ↑" : " ↓") : " ↕"),
     [sortCol, sortAsc]
   );
 
@@ -323,6 +324,7 @@ export function SessionsTable({
           }
         }}
       >
+        {/* analytics-exempt */}
         {label}
         {sortIndicator(col)}
       </span>
@@ -373,6 +375,7 @@ export function SessionsTable({
               title={`${backlogEntry.sessionRole || s.sessionRole}: ${backlogEntry.itemTitle}`}
               onClick={(e) => e.stopPropagation()}
             >
+              {/* analytics-exempt */}
               {backlogEntry.sessionRole || s.sessionRole}: {backlogEntry.itemTitle}
             </a>
           )}
@@ -404,7 +407,7 @@ export function SessionsTable({
             ? "—"
             : s.wasteScore === undefined
               ? "Not evaluated"
-              : s.wasteScore}
+              : Math.round(s.wasteScore)}
         </td>
       </>
     );
@@ -461,6 +464,7 @@ export function SessionsTable({
                 onClick={onClearRoleFilter}
                 aria-label={`Clear filter: ${roleDisplayLabel(roleFilter)}`}
               >
+                {/* analytics-exempt */}
                 ×
               </button>
             </span>
@@ -504,6 +508,7 @@ export function SessionsTable({
               className={clearButton}
               onClick={clearFilters}
             >
+              {/* analytics-exempt */}
               Clear filters
             </button>
           )}
@@ -513,6 +518,7 @@ export function SessionsTable({
               className={orphanToggle}
               onClick={() => setShowOrphans((v) => !v)}
             >
+              {/* analytics-exempt */}
               {showOrphans ? "Hide" : "Show"} orphans ({orphanCount})
             </button>
           )}

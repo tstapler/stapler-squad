@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/tstapler/stapler-squad/session/domain"
 )
 
 // resetGhBaseURLForTest overrides GhBaseURL for a test and returns a restore
@@ -154,6 +156,24 @@ func TestGetPRByNumber_should_ReturnError_When_RepoFullNameMismatch(t *testing.T
 	}
 }
 
+// Not parallel: overrides the process-wide base URL and token.
+func TestGetPRByNumber_should_IgnoreCaseAndReportHeadRepo_When_FullNameSpellingDiffers(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"number":326,"state":"open","head":{"ref":"x","repo":{"full_name":"fork/stapler-squad"}},"base":{"repo":{"full_name":"TStapler/Stapler-Squad"}}}`))
+	}))
+	defer ts.Close()
+	defer resetGhBaseURLForTest(ts)()
+	t.Setenv("GITHUB_TOKEN", "fake-token")
+
+	info, err := GetPRByNumber(context.Background(), tstaplerSquadRef(), 326)
+	if err != nil {
+		t.Fatalf("GetPRByNumber returned error: %v", err)
+	}
+	if info.HeadRepo != "fork/stapler-squad" {
+		t.Errorf("HeadRepo = %q, want %q", info.HeadRepo, "fork/stapler-squad")
+	}
+}
+
 // stubGHAuthForTest bypasses CheckGHAuth's real network call by pre-seeding
 // its process-wide result cache with a cached success, and restores the
 // prior cached value (if any) when the test ends — GetPRInfoCtx calls
@@ -240,7 +260,7 @@ func TestGetPRInfoCtx_should_PopulateChecksAndReviews_When_StatusCheckRollupAndR
 	}
 
 	// Itemized Checks, read alongside the collapsed CheckConclusion/CheckStatus.
-	wantChecks := []CheckItem{
+	wantChecks := []domain.GitHubCheckItem{
 		{Name: "build", Context: "", State: "SUCCESS", Status: "completed", Conclusion: "success"},
 		{Name: "", Context: "lint", State: "FAILURE", Status: "completed", Conclusion: "failure"},
 	}
@@ -254,7 +274,7 @@ func TestGetPRInfoCtx_should_PopulateChecksAndReviews_When_StatusCheckRollupAndR
 	}
 
 	// Itemized Reviews, read alongside the collapsed Approved/ChangesRequested counts.
-	wantReviews := []ReviewItem{
+	wantReviews := []domain.GitHubReviewItem{
 		{Author: "alice", State: "APPROVED", Body: ""},
 		{Author: "bob", State: "CHANGES_REQUESTED", Body: "Please fix the error handling in foo.go"},
 	}

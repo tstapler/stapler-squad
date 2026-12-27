@@ -1209,7 +1209,7 @@ func TestDiffStatBetween(t *testing.T) {
 }
 
 // TestDiffContentBetween covers the go-git replacement for
-// session/instance_worktree.go's computeDirDiffStats, which previously shelled
+// session/gitwt/diffstats.go's computeDirDiffStats, which previously shelled
 // out to `git diff baseSHA..HEAD` (see the `prefer-go-git-over-subshells` skill).
 func TestDiffContentBetween(t *testing.T) {
 	t.Parallel()

@@ -139,7 +139,7 @@ func (r *Reviver) awaitLive(ctx context.Context, ownerUUID string, budget Timer)
 // file). It checks archival itself, immediately before: the analyzer is
 // lexical, so a guard in a caller would not count. RecoverFromStopped only
 // resets status to Creating; Start(false) is the warm restart that follows it
-// (session/instance_claude.go, session/retry_state.go).
+// (session/instance_claude.go, session/instance/retry_state.go).
 func reviveStoppedOwner(target ReviveTarget) error {
 	if target.IsArchived() {
 		return errOwnerArchived

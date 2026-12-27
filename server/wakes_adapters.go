@@ -11,8 +11,13 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
+	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // Adapters from the server/wakes ports onto the services they stand in for.
@@ -35,10 +40,10 @@ func (s wakeSteerer) WriteWake(ctx context.Context, sessionUUID, text string) (w
 	return wakes.WriteIfIdle(ctx, instancePane{inst: inst}, text)
 }
 
-type instancePane struct{ inst *session.Instance }
+type instancePane struct{ inst *instance.Instance }
 
 func (p instancePane) Lock() (wakes.PaneLease, bool) {
-	lease, ok := p.inst.TryTerminalWriteLease(session.LeaseWriterSteer)
+	lease, ok := p.inst.TryTerminalWriteLease(writelease.LeaseWriterSteer)
 	if !ok {
 		return nil, false
 	}
@@ -46,8 +51,8 @@ func (p instancePane) Lock() (wakes.PaneLease, bool) {
 }
 
 type instanceLease struct {
-	inst  *session.Instance
-	lease *session.HeldLease
+	inst  *instance.Instance
+	lease *writelease.HeldLease
 }
 
 func (l *instanceLease) Capture() (string, error) { return l.inst.CapturePaneContent() }
@@ -57,16 +62,16 @@ func (l *instanceLease) Release() { l.lease.Release() }
 // Submit verifies the tmux pane still belongs to the session (a tmux-name
 // collision would otherwise write into a stranger's pane), then writes.
 func (l *instanceLease) Submit(ctx context.Context, text string) error {
-	if err := session.VerifyPaneOwnershipBeforeWrite(ctx, l.inst); err != nil {
+	if err := instance.VerifyPaneOwnershipBeforeWrite(ctx, l.inst); err != nil {
 		l.lease.Release()
 		return err
 	}
-	return session.SubmitContentWithEnter(ctx, l.inst, l.lease, text)
+	return writelease.SubmitContentWithEnter(ctx, l.inst, l.lease, text)
 }
 
 // wakeAdmission is BacklogService.Admit (the WIP cap); without a backlog
 // service nothing is admitted, so a stopped owner is never revived.
-type wakeAdmission struct{ backlog *services.BacklogService }
+type wakeAdmission struct{ backlog *backlogsvc.BacklogService }
 
 func (a wakeAdmission) Admit(ctx context.Context) (bool, error) {
 	if a.backlog == nil {
@@ -91,8 +96,8 @@ func (o wakeOwners) Owner(ctx context.Context, sessionUUID string) (wakes.OwnerF
 		f = wakes.OwnerFacts{
 			Exists:   true,
 			Archived: snap.ArchivedAt != nil,
-			OneShot:  session.IsOneShot(inst),
-			Live:     snap.Status == session.Active,
+			OneShot:  instance.IsOneShot(inst),
+			Live:     snap.Status == domain.Active,
 			Starting: isStartingStatus(snap.Status),
 
 			WorkspaceKey: inst.WorkspaceKey(),
@@ -103,7 +108,7 @@ func (o wakeOwners) Owner(ctx context.Context, sessionUUID string) (wakes.OwnerF
 	} else {
 		data, err := o.storage.FindInstanceDataByID(sessionUUID)
 		switch {
-		case errors.Is(err, session.ErrInstanceDataNotFound):
+		case errors.Is(err, domain.ErrInstanceDataNotFound):
 			return wakes.OwnerFacts{}, nil
 		case err != nil:
 			return wakes.OwnerFacts{}, err
@@ -121,8 +126,8 @@ func (o wakeOwners) Owner(ctx context.Context, sessionUUID string) (wakes.OwnerF
 }
 
 // isStartingStatus: a session that is still coming up is neither live nor stopped.
-func isStartingStatus(s session.Status) bool {
-	return s == session.Creating || s == session.Restoring
+func isStartingStatus(s domain.Status) bool {
+	return s == domain.Creating || s == domain.Restoring
 }
 
 // itemTerminal reports whether the backlog item this session works is done or
@@ -136,7 +141,7 @@ func (o wakeOwners) itemTerminal(ctx context.Context, sessionUUID string) bool {
 	if err != nil {
 		return false
 	}
-	return item.Status == string(session.BacklogStatusDone) || item.Status == string(session.BacklogStatusArchived)
+	return item.Status == string(domain.BacklogStatusDone) || item.Status == string(domain.BacklogStatusArchived)
 }
 
 // wakeBacklogState reads the persisted item state reconcile predicates use.
@@ -144,7 +149,7 @@ type wakeBacklogState struct{ storage *session.Storage }
 
 func (b wakeBacklogState) ItemState(ctx context.Context, itemID string) (wakes.ItemState, error) {
 	item, err := b.storage.GetBacklogItem(ctx, itemID)
-	if errors.Is(err, session.ErrNotFound) {
+	if errors.Is(err, domain.ErrNotFound) {
 		return wakes.ItemState{}, nil
 	}
 	if err != nil {
@@ -152,7 +157,7 @@ func (b wakeBacklogState) ItemState(ctx context.Context, itemID string) (wakes.I
 	}
 	st := wakes.ItemState{
 		Exists:   true,
-		Archived: item.ArchivedAt != nil || item.Status == string(session.BacklogStatusArchived),
+		Archived: item.ArchivedAt != nil || item.Status == string(domain.BacklogStatusArchived),
 		Status:   item.Status,
 	}
 	for _, s := range item.ItemSessions {
@@ -189,8 +194,8 @@ func (n wakeNotifier) Notify(note wakes.Notification) {
 		// one row per request however often it is raised.
 		sessionID, ntype = note.OwnerSessionUUID, sessionv1.NotificationType_NOTIFICATION_TYPE_INPUT_REQUIRED
 		priority = sessionv1.NotificationPriority_NOTIFICATION_PRIORITY_HIGH
-		meta[services.MetaGuidanceRequestID] = note.GuidanceRequestID
-		meta[services.MetaPeerTitle] = note.PeerTitle
+		meta[questionkit.MetaGuidanceRequestID] = note.GuidanceRequestID
+		meta[questionkit.MetaPeerTitle] = note.PeerTitle
 		notificationID = "peer-help-stalled:" + note.GuidanceRequestID
 	}
 	n.bus.Publish(events.NewNotificationEvent(

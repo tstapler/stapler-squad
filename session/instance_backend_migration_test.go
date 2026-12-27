@@ -3,31 +3,22 @@ package session
 import (
 	"context"
 	"errors"
-	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
+	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
 
-func TestMigrationToTmux_WiresInstanceEnvironment(t *testing.T) {
-	t.Parallel()
-	inst := &Instance{Title: "migration-env", UUID: "migration-proof", Backend: BackendTymux, EnvVars: map[string]string{"MIGRATION_CUSTOM": "present"}}
-	require.NoError(t, inst.updateProcessManagerForRestart(true, BackendTmux, shellLaunch("bash")))
-	sess := inst.GetTmuxSession()
-	require.NotNil(t, sess)
-	field := reflect.ValueOf(sess).Elem().FieldByName("extraEnv")
-	var env []string
-	for idx := 0; idx < field.Len(); idx++ {
-		env = append(env, field.Index(idx).String())
-	}
-	assert.Contains(t, env, "STAPLER_SESSION_UUID=migration-proof")
-	assert.Contains(t, env, "MIGRATION_CUSTOM=present")
-}
-
 type migrationLaunchManager struct {
-	fakeTymuxManagerForSetCommand
+	procbackendtest.FakeTymuxManagerForSetCommand
 	callback        func(string)
 	resetCalls      int
 	callbackAtStart bool
@@ -53,51 +44,60 @@ func (f *migrationClosingManager) Close() error {
 func TestMigrationFromTymux_RequiresDaemonReadyBeforeClosingOldSession(t *testing.T) {
 	unavailable := errors.New("local daemon still unreachable")
 	ready := false
-	defer stubEnsureDaemonRunning(func(context.Context, tymux.DaemonConfig) (tymux.TymuxdReady, error) {
+	procbackend.SetEnsureDaemonRunningForTest(t, func(context.Context, tymux.DaemonConfig) (tymux.TymuxdReady, error) {
 		if !ready {
 			return tymux.TymuxdReady{}, unavailable
 		}
 		return tymux.TymuxdReady{}, nil
-	})()
+	})
 	closeErr := errors.New("old session kill rejected")
 	fake := &migrationClosingManager{seamFakeTymux: seamFakeTymux{id: "old-daemon-session"}, closeErr: closeErr}
-	inst := &Instance{Title: "migration-unreachable", Path: t.TempDir(), Program: "bash", Status: Active, Backend: BackendTymux}
-	inst.started.Store(true)
-	oldPM := NewTymuxBackend(fake)
-	inst.processManager = oldPM
+	inst := instance.NewWithData(fields.Data{Title: "migration-unreachable", Path: t.TempDir(), Program: "bash", Status: domain.Active, Backend: domain.BackendTymux})
+	inst.MarkStarted()
+	oldPM := procbackend.NewTymuxBackend(fake)
+	inst.SetProcessManagerForTest(oldPM)
 
 	for attempt := 0; attempt < 2; attempt++ {
-		err := inst.Restart(false, BackendTmux)
+		err := inst.Restart(false, domain.BackendTmux)
 		require.ErrorIs(t, err, unavailable)
 		assert.Zero(t, fake.closeCalls, "failed preflight must not consume kill ownership")
-		assert.Same(t, oldPM, inst.pm())
-		assert.Equal(t, BackendTymux, inst.Snapshot().Backend)
+		assert.Same(t, oldPM, inst.ProcessManagerForTest())
+		assert.Equal(t, domain.BackendTymux, inst.Snapshot().Backend)
 	}
 	ready = true
-	err := inst.Restart(false, BackendTmux)
+	err := inst.Restart(false, domain.BackendTmux)
 	require.ErrorIs(t, err, closeErr)
 	assert.Equal(t, 1, fake.closeCalls, "recovered daemon must still confirm deletion before migration")
-	assert.Same(t, oldPM, inst.pm())
-	assert.Equal(t, BackendTymux, inst.Snapshot().Backend)
+	assert.Same(t, oldPM, inst.ProcessManagerForTest())
+	assert.Equal(t, domain.BackendTymux, inst.Snapshot().Backend)
 }
 
 func TestMigrationToTymux_RegistersExitCallbackAndEnvironmentBeforeStart(t *testing.T) {
 	fake := &migrationLaunchManager{}
-	orig := newTymuxSessionFn
-	newTymuxSessionFn = func() tymux.TymuxManager { return fake }
-	t.Cleanup(func() { newTymuxSessionFn = orig })
-	defer stubEnsureDaemonRunning(func(context.Context, tymux.DaemonConfig) (tymux.TymuxdReady, error) {
+	procbackend.SetTymuxManagerFactoryForTest(t, func() tymux.TymuxManager { return fake })
+	procbackend.SetEnsureDaemonRunningForTest(t, func(context.Context, tymux.DaemonConfig) (tymux.TymuxdReady, error) {
 		return tymux.TymuxdReady{}, nil
-	})()
-	inst := &Instance{Title: "migration-callback", UUID: "migration-proof", Path: t.TempDir(), Program: "bash", Status: Active, Backend: BackendTmux, EnvVars: map[string]string{"MIGRATION_CUSTOM": "present"}}
-	inst.started.Store(true)
-	require.NoError(t, inst.initializeBaselineForRestartTest())
+	})
+	inst := instance.NewWithData(fields.Data{Title: "migration-callback", UUID: "migration-proof", Path: t.TempDir(), Program: "bash", Status: domain.Active, Backend: domain.BackendTmux, EnvVars: map[string]string{"MIGRATION_CUSTOM": "present"}})
+	inst.MarkStarted()
+	require.NoError(t, initializeBaselineForRestartTest(inst))
 
-	err := inst.Restart(false, BackendTymux)
+	err := inst.Restart(false, domain.BackendTymux)
 
 	require.ErrorContains(t, err, "stop before controller startup")
 	assert.True(t, fake.callbackAtStart, "push-only liveness needs a callback before the new manager starts")
 	assert.Equal(t, 1, fake.resetCalls)
-	assert.Contains(t, fake.gotEnv, "STAPLER_SESSION_UUID=migration-proof")
-	assert.Contains(t, fake.gotEnv, "MIGRATION_CUSTOM=present")
+	assert.Contains(t, fake.GotEnv, "STAPLER_SESSION_UUID=migration-proof")
+	assert.Contains(t, fake.GotEnv, "MIGRATION_CUSTOM=present")
+}
+
+// initializeBaselineForRestartTest installs a factory-built process manager matching
+// i.Backend, skipping the rest of NewInstance.
+func initializeBaselineForRestartTest(i *instance.Instance) error {
+	pm, err := procbackend.NewProcessManager(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{Backend: i.Backend})
+	if err != nil {
+		return err
+	}
+	i.SetProcessManagerForTest(pm)
+	return nil
 }

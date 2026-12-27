@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -21,7 +22,7 @@ import (
 // scanner treats a line whose top-level JSON "type" field is "result" as
 // terminal regardless of how many lines preceded it. total_cost_usd (not
 // cost_usd) matches the real CLI's actual field name — see
-// firstCallJSONResult's doc comment.
+// resultEvent's doc comment.
 func firstCallJSON(sessionID, result string) string {
 	return fmt.Sprintf(`{"type":"result","session_id":%q,"result":%q,"total_cost_usd":0.001}`, sessionID, result)
 }
@@ -64,7 +65,7 @@ func TestPool_CallBlocking_FirstCall_NoResultLine_ReturnsErrorWithAccumulatedTex
 // TestPool_CallBlocking_FirstCall_MalformedResultLineJSON_ReturnsParseErrorWithAccumulatedText
 // covers the other stream-json parsing branch with no prior direct coverage:
 // a line that structurally IS the terminal "result" event (so isResultLine
-// recognizes it) but fails firstCallJSONResult's own unmarshal — here,
+// recognizes it) but fails resultEvent's own unmarshal — here,
 // total_cost_usd as a JSON string instead of a number. A truly truncated/
 // invalid-JSON line no longer reaches this branch at all after the
 // structural (not substring) terminal-line check, which is deliberate: see
@@ -77,7 +78,7 @@ func TestPool_CallBlocking_FirstCall_MalformedResultLineJSON_ReturnsParseErrorWi
 
 	result, err := pool.CallBlocking(context.Background(), "f1", "sys", "prompt", CallOptions{}, DiscardCost)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "first-call result-line JSON parse")
+	assert.Contains(t, err.Error(), "result-line JSON parse")
 	assert.Contains(t, result, "working", "accumulated text must still be delivered even when the result line fails to parse")
 }
 
@@ -130,7 +131,7 @@ func TestPool_ResumedCall_ArgsContainResumeAndExclude(t *testing.T) {
 	t.Parallel()
 	runner := NewFakeRunner(
 		firstCallJSON("sess-xyz", "first result"),
-		"second result\n",
+		firstCallJSON("sess-xyz", "second result"),
 	)
 	pool := newTestPool(PoolConfig{}, runner)
 
@@ -143,8 +144,7 @@ func TestPool_ResumedCall_ArgsContainResumeAndExclude(t *testing.T) {
 	assert.True(t, runner.ArgsContainSequence(1, "--resume", "sess-xyz"),
 		"second call must resume session sess-xyz; got: %v", args)
 	assert.Contains(t, args, "--exclude-dynamic-system-prompt-sections")
-	// Must NOT contain --output-format on a resumed call.
-	assert.NotContains(t, args, "--output-format")
+	assert.True(t, runner.ArgsContainSequence(1, "--output-format", "stream-json"), "got: %v", args)
 }
 
 // TestPool_FirstCall_ModelFlagIncluded_WhenNonEmpty verifies model flag injection.
@@ -319,50 +319,6 @@ func TestPool_CallBlocking_ReturnsCollectedText(t *testing.T) {
 	text, err := pool.CallBlocking(context.Background(), "f1", "sys", "prompt", CallOptions{}, DiscardCost)
 	require.NoError(t, err)
 	assert.Equal(t, "hello world", text)
-}
-
-// TestPool_Call_MultiLineOutput_StreamsInOrder verifies line-by-line streaming.
-func TestPool_Call_MultiLineOutput_StreamsInOrder(t *testing.T) {
-	t.Parallel()
-	runner := NewFakeRunner(
-		firstCallJSON("sess1", "first"),
-		"line1\nline2\nline3\n",
-	)
-	pool := newTestPool(PoolConfig{}, runner)
-
-	// First call to establish session.
-	pool.CallBlocking(context.Background(), "f1", "sys", "p1", CallOptions{}, DiscardCost) //nolint:errcheck
-
-	// Second call (resumed): streams lines.
-	ch, err := pool.Call(context.Background(), "f1", "sys", "p2")
-	require.NoError(t, err)
-
-	var chunks []string
-	for chunk := range ch {
-		if chunk.Done {
-			break
-		}
-		if chunk.Text != "" {
-			chunks = append(chunks, chunk.Text)
-		}
-	}
-	// Each line after the first carries its leading newline separator.
-	assert.Equal(t, []string{"line1", "\nline2", "\nline3"}, chunks)
-}
-
-// TestPool_CallBlocking_ResumedCall_PreservesLineBreaks guards against the
-// resumed path collapsing multi-line plain-text stdout into one line (it once
-// ran a PR body's "## Summary" heading into the next paragraph).
-func TestPool_CallBlocking_ResumedCall_PreservesLineBreaks(t *testing.T) {
-	t.Parallel()
-	const body = "## Summary\n\nFixes the thing.\n\n## Test plan\n- run tests"
-	runner := NewFakeRunner(firstCallJSON("sess1", "first"), body+"\n")
-	pool := newTestPool(PoolConfig{}, runner)
-
-	pool.CallBlocking(context.Background(), "f1", "sys", "p1", CallOptions{}, DiscardCost) //nolint:errcheck
-	got, err := pool.CallBlocking(context.Background(), "f1", "sys", "p2", CallOptions{}, DiscardCost)
-	require.NoError(t, err)
-	assert.Equal(t, body, got)
 }
 
 // TestPool_CallBlocking_PropagatesSubprocessError verifies error propagation,
@@ -893,26 +849,30 @@ func TestPool_FirstCall_IdleTimeout_KillsStalledCall(t *testing.T) {
 // times over — proving the timer resets per line rather than bounding the
 // call's overall duration (that remains ctx's job).
 func TestPool_FirstCall_ActivityResetsIdleTimer_SucceedsWhileLinesKeepArriving(t *testing.T) {
-	// Not t.Parallel(): mutates the package-level idleTimeout var.
-	origIdleTimeout := idleTimeout
-	idleTimeout = 30 * time.Millisecond
-	defer func() { idleTimeout = origIdleTimeout }()
+	// Fake clock: a 10ms line gap against a 30ms idle timeout is a 20ms real-time margin that CPU
+	// load erases; inside the bubble the gap and the timeout are exact.
+	synctest.Test(t, func(t *testing.T) {
+		// Not t.Parallel(): mutates the package-level idleTimeout var.
+		origIdleTimeout := idleTimeout
+		idleTimeout = 30 * time.Millisecond
+		defer func() { idleTimeout = origIdleTimeout }()
 
-	runner := &idlingLinesRunner{
-		lines: []string{
-			`{"type":"system","subtype":"init"}`,
-			`{"type":"assistant","message":"step 1"}`,
-			`{"type":"assistant","message":"step 2"}`,
-			`{"type":"assistant","message":"step 3"}`,
-			firstCallJSON("sess-idle", "done"),
-		},
-		gap: 10 * time.Millisecond, // under idleTimeout; 5 lines * 10ms > idleTimeout in total
-	}
-	pool := NewPoolWithRunner(PoolConfig{}, runner)
+		runner := &idlingLinesRunner{
+			lines: []string{
+				`{"type":"system","subtype":"init"}`,
+				`{"type":"assistant","message":"step 1"}`,
+				`{"type":"assistant","message":"step 2"}`,
+				`{"type":"assistant","message":"step 3"}`,
+				firstCallJSON("sess-idle", "done"),
+			},
+			gap: 10 * time.Millisecond, // under idleTimeout; 5 lines * 10ms > idleTimeout in total
+		}
+		pool := NewPoolWithRunner(PoolConfig{}, runner)
 
-	result, err := pool.CallBlocking(context.Background(), "f1", "sys", "prompt", CallOptions{}, DiscardCost)
-	require.NoError(t, err, "steady incremental activity under idleTimeout must not be killed")
-	assert.Equal(t, "done", result)
+		result, err := pool.CallBlocking(context.Background(), "f1", "sys", "prompt", CallOptions{}, DiscardCost)
+		require.NoError(t, err, "steady incremental activity under idleTimeout must not be killed")
+		assert.Equal(t, "done", result)
+	})
 }
 
 // TestPool_CtxCancel_DuringSemaphoreWait_DecrementsCallCount verifies that a
@@ -1051,21 +1011,6 @@ func TestPool_CallWithOptions_WorkDir_QueueWaitTimeout_ReturnsErrPoolSaturated(t
 	assert.ErrorIs(t, err, ErrPoolSaturated)
 	assert.NotErrorIs(t, err, context.DeadlineExceeded,
 		"a queue-wait timeout must not be reported as the caller's own ctx expiring")
-}
-
-// TestFakeRunner_InspectsArgs_ReturnsPlainForResumedCall verifies resumed-call plain text.
-func TestFakeRunner_InspectsArgs_ReturnsPlainForResumedCall(t *testing.T) {
-	t.Parallel()
-	runner := NewFakeRunner(
-		firstCallJSON("sess1", "first"),
-		"plain text response\n",
-	)
-	pool := newTestPool(PoolConfig{}, runner)
-
-	pool.CallBlocking(context.Background(), "f1", "sys", "p1", CallOptions{}, DiscardCost) //nolint:errcheck
-	result, err := pool.CallBlocking(context.Background(), "f1", "sys", "p2", CallOptions{}, DiscardCost)
-	require.NoError(t, err)
-	assert.Contains(t, result, "plain text response")
 }
 
 // TestPool_CallBlocking_ZeroValueOptions_MatchesLegacyCallBlockingBehavior verifies

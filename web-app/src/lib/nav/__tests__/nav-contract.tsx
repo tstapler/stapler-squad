@@ -15,6 +15,10 @@ export interface NavHarness {
   keptScroll(): boolean;
   /** After `<Redirect to>` mounted, whether the implementation redirected to `to`; `shown` is what the hooks report. */
   redirectedTo(to: string, shown: string | null): boolean;
+  /** Starts recording `assignLocation`; the returned reader gives the paths assigned so far and stops the recording when `stop` runs. */
+  watchAssign(): { paths(): string[]; stop(): void };
+  /** Runs a back or forward and resolves once it has landed; omit when the implementation's history is synchronous. */
+  traverse?(go: () => void): Promise<void>;
   /** Parts a harness cannot observe. */
   observes: { linkClick: boolean; replaceSearchHooks: boolean; scrollOption: boolean };
 }
@@ -55,6 +59,8 @@ export function navContract(harness: NavHarness): void {
     await settle();
   };
 
+  const traverse = harness.traverse ?? run;
+
   describe(`NavImpl contract: ${harness.name}`, () => {
     it("reports a pathname without the trailing slash, and `/` for the root", () => {
       mount("/review-queue/");
@@ -90,9 +96,9 @@ export function navContract(harness: NavHarness): void {
       mount("/start");
       await run(() => handles.router.push("/one"));
       expect(location()).toBe("/one");
-      await run(() => handles.router.back());
+      await traverse(() => handles.router.back());
       expect(location()).toBe("/start");
-      await run(() => handles.router.forward());
+      await traverse(() => handles.router.forward());
       expect(location()).toBe("/one");
     });
 
@@ -101,7 +107,7 @@ export function navContract(harness: NavHarness): void {
       await run(() => handles.router.push("/one"));
       await run(() => handles.router.replace("/two"));
       expect(location()).toBe("/two");
-      await run(() => handles.router.back());
+      await traverse(() => handles.router.back());
       expect(location()).toBe("/start");
     });
 
@@ -150,7 +156,7 @@ export function navContract(harness: NavHarness): void {
       fireEvent.click(screen.getByTestId("replace"));
       await settle();
       expect(location()).toBe("/replaced");
-      await run(() => handles.router.back());
+      await traverse(() => handles.router.back());
       expect(location()).toBe("/start");
     });
 
@@ -199,6 +205,31 @@ export function navContract(harness: NavHarness): void {
       impl.pushTrayEntry(true);
       expect(window.history.length).toBe(before + 1);
     });
+
+    it("assignLocation records a hard navigation to the given path", () => {
+      mount("/");
+      const watch = harness.watchAssign();
+      try {
+        impl.assignLocation("/login?x=1");
+        expect(watch.paths()).toEqual(["/login?x=1"]);
+      } finally {
+        watch.stop();
+      }
+    });
+
+    it.each(["https://evil.example.test", "//evil.example.test", "/\\evil.example.test", "evil", ""])(
+      "assignLocation refuses the non-path target %j",
+      (target) => {
+        mount("/");
+        const watch = harness.watchAssign();
+        try {
+          expect(() => impl.assignLocation(target)).toThrow(/refusing/);
+          expect(watch.paths()).toEqual([]);
+        } finally {
+          watch.stop();
+        }
+      },
+    );
 
     it("pushHistoryMarker adds a keyed marker to the state; replace reuses the entry", () => {
       mount("/");

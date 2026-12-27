@@ -30,18 +30,28 @@ var (
 
 // Binary returns the path to the embedded tmux binary, extracting it to the
 // user's cache directory on first call. TMUX_BIN env var still overrides this
-// so tests and developers can point at a different binary when needed.
+// so tests and developers can point at a different binary, unless it is older.
 func Binary() string {
-	if bin := os.Getenv("TMUX_BIN"); bin != "" {
+	if bin := tmuxBinOverride(); bin != "" {
 		return bin
 	}
+	if path := extractedTmux(); path != "" {
+		return path
+	}
+	// Extraction failed: fall back to whatever "tmux" is on PATH.
+	// This is better than a hard crash at startup.
+	return "tmux"
+}
+
+func init() { pinnedTmuxPath = extractedTmux }
+
+// extractedTmux returns the extracted embedded binary, "" if extraction failed.
+func extractedTmux() string {
 	extractOnce.Do(func() {
 		extractPath, extractErr = extractEmbeddedTmux()
 	})
 	if extractErr != nil {
-		// Extraction failed: fall back to whatever "tmux" is on PATH.
-		// This is better than a hard crash at startup.
-		return "tmux"
+		return ""
 	}
 	return extractPath
 }

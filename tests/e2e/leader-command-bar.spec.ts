@@ -19,12 +19,21 @@ const ONBOARDED_KEY = 'stapler-squad:onboarded';
 const LEADER = 'Alt+Semicolon';
 
 async function gotoHome(page: Page): Promise<void> {
-  await page.addInitScript((key) => localStorage.setItem(key, 'true'), ONBOARDED_KEY);
+  await page.addInitScript((key) => {
+    localStorage.setItem(key, 'true');
+    // The bar idle-closes after 3 s; keep it open while late registrations arrive on a loaded runner.
+    localStorage.setItem('ssq.leaderIdleMs', '30000');
+  }, ONBOARDED_KEY);
   await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
   // The leader listener is attached in an effect; wait for the bar's readiness marker.
   await page.waitForSelector('body[data-command-bar-ready="true"]');
-  // The Windows group registers from the page's effects, which can land after the layout-level bar is ready.
-  await expect(page.getByRole('tablist', { name: 'Window switcher' })).toBeVisible();
+  await page.keyboard.press(LEADER);
+  // Groups registered by page effects after the bar opens appear in it live.
+  await expect
+    .poll(() => page.getByTestId('command-bar-item').evaluateAll((els) => els.map((el) => el.getAttribute('data-action-id'))))
+    .toEqual(expect.arrayContaining(['.w', '.n']));
+  await page.keyboard.press('Escape');
+  await expect(bar(page)).toBeHidden();
 }
 
 const bar = (page: Page) => page.getByRole('dialog', { name: 'Command bar' });
@@ -44,7 +53,7 @@ test.describe('leader-key command bar', () => {
     await page.keyboard.press(LEADER);
     await expect(bar(page)).toBeVisible();
     const count = await page.getByTestId('command-bar-item').count();
-    // Windows (w) and Notifications (n) are always registered; fewer means a registration regression.
+    // Workspaces (w) and Notifications (n) are always registered; fewer means a registration regression.
     expect(count).toBeGreaterThan(1);
 
     const first = await barInput(page).getAttribute('aria-activedescendant');

@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -25,7 +27,7 @@ func TestScheduleWake_should_RecordTheVerifiedCallerAsOwner_And_IgnoreSessionIdA
 	args := atArgs()
 	args["session_id"] = "another-session"
 
-	m := r.call(as("owner-a"), toolScheduleWake, args)
+	m := r.call(as("owner-a"), mcpkit.ToolScheduleWake, args)
 
 	require.True(t, m["success"].(bool), "%v", m)
 	calls := r.backend.scheduleCalls()
@@ -59,13 +61,13 @@ func TestScheduleWake_should_ReturnFlagOff_When_ToolOrTriggerScopeIsOff(t *testi
 				FeatureFlags:      map[string]bool{config.WakeTriggersFlag: tt.global},
 				FeatureFlagScopes: map[string]map[string]bool{config.WakeTriggersFlag: tt.scopes},
 			}
-			m := r.call(as("owner-a"), toolScheduleWake, atArgs())
+			m := r.call(as("owner-a"), mcpkit.ToolScheduleWake, atArgs())
 			if tt.wantScope == "" {
 				assert.True(t, m["success"].(bool), "%v", m)
 				return
 			}
-			assert.Equal(t, CodeFlagOff, resultCode(m))
-			assert.Equal(t, tt.wantScope, resultErrField(m, "reason"))
+			assert.Equal(t, mcpkit.CodeFlagOff, mcptest.ResultCode(m))
+			assert.Equal(t, tt.wantScope, mcptest.ResultErrField(m, "reason"))
 			assert.Empty(t, r.backend.scheduleCalls())
 		})
 	}
@@ -80,22 +82,22 @@ func TestScheduleWake_should_MapDispatcherRefusalsToTypedResults(t *testing.T) {
 		wantReason string
 		wantLimit  string
 	}{
-		{"cap", &wakes.CapExceededError{Limit: wakes.LimitPendingPerOwner, Detail: "x"}, CodeCapExceeded, "", wakes.LimitPendingPerOwner},
-		{"no predicate", wakes.ValidateSpec(domain.BacklogEventSpec{ItemID: "i", Kind: "status_transition"}), CodeNoReconcilePredicate, "", ""},
-		{"event stream", wakes.ErrEventStreamUnavailable, CodeUnavailable, "event_stream", ""},
-		{"source", errors.Join(wakes.ErrUnavailable, errors.New("no poller")), CodeUnavailable, "source", ""},
-		{"invalid", wakes.ErrInvalid, ErrInvalidArgument, "", ""},
+		{"cap", &wakes.CapExceededError{Limit: wakes.LimitPendingPerOwner, Detail: "x"}, mcpkit.CodeCapExceeded, "", wakes.LimitPendingPerOwner},
+		{"no predicate", wakes.ValidateSpec(domain.BacklogEventSpec{ItemID: "i", Kind: "status_transition"}), mcpkit.CodeNoReconcilePredicate, "", ""},
+		{"event stream", wakes.ErrEventStreamUnavailable, mcpkit.CodeUnavailable, "event_stream", ""},
+		{"source", errors.Join(wakes.ErrUnavailable, errors.New("no poller")), mcpkit.CodeUnavailable, "source", ""},
+		{"invalid", wakes.ErrInvalid, mcpkit.ErrInvalidArgument, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			r := newToolRig(t)
 			r.backend.scheduleErr = func(int, wakes.ScheduleRequest) error { return tt.err }
-			m := r.call(as("owner-a"), toolScheduleWake, atArgs())
+			m := r.call(as("owner-a"), mcpkit.ToolScheduleWake, atArgs())
 			assert.False(t, m["success"].(bool))
-			assert.Equal(t, tt.wantCode, resultCode(m))
-			assert.Equal(t, tt.wantReason, resultErrField(m, "reason"))
-			assert.Equal(t, tt.wantLimit, resultErrField(m, "limit"))
+			assert.Equal(t, tt.wantCode, mcptest.ResultCode(m))
+			assert.Equal(t, tt.wantReason, mcptest.ResultErrField(m, "reason"))
+			assert.Equal(t, tt.wantLimit, mcptest.ResultErrField(m, "limit"))
 		})
 	}
 }
@@ -104,8 +106,8 @@ func TestScheduleWake_should_ReturnUnavailable_When_NoDispatcherInThisProcess(t 
 	t.Parallel()
 	r := newToolRig(t)
 	r.deps = nil
-	m := r.call(as("owner-a"), toolScheduleWake, atArgs())
-	assert.Equal(t, CodeUnavailable, resultCode(m))
+	m := r.call(as("owner-a"), mcpkit.ToolScheduleWake, atArgs())
+	assert.Equal(t, mcpkit.CodeUnavailable, mcptest.ResultCode(m))
 }
 
 func TestScheduleWake_should_RejectMalformedArguments(t *testing.T) {
@@ -120,8 +122,8 @@ func TestScheduleWake_should_RejectMalformedArguments(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newToolRig(t)
-			m := r.call(as("owner-a"), toolScheduleWake, args)
-			assert.Equal(t, ErrInvalidArgument, resultCode(m))
+			m := r.call(as("owner-a"), mcpkit.ToolScheduleWake, args)
+			assert.Equal(t, mcpkit.ErrInvalidArgument, mcptest.ResultCode(m))
 			assert.Empty(t, r.backend.scheduleCalls())
 		})
 	}
@@ -145,7 +147,7 @@ func TestScheduleWake_should_BuildEachTriggerSpecFromItsArguments(t *testing.T) 
 			t.Parallel()
 			r := newToolRig(t)
 			tt.args["message"] = "wake me"
-			m := r.call(as("owner-a"), toolScheduleWake, tt.args)
+			m := r.call(as("owner-a"), mcpkit.ToolScheduleWake, tt.args)
 			require.True(t, m["success"].(bool), "%v", m)
 			require.Len(t, r.backend.scheduleCalls(), 1)
 			assert.Equal(t, tt.want, r.backend.scheduleCalls()[0].Spec)
@@ -156,27 +158,27 @@ func TestScheduleWake_should_BuildEachTriggerSpecFromItsArguments(t *testing.T) 
 func TestListWakes_And_CancelWake_should_ScopeToTheVerifiedCaller(t *testing.T) {
 	t.Parallel()
 	r := newToolRig(t)
-	mine := &session.WakeTriggerData{ID: "w-mine", OwnerSessionUUID: "owner-a", Type: domain.WakeTriggerAt, Spec: domain.AtSpec{At: wakeToolsNow}, Status: domain.WakeStatusPending}
-	done := &session.WakeTriggerData{ID: "w-done", OwnerSessionUUID: "owner-a", Type: domain.WakeTriggerAt, Spec: domain.AtSpec{At: wakeToolsNow}, Status: domain.WakeStatusDelivered}
-	theirs := &session.WakeTriggerData{ID: "w-theirs", OwnerSessionUUID: "owner-b", Type: domain.WakeTriggerAt, Spec: domain.AtSpec{At: wakeToolsNow}, Status: domain.WakeStatusPending}
-	r.backend.live = []*session.WakeTriggerData{mine, done, theirs}
+	mine := &domain.WakeTriggerData{ID: "w-mine", OwnerSessionUUID: "owner-a", Type: domain.WakeTriggerAt, Spec: domain.AtSpec{At: wakeToolsNow}, Status: domain.WakeStatusPending}
+	done := &domain.WakeTriggerData{ID: "w-done", OwnerSessionUUID: "owner-a", Type: domain.WakeTriggerAt, Spec: domain.AtSpec{At: wakeToolsNow}, Status: domain.WakeStatusDelivered}
+	theirs := &domain.WakeTriggerData{ID: "w-theirs", OwnerSessionUUID: "owner-b", Type: domain.WakeTriggerAt, Spec: domain.AtSpec{At: wakeToolsNow}, Status: domain.WakeStatusPending}
+	r.backend.live = []*domain.WakeTriggerData{mine, done, theirs}
 
-	list := r.call(as("owner-a"), toolListWakes, map[string]any{})
+	list := r.call(as("owner-a"), mcpkit.ToolListWakes, map[string]any{})
 	require.True(t, list["success"].(bool))
 	assert.Len(t, list["wakes"], 1, "live wakes of the caller only")
-	all := r.call(as("owner-a"), toolListWakes, map[string]any{"include_ended": true})
+	all := r.call(as("owner-a"), mcpkit.ToolListWakes, map[string]any{"include_ended": true})
 	assert.Len(t, all["wakes"], 2)
 
-	ok := r.call(as("owner-a"), toolCancelWake, map[string]any{"wake_id": "w-mine"})
+	ok := r.call(as("owner-a"), mcpkit.ToolCancelWake, map[string]any{"wake_id": "w-mine"})
 	require.True(t, ok["success"].(bool), "%v", ok)
 	assert.Equal(t, true, ok["cancelled"])
 
 	r.backend.cancelErr = wakes.ErrWakeNotOwner
-	forbidden := r.call(as("owner-a"), toolCancelWake, map[string]any{"wake_id": "w-theirs"})
-	assert.Equal(t, CodeForbidden, resultCode(forbidden))
+	forbidden := r.call(as("owner-a"), mcpkit.ToolCancelWake, map[string]any{"wake_id": "w-theirs"})
+	assert.Equal(t, mcpkit.CodeForbidden, mcptest.ResultCode(forbidden))
 	r.backend.cancelErr = nil
-	missing := r.call(as("owner-a"), toolCancelWake, map[string]any{"wake_id": "nope"})
-	assert.Equal(t, ErrItemNotFound, resultCode(missing))
+	missing := r.call(as("owner-a"), mcpkit.ToolCancelWake, map[string]any{"wake_id": "nope"})
+	assert.Equal(t, mcpkit.ErrItemNotFound, mcptest.ResultCode(missing))
 }
 
 func TestWakeTools_should_ReachARealDispatcher_And_ReportItsRefusals(t *testing.T) {
@@ -189,25 +191,25 @@ func TestWakeTools_should_ReachARealDispatcher_And_ReportItsRefusals(t *testing.
 	r := newToolRig(t)
 	r.deps = &WakeToolDeps{Backend: d}
 
-	first := r.call(as("owner-a"), toolScheduleWake, atArgs())
+	first := r.call(as("owner-a"), mcpkit.ToolScheduleWake, atArgs())
 	require.True(t, first["success"].(bool), "%v", first)
-	second := r.call(as("owner-a"), toolScheduleWake, map[string]any{"trigger_type": "at", "message": "another", "delay_minutes": float64(40)})
-	assert.Equal(t, CodeCapExceeded, resultCode(second))
-	assert.Equal(t, wakes.LimitPendingPerOwner, resultErrField(second, "limit"))
+	second := r.call(as("owner-a"), mcpkit.ToolScheduleWake, map[string]any{"trigger_type": "at", "message": "another", "delay_minutes": float64(40)})
+	assert.Equal(t, mcpkit.CodeCapExceeded, mcptest.ResultCode(second))
+	assert.Equal(t, wakes.LimitPendingPerOwner, mcptest.ResultErrField(second, "limit"))
 
-	noPred := r.call(as("owner-b"), toolScheduleWake, map[string]any{
+	noPred := r.call(as("owner-b"), mcpkit.ToolScheduleWake, map[string]any{
 		"trigger_type": "backlog_event", "message": "m", "item_id": "i", "kind": "status_transition",
 	})
 	// With no event bus the event-stream refusal comes first; either way it is typed and writes nothing.
-	assert.Contains(t, []string{CodeUnavailable, CodeNoReconcilePredicate}, resultCode(noPred))
+	assert.Contains(t, []string{mcpkit.CodeUnavailable, mcpkit.CodeNoReconcilePredicate}, mcptest.ResultCode(noPred))
 
-	list := r.call(as("owner-a"), toolListWakes, map[string]any{})
+	list := r.call(as("owner-a"), mcpkit.ToolListWakes, map[string]any{})
 	assert.Len(t, list["wakes"], 1)
 	id := list["wakes"].([]any)[0].(map[string]any)["id"].(string)
-	cancelled := r.call(as("owner-a"), toolCancelWake, map[string]any{"wake_id": id})
+	cancelled := r.call(as("owner-a"), mcpkit.ToolCancelWake, map[string]any{"wake_id": id})
 	assert.Equal(t, true, cancelled["cancelled"])
-	foreign := r.call(as("owner-b"), toolCancelWake, map[string]any{"wake_id": id})
-	assert.Equal(t, CodeForbidden, resultCode(foreign))
+	foreign := r.call(as("owner-b"), mcpkit.ToolCancelWake, map[string]any{"wake_id": id})
+	assert.Equal(t, mcpkit.CodeForbidden, mcptest.ResultCode(foreign))
 }
 
 type noSteerer struct{}

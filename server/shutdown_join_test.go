@@ -18,9 +18,14 @@ import (
 // Shutdown with t.Cleanup. Cleanups run LIFO, so Shutdown runs before a
 // t.TempDir registered earlier is removed: background goroutines must have
 // stopped touching the state dir by then.
-func newShutdownOnCleanupServer(t *testing.T, addr string, deps *ServerDependencies) *Server {
+// webDist is variadic because only the SPA catch-all tests need a UI.
+func newShutdownOnCleanupServer(t *testing.T, addr string, deps *ServerDependencies, webDist ...WebDistFunc) *Server {
 	t.Helper()
-	srv := NewServerWithDeps(addr, deps)
+	var dist WebDistFunc
+	if len(webDist) > 0 {
+		dist = webDist[0]
+	}
+	srv := NewServerWithDeps(addr, deps, dist)
 	t.Cleanup(func() {
 		if err := srv.Shutdown(); err != nil {
 			t.Logf("srv.Shutdown: %v", err)
@@ -87,7 +92,7 @@ func TestShutdown_JoinsAllWireDepsGoroutines(t *testing.T) {
 	require.NoError(t, err)
 
 	before := goroutineStacks()
-	srv := NewServerWithDeps("localhost:0", deps)
+	srv := NewServerWithDeps("localhost:0", deps, nil)
 	require.NoError(t, srv.Shutdown())
 
 	var stragglers []string

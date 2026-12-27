@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, type RefObject } from "react";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame, ModalHeading } from "./ModalFrame";
 import {
   getNotificationPreference,
   setNotificationPreference,
@@ -12,7 +12,6 @@ import { getConnectTransport } from "@/lib/api/transport";
 import { SessionService } from "@/gen/session/v1/session_pb";
 import { collectPerfDiagnostics } from "@/lib/diagnostics/perfDiagnostics";
 import {
-  overlay,
   menu,
   header,
   menuTitle,
@@ -73,8 +72,6 @@ export function DebugMenu({ isOpen, onClose, triggerRef }: DebugMenuProps) {
   const [perfError, setPerfError] = useState<string | null>(null);
 
   const clientRef = useRef<ReturnType<typeof createClient<typeof SessionService>> | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(menuRef, isOpen, triggerRef);
 
   useEffect(() => {
     const transport = getConnectTransport();
@@ -209,17 +206,10 @@ export function DebugMenu({ isOpen, onClose, triggerRef }: DebugMenuProps) {
   };
 
   return (
-    <div className={overlay} onClick={onClose}>
-      <div
-        className={menu}
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="debug-menu-title"
-        ref={menuRef}
-      >
+    <ModalFrame onClose={onClose} size="lg" focus={{ restore: triggerRef }} testIds={{ panel: "debug-menu-dialog", overlay: "debug-menu-overlay" }}>
+      <div className={menu}>
         <div className={header}>
-          <h2 className={menuTitle} id="debug-menu-title">🛠️ Debug Menu</h2>
+          <ModalHeading className={menuTitle}>🛠️ Debug Menu</ModalHeading>
           <button
             className={closeButton}
             onClick={onClose}
@@ -407,6 +397,6 @@ export function DebugMenu({ isOpen, onClose, triggerRef }: DebugMenuProps) {
           </button>
         </div>
       </div>
-    </div>
+    </ModalFrame>
   );
 }

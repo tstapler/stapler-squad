@@ -1,5 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex, breakpoints } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export const controls = style({
   display: "flex",
@@ -97,8 +98,7 @@ export const roleMenuItemDate = style({
 
 // Loading/error state shown while the mobile modal's session is still being fetched.
 export const modalStatus = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   zIndex: zIndex.modal,
   display: "flex",
   flexDirection: "column",

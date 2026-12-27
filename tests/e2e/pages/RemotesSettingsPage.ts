@@ -34,6 +34,38 @@ export class RemotesSettingsPage {
     await this.page.getByTestId("add-remote-base-path").fill(remote.basePath);
   }
 
+  /** Opens the Add Remote form on an opt-in server (no onboarding dialog, absolute URL). */
+  async gotoOn(baseUrl: string) {
+    await this.page.goto(`${baseUrl}/settings/remotes`, { waitUntil: "domcontentloaded", timeout: 15000 });
+  }
+
+  /** The "SSH via command" kind radio; disabled with a reason until the caller is signed in. */
+  commandKindRadio() {
+    return this.page.getByTestId("add-remote-kind-stdio");
+  }
+
+  commandKindReason() {
+    return this.page.getByTestId("add-remote-kind-stdio-reason");
+  }
+
+  /** Selects the command kind and fills its argv (one input per element), workspace, name and base path. */
+  async fillCommandRemoteForm(remote: { name: string; argv: string[]; target: string; basePath: string }) {
+    await this.commandKindRadio().check();
+    await this.page.getByTestId("add-remote-name").fill(remote.name);
+    for (let i = 0; i < remote.argv.length; i++) {
+      if (i > 0) await this.page.getByTestId("argv-add").click();
+      await this.page.getByTestId(`argv-input-${i}`).fill(remote.argv[i]);
+    }
+    await this.page.getByTestId("add-remote-target").fill(remote.target);
+    await this.page.getByTestId("add-remote-base-path").fill(remote.basePath);
+  }
+
+  /** After a saved command remote's probe passed, the form shows its report; "Done" closes it onto the list. */
+  async finishCommandRemote() {
+    await expect(this.page.getByRole("status").filter({ hasText: "Connection test passed." })).toBeVisible({ timeout: 30000 });
+    await this.page.getByTestId("add-remote-cancel").click();
+  }
+
   /** Submits the form (generates an identity + calls TestRemoteConnection). */
   async submitTestConnection() {
     await this.page.getByTestId("add-remote-submit").click();

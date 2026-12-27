@@ -2,8 +2,15 @@ package session
 
 import (
 	"context"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"sync"
 )
+
+// BacklogListener is the on/off switch BacklogController flips; the lifecycle listener implements it.
+type BacklogListener interface {
+	SetEnabled(bool)
+	IsEnabled() bool
+}
 
 // BacklogController implements services.FeatureController for the backlog feature.
 // It enables/disables the BacklogLifecycleListener and SyncLoop at runtime
@@ -12,13 +19,13 @@ import (
 // Enable/Disable are safe to call concurrently.
 type BacklogController struct {
 	mu       sync.Mutex
-	listener *BacklogLifecycleListener
+	listener BacklogListener
 	storage  *Storage
 	registry *PluginRegistry
 	keyFunc  func() ([]byte, error)
 
 	// workflowEngine, when set, is handed to every SyncLoop Enable creates.
-	workflowEngine WorkflowEngine
+	workflowEngine domain.WorkflowEngine
 
 	// syncLoop is the currently running sync loop; nil when disabled.
 	syncLoop   *SyncLoop
@@ -28,7 +35,7 @@ type BacklogController struct {
 // NewBacklogController creates a controller that manages the given listener.
 // storage, registry, and keyFunc are used to create a new SyncLoop on Enable.
 func NewBacklogController(
-	listener *BacklogLifecycleListener,
+	listener BacklogListener,
 	storage *Storage,
 	registry *PluginRegistry,
 	keyFunc func() ([]byte, error),
@@ -43,7 +50,7 @@ func NewBacklogController(
 
 // SetWorkflowEngine sets the engine given to SyncLoops created by later Enable
 // calls; call it before Enable. nil keeps the SyncLoop default.
-func (c *BacklogController) SetWorkflowEngine(engine WorkflowEngine) {
+func (c *BacklogController) SetWorkflowEngine(engine domain.WorkflowEngine) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.workflowEngine = engine
@@ -51,7 +58,7 @@ func (c *BacklogController) SetWorkflowEngine(engine WorkflowEngine) {
 
 // SyncLoopWorkflowEngine returns the engine of the running SyncLoop (nil when
 // the feature is disabled). Exposed for the production-wiring test.
-func (c *BacklogController) SyncLoopWorkflowEngine() WorkflowEngine {
+func (c *BacklogController) SyncLoopWorkflowEngine() domain.WorkflowEngine {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.syncLoop == nil {
@@ -110,5 +117,5 @@ func (c *BacklogController) Disable() error {
 
 // IsEnabled reports whether the backlog feature is currently active.
 func (c *BacklogController) IsEnabled() bool {
-	return c.listener.enabled.Load()
+	return c.listener.IsEnabled()
 }

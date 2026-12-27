@@ -282,12 +282,13 @@ export const actionError = style({
 });
 
 export const confirmDialog = style({
+  flex: 1,
+  minHeight: 0,
+  overflowY: "auto",
   display: "flex",
   flexDirection: "column",
-  gap: vars.space["2"],
-  padding: vars.space["3"],
-  border: `1px solid ${vars.color.error}`,
-  borderRadius: vars.radii.sm,
+  gap: vars.space["3"],
+  padding: vars.space["6"],
   fontSize: vars.fontSize.sm,
 });
 

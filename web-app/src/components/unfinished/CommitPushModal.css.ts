@@ -1,45 +1,15 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
-import { breakpoints, zIndex } from "@/styles/theme-contract.css";
-
-export const overlay = style({
-  position: "fixed",
-  inset: 0,
-  background: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: zIndex.modal,
-  overflowY: "auto",
-  padding: "1rem",
-  "@media": {
-    [`(max-width: ${breakpoints.md})`]: {
-      padding: 0,
-    },
-  },
-});
 
 export const modal = style({
-  background: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
-  padding: vars.space["6"],
-  width: "min(480px, 90vw)",
-  maxHeight: "calc(var(--viewport-height, 100dvh) - 2rem)",
+  flex: 1,
+  minHeight: 0,
   overflowY: "auto",
+  padding: vars.space["6"],
   boxSizing: "border-box",
   display: "flex",
   flexDirection: "column",
   gap: vars.space["4"],
-  "@media": {
-    [`(max-width: ${breakpoints.md})`]: {
-      width: "100%",
-      minHeight: "100%",
-      maxHeight: "none",
-      borderRadius: 0,
-      border: "none",
-    },
-  },
 });
 
 export const title = style({

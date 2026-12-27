@@ -18,6 +18,11 @@ func TestResolveModel_KnownFamily_ExpectConcreteID(t *testing.T) {
 	assert.Equal(t, families["sonnet"], resolved)
 }
 
+func TestDefaultModelFamilies_Sonnet_ExpectSonnet56(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "claude-sonnet-5-6", DefaultModelFamilies()["sonnet"])
+}
+
 func TestResolveModel_LiteralModelID_ExpectPassThroughUnchanged(t *testing.T) {
 	families := DefaultModelFamilies()
 	resolved, err := ResolveModel(families, "claude-opus-4-8")

@@ -1,6 +1,8 @@
 "use client";
 // +feature: approval-enter-detection
 
+import type { Code} from "@connectrpc/connect";
+import { ConnectError } from "@connectrpc/connect";
 import type { ReactNode} from "react";
 import { createContext, useContext, useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useGetApprovalsQuery, useResolveApprovalMutation } from "@/lib/api/approvalsApi";
@@ -40,6 +42,14 @@ const FALLBACK_CONTEXT: ApprovalsContextValue = {
   clearedSessions: new Set(),
 };
 
+// RTK rejects with a plain {error, code}; callers classify failures with ConnectError.from(err).code.
+function rethrowAsConnectError(err: unknown): never {
+  if (err && typeof err === "object" && "code" in err && "error" in err) {
+    throw new ConnectError(String((err as { error: unknown }).error), (err as { code: Code }).code);
+  }
+  throw err;
+}
+
 export function ApprovalsProvider({ children }: { children: ReactNode }) {
   // RTK Query, the single authoritative source for the entire app. Polls every 5 s while approvals are
   // pending, every 15 s when none are (a new one also arrives as a notification), and not at all in a
@@ -66,11 +76,11 @@ export function ApprovalsProvider({ children }: { children: ReactNode }) {
     // an RTK Query mutation trigger resolves to a {data}/{error} result object by default,
     // it never rejects on its own, which silently broke every try/catch caller expecting
     // this Promise<void> contract to reject (e.g. SessionBoard.tsx's approveNeedsReview).
-    await resolveApproval({ approvalId, decision: "allow" }).unwrap();
+    await resolveApproval({ approvalId, decision: "allow" }).unwrap().catch(rethrowAsConnectError);
   }, [resolveApproval]);
 
   const deny = useCallback(async (approvalId: string, message?: string) => {
-    await resolveApproval({ approvalId, decision: "deny", message }).unwrap();
+    await resolveApproval({ approvalId, decision: "deny", message }).unwrap().catch(rethrowAsConnectError);
   }, [resolveApproval]);
 
   const refresh = useCallback(async () => {

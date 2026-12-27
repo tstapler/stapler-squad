@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/stagecfg"
 )
 
 // fakeSessionService is a test double for SessionServiceInterface that records
@@ -75,11 +76,11 @@ func (f *fakeFireEventRecorder) Create(_ context.Context, input session.TriggerF
 
 // newTestScheduler builds a Scheduler backed by a fresh in-memory ent-backed
 // WorkflowRepository (same pattern as retention_test.go's newTestInfra).
-func newTestScheduler(t *testing.T, sessionSvc SessionServiceInterface) (*Scheduler, session.WorkflowRepository, *session.EntRepository) {
+func newTestScheduler(t *testing.T, sessionSvc SessionServiceInterface) (*Scheduler, stagecfg.WorkflowRepository, *session.EntRepository) {
 	t.Helper()
 	entRepo := session.NewTestEntRepository(t)
 
-	wfRepo := session.NewEntWorkflowRepository(entRepo.GetEntClient())
+	wfRepo := stagecfg.NewEntWorkflowRepository(entRepo.GetEntClient())
 	sched := NewScheduler(wfRepo, sessionSvc, events.NewEventBus(10))
 	return sched, wfRepo, entRepo
 }
@@ -96,7 +97,7 @@ func TestFireNow_AdmissionRejected_DoesNotCreateSession(t *testing.T) {
 	recorder := &fakeFireEventRecorder{}
 	sched.SetTriggerFireEventRepo(recorder)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "admission-rejected-wf",
 		Name:            "Admission Rejected",
 		Command:         "do the thing",
@@ -104,7 +105,7 @@ func TestFireNow_AdmissionRejected_DoesNotCreateSession(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, fireErr := sched.FireNow(context.Background(), wf, "")
+	_, fireErr := sched.FireNow(context.Background(), wf, "", nil)
 	require.Error(t, fireErr)
 	assert.True(t, gate.called, "Admit should have been called")
 	assert.False(t, fakeSess.called, "CreateSession must not be called when admission is rejected")
@@ -124,7 +125,7 @@ func TestFireNow_AdmissionError_DoesNotCreateSession(t *testing.T) {
 	gate := &fakeAdmissionGate{err: errors.New("boom")}
 	sched.SetAdmissionGate(gate)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "admission-error-wf",
 		Name:            "Admission Error",
 		Command:         "do the thing",
@@ -132,7 +133,7 @@ func TestFireNow_AdmissionError_DoesNotCreateSession(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, fireErr := sched.FireNow(context.Background(), wf, "")
+	_, fireErr := sched.FireNow(context.Background(), wf, "", nil)
 	require.Error(t, fireErr)
 	assert.False(t, fakeSess.called, "CreateSession must not be called when the admission gate errors")
 }
@@ -146,7 +147,7 @@ func TestFireNow_AdmissionAllowed_CreatesSession(t *testing.T) {
 	gate := &fakeAdmissionGate{admitted: true}
 	sched.SetAdmissionGate(gate)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "admission-allowed-wf",
 		Name:            "Admission Allowed",
 		Command:         "do the thing",
@@ -154,7 +155,7 @@ func TestFireNow_AdmissionAllowed_CreatesSession(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, fireErr := sched.FireNow(context.Background(), wf, "")
+	_, fireErr := sched.FireNow(context.Background(), wf, "", nil)
 	require.NoError(t, fireErr)
 	assert.True(t, gate.called)
 	assert.True(t, fakeSess.called, "CreateSession should be called once admission is granted")
@@ -192,7 +193,7 @@ func TestFireNow_PRUrlArg_UsesOwnerRepoTitleAndInjectsSessionID(t *testing.T) {
 	fakeSess := &fakeSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fakeSess)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "pr-review",
 		Name:            "PR Review",
 		Command:         "Review {{input}}. Your session_id is {{session_id}} -- rename yourself once you know the PR title.",
@@ -200,7 +201,7 @@ func TestFireNow_PRUrlArg_UsesOwnerRepoTitleAndInjectsSessionID(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, fireErr := sched.FireNow(context.Background(), wf, "https://github.com/tstapler/stapler-squad/pull/456")
+	_, fireErr := sched.FireNow(context.Background(), wf, "https://github.com/tstapler/stapler-squad/pull/456", nil)
 	require.NoError(t, fireErr)
 
 	require.NotNil(t, fakeSess.lastReq)
@@ -216,7 +217,7 @@ func TestScheduler_Start_DoesNotRegisterMismatchedTriggerAsCron(t *testing.T) {
 	fakeSess := &fakeSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fakeSess)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "mismatched-cron-wf",
 		Name:            "Mismatched",
 		Command:         "do the thing",
@@ -245,7 +246,7 @@ func TestScheduler_Reload_DoesNotRegisterMismatchedTriggerAsCron(t *testing.T) {
 	fakeSess := &fakeSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fakeSess)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "mismatched-reload-wf",
 		Name:            "Mismatched",
 		Command:         "do the thing",
@@ -274,7 +275,7 @@ func TestBackfillTriggerTypes_CorrectsLegacyRowsOnly(t *testing.T) {
 	_, wfRepo, _ := newTestScheduler(t, &fakeSessionService{})
 	ctx := context.Background()
 
-	legacyCron, err := wfRepo.Create(ctx, session.WorkflowCreateInput{
+	legacyCron, err := wfRepo.Create(ctx, stagecfg.WorkflowCreateInput{
 		Slug:            "legacy-cron",
 		Name:            "Legacy Cron",
 		Command:         "cmd",
@@ -286,7 +287,7 @@ func TestBackfillTriggerTypes_CorrectsLegacyRowsOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	mismatched, err := wfRepo.Create(ctx, session.WorkflowCreateInput{
+	mismatched, err := wfRepo.Create(ctx, stagecfg.WorkflowCreateInput{
 		Slug:            "explicit-mismatch",
 		Name:            "Explicit Mismatch",
 		Command:         "cmd",
@@ -316,7 +317,7 @@ func TestScheduler_Start_RegistersValidCronTrigger(t *testing.T) {
 	fakeSess := &fakeSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fakeSess)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "valid-cron-wf",
 		Name:            "Valid Cron",
 		Command:         "do the thing",
@@ -341,8 +342,8 @@ func TestScheduler_Start_RegistersValidCronTrigger(t *testing.T) {
 // fakeRateLimiter is a test double for triggerRateLimiterGate backed by a single
 // shared golang.org/x/time/rate.Limiter (ignoring workflowID) — sufficient for a
 // single-workflow rate-limit test (Task 2.4.2b). Defined locally rather than importing
-// *services.TriggerRateLimiter: server/services already imports server/workflows, so
-// importing it back from this file (same `package workflows`) would be a cycle.
+// *triggerlimit.TriggerRateLimiter: a real limiter needs a 10-fire burst and a minute-scale
+// refill, so this fake keeps the rate-limit test deterministic.
 type fakeRateLimiter struct {
 	lim *rate.Limiter
 }
@@ -363,7 +364,7 @@ func TestFireNow_RateLimited_RejectsExcessFiresInTightLoop(t *testing.T) {
 	recorder := &fakeFireEventRecorder{}
 	sched.SetTriggerFireEventRepo(recorder)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "rate-limited-wf",
 		Name:            "Rate Limited",
 		Command:         "do the thing",
@@ -374,7 +375,7 @@ func TestFireNow_RateLimited_RejectsExcessFiresInTightLoop(t *testing.T) {
 	const attempts = 15
 	successCount := 0
 	for i := 0; i < attempts; i++ {
-		if _, fireErr := sched.FireNow(context.Background(), wf, ""); fireErr == nil {
+		if _, fireErr := sched.FireNow(context.Background(), wf, "", nil); fireErr == nil {
 			successCount++
 		}
 	}
@@ -396,7 +397,7 @@ func TestFireTrigger_Success_UpdatesLastFiredAt(t *testing.T) {
 	fakeSess := &fakeSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fakeSess)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "last-fired-wf",
 		Name:            "Last Fired",
 		Command:         "do the thing",
@@ -432,7 +433,7 @@ func TestFireTrigger_WithDeliveryID_DoesNotDoubleClaimFireEvent(t *testing.T) {
 	recorder := &fakeFireEventRecorder{}
 	sched.SetTriggerFireEventRepo(recorder)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "webhook-shaped-wf",
 		Name:            "Webhook Shaped",
 		Command:         "do the thing",
@@ -458,7 +459,7 @@ func TestFireTrigger_NeverSetsAutoApproveFlag(t *testing.T) {
 	fakeSess := &fakeSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fakeSess)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug:            "no-bypass-wf",
 		Name:            "No Bypass",
 		Command:         "do the thing",
@@ -485,7 +486,7 @@ func TestFireTrigger_NeverSetsAutoApproveFlag(t *testing.T) {
 }
 
 // warnLogBuffer wraps bytes.Buffer with a mutex, matching the pattern already used in
-// executor/safeexec/safeexec_pg_test.go and server/services/autonomous_orchestration_service_test.go.
+// executor/safeexec/safeexec_pg_test.go and server/services/internal/svctest.SyncLogBuffer.
 type warnLogBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -658,13 +659,13 @@ func TestMostRecentCronOccurrence_FindsOccurrence_AcrossALargeGap(t *testing.T) 
 func TestFireNow_FamilyAlias_ExpectResolvedToConcreteModelInProgram(t *testing.T) {
 	fakeSess := &fakeSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fakeSess)
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug: "sonnet-family-wf", Name: "sonnet-family-wf",
 		Command: "echo hi", TargetDirectory: "/tmp", Model: "family:sonnet",
 	})
 	require.NoError(t, err)
 
-	_, err = sched.FireNow(context.Background(), wf, "")
+	_, err = sched.FireNow(context.Background(), wf, "", nil)
 	require.NoError(t, err)
 	require.NotNil(t, fakeSess.lastReq)
 	assert.Equal(t, "claude --model "+DefaultModelFamilies()["sonnet"], fakeSess.lastReq.Program)
@@ -673,13 +674,13 @@ func TestFireNow_FamilyAlias_ExpectResolvedToConcreteModelInProgram(t *testing.T
 func TestFireNow_ExistingLiteralModelID_ExpectUnchangedProgramString(t *testing.T) {
 	fakeSess := &fakeSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fakeSess)
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug: "literal-model-wf", Name: "literal-model-wf",
 		Command: "echo hi", TargetDirectory: "/tmp", Model: "claude-sonnet-4-6",
 	})
 	require.NoError(t, err)
 
-	_, err = sched.FireNow(context.Background(), wf, "")
+	_, err = sched.FireNow(context.Background(), wf, "", nil)
 	require.NoError(t, err)
 	require.NotNil(t, fakeSess.lastReq)
 	assert.Equal(t, "claude --model claude-sonnet-4-6", fakeSess.lastReq.Program)
@@ -688,13 +689,13 @@ func TestFireNow_ExistingLiteralModelID_ExpectUnchangedProgramString(t *testing.
 func TestFireNow_UnknownFamilyAlias_ExpectErrorAndNoSessionCreated(t *testing.T) {
 	fakeSess := &fakeSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fakeSess)
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug: "unknown-family-wf", Name: "unknown-family-wf",
 		Command: "echo hi", TargetDirectory: "/tmp", Model: "family:retired-name",
 	})
 	require.NoError(t, err)
 
-	_, err = sched.FireNow(context.Background(), wf, "")
+	_, err = sched.FireNow(context.Background(), wf, "", nil)
 	require.Error(t, err)
 	assert.Nil(t, fakeSess.lastReq, "no session should be created when model resolution fails")
 }
@@ -711,13 +712,13 @@ func TestFireNow_OverrideFile_ExpectNewLatestPickedUpWithoutCodeChange(t *testin
 	require.NoError(t, err)
 	sched.SetModelFamilies(families)
 
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug: "sonnet-override-wf", Name: "sonnet-override-wf",
 		Command: "echo hi", TargetDirectory: "/tmp", Model: "family:sonnet",
 	})
 	require.NoError(t, err)
 
-	_, err = sched.FireNow(context.Background(), wf, "")
+	_, err = sched.FireNow(context.Background(), wf, "", nil)
 	require.NoError(t, err)
 	require.NotNil(t, fakeSess.lastReq)
 	assert.Equal(t, "claude --model claude-sonnet-9999-override", fakeSess.lastReq.Program)
@@ -758,7 +759,7 @@ func TestFireNow_ConcurrentSameMinuteRuns_AllCreated(t *testing.T) {
 	const n = 8
 	fake := &uniqueTitleSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fake)
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug: "concurrent-wf", Name: "PR Code Review", Command: "review {{input}}", TargetDirectory: "/tmp/test",
 	})
 	require.NoError(t, err)
@@ -769,7 +770,7 @@ func TestFireNow_ConcurrentSameMinuteRuns_AllCreated(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, errs[i] = sched.FireNow(context.Background(), wf, fmt.Sprintf("pr %d", i))
+			_, errs[i] = sched.FireNow(context.Background(), wf, fmt.Sprintf("pr %d", i), nil)
 		}(i)
 	}
 	wg.Wait()
@@ -785,14 +786,14 @@ func TestFireNow_ConcurrentSameMinuteRuns_AllCreated(t *testing.T) {
 func TestFireNow_TitleCollision_AutoDeduped(t *testing.T) {
 	fake := &uniqueTitleSessionService{}
 	sched, wfRepo, _ := newTestScheduler(t, fake)
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug: "dedupe-wf", Name: "PR Review", Command: "review {{input}} as {{session_id}}", TargetDirectory: "/tmp/test",
 	})
 	require.NoError(t, err)
 
 	const pr = "https://github.com/corp/repo/pull/42"
 	for i := 0; i < 3; i++ {
-		_, err := sched.FireNow(context.Background(), wf, pr)
+		_, err := sched.FireNow(context.Background(), wf, pr, nil)
 		require.NoError(t, err, "run %d", i)
 	}
 	assert.True(t, fake.titles["corp/repo#42"])
@@ -806,12 +807,54 @@ func TestFireNow_TitleCollision_AutoDeduped(t *testing.T) {
 func TestFireNow_TitleDedupe_DoesNotCorruptArgInPrompt(t *testing.T) {
 	fake := &uniqueTitleSessionService{titles: map[string]bool{"foo/bar": true}, prompts: map[string]string{}}
 	sched, wfRepo, _ := newTestScheduler(t, fake)
-	wf, err := wfRepo.Create(context.Background(), session.WorkflowCreateInput{
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
 		Slug: "argcorrupt-wf", Name: "Repo Review", Command: "review {{input}} as {{session_id}}", TargetDirectory: "/tmp/test",
 	})
 	require.NoError(t, err)
 
-	_, err = sched.FireNow(context.Background(), wf, "https://github.com/foo/bar")
+	_, err = sched.FireNow(context.Background(), wf, "https://github.com/foo/bar", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "review https://github.com/foo/bar as foo/bar (2)", fake.prompts["foo/bar (2)"])
+}
+
+func TestAppendAttachmentBlock(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "do it", appendAttachmentBlock("do it", nil), "no attachments leaves the prompt untouched")
+	assert.Equal(t,
+		"do it\n\nReference images (read each with your Read tool before you start):\n- /a/1.png\n- /a/2.jpg",
+		appendAttachmentBlock("do it", []string{"/a/1.png", "/a/2.jpg"}))
+	assert.Equal(t,
+		"Reference images (read each with your Read tool before you start):\n- /a/1.png",
+		appendAttachmentBlock("", []string{"/a/1.png"}), "empty prompt has no leading blank lines")
+}
+
+func TestFireNow_Attachments_ListedInPromptAndKeptOnTitleDedupe(t *testing.T) {
+	fake := &uniqueTitleSessionService{titles: map[string]bool{"foo/bar": true}, prompts: map[string]string{}}
+	sched, wfRepo, _ := newTestScheduler(t, fake)
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
+		Slug: "attach-wf", Name: "Repo Review", Command: "review {{input}} as {{session_id}}", TargetDirectory: "/tmp/test",
+	})
+	require.NoError(t, err)
+
+	_, err = sched.FireNow(context.Background(), wf, "https://github.com/foo/bar", []string{"/att/x.png"})
+	require.NoError(t, err)
+	assert.Equal(t,
+		"review https://github.com/foo/bar as foo/bar (2)\n\nReference images (read each with your Read tool before you start):\n- /att/x.png",
+		fake.prompts["foo/bar (2)"], "the rerendered prompt must keep the attachment block")
+}
+
+func TestFireNow_NoAttachments_PromptHasNoImageBlock(t *testing.T) {
+	fake := &uniqueTitleSessionService{prompts: map[string]string{}}
+	sched, wfRepo, _ := newTestScheduler(t, fake)
+	wf, err := wfRepo.Create(context.Background(), stagecfg.WorkflowCreateInput{
+		Slug: "noattach-wf", Name: "Plain", Command: "do {{input}}", TargetDirectory: "/tmp/test",
+	})
+	require.NoError(t, err)
+
+	_, err = sched.FireNow(context.Background(), wf, "x", nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, fake.prompts)
+	for _, prompt := range fake.prompts {
+		assert.NotContains(t, prompt, "Reference images")
+	}
 }

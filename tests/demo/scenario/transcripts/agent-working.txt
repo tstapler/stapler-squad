@@ -1,0 +1,11 @@
+Demo agent (canned sample output)
+
+> Task received
+
+* Read(README.md)
+* Bash(go test ./...)
+  ok  checkout-service
+
+I read the project notes and ran the tests. Next I will draft the change.
+
+>

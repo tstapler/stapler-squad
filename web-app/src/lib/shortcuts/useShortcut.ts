@@ -28,7 +28,11 @@ export function useShortcut(id: string, shortcut: Shortcut, enabled = true): voi
     enabled,
     shortcut.key,
     shortcut.code,
-    shortcut.modifiers,
+    // Values, not the object: callers pass literals, and re-registering notifies the command bar.
+    shortcut.modifiers?.meta,
+    shortcut.modifiers?.ctrl,
+    shortcut.modifiers?.shift,
+    shortcut.modifiers?.alt,
     shortcut.context,
     shortcut.label,
     shortcut.action,

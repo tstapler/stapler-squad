@@ -1,0 +1,130 @@
+{
+ "meta": {
+  "label": "W0-base",
+  "flagsApplied": {
+   "terminal_ws_pool": true,
+   "ghostty_renderer": true,
+   "mobile_input_layer": true,
+   "review_queue_dense_layout": false,
+   "review_queue_prefetch": false,
+   "review_queue_snapshot_first": false
+  },
+  "dwellMs": 2500,
+  "walks": 3,
+  "notes": {
+   "errors": [],
+   "beaconJoin": {
+    "desktop": {
+     "consoleSamples": 36,
+     "beaconGroups": 36
+    }
+   },
+   "dwellMs": 2500,
+   "walks": 3
+  }
+ },
+ "summary": {
+  "desktop": {
+   "walk_click": {
+    "total_console": {
+     "n": 3,
+     "p50": 1044,
+     "p95": 1346,
+     "min": 990,
+     "max": 1346,
+     "mean": 1126.6666666666667
+    },
+    "select_ready_cold": {
+     "n": 3,
+     "p50": 1044,
+     "p95": 1346,
+     "min": 990,
+     "max": 1346,
+     "mean": 1126.6666666666667
+    },
+    "select_to_mount": {
+     "n": 3,
+     "p50": 326,
+     "p95": 327,
+     "min": 316,
+     "max": 327,
+     "mean": 323
+    },
+    "mount_to_connect": {
+     "n": 3,
+     "p50": 623,
+     "p95": 723,
+     "min": 613,
+     "max": 723,
+     "mean": 653
+    },
+    "connect_to_first_data": {
+     "n": 3,
+     "p50": 4,
+     "p95": 215,
+     "min": 4,
+     "max": 215,
+     "mean": 74.33333333333333
+    },
+    "first_data_to_paint": {
+     "n": 3,
+     "p50": 82,
+     "p95": 90,
+     "min": 57,
+     "max": 90,
+     "mean": 76.33333333333333
+    }
+   },
+   "walk_step": {
+    "total_console": {
+     "n": 33,
+     "p50": 158,
+     "p95": 486,
+     "min": 93,
+     "max": 486,
+     "mean": 249.45454545454547
+    },
+    "select_ready_cold": {
+     "n": 33,
+     "p50": 158,
+     "p95": 486,
+     "min": 93,
+     "max": 486,
+     "mean": 249.45454545454547
+    },
+    "select_to_mount": {
+     "n": 33,
+     "p50": 9,
+     "p95": 21,
+     "min": 7,
+     "max": 29,
+     "mean": 10.212121212121213
+    },
+    "mount_to_connect": {
+     "n": 33,
+     "p50": 101,
+     "p95": 212,
+     "min": 35,
+     "max": 230,
+     "mean": 102.75757575757575
+    },
+    "connect_to_first_data": {
+     "n": 33,
+     "p50": 0,
+     "p95": 207,
+     "min": 0,
+     "max": 208,
+     "mean": 68.6969696969697
+    },
+    "first_data_to_paint": {
+     "n": 33,
+     "p50": 56,
+     "p95": 135,
+     "min": 30,
+     "max": 147,
+     "mean": 67.84848484848484
+    }
+   }
+  }
+ }
+}

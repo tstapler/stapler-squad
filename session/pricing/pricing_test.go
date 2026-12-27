@@ -12,6 +12,8 @@ func TestNormalizeModelFamily(t *testing.T) {
 	cases := map[string]string{
 		"claude-sonnet-4-6-20250514": "claude-sonnet-4",
 		"claude-opus-4-7":            "claude-opus-4",
+		"claude-sonnet-5-6-20261201": "claude-sonnet-5-6",
+		"claude-sonnet-5-7":          "claude-sonnet-5",
 		"claude-3-opus-20240229":     "claude-opus-3",
 		"claude-haiku-5-5":           "claude-haiku-5",
 		"gemini-2.5-flash-002":       "gemini-2.5-flash",

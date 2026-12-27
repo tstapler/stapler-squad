@@ -12,7 +12,7 @@ The secret is the hook-proof secret (`<configDir>/hook-proof-secret`), so a
 hook proof can never be used as an MCP proof, and `HookProofs.Rotate` revokes
 every MCP proof (running sessions then need a relaunch).
 
-The `/mcp` middleware (`server/mcp/identity_context.go`) always records the
+The `/mcp` middleware (`server/mcp/mcpkit/identity_context.go`) always records the
 claimed `X-Stapler-Session-UUID` as the unverified identity that pre-existing
 tools use. It records a verified identity (`verifiedCallerSessionUUID`) only
 when `X-Stapler-Session-Proof` verifies for that UUID and the session still
@@ -86,7 +86,7 @@ unauthenticated.
 
 `schedule_wake`, `list_wakes`, `cancel_wake`, `request_help` and `answer_help`
 are registered through `withCallerIdentityGate`
-(`server/mcp/caller_identity_gate.go`). The caller is always the verified
+(`server/mcp/mcpkit/caller_identity_gate.go`). The caller is always the verified
 session; a `session_id` argument is ignored. A request without a verified
 credential gets `identity_unverified` and nothing is written.
 
@@ -94,6 +94,11 @@ credential gets `identity_unverified` and nothing is written.
 |---|---|
 | `schedule_wake`, `cancel_wake`, `answer_help` | work sessions |
 | `list_wakes`, `request_help` | work, triage, review, diagnose |
+
+`report_pr_created` (a backlog tool) is registered through the same gate with a
+work-only row in `identityGatedTools`, so it too ignores the unverified
+`X-Stapler-Session-UUID` claim: it records a PR on a backlog item, which a
+forged UUID could otherwise do for another session's item.
 
 Typed failures an agent can switch on: `identity_unverified`, `flag_off`
 (`error.reason` is the flag scope), `cap_exceeded` (`error.limit`),
@@ -114,7 +119,7 @@ other PR is `unavailable`. Supported `(type, kind)` pairs are the table in
 ## Operator surface
 
 `WakeTriggerService` (`proto/session/v1/wake_trigger.proto`,
-`server/services/wake_trigger_service.go`) is what the Background tab's
+`server/services/wakerpc/wake_trigger_service.go`) is what the Background tab's
 "Scheduled prompts" section and peer-help rows read and write. Agents never
 call it.
 
@@ -145,6 +150,20 @@ An operator answer to a peer request flips the row's `answerer_kind` to `human`
 (`answerer_session_uuid` keeps naming the peer); the asker's wake then reads
 "answered by the operator on behalf of session X (from=operator on-behalf-of=X)".
 
+### Answer-wake lifetimes (accepted trade-offs)
+
+- **Owner-action wakes (`request_owner_action`) live 7 days**
+  (`wakes.CeilingExpiresHorizon`) and are not cancelled when the backlog item
+  closes. An unanswered request holds one of the asker's pending-wake slots
+  (default 5) for up to 7 days, which limits `schedule_wake` and `request_help`
+  meanwhile; the wake then fires as `skipped(item_terminal)`. Free slots early
+  with `cancel_wake` or the operator wake-cancel RPC.
+- **Human peer-help requests (`request_help peer=human`) use a 24 h wake**
+  (`domain.PeerHelpTTL`, matching the guidance row's `ExpiresAt` in
+  `session/guidancestore/mirror.go`). An operator answer after 24 h does not
+  wake the asker; call `request_help` again to arm a fresh wake. Raising it to
+  7 days would sit at the dispatcher ceiling with no margin and hold slots longer.
+
 ### Prompts
 
 With the `schedule_wake` tool row on (`tool:schedule_wake` and a running
@@ -152,8 +171,8 @@ dispatcher), the task protocol, the default review command and custom pipeline
 mode review and initial prompts add one paragraph pointing at `schedule_wake`.
 The existing ban on the client-side wake tool and `/loop` stays in the text.
 With the row off the prompts are byte-identical to before
-(`session/testdata/wake_prompt/`). `TestPollingToolReferencesInGo_*`
-(`session/wake_polling_guard_test.go`) pins the lines per Go file that mention
+(`session/backlog/testdata/wake_prompt/`). `TestPollingToolReferencesInGo_*`
+(`tools/sourceguards/session/wake_polling_guard_test.go`) pins the lines per Go file that mention
 the banned tool.
 
 ### Flag flips apply at runtime

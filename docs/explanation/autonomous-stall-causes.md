@@ -55,7 +55,7 @@ Verdicts: **real stall** (the session was not finished and something stopped it)
 **mislabelled** (a different cause reported as "max turns reached"), **not a stall** (the stop is
 expected or deliberate).
 
-### Inside the driver (`session/autonomous_driver.go`)
+### Inside the driver (`session/autonomous/autonomous_driver.go`; the permalinks below are pinned to the pre-move path)
 
 | id | where | symbol | what the code does | reported today | verdict |
 |----|-------|--------|--------------------|----------------|---------|
@@ -76,7 +76,7 @@ expected or deliberate).
 [440](https://github.com/tstapler/stapler-squad/blob/a9b19d863a44a42f6966b3e1616693d210ac7ef2/session/autonomous_driver.go#L440), plus the definition at
 [L516](https://github.com/tstapler/stapler-squad/blob/a9b19d863a44a42f6966b3e1616693d210ac7ef2/session/autonomous_driver.go#L516). Every exit except D9 goes through one of the three.
 
-### How the service reacts (`server/services/autonomous_orchestration_service.go`)
+### How the service reacts (`server/services/autonomysvc/autonomous_orchestration_service.go`)
 
 | id | where | symbol | what happens | verdict |
 |----|-------|--------|--------------|---------|

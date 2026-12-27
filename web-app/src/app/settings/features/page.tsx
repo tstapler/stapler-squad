@@ -6,6 +6,7 @@ import { useFeatureFlags, type FeatureFlagMeta } from "@/lib/contexts/FeatureFla
 import { usePageView } from "@/lib/analytics";
 import { StreamHubRolloutPanel } from "@/components/settings/StreamHubRolloutPanel";
 import { TymuxRolloutPanel } from "@/components/settings/TymuxRolloutPanel";
+import { SessionMovePanel } from "@/components/settings/SessionMovePanel";
 import { useEngineModeStatus } from "@/lib/hooks/useEngineModeStatus";
 import {
   FEATURE_META,
@@ -339,6 +340,7 @@ export default function FeaturesPage() {
 
       <StreamHubRolloutPanel />
       <TymuxRolloutPanel />
+      <SessionMovePanel />
 
       {enforcingFlag && enforcingExtra && (
         <EnforceDialog

@@ -9,13 +9,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
+
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
+	"github.com/tstapler/stapler-squad/session/importer"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -43,16 +49,16 @@ func TestBackgroundResolutionPipeline_should_ContinueRunning_When_RPCContextIsCa
 	t.Cleanup(fix.cleanup)
 
 	resolvedPath := t.TempDir()
-	initGitRepoWithCommit(t, resolvedPath)
+	svctest.InitGitRepoWithCommit(t, resolvedPath)
 	resolved := make(chan struct{})
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *session.GitHubRef, error) {
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		select {
 		case <-time.After(300 * time.Millisecond):
 		case <-ctx.Done():
 			return "", nil, ctx.Err()
 		}
 		defer close(resolved)
-		return resolvedPath, &session.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "main"}, nil
+		return resolvedPath, &repopath.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "main"}, nil
 	}
 
 	rpcCtx, rpcCancel := context.WithCancel(context.Background())
@@ -77,7 +83,7 @@ func TestBackgroundResolutionPipeline_should_ContinueRunning_When_RPCContextIsCa
 
 	wait.RequireEventually(t, func() bool {
 		inst := fix.svc.FindLiveInstance(resp.Msg.Session.Id)
-		return inst != nil && session.Status(inst.GetStatus()) == session.Active
+		return inst != nil && domain.Status(inst.GetStatus()) == domain.Active
 	}, pipelineEventuallyTimeout, 20*time.Millisecond, "pipeline must still reach Active after the RPC context cancellation")
 }
 
@@ -92,7 +98,7 @@ func TestBackgroundResolutionPipeline_should_WriteFailed_When_ResolutionExceedsT
 	fix.svc.creationResolutionTimeout = 50 * time.Millisecond
 
 	sawTimeout := make(chan struct{})
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *session.GitHubRef, error) {
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		<-ctx.Done()
 		close(sawTimeout)
 		return "", nil, ctx.Err()
@@ -113,7 +119,7 @@ func TestBackgroundResolutionPipeline_should_WriteFailed_When_ResolutionExceedsT
 
 	wait.RequireEventually(t, func() bool {
 		inst := fix.svc.FindLiveInstance(resp.Msg.Session.Id)
-		return inst != nil && session.Status(inst.GetStatus()) == session.Failed
+		return inst != nil && domain.Status(inst.GetStatus()) == domain.Failed
 	}, pipelineEventuallyTimeout, 20*time.Millisecond, "a resolution that exceeds the Background Resolution Context's timeout must produce a terminal Failed write")
 
 	inst := fix.svc.FindLiveInstance(resp.Msg.Session.Id)
@@ -138,9 +144,9 @@ func TestBackgroundResolutionPipeline_should_PublishProgressPerPhase_When_Github
 	t.Cleanup(fix.cleanup)
 
 	resolvedPath := t.TempDir()
-	initGitRepoWithCommit(t, resolvedPath)
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *session.GitHubRef, error) {
-		return resolvedPath, &session.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "main"}, nil
+	svctest.InitGitRepoWithCommit(t, resolvedPath)
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
+		return resolvedPath, &repopath.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "main"}, nil
 	}
 
 	var mu sync.Mutex
@@ -160,7 +166,7 @@ func TestBackgroundResolutionPipeline_should_PublishProgressPerPhase_When_Github
 
 	wait.RequireEventually(t, func() bool {
 		inst := fix.svc.FindLiveInstance(resp.Msg.Session.Id)
-		return inst != nil && session.Status(inst.GetStatus()) == session.Active
+		return inst != nil && domain.Status(inst.GetStatus()) == domain.Active
 	}, pipelineEventuallyTimeout, 20*time.Millisecond)
 
 	mu.Lock()
@@ -183,7 +189,7 @@ func TestBackgroundResolutionPipeline_should_CompleteWithoutNetworkIO_When_Plain
 	t.Cleanup(fix.cleanup)
 
 	var resolverCalled atomic.Bool
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *session.GitHubRef, error) {
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		resolverCalled.Store(true)
 		return "", nil, fmt.Errorf("githubResolver must not be called for a plain directory session")
 	}
@@ -197,7 +203,7 @@ func TestBackgroundResolutionPipeline_should_CompleteWithoutNetworkIO_When_Plain
 
 	wait.RequireEventually(t, func() bool {
 		inst := fix.svc.FindLiveInstance(resp.Msg.Session.Id)
-		return inst != nil && session.Status(inst.GetStatus()) == session.Active
+		return inst != nil && domain.Status(inst.GetStatus()) == domain.Active
 	}, pipelineEventuallyTimeout, 5*time.Millisecond)
 
 	assert.False(t, resolverCalled.Load(), "githubResolver must never be invoked for a plain directory session")
@@ -226,7 +232,7 @@ func BenchmarkBackgroundResolutionPipeline_PlainDirectorySession(b *testing.B) {
 
 		if err := wait.WaitForCondition(func() bool {
 			inst := fix.svc.FindLiveInstance(resp.Msg.Session.Id)
-			return inst != nil && session.Status(inst.GetStatus()) == session.Active
+			return inst != nil && domain.Status(inst.GetStatus()) == domain.Active
 		}, wait.WaitConfig{Timeout: wait.SlowTimeout, PollInterval: time.Millisecond, Description: "session Active"}); err != nil {
 			b.Fatalf("session never became Active: %v", err)
 		}
@@ -245,7 +251,7 @@ func TestBackgroundResolutionPipeline_should_WriteFailedAndNotCrashProcess_When_
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *session.GitHubRef, error) {
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		panic("simulated phase panic")
 	}
 
@@ -258,7 +264,7 @@ func TestBackgroundResolutionPipeline_should_WriteFailedAndNotCrashProcess_When_
 
 	wait.RequireEventually(t, func() bool {
 		inst := fix.svc.FindLiveInstance(resp.Msg.Session.Id)
-		return inst != nil && session.Status(inst.GetStatus()) == session.Failed
+		return inst != nil && domain.Status(inst.GetStatus()) == domain.Failed
 	}, pipelineEventuallyTimeout, 20*time.Millisecond, "a panic inside the pipeline must be recovered into a terminal Failed write")
 
 	// The process (and this test) is still running to check this at all --
@@ -277,9 +283,9 @@ func TestBackgroundResolutionPipeline_should_TransitionToActive_When_ResolutionS
 	t.Cleanup(fix.cleanup)
 
 	resolvedPath := t.TempDir()
-	initGitRepoWithCommit(t, resolvedPath)
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *session.GitHubRef, error) {
-		return resolvedPath, &session.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "feature-x"}, nil
+	svctest.InitGitRepoWithCommit(t, resolvedPath)
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
+		return resolvedPath, &repopath.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "feature-x"}, nil
 	}
 
 	resp, err := fix.svc.CreateSession(context.Background(), connect.NewRequest(&sessionv1.CreateSessionRequest{
@@ -291,7 +297,7 @@ func TestBackgroundResolutionPipeline_should_TransitionToActive_When_ResolutionS
 
 	wait.RequireEventually(t, func() bool {
 		inst := fix.svc.FindLiveInstance(resp.Msg.Session.Id)
-		return inst != nil && session.Status(inst.GetStatus()) == session.Active
+		return inst != nil && domain.Status(inst.GetStatus()) == domain.Active
 	}, pipelineEventuallyTimeout, 20*time.Millisecond)
 
 	inst := fix.svc.FindLiveInstance(resp.Msg.Session.Id)
@@ -305,16 +311,21 @@ func TestBackgroundResolutionPipeline_should_TransitionToActive_When_ResolutionS
 	assert.Equal(t, resolvedPath, snap.Path)
 	assert.Equal(t, "feature-x", snap.Branch)
 
-	loaded, err := fix.storage.LoadInstances()
-	require.NoError(t, err)
-	found := false
-	for _, l := range loaded {
-		if l.GetStableID() == inst.GetStableID() {
-			found = true
-			assert.Equal(t, session.Active, l.Status, "persisted row must reflect the terminal Active write")
+	// In-memory Active can precede the pipeline's durable terminal write (Start() flips it
+	// first), so wait on the persisted row itself.
+	stableID := inst.GetStableID()
+	wait.RequireEventually(t, func() bool {
+		loaded, err := fix.storage.LoadInstances()
+		if err != nil {
+			return false
 		}
-	}
-	assert.True(t, found)
+		for _, l := range loaded {
+			if l.GetStableID() == stableID {
+				return l.Status == domain.Active
+			}
+		}
+		return false
+	}, pipelineEventuallyTimeout, 20*time.Millisecond, "persisted row must reflect the terminal Active write")
 }
 
 // TestBackgroundResolutionPipeline_should_SkipTerminalWrite_When_EpochAlreadyBumped
@@ -334,28 +345,28 @@ func TestBackgroundResolutionPipeline_should_SkipTerminalWrite_When_EpochAlready
 	t.Cleanup(fix.cleanup)
 
 	dir := t.TempDir()
-	instance, err := session.CreateManagedInstance(context.Background(), session.CreateManagedInstanceParams{
-		Options: session.InstanceOptions{
+	instance, err := importer.CreateManagedInstance(context.Background(), importer.CreateManagedInstanceParams{
+		Options: instance.InstanceOptions{
 			Title:            "epic22-stale-epoch",
 			Path:             dir,
 			Program:          "claude",
-			SessionType:      session.SessionTypeDirectory,
+			SessionType:      domain.SessionTypeDirectory,
 			TmuxServerSocket: fix.svc.testTmuxServerSocket,
 		},
 		Storage: fix.storage,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { destroyCreatedSession(t, fix.svc, instance.GetStableID()) })
-	stopSessionDriverOnCleanup(t, instance)
+	svctest.StopSessionDriverOnCleanup(t, instance)
 
-	fix.svc.runBackgroundResolutionPipeline(context.Background(), creationPipelineParams{
-		instance:        instance,
-		epoch:           1, // stale: the persisted row's creation_epoch defaults to 0
-		instanceTitle:   instance.Title,
-		instanceRootDir: instance.GetEffectiveRootDir(),
+	fix.svc.creator().RunResolutionPipeline(context.Background(), sessioncreate.PipelineParams{
+		Instance: instance,
+		Epoch:    1, // stale: the persisted row's creation_epoch defaults to 0
+		Title:    instance.Title,
+		RootDir:  instance.GetEffectiveRootDir(),
 	})
 
-	assert.Equal(t, session.Creating, session.Status(instance.GetStatus()),
+	assert.Equal(t, domain.Creating, domain.Status(instance.GetStatus()),
 		"in-memory status must be untouched when the pipeline's captured epoch is already stale")
 
 	loaded, err := fix.storage.LoadInstances()
@@ -364,7 +375,7 @@ func TestBackgroundResolutionPipeline_should_SkipTerminalWrite_When_EpochAlready
 	for _, l := range loaded {
 		if l.GetStableID() == instance.GetStableID() {
 			found = true
-			assert.Equal(t, session.Creating, l.Status,
+			assert.Equal(t, domain.Creating, l.Status,
 				"persisted row must be unchanged when the pipeline's captured epoch is already stale")
 		}
 	}
@@ -398,7 +409,7 @@ func TestBackgroundResolutionPipeline_should_SkipTerminalWrite_When_EpochAlready
 // TestCreateSession_should_PublishExactlyOneTerminalEvent_When_CancelRacesSuccess`
 // per validation.md.
 func TestCreateSession_should_PublishExactlyOneTerminalEvent_When_CancelRacesSuccess(t *testing.T) {
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	bus := events.NewEventBus(16)
 	t.Cleanup(bus.Close)
 	svc := NewSessionService(storage, bus)
@@ -415,7 +426,7 @@ func TestCreateSession_should_PublishExactlyOneTerminalEvent_When_CancelRacesSuc
 	// TestTryForceStatusIfEpoch_should_ProduceExactlyOneWinner_When_CalledConcurrently
 	// (session/instance_epoch_test.go) for the same requirement on the
 	// lower-level primitive this test races at the commitTerminalStatus layer.
-	li := session.NewLiveInstance(inst)
+	li := instance.NewLiveInstance(inst)
 	defer li.Stop()
 
 	ch, _ := bus.Subscribe(context.Background())
@@ -425,14 +436,14 @@ func TestCreateSession_should_PublishExactlyOneTerminalEvent_When_CancelRacesSuc
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		results[0] = commitTerminalStatus(context.Background(), storage, inst, 0, session.Active, "")
+		results[0] = sessioncreate.CommitTerminalStatus(context.Background(), storage, inst, 0, domain.Active, "")
 		if results[0] {
 			bus.Publish(events.NewSessionUpdatedEvent(inst, []string{"status", "creation_progress"}))
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		results[1] = commitTerminalStatus(context.Background(), storage, inst, 0, session.Failed, "Cancelled")
+		results[1] = sessioncreate.CommitTerminalStatus(context.Background(), storage, inst, 0, domain.Failed, "Cancelled")
 		if results[1] {
 			bus.Publish(events.NewSessionUpdatedEvent(inst, []string{"status", "creation_progress"}))
 		}
@@ -463,7 +474,7 @@ drain:
 
 // TestBackgroundResolutionPipeline_should_TargetWorktreeDir_When_InjectingHookConfig
 // is worktree-envvars-hijack Epic 4.2's regression test for Epic 2's
-// stale-instanceRootDir fix (session_creation_pipeline.go:284): a plain
+// stale-instanceRootDir fix (sessioncreate/pipeline.go:284): a plain
 // SessionTypeNewWorktree session's instanceRootDir must be re-derived AFTER
 // Start() completes worktree creation, or InjectHookConfig below writes
 // .claude/settings.local.json into the stale, pre-Start() root (the bare
@@ -474,14 +485,14 @@ func TestBackgroundResolutionPipeline_should_TargetWorktreeDir_When_InjectingHoo
 	t.Cleanup(fix.cleanup)
 
 	repoDir := t.TempDir()
-	initGitRepoWithCommit(t, repoDir)
+	svctest.InitGitRepoWithCommit(t, repoDir)
 
-	instance, err := session.CreateManagedInstance(context.Background(), session.CreateManagedInstanceParams{
-		Options: session.InstanceOptions{
+	instance, err := importer.CreateManagedInstance(context.Background(), importer.CreateManagedInstanceParams{
+		Options: instance.InstanceOptions{
 			Title:            "epic42-hook-config-worktree",
 			Path:             repoDir,
 			Program:          "sh",
-			SessionType:      session.SessionTypeNewWorktree,
+			SessionType:      domain.SessionTypeNewWorktree,
 			Branch:           "feature-hook-test",
 			TmuxServerSocket: fix.svc.testTmuxServerSocket,
 		},
@@ -489,17 +500,17 @@ func TestBackgroundResolutionPipeline_should_TargetWorktreeDir_When_InjectingHoo
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { destroyCreatedSession(t, fix.svc, instance.GetStableID()) })
-	stopSessionDriverOnCleanup(t, instance)
+	svctest.StopSessionDriverOnCleanup(t, instance)
 
-	fix.svc.runBackgroundResolutionPipeline(context.Background(), creationPipelineParams{
-		instance:        instance,
-		epoch:           instance.CreationEpoch(),
-		instanceTitle:   instance.Title,
-		instanceRootDir: instance.GetEffectiveRootDir(),
+	fix.svc.creator().RunResolutionPipeline(context.Background(), sessioncreate.PipelineParams{
+		Instance: instance,
+		Epoch:    instance.CreationEpoch(),
+		Title:    instance.Title,
+		RootDir:  instance.GetEffectiveRootDir(),
 	})
 
 	wait.RequireEventually(t, func() bool {
-		return session.Status(instance.GetStatus()) == session.Active
+		return domain.Status(instance.GetStatus()) == domain.Active
 	}, pipelineEventuallyTimeout, 20*time.Millisecond, "pipeline must reach Active for a plain SessionTypeNewWorktree session")
 
 	worktreeDir := instance.Workspace().WorktreeDir
@@ -537,7 +548,7 @@ func TestSessionCreationPipeline_should_FailWithDirectoryCollision_When_Worktree
 	t.Cleanup(fix.cleanup)
 
 	repoDir := t.TempDir()
-	initGitRepoWithCommit(t, repoDir)
+	svctest.InitGitRepoWithCommit(t, repoDir)
 
 	// Session A: a real, live Directory-mode session at repoDir, created via
 	// the full CreateSession RPC (mirroring ModeIsRestart/Story 4.1.1's
@@ -556,22 +567,22 @@ func TestSessionCreationPipeline_should_FailWithDirectoryCollision_When_Worktree
 
 	wait.RequireEventually(t, func() bool {
 		inst := fix.svc.FindLiveInstance(respA.Msg.Session.Id)
-		return inst != nil && session.Status(inst.GetStatus()) == session.Active
+		return inst != nil && domain.Status(inst.GetStatus()) == domain.Active
 	}, pipelineEventuallyTimeout, 20*time.Millisecond, "session A must reach Active before the collision attempt")
 
 	sessionA := fix.svc.FindLiveInstance(respA.Msg.Session.Id)
 	require.NotNil(t, sessionA)
 	collisionPath := sessionA.Workspace().ActiveDir
 	require.Equal(t, repoDir, collisionPath)
-	require.True(t, sessionA.IsBackendProcessAlive(), "session A must have a genuinely live backend process for the guard to detect")
+	require.True(t, sessionA.Terminal().IsBackendProcessAlive(), "session A must have a genuinely live backend process for the guard to detect")
 
 	// Session B: forced to resolve to the identical, already-live directory.
-	instanceB, err := session.CreateManagedInstance(context.Background(), session.CreateManagedInstanceParams{
-		Options: session.InstanceOptions{
+	instanceB, err := importer.CreateManagedInstance(context.Background(), importer.CreateManagedInstanceParams{
+		Options: instance.InstanceOptions{
 			Title:            "epic45-collision-target",
 			Path:             repoDir,
 			Program:          "sh",
-			SessionType:      session.SessionTypeExistingWorktree,
+			SessionType:      domain.SessionTypeExistingWorktree,
 			ExistingWorktree: collisionPath,
 			TmuxServerSocket: fix.svc.testTmuxServerSocket,
 		},
@@ -580,22 +591,22 @@ func TestSessionCreationPipeline_should_FailWithDirectoryCollision_When_Worktree
 	require.NoError(t, err)
 	t.Cleanup(func() { destroyCreatedSession(t, fix.svc, instanceB.GetStableID()) })
 
-	fix.svc.runBackgroundResolutionPipeline(context.Background(), creationPipelineParams{
-		instance:        instanceB,
-		epoch:           instanceB.CreationEpoch(),
-		instanceTitle:   instanceB.Title,
-		instanceRootDir: instanceB.GetEffectiveRootDir(),
+	fix.svc.creator().RunResolutionPipeline(context.Background(), sessioncreate.PipelineParams{
+		Instance: instanceB,
+		Epoch:    instanceB.CreationEpoch(),
+		Title:    instanceB.Title,
+		RootDir:  instanceB.GetEffectiveRootDir(),
 	})
 
-	require.Equal(t, session.Failed, session.Status(instanceB.GetStatus()),
+	require.Equal(t, domain.Failed, domain.Status(instanceB.GetStatus()),
 		"session B must fail, not silently spawn into session A's already-occupied directory")
-	// "DirectoryCollision" is session_creation_pipeline.go's classification for
+	// "DirectoryCollision" is sessioncreate/pipeline.go's classification for
 	// errors.Is(startErr, session.ErrDirectoryCollision) (its only source) --
 	// asserting on it here is the integration-level proof that Start()'s
 	// error actually wrapped that sentinel and was correctly classified by
 	// the pipeline's failure branch.
 	assert.Equal(t, "DirectoryCollision", instanceB.FailureReason())
-	assert.False(t, instanceB.IsBackendProcessAlive(),
+	assert.False(t, instanceB.Terminal().IsBackendProcessAlive(),
 		"no tmux/process may ever be spawned for the instance the collision guard refused")
 
 	loaded, err := fix.storage.LoadInstances()
@@ -604,15 +615,15 @@ func TestSessionCreationPipeline_should_FailWithDirectoryCollision_When_Worktree
 	for _, l := range loaded {
 		if l.GetStableID() == instanceB.GetStableID() {
 			found = true
-			assert.Equal(t, session.Failed, l.Status, "persisted row must reflect the classified Failed/DirectoryCollision outcome")
+			assert.Equal(t, domain.Failed, l.Status, "persisted row must reflect the classified Failed/DirectoryCollision outcome")
 		}
 	}
 	assert.True(t, found)
 
 	// Session A's own state must be completely unaffected by B's refused spawn.
-	assert.Equal(t, session.Active, session.Status(sessionA.GetStatus()))
+	assert.Equal(t, domain.Active, domain.Status(sessionA.GetStatus()))
 	assert.Equal(t, collisionPath, sessionA.Workspace().ActiveDir)
-	assert.True(t, sessionA.IsBackendProcessAlive(), "session A's real tmux pane must still be alive after B's refused spawn")
+	assert.True(t, sessionA.Terminal().IsBackendProcessAlive(), "session A's real tmux pane must still be alive after B's refused spawn")
 }
 
 // TestCreateSession_should_AllowOnlyOneWinner_When_ConcurrentRequestsTargetSameWorktreePath
@@ -636,16 +647,16 @@ func TestCreateSession_should_AllowOnlyOneWinner_When_ConcurrentRequestsTargetSa
 	t.Cleanup(fix.cleanup)
 
 	repoDir := t.TempDir()
-	initGitRepoWithCommit(t, repoDir)
+	svctest.InitGitRepoWithCommit(t, repoDir)
 
-	newContender := func(title string) *session.Instance {
+	newContender := func(title string) *instance.Instance {
 		t.Helper()
-		inst, err := session.CreateManagedInstance(context.Background(), session.CreateManagedInstanceParams{
-			Options: session.InstanceOptions{
+		inst, err := importer.CreateManagedInstance(context.Background(), importer.CreateManagedInstanceParams{
+			Options: instance.InstanceOptions{
 				Title:            title,
 				Path:             repoDir,
 				Program:          "sh",
-				SessionType:      session.SessionTypeExistingWorktree,
+				SessionType:      domain.SessionTypeExistingWorktree,
 				ExistingWorktree: repoDir,
 				TmuxServerSocket: fix.svc.testTmuxServerSocket,
 			},
@@ -653,7 +664,7 @@ func TestCreateSession_should_AllowOnlyOneWinner_When_ConcurrentRequestsTargetSa
 		})
 		require.NoError(t, err)
 		t.Cleanup(func() { destroyCreatedSession(t, fix.svc, inst.GetStableID()) })
-		stopSessionDriverOnCleanup(t, inst)
+		svctest.StopSessionDriverOnCleanup(t, inst)
 		return inst
 	}
 
@@ -663,34 +674,34 @@ func TestCreateSession_should_AllowOnlyOneWinner_When_ConcurrentRequestsTargetSa
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(2)
-	for _, inst := range []*session.Instance{instA, instB} {
+	for _, inst := range []*instance.Instance{instA, instB} {
 		inst := inst
 		go func() {
 			defer wg.Done()
 			<-start
-			fix.svc.runBackgroundResolutionPipeline(context.Background(), creationPipelineParams{
-				instance:        inst,
-				epoch:           inst.CreationEpoch(),
-				instanceTitle:   inst.Title,
-				instanceRootDir: inst.GetEffectiveRootDir(),
+			fix.svc.creator().RunResolutionPipeline(context.Background(), sessioncreate.PipelineParams{
+				Instance: inst,
+				Epoch:    inst.CreationEpoch(),
+				Title:    inst.Title,
+				RootDir:  inst.GetEffectiveRootDir(),
 			})
 		}()
 	}
 	close(start)
 	wg.Wait()
 
-	results := map[session.Status]int{}
+	results := map[domain.Status]int{}
 	var failureReasons []string
-	for _, inst := range []*session.Instance{instA, instB} {
-		status := session.Status(inst.GetStatus())
+	for _, inst := range []*instance.Instance{instA, instB} {
+		status := domain.Status(inst.GetStatus())
 		results[status]++
-		if status == session.Failed {
+		if status == domain.Failed {
 			failureReasons = append(failureReasons, inst.FailureReason())
 		}
 	}
 
-	require.Equal(t, 1, results[session.Active], "exactly one contender must reach Active; observed=%v", results)
-	require.Equal(t, 1, results[session.Failed], "exactly one contender must reach Failed; observed=%v", results)
+	require.Equal(t, 1, results[domain.Active], "exactly one contender must reach Active; observed=%v", results)
+	require.Equal(t, 1, results[domain.Failed], "exactly one contender must reach Failed; observed=%v", results)
 	assert.Equal(t, []string{"DirectoryCollision"}, failureReasons,
 		"the loser must be classified as DirectoryCollision, not a generic StartupError")
 }

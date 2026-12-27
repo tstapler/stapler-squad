@@ -3,15 +3,8 @@ package services
 import (
 	"context"
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,78 +19,14 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/server/interceptors"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/quota"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/paneactivity"
+	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
-
-// TestFeatureFlagService_should_ToggleForwardingBehaviorForNextRequestOnly_When_UpdateFeatureFlagCalledMidSession
-// is REQ-13's integration test (validation.md): terminalAppScrollForwardingClaudeFlagName
-// is re-read fresh from config on every scrollbackResultForRequest call, not
-// cached from an earlier request in the same session -- flipping it mid-session
-// (the same live-settable path UpdateFeatureFlag drives) changes only the next
-// request's behavior. Reuses the nil-*session.Instance-panic proof
-// TestScrollbackResultForRequest_should_SkipAppScrollGate_When_FlagIsOff and
-// TestScrollbackResultForRequest_should_AttemptAppScrollGate_When_FlagIsOn
-// (connectrpc_websocket_test.go) already established for "was AppScrollGate
-// reached" -- decisive because AppScrollGate(nil, ...) panics immediately.
-func TestFeatureFlagService_should_ToggleForwardingBehaviorForNextRequestOnly_When_UpdateFeatureFlagCalledMidSession(t *testing.T) {
-	withIsolatedStateDir(t)
-	require.NoError(t, config.LoadConfig().SetFeatureFlag(terminalAppScrollForwardingClaudeFlagName, true))
-	assertScrollbackRequestReachesAppScrollGate(t, "native")
-
-	// Flip the flag mid-session, the same live-settable path UpdateFeatureFlag
-	// drives (never an env var/restart gate, per this repo's rollout-flag
-	// convention).
-	require.NoError(t, config.LoadConfig().SetFeatureFlag(terminalAppScrollForwardingClaudeFlagName, false))
-	assertScrollbackRequestSkipsAppScrollGate(t)
-}
-
-// assertScrollbackRequestReachesAppScrollGate asserts a nil-*session.Instance
-// request reaches AppScrollGate -- decisive because AppScrollGate(nil, ...)
-// panics immediately (inst.GetProgram() dereferences a nil receiver's
-// field), mirroring TestScrollbackResultForRequest_should_AttemptAppScrollGate_When_FlagIsOn's
-// (connectrpc_websocket_test.go) proof technique.
-func assertScrollbackRequestReachesAppScrollGate(t *testing.T, fallbackContent string) {
-	t.Helper()
-	reachedGate := false
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				reachedGate = true
-			}
-		}()
-		_, _ = scrollbackResultForRequest(scrollbackRequestParams{
-			writer:    testWriter(),
-			startLine: "-100",
-			endLine:   "-1",
-			logPrefix: "[test]",
-			fallback:  func(string, string) (string, error) { return fallbackContent, nil },
-		})
-	}()
-	require.True(t, reachedGate, "expected AppScrollGate to be reached")
-}
-
-// assertScrollbackRequestSkipsAppScrollGate asserts the fallback runs and
-// AppScrollGate is never reached, mirroring
-// TestScrollbackResultForRequest_should_SkipAppScrollGate_When_FlagIsOff's
-// (connectrpc_websocket_test.go) proof technique.
-func assertScrollbackRequestSkipsAppScrollGate(t *testing.T) {
-	t.Helper()
-	fallbackCalled := false
-	result, err := scrollbackResultForRequest(scrollbackRequestParams{
-		writer:    testWriter(),
-		startLine: "-100",
-		endLine:   "-1",
-		logPrefix: "[test]",
-		fallback: func(string, string) (string, error) {
-			fallbackCalled = true
-			return "tmux-native content", nil
-		},
-	})
-
-	require.NoError(t, err)
-	require.True(t, fallbackCalled, "expected the fallback to be used instead of AppScrollGate")
-	require.Nil(t, result.AppScroll)
-}
 
 type probeStubHandler struct {
 	sessionv1connect.UnimplementedSessionServiceHandler
@@ -110,9 +39,9 @@ func (probeStubHandler) ProbeProgram(context.Context, *connect.Request[sessionv1
 // TestProgramCLIFlagProbe_should_GateProbeProgramPerRequest_When_FlagToggled drives a real
 // Connect handler wrapped with the same scoped interceptor server.go registers.
 func TestProgramCLIFlagProbe_should_GateProbeProgramPerRequest_When_FlagToggled(t *testing.T) {
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 	path, handler := sessionv1connect.NewSessionServiceHandler(probeStubHandler{}, connect.WithInterceptors(
-		interceptors.NewScopedFeatureFlagInterceptor(programCLIFlagProbeFlagName, ProgramCLIFlagProbeEnabled, ProgramCLIFlagProbeGatedMethod)))
+		interceptors.NewScopedFeatureFlagInterceptor(flagsvc.ProgramCLIFlagProbeFlagName, func() bool { return flagsvc.ProgramCLIFlagProbeEnabled(testFlagRegistry()) }, flagsvc.ProgramCLIFlagProbeGatedMethod)))
 	mux := http.NewServeMux()
 	mux.Handle(path, handler)
 	ts := httptest.NewServer(mux)
@@ -124,14 +53,14 @@ func TestProgramCLIFlagProbe_should_GateProbeProgramPerRequest_When_FlagToggled(
 	}
 
 	require.NoError(t, call(), "default is on when never persisted")
-	require.NoError(t, config.LoadConfig().SetFeatureFlag(programCLIFlagProbeFlagName, false))
+	require.NoError(t, config.LoadConfig().SetFeatureFlag(flagsvc.ProgramCLIFlagProbeFlagName, false))
 	require.Equal(t, connect.CodeUnimplemented, connect.CodeOf(call()))
-	require.NoError(t, config.LoadConfig().SetFeatureFlag(programCLIFlagProbeFlagName, true))
+	require.NoError(t, config.LoadConfig().SetFeatureFlag(flagsvc.ProgramCLIFlagProbeFlagName, true))
 	require.NoError(t, call())
 }
 
 func TestFeatureFlagService_should_ListProbeFlagDefaultOn_When_NeverPersisted(t *testing.T) {
-	require.True(t, featureFlagDefault(programCLIFlagProbeFlagName))
+	require.True(t, testFlagRegistry().Default(flagsvc.ProgramCLIFlagProbeFlagName))
 }
 
 // recordingObserver is a deliverygate.FlagObserver that records the names it is told about.
@@ -152,7 +81,7 @@ func (r *recordingObserver) seen() []string {
 	return append([]string(nil), r.names...)
 }
 
-func flagUpdate(svc *FeatureFlagService, name string, enabled bool) error {
+func flagUpdate(svc *flagsvc.FeatureFlagService, name string, enabled bool) error {
 	_, err := svc.UpdateFeatureFlag(context.Background(),
 		connect.NewRequest(&sessionv1.UpdateFeatureFlagRequest{Name: name, Enabled: enabled}))
 	return err
@@ -161,11 +90,11 @@ func flagUpdate(svc *FeatureFlagService, name string, enabled bool) error {
 // Pre-mortem #3: the flag service and the quota RPC both read-modify-write
 // config.json; both must go through config.UpdateConfig so neither loses a write.
 func TestFeatureFlagWrites_AndUpdateQuotaConfig_NoLostUpdate_UnderRace(t *testing.T) {
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 	const flag = "browser-passthrough"
 	const iterations = 50
-	flags := NewFeatureFlagService()
-	quota := NewQuotaSettingsService()
+	flags := flagsvc.NewFeatureFlagService()
+	quotaSvc := quota.NewQuotaSettingsService()
 
 	errCh := make(chan error, 2*iterations)
 	var wg sync.WaitGroup
@@ -179,7 +108,7 @@ func TestFeatureFlagWrites_AndUpdateQuotaConfig_NoLostUpdate_UnderRace(t *testin
 	go func() {
 		defer wg.Done()
 		for i := 1; i <= iterations; i++ {
-			_, err := quota.UpdateQuotaConfig(context.Background(), connect.NewRequest(&sessionv1.UpdateQuotaConfigRequest{
+			_, err := quotaSvc.UpdateQuotaConfig(context.Background(), connect.NewRequest(&sessionv1.UpdateQuotaConfigRequest{
 				Settings: &sessionv1.QuotaSettings{Enabled: proto.Bool(i%2 == 0)},
 			}))
 			errCh <- err
@@ -206,7 +135,7 @@ func TestFeatureFlagWrites_AndUpdateQuotaConfig_NoLostUpdate_UnderRace(t *testin
 	}
 }
 
-func statusDetailOf(t *testing.T, svc *FeatureFlagService, name string) string {
+func statusDetailOf(t *testing.T, svc *flagsvc.FeatureFlagService, name string) string {
 	t.Helper()
 	resp, err := svc.GetFeatureFlags(context.Background(), connect.NewRequest(&sessionv1.GetFeatureFlagsRequest{}))
 	require.NoError(t, err)
@@ -220,8 +149,8 @@ func statusDetailOf(t *testing.T, svc *FeatureFlagService, name string) string {
 }
 
 func TestUpdateFeatureFlag_ShouldNotifyTheFlagObserverAfterEveryPersistedChange_WhenFlagIsFlippedOrRolledBack(t *testing.T) {
-	withIsolatedStateDir(t)
-	svc := NewFeatureFlagService()
+	svctest.WithIsolatedStateDir(t)
+	svc := flagsvc.NewFeatureFlagService()
 	obs := &recordingObserver{}
 	svc.SetFlagObserver(obs)
 
@@ -234,8 +163,8 @@ func TestUpdateFeatureFlag_ShouldNotifyTheFlagObserverAfterEveryPersistedChange_
 }
 
 func TestUpdateFeatureFlag_ShouldRefuseOnlyEnablingWithFailedPrecondition_WhenEnableGuardReportsAReason(t *testing.T) {
-	withIsolatedStateDir(t)
-	svc := NewFeatureFlagService()
+	svctest.WithIsolatedStateDir(t)
+	svc := flagsvc.NewFeatureFlagService()
 	reason := "stats writer not running"
 	svc.SetEnableGuard("backlog", func() string { return reason })
 
@@ -253,7 +182,7 @@ func TestUpdateFeatureFlag_ShouldRefuseOnlyEnablingWithFailedPrecondition_WhenEn
 }
 
 func TestStatusDetail_ShouldJoinEverySourceInRegistrationOrderAndKeepTheSetterSlot_WhenCompositeProviderUsed(t *testing.T) {
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 	sources := map[string]func() string{
 		"stats writer not running":    func() string { return "stats writer not running" },
 		"Gate is OFF":                 func() string { return "Gate is OFF" },
@@ -262,7 +191,7 @@ func TestStatusDetail_ShouldJoinEverySourceInRegistrationOrderAndKeepTheSetterSl
 	names := []string{"stats writer not running", "Gate is OFF", "Gate is OFF for kind review"}
 	perms := [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}
 	for _, p := range perms {
-		svc := NewFeatureFlagService()
+		svc := flagsvc.NewFeatureFlagService()
 		want := make([]string, 0, 3)
 		for _, i := range p {
 			svc.AddStatusDetailSource("backlog", sources[names[i]])
@@ -271,7 +200,7 @@ func TestStatusDetail_ShouldJoinEverySourceInRegistrationOrderAndKeepTheSetterSl
 		require.Equal(t, strings.Join(want, "; "), statusDetailOf(t, svc, "backlog"), "order %v", p)
 	}
 
-	svc := NewFeatureFlagService()
+	svc := flagsvc.NewFeatureFlagService()
 	require.Equal(t, "", statusDetailOf(t, svc, "backlog"), "an empty detail means no source contributed")
 	svc.AddStatusDetailSource("backlog", func() string { return "" })
 	require.Equal(t, "", statusDetailOf(t, svc, "backlog"))
@@ -283,8 +212,8 @@ func TestStatusDetail_ShouldJoinEverySourceInRegistrationOrderAndKeepTheSetterSl
 }
 
 func TestFeatureFlagStatusDetail_ReportsInertAndSource_WhenStallNudgeOnDiagnoseOff(t *testing.T) {
-	withIsolatedStateDir(t)
-	svc := NewFeatureFlagService()
+	svctest.WithIsolatedStateDir(t)
+	svc := flagsvc.NewFeatureFlagService()
 
 	require.Equal(t, "Default: Off (not set explicitly)", statusDetailOf(t, svc, config.AutonomousStallNudgeFeatureFlag))
 	require.Equal(t, "Default: Off (not set explicitly)", statusDetailOf(t, svc, config.DiagnoseNudgeFeatureFlag))
@@ -308,71 +237,71 @@ func (c *modeTestClock) Now() time.Time          { return c.now }
 func (c *modeTestClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
 
 func TestModeResolver_ReturnsShadow_WhenNoFlagSetAndReaderIsProductionReader(t *testing.T) {
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 	cfg := config.LoadConfig()
 	require.NotContains(t, cfg.FeatureFlags, config.WorkflowEngineShadowFeatureFlag, "fixture: nothing is set")
 	require.NotContains(t, cfg.FeatureFlags, config.WorkflowEngineEnforceFeatureFlag, "fixture: nothing is set")
 
-	src := NewWorkflowEngineModeSource(config.LoadConfig, nil)
+	src := flagsvc.NewWorkflowEngineModeSource(config.LoadConfig, nil, testFlagRegistry())
 
-	require.Equal(t, session.ModeShadow, src.Mode(), "an unset shadow flag resolves to its registered default (on), not Off")
+	require.Equal(t, workflowengine.ModeShadow, src.Mode(), "an unset shadow flag resolves to its registered default (on), not Off")
 }
 
 func TestModeFlags_DefaultShadowOnEnforceOff_AndComposeToThreeLegalModes(t *testing.T) {
 	t.Parallel()
-	require.True(t, featureFlagDefault(config.WorkflowEngineShadowFeatureFlag))
-	require.False(t, featureFlagDefault(config.WorkflowEngineEnforceFeatureFlag))
-	require.Equal(t, config.WorkflowEngineShadowDefault, featureFlagDefault(config.WorkflowEngineShadowFeatureFlag), "declared once in config")
-	require.Equal(t, config.WorkflowEngineEnforceDefault, featureFlagDefault(config.WorkflowEngineEnforceFeatureFlag), "declared once in config")
+	require.True(t, testFlagRegistry().Default(config.WorkflowEngineShadowFeatureFlag))
+	require.False(t, testFlagRegistry().Default(config.WorkflowEngineEnforceFeatureFlag))
+	require.Equal(t, config.WorkflowEngineShadowDefault, testFlagRegistry().Default(config.WorkflowEngineShadowFeatureFlag), "declared once in config")
+	require.Equal(t, config.WorkflowEngineEnforceDefault, testFlagRegistry().Default(config.WorkflowEngineEnforceFeatureFlag), "declared once in config")
 
 	set := func(flags map[string]bool) *config.Config { return &config.Config{FeatureFlags: flags} }
 	shadow, enforce := config.WorkflowEngineShadowFeatureFlag, config.WorkflowEngineEnforceFeatureFlag
 	cases := []struct {
 		name string
 		cfg  *config.Config
-		want session.EngineMode
+		want workflowengine.EngineMode
 	}{
-		{"nil config", nil, session.ModeShadow},
-		{"nothing set", set(nil), session.ModeShadow},
-		{"shadow off", set(map[string]bool{shadow: false}), session.ModeOff},
-		{"enforce on", set(map[string]bool{enforce: true}), session.ModeEnforce},
-		{"enforce on, shadow off", set(map[string]bool{shadow: false, enforce: true}), session.ModeEnforce},
-		{"both explicit on", set(map[string]bool{shadow: true, enforce: true}), session.ModeEnforce},
-		{"both explicit off", set(map[string]bool{shadow: false, enforce: false}), session.ModeOff},
+		{"nil config", nil, workflowengine.ModeShadow},
+		{"nothing set", set(nil), workflowengine.ModeShadow},
+		{"shadow off", set(map[string]bool{shadow: false}), workflowengine.ModeOff},
+		{"enforce on", set(map[string]bool{enforce: true}), workflowengine.ModeEnforce},
+		{"enforce on, shadow off", set(map[string]bool{shadow: false, enforce: true}), workflowengine.ModeEnforce},
+		{"both explicit on", set(map[string]bool{shadow: true, enforce: true}), workflowengine.ModeEnforce},
+		{"both explicit off", set(map[string]bool{shadow: false, enforce: false}), workflowengine.ModeOff},
 	}
 	for _, tc := range cases {
-		require.Equal(t, tc.want, WorkflowEngineModeFromConfig(tc.cfg), tc.name)
+		require.Equal(t, tc.want, flagsvc.WorkflowEngineModeFromConfig(tc.cfg, testFlagRegistry()), tc.name)
 	}
 }
 
 func TestWorkflowEngineModeFlags_AreLive_WhenToggledThroughUpdateFeatureFlag(t *testing.T) {
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 	clock := &modeTestClock{now: time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)}
-	src := NewWorkflowEngineModeSource(config.LoadConfig, clock)
-	svc := NewFeatureFlagService()
-	require.Equal(t, session.ModeShadow, src.Mode())
+	src := flagsvc.NewWorkflowEngineModeSource(config.LoadConfig, clock, testFlagRegistry())
+	svc := flagsvc.NewFeatureFlagService()
+	require.Equal(t, workflowengine.ModeShadow, src.Mode())
 
 	require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceFeatureFlag, true))
-	require.Equal(t, session.ModeShadow, src.Mode(), "the cached mode is reused inside the TTL")
-	clock.Advance(workflowEngineModeTTL + time.Millisecond)
-	require.Equal(t, session.ModeEnforce, src.Mode(), "enforce applies after at most the TTL, no restart")
+	require.Equal(t, workflowengine.ModeShadow, src.Mode(), "the cached mode is reused inside the TTL")
+	clock.Advance(flagsvc.WorkflowEngineModeTTL + time.Millisecond)
+	require.Equal(t, workflowengine.ModeEnforce, src.Mode(), "enforce applies after at most the TTL, no restart")
 
 	require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceFeatureFlag, false))
-	clock.Advance(workflowEngineModeTTL + time.Millisecond)
-	require.Equal(t, session.ModeShadow, src.Mode())
+	clock.Advance(flagsvc.WorkflowEngineModeTTL + time.Millisecond)
+	require.Equal(t, workflowengine.ModeShadow, src.Mode())
 }
 
 func TestWorkflowEngineModeFlags_RegistryDefaultsMatchConfigAndProductionReader(t *testing.T) {
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 	got := map[string]bool{}
-	for _, kf := range knownFeatureFlags {
-		got[kf.name] = kf.defaultValue
+	for _, kf := range testFlagRegistry().Specs() {
+		got[kf.Name] = kf.Default
 	}
 	require.Equal(t, config.WorkflowEngineShadowDefault, got[config.WorkflowEngineShadowFeatureFlag])
 	require.Equal(t, config.WorkflowEngineEnforceDefault, got[config.WorkflowEngineEnforceFeatureFlag])
 
 	// GetFeatureFlags reports the same defaults the production reader resolves.
-	resp, err := NewFeatureFlagService().GetFeatureFlags(context.Background(), connect.NewRequest(&sessionv1.GetFeatureFlagsRequest{}))
+	resp, err := flagsvc.NewFeatureFlagService().GetFeatureFlags(context.Background(), connect.NewRequest(&sessionv1.GetFeatureFlagsRequest{}))
 	require.NoError(t, err)
 	reported := map[string]bool{}
 	for _, f := range resp.Msg.Flags {
@@ -380,128 +309,51 @@ func TestWorkflowEngineModeFlags_RegistryDefaultsMatchConfigAndProductionReader(
 	}
 	require.True(t, reported[config.WorkflowEngineShadowFeatureFlag])
 	require.False(t, reported[config.WorkflowEngineEnforceFeatureFlag])
-	require.Equal(t, session.ModeShadow, NewWorkflowEngineModeSource(config.LoadConfig, nil).Mode())
-}
-
-// plainFlagReads returns "file:line" for each plain GetFeatureFlag call (which
-// returns false for an unset flag) whose argument names one of the mode flags.
-func plainFlagReads(t *testing.T, filename, src string) []string {
-	t.Helper()
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, filename, src, parser.SkipObjectResolution)
-	require.NoError(t, err)
-	names := map[string]bool{
-		config.WorkflowEngineShadowFeatureFlag: true, config.WorkflowEngineEnforceFeatureFlag: true,
-		"WorkflowEngineShadowFeatureFlag": true, "WorkflowEngineEnforceFeatureFlag": true,
-	}
-	var hits []string
-	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "GetFeatureFlag" {
-			return true
-		}
-		for _, arg := range call.Args {
-			ast.Inspect(arg, func(a ast.Node) bool {
-				switch v := a.(type) {
-				case *ast.BasicLit:
-					if s, err := strconv.Unquote(v.Value); err == nil && names[s] {
-						hits = append(hits, fset.Position(v.Pos()).String())
-					}
-				case *ast.Ident:
-					if names[v.Name] {
-						hits = append(hits, fset.Position(v.Pos()).String())
-					}
-				}
-				return true
-			})
-		}
-		return true
-	})
-	return hits
-}
-
-func TestWorkflowEngineModeFlags_NoNonTestCodeReadsThemWithPlainGetFeatureFlag(t *testing.T) {
-	t.Parallel()
-	bad := `package x
-func f(c *C) bool { return c.GetFeatureFlag("backlog:workflow-engine-enforce") || c.GetFeatureFlag(config.WorkflowEngineShadowFeatureFlag) }`
-	require.Len(t, plainFlagReads(t, "bad.go", bad), 2, "the scanner must catch both literal and constant reads")
-	good := `package x
-func f(c *C) bool { return c.GetFeatureFlagWithDefault(config.WorkflowEngineShadowFeatureFlag, true) }`
-	require.Empty(t, plainFlagReads(t, "good.go", good))
-
-	root := filepath.Join("..", "..")
-	skip := map[string]bool{"node_modules": true, "web-app": true, "gen": true, ".git": true, "ent": true, "tests": true, "docs": true, "project_plans": true, ".claude": true}
-	var hits []string
-	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if skip[d.Name()] && path != root {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		src, err := os.ReadFile(path) // #nosec G304 -- walking this repo's own source
-		if err != nil {
-			return err
-		}
-		if !strings.Contains(string(src), "GetFeatureFlag(") {
-			return nil
-		}
-		hits = append(hits, plainFlagReads(t, path, string(src))...)
-		return nil
-	}))
-	require.Empty(t, hits, "read the mode flags with GetFeatureFlagWithDefault and the registered default")
+	require.Equal(t, workflowengine.ModeShadow, flagsvc.NewWorkflowEngineModeSource(config.LoadConfig, nil, testFlagRegistry()).Mode())
 }
 
 // modeFlagObservable runs one CanTransition through a selector driven by the
 // production mode reader and returns what a caller can observe.
-func modeFlagObservable(t *testing.T, flag string, enabled bool, observe func(*session.SwitchableWorkflowEngine, *countingShadow) any) any {
+func modeFlagObservable(t *testing.T, flag string, enabled bool, observe func(*workflowengine.SwitchableWorkflowEngine, *countingShadow) any) any {
 	t.Helper()
 	clock := &modeTestClock{now: time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)}
-	svc := NewFeatureFlagService()
+	svc := flagsvc.NewFeatureFlagService()
 	require.NoError(t, flagUpdate(svc, config.WorkflowEngineShadowFeatureFlag, true))
 	require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceFeatureFlag, false))
 	require.NoError(t, flagUpdate(svc, flag, enabled))
 	rec := &countingShadow{}
-	sel := session.NewSwitchableWorkflowEngine(session.NewDefaultWorkflowEngine(), nil,
-		NewWorkflowEngineModeSource(config.LoadConfig, clock), session.WithShadowRecorder(rec))
+	sel := workflowengine.NewSwitchableWorkflowEngine(workflowengine.NewDefaultWorkflowEngine(), nil,
+		flagsvc.NewWorkflowEngineModeSource(config.LoadConfig, clock, testFlagRegistry()), workflowengine.WithShadowRecorder(rec))
 	return observe(sel, rec)
 }
 
 type countingShadow struct{ calls atomic.Int64 }
 
-func (c *countingShadow) RecordShadowCall(session.EngineMethod, session.CallPath) { c.calls.Add(1) }
-func (c *countingShadow) RecordDivergence(session.EngineMethod, session.DivergenceClass, string, session.CallPath) {
+func (c *countingShadow) RecordShadowCall(workflowengine.EngineMethod, workflowengine.CallPath) {
+	c.calls.Add(1)
 }
-func (c *countingShadow) RecordNotCompared(session.NotComparedReason) {}
+func (c *countingShadow) RecordDivergence(workflowengine.EngineMethod, workflowengine.DivergenceClass, string, workflowengine.CallPath) {
+}
+func (c *countingShadow) RecordNotCompared(workflowengine.NotComparedReason) {}
 
 func TestConfigSurfaceProof_WorkflowEngineShadow_ChangesShadowCallsRecorded(t *testing.T) {
-	withIsolatedStateDir(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
+	svctest.WithIsolatedStateDir(t)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		return modeFlagObservable(t, config.WorkflowEngineShadowFeatureFlag, setting.(bool),
-			func(sel *session.SwitchableWorkflowEngine, rec *countingShadow) any {
-				sel.CanTransition(session.BacklogStatusIdea, session.BacklogStatusReady, nil)
+			func(sel *workflowengine.SwitchableWorkflowEngine, rec *countingShadow) any {
+				sel.CanTransition(domain.BacklogStatusIdea, domain.BacklogStatusReady, nil)
 				return rec.calls.Load()
 			})
 	}, false, true)
 }
 
 func TestConfigSurfaceProof_WorkflowEngineEnforce_ChangesTransitionAnswer(t *testing.T) {
-	withIsolatedStateDir(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
+	svctest.WithIsolatedStateDir(t)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		return modeFlagObservable(t, config.WorkflowEngineEnforceFeatureFlag, setting.(bool),
-			func(sel *session.SwitchableWorkflowEngine, _ *countingShadow) any {
+			func(sel *workflowengine.SwitchableWorkflowEngine, _ *countingShadow) any {
 				// archived->archived is system-required: only the enforce composition allows it.
-				return sel.CanTransition(session.BacklogStatusArchived, session.BacklogStatusArchived, nil)
+				return sel.CanTransition(domain.BacklogStatusArchived, domain.BacklogStatusArchived, nil)
 			})
 	}, false, true)
 }
@@ -518,41 +370,41 @@ func TestModeFor_ComposesFourFlagsPerClass_AndDefaultsToShadow(t *testing.T) {
 
 	cases := []struct {
 		name  string
-		class session.CallerClass
+		class domain.CallerClass
 		cfg   *config.Config
-		want  session.EngineMode
+		want  workflowengine.EngineMode
 	}{
-		{"operator, empty config", session.ClassOperator, set(nil), session.ModeShadow},
-		{"operator, nil config", session.ClassOperator, nil, session.ModeShadow},
-		{"operator, shadow off", session.ClassOperator, set(map[string]bool{shadow: false}), session.ModeOff},
-		{"operator, enforce wins over shadow on", session.ClassOperator, set(map[string]bool{shadow: true, enforce: true}), session.ModeEnforce},
-		{"operator, enforce wins over shadow off", session.ClassOperator, set(map[string]bool{shadow: false, enforce: true}), session.ModeEnforce},
-		{"operator, shadow on enforce off", session.ClassOperator, set(map[string]bool{shadow: true, enforce: false}), session.ModeShadow},
-		{"agent, empty config", session.ClassAgent, set(nil), session.ModeShadow},
-		{"agent, nil config", session.ClassAgent, nil, session.ModeShadow},
-		{"agent, shadow off", session.ClassAgent, set(map[string]bool{shadow: false}), session.ModeOff},
-		{"agent, enforce wins over shadow on", session.ClassAgent, set(map[string]bool{shadow: true, enforceAgent: true}), session.ModeEnforce},
-		{"agent, enforce wins over shadow off", session.ClassAgent, set(map[string]bool{shadow: false, enforceAgent: true}), session.ModeEnforce},
-		{"agent, shadow on enforce off", session.ClassAgent, set(map[string]bool{shadow: true, enforceAgent: false}), session.ModeShadow},
+		{"operator, empty config", domain.ClassOperator, set(nil), workflowengine.ModeShadow},
+		{"operator, nil config", domain.ClassOperator, nil, workflowengine.ModeShadow},
+		{"operator, shadow off", domain.ClassOperator, set(map[string]bool{shadow: false}), workflowengine.ModeOff},
+		{"operator, enforce wins over shadow on", domain.ClassOperator, set(map[string]bool{shadow: true, enforce: true}), workflowengine.ModeEnforce},
+		{"operator, enforce wins over shadow off", domain.ClassOperator, set(map[string]bool{shadow: false, enforce: true}), workflowengine.ModeEnforce},
+		{"operator, shadow on enforce off", domain.ClassOperator, set(map[string]bool{shadow: true, enforce: false}), workflowengine.ModeShadow},
+		{"agent, empty config", domain.ClassAgent, set(nil), workflowengine.ModeShadow},
+		{"agent, nil config", domain.ClassAgent, nil, workflowengine.ModeShadow},
+		{"agent, shadow off", domain.ClassAgent, set(map[string]bool{shadow: false}), workflowengine.ModeOff},
+		{"agent, enforce wins over shadow on", domain.ClassAgent, set(map[string]bool{shadow: true, enforceAgent: true}), workflowengine.ModeEnforce},
+		{"agent, enforce wins over shadow off", domain.ClassAgent, set(map[string]bool{shadow: false, enforceAgent: true}), workflowengine.ModeEnforce},
+		{"agent, shadow on enforce off", domain.ClassAgent, set(map[string]bool{shadow: true, enforceAgent: false}), workflowengine.ModeShadow},
 		// The operator flag must not leak into the agent class, nor the agent flag into the operator.
-		{"agent, operator enforce on", session.ClassAgent, set(map[string]bool{enforce: true}), session.ModeShadow},
-		{"operator, agent enforce on", session.ClassOperator, set(map[string]bool{enforceAgent: true}), session.ModeShadow},
-		{"system, empty config", session.ClassSystem, set(nil), session.ModeShadow},
-		{"system, nil config", session.ClassSystem, nil, session.ModeShadow},
-		{"system, shadow off", session.ClassSystem, set(map[string]bool{shadow: false}), session.ModeOff},
-		{"system, enforce wins over shadow on", session.ClassSystem, set(map[string]bool{shadow: true, enforceSystem: true}), session.ModeEnforce},
-		{"system, enforce wins over shadow off", session.ClassSystem, set(map[string]bool{shadow: false, enforceSystem: true}), session.ModeEnforce},
-		{"system, shadow on enforce off", session.ClassSystem, set(map[string]bool{shadow: true, enforceSystem: false}), session.ModeShadow},
+		{"agent, operator enforce on", domain.ClassAgent, set(map[string]bool{enforce: true}), workflowengine.ModeShadow},
+		{"operator, agent enforce on", domain.ClassOperator, set(map[string]bool{enforceAgent: true}), workflowengine.ModeShadow},
+		{"system, empty config", domain.ClassSystem, set(nil), workflowengine.ModeShadow},
+		{"system, nil config", domain.ClassSystem, nil, workflowengine.ModeShadow},
+		{"system, shadow off", domain.ClassSystem, set(map[string]bool{shadow: false}), workflowengine.ModeOff},
+		{"system, enforce wins over shadow on", domain.ClassSystem, set(map[string]bool{shadow: true, enforceSystem: true}), workflowengine.ModeEnforce},
+		{"system, enforce wins over shadow off", domain.ClassSystem, set(map[string]bool{shadow: false, enforceSystem: true}), workflowengine.ModeEnforce},
+		{"system, shadow on enforce off", domain.ClassSystem, set(map[string]bool{shadow: true, enforceSystem: false}), workflowengine.ModeShadow},
 		// No class's flag leaks into another.
-		{"system, agent enforce on", session.ClassSystem, set(map[string]bool{enforceAgent: true}), session.ModeShadow},
-		{"system, operator enforce on", session.ClassSystem, set(map[string]bool{enforce: true}), session.ModeShadow},
-		{"agent, system enforce on", session.ClassAgent, set(map[string]bool{enforceSystem: true}), session.ModeShadow},
-		{"operator, system enforce on", session.ClassOperator, set(map[string]bool{enforceSystem: true}), session.ModeShadow},
+		{"system, agent enforce on", domain.ClassSystem, set(map[string]bool{enforceAgent: true}), workflowengine.ModeShadow},
+		{"system, operator enforce on", domain.ClassSystem, set(map[string]bool{enforce: true}), workflowengine.ModeShadow},
+		{"agent, system enforce on", domain.ClassAgent, set(map[string]bool{enforceSystem: true}), workflowengine.ModeShadow},
+		{"operator, system enforce on", domain.ClassOperator, set(map[string]bool{enforceSystem: true}), workflowengine.ModeShadow},
 		// A class with no registered enforce flag resolves from the shadow flag alone.
-		{"unknown class, system enforce on", session.CallerClass("bogus"), set(map[string]bool{enforceSystem: true}), session.ModeShadow},
+		{"unknown class, system enforce on", domain.CallerClass("bogus"), set(map[string]bool{enforceSystem: true}), workflowengine.ModeShadow},
 	}
 	for _, tc := range cases {
-		require.Equal(t, tc.want, session.ModeForClassFlags(tc.class, tc.cfg), tc.name)
+		require.Equal(t, tc.want, workflowengine.ModeForClassFlags(tc.class, tc.cfg), tc.name)
 	}
 }
 
@@ -570,7 +422,7 @@ func TestModeFor_OperatorRowMatchesProductionReader_ForEveryFlagCombination(t *t
 				flags[enforce] = *e
 			}
 			cfg := &config.Config{FeatureFlags: flags}
-			require.Equalf(t, WorkflowEngineModeFromConfig(cfg), session.ModeForClassFlags(session.ClassOperator, cfg), "flags=%v", flags)
+			require.Equalf(t, flagsvc.WorkflowEngineModeFromConfig(cfg, testFlagRegistry()), workflowengine.ModeForClassFlags(domain.ClassOperator, cfg), "flags=%v", flags)
 		}
 	}
 }
@@ -579,120 +431,120 @@ func ptrBool(b bool) *bool { return &b }
 
 func TestClassEnforceFlagTable_EveryRowIsARegisteredFlagWithTheRegisteredDefault(t *testing.T) {
 	t.Parallel()
-	name, def, ok := session.ClassEnforceFlag(session.ClassOperator)
+	name, def, ok := workflowengine.ClassEnforceFlag(domain.ClassOperator)
 	require.True(t, ok)
 	require.Equal(t, config.WorkflowEngineEnforceFeatureFlag, name, "operator is bound to the existing enforce flag")
-	require.Equal(t, featureFlagDefault(name), def, "table default equals the registry default")
+	require.Equal(t, testFlagRegistry().Default(name), def, "table default equals the registry default")
 
-	for _, class := range []session.CallerClass{session.ClassOperator, session.ClassAgent, session.ClassSystem} {
-		name, _, ok := session.ClassEnforceFlag(class)
+	for _, class := range []domain.CallerClass{domain.ClassOperator, domain.ClassAgent, domain.ClassSystem} {
+		name, _, ok := workflowengine.ClassEnforceFlag(class)
 		if !ok {
 			continue // not registered yet: Task 1.5.8g (system)
 		}
 		registered := false
-		for _, kf := range knownFeatureFlags {
-			registered = registered || kf.name == name
+		for _, kf := range testFlagRegistry().Specs() {
+			registered = registered || kf.Name == name
 		}
-		require.Truef(t, registered, "class %s row names %q, which must be in knownFeatureFlags", class, name)
+		require.Truef(t, registered, "class %s row names %q, which must be in the flag registry", class, name)
 	}
-	agentName, agentDef, ok := session.ClassEnforceFlag(session.ClassAgent)
+	agentName, agentDef, ok := workflowengine.ClassEnforceFlag(domain.ClassAgent)
 	require.True(t, ok, "the agent flag is registered in Task 1.5.3c")
 	require.Equal(t, config.WorkflowEngineEnforceAgentFeatureFlag, agentName)
-	require.Equal(t, featureFlagDefault(agentName), agentDef, "table default equals the registry default")
+	require.Equal(t, testFlagRegistry().Default(agentName), agentDef, "table default equals the registry default")
 	require.False(t, agentDef, "the agent flag ships off")
-	systemName, systemDef, ok := session.ClassEnforceFlag(session.ClassSystem)
+	systemName, systemDef, ok := workflowengine.ClassEnforceFlag(domain.ClassSystem)
 	require.True(t, ok, "the system flag is registered in Task 1.5.8g")
 	require.Equal(t, config.WorkflowEngineEnforceSystemFeatureFlag, systemName)
-	require.Equal(t, featureFlagDefault(systemName), systemDef, "table default equals the registry default")
+	require.Equal(t, testFlagRegistry().Default(systemName), systemDef, "table default equals the registry default")
 	require.False(t, systemDef, "the system flag ships off")
 }
 
 func TestFlagClassModeSource_IsLivePerClass_AndOperatorIsMode(t *testing.T) {
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 	clock := &modeTestClock{now: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
-	src := session.NewFlagClassModeSource(config.LoadConfig, workflowEngineModeTTL, clock)
-	svc := NewFeatureFlagService()
-	require.Equal(t, session.ModeShadow, src.ModeFor(session.ClassOperator))
-	require.Equal(t, session.ModeShadow, src.ModeFor(session.ClassAgent))
-	require.Equal(t, session.ModeOff, src.ModeFor(session.CallerClass("bogus")))
+	src := workflowengine.NewFlagClassModeSource(config.LoadConfig, flagsvc.WorkflowEngineModeTTL, clock)
+	svc := flagsvc.NewFeatureFlagService()
+	require.Equal(t, workflowengine.ModeShadow, src.ModeFor(domain.ClassOperator))
+	require.Equal(t, workflowengine.ModeShadow, src.ModeFor(domain.ClassAgent))
+	require.Equal(t, workflowengine.ModeOff, src.ModeFor(domain.CallerClass("bogus")))
 
 	require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceFeatureFlag, true))
-	require.Equal(t, session.ModeShadow, src.ModeFor(session.ClassOperator), "cached inside the TTL")
-	clock.Advance(workflowEngineModeTTL + time.Millisecond)
-	require.Equal(t, session.ModeEnforce, src.ModeFor(session.ClassOperator))
-	require.Equal(t, session.ModeEnforce, src.Mode(), "Mode() is the operator class")
-	require.Equal(t, session.ModeShadow, src.ModeFor(session.ClassAgent), "the operator flag does not enforce another class")
-	require.Equal(t, session.ModeShadow, src.ModeFor(session.ClassSystem))
+	require.Equal(t, workflowengine.ModeShadow, src.ModeFor(domain.ClassOperator), "cached inside the TTL")
+	clock.Advance(flagsvc.WorkflowEngineModeTTL + time.Millisecond)
+	require.Equal(t, workflowengine.ModeEnforce, src.ModeFor(domain.ClassOperator))
+	require.Equal(t, workflowengine.ModeEnforce, src.Mode(), "Mode() is the operator class")
+	require.Equal(t, workflowengine.ModeShadow, src.ModeFor(domain.ClassAgent), "the operator flag does not enforce another class")
+	require.Equal(t, workflowengine.ModeShadow, src.ModeFor(domain.ClassSystem))
 
 	require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceAgentFeatureFlag, true))
-	clock.Advance(workflowEngineModeTTL + time.Millisecond)
-	require.Equal(t, session.ModeEnforce, src.ModeFor(session.ClassAgent))
-	require.Equal(t, session.ModeShadow, src.ModeFor(session.ClassSystem), "the agent flag does not enforce the system class")
+	clock.Advance(flagsvc.WorkflowEngineModeTTL + time.Millisecond)
+	require.Equal(t, workflowengine.ModeEnforce, src.ModeFor(domain.ClassAgent))
+	require.Equal(t, workflowengine.ModeShadow, src.ModeFor(domain.ClassSystem), "the agent flag does not enforce the system class")
 
 	require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceSystemFeatureFlag, true))
-	clock.Advance(workflowEngineModeTTL + time.Millisecond)
-	require.Equal(t, session.ModeEnforce, src.ModeFor(session.ClassSystem))
+	clock.Advance(flagsvc.WorkflowEngineModeTTL + time.Millisecond)
+	require.Equal(t, workflowengine.ModeEnforce, src.ModeFor(domain.ClassSystem))
 }
 
 func TestConfigSurfaceProof_WorkflowEngineEnforceSystem_ChangesSystemTransitionAnswer(t *testing.T) {
-	withIsolatedStateDir(t)
-	spec, ok := session.LookupTransitionCaller(session.CallerAutonomousComplete) // system, unchecked today
+	svctest.WithIsolatedStateDir(t)
+	spec, ok := domain.LookupTransitionCaller(domain.CallerAutonomousComplete) // system, unchecked today
 	require.True(t, ok)
-	assertConfigChangesBehavior(t, func(setting any) any {
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		clock := &modeTestClock{now: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
-		svc := NewFeatureFlagService()
+		svc := flagsvc.NewFeatureFlagService()
 		require.NoError(t, flagUpdate(svc, config.WorkflowEngineShadowFeatureFlag, true))
 		require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceFeatureFlag, false))
 		require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceAgentFeatureFlag, false))
 		require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceSystemFeatureFlag, setting.(bool)))
-		sel := session.NewSwitchableWorkflowEngine(session.NewDefaultWorkflowEngine(), nil, NewWorkflowEngineClassModeSource(config.LoadConfig, clock))
+		sel := workflowengine.NewSwitchableWorkflowEngine(workflowengine.NewDefaultWorkflowEngine(), nil, flagsvc.NewWorkflowEngineClassModeSource(config.LoadConfig, clock))
 		// idea->done has no edge: an unchecked system write is allowed until its class enforces.
-		return sel.ForCaller(spec).CanTransition(session.BacklogStatusIdea, session.BacklogStatusDone, nil)
+		return sel.ForCaller(spec).CanTransition(domain.BacklogStatusIdea, domain.BacklogStatusDone, nil)
 	}, true, false)
 }
 
 func TestConfigSurfaceProof_WorkflowEngineEnforceAgent_ChangesAgentTransitionAnswer(t *testing.T) {
-	withIsolatedStateDir(t)
-	spec, ok := session.LookupTransitionCaller(session.CallerMCPResumeWork) // agent, unchecked today
+	svctest.WithIsolatedStateDir(t)
+	spec, ok := domain.LookupTransitionCaller(domain.CallerMCPResumeWork) // agent, unchecked today
 	require.True(t, ok)
-	assertConfigChangesBehavior(t, func(setting any) any {
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		clock := &modeTestClock{now: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
-		svc := NewFeatureFlagService()
+		svc := flagsvc.NewFeatureFlagService()
 		require.NoError(t, flagUpdate(svc, config.WorkflowEngineShadowFeatureFlag, true))
 		require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceFeatureFlag, false))
 		require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceAgentFeatureFlag, setting.(bool)))
-		sel := session.NewSwitchableWorkflowEngine(session.NewDefaultWorkflowEngine(), nil, NewWorkflowEngineClassModeSource(config.LoadConfig, clock))
+		sel := workflowengine.NewSwitchableWorkflowEngine(workflowengine.NewDefaultWorkflowEngine(), nil, flagsvc.NewWorkflowEngineClassModeSource(config.LoadConfig, clock))
 		// idea->done has no edge: an unchecked agent write is allowed until its class enforces.
-		return sel.ForCaller(spec).CanTransition(session.BacklogStatusIdea, session.BacklogStatusDone, nil)
+		return sel.ForCaller(spec).CanTransition(domain.BacklogStatusIdea, domain.BacklogStatusDone, nil)
 	}, true, false)
 }
 
 func TestSelectorModeFor_UsesTheClassAwareSource(t *testing.T) {
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 	clock := &modeTestClock{now: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
-	svc := NewFeatureFlagService()
+	svc := flagsvc.NewFeatureFlagService()
 	require.NoError(t, flagUpdate(svc, config.WorkflowEngineEnforceFeatureFlag, true))
-	sel := session.NewSwitchableWorkflowEngine(session.NewDefaultWorkflowEngine(), nil,
-		session.NewFlagClassModeSource(config.LoadConfig, workflowEngineModeTTL, clock))
-	require.Equal(t, session.ModeEnforce, sel.ModeFor(session.ClassOperator))
-	require.Equal(t, session.ModeShadow, sel.ModeFor(session.ClassAgent))
+	sel := workflowengine.NewSwitchableWorkflowEngine(workflowengine.NewDefaultWorkflowEngine(), nil,
+		workflowengine.NewFlagClassModeSource(config.LoadConfig, flagsvc.WorkflowEngineModeTTL, clock))
+	require.Equal(t, workflowengine.ModeEnforce, sel.ModeFor(domain.ClassOperator))
+	require.Equal(t, workflowengine.ModeShadow, sel.ModeFor(domain.ClassAgent))
 }
 
 func TestFilesFlags_ShouldDefaultOffAndOnAndBeLiveSettable_When_UpdateFeatureFlag(t *testing.T) {
-	withIsolatedStateDir(t)
-	svc := NewFeatureFlagService()
+	svctest.WithIsolatedStateDir(t)
+	svc := flagsvc.NewFeatureFlagService()
 	ctx := context.Background()
 	helpers := []struct {
 		name string
 		read func(context.Context) bool
 		want bool
 	}{
-		{"files:editing", FilesEditingEnabled, false},
-		{"files:viewer-v2", FilesViewerV2Enabled, true},
-		{"files:merge-phone", FilesMergePhoneEnabled, true},
-		{"files:range-read", FilesRangeReadEnabled, false},
-		{"files:delta-write", FilesDeltaWriteEnabled, false},
-		{"files:edit-large", FilesEditLargeEnabled, false},
+		{"files:editing", testFilesFlags().Editing, false},
+		{"files:viewer-v2", testFilesFlags().ViewerV2, true},
+		{"files:merge-phone", testFilesFlags().MergePhone, true},
+		{"files:range-read", testFilesFlags().RangeRead, false},
+		{"files:delta-write", testFilesFlags().DeltaWrite, false},
+		{"files:edit-large", testFilesFlags().EditLarge, false},
 	}
 	for _, h := range helpers {
 		t.Run(h.name, func(t *testing.T) {
@@ -706,8 +558,8 @@ func TestFilesFlags_ShouldDefaultOffAndOnAndBeLiveSettable_When_UpdateFeatureFla
 }
 
 func TestFilesFlags_ShouldRejectScopedUpdate_When_ScopeSupplied(t *testing.T) {
-	withIsolatedStateDir(t)
-	svc := NewFeatureFlagService()
+	svctest.WithIsolatedStateDir(t)
+	svc := flagsvc.NewFeatureFlagService()
 	for _, name := range []string{
 		"files:editing", "files:viewer-v2", "files:merge-phone",
 		"files:range-read", "files:delta-write", "files:edit-large",
@@ -724,166 +576,17 @@ func TestFilesFlags_ShouldRejectScopedUpdate_When_ScopeSupplied(t *testing.T) {
 
 // --- Story 4.1.3: one declaration per flag default -------------------------------
 
-// dfltKnownLiteralSites are the call sites that still pass a bool literal to
-// GetFeatureFlagWithDefault for a registered flag. The literal agrees with the
-// registry today; the list is a ratchet, so a new literal fails the test.
-var dfltKnownLiteralSites = map[string]bool{
-	"server/changelog_handler.go|" + ChangelogFlagName:                       true,
-	"server/changelog_handler.go|" + UpdateCheckFlagName:                     true,
-	"server/services/guards_flag.go|" + hiddenSessionReadonlyGuardsFlagName:  true,
-	"server/services/hidden_question_reply.go|" + hiddenSessionReplyFlagName: true,
-	"server/services/lease_flag.go|" + terminalWriteLeaseFlagName:            true,
-	"github/client.go|" + githubGraphQLMigrationFlagName:                     true,
-	"github/http_client.go|" + githubPriorityAdmissionFlagName:               true,
-	"session/git_worktree_manager.go|" + worktreeChangeDetectionFlagName:     true,
-}
-
-// dfltKnownPlainReadDisagreements are plain GetFeatureFlag reads of a flag whose
-// registry default is true, so an unset flag reads false there and true elsewhere.
-// Changing the read is a behavior change and needs an owner decision.
-var dfltKnownPlainReadDisagreements = map[string]bool{
-	"session/instance_tmux.go|" + terminalResyncExecGateFastLaneFlagName: true,
-}
-
-type dfltFile struct {
-	path string
-	src  *ast.File
-	fset *token.FileSet
-}
-
-func dfltParseRepoSources(t *testing.T) []dfltFile {
-	t.Helper()
-	root := filepath.Join("..", "..")
-	skip := map[string]bool{"node_modules": true, "web-app": true, "gen": true, ".git": true, "ent": true, "tests": true, "docs": true, "project_plans": true, ".claude": true, "tools": true}
-	var files []dfltFile
-	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if skip[d.Name()] && path != root {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		files = append(files, dfltFile{path: filepath.ToSlash(rel), src: f, fset: fset})
-		return nil
-	}))
-	return files
-}
-
-// dfltStringConsts maps every top-level string constant name to its value.
-func dfltStringConsts(files []dfltFile) map[string]string {
-	consts := map[string]string{}
-	for _, f := range files {
-		for _, decl := range f.src.Decls {
-			gd, ok := decl.(*ast.GenDecl)
-			if !ok || gd.Tok != token.CONST {
-				continue
-			}
-			for _, spec := range gd.Specs {
-				vs := spec.(*ast.ValueSpec)
-				for i, name := range vs.Names {
-					if i >= len(vs.Values) {
-						continue
-					}
-					if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						if s, err := strconv.Unquote(lit.Value); err == nil {
-							consts[name.Name] = s
-						}
-					}
-				}
-			}
-		}
-	}
-	return consts
-}
-
-func dfltResolveFlag(e ast.Expr, consts map[string]string) (string, bool) {
-	switch v := e.(type) {
-	case *ast.BasicLit:
-		s, err := strconv.Unquote(v.Value)
-		return s, err == nil
-	case *ast.Ident:
-		s, ok := consts[v.Name]
-		return s, ok
-	case *ast.SelectorExpr:
-		s, ok := consts[v.Sel.Name]
-		return s, ok
-	}
-	return "", false
-}
-
 func dfltRegistered(name string) (defaultValue, ok bool) {
-	for _, kf := range knownFeatureFlags {
-		if kf.name == name {
-			return kf.defaultValue, true
+	for _, kf := range testFlagRegistry().Specs() {
+		if kf.Name == name {
+			return kf.Default, true
 		}
 	}
 	return false, false
 }
 
-// dfltDefaultViolations reports, for registered flags only: a bool literal that
-// disagrees with the registry, a bool literal not in dfltKnownLiteralSites (a second
-// declaration), and a plain GetFeatureFlag read of a default-on flag.
-func dfltDefaultViolations(files []dfltFile, consts map[string]string) []string {
-	var out []string
-	for _, f := range files {
-		ast.Inspect(f.src, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || (sel.Sel.Name != "GetFeatureFlag" && sel.Sel.Name != "GetFeatureFlagWithDefault") {
-				return true
-			}
-			name, resolved := dfltResolveFlag(call.Args[0], consts)
-			if !resolved {
-				return true
-			}
-			registry, registered := dfltRegistered(name)
-			if !registered {
-				return true
-			}
-			pos := f.fset.Position(call.Pos()).String()
-			key := f.path + "|" + name
-			if sel.Sel.Name == "GetFeatureFlag" {
-				if registry && !dfltKnownPlainReadDisagreements[key] {
-					out = append(out, pos+": plain GetFeatureFlag reads "+name+" as off when unset, but its registry default is on")
-				}
-				return true
-			}
-			if len(call.Args) != 2 {
-				return true
-			}
-			lit, ok := call.Args[1].(*ast.Ident)
-			if !ok || (lit.Name != "true" && lit.Name != "false") {
-				return true
-			}
-			switch {
-			case (lit.Name == "true") != registry:
-				out = append(out, pos+": literal "+lit.Name+" disagrees with the registry default of "+name)
-			case !dfltKnownLiteralSites[key]:
-				out = append(out, pos+": second declaration of the default of "+name+"; use featureFlagDefault or a config constant")
-			}
-			return true
-		})
-	}
-	return out
-}
-
 func TestFlagDefaults_ConfigConstantsEqualRegistryAndReaders(t *testing.T) {
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 	cfg := config.LoadConfig()
 	rows := []struct {
 		flag     string
@@ -894,7 +597,7 @@ func TestFlagDefaults_ConfigConstantsEqualRegistryAndReaders(t *testing.T) {
 		{config.DiagnoseNudgeFeatureFlag, config.DiagnoseNudgeDefault, config.EffectiveDiagnoseNudgeEnabled},
 		{config.AutonomousStallNudgeFeatureFlag, config.AutonomousStallNudgeDefault, config.EffectiveAutonomousStallNudgeEnabled},
 		{config.HiddenSessionGateFeatureFlag, config.HiddenSessionGateDefault, nil},
-		{session.FeatureFlagDriverPaneActivityGate, config.DriverPaneActivityGateDefault, func(*config.Config) bool { return session.DriverPaneActivityGateSetting() }},
+		{paneactivity.FeatureFlagDriverPaneActivityGate, config.DriverPaneActivityGateDefault, func(*config.Config) bool { return paneactivity.DriverPaneActivityGateSetting() }},
 		{config.WorkflowEngineShadowFeatureFlag, config.WorkflowEngineShadowDefault, config.EffectiveWorkflowEngineShadow},
 		{config.WorkflowEngineEnforceFeatureFlag, config.WorkflowEngineEnforceDefault, config.EffectiveWorkflowEngineEnforce},
 		{config.WorkflowEngineEnforceAgentFeatureFlag, config.WorkflowEngineEnforceAgentDefault, config.EffectiveWorkflowEngineEnforceAgent},
@@ -908,42 +611,14 @@ func TestFlagDefaults_ConfigConstantsEqualRegistryAndReaders(t *testing.T) {
 			require.Equal(t, r.constant, r.reader(cfg), "reader of %s differs from its config constant", r.flag)
 		}
 	}
-	require.False(t, sddDefaultPipelineEnabled(), "sdd-default-pipeline stays off when unset")
-	require.NoError(t, config.LoadConfig().SetFeatureFlag(sddDefaultPipelineFlagName, true))
-	require.True(t, sddDefaultPipelineEnabled())
-	require.NoError(t, config.LoadConfig().SetFeatureFlag(sddDefaultPipelineFlagName, false))
-	require.False(t, sddDefaultPipelineEnabled(), "an explicit false still opts out")
+	require.False(t, flagsvc.SddDefaultPipelineEnabled(testFlagRegistry()), "sdd-default-pipeline stays off when unset")
+	require.NoError(t, config.LoadConfig().SetFeatureFlag(featureflags.SddDefaultPipelineFlagName, true))
+	require.True(t, flagsvc.SddDefaultPipelineEnabled(testFlagRegistry()))
+	require.NoError(t, config.LoadConfig().SetFeatureFlag(featureflags.SddDefaultPipelineFlagName, false))
+	require.False(t, flagsvc.SddDefaultPipelineEnabled(testFlagRegistry()), "an explicit false still opts out")
 }
 
-func TestFlagDefaults_NoSecondDeclarationOrDisagreeingRead(t *testing.T) {
-	t.Parallel()
-	synth := func(src string) []dfltFile {
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, "x.go", src, parser.SkipObjectResolution)
-		require.NoError(t, err)
-		return []dfltFile{{path: "x.go", src: f, fset: fset}}
-	}
-	// Scanner self-test: a disagreeing literal, a new agreeing literal and a plain
-	// read of a default-on flag all fail.
-	bad := synth(`package x
-const a = "programs:cli-flag-probe"
-const b = "terminal:resync-exec-gate-fast-lane"
-func f(c *C) {
-	c.GetFeatureFlagWithDefault(a, false)
-	c.GetFeatureFlagWithDefault(a, true)
-	c.GetFeatureFlag(b)
-}`)
-	require.Len(t, dfltDefaultViolations(bad, dfltStringConsts(bad)), 3)
-	good := synth(`package x
-const a = "programs:cli-flag-probe"
-func f(c *C) { c.GetFeatureFlagWithDefault(a, featureFlagDefault(a)) }`)
-	require.Empty(t, dfltDefaultViolations(good, dfltStringConsts(good)))
-
-	files := dfltParseRepoSources(t)
-	require.Empty(t, dfltDefaultViolations(files, dfltStringConsts(files)))
-}
-
-func flagStates(t *testing.T, svc *FeatureFlagService) map[string]bool {
+func flagStates(t *testing.T, svc *flagsvc.FeatureFlagService) map[string]bool {
 	t.Helper()
 	resp, err := svc.GetFeatureFlags(context.Background(), connect.NewRequest(&sessionv1.GetFeatureFlagsRequest{}))
 	require.NoError(t, err)
@@ -955,8 +630,8 @@ func flagStates(t *testing.T, svc *FeatureFlagService) map[string]bool {
 }
 
 func TestGetFeatureFlags_ShouldReportCoalescingTrueWsFalseWsRemoteFalseKeepAliveFalse_WhenFreshConfig(t *testing.T) {
-	withIsolatedStateDir(t)
-	got := flagStates(t, NewFeatureFlagService())
+	svctest.WithIsolatedStateDir(t)
+	got := flagStates(t, flagsvc.NewFeatureFlagService())
 
 	for name, want := range map[string]bool{
 		"request_coalescing":   true,
@@ -973,10 +648,47 @@ func TestGetFeatureFlags_ShouldReportCoalescingTrueWsFalseWsRemoteFalseKeepAlive
 }
 
 func TestKnownFeatureFlags_ShouldReportKeepAliveFalse_WhenFreshConfig_AndTrueAfterFlip(t *testing.T) {
-	withIsolatedStateDir(t)
-	svc := NewFeatureFlagService()
+	svctest.WithIsolatedStateDir(t)
+	svc := flagsvc.NewFeatureFlagService()
 	require.False(t, flagStates(t, svc)["window_keep_alive"])
 
 	require.NoError(t, flagUpdate(svc, "window_keep_alive", true))
 	require.True(t, flagStates(t, svc)["window_keep_alive"])
+}
+
+var mobileInputFlagDefaults = map[string]bool{
+	"mobile_input_layer":        true,
+	"mobile_input_queue":        false,
+	"mobile_input_diagnostics":  false,
+	"mobile_input_compose":      false,
+	"mobile_input_edit_context": false,
+}
+
+func TestListFeatureFlags_ShouldIncludeMobileInputLayerWithMergedDefaultAndKillSwitchDescription_When_FreshServer(t *testing.T) {
+	svctest.WithIsolatedStateDir(t)
+	resp, err := flagsvc.NewFeatureFlagService().GetFeatureFlags(context.Background(),
+		connect.NewRequest(&sessionv1.GetFeatureFlagsRequest{}))
+	require.NoError(t, err)
+	byName := map[string]*sessionv1.FeatureFlag{}
+	for _, f := range resp.Msg.GetFlags() {
+		byName[f.GetName()] = f
+	}
+	for name, want := range mobileInputFlagDefaults {
+		f, ok := byName[name]
+		require.True(t, ok, "%s is registered", name)
+		require.Equal(t, want, f.GetEnabled(), name)
+	}
+	desc := byName["mobile_input_layer"].GetDescription()
+	for _, phrase := range []string{"Kill switch", "Android", "?mobile_input=0"} {
+		require.Contains(t, desc, phrase)
+	}
+}
+
+func TestMobileInputLayer_ShouldBeLiveSettable_When_UpdateFeatureFlag(t *testing.T) {
+	svctest.WithIsolatedStateDir(t)
+	svc := flagsvc.NewFeatureFlagService()
+	require.NoError(t, flagUpdate(svc, "mobile_input_layer", false))
+	require.False(t, flagStates(t, svc)["mobile_input_layer"])
+	require.NoError(t, flagUpdate(svc, "mobile_input_layer", true))
+	require.True(t, flagStates(t, svc)["mobile_input_layer"])
 }

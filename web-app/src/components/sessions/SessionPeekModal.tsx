@@ -1,12 +1,12 @@
 "use client";
 
 import { useContext, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import type { Session } from "@/gen/session/v1/types_pb";
 import { SessionDetail } from "./SessionDetail";
 import { BacklogOriginBadge } from "@/components/shared/BacklogOriginBadge";
 import { PaneContext } from "@/components/pane/PaneContext";
-import { backdrop, modal, modalHeader, modalTitle, peekBadge, closeButton, modalBody } from "./SessionPeekModal.css";
+import { modalHeader, modalTitle, peekBadge, closeButton, modalBody } from "./SessionPeekModal.css";
 
 interface SessionPeekModalProps {
   session: Session;
@@ -14,13 +14,17 @@ interface SessionPeekModalProps {
 }
 
 export function SessionPeekModal({ session, onClose }: SessionPeekModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
   // Optional: also rendered outside PaneTilingContainer (backlog detail page).
+  const headerRef = useRef<HTMLDivElement>(null);
   const backlogEntry = useContext(PaneContext)?.backlogIndex.get(session.id);
 
+  // Window capture runs before Radix's document-level Escape, so the terminal inside never sees the key and
+  // this is the only close call (stopPropagation keeps Radix from dispatching a second one).
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
+      // A dialog opened from inside the peek (shell, workspace, tags) owns its own Escape.
+      const nested = e.target instanceof Element && e.target.closest('[aria-labelledby][data-state="open"]');
+      if (e.key === "Escape" && (!nested || nested.contains(headerRef.current))) {
         e.stopPropagation();
         onClose();
       }
@@ -29,36 +33,20 @@ export function SessionPeekModal({ session, onClose }: SessionPeekModalProps) {
     return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
   }, [onClose]);
 
-  useEffect(() => {
-    modalRef.current?.focus();
-  }, []);
-
-  if (typeof document === "undefined") return null;
-
-  return createPortal(
-    <>
-      <div className={backdrop} onClick={onClose} aria-hidden="true" />
-      <div
-        ref={modalRef}
-        className={modal}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="peek-modal-title"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className={modalHeader}>
-          <span id="peek-modal-title" className={modalTitle}>{session.title}</span>
+  return (
+    <ModalFrame onClose={onClose} size="full" testIds={{ overlay: "session-peek-overlay" }}>
+        <div className={modalHeader} ref={headerRef}>
+          <ModalHeading className={modalTitle}>{session.title}</ModalHeading>
           <span className={peekBadge}>Peek</span>
           <BacklogOriginBadge entry={backlogEntry} compact />
+          {// analytics-exempt
           <button
             className={closeButton}
             onClick={onClose}
             aria-label="Close peek modal"
           >
-            {/* analytics-exempt */}
             ✕
-          </button>
+          </button>}
         </div>
         <div className={modalBody}>
           <SessionDetail
@@ -70,8 +58,6 @@ export function SessionPeekModal({ session, onClose }: SessionPeekModalProps) {
             backlogEntry={backlogEntry}
           />
         </div>
-      </div>
-    </>,
-    document.body
+    </ModalFrame>
   );
 }

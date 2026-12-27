@@ -23,8 +23,9 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/pkg/localtoken"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/antigravityexport"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
 )
 
 func main() {
@@ -163,6 +164,13 @@ func classifyViaResident(payload classifier.PermissionRequestPayload, dial hooki
 	selectedEnvironment := map[string]string(nil)
 	if command, ok := payload.ToolInput["command"].(string); ok {
 		selectedEnvironment = classifier.ReferencedEnvironment(command, lookupEnv)
+	}
+	// Names the session this hook runs in, so the server can tell its kind.
+	if uuid, ok := lookupEnv(sessionUUIDEnv); ok && uuid != "" {
+		if selectedEnvironment == nil {
+			selectedEnvironment = map[string]string{}
+		}
+		selectedEnvironment[sessionUUIDEnv] = uuid
 	}
 	envelope := hookipc.ClassificationEnvelope{
 		ProtocolVersion:     endpoint.ProtocolVersion,
@@ -727,7 +735,7 @@ func loadClassifier(storage *session.Storage) *classifier.RuleBasedClassifier {
 func recordResult(storage *session.Storage, payload classifier.PermissionRequestPayload, result classifier.ClassificationResult, durationMs int64) {
 	cmd, _ := payload.ToolInput["command"].(string)
 
-	entry := session.AnalyticsData{
+	entry := domain.AnalyticsData{
 		ID:             uuid.New().String(),
 		ToolName:       payload.ToolName,
 		CommandPreview: cmd,
@@ -834,7 +842,7 @@ func handleInstall() {
 }
 
 // defaultSsqHooksBaseURL is stapler-squad's well-known local listen address (see top-level
-// CLAUDE.md: "web server on localhost:8543"), mirroring server/services/hook_injector.go's
+// CLAUDE.md: "web server on localhost:8543"), mirroring server/services/approvals/hook_injector.go's
 // hookBaseURLFn default. cmd/ssq-hooks is a standalone CLI that never runs inside the server
 // process, so it cannot read the server's real (possibly PORT=0-resolved) listen address the
 // way hookEndpoints() does — it hardcodes the documented default instead. If the server is
@@ -1076,7 +1084,7 @@ func installAgy() {
 	dbPath := getDefaultDBPath()
 	if repo, err := session.NewEntRepository(session.WithDatabasePath(dbPath)); err == nil {
 		if st, err := session.NewStorageWithRepository(repo); err == nil {
-			if err := services.ExportAntigravityRulesFromDB(context.Background(), st); err != nil {
+			if err := antigravityexport.ExportAntigravityRulesFromDB(context.Background(), st); err != nil {
 				fmt.Fprintf(os.Stderr, "Warning: exporting rules to Antigravity settings: %v\n", err)
 			} else {
 				fmt.Println("Exported auto-approval rules to Antigravity permissions.allow.")
@@ -1103,7 +1111,7 @@ func handleExportRules() {
 
 	switch strings.ToLower(*target) {
 	case "agy", "antigravity":
-		if err := services.ExportAntigravityRulesFromDB(context.Background(), storage); err != nil {
+		if err := antigravityexport.ExportAntigravityRulesFromDB(context.Background(), storage); err != nil {
 			fmt.Fprintf(os.Stderr, "Error exporting rules to Antigravity: %v\n", err)
 			os.Exit(1)
 		}
@@ -1421,12 +1429,12 @@ func installOpenCode() {
 // on-disk snapshot and are deliberately NOT reused here). The POST body matches
 // classifier.PermissionRequestPayload's JSON shape (pkg/classifier/classifier.go); the
 // response is parsed per ApprovalHandler.writeDecision's shape
-// (server/services/approval_handler.go): {hookSpecificOutput:{decision:{behavior,message}}}.
+// (server/services/approvals/approval_handler.go): {hookSpecificOutput:{decision:{behavior,message}}}.
 //
 // Per ADR-003, a network error, non-2xx response, or any other unexpected fault is treated as
 // deny (fail closed), with a generous ~4.5-minute timeout so a real pending human-review wait
 // isn't mistaken for a dead connection (mirrors remoteApprovalHookAttemptTimeoutSeconds's
-// reasoning in server/services/hook_injector.go — this must cover a real human decision, not
+// reasoning in server/services/approvals/hook_injector.go — this must cover a real human decision, not
 // just a connectivity probe, unlike openCodePluginTemplate's short 8-second timeout above).
 //
 // The entire handler body is wrapped in try/catch, and the catch block explicitly returns a
@@ -1445,10 +1453,10 @@ func installOpenCode() {
 // available yet at this point in the extension's lifecycle — it's the same
 // cwd-prefix session-resolution fallback HandlePermissionRequest already uses
 // for a missing/unmatched X-CS-Session-ID header
-// (server/services/approval_handler.go's resolveSessionID).
+// (server/services/approvals/approval_handler.go's resolveSessionID).
 //
 // Per Story 4.2.3, the ping is re-sent every piExtensionRepingInterval
-// (server/services/pi_extension_health.go) for the lifetime of the pi process, in
+// (server/services/piextension/pi_extension_health.go) for the lifetime of the pi process, in
 // addition to the initial load-time ping, so a stapler-squad server restart doesn't
 // permanently strand a live, still-enforcing session's health badge at Unknown —
 // PiExtensionHealthTracker's grace window is sized to comfortably tolerate one
