@@ -122,6 +122,19 @@ describe("GuidanceRequestPanel", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("This question was already answered by someone else.");
   });
 
+  it("shows why a stored answer was not applied", async () => {
+    mockRequests = [row({ id: "gr-na", questionType: "yes-no" })];
+    mockAnswer.mockImplementationOnce(() => {
+      const promise = Promise.resolve({ data: { applied: true, notAppliedReason: "criterion 1: already done" } });
+      return Object.assign(promise, { unwrap: () => promise.then((r) => r.data) });
+    });
+    render(<GuidanceRequestPanel scope="backlog-item" scopeKey="item-1" />);
+
+    fireEvent.click(screen.getByTestId("guidance-answer-yes-gr-na"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not applied: criterion 1: already done");
+  });
+
   it("shows the answer and no form for an answered question", () => {
     mockRequests = [row({ id: "gr-done", status: "answered", answer: "yes" })];
     render(<GuidanceRequestPanel scope="backlog-item" scopeKey="item-1" />);
