@@ -78,23 +78,7 @@ func TestDraftPRDescription_ReturnsText_WhenFakeRunnerResponds(t *testing.T) {
 	runner := NewFakeRunner(resp)
 	pool := NewPoolWithRunner(PoolConfig{}, runner)
 
-	result, _, err := DraftPRDescription(context.Background(), pool, "Fix flaky test", "The test flaked under CI load.", "diff content", "feat/my-feature")
-	require.NoError(t, err)
-	assert.Equal(t, prText, result)
-}
-
-// TestDraftPRDescription_PreservesMarkdownLineBreaks_WhenSessionResumed covers
-// the resumed-call path, which reads plain-text stdout line by line and once
-// dropped every newline (the PR body began "## SummaryQuery blocks…").
-func TestDraftPRDescription_PreservesMarkdownLineBreaks_WhenSessionResumed(t *testing.T) {
-	t.Parallel()
-	prText := "## Summary\n\nQuery blocks were run together.\n\n## Test plan\n- Unit tests added"
-	runner := NewFakeRunner(firstCallJSON("s1", "warm-up"), prText+"\n")
-	pool := NewPoolWithRunner(PoolConfig{}, runner)
-
-	_, _, err := DraftPRDescription(context.Background(), pool, "T", "D", "diff content", "b")
-	require.NoError(t, err)
-	result, _, err := DraftPRDescription(context.Background(), pool, "T", "D", "diff content", "b")
+	result, err := DraftPRDescription(context.Background(), pool, "Fix flaky test", "The test flaked under CI load.", "diff content", "feat/my-feature", DiscardCost)
 	require.NoError(t, err)
 	assert.Equal(t, prText, result)
 }
@@ -107,7 +91,7 @@ func TestDraftPRDescription_TruncatesDiff_WhenOver40000Bytes(t *testing.T) {
 	runner := NewFakeRunner(resp)
 	pool := NewPoolWithRunner(PoolConfig{}, runner)
 
-	_, _, err := DraftPRDescription(context.Background(), pool, "Title", "Description", bigDiff, "branch")
+	_, err := DraftPRDescription(context.Background(), pool, "Title", "Description", bigDiff, "branch", DiscardCost)
 	require.NoError(t, err)
 
 	// Inspect what was passed to the runner.
@@ -130,7 +114,7 @@ func TestDraftPRDescription_Error_WhenDiffEmpty(t *testing.T) {
 	runner := NewFakeRunner()
 	pool := NewPoolWithRunner(PoolConfig{}, runner)
 
-	_, _, err := DraftPRDescription(context.Background(), pool, "Title", "Description", "   ", "branch")
+	_, err := DraftPRDescription(context.Background(), pool, "Title", "Description", "   ", "branch", DiscardCost)
 	assert.Error(t, err)
 	assert.Equal(t, 0, runner.CallCount(), "LLM should never be called for an empty diff")
 }

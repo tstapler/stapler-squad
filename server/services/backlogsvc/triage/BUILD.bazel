@@ -73,6 +73,7 @@ go_test(
         "scrollback_test.go",
         "testmain_test.go",
         "triage_ac_test.go",
+        "triage_continuation_test.go",
         "triage_skip_test.go",
         "trigger_triage_options_test.go",
         "trigger_triage_test.go",

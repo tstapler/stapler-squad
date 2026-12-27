@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -215,4 +217,35 @@ func TestWireNotificationActions_ShouldReachDispatcherCollaboratorsAndStorageLoo
 	assert.Contains(t, string(audit), `"action_kind":"APPROVE"`)
 	assert.Equal(t, "n1 read OPEN | n2 read OPEN | n3 OPEN", e.cards(t), "decided cards are retired")
 	assert.Equal(t, &wiredFakes{moved: []string{"review>done"}, wakes: []string{"w1"}, peers: []string{"p1"}}, e.fakes)
+}
+
+// The guidance adapter builds a header-less inner request, so the agent identity must survive in ctx.
+func TestInvokeNotificationAction_ShouldNotWaive_WhenCallerIsAnAgent(t *testing.T) {
+	e := newWiredEnv(t)
+	ctx := context.Background()
+	raw, err := domain.SerializeAcCriteria([]domain.AcCriterion{{Index: 0, Text: "a", Status: domain.AcStatusPending}})
+	require.NoError(t, err)
+	item, err := e.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "w", Status: "in_progress", AcceptanceCriteria: raw})
+	require.NoError(t, err)
+	itemID := uuid.MustParse(item.ID)
+	row, err := e.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
+		Scope: domain.RequestScopeBacklogItem, ItemID: &itemID, QuestionType: domain.QuestionTypeMultipleChoice,
+		QuestionText: domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(0) + "x", Options: `["Waive criterion"]`,
+	})
+	require.NoError(t, err)
+
+	req := connect.NewRequest(&sessionv1.InvokeNotificationActionRequest{
+		ActionKind: sessionv1.ActionKind_ACTION_KIND_ANSWER_GUIDANCE, TargetKey: row.ID, IdempotencyKey: "agent",
+		Params: &sessionv1.NotificationActionParams{Answer: domain.OwnerActionWaiveResponse},
+	})
+	req.Header().Set("X-Stapler-Session-UUID", uuid.NewString())
+	resp, err := e.svc.InvokeNotificationAction(ctx, req)
+	require.NoError(t, err)
+
+	assert.Equal(t, sessionv1.ActionOutcome_ACTION_OUTCOME_INVALID, resp.Msg.GetOutcome(), resp.Msg.GetDetail())
+	got, err := e.storage.GetBacklogItem(ctx, item.ID)
+	require.NoError(t, err)
+	criteria, err := domain.ParseAcCriteria(got.AcceptanceCriteria)
+	require.NoError(t, err)
+	assert.Equal(t, domain.AcStatusPending, criteria[0].Status)
 }

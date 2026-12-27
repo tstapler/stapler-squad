@@ -129,6 +129,9 @@ message AnswerGuidanceRequestResponse {
   // when the request was already answered/cancelled by a prior call, in
   // which case request reflects that pre-existing state.
   bool applied = 2;
+  // not_applied_reason is set when the answer was stored but changed nothing
+  // on the backlog item (e.g. unrecognised waiver text); empty otherwise.
+  string not_applied_reason = 3;
 }
 
 message GetGuidanceRequestRequest {
