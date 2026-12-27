@@ -158,9 +158,9 @@ test.describe('inline actions (descriptor and flag degradation)', () => {
     // The isolated server is the local listener, so the remote-listener descriptor is fulfilled.
     await page.route('**/api/session.v1.SessionService/GetNotificationHistory', async (route) => {
       const response = await route.fetch();
-      const body = (await response.json()) as { notifications?: { title?: string; actions?: object[] }[] };
+      const body = (await response.json()) as { notifications?: { metadata?: Record<string, string>; actions?: object[] }[] };
       for (const n of body.notifications ?? []) {
-        if (n.title !== guidance.question) continue;
+        if (n.metadata?.guidance_request_id !== guidance.id) continue;
         n.actions = [
           {
             kind: 'ACTION_KIND_ANSWER_QUESTION',
