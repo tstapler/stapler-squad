@@ -443,6 +443,9 @@ Do not modify the code. Only write the review verdict.
 			reviewResolvedModel = ""
 		}
 		callOpts.Model = reviewResolvedModel
+		// The "review" key is shared by every item; resuming it would put one item's
+		// diff and verdict in another's conversation.
+		callOpts.FreshSession = true
 		// callStart is recorded immediately before the headless call sequence
 		// (capability self-check, then CallBlocking) so Epic 2.5's duration_ms=
 		// observability logging reflects the real cost of this re-review attempt,
