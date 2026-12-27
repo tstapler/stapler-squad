@@ -131,6 +131,7 @@ go_library(
         "//session/importer",
         "//session/instance",
         "//session/itemlink",
+        "//session/launch",
         "//session/markerstore",
         "//session/proccontract",
         "//session/programkind",

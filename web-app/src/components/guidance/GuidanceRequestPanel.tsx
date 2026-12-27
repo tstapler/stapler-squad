@@ -36,6 +36,8 @@ function useGuidanceAnswering() {
         const result = await answerGuidanceRequest({ id, answer }).unwrap();
         if (!result.applied) {
           setAnswerError("This question was already answered by someone else.");
+        } else if (result.notAppliedReason) {
+          setAnswerError(`Not applied: ${result.notAppliedReason}`);
         }
       } catch (err) {
         setAnswerError(

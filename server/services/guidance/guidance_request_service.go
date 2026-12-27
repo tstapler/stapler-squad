@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/itemlink"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -368,6 +369,10 @@ func (s *GuidanceRequestService) CreateGuidanceRequest(
 		return nil, err
 	}
 
+	if domain.ImpersonatesOwnerAction(msg.GetQuestionText()) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("question_text must not start with an owner-action or waiver marker"))
+	}
+
 	// Cap is a caller-supplied parameter (domain.CreateGuidanceRequestInput.Cap),
 	// not something CreateGuidanceRequest reads from config itself — see that
 	// field's doc comment. 0 falls back to domain.DefaultGuidanceRequestPendingCap
@@ -412,7 +417,13 @@ func (s *GuidanceRequestService) AnswerGuidanceRequest(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid id: %w", err))
 	}
 
-	data, applied, err := s.AnswerAs(ctx, id.String(), req.Msg.GetAnswer(), HumanAnswerer())
+	if launch.IsAgentRequest(req.Header()) {
+		ctx = domain.WithAcActor(ctx, domain.AcActor{Class: domain.AcActorAgentSession, Source: "api"})
+	}
+	data, applied, notApplied, err := s.answer(ctx, id.String(), req.Msg.GetAnswer(), HumanAnswerer())
+	if errors.Is(err, domain.ErrAnswererForbidden) {
+		return nil, connect.NewError(connect.CodePermissionDenied, err)
+	}
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
@@ -421,8 +432,9 @@ func (s *GuidanceRequestService) AnswerGuidanceRequest(
 	}
 
 	return connect.NewResponse(&sessionv1.AnswerGuidanceRequestResponse{
-		Request: s.toProto(data),
-		Applied: applied,
+		Request:          s.toProto(data),
+		Applied:          applied,
+		NotAppliedReason: notApplied,
 	}), nil
 }
 
