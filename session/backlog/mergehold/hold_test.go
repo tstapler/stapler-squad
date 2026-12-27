@@ -187,6 +187,18 @@ func TestSweep_should_ForgetClosedPR_And_NotifyOnce_When_DisarmFails(t *testing.
 	assert.Empty(t, r.gh.calls)
 }
 
+func TestSweep_should_NotifyOnce_When_DisarmKeepsFailingOnInactiveItem(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, map[int]string{1: "SQUASH"}, 1)
+	r.targets.PRs[0].Active = false
+	r.on = true
+	r.gh.disableErr = errors.New("boom")
+	for range 4 {
+		r.sweep()
+	}
+	assert.Equal(t, []string{"Backlog auto-merge hold failed"}, r.notes)
+}
+
 func TestSweep_should_NotRearm_When_ItemIsNoLongerActive(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, map[int]string{1: "SQUASH"}, 1)

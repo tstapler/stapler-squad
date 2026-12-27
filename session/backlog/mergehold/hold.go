@@ -253,8 +253,13 @@ func (h *Hold) syncPRs(ctx context.Context, repo github.RepoRef, tracked []Track
 		// failed to load), so it is neither forgotten nor re-armed.
 		stillActive, known := active[number]
 		switch {
-		case !isOpen || (known && !stillActive):
+		case !isOpen:
 			h.forget(repo, number)
+		case known && !stillActive:
+			// Still armed under a hold: forgetting it would reset the failure count and notify again.
+			if current == "" || !held {
+				h.forget(repo, number)
+			}
 		case known && !held:
 			h.release(ctx, repo, number, method, current)
 		}
