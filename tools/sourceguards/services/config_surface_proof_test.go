@@ -203,6 +203,10 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_ArtifactScanV2_ChangesReader",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
+	"flag:backlog:auto-merge-hold": {
+		testName:   "TestConfigSurfaceProof_BacklogAutoMergeHold_ChangesHeldAnswer",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
 	"flag:goal_mode": {
 		testName:   "TestConfigSurfaceProof_GoalMode_ChangesReader",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
