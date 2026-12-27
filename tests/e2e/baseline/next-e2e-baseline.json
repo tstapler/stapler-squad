@@ -114444,7 +114444,7 @@
    "spec": "window-switch-a11y.spec.ts",
    "project": "chromium",
    "title": "window switch: highlight, focus, announcement, tabpanel > tablistKeys_should_KeepFocusOnTargetTab_When_ArrowHomeEndEnterOrSpacePressed",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -114489,7 +114489,7 @@
    "spec": "window-switch-a11y.spec.ts",
    "project": "chromium-dom",
    "title": "window switch: highlight, focus, announcement, tabpanel > tablistKeys_should_KeepFocusOnTargetTab_When_ArrowHomeEndEnterOrSpacePressed",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [

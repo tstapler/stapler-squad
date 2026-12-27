@@ -110,8 +110,8 @@ absolute positioning or a portal), but that is beyond the scope of this item.
 
 | Failure | Root cause | Fixed by |
 |---|---|---|
-| window-switch-a11y textbox not visible | Focus stolen by handleWindowSwitchCommitted | PR #1415 |
-| multi-window-cross-tab fill timeout | Same focus-steal root cause | PR #1415 |
+| window-switch-a11y textbox not visible | Focus stolen by handleWindowSwitchCommitted | PR #1413 |
+| multi-window-cross-tab fill timeout | Same focus-steal root cause | PR #1413 |
 | window-switch-a11y stale assertions | Tab-sequence and scoping bugs | PR #1415 |
 | All 5 specs on "Next build" | Next build removed | PR #1385 |
 | a11y-responsiveness axe violations | Real nested-interactive violation | This item |
