@@ -749,7 +749,7 @@ func TestMergeHoldTargets_should_CoverSecondaryPRs_Workspaces_And_SharedPRs(t *t
 	}
 	assert.Equal(t, map[string]bool{"primary#1": true, "secondary#2": true, "shared#3": true}, prs)
 	assert.Len(t, targets.PRs, 3, "a shared PR is listed once")
-	repos := []string{}
+	repos := make([]string, 0, len(targets.Repos))
 	for _, r := range targets.Repos {
 		repos = append(repos, r.Repo())
 	}
