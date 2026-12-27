@@ -52,12 +52,14 @@ function scrollParentBounds(el: HTMLElement): { top: number; bottom: number } {
   return { top: 0, bottom: window.innerHeight };
 }
 
+const DROPDOWN_GAP_PX = 2; // matches dropdownWrapper's offset from the field
+
 /** True when the list doesn't fit below the field and there is more room above it. */
 function shouldOpenAbove(field: HTMLElement, listHeight: number): boolean {
   const rect = field.getBoundingClientRect();
   const bounds = scrollParentBounds(field);
   const below = bounds.bottom - rect.bottom;
-  return listHeight > below && rect.top - bounds.top > below;
+  return listHeight + DROPDOWN_GAP_PX > below && rect.top - bounds.top > below;
 }
 
 function tildeAbbreviate(p: string): string {
@@ -208,12 +210,12 @@ export function RepoPathInput({
 
   const showDropdown = open && (allEntries.length > 0 || isLoading);
 
-  // Re-measured when the row count changes: history and filesystem entries arrive after open.
+  // Re-measured when the rows change: entries arrive and resolve after open, changing the height.
   useLayoutEffect(() => {
     const container = containerRef.current;
     const dropdown = dropdownRef.current;
     setPlacementAbove(!!container && !!dropdown && shouldOpenAbove(container, dropdown.offsetHeight));
-  }, [showDropdown, allEntries.length, isLoading]);
+  }, [showDropdown, allEntries, isLoading]);
 
   const handleSelect = useCallback(
     (entry: CompletionEntry) => {
@@ -343,6 +345,7 @@ export function RepoPathInput({
         <div
           ref={dropdownRef}
           className={styles.dropdownWrapper}
+          data-testid="repo-path-dropdown"
           data-placement={placementAbove ? "above" : undefined}
         >
           <PathCompletionDropdown

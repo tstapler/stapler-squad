@@ -351,10 +351,10 @@ test.describe('repo path picker parity — dropdown placement', () => {
 
     const field = page.getByLabel('Parent Directory *');
     const list = page.getByRole('listbox');
-    // Settling leaves the list open. Close it the way a click outside does.
-    await field.evaluate((el) => el.blur());
-    await page.locator('body').dispatchEvent('mousedown');
+    // Settling leaves the list open. Escape closes only the list; blur so the focus() below reopens it.
+    await field.press('Escape');
     await expect(list).toBeHidden();
+    await field.blur();
     await field.evaluate((el, b) => el.scrollIntoView({ block: b }), block);
     await field.focus();
     await expect(list.getByRole('option').nth(4)).toBeVisible();
@@ -364,11 +364,11 @@ test.describe('repo path picker parity — dropdown placement', () => {
   test('T-E2E-RPP-009: a list with no room below opens upward, visible without scrolling', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { field, list } = await openListWithFieldAt(page, 'end');
-    await expect(list.locator('..')).toHaveAttribute('data-placement', 'above');
+    await expect(page.getByTestId('repo-path-dropdown')).toHaveAttribute('data-placement', 'above');
 
     const listBox = (await list.boundingBox())!;
     const fieldBox = (await field.boundingBox())!;
-    const dialogBox = (await page.getByRole('dialog').locator('> *').first().boundingBox())!;
+    const dialogBox = (await page.getByTestId('omnibar-modal').boundingBox())!;
     expect(listBox.y + listBox.height).toBeLessThanOrEqual(fieldBox.y);
     expect(listBox.y).toBeGreaterThanOrEqual(dialogBox.y);
   });
@@ -376,6 +376,6 @@ test.describe('repo path picker parity — dropdown placement', () => {
   test('T-E2E-RPP-010: at a desktop viewport the list still opens downward', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     const { list } = await openListWithFieldAt(page, 'start');
-    await expect(list.locator('..')).not.toHaveAttribute('data-placement', 'above');
+    await expect(page.getByTestId('repo-path-dropdown')).not.toHaveAttribute('data-placement', 'above');
   });
 });

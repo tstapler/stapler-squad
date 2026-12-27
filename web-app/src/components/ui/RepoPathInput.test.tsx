@@ -356,9 +356,9 @@ describe("RepoPathInput — Tab, Escape default, onEnter, aria-label", () => {
 describe("RepoPathInput — dropdown placement", () => {
   const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
 
-  function openInScrollBox(fieldTop: number, overflowY: React.CSSProperties["overflowY"] = "auto") {
+  function openInScrollBox(fieldTop: number, overflowY: React.CSSProperties["overflowY"] = "auto", listHeight = 200) {
     mockUseSessionRepoPaths.mockReturnValue(["/repo/a"]);
-    jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+    jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(listHeight);
     jest
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
@@ -389,6 +389,11 @@ describe("RepoPathInput — dropdown placement", () => {
 
   it("stays below when there is even less room above", () => {
     expect(openInScrollBox(110)).not.toHaveAttribute("data-placement");
+  });
+
+  it("counts the gap between the field and the list", () => {
+    // 101px below the field: a 100px list plus its 2px offset does not fit.
+    expect(openInScrollBox(359, "auto", 100)).toHaveAttribute("data-placement", "above");
   });
 
   it("measures against the viewport without a scrolling ancestor", () => {
