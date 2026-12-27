@@ -5,6 +5,9 @@ import (
 	"io/fs"
 )
 
+// Only main imports this package, so a web-only change does not rebuild or retest server
+// (tools/bzl/scoping/boundaries.txt: `server !server/web`).
+//
 //go:embed all:dist
 var distFS embed.FS
 

@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -524,5 +526,23 @@ func TestResolveProgramConfig_ResolvesCustomProgramID(t *testing.T) {
 	}
 	if resNonCustom.Command != "aider" {
 		t.Errorf("expected Command 'aider', got %q", resNonCustom.Command)
+	}
+}
+
+func TestSessionDefaults_ScrollMode_JSONRoundTrip(t *testing.T) {
+	bs, err := json.Marshal(SessionDefaults{ScrollMode: "tui"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bs), `"scroll_mode":"tui"`) {
+		t.Fatalf("scroll_mode missing from %s", bs)
+	}
+	var got SessionDefaults
+	if err := json.Unmarshal(bs, &got); err != nil || got.ScrollMode != "tui" {
+		t.Fatalf("round trip = %q, %v", got.ScrollMode, err)
+	}
+	empty, _ := json.Marshal(SessionDefaults{})
+	if strings.Contains(string(empty), "scroll_mode") {
+		t.Fatalf("empty ScrollMode must be omitted: %s", empty)
 	}
 }

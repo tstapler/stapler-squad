@@ -7,6 +7,7 @@ import { BottomNav } from "./BottomNav";
 import { KeyboardShortcutOverlay } from "@/components/ui/KeyboardShortcutOverlay";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useShortcut } from "@/lib/shortcuts/useShortcut";
+import { useSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { useNotificationShortcuts } from "@/lib/shortcuts/useNotificationShortcuts";
 import { CommandBar } from "@/components/command-bar/CommandBar";
 import { useNavigation } from "@/lib/contexts/NavigationContext";
@@ -37,10 +38,12 @@ export function CockpitShell({ children }: CockpitShellProps) {
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
 
   useNotificationShortcuts();
+  const singleCharEnabled = useSingleCharEnabled();
+  const helpLabel = singleCharEnabled ? "Keyboard shortcuts (?)" : "Keyboard shortcuts";
 
   // Global: [ → toggle nav drawer
   useShortcut("nav:toggle-drawer", {
-    key: "[",
+    key: singleCharEnabled ? "[" : undefined, // the action stays in the command bar and overlay
     context: "global",
     label: "Toggle navigation drawer",
     action: toggleDrawer,
@@ -48,7 +51,7 @@ export function CockpitShell({ children }: CockpitShellProps) {
 
   // Global: ? → open keyboard shortcut overlay
   useShortcut("shortcuts:open", {
-    key: "?",
+    key: singleCharEnabled ? "?" : undefined,
     context: "global",
     label: "Show keyboard shortcuts",
     action: openShortcuts,
@@ -84,10 +87,10 @@ export function CockpitShell({ children }: CockpitShellProps) {
       <CommandBar />
       <KeyboardShortcutOverlay isOpen={shortcutsOpen} onClose={closeShortcuts} />
       {showFloatingShortcutsButton && (
-        <Tooltip label="Keyboard shortcuts (?)" side="left" helpSlug="keyboard-shortcuts">
+        <Tooltip label={helpLabel} side="left" helpSlug="keyboard-shortcuts">
         <button
           onClick={openShortcuts}
-          aria-label="Keyboard shortcuts (?)"
+          aria-label={helpLabel}
           style={{
             position: "fixed",
             bottom: "1.5rem",

@@ -1,6 +1,11 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { DrawerNav } from "../DrawerNav";
+import type { AuthContextValue } from "@/lib/contexts/AuthContext";
+import { makeAuthContextValue } from "@/test-utils/authContextMock";
+
+let mockAuth: AuthContextValue = makeAuthContextValue();
+jest.mock("@/lib/contexts/AuthContext", () => ({ useAuth: () => mockAuth }));
 
 // Mock next/navigation — writable so individual tests can override usePathname
 const mockUsePathname = jest.fn(() => "/");
@@ -72,6 +77,7 @@ jest.mock("../DrawerNav.css", () => ({
 
 describe("DrawerNav", () => {
   beforeEach(() => {
+    mockAuth = makeAuthContextValue();
     mockUseFeatureFlags.mockReturnValue({ flags: {} });
     mockUsePathname.mockReturnValue("/");
   });
@@ -108,5 +114,45 @@ describe("DrawerNav", () => {
     render(<DrawerNav />);
     const reviewLink = screen.getByText("Review Queue").closest("a");
     expect(reviewLink).toHaveAttribute("aria-current", "page");
+  });
+
+  describe("auth chip (real AuthIndicator, only useAuth mocked)", () => {
+    const chip = () => screen.queryByRole("button", { name: /Open account menu/ });
+
+    it("DrawerNav_should_ShowChipInFooter_When_SignedIn", async () => {
+      mockAuth = makeAuthContextValue({ authEnabled: true, authenticated: true, hasLoaded: true, method: "local_code", expiresInSeconds: 2520 });
+      render(<DrawerNav />);
+      await screen.findByRole("button", { name: /Open account menu/ }, { timeout: 5000 });
+      expect(screen.getByTestId("auth-chip-slot")).toContainElement(chip());
+    });
+
+    it("DrawerNav_should_PlaceChipAfterNavLinksAndBeforeToggle_When_SignedIn", () => {
+      mockAuth = makeAuthContextValue({ authEnabled: true, authenticated: true, hasLoaded: true, method: "token" });
+      render(<DrawerNav />);
+      const order = Array.from(document.querySelectorAll<HTMLElement>("a[href], button")).filter((e) => !e.closest("[hidden]"));
+      const chipIdx = order.indexOf(chip() as HTMLElement);
+      const lastLink = order.map((e) => e.tagName).lastIndexOf("A");
+      const toggleIdx = order.indexOf(screen.getByRole("button", { name: "Toggle navigation" }));
+      expect(lastLink).toBeLessThan(chipIdx);
+      expect(chipIdx).toBeLessThan(toggleIdx);
+    });
+
+    it("DrawerNav_should_RenderNoChip_When_AuthDisabled", () => {
+      mockAuth = makeAuthContextValue({ authEnabled: false, hasLoaded: true });
+      render(<DrawerNav />);
+      expect(chip()).not.toBeInTheDocument();
+    });
+
+    it("DrawerNav_should_RenderNoChip_When_SignedOut", () => {
+      mockAuth = makeAuthContextValue({ authEnabled: true, authenticated: false, hasLoaded: true });
+      render(<DrawerNav />);
+      expect(chip()).not.toBeInTheDocument();
+    });
+
+    it("DrawerNav_should_RenderNothingInFooter_When_StatusStillLoading", () => {
+      mockAuth = makeAuthContextValue({ authEnabled: true, hasLoaded: false, loadState: "loading" });
+      render(<DrawerNav />);
+      expect(screen.getByTestId("auth-chip-slot")).toBeEmptyDOMElement();
+    });
   });
 });

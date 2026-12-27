@@ -175,6 +175,7 @@ export interface SeedQuestion {
 export interface SeededQuestionCard {
   rowId: string;
   question: string;
+  sessionUuid: string;
 }
 
 /**
@@ -214,7 +215,7 @@ export async function seedQuestionCard(
     },
   });
   await untilPersisted(request, baseUrl, 'guidance_request_id', id);
-  return { rowId: id, question: first.text };
+  return { rowId: id, question: first.text, sessionUuid };
 }
 
 /** Reads a durable question back, the way the card does. */
@@ -238,9 +239,27 @@ const FAKE_PANE = path.resolve(__dirname, '../fixtures/fake-question-pane.sh');
 // The captured dialog's own question and labels (session/testdata/reply_dialogs/question_single_select_3opts.txt).
 export const DIALOG_QUESTION = { text: 'Which color should the spike use?', header: 'Color', options: ['Red', 'Green', 'Blue'] };
 
+const sessionTitlesToCleanUp = new Set<string>();
+
+/** Remember a session this worker created so `deleteTrackedSessions` removes it before another project reuses the server. */
+export function trackSessionForCleanup(title: string): void {
+  sessionTitlesToCleanUp.add(title);
+}
+
+/** Delete every tracked session: a live question session otherwise shows up in later specs' review queue. */
+export async function deleteTrackedSessions(client: SessionClient): Promise<void> {
+  if (sessionTitlesToCleanUp.size === 0) return;
+  const sessions = await client.listSessions();
+  for (const s of sessions.filter((x) => sessionTitlesToCleanUp.has(x.title))) {
+    await client.deleteSession(s.id, true).catch(() => {});
+  }
+  sessionTitlesToCleanUp.clear();
+}
+
 /** A session whose pane shows the fixture dialog; `keyFile` receives the key it is sent. */
 export async function fakePaneSession(client: SessionClient, title: string, mode = ''): Promise<{ title: string; keyFile: string }> {
   const keyFile = path.join(os.tmpdir(), `ssq-fake-pane-${title}.key`);
+  trackSessionForCleanup(title);
   await client.createSession({ title, path: '/tmp', program: `bash ${FAKE_PANE} ${keyFile} ${mode}`.trim() });
   return { title, keyFile };
 }

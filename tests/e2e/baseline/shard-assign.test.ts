@@ -1,4 +1,4 @@
-import { assignShards, fileFilter, planDrift, shardLoads, timingsFromReport } from "../scripts/shard-assign";
+import { assignShards, fileFilter, forThemeSubset, planDrift, shardLines, shardLoads, stressPreload, timingsFromReport } from "../scripts/shard-assign";
 
 const timings = { specSeconds: { "big.spec.ts": 900, "mid-a.spec.ts": 300, "mid-b.spec.ts": 300, "small-a.spec.ts": 100, "small-b.spec.ts": 100, "tiny.spec.ts": 10 } };
 const files = Object.keys(timings.specSeconds);
@@ -23,11 +23,30 @@ describe("shard-assign", () => {
     expect(assignShards([...files].reverse(), timings, 3)).toEqual(assignShards(files, timings, 3));
   });
 
+  test("SA9: a shard that carries the stress pass gets correspondingly less parallel work", () => {
+    const t = { specSeconds: { "stress.spec.ts": 100, "a.spec.ts": 200, "b.spec.ts": 200, "c.spec.ts": 200 } };
+    const preload = stressPreload(["stress.spec.ts"], t, 2, 3);
+    expect(preload).toEqual([300, 0]);
+    expect(assignShards(["a.spec.ts", "b.spec.ts", "c.spec.ts"], t, 2, preload)).toEqual([["c.spec.ts"], ["a.spec.ts", "b.spec.ts"]]);
+    expect(stressPreload([], t, 2, 3)).toEqual([]);
+  });
+
+  test("SA10: a theme subset costs the contrast spec proportionally less", () => {
+    const t = { specSeconds: { "notification-contrast-over-xterm.spec.ts": 900, "a.spec.ts": 50 } };
+    expect(forThemeSubset(t, "light,dark").specSeconds).toEqual({ "notification-contrast-over-xterm.spec.ts": 300, "a.spec.ts": 50 });
+    expect(forThemeSubset(t, "")).toBe(t);
+  });
+
   test("SA5: the file filter is anchored so files.spec.ts cannot also select profiles.spec.ts", () => {
     const re = new RegExp(fileFilter("files.spec.ts"));
     expect(re.test("/w/stapler-squad/tests/e2e/files.spec.ts")).toBe(true);
     expect(re.test("/w/stapler-squad/tests/e2e/profiles.spec.ts")).toBe(false);
     expect(re.test("/w/stapler-squad/tests/e2e/sub/files.spec.ts")).toBe(false);
+  });
+
+  test("SA8: --raw prints spec paths unchanged; the default prints anchored filters", () => {
+    expect(shardLines(["terminal-stress/a.spec.ts"], true)).toEqual(["terminal-stress/a.spec.ts"]);
+    expect(shardLines(["a.spec.ts"], false)).toEqual([fileFilter("a.spec.ts")]);
   });
 
   test("SA6: timings sum every attempt of every project, so retry-heavy specs weigh more", () => {

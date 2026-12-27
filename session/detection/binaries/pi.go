@@ -4,7 +4,7 @@ import "github.com/tstapler/stapler-squad/session/detection/dtypes"
 
 // PiDetector implements dtypes.BinaryDetector for the pi coding-agent CLI.
 // pi's live status is tracked via a separate `pi --mode json` side-channel
-// subprocess (session/instance_pi_status.go), not by pane scraping, so
+// subprocess (session/pisession/pi.go), not by pane scraping, so
 // Patterns() is empty -- mirrors AiderDetector's shape before its own
 // approval pattern was added.
 type PiDetector struct{}

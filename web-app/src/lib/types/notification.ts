@@ -29,12 +29,16 @@ export interface NotificationData {
    * in Go). The only input to "pinned"; never derive it from `notificationType`.
    */
   isPendingDecision?: boolean;
+  /** The answer to something the operator just did (a click): shown even in Quiet mode, which only demotes unprompted toasts. */
+  directReply?: boolean;
   /** Times an identical (session, type) toast replaced its predecessor; shown as "x2". */
   repeatCount?: number;
   /** Inline actions the server says are valid now (never stored); absent for stream-only items. */
   actions?: NotificationActionDescriptor[];
   /** Additional metadata key-value pairs */
   metadata?: Record<string, string>;
+  /** Overrides the View button's label ("View Session" by default). */
+  viewLabel?: string;
   onView?: () => void;
   onDismiss?: () => void;
   onFocusWindow?: () => void;

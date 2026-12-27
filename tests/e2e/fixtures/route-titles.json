@@ -37,6 +37,8 @@
   "/settings/unfinished": "Unfinished Sources - Settings - Stapler Squad",
   "/test/escape-codes": "Stapler Squad Sessions",
   "/test/layout-overlap": "Stapler Squad Sessions",
+  "/test/modal-frame": "Stapler Squad Sessions",
+  "/test/modal-cluster-a": "Stapler Squad Sessions",
   "/test/terminal-stress": "Stapler Squad Sessions",
   "/triggers": "Triggers - Stapler Squad",
   "/unfinished": "Up Next - Stapler Squad",

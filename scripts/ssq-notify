@@ -202,7 +202,7 @@ if [[ "$DRY_RUN" == "true" ]]; then
 fi
 
 # Send request to server using ConnectRPC JSON format
-response=$(curl -s -w "\n%{http_code}" \
+response=$(curl -s --noproxy '*' -w "\n%{http_code}" \
     -X POST \
     -H "Content-Type: application/json" \
     -d "$request_json" \

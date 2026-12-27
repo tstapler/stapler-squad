@@ -47,7 +47,7 @@
  *
  * SECOND PRE-EXISTING BUG found while adding §7.2/§7.9/§7.13/§7.15 below
  * (2026-09-01), unrelated to Jules: GetBacklogItem's handler
- * (backlog_service_query.go) enriches each returned ItemSession with
+ * (backlogsvc/reads/query.go) enriches each returned ItemSession with
  * worktree_branch/worktree_path via a per-session GetWorktreeDataBySessionUUID
  * lookup AFTER the shared backlogItemToProto conversion — a step ListBacklogItems
  * (and the WatchBacklogItems push it shares backlogItemToProto with) does not
@@ -63,7 +63,7 @@
  * its attempts. Independently verified correct via direct GetBacklogItem/
  * ListBacklogItems calls against the same server (a client-side merge bug,
  * not a data bug). Not fixed here (out of this file's scope, and a shared
- * useWatchBacklogItems.ts/backlog_service_query.go fix risks colliding with
+ * useWatchBacklogItems.ts/backlogsvc/reads/query.go fix risks colliding with
  * concurrent work on those files) — openItemAvoidingWatchListRace below
  * neuters just the one competing ListBacklogItems call, scoped to a single
  * open, rather than trying to outrun it.
@@ -75,6 +75,7 @@ import { BacklogItemDetailPage } from "./pages/BacklogItemDetailPage";
 import {
   seedWorkSessionWithWorktreeDirect,
   createBacklogItemDirect,
+  skipPlanningDirect,
   enableBacklogFeatureFlag,
 } from "./pages/BacklogMutations";
 import {
@@ -185,7 +186,8 @@ test.describe("jules dispatch gating", () => {
     await updateJulesConfigDirect(request, { enabled: true, apiKey: "AIzaSyD-E2E-STUB" });
 
     const title = `e2e jules egress gate ${Date.now()}`;
-    await seedWorkSessionWithWorktreeDirect(request, { title, status: "ready" });
+    const { itemId } = await seedWorkSessionWithWorktreeDirect(request, { title, status: "ready" });
+    await skipPlanningDirect(request, itemId);
 
     const backlogPage = new BacklogPage(page);
     await backlogPage.goto();
@@ -236,6 +238,7 @@ test.describe("jules dispatch gating", () => {
     const title = `e2e jules happy path ${Date.now()}`;
     const repoPath = `${slotTmp("e2e-jules-repo")}-${Date.now()}`;
     const { itemId } = await seedWorkSessionWithWorktreeDirect(request, { title, status: "ready", repoPath });
+    await skipPlanningDirect(request, itemId);
     await confirmEgressConsentDirect(request, repoPath);
 
     const backlogPage = new BacklogPage(page);
@@ -294,6 +297,7 @@ test.describe("jules dispatch gating", () => {
     // repo_path -- unrelated to (and unmasked by) interceptDispatchToJules-
     // WithSeededSession, which only intercepts the later DispatchToJules call.
     const { itemId } = await seedWorkSessionWithWorktreeDirect(request, { title, status: "ready", repoPath });
+    await skipPlanningDirect(request, itemId);
 
     const backlogPage = new BacklogPage(page);
     await backlogPage.goto();
@@ -392,9 +396,9 @@ test.describe("jules dispatch gating", () => {
 
   // §7.15 (ux.md AC #15): the Branch field prefills from the item's tracked
   // branch (never blank) when a prior local session exists; an item with no
-  // prior local session at all gets a disabled Dispatch to Jules with the
-  // no-branch reason, and the dialog cannot be opened through it.
-  test("prefills the Branch field from the item's tracked branch, and disables Dispatch to Jules with a no-branch reason when none exists", async ({
+  // prior local session at all gets a suggested jules/ branch and a note that
+  // it will be created.
+  test("prefills the Branch field from the item's tracked branch, and suggests a new branch when none exists", async ({
     page,
     request,
   }) => {
@@ -423,16 +427,14 @@ test.describe("jules dispatch gating", () => {
     await julesPage.cancelButton.click();
     await expect(julesPage.dialog).not.toBeVisible();
 
-    // Half 2: fresh item, zero sessions -> disabled with the no-branch
-    // reason, and clicking cannot open the dialog.
+    // Half 2: fresh item, zero sessions -> enabled, suggested branch explained.
     await backlogPage.goto();
     await dismissOnboardingIfPresent(page);
     await backlogPage.waitForItemCards();
     await detailPage.openItemByTitle(noSessionTitle);
-    await expect(julesPage.trigger).toBeDisabled();
-    await expect(julesPage.triggerReason).toHaveText(
-      "This item has no branch yet — spawn a local session (or push a branch) before dispatching to Jules."
-    );
-    await expect(julesPage.dialog).not.toBeAttached();
+    await expect(julesPage.trigger).toBeEnabled();
+    await julesPage.openDialog();
+    await expect(julesPage.branchInput).toHaveValue(/^jules\/.+/);
+    await expect(julesPage.newBranchNote).toBeVisible();
   });
 });

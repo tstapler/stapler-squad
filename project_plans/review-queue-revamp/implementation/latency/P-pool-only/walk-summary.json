@@ -1,0 +1,236 @@
+{
+ "meta": {
+  "label": "P-pool-only",
+  "flagsApplied": {
+   "terminal_ws_pool": true,
+   "ghostty_renderer": false,
+   "mobile_input_layer": true,
+   "review_queue_dense_layout": false,
+   "review_queue_prefetch": false,
+   "review_queue_snapshot_first": false
+  },
+  "dwellMs": 2500,
+  "walks": 1,
+  "notes": {
+   "errors": [],
+   "beaconJoin": {
+    "desktop": {
+     "consoleSamples": 12,
+     "beaconGroups": 12
+    },
+    "mobile": {
+     "consoleSamples": 12,
+     "beaconGroups": 12
+    }
+   },
+   "dwellMs": 2500,
+   "walks": 1
+  }
+ },
+ "summary": {
+  "desktop": {
+   "walk_click": {
+    "total_console": {
+     "n": 1,
+     "p50": 1154,
+     "p95": 1154,
+     "min": 1154,
+     "max": 1154,
+     "mean": 1154
+    },
+    "select_ready_cold": {
+     "n": 1,
+     "p50": 1154,
+     "p95": 1154,
+     "min": 1154,
+     "max": 1154,
+     "mean": 1154
+    },
+    "select_to_mount": {
+     "n": 1,
+     "p50": 327,
+     "p95": 327,
+     "min": 327,
+     "max": 327,
+     "mean": 327
+    },
+    "mount_to_connect": {
+     "n": 1,
+     "p50": 537,
+     "p95": 537,
+     "min": 537,
+     "max": 537,
+     "mean": 537
+    },
+    "connect_to_first_data": {
+     "n": 1,
+     "p50": 211,
+     "p95": 211,
+     "min": 211,
+     "max": 211,
+     "mean": 211
+    },
+    "first_data_to_paint": {
+     "n": 1,
+     "p50": 79,
+     "p95": 79,
+     "min": 79,
+     "max": 79,
+     "mean": 79
+    }
+   },
+   "walk_step": {
+    "total_console": {
+     "n": 11,
+     "p50": 517,
+     "p95": 562,
+     "min": 480,
+     "max": 562,
+     "mean": 518.0909090909091
+    },
+    "select_ready_cold": {
+     "n": 11,
+     "p50": 517,
+     "p95": 562,
+     "min": 480,
+     "max": 562,
+     "mean": 518.0909090909091
+    },
+    "select_to_mount": {
+     "n": 11,
+     "p50": 9,
+     "p95": 11,
+     "min": 8,
+     "max": 11,
+     "mean": 9.090909090909092
+    },
+    "mount_to_connect": {
+     "n": 11,
+     "p50": 205,
+     "p95": 249,
+     "min": 159,
+     "max": 249,
+     "mean": 208.27272727272728
+    },
+    "connect_to_first_data": {
+     "n": 11,
+     "p50": 207,
+     "p95": 209,
+     "min": 205,
+     "max": 209,
+     "mean": 206.63636363636363
+    },
+    "first_data_to_paint": {
+     "n": 11,
+     "p50": 98,
+     "p95": 108,
+     "min": 62,
+     "max": 108,
+     "mean": 93.9090909090909
+    }
+   }
+  },
+  "mobile": {
+   "walk_click": {
+    "total_console": {
+     "n": 1,
+     "p50": 1005,
+     "p95": 1005,
+     "min": 1005,
+     "max": 1005,
+     "mean": 1005
+    },
+    "select_ready_cold": {
+     "n": 1,
+     "p50": 1005,
+     "p95": 1005,
+     "min": 1005,
+     "max": 1005,
+     "mean": 1005
+    },
+    "select_to_mount": {
+     "n": 1,
+     "p50": 320,
+     "p95": 320,
+     "min": 320,
+     "max": 320,
+     "mean": 320
+    },
+    "mount_to_connect": {
+     "n": 1,
+     "p50": 433,
+     "p95": 433,
+     "min": 433,
+     "max": 433,
+     "mean": 433
+    },
+    "connect_to_first_data": {
+     "n": 1,
+     "p50": 206,
+     "p95": 206,
+     "min": 206,
+     "max": 206,
+     "mean": 206
+    },
+    "first_data_to_paint": {
+     "n": 1,
+     "p50": 46,
+     "p95": 46,
+     "min": 46,
+     "max": 46,
+     "mean": 46
+    }
+   },
+   "walk_step": {
+    "total_console": {
+     "n": 11,
+     "p50": 362,
+     "p95": 376,
+     "min": 307,
+     "max": 376,
+     "mean": 347.27272727272725
+    },
+    "select_ready_cold": {
+     "n": 11,
+     "p50": 362,
+     "p95": 376,
+     "min": 307,
+     "max": 376,
+     "mean": 347.27272727272725
+    },
+    "select_to_mount": {
+     "n": 11,
+     "p50": 8,
+     "p95": 11,
+     "min": 7,
+     "max": 11,
+     "mean": 7.909090909090909
+    },
+    "mount_to_connect": {
+     "n": 11,
+     "p50": 110,
+     "p95": 149,
+     "min": 58,
+     "max": 149,
+     "mean": 114.36363636363636
+    },
+    "connect_to_first_data": {
+     "n": 11,
+     "p50": 206,
+     "p95": 210,
+     "min": 113,
+     "max": 210,
+     "mean": 176.1818181818182
+    },
+    "first_data_to_paint": {
+     "n": 11,
+     "p50": 48,
+     "p95": 57,
+     "min": 45,
+     "max": 57,
+     "mean": 48.90909090909091
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,13 @@
+# Hand-written: exposes files read by tests (Gazelle ignores BUILD files without Go sources).
+exports_files(
+    ["playwright.website-demos.config.ts"],
+    visibility = ["//tools/promo:__subpackages__"],
+)
+
+exports_files(
+    [
+        "helpers/local-sign-in.ts",
+        "tools/parity-collect.ts",
+    ],
+    visibility = ["//web-app:__pkg__"],
+)

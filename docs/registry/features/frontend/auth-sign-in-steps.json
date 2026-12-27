@@ -1,0 +1,14 @@
+{
+  "id": "auth:sign-in-steps",
+  "type": "frontend",
+  "description": "Three-step token-mode sign-in on the login page: run the command, open or paste the link, check again",
+  "component": "SignInSteps",
+  "path": "web-app/src/app/login/SignInSteps.tsx",
+  "markerLine": 2,
+  "tested": true,
+  "testIds": [
+    "LoginPage_should_ShowStepsAndCopyButtonAndNoPasskeyButton_When_LoginMethodsLocalCode",
+    "ux70_should_ShowNeutralHintAndNotNavigate_When_PastedLinkIsBad"
+  ],
+  "lastModified": "2026-12-01T00:51:02Z"
+}

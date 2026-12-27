@@ -1,0 +1,7 @@
+> Cache the price lookup
+
+Variant: trust each price for 30 seconds.
+
+* Edit(pricing/cache.go)
+
+Done. The diff is ready to compare.

@@ -14,6 +14,7 @@ export interface StressTestMetrics {
   memoryGrowthRate: number;
   bytesGenerated: number;
   elapsed: number;
+  linesProcessed: number;
 }
 
 const TEST_STATUS_TESTID = 'test-status';
@@ -70,6 +71,11 @@ export async function waitForTestCompletion(page: Page, timeoutMs: number = 6000
   await expect(page.getByTestId(TEST_STATUS_TESTID)).toHaveText('completed', { timeout: timeoutMs });
 }
 
+/** Log lines the terminal has parsed; 0 for non-log presets. */
+export async function getLinesProcessed(page: Page): Promise<number> {
+  return Number(await page.getByTestId('lines-processed').textContent());
+}
+
 /**
  * Get current metrics from the page
  */
@@ -84,7 +90,10 @@ export async function getMetrics(page: Page): Promise<StressTestMetrics> {
   const bytesGenerated = await page.getByTestId('bytes-generated').textContent();
   const elapsed = await page.getByTestId('progress-elapsed').textContent();
 
+  const linesProcessed = await getLinesProcessed(page);
+
   return {
+    linesProcessed,
     framesRendered: parseInt(framesRendered?.replace(/,/g, '') || '0'),
     avgFrameTime: parseFloat(avgFrameTime?.replace(MS_UNIT, '') || '0'),
     p95FrameTime: parseFloat(p95FrameTime?.replace(MS_UNIT, '') || '0'),

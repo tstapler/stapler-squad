@@ -1,46 +1,15 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 
-const fadeIn = keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
-});
-
-const slideUp = keyframes({
-  from: { transform: "translateY(20px)", opacity: 0 },
-  to: { transform: "translateY(0)", opacity: 1 },
-});
-
 const spin = keyframes({
   to: { transform: "rotate(360deg)" },
 });
 
-export const overlay = style({
-  position: "fixed",
-  top: 0,
-  left: 0,
-  right: 0,
-  bottom: 0,
-  background: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  // eslint-disable-next-line no-restricted-syntax -- pre-existing slot, not yet in theme-contract zIndex
-  zIndex: 1000,
-  animation: `${fadeIn} 0.2s ease-out`,
-});
-
 export const menu = style({
-  background: vars.color.modalBackground,
-  border: `1px solid ${vars.color.borderColor}`,
-  borderRadius: "8px",
-  width: "90%",
-  maxWidth: "600px",
-  maxHeight: "80vh",
+  flex: 1,
+  minHeight: 0,
   display: "flex",
   flexDirection: "column",
-  boxShadow: "0 10px 40px rgba(0, 0, 0, 0.3)",
-  animation: `${slideUp} 0.2s ease-out`,
 });
 
 export const header = style({
@@ -83,6 +52,7 @@ export const closeButton = style({
 
 export const contentArea = style({
   flex: 1,
+  minHeight: 0,
   overflowY: "auto",
   padding: "24px",
 });

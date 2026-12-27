@@ -13,6 +13,7 @@ import { disableBacklogFeatureFlag } from './pages/BacklogMutations';
 import titles from './fixtures/route-titles.json';
 import baseline from './fixtures/next-baseline.json';
 import { baseUrl } from './helpers/base-url';
+import { titleWithOptionalCount } from './helpers/title';
 
 const BASE_URL = baseUrl();
 const FIXTURE = titles as Record<string, string>;
@@ -33,7 +34,7 @@ test.describe('route titles', () => {
   for (const [route, title] of Object.entries(FIXTURE)) {
     test(`hard load of ${route} has the fixture title`, async ({ page }) => {
       await page.goto(`${BASE_URL}${route}`, { waitUntil: 'domcontentloaded' });
-      await expect(page).toHaveTitle(title);
+      await expect(page).toHaveTitle(titleWithOptionalCount(title));
     });
   }
 
@@ -53,7 +54,7 @@ test.describe('route titles', () => {
       // The nav re-renders as feature flags load, so resolve the index fresh for every click.
       await links.nth((await currentHrefs()).indexOf(href)).click({ force: true });
       await expect.poll(() => normalise(page.url())).toBe(REDIRECTS[href] ?? href);
-      await expect(page, `title after clicking ${href}`).toHaveTitle(FIXTURE[href]);
+      await expect(page, `title after clicking ${href}`).toHaveTitle(titleWithOptionalCount(FIXTURE[href]));
     }
   });
 });

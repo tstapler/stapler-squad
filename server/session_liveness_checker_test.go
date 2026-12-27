@@ -4,22 +4,23 @@ import (
 	"context"
 	"testing"
 
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // fakeRegistryInstanceChecker records whether/how WithInstance was called, so
 // tests can prove newSessionLivenessChecker's registry fallback fires only when
 // no live instance is tracked — never for a session findLive already resolves.
-// A real *session.Registry would otherwise reconstruct-and-Start() a throwaway
+// A real *registry.Registry would otherwise reconstruct-and-Start() a throwaway
 // Instance on every call (see newSessionLivenessChecker's doc comment in
 // dependencies.go for the full incident this regression test guards against).
 type fakeRegistryInstanceChecker struct {
 	calls        int
 	lastSession  string
-	withInstance func(fn func(*session.LiveInstance) error) error
+	withInstance func(fn func(*instance.LiveInstance) error) error
 }
 
-func (f *fakeRegistryInstanceChecker) WithInstance(_ context.Context, sessionID string, fn func(*session.LiveInstance) error) error {
+func (f *fakeRegistryInstanceChecker) WithInstance(_ context.Context, sessionID string, fn func(*instance.LiveInstance) error) error {
 	f.calls++
 	f.lastSession = sessionID
 	if f.withInstance != nil {
@@ -38,17 +39,17 @@ func (f *fakeRegistryInstanceChecker) WithInstance(_ context.Context, sessionID 
 // *session.Instance on every 60s ReconcileStuck tick, which is what actually broke the
 // real review session's controller.
 func TestNewSessionLivenessChecker_should_SkipRegistry_When_LiveInstanceIsTracked(t *testing.T) {
-	inst, err := session.NewInstance(session.InstanceOptions{
+	inst, err := instance.NewInstance(instance.InstanceOptions{
 		Title:       "review:93565fa1",
 		Path:        t.TempDir(),
 		Program:     "true",
-		SessionType: session.SessionTypeDirectory,
+		SessionType: domain.SessionTypeDirectory,
 	})
 	if err != nil {
 		t.Fatalf("session.NewInstance: %v", err)
 	}
 
-	findLive := func(sessionUUID string) *session.Instance {
+	findLive := func(sessionUUID string) *instance.Instance {
 		if sessionUUID != inst.UUID {
 			t.Fatalf("findLive called with unexpected sessionUUID %q, want %q", sessionUUID, inst.UUID)
 		}
@@ -59,7 +60,7 @@ func TestNewSessionLivenessChecker_should_SkipRegistry_When_LiveInstanceIsTracke
 	checker := newSessionLivenessChecker(findLive, registry)
 	got := checker(inst.UUID)
 
-	if want := inst.TmuxSessionExists(); got != want {
+	if want := inst.Terminal().TmuxSessionExists(); got != want {
 		t.Errorf("checker(%q) = %v, want %v (inst.TmuxSessionExists())", inst.UUID, got, want)
 	}
 	if registry.calls != 0 {
@@ -73,9 +74,9 @@ func TestNewSessionLivenessChecker_should_SkipRegistry_When_LiveInstanceIsTracke
 // before the startup reconciliation loop reloads it).
 func TestNewSessionLivenessChecker_should_FallBackToRegistry_When_NoLiveInstanceIsTracked(t *testing.T) {
 	const sessionUUID = "no-live-instance-tracked"
-	findLive := func(string) *session.Instance { return nil }
+	findLive := func(string) *instance.Instance { return nil }
 	registry := &fakeRegistryInstanceChecker{
-		withInstance: func(fn func(*session.LiveInstance) error) error {
+		withInstance: func(fn func(*instance.LiveInstance) error) error {
 			// Simulate ErrSessionNotFound: fn is never invoked, alive stays false.
 			return nil
 		},

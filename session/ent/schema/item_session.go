@@ -41,7 +41,7 @@ func (ItemSession) Fields() []ent.Field {
 		field.String("end_reason").
 			Optional().
 			Default("").
-			Comment("Set only alongside ended_at for a headless (triage/review) call: classifyHeadlessCallError's bucket (\"shutdown\", \"timeout\", \"subprocess_start_error\", \"claude_not_found\", \"other\") or \"\" for a successful end / not yet classified. Lets orphan-recovery sweeps distinguish a call killed by our own graceful shutdown (retry immediately, no penalty) from a call that actually failed on its own merits (apply the normal backoff)."),
+			Comment("Set alongside ended_at on every session exit, any role: one of clean, crash, killed, turn_cap, idle_timeout, unknown, or a producer-specific value (pool_saturated, shutdown, parse_error, dispatch_failed, ...). A new write never leaves it blank (unknown when no cause is known; rows ended before this may be blank) and keeps the first specific reason. A failed headless (triage/review) call records classifyHeadlessCallError's bucket (\"shutdown\", \"timeout\", \"subprocess_start_error\", \"claude_not_found\", \"other\"); a successful one records clean. Lets orphan-recovery sweeps distinguish a call killed by our own graceful shutdown (retry immediately, no penalty) from a call that actually failed on its own merits (apply the normal backoff)."),
 		field.String("error_detail").
 			Optional().
 			Default("").
@@ -85,6 +85,9 @@ func (ItemSession) Fields() []ent.Field {
 		field.String("triage_result").
 			Optional().
 			Comment("JSON triage suggestions"),
+		field.String("diagnose_result").
+			Optional().
+			Comment("JSON {outcome,summary,filed_item_id,diagnosed_at} written by submit_diagnosis_result for a session_role=diagnose row, so the UI need not parse the activity-note text. Empty for older diagnose rows and every other role."),
 		field.String("verification_notes").
 			Optional().
 			Comment("Freeform verification evidence reported via request_review (commands run, manual checks performed) — not visible in the diff"),
@@ -92,6 +95,9 @@ func (ItemSession) Fields() []ent.Field {
 			Optional().
 			Default("").
 			Comment("The worktree's pre-work HEAD SHA, captured once when this session spawns. This is the BASE of the review gate's base..HEAD diff — by construction always an ancestor of main. It is NOT evidence of anything having shipped: any \"is this session's work on main?\" check must read last_commit_sha (live-refreshed), never this. Splitting the two is the fix for BUG-047's collateral damage, where the spawn-time base SHA was written into last_commit_sha and made IsCommitOnMain trivially true, causing closeIfSupersededByMain to close a real, unmerged PR as \"superseded\"."),
+		field.Bool("diff_truncated").
+			Default(false).
+			Comment("Set at review-session spawn: true when the diff handed to the reviewer was truncated to fit the context budget. Copied onto the review verdict by submit_review_verdict."),
 		field.String("last_commit_sha").
 			Optional().
 			Comment("The work session's CURRENT tip commit, re-read from the session's worktree HEAD on every reconciliation tick by refreshWorkSessionGitActivity (session/backlog_lifecycle.go) for as long as the session is active. Safe to treat as \"the latest commit this session authored\". For the pre-work baseline, use base_commit_sha."),

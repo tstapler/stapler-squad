@@ -2,6 +2,7 @@
 
 import type { PaneNode } from "@/lib/pane/paneTypes";
 import type { NamedWindow } from "@/lib/window/windowTypes";
+import { workspaceDisplayName } from "@/lib/window/workspaceName";
 import * as styles from "@/styles/window/windowOverview.css";
 
 export type SessionTitleLookup = (sessionId: string) => string | undefined;
@@ -85,7 +86,7 @@ export function WindowPreviewCard({
     >
       {/* analytics-exempt */}
       <span className={styles.cardTitle}>
-        {position}. {w.name}
+        {position}. {workspaceDisplayName(w.name)}
       </span>
       <div className={styles.cardPreview}>
         <PaneNodePreview

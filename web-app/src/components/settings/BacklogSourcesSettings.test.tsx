@@ -447,7 +447,7 @@ describe("BacklogSourcesSettings — Epic 4.4: first-enable-of-backward-sync con
 
     fireEvent.click(screen.getByRole("switch", { name: /reflecting GitHub status back/ }));
 
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/archive 3 already-imported items/)).toBeInTheDocument();
     expect(within(dialog).getByText(/Bug A, Bug B, Bug C/)).toBeInTheDocument();
     expect(within(dialog).getByText(/can't be undone by disabling this toggle again/)).toBeInTheDocument();
@@ -473,7 +473,7 @@ describe("BacklogSourcesSettings — Epic 4.4: first-enable-of-backward-sync con
         forwardSyncCloseLabel: "",
       });
     });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("TestBacklogSourcesSettings_ShowsDialogWithCaveat_WhenPreviewCountIsZeroButPossiblyIncomplete", async () => {
@@ -487,7 +487,7 @@ describe("BacklogSourcesSettings — Epic 4.4: first-enable-of-backward-sync con
 
     fireEvent.click(screen.getByRole("switch", { name: /reflecting GitHub status back/ }));
 
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByTestId("backward-sync-confirm-incomplete-caveat")).toBeInTheDocument();
     expect(mockUpdateItemSource).not.toHaveBeenCalled();
   });
@@ -500,10 +500,10 @@ describe("BacklogSourcesSettings — Epic 4.4: first-enable-of-backward-sync con
     const toggle = screen.getByRole("switch", { name: /reflecting GitHub status back/ });
     fireEvent.click(toggle);
 
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByTestId("backward-sync-confirm-cancel"));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(mockUpdateItemSource).not.toHaveBeenCalled();
     expect(toggle).toHaveAttribute("aria-checked", "false");
   });
@@ -516,7 +516,7 @@ describe("BacklogSourcesSettings — Epic 4.4: first-enable-of-backward-sync con
 
     fireEvent.click(screen.getByRole("switch", { name: /reflecting GitHub status back/ }));
 
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByTestId("backward-sync-confirm-confirm"));
 
     await waitFor(() => {
@@ -530,7 +530,7 @@ describe("BacklogSourcesSettings — Epic 4.4: first-enable-of-backward-sync con
         forwardSyncCloseLabel: "",
       });
     });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("TestBacklogSourcesSettings_TogglePendingWhilePreviewInFlight", async () => {
@@ -563,7 +563,7 @@ describe("BacklogSourcesSettings — Epic 4.4: first-enable-of-backward-sync con
     fireEvent.click(toggle);
 
     expect(await screen.findByText("Couldn't check impact — try again")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(mockUpdateItemSource).not.toHaveBeenCalled();
   });
@@ -577,21 +577,22 @@ describe("BacklogSourcesSettings — Epic 4.4: first-enable-of-backward-sync con
     const toggle = screen.getByRole("switch", { name: /reflecting GitHub status back/ });
     await user.click(toggle);
 
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("alertdialog");
     const confirmButton = within(dialog).getByTestId("backward-sync-confirm-confirm");
     const cancelButton = within(dialog).getByTestId("backward-sync-confirm-cancel");
 
     await waitFor(() => expect(confirmButton).toHaveFocus());
 
-    // Tab from the last focusable element wraps to the first (focus trap).
-    fireEvent.keyDown(document, { key: "Tab" });
-    expect(cancelButton).toHaveFocus();
+    // Focus cannot leave the dialog: moving it back to the toggle behind is undone (focus trap).
+    toggle.focus();
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    cancelButton.focus();
 
     // Escape is treated as Cancel: closes the dialog, makes no RPC call, and
     // returns focus to the toggle that triggered it.
     fireEvent.keyDown(document, { key: "Escape" });
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(mockUpdateItemSource).not.toHaveBeenCalled();
     await waitFor(() => expect(toggle).toHaveFocus());
   });

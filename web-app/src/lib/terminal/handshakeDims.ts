@@ -14,3 +14,19 @@ export function isUsableTerminalSize(cols: number | undefined, rows: number | un
     rows >= MIN_HANDSHAKE_ROWS
   );
 }
+
+let lastHandshakeSize: { cols: number; rows: number } | null = null;
+
+/** The size of the most recent real attach, so prewarm probes ask the server for the size the next attach will. */
+export function rememberHandshakeSize(cols: number, rows: number): void {
+  lastHandshakeSize = { cols, rows };
+}
+
+export function lastHandshakeSizeHint(): { cols: number; rows: number } | null {
+  return lastHandshakeSize;
+}
+
+/** Test seam: forget the remembered size. */
+export function forgetHandshakeSizeForTest(): void {
+  lastHandshakeSize = null;
+}

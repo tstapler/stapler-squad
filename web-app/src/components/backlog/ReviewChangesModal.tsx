@@ -2,17 +2,15 @@
 // +feature: backlog:review-changes-modal
 
 import type { RefObject } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@connectrpc/connect";
 import { getConnectTransport } from "@/lib/api/transport";
 import { BacklogService } from "@/gen/session/v1/backlog_pb";
 import { DiffRenderer } from "@/components/shared/DiffRenderer";
 import { getErrorMessage } from "@/lib/utils/connectError";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import {
-  backdrop,
-  modal,
+  shell,
   modalHeader,
   modalTitle,
   modalLabel,
@@ -30,8 +28,6 @@ interface ReviewChangesModalProps {
 }
 
 export function ReviewChangesModal({ itemId, sessionId, sessionTitle, onClose, triggerRef }: ReviewChangesModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(modalRef, true, triggerRef);
   const [diff, setDiff] = useState<{ content: string; added: number; removed: number } | null>(null);
   const [loading, setLoading] = useState(true);
   // Distinct from a genuinely empty diff — a fetch failure must not render as
@@ -57,36 +53,11 @@ export function ReviewChangesModal({ itemId, sessionId, sessionTitle, onClose, t
     fetchDiff();
   }, [fetchDiff]);
 
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", handleKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
-  }, [onClose]);
-
-  if (typeof document === "undefined") return null;
-
-  return createPortal(
-    <>
-      <div className={backdrop} onClick={onClose} aria-hidden="true" />
-      <div
-        ref={modalRef}
-        className={modal}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="review-changes-title"
-        data-testid="review-changes-modal"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
+  return (
+    <ModalFrame onClose={onClose} size="xl" focus={{ restore: triggerRef }} testIds={{ panel: "review-changes-modal" }}>
+      <div className={shell}>
         <div className={modalHeader}>
-          <span id="review-changes-title" className={modalTitle}>
-            {sessionTitle ?? itemId}
-          </span>
+          <ModalHeading className={modalTitle}>{sessionTitle ?? itemId}</ModalHeading>
           <span className={modalLabel}>Changes</span>
           {sessionId && (
             <a
@@ -112,7 +83,6 @@ export function ReviewChangesModal({ itemId, sessionId, sessionTitle, onClose, t
           />
         </div>
       </div>
-    </>,
-    document.body,
+    </ModalFrame>
   );
 }

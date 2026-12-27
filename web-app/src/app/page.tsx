@@ -14,7 +14,6 @@ function isValidTab(tab: string | null): tab is SessionDetailTab {
 import { ResumeSessionModal } from "@/components/sessions/ResumeSessionModal";
 import { useSessionServiceContext } from "@/lib/contexts/SessionServiceContext";
 import { useKeyboard } from "@/lib/hooks/useKeyboard";
-import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
 import { useOmnibar } from "@/lib/contexts/OmnibarContext";
 import { PaneTilingContainer } from "@/components/pane/PaneTilingContainer";
 import { useWindowManager } from "@/lib/window/useWindowManager";
@@ -25,7 +24,9 @@ import type { NamedWindow, WindowId } from "@/lib/window/windowTypes";
 import { WindowTabStrip, type WindowTabStripHandle } from "@/components/window/WindowTabStrip";
 import { WindowKeepAliveHost, type WindowRenderContext } from "@/components/pane/WindowKeepAliveHost";
 import { ConnectingPlaceholder } from "@/components/window/ConnectingPlaceholder";
-import { getAllLeaves } from "@/lib/pane/paneUtils";
+import { isAwaitingTerminal } from "@/lib/window/isAwaitingTerminal";
+import { getAllLeaves, getMountedLeaves } from "@/lib/pane/paneUtils";
+import { useViewport } from "@/components/providers/ViewportProvider";
 import { useWindowsController } from "@/lib/window/useWindowsController";
 import { WindowHostSlot, useWindowsContext, type WindowHostInputs } from "@/lib/window/WindowsProvider";
 import {
@@ -36,6 +37,8 @@ import {
 } from "@/lib/window/useWindowFocusMemory";
 import { containsPaneId } from "@/lib/pane/paneUtils";
 import { WindowOverview } from "@/components/window/WindowOverview";
+import { WorkspaceSessionSwitcher } from "@/components/window/WorkspaceSessionSwitcher";
+import { workspaceDisplayName } from "@/lib/window/workspaceName";
 import { CockpitActionsProvider, type CockpitActions } from "@/lib/contexts/CockpitActionsContext";
 import { SessionViewModeProvider } from "@/lib/contexts/SessionViewModeContext";
 import { useSessionViewMode } from "@/lib/hooks/useSessionViewMode";
@@ -91,7 +94,6 @@ function HomeContent() {
 
   // Focus management: modal containers (tabIndex={-1}) and trigger element refs
   const sessionTriggerRef = useRef<HTMLElement | null>(null);
-  const deleteDialogRef = useRef<HTMLDivElement>(null);
   const lastFocusBeforeDelete = useRef<HTMLElement | null>(null);
   const windowTabStripRef = useRef<WindowTabStripHandle>(null);
 
@@ -114,9 +116,6 @@ function HomeContent() {
     notificationId: string | null;
     status: Exclude<SessionLookupOutcome, "found">;
   } | null>(null);
-
-  // Trap focus inside delete confirmation dialog; return focus on close
-  useFocusTrap(deleteDialogRef, !!deleteConfirmTarget, lastFocusBeforeDelete);
 
   const {
     sessions,
@@ -220,7 +219,7 @@ function HomeContent() {
   const handleWindowRenameRequest = useCallback(
     (id: WindowId) => {
       const target = windows.find((w) => w.id === id);
-      if (target) windowTabStripRef.current?.beginEdit(id, target.name);
+      if (target) windowTabStripRef.current?.beginEdit(id, workspaceDisplayName(target.name));
     },
     [windows]
   );
@@ -239,20 +238,49 @@ function HomeContent() {
     (sessionId: string) => paneSessionsRef.current.find((s) => s.id === sessionId)?.title,
     []
   );
+  const getSessionStatus = useCallback(
+    (sessionId: string) => paneSessionsRef.current.find((s) => s.id === sessionId)?.status,
+    []
+  );
+  const { isMobile, isFoldable } = useViewport();
+  const isNarrow = isMobile || isFoldable;
+  const [workspaceSessionsOpen, setWorkspaceSessionsOpen] = useState(false);
+  const autoLayoutCurrentWorkspace = useCallback(
+    () => dispatchPane(currentWindow.id, { type: "AUTO_LAYOUT", viewportWidth: window.innerWidth }),
+    [dispatchPane, currentWindow.id]
+  );
+  // Focused from an effect, which runs after the switcher's focus trap has returned focus to its button.
+  const [pickedPaneId, setPickedPaneId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pickedPaneId) return;
+    focusWindowContent(windowPanelRef.current, pickedPaneId);
+    setPickedPaneId(null);
+  }, [pickedPaneId]);
+  const focusWorkspacePane = useCallback(
+    (paneId: string) => {
+      dispatchPane(currentWindow.id, { type: "ZOOM_PANE", paneId: null });
+      dispatchPane(currentWindow.id, { type: "FOCUS_PANE", paneId });
+      setWorkspaceSessionsOpen(false);
+      // Focusing a terminal on a touch device pops the soft keyboard (design/ux.md S3).
+      if (!window.matchMedia?.("(pointer: coarse)").matches) setPickedPaneId(paneId);
+    },
+    [dispatchPane, currentWindow.id]
+  );
+  // Only mounted panes ever publish a connection status; waiting on the rest never ends.
   const connectingSessionsFor = useCallback(
-    (root: Parameters<typeof getAllLeaves>[0]) =>
-      getAllLeaves(root).flatMap((leaf) =>
-        leaf.viewKind === "session-detail" && leaf.sessionId
+    ({ root, focusedPaneId }: NamedWindow["paneState"]) =>
+      getMountedLeaves(root, focusedPaneId, isNarrow).flatMap((leaf) =>
+        leaf.viewKind === "session-detail" && leaf.sessionId && isAwaitingTerminal(getSessionStatus(leaf.sessionId))
           ? [{ id: leaf.sessionId, title: getSessionTitle(leaf.sessionId) ?? leaf.sessionId.slice(0, 8) }]
           : [],
       ),
-    [getSessionTitle]
+    [getSessionTitle, getSessionStatus, isNarrow]
   );
   useShortcut("window.overview", {
     key: "o",
     code: "KeyO",
     modifiers: { alt: true },
-    label: "Window overview",
+    label: "Workspace overview",
     context: "global",
     action: toggleWindowOverview,
   });
@@ -548,11 +576,9 @@ function HomeContent() {
   useKeyboard({
     // '?' is handled exclusively by CockpitShell's useShortcut to avoid dual-listener collision
     Escape: () => {
-      if (deleteConfirmTarget) {
-        setDeleteConfirmTarget(null);
-      } else if (resumeTarget) {
-        handleResumeCancel();
-      } else if (selectedSession) {
+      // An open dialog (delete, resume) dismisses itself on Escape; this must not also close the session behind it.
+      if (deleteConfirmTarget || resumeTarget) return;
+      if (selectedSession) {
         closeSession();
       }
     },
@@ -655,7 +681,7 @@ function HomeContent() {
   ]);
 
   const renderConnecting = (w: NamedWindow, { active }: { active: boolean }) => (
-    <ConnectingPlaceholder sessions={connectingSessionsFor(w.paneState.root)} active={active} />
+    <ConnectingPlaceholder sessions={connectingSessionsFor(w.paneState)} active={active} />
   );
   const renderWindow = (w: NamedWindow, { active, externalAssign }: WindowRenderContext<typeof externalSessionAssign>) =>
     lookup && active ? (
@@ -745,7 +771,18 @@ function HomeContent() {
             getWindows={getWindows}
             getSessionTitle={getSessionTitle}
             onOpenOverview={() => setWindowOverviewOpen(true)}
+            onAutoLayout={isNarrow ? undefined : autoLayoutCurrentWorkspace}
+            onOpenSessions={() => setWorkspaceSessionsOpen(true)}
           />
+          {workspaceSessionsOpen && (
+            <WorkspaceSessionSwitcher
+              leaves={getAllLeaves(currentWindow.paneState.root)}
+              focusedPaneId={currentWindow.paneState.focusedPaneId}
+              sessions={paneSessions}
+              onPick={focusWorkspacePane}
+              onClose={() => setWorkspaceSessionsOpen(false)}
+            />
+          )}
           {windowOverviewOpen && (
             <WindowOverview
               windows={windows}
@@ -775,7 +812,7 @@ function HomeContent() {
       {deleteConfirmTarget && (
         <DeleteSessionConfirmModal
           target={deleteConfirmTarget}
-          dialogRef={deleteDialogRef}
+          returnFocusRef={lastFocusBeforeDelete}
           onCancel={() => setDeleteConfirmTarget(null)}
           onConfirm={handleDeleteSession}
         />

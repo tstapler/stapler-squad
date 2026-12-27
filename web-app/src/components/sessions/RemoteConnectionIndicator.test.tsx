@@ -64,6 +64,14 @@ describe("RemoteConnectionIndicator", () => {
     expect(badge).toHaveAttribute("aria-label", "Remote connection: Reconnecting…");
   });
 
+  it("RemoteConnectionIndicator_should_ShowNeedsTrustBadge_When_StateIsNeedsTrust", () => {
+    renderWithStore(makeEntry(RemoteConnectionState.NEEDS_TRUST, RemoteConnectionState.CONNECTED));
+    const badge = screen.getByTestId("remote-connection-indicator");
+    expect(badge).toHaveAttribute("aria-label", "Remote connection: Needs trust");
+    // Needs trust is an owner action, not a failure: it must not raise the assertive disconnect alert.
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("RemoteConnectionIndicator_should_AnnouncePolitely_When_TransitioningFromConnectedToReconnecting", () => {
     const connectedStore = createTestStore(makeEntry(RemoteConnectionState.CONNECTED, RemoteConnectionState.RECONNECTING));
     const { rerender } = render(

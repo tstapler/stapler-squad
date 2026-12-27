@@ -193,7 +193,7 @@ describe("BacklogItemDetail — real trigger-ref wiring for focus return", () =>
     await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: /close changes viewer/i }));
 
-    expect(document.activeElement).toBe(viewChanges);
+    await waitFor(() => expect(document.activeElement).toBe(viewChanges));
   });
 
   it("BacklogItemDetail_should_RestoreFocusToViewDiffButtonNotViewChanges_When_OpenedFromVersionControlSectionAndClosed", async () => {
@@ -218,7 +218,7 @@ describe("BacklogItemDetail — real trigger-ref wiring for focus return", () =>
     await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: /close changes viewer/i }));
 
-    expect(document.activeElement).toBe(viewDiff);
+    await waitFor(() => expect(document.activeElement).toBe(viewDiff));
     expect(document.activeElement).not.toBe(screen.getByRole("button", { name: /view changes/i }));
   });
 
@@ -242,6 +242,6 @@ describe("BacklogItemDetail — real trigger-ref wiring for focus return", () =>
     await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: /close/i }));
 
-    expect(document.activeElement).toBe(browseFiles);
+    await waitFor(() => expect(document.activeElement).toBe(browseFiles));
   });
 });

@@ -13,6 +13,7 @@ interface FileDiffViewProps {
   /** Open the file itself (Files tab). */
   onOpenFile?: (path: string) => void;
   contextLines?: number;
+  contentContextLines?: number;
   onContextLinesChange?: (contextLines: number) => void;
 }
 
@@ -25,19 +26,20 @@ export function FileDiffView({
   onBack,
   onOpenFile,
   contextLines,
+  contentContextLines,
   onContextLinesChange,
 }: FileDiffViewProps) {
   return (
     <div className={styles.wrapper} data-testid="file-diff-view">
       <div className={styles.bar}>
-        <button type="button" className={styles.backButton} onClick={onBack} data-testid="file-diff-back">
+        <button type="button" className={styles.backButton} onClick={onBack} data-testid="file-diff-back">{/* analytics-exempt */}
           ← Back to file list
         </button>
         <span className={styles.path} title={path}>
           {path}
         </span>
         {onOpenFile && (
-          <button type="button" className={styles.backButton} onClick={() => onOpenFile(path)}>
+          <button type="button" className={styles.backButton} onClick={() => onOpenFile(path)}>{/* analytics-exempt */}
             Open file
           </button>
         )}
@@ -49,6 +51,7 @@ export function FileDiffView({
           added={added}
           removed={removed}
           contextLines={contextLines}
+          contentContextLines={contentContextLines}
           onContextLinesChange={onContextLinesChange}
         />
       </div>

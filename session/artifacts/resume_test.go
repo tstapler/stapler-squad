@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+
 	"github.com/tstapler/stapler-squad/session/scanstate"
 )
 
@@ -71,7 +73,7 @@ func appendLines(t *testing.T, path string, texts ...string) {
 
 func prURLs(t *testing.T, blob string) []string {
 	t.Helper()
-	var b SessionArtifactsBlob
+	var b domain.SessionArtifactsBlob
 	if err := json.Unmarshal([]byte(blob), &b); err != nil {
 		t.Fatal(err)
 	}
@@ -91,11 +93,12 @@ func TestScanFile_RestartDoesNotRescanUnchangedTranscript(t *testing.T) {
 	}
 
 	second := newHarness(states)
+	second.blob = first.blob // the blob store is shared across restarts
 	second.ae.restoreState(context.Background())
 	second.ae.scanFile(path)
 
-	// An artifact-free file never wrote a blob, so only the state table can
-	// have remembered it; a skipped scan never even resolves the session.
+	// The state table remembers the file (and that its blob carries a scan
+	// state); a skipped scan never even resolves the session.
 	if second.lookups != 0 {
 		t.Fatalf("unchanged file was rescanned after restart (lookups=%d)", second.lookups)
 	}
@@ -274,14 +277,14 @@ func TestRestoreState_KeepsSeededOffsetAheadOfStalePersistedOne(t *testing.T) {
 
 func TestMergeAndPersist_DedupsRepeatedCommands(t *testing.T) {
 	t.Parallel()
-	cmd := CommandArtifact{Type: "git_commit", Command: "git commit -m x", Detail: "x"}
-	raw, _ := json.Marshal(SessionArtifactsBlob{Commands: []CommandArtifact{cmd}})
+	cmd := domain.CommandArtifact{Type: "git_commit", Command: "git commit -m x", Detail: "x"}
+	raw, _ := json.Marshal(domain.SessionArtifactsBlob{Commands: []domain.CommandArtifact{cmd}})
 	ae := NewArtifactExtractor(
 		func(string, string) error { return nil },
 		func(string) (string, error) { return string(raw), nil },
 		func(string) (string, bool) { return "s", true },
 	)
-	blob := ae.mergeAndPersist("s", 1, nil, nil, nil, []CommandArtifact{cmd})
+	blob := ae.mergeAndPersist("s", 1, &scanFindings{commands: []domain.CommandArtifact{cmd}}, false)
 	if len(blob.Commands) != 1 {
 		t.Fatalf("commands = %v, want the repeat dropped", blob.Commands)
 	}

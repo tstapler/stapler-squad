@@ -1,0 +1,38 @@
+---
+title: Pick up where you left off
+description: Search your past Claude conversations, narrow them by date and resume one in a new session.
+tour:
+  title: Pick up where you left off
+  outcome: Find an old conversation, read how it ended and resume it without losing its context.
+  clip: pick-up-where-you-left-off
+  features: ["history-search"]
+  helpDoc: help/getting-started
+  order: 11
+  category: History & Debugging
+  audience: Anyone returning to earlier work
+  durationMin: 2
+  steps:
+    - text: Open History, switch to Full-Text and search for a word you remember.
+      shot: pick-up-where-you-left-off-1
+      alt: The history page in full-text mode with two matches for the word index, each showing the matching message.
+      caption: Marker 1 shows the search box. Each match shows who said the matching line.
+      narration: Two matches appear, one from the prompt and one from the agent's reply.
+    - text: In the Metadata view, set the date filter to This Week.
+      shot: pick-up-where-you-left-off-2
+      alt: The history list filtered to this week, showing six of eight conversations grouped by day.
+      caption: Marker 1 shows the date filter. Older conversations drop out of the list.
+      narration: The list shrinks from eight conversations to the six from the past week.
+    - text: Select a conversation to read its details and recent messages.
+      shot: pick-up-where-you-left-off-3
+      alt: A conversation selected in history, with its recent messages and the Resume button in the details panel.
+      caption: The details panel shows the recent messages above the Resume button.
+      narration: The agent's last reply says the flaky test now passes repeatedly.
+      annotated: false
+      quote: Fix the flaky checkout test
+    - text: Press Resume to continue it in a new session, or Cancel to leave it as it is.
+      shot: pick-up-where-you-left-off-4
+      alt: The Resume Session dialog with a session name and directory filled in, offering Cancel and Resume.
+      caption: The dialog shows the name and directory of the new session before anything starts.
+      narration: A confirmation dialog explains that resuming starts a new session continuing the conversation.
+      annotated: false
+---

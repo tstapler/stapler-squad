@@ -1,12 +1,15 @@
-// The website's demo clips. `name` is the file name (<name>.webm) and is mapped to a
-// feature card in website/scripts/build-features.mjs (DEMO_CLIP_BY_HEADING); `title`
-// is the title-card text. Add a clip here and the deploy
-// (.github/workflows/deploy-website.yml) records and ships it in the Pages artifact.
+// @feature website-demos
+// Legacy, non-tour demo clips. Tours live one per file in tours/<id>.ts and are found by
+// glob (scene.ts discoverScenes); this list only holds clips no tour owns yet. `name` is
+// the file name (<name>.webm), mapped to a feature card in website/scripts/build-features.mjs
+// (DEMO_CLIP_BY_HEADING); `title` is the title-card text.
+import { expect } from '@playwright/test';
+import { GROUP_BY, SEARCH, closeFilters, openFilters, showDiffColumn, widenList } from './dashboard';
 import { caption, typeSlowly, type ClipSpec } from './recorder';
+import { RULE_NAME, RULE_PATTERN, RULE_TOOL, DEMO_RULE } from './rules';
+import { hold } from './hold';
 
 export type Clip = ClipSpec;
-
-const SEARCH = 'input[aria-label="Search sessions"]';
 
 export const CLIPS: Clip[] = [
   {
@@ -14,25 +17,25 @@ export const CLIPS: Clip[] = [
     title: 'Every agent, one dashboard',
     scenes: async (page, clip) => {
       await page.goto('/');
-      await page.waitForSelector(SEARCH, { timeout: 30_000 });
-      clip.ready();
+      await widenList(page);
+      await showDiffColumn(page);
+      await clip.ready();
       await page.mouse.move(1240, 700); // park the pointer off the content
-      await page.waitForTimeout(800);
-      await caption(page, 'Six agents, grouped by category, in one view');
+      await hold(page, 800);
+      await caption(page, 'Every agent in one list, with its changes');
 
       await typeSlowly(page, SEARCH, 'payment');
-      await page.waitForTimeout(700);
+      await hold(page, 700);
       await caption(page, 'Search narrows the list as you type');
       await page.locator(SEARCH).first().clear();
 
-      const groupBy = page.locator('select[aria-label="Group sessions by"]').first();
-      if (await groupBy.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await groupBy.selectOption('tag');
-        await page.waitForTimeout(800);
-        await caption(page, 'Regroup by tag, branch, path, or status');
-        await groupBy.selectOption('category');
-      }
-      await page.waitForTimeout(600);
+      await openFilters(page);
+      await page.locator(GROUP_BY).selectOption('tag');
+      await expect(page.locator(GROUP_BY)).toHaveValue('tag');
+      await closeFilters(page);
+      await expect(page.locator('button[aria-label="Collapse API category"]')).toBeVisible();
+      await caption(page, 'Regroup by tag, branch, path, or status');
+      await hold(page, 600);
     },
   },
   {
@@ -41,31 +44,23 @@ export const CLIPS: Clip[] = [
     scenes: async (page, clip) => {
       await page.goto('/rules');
       await page.getByText('Approval Rules').first().waitFor({ timeout: 30_000 });
-      clip.ready();
-      await page.waitForTimeout(600);
-      const builtIn = page.getByRole('button', { name: /built.in/i }).first();
-      if (await builtIn.isVisible({ timeout: 3000 }).catch(() => false)) {
-        await builtIn.click();
-        await page.waitForTimeout(600);
-      }
-      await caption(page, 'Built-in rules approve the safe, routine commands');
+      await clip.ready();
+      await hold(page, 600);
+      await page.getByRole('button', { name: /^Built-in/ }).click();
+      await hold(page, 600);
+      await caption(page, 'Built-in rules cover the routine commands');
 
-      const all = page.getByRole('button', { name: /^all/i }).first();
-      if (await all.isVisible({ timeout: 2000 }).catch(() => false)) await all.click();
-      const add = page.getByRole('button', { name: /add custom rule/i }).first();
-      await add.click();
-      await page.waitForTimeout(500);
-      // data-testid / label locators, not placeholders: the form has been
-      // redesigned once already and placeholder text is the first thing to change.
-      await typeSlowly(page, '[data-testid="form-name-input"]', 'Allow git log', 90);
-      await typeSlowly(page, '[data-testid="form-tool-name-input"]', 'Bash', 90);
-      for (const [label, value] of [['Programs', 'git'], ['Subcommands (allow-list)', 'log']]) {
-        await typeSlowly(page, `label:has-text("${label}") input:not([type="hidden"])`, value, 90);
-        await page.keyboard.press('Enter');
-      }
-      await caption(page, 'Teach it what is always safe');
-      await page.getByRole('button', { name: /cancel/i }).first().click(); // never persist demo input
-      await page.waitForTimeout(500);
+      await page.getByRole('button', { name: /^All/ }).first().click();
+      await page.getByRole('button', { name: /add custom rule/i }).first().click();
+      await page.locator(RULE_NAME).first().waitFor();
+      // data-testid locators, not placeholders: the form has been redesigned once already.
+      await typeSlowly(page, RULE_NAME, DEMO_RULE.name, 60);
+      await typeSlowly(page, RULE_TOOL, DEMO_RULE.tool, 90);
+      await typeSlowly(page, RULE_PATTERN, DEMO_RULE.pattern, 60);
+      await expect(page.locator(RULE_PATTERN).first()).toHaveValue(DEMO_RULE.pattern);
+      await caption(page, 'Add your own pattern for what is always safe');
+      await page.getByRole('dialog').getByRole('button', { name: /cancel/i }).click(); // never persist demo input
+      await hold(page, 500);
     },
   },
 ];

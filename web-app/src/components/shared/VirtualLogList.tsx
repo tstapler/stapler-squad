@@ -2,7 +2,7 @@
 
 import React, { useRef, useState, useEffect, useCallback } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
-import type { LogEntry } from "@/lib/hooks/useLogViewer";
+import type { LogEntry, LogLevel } from "@/lib/hooks/useLogViewer";
 import { LogRow } from "./LogRow";
 import { ExpandedLogDetail } from "./ExpandedLogDetail";
 import * as styles from "./VirtualLogList.css";
@@ -15,6 +15,7 @@ interface VirtualLogListProps {
   searchQuery: string;
   onAtBottomStateChange: (atBottom: boolean) => void;
   onToggleRow: (index: number) => void;
+  onFilterByLevel?: (level: LogLevel) => void;
   virtuosoRef?: React.RefObject<VirtuosoHandle | null>;
 }
 
@@ -31,6 +32,7 @@ export function VirtualLogList({
   searchQuery,
   onAtBottomStateChange,
   onToggleRow,
+  onFilterByLevel,
   virtuosoRef,
 }: VirtualLogListProps) {
   // Internal ref used when caller doesn't provide one
@@ -55,15 +57,19 @@ export function VirtualLogList({
     }
   }, []);
 
-  // Announce when entries grow during live tail
-  const prevLengthRef = useRef(entries.length);
+  // Announce appended entries during live tail. Found by the previous last row, not by length:
+  // the length stays constant once the buffer is full.
+  const prevRef = useRef({ length: entries.length, lastId: entries.at(-1)?.id });
   useEffect(() => {
-    const added = entries.length - prevLengthRef.current;
-    prevLengthRef.current = entries.length;
+    const prev = prevRef.current;
+    prevRef.current = { length: entries.length, lastId: entries.at(-1)?.id };
+    let at = entries.length - 1;
+    while (at >= 0 && entries[at].id !== prev.lastId) at--;
+    const added = at >= 0 ? entries.length - 1 - at : entries.length - prev.length;
     if (added > 0 && isFollowing) {
       scheduleAnnouncement(added);
     }
-  }, [entries.length, isFollowing, scheduleAnnouncement]);
+  }, [entries, isFollowing, scheduleAnnouncement]);
 
   // Cleanup timer on unmount
   useEffect(() => {
@@ -87,6 +93,9 @@ export function VirtualLogList({
       </div>
 
       <Virtuoso
+        // initialTopMostItemIndex is read only at mount, so remount when the first rows arrive.
+        key={entries.length === 0 ? "empty" : "loaded"}
+        initialTopMostItemIndex={Math.max(entries.length - 1, 0)}
         ref={ref}
         data={entries}
         followOutput={isFollowing ? "smooth" : false}
@@ -101,6 +110,7 @@ export function VirtualLogList({
               isSelected={selectedRowIndex === index}
               onToggle={() => onToggleRow(index)}
               searchQuery={searchQuery}
+              onFilterByLevel={onFilterByLevel}
             />
             {expandedRowIndex === index && <ExpandedLogDetail entry={entry} />}
           </React.Fragment>

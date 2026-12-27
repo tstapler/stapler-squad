@@ -137,31 +137,32 @@ func TestWorktreeIsDirtyFast_DetectsMergeConflictStage(t *testing.T) {
 	assert.True(t, dirty, "an unresolved merge conflict must report dirty")
 }
 
-// TestWorktreeIsDirtyFast_UnbornHEAD_ReportsCleanRegardlessOfIndex documents
-// StagedDirty's existing, deliberately-preserved behavior for an unborn HEAD
-// (headHashes == nil): it treats the staged-vs-HEAD comparison as a no-op rather than
-// as "everything in the index is newly staged", matching
-// session/unfinished.GoGitVCSReader.hasUncommittedGoGitPhase's identical rule exactly
-// (see StagedDirty's doc comment) rather than introducing a new interpretation.
-func TestWorktreeIsDirtyFast_UnbornHEAD_ReportsCleanRegardlessOfIndex(t *testing.T) {
+// Content staged on an unborn HEAD is in no commit, so calling it clean would let the
+// worktree be removed with it.
+func TestIsDirtyFast_should_ReportDirty_When_HeadIsUnbornAndIndexHasEntries(t *testing.T) {
 	t.Parallel()
 	repoDir := t.TempDir()
 	repo, err := git.PlainInit(repoDir, false)
 	require.NoError(t, err)
+	var cache GitignoreFSCache
+	var headCache HeadTreeHashCache
+
+	dirty, err := IsDirtyFast(repoDir, &cache, &headCache)
+	require.NoError(t, err)
+	assert.False(t, dirty, "an empty repository has nothing to lose")
+
 	wt, err := repo.Worktree()
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "file.txt"), []byte("x"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "file.txt"), []byte("x"), 0o600))
 	_, err = wt.Add("file.txt")
 	require.NoError(t, err)
-
 	_, err = repo.Head()
 	require.ErrorIs(t, err, plumbing.ErrReferenceNotFound, "sanity check: repo must genuinely have no HEAD yet")
 
-	var cache GitignoreFSCache
-	var headCache HeadTreeHashCache
-	dirty, err := IsDirtyFast(repoDir, &cache, &headCache)
+	cache.Reset()
+	dirty, err = IsDirtyFast(repoDir, &cache, &headCache)
 	require.NoError(t, err)
-	assert.False(t, dirty)
+	assert.True(t, dirty)
 }
 
 // TestCachedHeadTreeHashes_ReusesCacheUntilHeadMoves is PerfFix-4's
@@ -268,4 +269,32 @@ func BenchmarkWorktreeIsDirty_FastVsGoGit(b *testing.B) {
 			}
 		}
 	})
+}
+
+// excused is the seam that lets callers discount a path without a second, full status walk:
+// it must see only differing paths and must not hide any other change.
+func TestIsDirtyFastExcept_should_DiscountOnlyExcusedPaths_When_TheyDiffer(t *testing.T) {
+	t.Parallel()
+	repoDir := setupTestRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "excused.txt"), []byte("new"), 0o600))
+	var asked []string
+	excuse := func(rel string) bool {
+		asked = append(asked, rel)
+		return rel == "excused.txt" || rel == "README.md"
+	}
+
+	dirty, err := IsDirtyFastExcept(repoDir, nil, nil, excuse)
+	require.NoError(t, err)
+	assert.False(t, dirty)
+	assert.Equal(t, []string{"excused.txt"}, asked, "clean paths are never asked about")
+
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("changed"), 0o600))
+	dirty, err = IsDirtyFastExcept(repoDir, nil, nil, excuse)
+	require.NoError(t, err)
+	assert.False(t, dirty)
+
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "other.txt"), []byte("new"), 0o600))
+	dirty, err = IsDirtyFastExcept(repoDir, nil, nil, excuse)
+	require.NoError(t, err)
+	assert.True(t, dirty)
 }

@@ -30,6 +30,10 @@ const withRaf = () => {
   (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = (cb: () => void) => setTimeout(cb, 0);
 };
 
+// manager.write() is fire-and-forget; the queue is FIFO, so a no-op item (SGR reset; an empty write never calls back)
+// resolves only after every earlier chunk landed.
+const flushed = (manager: TerminalStreamManager) => manager.enqueueWrite("\x1b[0m");
+
 const setup = () => {
   const raw = new HeadlessGhosttyTerminal(ghostty);
   const term = asXtermCompatible(raw as unknown as GhosttyWebTerminal);
@@ -87,6 +91,64 @@ describe("ghostty adapter: ITerminal contract", () => {
   });
 });
 
+describe("ghostty adapter: scroll position while output streams", () => {
+  const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `row-${from + i}`).join("\r\n");
+
+  it("write_should_KeepViewportAnchoredToHistory_When_UserScrolledUp", () => {
+    const { raw, term } = setup();
+    term.write(lines(0, 40));
+    raw.scrollLines(-10); // wheel up ten lines
+    const viewTop = () => raw.wasmTerm.getScrollbackLength() - raw.viewportY;
+    const anchoredTop = viewTop();
+    term.write(`\r\n${lines(40, 60)}`);
+    expect(raw.viewportY).toBeGreaterThan(0); // not yanked to the bottom
+    expect(viewTop()).toBe(anchoredTop); // and the same history line is still at the top
+  });
+
+  it("write_should_FollowOutput_When_ViewportIsAtBottom", () => {
+    const { raw, term } = setup();
+    term.write(lines(0, 40));
+    term.write(`\r\n${lines(40, 60)}`);
+    expect(raw.viewportY).toBe(0);
+  });
+
+  it("clear_should_ReturnToBottom_When_ScrollbackIsDropped", () => {
+    const { raw, term } = setup();
+    term.write(lines(0, 40));
+    raw.scrollLines(-10);
+    term.clear();
+    expect(raw.viewportY).toBe(0);
+  });
+
+  it("write_should_ReturnToBottom_When_ChunkClearsAndRefillsScrollback", () => {
+    const { raw, term } = setup();
+    term.write(lines(0, 40));
+    raw.scrollLines(-10);
+    term.write(`\x1b[3J\x1b[2J\x1b[H${lines(0, 60)}`);
+    expect(raw.viewportY).toBe(0);
+  });
+
+  it("write_should_ShiftAnimationTarget_When_WheelAnimationInFlight", () => {
+    const { raw, term } = setup();
+    term.write(lines(0, 40));
+    raw.scrollLines(-10);
+    raw.targetViewportY = 10;
+    const before = raw.wasmTerm.getScrollbackLength();
+    term.write(`\r\n${lines(40, 50)}`);
+    expect(raw.targetViewportY).toBe(10 + raw.wasmTerm.getScrollbackLength() - before);
+  });
+
+  it("scrollToBottom_should_StillWork_AfterAGuardedWrite", () => {
+    const { raw, term } = setup();
+    term.write(lines(0, 40));
+    raw.scrollLines(-10);
+    term.write("more");
+    raw.scrollToBottom();
+    expect(raw.viewportY).toBe(0);
+    expect(Object.hasOwn(raw, "scrollToBottom")).toBe(false); // the guard must not leave an own-property shadow behind
+  });
+});
+
 describe("ghostty adapter: TerminalStreamManager", () => {
   beforeAll(withRaf);
 
@@ -94,7 +156,7 @@ describe("ghostty adapter: TerminalStreamManager", () => {
     const { raw, manager } = setup();
     const lines = Array.from({ length: 3000 }, (_, i) => `line-${i}`);
     manager.write(lines.join("\r\n"));
-    await new Promise((r) => setTimeout(r, 50));
+    await flushed(manager);
     const got = transcript(raw);
     expect(got[got.length - 1]).toBe("line-2999");
     expect(got.filter((l) => l.startsWith("line-")).length).toBe(3000);
@@ -104,7 +166,7 @@ describe("ghostty adapter: TerminalStreamManager", () => {
     const { raw, term, manager } = setup();
     term.write("STALE ONE\r\nSTALE TWO\r\n");
     manager.write(`${ANSI_SNAPSHOT_PREFIX}FRESH ONE\r\nFRESH TWO`);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushed(manager);
     const text = transcript(raw).join("\n");
     expect(text).toContain("FRESH ONE");
     expect(text).not.toContain("STALE");

@@ -6,7 +6,7 @@ actually is done.
 
 ## The AC-completeness gate
 
-`request_review` (`server/mcp/tools_backlog.go`) no longer trusts a work
+`request_review` (`server/mcp/backlogtools/tools_backlog.go`) no longer trusts a work
 session's say-so. Before it transitions the item at all, it calls
 `unmetAcCriteriaError(item)`, which walks `item.AcceptanceCriteria` and
 fails closed unless every criterion has been marked `pass` via
@@ -28,6 +28,16 @@ A rejection:
   two doesn't get two independent budgets. Past `blockedCycleThreshold`
   (currently 3), the *next* `report_blocked` call escalates straight to
   `review` for a human instead of bouncing back to `ready`.
+
+### Attempted, target not met
+
+An honest miss (a measured threshold the work did not reach) has its own outcome, so it does not loop on
+the rejection above. `report_progress` accepts `status=not_met` with a required note holding the measured
+result; it is stored as `AcStatusFail`. `request_review` treats a failed criterion that has a note as
+attempted, not unmet, and moves the item to `review` even when `SkipReviewGate` is set (it never
+auto-completes). It also appends a `[request_review:ac_not_met]` note and sends one INPUT_REQUIRED/HIGH
+notification. The done-side AC-complete check still counts the criterion unsatisfied, so the owner decides:
+waive it (audited), relax it, or file a follow-up. A `fail` or `in_progress` criterion is still rejected.
 
 ## Synchronous cleanup on every terminal transition
 

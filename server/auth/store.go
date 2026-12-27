@@ -42,6 +42,9 @@ type storedCredential struct {
 	DisplayName     string                 `json:"display_name,omitempty"`
 	CreatedAt       time.Time              `json:"created_at,omitempty"`
 	LastUsedAt      *time.Time             `json:"last_used_at,omitempty"`
+	// RPID is the proxy RP ID the credential was registered on. Empty for LAN
+	// credentials and for every record written before the field existed.
+	RPID string `json:"rp_id,omitempty"`
 }
 
 // StoredCredentialInfo is the public view of a stored credential for the HTTP API.
@@ -51,6 +54,8 @@ type StoredCredentialInfo struct {
 	CreatedAt   *time.Time `json:"created_at,omitempty"`
 	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
 	SignCount   uint32     `json:"sign_count"`
+	// RPID labels the address the passkey belongs to; empty for LAN and legacy credentials.
+	RPID string `json:"rp_id,omitempty"`
 }
 
 // NewCredentialStore creates or loads the credential store from the workspace
@@ -61,7 +66,11 @@ func NewCredentialStore() (*CredentialStore, error) {
 		return nil, fmt.Errorf("get config dir: %w", err)
 	}
 
-	filePath := filepath.Join(configDir, credentialFileName)
+	return NewCredentialStoreAt(filepath.Join(configDir, credentialFileName))
+}
+
+// NewCredentialStoreAt creates or loads a credential store backed by filePath.
+func NewCredentialStoreAt(filePath string) (*CredentialStore, error) {
 	cs := &CredentialStore{filePath: filePath}
 
 	if err := cs.load(); err != nil && !os.IsNotExist(err) {
@@ -78,13 +87,39 @@ func (cs *CredentialStore) HasCredentials() bool {
 	return len(cs.data.Credentials) > 0
 }
 
+// HasCredentialsForRP reports whether any credential is registered for rpID
+// ("" selecting LAN and legacy ones).
+func (cs *CredentialStore) HasCredentialsForRP(rpID string) bool {
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	for _, sc := range cs.data.Credentials {
+		if sc.RPID == rpID {
+			return true
+		}
+	}
+	return false
+}
+
 // GetCredentials returns a copy of all stored credentials.
 func (cs *CredentialStore) GetCredentials() []webauthn.Credential {
+	return cs.credentialsWhere(func(storedCredential) bool { return true })
+}
+
+// GetCredentialsForRP returns the credentials registered for rpID. An empty
+// rpID selects the LAN and legacy credentials, which never carry an RPID.
+func (cs *CredentialStore) GetCredentialsForRP(rpID string) []webauthn.Credential {
+	return cs.credentialsWhere(func(sc storedCredential) bool { return sc.RPID == rpID })
+}
+
+func (cs *CredentialStore) credentialsWhere(keep func(storedCredential) bool) []webauthn.Credential {
 	cs.mu.RLock()
 	defer cs.mu.RUnlock()
 
 	creds := make([]webauthn.Credential, 0, len(cs.data.Credentials))
 	for _, sc := range cs.data.Credentials {
+		if !keep(sc) {
+			continue
+		}
 		creds = append(creds, webauthn.Credential{
 			ID:              sc.ID,
 			PublicKey:       sc.PublicKey,
@@ -96,8 +131,9 @@ func (cs *CredentialStore) GetCredentials() []webauthn.Credential {
 }
 
 // AddCredential persists a new credential atomically.
-// displayName is stored as-is; callers may pass an empty string.
-func (cs *CredentialStore) AddCredential(cred webauthn.Credential, displayName string) error {
+// displayName is stored as-is; callers may pass an empty string. rpID is the
+// proxy RP ID the credential belongs to, or "" for a LAN credential.
+func (cs *CredentialStore) AddCredential(cred webauthn.Credential, displayName, rpID string) error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 
@@ -108,6 +144,7 @@ func (cs *CredentialStore) AddCredential(cred webauthn.Credential, displayName s
 		Authenticator:   cred.Authenticator,
 		DisplayName:     displayName,
 		CreatedAt:       time.Now().UTC(),
+		RPID:            rpID,
 	})
 
 	return cs.save()
@@ -131,11 +168,24 @@ func (cs *CredentialStore) UpdateCredential(cred webauthn.Credential) error {
 
 // ListCredentials returns credential metadata for all stored credentials.
 func (cs *CredentialStore) ListCredentials() []StoredCredentialInfo {
+	return cs.listWhere(func(storedCredential) bool { return true })
+}
+
+// ListCredentialsForRP is ListCredentials limited to rpID ("" selecting LAN and
+// legacy credentials).
+func (cs *CredentialStore) ListCredentialsForRP(rpID string) []StoredCredentialInfo {
+	return cs.listWhere(func(sc storedCredential) bool { return sc.RPID == rpID })
+}
+
+func (cs *CredentialStore) listWhere(keep func(storedCredential) bool) []StoredCredentialInfo {
 	cs.mu.RLock()
 	defer cs.mu.RUnlock()
 
 	out := make([]StoredCredentialInfo, 0, len(cs.data.Credentials))
 	for _, sc := range cs.data.Credentials {
+		if !keep(sc) {
+			continue
+		}
 		var createdAt *time.Time
 		if !sc.CreatedAt.IsZero() {
 			t := sc.CreatedAt
@@ -147,6 +197,7 @@ func (cs *CredentialStore) ListCredentials() []StoredCredentialInfo {
 			CreatedAt:   createdAt,
 			LastUsedAt:  sc.LastUsedAt,
 			SignCount:   sc.Authenticator.SignCount,
+			RPID:        sc.RPID,
 		})
 	}
 	return out
@@ -154,16 +205,35 @@ func (cs *CredentialStore) ListCredentials() []StoredCredentialInfo {
 
 // RemoveCredential removes a credential by ID.
 func (cs *CredentialStore) RemoveCredential(credID []byte) error {
+	_, err := cs.RemoveCredentialReportingRP(credID)
+	return err
+}
+
+// RemoveCredentialReportingRP removes a credential by ID and returns the RP ID
+// it was registered under ("" for LAN and legacy ones).
+func (cs *CredentialStore) RemoveCredentialReportingRP(credID []byte) (string, error) {
+	return cs.removeWhere(credID, func(storedCredential) bool { return true })
+}
+
+// RemoveCredentialForRP removes a credential by ID only if it belongs to rpID
+// ("" meaning LAN and legacy credentials); another RP's credential reports
+// "not found", exactly like a missing one.
+func (cs *CredentialStore) RemoveCredentialForRP(credID []byte, rpID string) error {
+	_, err := cs.removeWhere(credID, func(sc storedCredential) bool { return sc.RPID == rpID })
+	return err
+}
+
+func (cs *CredentialStore) removeWhere(credID []byte, allowed func(storedCredential) bool) (string, error) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 
 	for i, sc := range cs.data.Credentials {
-		if bytes.Equal(sc.ID, credID) {
+		if bytes.Equal(sc.ID, credID) && allowed(sc) {
 			cs.data.Credentials = append(cs.data.Credentials[:i], cs.data.Credentials[i+1:]...)
-			return cs.save()
+			return sc.RPID, cs.save()
 		}
 	}
-	return fmt.Errorf("credential %x not found", credID)
+	return "", fmt.Errorf("credential %x not found", credID)
 }
 
 // CredentialCount returns the number of registered passkeys.

@@ -1,0 +1,14 @@
+{
+  "id": "auth:passkey-proxy-login",
+  "type": "frontend",
+  "description": "Sign in with passkey button on the token-mode login page, shown when login_methods lists passkey, with a fallback note that keeps the sign-in command",
+  "component": "PasskeySignIn",
+  "path": "web-app/src/app/login/PasskeySignIn.tsx",
+  "markerLine": 2,
+  "tested": true,
+  "testIds": [
+    "LoginPage_should_ShowPasskeyButtonAndSteps_When_BothMethodsOffered",
+    "LoginPage_should_KeepStepsAndNoteFallback_When_PasskeyRejectsWithNotAllowedError"
+  ],
+  "lastModified": "2026-12-03T00:00:00Z"
+}

@@ -7,7 +7,7 @@ export const nav = style({
   left: 0,
   right: 0,
   display: "flex",
-  background: vars.color.background,
+  background: vars.color.cardBackground,
   borderTop: `1px solid ${vars.color.borderColor}`,
   zIndex: zIndex.bottomNav,
   paddingBottom: "max(env(safe-area-inset-bottom, 0px), 8px)",
@@ -53,7 +53,7 @@ export const navItem = style({
 });
 
 export const navItemActive = style({
-  color: vars.color.primary,
+  color: vars.color.accentText,
 
   selectors: {
     "&:hover": {
@@ -80,7 +80,7 @@ export const newSessionButton = style({
   justifyContent: "center",
   minHeight: "64px",
   fontSize: vars.fontSize.xs,
-  color: vars.color.primary,
+  color: vars.color.accentText,
   background: "transparent",
   border: "none",
   cursor: "pointer",
@@ -139,7 +139,7 @@ export const notificationBadge = style({
   minWidth: "18px",
   height: "18px",
   borderRadius: "9px",
-  boxShadow: `0 0 0 2px ${vars.color.background}`,
+  boxShadow: `0 0 0 2px ${vars.color.cardBackground}`,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -148,7 +148,7 @@ export const notificationBadge = style({
 
 export const notificationBadgeAttention = style([
   notificationBadge,
-  { background: vars.color.error, backgroundImage: "none" },
+  { background: vars.color.error, backgroundImage: "none", color: vars.color.onErrorFill },
 ]);
 
 // More menu sheet — slides up from just above the bottom nav
@@ -171,7 +171,7 @@ export const moreSheet = style({
   right: 0,
   bottom: "var(--bottom-nav-height, 72px)" as string,
   zIndex: zIndex.bottomNavMoreSheet,
-  background: vars.color.background,
+  background: vars.color.cardBackground,
   borderTop: `1px solid ${vars.color.borderColor}`,
   borderRadius: `${vars.radii.lg} ${vars.radii.lg} 0 0`,
   transform: "translateY(100%)",
@@ -189,13 +189,20 @@ export const moreSheetOpen = style({
   transform: "translateY(0)",
 });
 
+// Shared by links and <button>s, so it must strip the native button chrome.
 export const moreSheetItem = style({
   display: "flex",
   alignItems: "center",
   gap: vars.space["3"],
+  width: "100%",
   padding: `${vars.space["4"]} ${vars.space["6"]}`,
   color: vars.color.textPrimary,
+  background: "transparent",
+  border: "none",
+  font: "inherit",
+  textAlign: "left",
   textDecoration: "none",
+  cursor: "pointer",
   fontSize: vars.fontSize.base,
   borderBottom: `1px solid ${vars.color.borderColor}`,
   transition: "background 0.12s",
@@ -207,11 +214,12 @@ export const moreSheetItem = style({
     "&:hover": {
       background: vars.color.hoverBackground,
     },
+    "&:focus-visible": { outline: `2px solid ${vars.color.primary}`, outlineOffset: "-2px" },
   },
 });
 
 export const moreSheetItemActive = style({
-  color: vars.color.primary,
+  color: vars.color.accentText,
   fontWeight: "600",
 });
 
@@ -247,4 +255,41 @@ export const moreSheetSectionHeader = style({
 export const moreSheetUtilitySection = style({
   borderTop: `1px solid ${vars.color.borderColor}`,
   marginTop: vars.space["1"],
+});
+
+// Signed-in row in the More sheet: static text (warning-tinted near expiry) and a 44px Sign out target.
+export const moreSheetAuthRow = style({
+  display: "flex",
+  alignItems: "flex-start",
+  gap: vars.space["3"],
+  padding: `${vars.space["3"]} ${vars.space["6"]}`,
+  color: vars.color.textPrimary,
+  fontSize: vars.fontSize.base,
+  borderBottom: `1px solid ${vars.color.borderColor}`,
+});
+
+export const moreSheetAuthRowWarning = style({
+  background: vars.color.warningBg,
+  color: vars.color.warningText,
+});
+
+export const moreSheetAuthSub = style({
+  display: "block",
+  fontSize: vars.fontSize.sm,
+  color: "inherit",
+});
+
+export const moreSheetSignOut = style({
+  minHeight: "44px",
+  selectors: {
+    "&[aria-disabled=true]": { cursor: "default" },
+  },
+});
+
+export const moreSheetSignOutFailure = style({
+  margin: 0,
+  padding: `${vars.space["2"]} ${vars.space["6"]}`,
+  background: vars.color.errorBg,
+  color: vars.color.errorText,
+  fontSize: vars.fontSize.sm,
 });

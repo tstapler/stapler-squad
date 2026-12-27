@@ -1,8 +1,10 @@
 "use client";
 
+import { getSingleCharEnabled, useSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { useEffect, useRef, useState, useCallback, useImperativeHandle, forwardRef } from "react";
 import type { LogEntry as ProtoLogEntry } from "@/gen/session/v1/session_pb";
 import { useLogViewer, type LogViewerTimeRange, type LogEntry } from "@/lib/hooks/useLogViewer";
+import { nextLevelFilters } from "@/lib/logs/levelFilter";
 import { VirtualLogList } from "./VirtualLogList";
 import { JumpToLatestButton } from "./JumpToLatestButton";
 import { LogViewerToolbar } from "./LogViewerToolbar";
@@ -34,6 +36,7 @@ interface LogViewerProps {
 export interface LogViewerHandle {
   /** Re-fetches from the server — for a page-level "Refresh" action. */
   refresh: () => void;
+  openShortcutHelp: () => void;
 }
 
 /**
@@ -72,15 +75,23 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
     refresh,
   } = useLogViewer(source, sessionId, { timeRange, limit });
 
-  useImperativeHandle(ref, () => ({ refresh }), [refresh]);
+  useImperativeHandle(ref, () => ({ refresh, openShortcutHelp: () => setShowShortcutHelp(true) }), [refresh]);
 
   useEffect(() => {
     onStateChange?.({ logs, rawEntries, totalCount: serverTotalCount, lastRefresh, error });
   }, [logs, rawEntries, serverTotalCount, lastRefresh, error, onStateChange]);
 
+  // Badge tap: show only that level; tapping it again (it is the sole active filter) clears the filter.
+  const toggleLevelFilter = useCallback(
+    (level: string) => setLevelFilters(nextLevelFilters(levelFilters, level)),
+    [levelFilters, setLevelFilters],
+  );
+
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
+  // The app logs page has its own footer button; the session tab needs one once `?` is off.
+  const sessionNeedsHelpButton = !useSingleCharEnabled() && source === "session";
 
   // T9: Keyboard shortcuts — liveTailEnabled in a ref to avoid stale closure
   const liveTailEnabledRef = useRef(liveTailEnabled);
@@ -132,7 +143,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
           setLiveTailEnabled(!liveTailEnabledRef.current);
           break;
         case "?":
-          setShowShortcutHelp((prev) => !prev);
+          if (getSingleCharEnabled()) setShowShortcutHelp((prev) => !prev);
           break;
         case "j":
         case "ArrowDown": {
@@ -140,7 +151,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
           const len = logsLengthRef.current;
           if (len === 0) break;
           const cur = selectedRowIndexRef.current;
-          const next = cur === null ? 0 : Math.min(cur + 1, len - 1);
+          const next = cur === null ? len - 1 : Math.min(cur + 1, len - 1);
           setSelectedRowIndex(next);
           virtuosoRef.current?.scrollToIndex({ index: next, behavior: "smooth" });
           break;
@@ -151,7 +162,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
           const len = logsLengthRef.current;
           if (len === 0) break;
           const cur = selectedRowIndexRef.current;
-          const prev = cur === null ? 0 : Math.max(cur - 1, 0);
+          const prev = cur === null ? len - 1 : Math.max(cur - 1, 0);
           setSelectedRowIndex(prev);
           virtuosoRef.current?.scrollToIndex({ index: prev, behavior: "smooth" });
           break;
@@ -168,18 +179,19 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
   // window.visualViewport (not window.resize) to get the actual visible height.
   // Debounced 400ms to avoid thrashing during keyboard animation.
   useEffect(() => {
-    if (!window.visualViewport) return;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
     let debounceTimer: ReturnType<typeof setTimeout>;
     const handler = () => {
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        const height = window.visualViewport!.height;
+        const height = viewport.height;
         containerRef.current?.style.setProperty("--log-container-height", `${height}px`);
       }, 400);
     };
-    window.visualViewport.addEventListener("resize", handler);
+    viewport.addEventListener("resize", handler);
     return () => {
-      window.visualViewport!.removeEventListener("resize", handler);
+      viewport.removeEventListener("resize", handler);
       clearTimeout(debounceTimer);
     };
   }, []);
@@ -225,6 +237,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
         liveTailEnabled={liveTailEnabled}
         isFollowing={isFollowing}
         onLiveTailChange={setLiveTailEnabled}
+        onOpenShortcutHelp={sessionNeedsHelpButton ? () => setShowShortcutHelp(true) : undefined}
       />
 
       {/* Scroll region — flex: 1 so it fills the remaining height */}
@@ -237,6 +250,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
           searchQuery={searchQuery}
           onAtBottomStateChange={onAtBottomStateChange}
           onToggleRow={toggleRow}
+          onFilterByLevel={toggleLevelFilter}
           virtuosoRef={virtuosoRef}
         />
 
@@ -246,8 +260,8 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
         />
       </div>
 
-      {/* Shortcut help overlay is app-surface-only — session tab is too compact */}
-      {source === "app" && (
+      {/* The session tab is too compact for `?` help, except via its button when `?` is off. */}
+      {(source === "app" || sessionNeedsHelpButton) && (
         <ShortcutHelpOverlay
           isOpen={showShortcutHelp}
           onClose={() => setShowShortcutHelp(false)}

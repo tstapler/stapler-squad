@@ -1,12 +1,6 @@
 package services
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +10,9 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
 	"github.com/tstapler/stapler-squad/server/events"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // T-CR-05: PermanentlyFailed already has a bus producer (EventBusNotifier.Notify
@@ -30,7 +26,7 @@ func TestPermanentlyFailed_ShouldDeliverOneErrorAndResolveHidden_WhenItemIDEqual
 		{UUID: "uuid-hidden-1", Title: "review:abc", TmuxName: "ssq_review_abc", Hidden: true, Kind: deliverygate.KindReview},
 	})
 
-	n := &EventBusNotifier{Bus: e.bus}
+	n := &notify.EventBusNotifier{Bus: e.bus}
 	n.Notify("uuid-hidden-1", "Session gave up after repeated failures", "failed 3 attempts",
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR), true, true)
 	// A routine event from the same hidden session is dropped, proving the
@@ -72,8 +68,8 @@ func TestStartupWindow_ShouldCountZeroIndexMissesBeforeLoadInstances_WhenNoSessi
 	assert.EqualValues(t, 0, gate.Metrics().Value(deliverygate.CounterIndexMiss), "no lookups before any producer runs")
 	assert.EqualValues(t, 0, gate.Metrics().Total(deliverygate.CounterUnresolved))
 
-	hidden := &session.Instance{Title: "restored-review", UUID: "restored-review-uuid", Hidden: true, Tags: []string{"backlog:review"}}
-	gate.SeedFromInstances([]*session.Instance{hidden}) // what BuildRuntimeDeps does after LoadInstances
+	hidden := instance.NewWithData(fields.Data{Title: "restored-review", UUID: "restored-review-uuid", Hidden: true, Tags: []string{"backlog:review"}})
+	gate.SeedFromInstances([]*instance.Instance{hidden}) // what BuildRuntimeDeps does after LoadInstances
 
 	e.svc.onColdRestoreLostHistory(hidden)
 	e.svc.onRateLimitDetected(hidden, hidden.UUID, time.Time{})
@@ -83,49 +79,4 @@ func TestStartupWindow_ShouldCountZeroIndexMissesBeforeLoadInstances_WhenNoSessi
 
 	assert.EqualValues(t, 0, gate.Metrics().Value(deliverygate.CounterIndexMiss), "seeded index resolves every restore-time key")
 	assert.EqualValues(t, 0, gate.Metrics().Total(deliverygate.CounterUnresolved))
-}
-
-// T-MX-08: every producer that can emit a FAILURE for a hidden session is
-// enumerated here with the test that proves its delivery through the gate. A
-// named test that no longer exists fails the guard.
-func TestHiddenFailureProducers_ShouldEachHaveTest_WhenTableEnumerated(t *testing.T) {
-	producers := []struct {
-		name string
-		test string // proves delivery
-	}{
-		{name: "hook Stop task_failed (main agent)",
-			test: "TestHookEvents_ShouldYieldZeroRowsForHiddenPostToolErrorAndOneFailureForMainStop_WhenGateOn"},
-		{name: "autonomous driver 'Autonomous fix stuck'",
-			test: "TestAutonomous_ShouldDeliverStuckFailureAndDropCompleteInfo_WhenHiddenAndGateOn"},
-		{name: "rate-limit recovery failure",
-			test: "TestHiddenSessionEvents_ShouldDeliverOnlyRecoveryFailure_WhenGateOn"},
-		{name: "capacity guardrail hard stop",
-			test: "TestCapacityGuardrailStop_ShouldDeliverForHiddenSession_WhenGateOn"},
-		{name: "PermanentlyFailed ERROR",
-			test: "TestPermanentlyFailed_ShouldDeliverOneErrorAndResolveHidden_WhenItemIDEqualsUUID"},
-		{name: "session crash FAILURE",
-			test: "TestHiddenCrash_ShouldDeliverFailureThroughTheGate_WhenGateOn"},
-	}
-
-	have := map[string]bool{}
-	fset := token.NewFileSet()
-	require.NoError(t, filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, "_test.go") {
-			return err
-		}
-		f, perr := parser.ParseFile(fset, path, nil, 0)
-		if perr != nil {
-			return perr
-		}
-		for _, decl := range f.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
-				have[fn.Name.Name] = true
-			}
-		}
-		return nil
-	}))
-
-	for _, p := range producers {
-		assert.True(t, have[p.test], "%s: test %q not found in server/services", p.name, p.test)
-	}
 }

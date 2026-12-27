@@ -21,6 +21,8 @@ const mockWriteToSession = jest.fn().mockResolvedValue({ success: true });
 jest.mock('@connectrpc/connect', () => ({
   createClient: () => ({ writeToSession: (...a: unknown[]) => mockWriteToSession(...a) }),
 }));
+const mockTrack = jest.fn();
+jest.mock('@/lib/analytics', () => ({ useAnalytics: () => ({ track: mockTrack }) }));
 jest.mock('@/lib/api/transport', () => ({ getConnectTransport: () => ({}) }));
 
 // Mock CDPViewer — pure canvas component, no DOM APIs needed in tests
@@ -295,6 +297,7 @@ describe('BrowserTab — inspect mode', () => {
     const req = mockWriteToSession.mock.calls[0][0];
     expect(req.sessionId).toBe('sess-1');
     expect(req.pressEnter).toBe(false);
+    expect(mockTrack).toHaveBeenCalledWith(expect.objectContaining({ name: 'browser_send_to_agent' }));
     expect(req.input).toBe(formatInspectContext(10, 20, okBody));
     expect(req.input.startsWith('[Browser Inspector] Element at (10, 20):\nHTML: ')).toBe(true);
     expect(req.input.endsWith('\n')).toBe(false);
@@ -380,5 +383,35 @@ describe('BrowserTab — inspect mode', () => {
       act(() => { capturedOnFrame?.(); });
       expect(screen.queryByTestId('waiting-first-frame')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('BrowserTab retry', () => {
+  it('POSTs to cdp-retry when Retry is clicked in the unavailable state', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(
+      <BrowserTab
+        sessionId="s1"
+        baseUrl="http://h/api"
+        isVisible
+        cdpState={makeCdpState({ status: CDPStatus.CDP_STATUS_UNAVAILABLE })}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(fetchMock).toHaveBeenCalledWith('http://h/api/sessions/s1/cdp-retry', { method: 'POST' });
+    expect(mockTrack).toHaveBeenCalledWith(expect.objectContaining({ name: 'browser_retry' }));
+  });
+
+  it('hides Retry when CDP is unspecified (no browser on this session)', () => {
+    render(<BrowserTab sessionId="s1" baseUrl="http://h/api" isVisible cdpState={makeCdpState({ status: CDPStatus.CDP_STATUS_UNSPECIFIED })} />);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('shows the server error when Retry fails', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: 'CDP not running' }) }) as unknown as typeof fetch;
+    render(<BrowserTab sessionId="s1" baseUrl="http://h/api" isVisible cdpState={makeCdpState({ status: CDPStatus.CDP_STATUS_UNAVAILABLE })} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('CDP not running');
   });
 });

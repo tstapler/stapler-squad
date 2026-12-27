@@ -1,13 +1,14 @@
 ---
 title: 'Features'
-description: 'Every Stapler Squad feature, grouped by category, with full descriptions.'
+description: 'Stapler Squad feature highlights, grouped by category.'
 ---
 
 import FeatureGrid from '../../../components/FeatureGrid.astro';
+import features from '../../features.json';
 
 # Features
 
-All 17 features, grouped by category. Screenshots are shown where one exists; the
-rest are listed as text-only cards.
+{features.length} feature highlights, grouped by category, each with a screenshot. Cards
+that have a guided tour link to it.
 
 <FeatureGrid />

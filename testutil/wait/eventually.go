@@ -24,6 +24,27 @@ func RequireEventually(t testing.TB, condition func() bool, baseTimeout, tick ti
 	}
 }
 
+// RequireWithinPolls fails unless condition holds within maxPolls evaluations, tick apart. It has
+// no wall-clock bound: use it when one evaluation is itself slow under load (a subprocess such as
+// ps), where a time bound measures how long the machine stalled, not whether the state converged.
+func RequireWithinPolls(t testing.TB, condition func() bool, maxPolls int, tick time.Duration, msgAndArgs ...any) {
+	t.Helper()
+	if ok, polls := pollWithin(condition, maxPolls, tick); !ok {
+		t.Fatalf("condition never held in %d polls: %s", polls, formatMsgAndArgs(msgAndArgs))
+	}
+}
+
+func pollWithin(condition func() bool, maxPolls int, tick time.Duration) (ok bool, polls int) {
+	for polls < maxPolls {
+		polls++
+		if condition() {
+			return true, polls
+		}
+		time.Sleep(tick)
+	}
+	return false, polls
+}
+
 // pollEventually is RequireEventually's testing.TB-free core, so it can be
 // unit tested without a real *testing.T.
 func pollEventually(condition func() bool, baseTimeout, tick time.Duration, onHalfway func(elapsed, remaining time.Duration)) (bool, timeoutReport) {
