@@ -26,6 +26,7 @@ go_test(
         "//session/backlog/chains:go_sources",
         "//session/backlog/internal/blktest:go_sources",
         "//session/backlog/liveness:go_sources",
+        "//session/backlog/mergehold:go_sources",
         "//session/backlog/pipeline:go_sources",
         "//session/backlog/reviewgate:go_sources",
         "//session/backlog/shadowledger:go_sources",
