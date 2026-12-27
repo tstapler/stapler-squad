@@ -138,8 +138,8 @@ func TestRequestOwnerAction_should_MarkWaiverTarget_And_AddWaiveResponse(t *test
 	require.NoError(t, err)
 	idx, ok := domain.ParseOwnerActionWaiver(row.QuestionText)
 	assert.True(t, ok)
-	assert.Equal(t, 1, idx)
-	assert.Contains(t, row.QuestionText, "[waive AC 1] Criterion to be waived: \"criterion B\"\n\n",
+	assert.Equal(t, []int{1}, idx)
+	assert.Contains(t, row.QuestionText, "[waive criterion 2] Criterion to be waived: \"criterion B\"\n\n",
 		"the real criterion precedes the agent's question")
 	assert.JSONEq(t, `["record waiver","provide evidence","Waive criterion"]`, row.Options)
 }
@@ -175,4 +175,21 @@ func TestRequestOwnerAction_should_Reject_When_WaiverTargetIsInvalid(t *testing.
 		assert.Equal(t, mcpkit.ErrInvalidArgument, mcptest.ResultCode(r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)), name)
 	}
 	assert.Empty(t, r.backend.scheduleCalls(), "no wake on a rejected call")
+}
+
+func TestRequestOwnerAction_should_Reject_When_TextWouldWaiveWithoutATarget(t *testing.T) {
+	t.Parallel()
+	r := newToolRig(t)
+	sid := uuid.New().String()
+	itemID := itemWithCriteria(t, r, sid, domain.AcStatusPending)
+
+	for key, value := range map[string]any{
+		"question":          "[waive criterion 1] approve?",
+		"allowed_responses": []any{"waive AC 1"},
+	} {
+		args := ownerActionArgs(itemID)
+		args[key] = value
+		m := r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)
+		assert.NotEqual(t, true, m["success"], "%s: %v", key, m)
+	}
 }

@@ -467,31 +467,45 @@ const OwnerActionQuestionPrefix = "[Owner action] "
 // request_owner_action raised with waive_criterion_index, waives that criterion.
 const OwnerActionWaiveResponse = "Waive criterion"
 
-var ownerActionWaiverMarker = regexp.MustCompile(`^\[waive AC (\d+)\] `)
+var (
+	ownerActionWaiverMarker = regexp.MustCompile(`^\[waive criterion (\d+(?:, \d+)*)\] `)
+	// Rows raised before the marker became 1-based hold one 0-based index.
+	legacyOwnerActionWaiverMarker = regexp.MustCompile(`^\[waive AC (\d+)\] `)
+)
 
 // FormatOwnerActionWaiver is the marker a waiver-bearing owner-action question carries
-// after OwnerActionQuestionPrefix, so the target criterion survives in the existing row
-// and is visible to the owner.
-func FormatOwnerActionWaiver(criterionIndex int) string {
-	return fmt.Sprintf("[waive AC %d] ", criterionIndex)
+// after OwnerActionQuestionPrefix, so the target criteria survive in the existing row
+// and are visible to the owner. It takes 0-based indices and shows 1-based numbers.
+func FormatOwnerActionWaiver(criterionIndices ...int) string {
+	names := make([]string, len(criterionIndices))
+	for i, n := range criterionIndices {
+		names[i] = strconv.Itoa(CriterionNumber(n))
+	}
+	return fmt.Sprintf("[waive criterion %s] ", strings.Join(names, ", "))
 }
 
-// ParseOwnerActionWaiver returns the criterion a request_owner_action question asks to
+// ParseOwnerActionWaiver returns the 0-based criteria an owner-action question asks to
 // waive, or ok=false when questionText is not a waiver-bearing owner-action question.
-func ParseOwnerActionWaiver(questionText string) (criterionIndex int, ok bool) {
+func ParseOwnerActionWaiver(questionText string) (criterionIndices []int, ok bool) {
 	rest, found := strings.CutPrefix(questionText, OwnerActionQuestionPrefix)
 	if !found {
-		return 0, false
+		return nil, false
 	}
-	m := ownerActionWaiverMarker.FindStringSubmatch(rest)
+	m, offset := ownerActionWaiverMarker.FindStringSubmatch(rest), CriterionNumber(0)
 	if m == nil {
-		return 0, false
+		m, offset = legacyOwnerActionWaiverMarker.FindStringSubmatch(rest), 0
 	}
-	n, err := strconv.Atoi(m[1])
-	if err != nil {
-		return 0, false
+	if m == nil {
+		return nil, false
 	}
-	return n, true
+	for _, field := range strings.Split(m[1], ", ") {
+		n, err := strconv.Atoi(field)
+		if err != nil || n < offset {
+			return nil, false
+		}
+		criterionIndices = append(criterionIndices, n-offset)
+	}
+	return criterionIndices, true
 }
 
 // AcStatus represents the status of a single acceptance criterion.

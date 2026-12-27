@@ -69,10 +69,13 @@ func (a guidanceServiceAdapter) AnswerGuidance(ctx context.Context, requestID, a
 		switch connect.CodeOf(err) {
 		case connect.CodeNotFound:
 			return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_ALREADY_RESOLVED, ""), nil
-		case connect.CodeInvalidArgument:
+		case connect.CodeInvalidArgument, connect.CodePermissionDenied:
 			return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_INVALID, err.Error()), nil
 		}
 		return questionkit.ActionResult{}, err
+	}
+	if reason := resp.Msg.GetNotAppliedReason(); reason != "" {
+		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_INVALID, "Not applied: "+reason), nil
 	}
 	if !resp.Msg.GetApplied() {
 		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_ALREADY_RESOLVED, resp.Msg.GetRequest().GetAnswer()), nil

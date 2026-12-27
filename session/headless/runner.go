@@ -20,9 +20,10 @@ type StreamChunk struct {
 	Text    string
 	Err     error
 	Done    bool
-	CostUSD float64 // non-zero only on the final chunk from a first-call JSON response
+	CostUSD float64 // this call's cost, set on the final chunk
+	Priced  bool    // whether CostUSD is this call's real cost
 	// ConversationID is the Claude session_id of the call (its transcript's file
-	// name); set only on the final chunk of a first-call JSON response.
+	// name); set only on the final chunk of a successful call.
 	ConversationID string
 }
 
@@ -62,8 +63,8 @@ var (
 	// from the caller's own ctx deadline, so classifyHeadlessCallError can bucket
 	// "genuinely stalled" separately from "hit the ceiling while still active."
 	ErrIdleTimeout = errors.New("headless pool: no output for the idle timeout window")
-	// ErrOutputCapExceeded is returned when a first-call subprocess's cumulative
-	// stream-json output exceeds maxFirstCallOutputBytes (pool.go) — a memory
+	// ErrOutputCapExceeded is returned when a subprocess's cumulative
+	// stream-json output exceeds maxCallOutputBytes (pool.go) — a memory
 	// safeguard independent of idleTimeout for a long-running, non-idle stream.
 	ErrOutputCapExceeded = errors.New("headless pool: cumulative output exceeded the byte cap")
 )
