@@ -32,7 +32,6 @@ test("session list empty state", async ({ page }) => {
   await expect(page).toHaveScreenshot("session-list-empty.png", {
     maxDiffPixelRatio: 0.01,
     animations: "disabled",
-    mask: home.masks,
   });
 });
 
@@ -43,6 +42,5 @@ test("omnibar open", async ({ page }) => {
   await expect(page).toHaveScreenshot("omnibar-open.png", {
     maxDiffPixelRatio: 0.01,
     animations: "disabled",
-    mask: home.masks,
   });
 });

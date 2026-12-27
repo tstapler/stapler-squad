@@ -2,6 +2,7 @@
 
 Regenerate the PNGs for `tests/e2e/visual-regression.spec.ts` after an intentional UI change.
 Always render them in the CI Playwright image: fonts and SwiftShader differ on a developer host.
+Run every command from the repo root.
 
 ## 1. Build the binaries
 
@@ -31,7 +32,7 @@ EOF
 
 ## 3. Regenerate, then verify
 
-Run from the repo root. `--user` keeps the written files owned by you.
+`--user` keeps the written files owned by you.
 
 ```bash
 visual() {
@@ -47,7 +48,7 @@ visual "${projects[@]}" --update-snapshots=all
 visual "${projects[@]}" --retries=0 --repeat-each=3
 ```
 
-CI runs only `chromium` and `chromium-dom` (see `tests/e2e/scripts/run-ci-shard.sh`); the `visual-*`
+For this spec CI runs `chromium` and `chromium-dom` (see `tests/e2e/scripts/run-ci-shard.sh`); the `visual-*`
 theme projects are local, but regenerate them too so they stay usable.
 
 Use `--update-snapshots=all`. The default rewrites only shots that fail the comparison, and the 1%
@@ -58,11 +59,19 @@ The generated `tests/e2e/fixtures/*-theme*.json` files are gitignored; do not fo
 
 ## 4. Update the baseline classes
 
-`tests/e2e/baseline/next-e2e-baseline.json` decides which tests gate: only `"class": "pass"` entries
-fail CI. After a new or repaired shot passes step 3, set `class` to `pass` on its `spec`, `project`
-and `title` entry. Leave `runs` as recorded. `bun-expected-diff.json` should not list this spec.
+Two gates read `tests/e2e/baseline/next-e2e-baseline.json`:
+
+- **PR `e2e` job** (`bazel-e2e.yml`): any selected test that fails every attempt fails the job. Class
+  `fail` tests are skipped unless the PR changes their spec. This job renders on an `ubuntu-24.04`
+  runner, **not** in the Noble image, so check that it passes too.
+- **`e2e (full)`** (`e2e-full.yml`, Noble image): `scripts/e2e-baseline-compare.ts` fails on `pass`
+  tests, on `flaky` tests that fail in 2/3 or more of runs, and on failing tests missing from the
+  baseline. `fail` and `skipped` entries do not gate.
+
+After a new or repaired shot passes step 3, set `class` to `pass` on its `spec`, `project` and `title`
+entry. Leave `runs` as recorded. `bun-expected-diff.json` should not list this spec.
 
 ## Keeping shots stable
 
-`tests/e2e/pages/VisualBaselinePage.ts` answers the list reads with empty messages, silences the
-`Watch*` streams and masks build-dependent text. If a shot drifts with server state, stub that read there.
+`tests/e2e/pages/VisualBaselinePage.ts` answers the list reads with empty messages, pins the
+feature flags and silences the `Watch*` streams. If a shot drifts with server state, stub that read there.
