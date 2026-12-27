@@ -1,8 +1,8 @@
 /**
  * Seeds the pending entities behind inline notification actions through seams the server already
  * exposes: the real PermissionRequest hook (a pending approval), CreateGuidanceRequest, the e2e-local
- * backlog debug endpoints and SendNotification for the history row that carries the metadata keys the
- * descriptor builder reads (server/services/notification_actions.go).
+ * backlog debug endpoints and SendNotification (except guidance, whose row the server raises) for the
+ * history row that carries the metadata keys the descriptor builder reads (server/services/notification_actions.go).
  */
 import os from 'os';
 import path from 'path';

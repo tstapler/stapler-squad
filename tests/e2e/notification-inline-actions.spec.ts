@@ -3,8 +3,8 @@
  * Story 2.9: every inline action resolves from the tray row against the real isolated server.
  *
  * Pending state is real, not mocked: approvals come from the PermissionRequest hook, guidance from
- * CreateGuidanceRequest, backlog decisions from the e2e-local debug endpoints, each paired with the
- * SendNotification history row the descriptor builder reads. Only the desktop_only case fulfills a
+ * CreateGuidanceRequest (the server raises its history row), backlog decisions from the e2e-local debug
+ * endpoints; the others are paired with the SendNotification history row the descriptor builder reads. Only the desktop_only case fulfills a
  * descriptor (the isolated server is the local listener and cannot produce a remote one).
  *
  * Approve, Send back and Mark done wait 3 s behind Undo (design/ux.md 2.4); Deny takes the inline
