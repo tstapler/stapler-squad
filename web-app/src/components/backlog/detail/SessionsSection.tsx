@@ -566,7 +566,7 @@ export function SessionsSection({
                         {s.reviewVerdict.perCriterion?.map((c) => (
                           <div key={c.criterionIndex} className={styles.verdictCriterion}>
                             <span>
-                              #{c.criterionIndex} {c.outcome}
+                              #{c.criterionIndex + 1} {c.outcome}
                             </span>
                             {c.evidence && <span>— {c.evidence}</span>}
                           </div>
