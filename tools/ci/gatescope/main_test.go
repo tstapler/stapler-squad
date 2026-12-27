@@ -1,8 +1,13 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"testing"
+
+	"github.com/tstapler/stapler-squad/internal/reporoot"
 )
 
 func TestFamilies(t *testing.T) {
@@ -19,6 +24,12 @@ func TestFamilies(t *testing.T) {
 		{"auth exemption is walked by the web gates", []string{"server/middleware/auth.go"}, true, true},
 		{"auth exemption dependencies reach the web gates", []string{"log/a.go", "config/workspacepath/a.go"}, true, true},
 		{"unknown runs everything", []string{"web-app/b.ts", "proto/x.proto"}, true, true},
+		{"docs are not Go", []string{"docs/a.md", "docs/registry/x.json", "project_plans/p/plan.yaml"}, false, true},
+		{"website and e2e are not Go", []string{"website/a.mdx", "tests/e2e/a.spec.ts"}, false, true},
+		{"markdown anywhere is not Go", []string{"README.md", "session/git/AGENTS.md"}, false, true},
+		{"Go file under project_plans", []string{"project_plans/p/main.go"}, true, false},
+		{"embedded changelog", []string{"CHANGELOG.md"}, true, true},
+		{"testdata markdown", []string{"session/detection/testdata/pi/NOTES.md"}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -59,6 +70,12 @@ func TestSelectPackages(t *testing.T) {
 		{"ent codegen flags are global", []string{"tools/bzl/ent/ent_flags.txt"}, all, nil},
 		{"unknown file is global", []string{"tools/x.unknownext"}, all, nil},
 		{"build tooling text files select nothing", []string{"tools/bzl/scoping/budget.txt", "tools/bzl/x.bzl"}, nil, nil},
+		{"test-only change stays in its package", []string{"leaf/a_test.go"}, []string{"./leaf"}, []string{"./leaf"}},
+		{"test change does not widen a source change", []string{"top/a.go", "leaf/a_test.go"}, []string{"./leaf", "./top"}, []string{"./leaf", "./top"}},
+		{"source change beside a test change still propagates", []string{"mid/a_test.go", "mid/a.go"}, []string{"./mid", "./top"}, []string{"./mid"}},
+		{"lint workflow is global", []string{".github/workflows/lint.yml"}, all, nil},
+		{"lint composite action is global", []string{".github/actions/runner-utilization/report/action.yml"}, all, nil},
+		{"other workflows and actions select nothing", []string{".github/workflows/bazel.yml", ".github/actions/other/action.yml", ".github/promo-flags.json"}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -85,6 +102,128 @@ func TestShards(t *testing.T) {
 	} {
 		if got := shards(tc.mode, tc.seconds); len(got) != tc.want || got[0] != 1 {
 			t.Errorf("shards(%q, %d) = %v, want %d shards", tc.mode, tc.seconds, got, tc.want)
+		}
+	}
+}
+
+func TestSelectVet(t *testing.T) {
+	t.Parallel()
+	plain := []pkg{
+		{ImportPath: "m/leaf", GoFiles: []string{"a.go"}},
+		{ImportPath: "m/tagged", GoFiles: []string{"a.go"}, Imports: []string{"m/leaf"}},
+		{ImportPath: "m/swap", GoFiles: []string{"fork.go"}},
+		{ImportPath: "m/unrelated", GoFiles: []string{"a.go"}},
+		{ImportPath: "m/helper", GoFiles: []string{"a.go"}},
+	}
+	tagged := []pkg{
+		{ImportPath: "m/leaf", GoFiles: []string{"a.go"}},
+		{ImportPath: "m/tagged", GoFiles: []string{"a.go"}, TestGoFiles: []string{"h_test.go"}, TestImports: []string{"m/helper"}, Imports: []string{"m/leaf"}},
+		{ImportPath: "m/swap", GoFiles: []string{"stock.go"}},
+		{ImportPath: "m/unrelated", GoFiles: []string{"a.go"}},
+		{ImportPath: "m/helper", GoFiles: []string{"a.go"}},
+		{ImportPath: "m/tagonly", XTestGoFiles: []string{"x_test.go"}},
+		{ImportPath: "m/excluded"},
+	}
+	optIn := []string{"./swap", "./tagged", "./tagonly"}
+	for _, tc := range []struct {
+		name  string
+		files []string
+		want  []string
+	}{
+		{"untagged package alone", []string{"unrelated/a.go"}, nil},
+		{"dependency of a tagged package", []string{"leaf/a.go"}, []string{"./tagged"}},
+		{"dependency only a tagged file imports", []string{"helper/a.go"}, []string{"./tagged"}},
+		{"dependency's test file", []string{"leaf/a_test.go"}, nil},
+		{"the tagged file itself", []string{"tagged/h_test.go"}, []string{"./tagged"}},
+		{"go.mod", []string{"go.mod"}, optIn},
+		{"go.sum", []string{"go.sum"}, optIn},
+		{"Makefile", []string{"Makefile"}, optIn},
+		{"lint workflow", []string{".github/workflows/lint.yml"}, optIn},
+		{"unknown file", []string{"tools/x.unknownext"}, optIn},
+		{"docs", []string{"docs/a.md"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := selectVet(tc.files, "m", plain, tagged); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("selectVet(%v) = %v, want %v", tc.files, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStockAffected(t *testing.T) {
+	t.Parallel()
+	deps := []pkg{
+		{ImportPath: "fmt"},
+		{ImportPath: "m/log"},
+		{ImportPath: "m/session/git"},
+		{ImportPath: "m/session/movegit [m/session/movegit.test]"},
+		{ImportPath: "m/session/movegit.test"},
+	}
+	for _, tc := range []struct {
+		name  string
+		files []string
+		want  bool
+	}{
+		{"target source", []string{"session/git/a.go"}, true},
+		{"target test", []string{"session/movegit/a_test.go"}, true},
+		{"target testdata", []string{"session/git/testdata/x/y"}, true},
+		{"file in a dependency", []string{"log/a.go"}, true},
+		{"dependency's test", []string{"log/a_test.go"}, false},
+		{"go.mod", []string{"go.mod"}, true},
+		{"go.sum", []string{"go.sum"}, true},
+		{"recipe", []string{"Makefile"}, true},
+		{"lint workflow", []string{".github/workflows/lint.yml"}, true},
+		{"unrelated package", []string{"server/a.go", "docs/a.md", "proto/x.proto"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := stockAffected(tc.files, "m", deps); got != tc.want {
+				t.Fatalf("stockAffected(%v) = %v, want %v", tc.files, got, tc.want)
+			}
+		})
+	}
+	other := []string{"server/a.go"}
+	if !stockAffected(other, "m", deps[:2]) {
+		t.Error("a listing without the targets cannot decide, so it must run")
+	}
+	if !stockAffected(other, "m", append([]pkg{{ImportPath: "m/session/ent"}}, deps...)) {
+		t.Error("a generated dependency cannot be scoped by the diff, so it must run")
+	}
+}
+
+func TestTaggedGates_should_RunEverything_When_DiffUnknown(t *testing.T) {
+	t.Parallel()
+	vet, stock := taggedGates(nil, "integration")
+	if !reflect.DeepEqual(vet, []string{everything}) || !stock {
+		t.Fatalf("taggedGates(nil) = %v, %v; want everything", vet, stock)
+	}
+}
+
+func TestLintActions_should_CoverEveryActionLintWorkflowUses(t *testing.T) {
+	t.Parallel()
+	root, err := reporoot.Find()
+	if err != nil {
+		t.Fatal(err)
+	}
+	uses := regexp.MustCompile(`uses: \./(\.github/actions/[\w./-]+)`)
+	queue := []string{".github/workflows/lint.yml"}
+	for found := 0; len(queue) > 0; queue = queue[1:] {
+		src, err := os.ReadFile(filepath.Join(root, queue[0]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range uses.FindAllStringSubmatch(string(src), -1) {
+			file := m[1] + "/action.yml"
+			if !lintWorkflowInput(file) {
+				t.Errorf("%s uses %s: add it to lintActions", queue[0], m[1])
+			}
+			if found++; found < 100 {
+				queue = append(queue, file)
+			}
+		}
+		if queue[0] == ".github/workflows/lint.yml" && found == 0 {
+			t.Fatal("found no composite actions in lint.yml")
 		}
 	}
 }

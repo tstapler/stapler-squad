@@ -399,25 +399,47 @@ jobs:
           go test -count=1 -v -run '^TestServicesCap_' ./tools/bzl/scoping | tee "$RUNNER_TEMP/services-cap-pin.txt"
           grep -q '^--- PASS: TestServicesCap_ShouldPinCIWiring ' "$RUNNER_TEMP/services-cap-pin.txt"
 
+      # Narrows the next steps' tagged vet and stock go-git runs on a PR. Needs the generated code. Any
+      # failure (including a branch that predates it) leaves the outputs unset, which runs both in full.
+      - name: Scope (can this diff affect the tagged gates?)
+        id: tagged
+        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          if tags=$(make -s --no-print-directory print-vet-tags) &&
+            out=$(go run ./tools/ci/gatescope tagged -base "$BASE_SHA" -head "$HEAD_SHA" -tags "$tags"); then
+            echo "$out" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "::warning::cannot scope the tagged gates; running them in full"
+          fi
+
       # Project-specific go/analysis passes in tools/lint (norawexec, notimesleeptest, ...).
       # On PRs the Bazel build runs them as nogo, so only nogo's excluded directories are linted here;
       # other events run the whole tree, which also covers files no Bazel target builds.
       - name: Custom lint (tools/lint analyzers)
         if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
-        run: make "$TARGET"
+        run: |
+          # A branch that predates lint-custom-pr runs the whole tree.
+          make -n "$TARGET" >/dev/null 2>&1 || TARGET=lint-custom
+          make "$TARGET"
         env:
           TARGET: ${{ github.event_name == 'pull_request' && 'lint-custom-pr' || 'lint-custom' }}
 
       # Opt-in build tags (harness, live_github, ...) are invisible to go build/vet ./...;
       # this keeps tagged files from rotting. Tag list is derived in the Makefile.
       - name: Vet opt-in build tags
-        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
+        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' && steps.tagged.outputs.vet_pkgs != 'none' }}
         run: make vet-tags
+        env:
+          VET_PKGS: ${{ steps.tagged.outputs.vet_pkgs || './...' }}
 
       # Rollback guard for the go-git fork pin: the pack-move packages must still build and pass
       # on stock go-git (-tags ssqstock, fork replace dropped via a temp -modfile).
       - name: Build and test against stock go-git (-tags ssqstock)
-        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' }}
+        if: ${{ !cancelled() && steps.scope.outputs.go != 'false' && steps.tagged.outputs.ssqstock != 'false' }}
         run: make test-ssqstock
 
       - name: Check formatting (PR-changed files only)

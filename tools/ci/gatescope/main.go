@@ -3,6 +3,7 @@
 //
 //	gatescope families -base <sha> -head <sha>   # go=, web=
 //	gatescope packages -base <sha> -head <sha>   # lint_pkgs=, complexity_pkgs= (needs generated code)
+//	gatescope tagged -base <sha> -head <sha> -tags <a,b>  # vet_pkgs= (or none), ssqstock= (needs generated code)
 //	gatescope shards -mode <m> -seconds <n>      # shards=[1,..]
 //
 // An empty -base (a push) selects everything. Output is key=value lines for $GITHUB_OUTPUT.
@@ -55,6 +56,8 @@ func families(files []string) (goGates, webGates bool) {
 			return true, true
 		case strings.HasPrefix(f, "web-app/"):
 			webGates = true
+		case goIgnores(f):
+			webGates = true // some web Jest suites read docs, project_plans and tests/e2e
 		case strings.HasSuffix(f, ".go") || f == "go.mod" || f == "go.sum":
 			goGates = true
 		default:
@@ -64,6 +67,35 @@ func families(files []string) (goGates, webGates bool) {
 	return goGates, webGates
 }
 
+// goIgnores reports files no Go lint, vet or test gate reads.
+func goIgnores(f string) bool {
+	// CHANGELOG.md is go:embed'ed by the root package; testdata is read by tests.
+	if strings.HasSuffix(f, ".go") || f == "CHANGELOG.md" || strings.Contains(f, "/testdata/") {
+		return false
+	}
+	for _, p := range []string{"docs/", "project_plans/", "website/", "tests/e2e/"} {
+		if strings.HasPrefix(f, p) {
+			return true
+		}
+	}
+	return path.Ext(f) == ".md"
+}
+
+// lintActions are the composite actions lint.yml uses, directly or through another one.
+var lintActions = []string{
+	"cache-main-writes", "prepare-stub", "runner-utilization", "save-go-cache", "setup-bun", "setup-go-cached",
+}
+
+// lintWorkflowInput reports files that define how the lint workflow runs.
+func lintWorkflowInput(f string) bool {
+	for _, a := range lintActions {
+		if strings.HasPrefix(f, ".github/actions/"+a+"/") {
+			return true
+		}
+	}
+	return f == ".github/workflows/lint.yml"
+}
+
 // globalForLint reports files whose effect on lint findings is not limited to their own package.
 func globalForLint(f string) bool {
 	switch f {
@@ -71,12 +103,12 @@ func globalForLint(f string) bool {
 		"tools/bzl/ent/ent_flags.txt": // changes the generated ent code
 		return true
 	}
-	return strings.HasPrefix(f, "proto/") || strings.HasPrefix(f, ".github/") || strings.HasPrefix(f, "session/ent/schema/")
+	return strings.HasPrefix(f, "proto/") || lintWorkflowInput(f) || strings.HasPrefix(f, "session/ent/schema/")
 }
 
 // noLintEffect reports files golangci-lint never reads.
 func noLintEffect(f string) bool {
-	for _, p := range []string{"docs/", "project_plans/", "web-app/", "website/", "tests/e2e/"} {
+	for _, p := range []string{".github/", "docs/", "project_plans/", "web-app/", "website/", "tests/e2e/"} {
 		if strings.HasPrefix(f, p) && !strings.HasSuffix(f, ".go") {
 			return true
 		}
@@ -93,13 +125,27 @@ type pkg struct {
 	Imports      []string
 	TestImports  []string
 	XTestImports []string
+
+	GoFiles        []string
+	CgoFiles       []string
+	TestGoFiles    []string
+	XTestGoFiles   []string
+	InvalidGoFiles []string
 }
 
-// selectPackages returns the lint package arguments: full is every changed package plus its transitive
-// importers (a finding depends only on a package and its dependencies), changed is the packages with
-// changed files (the new-code gate only reports changed lines, whatever else the diff touches). Either is
-// empty when no Go package is affected.
-func selectPackages(files []string, module string, pkgs []pkg) (full, changed []string) {
+func (p pkg) files() []string {
+	var out []string
+	for _, group := range [][]string{p.GoFiles, p.CgoFiles, p.TestGoFiles, p.XTestGoFiles, p.InvalidGoFiles} {
+		out = append(out, group...)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// affected returns the packages a diff can change the analysis of (reach), those with changed files
+// (changed), and whether an input whose reach is unknown or repo-wide changed (global). A _test.go file
+// is invisible to importers, so it does not pull them into reach.
+func affected(files []string, module string, pkgs []pkg) (reach, changed map[string]bool, global bool) {
 	known := map[string]bool{}
 	importers := map[string][]string{}
 	for _, p := range pkgs {
@@ -110,23 +156,25 @@ func selectPackages(files []string, module string, pkgs []pkg) (full, changed []
 			}
 		}
 	}
-	seeds := map[string]bool{}
-	global := false
+	seeds, testSeeds := map[string]bool{}, map[string]bool{}
 	for _, f := range files {
 		global = global || globalForLint(f)
+		dir := path.Join(module, path.Dir(f))
 		switch {
+		case strings.HasSuffix(f, "_test.go"):
+			testSeeds[dir] = true
 		case strings.HasSuffix(f, ".go"):
 			// A deleted package has no entry of its own but still has importers.
-			seeds[path.Join(module, path.Dir(f))] = true
+			seeds[dir] = true
 		case globalForLint(f), noLintEffect(f):
-		case known[path.Join(module, path.Dir(f))]:
-			seeds[path.Join(module, path.Dir(f))] = true // possibly embedded
+		case known[dir]:
+			seeds[dir] = true // possibly embedded
 		case strings.Contains(f, "/testdata/"):
 		default:
 			global = true
 		}
 	}
-	reach := map[string]bool{}
+	reach = map[string]bool{}
 	queue := make([]string, 0, len(seeds))
 	for s := range seeds {
 		queue = append(queue, s)
@@ -140,11 +188,89 @@ func selectPackages(files []string, module string, pkgs []pkg) (full, changed []
 		reach[p] = true
 		queue = append(queue, importers[p]...)
 	}
+	for s := range testSeeds {
+		reach[s], seeds[s] = true, true
+	}
+	return reach, seeds, global
+}
+
+// selectPackages returns the lint package arguments: full is every changed package plus its transitive
+// importers (a finding depends only on a package and its dependencies), changed is the packages with
+// changed files (the new-code gate only reports changed lines, whatever else the diff touches). Either is
+// empty when no Go package is affected.
+func selectPackages(files []string, module string, pkgs []pkg) (full, changed []string) {
+	known := map[string]bool{}
+	for _, p := range pkgs {
+		known[p.ImportPath] = true
+	}
+	reach, seeds, global := affected(files, module, pkgs)
 	full = dirArgs(reach, known, module)
 	if global {
 		full = []string{everything}
 	}
 	return full, dirArgs(seeds, known, module)
+}
+
+// selectVet returns the packages `go vet -tags` must cover: those whose compiled files differ between
+// the plain listing and the tagged one (golangci's govet already vets the rest) and the diff can affect.
+func selectVet(files []string, module string, plain, tagged []pkg) []string {
+	untagged := map[string]string{}
+	for _, p := range plain {
+		untagged[p.ImportPath] = strings.Join(p.files(), " ")
+	}
+	reach, _, global := affected(files, module, tagged)
+	optIn := map[string]bool{}
+	for _, p := range tagged {
+		now := p.files()
+		if len(now) > 0 && strings.Join(now, " ") != untagged[p.ImportPath] && (global || reach[p.ImportPath]) {
+			optIn[p.ImportPath] = true
+		}
+	}
+	return dirArgs(optIn, optIn, module)
+}
+
+// stockTargets are the packages `make test-ssqstock` builds, vets and tests.
+var stockTargets = []string{"session/git", "session/movegit"}
+
+// stockAffected reports whether a diff can change `make test-ssqstock`. deps is the stockTargets'
+// dependency listing; a listing that lacks a target cannot decide, so it runs.
+func stockAffected(files []string, module string, deps []pkg) bool {
+	dirs := map[string]bool{}
+	for _, p := range deps {
+		// `go list -test` names test variants "path [path.test]".
+		name, _, _ := strings.Cut(p.ImportPath, " ")
+		rel, ok := strings.CutPrefix(name, module+"/")
+		if !ok || strings.HasSuffix(rel, ".test") {
+			continue
+		}
+		// Generated code is gitignored, so its inputs never show up under its directory.
+		if strings.HasPrefix(rel, "gen/") || rel == "session/ent" || strings.HasPrefix(rel, "session/ent/") {
+			return true
+		}
+		dirs[rel] = true
+	}
+	targets := map[string]bool{}
+	for _, t := range stockTargets {
+		if !dirs[t] {
+			return true
+		}
+		targets[t] = true
+	}
+	for _, f := range files {
+		if f == "go.mod" || f == "go.sum" || f == "Makefile" || lintWorkflowInput(f) {
+			return true
+		}
+		for _, t := range stockTargets {
+			if strings.HasPrefix(f, t+"/testdata/") {
+				return true
+			}
+		}
+		// A dependency's own tests are not compiled here.
+		if dir := path.Dir(f); dirs[dir] && (targets[dir] || !strings.HasSuffix(f, "_test.go")) {
+			return true
+		}
+	}
+	return false
 }
 
 func dirArgs(set, known map[string]bool, module string) []string {
@@ -186,14 +312,16 @@ func changedFiles(base, head string) []string {
 	return strings.Fields(string(out))
 }
 
-func listPackages() (module string, pkgs []pkg, err error) {
+func modulePath() (string, error) {
 	mod, err := output("go", "list", "-m")
+	return strings.TrimSpace(string(mod)), err
+}
+
+func listPackages(args ...string) (pkgs []pkg, err error) {
+	fields := "-json=ImportPath,Imports,TestImports,XTestImports,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,InvalidGoFiles"
+	out, err := output("go", append([]string{"list", "-e", fields}, args...)...)
 	if err != nil {
-		return "", nil, err
-	}
-	out, err := output("go", "list", "-e", "-json=ImportPath,Imports,TestImports,XTestImports", "./...")
-	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for {
@@ -201,14 +329,57 @@ func listPackages() (module string, pkgs []pkg, err error) {
 		if err := dec.Decode(&p); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			return "", nil, fmt.Errorf("decoding go list output: %w", err)
+			return nil, fmt.Errorf("decoding go list output: %w", err)
 		}
 		pkgs = append(pkgs, p)
 	}
-	return strings.TrimSpace(string(mod)), pkgs, nil
+	return pkgs, nil
 }
 
-func run(mode, base, head string) error {
+func lintArgs(files []string) (full, changed []string, err error) {
+	module, err := modulePath()
+	if err != nil {
+		return nil, nil, err
+	}
+	pkgs, err := listPackages("./...")
+	if err != nil {
+		return nil, nil, err
+	}
+	full, changed = selectPackages(files, module, pkgs)
+	return full, changed, nil
+}
+
+// taggedGates scopes the two gates that compile under build tags; on any error both run in full.
+func taggedGates(files []string, tags string) (vet []string, stock bool) {
+	vet, stock = []string{everything}, true
+	if len(files) == 0 {
+		return vet, stock
+	}
+	module, err := modulePath()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gatescope: cannot read the module path, selecting everything:", err)
+		return vet, stock
+	}
+	plain, perr := listPackages("./...")
+	tagged, terr := listPackages("-tags="+tags, "./...")
+	if err := errors.Join(perr, terr); err != nil || tags == "" {
+		fmt.Fprintln(os.Stderr, "gatescope: cannot list tagged packages, vetting everything:", err)
+	} else {
+		vet = selectVet(files, module, plain, tagged)
+	}
+	args := []string{"-deps", "-test", "-tags=ssqstock"}
+	for _, t := range stockTargets {
+		args = append(args, "./"+t)
+	}
+	if deps, err := listPackages(args...); err != nil {
+		fmt.Fprintln(os.Stderr, "gatescope: cannot list stock go-git dependencies, running them:", err)
+	} else {
+		stock = stockAffected(files, module, deps)
+	}
+	return vet, stock
+}
+
+func run(mode, base, head, tags string) error {
 	files := changedFiles(base, head)
 	switch mode {
 	case "families":
@@ -220,23 +391,29 @@ func run(mode, base, head string) error {
 	case "packages":
 		full, changed := []string{everything}, []string{everything}
 		if len(files) > 0 {
-			module, pkgs, err := listPackages()
-			if err != nil {
+			if f, c, err := lintArgs(files); err != nil {
 				fmt.Fprintln(os.Stderr, "gatescope: cannot list packages, selecting everything:", err)
 			} else {
-				full, changed = selectPackages(files, module, pkgs)
+				full, changed = f, c
 			}
 		}
 		fmt.Printf("lint_pkgs=%s\ncomplexity_pkgs=%s\n", strings.Join(full, " "), strings.Join(changed, " "))
+	case "tagged":
+		vet, stock := taggedGates(files, tags)
+		pkgs := strings.Join(vet, " ")
+		if pkgs == "" {
+			pkgs = "none" // an empty output means "unknown" to the workflow, which then runs everything
+		}
+		fmt.Printf("vet_pkgs=%s\nssqstock=%t\n", pkgs, stock)
 	default:
-		return fmt.Errorf("unknown mode %q (want families or packages)", mode)
+		return fmt.Errorf("unknown mode %q (want families, packages or tagged)", mode)
 	}
 	return nil
 }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: gatescope families|packages -base <sha> -head <sha>")
+		fmt.Fprintln(os.Stderr, "usage: gatescope families|packages|tagged -base <sha> -head <sha>")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet("gatescope", flag.ExitOnError)
@@ -244,6 +421,7 @@ func main() {
 	seconds := fs.Int("seconds", 0, "planned e2e seconds (shards)")
 	base := fs.String("base", "", "base commit; empty selects everything")
 	head := fs.String("head", "HEAD", "head commit")
+	tags := fs.String("tags", "", "comma-separated opt-in build tags (tagged)")
 	_ = fs.Parse(os.Args[2:]) // ExitOnError
 	if os.Args[1] == "shards" {
 		out, err := json.Marshal(shards(*mode, *seconds))
@@ -254,7 +432,7 @@ func main() {
 		fmt.Printf("shards=%s\n", out)
 		return
 	}
-	if err := run(os.Args[1], *base, *head); err != nil {
+	if err := run(os.Args[1], *base, *head, *tags); err != nil {
 		fmt.Fprintln(os.Stderr, "gatescope:", err)
 		os.Exit(1)
 	}
