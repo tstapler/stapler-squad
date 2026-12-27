@@ -184,6 +184,7 @@ go_library(
         "//session/backlog",
         "//session/backlog/chains",
         "//session/backlog/liveness",
+        "//session/backlog/mergehold",
         "//session/backlog/pipeline",
         "//session/backlog/shadowledger",
         "//session/cdp",
