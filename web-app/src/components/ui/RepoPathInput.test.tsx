@@ -372,8 +372,7 @@ describe("RepoPathInput — dropdown placement", () => {
       </div>
     );
     fireEvent.focus(screen.getByTestId("path"));
-    return screen.getByRole("listbox").closest("[data-testid='path-completion-dropdown']")!
-      .parentElement as HTMLElement;
+    return screen.getByTestId("repo-path-dropdown");
   }
 
   afterEach(() => jest.restoreAllMocks());
