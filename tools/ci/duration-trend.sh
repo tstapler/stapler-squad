@@ -8,23 +8,26 @@
 # pitfalls.md §0, the demo-publish.yml stale-baseline finding this guards
 # against), computes each run's wall-clock duration
 # (updated_at - run_started_at), and compares the new rolling average
-# against the last recorded value in docs/ci/duration-history.jsonl.
+# against the last recorded value in the history file, then appends to it. The
+# history lives on the ci-duration-history branch, not on main.
 #
-# Emits `::warning::` on a >25% regression. Never fails the run — this is
-# an advisory signal only, per project_plans/ci-speed/decisions/
+# Emits `::warning::` on a >25% regression. A regression never fails the run
+# (advisory signal only), per project_plans/ci-speed/decisions/
 # ADR-002-ci-duration-budget-mechanism.md. A real `gh api` fetch/parse
 # failure is reported as `::error::ci-duration-trend: fetch failed for
 # <file> — <reason>` so it reads as visibly distinct from the expected
 # "insufficient recent same-trigger-config runs" case.
 #
-# Usage: ./tools/ci/duration-trend.sh
+# Usage: ./tools/ci/duration-trend.sh <history.jsonl>
 # Requires: gh (authenticated, e.g. via GH_TOKEN), jq
 # Run from the repository root.
 
 set -uo pipefail
 
 REPO="tstapler/stapler-squad"
-HISTORY_FILE="docs/ci/duration-history.jsonl"
+HISTORY_FILE="${1:?usage: duration-trend.sh <history.jsonl>}"
+# A missing file would read as "no previous value" and hide every regression.
+[ -s "$HISTORY_FILE" ] || { echo "::error::ci-duration-trend: history file ${HISTORY_FILE} is missing or empty"; exit 1; }
 
 # filename|comma-separated list of trigger events currently in that
 # workflow's on: block. Keep in sync with .github/workflows/*.yml whenever a
@@ -44,9 +47,6 @@ WORKFLOWS=(
   "release.yml|workflow_dispatch"
   "ux-analysis.yml|pull_request"
 )
-
-mkdir -p "$(dirname "$HISTORY_FILE")"
-touch "$HISTORY_FILE"
 
 timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
