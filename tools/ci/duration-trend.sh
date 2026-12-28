@@ -39,7 +39,6 @@ WORKFLOWS=(
   "bazel.yml|push,pull_request,workflow_dispatch"
   "e2e-full.yml|push,workflow_dispatch"
   "demo-publish.yml|workflow_dispatch"
-  "deploy-pages.yml|push,pull_request"
   "e2e-video.yml|pull_request"
   "goreleaser-check.yml|push,pull_request,schedule,workflow_dispatch"
   "lint.yml|push,pull_request,workflow_dispatch"
@@ -49,6 +48,7 @@ WORKFLOWS=(
 )
 
 timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+recorded=0
 
 for entry in "${WORKFLOWS[@]}"; do
   file="${entry%%|*}"
@@ -118,8 +118,13 @@ for entry in "${WORKFLOWS[@]}"; do
   entry_json="$(jq -nc --arg wf "$file" --arg ts "$timestamp" --argjson avg "$avg_minutes" \
     '{workflow: $wf, timestamp: $ts, rolling_avg_minutes: $avg}')"
   printf '%s\n' "$entry_json" >> "$HISTORY_FILE"
+  recorded=$((recorded + 1))
 
   echo "::endgroup::"
 done
 
-exit 0
+# Every fetch failing (auth, rate limit) must not look like a quiet week.
+if [ "$recorded" -eq 0 ]; then
+  echo "::error::ci-duration-trend: no workflow produced a row"
+  exit 1
+fi
