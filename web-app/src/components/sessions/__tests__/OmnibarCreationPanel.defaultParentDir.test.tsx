@@ -40,6 +40,13 @@ describe("new project default parent directory", () => {
     expect(setFormField).toHaveBeenCalledWith("parentDir", "/srv/projects");
   });
 
+  it("ignores a reply that arrives after the panel is gone", async () => {
+    const setFormField = jest.fn();
+    render(<OmnibarCreationPanel {...props("", setFormField)} />).unmount();
+    await reply();
+    expect(setFormField).not.toHaveBeenCalled();
+  });
+
   it("keeps what was typed while the request was in flight", async () => {
     const setFormField = jest.fn();
     const { rerender } = render(<OmnibarCreationPanel {...props("", setFormField)} />);

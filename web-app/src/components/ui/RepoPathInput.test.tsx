@@ -386,8 +386,20 @@ describe("RepoPathInput — dropdown placement", () => {
     expect(openInScrollBox(400)).toHaveAttribute("data-placement", "above");
   });
 
-  it("stays below when there is even less room above", () => {
-    expect(openInScrollBox(110)).not.toHaveAttribute("data-placement");
+  it("stays below when it fits neither way, even with more room above", () => {
+    // 210px above and 150px below, for a 300px list.
+    expect(openInScrollBox(310, "auto", 300)).not.toHaveAttribute("data-placement");
+  });
+
+  it("measures again when the rows change", () => {
+    const dropdown = openInScrollBox(400, "auto", 20);
+    expect(dropdown).not.toHaveAttribute("data-placement");
+
+    jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+    mockUseSessionRepoPaths.mockReturnValue(["/repo/a", "/repo/b"]);
+    fireEvent.keyDown(screen.getByTestId("path"), { key: "ArrowDown" });
+
+    expect(dropdown).toHaveAttribute("data-placement", "above");
   });
 
   it("counts the gap between the field and the list", () => {

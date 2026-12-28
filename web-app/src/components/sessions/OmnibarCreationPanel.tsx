@@ -324,12 +324,14 @@ export function OmnibarCreationPanel({
   parentDirRef.current = parentDir;
   useEffect(() => {
     if (sessionType !== "new_project" || parentDir) return;
+    // A reply for a closed panel must not reach the form, whose state outlives it.
+    let cancelled = false;
     const load = async () => {
       try {
         const client = createClient(SessionService, getConnectTransport());
         const resp = await client.getSessionDefaults({});
         const dir = resp.defaults?.newProjectBaseDir;
-        if (dir && !parentDirRef.current) {
+        if (dir && !cancelled && !parentDirRef.current) {
           setFormField("parentDir", dir);
         }
       } catch {
@@ -337,6 +339,9 @@ export function OmnibarCreationPanel({
       }
     };
     void load();
+    return () => {
+      cancelled = true;
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionType]);
 

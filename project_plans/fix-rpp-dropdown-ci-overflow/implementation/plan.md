@@ -235,3 +235,5 @@ the scroll parent for these two fields, so this fallback is a robustness guard o
 - Placement uses the list's measured `offsetHeight` (not a fixed 200) and opens upward only when there is also more room above; the effect re-runs when the row count changes, because entries arrive after open.
 - Added unit tests (RepoPathInput) and e2e T-E2E-RPP-009/010 for placement.
 - Placement is not re-measured if the panel is scrolled while the list is open.
+
+Also fixed here: a late `getSessionDefaults` reply overwrote a typed Parent Directory (`OmnibarCreationPanel.tsx`), which failed T-E2E-NP-003.

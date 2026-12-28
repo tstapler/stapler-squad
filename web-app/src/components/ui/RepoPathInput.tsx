@@ -54,12 +54,13 @@ function scrollParentBounds(el: HTMLElement): { top: number; bottom: number } {
 
 const DROPDOWN_GAP_PX = 2; // matches dropdownWrapper's offset from the field
 
-/** True when the list doesn't fit below the field and there is more room above it. */
+/** True when the list fits above but not below: rows pushed off a scroll box's top are unreachable. */
 function shouldOpenAbove(field: HTMLElement, listHeight: number): boolean {
   const rect = field.getBoundingClientRect();
   const bounds = scrollParentBounds(field);
   const below = bounds.bottom - rect.bottom;
-  return listHeight + DROPDOWN_GAP_PX > below && rect.top - bounds.top > below;
+  const needed = listHeight + DROPDOWN_GAP_PX;
+  return needed > below && needed <= rect.top - bounds.top;
 }
 
 function tildeAbbreviate(p: string): string {
