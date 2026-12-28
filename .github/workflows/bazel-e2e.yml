@@ -202,6 +202,12 @@ jobs:
           done
           jq -c 'select(.mnemonic=="BunWebBuild") | {digest, runner, cacheHit, remotable, cacheable, remoteCacheable, n: (.inputs|length), env: .environmentVariables, args: .commandArgs}' "$RUNNER_TEMP/exec.json" | sed 's/^/PROBE /'
           jq -r 'select(.mnemonic=="BunWebBuild") | .inputs[] | "PROBEIN \(.digest.hash) \(.path)"' "$RUNNER_TEMP/exec.json" | head -3000
+          P="$RUNNER_TEMP/bazel-cache-proxy"; H=$(jq -r 'select(.mnemonic=="BunWebBuild") | .digest.hash' "$RUNNER_TEMP/exec.json")
+          ls -l "$P/store/ac/$H" 2>&1 | sed 's/^/PROBE ac: /'
+          jq -c 'select(.mnemonic=="BunWebBuild") | {out: (.actualOutputs|length), bytes: ([.actualOutputs[].digest.sizeBytes|tonumber]|add), big: ([.actualOutputs[]|{p:.path, b:(.digest.sizeBytes|tonumber)}]|sort_by(-.b)|.[0:5])}' "$RUNNER_TEMP/exec.json" | sed 's/^/PROBE size: /'
+          jq -r 'select(.mnemonic=="BunWebBuild") | .actualOutputs[].digest.hash' "$RUNNER_TEMP/exec.json" | while read -r o; do [ -f "$P/store/cas/$o" ] && echo y || echo n; done | sort | uniq -c | sed 's/^/PROBE outputs-in-store(after build): /'
+          sed 's/\x1b\[[0-9;]*m//g' "$P/proxy.log" | grep -E 'restored|trim|manifest|WARN|ERROR' | head -30 | sed 's/^/PROBE log: /'
+          du -sh "$P/store/ac" "$P/store/cas" | sed 's/^/PROBE du: /'
           mkdir -p out
           cp -L bazel-bin/stapler-squad_plain_/stapler-squad_plain out/stapler-squad
           cp -L bazel-bin/tests/demo/seed/seed_/seed out/seed-demo
