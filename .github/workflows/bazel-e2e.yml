@@ -202,7 +202,7 @@ jobs:
         run: |
           for i in 1 2; do
             bazel build --config=ci --stamp --workspace_status_command=tools/bzl/workspace_status.sh --lockfile_mode=error \
-              --remote_upload_local_results=false //:stapler-squad_plain //server/web:dist_staged \
+              --remote_upload_local_results=false --execution_log_json_file="$RUNNER_TEMP/exec.json" //:stapler-squad_plain //server/web:dist_staged \
               //tests/demo/seed //tests/e2e/seed-hidden //tests/e2e/sshd //tools/bzl/e2eguard && break
             [ "$i" = 1 ] || exit 1
             echo "retrying once"
@@ -213,6 +213,13 @@ jobs:
           cp -L bazel-bin/tests/e2e/seed-hidden/seed-hidden_/seed-hidden out/seed-hidden
           cp -L bazel-bin/tests/e2e/sshd/sshd_/sshd out/e2e-sshd
           cp -L bazel-bin/tools/bzl/e2eguard/e2eguard_/e2eguard out/e2eguard
+
+      - name: Probe uncached actions
+        run: |
+          jq -r 'select(.cacheHit != true) | [.mnemonic, .targetLabel] | @tsv' "$RUNNER_TEMP/exec.json" > "$RUNNER_TEMP/miss.tsv"
+          echo "== by mnemonic"; cut -f1 "$RUNNER_TEMP/miss.tsv" | sort | uniq -c | sort -rn
+          echo "== by top directory"; cut -f2 "$RUNNER_TEMP/miss.tsv" | sed -E 's#^(@@?[^/]*)//.*#\1#; s#^(//[^/:]*(/[^/:]*)?).*#\1#' | sort | uniq -c | sort -rn | head -60
+          echo "== rows"; head -500 "$RUNNER_TEMP/miss.tsv"
 
       - name: Verify the real web UI was embedded (not a stub)
         if: steps.plan.outputs.mode != 'none'
