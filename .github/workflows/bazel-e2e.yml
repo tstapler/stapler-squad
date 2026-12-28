@@ -195,10 +195,13 @@ jobs:
           for i in 1 2; do
             bazel build --config=ci --stamp --workspace_status_command=tools/bzl/workspace_status.sh --lockfile_mode=error \
               --remote_upload_local_results=false //:stapler-squad_plain //server/web:dist_staged \
-              //tests/demo/seed //tests/e2e/seed-hidden //tests/e2e/sshd //tools/bzl/e2eguard && break
+              //tests/demo/seed //tests/e2e/seed-hidden //tests/e2e/sshd //tools/bzl/e2eguard \
+              --execution_log_json_file="$RUNNER_TEMP/exec.json" && break
             [ "$i" = 1 ] || exit 1
             echo "retrying once"
           done
+          jq -c 'select(.mnemonic=="BunWebBuild") | {digest, runner, cacheHit, remotable, cacheable, remoteCacheable, n: (.inputs|length), env: .environmentVariables, args: .commandArgs}' "$RUNNER_TEMP/exec.json" | sed 's/^/PROBE /'
+          jq -r 'select(.mnemonic=="BunWebBuild") | .inputs[] | "PROBEIN \(.digest.hash) \(.path)"' "$RUNNER_TEMP/exec.json" | head -3000
           mkdir -p out
           cp -L bazel-bin/stapler-squad_plain_/stapler-squad_plain out/stapler-squad
           cp -L bazel-bin/tests/demo/seed/seed_/seed out/seed-demo
