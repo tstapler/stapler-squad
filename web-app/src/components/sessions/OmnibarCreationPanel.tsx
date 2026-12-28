@@ -319,6 +319,9 @@ export function OmnibarCreationPanel({
     pathDoesNotExist === true && sessionType === "existing_worktree";
 
   // ─── Load default parentDir from config when new_project mode is first selected ──
+  // Read at reply time: the user may have typed while the request was in flight.
+  const parentDirRef = useRef(parentDir);
+  parentDirRef.current = parentDir;
   useEffect(() => {
     if (sessionType !== "new_project" || parentDir) return;
     const load = async () => {
@@ -326,7 +329,7 @@ export function OmnibarCreationPanel({
         const client = createClient(SessionService, getConnectTransport());
         const resp = await client.getSessionDefaults({});
         const dir = resp.defaults?.newProjectBaseDir;
-        if (dir && !parentDir) {
+        if (dir && !parentDirRef.current) {
           setFormField("parentDir", dir);
         }
       } catch {
