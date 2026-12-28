@@ -55,7 +55,7 @@ var wantToolDefinitionHashes = map[string]string{
 	"compare_flow_windows":           "eadc2169e26a48b4",
 	"create_backlog_item":            "a4f04136b4244af4",
 	"create_epic_integration_child":  "09fb28d3d950a53f",
-	"create_guidance_request":        "b34e40285465571c",
+	"create_guidance_request":        "c1113098d64f2db2",
 	"create_session":                 "1b7ff74b22c9b891",
 	"create_session_for_pr":          "c8e3c002cbace91b",
 	"create_workflow":                "115571e9c9abd1fd",

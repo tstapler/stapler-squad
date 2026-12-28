@@ -126,6 +126,9 @@ func (r *Repo) CreateMirroredGuidanceRequest(ctx context.Context, req domain.Gui
 		Scope: p.Scope, SessionUUID: p.SessionUUID, QuestionText: p.QuestionText,
 		QuestionType: p.QuestionType, Options: p.Options, Cap: capLimit, Mirror: &p,
 	}
+	if p.Source == domain.QuestionSourceAgentMCP {
+		in.AskerSessionUUID, in.AskerPolicy = p.AskerSessionUUID, p.AskerPolicy // coalescing reads both
+	}
 	if p.ItemID != "" {
 		itemID, err := uuid.Parse(p.ItemID)
 		if err != nil {
@@ -172,7 +175,11 @@ func (r *Repo) createGuidanceRequest(ctx context.Context, in domain.CreateGuidan
 	}
 	r.cache.invalidate() // the mutation hook ran before this commit
 	r.publishGuidanceChange(ctx, row.Scope, row.ScopeKey)
-	return guidanceRequestToData(row), nil
+	data := guidanceRequestToData(row)
+	if resolvedID == candidateID && guidanceInputSource(in) == domain.QuestionSourceAgentMCP {
+		r.announce(ctx, in.HoldAnnouncement, data)
+	}
+	return data, nil
 }
 
 // validateCreateGuidanceRequestInput fails fast (before any DB round trip) on
@@ -207,7 +214,7 @@ func upsertGuidanceRequest(ctx context.Context, tx *ent.Tx, in domain.CreateGuid
 	existing, err := tx.GuidanceRequest.Query().Where(coalescePredicates(in, scopeKey)...).First(ctx)
 	switch {
 	case err == nil:
-		return existing.ID, nil
+		return existing.ID, takeOverAsker(ctx, tx, existing, in)
 	case !ent.IsNotFound(err):
 		return uuid.Nil, fmt.Errorf("query existing open guidance request: %w", err)
 	}
@@ -236,6 +243,18 @@ func upsertGuidanceRequest(ctx context.Context, tx *ent.Tx, in domain.CreateGuid
 		return uuid.Nil, fmt.Errorf("create guidance request row: %w", err)
 	}
 	return created.ID, nil
+}
+
+// takeOverAsker hands a reused row to the new asker (domain.AskerTakesOver). A
+// wake the previous asker already armed still fires.
+func takeOverAsker(ctx context.Context, tx *ent.Tx, row *ent.GuidanceRequest, in domain.CreateGuidanceRequestInput) error {
+	if in.AskerPolicy != domain.AskerTakesOver || in.AskerSessionUUID == "" || row.AskerSessionUUID == in.AskerSessionUUID {
+		return nil
+	}
+	if err := tx.GuidanceRequest.UpdateOneID(row.ID).SetAskerSessionUUID(in.AskerSessionUUID).Exec(ctx); err != nil {
+		return fmt.Errorf("hand guidance request %s to asker: %w", row.ID, err)
+	}
+	return nil
 }
 
 // enforceGuidanceRequestPendingCap counts open rows for (scope, scopeKey)

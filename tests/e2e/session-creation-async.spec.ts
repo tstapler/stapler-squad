@@ -2,6 +2,7 @@
 import { FEATURE_CATALOG } from '../../web-app/src/lib/features';
 const _features = [FEATURE_CATALOG['session-create']] as const;
 import { test, expect } from '@playwright/test';
+import { OmnibarPage } from './pages/OmnibarPage';
 import { SessionsPage } from './pages/SessionsPage';
 import { SessionClient } from './helpers/session-client';
 import { baseUrl } from './helpers/base-url';
@@ -9,15 +10,7 @@ import { baseUrl } from './helpers/base-url';
 const BASE_URL = baseUrl();
 
 async function openInCreationMode(page: import('@playwright/test').Page) {
-  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 10000 });
-  // The global Ctrl+Shift+K listener (OmnibarContext.tsx) is only attached once
-  // the SPA has hydrated -- waiting for a known post-hydration element first
-  // avoids a race where the keypress is dispatched before React registers the
-  // document keydown listener (observed as the omnibar never opening at all).
-  await page.waitForSelector('input[aria-label="Search sessions"]', { timeout: 15000 });
-  // Ctrl+Shift+K opens the omnibar directly in creation mode.
-  await page.keyboard.press('Control+Shift+K');
-  await expect(page.getByRole('radiogroup', { name: 'Session Type' })).toBeVisible({ timeout: 5000 });
+  await new OmnibarPage(page).open();
 }
 
 // Shared across every describe block below that drives a real

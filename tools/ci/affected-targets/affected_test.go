@@ -319,7 +319,8 @@ func TestGatesSkipOnlyForPreciseSelections(t *testing.T) {
 	if g["mode"] != ModeSubset || g["mcp"] != "false" || g["oracle"] != "false" || g["scanner"] != "false" || g["smoke"] != "true" {
 		t.Fatalf("web change: %v", g)
 	}
-	all := Gates(Select([]Change{{"go.mod", Modified}}, rules, graph()), nil)
+	mod := []Change{{"go.mod", Modified}}
+	all := Gates(Select(mod, rules, graph()), mod)
 	for k, v := range all {
 		if k != "mode" && v != "true" || k == "mode" && v != ModeAll {
 			t.Fatalf("global input must open every gate: %v", all)
@@ -338,6 +339,21 @@ func TestGatesSkipOnlyForPreciseSelections(t *testing.T) {
 	}
 	if got := FormatGates(map[string]string{"b": "x", "a": "y"}); got != "a=y\nb=x\n" {
 		t.Fatalf("format: %q", got)
+	}
+}
+
+func TestOtelGateFollowsOverlayInputsNotMode(t *testing.T) {
+	t.Parallel()
+	all := Result{Builds: []string{allTargets}}
+	for path, want := range map[string]string{
+		"go.mod": "true", "go.sum": "true", "instrumentation/otelc/safeexec/otelc.yaml": "true",
+		"executor/safeexec/safeexec.go": "true", "tools/bzl/otel_overlay/gen.sh": "true",
+		".github/workflows/bazel.yml":    "true",
+		"proto/session/v1/session.proto": "false", "tools/lint/go.mod": "false", "session/health.go": "false",
+	} {
+		if got := Gates(all, []Change{{path, Modified}})["otel"]; got != want {
+			t.Errorf("%s: otel=%s, want %s", path, got, want)
+		}
 	}
 }
 
