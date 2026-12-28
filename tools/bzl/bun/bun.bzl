@@ -133,7 +133,7 @@ def _bun_dist_impl(ctx):
     )
     ctx.actions.run_shell(
         mnemonic = "BunWebBuild",
-        inputs = ctx.files.srcs + [manifest, nm, ctx.file.node, ctx.file.bun, ctx.file.allowlist] + ([ctx.file.gen] if ctx.file.gen else []),
+        inputs = ctx.files.srcs + ctx.files.repo_reads + [manifest, nm, ctx.file.node, ctx.file.bun, ctx.file.allowlist] + ([ctx.file.gen] if ctx.file.gen else []),
         outputs = outputs,
         command = script,
         use_default_shell_env = False,
@@ -145,6 +145,7 @@ bun_dist = rule(
     implementation = _bun_dist_impl,
     attrs = {
         "srcs": attr.label_list(allow_files = True),
+        "repo_reads": attr.label_list(allow_files = True, doc = "Repo-root files the build reads in place (../ of web-app); declared so they key the cache."),
         "node_modules": attr.label(allow_single_file = True, mandatory = True),
         "bun": attr.label(allow_single_file = True, mandatory = True),
         "node": attr.label(allow_single_file = True, mandatory = True),
