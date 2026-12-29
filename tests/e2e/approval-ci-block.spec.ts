@@ -95,6 +95,15 @@ async function openNotificationsPage(page: Page): Promise<Locator> {
   return page.getByTestId("notifications-content");
 }
 
+// Deciding marks the row read, which moves it from "Needs a decision" into the collapsed
+// "Recent activity" section, so the decision badge is only reachable after opening that.
+async function expectApprovedInRecentActivity(content: Locator) {
+  await content.getByRole("button", { name: /Recent activity · 1\b/ }).click();
+  const resolved = content.getByText("✓ Approved");
+  await expect(resolved).toBeVisible();
+  await expect(resolved).toHaveAttribute("data-decision", "allow");
+}
+
 test.describe("approval-ci-block", () => {
   test.beforeEach(async ({ request }) => {
     await setCIBlockFlag(request, true);
@@ -144,9 +153,7 @@ test.describe("approval-ci-block", () => {
 
     await content.getByRole("button", { name: "Approve anyway" }).click();
 
-    const resolved = content.getByText("✓ Approved");
-    await expect(resolved).toBeVisible();
-    await expect(resolved).toHaveAttribute("data-decision", "allow");
+    await expectApprovedInRecentActivity(content);
   });
 
   test("ApprovalBlock_should_RemainKeyboardOperable_When_ApproveDenyButtonsRendered", async ({ page }) => {
@@ -163,7 +170,7 @@ test.describe("approval-ci-block", () => {
     await expect(approveAnyway).toBeFocused();
     await page.keyboard.press("Enter");
 
-    await expect(content.getByText("✓ Approved")).toBeVisible();
+    await expectApprovedInRecentActivity(content);
   });
 
   test("ApprovalBlock_should_PairWarningIconWithText_When_BlockMessageRenders", async ({ page }) => {

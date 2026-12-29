@@ -10,7 +10,7 @@
 import fs from 'fs';
 import path from 'path';
 import { test, expect, type Page } from '@playwright/test';
-import { NotificationTray, ToastDeck, sendNotification, sendOnceStreamLive, watchStreamLive } from './pages/NotificationPanel';
+import { NotificationTray, ToastDeck, sendNotification, sendOnceStreamLive, watchStreamLive, WHAT_CHANGED_SEEN_KEY } from './pages/NotificationPanel';
 import { SessionClient } from './helpers/session-client';
 import { profiles } from './helpers/viewport-profiles';
 import { baseUrl } from './helpers/base-url';
@@ -327,13 +327,15 @@ for (const vpKey of ['V1', 'V2'] as const) {
     for (const theme of THEMES) {
       test(`${theme}: toast deck and tray text, icons and icon controls meet AA over every terminal content mode`, async ({ page, request }) => {
         await page.addInitScript(
-          ([name]) => {
+          ([name, seenKey]) => {
             localStorage.setItem('stapler-theme', name);
             localStorage.setItem('stapler-squad:onboarded', 'true');
+            // Phone only: the card clips on a peek sheet. Desktop keeps it so its contrast is still measured.
+            if (seenKey) localStorage.setItem(seenKey, 'true');
             // A blinking cursor, in either renderer, keeps terminalSettled from seeing two identical shots.
             localStorage.setItem('stapler-squad-terminal-config', JSON.stringify({ cursorBlink: false }));
           },
-          [theme],
+          [theme, vpKey === 'V2' ? WHAT_CHANGED_SEEN_KEY : ''],
         );
         const rows: Measurement[] = [];
         // The phone deck shows one card at a time, so each toast kind gets its own round there.
@@ -362,6 +364,7 @@ for (const vpKey of ['V1', 'V2'] as const) {
               .toBe(true);
             await measure(page, `${mode} tray`, rows, `${shot}-tray`);
             await tray.dismissWhatChanged();
+            await tray.expandForMeasurement();
             await measure(page, `${mode} tray`, rows, `${shot}-tray-2`);
           }
         }
