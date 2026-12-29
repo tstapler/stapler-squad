@@ -2149,11 +2149,9 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		// them would re-notify when the same hold comes back.
 		if prStatus.Mergeable == "MERGEABLE" && !prStatus.CIPending {
 			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/healthy")
-			// Standing review feedback is not a recovery: keep the prompt cap spent.
-			if !prStatus.HasReviewFeedback {
-				l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
-				resetPRFixPromptBudget(ctx, er, item.ID.String(), item.PrNumber)
-			}
+			// Undelivered feedback never gets here (hasNewFeedback), so a standing comment does not block this.
+			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
+			resetPRFixPromptBudget(ctx, er, item.ID.String(), item.PrNumber)
 			l.landedTold.Delete(landedToldKey(item.ID.String(), item.PrNumber))
 		}
 		l.ciReruns.clear(item.ID.String())

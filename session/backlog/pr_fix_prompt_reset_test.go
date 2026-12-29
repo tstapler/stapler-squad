@@ -61,16 +61,32 @@ func TestReconcilePRPending_should_KeepSteerFailedOpen_Until_ThePRIsClean(t *tes
 	f.sweep()
 	assert.True(t, open(), "CI still running")
 
+	checker.status = &git.PRStatus{Mergeable: "MERGEABLE", HasReviewFeedback: true, LatestFeedbackAt: time.Now()}
+	f.spawner.err = ErrPRFixPromptHeld
+	f.sweep()
+	assert.True(t, open(), "undelivered feedback")
+	require.Len(t, promptMarkers(t, f), 1, "undelivered feedback must not reset the cap")
+
 	seen := time.Now()
 	_, err = f.storage.UpdateBacklogItem(ctx, f.itemID, backlogdto.BacklogItemUpdate{PrFeedbackAddressedAt: &seen}, nil)
 	require.NoError(t, err)
-	checker.status = &git.PRStatus{Mergeable: "MERGEABLE", HasReviewFeedback: true, LatestFeedbackAt: seen.Add(-time.Hour)}
+	checker.status.LatestFeedbackAt = seen.Add(-time.Hour)
 	f.sweep()
-	assert.True(t, open(), "review feedback still standing")
+	assert.False(t, open(), "an addressed standing comment is a recovery")
+	got := promptMarkers(t, f)
+	require.Len(t, got, 2)
+	assert.Contains(t, got[1], markerstore.PRFixPromptResetPrefix)
+}
 
-	checker.status = &git.PRStatus{Mergeable: "MERGEABLE"}
-	f.sweep()
-	assert.False(t, open())
+func promptMarkers(t *testing.T, f *landedPR) []string {
+	t.Helper()
+	markers, err := f.storage.ListFlowMarkersForItem(context.Background(), f.itemID, markerstore.FlowMarkerPRFixPrompt, time.Time{}, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	out := make([]string, len(markers))
+	for i, m := range markers {
+		out[i] = m.Value
+	}
+	return out
 }
 
 // A held prompt never reached the session, so its feedback stays unaddressed.
