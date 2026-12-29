@@ -144,3 +144,5 @@ func TruncateUTF8Bytes(s string, maxBytes int) string {
 	}
 	return cut
 }
+
+// probe: measure PR cache behaviour; never merged.
