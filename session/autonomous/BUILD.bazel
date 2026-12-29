@@ -62,6 +62,7 @@ go_test(
         "loop_guard_test.go",
         "main_test.go",
         "nudge_dedup_test.go",
+        "nudge_gate_backend_test.go",
         "nudge_gate_settle_window_test.go",
         "nudge_gate_wiring_test.go",
         "review_transcript_test.go",
