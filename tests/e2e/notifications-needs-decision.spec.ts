@@ -206,7 +206,7 @@ test.describe("notifications-needs-decision", () => {
 
     await expect.poll(async () => (await headerBadge.textContent())?.trim()).toBe("3");
     await expect(bellButton).toHaveAttribute("aria-label", /\b3 unread\b/);
-    await expect(bellButton).toContainText("3");
+    await expect(bellButton).toContainText(/(^|\D)3(\D|$)/);
   });
 
   test("header badge shows 99+ above 99, literal number at or below 99", async ({ page }) => {

@@ -124,6 +124,7 @@ test.describe('notification tray variants', () => {
 
       // Network first, so the stream is never down while the browser still reports being online.
       await page.context().setOffline(true);
+      // The banner follows navigator.onLine here; the stream-down-plus-failed-fetch path is not exercised.
       await page.evaluate(() => window.dispatchEvent(new Event('offline')));
       blocked = true;
       for (const ws of sockets) await ws.close();
