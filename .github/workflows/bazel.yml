@@ -146,7 +146,7 @@ jobs:
           SELECT_MODE: ${{ steps.select.outputs.mode }}
         shell: bash
         run: |
-          # On a PR the woven binary is left to coverage (smoke), which builds it only when a weave input changed; jest runs in coverage (jest), so not here too.
+          # On a PR the woven binary is left to coverage (smoke), which builds it only when a weave input changed or everything is selected; jest runs in coverage (jest), so not here too.
           # otel_modcache and otelc_bin only feed the woven binary and cost ~2 core-minutes; coverage (smoke) builds them when it runs.
           case "$HALF:${SELECT_MODE:-all}" in
             all:none) : > bazel-targets.txt ;;
@@ -513,7 +513,7 @@ jobs:
             parts: race
           - shard: guards
             parts: guards oracle scanner
-          # The only job in this workflow that builds the woven binary on a PR, and only when a weave input changed
+          # The only job in this workflow that builds the woven binary on a PR, and only when a weave input changed or everything is selected
           # (smokeInputs in tools/ci/affected-targets); other weave-only breaks fail on main.
           - shard: smoke
             parts: smoke

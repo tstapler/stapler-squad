@@ -357,6 +357,7 @@ func TestSmokeGateFollowsWeaveInputsNotTheBinaryRebuild(t *testing.T) {
 		"executor/safeexec/safeexec.go":       "true",
 		"server/web/BUILD.bazel":              "true",
 		"third_party/x/y.go":                  "true",
+		"telemetry/tracer.go":                 "true",
 		".bazelversion":                       "true",
 		"MODULE.bazel.lock":                   "true",
 		".github/workflows/bazel.yml":         "true",
