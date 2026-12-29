@@ -20,13 +20,13 @@ import (
 // create, guarded delivery transitions and queries by asker.
 
 // coalescePredicates picks the existing row a create reuses. agent_mcp matches open
-// rows on (scope, scope_key, question_text, asker if given), because a row shared by two
-// askers fails the second's wake check and gets cancelled. Hook and peer rows
+// rows on (scope, scope_key, question_text), plus the asker when in.AskerPolicy is
+// AskerKeyed and one is given. Hook and peer rows
 // match (asker, hook_call_id) in any status, else payload or text while open.
 func coalescePredicates(in domain.CreateGuidanceRequestInput, scopeKey string) []predicate.GuidanceRequest {
 	open := []predicate.GuidanceRequest{guidancerequest.AnsweredAtIsNil(), guidancerequest.CancelledAtIsNil()}
 	if in.Mirror == nil || in.Mirror.Source == domain.QuestionSourceAgentMCP {
-		if in.AskerSessionUUID != "" {
+		if in.AskerSessionUUID != "" && in.AskerPolicy == domain.AskerKeyed {
 			open = append(open, guidancerequest.AskerSessionUUID(in.AskerSessionUUID))
 		}
 		return append([]predicate.GuidanceRequest{

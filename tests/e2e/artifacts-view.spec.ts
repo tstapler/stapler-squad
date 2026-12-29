@@ -12,6 +12,7 @@ import { test, expect } from "@playwright/test";
 import { SessionClient } from "./helpers/session-client";
 import { waitUntilSettled } from "./helpers/wait";
 import { baseUrl } from "./helpers/base-url";
+import { titleWithOptionalCount } from "./helpers/title";
 import { axeLightAndDark } from "./helpers/a11y";
 import { collectConsoleErrors, skipOnboarding } from "./helpers/multi-pr";
 import { enableBacklogFeatureFlag } from "./pages/StuckItemsPage";
@@ -233,7 +234,7 @@ test.describe("artifacts-view", () => {
       await expect(page).toHaveURL(/\/artifacts$/, { timeout: 2_000 });
     }).toPass({ timeout: 15_000 });
     await expect(artifacts.heading).toBeVisible();
-    await expect(page).toHaveTitle("Artifacts - Stapler Squad");
+    await expect(page).toHaveTitle(titleWithOptionalCount("Artifacts - Stapler Squad"));
   });
 
   test("the omnibar link /artifacts?pr=acme/app%2312 should dispatch FindSessionsByPullRequest and list Tracked before Seen", async () => {

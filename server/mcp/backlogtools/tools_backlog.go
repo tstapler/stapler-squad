@@ -290,6 +290,8 @@ type backlogHandlers struct {
 	// github backs the issue import, duplicate-ref check, PR cross-check and
 	// caller-login lookup; nil fails them with ErrGitHubUnavailable.
 	github mcpkit.GitHub
+	// armAnswerWake is nil where no wake dispatcher can exist.
+	armAnswerWake AnswerWakeArmer
 
 	// resolveCallerGitHubLogin resolves the GitHub login of the identity this
 	// server is authenticated as, used by report_pr_created's override path

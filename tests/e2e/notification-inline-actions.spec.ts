@@ -3,8 +3,8 @@
  * Story 2.9: every inline action resolves from the tray row against the real isolated server.
  *
  * Pending state is real, not mocked: approvals come from the PermissionRequest hook, guidance from
- * CreateGuidanceRequest, backlog decisions from the e2e-local debug endpoints, each paired with the
- * SendNotification history row the descriptor builder reads. Only the desktop_only case fulfills a
+ * CreateGuidanceRequest (the server raises its history row), backlog decisions from the e2e-local debug
+ * endpoints; the others are paired with the SendNotification history row the descriptor builder reads. Only the desktop_only case fulfills a
  * descriptor (the isolated server is the local listener and cannot produce a remote one).
  *
  * Approve, Send back and Mark done wait 3 s behind Undo (design/ux.md 2.4); Deny takes the inline
@@ -158,9 +158,9 @@ test.describe('inline actions (descriptor and flag degradation)', () => {
     // The isolated server is the local listener, so the remote-listener descriptor is fulfilled.
     await page.route('**/api/session.v1.SessionService/GetNotificationHistory', async (route) => {
       const response = await route.fetch();
-      const body = (await response.json()) as { notifications?: { title?: string; actions?: object[] }[] };
+      const body = (await response.json()) as { notifications?: { metadata?: Record<string, string>; actions?: object[] }[] };
       for (const n of body.notifications ?? []) {
-        if (n.title !== guidance.question) continue;
+        if (n.metadata?.guidance_request_id !== guidance.id) continue;
         n.actions = [
           {
             kind: 'ACTION_KIND_ANSWER_QUESTION',

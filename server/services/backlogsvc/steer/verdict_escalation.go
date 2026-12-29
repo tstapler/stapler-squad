@@ -9,9 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
@@ -66,26 +64,15 @@ func (s *DeliveryHandlers) EscalateVerdictToOwner(ctx context.Context, item *bac
 			return prior.Answer != ownerChoiceFixed
 		}
 	}
-	row, err := s.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
+	if _, err := s.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
 		Scope:        domain.RequestScopeBacklogItem,
 		ItemID:       &id,
 		QuestionText: questionText,
 		QuestionType: domain.QuestionTypeMultipleChoice,
 		Options:      mustJSON(responses),
-	})
-	if err != nil {
+	}); err != nil {
 		// A pending request already covers this item; keep it parked either way.
 		log.Info("[AutoReopenAfterFailedReview] owner escalation not created", "item", item.ID, "error", err)
-		return true
-	}
-	if bus := s.eventBus(); bus != nil {
-		bus.Publish(events.NewNotificationEvent(
-			item.ID, "", uuid.New().String(),
-			int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INPUT_REQUIRED),
-			int32(sessionv1.NotificationPriority_NOTIFICATION_PRIORITY_HIGH),
-			"Review needs your decision", question,
-			map[string]string{"item_id": item.ID, "guidance_request_id": row.ID},
-		))
 	}
 	return true
 }

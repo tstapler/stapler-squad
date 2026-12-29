@@ -447,6 +447,7 @@ go_test(
         "//session",
         "//session/autonomous",
         "//session/backlog",
+        "//session/backlog/mergehold",
         "//session/claudectl",
         "//session/claudeproc",
         "//session/detection",

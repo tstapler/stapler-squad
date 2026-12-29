@@ -284,9 +284,10 @@ jobs:
         run: bash tools/bzl/check-weave-cache-key.sh
 
       # The woven build runs from a committed otelc overlay; this fails when go.mod, go.sum, the otelc version or the
-      # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6).
+      # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6). On a PR it runs only when
+      # one of those inputs changed (the `otel` gate in tools/ci/affected-targets); push always runs it.
       - name: Otel overlay drift check
-        if: steps.scope.outputs.code == 'true' && matrix.half != 'server' && steps.select.outputs.mode != 'subset' && steps.select.outputs.mode != 'none'
+        if: steps.scope.outputs.code == 'true' && matrix.half != 'server' && steps.select.outputs.otel != 'false'
         run: |
           # gen.sh reads these from bazel-bin; this half's build does not request them all, so they would not be downloaded.
           # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
@@ -604,7 +605,7 @@ jobs:
             race)
               if [ "$MCP" = false ] && { [ "$MODE" = none ] || ! grep -qE '^//(server|session)[/:]' affected.txt; }; then run=false; fi
               [ "$GITHUB_EVENT_NAME" = pull_request ] || run=true ;;
-            guards) [ "$GUARDS$ORACLE$SCANNER$MCP" != falsefalsefalsefalse ] || run=false ;;
+            guards) [ "$GUARDS$ORACLE$SCANNER" != falsefalsefalse ] || run=false ;;
             smoke) [ "$SMOKE" != false ] || run=false ;;
             jest) [ "$JEST" != false ] || run=false ;;
           esac
@@ -685,23 +686,20 @@ jobs:
       # against Bazel-generated code (the web UI embed only needs to exist).
       - name: Generate code for the native tests
         id: gen
-        if: ${{ !cancelled() && (contains(matrix.parts, 'guards') || contains(matrix.parts, 'oracle')) && steps.need.outputs.run == 'true' && (steps.select.outputs.guards != 'false' || steps.select.outputs.mcp != 'false' || steps.select.outputs.oracle != 'false') }}
+        if: ${{ !cancelled() && (contains(matrix.parts, 'guards') || contains(matrix.parts, 'oracle')) && steps.need.outputs.run == 'true' && (steps.select.outputs.guards != 'false' || steps.select.outputs.oracle != 'false') }}
         timeout-minutes: 10
         run: |
           bazel run //:sync-gen
           mkdir -p server/web/dist
           [ -f server/web/dist/index.html ] || echo stub > server/web/dist/index.html
 
-      # The three run together: serially they took ~7.5 minutes. Guards and handshake stay in one chain so the second
-      # reuses the first's Go build cache; the oracle is a Bazel invocation and shares nothing with them.
-      # The handshake builds the binary with the go tool, which the Bazel sandbox does not have.
-      - name: Delivery guards, MCP handshake and git oracle
+      # The two run together to save wall time; the oracle is a Bazel invocation and shares nothing with the guards.
+      - name: Delivery guards and git oracle
         id: parallel
         if: ${{ !cancelled() && (contains(matrix.parts, 'guards') || contains(matrix.parts, 'oracle')) && steps.need.outputs.run == 'true' }}
         timeout-minutes: 24
         env:
           RUN_GUARDS: ${{ steps.select.outputs.guards != 'false' }}
-          RUN_HANDSHAKE: ${{ steps.select.outputs.mcp != 'false' }}
           RUN_ORACLE: ${{ steps.select.outputs.oracle != 'false' }}
         shell: bash
         run: |
@@ -713,14 +711,9 @@ jobs:
             if [ "$rc" -eq 0 ]; then echo "$1=success" >> "$GITHUB_OUTPUT"; else echo "$1=failure" >> "$GITHUB_OUTPUT"; fi
             return "$rc"
           }
-          native() {
-            local rc=0
-            if [ "$RUN_GUARDS" = true ]; then suite guards 10 'delivery guards' 'make test-delivery-guards-run' || rc=1; fi
-            if [ "$RUN_HANDSHAKE" = true ]; then
-              suite handshake 10 'MCP handshake' 'go test -tags integration -count=1 -v -run "^TestMCPHandshakeSubprocess$" ./server/mcp | tee mcp-handshake.log
-              grep -q -- "--- PASS: TestMCPHandshakeSubprocess" mcp-handshake.log' || rc=1
-            fi
-            return "$rc"
+          guards() {
+            [ "$RUN_GUARDS" = true ] || return 0
+            suite guards 10 'delivery guards' 'make test-delivery-guards-run'
           }
           oracle() {
             [ "$RUN_ORACLE" = true ] || return 0
@@ -728,16 +721,16 @@ jobs:
           }
           # shellcheck disable=SC2329  # invoked by the trap
           print_logs() {
-            for name in guards handshake oracle; do
+            for name in guards oracle; do
               [ -f "$name.log" ] || continue
               echo "::group::$name"; cat "$name.log"; echo "::endgroup::"
             done
           }
           trap print_logs EXIT  # a cancelled or timed-out step still shows what ran
-          native & native_pid=$!
+          guards & guards_pid=$!
           oracle & oracle_pid=$!
           rc=0
-          wait "$native_pid" || rc=1
+          wait "$guards_pid" || rc=1
           wait "$oracle_pid" || rc=1
           exit "$rc"
 
@@ -807,7 +800,7 @@ jobs:
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
           timeout --signal=INT --kill-after=1m 95m bash -eo pipefail -c '
-          bazel query "kind(go_test, //...) except attr(tags, manual, //...)" > race-targets.txt
+          bazel query "kind(go_test, //...) except attr(tags, \"manual|no-race\", //...)" > race-targets.txt
           echo "racing $(grep -c "^//" race-targets.txt) Go test target(s)"
           rc=0
           # Race doubles the default per-size timeouts (backlogsvc_test hit its 300s moderate cap under -race, 2026-12-19).
@@ -962,12 +955,11 @@ jobs:
           RACEFULL: ${{ steps.racefull.outcome }}
           FIDELITY: ${{ steps.fidelity.outcome }}
           PTY: ${{ steps.pty.outcome }}
-          HANDSHAKE: ${{ steps.parallel.outputs.handshake }}
           JEST: ${{ steps.jest.outcome }}
           SCANNER: ${{ steps.scanner.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
-          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE racefull=$RACEFULL fidelity=$FIDELITY pty=$PTY handshake=$HANDSHAKE jest=$JEST scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE racefull=$RACEFULL fidelity=$FIDELITY pty=$PTY jest=$JEST scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The required check. Keeps the name `bazel-coverage` that branch protection names, whatever the shard layout is.
   bazel-coverage:

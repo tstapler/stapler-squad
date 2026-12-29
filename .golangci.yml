@@ -226,6 +226,18 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/ent
             - github.com/tstapler/stapler-squad/session/flow
+        # session/backlog/mergehold is the auto-merge hold leaf: it never imports session or server;
+        # the backlog's PRs and the notifier arrive as Ports.
+        isolate_mergehold:
+          list-mode: strict
+          files:
+            - "**/session/backlog/mergehold/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/github
+            - github.com/tstapler/stapler-squad/log
+            - github.com/tstapler/stapler-squad/session/domain
         # session/wakestore is a persistence leaf embedded by session.EntRepository: it never imports
         # session, github or server.
         isolate_wakestore:
