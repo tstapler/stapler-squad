@@ -65,17 +65,27 @@ func (r reasonSignature) hasHeader(header string) bool {
 	return false
 }
 
-// key is the guard's duplicate-window signature. Known headers map onto the
-// canonical reason names the manual nudge uses (reasonSetSignature), so a manual
-// nudge and an auto-steer for the same problem set dedupe each other; unknown
-// header text stays distinct.
+// key is the guard's duplicate-window signature and the prompt cap's scope.
+// Known headers map onto the canonical reason names the manual nudge uses
+// (reasonSetSignature), so a manual nudge and an auto-steer for the same problem
+// set dedupe each other. Unknown "## " lines come from comment bodies, so they
+// count only when no known header exists; otherwise a bot could reset the cap.
 func (r reasonSignature) key(pr githubpkg.LinkKey) string {
-	names := make([]string, 0, len(r.headers))
+	var names, unknown []string
 	for _, h := range r.headers {
-		names = append(names, canonicalReasonForHeader(h))
+		if name := canonicalReasonForHeader(h); strings.HasPrefix(name, unknownReasonPrefix) {
+			unknown = append(unknown, name)
+		} else {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		names = unknown
 	}
 	return access.GuardSignature(pr, access.ReasonSetSignature(prs.DropSubsumedChangesRequested(names)...))
 }
+
+const unknownReasonPrefix = "other:"
 
 func canonicalReasonForHeader(h string) string {
 	switch {
@@ -88,7 +98,7 @@ func canonicalReasonForHeader(h string) string {
 	case h == "## Reviewer comments", h == "## PR comments":
 		return prs.ReasonNameUnresolvedThreads
 	default:
-		return "other:" + h
+		return unknownReasonPrefix + h
 	}
 }
 
@@ -279,7 +289,8 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 // steer the already-running session with fixContext instead of skipping the
 // respawn outright, falling back to the existing notify-only behavior
 // whenever it can't safely do so. Never calls TransitionBacklogItemStatus.
-func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, active *backlogdto.ItemSessionSummary, fixContext string) {
+// delivered is false whenever fixContext did not reach the session.
+func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, active *backlogdto.ItemSessionSummary, fixContext string) (delivered bool) {
 	// Defense-in-depth, not an expected path (see Story 2.1.3's design note): a
 	// jules_work session has no tmux pane, so steering it would silently
 	// misbehave. By construction this can't happen today — JulesSessionPoller
@@ -288,7 +299,7 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 	// than attempt a tmux write that has nothing to write to.
 	if active.Role == instance.SessionRoleJulesWork {
 		log.ErrorLog().Printf("[AutoReopenForPRFix] invariant violation: active session %s for item=%s is jules_work (should have ended before pr_pending) — refusing to steer", active.SessionUUID, itemID)
-		return
+		return false
 	}
 	activeSessionUUID := active.SessionUUID
 
@@ -298,29 +309,29 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 	// concurrently. Mirrors spawnInFlight's LoadOrStore/defer-Delete idiom.
 	if _, already := s.steerInFlight.LoadOrStore(itemID, struct{}{}); already {
 		log.InfoLog().Printf("[AutoReopenForPRFix] steer already in flight for item=%s; rejecting concurrent attempt", itemID)
-		return
+		return false
 	}
 	defer s.steerInFlight.Delete(itemID)
 
 	if s.sessionSteerer == nil {
 		s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, activeSessionUUID)
-		return
+		return false
 	}
 	program, ok := s.sessionSteerer.SessionProgram(activeSessionUUID)
 	if !ok {
 		s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, activeSessionUUID)
-		return
+		return false
 	}
 	// A hidden (background) session is read-only for every automated steer too:
 	// the item's active session is its work session, so this is a defense that
 	// pins the reviewed caller list of SteerActiveSession (T-RO-39).
 	if s.sessionSteerer.IsHiddenSession(activeSessionUUID) {
 		s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, activeSessionUUID)
-		return
+		return false
 	}
 	candidate := buildReasonSignature(fixContext)
 	if s.holdRepeatPrompt(ctx, itemID, itemTitle, currentStatus, activeSessionUUID, candidate) {
-		return
+		return false
 	}
 
 	// Security: fixContext is unauthenticated GitHub PR/review content written
@@ -328,7 +339,7 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 	// idle — a busy/unknown state must degrade, not guess.
 	if !s.sessionSteerer.IsReadyForSteer(activeSessionUUID) {
 		s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, activeSessionUUID)
-		return
+		return false
 	}
 
 	lastVal, _ := s.steerDedup.Load(itemID)
@@ -342,7 +353,7 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 		s.steerConflictDebounce.Store(itemID, next)
 		if !confirmed {
 			s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, activeSessionUUID)
-			return
+			return false
 		}
 	} else {
 		s.steerConflictDebounce.Delete(itemID)
@@ -350,7 +361,7 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 
 	if isDuplicateSteerReason(candidate, last, activeSessionUUID, time.Now(), steerCooldown) {
 		s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, activeSessionUUID)
-		return
+		return false
 	}
 
 	message := buildSteerMessage(program, fixContext)
@@ -359,11 +370,11 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 	case access.SteerGuardBusy, access.SteerDuplicate, access.SteerCoolingDown:
 		// A manual nudge is in flight, just landed, or a just-failed write is cooling down; not a failure, retry next tick.
 		log.InfoLog().Printf("[AutoReopenForPRFix] steer for item=%s skipped by nudge guard (outcome=%s); retrying next tick", itemID, outcome)
-		return
+		return false
 	case access.SteerBusy, access.SteerNoStatusSource, access.SteerNotTracked:
 		// Session stopped being safely writable after the IsReadyForSteer check above.
 		s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, activeSessionUUID)
-		return
+		return false
 	case access.SteerUnspecified:
 		// An unset outcome must never read as delivered.
 		if deliverErr == nil {
@@ -375,6 +386,7 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 		s.recordPrompt(ctx, itemID, activeSessionUUID, candidate)
 	}
 	s.notifyActiveSessionSteered(ctx, itemID, itemTitle, currentStatus, activeSessionUUID, message, program, candidate, deliverErr)
+	return deliverErr == nil
 }
 
 // prLinkKeyForItem is the item's PR in the key form the manual nudge uses, or ""
@@ -428,6 +440,10 @@ func (s *DeliveryHandlers) recordPRFixOutcome(ctx context.Context, itemID, outco
 // a failed-steer condition, so resolve any stale SteerFailed row first.
 func (s *DeliveryHandlers) degradeToRespawnBlocked(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, activeSessionUUID string) {
 	s.recordPRFixOutcome(ctx, itemID, markerstore.PRFixOutcomeSkippedActive)
+	// The owner already has the prompt-cap notice; don't raise a second one.
+	if s.promptCapOpen(ctx, itemID) {
+		return
+	}
 	s.resolveSteerFailedLogged(ctx, "AutoReopenForPRFix", itemID)
 	s.notifyRespawnBlockedByActiveSession(ctx, "AutoReopenForPRFix", itemID, itemTitle, currentStatus, activeSessionUUID)
 }
@@ -499,7 +515,8 @@ func (s *DeliveryHandlers) notifyActiveSessionSteered(ctx context.Context, itemI
 	}
 
 	log.WarningLog().Printf("[AutoReopenForPRFix] failed to steer active session %s for item %s: %v", activeSessionUUID, itemID, deliverErr)
-	if s.storage != nil {
+	// An open prompt-cap row keeps its context: rewriting it would re-notify later.
+	if s.storage != nil && !s.promptCapOpen(ctx, itemID) {
 		if _, err := s.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, currentStatus,
 			fmt.Sprintf("AutoReopenForPRFix failed to steer active session %s (%s): %v", activeSessionUUID, reasonPhrase, deliverErr)); err != nil {
 			log.WarningLog().Printf("[AutoReopenForPRFix] MarkStuck(steer_failed) item=%s: %v", itemID, err)

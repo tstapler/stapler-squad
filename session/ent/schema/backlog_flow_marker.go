@@ -12,7 +12,7 @@ import (
 // BacklogFlowMarker is an append-only log of server-decided flow markers
 // (PR-fix outcome and trigger). The table itself is the system-written
 // discriminator: only EntRepository.RecordFlowMarker inserts here
-// (kinds: pr_fix_outcome, pr_fix_trigger, manual_nudge), so agent
+// (kinds: pr_fix_outcome, pr_fix_trigger, pr_fix_prompt, manual_nudge), so agent
 // notes posted via post_backlog_update can never forge a marker.
 //
 // item_id is deliberately a plain UUID, not an edge: markers are history and
@@ -29,7 +29,7 @@ func (BacklogFlowMarker) Fields() []ent.Field {
 		field.UUID("item_id", uuid.UUID{}),
 		field.String("kind").
 			NotEmpty().
-			Comment("pr_fix_outcome | pr_fix_trigger (session.FlowMarkerKind)."),
+			Comment("pr_fix_outcome | pr_fix_trigger | pr_fix_prompt | manual_nudge (session.FlowMarkerKind)."),
 		field.String("value").
 			NotEmpty().
 			Comment("Kind-specific value, e.g. steered or ci."),

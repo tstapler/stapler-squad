@@ -34,6 +34,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 )
 
+// ErrPRFixPromptHeld means the fix context did not reach the active session, so
+// its feedback must not be marked addressed.
+var ErrPRFixPromptHeld = errors.New("PR fix prompt held")
+
 // PRFixSpawner can reopen a pr_pending item for rework when CI checks fail or
 // reviewers request changes. The fixContext string contains a summary of the
 // failures/comments to pass as context to the new work session.
@@ -1743,7 +1747,11 @@ func (l *BacklogLifecycleListener) remediatePRFixWithBackoffGate(ctx context.Con
 		// as every other best-effort check in this function.
 	} else if active != nil {
 		log.InfoLog().Printf("[BacklogLifecycle] remediatePRFixWithBackoffGate item=%s: active session found, steering unconditionally (bypassing backoff gate)", itemID)
-		return true, fixSpawner.AutoReopenForPRFixWithKnownSession(ctx, itemID, fixCtx, active)
+		steerErr := fixSpawner.AutoReopenForPRFixWithKnownSession(ctx, itemID, fixCtx, active)
+		if errors.Is(steerErr, ErrPRFixPromptHeld) {
+			return false, nil
+		}
+		return true, steerErr
 	}
 	if dispatchHeld(ctx, fixSpawner, itemID) {
 		return false, nil
@@ -1800,13 +1808,18 @@ func (l *BacklogLifecycleListener) remediatePRFixWithBackoffGate(ctx context.Con
 	// webhook side (the poller never writes to that table, by design — AC3).
 	log.InfoLog().Printf("[BacklogLifecycle] remediatePRFixWithBackoffGate item=%s: attempting fix (trigger_source=%s)", itemID, prFixTriggerSourceFrom(ctx))
 
-	fixErr := fixSpawner.AutoReopenForPRFix(ctx, itemID, fixCtx)
+	// The known-session form (nil here) reports a hold if a session appeared since the check above.
+	fixErr := fixSpawner.AutoReopenForPRFixWithKnownSession(ctx, itemID, fixCtx, nil)
+	held := errors.Is(fixErr, ErrPRFixPromptHeld)
 	if grantedHere {
 		if fixErr != nil {
 			l.conflictRetries.Refund(itemID) // no session started: don't spend the attempt budget
 		} else {
 			l.conflictRetries.ConfirmStarted(itemID)
 		}
+	}
+	if held {
+		return false, nil
 	}
 	return true, fixErr
 }
@@ -2136,8 +2149,11 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		// them would re-notify when the same hold comes back.
 		if prStatus.Mergeable == "MERGEABLE" && !prStatus.CIPending {
 			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/healthy")
-			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
-			resetPRFixPromptBudget(ctx, er, item.ID.String(), item.PrNumber)
+			// Standing review feedback is not a recovery: keep the prompt cap spent.
+			if !prStatus.HasReviewFeedback {
+				l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
+				resetPRFixPromptBudget(ctx, er, item.ID.String(), item.PrNumber)
+			}
 			l.landedTold.Delete(landedToldKey(item.ID.String(), item.PrNumber))
 		}
 		l.ciReruns.clear(item.ID.String())

@@ -116,9 +116,10 @@ func (h *DeliveryHandlers) GetSessionSteerer() sessionports.SessionSteerer {
 // resolveSteerFailedLogged clears an open StuckReasonSteerFailed row for
 // itemID, logging (not returning) any storage error. Mirrors
 // resolveRespawnBlockedActiveLogged for the opposite direction of "at most
-// one of {SteerFailed, RespawnBlockedActive} open at a time."
+// one of {SteerFailed, RespawnBlockedActive} open at a time." A prompt-cap row
+// stays open: only a recovered PR clears it, so the owner is told once.
 func (h *DeliveryHandlers) resolveSteerFailedLogged(ctx context.Context, caller, itemID string) {
-	if h.storage == nil {
+	if h.storage == nil || h.promptCapOpen(ctx, itemID) {
 		return
 	}
 	if _, err := h.storage.ResolveStuck(ctx, itemID, domain.StuckReasonSteerFailed); err != nil {
