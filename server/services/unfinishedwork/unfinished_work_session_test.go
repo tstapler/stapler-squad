@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
@@ -48,7 +49,8 @@ func TestGetWorktreeAISummary_should_UseAFreshSession_When_Calling(t *testing.T)
 	git("init", "-q")
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "f"), []byte("a"), 0o600))
 	git("add", "f")
-	git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init")
+	git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+		"-c", "core.hooksPath="+t.TempDir(), "commit", "-qm", "init")
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "f"), []byte("b"), 0o600))
 
 	backend := &optsBackend{}
@@ -68,9 +70,13 @@ func TestGetWorktreeAISummary_should_UseAFreshSession_When_Calling(t *testing.T)
 	scanner.Start(ctx)
 	t.Cleanup(func() { cancel(); scanner.Wait(); bus.Close() })
 	scanner.AddRepo(repo)
-	for ev := range published {
-		if ev.Type == unfinished.EventUnfinishedScanCompleted {
-			break
+	deadline := time.After(10 * time.Second)
+	for scanned := false; !scanned; {
+		select {
+		case ev := <-published:
+			scanned = ev.Type == unfinished.EventUnfinishedScanCompleted
+		case <-deadline:
+			t.Fatal("no scan completed")
 		}
 	}
 
