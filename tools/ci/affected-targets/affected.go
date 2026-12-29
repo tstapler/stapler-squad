@@ -17,7 +17,8 @@ import (
 
 const allTargets = "//..."
 
-// e2ePrereqs must be built whenever web-app sources change so the e2e jobs have their binary and bundle.
+// e2ePrereqs are added to the build list whenever web-app sources change. On a PR, bazel.yml leaves
+// //:stapler-squad to the smoke shard (see smokeInputs), and bazel-e2e.yml builds its own binary.
 var e2ePrereqs = []string{"//:stapler-squad", "//web-app:dist"}
 
 // ChangeStatus is the git name-status letter of one changed path.
@@ -396,7 +397,7 @@ var otelOverlayInputs = []string{
 // dependencies and toolchain, the instrumentation and the build rules. Other weave breaks surface on main.
 var smokeInputs = []string{
 	"go.mod", "go.sum", "MODULE.bazel", "MODULE.bazel.lock", ".bazelrc", ".bazelversion", "BUILD.bazel",
-	"tools/bzl/**", "server/web/BUILD.bazel", "instrumentation/**", "executor/safeexec/**", "third_party/**", ".github/workflows/bazel.yml",
+	"tools/bzl/**", "server/web/BUILD.bazel", "instrumentation/**", "executor/safeexec/**", "telemetry/**", "third_party/**", ".github/workflows/bazel.yml",
 }
 
 // Gates returns the mode and, per optional CI step, whether the selection touches what it exercises.
