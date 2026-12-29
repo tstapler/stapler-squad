@@ -41,9 +41,14 @@ type scriptedApprover struct {
 	reply string
 	err   error
 	calls atomic.Int64
+	// resumable counts calls that could resume another session's conversation.
+	resumable atomic.Int64
 }
 
-func (p *scriptedApprover) CallBlocking(context.Context, headless.FeatureKey, string, string, headless.CallOptions, headless.CostSink) (string, error) {
+func (p *scriptedApprover) CallBlocking(_ context.Context, _ headless.FeatureKey, _, _ string, opts headless.CallOptions, _ headless.CostSink) (string, error) {
+	if !opts.FreshSession {
+		p.resumable.Add(1)
+	}
 	p.calls.Add(1)
 	return p.reply, p.err
 }
@@ -124,6 +129,7 @@ func TestHandlePermissionRequest_should_PreferTheEarlierDecisionSource_When_Sour
 				assert.Empty(t, store.ListAll())
 				assert.Equal(t, tt.wantRuleCalls, rules.calls.Load(), "classifier calls")
 				assert.Equal(t, tt.wantLLMCalls, tt.llm.calls.Load(), "LLM calls")
+				assert.Zero(t, tt.llm.resumable.Load(), "an empty payload cwd must not resume a shared conversation")
 			})
 		})
 	}

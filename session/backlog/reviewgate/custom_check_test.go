@@ -93,6 +93,7 @@ func TestInvokeCustomGateCheck_should_RecordPassVerdict_When_SkillReportsPass(t 
 		domain.CustomCheckConfig{SkillID: "review-feasibility"}, livenessDef, domain.BacklogStatusReady, backlogdto.PipelineModeDefault)
 
 	require.NoError(t, err)
+	assert.True(t, caller.LastOpts.FreshSession, "the gate key is shared by every item")
 	assert.Equal(t, domain.ReviewOutcomePass, outcome.Outcome)
 	assert.True(t, caller.Called)
 

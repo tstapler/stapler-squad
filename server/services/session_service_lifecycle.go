@@ -564,7 +564,7 @@ func (s *SessionService) RunOneShot(
 		if s.headlessClient != nil {
 			oneShot = s.headlessClient
 		}
-		outputStr, callErr = oneShot.CallBlocking(runCtx, headless.FeatureKeyCustom, "", req.Msg.Prompt, headless.CallOptions{WorkDir: workDir}, sink)
+		outputStr, callErr = oneShot.CallBlocking(runCtx, headless.FeatureKeyCustom, "", req.Msg.Prompt, headless.CallOptions{WorkDir: workDir, FreshSession: true}, sink)
 		if callErr != nil {
 			errMsg = callErr.Error()
 			exitCode = 1

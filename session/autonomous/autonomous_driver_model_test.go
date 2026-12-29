@@ -16,11 +16,59 @@ import (
 type keyRecorder struct {
 	pool HeadlessPoolClient
 	keys chan headless.FeatureKey
+	opts chan headless.CallOptions
 }
 
 func (r keyRecorder) CallBlocking(ctx context.Context, key headless.FeatureKey, sys, user string, opts headless.CallOptions, sink headless.CostSink) (string, error) {
 	r.keys <- key
+	r.opts <- opts
 	return r.pool.CallBlocking(ctx, key, sys, user, opts, sink)
+}
+
+// Sessions whose UUIDs share a prefix must not share a conversation, and one
+// with no UUID must not resume at all.
+func TestAutonomousDriver_run_should_NotShareAConversation_When_SessionsDiffer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		uuid      string
+		wantFresh bool
+	}{{"abcdefgh-1111", false}, {"abcdefgh-2222", false}, {"", true}} {
+		runner := headless.NewFakeRunner(`{"type":"result","session_id":"s1","result":"DONE: ok","total_cost_usd":0}`)
+		inst := instance.NewWithData(fields.Data{Title: "test-isolation", UUID: tc.uuid})
+		cc, _ := claudectl.NewClaudeController(inst)
+		inst.SetControllerForTest(cc)
+		keys := make(chan headless.FeatureKey, 1)
+		opts := make(chan headless.CallOptions, 1)
+		driver := &AutonomousDriver{
+			inst:                   inst,
+			controller:             cc,
+			headlessPool:           keyRecorder{pool: headless.NewPoolWithRunner(headless.PoolConfig{}, runner), keys: keys, opts: opts},
+			goal:                   "fix login",
+			maxTurns:               1,
+			idleSettlePollInterval: testIdleSettlePollInterval,
+			idleSettleWindow:       testIdleSettleWindow,
+		}
+		doneCh := make(chan AutonomousDriverOutcome, 1)
+		driver.RegisterCompletionCallback(func(_ string, o AutonomousDriverOutcome) { doneCh <- o })
+
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		go pumpIdleSignals(ctx, cc)
+		if err := driver.Start(ctx); err != nil {
+			t.Fatalf("Start() failed: %v", err)
+		}
+		select {
+		case <-doneCh:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for the driver")
+		}
+		if key, want := <-keys, headless.FeatureKeyAutonomousFix+headless.FeatureKey(":"+tc.uuid); key != want {
+			t.Errorf("want key %q, got %q", want, key)
+		}
+		if got := (<-opts).FreshSession; got != tc.wantFresh {
+			t.Errorf("uuid %q: FreshSession = %v, want %v", tc.uuid, got, tc.wantFresh)
+		}
+	}
 }
 
 // The driver's feature key carries a per-session suffix; the autonomous_fix
@@ -49,10 +97,11 @@ func TestAutonomousDriver_run_should_useAutonomousFixModel_When_FeatureKeyIsSuff
 			cc, _ := claudectl.NewClaudeController(inst)
 			inst.SetControllerForTest(cc)
 			keys := make(chan headless.FeatureKey, 1)
+			opts := make(chan headless.CallOptions, 1)
 			driver := &AutonomousDriver{
 				inst:                   inst,
 				controller:             cc,
-				headlessPool:           keyRecorder{pool: pool, keys: keys},
+				headlessPool:           keyRecorder{pool: pool, keys: keys, opts: opts},
 				goal:                   "fix login",
 				maxTurns:               1,
 				idleSettlePollInterval: testIdleSettlePollInterval,
@@ -76,8 +125,11 @@ func TestAutonomousDriver_run_should_useAutonomousFixModel_When_FeatureKeyIsSuff
 				t.Errorf("want --model %s, argv: %v", tc.wantModel, runner.ArgsForCall(0))
 			}
 			key := <-keys
-			if want := headless.FeatureKeyAutonomousFix + ":abcdefgh"; key != want {
+			if want := headless.FeatureKeyAutonomousFix + ":abcdefgh-9999"; key != want {
 				t.Errorf("want per-session key %q, got %q", want, key)
+			}
+			if (<-opts).FreshSession {
+				t.Error("a session with a UUID resumes its own conversation across turns")
 			}
 			selector := headless.NewSelector(func() headless.BackendSettings {
 				return headless.BackendSettings{PerFeature: map[string]string{

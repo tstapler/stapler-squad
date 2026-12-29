@@ -461,12 +461,9 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 		tail, _ := d.previewPane()
 		userPrompt := buildOrchestrationPrompt(d.goal, tail, turnCount+1, d.maxTurns, lastSentNudge)
 
-		keyLen := 8
-		if len(sessionID) < keyLen {
-			keyLen = len(sessionID)
-		}
-		featureKey := headless.FeatureKeyAutonomousFix + headless.FeatureKey(":"+sessionID[:keyLen])
-		resp, err := d.headlessPool.CallBlocking(ctx, featureKey, autonomousSystemPrompt, userPrompt, headless.CallOptions{}, costSink)
+		// Resuming is wanted here, so the key must name exactly one session.
+		featureKey := headless.FeatureKeyAutonomousFix + headless.FeatureKey(":"+sessionID)
+		resp, err := d.headlessPool.CallBlocking(ctx, featureKey, autonomousSystemPrompt, userPrompt, headless.CallOptions{FreshSession: sessionID == ""}, costSink)
 		if err != nil {
 			log.Warn("AutonomousDriver: LLM call failed", "session", sessionName, "turn", turnCount+1, "err", err)
 			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, domain.StopReasonOrchestratorError), Reason: err.Error(), Turns: turnCount + 1}

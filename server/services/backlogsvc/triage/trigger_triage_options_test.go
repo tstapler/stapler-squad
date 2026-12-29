@@ -16,6 +16,7 @@ func TestTriageCallOptions_FanoutCeilingOnlyForSDD(t *testing.T) {
 	assert.Equal(t, config.DefaultHeadlessTriageMaxTurns, sdd.MaxTurns)
 	assert.Equal(t, config.DefaultHeadlessTriageMaxSubagents, sdd.MaxSubagents)
 	assert.Equal(t, "/w", sdd.WorkDir)
+	assert.True(t, sdd.FreshSession, "an empty WorkDir must not fall back to the shared conversation")
 
 	for _, mode := range []string{"", "default", "other"} {
 		got := triageCallOptions(&config.Config{}, mode, "/w", "m", nil)

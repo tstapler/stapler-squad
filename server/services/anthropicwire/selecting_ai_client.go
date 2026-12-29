@@ -30,7 +30,7 @@ func (c *selectingAIClient) Complete(ctx context.Context, systemPrompt, userProm
 		return c.fallback.Complete(ctx, systemPrompt, userPrompt)
 	}
 	client := &headless.SelectingClient{Selector: sel}
-	out, err := client.CallBlocking(ctx, headless.FeatureKeyRulesGeneration, systemPrompt, userPrompt, headless.CallOptions{}, headless.DiscardCost)
+	out, err := client.CallBlocking(ctx, headless.FeatureKeyRulesGeneration, systemPrompt, userPrompt, headless.CallOptions{FreshSession: true}, headless.DiscardCost)
 	if err != nil {
 		return "", fmt.Errorf("rules generation via selected backend: %w", err)
 	}
