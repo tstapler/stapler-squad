@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,7 +70,7 @@ func TestShardNeed_should_SkipOnlyWhenEveryGateIsFalse(t *testing.T) {
 	t.Parallel()
 	script := coverageStep(t, "Anything for this shard?")
 	off := []string{"MODE=subset", "GUARDS=false", "ORACLE=false", "SCANNER=false", "MCP=false", "SMOKE=false", "JEST=false"}
-	for _, shard := range []string{"race", "guards", "smoke", "jest"} {
+	for _, shard := range []string{"race", "race-b", "guards", "smoke", "jest"} {
 		base := []string{"SHARD=" + shard, "GITHUB_EVENT_NAME=pull_request"}
 		if _, got := runStep(t, script, "//config:config_test\n", "", append(base, off...)...); got != "run=false\n" {
 			t.Errorf("%s with every gate false: %q", shard, got)
@@ -103,10 +104,40 @@ func TestRaceStep_should_AlwaysAddServerMCP_When_ItsGateIsOpen(t *testing.T) {
 		"nothing":         {"", "none", "false", "nothing to race", "bazel test"},
 		"selector died":   {"-", "all", "", "exit status 1", "bazel test"},
 	} {
-		out, _ := runStep(t, script, c.affected, bin+string(os.PathListSeparator), "MODE="+c.mode, "MCP="+c.mcp)
+		// server and server/mcp belong to the second runner.
+		out, _ := runStep(t, script, c.affected, bin+string(os.PathListSeparator), "MODE="+c.mode, "MCP="+c.mcp, "SHARD=race-b")
 		if !strings.Contains(out, c.want) || strings.Contains(out, c.not) {
 			t.Errorf("%s: want %q and not %q in:\n%s", name, c.want, c.not, out)
 		}
+	}
+}
+
+func TestRaceStep_should_RaceEveryTargetExactlyOnce_When_SplitAcrossTwoRunners(t *testing.T) {
+	t.Parallel()
+	script := coverageStep(t, "Race on affected targets")
+	want := []string{
+		"//server/services/backlogsvc:backlogsvc_test", "//server/services:services_test", "//server:server_test",
+		"//server/mcp/backlogtools:backlogtools_test", "//server/a:a_test", "//server/b:b_test", "//session/c:c_test",
+	}
+	bin := t.TempDir()
+	fake := "#!/bin/sh\nif [ \"$1\" = query ]; then printf '%s\\n' " + strings.Join(want, " ") + "; else shift; for a; do case \"$a\" in //*) echo \"raced $a\";; esac; done; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "bazel"), []byte(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, shard := range []string{"race", "race-b"} {
+		out, _ := runStep(t, script, "//server:server_test\n", bin+string(os.PathListSeparator), "MODE=subset", "MCP=true", "SHARD="+shard)
+		for _, line := range strings.Split(out, "\n") {
+			if target, ok := strings.CutPrefix(line, "raced "); ok {
+				got = append(got, target)
+			}
+		}
+	}
+	want = append(want, "//server/mcp/...")
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the two runners together raced %q, want %q", got, want)
 	}
 }
 

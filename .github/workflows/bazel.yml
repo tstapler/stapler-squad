@@ -502,7 +502,10 @@ jobs:
       matrix:
         include:
           # race and server/mcp share a Bazel config and are light (under 3 GB), so one server schedules both.
+          # The affected race is split over two runners (PR only): one runner took 9.6 min for 17 targets, mostly test CPU.
           - shard: race
+            parts: race
+          - shard: race-b
             parts: race
           - shard: guards
             parts: guards oracle scanner
@@ -525,6 +528,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           CHANGED: ${{ github.event.pull_request.changed_files }}
           PARTS: ${{ matrix.parts }}
+          SHARD: ${{ matrix.shard }}
         run: |
           code=true
           if [ -n "$PR" ] && [ "${CHANGED:-0}" -le 3000 ] && files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
@@ -539,8 +543,8 @@ jobs:
               esac
             done <<<"$files"
           fi
-          # The jest shards only run on pull requests; elsewhere the bazel job runs the whole suite.
-          if [ "$PARTS" = jest ] && [ -z "$PR" ]; then code=false; fi
+          # jest and the second race runner only run on pull requests; elsewhere the bazel job and the race shard run everything.
+          if { [ "$PARTS" = jest ] || [ "$SHARD" = race-b ]; } && [ -z "$PR" ]; then code=false; fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
       - if: steps.scope.outputs.code == 'true'
@@ -602,7 +606,7 @@ jobs:
         run: |
           run=true
           case "$SHARD" in
-            race)
+            race|race-b)
               if [ "$MCP" = false ] && { [ "$MODE" = none ] || ! grep -qE '^//(server|session)[/:]' affected.txt; }; then run=false; fi
               [ "$GITHUB_EVENT_NAME" = pull_request ] || run=true ;;
             guards) [ "$GUARDS$ORACLE$SCANNER" != falsefalsefalse ] || run=false ;;
@@ -631,7 +635,7 @@ jobs:
           INPUT_PREFIX: ${{ inputs.cache_prefix }}
         run: |
           prefix=bazel-main; upload=false
-          if [ "$SHARD" = race ]; then
+          if [[ $SHARD == race* ]]; then
             base=bazel-main
             [[ $INPUT_PREFIX =~ ^exp-[A-Za-z0-9._-]{1,100}$ ]] && base=$INPUT_PREFIX  # a dispatch experiment stays under exp-
             prefix="$base-race"
@@ -665,10 +669,10 @@ jobs:
           while pgrep -x rm >/dev/null; do sleep 2; done  # the background Free disk delete must finish before the build
           df -h /
           # Race test binaries are ~10 GB of a full -race run's upload (83 blobs over 100 MB) and relink in seconds; keep them out of the cache.
-          case "$SHARD" in race) echo "build --modify_execution_info=GoLink=+no-remote-cache" >> "$HOME/.bazelrc" ;; esac
+          case "$SHARD" in race*) echo "build --modify_execution_info=GoLink=+no-remote-cache" >> "$HOME/.bazelrc" ;; esac
           # Fetch every hit's outputs up front, so the build does not depend on the cache later. In run 51477378866 the circuit breaker
           # opened early and rules_go's builder was then missing from the sandbox. The proxy is on loopback: this costs disk, not network.
-          case "$SHARD" in race) echo "build --remote_download_all" >> "$HOME/.bazelrc" ;; esac
+          case "$SHARD" in race*) echo "build --remote_download_all" >> "$HOME/.bazelrc" ;; esac
           cat >> "$HOME/.bazelrc" <<EOF
           common --lockfile_mode=error
           build --config=ci --remote_upload_local_results=${CACHE_UPLOAD:-false}
@@ -743,6 +747,7 @@ jobs:
         env:
           MCP: ${{ steps.select.outputs.mcp }}
           MODE: ${{ steps.select.outputs.mode }}
+          SHARD: ${{ matrix.shard }}
         shell: bash
         run: |
           rc=0
@@ -767,8 +772,19 @@ jobs:
             printf "%s\n" "$out"
           }
           out=$(affected_tests)
-          sel=(); [ -z "$out" ] || mapfile -t sel <<<"$out"
-          [ "$MCP" = false ] || sel+=("//server/mcp/...")
+          all=(); [ -z "$out" ] || mapfile -t all <<<"$out"
+          [ "$MCP" = false ] || all+=("//server/mcp/...")
+          # Each of the two runners takes a disjoint part and together they take everything. The slowest packages are pinned
+          # to balance them (backlogsvc ~280s, server ~200s, services ~110s, mcp tools ~90s); the rest alternate.
+          sel=(); next=race
+          for t in ${all[@]+"${all[@]}"}; do
+            case "$t" in
+              //server/services/backlogsvc:*|//server/services:services_test) part=race ;;
+              //server:server_test|//server/mcp:*|//server/mcp/*) part=race-b ;;
+              *) part=$next; if [ "$next" = race ]; then next=race-b; else next=race; fi ;;
+            esac
+            [ "$part" != "$SHARD" ] || sel+=("$t")
+          done
           [ "${#sel[@]}" -gt 0 ] || { echo "nothing to race"; exit 0; }
           echo "racing ${#sel[@]} Go test target pattern(s)"
           rc=0
