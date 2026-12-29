@@ -416,6 +416,7 @@ go_test(
         "telemetry_redact_test.go",
         "trusted_proxy_hosts_test.go",
         "user_themes_test.go",
+        "wakes_adapters_backend_test.go",
         "wakes_adapters_test.go",
         "wakes_escalation_test.go",
         "wakes_module_test.go",

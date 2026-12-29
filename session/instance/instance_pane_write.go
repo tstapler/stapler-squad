@@ -55,10 +55,14 @@ func (i *Instance) VerifyPaneOwner(ctx context.Context) error {
 }
 
 // VerifyPaneOwnershipBeforeWrite refuses a write unless inst's tmux pane still
-// reports inst's UUID; see writelease.VerifyPaneOwnership.
+// reports inst's UUID; see writelease.VerifyPaneOwnership. A no-op for non-tmux
+// backends, which address a pane by its own id, so no name can collide.
 func VerifyPaneOwnershipBeforeWrite(ctx context.Context, inst *Instance) error {
 	if inst == nil {
 		return fmt.Errorf("nudge target session not found")
+	}
+	if !inst.Terminal().CanFallBackToTmuxSendKeys() {
+		return nil
 	}
 	expected := inst.Snapshot().UUID
 	name := inst.GetTmuxSessionName()
