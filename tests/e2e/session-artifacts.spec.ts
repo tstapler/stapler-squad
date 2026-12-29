@@ -8,11 +8,9 @@ test.describe("session-artifacts", () => {
     await page.goto("/");
 
     // Navigate to first available session — skip test if none present.
-    const firstSession = page.getByRole("listitem").first();
-    if (!(await firstSession.isVisible())) {
-      test.skip(true, "No sessions available in test environment");
-      return;
-    }
+    // getByRole("listitem") would hit the side navigation first.
+    const firstSession = page.getByTestId("session-row").first();
+    await expect(firstSession).toBeVisible({ timeout: 10000 });
     await firstSession.click();
 
     // Click Artifacts tab

@@ -31,6 +31,19 @@ func TestSwitchProgram_SameValue_NoOp(t *testing.T) {
 	assert.False(t, persistCalled, "persist should not run on a no-op switch")
 }
 
+// Web clients skip an update whose UpdatedAt is unchanged, so a switch must bump it.
+func TestSwitchProgram_BumpsUpdatedAt(t *testing.T) {
+	t.Parallel()
+	inst := minimalInstance(t)
+	inst.Program = "claude"
+	before := inst.UpdatedAt
+
+	_, _, err := inst.SwitchProgram(context.Background(), "aider", nil)
+
+	require.NoError(t, err)
+	assert.True(t, inst.Snapshot().UpdatedAt.After(before))
+}
+
 // TestSwitchProgram_EmptyString_ResolvesToConfigDefault verifies that an empty program
 // string ("System default") resolves to config.LoadConfig().DefaultProgram rather than
 // being stored as "" or silently dropped.

@@ -48,6 +48,7 @@ test.describe('session-program-change', () => {
     await updateRequest;
 
     await expect(dialog).not.toBeVisible();
-    await expect(card.getByText('aider', { exact: true })).toBeVisible({ timeout: 10000 });
+    // The Agent column is hidden by default; the row's accessible name carries it.
+    await expect(card).toHaveAccessibleName(/agent: aider/, { timeout: 10000 });
   });
 });

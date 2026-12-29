@@ -1,5 +1,43 @@
 # Research: e2e session-list baseline fixes
 
+## Verified root causes (runtime, supersedes the static findings below)
+
+Run of the 16 specs on a Bun build before any change: 22 failed, 111 passed (chromium).
+H1 (seeded sessions absent) is refuted: every page snapshot lists the seeded rows, so the
+seed binary and the server use the same `<testDir>/sessions.db`.
+
+Rows = baseline rows (spec x project).
+
+| Spec | Rows | Class | Cause | Outcome |
+|---|---|---|---|---|
+| browser-passthrough | 4 | H2-selector-card | card-only locator; rows show branch, not title | fixed |
+| create-pull-request | 6 | other | rows show branch, not title; PR items are in the collapsed "Workflow" menu section | fixed |
+| demo | 2 | H2-label | exact `aria-label` match; control is behind "Filters" | fixed |
+| hidden-session-quiet | 2 | other | entry is under collapsed "Recent activity" | fixed |
+| idle-session-chip | 2 | other | filtered by a path the row truncates | fixed |
+| mobile-navigation (scroll) | 2 | other | narrow viewport starts on the detail pane | fixed |
+| review-queue-priority-tiers | 2 | other | filtered by a path the row truncates | fixed |
+| session-actions-steer-focus | 2 | other | rows show branch, not title; "Modes" section collapsed | fixed |
+| session-artifacts | 2 | other | `getByRole("listitem").first()` hit the side nav | fixed |
+| session-board-view | 2 | other | passed without changes | fixed |
+| session-list-collapse-groups (AC 6) | 2 | H2-label | group-by select is behind "Filters" | fixed |
+| session-list-collapse-groups (AC 3) | 2 | app bug | fresh profile gets new pane ids on reload, so per-pane settings are lost | fixme |
+| session-list-density | 2 | other | programmatic focus after a click has no `:focus-visible` ring | fixed |
+| session-pin | 4 | other | rows show branch, not title | fixed |
+| session-program-change | 4 | other + app bug | rows show branch, not title; program switch did not bump `updatedAt`, so the list stayed stale | fixed (server) |
+| shell-tabs (Ctrl+T) | 2 | app bug | Ctrl+T inside the terminal opens no dialog | fixme |
+| shell-tabs (action menu) | 2 | H2-ambiguity + app bug | substring "Session actions" matched every row; embedded detail has no header menu | fixme |
+| smoke | 4 | other | "Sessions" text matched twice; filters hidden on an empty queue | fixed |
+
+"Rows show branch, not title": `SessionRow.tsx` `displayName` is `branch || title` when the
+Branch column is hidden. Specs now use `sessionEntry()`, which matches the row's `aria-label`.
+
+Also found, not a baseline row: tapping a session on a narrow viewport adds its tab but leaves
+"Sessions" selected (`mobile_should_showDetailPane_When_sessionCardTapped`, was silently
+skipping, now `test.fixme`).
+
+## Static findings (pre-run)
+
 ## Methodology
 
 Static code analysis of:

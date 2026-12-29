@@ -2,6 +2,7 @@
 // feature card in website/scripts/build-features.mjs (DEMO_CLIP_BY_HEADING); `title`
 // is the title-card text. Add a clip here and the deploy
 // (.github/workflows/deploy-website.yml) records and ships it in the Pages artifact.
+import { openSessionFilters } from '../pages/SessionsPage';
 import { caption, typeSlowly, type ClipSpec } from './recorder';
 
 export type Clip = ClipSpec;
@@ -25,7 +26,8 @@ export const CLIPS: Clip[] = [
       await caption(page, 'Search narrows the list as you type');
       await page.locator(SEARCH).first().clear();
 
-      const groupBy = page.locator('select[aria-label="Group sessions by"]').first();
+      await openSessionFilters(page);
+      const groupBy = page.getByLabel('Group sessions by').first();
       if (await groupBy.isVisible({ timeout: 2000 }).catch(() => false)) {
         await groupBy.selectOption('tag');
         await page.waitForTimeout(800);

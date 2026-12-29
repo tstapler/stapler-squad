@@ -1,5 +1,23 @@
 import { Page, Locator, expect } from '@playwright/test';
 
+/**
+ * A session in either view. List rows show the branch instead of the title
+ * (SessionRow.tsx `displayName`), so rows are matched by their aria-label.
+ */
+export function sessionEntry(page: Page, title: string): Locator {
+  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return page
+    .getByTestId('session-card')
+    .filter({ hasText: title })
+    .or(page.getByTestId('session-row').and(page.getByLabel(new RegExp(`^Session .*${escaped}.*, status:`))));
+}
+
+/** List filters, including "Group sessions by", sit behind a collapsed "Filters" toggle. */
+export async function openSessionFilters(page: Page): Promise<void> {
+  const toggle = page.getByRole('button', { name: /^Filters/ }).first();
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+}
+
 export class SessionsPage {
   readonly page: Page;
   readonly searchInput: Locator;
@@ -12,7 +30,7 @@ export class SessionsPage {
     this.page = page;
     this.searchInput = page.locator('input[aria-label="Search sessions"]').first();
     this.statusFilter = page.locator('select[aria-label="Filter by status"]').first();
-    this.groupBySelect = page.locator('select[aria-label="Group sessions by"]').first();
+    this.groupBySelect = page.getByLabel('Group sessions by').first();
     this.newSessionButton = page.getByRole('button', { name: /new session/i }).first();
     this.createSessionSubmitButton = page.getByTestId('omnibar-create-session-button');
   }
@@ -26,14 +44,8 @@ export class SessionsPage {
     await this.page.waitForSelector('[data-testid="session-list"], .session-list', { timeout: 10000 });
   }
 
-  // Matches both densities: SessionCard.tsx (grid view, "session-card") and
-  // SessionRow.tsx (the default list view, "session-row" — see ci-status-badge.spec.ts
-  // for the same pattern). A title-only selector would previously silently match
-  // nothing against the app's default view.
   getSessionCard(title: string): Locator {
-    return this.page
-      .locator('[data-testid="session-card"], [data-testid="session-row"]')
-      .filter({ hasText: title });
+    return sessionEntry(this.page, title);
   }
 
   getSessionCards(): Locator {

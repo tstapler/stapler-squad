@@ -1,4 +1,5 @@
 import { Page, Locator, expect } from '@playwright/test';
+import { sessionEntry } from './SessionsPage';
 
 /**
  * Page object for shell tabs interactions within a session detail view.
@@ -20,7 +21,7 @@ export class ShellTabsPage {
 
   /** The "⋯" / "Session actions" button in the session header. */
   get moreActionsButton(): Locator {
-    return this.page.getByRole('button', { name: 'Session actions' });
+    return this.page.getByRole('button', { name: 'Session actions', exact: true });
   }
 
   /** "Spawn new shell" item inside the action sheet. */
@@ -152,16 +153,9 @@ export class ShellTabsPage {
    * spec-local fixture, so "first in the list" is not a reliable target.
    */
   async openSessionByTitle(title: string): Promise<void> {
-    const card = this.page.locator('[data-testid="session-card"]').filter({ hasText: title }).first();
-    const row = this.page.locator('[data-testid="session-row"]').filter({ hasText: title }).first();
-
-    const hasCard = await card.isVisible({ timeout: 3000 }).catch(() => false);
-    if (hasCard) {
-      await card.click();
-    } else {
-      await expect(row).toBeVisible({ timeout: 5000 });
-      await row.click();
-    }
+    const entry = sessionEntry(this.page, title).first();
+    await expect(entry).toBeVisible({ timeout: 8000 });
+    await entry.click();
 
     await expect(this.addShellButton).toBeVisible({ timeout: 8000 });
   }

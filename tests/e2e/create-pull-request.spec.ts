@@ -78,6 +78,7 @@ async function openSessionCardMenu(page: Page, title: string) {
   const card = sessionsPage.getSessionCard(title);
   await expect(card).toBeVisible({ timeout: 10000 });
   await card.getByRole("button", { name: /more session actions|more actions/i }).click();
+  await page.getByRole("menuitem", { name: "Workflow", exact: true }).click();
   return card;
 }
 
