@@ -330,6 +330,8 @@ for (const vpKey of ['V1', 'V2'] as const) {
           ([name]) => {
             localStorage.setItem('stapler-theme', name);
             localStorage.setItem('stapler-squad:onboarded', 'true');
+            // The one-time "What changed" card is covered by NotificationPanel.test.tsx; suppress it so it never clips a phone peek sheet.
+            localStorage.setItem('ssq.notifications.whatChangedSeen', 'true');
             // A blinking cursor, in either renderer, keeps terminalSettled from seeing two identical shots.
             localStorage.setItem('stapler-squad-terminal-config', JSON.stringify({ cursorBlink: false }));
           },
@@ -361,7 +363,7 @@ for (const vpKey of ['V1', 'V2'] as const) {
               )
               .toBe(true);
             await measure(page, `${mode} tray`, rows, `${shot}-tray`);
-            await tray.dismissWhatChanged();
+            await tray.expandForMeasurement();
             await measure(page, `${mode} tray`, rows, `${shot}-tray-2`);
           }
         }

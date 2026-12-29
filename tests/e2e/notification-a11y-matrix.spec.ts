@@ -24,7 +24,11 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
  * that arrive while the page is open.
  */
 async function seedAndOpen(page: Page, request: Parameters<typeof sendNotification>[0], prefix: string) {
-  await page.addInitScript((key) => localStorage.setItem(key, 'true'), ONBOARDED_KEY);
+  // The one-time "What changed" card is covered by NotificationPanel.test.tsx; suppress it so it never clips a phone peek sheet.
+  await page.addInitScript(
+    (keys) => keys.forEach((key) => localStorage.setItem(key, 'true')),
+    [ONBOARDED_KEY, 'ssq.notifications.whatChangedSeen'],
+  );
   watchStreamLive(page);
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
   const deck = new ToastDeck(page);
@@ -63,7 +67,7 @@ test.describe('notification a11y matrix', () => {
         if (key === 'V4') await setKeyboardOpen(page, 300);
         await tray.handle.or(deck.chip).or(tray.entryOpen).first().click();
         await tray.expectOpen();
-        await tray.dismissWhatChanged();
+        await tray.expandForMeasurement();
         await expect(tray.rows.first()).toBeVisible();
         // The slide-in transform is still settling; wait until the tray stops moving.
         await expect
@@ -94,7 +98,7 @@ test.describe('notification a11y matrix', () => {
           await expect(deck.toasts.first()).toBeVisible({ timeout: 20_000 });
           await tray.handle.or(deck.chip).or(tray.entryOpen).first().click();
           await tray.expectOpen();
-          await tray.dismissWhatChanged();
+          await tray.expandForMeasurement();
           await expect(tray.rows.first()).toBeVisible();
 
           const tooSmall = async (locator: import('@playwright/test').Locator) =>
@@ -137,7 +141,7 @@ test.describe('notification a11y matrix', () => {
           const opener = tray.handle.or(deck.chip).or(tray.entryOpen).first();
           await opener.click();
           await tray.expectOpen();
-          await tray.dismissWhatChanged();
+          await tray.expandForMeasurement();
           await expect(tray.rows.first()).toBeVisible();
           expect(await violationsIn(page, '[data-testid="notification-tray"]')).toEqual([]);
 
@@ -164,7 +168,7 @@ test.describe('notification a11y matrix', () => {
       await expect(tray.handle).toBeVisible({ timeout: 20_000 });
       await tray.handle.click();
       await tray.expectOpen();
-      await tray.dismissWhatChanged();
+      await tray.expandForMeasurement();
 
       // A control with neither a border nor a background disappears in forced colors.
       const bare = await tray.tray.evaluate((root) => {
@@ -189,7 +193,7 @@ test.describe('notification a11y matrix', () => {
       await expect(tray.handle).toBeVisible({ timeout: 20_000 });
       await tray.handle.click();
       await tray.expectOpen();
-      await tray.dismissWhatChanged();
+      await tray.expandForMeasurement();
       // WCAG 1.4.12 override stylesheet.
       await page.addStyleTag({
         content: '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }',
@@ -224,7 +228,7 @@ test.describe('notification a11y matrix', () => {
       await tray.expectOpen();
       // A 320x640 peek (27% of the height, TS-1) holds only the header and tabs; expand to reach the card.
       if ((await tray.tray.getAttribute('data-sheet')) === 'peek') await tray.tray.getByTestId('tray-expand').click();
-      await tray.dismissWhatChanged();
+      await tray.expandForMeasurement();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(1);
       const trayOverflow = await tray.tray.evaluate((el) => el.scrollWidth - el.clientWidth);

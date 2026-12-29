@@ -190,7 +190,8 @@
     "notification-tray-variants.spec.ts": 3,
     "notifications-needs-decision.spec.ts": 2
    },
-   "coveredBy1208": []
+   "coveredBy1208": [],
+   "resolved": "All 6 specs now have 0 fail rows in next-e2e-baseline.json. 22 of the 31 rows were already pass or flaky there; the last 9 were updated from a local chromium + chromium-dom run (3 repeats), not a CI re-record; see project_plans/fix-notification-tray-e2e-drift."
   },
   {
    "id": "environment-and-misc",

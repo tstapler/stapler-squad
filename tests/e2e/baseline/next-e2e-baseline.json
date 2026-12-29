@@ -11,8 +11,8 @@
   "playwrightVersion": "1.56.1",
   "specCount": 2517,
   "counts": {
-   "fail": 87,
-   "pass": 2197,
+   "fail": 78,
+   "pass": 2206,
    "skipped": 168,
    "flaky": 65
   }
@@ -12008,17 +12008,13 @@
    "spec": "approval-ci-block.spec.ts",
    "project": "chromium",
    "title": "approval-ci-block > ApprovalBlock_should_AllowApproveAnyway_When_ReviewerOverridesBlock",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12026,11 +12022,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12038,11 +12030,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -12125,17 +12113,13 @@
    "spec": "approval-ci-block.spec.ts",
    "project": "chromium",
    "title": "approval-ci-block > ApprovalBlock_should_RemainKeyboardOperable_When_ApproveDenyButtonsRendered",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12143,11 +12127,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12155,11 +12135,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -12207,17 +12183,13 @@
    "spec": "approval-ci-block.spec.ts",
    "project": "chromium-dom",
    "title": "approval-ci-block > ApprovalBlock_should_AllowApproveAnyway_When_ReviewerOverridesBlock",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12225,11 +12197,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12237,11 +12205,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -12324,17 +12288,13 @@
    "spec": "approval-ci-block.spec.ts",
    "project": "chromium-dom",
    "title": "approval-ci-block > ApprovalBlock_should_RemainKeyboardOperable_When_ApproveDenyButtonsRendered",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12342,11 +12302,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12354,11 +12310,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -52551,17 +52503,13 @@
    "spec": "notification-tray-bulk.spec.ts",
    "project": "chromium",
    "title": "tray bulk actions with seeded decisions (Story 4.4) > clear_informational_should_delete_only_informational_rows_after_undo_window_and_keep_pending_decisions",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -52569,11 +52517,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -52581,11 +52525,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -52812,17 +52752,13 @@
    "spec": "notification-tray-bulk.spec.ts",
    "project": "chromium-dom",
    "title": "tray bulk actions with seeded decisions (Story 4.4) > clear_informational_should_delete_only_informational_rows_after_undo_window_and_keep_pending_decisions",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -52830,11 +52766,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -52842,11 +52774,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -53882,17 +53810,13 @@
    "spec": "notification-tray-variants.spec.ts",
    "project": "chromium-dom",
    "title": "notification tray variants > V2 portrait > entry_chip_should_be_absent_when_idle_then_a_single_stable_node_and_sheet_should_peek_then_expand_when_phone",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -53900,11 +53824,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -53912,11 +53832,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -54384,17 +54300,13 @@
    "spec": "notifications-needs-decision.spec.ts",
    "project": "chromium",
    "title": "notifications-needs-decision > header count and BottomNav bell badge match within one poll cycle",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -54402,11 +54314,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -54414,11 +54322,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -54816,17 +54720,13 @@
    "spec": "notifications-needs-decision.spec.ts",
    "project": "chromium-dom",
    "title": "notifications-needs-decision > header count and BottomNav bell badge match within one poll cycle",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -54834,11 +54734,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -54846,11 +54742,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }

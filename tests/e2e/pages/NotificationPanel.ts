@@ -282,6 +282,12 @@ export class NotificationTray {
     }
   }
 
+  /** Expands a phone sheet, then parks the pointer outside it so no row is measured in its hover colors. */
+  async expandForMeasurement(): Promise<void> {
+    await this.expandIfPeek();
+    await this.page.mouse.move(0, 0);
+  }
+
   /** See `waitForTrayScrollIdle`. */
   async waitForScrollIdle(quietMs = 200): Promise<void> {
     await waitForTrayScrollIdle(this.page, quietMs);

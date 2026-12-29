@@ -98,12 +98,14 @@ test.describe('tray bulk actions with seeded decisions (Story 4.4)', () => {
   }
 
   async function openTray(page: import('@playwright/test').Page) {
+    // The one-time "What changed" card is covered by NotificationPanel.test.tsx; suppress it so it never clips a phone peek sheet.
+    await page.addInitScript(() => localStorage.setItem('ssq.notifications.whatChangedSeen', 'true'));
     const tray = new NotificationTray(page);
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
     await expect(tray.handle).toBeVisible();
     await tray.handle.click();
     await tray.expectOpen();
-    await tray.dismissWhatChanged();
+    await tray.expandIfPeek();
     return tray;
   }
 
