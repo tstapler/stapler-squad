@@ -111772,7 +111772,7 @@
    "spec": "visual-regression.spec.ts",
    "project": "chromium",
    "title": "omnibar open",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -111819,7 +111819,7 @@
    "spec": "visual-regression.spec.ts",
    "project": "chromium",
    "title": "session list empty state",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -111866,7 +111866,7 @@
    "spec": "visual-regression.spec.ts",
    "project": "chromium-dom",
    "title": "omnibar open",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -111901,7 +111901,7 @@
    "spec": "visual-regression.spec.ts",
    "project": "chromium-dom",
    "title": "session list empty state",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
