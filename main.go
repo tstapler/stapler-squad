@@ -423,14 +423,6 @@ var (
 				// is tmux, so a session pinned to tymux by a prior process finds a daemon
 				// running when it resumes.
 				monitorTymuxd := func(ctx context.Context, daemonCfg tymux.DaemonConfig) {
-					var onSpawn func()
-					if !tymuxdKeepServerFlag {
-						// A daemon the monitor started has no startup OnStop hook; register one so
-						// it is stopped after the session close hooks (hooks run in reverse order).
-						onSpawn = func() {
-							a.OnStop("tymuxd", func(context.Context) error { return tymux.StopTymuxd(tymux.ShutdownStopReason) })
-						}
-					}
 					tymux.MonitorDaemon(ctx, daemonCfg, func() bool {
 						current := config.LoadConfig()
 						if tymuxNeeded(current, proccontract.ResolveSessionBackend(current, "", "")) {
@@ -447,7 +439,7 @@ var (
 							}
 						}
 						return false
-					}, onSpawn)
+					})
 				}
 				if tymuxNeeded(cfg, resolvedBackend) {
 					if err := startTymuxdSupervisor(ctx, tymux.ResolveDaemonConfig(), strictStartup, tymuxdKeepServerFlag,
@@ -455,6 +447,7 @@ var (
 						return err
 					}
 				} else {
+					registerTymuxdStop(tymuxdKeepServerFlag, a.OnStop)
 					a.Go("tymuxd-supervisor", func(ctx context.Context) { monitorTymuxd(ctx, tymux.ResolveDaemonConfig()) })
 				}
 
@@ -1029,6 +1022,7 @@ func tymuxNeeded(cfg *config.Config, resolvedBackend domain.ProcessManagerBacken
 func superviseTymuxd(ctx context.Context, cfg tymux.DaemonConfig, strictStartup, keepServer bool,
 	ensure func(context.Context, tymux.DaemonConfig) (tymux.TymuxdReady, error),
 	registerStop func(name string, fn func(context.Context) error)) error {
+	registerTymuxdStop(keepServer, registerStop)
 	tymuxdReady, tymuxErr := ensure(ctx, cfg)
 	if tymuxErr != nil {
 		if strictStartup {
@@ -1038,25 +1032,19 @@ func superviseTymuxd(ctx context.Context, cfg tymux.DaemonConfig, strictStartup,
 		return nil
 	}
 
-	switch {
-	case !tymuxdReady.Spawned:
-		// This process only reused an already-healthy tymuxd -- per
-		// TymuxdReady.Spawned's doc comment (session/tymux/supervise.go),
-		// that daemon may belong to a DIFFERENT process sharing the same
-		// configDir (default/"shared" instance, or a named instance
-		// started twice). Never register a stop hook for a daemon this
-		// process didn't start -- StopTymuxd() has no ownership check of
-		// its own, only a PID file, so doing so could kill a daemon a
-		// still-running sibling process depends on (the same "isolated
-		// config dir, shared daemon" hazard config.IsNamedInstance's doc
-		// comment documents for tmux).
-		log.Info("tymuxd already running (reused, not started by this process) -- not registering a stop hook for it")
-	case !keepServer:
-		registerStop("tymuxd", func(ctx context.Context) error { return tymux.StopTymuxd(tymux.ShutdownStopReason) })
-	default:
-		log.Info("tymuxd will remain running across this shutdown (--tymuxd-keep-server=true)")
+	if keepServer {
+		log.Info("tymuxd will remain running across this shutdown (--tymuxd-keep-server=true)", "spawned", tymuxdReady.Spawned)
 	}
 	return nil
+}
+
+// registerTymuxdStop registers the --tymuxd-keep-server=false shutdown hook. It is registered
+// whether or not this process has spawned a daemon yet: the monitor or a first tymux session can
+// start one later, and StopOwnedTymuxd leaves a live sibling server's daemon alone.
+func registerTymuxdStop(keepServer bool, registerStop func(string, func(context.Context) error)) {
+	if !keepServer {
+		registerStop("tymuxd", func(context.Context) error { return tymux.StopOwnedTymuxd(tymux.ShutdownStopReason) })
+	}
 }
 
 func startTymuxdSupervisor(ctx context.Context, cfg tymux.DaemonConfig, strictStartup, keepServer bool,

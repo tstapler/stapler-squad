@@ -238,6 +238,7 @@ go_test(
         "netchange_source_integration_test.go",
         "netchange_source_test.go",
         "open_url_test.go",
+        "tymux_snapshot_cmd_test.go",
     ],
     embed = [":stapler-squad_lib"],
     deps = [
@@ -257,6 +258,7 @@ go_test(
         "//session/hostclaim",
         "//session/tymux",
         "@com_github_go_webauthn_webauthn//webauthn",
+        "@com_github_spf13_cobra//:cobra",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_goleak//:goleak",

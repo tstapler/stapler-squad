@@ -32,6 +32,9 @@ import (
 // supervised processes never collide on the same file.
 const tymuxdPIDFileName = "tymuxd.pid"
 
+// tymuxdOwnerFileName records the pid of the server that spawned the daemon in tymuxd.pid.
+const tymuxdOwnerFileName = "tymuxd.owner"
+
 // daemonHealthCheckTimeout bounds StopTymuxd's executable-identity lookup so a stuck `ps`
 // cannot block shutdown. The liveness probe has its own, longer daemonProbeTimeout.
 const daemonHealthCheckTimeout = 2 * time.Second
@@ -551,6 +554,10 @@ func writeTymuxdPIDFile(pid int) error {
 	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(pid)), 0600); err != nil {
 		return fmt.Errorf("failed to write PID file: %w", err)
 	}
+	ownerFile := filepath.Join(configDir, tymuxdOwnerFileName)
+	if err := os.WriteFile(ownerFile, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+		return fmt.Errorf("failed to write owner file: %w", err)
+	}
 	return nil
 }
 
@@ -743,6 +750,25 @@ func validateTymuxdProcess(ctx context.Context, pid int, binary string) error {
 		return nil
 	}
 	return fmt.Errorf("%w: refusing to kill PID %d: executable %q does not match %q", errTymuxdPIDUnverified, pid, exe, configured)
+}
+
+// StopOwnedTymuxd is the shutdown form of StopTymuxd: it stops the recorded daemon unless a
+// different, still-running server spawned it. A daemon whose spawner is gone (crash, or an
+// earlier --tymuxd-keep-server=true run) is stopped.
+func StopOwnedTymuxd(reason StopReason) error {
+	configDir, err := config.GetConfigDir()
+	if err != nil {
+		return fmt.Errorf("failed to get config directory: %w", err)
+	}
+	data, err := os.ReadFile(filepath.Join(configDir, tymuxdOwnerFileName)) // #nosec G304 -- configDir + a hardcoded constant
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to read tymuxd owner file: %w", err)
+	}
+	if owner, err := strconv.Atoi(string(data)); err == nil && owner != os.Getpid() && !processGone(signalProcessFn(owner, syscall.Signal(0))) {
+		log.Info("[tymux] tymuxd belongs to another running server, leaving it", "owner_pid", owner)
+		return nil
+	}
+	return StopTymuxd(reason)
 }
 
 // StopTymuxd stops the recorded daemon after verifying its executable identity.

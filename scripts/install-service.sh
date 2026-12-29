@@ -956,6 +956,9 @@ health_check_and_rollback() {
 tymux_snapshot_before() {
     tymux_check_dir=""
     dir=$(mktemp -d) || return 0
+    # A failed restart is when the report matters most, so it also runs on early exit.
+    trap 'tymux_report_lost || true' EXIT
+    trap 'exit 130' INT TERM
     if cp "$1" "$dir/check" && "$dir/check" tymux-snapshot --out "$dir/before.json"; then
         tymux_check_dir=$dir
     else
@@ -970,7 +973,8 @@ tymux_report_lost() {
     rc=0
     "$tymux_check_dir/check" tymux-snapshot --compare "$tymux_check_dir/before.json" || rc=1
     rm -rf "$tymux_check_dir"
-    [ "$rc" = "0" ] || log_error "The restart lost tymux sessions, or they could not be verified (see above)."
+    tymux_check_dir=""
+    [ "$rc" = "0" ] || log_error "The restart stopped or replaced tymuxd, or its sessions could not be verified (see above)."
     return "$rc"
 }
 

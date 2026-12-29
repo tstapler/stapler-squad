@@ -17,6 +17,7 @@ import (
 // SessionSnapshot is the set of live tymux sessions at one moment, used to report what a
 // service restart destroyed.
 type SessionSnapshot struct {
+	Running   bool         `json:"running"`
 	DaemonPID int          `json:"daemon_pid"` // 0 when no pid file names the daemon
 	Sessions  []SessionRef `json:"sessions"`
 }
@@ -34,7 +35,7 @@ func TakeSessionSnapshot(ctx context.Context) (SessionSnapshot, error) {
 	transport, release := newProbeTransport(addr)
 	defer release()
 
-	ctx, cancel := context.WithTimeout(ctx, daemonHealthCheckTimeout)
+	ctx, cancel := context.WithTimeout(ctx, daemonProbeTimeout)
 	defer cancel()
 	resp, err := transport.ListSessions(ctx, connect.NewRequest(&v1.ListSessionsRequest{}))
 	if err != nil {
@@ -45,7 +46,7 @@ func TakeSessionSnapshot(ctx context.Context) (SessionSnapshot, error) {
 		return SessionSnapshot{}, fmt.Errorf("tymux: cannot list sessions at %s: %w", addr, err)
 	}
 
-	snap := SessionSnapshot{DaemonPID: recordedDaemonPID()}
+	snap := SessionSnapshot{Running: true, DaemonPID: recordedDaemonPID()}
 	for _, s := range resp.Msg.GetSessions() {
 		if s.GetLiveness() == v1.Liveness_LIVENESS_DEAD {
 			continue
@@ -55,23 +56,26 @@ func TakeSessionSnapshot(ctx context.Context) (SessionSnapshot, error) {
 	return snap, nil
 }
 
-// LostSessions returns the sessions of before that did not survive into after. A changed daemon
-// pid loses all of them: panes are tymuxd's children, so a replacement daemon cannot hold them.
-func LostSessions(before, after SessionSnapshot) []SessionRef {
-	if before.DaemonPID != 0 && after.DaemonPID != 0 && before.DaemonPID != after.DaemonPID {
-		return before.Sessions
+// LostSessions returns the sessions of before that did not survive into after, and whether the
+// daemon itself was stopped or replaced. A changed daemon pid loses all of them: panes are
+// tymuxd's children. Under the same daemon, a missing session may simply have finished.
+func LostSessions(before, after SessionSnapshot) (lost []SessionRef, daemonLost bool) {
+	if len(before.Sessions) == 0 {
+		return nil, false
+	}
+	if !after.Running || (before.DaemonPID != 0 && after.DaemonPID != 0 && before.DaemonPID != after.DaemonPID) {
+		return before.Sessions, true
 	}
 	alive := make(map[string]bool, len(after.Sessions))
 	for _, s := range after.Sessions {
 		alive[s.ID] = true
 	}
-	var lost []SessionRef
 	for _, s := range before.Sessions {
 		if !alive[s.ID] {
 			lost = append(lost, s)
 		}
 	}
-	return lost
+	return lost, false
 }
 
 func recordedDaemonPID() int {
