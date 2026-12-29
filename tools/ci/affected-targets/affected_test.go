@@ -514,3 +514,57 @@ func TestWebEmbedRebuildDoesNotOpenServerGates(t *testing.T) {
 		t.Fatalf("a real server rebuild must still open guards: %v", g)
 	}
 }
+
+func TestSelect_should_MarkFailed_When_TheGraphCannotAnswer(t *testing.T) {
+	t.Parallel()
+	changes := []Change{{"session/a.go", Modified}}
+	broken := fakeGraph{pkgs: []string{"session"}, failAll: true}
+	res := Select(changes, Rules{}, broken)
+	if !res.Failed || Gates(res, changes)["failed"] != "true" {
+		t.Errorf("a failed query must be marked: %+v", res)
+	}
+	// Widening for a global input is a verdict, not a failure.
+	res = Select(changes, Rules{Global: []string{"session/**"}}, broken)
+	if _, set := Gates(res, changes)["failed"]; set || res.Failed {
+		t.Errorf("a genuine //... selection was marked failed: %+v", res)
+	}
+}
+
+type exitError int
+
+func (e exitError) Error() string { return "exit" }
+func (e exitError) ExitCode() int { return int(e) }
+
+func TestInGraph_should_RecordFailure_When_TheQueryBreaks(t *testing.T) {
+	t.Parallel()
+	for code, failed := range map[int]bool{bazelQueryError: false, 37: true} {
+		g := &bazelGraph{root: t.TempDir(), bazel: "bazel", exec: func(string, string, ...string) ([]byte, error) {
+			return nil, exitError(code)
+		}}
+		if g.InGraph("//a:b") || g.queryFailed != failed {
+			t.Errorf("exit %d: queryFailed=%v, want %v", code, g.queryFailed, failed)
+		}
+	}
+}
+
+func TestRun_should_WriteFailedGate_When_AProbeBreaks(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// .github/ is a non-Bazel input, so its broken InGraph probe only drops the seed: nothing widens.
+	for name, text := range map[string]string{
+		"BUILD.bazel": "", "global": "", "nonbazel": ".github/** lint\n", "changes": "M\t.github/x.yml\n",
+		"bazel": "#!/bin/sh\nexit 37\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errOut bytes.Buffer
+	gates := filepath.Join(dir, "gates")
+	code := run([]string{"-root", dir, "-global-inputs", "global", "-non-bazel-inputs", "nonbazel",
+		"-name-status", filepath.Join(dir, "changes"), "-bazel", filepath.Join(dir, "bazel"), "-gates-out", gates}, &out, &errOut)
+	got, err := os.ReadFile(gates)
+	if code != 0 || err != nil || !strings.Contains(string(got), "failed=true\n") {
+		t.Errorf("code %d, err %v, gates %q\n%s", code, err, got, errOut.String())
+	}
+}
