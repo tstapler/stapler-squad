@@ -202,6 +202,96 @@ func TestRaceShards_should_BeToldTheirShardAndRaceOnlyOnPullRequests_When_Split(
 	}
 }
 
+// Each runner selects on its own, so one whose selector failed or disagreed must not leave a green PR.
+func TestRaceSplit_should_GoRed_When_TheRunnersSelectionsDiffer(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	for name, script := range map[string]string{
+		"go":    "#!/bin/sh\nexit 1\n",
+		"bazel": "#!/bin/sh\nif [ \"$1\" = query ]; then echo //server:server_test; fi\n",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := bin + string(os.PathListSeparator)
+	race := coverageStep(t, "Race on affected targets")
+	// The selector exiting non-zero is red on its own runner.
+	_, got := runStep(t, coverageStep(t, "Select the affected targets (pull requests)"), "-", path, "RUNNER_TEMP="+bin)
+	if !strings.Contains(got, "failed=true\n") {
+		t.Errorf("a selector that exits non-zero must report failed=true: %q", got)
+	}
+	if out, _ := runStep(t, race, "", path, "SHARD=race", "MCP=false", "FAILED=true"); !strings.Contains(out, "exit status 1") {
+		t.Errorf("a failed selection passed:\n%s", out)
+	}
+	// Its internal fallback to //... exits zero, so the two runners' digests are compared instead.
+	digest := func(shard, affected string) string {
+		out, set := runStep(t, race, affected, path, "SHARD="+shard, "MODE=subset", "MCP=false")
+		_, sum, ok := strings.Cut(strings.TrimSpace(set), shard+"=")
+		if !ok {
+			t.Fatalf("%s wrote no digest: %q\n%s", shard, set, out)
+		}
+		return sum
+	}
+	agreed, other := digest("race", "//server:server_test\n"), digest("race-b", "//server:server_test\n")
+	fallback := digest("race-b", "//...\n")
+	compare := jobStep(t, "bazel-coverage", "All coverage shards passed")
+	for name, c := range map[string]struct {
+		a, b string
+		red  bool
+	}{
+		"same list":              {agreed, other, false},
+		"neither raced":          {"", "", false},
+		"one fell back":          {agreed, fallback, true},
+		"one had nothing to run": {agreed, "", true},
+	} {
+		out, _ := runStep(t, compare, "-", "", "RESULT=success", "RACE="+c.a, "RACE_B="+c.b)
+		if red := strings.Contains(out, "exit status"); red != c.red {
+			t.Errorf("%s: red=%v, want %v\n%s", name, red, c.red, out)
+		}
+	}
+}
+
+// The comparison is only as good as the wiring that carries each digest to it.
+func TestRaceDigests_should_ReachTheAggregator_When_Split(t *testing.T) {
+	t.Parallel()
+	var wf struct {
+		Jobs map[string]struct {
+			Outputs map[string]string
+			Steps   []struct {
+				ID, Name string
+				Env      map[string]string
+			}
+		}
+	}
+	parseBazelYAML(t, &wf)
+	for _, shard := range raceShards(t) {
+		if got := wf.Jobs["coverage"].Outputs[shard]; got != "${{ steps.race.outputs."+shard+" }}" {
+			t.Errorf("coverage output %s = %q", shard, got)
+		}
+	}
+	env := map[string]string{}
+	for _, j := range []string{"coverage", "bazel-coverage"} {
+		for _, s := range wf.Jobs[j].Steps {
+			for k, v := range s.Env {
+				env[s.Name+"/"+k] = v
+			}
+			if s.Name == "Race on affected targets" && s.ID != "race" {
+				t.Errorf("the outputs name step id race, got %q", s.ID)
+			}
+		}
+	}
+	for key, want := range map[string]string{
+		"Race on affected targets/FAILED":   "${{ steps.select.outputs.failed }}",
+		"All coverage shards passed/RACE":   "${{ needs.coverage.outputs.race }}",
+		"All coverage shards passed/RACE_B": "${{ needs.coverage.outputs.race-b }}",
+	} {
+		if env[key] != want {
+			t.Errorf("%s = %q, want %q", key, env[key], want)
+		}
+	}
+}
+
 // halfTargets runs the bazel job's target step for one half and returns the pattern file it wrote.
 func halfTargets(t *testing.T, script, half, mode, builds string) (string, string) {
 	t.Helper()

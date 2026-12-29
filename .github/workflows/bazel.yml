@@ -494,6 +494,10 @@ jobs:
     # required check and aggregates them.
     name: coverage (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    # A digest of what each race runner selected, for bazel-coverage to compare. An empty leg does not overwrite a set one.
+    outputs:
+      race: ${{ steps.race.outputs.race }}
+      race-b: ${{ steps.race.outputs.race-b }}
     # Pushes to main also run the full -race suite (race shard) and the native oracle and PTY stress (guards shard).
     timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 120 }}
     continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
@@ -586,6 +590,7 @@ jobs:
           else
             echo "::warning title=Selector failed::affected-targets errored; running the full graph"
             echo "mode=all" >> "$GITHUB_OUTPUT"
+            echo "failed=true" >> "$GITHUB_OUTPUT"  # the race shards go red on this
           fi
           echo "affected selection: $(grep -c '^//' affected.txt || true) test target(s), $(grep -c '^//' affected-builds.txt || true) buildable target(s); $(tr '\n' ' ' < affected-gates.txt 2>/dev/null)"
 
@@ -748,8 +753,10 @@ jobs:
           MCP: ${{ steps.select.outputs.mcp }}
           MODE: ${{ steps.select.outputs.mode }}
           SHARD: ${{ matrix.shard }}
+          FAILED: ${{ steps.select.outputs.failed }}
         shell: bash
         run: |
+          if [ "$FAILED" = true ]; then echo "::error title=Selector failed::nothing is known about what to race; re-run all jobs"; exit 1; fi
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
           timeout --signal=INT --kill-after=1m 25m bash -eo pipefail -c '
@@ -774,6 +781,8 @@ jobs:
           out=$(affected_tests)
           all=(); [ -z "$out" ] || mapfile -t all <<<"$out"
           [ "$MCP" = false ] || all+=("//server/mcp/...")
+          # Each runner selects on its own; bazel-coverage fails unless both got the same list.
+          echo "$SHARD=$(printf "%s\n" ${all[@]+"${all[@]}"} | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
           # Each of the two runners takes a disjoint part and together they take everything. The slowest packages are pinned
           # to balance them (backlogsvc ~280s, server ~200s, services ~110s, mcp tools ~90s); the rest alternate.
           sel=(); next=race
@@ -992,6 +1001,14 @@ jobs:
       - name: All coverage shards passed
         env:
           RESULT: ${{ needs.coverage.result }}
+          RACE: ${{ needs.coverage.outputs.race }}
+          RACE_B: ${{ needs.coverage.outputs.race-b }}
         run: |
           echo "coverage shards: $RESULT"
+          echo "race selection digests: race=${RACE:-none} race-b=${RACE_B:-none}"
+          # The runners split one list between them, so different lists can leave a target on neither.
+          if [ "$RACE" != "$RACE_B" ]; then
+            echo "::error title=Race selections differ::one runner's selector failed or disagreed; re-run all jobs"
+            exit 1
+          fi
           [ "$RESULT" = "success" ]
