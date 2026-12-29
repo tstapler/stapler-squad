@@ -11,8 +11,8 @@
   "playwrightVersion": "1.56.1",
   "specCount": 2517,
   "counts": {
-   "fail": 78,
-   "pass": 2206,
+   "fail": 74,
+   "pass": 2210,
    "skipped": 168,
    "flaky": 65
   }
