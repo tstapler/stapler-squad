@@ -21,7 +21,7 @@ Rows = baseline rows (spec x project).
 | session-artifacts | 2 | other | `getByRole("listitem").first()` hit the side nav | fixed |
 | session-board-view | 2 | other | passed without changes | fixed |
 | session-list-collapse-groups (AC 6) | 2 | H2-label | group-by select is behind "Filters" | fixed |
-| session-list-collapse-groups (AC 3) | 2 | app bug | fresh profile gets new pane ids on reload, so per-pane settings are lost | fixme |
+| session-list-collapse-groups (AC 3) | 2 | app bug | reload overwrites the saved collapsed set with `[]`, even with stable pane ids; a profile with no saved layout also gets new ids. Mechanism not isolated | fixme |
 | session-list-density | 2 | other | programmatic focus after a click has no `:focus-visible` ring | fixed |
 | session-pin | 4 | other | rows show branch, not title | fixed |
 | session-program-change | 4 | other + app bug | rows show branch, not title; program switch did not bump `updatedAt`, so the list stayed stale | fixed (server) |
@@ -35,6 +35,9 @@ Branch column is hidden. Specs now use `sessionEntry()`, which matches the row's
 Also found, not a baseline row: tapping a session on a narrow viewport adds its tab but leaves
 "Sessions" selected (`mobile_should_showDetailPane_When_sessionCardTapped`, was silently
 skipping, now `test.fixme`).
+
+Follow-up backlog items: collapsed groups `5acaddf3`, mobile tap `21a2d7ef`, Ctrl+T and
+action menu `4006d95d`.
 
 ## Static findings (pre-run)
 

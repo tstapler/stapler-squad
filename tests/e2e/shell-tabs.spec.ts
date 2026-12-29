@@ -105,8 +105,8 @@ test.describe('shell-tabs', () => {
       await expect(terminalTab).toBeVisible({ timeout: 5000 });
       await terminalTab.click();
 
-      // Give the terminal area focus so useShortcut fires in the "terminal" context
-      await terminalTab.press('Tab'); // move focus into the terminal panel area
+      // The shortcut only fires while focus is inside the terminal itself
+      await shellTabs.focusTerminal();
 
       // Press Ctrl+T to invoke the shortcut
       await page.keyboard.press('Control+t');

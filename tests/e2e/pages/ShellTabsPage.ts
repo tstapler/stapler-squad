@@ -76,6 +76,13 @@ export class ShellTabsPage {
 
   // --- Helpers ---
 
+  /** Put keyboard focus inside the visible terminal. */
+  async focusTerminal(): Promise<void> {
+    const input = this.page.getByRole('textbox', { name: 'Terminal input' }).first();
+    await input.focus();
+    await expect(input).toBeFocused();
+  }
+
   /** Wait for the New Shell dialog to be visible. */
   async waitForDialog(): Promise<void> {
     await expect(this.newShellDialog).toBeVisible({ timeout: 5000 });
