@@ -12,8 +12,6 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
-	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -79,6 +77,9 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 	if errRes := h.checkOwnerActionItem(ctx, caller, itemID); errRes != nil {
 		return errRes, nil
 	}
+	if domain.ImpersonatesOwnerAction(question) || slices.ContainsFunc(responses, namesWaiver) {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question and allowed_responses must not carry a waiver marker or directive", "Set waive_criterion_index to ask for a waiver."), nil
+	}
 	questionText := domain.OwnerActionQuestionPrefix + question
 	if idx, ok := optionalIntArg(args, "waive_criterion_index"); ok {
 		var errRes *mcpgo.CallToolResult
@@ -87,7 +88,9 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 		}
 	}
 	id, _ := uuid.Parse(itemID)
+	announce := func() {}
 	row, err := h.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
+		HoldAnnouncement: func(a func()) { announce = a },
 		Scope:            domain.RequestScopeBacklogItem,
 		ItemID:           &id,
 		AskerSessionUUID: caller,
@@ -109,8 +112,14 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 		}
 		return scheduleErrorResult(err), nil
 	}
-	h.notifyOwnerAction(itemID, row.ID, question)
+	announce() // only once the wake is armed: an aborted request must not page the owner
 	return ok, nil
+}
+
+// namesWaiver reports a response that would waive criteria when the owner clicked it.
+func namesWaiver(response string) bool {
+	_, ok := domain.ParseWaiverDirective(response)
+	return ok
 }
 
 func parseOwnerActionArgs(args map[string]any) (itemID, question string, responses []string, errRes *mcpgo.CallToolResult) {
@@ -155,21 +164,6 @@ func (h *peerHelpHandlers) checkOwnerActionItem(ctx context.Context, caller, ite
 		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, "item is archived; no owner action can be requested on it", "")
 	}
 	return nil
-}
-
-// notifyOwnerAction pushes an actionable notification so the request reaches the
-// owner's "Needs a decision" tier; best-effort and a no-op without an event bus.
-func (h *peerHelpHandlers) notifyOwnerAction(itemID, requestID, question string) {
-	if h.bus == nil {
-		return
-	}
-	h.bus.Publish(events.NewNotificationEvent(
-		itemID, "", uuid.New().String(),
-		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INPUT_REQUIRED),
-		int32(sessionv1.NotificationPriority_NOTIFICATION_PRIORITY_HIGH),
-		"Owner action requested", question,
-		map[string]string{"item_id": itemID, "guidance_request_id": requestID},
-	))
 }
 
 // prepareWaiverRequest validates that criterion idx can still be waived and returns the

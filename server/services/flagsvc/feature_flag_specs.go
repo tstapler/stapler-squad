@@ -388,6 +388,10 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Name:        featureflags.ReviewQueueSnapshotFirstFlagName,
 		Description: "Deprecated no-op (ADR-042); kept registered so stored overrides do not break. Default: off.",
 	},
+	{
+		Name:        config.BacklogAutoMergeHoldFeatureFlag,
+		Description: "Hold backlog auto-merge: no backlog PR is set to auto-merge, and PRs already set are disarmed within seconds. Turning it off re-arms them. A red required check on a repository's default branch holds that repository by itself, and turning this off does not clear that. An agent's own `gh pr merge` is not blocked: auto-merge it arms is only disarmed at the next sweep, and an immediate merge goes through. Applies at once; global only. Default: off.",
+	},
 }
 
 // coreFlagSpecs returns a copy so callers cannot reorder or edit the table.

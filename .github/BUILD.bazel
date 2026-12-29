@@ -15,6 +15,13 @@ exports_files(
     visibility = ["//tools/bzl/scoping:__pkg__"],
 )
 
+# gatescope's test checks its list of lint.yml's composite actions against these.
+filegroup(
+    name = "lint_workflow_inputs",
+    srcs = ["workflows/lint.yml"] + glob(["actions/**/action.yml"]),
+    visibility = ["//tools/ci/gatescope:__pkg__"],
+)
+
 filegroup(
     name = "workflows",
     srcs = glob(["workflows/*.yml"]),

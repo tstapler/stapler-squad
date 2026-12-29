@@ -5,27 +5,19 @@ const _features = [
   FEATURE_CATALOG['session-create'],
 ] as const;
 import { test, expect } from '@playwright/test';
-import { baseUrl } from './helpers/base-url';
-
-const BASE_URL = baseUrl();
-
-async function openInCreationMode(page: import('@playwright/test').Page) {
-  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 10000 });
-  // A rendered session means the app has mounted; a shortcut pressed before that is dropped.
-  await expect(page.getByTestId('session-row').first()).toBeVisible({ timeout: 15000 });
-  await page.keyboard.press('Control+Shift+K');
-  await expect(page.getByRole('radiogroup', { name: 'Session type' })).toBeVisible({ timeout: 5000 });
-}
+import { OmnibarPage } from './pages/OmnibarPage';
 
 test.describe('new worktree session creation', () => {
   test('new worktree is the default selection', async ({ page }) => {
-    await openInCreationMode(page);
+    const omnibar = new OmnibarPage(page);
+    await omnibar.open();
 
-    await expect(page.getByRole('radio', { name: 'New Worktree' })).toHaveAttribute('aria-checked', 'true');
+    await expect(omnibar.typeRadio('new_worktree')).toHaveAttribute('aria-checked', 'true');
   });
 
   test('shows use-title-as-branch checkbox for new worktree mode', async ({ page }) => {
-    await openInCreationMode(page);
+    const omnibar = new OmnibarPage(page);
+    await omnibar.open();
 
     // new_worktree is already selected by default
     await expect(page.getByText(/Use session name as branch name/i)).toBeVisible();
@@ -37,9 +29,10 @@ test.describe('new worktree session creation', () => {
   });
 
   test('branch field is read-only while use-title-as-branch is checked', async ({ page }) => {
-    await openInCreationMode(page);
+    const omnibar = new OmnibarPage(page);
+    await omnibar.open();
 
-    await page.getByRole('textbox', { name: /^Session Name/ }).fill('my-feature');
+    await omnibar.sessionName.fill('my-feature');
     const branchInput = page.getByLabel(/Git Branch/i);
     await expect(branchInput).toBeVisible();
     await expect(branchInput).toBeDisabled();
@@ -48,7 +41,8 @@ test.describe('new worktree session creation', () => {
   });
 
   test('branch field becomes editable when use-title-as-branch is unchecked', async ({ page }) => {
-    await openInCreationMode(page);
+    const omnibar = new OmnibarPage(page);
+    await omnibar.open();
 
     const checkbox = page.locator('label').filter({ hasText: /Use session name as branch name/i }).locator('input[type="checkbox"]');
     await checkbox.uncheck();
@@ -60,16 +54,17 @@ test.describe('new worktree session creation', () => {
   });
 
   test('sends new worktree type with branch in payload', async ({ page }) => {
-    await openInCreationMode(page);
+    const omnibar = new OmnibarPage(page);
+    await omnibar.open();
 
     // Type a local path — triggers detection and auto-fills session name (used as branch)
-    await page.locator('input[aria-label="Session source input"]').fill('/tmp');
-    await expect(page.getByRole('button', { name: 'Create Session' })).toBeEnabled({ timeout: 3000 });
+    await omnibar.input.fill('/tmp');
+    await expect(omnibar.submitButton).toBeEnabled({ timeout: 3000 });
 
     const requestPromise = page.waitForRequest(
       (req) => req.url().includes('CreateSession') && req.method() === 'POST'
     );
-    await page.getByRole('button', { name: 'Create Session' }).click();
+    await omnibar.submitButton.click();
 
     const request = await requestPromise;
     const body = request.postDataJSON();

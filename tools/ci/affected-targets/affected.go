@@ -10,6 +10,7 @@ import (
 	"io"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -385,8 +386,16 @@ const webEmbedPrefix = "//server/web:"
 // scannerPrefix is a separate Go module Bazel does not build, so it is gated on changed paths.
 const scannerPrefix = "tools/scanner/"
 
+// otelOverlayInputs are what tools/bzl/otel_overlay/gen.sh's output depends on: module versions (and the Go
+// toolchain line), the custom rule and the package it hooks, the script and committed overlay, and the workflow
+// step that runs the check. Gated on changed paths, so a selection widened by an unrelated input skips it.
+var otelOverlayInputs = []string{
+	"go.mod", "go.sum", "instrumentation/otelc/**", "executor/safeexec/**", "tools/bzl/otel_overlay/**",
+	".github/workflows/bazel.yml",
+}
+
 // Gates returns the mode and, per optional CI step, whether the selection touches what it exercises.
-// ModeAll turns every gate on; a gate is only ever false for a precise selection.
+// ModeAll turns every rule-based gate and scanner on. "otel" depends only on the changed paths.
 func Gates(res Result, changes []Change) map[string]string {
 	mode := ModeSubset
 	switch {
@@ -414,6 +423,11 @@ func Gates(res Result, changes []Change) map[string]string {
 		scanner = scanner || strings.HasPrefix(c.Path, scannerPrefix)
 	}
 	out["scanner"] = on(scanner)
+	otel := false
+	for _, c := range changes {
+		otel = otel || slices.ContainsFunc(otelOverlayInputs, func(g string) bool { return GlobMatch(g, c.Path) })
+	}
+	out["otel"] = fmt.Sprint(otel)
 	return out
 }
 

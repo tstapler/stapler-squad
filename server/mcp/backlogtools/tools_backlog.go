@@ -290,6 +290,8 @@ type backlogHandlers struct {
 	// github backs the issue import, duplicate-ref check, PR cross-check and
 	// caller-login lookup; nil fails them with ErrGitHubUnavailable.
 	github mcpkit.GitHub
+	// armAnswerWake is nil where no wake dispatcher can exist.
+	armAnswerWake AnswerWakeArmer
 
 	// resolveCallerGitHubLogin resolves the GitHub login of the identity this
 	// server is authenticated as, used by report_pr_created's override path
@@ -1816,7 +1818,7 @@ func attemptedNotMetCriteria(item *backlogdto.BacklogItemData) []string {
 	var out []string
 	for _, c := range criteria {
 		if isAttemptedNotMet(c) {
-			out = append(out, fmt.Sprintf("%d: %s — %s", c.Index, c.Text, strings.TrimSpace(c.Note)))
+			out = append(out, fmt.Sprintf("%d: %s — %s", domain.CriterionNumber(c.Index), c.Text, strings.TrimSpace(c.Note)))
 		}
 	}
 	return out

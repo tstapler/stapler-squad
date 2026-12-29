@@ -314,6 +314,7 @@ type GuidanceRequestParams struct {
 	Source       QuestionSource
 	// AskerSessionUUID is the waiting session; required for hook and peer sources.
 	AskerSessionUUID    string
+	AskerPolicy         AskerPolicy // agent_mcp only
 	AnswererKind        AnswererKind
 	AnswererSessionUUID string
 	MultiSelect         bool // question 1's flag when a Payload is set

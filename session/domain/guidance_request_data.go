@@ -85,6 +85,20 @@ func (d GuidanceRequestData) Status() GuidanceRequestStatus {
 	}
 }
 
+// AskerPolicy says whether an agent_mcp create may reuse another asker's open row.
+type AskerPolicy int
+
+const (
+	// AskerKeyed reuses only the asker's own row (request_owner_action: a row
+	// shared by two askers fails the second's wake check and gets cancelled).
+	AskerKeyed AskerPolicy = iota
+	// AskerShared reuses any open row with the same scope and question.
+	AskerShared
+	// AskerTakesOver is AskerShared where the asker also becomes the reused row's
+	// asker, so it may arm a wake. Only for a verified caller.
+	AskerTakesOver
+)
+
 // CreateGuidanceRequestInput carries the fields needed by CreateGuidanceRequest.
 type CreateGuidanceRequestInput struct {
 	Scope        RequestScope
@@ -96,6 +110,10 @@ type CreateGuidanceRequestInput struct {
 	// AskerSessionUUID is the session that may wait on the answer of an agent_mcp
 	// row; hook and peer rows carry theirs in Mirror instead.
 	AskerSessionUUID string
+	AskerPolicy      AskerPolicy
+	// HoldAnnouncement, when set, receives the owner announcement of a newly
+	// created row instead of it firing at once; a reused row passes nothing.
+	HoldAnnouncement func(announce func())
 	// Cap is the caller-supplied per-(scope, scope_key) pending-request limit.
 	// Zero means "use DefaultGuidanceRequestPendingCap" — see that constant's
 	// doc comment for why this is a parameter rather than a config read here.

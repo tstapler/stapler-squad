@@ -37,7 +37,7 @@ func acActorFromRequest(ctx context.Context, h http.Header, peerAddr string) dom
 	}
 	sid, proof := strings.TrimSpace(h.Get("X-Stapler-Session-UUID")), h.Get(launch.MCPProofHeader)
 	switch {
-	case sid != "" || proof != "":
+	case launch.IsAgentRequest(h):
 		actor.Class = domain.AcActorAgentSession
 		if _, err := uuid.Parse(sid); err == nil {
 			actor.SessionUUID = sid

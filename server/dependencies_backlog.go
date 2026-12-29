@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"path/filepath"
 	"time"
 
 	githubpkg "github.com/tstapler/stapler-squad/github"
 
 	"github.com/tstapler/stapler-squad/config"
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/services/backlogflow"
 	"github.com/tstapler/stapler-squad/server/services/backlogmisc"
@@ -17,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/liveness"
+	"github.com/tstapler/stapler-squad/session/backlog/mergehold"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/flow"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
@@ -348,6 +351,7 @@ func wireBacklogLifecycle(svc *ServiceDeps, cfg *config.Config, backlogLifecycle
 	storage, eventBus, sessionService := svc.Storage, svc.EventBus, svc.SessionService
 	stageConfigEngine, gateSatisfactionRepo := engines.stageConfigEngine, engines.gateSatisfactionRepo
 	backlogCtrl, quotaGate := control.ctrl, control.quotaGate
+	startMergeHold(backlogLifecycleListener, sessionService, &notify.EventBusNotifier{Bus: eventBus})
 	backlogLifecycleListener.SetAutoReopener(backlogSvc)
 	backlogLifecycleListener.SetPRFixSpawner(backlogSvc)
 	backlogSvc.SetPRVerifier(backlogLifecycleListener)
@@ -495,4 +499,29 @@ func wireBacklogLifecycle(svc *ServiceDeps, cfg *config.Config, backlogLifecycle
 	// call's Code.FailedPrecondition.
 	sessionService.SetFeatureController("handoff-summary", flagsvc.HandoffSummaryFeatureController{})
 	return nil
+}
+
+// startMergeHold wires and runs the backlog auto-merge stop control.
+func startMergeHold(listener *backlog.BacklogLifecycleListener, flags interface{ SetStatusDetailProvider(string, func() string) }, notifier *notify.EventBusNotifier) {
+	dir, err := config.GetConfigDir()
+	if err != nil {
+		log.Error("backlog auto-merge hold disabled: no config directory", "err", err)
+		return
+	}
+	hold := mergehold.New(filepath.Join(dir, "backlog_merge_hold.json"), mergehold.Ports{
+		Switch:    config.BacklogAutoMergeHold,
+		WatchMain: listener.Enabled,
+		Targets:   listener.MergeHoldTargets,
+		GitHub:    mergehold.GitHub{},
+		Notify: func(title, message string, urgent bool) {
+			notificationType := sessionv1.NotificationType_NOTIFICATION_TYPE_INFO
+			if urgent {
+				notificationType = sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
+			}
+			notifier.NotifySession("", title, message, int32(notificationType), urgent, true)
+		},
+	})
+	listener.SetMergeHold(hold)
+	flags.SetStatusDetailProvider(config.BacklogAutoMergeHoldFeatureFlag, hold.Status)
+	go hold.Run(context.Background())
 }

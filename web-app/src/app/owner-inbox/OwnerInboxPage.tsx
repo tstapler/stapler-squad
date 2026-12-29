@@ -23,6 +23,7 @@ export function OwnerInboxPage() {
     try {
       const result = await answer({ id, answer: response }).unwrap();
       if (!result.applied) setErrorText("That request was already answered or cancelled.");
+      else if (result.notAppliedReason) setErrorText(`Not applied: ${result.notAppliedReason}`);
     } catch (err) {
       setErrorText(getErrorMessage(err, "Failed to submit the response."));
     } finally {

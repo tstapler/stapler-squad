@@ -1,0 +1,18 @@
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_test(
+    name = "mcphandshake_test",
+    srcs = ["handshake_test.go"],
+    data = ["//:stapler-squad_plain"],
+    env = {"SSQ_MCP_HANDSHAKE_BINARY": "$(rootpath //:stapler-squad_plain)"},
+    # The full -race suite leaves it out: the race config would link a second, raced copy of the binary.
+    tags = ["no-race"],
+    deps = [
+        "//executor/safeexec",
+        "//server/mcp",
+        "//server/services",
+        "//server/services/approvals",
+        "//session",
+        "//session/instance",
+    ],
+)

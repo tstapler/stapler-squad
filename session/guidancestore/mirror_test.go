@@ -458,3 +458,24 @@ func TestCreateGuidanceRequest_should_CreateTwoRows_For_SameQuestionFromDifferen
 	assert.Nil(t, first.CancelledAt)
 	assert.Nil(t, second.CancelledAt)
 }
+
+func TestCreateGuidanceRequest_should_ReuseAnyAskersRow_When_AskerIsShared(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	legacy, err := repo.CreateGuidanceRequest(ctx, agentSessionInput("Ship it?"))
+	require.NoError(t, err)
+	in := agentSessionInput("Ship it?")
+	in.AskerSessionUUID, in.AskerPolicy = mirrorAsker, domain.AskerShared
+
+	shared, err := repo.CreateGuidanceRequest(ctx, in)
+	require.NoError(t, err)
+	assert.Equal(t, legacy.ID, shared.ID)
+	assert.Empty(t, shared.AskerSessionUUID, "sharing alone does not change the asker")
+
+	in.AskerPolicy = domain.AskerTakesOver
+	taken, err := repo.CreateGuidanceRequest(ctx, in)
+	require.NoError(t, err)
+	assert.Equal(t, legacy.ID, taken.ID)
+	assert.Equal(t, mirrorAsker, taken.AskerSessionUUID)
+}

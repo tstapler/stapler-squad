@@ -48,6 +48,7 @@ alias(
 go_test(
     name = "autonomous_test",
     srcs = [
+        "autonomous_driver_model_test.go",
         "autonomous_driver_stop_test.go",
         "autonomous_driver_test.go",
         "autonomous_stall_nudge_test.go",

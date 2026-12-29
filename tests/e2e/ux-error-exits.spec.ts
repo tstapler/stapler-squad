@@ -421,9 +421,9 @@ const INLINE_ROWS: ExitRow[] = [
       const guidance = await trackedGuidance(ctx, unique('Mystery action?'), ['Yes']);
       await page.route('**/api/session.v1.SessionService/GetNotificationHistory', async (route) => {
         const response = await route.fetch();
-        const body = (await response.json()) as { notifications?: { title?: string; actions?: object[] }[] };
+        const body = (await response.json()) as { notifications?: { metadata?: Record<string, string>; actions?: object[] }[] };
         for (const n of body.notifications ?? []) {
-          if (n.title === guidance.question) {
+          if (n.metadata?.guidance_request_id === guidance.id) {
             n.actions = [{ kind: 'ACTION_KIND_UNSPECIFIED', label: 'Mystery', tier: 'ACTION_TIER_A', available: true, sessionId: 'unknown-kind-session' }];
           }
         }
