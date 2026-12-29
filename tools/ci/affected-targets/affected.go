@@ -396,7 +396,7 @@ var otelOverlayInputs = []string{
 // dependencies and toolchain, the instrumentation and the build rules. Other weave breaks surface on main.
 var smokeInputs = []string{
 	"go.mod", "go.sum", "MODULE.bazel", "MODULE.bazel.lock", ".bazelrc", ".bazelversion", "BUILD.bazel",
-	"tools/bzl/**", "instrumentation/**", "executor/safeexec/**", "third_party/**", ".github/workflows/bazel.yml",
+	"tools/bzl/**", "server/web/BUILD.bazel", "instrumentation/**", "executor/safeexec/**", "third_party/**", ".github/workflows/bazel.yml",
 }
 
 // Gates returns the mode and, per optional CI step, whether the selection touches what it exercises.

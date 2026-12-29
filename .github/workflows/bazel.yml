@@ -146,8 +146,8 @@ jobs:
           SELECT_MODE: ${{ steps.select.outputs.mode }}
         shell: bash
         run: |
-          # On a PR the woven binary is built by coverage (smoke) and jest runs in coverage (jest), so not here too.
-          # otel_modcache and otelc_bin only feed the woven binary and cost ~2 core-minutes; coverage (smoke) builds them.
+          # On a PR the woven binary is left to coverage (smoke), which builds it only when a weave input changed; jest runs in coverage (jest), so not here too.
+          # otel_modcache and otelc_bin only feed the woven binary and cost ~2 core-minutes; coverage (smoke) builds them when it runs.
           case "$HALF:${SELECT_MODE:-all}" in
             all:none) : > bazel-targets.txt ;;
             all:*) echo //... > bazel-targets.txt ;;  # push and dispatch
