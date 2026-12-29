@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/tstapler/stapler-squad/server/services/access"
@@ -34,6 +32,7 @@ type guardedSteerState struct {
 	guard      access.SessionNudgeGuard
 	ready      func(*instance.Instance) notReadyReason
 	capture    func(*instance.Instance) (string, error)
+	probe      func(*instance.Instance) controllerProbe
 	verifyPane func(context.Context, *instance.Instance) error
 	write      func(context.Context, *instance.Instance, string) error
 }
@@ -47,19 +46,26 @@ func (s *SessionService) instanceReadyForSteer(inst *instance.Instance) notReady
 	if s.statusManager == nil {
 		return notReadyNoStatusSource
 	}
-	info := s.statusManager.GetStatus(inst)
-	if info.IsControllerActive {
-		if info.QueuedCommands > 0 {
+	probe := s.guardedSteer.probe
+	if probe == nil {
+		probe = s.probeController
+	}
+	info := probe(inst)
+	if info.active {
+		if info.queued || info.running {
 			return notReadyBusy
 		}
-		if ctrl, ok := s.statusManager.GetController(inst.Snapshot().Title); ok && ctrl != nil && ctrl.GetCurrentCommand() != nil {
-			return notReadyBusy
-		}
-		if info.ClaudeStatus != detection.StatusUnknown {
-			if isSafeSteerStatus(info.ClaudeStatus, info.StatusContext) {
+		if info.status != detection.StatusUnknown {
+			if isSafeSteerStatus(info.status, info.statusContext) {
 				return notReadyNone
 			}
 			return notReadyBusy
+		}
+	}
+	// steerAuthorized refuses an autonomous session without a controller.
+	if inst.Snapshot().Autonomous.AutonomousMode {
+		if c := inst.GetController(); c == nil || !c.IsStarted() {
+			return notReadyNoStatusSource
 		}
 	}
 	// The PTY stream gave no status (common for a long-idle session and after a
@@ -67,22 +73,33 @@ func (s *SessionService) instanceReadyForSteer(inst *instance.Instance) notReady
 	if s.renderedPaneSafe(inst) {
 		return notReadyNone
 	}
-	if !info.IsControllerActive {
+	if !info.active {
 		return notReadyNoStatusSource
 	}
 	return notReadyBusy
 }
 
-const (
-	// paneFallbackMinQuiet keeps the rendered-screen fallback off a session that is producing output.
-	paneFallbackMinQuiet = time.Minute
-	// paneFallbackLines matches claudectl's status detection window.
-	paneFallbackLines = 15
-)
+// controllerProbe is what the live controller knows about a session.
+type controllerProbe struct {
+	active, queued, running bool
+	status                  detection.DetectedStatus
+	statusContext           string
+}
 
-var paneStatusDetector = sync.OnceValue(detection.NewStatusDetector)
+func (s *SessionService) probeController(inst *instance.Instance) controllerProbe {
+	info := s.statusManager.GetStatus(inst)
+	p := controllerProbe{active: info.IsControllerActive, queued: info.QueuedCommands > 0,
+		status: info.ClaudeStatus, statusContext: info.StatusContext}
+	if ctrl, ok := s.statusManager.GetController(inst.Snapshot().Title); ok && ctrl != nil {
+		p.running = ctrl.GetCurrentCommand() != nil
+	}
+	return p
+}
 
-// renderedPaneSafe reports whether a quiet session's visible screen ends at Claude's idle prompt.
+// paneFallbackMinQuiet keeps the rendered-screen fallback off a session that is producing output.
+const paneFallbackMinQuiet = time.Minute
+
+// renderedPaneSafe reports whether a quiet session's screen ends at Claude's empty input box.
 func (s *SessionService) renderedPaneSafe(inst *instance.Instance) bool {
 	if inst.GetTimeSinceLastMeaningfulOutput() < paneFallbackMinQuiet {
 		return false
@@ -92,12 +109,7 @@ func (s *SessionService) renderedPaneSafe(inst *instance.Instance) bool {
 		capture = (*instance.Instance).CapturePaneContent
 	}
 	content, err := capture(inst)
-	if err != nil {
-		return false
-	}
-	lines := strings.Split(strings.TrimRight(content, " \r\n"), "\n")
-	lines = lines[max(0, len(lines)-paneFallbackLines):]
-	return isSafeSteerStatus(paneStatusDetector().DetectWithContextFromLines(lines))
+	return err == nil && detection.IsIdleClaudeInputBox(content)
 }
 
 // InstanceReadyForSteer implements githubrpc.PRNudger: true only when the shared idle

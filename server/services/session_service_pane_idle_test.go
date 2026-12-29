@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
@@ -38,6 +39,41 @@ func TestInstanceReadyForSteer_FallsBackToRenderedPane(t *testing.T) {
 			svc := &SessionService{statusManager: statusmgr.NewInstanceStatusManager()}
 			svc.guardedSteer.capture = func(*instance.Instance) (string, error) { return tc.screen, tc.err }
 			assert.Equal(t, tc.want, svc.instanceReadyForSteer(inst))
+		})
+	}
+}
+
+func TestInstanceReadyForSteer_ControllerBranches(t *testing.T) {
+	t.Parallel()
+	unsafe := controllerProbe{active: true, status: detection.StatusExecuting}
+	unknown := controllerProbe{active: true, status: detection.StatusUnknown}
+	for name, tc := range map[string]struct {
+		probe        controllerProbe
+		screen       string
+		autonomous   bool
+		want         notReadyReason
+		wantCaptured bool
+	}{
+		"queued command":                          {probe: controllerProbe{active: true, queued: true}, screen: idlePaneScreen, want: notReadyBusy},
+		"current command":                         {probe: controllerProbe{active: true, running: true}, screen: idlePaneScreen, want: notReadyBusy},
+		"known unsafe status":                     {probe: unsafe, screen: idlePaneScreen, want: notReadyBusy},
+		"unknown status, idle pane":               {probe: unknown, screen: idlePaneScreen, want: notReadyNone, wantCaptured: true},
+		"unknown status, unsafe pane":             {probe: unknown, screen: "$ ", want: notReadyBusy, wantCaptured: true},
+		"autonomous without a started controller": {screen: idlePaneScreen, autonomous: true, want: notReadyNoStatusSource},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := instance.NewWithData(fields.Data{Title: "s", Program: "claude", AutonomousMode: tc.autonomous,
+				CreatedAt: time.Now().Add(-time.Hour)})
+			svc := &SessionService{statusManager: statusmgr.NewInstanceStatusManager()}
+			captured := false
+			svc.guardedSteer.probe = func(*instance.Instance) controllerProbe { return tc.probe }
+			svc.guardedSteer.capture = func(*instance.Instance) (string, error) {
+				captured = true
+				return tc.screen, nil
+			}
+			assert.Equal(t, tc.want, svc.instanceReadyForSteer(inst))
+			assert.Equal(t, tc.wantCaptured, captured, "pane consulted")
 		})
 	}
 }
