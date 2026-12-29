@@ -1025,7 +1025,7 @@ func applyTriageResultToUpdate(result *pipeline.HeadlessTriageResult, update *ba
 // sdd-mode triage gets the fan-out ceiling (ADR-029): default triage's single
 // 4-subagent wave showed no material waste, so it runs unbounded as before.
 func triageCallOptions(cfg *config.Config, pipelineMode, workDir, model string, onConversationID func(string)) headless.CallOptions {
-	opts := headless.CallOptions{WorkDir: workDir, Model: model, MaxCostUSD: cfg.HeadlessTriageMaxCostUSDOrDefault(), OnConversationID: onConversationID}
+	opts := headless.CallOptions{WorkDir: workDir, Model: model, FreshSession: true, MaxCostUSD: cfg.HeadlessTriageMaxCostUSDOrDefault(), OnConversationID: onConversationID}
 	if pipelineMode == pipelinemode.DefaultSDDPipelineModeSlug && cfg != nil {
 		opts.MaxTurns = cfg.HeadlessTriageMaxTurnsOrDefault()
 		opts.MaxSubagents = cfg.HeadlessTriageMaxSubagentsOrDefault()

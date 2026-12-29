@@ -406,7 +406,7 @@ func (s *UnfinishedWorkService) GetWorktreeAISummary(
 
 	var summaryOut []byte
 	if client := headless.DefaultClient(); client != nil {
-		out, callErr := client.CallBlocking(subCtx, headless.FeatureKeyUnfinishedWorkSummary, summaryPrompt, gitOut, headless.CallOptions{}, headless.DiscardCost)
+		out, callErr := client.CallBlocking(subCtx, headless.FeatureKeyUnfinishedWorkSummary, summaryPrompt, gitOut, headless.CallOptions{FreshSession: true}, headless.DiscardCost)
 		if callErr != nil {
 			if subCtx.Err() != nil {
 				return nil, connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf("AI summary timed out after 30s"))

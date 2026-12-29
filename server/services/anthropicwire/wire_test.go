@@ -427,3 +427,28 @@ func TestNewCLIAIClient_DefaultsPromptSeparator(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "S\n\n---\n\nU", out)
 }
+
+type optsBackend struct{ opts headless.CallOptions }
+
+func (*optsBackend) Name() string                { return "agy" }
+func (*optsBackend) Capabilities() headless.Caps { return headless.Caps{SystemPrompt: true} }
+func (*optsBackend) Available() bool             { return true }
+func (b *optsBackend) CallBlocking(_ context.Context, _ headless.FeatureKey, _, _ string, opts headless.CallOptions, _ headless.CostSink) (string, error) {
+	b.opts = opts
+	return "ok", nil
+}
+
+func TestWrapRulesAIClient_should_UseAFreshSession_When_RoutedThroughTheSelector(t *testing.T) {
+	t.Cleanup(func() { headless.SetDefaultSelector(nil) })
+	backend := &optsBackend{}
+	sel := headless.NewSelector(func() headless.BackendSettings {
+		return headless.BackendSettings{PerFeature: map[string]string{"rules-generation": "agy"}}
+	})
+	sel.Register(backend)
+	headless.SetDefaultSelector(sel)
+
+	_, err := WrapRulesAIClient(&recordingAIClient{}).Complete(context.Background(), "s", "u")
+
+	require.NoError(t, err)
+	assert.True(t, backend.opts.FreshSession)
+}
