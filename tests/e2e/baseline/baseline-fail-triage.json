@@ -191,7 +191,7 @@
     "notifications-needs-decision.spec.ts": 2
    },
    "coveredBy1208": [],
-   "resolved": "All 6 specs now have 0 fail rows in next-e2e-baseline.json. 22 of the 31 rows were already pass or flaky there; the last 9 were updated from a local chromium + chromium-dom run (3 repeats), not a CI re-record; see project_plans/fix-notification-tray-e2e-drift."
+   "resolved": "All 6 specs now have 0 fail rows in next-e2e-baseline.json. Their 112 rows were re-recorded from 3 CI e2e-full runs at 5d96d6523 (runs 52500323416, 52521939651, 52546124418); meta.runDates still describes the other specs; see project_plans/fix-notification-tray-e2e-drift."
   },
   {
    "id": "environment-and-misc",
