@@ -207,18 +207,7 @@ test.describe('Touch targets — session detail (mobile)', () => {
           .toBeGreaterThanOrEqual(MIN_PX);
         const box = await keys.nth(i).boundingBox();
         expect(box?.height ?? 0, `Mobile key ${i} height at ${width}px`).toBeGreaterThanOrEqual(MIN_PX);
-        await expect
-          .poll(async () => (await keys.nth(i).boundingBox())?.x ?? -1, { message: `Mobile key ${i} left edge at ${width}px` })
-          .toBeGreaterThanOrEqual(0);
-        await expect
-          .poll(
-            async () => {
-              const b = await keys.nth(i).boundingBox();
-              return b ? b.x + b.width : Infinity;
-            },
-            { message: `Mobile key ${i} right edge at ${width}px` },
-          )
-          .toBeLessThanOrEqual(width);
+        await expect(keys.nth(i), `Mobile key ${i} fully on screen at ${width}px`).toBeInViewport({ ratio: 1 });
       }
     }
   });
