@@ -253,7 +253,7 @@ func HeadlessTriageSystemPrompt() string { return headlessTriageSystemPrompt }
 // Returns the summary text from the JSON response.
 func SummarizeBacklogItem(ctx context.Context, pool PoolClient, title, description string) (string, error) {
 	userPrompt := fmt.Sprintf("Title: %s\n\nDescription: %s", title, description)
-	raw, err := pool.CallBlocking(ctx, FeatureKeySummarize, summarizeSystemPrompt, userPrompt, CallOptions{}, DiscardCost)
+	raw, err := pool.CallBlocking(ctx, FeatureKeySummarize, summarizeSystemPrompt, userPrompt, CallOptions{FreshSession: true}, DiscardCost)
 	if err != nil {
 		return "", fmt.Errorf("SummarizeBacklogItem: %w", err)
 	}
@@ -273,7 +273,7 @@ func SummarizeBacklogItem(ctx context.Context, pool PoolClient, title, descripti
 // Returns a slice of criterion strings.
 func GenerateAcceptanceCriteria(ctx context.Context, pool PoolClient, title, description string) ([]string, error) {
 	userPrompt := fmt.Sprintf("Title: %s\n\nDescription: %s", title, description)
-	raw, err := pool.CallBlocking(ctx, FeatureKeyAC, acSystemPrompt, userPrompt, CallOptions{}, DiscardCost)
+	raw, err := pool.CallBlocking(ctx, FeatureKeyAC, acSystemPrompt, userPrompt, CallOptions{FreshSession: true}, DiscardCost)
 	if err != nil {
 		return nil, fmt.Errorf("GenerateAcceptanceCriteria: %w", err)
 	}
@@ -311,7 +311,7 @@ func DraftPRDescription(ctx context.Context, pool PoolClient, itemTitle, itemDes
 	}
 	userPrompt := fmt.Sprintf("Backlog item: %s\n\nProblem statement:\n%s\n\nBranch: %s\n\nDiff:\n%s",
 		itemTitle, itemDescription, branchName, diff)
-	raw, err := pool.CallBlocking(ctx, FeatureKeyPRDescription, prDescriptionSystemPrompt, userPrompt, CallOptions{}, sink)
+	raw, err := pool.CallBlocking(ctx, FeatureKeyPRDescription, prDescriptionSystemPrompt, userPrompt, CallOptions{FreshSession: true}, sink)
 	if err != nil {
 		return "", fmt.Errorf("DraftPRDescription: %w", err)
 	}
@@ -324,7 +324,7 @@ func SuggestCommitMessage(ctx context.Context, pool PoolClient, diff string) (st
 	if len(diff) > maxDiffSizeCommit {
 		diff = diff[:maxDiffSizeCommit]
 	}
-	raw, err := pool.CallBlocking(ctx, FeatureKeyCommitMessage, commitMessageSystemPrompt, diff, CallOptions{}, DiscardCost)
+	raw, err := pool.CallBlocking(ctx, FeatureKeyCommitMessage, commitMessageSystemPrompt, diff, CallOptions{FreshSession: true}, DiscardCost)
 	if err != nil {
 		return "", fmt.Errorf("SuggestCommitMessage: %w", err)
 	}
@@ -373,7 +373,7 @@ func GenerateSessionCompletionNarrative(ctx context.Context, pool PoolClient, se
 	fmt.Fprintf(&sb, "\nDecisions:\n%s\n\nDiff:\n%s", decisionsSummary, sanitized)
 
 	var cost float64
-	raw, err := pool.CallBlocking(ctx, FeatureKeySessionCompletionSummary, sessionCompletionSummarySystemPrompt, sb.String(), CallOptions{}, func(usd float64, _ bool) { cost = usd })
+	raw, err := pool.CallBlocking(ctx, FeatureKeySessionCompletionSummary, sessionCompletionSummarySystemPrompt, sb.String(), CallOptions{FreshSession: true}, func(usd float64, _ bool) { cost = usd })
 	if err != nil {
 		return "", cost, fmt.Errorf("GenerateSessionCompletionNarrative: %w", err)
 	}
@@ -451,7 +451,7 @@ func GenerateHandoffSummary(ctx context.Context, pool PoolClient, sessionTitle s
 	fmt.Fprintf(&sb, "Tail:\n%s\n\n", renderHandoffMessages(tail, ""))
 	sb.WriteString("Produce a handoff summary as described in your instructions, ending with a '## Active Task' heading naming the concrete next step based on the Tail's most recent state.")
 
-	raw, err := pool.CallBlocking(ctx, FeatureKeyHandoffSummary, handoffSummarySystemPrompt, sb.String(), CallOptions{}, DiscardCost)
+	raw, err := pool.CallBlocking(ctx, FeatureKeyHandoffSummary, handoffSummarySystemPrompt, sb.String(), CallOptions{FreshSession: true}, DiscardCost)
 	if err != nil {
 		return "", fmt.Errorf("GenerateHandoffSummary: %w", err)
 	}
@@ -509,7 +509,7 @@ func GenerateSessionTags(ctx context.Context, pool PoolClient, meta classifier.S
 
 	var cost float64
 	raw, err := pool.CallBlocking(ctx, FeatureKeySessionTagging, sessionTaggingSystemPrompt, sb.String(),
-		CallOptions{Model: "haiku"}, func(usd float64, _ bool) { cost = usd })
+		CallOptions{Model: "haiku", FreshSession: true}, func(usd float64, _ bool) { cost = usd })
 	if err != nil {
 		return []string{UnclassifiedTag}, cost, true
 	}
@@ -644,7 +644,7 @@ func GenerateSessionTagsBatchWithTimeout(ctx context.Context, pool PoolClient, m
 			attemptCtx, cancel = context.WithTimeout(ctx, perAttempt)
 		}
 		raw, err = pool.CallBlocking(attemptCtx, FeatureKeySessionTagging, sessionTaggingBatchSystemPrompt, prompt,
-			CallOptions{Model: model}, func(usd float64, _ bool) { callCost = usd })
+			CallOptions{Model: model, FreshSession: true}, func(usd float64, _ bool) { callCost = usd })
 		cancel()
 		totalCost += callCost
 		if err != nil {

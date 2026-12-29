@@ -557,7 +557,7 @@ Reply with APPROVE: <reason> if safe, or DENY: <reason> if risky.`
 			headless.FeatureKeyAutonomousApproval,
 			approvalSystemPrompt,
 			query,
-			headless.CallOptions{WorkDir: payload.Cwd},
+			headless.CallOptions{WorkDir: payload.Cwd, FreshSession: true},
 			session.CostSinkForSessionUUID(h.storage, sessionID),
 		)
 		if llmErr == nil {

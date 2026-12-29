@@ -60,3 +60,25 @@ func TestRunOneShot_should_RecordOutputPR_Only_When_ItCanBeTiedToTheSession(t *t
 		})
 	}
 }
+
+type optsClient struct{ opts headless.CallOptions }
+
+func (c *optsClient) CallBlocking(_ context.Context, _ headless.FeatureKey, _, _ string, opts headless.CallOptions, _ headless.CostSink) (string, error) {
+	c.opts = opts
+	return "done", nil
+}
+
+func TestRunOneShot_should_UseAFreshSession_When_Calling(t *testing.T) {
+	t.Parallel()
+	fix := setupForkTestFixture(t)
+	inst := instance.NewWithData(fields.Data{Title: "one-shot", UUID: uuid.NewString(), Path: t.TempDir()})
+	svctest.AddInstanceToPoller(fix.poller, inst)
+	fix.svc.SetHeadlessPool(headless.NewPoolWithRunner(headless.PoolConfig{}, headless.NewFakeRunner()))
+	client := &optsClient{}
+	fix.svc.SetHeadlessClient(client)
+
+	_, err := fix.svc.RunOneShot(context.Background(), connect.NewRequest(&sessionv1.RunOneShotRequest{SessionId: inst.UUID, Prompt: "ship"}))
+
+	require.NoError(t, err)
+	assert.True(t, client.opts.FreshSession)
+}

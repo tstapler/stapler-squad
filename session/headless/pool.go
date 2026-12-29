@@ -52,8 +52,8 @@ func (p *Pool) modelFor(key FeatureKey, explicit string) string {
 	return p.cfg.DefaultModel
 }
 
-// Pool manages a map of named LLM feature sessions, providing session reuse
-// for prefix-cache optimization and bounded concurrency.
+// Pool runs headless LLM calls with bounded concurrency. A call with neither
+// WorkDir nor FreshSession resumes its FeatureKey's session.
 type Pool struct {
 	claudeBin string
 	cfg       PoolConfig

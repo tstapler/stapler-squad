@@ -78,7 +78,7 @@ func (h *TriageHandlers) ParseBacklogItemIntent(
 		headless.FeatureKeyBacklogIntentParse,
 		backlogaux.BuildBacklogIntentSystemPrompt(),
 		backlogaux.BuildBacklogIntentUserPrompt(message, strings.TrimSpace(req.Msg.RepoPath), knownRepoPaths),
-		headless.CallOptions{},
+		headless.CallOptions{FreshSession: true},
 		headless.DiscardCost,
 	)
 	if callErr != nil {

@@ -45,6 +45,7 @@ go_test(
         "cost_ceiling_test.go",
         "fanout_test.go",
         "feature_model_test.go",
+        "features_isolation_test.go",
         "features_test.go",
         "fresh_session_test.go",
         "gemini_caller_test.go",

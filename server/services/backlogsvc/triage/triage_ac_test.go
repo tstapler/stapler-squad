@@ -20,6 +20,7 @@ func TestDeriveAcFromDescription_Success(t *testing.T) {
 	assert.Equal(t, "go test ./foo passes", got[0].Text)
 	assert.Contains(t, pool.firstCall().userPrompt, "make foo testable")
 	assert.Equal(t, headless.FeatureKeyTriage, pool.firstCall().key)
+	assert.True(t, pool.firstCall().opts.FreshSession)
 }
 
 func TestDeriveAcFromDescription_EmptyResponse_ReturnsNoCriteria(t *testing.T) {
