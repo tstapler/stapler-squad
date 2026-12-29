@@ -24,7 +24,7 @@ const DefaultConsoletteBaseURL = "http://127.0.0.1:47000"
 type Caps struct {
 	Resume          bool // continues a prior conversation (--resume)
 	SystemPrompt    bool // separate system prompt (not just prepended text)
-	ToolRestriction bool // enforces AllowedTools/DisallowedTools/PermissionMode
+	ToolRestriction bool // enforces NoTools/AllowedTools/DisallowedTools/PermissionMode
 	WorkDir         bool // runs with a working directory
 }
 
@@ -51,7 +51,7 @@ func CapsNeeded(systemPrompt string, opts CallOptions) Caps {
 	return Caps{
 		SystemPrompt:    strings.TrimSpace(systemPrompt) != "",
 		WorkDir:         opts.WorkDir != "",
-		ToolRestriction: opts.AllowedTools != "" || opts.DisallowedTools != "" || opts.PermissionMode != "",
+		ToolRestriction: opts.NoTools || opts.AllowedTools != "" || opts.DisallowedTools != "" || opts.PermissionMode != "",
 	}
 }
 

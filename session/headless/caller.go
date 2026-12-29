@@ -750,6 +750,10 @@ func (p *Pool) callOneShot(ctx context.Context, key FeatureKey, systemPrompt, us
 	return outCh, nil
 }
 
+// errNoToolsUnsupported is returned by callers that cannot disable tools, so a
+// NoTools request is never silently run with them.
+var errNoToolsUnsupported = errors.New("headless: this backend cannot enforce NoTools")
+
 // CostSink receives the USD cost of a completed CallBlocking call, plus whether
 // that cost is trustworthy. priced is false when the adapter could not compute a
 // real dollar figure (e.g. an unpriced model family) — usd is 0 in that case, and

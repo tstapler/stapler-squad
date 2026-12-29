@@ -422,6 +422,9 @@ func MergeLiveCriterionNotes(snapshot, live []domain.AcCriterion) []domain.AcCri
 // the empty-diff codebase-access branch — both ReviewGateRunner.Run and TriggerReReview
 // must call this instead of independently constructing the same literals (see ADR-001).
 //
+// The diff path sets NoTools because the diff is untrusted input. The caller must point
+// opts.WorkDir at an empty directory; CallWithOptions refuses the call otherwise.
+//
 // The returned path label is one of "diff" (normal, no tool access) or "codebase-read"
 // (empty diff, granted bounded Read/Grep/Glob access under codebaseWorkDir). Callers use
 // the label to decide whether DegradeIfUnverified applies and for logging.
@@ -444,7 +447,7 @@ func BuildReviewCallOptions(diff, codebaseWorkDir string) (systemPrompt string, 
 			headless.CodebaseReadCallTimeout,
 			"codebase-read"
 	}
-	return headless.HeadlessReviewSystemPrompt(), headless.CallOptions{}, headless.DefaultCallTimeout, "diff"
+	return headless.HeadlessReviewSystemPrompt(), headless.CallOptions{NoTools: true}, headless.DefaultCallTimeout, "diff"
 }
 
 // headlessVerdictJSON is the JSON shape the headless review LLM is expected to return.

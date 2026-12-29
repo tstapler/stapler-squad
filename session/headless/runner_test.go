@@ -215,3 +215,37 @@ func TestPool_CallWithOptions_NoTools_FailsClosed_When_WorkDirEmpty(t *testing.T
 	_, err := pool.CallWithOptions(context.Background(), FeatureKeyCustom, "", "hi", CallOptions{NoTools: true})
 	assert.Error(t, err)
 }
+
+// Proves the flags reach the claude argv: with them a call has no built-in tool, MCP server
+// or skill to use, whatever the user's settings.json allows.
+func TestPool_CallWithOptions_NoTools_PassesToolDisablingArgv(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	argvPath := filepath.Join(dir, "argv")
+	script := filepath.Join(dir, "claude.sh")
+	require.NoError(t, os.WriteFile(script, []byte("printf '%s\\n' \"$@\" > '"+argvPath+"'\n"+
+		`echo '{"type":"result","session_id":"s","result":"ok"}'`+"\n"), 0o600))
+	pool := NewPoolWithRunner(PoolConfig{MaxCallsPerSession: 1, MaxConcurrentSessions: 1}, NewShellWrappedProcessRunnerForTesting(script))
+
+	_, err := pool.CallBlocking(context.Background(), FeatureKeyReview, "sys", "hi",
+		CallOptions{WorkDir: t.TempDir(), NoTools: true, FreshSession: true}, DiscardCost)
+	require.NoError(t, err)
+
+	argv, err := os.ReadFile(argvPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(argv), "--tools\n\n--strict-mcp-config\n--disable-slash-commands\n")
+	assert.NotContains(t, string(argv), "--allowedTools")
+}
+
+func TestNoTools_should_NeverReachABackendThatCannotEnforceIt(t *testing.T) {
+	t.Parallel()
+	assert.True(t, CapsNeeded("", CallOptions{NoTools: true}).ToolRestriction)
+
+	opts := CallOptions{NoTools: true}
+	_, err := NewGeminiCaller("gemini", nil, 1).CallBlocking(context.Background(), FeatureKeyReview, "", "hi", opts, DiscardCost)
+	assert.ErrorIs(t, err, errNoToolsUnsupported)
+	for _, spec := range KnownCLIBackendSpecs {
+		_, err = NewCLIBackend(spec).CallBlocking(context.Background(), FeatureKeyReview, "", "hi", opts, DiscardCost)
+		assert.ErrorIs(t, err, errNoToolsUnsupported, spec.Name)
+	}
+}
