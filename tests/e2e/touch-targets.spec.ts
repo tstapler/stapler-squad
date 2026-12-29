@@ -198,17 +198,16 @@ test.describe('Touch targets — session detail (mobile)', () => {
     await expect(keys.first()).toBeVisible();
     const count = await keys.count();
 
-    for (let i = 0; i < count; i++) {
-      const box = await keys.nth(i).boundingBox();
-      if (!box) continue;
-      expect(
-        box.width,
-        `Mobile key ${i} width ${box.width}px < ${MIN_PX}px`,
-      ).toBeGreaterThanOrEqual(MIN_PX);
-      expect(
-        box.height,
-        `Mobile key ${i} height ${box.height}px < ${MIN_PX}px`,
-      ).toBeGreaterThanOrEqual(MIN_PX);
+    // 320px is too narrow for eight keys in a row: they must wrap, not shrink.
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (let i = 0; i < count; i++) {
+        await expect
+          .poll(async () => (await keys.nth(i).boundingBox())?.width ?? 0, { message: `Mobile key ${i} width at ${width}px` })
+          .toBeGreaterThanOrEqual(MIN_PX);
+        const box = await keys.nth(i).boundingBox();
+        expect(box?.height ?? 0, `Mobile key ${i} height at ${width}px`).toBeGreaterThanOrEqual(MIN_PX);
+      }
     }
   });
 });
