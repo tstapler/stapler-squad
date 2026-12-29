@@ -3,7 +3,7 @@ name: Bazel e2e
 # The PR e2e check: targeted specs plus a rotating fifth of the suite, split over up to 4 runners and joined by the
 # `e2e` job (ci-cutover-plan.md, S8a/S9). Blocking unless the repo variable BAZEL_ADVISORY is 'true'.
 # The server under test is the uninstrumented //:stapler-squad_plain, which builds much faster than the shipped
-# otelc-woven //:stapler-squad. PRs exercise the woven binary in bazel.yml's release-shaped smoke, and e2e-full.yml
+# otelc-woven //:stapler-squad. bazel.yml's release-shaped smoke exercises the woven binary (on PRs only when a weave input changed or everything is selected), and e2e-full.yml
 # (push to main, nightly.yml) runs the whole suite against it. It never writes the Bazel cache (tools/bzl/wfcachecheck
 # enforces that). Path-filtered: a docs-only PR gets no `e2e` status, so never make it a required check
 # (a required check that never reports blocks the PR). Action pins are SHAs.
@@ -253,23 +253,32 @@ jobs:
       - name: Set up Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Install tmux, git and unzip
-        timeout-minutes: 10
-        run: |
-          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=60)
-          for i in 1 2; do
-            sudo apt-get "${apt_opts[@]}" update -qq && sudo apt-get "${apt_opts[@]}" install -y -qq --no-install-recommends tmux git unzip && break
-            [ "$i" = 1 ] || exit 1
-            echo "retrying once"
-          done
-          tmux -V
+      # Both caches are written on main by e2e-full.yml's e2e-pr-cache-seed job; a PR saves its own copy only on a miss.
+      # A stalled cache download gives up after 2 minutes and counts as a miss.
+      - name: Cache the tmux package
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with:
+          path: ~/.cache/e2e-debs
+          key: e2e-debs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/ensure-e2e-tools/action.yml') }}
 
+      # The runner image has git and unzip, so this normally never runs apt-get update (a slow mirror cost minutes).
+      - name: Ensure tmux, git and unzip
+        timeout-minutes: 10
+        uses: ./.github/actions/ensure-e2e-tools
+
+      # The key ux-analysis.yml and deploy-website.yml already use, so main holds one Chromium entry, not two.
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ needs.binary.outputs.playwright-version }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('tests/e2e/bun.lock') }}
 
+      # No --with-deps: the runner image already has Chromium's libraries, and what it added (CJK/Thai/X11 fonts and
+      # library patch upgrades) came from apt on every shard. A missing library fails the browser launch by name.
       - name: Install test dependencies and Chromium
         timeout-minutes: 15
         working-directory: tests/e2e
@@ -280,7 +289,7 @@ jobs:
             echo "retrying once"
           done
           for i in 1 2; do
-            bunx playwright install --with-deps chromium && break
+            bunx playwright install chromium && break
             [ "$i" = 1 ] || exit 1
             echo "retrying once"
           done

@@ -495,5 +495,5 @@ Where the work departed from the plan above, which predates that rebase:
 
 - Onboarding is dismissed globally by `playwright.config.ts`, so `OmnibarPage` adds no init script; readiness is a rendered session row.
 - Label renames were only part of the failures. Also changed since: payload enums are strings, one-off sends `sessionType` instead of `oneOff`, a missing path shows an inline card (the dialog is now only a fallback), and a phone shows one cockpit pane at a time with no `session-header`.
-- Baseline rows were reclassified from a local run, not removed: 82 `pass`, 2 `skipped` (more-actions button: a cockpit pane renders no header for it), 2 still `fail` (mobile keys: one is 39.5 px wide, a UI bug outside this change).
+- Baseline rows were reclassified from a local run, not removed: 84 `pass`, 2 `skipped` (more-actions button: a cockpit pane renders no header for it). The 39.5 px mobile key was fixed in `TerminalOutput.css.ts`, since CI runs every row of a changed spec.
 - Not covered: the inline "create repository" card for a missing path; NP-009 to NP-011 exercise the fallback dialog only.

@@ -139,7 +139,28 @@ func TestRequestOwnerAction_should_MarkWaiverTarget_And_AddWaiveResponse(t *test
 	idx, ok := domain.ParseOwnerActionWaiver(row.QuestionText)
 	assert.True(t, ok)
 	assert.Equal(t, []int{1}, idx)
+	assert.Contains(t, row.QuestionText, "[waive criterion 2] Criterion to be waived: \"criterion B\"\n\n",
+		"the real criterion precedes the agent's question")
 	assert.JSONEq(t, `["record waiver","provide evidence","Waive criterion"]`, row.Options)
+}
+
+func TestRequestOwnerAction_should_TargetStoredNumber_When_CriteriaAreGapped(t *testing.T) {
+	t.Parallel()
+	r := newToolRig(t)
+	sid := uuid.New().String()
+	itemID := itemWithCriteria(t, r, sid)
+	raw := domain.AcCriteriaJSON(`[{"index":0,"text":"first","status":"pending"},{"index":5,"text":"sixth","status":"pending"}]`)
+	_, err := r.storage.UpdateBacklogItem(context.Background(), itemID, backlogdto.BacklogItemUpdate{AcceptanceCriteria: &raw}, nil)
+	require.NoError(t, err)
+
+	args := ownerActionArgs(itemID)
+	args["waive_criterion_index"] = float64(5)
+	m := r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)
+
+	require.True(t, m["success"].(bool), "%v", m)
+	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(m["request_id"].(string)))
+	require.NoError(t, err)
+	assert.Contains(t, row.QuestionText, `Criterion to be waived: "sixth"`)
 }
 
 func TestRequestOwnerAction_should_Reject_When_WaiverTargetIsInvalid(t *testing.T) {
