@@ -282,6 +282,12 @@ export class NotificationTray {
     }
   }
 
+  /** Expands a phone sheet, then parks the pointer outside it so no row is measured in its hover colors. */
+  async expandForMeasurement(): Promise<void> {
+    await this.expandIfPeek();
+    await this.page.mouse.move(0, 0);
+  }
+
   /** See `waitForTrayScrollIdle`. */
   async waitForScrollIdle(quietMs = 200): Promise<void> {
     await waitForTrayScrollIdle(this.page, quietMs);
@@ -306,6 +312,9 @@ export class NotificationTray {
 }
 
 const ONBOARDED_STORAGE_KEY = 'stapler-squad:onboarded';
+
+/** Set to 'true' to suppress the one-time "What changed" card, which clips on a phone peek sheet. */
+export const WHAT_CHANGED_SEEN_KEY = 'ssq.notifications.whatChangedSeen';
 
 /** Marks the app onboarded for this page, loads it and opens the tray (expanded on a phone). */
 export async function openNotificationTray(page: Page, baseUrl: string): Promise<NotificationTray> {
