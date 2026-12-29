@@ -14,13 +14,10 @@
  * must use the title accordingly; using `session.id` never matches any
  * `review-item-*` testid.
  *
- * IMPORTANT — queue detection: this repo's ReviewQueuePoller only classifies
- * a session as ReasonApprovalPending by pattern-matching the session's
- * terminal PTY content (session/detection's NeedsApproval patterns, e.g.
- * "Do you want to proceed?") — there is no direct ApprovalStore -> queue
- * link. A real Claude Code process produces this text as a side effect of
- * printing its own permission dialog; a plain "bash" session does not, so
- * this spec writes the matching text via WriteToSession to simulate it.
+ * Queue entry: a pending hook approval puts the session in the queue on its own
+ * (session/review_queue_hook_approval.go). The WriteToSession echo also prints the
+ * "Do you want to proceed?" text a real Claude Code dialog would, which the
+ * terminal scanner matches; the test no longer depends on that match.
  *
  * Prerequisites: test server started automatically by global-setup.ts.
  */

@@ -24,3 +24,21 @@ no new dependencies.
 - A green job can hide skips and baseline-tolerated failures; read per-test results.
 - `overflow: hidden` would pass the width assertion while hiding a tab; wrap instead.
 - A triage entry for a passing spec would excuse future regressions.
+
+## Root causes of the original CI failures (commit ab30641a6)
+
+Sources: job logs of [run 40356092326](https://github.com/tstapler/stapler-squad/actions/runs/40356092326), and a replay of that commit in `mcr.microsoft.com/playwright:v1.56.1-noble`.
+The Bun build in the same run also failed `jules-settings`, `remote-workspaces` and `escalation-reasoning`, so these were not Next-specific.
+
+| spec | cause | status on main |
+|---|---|---|
+| jules-settings, remote-workspaces | CI has no Secret Service, so keychain calls failed. Replay: 4 fail; 4 pass with only `keyring.MockInit()` added | fixed by #1459 (c6f8c1464) |
+| parity-diff-selftest | Node 20.20.2 cannot run `.ts` (`ERR_UNKNOWN_FILE_EXTENSION`, job log) | passes (newer Node in image); branch uses bun |
+| unfinished-work | `init.defaultBranch` is `master`, so `git push origin main` failed (log and replay) | fixed by #1364 (065b99dd0) |
+| up-next-tabs | auth tab row overflowed by 23px at 320px (log and replay) | fixed on this branch |
+| escalation-reasoning | queue entry depended only on terminal detection of the echo. With the echo removed, the old commit fails with the CI error and branch head 0f525007d passes | b4ecaee08 removed the dependency |
+
+UNCONFIRMED: why terminal detection missed the echo on the hosted runner. The spec passed at the old commit
+both alone and after the same-shard specs that precede it (4 CPUs, keyring stubbed).
+
+Branch CI: [run 52479349360](https://github.com/tstapler/stapler-squad/actions/runs/52479349360) (head 0f525007d), all six specs have 0 unexpected.
