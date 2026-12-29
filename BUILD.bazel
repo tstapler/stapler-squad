@@ -83,6 +83,7 @@ go_library(
         "main_cleanup.go",
         "netchange_source.go",
         "open_url.go",
+        "tymux_snapshot_cmd.go",
     ],
     cgo = True,
     embedsrcs = ["CHANGELOG.md"],

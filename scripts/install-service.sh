@@ -950,6 +950,30 @@ health_check_and_rollback() {
     return 1
 }
 
+# ── tymux restart-loss check ──────────────────────────────────────────────────
+# Records the live tymux sessions before the restart. A private copy of the new
+# binary is kept so the comparison still works after a rollback replaces it.
+tymux_snapshot_before() {
+    tymux_check_dir=""
+    dir=$(mktemp -d) || return 0
+    if cp "$1" "$dir/check" && "$dir/check" tymux-snapshot --out "$dir/before.json"; then
+        tymux_check_dir=$dir
+    else
+        log_warning "Could not record tymux sessions; the restart-loss check is skipped."
+        rm -rf "$dir"
+    fi
+}
+
+# Returns 1 when a session recorded before the restart is gone.
+tymux_report_lost() {
+    [ -n "$tymux_check_dir" ] || return 0
+    rc=0
+    "$tymux_check_dir/check" tymux-snapshot --compare "$tymux_check_dir/before.json" || rc=1
+    rm -rf "$tymux_check_dir"
+    [ "$rc" = "0" ] || log_error "The restart lost tymux sessions, or they could not be verified (see above)."
+    return "$rc"
+}
+
 # ── Uninstall ─────────────────────────────────────────────────────────────────
 uninstall_service() {
     os="$1"
@@ -1050,6 +1074,9 @@ main() {
         exit 1
     fi
 
+    tymux_check_dir=""
+    [ "$DRY_RUN" = "1" ] || tymux_snapshot_before "$bin_path"
+
     case "$os" in
         linux) install_linux "$bin_path" ;;
         macos) install_macos "$bin_path" ;;
@@ -1059,11 +1086,14 @@ main() {
         return 0
     fi
 
+    status=0
     if health_check_and_rollback "$bin_path"; then
         post_grafana_deploy_annotation "$bin_path"
-        return 0
+    else
+        status=1
     fi
-    return 1
+    tymux_report_lost || status=1
+    return "$status"
 }
 
 main "$@"

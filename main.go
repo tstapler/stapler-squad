@@ -976,6 +976,7 @@ func init() {
 	rootCmd.AddCommand(resetCmd)
 	rootCmd.AddCommand(testPtyCmd)
 	rootCmd.AddCommand(listSessionsCmd)
+	rootCmd.AddCommand(newTymuxSnapshotCmd())
 	rootCmd.AddCommand(newIntegrationCredentialCmd())
 	rootCmd.AddCommand(newContractBundleCmd())
 	rootCmd.AddCommand(printQRCodesCmd)
