@@ -11,8 +11,8 @@
   "playwrightVersion": "1.56.1",
   "specCount": 2517,
   "counts": {
-   "fail": 72,
-   "pass": 2211,
+   "fail": 66,
+   "pass": 2217,
    "skipped": 168,
    "flaky": 66
   }
@@ -22,7 +22,7 @@
    "spec": "a11y-responsiveness-states.spec.ts",
    "project": "chromium",
    "title": "axeSweep_should_ReportNoWcagAaViolations_When_3RetainedWindows",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -67,7 +67,7 @@
    "spec": "a11y-responsiveness-states.spec.ts",
    "project": "chromium-dom",
    "title": "axeSweep_should_ReportNoWcagAaViolations_When_3RetainedWindows",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -111809,7 +111809,7 @@
    "spec": "window-keepalive.spec.ts",
    "project": "chromium",
    "title": "window keep-alive: hidden windows stay mounted but inert > keypress_should_BeHandledOnce_When_TwoWindowsMounted",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -111887,7 +111887,7 @@
    "spec": "window-keepalive.spec.ts",
    "project": "chromium-dom",
    "title": "window keep-alive: hidden windows stay mounted but inert > keypress_should_BeHandledOnce_When_TwoWindowsMounted",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -111932,7 +111932,7 @@
    "spec": "window-switch-a11y.spec.ts",
    "project": "chromium",
    "title": "window switch: highlight, focus, announcement, tabpanel > tablistKeys_should_KeepFocusOnTargetTab_When_ArrowHomeEndEnterOrSpacePressed",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -111977,7 +111977,7 @@
    "spec": "window-switch-a11y.spec.ts",
    "project": "chromium-dom",
    "title": "window switch: highlight, focus, announcement, tabpanel > tablistKeys_should_KeepFocusOnTargetTab_When_ArrowHomeEndEnterOrSpacePressed",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
