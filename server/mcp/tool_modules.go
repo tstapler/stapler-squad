@@ -195,6 +195,7 @@ func backlogDeps(d coreDeps) backlogtools.Deps {
 		RefParser:        d.cfg.refParser,
 		PRCheckerFactory: stuckReportCheckerFactory(d.cfg.openWorktree),
 		GitHub:           d.cfg.github,
+		ArmAnswerWake:    newPeerHelpHandlers(d.gate, d.storage).armAnswerWake,
 	}
 }
 
@@ -225,7 +226,7 @@ func newIdentityGatedModules(gate *mcpkit.CallerIdentityGate, storage *session.S
 		return nil
 	}
 	// storage is non-nil here (early return above), so the interface is never a boxed nil.
-	peerHelp := newPeerHelpHandlers(gate, storage, bus)
+	peerHelp := newPeerHelpHandlers(gate, storage)
 	return []ToolModule{
 		toolModuleFunc(func(s *mcpserver.MCPServer) { registerWakeTools(s, newWakeHandlers(gate)) }),
 		toolModuleFunc(func(s *mcpserver.MCPServer) { registerPeerHelpTools(s, peerHelp) }),

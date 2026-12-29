@@ -40,6 +40,7 @@ go_test(
     name = "guidancestore_test",
     srcs = [
         "cache_test.go",
+        "created_hook_test.go",
         "guidance_test.go",
         "metrics_test.go",
         "mirror_test.go",
@@ -48,6 +49,7 @@ go_test(
     ],
     embed = [":guidancestore"],
     deps = [
+        "//session",
         "//session/domain",
         "//session/internal/entdbtest",
         "//tools/bzl/ent",

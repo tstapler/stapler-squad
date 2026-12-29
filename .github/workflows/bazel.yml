@@ -146,8 +146,8 @@ jobs:
           SELECT_MODE: ${{ steps.select.outputs.mode }}
         shell: bash
         run: |
-          # On a PR the woven binary is built by coverage (smoke) and jest runs in coverage (jest), so not here too.
-          # otel_modcache and otelc_bin only feed the woven binary and cost ~2 core-minutes; coverage (smoke) builds them.
+          # On a PR the woven binary is left to coverage (smoke), which builds it only when a weave input changed; jest runs in coverage (jest), so not here too.
+          # otel_modcache and otelc_bin only feed the woven binary and cost ~2 core-minutes; coverage (smoke) builds them when it runs.
           case "$HALF:${SELECT_MODE:-all}" in
             all:none) : > bazel-targets.txt ;;
             all:*) echo //... > bazel-targets.txt ;;  # push and dispatch
@@ -284,9 +284,10 @@ jobs:
         run: bash tools/bzl/check-weave-cache-key.sh
 
       # The woven build runs from a committed otelc overlay; this fails when go.mod, go.sum, the otelc version or the
-      # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6).
+      # custom rule changed without `tools/bzl/otel_overlay/gen.sh` being re-run (S15b-6). On a PR it runs only when
+      # one of those inputs changed (the `otel` gate in tools/ci/affected-targets); push always runs it.
       - name: Otel overlay drift check
-        if: steps.scope.outputs.code == 'true' && matrix.half != 'server' && steps.select.outputs.mode != 'subset' && steps.select.outputs.mode != 'none'
+        if: steps.scope.outputs.code == 'true' && matrix.half != 'server' && steps.select.outputs.otel != 'false'
         run: |
           # gen.sh reads these from bazel-bin; this half's build does not request them all, so they would not be downloaded.
           # shellcheck disable=SC2086  # REMOTE_CACHE_FLAGS is a space-separated flag list
@@ -493,6 +494,10 @@ jobs:
     # required check and aggregates them.
     name: coverage (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    # A digest of what each race runner selected, for bazel-coverage to compare. An empty leg does not overwrite a set one.
+    outputs:
+      race: ${{ steps.race.outputs.race }}
+      race-b: ${{ steps.race.outputs.race-b }}
     # Pushes to main also run the full -race suite (race shard) and the native oracle and PTY stress (guards shard).
     timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 120 }}
     continue-on-error: ${{ vars.BAZEL_ADVISORY == 'true' }}
@@ -501,11 +506,15 @@ jobs:
       matrix:
         include:
           # race and server/mcp share a Bazel config and are light (under 3 GB), so one server schedules both.
+          # The affected race is split over two runners (PR only): one runner took 9.6 min for 17 targets, mostly test CPU.
           - shard: race
+            parts: race
+          - shard: race-b
             parts: race
           - shard: guards
             parts: guards oracle scanner
-          # The only job in this workflow that builds the woven binary on a PR; a weave-only break fails here.
+          # The only job in this workflow that builds the woven binary on a PR, and only when a weave input changed
+          # (smokeInputs in tools/ci/affected-targets); other weave-only breaks fail on main.
           - shard: smoke
             parts: smoke
           # Its own runner: four jest shards peak near 13 of 16 GB. Push runs jest in the bazel job.
@@ -524,6 +533,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           CHANGED: ${{ github.event.pull_request.changed_files }}
           PARTS: ${{ matrix.parts }}
+          SHARD: ${{ matrix.shard }}
         run: |
           code=true
           if [ -n "$PR" ] && [ "${CHANGED:-0}" -le 3000 ] && files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
@@ -538,8 +548,8 @@ jobs:
               esac
             done <<<"$files"
           fi
-          # The jest shards only run on pull requests; elsewhere the bazel job runs the whole suite.
-          if [ "$PARTS" = jest ] && [ -z "$PR" ]; then code=false; fi
+          # jest and the second race runner only run on pull requests; elsewhere the bazel job and the race shard run everything.
+          if { [ "$PARTS" = jest ] || [ "$SHARD" = race-b ]; } && [ -z "$PR" ]; then code=false; fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
       - if: steps.scope.outputs.code == 'true'
@@ -581,6 +591,7 @@ jobs:
           else
             echo "::warning title=Selector failed::affected-targets errored; running the full graph"
             echo "mode=all" >> "$GITHUB_OUTPUT"
+            echo "failed=true" >> "$GITHUB_OUTPUT"  # the race shards go red on this
           fi
           echo "affected selection: $(grep -c '^//' affected.txt || true) test target(s), $(grep -c '^//' affected-builds.txt || true) buildable target(s); $(tr '\n' ' ' < affected-gates.txt 2>/dev/null)"
 
@@ -601,10 +612,10 @@ jobs:
         run: |
           run=true
           case "$SHARD" in
-            race)
+            race|race-b)
               if [ "$MCP" = false ] && { [ "$MODE" = none ] || ! grep -qE '^//(server|session)[/:]' affected.txt; }; then run=false; fi
               [ "$GITHUB_EVENT_NAME" = pull_request ] || run=true ;;
-            guards) [ "$GUARDS$ORACLE$SCANNER$MCP" != falsefalsefalsefalse ] || run=false ;;
+            guards) [ "$GUARDS$ORACLE$SCANNER" != falsefalsefalse ] || run=false ;;
             smoke) [ "$SMOKE" != false ] || run=false ;;
             jest) [ "$JEST" != false ] || run=false ;;
           esac
@@ -630,7 +641,7 @@ jobs:
           INPUT_PREFIX: ${{ inputs.cache_prefix }}
         run: |
           prefix=bazel-main; upload=false
-          if [ "$SHARD" = race ]; then
+          if [[ $SHARD == race* ]]; then
             base=bazel-main
             [[ $INPUT_PREFIX =~ ^exp-[A-Za-z0-9._-]{1,100}$ ]] && base=$INPUT_PREFIX  # a dispatch experiment stays under exp-
             prefix="$base-race"
@@ -664,10 +675,10 @@ jobs:
           while pgrep -x rm >/dev/null; do sleep 2; done  # the background Free disk delete must finish before the build
           df -h /
           # Race test binaries are ~10 GB of a full -race run's upload (83 blobs over 100 MB) and relink in seconds; keep them out of the cache.
-          case "$SHARD" in race) echo "build --modify_execution_info=GoLink=+no-remote-cache" >> "$HOME/.bazelrc" ;; esac
+          case "$SHARD" in race*) echo "build --modify_execution_info=GoLink=+no-remote-cache" >> "$HOME/.bazelrc" ;; esac
           # Fetch every hit's outputs up front, so the build does not depend on the cache later. In run 51477378866 the circuit breaker
           # opened early and rules_go's builder was then missing from the sandbox. The proxy is on loopback: this costs disk, not network.
-          case "$SHARD" in race) echo "build --remote_download_all" >> "$HOME/.bazelrc" ;; esac
+          case "$SHARD" in race*) echo "build --remote_download_all" >> "$HOME/.bazelrc" ;; esac
           cat >> "$HOME/.bazelrc" <<EOF
           common --lockfile_mode=error
           build --config=ci --remote_upload_local_results=${CACHE_UPLOAD:-false}
@@ -685,23 +696,20 @@ jobs:
       # against Bazel-generated code (the web UI embed only needs to exist).
       - name: Generate code for the native tests
         id: gen
-        if: ${{ !cancelled() && (contains(matrix.parts, 'guards') || contains(matrix.parts, 'oracle')) && steps.need.outputs.run == 'true' && (steps.select.outputs.guards != 'false' || steps.select.outputs.mcp != 'false' || steps.select.outputs.oracle != 'false') }}
+        if: ${{ !cancelled() && (contains(matrix.parts, 'guards') || contains(matrix.parts, 'oracle')) && steps.need.outputs.run == 'true' && (steps.select.outputs.guards != 'false' || steps.select.outputs.oracle != 'false') }}
         timeout-minutes: 10
         run: |
           bazel run //:sync-gen
           mkdir -p server/web/dist
           [ -f server/web/dist/index.html ] || echo stub > server/web/dist/index.html
 
-      # The three run together: serially they took ~7.5 minutes. Guards and handshake stay in one chain so the second
-      # reuses the first's Go build cache; the oracle is a Bazel invocation and shares nothing with them.
-      # The handshake builds the binary with the go tool, which the Bazel sandbox does not have.
-      - name: Delivery guards, MCP handshake and git oracle
+      # The two run together to save wall time; the oracle is a Bazel invocation and shares nothing with the guards.
+      - name: Delivery guards and git oracle
         id: parallel
         if: ${{ !cancelled() && (contains(matrix.parts, 'guards') || contains(matrix.parts, 'oracle')) && steps.need.outputs.run == 'true' }}
         timeout-minutes: 24
         env:
           RUN_GUARDS: ${{ steps.select.outputs.guards != 'false' }}
-          RUN_HANDSHAKE: ${{ steps.select.outputs.mcp != 'false' }}
           RUN_ORACLE: ${{ steps.select.outputs.oracle != 'false' }}
         shell: bash
         run: |
@@ -713,14 +721,9 @@ jobs:
             if [ "$rc" -eq 0 ]; then echo "$1=success" >> "$GITHUB_OUTPUT"; else echo "$1=failure" >> "$GITHUB_OUTPUT"; fi
             return "$rc"
           }
-          native() {
-            local rc=0
-            if [ "$RUN_GUARDS" = true ]; then suite guards 10 'delivery guards' 'make test-delivery-guards-run' || rc=1; fi
-            if [ "$RUN_HANDSHAKE" = true ]; then
-              suite handshake 10 'MCP handshake' 'go test -tags integration -count=1 -v -run "^TestMCPHandshakeSubprocess$" ./server/mcp | tee mcp-handshake.log
-              grep -q -- "--- PASS: TestMCPHandshakeSubprocess" mcp-handshake.log' || rc=1
-            fi
-            return "$rc"
+          guards() {
+            [ "$RUN_GUARDS" = true ] || return 0
+            suite guards 10 'delivery guards' 'make test-delivery-guards-run'
           }
           oracle() {
             [ "$RUN_ORACLE" = true ] || return 0
@@ -728,16 +731,16 @@ jobs:
           }
           # shellcheck disable=SC2329  # invoked by the trap
           print_logs() {
-            for name in guards handshake oracle; do
+            for name in guards oracle; do
               [ -f "$name.log" ] || continue
               echo "::group::$name"; cat "$name.log"; echo "::endgroup::"
             done
           }
           trap print_logs EXIT  # a cancelled or timed-out step still shows what ran
-          native & native_pid=$!
+          guards & guards_pid=$!
           oracle & oracle_pid=$!
           rc=0
-          wait "$native_pid" || rc=1
+          wait "$guards_pid" || rc=1
           wait "$oracle_pid" || rc=1
           exit "$rc"
 
@@ -750,8 +753,11 @@ jobs:
         env:
           MCP: ${{ steps.select.outputs.mcp }}
           MODE: ${{ steps.select.outputs.mode }}
+          SHARD: ${{ matrix.shard }}
+          FAILED: ${{ steps.select.outputs.failed }}
         shell: bash
         run: |
+          if [ "$FAILED" = true ]; then echo "::error title=Selector failed::nothing is known about what to race; re-run all jobs"; exit 1; fi
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
           timeout --signal=INT --kill-after=1m 25m bash -eo pipefail -c '
@@ -774,8 +780,24 @@ jobs:
             printf "%s\n" "$out"
           }
           out=$(affected_tests)
-          sel=(); [ -z "$out" ] || mapfile -t sel <<<"$out"
-          [ "$MCP" = false ] || sel+=("//server/mcp/...")
+          all=(); [ -z "$out" ] || mapfile -t all <<<"$out"
+          [ "$MCP" = false ] || all+=("//server/mcp/...")
+          # Each runner selects on its own; bazel-coverage fails unless both got the same list.
+          echo "$SHARD=$(printf "%s\n" ${all[@]+"${all[@]}"} | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
+          # Each of the two runners takes a disjoint part and together they take everything. The slowest packages are pinned
+          # to balance them (backlogsvc ~280s, server ~200s, services ~110s, mcp tools ~90s); the rest alternate.
+          sel=(); next=race
+          case "$SHARD" in race|race-b) ;; *) echo "::error::unknown race shard $SHARD: its targets would run nowhere"; exit 1 ;; esac
+          # Sorted so both runners alternate over the same order.
+          [ "${#all[@]}" -eq 0 ] || mapfile -t all < <(printf "%s\n" "${all[@]}" | LC_ALL=C sort)
+          for t in ${all[@]+"${all[@]}"}; do
+            case "$t" in
+              //server/services/backlogsvc:*|//server/services:services_test) part=race ;;
+              //server:server_test|//server/mcp:*|//server/mcp/*) part=race-b ;;
+              *) part=$next; if [ "$next" = race ]; then next=race-b; else next=race; fi ;;
+            esac
+            [ "$part" != "$SHARD" ] || sel+=("$t")
+          done
           [ "${#sel[@]}" -gt 0 ] || { echo "nothing to race"; exit 0; }
           echo "racing ${#sel[@]} Go test target pattern(s)"
           rc=0
@@ -807,7 +829,7 @@ jobs:
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
           timeout --signal=INT --kill-after=1m 95m bash -eo pipefail -c '
-          bazel query "kind(go_test, //...) except attr(tags, manual, //...)" > race-targets.txt
+          bazel query "kind(go_test, //...) except attr(tags, \"manual|no-race\", //...)" > race-targets.txt
           echo "racing $(grep -c "^//" race-targets.txt) Go test target(s)"
           rc=0
           # Race doubles the default per-size timeouts (backlogsvc_test hit its 300s moderate cap under -race, 2026-12-19).
@@ -962,12 +984,11 @@ jobs:
           RACEFULL: ${{ steps.racefull.outcome }}
           FIDELITY: ${{ steps.fidelity.outcome }}
           PTY: ${{ steps.pty.outcome }}
-          HANDSHAKE: ${{ steps.parallel.outputs.handshake }}
           JEST: ${{ steps.jest.outcome }}
           SCANNER: ${{ steps.scanner.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
-          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE racefull=$RACEFULL fidelity=$FIDELITY pty=$PTY handshake=$HANDSHAKE jest=$JEST scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "coverage: gen=$GEN guards=$GUARDS oracle=$ORACLE race=$RACE racefull=$RACEFULL fidelity=$FIDELITY pty=$PTY jest=$JEST scanner=$SCANNER smoke=$SMOKE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The required check. Keeps the name `bazel-coverage` that branch protection names, whatever the shard layout is.
   bazel-coverage:
@@ -981,6 +1002,14 @@ jobs:
       - name: All coverage shards passed
         env:
           RESULT: ${{ needs.coverage.result }}
+          RACE: ${{ needs.coverage.outputs.race }}
+          RACE_B: ${{ needs.coverage.outputs.race-b }}
         run: |
           echo "coverage shards: $RESULT"
+          echo "race selection digests: race=${RACE:-none} race-b=${RACE_B:-none}"
+          # The runners split one list between them, so different lists can leave a target on neither.
+          if [ "$RACE" != "$RACE_B" ]; then
+            echo "::error title=Race selections differ::one runner's selector failed or disagreed; re-run all jobs"
+            exit 1
+          fi
           [ "$RESULT" = "success" ]

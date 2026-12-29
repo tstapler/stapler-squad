@@ -352,3 +352,62 @@ describe("RepoPathInput — Tab, Escape default, onEnter, aria-label", () => {
     expect(screen.getByRole("combobox", { name: "Target directory" })).toBeInTheDocument();
   });
 });
+
+describe("RepoPathInput — dropdown placement", () => {
+  const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
+
+  function openInScrollBox(fieldTop: number, overflowY: React.CSSProperties["overflowY"] = "auto", listHeight = 200) {
+    mockUseSessionRepoPaths.mockReturnValue(["/repo/a"]);
+    jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(listHeight);
+    jest
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.dataset.testid === "scroll-box" ? rect(100, 500) : rect(fieldTop, fieldTop + 40);
+      });
+    render(
+      <div data-testid="scroll-box" style={{ overflowY }}>
+        <div>
+          <RepoPathInput value="" onChange={jest.fn()} data-testid="path" />
+        </div>
+      </div>
+    );
+    fireEvent.focus(screen.getByTestId("path"));
+    return screen.getByTestId("repo-path-dropdown");
+  }
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("opens downward when the list fits below the field", () => {
+    expect(openInScrollBox(150)).not.toHaveAttribute("data-placement");
+  });
+
+  it("opens above when the scrolling ancestor has no room below", () => {
+    // jsdom's viewport is 768px tall, so only the ancestor's bottom (500) can cause this.
+    expect(openInScrollBox(400)).toHaveAttribute("data-placement", "above");
+  });
+
+  it("stays below when it fits neither way, even with more room above", () => {
+    // 210px above and 150px below, for a 300px list.
+    expect(openInScrollBox(310, "auto", 300)).not.toHaveAttribute("data-placement");
+  });
+
+  it("measures again when the rows change", () => {
+    const dropdown = openInScrollBox(400, "auto", 20);
+    expect(dropdown).not.toHaveAttribute("data-placement");
+
+    jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+    mockUseSessionRepoPaths.mockReturnValue(["/repo/a", "/repo/b"]);
+    fireEvent.keyDown(screen.getByTestId("path"), { key: "ArrowDown" });
+
+    expect(dropdown).toHaveAttribute("data-placement", "above");
+  });
+
+  it("counts the gap between the field and the list", () => {
+    // 101px below the field: a 100px list plus its 2px offset does not fit.
+    expect(openInScrollBox(359, "auto", 100)).toHaveAttribute("data-placement", "above");
+  });
+
+  it("measures against the viewport without a scrolling ancestor", () => {
+    expect(openInScrollBox(400, "visible")).not.toHaveAttribute("data-placement");
+  });
+});

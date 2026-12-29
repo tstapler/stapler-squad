@@ -17,7 +17,12 @@ go_binary(
 go_test(
     name = "gatescope_test",
     srcs = ["main_test.go"],
+    data = [
+        "//.github:lint_workflow_inputs",
+        "//:go.mod",
+    ],
     embed = [":gatescope_lib"],
+    deps = ["//internal/reporoot"],
 )
 
 # Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
