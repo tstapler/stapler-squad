@@ -179,10 +179,15 @@ func TestRaceShards_should_BeToldTheirShardAndRaceOnlyOnPullRequests_When_Split(
 		}
 	}
 	parseBazelYAML(t, &wf)
+	// The scope step skips race-b on a push and the race step partitions, both by SHARD.
+	needShard := map[string]bool{"Does this change need a build?": true, "Race on affected targets": true}
 	for _, s := range wf.Jobs["coverage"].Steps {
-		if s.Name == "Race on affected targets" && s.Env["SHARD"] != "${{ matrix.shard }}" {
-			t.Errorf("the race step must get SHARD from the matrix, got %q", s.Env["SHARD"])
+		if needShard[s.Name] && s.Env["SHARD"] == "${{ matrix.shard }}" {
+			delete(needShard, s.Name)
 		}
+	}
+	if len(needShard) != 0 {
+		t.Errorf("steps missing or not given SHARD from the matrix: %v", needShard)
 	}
 	// A push runs the full suite on exactly one of them: two would be two writers on one cache prefix.
 	scope := coverageStep(t, "Does this change need a build?")
