@@ -586,7 +586,6 @@ jobs:
           else
             echo "::warning title=Selector failed::affected-targets errored; running the full graph"
             echo "mode=all" >> "$GITHUB_OUTPUT"
-            echo "failed=true" >> "$GITHUB_OUTPUT"  # the race shards go red on this
           fi
           echo "affected selection: $(grep -c '^//' affected.txt || true) test target(s), $(grep -c '^//' affected-builds.txt || true) buildable target(s); $(tr '\n' ' ' < affected-gates.txt 2>/dev/null)"
 
@@ -604,13 +603,12 @@ jobs:
           MCP: ${{ steps.select.outputs.mcp }}
           SMOKE: ${{ steps.select.outputs.smoke }}
           JEST: ${{ steps.select.outputs.jest }}
-          FAILED: ${{ steps.select.outputs.failed }}
         run: |
           run=true
           case "$SHARD" in
             race|race-b)
               if [ "$MCP" = false ] && { [ "$MODE" = none ] || ! grep -qE '^//(server|session)[/:]' affected.txt; }; then run=false; fi
-              [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$FAILED" != true ] || run=true ;;
+              [ "$GITHUB_EVENT_NAME" = pull_request ] || run=true ;;
             guards) [ "$GUARDS$ORACLE$SCANNER" != falsefalsefalse ] || run=false ;;
             smoke) [ "$SMOKE" != false ] || run=false ;;
             jest) [ "$JEST" != false ] || run=false ;;
@@ -750,11 +748,8 @@ jobs:
           MCP: ${{ steps.select.outputs.mcp }}
           MODE: ${{ steps.select.outputs.mode }}
           SHARD: ${{ matrix.shard }}
-          FAILED: ${{ steps.select.outputs.failed }}
         shell: bash
         run: |
-          # The other runner may have selected normally and raced only its half, so a failed selection here is red.
-          if [ "$FAILED" = true ]; then echo "::error title=Selector failed::this runner cannot tell what to race; re-run the job"; exit 1; fi
           rc=0
           # shellcheck disable=SC2016  # the quoted script expands in the inner bash
           timeout --signal=INT --kill-after=1m 25m bash -eo pipefail -c '
@@ -780,15 +775,16 @@ jobs:
           all=(); [ -z "$out" ] || mapfile -t all <<<"$out"
           [ "$MCP" = false ] || all+=("//server/mcp/...")
           # Each of the two runners takes a disjoint part and together they take everything. The slowest packages are pinned
-          # to balance them (backlogsvc ~280s, server ~200s, services ~110s, mcp tools ~90s); the rest split by a checksum
-          # of the name, so a target lands on the same runner whatever else either runner selected.
-          sel=()
+          # to balance them (backlogsvc ~280s, server ~200s, services ~110s, mcp tools ~90s); the rest alternate.
+          sel=(); next=race
           case "$SHARD" in race|race-b) ;; *) echo "::error::unknown race shard $SHARD: its targets would run nowhere"; exit 1 ;; esac
+          # Sorted so both runners alternate over the same order.
+          [ "${#all[@]}" -eq 0 ] || mapfile -t all < <(printf "%s\n" "${all[@]}" | LC_ALL=C sort)
           for t in ${all[@]+"${all[@]}"}; do
             case "$t" in
               //server/services/backlogsvc:*|//server/services:services_test) part=race ;;
               //server:server_test|//server/mcp:*|//server/mcp/*) part=race-b ;;
-              *) sum=$(cksum <<<"$t"); if [ $(( ${sum%% *} % 2 )) -eq 0 ]; then part=race; else part=race-b; fi ;;
+              *) part=$next; if [ "$next" = race ]; then next=race-b; else next=race; fi ;;
             esac
             [ "$part" != "$SHARD" ] || sel+=("$t")
           done

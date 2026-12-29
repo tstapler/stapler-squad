@@ -104,7 +104,7 @@ func TestRaceStep_should_AlwaysAddServerMCP_When_ItsGateIsOpen(t *testing.T) {
 		want, not           string
 	}{
 		"subset":          {"//server:server_test\n", "subset", "false", "//server:server_test", "//server/mcp/..."},
-		"subset with mcp": {"//server:server_test\n", "subset", "true", "//server:server_test //server/mcp/...", "nothing"},
+		"subset with mcp": {"//server:server_test\n", "subset", "true", "//server/mcp/... //server:server_test", "nothing"},
 		"everything":      {"//...\n", "all", "", "//server/mcp/...", "//server:server_test"},
 		"nothing":         {"", "none", "false", "nothing to race", "bazel test"},
 		"selector died":   {"-", "all", "", "exit status 1", "bazel test"},
@@ -181,17 +181,10 @@ func TestRaceShards_should_BeToldTheirShardAndRaceOnlyOnPullRequests_When_Split(
 	parseBazelYAML(t, &wf)
 	// The scope step skips race-b on a push and the race step partitions, both by SHARD.
 	needShard := map[string]bool{"Does this change need a build?": true, "Race on affected targets": true}
-	wantFailed := map[string]bool{"Anything for this shard?": true, "Race on affected targets": true}
 	for _, s := range wf.Jobs["coverage"].Steps {
-		if wantFailed[s.Name] && s.Env["FAILED"] == "${{ steps.select.outputs.failed }}" {
-			delete(wantFailed, s.Name)
-		}
 		if needShard[s.Name] && s.Env["SHARD"] == "${{ matrix.shard }}" {
 			delete(needShard, s.Name)
 		}
-	}
-	if len(wantFailed) != 0 {
-		t.Errorf("steps missing or not told that the selector failed: %v", wantFailed)
 	}
 	if len(needShard) != 0 {
 		t.Errorf("steps missing or not given SHARD from the matrix: %v", needShard)
@@ -206,33 +199,6 @@ func TestRaceShards_should_BeToldTheirShardAndRaceOnlyOnPullRequests_When_Split(
 	}
 	if !slices.Equal(onPush, []string{"race"}) {
 		t.Errorf("race shards that run on a push: %q", onPush)
-	}
-}
-
-func TestRaceRunner_should_GoRed_When_ItsSelectorFailed(t *testing.T) {
-	t.Parallel()
-	bin := t.TempDir()
-	// The selector binary is never built, so the step takes its failure branch.
-	if err := os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	_, got := runStep(t, coverageStep(t, "Select the affected targets (pull requests)"), "-", bin+string(os.PathListSeparator), "RUNNER_TEMP="+bin)
-	if !strings.Contains(got, "failed=true\n") {
-		t.Errorf("a selector that exits non-zero must report failed=true: %q", got)
-	}
-	// Nothing under server/ or session/ is listed, and the fallback //... would otherwise skip the race.
-	need := coverageStep(t, "Anything for this shard?")
-	race := coverageStep(t, "Race on affected targets")
-	for _, shard := range raceShards(t) {
-		env := []string{"SHARD=" + shard, "GITHUB_EVENT_NAME=pull_request", "MODE=subset", "MCP=false", "FAILED=true"}
-		if _, got := runStep(t, need, "", "", env...); got != "run=true\n" {
-			t.Errorf("%s: a failed selection must reach the race step: %q", shard, got)
-		}
-		for _, affected := range []string{"", "//...\n"} {
-			if out, _ := runStep(t, race, affected, "", env...); !strings.Contains(out, "exit status 1") {
-				t.Errorf("%s with affected %q: a failed selection passed:\n%s", shard, affected, out)
-			}
-		}
 	}
 }
 

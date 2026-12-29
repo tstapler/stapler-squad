@@ -83,13 +83,13 @@ func changedRules(base, head string) ([]string, error) {
 			continue
 		}
 		if riskyKind.MatchString(hk[name]) {
-			return nil, fmt.Errorf("%w: rule %s (%s) configures the build", errWiden, name, hk[name])
+			return nil, fmt.Errorf("rule %s (%s) configures the build", name, hk[name])
 		}
 		out = append(out, name)
 	}
 	for name, k := range bk {
 		if _, kept := hd[name]; !kept && riskyKind.MatchString(k) {
-			return nil, fmt.Errorf("%w: removed rule %s (%s) configured the build", errWiden, name, k)
+			return nil, fmt.Errorf("removed rule %s (%s) configured the build", name, k)
 		}
 	}
 	sort.Strings(out)
@@ -173,24 +173,24 @@ func (g *bazelGraph) DefinitionSeeds(files []string) ([]string, error) {
 		}
 		if strings.HasSuffix(f, ".bzl") {
 			if bzlRisky(f, moduleText, string(headRaw), baseText) {
-				return nil, fmt.Errorf("%w: %s defines rules or is consumed outside BUILD loads", errWiden, f)
+				return nil, fmt.Errorf("%s defines rules or is consumed outside BUILD loads", f)
 			}
 			bzls = append(bzls, f)
 			fwd, ok := loadsChanged(baseText, string(headRaw), path.Dir(f))
 			if !ok {
-				return nil, fmt.Errorf("%w: %s changes a load() that cannot be mapped to a workspace file", errWiden, f)
+				return nil, fmt.Errorf("%s changes a load() that cannot be mapped to a workspace file", f)
 			}
 			forward = append(forward, fwd...)
 			continue
 		}
 		pkg, ok := g.PackageOf(f)
 		if !ok {
-			return nil, fmt.Errorf("%w: no package for %s", errWiden, f)
+			return nil, fmt.Errorf("no package for %s", f)
 		}
 		pkgs[pkg] = true
 		fwd, ok := loadsChanged(baseText, string(headRaw), strings.TrimPrefix(pkg, "//"))
 		if !ok {
-			return nil, fmt.Errorf("%w: %s changes a load() that cannot be mapped to a workspace file", errWiden, f)
+			return nil, fmt.Errorf("%s changes a load() that cannot be mapped to a workspace file", f)
 		}
 		forward = append(forward, fwd...)
 		if !exists {
@@ -198,7 +198,7 @@ func (g *bazelGraph) DefinitionSeeds(files []string) ([]string, error) {
 			continue
 		}
 		if opaqueChanged(baseText, string(headRaw)) {
-			return nil, fmt.Errorf("%w: %s edits statements the digest cannot compare", errWiden, f)
+			return nil, fmt.Errorf("%s edits statements the digest cannot compare", f)
 		}
 	}
 	if len(bzls) > 0 || len(forward) > 0 {
@@ -251,7 +251,7 @@ func (g *bazelGraph) addLoaders(bzls []string, pkgs map[string]bool) error {
 		return err
 	}
 	if len(lo) == 0 {
-		return fmt.Errorf("%w: no BUILD file loads %v", errWiden, bzls)
+		return fmt.Errorf("no BUILD file loads %v", bzls)
 	}
 	for _, l := range lo {
 		if pkg, name, _ := strings.Cut(l, ":"); name == "BUILD.bazel" || name == "BUILD" {
@@ -275,7 +275,7 @@ func (g *bazelGraph) checkLoadClosure(reverse, forward []string, moduleText stri
 			return fmt.Errorf("%s is in the load closure but unreadable: %w", f, err)
 		}
 		if bzlRisky(f, moduleText, string(raw)) {
-			return fmt.Errorf("%w: %s defines rules and is reachable from the change", errWiden, f)
+			return fmt.Errorf("%s defines rules and is reachable from the change", f)
 		}
 	}
 	return nil

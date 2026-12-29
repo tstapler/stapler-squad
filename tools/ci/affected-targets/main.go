@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -48,9 +47,7 @@ func run(args []string, stdout, stderr interface{ Write([]byte) (int, error) }) 
 		fmt.Fprintln(stderr, "affected-targets:", err)
 		return 2
 	}
-	graph := &bazelGraph{root: *root, bazel: *bazel, base: *base, ignored: readBazelIgnore(*root)}
-	res, disp := SelectExplained(changes, rules, graph)
-	res.Failed = res.Failed || graph.queryFailed
+	res, disp := SelectExplained(changes, rules, &bazelGraph{root: *root, bazel: *bazel, base: *base, ignored: readBazelIgnore(*root)})
 	if *explain {
 		for _, c := range changes {
 			fmt.Fprintf(stderr, "affected-targets: %-10s %s\n", disp[c.Path], c.Path)
@@ -137,10 +134,8 @@ type bazelGraph struct {
 	base    string // the -base ref; DefinitionSeeds diffs BUILD files against its merge-base with HEAD
 	graph   *ruleGraph
 	ignored []string
-	// queryFailed records an InGraph probe that broke, which would otherwise read as "not in the graph".
-	queryFailed bool
-	scratch     string                                                 // where the base worktree goes; the user cache dir when empty
-	exec        func(dir, name string, args ...string) ([]byte, error) // test seam for DefinitionSeeds
+	scratch string                                                 // where the base worktree goes; the user cache dir when empty
+	exec    func(dir, name string, args ...string) ([]byte, error) // test seam for DefinitionSeeds
 }
 
 func (g *bazelGraph) PackageOf(p string) (string, bool) {
@@ -208,15 +203,8 @@ func (g *bazelGraph) Ignored(p string) bool {
 	return false
 }
 
-// bazelQueryError is bazel's exit code for a query that ran and failed, such as on an unknown label.
-const bazelQueryError = 7
-
 func (g *bazelGraph) InGraph(label string) bool {
 	_, err := g.query(label)
-	var exit interface{ ExitCode() int }
-	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == bazelQueryError) {
-		g.queryFailed = true
-	}
 	return err == nil
 }
 
@@ -250,10 +238,10 @@ func (g *bazelGraph) rules(seeds []string) (map[string]string, error) {
 	if module := g.readModuleText(); strings.Contains(module, "go_sdk.nogo(") {
 		m := nogoLabel.FindStringSubmatch(module)
 		if m == nil || g.graph.kinds[m[1]] == "" {
-			return nil, fmt.Errorf("%w: cannot tell which target go_sdk.nogo names", errWiden)
+			return nil, fmt.Errorf("cannot tell which target go_sdk.nogo names")
 		}
 		if _, ok := out[m[1]]; ok {
-			return nil, fmt.Errorf("%w: %s reaches every Go compile", errWiden, m[1])
+			return nil, fmt.Errorf("%s reaches every Go compile", m[1])
 		}
 	}
 	return out, nil

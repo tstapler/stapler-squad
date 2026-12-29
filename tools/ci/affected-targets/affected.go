@@ -6,7 +6,6 @@ package main
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -17,10 +16,6 @@ import (
 )
 
 const allTargets = "//..."
-
-// errWiden marks a graph error that is a verdict about the change (both CI race runners reach it alike). Any
-// other graph error is a selector failure, which may hit one runner only.
-var errWiden = errors.New("change cannot be narrowed")
 
 // e2ePrereqs must be built whenever web-app sources change so the e2e jobs have their binary and bundle.
 var e2ePrereqs = []string{"//:stapler-squad", "//web-app:dist"}
@@ -76,8 +71,6 @@ type Result struct {
 	Jobs    []string
 	// Builds is Targets plus the non-test rule rdeps; it is the //... sentinel when Targets is.
 	Builds []string
-	// Failed means the selector could not answer: the selection is a fallback, not a verdict on the change.
-	Failed bool
 }
 
 // ParseGlobList reads one glob per line; blank lines and # comments are skipped.
@@ -190,11 +183,6 @@ func SelectExplained(changes []Change, rules Rules, g Graph) (Result, map[string
 	widen := func() (Result, map[string]Disposition) {
 		return Result{Targets: []string{allTargets}, Builds: []string{allTargets}, Jobs: jobNames(jobs, rules, changes)}, disp
 	}
-	widenOn := func(err error) (Result, map[string]Disposition) {
-		res, d := widen()
-		res.Failed = !errors.Is(err, errWiden)
-		return res, d
-	}
 	for _, c := range changes {
 		if isGlobal(rules.Global, c.Path) {
 			disp[c.Path] = DispGlobal
@@ -243,7 +231,7 @@ func SelectExplained(changes []Change, rules Rules, g Graph) (Result, map[string
 			for _, f := range defFiles {
 				disp[f] = DispWiden
 			}
-			return widenOn(err)
+			return widen()
 		}
 		for _, s := range ds {
 			seeds[s] = true
@@ -253,11 +241,11 @@ func SelectExplained(changes []Change, rules Rules, g Graph) (Result, map[string
 	if len(seeds) > 0 {
 		ts, err := g.Tests(sortedKeys(seeds))
 		if err != nil {
-			return widenOn(err)
+			return widen()
 		}
 		bs, err := g.Builds(sortedKeys(seeds))
 		if err != nil {
-			return widenOn(err)
+			return widen()
 		}
 		targets, builds = ts, append(bs, ts...)
 	}
@@ -417,9 +405,6 @@ func Gates(res Result, changes []Change) map[string]string {
 		mode = ModeNone
 	}
 	out := map[string]string{"mode": mode}
-	if res.Failed {
-		out["failed"] = "true"
-	}
 	on := func(b bool) string { return fmt.Sprint(b || mode == ModeAll) }
 	for name, prefixes := range gatePrefixes {
 		hit := false
