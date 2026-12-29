@@ -194,7 +194,8 @@ test.describe('Touch targets — session detail (mobile)', () => {
   test('mobile keyboard keys are ≥44×44px', async ({ page }) => {
     const show = page.getByRole('button', { name: 'Show mobile keyboard' });
     if (await show.isVisible()) await show.click();
-    const keys = page.getByTestId('mobile-key');
+    const keys = page.getByTestId('mobile-key').filter({ visible: true });
+    await page.getByRole('button', { name: 'More Ctrl keys' }).tap();
     await expect(keys.first()).toBeVisible();
     const count = await keys.count();
 

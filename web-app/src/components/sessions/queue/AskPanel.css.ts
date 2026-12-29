@@ -1,6 +1,9 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
 
+// A short touch screen (320x568, landscape) has no room for a tall ask above thumb-sized terminal controls.
+const SHORT_TOUCH = "(pointer: coarse) and (max-height: 640px)";
+
 export const panel = style({
   display: "flex",
   flexDirection: "column",
@@ -12,6 +15,7 @@ export const panel = style({
   flexShrink: 0,
   borderBottom: `1px solid ${vars.color.borderSubtle}`,
   background: vars.color.cardBackground,
+  "@media": { [SHORT_TOUCH]: { gap: "2px", padding: "4px 12px" } },
   // Soft keyboard open: the terminal needs the height, so the ask shrinks to its meta line and one line of text.
   selectors: { ':root[data-vkb="1"] &': { gap: "2px", padding: "4px 12px" } },
 });
@@ -36,6 +40,7 @@ export const chip = style({
 
 export const heading = style({
   margin: 0, fontSize: vars.fontSize.sm, fontWeight: vars.fontWeight.semibold, color: vars.color.textSecondary,
+  "@media": { [SHORT_TOUCH]: { display: "none" } },
   selectors: { ':root[data-vkb="1"] &': { display: "none" } },
 });
 export const text = style({ margin: 0, fontSize: vars.fontSize.lg, lineHeight: 1.4, overflowWrap: "anywhere" });
@@ -74,6 +79,7 @@ export const textClamped = style({
     [NARROW]: { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 3, overflow: "hidden" },
     // A short phone (320x568) keeps two lines so the terminal is not squeezed to a sliver.
     "(max-width: 899px) and (max-height: 640px)": { WebkitLineClamp: 2 },
+    [SHORT_TOUCH]: { WebkitLineClamp: 1 },
   },
   selectors: { ':root[data-vkb="1"] &': { WebkitLineClamp: 1, fontSize: vars.fontSize.base } },
 });

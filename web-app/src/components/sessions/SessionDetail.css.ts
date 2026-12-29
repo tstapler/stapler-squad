@@ -341,6 +341,8 @@ export const content = style({
       padding: "0.75rem",
     },
   },
+  // On touch screens the terminal takes the full width and height of its tab: thumb-sized keys need both.
+  selectors: { "&:has([data-touch-root])": { "@media": { "(pointer: coarse)": { padding: 0 } } } },
 });
 
 export const fullscreenContent = style({

@@ -47,7 +47,14 @@ async function paintedBoxes(locator: Locator, deck: Locator, page: Page, aboveTr
     if (!box || box.width <= 0 || box.height <= 0) continue;
     const painted = await el.evaluate((node, [deckNode, top]) => {
       const r = node.getBoundingClientRect();
-      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      // A soft key scrolled out of the capped key rows (short screens) is not on screen, whatever its box says.
+      for (let p = node.parentElement; p; p = p.parentElement) {
+        if (getComputedStyle(p).overflowY !== "auto") continue;
+        const clip = p.getBoundingClientRect();
+        if (y < clip.top || y > clip.bottom) return false;
+      }
+      const hit = document.elementFromPoint(x, y);
       return !!hit && (node.contains(hit) || (r.y < (top as number) && !!(deckNode as Element | null)?.contains(hit)));
     }, [deckHandle, limit] as const);
     if (painted) boxes.push(box);

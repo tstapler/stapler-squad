@@ -34,7 +34,11 @@ export const toolbar = style({
     "screen and (max-width: 768px)": {
       padding: "0.5rem 0.75rem",
     },
+    "(pointer: coarse)": { flexWrap: "wrap", gap: "0.25rem" },
+    // Typing on a very short screen (landscape, 320x568): the toolbar returns when the keyboard closes.
+    "(pointer: coarse) and (max-height: 640px)": { selectors: { ':root[data-vkb="1"] &': { display: "none" } } },
   },
+  selectors: { ':root[data-vkb="1"] &': { paddingTop: "2px", paddingBottom: "2px" } },
 });
 
 export const status = style({
@@ -106,6 +110,8 @@ export const actions = style({
       scrollbarWidth: "none",
       msOverflowStyle: "none",
     },
+    // Wrap rather than scroll: every control stays on screen.
+    "(pointer: coarse)": { flexWrap: "wrap", justifyContent: "flex-end", overflowX: "visible" },
   },
 });
 
@@ -212,6 +218,7 @@ export const toolbarActions = style({
       maskImage: "linear-gradient(to right, black calc(100% - 32px), transparent 100%)" as string,
       WebkitMaskImage: "linear-gradient(to right, black calc(100% - 32px), transparent 100%)" as string,
     },
+    "(pointer: coarse)": { overflowX: "visible", justifyContent: "flex-end", maskImage: "none", WebkitMaskImage: "none" },
   },
 });
 
@@ -486,6 +493,17 @@ export const mobileKeyboard = style({
   background: vars.color.terminalTabsBg,
   borderTop: `1px solid ${vars.color.terminalBorder}`,
   flexShrink: 0,
+  "@media": {
+    // Too short for every key row (landscape, small phones): two rows show and the rest scroll into view.
+    "(pointer: coarse) and (max-height: 640px)": {
+      maxHeight: "calc(2 * var(--min-touch-target, 44px) + 8px)",
+      overflowY: "auto",
+      // Give way inside a crushed pane instead of spilling under the action tray.
+      flexShrink: 1,
+      minHeight: 0,
+    },
+  },
+  selectors: { ':root[data-vkb="1"] &': { paddingTop: "2px", paddingBottom: "2px", gap: "2px" } },
 });
 
 export const mobileKeyRow = style({
@@ -494,6 +512,26 @@ export const mobileKeyRow = style({
   justifyContent: "center",
   // Eight 44px keys and their gaps need 359px; a narrower pane wraps instead of shrinking them.
   flexWrap: "wrap",
+  "@media": {
+    // A grid keeps wrapped keys the same width as the rest; flex:1 stretched them across the row.
+    "(pointer: coarse)": {
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(var(--min-touch-target, 44px), 1fr))",
+      // No column gap (the keys have borders): eight 44px keys must fit a 360px screen.
+      columnGap: 0,
+    },
+  },
+});
+
+// The Ctrl-combo row: always shown with a mouse; on touch screens behind the "^…" key, to save terminal rows.
+export const mobileKeyExtraRow = style({
+  "@media": {
+    "(pointer: coarse)": { selectors: { '&:not([data-expanded="true"])': { display: "none" } } },
+  },
+});
+
+export const mobileKeyMore = style({
+  "@media": { "(pointer: fine)": { display: "none" } },
 });
 
 export const mobileKey = style({
