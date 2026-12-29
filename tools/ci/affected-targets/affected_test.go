@@ -354,6 +354,11 @@ func TestSmokeGateFollowsWeaveInputsNotTheBinaryRebuild(t *testing.T) {
 		"MODULE.bazel":                        "true",
 		"instrumentation/otelc/safeexec/a.go": "true",
 		"tools/bzl/otel_weave.bzl":            "true",
+		"executor/safeexec/safeexec.go":       "true",
+		"server/web/BUILD.bazel":              "true",
+		"third_party/x/y.go":                  "true",
+		".bazelversion":                       "true",
+		"MODULE.bazel.lock":                   "true",
 		".github/workflows/bazel.yml":         "true",
 	} {
 		if got := Gates(rebuilt, []Change{{path, Modified}})["smoke"]; got != want {
