@@ -419,8 +419,8 @@ func MergeLiveCriterionNotes(snapshot, live []domain.AcCriterion) []domain.AcCri
 
 // BuildReviewCallOptions decides the headless review call's system prompt, CallOptions,
 // and context timeout for a given diff state. This is the single point of decision for
-// the empty-diff codebase-access branch — both ReviewGateRunner.Run and TriggerReReview
-// must call this instead of independently constructing the same literals (see ADR-001).
+// the empty-diff codebase-access branch — TriggerReReview must call this (ADR-001).
+// ReviewGateRunner.Run does not: it spawns a tool-using session, which this does not cover.
 //
 // The returned path label is "diff" (normal) or "codebase-read" (empty diff, bounded
 // Read/Grep/Glob under codebaseWorkDir), used for DegradeIfUnverified and logging. "diff"

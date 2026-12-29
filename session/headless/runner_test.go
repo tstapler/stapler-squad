@@ -199,7 +199,7 @@ func TestProcessRunner_Run_should_ExecClaudeBinDirectly_When_InterpreterEmpty(t 
 func TestProcessRunner_WithNoTools_DisablesToolsMCPAndSkills_OverridingGrants(t *testing.T) {
 	t.Parallel()
 	r := (&ProcessRunner{claudeBin: "claude", allowedTools: "Bash", disallowedTools: "Write"}).WithNoTools()
-	assert.Equal(t, []string{"--tools", "", "--strict-mcp-config", "--disable-slash-commands"}, r.toolAccessArgs())
+	assert.Equal(t, []string{"--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--restricted"}, r.toolAccessArgs())
 }
 
 func TestProcessRunner_WithNoTools_DoesNotMutateReceiver(t *testing.T) {
@@ -216,8 +216,7 @@ func TestPool_CallWithOptions_NoTools_FailsClosed_When_WorkDirEmpty(t *testing.T
 	assert.Error(t, err)
 }
 
-// Proves the flags reach the claude argv: with them a call has no built-in tool, MCP server
-// or skill to use, whatever the user's settings.json allows.
+// Proves the flags reach the claude argv; their effect is covered by the integration tests.
 func TestPool_CallWithOptions_NoTools_PassesToolDisablingArgv(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -233,7 +232,7 @@ func TestPool_CallWithOptions_NoTools_PassesToolDisablingArgv(t *testing.T) {
 
 	argv, err := os.ReadFile(argvPath)
 	require.NoError(t, err)
-	assert.Contains(t, string(argv), "--tools\n\n--strict-mcp-config\n--disable-slash-commands\n")
+	assert.Contains(t, string(argv), "--tools\n\n--strict-mcp-config\n--disable-slash-commands\n--restricted\n")
 	assert.NotContains(t, string(argv), "--allowedTools")
 }
 

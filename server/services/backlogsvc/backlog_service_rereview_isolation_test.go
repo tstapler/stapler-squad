@@ -52,7 +52,7 @@ echo '{"type":"result","session_id":"conv-'$n'","result":"{}"}'
 	assert.NotContains(t, read("argv.2"), "\n--resume\n", "second item resumed the first item's conversation")
 	for _, n := range []string{"1", "2"} {
 		argv := read("argv." + n)
-		assert.Contains(t, argv, "\n--tools\n\n--strict-mcp-config\n--disable-slash-commands\n")
+		assert.Contains(t, argv, "\n--tools\n\n--strict-mcp-config\n--disable-slash-commands\n--restricted\n")
 		assert.NotContains(t, argv, "--allowedTools")
 		assert.NotContains(t, argv, "--permission-mode")
 		assert.Empty(t, read("ls."+n), "work dir must be empty")

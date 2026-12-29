@@ -51,7 +51,7 @@ func TestNewHeadlessCompletionReviewCall_should_RunTextOnlyInThrowawayDir(t *tes
 	assert.Contains(t, lines[0], "ssq-completion-review-")
 	_, statErr := os.Stat(lines[0])
 	assert.True(t, os.IsNotExist(statErr), "the throwaway work dir is removed after the call")
-	assert.Contains(t, lines[1], "--tools  --strict-mcp-config --disable-slash-commands", "the call must be text-only")
+	assert.Contains(t, lines[1], "--tools  --strict-mcp-config --disable-slash-commands --restricted", "the call must be text-only")
 }
 
 func TestNewFileMemoryStore_should_ReturnAppendOnlyStore(t *testing.T) {
