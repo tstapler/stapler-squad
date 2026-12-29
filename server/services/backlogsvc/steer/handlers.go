@@ -31,6 +31,8 @@ type Deps struct {
 	ResolveLatestWorkCommit             func(ctx context.Context, sessionUUID, repoPath string) string
 	NotifyRespawnBlockedByActiveSession func(ctx context.Context, caller, itemID, itemTitle string, currentStatus domain.BacklogStatus, activeSessionUUID string)
 	ResolveRespawnBlockedActiveLogged   func(ctx context.Context, caller, itemID string)
+	// SessionQuietPastStale reports a live session with no output past the stale threshold.
+	SessionQuietPastStale func(sessionUUID string) bool
 }
 
 // DeliveryHandlers serves TriggerShipPR and GetBacklogItemShipStatus and runs the
@@ -47,6 +49,8 @@ type DeliveryHandlers struct {
 	resolveLatestWorkCommit             func(ctx context.Context, sessionUUID, repoPath string) string
 	notifyRespawnBlockedByActiveSession func(ctx context.Context, caller, itemID, itemTitle string, currentStatus domain.BacklogStatus, activeSessionUUID string)
 	resolveRespawnBlockedActiveLogged   func(ctx context.Context, caller, itemID string)
+
+	sessionQuietPastStale func(sessionUUID string) bool
 
 	sessionSteerer sessionports.SessionSteerer
 	// oneShotRunner drives TriggerShipPR; nil (the default) makes it return
@@ -89,6 +93,7 @@ func New(d Deps) *DeliveryHandlers {
 		resolveLatestWorkCommit:             d.ResolveLatestWorkCommit,
 		notifyRespawnBlockedByActiveSession: d.NotifyRespawnBlockedByActiveSession,
 		resolveRespawnBlockedActiveLogged:   d.ResolveRespawnBlockedActiveLogged,
+		sessionQuietPastStale:               d.SessionQuietPastStale,
 	}
 }
 

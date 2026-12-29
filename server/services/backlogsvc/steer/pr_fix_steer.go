@@ -318,6 +318,11 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 		s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, activeSessionUUID)
 		return
 	}
+	candidate := buildReasonSignature(fixContext)
+	if s.holdRepeatPrompt(ctx, itemID, itemTitle, currentStatus, activeSessionUUID, candidate) {
+		return
+	}
+
 	// Security: fixContext is unauthenticated GitHub PR/review content written
 	// verbatim into the PTY. Never deliver it unless the pane is confirmed
 	// idle — a busy/unknown state must degrade, not guess.
@@ -325,8 +330,6 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 		s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, activeSessionUUID)
 		return
 	}
-
-	candidate := buildReasonSignature(fixContext)
 
 	lastVal, _ := s.steerDedup.Load(itemID)
 	last, _ := lastVal.(lastSteerReason)
@@ -368,6 +371,9 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 		}
 	}
 	s.steerDedup.Store(itemID, nextLastSteerReason(last, candidate, activeSessionUUID, deliverErr == nil))
+	if deliverErr == nil {
+		s.recordPrompt(ctx, itemID, activeSessionUUID, candidate)
+	}
 	s.notifyActiveSessionSteered(ctx, itemID, itemTitle, currentStatus, activeSessionUUID, message, program, candidate, deliverErr)
 }
 

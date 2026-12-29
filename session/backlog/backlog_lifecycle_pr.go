@@ -2116,6 +2116,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		// selfHealStuck structurally cannot see (mirrors the
 		// PRReadyUnmerged handling immediately above).
 		l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRNeedsFix, "ReconcilePRPending/healthy")
+		l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
 		// UNKNOWN mergeability and running CI are not recoveries: releasing on
 		// them would re-notify when the same hold comes back.
 		if prStatus.Mergeable == "MERGEABLE" && !prStatus.CIPending {
