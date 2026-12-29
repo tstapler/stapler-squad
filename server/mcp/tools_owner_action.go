@@ -44,7 +44,7 @@ func registerOwnerActionTools(s *mcpserver.MCPServer, h *peerHelpHandlers) {
 		mcpgo.WithArray("allowed_responses", mcpgo.Required(),
 			mcpgo.Description("The responses the owner may pick, e.g. [\"record waiver\", \"provide evidence\", \"approve\", \"reject\"]."),
 			mcpgo.Items(map[string]any{"type": "string"})),
-		mcpgo.WithNumber("waive_criterion_index", mcpgo.Description("Optional 0-based index of an acceptance criterion you cannot honestly satisfy "+
+		mcpgo.WithNumber("waive_criterion_index", mcpgo.Description("Optional number (as shown by get_backlog_item) of an acceptance criterion you cannot honestly satisfy "+
 			"(e.g. it depends on an unrelated flaky test, or on a failure that will not reproduce). The \""+domain.OwnerActionWaiveResponse+"\" "+
 			"response is added for you; when the owner picks it the criterion is waived automatically (audited) and you are woken with the answer. "+
 			"Put the evidence in question, since the owner decides from it.")),
@@ -175,10 +175,11 @@ func (h *peerHelpHandlers) prepareWaiverRequest(ctx context.Context, itemID stri
 		return nil, "", mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load item: %v", err), "")
 	}
 	criteria, err := domain.ParseAcCriteria(item.AcceptanceCriteria)
-	if err != nil || idx < 0 || idx >= len(criteria) {
+	pos := domain.AcPosition(criteria, idx)
+	if err != nil || pos < 0 {
 		return nil, "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("waive_criterion_index %d is not a criterion of this item (it has %d)", idx, len(criteria)), "")
 	}
-	if st := criteria[idx].Status; st == domain.AcStatusDone || st == domain.AcStatusWaived {
+	if st := criteria[pos].Status; st == domain.AcStatusDone || st == domain.AcStatusWaived {
 		return nil, "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("criterion %d is already %s; nothing to waive", idx, st), "")
 	}
 	if !slices.Contains(responses, domain.OwnerActionWaiveResponse) {
@@ -187,7 +188,10 @@ func (h *peerHelpHandlers) prepareWaiverRequest(ctx context.Context, itemID stri
 		}
 		responses = append(responses, domain.OwnerActionWaiveResponse)
 	}
-	return responses, domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(idx) + question, nil
+	// The criterion is quoted (the web UI numbers from 1) and goes first, so the agent's
+	// question cannot push it out of the clamped view or pose as it.
+	return responses, domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(idx) +
+		fmt.Sprintf("Criterion to be waived: %q\n\n", criteria[pos].Text) + question, nil
 }
 
 // optionalIntArg reads a JSON number argument as an int; ok is false when absent.
