@@ -58,6 +58,7 @@ sh_binary(
 )
 
 exports_files([
+    "MODULE.bazel",
     "buf.yaml",
     "buf.gen.bazel.yaml",
     "buf.gen.bazel-ts.yaml",

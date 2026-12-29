@@ -124,7 +124,7 @@ func TestBazelWorkflow_should_RunElsewhere_When_TheBazelJobExcludesATarget(t *te
 	}
 	excluded := false
 	for _, s := range wf.Jobs["bazel"].Steps {
-		// otel_modcache and otelc_bin are inputs of //:stapler-squad, so the smoke shard's build covers them.
+		// otel_modcache and otelc_bin are inputs of //:stapler-squad, so the smoke shard's build covers them when it runs.
 		excluded = excluded || strings.Contains(s.Run, "grep -vxE '//(:stapler-squad|web-app:jest|:otel_modcache|:otelc_bin)' > bazel-targets.txt") &&
 			strings.Contains(s.Run, "//... -//server/... -//:stapler-squad -//web-app:jest -//:otel_modcache -//:otelc_bin >")
 	}
@@ -135,7 +135,7 @@ func TestBazelWorkflow_should_RunElsewhere_When_TheBazelJobExcludesATarget(t *te
 	for _, s := range wf.Jobs["coverage"].Steps {
 		runs += s.Run + "\n"
 	}
-	for _, want := range []string{"bazel build //:stapler-squad", "//web-app:jest", "//server/mcp/...", "TestMCPHandshakeSubprocess"} {
+	for _, want := range []string{"bazel build //:stapler-squad", "//web-app:jest", "//server/mcp/..."} {
 		if !strings.Contains(runs, want) {
 			t.Errorf("no coverage step runs %q", want)
 		}

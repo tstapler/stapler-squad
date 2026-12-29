@@ -66,4 +66,10 @@ export const dropdownWrapper = style({
   boxShadow: "0 4px 12px rgba(0, 0, 0, 0.15)",
   overflow: "hidden",
   background: vars.color.cardBackground,
+  selectors: {
+    '&[data-placement="above"]': {
+      top: "auto",
+      bottom: "calc(100% + 2px)",
+    },
+  },
 });

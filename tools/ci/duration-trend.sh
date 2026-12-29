@@ -8,23 +8,26 @@
 # pitfalls.md §0, the demo-publish.yml stale-baseline finding this guards
 # against), computes each run's wall-clock duration
 # (updated_at - run_started_at), and compares the new rolling average
-# against the last recorded value in docs/ci/duration-history.jsonl.
+# against the last recorded value in the history file, then appends to it. The
+# history lives on the ci-duration-history branch, not on main.
 #
-# Emits `::warning::` on a >25% regression. Never fails the run — this is
-# an advisory signal only, per project_plans/ci-speed/decisions/
+# Emits `::warning::` on a >25% regression. A regression never fails the run
+# (advisory signal only), per project_plans/ci-speed/decisions/
 # ADR-002-ci-duration-budget-mechanism.md. A real `gh api` fetch/parse
 # failure is reported as `::error::ci-duration-trend: fetch failed for
 # <file> — <reason>` so it reads as visibly distinct from the expected
 # "insufficient recent same-trigger-config runs" case.
 #
-# Usage: ./tools/ci/duration-trend.sh
+# Usage: ./tools/ci/duration-trend.sh <history.jsonl>
 # Requires: gh (authenticated, e.g. via GH_TOKEN), jq
 # Run from the repository root.
 
 set -uo pipefail
 
 REPO="tstapler/stapler-squad"
-HISTORY_FILE="docs/ci/duration-history.jsonl"
+HISTORY_FILE="${1:?usage: duration-trend.sh <history.jsonl>}"
+# A missing file would read as "no previous value" and hide every regression.
+[ -s "$HISTORY_FILE" ] || { echo "::error::ci-duration-trend: history file ${HISTORY_FILE} is missing or empty"; exit 1; }
 
 # filename|comma-separated list of trigger events currently in that
 # workflow's on: block. Keep in sync with .github/workflows/*.yml whenever a
@@ -36,7 +39,6 @@ WORKFLOWS=(
   "bazel.yml|push,pull_request,workflow_dispatch"
   "e2e-full.yml|push,workflow_dispatch"
   "demo-publish.yml|workflow_dispatch"
-  "deploy-pages.yml|push,pull_request"
   "e2e-video.yml|pull_request"
   "goreleaser-check.yml|push,pull_request,schedule,workflow_dispatch"
   "lint.yml|push,pull_request,workflow_dispatch"
@@ -45,10 +47,8 @@ WORKFLOWS=(
   "ux-analysis.yml|pull_request"
 )
 
-mkdir -p "$(dirname "$HISTORY_FILE")"
-touch "$HISTORY_FILE"
-
 timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+recorded=0
 
 for entry in "${WORKFLOWS[@]}"; do
   file="${entry%%|*}"
@@ -118,8 +118,13 @@ for entry in "${WORKFLOWS[@]}"; do
   entry_json="$(jq -nc --arg wf "$file" --arg ts "$timestamp" --argjson avg "$avg_minutes" \
     '{workflow: $wf, timestamp: $ts, rolling_avg_minutes: $avg}')"
   printf '%s\n' "$entry_json" >> "$HISTORY_FILE"
+  recorded=$((recorded + 1))
 
   echo "::endgroup::"
 done
 
-exit 0
+# Every fetch failing (auth, rate limit) must not look like a quiet week.
+if [ "$recorded" -eq 0 ]; then
+  echo "::error::ci-duration-trend: no workflow produced a row"
+  exit 1
+fi

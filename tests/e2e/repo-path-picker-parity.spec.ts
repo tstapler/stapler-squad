@@ -323,3 +323,59 @@ test.describe('repo path picker parity — Existing Worktree Path fallback field
     }
   });
 });
+
+test.describe('repo path picker parity — dropdown placement', () => {
+  const dirs: string[] = [];
+  const sessionIds: string[] = [];
+
+  // A full history window makes the list tall enough not to fit below the field.
+  test.beforeAll(async () => {
+    for (let i = 0; i < 5; i++) {
+      dirs.push(fs.mkdtempSync(path.join(os.tmpdir(), 'sq-e2e-rpp-place-')));
+      sessionIds.push(await createSessionViaApi(dirs[i], `e2e-rpp-place-${i}-${Date.now()}`));
+    }
+  });
+
+  test.afterAll(async () => {
+    for (const id of sessionIds) {
+      await rpc('session.v1.SessionService', 'DeleteSession', { id, force: true });
+    }
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Where the field sits decides the direction, so pin the panel's scroll before opening.
+  async function openListWithFieldAt(page: import('@playwright/test').Page, block: 'start' | 'end') {
+    await openInCreationMode(page);
+    await selectSessionType(page, 'New Project');
+    await settleNewProjectDefault(page);
+
+    const field = page.getByLabel('Parent Directory *');
+    const list = page.getByRole('listbox');
+    // Settling leaves the list open. Escape closes only the list; blur so the focus() below reopens it.
+    await field.press('Escape');
+    await expect(list).toBeHidden();
+    await field.blur();
+    await field.evaluate((el, b) => el.scrollIntoView({ block: b }), block);
+    await field.focus();
+    await expect(list.getByRole('option').nth(4)).toBeVisible();
+    return { field, list };
+  }
+
+  test('T-E2E-RPP-009: a list with no room below opens upward, visible without scrolling', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { field, list } = await openListWithFieldAt(page, 'end');
+    await expect(page.getByTestId('repo-path-dropdown')).toHaveAttribute('data-placement', 'above');
+
+    const listBox = (await list.boundingBox())!;
+    const fieldBox = (await field.boundingBox())!;
+    const dialogBox = (await page.getByTestId('omnibar-modal').boundingBox())!;
+    expect(listBox.y + listBox.height).toBeLessThanOrEqual(fieldBox.y);
+    expect(listBox.y).toBeGreaterThanOrEqual(dialogBox.y);
+  });
+
+  test('T-E2E-RPP-010: at a desktop viewport the list still opens downward', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const { list } = await openListWithFieldAt(page, 'start');
+    await expect(page.getByTestId('repo-path-dropdown')).not.toHaveAttribute('data-placement', 'above');
+  });
+});
