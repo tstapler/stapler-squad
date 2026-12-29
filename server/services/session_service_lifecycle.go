@@ -554,7 +554,7 @@ func (s *SessionService) RunOneShot(
 	errMsg := ""
 
 	if s.headlessPool != nil {
-		// Use headless pool for improved streaming and session reuse.
+		// Use headless pool for improved streaming and bounded concurrency.
 		sink := headless.DiscardCost
 		if concreteStorage := s.GetStorage(); concreteStorage != nil {
 			sink = session.CostSinkForSessionUUID(concreteStorage, inst.UUID)

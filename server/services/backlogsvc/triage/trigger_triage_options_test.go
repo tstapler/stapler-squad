@@ -22,6 +22,7 @@ func TestTriageCallOptions_FanoutCeilingOnlyForSDD(t *testing.T) {
 		got := triageCallOptions(&config.Config{}, mode, "/w", "m", nil)
 		assert.Zero(t, got.MaxTurns, "mode %q must stay unbounded (AC4)", mode)
 		assert.Zero(t, got.MaxSubagents, "mode %q must stay unbounded (AC4)", mode)
+		assert.True(t, got.FreshSession, "mode %q", mode)
 	}
 }
 
