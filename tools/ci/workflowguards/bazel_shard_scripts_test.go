@@ -19,6 +19,21 @@ func coverageStep(t *testing.T, name string) string {
 
 func jobStep(t *testing.T, job, name string) string {
 	t.Helper()
+	var wf struct {
+		Jobs map[string]struct{ Steps []struct{ Name, Run string } }
+	}
+	parseBazelYAML(t, &wf)
+	for _, s := range wf.Jobs[job].Steps {
+		if s.Name == name {
+			return s.Run
+		}
+	}
+	t.Fatalf("no %s step %q", job, name)
+	return ""
+}
+
+func parseBazelYAML(t *testing.T, into any) {
+	t.Helper()
 	root, err := reporoot.Find()
 	if err != nil {
 		t.Fatal(err)
@@ -27,19 +42,9 @@ func jobStep(t *testing.T, job, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var wf struct {
-		Jobs map[string]struct{ Steps []struct{ Name, Run string } }
-	}
-	if err := yaml.Unmarshal(raw, &wf); err != nil {
+	if err := yaml.Unmarshal(raw, into); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range wf.Jobs[job].Steps {
-		if s.Name == name {
-			return s.Run
-		}
-	}
-	t.Fatalf("no %s step %q", job, name)
-	return ""
 }
 
 // runStep runs a step script the way Actions does, in a directory holding affected.txt (none for "-").
@@ -99,7 +104,7 @@ func TestRaceStep_should_AlwaysAddServerMCP_When_ItsGateIsOpen(t *testing.T) {
 		want, not           string
 	}{
 		"subset":          {"//server:server_test\n", "subset", "false", "//server:server_test", "//server/mcp/..."},
-		"subset with mcp": {"//server:server_test\n", "subset", "true", "//server:server_test //server/mcp/...", "nothing"},
+		"subset with mcp": {"//server:server_test\n", "subset", "true", "//server/mcp/... //server:server_test", "nothing"},
 		"everything":      {"//...\n", "all", "", "//server/mcp/...", "//server:server_test"},
 		"nothing":         {"", "none", "false", "nothing to race", "bazel test"},
 		"selector died":   {"-", "all", "", "exit status 1", "bazel test"},
@@ -125,7 +130,7 @@ func TestRaceStep_should_RaceEveryTargetExactlyOnce_When_SplitAcrossTwoRunners(t
 		t.Fatal(err)
 	}
 	var got []string
-	for _, shard := range []string{"race", "race-b"} {
+	for _, shard := range raceShards(t) {
 		out, _ := runStep(t, script, "//server:server_test\n", bin+string(os.PathListSeparator), "MODE=subset", "MCP=true", "SHARD="+shard)
 		for _, line := range strings.Split(out, "\n") {
 			if target, ok := strings.CutPrefix(line, "raced "); ok {
@@ -138,6 +143,57 @@ func TestRaceStep_should_RaceEveryTargetExactlyOnce_When_SplitAcrossTwoRunners(t
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("the two runners together raced %q, want %q", got, want)
+	}
+}
+
+// raceShards reads the matrix, so a renamed or added race shard is held to the same partition.
+func raceShards(t *testing.T) []string {
+	t.Helper()
+	var wf struct {
+		Jobs map[string]struct {
+			Strategy struct {
+				Matrix struct {
+					Include []struct{ Shard, Parts string }
+				}
+			}
+		}
+	}
+	parseBazelYAML(t, &wf)
+	var shards []string
+	for _, m := range wf.Jobs["coverage"].Strategy.Matrix.Include {
+		if m.Parts == "race" {
+			shards = append(shards, m.Shard)
+		}
+	}
+	return shards
+}
+
+func TestRaceShards_should_BeToldTheirShardAndRaceOnlyOnPullRequests_When_Split(t *testing.T) {
+	t.Parallel()
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name string
+				Env  map[string]string
+			}
+		}
+	}
+	parseBazelYAML(t, &wf)
+	for _, s := range wf.Jobs["coverage"].Steps {
+		if s.Name == "Race on affected targets" && s.Env["SHARD"] != "${{ matrix.shard }}" {
+			t.Errorf("the race step must get SHARD from the matrix, got %q", s.Env["SHARD"])
+		}
+	}
+	// A push runs the full suite on exactly one of them: two would be two writers on one cache prefix.
+	scope := coverageStep(t, "Does this change need a build?")
+	var onPush []string
+	for _, shard := range raceShards(t) {
+		if _, got := runStep(t, scope, "-", "", "PR=", "PARTS=race", "SHARD="+shard); got == "code=true\n" {
+			onPush = append(onPush, shard)
+		}
+	}
+	if !slices.Equal(onPush, []string{"race"}) {
+		t.Errorf("race shards that run on a push: %q", onPush)
 	}
 }
 

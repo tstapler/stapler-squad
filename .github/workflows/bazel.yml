@@ -777,6 +777,9 @@ jobs:
           # Each of the two runners takes a disjoint part and together they take everything. The slowest packages are pinned
           # to balance them (backlogsvc ~280s, server ~200s, services ~110s, mcp tools ~90s); the rest alternate.
           sel=(); next=race
+          case "$SHARD" in race|race-b) ;; *) echo "::error::unknown race shard $SHARD: its targets would run nowhere"; exit 1 ;; esac
+          # Sorted so both runners alternate over the same order.
+          [ "${#all[@]}" -eq 0 ] || mapfile -t all < <(printf "%s\n" "${all[@]}" | LC_ALL=C sort)
           for t in ${all[@]+"${all[@]}"}; do
             case "$t" in
               //server/services/backlogsvc:*|//server/services:services_test) part=race ;;
