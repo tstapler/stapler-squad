@@ -201,13 +201,11 @@ test.describe("notifications-needs-decision", () => {
     const headerBadge = page.getByTestId("notifications-unread-badge");
     // BottomNav.tsx caps its own badge at "9+" (a different, lower cap than the
     // header's 99+) — kept at 3 unread so the two are directly comparable.
-    // Anchored regex: the surrounding link's own aria-label is "Notifications (3
-    // unread)", which a substring match on "\d+ unread" would also match —
-    // anchoring to the badge span's exact "3 unread" label disambiguates.
-    const bellBadge = page.locator('nav[aria-label="Bottom navigation"]').getByLabel(/^\d+ unread$/);
+    // The visible badge is aria-hidden; the button's label is what carries the count.
+    const bellButton = page.getByTestId("nav-alerts");
 
     await expect.poll(async () => (await headerBadge.textContent())?.trim()).toBe("3");
-    await expect.poll(async () => (await bellBadge.textContent())?.trim()).toBe("3");
+    await expect(bellButton).toHaveAttribute("aria-label", /\b3 unread\b/);
   });
 
   test("header badge shows 99+ above 99, literal number at or below 99", async ({ page }) => {
