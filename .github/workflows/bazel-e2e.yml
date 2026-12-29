@@ -3,7 +3,7 @@ name: Bazel e2e
 # The PR e2e check: targeted specs plus a rotating fifth of the suite, split over up to 4 runners and joined by the
 # `e2e` job (ci-cutover-plan.md, S8a/S9). Blocking unless the repo variable BAZEL_ADVISORY is 'true'.
 # The server under test is the uninstrumented //:stapler-squad_plain, which builds much faster than the shipped
-# otelc-woven //:stapler-squad. PRs exercise the woven binary in bazel.yml's release-shaped smoke, and e2e-full.yml
+# otelc-woven //:stapler-squad. bazel.yml's release-shaped smoke exercises the woven binary (on PRs only when a weave input changed), and e2e-full.yml
 # (push to main, nightly.yml) runs the whole suite against it. It never writes the Bazel cache (tools/bzl/wfcachecheck
 # enforces that). Path-filtered: a docs-only PR gets no `e2e` status, so never make it a required check
 # (a required check that never reports blocks the PR). Action pins are SHAs.

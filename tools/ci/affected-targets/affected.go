@@ -375,12 +375,10 @@ var gatePrefixes = map[string][]string{
 	"jest":   {"//web-app:jest"},
 	"guards": {"//server:", "//server/", "//session:", "//session/", "//cmd/", "//pkg/"},
 	"oracle": {"//testutil/gitoracle", "//session/git/", "//session/gitwiring"},
-	"smoke":  {"//:stapler-squad"},
 }
 
 // webEmbedPrefix is the embedded web UI. A web-only change rebuilds it, but no gated Go package imports it
-// (scoping boundaries: `server !server/web`), so it must not open the "//server/" gates. "smoke" still
-// fires through //:stapler-squad.
+// (scoping boundaries: `server !server/web`), so it must not open the "//server/" gates.
 const webEmbedPrefix = "//server/web:"
 
 // scannerPrefix is a separate Go module Bazel does not build, so it is gated on changed paths.
@@ -394,8 +392,15 @@ var otelOverlayInputs = []string{
 	".github/workflows/bazel.yml",
 }
 
+// smokeInputs are what can break the otelc weave of //:stapler-squad apart from ordinary source edits:
+// dependencies and toolchain, the instrumentation and the build rules. Other weave breaks surface on main.
+var smokeInputs = []string{
+	"go.mod", "go.sum", "MODULE.bazel", "MODULE.bazel.lock", ".bazelrc", ".bazelversion", "BUILD.bazel",
+	"tools/bzl/**", "server/web/BUILD.bazel", "instrumentation/**", "executor/safeexec/**", "third_party/**", ".github/workflows/bazel.yml",
+}
+
 // Gates returns the mode and, per optional CI step, whether the selection touches what it exercises.
-// ModeAll turns every rule-based gate and scanner on. "otel" depends only on the changed paths.
+// ModeAll turns every rule-based gate, scanner and smoke on. "otel" depends only on the changed paths.
 func Gates(res Result, changes []Change) map[string]string {
 	mode := ModeSubset
 	switch {
@@ -423,11 +428,13 @@ func Gates(res Result, changes []Change) map[string]string {
 		scanner = scanner || strings.HasPrefix(c.Path, scannerPrefix)
 	}
 	out["scanner"] = on(scanner)
-	otel := false
-	for _, c := range changes {
-		otel = otel || slices.ContainsFunc(otelOverlayInputs, func(g string) bool { return GlobMatch(g, c.Path) })
+	touches := func(globs []string) bool {
+		return slices.ContainsFunc(changes, func(c Change) bool {
+			return slices.ContainsFunc(globs, func(g string) bool { return GlobMatch(g, c.Path) })
+		})
 	}
-	out["otel"] = fmt.Sprint(otel)
+	out["smoke"] = on(touches(smokeInputs))
+	out["otel"] = fmt.Sprint(touches(otelOverlayInputs))
 	return out
 }
 
