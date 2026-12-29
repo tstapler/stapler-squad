@@ -34,12 +34,17 @@ export const toolbar = style({
     "screen and (max-width: 768px)": {
       padding: "0.5rem 0.75rem",
     },
-    "(pointer: coarse)": { flexWrap: "wrap", gap: "0.25rem" },
-    // Typing on a very short screen (landscape, 320x568): the toolbar returns when the keyboard closes.
-    "(pointer: coarse) and (max-height: 640px)": { selectors: { ':root[data-vkb="1"] &': { display: "none" } } },
+    "(pointer: coarse)": { flexWrap: "wrap", gap: "0.25rem", flexShrink: 1, minHeight: 0, overflowY: "auto" },
   },
   selectors: { ':root[data-vkb="1"] &': { paddingTop: "2px", paddingBottom: "2px" } },
 });
+
+// Typing on a very short screen (landscape, 320x568): a connected toolbar gives its height to the terminal until the
+// keyboard closes. Its children are hidden one by one so the live regions keep announcing, and a disconnected
+// toolbar stays whole so Reconnect is reachable.
+const SHORT_TYPING = "(pointer: coarse) and (max-height: 640px)";
+const typingToolbar = `:root[data-vkb="1"] ${toolbar}[data-connected="true"]`;
+globalStyle(typingToolbar, { "@media": { [SHORT_TYPING]: { paddingTop: 0, paddingBottom: 0, borderBottom: "none" } } });
 
 export const status = style({
   display: "flex",
@@ -363,6 +368,8 @@ export const terminal = style({
       paddingLeft: "var(--safe-area-left, 0px)",
       paddingRight: "var(--safe-area-right, 0px)",
     },
+    // Keeps "Copy all" whole when an opened toolbar takes the pane; the toolbar scrolls instead.
+    "(pointer: coarse)": { minHeight: "calc(var(--min-touch-target, 44px) + 16px)" },
   },
 });
 
@@ -496,7 +503,11 @@ export const mobileKeyboard = style({
   "@media": {
     // Too short for every key row (landscape, small phones): two rows show and the rest scroll into view.
     "(pointer: coarse) and (max-height: 640px)": {
+      // Two rows, the 2px gap and 2px padding each side, and the top border.
       maxHeight: "calc(2 * var(--min-touch-target, 44px) + 8px)",
+      paddingTop: "2px",
+      paddingBottom: "max(var(--safe-area-bottom, 0px), 2px)",
+      gap: "2px",
       overflowY: "auto",
       // Give way inside a crushed pane instead of spilling under the action tray.
       flexShrink: 1,
@@ -532,6 +543,12 @@ export const mobileKeyExtraRow = style({
 
 export const mobileKeyMore = style({
   "@media": { "(pointer: fine)": { display: "none" } },
+});
+
+// Under 360px only seven 44px keys fit, so rows run on into one another instead of leaving a key stranded.
+// Declared after mobileKeyRow: the same specificity, so order decides.
+globalStyle(`${mobileKeyRow}:not(${mobileKeyExtraRow}:not([data-expanded="true"]))`, {
+  "@media": { "(pointer: coarse) and (max-width: 359px)": { display: "contents" } },
 });
 
 export const mobileKey = style({
@@ -767,3 +784,22 @@ globalStyle(`${terminal} .xterm-selection`, {
 globalStyle(`${terminal} .xterm-helper-textarea`, {
   fontSize: "16px !important",
 });
+
+const SHORT_TOUCH = "(pointer: coarse) and (max-height: 640px)";
+globalStyle(`${typingToolbar} ${status}, ${typingToolbar} button, ${typingToolbar} [data-testid="toolbar-actions"]`, {
+  "@media": { [SHORT_TOUCH]: { display: "none" } },
+});
+globalStyle(mobileKeyboard, {
+  "@media": {
+    "(pointer: coarse) and (max-width: 359px)": {
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(var(--min-touch-target, 44px), 1fr))",
+      columnGap: 0,
+      alignContent: "start",
+    },
+  },
+});
+// Capped key rows: opening "^…" must show something, so its row and the key that closes it move to the top.
+globalStyle(`${mobileKeyExtraRow}[data-expanded="true"]`, { "@media": { [SHORT_TOUCH]: { order: -1 } } });
+globalStyle(`${mobileKeyExtraRow}[data-expanded="true"] > *`, { "@media": { [SHORT_TOUCH]: { order: -1 } } });
+globalStyle(`${mobileKeyMore}[aria-expanded="true"]`, { "@media": { [SHORT_TOUCH]: { order: -2 } } });

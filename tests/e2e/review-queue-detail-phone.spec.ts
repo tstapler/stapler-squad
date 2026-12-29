@@ -65,7 +65,8 @@ test.describe("review-queue phone detail", () => {
     await openDetail(page, "s-stuck");
     await openSoftKeyboard(page, KEYBOARD_VISIBLE);
     const keys = page.getByTestId("mobile-key");
-    await expect(keys.first()).toBeVisible();
+    await expect(keys).toHaveCount(23);
+    await expect(keys.filter({ visible: true })).toHaveCount(16);
     const tops: number[] = [];
     for (const key of await keys.filter({ visible: true }).all()) tops.push((await key.boundingBox())?.y ?? 0);
     // Rows are 44px tall; ^C's thicker border offsets it by a pixel.

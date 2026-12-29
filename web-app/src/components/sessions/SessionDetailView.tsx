@@ -1054,6 +1054,7 @@ export function SessionDetailView({
           role="tabpanel"
           aria-labelledby="tab-terminal"
           aria-hidden={activeTab !== "terminal"}
+          data-terminal-visible={activeTab === "terminal" && !queueView.askFills ? "" : undefined}
           style={{ display: activeTab === "terminal" && !queueView.askFills ? "flex" : "none" }}
         >
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
@@ -1214,6 +1215,7 @@ export function SessionDetailView({
               role="tabpanel"
               aria-labelledby={`tab-${shellKey}`}
               aria-hidden={activeTabId !== shellKey}
+              data-terminal-visible={activeTabId === shellKey ? "" : undefined}
               style={{ display: activeTabId === shellKey ? "flex" : "none", flexDirection: "column" }}
             >
               <TerminalOutput

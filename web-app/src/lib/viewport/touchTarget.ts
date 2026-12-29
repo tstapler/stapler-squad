@@ -9,7 +9,9 @@ export function zoomedTouchTargetPx(win: Window): number | null {
   if (!win.matchMedia?.('(pointer: coarse)').matches) return null;
   const { width, height } = win.screen;
   // iOS keeps screen.width at the portrait value in landscape, so pick the edge by orientation.
-  const screenWidth = win.innerHeight >= win.innerWidth ? Math.min(width, height) : Math.max(width, height);
+  // Ask the screen, not the viewport: a keyboard that resizes the layout viewport makes it wider than tall.
+  const portrait = win.screen.orientation?.type.startsWith("portrait") ?? win.innerHeight >= win.innerWidth;
+  const screenWidth = portrait ? Math.min(width, height) : Math.max(width, height);
   if (!screenWidth) return null;
   const zoomOut = Math.min(win.innerWidth / screenWidth, 2);
   return zoomOut > 1.05 ? Math.round(BASE_TOUCH_TARGET_PX * zoomOut) : null;

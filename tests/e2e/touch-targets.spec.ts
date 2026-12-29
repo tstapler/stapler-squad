@@ -196,7 +196,8 @@ test.describe('Touch targets — session detail (mobile)', () => {
     if (await show.isVisible()) await show.click();
     const keys = page.getByTestId('mobile-key').filter({ visible: true });
     await page.getByRole('button', { name: 'More Ctrl keys' }).tap();
-    await expect(keys.first()).toBeVisible();
+    // 16 always shown plus the 7 behind "^…": a key that vanishes must not pass.
+    await expect(keys).toHaveCount(23);
     const count = await keys.count();
 
     // 320px is too narrow for eight keys in a row: they must wrap, not shrink.

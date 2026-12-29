@@ -60,6 +60,7 @@ import { getConnectTransport } from "@/lib/api/transport";
 import { SessionService } from "@/gen/session/v1/session_pb";
 import { SessionStatus } from "@/gen/session/v1/types_pb";
 import "@/styles/touchRoot.css";
+import { tapKey } from "@/lib/terminal/tapKey";
 import * as styles from "./TerminalOutput.css";
 
 interface TerminalOutputProps {
@@ -2042,7 +2043,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
   return (
     <div className={styles.container} data-touch-root="">
-      <div className={styles.toolbar} ref={toolbarRef}>
+      <div className={styles.toolbar} ref={toolbarRef} data-testid="terminal-toolbar" data-connected={isConnected}>
         <div className={styles.status}>
           {isExternal && (
             <span className={styles.externalLabel} title="External session via ssq-mux">
@@ -2503,20 +2504,20 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       {isKeyboardVisible && !readOnly && (
         <div className={styles.mobileKeyboard} data-testid="mobile-key-row">
           <div className={styles.mobileKeyRow}>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('\x1b'); }} aria-label="Escape" data-testid="mobile-key">Esc</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('/'); }} aria-label="Forward slash" data-testid="mobile-key">/</button>
-            <button className={`${styles.mobileKey} ${styles.mobileKeyCtrlC}`} onPointerDown={(e) => { e.preventDefault(); setCtrlActive(false); setAltActive(false); handleTerminalData('\x03'); }} aria-label="Ctrl+C (interrupt)" title="Interrupt (Ctrl+C)" data-testid="mobile-key">^C</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('\x1b[H'); }} aria-label="Home" data-testid="mobile-key">Home</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('\x1b[A'); }} aria-label="Up arrow" data-testid="mobile-key">↑</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('\x1b[F'); }} aria-label="End" data-testid="mobile-key">End</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendToolbarPageKey("up"); }} aria-label="Page up" data-testid="mobile-key">PgUp</button>
-            <button className={`${styles.mobileKey} ${styles.mobileKeyMore} ${ctrlKeysShown ? styles.mobileKeyActive : ''}`} onPointerDown={(e) => { e.preventDefault(); setCtrlKeysShown(p => !p); }} aria-label="More Ctrl keys" aria-expanded={ctrlKeysShown} data-testid="mobile-key">^…</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendKey('\x1b'); })} aria-label="Escape" data-testid="mobile-key">Esc</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendKey('/'); })} aria-label="Forward slash" data-testid="mobile-key">/</button>
+            <button className={`${styles.mobileKey} ${styles.mobileKeyCtrlC}`} {...tapKey(() => { setCtrlActive(false); setAltActive(false); handleTerminalData('\x03'); })} aria-label="Ctrl+C (interrupt)" title="Interrupt (Ctrl+C)" data-testid="mobile-key">^C</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendKey('\x1b[H'); })} aria-label="Home" data-testid="mobile-key">Home</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendKey('\x1b[A'); })} aria-label="Up arrow" data-testid="mobile-key">↑</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendKey('\x1b[F'); })} aria-label="End" data-testid="mobile-key">End</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendToolbarPageKey("up"); })} aria-label="Page up" data-testid="mobile-key">PgUp</button>
+            <button className={`${styles.mobileKey} ${styles.mobileKeyMore} ${ctrlKeysShown ? styles.mobileKeyActive : ''}`} {...tapKey(() => { setCtrlKeysShown(p => !p); })} aria-label="More Ctrl keys" aria-expanded={ctrlKeysShown} data-testid="mobile-key">^…</button>
           </div>
           <div className={styles.mobileKeyRow}>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('\t'); }} aria-label="Tab" data-testid="mobile-key">Tab</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendKey('\t'); })} aria-label="Tab" data-testid="mobile-key">Tab</button>
             <button
               className={`${styles.mobileKey} ${shiftActive ? styles.mobileKeyActive : ''}`}
-              onPointerDown={(e) => { e.preventDefault(); setShiftActive(p => !p); setCtrlActive(false); setAltActive(false); }}
+              {...tapKey(() => { setShiftActive(p => !p); setCtrlActive(false); setAltActive(false); })}
               aria-label={shiftActive ? 'Shift active — press next key' : 'Shift modifier'}
               aria-pressed={shiftActive}
               data-testid="mobile-key"
@@ -2525,35 +2526,35 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
             </button>
             <button
               className={`${styles.mobileKey} ${ctrlActive ? styles.mobileKeyActive : ''}`}
-              onPointerDown={(e) => { e.preventDefault(); setCtrlActive(p => !p); setAltActive(false); setShiftActive(false); }}
+              {...tapKey(() => { setCtrlActive(p => !p); setAltActive(false); setShiftActive(false); })}
               aria-label={ctrlActive ? 'Ctrl active — press next key' : 'Control modifier'}
               aria-pressed={ctrlActive}
               data-testid="mobile-key"
             >
               Ctrl
             </button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('\x1b[D'); }} aria-label="Left arrow" data-testid="mobile-key">←</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('\x1b[B'); }} aria-label="Down arrow" data-testid="mobile-key">↓</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('\x1b[C'); }} aria-label="Right arrow" data-testid="mobile-key">→</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendKey('\x1b[D'); })} aria-label="Left arrow" data-testid="mobile-key">←</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendKey('\x1b[B'); })} aria-label="Down arrow" data-testid="mobile-key">↓</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendKey('\x1b[C'); })} aria-label="Right arrow" data-testid="mobile-key">→</button>
             <button
               className={`${styles.mobileKey} ${altActive ? styles.mobileKeyActive : ''}`}
-              onPointerDown={(e) => { e.preventDefault(); setAltActive(p => !p); setCtrlActive(false); setShiftActive(false); }}
+              {...tapKey(() => { setAltActive(p => !p); setCtrlActive(false); setShiftActive(false); })}
               aria-label={altActive ? 'Alt active — press next key' : 'Alt modifier'}
               aria-pressed={altActive}
               data-testid="mobile-key"
             >
               Alt
             </button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendToolbarPageKey("down"); }} aria-label="Page down" data-testid="mobile-key">PgDn</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendToolbarPageKey("down"); })} aria-label="Page down" data-testid="mobile-key">PgDn</button>
           </div>
           <div className={`${styles.mobileKeyRow} ${styles.mobileKeyExtraRow}`} data-expanded={ctrlKeysShown}>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); sendKey('-'); }} aria-label="Hyphen" data-testid="mobile-key">-</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); setCtrlActive(false); setAltActive(false); handleTerminalData('\x1a'); }} aria-label="Ctrl+Z (suspend)" title="Suspend (Ctrl+Z)" data-testid="mobile-key">^Z</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); setCtrlActive(false); setAltActive(false); handleTerminalData('\x0c'); }} aria-label="Ctrl+L (clear screen)" title="Clear screen (Ctrl+L)" data-testid="mobile-key">^L</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); setCtrlActive(false); setAltActive(false); handleTerminalData('\x12'); }} aria-label="Ctrl+R (reverse search)" title="Reverse search (Ctrl+R)" data-testid="mobile-key">^R</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); setCtrlActive(false); setAltActive(false); handleTerminalData('\x17'); }} aria-label="Ctrl+W (delete word)" title="Delete word (Ctrl+W)" data-testid="mobile-key">^W</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); setCtrlActive(false); setAltActive(false); handleTerminalData('\x15'); }} aria-label="Ctrl+U (delete line)" title="Delete line (Ctrl+U)" data-testid="mobile-key">^U</button>
-            <button className={styles.mobileKey} onPointerDown={(e) => { e.preventDefault(); setCtrlActive(false); setAltActive(false); handleTerminalData('\x04'); }} aria-label="Ctrl+D (EOF)" title="EOF / logout (Ctrl+D)" data-testid="mobile-key">^D</button>
+            <button className={styles.mobileKey} {...tapKey(() => { sendKey('-'); })} aria-label="Hyphen" data-testid="mobile-key">-</button>
+            <button className={styles.mobileKey} {...tapKey(() => { setCtrlActive(false); setAltActive(false); handleTerminalData('\x1a'); })} aria-label="Ctrl+Z (suspend)" title="Suspend (Ctrl+Z)" data-testid="mobile-key">^Z</button>
+            <button className={styles.mobileKey} {...tapKey(() => { setCtrlActive(false); setAltActive(false); handleTerminalData('\x0c'); })} aria-label="Ctrl+L (clear screen)" title="Clear screen (Ctrl+L)" data-testid="mobile-key">^L</button>
+            <button className={styles.mobileKey} {...tapKey(() => { setCtrlActive(false); setAltActive(false); handleTerminalData('\x12'); })} aria-label="Ctrl+R (reverse search)" title="Reverse search (Ctrl+R)" data-testid="mobile-key">^R</button>
+            <button className={styles.mobileKey} {...tapKey(() => { setCtrlActive(false); setAltActive(false); handleTerminalData('\x17'); })} aria-label="Ctrl+W (delete word)" title="Delete word (Ctrl+W)" data-testid="mobile-key">^W</button>
+            <button className={styles.mobileKey} {...tapKey(() => { setCtrlActive(false); setAltActive(false); handleTerminalData('\x15'); })} aria-label="Ctrl+U (delete line)" title="Delete line (Ctrl+U)" data-testid="mobile-key">^U</button>
+            <button className={styles.mobileKey} {...tapKey(() => { setCtrlActive(false); setAltActive(false); handleTerminalData('\x04'); })} aria-label="Ctrl+D (EOF)" title="EOF / logout (Ctrl+D)" data-testid="mobile-key">^D</button>
           </div>
         </div>
       )}
