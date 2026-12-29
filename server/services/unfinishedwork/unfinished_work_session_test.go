@@ -3,13 +3,13 @@ package unfinishedwork
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/executor/safeexec"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/headless"
@@ -40,7 +40,7 @@ func (oneWorktreeReader) HasUncommitted(string) (bool, error) { return true, nil
 func TestGetWorktreeAISummary_should_UseAFreshSession_When_Calling(t *testing.T) {
 	repo := t.TempDir()
 	git := func(args ...string) {
-		cmd := exec.Command("git", args...)
+		cmd := safeexec.CommandContext(t.Context(), "git", args...)
 		cmd.Dir = repo
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, string(out))
