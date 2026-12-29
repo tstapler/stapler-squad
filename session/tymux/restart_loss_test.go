@@ -25,12 +25,13 @@ func TestLostSessions(t *testing.T) {
 		want       []SessionRef
 		daemonLost bool
 	}{
-		"all survive":          {up(10, a, b), nil, false},
-		"one finished":         {up(10, a), []SessionRef{b}, false},
-		"daemon gone":          {SessionSnapshot{}, []SessionRef{a, b}, true},
-		"daemon replaced":      {up(11, a, b), []SessionRef{a, b}, true},
-		"new pid unrecorded":   {up(0, a, b), nil, false},
-		"new session appeared": {up(10, a, b, SessionRef{ID: "3"}), nil, false},
+		"all survive":           {up(10, a, b), nil, false},
+		"one finished":          {up(10, a), []SessionRef{b}, false},
+		"daemon gone":           {SessionSnapshot{}, []SessionRef{a, b}, true},
+		"daemon replaced":       {up(11, a, b), []SessionRef{a, b}, true},
+		"new pid unrecorded":    {up(0, a, b), nil, false},
+		"unknown pid, all gone": {up(0), []SessionRef{a, b}, true},
+		"new session appeared":  {up(10, a, b, SessionRef{ID: "3"}), nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -75,7 +75,9 @@ func LostSessions(before, after SessionSnapshot) (lost []SessionRef, daemonLost 
 			lost = append(lost, s)
 		}
 	}
-	return lost, false
+	// Without both pids a replacement shows only as every earlier session being gone.
+	pidUnknown := before.DaemonPID == 0 || after.DaemonPID == 0
+	return lost, pidUnknown && len(lost) == len(before.Sessions)
 }
 
 func recordedDaemonPID() int {
