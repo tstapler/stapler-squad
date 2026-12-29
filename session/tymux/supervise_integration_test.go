@@ -191,6 +191,7 @@ func dumpTymuxdOutputOnFailure(t *testing.T, bin string) {
 // returned as-is.
 func ensureDaemonOnFreshLoopbackPort(t *testing.T, bin string) (DaemonConfig, TymuxdReady, error) {
 	t.Helper()
+	t.Setenv("TYMUXD_BIN", bin) // cleanup's StopTymuxd refuses any other executable
 	const maxPortAttempts = 5
 	var (
 		cfg   DaemonConfig
@@ -230,6 +231,7 @@ func truncateTymuxdOutputLog(t *testing.T) {
 
 func TestIntegration_EnsureDaemonRunning_ColdStart_SpawnsRealTymuxdAndBecomesHealthy(t *testing.T) {
 	bin := findTymuxdBinary(t)
+	t.Setenv("TYMUXD_BIN", bin) // StopTymuxd only kills a PID whose executable matches TymuxdBinary()
 	envtest.NewIsolatedStateDir(t)
 	dumpTymuxdOutputOnFailure(t, bin)
 	withFastRetryBounds(t, 8, 50*time.Millisecond, 300*time.Millisecond)
@@ -244,6 +246,7 @@ func TestIntegration_EnsureDaemonRunning_ColdStart_SpawnsRealTymuxdAndBecomesHea
 
 func TestIntegration_EnsureDaemonRunning_ReuseCase_DoesNotRespawnHealthyRealTymuxd(t *testing.T) {
 	bin := findTymuxdBinary(t)
+	t.Setenv("TYMUXD_BIN", bin) // StopTymuxd only kills a PID whose executable matches TymuxdBinary()
 	envtest.NewIsolatedStateDir(t)
 	dumpTymuxdOutputOnFailure(t, bin)
 	withFastRetryBounds(t, 8, 50*time.Millisecond, 300*time.Millisecond)
@@ -301,6 +304,7 @@ func TestIntegration_EnsureDaemonRunning_RecoversFromStuckAliveDaemon(t *testing
 // loaded tymuxd), not squatting.
 func TestIntegration_EnsureDaemonRunning_PortSquatted_FailsLoudly(t *testing.T) {
 	bin := findTymuxdBinary(t)
+	t.Setenv("TYMUXD_BIN", bin) // StopTymuxd only kills a PID whose executable matches TymuxdBinary()
 	envtest.NewIsolatedStateDir(t)
 	withFastRetryBounds(t, 3, 20*time.Millisecond, 50*time.Millisecond)
 
@@ -349,6 +353,7 @@ func TestIntegration_EnsureDaemonRunning_MissingBinary_FailsPlainly(t *testing.T
 // healthy real tymuxd without either colliding on the other's lock.
 func TestIntegration_EnsureDaemonRunning_DistinctSocketPaths_AllowConcurrentInstances(t *testing.T) {
 	bin := findTymuxdBinary(t)
+	t.Setenv("TYMUXD_BIN", bin) // StopTymuxd only kills a PID whose executable matches TymuxdBinary()
 	withFastRetryBounds(t, 8, 50*time.Millisecond, 300*time.Millisecond)
 
 	envtest.NewIsolatedStateDir(t)
@@ -401,6 +406,7 @@ func TestIntegration_EnsureDaemonRunning_DistinctSocketPaths_AllowConcurrentInst
 // rest of this test on.
 func TestIntegration_EnsureDaemonRunning_SharedDefaultSocket_CollisionSurfacesLoudly(t *testing.T) {
 	bin := findTymuxdBinary(t)
+	t.Setenv("TYMUXD_BIN", bin) // StopTymuxd only kills a PID whose executable matches TymuxdBinary()
 	envtest.NewIsolatedStateDir(t)
 	withFastRetryBounds(t, 8, 50*time.Millisecond, 300*time.Millisecond)
 
@@ -436,6 +442,7 @@ func TestIntegration_EnsureDaemonRunning_SharedDefaultSocket_CollisionSurfacesLo
 // to root-cause.
 func TestIntegration_StartDaemonAttempt_CapturesRealStdoutStderrToOutputLog(t *testing.T) {
 	bin := findTymuxdBinary(t)
+	t.Setenv("TYMUXD_BIN", bin) // StopTymuxd only kills a PID whose executable matches TymuxdBinary()
 	configDir := envtest.NewIsolatedStateDir(t)
 	cfg := DaemonConfig{Addr: "http://" + reserveLoopbackAddr(t), BinaryPath: bin}
 

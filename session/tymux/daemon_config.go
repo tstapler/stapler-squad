@@ -7,6 +7,7 @@ import (
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/tstapler/stapler-squad/config"
 )
@@ -69,6 +70,10 @@ func ResolveDaemonConfig() DaemonConfig {
 
 func resolveDaemonAddr() string {
 	if v := os.Getenv("TYMUXD_ADDR"); v != "" {
+		// tymuxd's own panes inherit the bare host:port form we pass to the daemon.
+		if !strings.Contains(v, "://") {
+			return "http://" + v
+		}
 		return v
 	}
 	return instanceDaemonAddr()

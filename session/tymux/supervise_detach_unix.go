@@ -1,3 +1,5 @@
+//go:build !windows
+
 package tymux
 
 import (
@@ -6,7 +8,8 @@ import (
 )
 
 // detachFromSession starts tymuxd in its own session so a signal to squad's process group or
-// controlling terminal (e.g. a service restart) cannot reach it; macOS has no Pdeathsig to rely on.
+// controlling terminal cannot reach it. Never add Pdeathsig: tymuxd must outlive a restart
+// (--tymuxd-keep-server), and --tymuxd-keep-server=false stops it with an explicit shutdown hook.
 func detachFromSession(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
