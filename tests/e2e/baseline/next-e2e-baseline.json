@@ -11,10 +11,10 @@
   "playwrightVersion": "1.56.1",
   "specCount": 2517,
   "counts": {
-   "fail": 85,
-   "pass": 2223,
+   "fail": 72,
+   "pass": 2235,
    "skipped": 144,
-   "flaky": 65
+   "flaky": 66
   }
  },
  "specs": [
@@ -12008,17 +12008,13 @@
    "spec": "approval-ci-block.spec.ts",
    "project": "chromium",
    "title": "approval-ci-block > ApprovalBlock_should_AllowApproveAnyway_When_ReviewerOverridesBlock",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12026,11 +12022,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12038,11 +12030,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -12125,17 +12113,13 @@
    "spec": "approval-ci-block.spec.ts",
    "project": "chromium",
    "title": "approval-ci-block > ApprovalBlock_should_RemainKeyboardOperable_When_ApproveDenyButtonsRendered",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12143,11 +12127,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12155,11 +12135,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -12207,17 +12183,13 @@
    "spec": "approval-ci-block.spec.ts",
    "project": "chromium-dom",
    "title": "approval-ci-block > ApprovalBlock_should_AllowApproveAnyway_When_ReviewerOverridesBlock",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12225,11 +12197,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12237,11 +12205,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -12324,17 +12288,13 @@
    "spec": "approval-ci-block.spec.ts",
    "project": "chromium-dom",
    "title": "approval-ci-block > ApprovalBlock_should_RemainKeyboardOperable_When_ApproveDenyButtonsRendered",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12342,11 +12302,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -12354,11 +12310,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -51127,7 +51079,7 @@
    "spec": "notification-contrast-over-xterm.spec.ts",
    "project": "chromium-dom",
    "title": "contrast over xterm V1-desktop > clean: toast deck and tray text, icons and icon controls meet AA over every terminal content mode",
-   "class": "flaky",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -51149,11 +51101,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -51306,16 +51254,12 @@
    "spec": "notification-contrast-over-xterm.spec.ts",
    "project": "chromium-dom",
    "title": "contrast over xterm V1-desktop > grimdark: toast deck and tray text, icons and icon controls meet AA over every terminal content mode",
-   "class": "flaky",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
        "status": "passed"
       }
      ]
@@ -52551,17 +52495,13 @@
    "spec": "notification-tray-bulk.spec.ts",
    "project": "chromium",
    "title": "tray bulk actions with seeded decisions (Story 4.4) > clear_informational_should_delete_only_informational_rows_after_undo_window_and_keep_pending_decisions",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -52569,11 +52509,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -52581,11 +52517,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -52668,7 +52600,7 @@
    "spec": "notification-tray-bulk.spec.ts",
    "project": "chromium-dom",
    "title": "Claude notification via tmux (OQ-2 characterization) > claude_notification_via_tmux_toast_should_not_appear_but_history_row_should_when_visible_session_idle_hook",
-   "class": "flaky",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -52682,10 +52614,6 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
        "status": "passed"
       }
      ]
@@ -52812,17 +52740,13 @@
    "spec": "notification-tray-bulk.spec.ts",
    "project": "chromium-dom",
    "title": "tray bulk actions with seeded decisions (Story 4.4) > clear_informational_should_delete_only_informational_rows_after_undo_window_and_keep_pending_decisions",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -52830,11 +52754,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -52842,11 +52762,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -53707,7 +53623,7 @@
    "spec": "notification-tray-variants.spec.ts",
    "project": "chromium-dom",
    "title": "notification tray variants > V1 desktop > handle_should_show_99plus_with_aria_and_open_a_400px_overlay_when_120_unread",
-   "class": "pass",
+   "class": "flaky",
    "runs": [
     {
      "attempts": [
@@ -53721,6 +53637,10 @@
      "attempts": [
       {
        "retry": 0,
+       "status": "failed"
+      },
+      {
+       "retry": 1,
        "status": "passed"
       }
      ]
@@ -53777,12 +53697,16 @@
    "spec": "notification-tray-variants.spec.ts",
    "project": "chromium-dom",
    "title": "notification tray variants > V1 desktop > tray_should_overlay_min_400px_40vw_without_resizing_terminal_when_1000px_wide",
-   "class": "pass",
+   "class": "flaky",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
+       "status": "failed"
+      },
+      {
+       "retry": 1,
        "status": "passed"
       }
      ]
@@ -53882,17 +53806,13 @@
    "spec": "notification-tray-variants.spec.ts",
    "project": "chromium-dom",
    "title": "notification tray variants > V2 portrait > entry_chip_should_be_absent_when_idle_then_a_single_stable_node_and_sheet_should_peek_then_expand_when_phone",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -53900,11 +53820,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -53912,11 +53828,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -53964,7 +53876,7 @@
    "spec": "notification-tray-variants.spec.ts",
    "project": "chromium-dom",
    "title": "notification tray variants > V2 portrait > hardware_back_should_close_the_sheet_without_changing_url_or_session",
-   "class": "pass",
+   "class": "flaky",
    "runs": [
     {
      "attempts": [
@@ -53978,6 +53890,10 @@
      "attempts": [
       {
        "retry": 0,
+       "status": "failed"
+      },
+      {
+       "retry": 1,
        "status": "passed"
       }
      ]
@@ -53999,7 +53915,7 @@
    "spec": "notification-tray-variants.spec.ts",
    "project": "chromium-dom",
    "title": "notification tray variants > V2 portrait > sheet_open_expand_and_close_should_keep_cols_rows_and_node_and_send_no_resize_when_phone",
-   "class": "pass",
+   "class": "flaky",
    "runs": [
     {
      "attempts": [
@@ -54013,6 +53929,10 @@
      "attempts": [
       {
        "retry": 0,
+       "status": "failed"
+      },
+      {
+       "retry": 1,
        "status": "passed"
       }
      ]
@@ -54384,17 +54304,13 @@
    "spec": "notifications-needs-decision.spec.ts",
    "project": "chromium",
    "title": "notifications-needs-decision > header count and BottomNav bell badge match within one poll cycle",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -54402,11 +54318,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -54414,11 +54326,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -54816,17 +54724,13 @@
    "spec": "notifications-needs-decision.spec.ts",
    "project": "chromium-dom",
    "title": "notifications-needs-decision > header count and BottomNav bell badge match within one poll cycle",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -54834,11 +54738,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -54846,11 +54746,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
