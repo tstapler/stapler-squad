@@ -1,0 +1,43 @@
+name: 'Ensure e2e tools'
+description: >
+  Makes tmux (at least the floor version), git and unzip available on an ubuntu-24.04 runner, normally without
+  apt-get update. The tmux .deb lives in ~/.cache/e2e-debs; the caller caches that directory with actions/cache
+  (not nested here: actions/runner#2030).
+
+runs:
+  using: composite
+  steps:
+    - name: Ensure tmux, git and unzip
+      shell: bash
+      env:
+        # 3.4-1ubuntu0.3 fixes tmux server crashes on control client teardown and zoomed window destroy (LP #2172659,
+        # #2172863); runner images ship 0.2.
+        TMUX_FLOOR: 3.4-1ubuntu0.3
+      run: |
+        debs="$HOME/.cache/e2e-debs"
+        apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=60)
+        apt_retry() {
+          for i in 1 2; do
+            sudo apt-get "${apt_opts[@]}" update -qq && "$@" && return 0
+            [ "$i" = 1 ] && echo "retrying once"
+          done
+          return 1
+        }
+        tmux_ok() { dpkg --compare-versions "$(dpkg-query -W -f='${Version}' tmux 2>/dev/null)" ge "$TMUX_FLOOR"; }
+        missing=()
+        for tool in git unzip; do command -v "$tool" >/dev/null || missing+=("$tool"); done
+        if [ "${#missing[@]}" -gt 0 ]; then
+          echo "::warning::not on the runner image, installing with apt: ${missing[*]}"
+          apt_retry sudo apt-get "${apt_opts[@]}" install -y -qq --no-install-recommends "${missing[@]}"
+        fi
+        if ! tmux_ok; then
+          if ! compgen -G "$debs/tmux_*.deb" >/dev/null; then
+            mkdir -p "$debs"
+            cd "$debs"
+            apt_retry apt-get "${apt_opts[@]}" download -qq tmux
+          fi
+          sudo apt-get "${apt_opts[@]}" install -y -qq --no-install-recommends "$debs"/tmux_*.deb \
+            || apt_retry sudo apt-get "${apt_opts[@]}" install -y -qq --no-install-recommends tmux
+          tmux_ok || { echo "::error::tmux is older than $TMUX_FLOOR" >&2; exit 1; }
+        fi
+        tmux -V
