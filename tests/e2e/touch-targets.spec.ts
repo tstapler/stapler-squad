@@ -207,6 +207,7 @@ test.describe('Touch targets — session detail (mobile)', () => {
           .toBeGreaterThanOrEqual(MIN_PX);
         const box = await keys.nth(i).boundingBox();
         expect(box?.height ?? 0, `Mobile key ${i} height at ${width}px`).toBeGreaterThanOrEqual(MIN_PX);
+        await expect(keys.nth(i), `Mobile key ${i} fully on screen at ${width}px`).toBeInViewport({ ratio: 1 });
       }
     }
   });
