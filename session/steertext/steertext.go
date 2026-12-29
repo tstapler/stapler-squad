@@ -14,6 +14,8 @@ import (
 // truncates to maxBytes on a rune boundary. It cannot stop semantic prompt
 // injection; callers must also keep untrusted text out of instruction
 // position and never include comment bodies.
+// Probe 2026-12-29: times an ordinary Go PR after the CI changes. Never merged.
+// Closed once the run has been measured.
 func SanitizeUntrusted(s string, maxBytes int) string {
 	s = strings.ToValidUTF8(s, "")
 	var b strings.Builder
