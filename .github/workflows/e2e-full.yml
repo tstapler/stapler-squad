@@ -114,6 +114,39 @@ jobs:
           REPO: ${{ github.repository }}
         run: bash tests/e2e/scripts/plan-e2e-shards.sh
 
+  # bazel-e2e.yml runs on PRs only, and a PR cannot read another PR's cache, so main has to own its browser entry.
+  # Same runner image, path and key as that workflow's "Cache Playwright browsers" step.
+  playwright-cache-seed:
+    name: seed the PR e2e browser cache
+    if: github.ref == 'refs/heads/main'
+    needs: e2e-env
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            tests/e2e
+            .bun-version
+            .github/actions/setup-bun
+            .github/actions/cache-main-writes
+          sparse-checkout-cone-mode: false
+
+      - name: Cache Playwright browsers
+        id: browsers
+        uses: ./.github/actions/cache-main-writes
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ needs.e2e-env.outputs.playwright-version }}
+
+      - name: Set up Bun
+        if: steps.browsers.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup-bun
+
+      - name: Download Chromium
+        if: steps.browsers.outputs.cache-hit != 'true'
+        run: cd tests/e2e && bun install --frozen-lockfile && bunx playwright install chromium
+
   # The binary comes from the same Bazel build as bazel-e2e.yml's `binary` job (stamped, web UI embedded, no generated code
   # in the tree); the shards download it instead of each rebuilding it.
   e2e-binary:

@@ -253,23 +253,35 @@ jobs:
       - name: Set up Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Install tmux, git and unzip
+      # The runner image already has all three, so this normally never touches apt (a slow mirror cost minutes).
+      - name: Ensure tmux, git and unzip
         timeout-minutes: 10
         run: |
-          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=60)
-          for i in 1 2; do
-            sudo apt-get "${apt_opts[@]}" update -qq && sudo apt-get "${apt_opts[@]}" install -y -qq --no-install-recommends tmux git unzip && break
-            [ "$i" = 1 ] || exit 1
-            echo "retrying once"
-          done
+          missing=()
+          for tool in tmux git unzip; do command -v "$tool" >/dev/null || missing+=("$tool"); done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::warning::not on the runner image, installing with apt: ${missing[*]}"
+            apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=60)
+            for i in 1 2; do
+              sudo apt-get "${apt_opts[@]}" update -qq && sudo apt-get "${apt_opts[@]}" install -y -qq --no-install-recommends "${missing[@]}" && break
+              [ "$i" = 1 ] || exit 1
+              echo "retrying once"
+            done
+          fi
           tmux -V
 
+      # e2e-full.yml's playwright-cache-seed job writes this key on main; a PR saves its own copy only on a miss
+      # (first run of a Playwright bump). A stalled cache download gives up after 2 minutes and counts as a miss.
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ needs.binary.outputs.playwright-version }}
 
+      # No --with-deps: the runner image already has Chromium's libraries, and what it added (CJK/Thai/X11 fonts and
+      # library patch upgrades) came from apt on every shard. A missing library fails the browser launch by name.
       - name: Install test dependencies and Chromium
         timeout-minutes: 15
         working-directory: tests/e2e
@@ -280,7 +292,7 @@ jobs:
             echo "retrying once"
           done
           for i in 1 2; do
-            bunx playwright install --with-deps chromium && break
+            bunx playwright install chromium && break
             [ "$i" = 1 ] || exit 1
             echo "retrying once"
           done
