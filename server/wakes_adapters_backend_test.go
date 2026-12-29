@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -46,6 +47,8 @@ func TestWakeDelivery_should_Submit_When_BackendIsNotTmux(t *testing.T) {
 	t.Parallel()
 	pm := &nonTmuxPane{}
 	inst := instance.NewStartedInstanceForTest(t, "wake-non-tmux", pm)
+	inst.UUID = uuid.NewString()
+	instance.FinishInstanceForTest(inst)
 	text := wakes.WakeMarkerPrefix + " check the PR"
 
 	outcome, err := wakes.WriteIfIdle(context.Background(), instancePane{inst: inst}, text)
