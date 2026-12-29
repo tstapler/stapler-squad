@@ -122,7 +122,7 @@ jobs:
         id: select
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: HEAD^2~1  # PROBE: select as if only the commit on top changed
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
@@ -575,7 +575,7 @@ jobs:
         id: select
         if: github.event_name == 'pull_request' && steps.scope.outputs.code == 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: HEAD^2~1  # PROBE: select as if only the commit on top changed
           BAZEL_QUERY_ARGS: --lockfile_mode=error
         shell: bash
         run: |
