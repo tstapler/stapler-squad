@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -424,6 +425,14 @@ Do not modify the code. Only write the review verdict.
 
 		headlessPrompt := h.reviewPromptFor(item, acSnapshot, workSessionDiff, false, verificationNotes, extras)
 		systemPrompt, callOpts, callTimeout, reviewPath := pipeline.BuildReviewCallOptions(workSessionDiff, codebaseWorkDir)
+		if callOpts.NoTools {
+			emptyDir, mkErr := os.MkdirTemp("", "ssq-rereview-")
+			if mkErr != nil {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("create empty review work dir: %w", mkErr))
+			}
+			defer func() { _ = os.RemoveAll(emptyDir) }()
+			callOpts.WorkDir = emptyDir
+		}
 
 		// Resolve this stage's configured (program, model) executor (Epic 2.3,
 		// Story 2.3.3), mirroring TriggerTriage's identical resolution. As there:

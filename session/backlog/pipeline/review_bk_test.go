@@ -721,7 +721,7 @@ func TestBuildReviewCallOptions_NonEmptyDiff_ReturnsPlainOptionsAndDefaultTimeou
 	systemPrompt, opts, callTimeout, path := BuildReviewCallOptions("diff --git a/foo.go b/foo.go\n+x", "/some/worktree")
 
 	assert.Equal(t, headless.HeadlessReviewSystemPrompt(), systemPrompt)
-	assert.Equal(t, headless.CallOptions{}, opts)
+	assert.Equal(t, headless.CallOptions{NoTools: true}, opts)
 	assert.Equal(t, headless.DefaultCallTimeout, callTimeout)
 	assert.Equal(t, "diff", path)
 }

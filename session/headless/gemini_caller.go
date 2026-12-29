@@ -229,6 +229,9 @@ func (g *GeminiCaller) runGemini(ctx context.Context, systemPrompt, userPrompt s
 // (see the Unresolved Questions in plan.md) — every call is a fresh,
 // self-contained subprocess.
 func (g *GeminiCaller) CallBlocking(ctx context.Context, _ FeatureKey, systemPrompt, userPrompt string, opts CallOptions, sink CostSink) (string, error) {
+	if opts.NoTools {
+		return "", fmt.Errorf("gemini caller: %w", errNoToolsUnsupported)
+	}
 	if err := validateGeminiWorkDir(opts.WorkDir); err != nil {
 		return "", err
 	}

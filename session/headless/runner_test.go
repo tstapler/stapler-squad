@@ -199,7 +199,7 @@ func TestProcessRunner_Run_should_ExecClaudeBinDirectly_When_InterpreterEmpty(t 
 func TestProcessRunner_WithNoTools_DisablesToolsMCPAndSkills_OverridingGrants(t *testing.T) {
 	t.Parallel()
 	r := (&ProcessRunner{claudeBin: "claude", allowedTools: "Bash", disallowedTools: "Write"}).WithNoTools()
-	assert.Equal(t, []string{"--tools", "", "--strict-mcp-config", "--disable-slash-commands"}, r.toolAccessArgs())
+	assert.Equal(t, []string{"--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--restricted"}, r.toolAccessArgs())
 }
 
 func TestProcessRunner_WithNoTools_DoesNotMutateReceiver(t *testing.T) {
@@ -214,4 +214,37 @@ func TestPool_CallWithOptions_NoTools_FailsClosed_When_WorkDirEmpty(t *testing.T
 	pool := NewPoolWithRunner(PoolConfig{MaxCallsPerSession: 1, MaxConcurrentSessions: 1}, NewFakeRunner("x"))
 	_, err := pool.CallWithOptions(context.Background(), FeatureKeyCustom, "", "hi", CallOptions{NoTools: true})
 	assert.Error(t, err)
+}
+
+// Proves the flags reach the claude argv; their effect is covered by the integration tests.
+func TestPool_CallWithOptions_NoTools_PassesToolDisablingArgv(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	argvPath := filepath.Join(dir, "argv")
+	script := filepath.Join(dir, "claude.sh")
+	require.NoError(t, os.WriteFile(script, []byte("printf '%s\\n' \"$@\" > '"+argvPath+"'\n"+
+		`echo '{"type":"result","session_id":"s","result":"ok"}'`+"\n"), 0o600))
+	pool := NewPoolWithRunner(PoolConfig{MaxCallsPerSession: 1, MaxConcurrentSessions: 1}, NewShellWrappedProcessRunnerForTesting(script))
+
+	_, err := pool.CallBlocking(context.Background(), FeatureKeyReview, "sys", "hi",
+		CallOptions{WorkDir: t.TempDir(), NoTools: true, FreshSession: true}, DiscardCost)
+	require.NoError(t, err)
+
+	argv, err := os.ReadFile(argvPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(argv), "--tools\n\n--strict-mcp-config\n--disable-slash-commands\n--restricted\n")
+	assert.NotContains(t, string(argv), "--allowedTools")
+}
+
+func TestNoTools_should_NeverReachABackendThatCannotEnforceIt(t *testing.T) {
+	t.Parallel()
+	assert.True(t, CapsNeeded("", CallOptions{NoTools: true}).ToolRestriction)
+
+	opts := CallOptions{NoTools: true}
+	_, err := NewGeminiCaller("gemini", nil, 1).CallBlocking(context.Background(), FeatureKeyReview, "", "hi", opts, DiscardCost)
+	assert.ErrorIs(t, err, errNoToolsUnsupported)
+	for _, spec := range KnownCLIBackendSpecs {
+		_, err = NewCLIBackend(spec).CallBlocking(context.Background(), FeatureKeyReview, "", "hi", opts, DiscardCost)
+		assert.ErrorIs(t, err, errNoToolsUnsupported, spec.Name)
+	}
 }

@@ -19,17 +19,23 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
-// Runs two items' re-reviews through a real Pool, whose per-key session reuse
-// is what would otherwise join their conversations.
-func TestTriggerReReview_should_NotShareAConversation_Across_Items(t *testing.T) {
+// Runs two items' re-reviews through a real Pool into a fake claude script. Covers per-key
+// session reuse (which would join their conversations) and tool access: the diff is
+// untrusted input, so each call must disable tools and run in an empty, disposable directory.
+func TestTriggerReReview_should_NotShareAConversationOrGrantTools_When_ReviewingADiff(t *testing.T) {
 	t.Parallel()
 	storage, repo := createTestStorageWithRepo(t)
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
-	runner := headless.NewFakeRunner(
-		`{"type":"result","session_id":"conv-a","result":"{}"}`,
-		`{"type":"result","session_id":"conv-b","result":"{}"}`,
-	)
-	svc.SetHeadlessPool(headless.NewPoolWithRunner(headless.PoolConfig{}, runner))
+
+	out := t.TempDir()
+	script := filepath.Join(t.TempDir(), "claude.sh")
+	require.NoError(t, os.WriteFile(script, []byte(`n=1; while [ -e "`+out+`/argv.$n" ]; do n=$((n+1)); done
+printf '%s\n' "$@" > "`+out+`/argv.$n"
+pwd > "`+out+`/cwd.$n"
+ls -A > "`+out+`/ls.$n"
+echo '{"type":"result","session_id":"conv-'$n'","result":"{}"}'
+`), 0o600))
+	svc.SetHeadlessPool(headless.NewPoolWithRunner(headless.PoolConfig{}, headless.NewShellWrappedProcessRunnerForTesting(script)))
 	svc.SetCapabilityCheck(headless.NewPassedCapabilitySelfCheckForTesting())
 
 	for range 2 {
@@ -38,12 +44,24 @@ func TestTriggerReReview_should_NotShareAConversation_Across_Items(t *testing.T)
 		require.NoError(t, err)
 	}
 
-	require.Equal(t, 2, runner.CallCount())
-	assert.NotContains(t, runner.ArgsForCall(1), "--resume", "second item resumed the first item's conversation")
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(out, name))
+		require.NoError(t, err)
+		return string(b)
+	}
+	assert.NotContains(t, read("argv.2"), "\n--resume\n", "second item resumed the first item's conversation")
+	for _, n := range []string{"1", "2"} {
+		argv := read("argv." + n)
+		assert.Contains(t, argv, "\n--tools\n\n--strict-mcp-config\n--disable-slash-commands\n--restricted\n")
+		assert.NotContains(t, argv, "--allowedTools")
+		assert.NotContains(t, argv, "--permission-mode")
+		assert.Empty(t, read("ls."+n), "work dir must be empty")
+		assert.NoDirExists(t, strings.TrimSpace(read("cwd."+n)), "work dir must be removed after the call")
+	}
 }
 
 // setupItemWithWorkDiff returns an item in review whose work session has a
-// committed diff, which is what routes a re-review down the no-WorkDir path.
+// committed diff, which is what routes a re-review down the diff path.
 func setupItemWithWorkDiff(t *testing.T, storage *session.Storage, repo *session.EntRepository) string {
 	t.Helper()
 	repoDir := t.TempDir()
