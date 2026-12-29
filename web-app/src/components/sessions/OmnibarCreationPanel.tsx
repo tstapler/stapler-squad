@@ -319,14 +319,19 @@ export function OmnibarCreationPanel({
     pathDoesNotExist === true && sessionType === "existing_worktree";
 
   // ─── Load default parentDir from config when new_project mode is first selected ──
+  // Read at reply time: the user may have typed while the request was in flight.
+  const parentDirRef = useRef(parentDir);
+  parentDirRef.current = parentDir;
   useEffect(() => {
     if (sessionType !== "new_project" || parentDir) return;
+    // A reply for a closed panel must not reach the form, whose state outlives it.
+    let cancelled = false;
     const load = async () => {
       try {
         const client = createClient(SessionService, getConnectTransport());
         const resp = await client.getSessionDefaults({});
         const dir = resp.defaults?.newProjectBaseDir;
-        if (dir && !parentDir) {
+        if (dir && !cancelled && !parentDirRef.current) {
           setFormField("parentDir", dir);
         }
       } catch {
@@ -334,6 +339,9 @@ export function OmnibarCreationPanel({
       }
     };
     void load();
+    return () => {
+      cancelled = true;
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionType]);
 

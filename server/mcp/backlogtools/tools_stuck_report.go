@@ -98,8 +98,8 @@ func writeAcceptanceCriteria(sb *strings.Builder, item *backlogdto.BacklogItemDa
 		return
 	}
 	sb.WriteString("## Acceptance Criteria\n")
-	for i, c := range criteria {
-		fmt.Fprintf(sb, "%d. [%s] %s\n", i+1, c.Status, pipeline.SanitizeForAgentContext(c.Text, stuckReportTruncateLen))
+	for _, c := range criteria {
+		fmt.Fprintf(sb, "%d. [%s] %s\n", c.Index, c.Status, pipeline.SanitizeForAgentContext(c.Text, stuckReportTruncateLen))
 	}
 	// kibitzer:ignore replace-magic-literal -- "\n" is a line terminator in formatted output, not a magic value; a named constant would just rename it
 	sb.WriteString("\n")

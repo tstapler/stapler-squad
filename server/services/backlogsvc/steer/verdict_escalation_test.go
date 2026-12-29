@@ -40,6 +40,15 @@ func TestFlaggedForOwner_should_SkipCriteriaAlreadyDoneOrWaived(t *testing.T) {
 	assert.Equal(t, 1, got[0].CriterionIndex)
 }
 
+func TestFlaggedForOwner_should_MatchStoredNumber_When_CriteriaAreGapped(t *testing.T) {
+	t.Parallel()
+	criteria := []domain.AcCriterion{{Index: 0, Status: domain.AcStatusDone}, {Index: 5, Status: domain.AcStatusPending}}
+	raw := verdictsJSON(t, domain.CriterionVerdict{CriterionIndex: 5, Outcome: domain.ReviewVerdictFail, FailureClass: domain.FailureClassUnattainable})
+	got := FlaggedForOwner(raw, criteria)
+	require.Len(t, got, 1)
+	assert.Equal(t, 5, got[0].CriterionIndex)
+}
+
 func TestEscalateVerdictToOwner_should_AskOnce_And_HonourTheAnswer(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := newTestHandlers(t, activeSessionUUIDPrimary, "claude")

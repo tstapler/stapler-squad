@@ -316,7 +316,7 @@ func TestRunWritesBuildsOutAndWidensOnGlobalInput(t *testing.T) {
 func TestGatesSkipOnlyForPreciseSelections(t *testing.T) {
 	web := Select([]Change{{"web-app/src/app.tsx", Modified}}, rules, graph())
 	g := Gates(web, []Change{{"web-app/src/app.tsx", Modified}})
-	if g["mode"] != ModeSubset || g["mcp"] != "false" || g["oracle"] != "false" || g["scanner"] != "false" || g["smoke"] != "true" {
+	if g["mode"] != ModeSubset || g["mcp"] != "false" || g["oracle"] != "false" || g["scanner"] != "false" || g["smoke"] != "false" {
 		t.Fatalf("web change: %v", g)
 	}
 	mod := []Change{{"go.mod", Modified}}
@@ -339,6 +339,35 @@ func TestGatesSkipOnlyForPreciseSelections(t *testing.T) {
 	}
 	if got := FormatGates(map[string]string{"b": "x", "a": "y"}); got != "a=y\nb=x\n" {
 		t.Fatalf("format: %q", got)
+	}
+}
+
+func TestSmokeGateFollowsWeaveInputsNotTheBinaryRebuild(t *testing.T) {
+	t.Parallel()
+	rebuilt := Result{Targets: []string{"//session:session_test"}, Builds: []string{"//:stapler-squad", "//session:session"}}
+	for path, want := range map[string]string{
+		"session/health.go":                   "false",
+		"main.go":                             "false",
+		"session/BUILD.bazel":                 "false",
+		"BUILD.bazel":                         "true",
+		"go.sum":                              "true",
+		"MODULE.bazel":                        "true",
+		"instrumentation/otelc/safeexec/a.go": "true",
+		"tools/bzl/otel_weave.bzl":            "true",
+		"executor/safeexec/safeexec.go":       "true",
+		"server/web/BUILD.bazel":              "true",
+		"third_party/x/y.go":                  "true",
+		"telemetry/tracer.go":                 "true",
+		".bazelversion":                       "true",
+		"MODULE.bazel.lock":                   "true",
+		".github/workflows/bazel.yml":         "true",
+	} {
+		if got := Gates(rebuilt, []Change{{path, Modified}})["smoke"]; got != want {
+			t.Errorf("%s: smoke=%s, want %s", path, got, want)
+		}
+	}
+	if got := Gates(Result{Builds: []string{allTargets}}, []Change{{"session/health.go", Modified}})["smoke"]; got != "true" {
+		t.Errorf("full selection: smoke=%s, want true", got)
 	}
 }
 
@@ -506,7 +535,7 @@ func TestWebEmbedRebuildDoesNotOpenServerGates(t *testing.T) {
 	t.Parallel()
 	res := Result{Targets: []string{"//server/web:web_test"}, Builds: []string{"//:stapler-squad", "//server/web:dist_staged", "//server/web:web", "//server/web:web_test"}}
 	g := Gates(res, []Change{{"web-app/src/app.tsx", Modified}})
-	if g["guards"] != "false" || g["mcp"] != "false" || g["smoke"] != "true" {
+	if g["guards"] != "false" || g["mcp"] != "false" || g["smoke"] != "false" {
 		t.Fatalf("web embed rebuild: %v", g)
 	}
 	res.Builds = append(res.Builds, "//server:server")
