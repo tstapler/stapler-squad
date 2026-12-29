@@ -3,9 +3,9 @@ package tymux
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
+	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -42,18 +42,24 @@ func TestLostSessions(t *testing.T) {
 	}
 }
 
-func TestStopOwnedTymuxd_LeavesALiveSiblingsDaemon(t *testing.T) {
+func TestStopOwnedTymuxd_LeavesADaemonAnotherServerUses(t *testing.T) {
 	dir := envtest.NewIsolatedStateDir(t)
 	pidFile := filepath.Join(dir, tymuxdPIDFileName)
-	// The parent process stands in for a live sibling server; the pid file must be left alone.
 	require.NoError(t, os.WriteFile(pidFile, []byte("999999999"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, tymuxdOwnerFileName), []byte(strconv.Itoa(os.Getppid())), 0o600))
+	// A second open file description conflicts just as another process's lock would.
+	sibling := flock.New(filepath.Join(dir, tymuxdHoldersFileName))
+	locked, err := sibling.TryRLock()
+	require.NoError(t, err)
+	require.True(t, locked)
+	t.Cleanup(func() { _ = sibling.Unlock() })
 
+	holdTymuxd()
 	require.NoError(t, StopOwnedTymuxd(ShutdownStopReason))
 	assert.FileExists(t, pidFile)
 
-	// Once this process owns it, the stop proceeds and drops the dead pid's file.
-	require.NoError(t, writeTymuxdPIDFile(999999999))
+	// With the sibling gone the stop proceeds and drops the dead pid's file.
+	require.NoError(t, sibling.Unlock())
+	holdTymuxd()
 	require.NoError(t, StopOwnedTymuxd(ShutdownStopReason))
 	assert.NoFileExists(t, pidFile)
 }

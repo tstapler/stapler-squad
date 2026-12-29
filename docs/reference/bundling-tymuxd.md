@@ -170,15 +170,18 @@ own default and rationale (see
 `docs/explanation/tmux-keep-server-on-restart.md`) — a restart should not tear
 down live tymux-backed sessions unless an operator explicitly opts out. When
 `false`, the daemon is stopped via `pkg/warren`'s `App.OnStop` hook
-(`tymux.StopTymuxd()`) — this is the first production use of `OnStop` in
+(`tymux.StopOwnedTymuxd()`) — this is the first production use of `OnStop` in
 this codebase; tmux itself never uses it, relying instead on
 `--tmux-keep-server`/`SetExitEmpty` to outlive the process on purpose.
 
-If this process only *reused* an already-healthy `tymuxd` it didn't start
-(another process, or a previous run, is the owner), no stop hook is
-registered for it at all, regardless of the flag — `StopTymuxd()` has no
-ownership check beyond a PID file, so stopping a daemon this process doesn't
-own could kill one a sibling process still depends on.
+Several servers can share one daemon (same config dir). Each server that uses it
+holds a shared lock on `$configDir/tymuxd.holders`; the shutdown hook stops the
+daemon only if no other server holds that lock. An adopted daemon is therefore
+stopped by the last server to leave with `--tymuxd-keep-server=false`.
+
+A surviving daemon also survives a wedge: restarting the service no longer clears
+it. If the log reports it as wedged, kill the pid in `$configDir/tymuxd.pid`
+(this ends its sessions).
 
 ### Transport: Unix control socket first, TCP fallback
 

@@ -32,9 +32,6 @@ import (
 // supervised processes never collide on the same file.
 const tymuxdPIDFileName = "tymuxd.pid"
 
-// tymuxdOwnerFileName records the pid of the server that spawned the daemon in tymuxd.pid.
-const tymuxdOwnerFileName = "tymuxd.owner"
-
 // daemonHealthCheckTimeout bounds StopTymuxd's executable-identity lookup so a stuck `ps`
 // cannot block shutdown. The liveness probe has its own, longer daemonProbeTimeout.
 const daemonHealthCheckTimeout = 2 * time.Second
@@ -111,21 +108,9 @@ var spawnSF singleflight.Group //nolint:exhaustruct
 //
 // Spawned distinguishes which case it was: true only when THIS call actually
 // started a new tymuxd process (the reuse path -- an already-healthy daemon
-// answered checkDaemonHealthy before any spawn was attempted -- always
-// leaves this false). This matters because StopTymuxd() kills whatever PID
-// is recorded in the shared, per-configDir tymuxd.pid file: two processes
-// sharing the same STAPLER_SQUAD_INSTANCE (including the default/"shared"
-// instance, or a named instance started twice) can observe the SAME
-// already-running daemon via the reuse path. A caller that registers a
-// stop-on-shutdown hook unconditionally -- rather than gating it on
-// Spawned -- risks killing a daemon a DIFFERENT, still-running process
-// depends on. This is the exact "isolated by config dir but sharing the
-// daemon/socket underneath" hazard config.IsNamedInstance's doc comment
-// documents for tmux (an orphan sweep once killed 5 unrelated production
-// tmux sessions); do not reintroduce it here unguarded (see
-// session/procbackend/backend_tymux.go's Story 2.1.3 callers and main.go's Epic 2.2
-// OnStop registration, both of which must check Spawned before registering
-// a stop hook).
+// answered checkDaemonHealthy before any spawn was attempted -- leaves this
+// false). Several servers may share one daemon, so shutdown paths must use
+// StopOwnedTymuxd, never StopTymuxd.
 type TymuxdReady struct {
 	Spawned bool
 }
@@ -554,10 +539,6 @@ func writeTymuxdPIDFile(pid int) error {
 	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(pid)), 0600); err != nil {
 		return fmt.Errorf("failed to write PID file: %w", err)
 	}
-	ownerFile := filepath.Join(configDir, tymuxdOwnerFileName)
-	if err := os.WriteFile(ownerFile, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
-		return fmt.Errorf("failed to write owner file: %w", err)
-	}
 	return nil
 }
 
@@ -607,7 +588,11 @@ func ensureDaemonRunningWithRetry(healthy func() bool, attempts int, backoffStar
 // a fresh context.Background()-derived timeout inside the closure rather
 // than depending on any one caller's context.
 func EnsureDaemonRunning(ctx context.Context, cfg DaemonConfig) (TymuxdReady, error) {
-	return ensureDaemonRunning(ctx, cfg, daemonRestartColdStart)
+	ready, err := ensureDaemonRunning(ctx, cfg, daemonRestartColdStart)
+	if err == nil || ready.Spawned {
+		holdTymuxd()
+	}
+	return ready, err
 }
 
 // ensureDaemonRunning is EnsureDaemonRunning with the tymux_daemon_restarts_total reason to
@@ -750,25 +735,6 @@ func validateTymuxdProcess(ctx context.Context, pid int, binary string) error {
 		return nil
 	}
 	return fmt.Errorf("%w: refusing to kill PID %d: executable %q does not match %q", errTymuxdPIDUnverified, pid, exe, configured)
-}
-
-// StopOwnedTymuxd is the shutdown form of StopTymuxd: it stops the recorded daemon unless a
-// different, still-running server spawned it. A daemon whose spawner is gone (crash, or an
-// earlier --tymuxd-keep-server=true run) is stopped.
-func StopOwnedTymuxd(reason StopReason) error {
-	configDir, err := config.GetConfigDir()
-	if err != nil {
-		return fmt.Errorf("failed to get config directory: %w", err)
-	}
-	data, err := os.ReadFile(filepath.Join(configDir, tymuxdOwnerFileName)) // #nosec G304 -- configDir + a hardcoded constant
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("failed to read tymuxd owner file: %w", err)
-	}
-	if owner, err := strconv.Atoi(string(data)); err == nil && owner != os.Getpid() && !processGone(signalProcessFn(owner, syscall.Signal(0))) {
-		log.Info("[tymux] tymuxd belongs to another running server, leaving it", "owner_pid", owner)
-		return nil
-	}
-	return StopTymuxd(reason)
 }
 
 // StopTymuxd stops the recorded daemon after verifying its executable identity.
