@@ -9,12 +9,12 @@
   ],
   "nextVersion": "15.3.2",
   "playwrightVersion": "1.56.1",
-  "specCount": 2693,
+  "specCount": 2517,
   "counts": {
-   "fail": 317,
-   "pass": 2144,
-   "skipped": 166,
-   "flaky": 66
+   "fail": 85,
+   "pass": 2199,
+   "skipped": 168,
+   "flaky": 65
   }
  },
  "specs": [
@@ -11722,41 +11722,13 @@
    "spec": "alias.spec.ts",
    "project": "chromium",
    "title": "alias:invoke > alias:browse_should_showAliasPalette_When_atSignTyped",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -11769,41 +11741,13 @@
    "spec": "alias.spec.ts",
    "project": "chromium",
    "title": "alias:invoke > alias:browse_should_showEmptyState_When_atSignTypedAndNoAliasesConfigured",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -11816,41 +11760,13 @@
    "spec": "alias.spec.ts",
    "project": "chromium-dom",
    "title": "alias:invoke > alias:browse_should_showAliasPalette_When_atSignTyped",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -11863,41 +11779,13 @@
    "spec": "alias.spec.ts",
    "project": "chromium-dom",
    "title": "alias:invoke > alias:browse_should_showEmptyState_When_atSignTypedAndNoAliasesConfigured",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -47070,41 +46958,13 @@
    "spec": "launcher-presets.spec.ts",
    "project": "chromium",
    "title": "launcher-presets > launcher-presets_should_CreateSessionWithPresetProgram_When_RowClickedAndFormSubmitted",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -47187,41 +47047,13 @@
    "spec": "launcher-presets.spec.ts",
    "project": "chromium-dom",
    "title": "launcher-presets > launcher-presets_should_CreateSessionWithPresetProgram_When_RowClickedAndFormSubmitted",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -56291,41 +56123,13 @@
    "spec": "omnibar-backlog-intent-confirm.spec.ts",
    "project": "chromium",
    "title": "Omnibar Backlog Intent Intake Confirmation > typing backlog: prefix opens the LLM intent review form",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -56338,41 +56142,13 @@
    "spec": "omnibar-backlog-intent-confirm.spec.ts",
    "project": "chromium-dom",
    "title": "Omnibar Backlog Intent Intake Confirmation > typing backlog: prefix opens the LLM intent review form",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -56455,41 +56231,13 @@
    "spec": "one-off-session.spec.ts",
    "project": "chromium",
    "title": "one-off session creation > creates session with one_off flag",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -56500,41 +56248,13 @@
    "spec": "one-off-session.spec.ts",
    "project": "chromium",
    "title": "one-off session creation > creation panel stays visible while typing session name",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -56545,41 +56265,13 @@
    "spec": "one-off-session.spec.ts",
    "project": "chromium",
    "title": "one-off session creation > hides path input when one-off is selected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -56590,41 +56282,13 @@
    "spec": "one-off-session.spec.ts",
    "project": "chromium",
    "title": "one-off session creation > shows one-off option in creation panel",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -56635,41 +56299,13 @@
    "spec": "one-off-session.spec.ts",
    "project": "chromium-dom",
    "title": "one-off session creation > creates session with one_off flag",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -56680,41 +56316,13 @@
    "spec": "one-off-session.spec.ts",
    "project": "chromium-dom",
    "title": "one-off session creation > creation panel stays visible while typing session name",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -56725,41 +56333,13 @@
    "spec": "one-off-session.spec.ts",
    "project": "chromium-dom",
    "title": "one-off session creation > hides path input when one-off is selected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -56770,41 +56350,13 @@
    "spec": "one-off-session.spec.ts",
    "project": "chromium-dom",
    "title": "one-off session creation > shows one-off option in creation panel",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92346,41 +91898,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium",
    "title": "directory session creation > Create button recovers when CreateSession fails instead of staying grayed out",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92393,41 +91917,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium",
    "title": "directory session creation > CreateSession request carries a bounded Connect-Timeout-Ms header",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92440,41 +91936,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium",
    "title": "directory session creation > directory type is selectable",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92487,41 +91955,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium",
    "title": "directory session creation > hides branch controls when directory is selected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92534,41 +91974,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium",
    "title": "directory session creation > sends directory session type in payload",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92581,41 +91993,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium",
    "title": "directory session creation > shows working directory field for directory mode",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92628,41 +92012,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium",
    "title": "directory session creation > submit is disabled without a path",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92675,41 +92031,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium-dom",
    "title": "directory session creation > Create button recovers when CreateSession fails instead of staying grayed out",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92722,41 +92050,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium-dom",
    "title": "directory session creation > CreateSession request carries a bounded Connect-Timeout-Ms header",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92769,41 +92069,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium-dom",
    "title": "directory session creation > directory type is selectable",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92816,41 +92088,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium-dom",
    "title": "directory session creation > hides branch controls when directory is selected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92863,41 +92107,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium-dom",
    "title": "directory session creation > sends directory session type in payload",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92910,41 +92126,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium-dom",
    "title": "directory session creation > shows working directory field for directory mode",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -92957,41 +92145,13 @@
    "spec": "session-create-directory.spec.ts",
    "project": "chromium-dom",
    "title": "directory session creation > submit is disabled without a path",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93004,41 +92164,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium",
    "title": "existing worktree session creation > existing worktree option is selectable",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93051,41 +92183,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium",
    "title": "existing worktree session creation > falls back to manual entry when ListWorktrees hangs",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93098,41 +92202,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium",
    "title": "existing worktree session creation > hides branch controls when existing worktree is selected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93145,41 +92221,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium",
    "title": "existing worktree session creation > sends existing worktree type with worktree path in payload",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93192,41 +92240,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium",
    "title": "existing worktree session creation > shows working directory field for existing worktree mode",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93239,41 +92259,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium",
    "title": "existing worktree session creation > shows worktree path input when existing worktree is selected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93286,41 +92278,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium",
    "title": "existing worktree session creation > submit is disabled when worktree path is empty",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93333,41 +92297,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium-dom",
    "title": "existing worktree session creation > existing worktree option is selectable",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93380,41 +92316,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium-dom",
    "title": "existing worktree session creation > falls back to manual entry when ListWorktrees hangs",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93427,41 +92335,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium-dom",
    "title": "existing worktree session creation > hides branch controls when existing worktree is selected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93474,41 +92354,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium-dom",
    "title": "existing worktree session creation > sends existing worktree type with worktree path in payload",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93521,41 +92373,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium-dom",
    "title": "existing worktree session creation > shows working directory field for existing worktree mode",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93568,41 +92392,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium-dom",
    "title": "existing worktree session creation > shows worktree path input when existing worktree is selected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93615,41 +92411,13 @@
    "spec": "session-create-existing-worktree.spec.ts",
    "project": "chromium-dom",
    "title": "existing worktree session creation > submit is disabled when worktree path is empty",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93662,41 +92430,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "directory mode path confirmation > T-E2E-NP-009: shows confirmation dialog when directory path does not exist",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93709,41 +92449,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "directory mode path confirmation > T-E2E-NP-010: cancelling the confirmation dialog closes it without creating session",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93756,41 +92468,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "directory mode path confirmation > T-E2E-NP-011: confirming sends request with createIfMissing=true",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93803,41 +92487,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "new project session creation > T-E2E-NP-001: New Project radio button is visible in creation panel",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93850,41 +92506,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "new project session creation > T-E2E-NP-002: selecting New Project shows parent dir and project name fields",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93897,41 +92525,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "new project session creation > T-E2E-NP-003: path preview updates as user types parent dir and project name",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93944,41 +92544,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "new project session creation > T-E2E-NP-004: submit is disabled until both parent dir and project name are filled",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -93991,41 +92563,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "new project session creation > T-E2E-NP-005: \"Open as\" radio group defaults to New Worktree",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94038,41 +92582,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "new project session creation > T-E2E-NP-006: switching \"Open as\" to Directory hides branch field",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94085,41 +92601,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "new project session creation > T-E2E-NP-007: valid new project form sends correct RPC payload",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94132,41 +92620,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium",
    "title": "new project session creation > T-E2E-NP-008: hides the path detection input when New Project is selected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94179,41 +92639,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "directory mode path confirmation > T-E2E-NP-009: shows confirmation dialog when directory path does not exist",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94226,41 +92658,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "directory mode path confirmation > T-E2E-NP-010: cancelling the confirmation dialog closes it without creating session",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94273,41 +92677,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "directory mode path confirmation > T-E2E-NP-011: confirming sends request with createIfMissing=true",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94320,41 +92696,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "new project session creation > T-E2E-NP-001: New Project radio button is visible in creation panel",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94367,41 +92715,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "new project session creation > T-E2E-NP-002: selecting New Project shows parent dir and project name fields",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94414,41 +92734,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "new project session creation > T-E2E-NP-003: path preview updates as user types parent dir and project name",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94461,41 +92753,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "new project session creation > T-E2E-NP-004: submit is disabled until both parent dir and project name are filled",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94508,41 +92772,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "new project session creation > T-E2E-NP-005: \"Open as\" radio group defaults to New Worktree",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94555,41 +92791,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "new project session creation > T-E2E-NP-006: switching \"Open as\" to Directory hides branch field",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94602,41 +92810,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "new project session creation > T-E2E-NP-007: valid new project form sends correct RPC payload",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94649,41 +92829,13 @@
    "spec": "session-create-new-project.spec.ts",
    "project": "chromium-dom",
    "title": "new project session creation > T-E2E-NP-008: hides the path detection input when New Project is selected",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94790,41 +92942,13 @@
    "spec": "session-create-new-worktree.spec.ts",
    "project": "chromium",
    "title": "new worktree session creation > new worktree is the default selection",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -94837,41 +92961,13 @@
    "spec": "session-create-new-worktree.spec.ts",
    "project": "chromium",
    "title": "new worktree session creation > sends new worktree type with branch in payload",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -95025,41 +93121,13 @@
    "spec": "session-create-new-worktree.spec.ts",
    "project": "chromium-dom",
    "title": "new worktree session creation > new worktree is the default selection",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -95072,41 +93140,13 @@
    "spec": "session-create-new-worktree.spec.ts",
    "project": "chromium-dom",
    "title": "new worktree session creation > sends new worktree type with branch in payload",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107072,41 +105112,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium",
    "title": "Touch targets — session detail (mobile) > session more-actions button is ≥44×44px",
-   "class": "fail",
+   "class": "skipped",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "skipped"
       }
      ]
     }
@@ -107119,41 +105131,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium",
    "title": "Touch targets — session detail (mobile) > terminal toolbar toggle is ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107166,41 +105150,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium",
    "title": "Touch targets — sessions list page (mobile) > bottom nav items are ≥44px tall",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107213,41 +105169,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium",
    "title": "Touch targets — sessions list page (mobile) > category collapse toggle is ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107260,41 +105188,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium",
    "title": "Touch targets — sessions list page (mobile) > new session button is ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107307,41 +105207,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium",
    "title": "Touch targets — sessions list page (mobile) > session card overflow (\"More session actions\") button is ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107354,41 +105226,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium",
    "title": "Touch targets — sessions list page (mobile) > session row overflow (\"More session actions\") button is ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107518,41 +105362,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium-dom",
    "title": "Touch targets — session detail (mobile) > session more-actions button is ≥44×44px",
-   "class": "fail",
+   "class": "skipped",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "skipped"
       }
      ]
     }
@@ -107565,41 +105381,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium-dom",
    "title": "Touch targets — session detail (mobile) > terminal toolbar toggle is ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107612,41 +105400,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium-dom",
    "title": "Touch targets — sessions list page (mobile) > bottom nav items are ≥44px tall",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107659,41 +105419,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium-dom",
    "title": "Touch targets — sessions list page (mobile) > category collapse toggle is ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107706,41 +105438,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium-dom",
    "title": "Touch targets — sessions list page (mobile) > new session button is ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107753,41 +105457,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium-dom",
    "title": "Touch targets — sessions list page (mobile) > session card overflow (\"More session actions\") button is ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -107800,41 +105476,13 @@
    "spec": "touch-targets.spec.ts",
    "project": "chromium-dom",
    "title": "Touch targets — sessions list page (mobile) > session row overflow (\"More session actions\") button is ≥44×44px",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
-      }
-     ]
-    },
-    {
-     "attempts": [
-      {
-       "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }

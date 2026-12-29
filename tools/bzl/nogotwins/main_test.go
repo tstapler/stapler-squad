@@ -33,6 +33,8 @@ func fixture(t *testing.T, onDisk, inBuild, inLinter []string) string {
 		main += "\t\"github.com/tstapler/stapler-squad/tools/lint/" + n + "\"\n"
 	}
 	write(t, root, "tools/lint/cmd/linter/main.go", main+")\n")
+	write(t, root, "Makefile", "lint-custom-pr: x ## y\n\t@$(LINTER_BIN) ./tools/ci/... ./tools/bzl/...\n")
+	write(t, root, "tools/bzl/nogo/nogo_config.json", `{"_base":{"exclude_files":{"^external/":"", "^tools/ci/":""}}}`)
 	return root
 }
 
@@ -71,6 +73,41 @@ func TestNoList(t *testing.T) {
 	root := fixture(t, nil, nil, nil)
 	write(t, root, "tools/bzl/nogo/BUILD.bazel", "nothing")
 	if _, err := check(root); err == nil {
+		t.Fatal("want error")
+	}
+}
+
+func TestExcludes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		pattern, file string
+		flagged       bool
+	}{
+		"unanchored pattern reaches first-party code": {"external/.*", "session/external/a.go", true},
+		"anchored pattern does not":                   {"^external/", "session/external/a.go", false},
+		"excluded but linted on pull requests":        {"^tools/ci/", "tools/ci/x/a.go", false},
+		"excluded analyzer module":                    {"^tools/lint/", "tools/lint/x/a.go", false},
+		"excluded and unlinted":                       {"^server/", "server/a.go", true},
+		"testdata is never built":                     {"external/", "pkg/testdata/external/a.go", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := fixture(t, nil, nil, nil)
+			write(t, root, "tools/bzl/nogo/nogo_config.json", `{"_base":{"exclude_files":{"`+tc.pattern+`":""}}}`)
+			write(t, root, tc.file, "package a")
+			problems, err := checkExcludes(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if flagged := len(problems) > 0; flagged != tc.flagged {
+				t.Fatalf("problems=%v, want flagged=%t", problems, tc.flagged)
+			}
+		})
+	}
+}
+
+func TestExcludes_should_Fail_When_PRRecipeMissing(t *testing.T) {
+	root := fixture(t, nil, nil, nil)
+	write(t, root, "Makefile", "lint-custom:\n\t@$(LINTER_BIN) ./...\n")
+	if _, err := checkExcludes(root); err == nil {
 		t.Fatal("want error")
 	}
 }

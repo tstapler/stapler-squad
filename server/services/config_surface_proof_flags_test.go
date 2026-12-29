@@ -8,17 +8,20 @@ package services
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/server/services/claimcheck"
 	"github.com/tstapler/stapler-squad/server/services/completionreview"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/forwardsync"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session/backlog/mergehold"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 )
 
@@ -185,5 +188,16 @@ func TestConfigSurfaceProof_EpicIntegrationChild_ChangesReader(t *testing.T) {
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set(featureflags.EpicIntegrationChildFlagName, setting.(bool))
 		return config.LoadConfig().GetFeatureFlag(featureflags.EpicIntegrationChildFlagName)
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_BacklogAutoMergeHold_ChangesHeldAnswer(t *testing.T) {
+	set := bkfFlagWriter(t)
+	hold := mergehold.New(filepath.Join(t.TempDir(), "hold.json"), mergehold.Ports{Switch: config.BacklogAutoMergeHold})
+	repo, err := github.NewRepoRef("o", "r")
+	require.NoError(t, err)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.BacklogAutoMergeHoldFeatureFlag, setting.(bool))
+		return hold.Held(repo)
 	}, false, true)
 }

@@ -13,7 +13,6 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -51,12 +50,10 @@ type peerHelpHandlers struct {
 	deps    func() *WakeToolDeps
 	storage mcpkit.GuidanceStore
 	now     func() time.Time
-	// bus is optional; request_owner_action publishes its notification through it.
-	bus *events.EventBus
 }
 
-func newPeerHelpHandlers(gate *mcpkit.CallerIdentityGate, storage mcpkit.GuidanceStore, bus *events.EventBus) *peerHelpHandlers {
-	return &peerHelpHandlers{gate: gate, deps: currentWakeToolDeps, storage: storage, now: time.Now, bus: bus}
+func newPeerHelpHandlers(gate *mcpkit.CallerIdentityGate, storage mcpkit.GuidanceStore) *peerHelpHandlers {
+	return &peerHelpHandlers{gate: gate, deps: currentWakeToolDeps, storage: storage, now: time.Now}
 }
 
 func registerPeerHelpTools(s *mcpserver.MCPServer, h *peerHelpHandlers) {
@@ -110,7 +107,8 @@ func (h *peerHelpHandlers) requestHelp(ctx context.Context, caller string, req m
 			return rejection, nil
 		}
 	}
-	row, err := h.createRequest(ctx, deps, caller, peer, question)
+	announce := func() {}
+	row, err := h.createRequest(ctx, deps, caller, peer, question, func(a func()) { announce = a })
 	if err != nil {
 		return h.createErrorResult(err), nil
 	}
@@ -125,6 +123,7 @@ func (h *peerHelpHandlers) requestHelp(ctx context.Context, caller string, req m
 		}
 		return scheduleErrorResult(err), nil
 	}
+	announce() // only once the wake is armed: an aborted request must not page the owner
 	h.gate.Metrics.Inc(wakes.MetricPeerHelp, peerStateWaiting)
 	out := RequestHelpResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, Peer: peer, State: peerStateWaiting}
 	if peer != peerHuman {
@@ -165,10 +164,11 @@ func (h *peerHelpHandlers) rejectPeer(ctx context.Context, deps *WakeToolDeps, c
 	return nil
 }
 
-func (h *peerHelpHandlers) createRequest(ctx context.Context, deps *WakeToolDeps, caller, peer, question string) (*domain.GuidanceRequestData, error) {
+func (h *peerHelpHandlers) createRequest(ctx context.Context, deps *WakeToolDeps, caller, peer, question string, hold func(func())) (*domain.GuidanceRequestData, error) {
 	if peer == peerHuman {
 		return h.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
-			Scope: domain.RequestScopeSession, SessionUUID: caller, QuestionText: question, QuestionType: domain.QuestionTypeShortAnswer,
+			Scope: domain.RequestScopeSession, SessionUUID: caller, AskerSessionUUID: caller,
+			QuestionText: question, QuestionType: domain.QuestionTypeShortAnswer, HoldAnnouncement: hold,
 		})
 	}
 	req, err := domain.NewGuidanceRequest(domain.GuidanceRequestParams{
@@ -223,14 +223,39 @@ func (h *peerHelpHandlers) abortUnlessArmed(ctx context.Context, deps *WakeToolD
 		log.Warn("kept request: could not check for an armed wake", "request_id", requestID, "error", err)
 		return false
 	}
-	want := domain.GuidanceAnsweredSpec{GuidanceRequestID: requestID}
-	armed := slices.ContainsFunc(rows, func(w *domain.WakeTriggerData) bool {
-		return w.Spec == want && !w.Status.IsTerminal()
-	})
+	armed := hasLiveAnswerWake(rows, requestID)
 	if !armed {
 		h.abort(ctx, requestID)
 	}
 	return armed
+}
+
+func hasLiveAnswerWake(rows []*domain.WakeTriggerData, requestID string) bool {
+	want := domain.GuidanceAnsweredSpec{GuidanceRequestID: requestID}
+	return slices.ContainsFunc(rows, func(w *domain.WakeTriggerData) bool {
+		return w.Spec == want && !w.Status.IsTerminal()
+	})
+}
+
+// armAnswerWake arms asker's answer wake for a create_guidance_request, once per
+// request. A refusal is returned as an error and leaves the request standing: the
+// owner can still answer it.
+func (h *peerHelpHandlers) armAnswerWake(ctx context.Context, asker, requestID string) error {
+	if scope := h.flags.triggerOff(domain.WakeTriggerGuidanceAnswered); scope != "" {
+		return fmt.Errorf("wakes are turned off (%s)", scope)
+	}
+	deps := h.deps()
+	if deps == nil || deps.Backend == nil {
+		return errors.New("the wake dispatcher is not running in this process")
+	}
+	rows, err := deps.Backend.ListByOwner(ctx, asker)
+	if err != nil {
+		return err
+	}
+	if hasLiveAnswerWake(rows, requestID) {
+		return nil
+	}
+	return h.scheduleAnswerWake(ctx, deps, asker, requestID, wakes.CeilingExpiresHorizon)
 }
 
 // abort withdraws a request whose answer wake could not be armed, so the

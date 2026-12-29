@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/guidancestore"
 )
 
 // This file forwards *EntRepository's GuidanceRequest methods
@@ -17,6 +18,11 @@ import (
 // CreateGuidanceRequest forwards to EntRepository.CreateGuidanceRequest.
 func (s *Storage) CreateGuidanceRequest(ctx context.Context, in domain.CreateGuidanceRequestInput) (*domain.GuidanceRequestData, error) {
 	return s.Repo.CreateGuidanceRequest(ctx, in)
+}
+
+// SetGuidanceCreatedHook forwards to guidancestore.Repo.SetGuidanceCreatedHook.
+func (s *Storage) SetGuidanceCreatedHook(fn guidancestore.CreatedHook) {
+	s.Repo.SetGuidanceCreatedHook(fn)
 }
 
 // AnswerGuidanceRequest forwards to EntRepository.AnswerGuidanceRequest.

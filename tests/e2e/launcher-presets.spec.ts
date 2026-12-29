@@ -15,6 +15,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { test, expect } from "@playwright/test";
+import { OmnibarPage } from './pages/OmnibarPage';
 import { SessionClient } from "./helpers/session-client";
 import { baseUrl, testDir } from './helpers/base-url';
 
@@ -44,22 +45,12 @@ test.describe("launcher-presets", () => {
       { id: "e2e-true", label: "E2E No-Op", argv: ["true"] },
     ]);
 
-    // Pre-seed the first-visit onboarding dialog as dismissed so it doesn't intercept clicks
-    // (same pattern as ci-status-badge.spec.ts / backlog-pipeline-mode.spec.ts).
-    await page.addInitScript(() => {
-      localStorage.setItem("stapler-squad:onboarded", "true");
-    });
-    await page.goto(BASE_URL, { waitUntil: "domcontentloaded", timeout: 10000 });
-    await page.waitForSelector('[data-testid="session-card"], [data-testid="session-row"]', { timeout: 15000 });
-
-    // Ctrl+Shift+K opens the Omnibar directly in creation mode, where OmnibarCreationPanel
-    // (and its Presets section) is rendered.
-    await page.keyboard.press("Control+Shift+K");
-    await page.waitForSelector('[aria-label="Session source input"]', { timeout: 5000 });
+    const omnibar = new OmnibarPage(page);
+    await omnibar.open();
 
     // "Temporary (no git)" needs only a session name — no repo path/detection required —
     // the simplest session type for exercising the preset-select-then-submit flow.
-    await page.getByRole("radio", { name: /Temporary \(no git\)/ }).click();
+    await omnibar.selectType("one_off");
 
     const sessionTitle = `preset-e2e-${Date.now()}`;
     await page.getByLabel("Session Name *").fill(sessionTitle);
@@ -73,7 +64,7 @@ test.describe("launcher-presets", () => {
     await expect(chip).toContainText("E2E No-Op");
     await expect(chip).toContainText("true");
 
-    await page.getByTestId("omnibar-footer-submit").click();
+    await omnibar.submitButton.click();
     await page.waitForURL(/[?&]session=/, { timeout: 15000 });
 
     const sessionId = new URL(page.url()).searchParams.get("session");
@@ -88,16 +79,10 @@ test.describe("launcher-presets", () => {
   test("launcher-presets_should_ShowNotFoundWithTypedId_When_PresetShorthandIdUnknown", async ({ page }) => {
     writePresetsFixture([{ id: "known-one", label: "Known One", argv: ["true"] }]);
 
-    await page.addInitScript(() => {
-      localStorage.setItem("stapler-squad:onboarded", "true");
-    });
-    await page.goto(BASE_URL, { waitUntil: "domcontentloaded", timeout: 10000 });
-    await page.waitForSelector('[data-testid="session-card"], [data-testid="session-row"]', { timeout: 15000 });
+    const omnibar = new OmnibarPage(page);
+    await omnibar.open();
 
-    await page.keyboard.press("Control+Shift+K");
-    await page.waitForSelector('[aria-label="Session source input"]', { timeout: 5000 });
-
-    const input = page.locator('[aria-label="Session source input"]');
+    const input = omnibar.input;
     await input.fill("preset:doesnotexist");
 
     const alert = page.getByTestId("preset-not-found");
@@ -124,14 +109,8 @@ test.describe("launcher-presets", () => {
       })
     );
 
-    await page.addInitScript(() => {
-      localStorage.setItem("stapler-squad:onboarded", "true");
-    });
-    await page.goto(BASE_URL, { waitUntil: "domcontentloaded", timeout: 10000 });
-    await page.waitForSelector('[data-testid="session-card"], [data-testid="session-row"]', { timeout: 15000 });
-
-    await page.keyboard.press("Control+Shift+K");
-    await page.waitForSelector('[aria-label="Session source input"]', { timeout: 5000 });
+    const omnibar = new OmnibarPage(page);
+    await omnibar.open();
 
     const alert = page.getByTestId("preset-config-error");
     await expect(alert).toBeVisible({ timeout: 5000 });
