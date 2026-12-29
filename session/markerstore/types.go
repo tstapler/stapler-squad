@@ -34,6 +34,10 @@ const (
 	PRFixOutcomeSkippedActive = "skipped_active"
 )
 
+// PRFixPromptResetPrefix marks a FlowMarkerPRFixPrompt value recording that the
+// PR recovered: prompts before it no longer count against the cap.
+const PRFixPromptResetPrefix = "recovered|"
+
 // PR-fix trigger values.
 const (
 	PRFixTriggerCI       = "ci"

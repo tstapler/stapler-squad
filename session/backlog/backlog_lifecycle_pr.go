@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
@@ -1809,6 +1811,20 @@ func (l *BacklogLifecycleListener) remediatePRFixWithBackoffGate(ctx context.Con
 	return true, fixErr
 }
 
+// resetPRFixPromptBudget records that a PR recovered, so a later failure gets a
+// fresh prompt cap. It writes only when prompts were sent since the last reset.
+func resetPRFixPromptBudget(ctx context.Context, er *session.EntRepository, itemID string, prNumber int) {
+	markers, err := er.ListFlowMarkersForItem(ctx, itemID, markerstore.FlowMarkerPRFixPrompt, time.Time{}, time.Now().Add(time.Hour))
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] read PR-fix prompts item=%s: %v", itemID, err)
+		return
+	}
+	if len(markers) == 0 || strings.HasPrefix(markers[len(markers)-1].Value, markerstore.PRFixPromptResetPrefix) {
+		return
+	}
+	er.RecordFlowMarker(ctx, itemID, markerstore.FlowMarkerPRFixPrompt, markerstore.PRFixPromptResetPrefix+uuid.New().String(), prNumber)
+}
+
 // reconcilePRPendingItem runs ReconcilePRPending's per-item reconciliation logic for
 // exactly one item, on demand. Extracted (ADR-002) so a webhook-triggered caller
 // (TriggerPRFixForEvent) can invoke the identical logic for a single item without
@@ -2116,11 +2132,12 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		// selfHealStuck structurally cannot see (mirrors the
 		// PRReadyUnmerged handling immediately above).
 		l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRNeedsFix, "ReconcilePRPending/healthy")
-		l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
 		// UNKNOWN mergeability and running CI are not recoveries: releasing on
 		// them would re-notify when the same hold comes back.
 		if prStatus.Mergeable == "MERGEABLE" && !prStatus.CIPending {
 			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/healthy")
+			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
+			resetPRFixPromptBudget(ctx, er, item.ID.String(), item.PrNumber)
 			l.landedTold.Delete(landedToldKey(item.ID.String(), item.PrNumber))
 		}
 		l.ciReruns.clear(item.ID.String())

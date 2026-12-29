@@ -39,6 +39,9 @@ func (s *DeliveryHandlers) promptCount(ctx context.Context, itemID, sessionUUID 
 	}
 	n := 0
 	for _, m := range markers {
+		if strings.HasPrefix(m.Value, markerstore.PRFixPromptResetPrefix) {
+			n = 0
+		}
 		if strings.HasPrefix(m.Value, promptMarkerPrefix(sessionUUID, reason)) {
 			n++
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/markerstore"
 )
 
 // promptTick runs one sweep on a fresh service over the same storage: the
@@ -66,4 +67,20 @@ func TestAutoReopenForPRFix_should_NotReprompt_When_SessionIsStillProducingOutpu
 
 	sent, _ = promptTick(t, storage, itemID, time.Minute)
 	assert.Zero(t, sent)
+}
+
+func TestAutoReopenForPRFix_should_PromptAgain_When_ThePRRecoveredSinceTheCap(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	for range 3 {
+		sent, _ := promptTick(t, storage, itemID, time.Hour)
+		require.Equal(t, 1, sent)
+	}
+
+	storage.RecordFlowMarker(t.Context(), itemID, markerstore.FlowMarkerPRFixPrompt,
+		markerstore.PRFixPromptResetPrefix+"1", 42)
+
+	sent, _ := promptTick(t, storage, itemID, time.Hour)
+	assert.Equal(t, 1, sent)
 }
