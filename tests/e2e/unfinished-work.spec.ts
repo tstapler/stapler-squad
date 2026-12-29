@@ -8,7 +8,7 @@ const _features = [
   FEATURE_CATALOG['unfinished-dismiss'],
   FEATURE_CATALOG['unfinished-snooze'],
 ] as const;
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -91,6 +91,13 @@ async function triggerScanAndWaitForBranch(branch: string, timeoutMs = 15000): P
     await new Promise(r => setTimeout(r, 500));
   }
 }
+
+// Rows of one fixture repo; `.first()` over the whole list can pick another test's repo.
+const repoItem = (page: Page, dir: string) =>
+  page
+    .getByRole('region', { name: new RegExp(`Repository: ${path.basename(dir)}`) })
+    .getByTestId('unfinished-item')
+    .first();
 
 test.beforeAll(async () => {
   // 1. Create a temp bare repo + worktree with uncommitted changes
@@ -300,7 +307,7 @@ test.describe('unfinished-work', () => {
     await page.route('**/DismissWorktree', (route) => route.fulfill({ contentType: 'application/json', body: '{}' }));
     await page.goto(UNFINISHED_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
 
-    const item = page.locator('[data-testid="unfinished-item"]').first();
+    const item = repoItem(page, testSeedDir);
     await expect(item).toBeVisible({ timeout: 10000 });
 
     const dismissRequest = page.waitForRequest(
@@ -317,8 +324,8 @@ test.describe('unfinished-work', () => {
     await dismissBtn.click();
 
     const body = (await dismissRequest).postDataJSON();
-    expect(body.repoPath).toBeTruthy();
-    expect(body.branch).toBeTruthy();
+    expect(path.basename(body.repoPath)).toBe(path.basename(testSeedDir));
+    expect(body.branch).toBe('e2e-feature-branch');
   });
 
   test('unfinished-work > scan completed event updates last-scanned timestamp', async ({ page }) => {
@@ -340,11 +347,8 @@ test.describe('unfinished-work', () => {
   test('unfinished-work > Reattach Session button navigates to session detail', async ({ page }) => {
     await page.goto(UNFINISHED_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
 
-    // Scoped to the fixture repo: it has a session, while other listed repos may not.
-    const item = page
-      .getByRole('region', { name: new RegExp(`Repository: ${path.basename(testSeedDir)}`) })
-      .locator('[data-testid="unfinished-item"]')
-      .first();
+    // The fixture repo has a session, while other listed repos may not.
+    const item = repoItem(page, testSeedDir);
     await expect(item).toBeVisible({ timeout: 10000 });
     await item.click();
 

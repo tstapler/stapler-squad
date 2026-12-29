@@ -12,8 +12,8 @@
   "specCount": 2517,
   "counts": {
    "fail": 85,
-   "pass": 2199,
-   "skipped": 168,
+   "pass": 2223,
+   "skipped": 144,
    "flaky": 65
   }
  },
@@ -57763,7 +57763,7 @@
    "spec": "remote-workspaces.spec.ts",
    "project": "chromium",
    "title": "remote-workspaces > creates a session on the configured remote via the Omnibar remote selector and shows the host badge",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -57811,7 +57811,7 @@
    "spec": "remote-workspaces.spec.ts",
    "project": "chromium-dom",
    "title": "remote-workspaces > creates a session on the configured remote via the Omnibar remote selector and shows the host badge",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -105950,7 +105950,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > Commit & Push button opens commit modal",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106000,7 +106000,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > Dismiss button calls DismissWorktree RPC",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106050,7 +106050,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > Open Session button navigates to home with worktree prefill params",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106100,7 +106100,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > Reattach Session button navigates to session detail",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106150,7 +106150,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > Refresh button triggers a scan RPC",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106200,7 +106200,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > Sources link navigates to /settings/unfinished",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106250,7 +106250,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > filter chips toggle between All Uncommitted Ahead Behind",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106300,7 +106300,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > item card expands and collapses on click",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106350,7 +106350,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > nav badge links to unfinished page",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106400,7 +106400,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > scan completed event updates last-scanned timestamp",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106450,7 +106450,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium",
    "title": "unfinished-work > unfinished-work > shows empty state when no worktrees found",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106500,7 +106500,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > Commit & Push button opens commit modal",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106550,7 +106550,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > Dismiss button calls DismissWorktree RPC",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106600,7 +106600,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > Open Session button navigates to home with worktree prefill params",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106650,7 +106650,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > Reattach Session button navigates to session detail",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106700,7 +106700,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > Refresh button triggers a scan RPC",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106750,7 +106750,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > Sources link navigates to /settings/unfinished",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106800,7 +106800,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > filter chips toggle between All Uncommitted Ahead Behind",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106850,7 +106850,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > item card expands and collapses on click",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106900,7 +106900,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > nav badge links to unfinished page",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -106950,7 +106950,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > scan completed event updates last-scanned timestamp",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
@@ -107000,7 +107000,7 @@
    "spec": "unfinished-work.spec.ts",
    "project": "chromium-dom",
    "title": "unfinished-work > unfinished-work > shows empty state when no worktrees found",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [

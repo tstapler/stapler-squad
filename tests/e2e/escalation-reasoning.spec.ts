@@ -16,8 +16,8 @@
  *
  * Queue entry: a pending hook approval puts the session in the queue on its own
  * (session/review_queue_hook_approval.go). The WriteToSession echo also prints the
- * "Do you want to proceed?" text a real Claude Code dialog would, which the
- * terminal scanner matches; the test no longer depends on that match.
+ * "Do you want to proceed?" text a real Claude Code dialog would; terminal detection of
+ * that text is covered by session/detection's tests, not by this spec.
  *
  * Prerequisites: test server started automatically by global-setup.ts.
  */
@@ -100,10 +100,8 @@ async function rpc<T>(method: string, body: Record<string, unknown>): Promise<T>
 }
 
 /**
- * Writes text into the session's terminal PTY (as real keystrokes) so the
- * ReviewQueuePoller's content-pattern scanner detects a needs-approval
- * prompt, standing in for the permission dialog a real Claude Code process
- * would print. See file header for why this is necessary.
+ * Types the prompt a real Claude Code permission dialog would print, so the terminal holds
+ * what a live session would. Queue entry does not require it (see the file header).
  */
 async function simulateApprovalPrompt(sessionId: string): Promise<void> {
   await rpc('WriteToSession', {

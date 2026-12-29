@@ -257,7 +257,7 @@ test.describe('Up Next tabs', () => {
       // Width alone would also pass if a tab were clipped.
       await upNext.panel('prs').getByTestId('github-auth-tab-device').scrollIntoViewIfNeeded();
       for (const id of ['github-auth-tab-device', 'github-auth-tab-token']) {
-        await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+        await expect(upNext.panel('prs').getByTestId(id)).toBeInViewport({ ratio: 1 });
       }
     });
   });

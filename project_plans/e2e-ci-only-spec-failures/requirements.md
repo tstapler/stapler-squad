@@ -21,7 +21,8 @@ triage category covered them.
 ## Changed premises
 - The Next build is gone; CI runs the Bun build (`tests/e2e/README.md`). Criterion 7 is read against it.
 - Criteria 2, 3 and 9 assume two missing features. Both exist and their specs pass on main
-  (see research). The owner has been asked to waive them; no false triage entry is added meanwhile.
+  (see research). The owner declined a waiver: criteria 2, 3 and 9 are recorded as failed
+  (not met as written), and no false triage entry is added.
 
 ## Out of scope
 Other failing specs, re-recording the whole baseline.
