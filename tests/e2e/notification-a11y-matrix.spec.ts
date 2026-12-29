@@ -10,7 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { NotificationTray, ToastDeck, sendNotification, sendOnceStreamLive, watchStreamLive } from './pages/NotificationPanel';
+import { NotificationTray, ToastDeck, sendNotification, sendOnceStreamLive, watchStreamLive, WHAT_CHANGED_SEEN_KEY } from './pages/NotificationPanel';
 import { profiles, setKeyboardOpen } from './helpers/viewport-profiles';
 import { baseUrl } from './helpers/base-url';
 
@@ -24,10 +24,9 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
  * that arrive while the page is open.
  */
 async function seedAndOpen(page: Page, request: Parameters<typeof sendNotification>[0], prefix: string) {
-  // The one-time "What changed" card is covered by NotificationPanel.test.tsx; suppress it so it never clips a phone peek sheet.
   await page.addInitScript(
     (keys) => keys.forEach((key) => localStorage.setItem(key, 'true')),
-    [ONBOARDED_KEY, 'ssq.notifications.whatChangedSeen'],
+    [ONBOARDED_KEY, WHAT_CHANGED_SEEN_KEY],
   );
   watchStreamLive(page);
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
@@ -227,7 +226,6 @@ test.describe('notification a11y matrix', () => {
       await tray.entry.or(tray.handle).first().locator('button').or(tray.handle).first().click();
       await tray.expectOpen();
       // A 320x640 peek (27% of the height, TS-1) holds only the header and tabs; expand to reach the card.
-      if ((await tray.tray.getAttribute('data-sheet')) === 'peek') await tray.tray.getByTestId('tray-expand').click();
       await tray.expandForMeasurement();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(1);

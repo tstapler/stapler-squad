@@ -13,6 +13,7 @@ import {
   sendNotification,
   sendOnceStreamLive,
   watchStreamLive,
+  WHAT_CHANGED_SEEN_KEY,
 } from './pages/NotificationPanel';
 import { profiles } from './helpers/viewport-profiles';
 import { baseUrl } from './helpers/base-url';
@@ -78,11 +79,12 @@ const CLEAR_RPC = 'ClearNotificationHistory';
 test.describe('tray bulk actions with seeded decisions (Story 4.4)', () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript(
-      ([onboarded, undoKey]) => {
+      ([onboarded, undoKey, seenKey]) => {
         localStorage.setItem(onboarded, 'true');
+        localStorage.setItem(seenKey, 'true');
         localStorage.setItem(undoKey, '5000'); // the shortest undo window keeps the spec fast
       },
-      [ONBOARDED_KEY, 'ssq.notifications.undoWindow'],
+      [ONBOARDED_KEY, 'ssq.notifications.undoWindow', WHAT_CHANGED_SEEN_KEY],
     );
   });
 
@@ -98,8 +100,6 @@ test.describe('tray bulk actions with seeded decisions (Story 4.4)', () => {
   }
 
   async function openTray(page: import('@playwright/test').Page) {
-    // The one-time "What changed" card is covered by NotificationPanel.test.tsx; suppress it so it never clips a phone peek sheet.
-    await page.addInitScript(() => localStorage.setItem('ssq.notifications.whatChangedSeen', 'true'));
     const tray = new NotificationTray(page);
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
     await expect(tray.handle).toBeVisible();

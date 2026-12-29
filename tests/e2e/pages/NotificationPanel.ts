@@ -313,6 +313,9 @@ export class NotificationTray {
 
 const ONBOARDED_STORAGE_KEY = 'stapler-squad:onboarded';
 
+/** Set to 'true' to suppress the one-time "What changed" card, which clips on a phone peek sheet. */
+export const WHAT_CHANGED_SEEN_KEY = 'ssq.notifications.whatChangedSeen';
+
 /** Marks the app onboarded for this page, loads it and opens the tray (expanded on a phone). */
 export async function openNotificationTray(page: Page, baseUrl: string): Promise<NotificationTray> {
   await page.addInitScript((k) => localStorage.setItem(k, 'true'), ONBOARDED_STORAGE_KEY);
