@@ -65,17 +65,18 @@ PR #1415 also fixed two stale assertions in window-switch-a11y:
 2. `tablistKeys_should_KeepFocusOnTargetTab`: Tab from the active window tab now lands on
    the "New window" button (outside the tabpanel). Fixed to Tab until focus is inside the panel.
 
-## Findings 4-6 (corrected during implementation)
+## Findings 4-6 (from the original job logs)
 
-The earlier "Next SSR timing, passes on Bun" explanations were wrong. An empty `bun-expected-diff.json` does
-not show a spec passes: baseline-`fail` rows are excluded from the gate without being listed there.
+VERIFIED from `gh run view <run> --log` for 40815236216, 40818033842 and 40818036314: the a11y, keepalive and
+jump-to-session tests failed on the **Bun** shards of the same runs as on the Next shards, so none was Next-specific.
 
-- **a11y-responsiveness-states**: VERIFIED failing on Bun (E2E full runs 52017501055 and 52011320325, and
-  locally). axe `nested-interactive`: the close `<button>` sat inside each `role="tab"`.
-- **window-keepalive** (`keypress_should_BeHandledOnce_When_TwoWindowsMounted`): VERIFIED failing in the same
-  runs. The tab hover preview opened under the parked pointer and intercepted the pane-header click. Reproduced
-  locally by waiting for `window-hover-preview` before clicking.
-- **jump-to-session**: passes in both runs and locally. Original cause not determined.
+- **a11y-responsiveness-states**: axe `nested-interactive` (the close `<button>` inside each `role="tab"`), on both
+  builds. Fixed in this PR.
+- **window-keepalive**: pane count stayed 2 after Ctrl+backslash. The click landed on a session row in the pane body,
+  whose keyboard context ignores the shortcut. Fixed by `ada87345b`. A second, later failure of the same test (hover
+  preview over the pane header, runs 52017501055 and 52143599653) is fixed in this PR.
+- **jump-to-session**: `locator.click` timeout, "element is outside of the viewport" for the role menu item. INFERRED
+  fixed by `b9d3fe68e` (keeps the role menu on screen); the test passes on current main.
 
 ## Finding 7: CI reports and two further races (verified against downloaded `e2e-full-report` JSON)
 
@@ -115,7 +116,8 @@ absolute positioning or a portal), but that is beyond the scope of this item.
 | window-switch-a11y stale assertions | Tab-sequence and scoping bugs | PR #1415 |
 | All 5 specs on "Next build" | Next build removed | PR #1385 |
 | a11y-responsiveness axe violations | Real nested-interactive violation | This item |
-| window-keepalive click timeout | Hover preview covers pane header | This item |
-| jump-to-session role-picker timeout | Not determined; no longer reproduces | - |
+| window-keepalive pane count (as filed) | Click landed in the pane body | `ada87345b` |
+| window-keepalive click timeout (later) | Hover preview covers pane header | This item |
+| jump-to-session role-picker timeout | Role menu outside the viewport | `b9d3fe68e` (inferred) |
 
 **Remaining work**: fix the two live failures, then add the triage entry and update the four baseline rows.
