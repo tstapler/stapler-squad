@@ -458,3 +458,15 @@ func TestShouldNotify_ShouldBeFalse_WhenMediumPriorityErrorProbe(t *testing.T) {
 	const typeError = int32(7) // NOTIFICATION_TYPE_ERROR
 	assert.False(t, shouldNotify(events.EventNotification, priorityMedium, typeError, time.Minute))
 }
+
+func TestBuildInlineNotification_should_LinkTheBacklogItem_When_QuestionIsItemScoped(t *testing.T) {
+	t.Parallel()
+	n, ok := buildInlineNotification(&events.Event{
+		Type: events.EventNotification, Timestamp: time.Now(), SessionID: "item-1", NotificationID: "guidance-r1",
+		NotificationPriority: priorityUrgent, NotificationTitle: "Question", NotificationMessage: "Q?",
+		NotificationMetadata: map[string]string{"item_id": "item-1", "guidance_request_id": "r1"},
+	})
+
+	require.True(t, ok)
+	assert.Equal(t, "/backlog?item=item-1", n.Data["url"])
+}

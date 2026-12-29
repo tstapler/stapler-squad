@@ -363,6 +363,31 @@ func (n *SlackNotifier) NotifyApprovalPending(ctx context.Context, cfg *config.C
 	})
 }
 
+// NotifyGuidanceRequest tells the owner a question is waiting. No-ops without a
+// webhook; non-blocking. path is the dashboard path that opens the question.
+func (n *SlackNotifier) NotifyGuidanceRequest(ctx context.Context, cfg *config.Config, title, question, dashboardURL, path string) {
+	n.dispatchAsync(ctx, func(ctx context.Context) {
+		webhookURL, err := resolveSlackWebhookURL(cfg)
+		if err != nil {
+			log.Warn("SlackNotifier: failed to resolve webhook url", "error", err)
+			return
+		}
+		if webhookURL == "" {
+			return
+		}
+		primary := fmt.Sprintf("*%s*", escapeSlackMrkdwn(questionkit.SanitizeNotificationText(title)))
+		blocks := []slackBlock{
+			{Type: "section", Text: &slackBlockText{Type: "mrkdwn", Text: primary}},
+			{Type: "section", Text: &slackBlockText{Type: "mrkdwn", Text: truncateForSlackBlock(escapeSlackMrkdwn(questionkit.SanitizeNotificationText(question)), maxSlackBlockTextLen)}},
+		}
+		if dashboardURL != "" {
+			linkText := fmt.Sprintf("<%s%s|Answer in Stapler Squad>", dashboardURL, path)
+			blocks = append(blocks, slackBlock{Type: "section", Text: &slackBlockText{Type: "mrkdwn", Text: linkText}})
+		}
+		_ = n.postToSlack(ctx, webhookURL, slackWebhookPayload{Text: primary, Blocks: blocks}) // failure already logged
+	})
+}
+
 // MaybeNotifyQueueDepthThreshold implements the edge-triggered digest latch:
 // fires exactly one Slack digest per crossing above threshold, resetting
 // when depth drops back below it. threshold <= 0 always returns false.

@@ -120,6 +120,7 @@ type BacklogLifecycleListener struct {
 	// SetRepoSettingsSeam) and the per-repo preflight dedupe state.
 	repoSettingsMu    sync.Mutex
 	repoSettings      RepoSettingsSeam
+	mergeHold         MergeHold // guarded by repoSettingsMu
 	preflightSentAt   map[string]time.Time
 	preflightNowFn    func() time.Time
 	preflightWarmWG   sync.WaitGroup

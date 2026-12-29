@@ -134,6 +134,7 @@ go_test(
         "backlog_service_prfix_cross_repo_test.go",
         "backlog_service_reads_wiring_test.go",
         "backlog_service_repopath_test.go",
+        "backlog_service_rereview_isolation_test.go",
         "backlog_service_round_membership_test.go",
         "backlog_service_ship_status_test.go",
         "backlog_service_ship_test.go",

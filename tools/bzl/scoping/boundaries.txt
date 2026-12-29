@@ -7,6 +7,7 @@ session/backlog/liveness !server
 session/backlog/pipeline !server
 session/backlog/reviewgate !server
 session/backlog/chains !server
+session/backlog/mergehold !server
 session/internal/sessiontest !server
 session/internal/procbackendtest !server
 server !server/web  # main wires the embed, so a web-only change does not retest the server
