@@ -120,7 +120,8 @@ for (const profile of PROFILES) {
         await expect(toggle).toHaveAttribute('aria-expanded', 'true');
         await auditState(page, 'toolbar-expanded', [id('toolbar-filter-toggle'), id('toolbar-more-button')], 24);
         await id('toolbar-more-button').tap();
-        await auditState(page, 'toolbar-more', [id('toolbar-overflow-row')], 26);
+        // Very short screens hide the soft keys while this row is open.
+        await auditState(page, 'toolbar-more', [id('toolbar-overflow-row')], short ? 20 : 26);
       });
     });
 

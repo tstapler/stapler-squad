@@ -34,7 +34,7 @@ export const toolbar = style({
     "screen and (max-width: 768px)": {
       padding: "0.5rem 0.75rem",
     },
-    "(pointer: coarse)": { flexWrap: "wrap", gap: "0.25rem", flexShrink: 1, minHeight: 0, overflowY: "auto" },
+    "(pointer: coarse)": { flexWrap: "wrap", gap: "0.25rem" },
   },
   selectors: { ':root[data-vkb="1"] &': { paddingTop: "2px", paddingBottom: "2px" } },
 });
@@ -368,8 +368,6 @@ export const terminal = style({
       paddingLeft: "var(--safe-area-left, 0px)",
       paddingRight: "var(--safe-area-right, 0px)",
     },
-    // Keeps "Copy all" whole when an opened toolbar takes the pane; the toolbar scrolls instead.
-    "(pointer: coarse)": { minHeight: "calc(var(--min-touch-target, 44px) + 16px)" },
   },
 });
 
@@ -803,3 +801,12 @@ globalStyle(mobileKeyboard, {
 globalStyle(`${mobileKeyExtraRow}[data-expanded="true"]`, { "@media": { [SHORT_TOUCH]: { order: -1 } } });
 globalStyle(`${mobileKeyExtraRow}[data-expanded="true"] > *`, { "@media": { [SHORT_TOUCH]: { order: -1 } } });
 globalStyle(`${mobileKeyMore}[aria-expanded="true"]`, { "@media": { [SHORT_TOUCH]: { order: -2 } } });
+
+// The "More" row can outgrow a short pane: it scrolls, leaving the terminal room for a whole "Copy all". On the
+// shortest screens the soft keys make way for it, since one is picking an action rather than typing.
+const withMore = `${container}:has(${mobileOverflowRow})`;
+const terminalFloor = { minHeight: "calc(var(--min-touch-target, 44px) + 16px)" };
+globalStyle(`${withMore} ${mobileOverflowRow}`, { "@media": { "(pointer: coarse)": { flexShrink: 1, minHeight: 0, overflowY: "auto" } } });
+globalStyle(`${withMore} ${terminal}`, { "@media": { "(pointer: coarse)": terminalFloor } });
+globalStyle(`:root[data-vkb="1"] ${terminal}`, { "@media": { [SHORT_TOUCH]: terminalFloor } });
+globalStyle(`${withMore} ${mobileKeyboard}`, { "@media": { [SHORT_TOUCH]: { display: "none" } } });

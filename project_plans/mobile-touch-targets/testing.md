@@ -26,7 +26,7 @@ Profiles: the owner phone (662x1119 layout on a 444x961 screen, with floors of 2
 shrunk), Ctrl-key row shown, toolbar expanded, toolbar "More" open, and an approval item.
 
 The same spec checks that swiping the soft keys sends nothing to the session, that "^…" reveals keys on screen,
-that a hidden toolbar keeps its live region and returns when disconnected, and that only the terminal tab drops
+that a toolbar hidden while typing keeps its live region and returns when disconnected, and that only the terminal tab drops
 its padding.
 
 ## Known gap: landscape
