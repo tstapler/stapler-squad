@@ -274,6 +274,6 @@ Measured on PR #2185 (run 51289463061, code diff touching a global input so ever
 
 ### Fewer repeated builds on PRs (2026-12-24)
 
-`coverage` shards are `race`, `guards`, `smoke` and `jest`; the required names are unchanged. On a pull request the `bazel` job leaves out `//:stapler-squad` and `//web-app:jest`, which `smoke` and `jest` run; a push to main still runs both in `bazel`. Each shard selects affected targets first and stops before the cache restore if it has nothing to run.
+`coverage` shards are `race`, `guards`, `smoke` and `jest`; the required names are unchanged. On a pull request the `bazel` job leaves out `//:stapler-squad` and `//web-app:jest`, which `smoke` and `jest` run (`smoke` only when a weave input changed, see `smokeInputs` in `tools/ci/affected-targets`); a push to main still runs both in `bazel`. Each shard selects affected targets first and stops before the cache restore if it has nothing to run.
 
 Packing was set from `vmstat` samples on two PR runs (4 vCPU, 16 GB): `jest` peaks at 12.5-12.9 GB so it runs alone; `guards` averages 2.6-2.8 vCPU over its whole job; `race` (skipped or small) and `server/mcp` (0.7-2.1 vCPU, under 3 GB) share one `--config=race` Bazel invocation and the `bazel-main-race` cache prefix, which only main's `race` shard writes. Guarded by `tools/ci/workflowguards`.
