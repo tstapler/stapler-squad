@@ -410,6 +410,8 @@ export const addAccountPanel = style({
 
 export const authTabs = style({
   display: "flex",
+  // Wraps so both tabs stay reachable at 320px with WCAG 1.4.12 text spacing.
+  flexWrap: "wrap",
   alignItems: "center",
   gap: vars.space["1"],
 });

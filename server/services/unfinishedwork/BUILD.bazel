@@ -33,6 +33,7 @@ alias(
 go_test(
     name = "unfinishedwork_test",
     srcs = [
+        "unfinished_work_dismiss_test.go",
         "unfinished_work_misc_test.go",
         "unfinished_work_service_watchdir_test.go",
         "unfinished_work_test.go",
