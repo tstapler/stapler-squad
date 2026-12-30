@@ -36,6 +36,19 @@ height: controls are clipped and overlapped, and the terminal is 3-4 rows. The l
 size rule, only inside the session pane, with the keyboard closed and open. Outside that pane the app sidebar
 links are still small in the zoomed profile.
 
+## Terminal first (keyboard open)
+
+`terminal-first.spec.ts` runs the workspace view and the review-queue session view. It counts tmux pane rows with
+the keyboard open, then with each of toolbar, More, output filter and the scrolling picker open (rows with nothing
+painted over them), checks that nothing covers the text before anything is opened, that the cursor line is above the
+keyboard, and that closing gives the lines back.
+
+Floors: 18 lines (owner phone at 100%, 390x844), 22 (owner phone at 67%), 14 (360x740); 10 with anything open.
+
+With the keyboard open, anything marked `data-kb-hide` leaves (workspace bar, pane title, pane switcher, tabs,
+session header, ask, action tray, floating bell, "Copy all"), unless one of its own fields holds the focus. Close
+the keyboard to get them back. New chrome around the terminal needs the attribute.
+
 ## New controls
 
 Elements are discovered by tag and role inside the open dialog, so there is no selector list to maintain. In the
