@@ -9,13 +9,11 @@ import (
 	"github.com/tstapler/stapler-squad/server/middleware"
 )
 
-func TestHumanTypedWrite_should_TrustOnlyTheOwner_When_OwnerOnlyIsOn(t *testing.T) {
+func TestHumanTypedWrite_should_TrustOnlyASignedInOwner(t *testing.T) {
 	t.Parallel()
-	owner := middleware.ContextWithOwnerSession(context.Background())
 	noSignIn := context.WithValue(context.Background(), requestRecordKey{}, RequestRecord{AuthMode: AuthModeNone})
 
-	assert.True(t, humanTypedWrite(owner, true))
-	assert.True(t, humanTypedWrite(noSignIn, false))
-	assert.False(t, humanTypedWrite(noSignIn, true))
-	assert.False(t, humanTypedWrite(context.Background(), false), "in-process callers are not a person typing")
+	assert.True(t, HumanTypedWrite(middleware.ContextWithOwnerSession(context.Background())))
+	assert.False(t, HumanTypedWrite(noSignIn), "a listener without sign-in cannot tell an agent from a person")
+	assert.False(t, HumanTypedWrite(context.Background()), "in-process callers are not a person typing")
 }

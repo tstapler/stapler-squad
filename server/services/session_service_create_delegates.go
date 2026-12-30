@@ -75,6 +75,7 @@ func (s *SessionService) createDeps() sessioncreate.Deps {
 		Instances:            s.GetInstances,
 		RemoveFromAllPollers: s.removeFromAllPollers,
 		ArchiveSession:       s.ArchiveSession,
+		Authorize:            s.authorizeCreate,
 	}
 }
 

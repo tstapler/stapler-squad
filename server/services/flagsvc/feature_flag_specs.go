@@ -405,11 +405,11 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        config.FlagPushSubscriptionChecks,
-		Description: "Push subscriptions: accept only browser push services, stop sending when the sign-in that made a subscription is revoked, and origin-check the subscribe routes. Applies at once. Default: off.",
+		Description: "Push subscriptions: accept only browser push services, and stop sending when the sign-in that made a subscription is revoked. Applies at once. Default: off.",
 	},
 	{
 		Name:        config.FlagPaneWriteGate,
-		Description: "Hold agent and automated terminal writes while a session waits on an approval or dialog, including a Claude screen that cannot be read. Applies at once. Default: off.",
+		Description: "Hold agent, automated and signed-out terminal writes (daemon auto-yes included) while a session waits on an approval or dialog, including a Claude screen that cannot be read. Applies at once. Default: off.",
 	},
 	{
 		Name:        config.FlagMCPRulesTightenOnly,
@@ -417,7 +417,7 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        access.OwnerOnlyApprovalsFlag,
-		Description: "Only a signed-in browser may allow a tool call or loosen approval rules; deny always works, as do Slack clicks and rule reconciliation. Only the signed-in owner can change this flag. Default: off.",
+		Description: "Only a signed-in browser may allow a tool call, loosen approval rules, write Claude or Slack config, change saved programs and session defaults, or start a session that skips prompts; deny always works, as do Slack clicks and rule reconciliation. Only the signed-in owner can change this flag. Default: off.",
 	},
 }
 

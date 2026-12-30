@@ -14,17 +14,9 @@ const OwnerOnlyApprovalsFlag = config.FlagApprovalOwnerOnly
 // OwnerOnlyApprovals reads the flag live.
 func OwnerOnlyApprovals() bool { return config.FlagOn(OwnerOnlyApprovalsFlag) }
 
-// HumanTypedWrite reports whether a pane write made by this request is the owner typing:
-// a signed-in browser, or any caller of a listener that needs no sign-in while
-// OwnerOnlyApprovals is off. Such a write is not held back by a pending dialog.
+// HumanTypedWrite reports whether a pane write made by this request is the owner typing,
+// which a pending dialog does not hold back. Only a signed-in browser proves that: on a
+// listener without sign-in an agent and the web UI look the same.
 func HumanTypedWrite(ctx context.Context) bool {
-	return humanTypedWrite(ctx, OwnerOnlyApprovals())
-}
-
-func humanTypedWrite(ctx context.Context, ownerOnly bool) bool {
-	if middleware.RequireOwner(ctx) == nil {
-		return true
-	}
-	rec, ok := RequestRecordFrom(ctx)
-	return ok && rec.AuthMode == AuthModeNone && !ownerOnly
+	return middleware.RequireOwner(ctx) == nil
 }
