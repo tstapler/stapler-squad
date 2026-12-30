@@ -46,7 +46,7 @@ keyboard, and that closing gives the lines back.
 Floors: 18 lines (owner phone at 100%, 390x844), 22 (owner phone at 67%), 14 (360x740); 10 with anything open.
 
 With the keyboard open, anything marked `data-kb-hide` leaves (workspace bar, pane title, pane switcher, tabs,
-session header, ask, action tray, floating bell, "Copy all"), unless one of its own fields holds the focus. Close
+session header, ask, floating bell, "Copy all"), unless one of its own fields holds the focus. The action tray stays, as one row. Close
 the keyboard to get them back. New chrome around the terminal needs the attribute.
 
 ## New controls

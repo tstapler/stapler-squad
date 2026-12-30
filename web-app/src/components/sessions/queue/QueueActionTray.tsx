@@ -26,7 +26,7 @@ export function QueueActionTray({ item, api, position, total, nextTitle, onPrevi
   const slotNode = useQueueTraySlot();
   const trayRef = usePublishTrayHeight(); // the toast dock reads --queue-tray-height so it sits above the tray, never over the terminal keys
   return (
-    <div ref={trayRef} className={styles.tray} data-testid="queue-action-tray" data-kb-hide="">
+    <div ref={trayRef} className={styles.tray} data-testid="queue-action-tray">
       {/* The phone toast deck renders here, between the terminal soft keys and the controls below. */}
       <div data-testid="queue-tray-toast-slot" style={slotNode ? { marginBottom: 8 } : undefined}>{slotNode}</div>
       <div className={styles.trayBody}>

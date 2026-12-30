@@ -99,7 +99,7 @@ for (const profile of PROFILES) {
           }
           const toolbar = keyboard && short ? [] : [id('toolbar-toggle')];
           // Typing leaves only the terminal's own controls (terminal-first.spec.ts counts the lines that buys).
-          if (keyboard) await softExpect(id('queue-action-tray'), 'keyboard-open: tray gone').toBeHidden();
+          if (keyboard) await softExpect(id("queue-ask-panel"), "keyboard-open: ask gone").toBeHidden();
           await auditState(page, state, [...(keyboard ? [] : chrome), ...toolbar, key('Escape')], keyboard ? (short ? 12 : 18) : 22);
         }
 

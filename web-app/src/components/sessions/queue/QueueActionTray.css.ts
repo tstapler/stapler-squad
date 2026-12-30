@@ -11,7 +11,8 @@ export const tray = style({
   boxSizing: "border-box",
   borderTop: `1px solid ${vars.color.borderSubtle}`,
   background: vars.color.cardBackground,
-  selectors: { ':root[data-vkb="1"] &': { paddingTop: "4px" } },
+  // Keyboard open: every pixel is a terminal line; the nav the padding cleared is under the keyboard.
+  selectors: { ':root[data-vkb="1"] &': { paddingTop: "1px", paddingBottom: "1px" } },
   "@media": {
     // The fixed BottomNav paints over the modal at this width, so its height is reserved here (zero with the soft keyboard open: the nav sits under it).
     "(max-width: 899px)": { paddingBottom: "calc(8px + var(--nav-clearance, var(--bottom-nav-height, 72px)) + var(--safe-area-bottom, 0px))" },
