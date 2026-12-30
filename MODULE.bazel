@@ -177,12 +177,12 @@ bun_install(
 # --- Own ghostty-vt.wasm build (main #1491, ADR-039): pinned Ghostty fork + Zig, built by third_party/ghostty. ---
 # scripts/build-ghostty-wasm.sh greps the pin values below (`^NAME = "`), so keep each on one line.
 # ── Ghostty source: a commit of the tstapler/ghostty fork, pinned by sha256 ───
-# Upstream plus our patches as commits on ssq/main (tag ssq.2); see docs/how-to/ghostty-fork-workflow.md.
+# Upstream plus our patches as commits on ssq/main (tag ssq.3); see docs/how-to/ghostty-fork-workflow.md.
 GHOSTTY_ORG = "tstapler"
 
-GHOSTTY_REV = "c2dde77f6c283c0e489fbda3340af1c4a3cce272"
+GHOSTTY_REV = "d0c7f3f149db9b46be2714423c9cbd0f99f72644"
 
-GHOSTTY_SHA256 = "8d853c6761f72f02f42cbbfadd798393114a686b6be83745d48a777e0d32b759"
+GHOSTTY_SHA256 = "0a6df1e6b308246384158d2c37f644c918ee09a5b8b27b8cbd22b593527d3043"
 
 http_archive(
     name = "ghostty_src",
