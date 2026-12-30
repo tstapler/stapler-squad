@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N64 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N64">
+<div data-where>Session card (<code>SessionCard.tsx</code>): it shows the label "Rate limited" with the reset time, and the overflow menu can disable auto-resume (<code>SessionActionsOverflow.tsx</code>). New: both actions on the card itself.</div>
+<template data-desktop data-view="page" data-title="Sessions">
+<div class="pad"><div class="card warn"><div class="row between"><b class="small">infra-lint-cleanup</b><span class="badge err">Rate limited · resets 14:00</span></div><div class="small muted">~/code/acme/shopfront · auto-resume in 4h 19m</div><div class="row wrap new"><span class="btn sm primary">Resume now</span><span class="btn sm">Cancel auto-resume</span><span class="newtag">NEW</span></div></div><div class="card"><b class="small">docs-search-index</b><span class="small muted">Idle</span></div></div>
+</template>
+<template data-phone data-view="page" data-title="Sessions">
+<div class="pad"><div class="card warn"><div class="row between"><b class="small">infra-lint-cleanup</b><span class="badge err">Rate limited · resets 14:00</span></div><div class="small muted">~/code/acme/shopfront · auto-resume in 4h 19m</div><div class="row wrap new"><span class="btn sm primary">Resume now</span><span class="btn sm">Cancel auto-resume</span><span class="newtag">NEW</span></div></div><div class="card"><b class="small">docs-search-index</b><span class="small muted">Idle</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

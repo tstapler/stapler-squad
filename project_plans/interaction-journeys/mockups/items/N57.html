@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N57 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N57">
+<div data-where>Rule builder (<code>components/rules/RuleBuilderForm.tsx</code>). <code>RulePreview.tsx</code> already shows example matches and non-matches built from the criteria. New: replay the rule over recorded approval history before saving.</div>
+<template data-desktop data-view="page" data-title="Rules" data-nav="Rules">
+<div class="pad"><div class="card"><b>New rule</b><div class="small muted">Command pattern</div><div class="input">git push *</div><div class="row">Decision <span class="seg"><span class="on">Allow</span><span class="">Ask</span><span class="">Deny</span></span></div></div><div class="row end"><span class="new"><span class="btn ">Test against history</span></span><span class="btn primary">Save rule</span></div><div class="card new warn"><b>Against last 7 days <span class="newtag">NEW</span></b><div class="small">14 of 212 past calls match. <b>2 you denied</b> would now be allowed.</div><div class="code">✗ git push --force origin main
+✗ git push --delete origin release
+✓ git push origin fix/retry-backoff
+  + 11 more you approved</div><div class="row end wrap"><span class="btn ">Narrow pattern</span><span class="btn danger">Save anyway</span></div></div></div>
+</template>
+<template data-phone data-view="page" data-title="New rule" data-nav="More">
+<div class="pad"><div class="card"><b>New rule</b><div class="small muted">Command pattern</div><div class="input">git push *</div><div class="row">Decision <span class="seg"><span class="on">Allow</span><span class="">Ask</span><span class="">Deny</span></span></div></div><div class="row end"><span class="new"><span class="btn ">Test on history</span></span></div><div class="card new warn"><b>Against last 7 days <span class="newtag">NEW</span></b><div class="small">14 of 212 past calls match. <b>2 you denied</b> would now be allowed.</div><div class="code">✗ git push --force origin main
+✗ git push --delete origin release
+✓ git push origin fix/retry-backoff
+  + 11 more you approved</div><div class="row end wrap"><span class="btn ">Narrow pattern</span><span class="btn danger">Save anyway</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

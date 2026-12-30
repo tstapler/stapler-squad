@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N105 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N105">
+<div data-where>No counterpart: Stapler Squad is single-owner, with passkey sign-in (<code>server/auth/</code>, <code>/account</code>). Users, roles and SSO would change authorization across every API. Scope outlier: one screen.</div>
+<template data-desktop data-view="page" data-title="Settings · Team" data-nav="Settings">
+<div class="pad"><div class="row between"><h3 class="h">Users <span class="newtag">NEW</span></h3><span class="btn primary">Invite</span></div><div class="col new"><table class="table"><tr><th>User</th><th>Role</th><th>Sign-in</th><th>State</th></tr><tr><td>owner@example.com</td><td>Owner</td><td>Passkey</td><td><span class="badge ok">Active</span></td></tr><tr><td>sam@example.com</td><td>Member</td><td>SSO</td><td><span class="badge ok">Active</span></td></tr><tr><td>lee@example.com</td><td>Viewer</td><td>SSO</td><td><span class="badge warn">Invited</span></td></tr></table></div><div class="card new"><b>Team rules</b><div class="set"><div><b>Members may approve migrations</b><small>Off: owner only</small></div><span class="tog"></span></div><div class="set"><div><b>Shared agents visible to all</b><small>Profiles shared read-only</small></div><span class="tog on"></span></div></div></div>
+</template>
+<template data-phone data-view="page" data-title="Team" data-nav="More">
+<div class="pad"><div class="row between"><h3 class="h">Users <span class="newtag">NEW</span></h3><span class="btn primary">Invite</span></div><div class="col new"><div class="card"><div class="row between"><b class="small">owner@example.com</b><span class="badge ok">Active</span></div><div class="small muted">Owner · Passkey</div></div><div class="card"><div class="row between"><b class="small">sam@example.com</b><span class="badge ok">Active</span></div><div class="small muted">Member · SSO</div></div><div class="card"><div class="row between"><b class="small">lee@example.com</b><span class="badge warn">Invited</span></div><div class="small muted">Viewer · SSO</div></div></div><div class="card new"><b>Team rules</b><div class="set"><div><b>Members may approve migrations</b><small>Off: owner only</small></div><span class="tog"></span></div><div class="set"><div><b>Shared agents visible to all</b><small>Profiles shared read-only</small></div><span class="tog on"></span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

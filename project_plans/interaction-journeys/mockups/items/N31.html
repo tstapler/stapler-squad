@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N31 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N31">
+<div data-where>Up arrow in an empty message box, or a History button on phone. The prompt-history RPC and client hook exist; no component calls them.</div>
+<template data-desktop >
+<x-term></x-term><div class="composer "><div class="card new" style="gap:2px"><div class="small muted">Recent prompts <span class="newtag">NEW</span></div><div class="opt on">make the payment retry use exponential backoff</div><div class="opt">run the payments tests again</div><div class="opt">explain why CI failed on lint</div></div><div class="box">make the payment retry use exponential backoff</div><div class="row wrap"><span class="badge">↑ ↓ to browse</span><span class="btn sm ghost">⟲ History</span><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-keys="false">
+<x-term></x-term><div class="composer "><div class="card new" style="gap:2px"><div class="small muted">Recent prompts <span class="newtag">NEW</span></div><div class="opt on">make the payment retry use exponential backoff</div><div class="opt">run the payments tests again</div><div class="opt">explain why CI failed on lint</div></div><div class="box">make the payment retry use exponential backoff</div><div class="row wrap"><span class="badge">↑ ↓ to browse</span><span class="btn sm ghost">⟲ History</span><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N50 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N50">
+<div data-where>Diff tab (<code>DiffPane.tsx</code> / <code>diff/RichDiff.tsx</code>): its toolbar has file sidebar, hunk jumps, refresh and split/unified, but no scope choice. New: a scope switch. Needs a snapshot of the worktree at each turn start; <code>GetSessionDiff</code> has no such scope today.</div>
+<template data-desktop data-tab="diff">
+<div class="pad"><div class="row wrap"><span class="new"><span class="seg"><span class="on">Last turn</span><span class="">Uncommitted</span><span class="">Branch</span></span></span> <span class="newtag">NEW</span><span class="grow"></span><span class="btn sm">↑</span><span class="btn sm">↓</span><span class="btn sm">⟳</span><span class="seg"><span class="on">Unified</span><span class="">Split</span></span></div><div class="small muted">Turn 7 · "add jitter and a cap" · 1 file, 2 min ago (branch total: 9 files)</div><div class="row between small"><span>▾ internal/payments/retry.go</span><span class="badge ok">+3 −1</span></div><div class="code" style="word-break:normal">internal/payments/retry.go
+<span style="color:#9ca3af">@@ -41,6 +41,9 @@ func (r *Retrier) Do</span>
+<span style="color:#f87171">-  delay := base</span>
+<span style="color:#4ade80">+  delay := base &lt;&lt; attempt</span>
+<span style="color:#4ade80">+  delay = min(delay, maxDelay)</span>
+<span style="color:#4ade80">+  delay += jitter(delay)</span>
+   time.Sleep(delay)</div></div>
+</template>
+<template data-phone data-tab="diff">
+<div class="pad"><div><span class="new"><span class="seg"><span class="on">Last turn</span><span class="">Uncommitted</span><span class="">Branch</span></span></span> <span class="newtag">NEW</span></div><div class="small muted">Turn 7 · "add jitter and a cap" · 1 file<br>Branch total: 9 files</div><div class="row between small"><span>▾ internal/payments/retry.go</span><span class="badge ok">+3 −1</span></div><div class="code" style="word-break:normal">internal/payments/retry.go
+<span style="color:#9ca3af">@@ -41,6 +41,9 @@ func (r *Retrier) Do</span>
+<span style="color:#f87171">-  delay := base</span>
+<span style="color:#4ade80">+  delay := base &lt;&lt; attempt</span>
+<span style="color:#4ade80">+  delay = min(delay, maxDelay)</span>
+<span style="color:#4ade80">+  delay += jitter(delay)</span>
+   time.Sleep(delay)</div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

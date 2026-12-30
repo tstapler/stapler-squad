@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N91 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N91">
+<div data-where>Session detail header. Session deep links (<code>web-app/src/app/sessionDeepLink.ts</code>) and named window layouts (<code>components/window/</code>) exist; I found no pop-out action. Proposed: a header button that opens the deep link in a chrome-less browser window. A browser cannot keep it always on top.</div>
+<template data-desktop data-head="<span class='btn sm new'>⇱ Pop out</span>">
+<x-term></x-term><div data-overlay class="modal new" style="left:auto;right:28px;top:auto;bottom:28px;transform:none;width:460px;height:330px;padding:0;gap:0;box-shadow:0 18px 50px #000">
+<div class="panehead">checkout-retry-backoff · own window <span class="newtag">NEW</span><span class="grow"></span><span class="btn sm">Dock back</span> ×</div>
+<div class="term"><div>● Bash(go test ./internal/payments/...)
+  <span class="m">⎿ ok   2.1s</span>
+<span class="y">✻ Working… (1m 12s)</span></div></div>
+<div class="small muted" style="padding:6px 10px;border-top:1px solid var(--borderColor)">Same session, second view. Closing this window does not stop the agent.</div></div>
+</template>
+<template data-phone >
+<x-term></x-term><div data-overlay class="scrim"></div><div data-overlay class="sheet"><b>Session</b><div class="opt on new"><div class="grow"><b>Open in new tab <span class="newtag">NEW</span></b><div class="small muted">Phones have no floating windows; this is the phone equivalent.</div></div></div><div class="opt">Copy link to this session</div><div class="opt">Rename</div><span class="btn">Cancel</span></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

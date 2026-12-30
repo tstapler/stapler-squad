@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N02 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N02">
+<div data-where>The approval web push (<code>server/push/subscriber.go</code> payload, <code>public/push-sw.js</code>). Today it offers Review / Later only. Approve and Deny post an authenticated decision from the service worker; the same buttons appear on the desktop OS notification.</div>
+<template data-desktop >
+<x-term></x-term><div class="toast new" data-overlay><div class="row between"><b>OS notification <span class="newtag">NEW</span></b><span class="muted small">Stapler Squad</span></div><div>checkout-retry-backoff wants to run</div><div class="code">git push --force-with-lease origin fix/retry-backoff</div><div class="row"><span class="btn ok sm">Approve</span><span class="btn danger sm">Deny</span><span class="btn sm">Open</span></div></div>
+</template>
+<template data-phone data-view="lock">
+<div class="new col"><div class="push "><div class="who"><span>▣ Stapler Squad</span><span>now</span></div><b>Approve? · checkout-retry-backoff</b><div>Bash: git push --force-with-lease origin fix/retry-backoff</div><div class="acts"><span>Approve</span><span>Deny</span><span>Open</span></div></div></div><div class="push "><div class="who"><span>▣ Stapler Squad</span><span>after tap</span></div><b>Approved ✓</b><div>Sent from this phone. The agent is continuing.</div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

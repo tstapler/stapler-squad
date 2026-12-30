@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N78 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N78">
+<div data-where>Browser tab (<code>BrowserTab.tsx</code> / <code>CDPViewer.tsx</code>) already streams the page and forwards clicks and keys, but keeps no record. Recording and replay-by-agent are new. Verdict is "no" (large, fragile when pages change).</div>
+<template data-desktop data-tab="browser">
+<div class="banner err new"><span class="grow">● Recording your actions · typed passwords are not stored <span class="newtag">NEW</span></span><span class="btn sm">Stop</span></div><div class="pad"><div class="card" style="background:#f4f4f5;color:#18181b;border-radius:6px"><span class="small">https://admin.acme.example/reports</span><b>Sales reports</b><div class="row"><span style="border:1px solid #aaa;padding:4px 8px">Range: Last 7 days ▾</span><span style="background:#2563eb;color:#fff;padding:4px 10px;border-radius:4px">Export CSV</span></div><div style="height:70px;background:#e4e4e7"></div></div><div class="new"><div class="card "><b>Recorded steps (3)</b><span class="small">1. Open /reports<br>2. Select Range = Last 7 days<br>3. Click "Export CSV"</span><div class="input">Then: summarise the CSV and flag refunds over 5%.</div><div class="row wrap"><span class="btn primary">Schedule as workflow</span><span class="btn ghost">Discard</span></div></div></div></div>
+</template>
+<template data-phone data-tab="browser" data-head="&lt;span class=&quot;badge &quot;&gt;Browser&lt;/span&gt;">
+<div class="banner err new"><span class="grow">● Recording your actions · typed passwords are not stored <span class="newtag">NEW</span></span><span class="btn sm">Stop</span></div><div class="pad"><div class="card" style="background:#f4f4f5;color:#18181b;border-radius:6px"><span class="small">https://admin.acme.example/reports</span><b>Sales reports</b><div class="row"><span style="border:1px solid #aaa;padding:4px 8px">Range: Last 7 days ▾</span><span style="background:#2563eb;color:#fff;padding:4px 10px;border-radius:4px">Export CSV</span></div><div style="height:70px;background:#e4e4e7"></div></div><div class="new"><div class="card "><b>Recorded steps (3)</b><span class="small">1. Open /reports<br>2. Select Range = Last 7 days<br>3. Click "Export CSV"</span><div class="input">Then: summarise the CSV and flag refunds over 5%.</div><div class="row wrap"><span class="btn primary">Schedule as workflow</span><span class="btn ghost">Discard</span></div></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

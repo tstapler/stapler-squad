@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N23 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N23">
+<div data-where>Message box docked under the terminal (and Chat tab, N39). Three named send modes; the button and hint say what will happen. A server-held queue released on idle is the safe first version.</div>
+<template data-desktop >
+<x-term></x-term><div class="composer "><div class="box">also update the README retry section</div><div class="row wrap"><span class="new"><span class="seg "><span class="">Send now</span><span class="on">Queue</span><span class="">Interrupt</span></span></span><span class="small muted grow">Sends when this turn ends <span class="newtag">NEW</span></span><span class="btn primary">Queue message</span></div></div>
+</template>
+<template data-phone data-keys="false">
+<x-term></x-term><div class="composer "><div class="box">also update the README retry section</div><div class="row wrap"><span class="new"><span class="seg "><span class="">Send now</span><span class="on">Queue</span><span class="">Interrupt</span></span></span><span class="small muted grow">Sends when this turn ends <span class="newtag">NEW</span></span><span class="btn primary">Queue message</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

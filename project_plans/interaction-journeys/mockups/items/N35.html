@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N35 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N35">
+<div data-where>/ popup above the message box, plus a / button for phones (<code>SlashCommandDropdown.tsx</code> exists in the UI kit).</div>
+<template data-desktop >
+<x-term></x-term><div class="composer "><div class="card new" style="gap:2px;padding:6px"><div class="opt on"><b>/review</b><span class="muted grow">Review the diff</span><span class="badge ">skill</span></div><div class="opt"><b>/compact</b><span class="muted grow">Shrink the context</span><span class="badge ">built-in</span></div><div class="opt"><b>/code:commit</b><span class="muted grow">Commit changes</span><span class="badge ">command</span></div><div class="small muted">Commands of this session's agent <span class="newtag">NEW</span></div></div><div class="box">/</div><div class="row wrap"><span class="btn sm">/ Commands</span><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-keys="false">
+<x-term></x-term><div class="composer "><div class="card new" style="gap:2px;padding:6px"><div class="opt on"><b>/review</b><span class="muted grow">Review the diff</span><span class="badge ">skill</span></div><div class="opt"><b>/compact</b><span class="muted grow">Shrink the context</span><span class="badge ">built-in</span></div><div class="opt"><b>/code:commit</b><span class="muted grow">Commit changes</span><span class="badge ">command</span></div><div class="small muted">Commands of this session's agent <span class="newtag">NEW</span></div></div><div class="box">/</div><div class="row wrap"><span class="btn sm">/ Commands</span><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N40 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N40">
+<div data-where>Chat tab: named tool chips while the turn runs; the work log folds to one line when the turn ends. The answer stays out of the fold.</div>
+<template data-desktop data-tab="chat">
+<x-chat data-empty><div class="bubble user">Make the payment retry use exponential backoff.</div><div class="card new"><b class="small">⌄ Working · 4 steps <span class="newtag">NEW</span></b><div class="tool">📄 Read retry.go</div><div class="tool">✎ Edit retry.go +14 −3</div><div class="tool">❯ go test ./internal/payments ✓ 2.1s</div><div class="tool">🔍 Grep "RetryDelay" 4 hits</div></div><div class="small muted">— when the turn ends —</div><div class="tool new">▸ Worked for 1m 40s · 4 steps · 1 file changed <span class="newtag">NEW</span></div><div class="bubble">Backoff now doubles from 200 ms with a 30 s cap. Tests pass.</div></x-chat><div class="composer "><div class="box ph">Message the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-tab="chat">
+<x-chat data-empty><div class="bubble user">Make the payment retry use exponential backoff.</div><div class="card new"><b class="small">⌄ Working · 4 steps <span class="newtag">NEW</span></b><div class="tool">📄 Read retry.go</div><div class="tool">✎ Edit retry.go +14 −3</div><div class="tool">❯ go test ./internal/payments ✓ 2.1s</div><div class="tool">🔍 Grep "RetryDelay" 4 hits</div></div><div class="small muted">— when the turn ends —</div><div class="tool new">▸ Worked for 1m 40s · 4 steps · 1 file changed <span class="newtag">NEW</span></div><div class="bubble">Backoff now doubles from 200 ms with a 30 s cap. Tests pass.</div></x-chat><div class="composer "><div class="box ph">Message the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

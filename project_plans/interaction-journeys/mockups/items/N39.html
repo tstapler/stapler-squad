@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N39 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N39">
+<div data-where>New <b>Chat</b> tab beside Terminal in <code>SessionDetail.tsx</code> / <code>SessionDetailView.tsx</code>; reuses the transcript reader of <code>components/backlog/SessionMonitor.tsx</code> (flag <code>backlog:conversation-view</code>). Terminal stays.</div>
+<template data-desktop data-tab="chat">
+<x-chat></x-chat><div class="composer "><div class="box ph">Message the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-tab="chat">
+<x-chat></x-chat><div class="composer "><div class="box ph">Message the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

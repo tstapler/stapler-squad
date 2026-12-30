@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N102 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N102">
+<div data-where>Needs a native helper for the global key; a browser page cannot register one. Inside the app the Omnibar (<code>components/sessions/Omnibar.tsx</code>) already does quick entry. Wake word would need the same helper plus an always-on microphone.</div>
+<template data-desktop >
+<div data-overlay style="position:absolute;inset:0;z-index:8;background:linear-gradient(160deg,#22283a,#0b0d16)"><div style="color:#fff;font:12px system-ui;padding:12px 16px">Another application is focused. Pressed Super+Shift+Space.</div>
+<div class="modal new" style="top:40%;width:620px"><div class="row between"><b>Quick entry <span class="newtag">NEW</span></b><span class="small muted">Esc to dismiss</span></div><div class="input">fix the flaky cart total test▌</div><div class="row wrap"><span class="chip">acme/shopfront ⌄</span><span class="chip">claude ⌄</span><span class="chip">worktree</span><span class="grow"></span><span class="chip">🎙 hold to talk</span><span class="btn primary">Start ⏎</span></div></div></div>
+</template>
+<template data-phone data-view="bare" data-bnav="false">
+<div class="lock" style="margin:-0px;height:100%"><div style="margin-top:40px;text-align:center;opacity:.7">Home screen</div><div style="flex:1"></div><div class="push new"><b>Long-press Stapler icon <span class="newtag">NEW</span></b><div class="acts" style="flex-direction:column"><span>+ New session</span><span>Review queue</span></div></div><div class="push"><div>manifest.json has no shortcuts today. Adding them gives this, with no global key or wake word.</div></div><div style="height:30px"></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

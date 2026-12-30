@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N07 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N07">
+<div data-where>Expired state of <code>ApprovalCard</code> in the tray / drawer, plus a timeout setting. The default today is <code>server/services/approvals/approval_handler.go:121</code>; a longer wait is bounded by what the agent hook allows.</div>
+<template data-desktop data-view="page" data-nav="Notifications" data-title="Notifications">
+<div class="pad"><div class="card new"><div class="row between"><b class="big">🔧 Bash</b><span class="badge warn">Expired · not run</span></div><div class="small muted">checkout-retry-backoff · expired 18 min ago</div><div class="code">git push --force-with-lease origin fix/retry-backoff</div><div class="small">The hook stopped waiting. The prompt is still open in the terminal. <span class="newtag">NEW</span></div><div class="row"><span class="btn primary">Answer in terminal</span><span class="btn ghost">Dismiss</span></div></div><div class="card new"><div class="set wrap"><div class="grow" style="min-width:180px">Approval timeout <span class="newtag">NEW</span><small>Today fixed at 4 minutes</small></div><span class="seg "><span class="">4 min</span><span class="on">15 min</span><span class="">1 h</span><span class="">4 h</span></span></div><div class="small muted">Silence always means "not run".</div></div></div>
+</template>
+<template data-phone data-view="page" data-title="Alerts" data-nav="Alerts">
+<div class="pad"><div class="card new"><div class="row between"><b class="big">🔧 Bash</b><span class="badge warn">Expired · not run</span></div><div class="small muted">checkout-retry-backoff · expired 18 min ago</div><div class="code">git push --force-with-lease origin fix/retry-backoff</div><div class="small">The hook stopped waiting. The prompt is still open in the terminal. <span class="newtag">NEW</span></div><div class="row"><span class="btn primary">Answer in terminal</span><span class="btn ghost">Dismiss</span></div></div><div class="card new"><div class="set wrap"><div class="grow" style="min-width:180px">Approval timeout <span class="newtag">NEW</span><small>Today fixed at 4 minutes</small></div><span class="seg "><span class="">4 min</span><span class="on">15 min</span><span class="">1 h</span><span class="">4 h</span></span></div><div class="small muted">Silence always means "not run".</div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

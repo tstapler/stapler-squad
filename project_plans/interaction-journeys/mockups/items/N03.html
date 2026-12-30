@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N03 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N03">
+<div data-where>Opened by the push deep link and by the tray row; replaces the fixed-height preview of <code>ApprovalCard</code>. If the server truncated or cannot render the input, Approve is disabled and only Deny / Open terminal work.</div>
+<template data-desktop >
+<x-term></x-term><div class="scrim" data-overlay></div><div class="modal new" data-overlay><div class="row between"><h2 class="h">Approval <span class="newtag">NEW</span></h2><span class="badge info">3m 12s</span></div><div class="small muted">checkout-retry-backoff · Bash · high risk</div><div class="code">cd /home/dev/code/acme/shopfront && rm -rf build/cache dist && ./scripts/migrate.sh --env staging --apply 2>&1 | tee /tmp/migrate-staging.log</div><div class="small muted">Full command shown, 141 characters, wraps and scrolls. Never cut off.</div><div class="row"><span class="btn ok">Approve</span><span class="btn danger">Deny</span><span class="btn ghost">Open terminal</span></div></div>
+</template>
+<template data-phone >
+<x-term></x-term><div class="scrim" data-overlay></div><div class="sheet new" data-overlay><div class="row between"><h2 class="h">Approval <span class="newtag">NEW</span></h2><span class="badge info">3m 12s</span></div><div class="small muted">checkout-retry-backoff · Bash · high risk</div><div class="code">cd /home/dev/code/acme/shopfront && rm -rf build/cache dist && ./scripts/migrate.sh --env staging --apply 2>&1 | tee /tmp/migrate-staging.log</div><div class="small muted">Full command shown, 141 characters, wraps and scrolls. Never cut off.</div><div class="row"><span class="btn ok">Approve</span><span class="btn danger">Deny</span><span class="btn ghost">Open terminal</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

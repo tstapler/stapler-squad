@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N21 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N21">
+<div data-where>New trigger kind on the Triggers page, beside GitHub and generic webhooks (flag <code>webhook_triggers</code>).</div>
+<template data-desktop data-view="page" data-nav="Workflows" data-title="Triggers">
+<div class="pad"><div class="card new"><h3 class="h">Trigger: on change <span class="newtag">NEW</span></h3><div>Watch</div><span class="seg "><span class="on">Command</span><span class="">File</span><span class="">Script</span></span><div class="code">curl -s https://staging.example.test/version</div><div class="row wrap">Every <span class="input">5 min ▾</span> fire when <span class="input">output changes ▾</span></div><div>Then run workflow <span class="input">smoke-test-staging ▾</span></div><div class="row"><span class="btn ">Test now</span><span class="btn primary">Save</span></div></div><table class="table"><tr><th>Checked</th><th>Output</th><th>Result</th></tr><tr><td>12:00</td><td>v1.8.2</td><td>no change</td></tr><tr><td>12:05</td><td>v1.8.3</td><td>fired</td></tr></table></div>
+</template>
+<template data-phone data-view="page" data-title="Triggers" data-nav="More">
+<div class="pad"><div class="card new"><h3 class="h">Trigger: on change <span class="newtag">NEW</span></h3><div>Watch</div><span class="seg "><span class="on">Command</span><span class="">File</span><span class="">Script</span></span><div class="code">curl -s https://staging.example.test/version</div><div class="row wrap">Every <span class="input">5 min ▾</span> fire when <span class="input">output changes ▾</span></div><div>Then run workflow <span class="input">smoke-test-staging ▾</span></div><div class="row"><span class="btn ">Test now</span><span class="btn primary">Save</span></div></div><table class="table"><tr><th>Checked</th><th>Output</th><th>Result</th></tr><tr><td>12:00</td><td>v1.8.2</td><td>no change</td></tr><tr><td>12:05</td><td>v1.8.3</td><td>fired</td></tr></table></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N29 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N29">
+<div data-where>"Ask on the side" button next to Send; answer shows in a panel built on a session fork (<code>ForkSession</code>).</div>
+<template data-desktop >
+<x-term></x-term><div class="composer "><div class="box ph">Type a message…</div><div class="row wrap"><span class="btn ghost">? Ask on the side</span><span class="grow"></span><span class="btn primary">Queue</span></div></div><div class="modal new" data-overlay><div class="row between"><b>Side question <span class="newtag">NEW</span></b><span>✕</span></div><div class="small muted">Read-only fork. The running turn is not interrupted.</div><div class="bubble user">where is the retry config loaded?</div><div class="bubble">internal/config/payments.go, <code>LoadRetry</code>. Defaults come from env.</div><div class="row"><div class="input ph grow">Ask on the side…</div><span class="btn primary">Ask</span></div></div>
+</template>
+<template data-phone data-keys="false">
+<x-term></x-term><div class="sheet new" data-overlay><div class="row between"><b>Side question <span class="newtag">NEW</span></b><span>✕</span></div><div class="small muted">Read-only fork. The running turn is not interrupted.</div><div class="bubble user">where is the retry config loaded?</div><div class="bubble">internal/config/payments.go, <code>LoadRetry</code>. Defaults come from env.</div><div class="row"><div class="input ph grow">Ask on the side…</div><span class="btn primary">Ask</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

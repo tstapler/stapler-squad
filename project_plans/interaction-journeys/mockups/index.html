@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Novelty mockups</title>
+<link rel="stylesheet" href="shared/fonts.css"><link rel="stylesheet" href="shared/app.css"></head>
+<body><div class="doc">
+<h1>stapler-squad · novelty mockups</h1>
+<p class="muted">Every item of the novelty list in <code>../research/index.md</code>. All data is fake; dashed blue outlines mark proposed UI. Verdicts are recommendations.</p>
+<div class="filters" id="filters"></div><div id="list"></div>
+</div>
+<script src="data.js"></script>
+<script>
+(function () {
+  var V = { add: "ok", maybe: "warn", no: "err" }, verdict = "all", state = "all";
+  var items = window.SSQ_ITEMS;
+  function draw() {
+    var f = document.getElementById("filters");
+    f.innerHTML = ["all", "add", "maybe", "no"].map(function (v) { return '<button class="btn ' + (v === verdict ? "primary" : "") + '" data-v="' + v + '">' + v + "</button>"; }).join("") +
+      '<span style="width:20px"></span>' + ["all", "built", "pending"].map(function (v) { return '<button class="btn ' + (v === state ? "primary" : "") + '" data-s="' + v + '">' + v + "</button>"; }).join("") +
+      '<span class="muted">' + items.filter(function (i) { return i.done; }).length + " built of " + items.filter(function (i) { return i.ui; }).length + " mockable (" + items.length + " items)</span>";
+    var cats = [];
+    items.forEach(function (i) { if (cats.indexOf(i.category) < 0) cats.push(i.category); });
+    document.getElementById("list").innerHTML = cats.map(function (c) {
+      var shown = items.filter(function (i) { return i.category === c && (verdict === "all" || i.verdict === verdict) && (state === "all" || (state === "built") === i.done); });
+      if (!shown.length) return "";
+      return '<h2 class="h" style="margin:14px 0 8px">' + c + '</h2><div class="grid">' + shown.map(function (i) {
+        var tag = i.done ? "a" : "div";
+        return "<" + tag + ' class="card gcard' + (i.done ? "" : " pending") + '"' + (i.done ? ' href="' + i.file + '"' : "") + '><div class="row between"><b>' + i.id + '</b><span class="row"><span class="badge ' + V[i.verdict] + '">' + i.verdict + "</span>" +
+          (i.done ? "" : '<span class="badge">' + (i.ui ? "pending" : "no UI") + "</span>") + "</span></div><div>" + i.title + '</div><div class="small muted">' + i.journeys + "</div></" + tag + ">";
+      }).join("") + "</div>";
+    }).join("");
+  }
+  document.getElementById("filters").addEventListener("click", function (e) {
+    var d = e.target.dataset;
+    if (d.v) verdict = d.v; else if (d.s) state = d.s; else return;
+    draw();
+  });
+  draw();
+})();
+</script></body></html>

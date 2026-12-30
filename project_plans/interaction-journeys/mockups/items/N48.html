@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N48 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N48">
+<div data-where>Selectors on the message box; each sends the agent's own slash command or key, so only programs that support it show them.</div>
+<template data-desktop data-tab="chat">
+<x-chat></x-chat><div class="composer "><div class="box ph">Message the agent…</div><div class="row wrap"><span class="row wrap new"><span class="chip">Model: Sonnet ▾</span><span class="chip">Effort: medium ▾</span><span class="chip">Mode: accept edits ▾</span></span><span class=grow></span><span class="btn primary">Send</span></div></div><div class="menu new" data-overlay style="left:480px;bottom:56px"><div class="on">Ask before edits</div><div>Accept edits<small>current</small></div><div>Plan mode</div><div>Auto</div></div>
+</template>
+<template data-phone data-tab="chat">
+<x-chat></x-chat><div class="composer "><div class="box ph">Message the agent…</div><div class="row wrap"><span class="row wrap new"><span class="chip">Model: Sonnet ▾</span><span class="chip">Effort: medium ▾</span><span class="chip">Mode: accept edits ▾</span></span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

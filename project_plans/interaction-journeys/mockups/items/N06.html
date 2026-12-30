@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N06 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N06">
+<div data-where>Header button of the approval drawer / Review Queue approvals list (<code>ApprovalDrawer</code>).</div>
+<template data-desktop data-view="page" data-nav="Review Queue" data-title="Review Queue · Approvals">
+<div class="pad"><div class="row between wrap"><h2 class="h">4 waiting</h2><span class="btn ok new">Allow all read-only (3) <span class="newtag">NEW</span></span></div><div class="opt"><span class="badge ok">read-only</span><div class="grow"><b>checkout-retry-backoff</b><div class="small muted">git log --oneline -20</div></div></div><div class="opt"><span class="badge ok">read-only</span><div class="grow"><b>docs-search-index</b><div class="small muted">rg -n "index" docs/</div></div></div><div class="opt"><span class="badge ok">read-only</span><div class="grow"><b>mobile-onboarding</b><div class="small muted">ls -la src/screens</div></div></div><div class="opt"><span class="badge warn">writes</span><div class="grow"><b>infra-lint-cleanup</b><div class="small muted">rm -rf node_modules</div></div><span class="btn sm">Review</span></div><div class="small muted">Only commands the classifier marks read-only join the batch.</div></div>
+</template>
+<template data-phone data-view="page" data-title="Approvals" data-nav="Review">
+<div class="pad"><div class="row between wrap"><h2 class="h">4 waiting</h2><span class="btn ok new">Allow all read-only (3) <span class="newtag">NEW</span></span></div><div class="opt"><span class="badge ok">read-only</span><div class="grow"><b>checkout-retry-backoff</b><div class="small muted">git log --oneline -20</div></div></div><div class="opt"><span class="badge ok">read-only</span><div class="grow"><b>docs-search-index</b><div class="small muted">rg -n "index" docs/</div></div></div><div class="opt"><span class="badge ok">read-only</span><div class="grow"><b>mobile-onboarding</b><div class="small muted">ls -la src/screens</div></div></div><div class="opt"><span class="badge warn">writes</span><div class="grow"><b>infra-lint-cleanup</b><div class="small muted">rm -rf node_modules</div></div><span class="btn sm">Review</span></div><div class="small muted">Only commands the classifier marks read-only join the batch.</div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

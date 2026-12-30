@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N30 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N30">
+<div data-where>Ghost text in the empty message box after a turn ends. Costs one small model call per turn, so it needs an off switch.</div>
+<template data-desktop >
+<x-term></x-term><div class="composer "><div class="box"><span class="new"><span style="opacity:.45">Run the tests and open a draft PR</span> <span class="badge">Tab</span> <span class="newtag">NEW</span></span></div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-keys="false">
+<x-term></x-term><div class="composer "><div class="box"><span style="opacity:.45">Run the tests and open a draft PR</span></div><div class="row wrap"><span class="btn sm new">Use suggestion <span class="newtag">NEW</span></span><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

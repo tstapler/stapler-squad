@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N61 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N61">
+<div data-where>Artifacts page and session Artifacts tab (<code>ArtifactsBrowser.tsx</code>, <code>ArtifactsTab.tsx</code>), which list and search what sessions produced. New: a publishable page with versions and comments. Verdict is <b>no</b>: this is a document product inside a session manager.</div>
+<template data-desktop data-view="page" data-title="Artifacts" data-nav="Artifacts">
+<div class="pad"><div class="card new"><div class="row between"><b>Published page <span class="newtag">NEW</span></b><span class="badge info">Signed-in only</span></div><div class="row wrap"><span class="seg"><span class="">v1</span><span class="">v2</span><span class="on">v3</span></span><span class="btn sm">Compare</span><span class="btn sm ghost">Pin</span></div></div><div class="row" style="align-items:flex-start"><div class="grow"><div class="card"><h3 class="h">Retry design note</h3><div class="small">Backoff doubles from 200 ms, capped at 30 s, with full jitter.</div><div class="small muted">checkout-retry-backoff · saved by the agent</div></div></div><div style="width:340px"><div class="card new"><b class="small">Comments (1) <span class="newtag">NEW</span></b><div class="small">You on "capped at 30 s": should this be configurable?</div><div class="row end wrap"><span class="btn sm">Reply</span><span class="btn sm primary">Ask agent to change</span></div></div></div></div></div>
+</template>
+<template data-phone data-view="page" data-title="Artifact" data-nav="More">
+<div class="pad"><div class="card new"><div class="row between"><b>Published page <span class="newtag">NEW</span></b><span class="badge info">Signed-in only</span></div><div class="row wrap"><span class="seg"><span class="">v1</span><span class="">v2</span><span class="on">v3</span></span><span class="btn sm">Compare</span><span class="btn sm ghost">Pin</span></div></div><div class="card"><h3 class="h">Retry design note</h3><div class="small">Backoff doubles from 200 ms, capped at 30 s, with full jitter.</div><div class="small muted">checkout-retry-backoff · saved by the agent</div></div><div class="card new"><b class="small">Comments (1) <span class="newtag">NEW</span></b><div class="small">You on "capped at 30 s": should this be configurable?</div><div class="row end wrap"><span class="btn sm">Reply</span><span class="btn sm primary">Ask agent to change</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

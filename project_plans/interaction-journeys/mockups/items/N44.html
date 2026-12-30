@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N44 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N44">
+<div data-where>Find bar (Ctrl+F) and a per-prompt rail in the Chat tab; on phone the rail is a sheet behind a ☰ button.</div>
+<template data-desktop data-tab="chat">
+<div class="row new" style="padding:6px 10px;border-bottom:1px solid var(--borderColor)"><div class="input grow">retry</div><span class="small">2 / 7</span><span class="btn sm">↑</span><span class="btn sm">↓</span><span class="btn sm">✕</span><span class="newtag">NEW</span></div><x-chat></x-chat><div class="col new" style="position:absolute;right:6px;top:52px;width:170px"><div class="small muted">Your prompts <span class="newtag">NEW</span></div><div class="opt on small">1. retry backoff</div><div class="opt small">2. add jitter</div><div class="opt small">3. why did CI fail</div></div><div class="composer "><div class="box ph">Message the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-tab="chat">
+<div class="row new" style="padding:6px 10px;border-bottom:1px solid var(--borderColor)"><div class="input grow">retry</div><span class="small">2 / 7</span><span class="btn sm">↑</span><span class="btn sm">↓</span><span class="btn sm">✕</span><span class="newtag">NEW</span></div><x-chat></x-chat><div class="row end pad"><span class="btn new">☰ Prompts (3)</span></div><div class="composer "><div class="box ph">Message the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

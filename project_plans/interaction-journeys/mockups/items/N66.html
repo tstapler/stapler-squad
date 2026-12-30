@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N66 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N66">
+<div data-where>Banner above the terminal and a row in Review Queue. Existing stall detection and Diagnose &amp; Nudge react to sessions that go quiet; this targets a busy session that repeats itself. Detection needs tool-call history, so false positives are the risk.</div>
+<template data-desktop>
+<div class="banner new">↻ Possibly repeating: same failing command 6 times in 9 min <span class="newtag">NEW</span></div><x-term></x-term><div class="pad"><div class="card warn new"><div class="code">6× go test ./internal/payments -run Cap
+   FAIL: want 30s, got 32s</div><div class="row wrap end"><span class="btn ghost">It is fine</span><span class="btn ">Nudge…</span><span class="btn danger">■ Stop</span></div></div></div>
+</template>
+<template data-phone data-keys="false">
+<div class="banner new">↻ Possibly repeating: same failing command 6 times in 9 min <span class="newtag">NEW</span></div><x-term></x-term><div class="pad"><div class="card warn new"><div class="code">6× go test ./internal/payments -run Cap
+   FAIL: want 30s, got 32s</div><div class="row wrap end"><span class="btn ghost">It is fine</span><span class="btn ">Nudge…</span><span class="btn danger">■ Stop</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

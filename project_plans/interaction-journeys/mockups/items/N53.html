@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N53 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N53">
+<div data-where>Session Info tab (or the Browser tab header). Today <code>BrowserTab.tsx</code> streams a Chrome running on the host; nothing forwards a session's HTTP port and no proxy RPC was found. New: an authenticated reverse proxy per session. Serving app content on the squad origin is a security risk, so it needs a separate origin.</div>
+<template data-desktop data-tab="info">
+<div class="pad"><div class="card new"><b>Dev server <span class="newtag">NEW</span></b><div class="row wrap"><span class="dot"></span><span>vite on :5173 (this worktree)</span></div><div class="set"><div>Share to my signed-in devices<small>Off by default. Stops when the session ends.</small></div><span class="tog on"></span></div><div class="code">https://squad.example.test/preview/checkout-retry/</div><div class="row wrap"><span class="btn primary">Open</span><span class="btn ">Copy link</span><span class="btn ghost">Stop sharing</span></div></div><div class="card"><b>Session</b><div class="small muted">Branch fix/retry-backoff · claude · ~/code/acme/shopfront</div></div></div>
+</template>
+<template data-phone data-tab="info">
+<div class="pad"><div class="card new"><b>Dev server <span class="newtag">NEW</span></b><div class="row wrap"><span class="dot"></span><span>vite on :5173 (this worktree)</span></div><div class="set"><div>Share to my signed-in devices<small>Off by default. Stops when the session ends.</small></div><span class="tog on"></span></div><div class="code">https://squad.example.test/preview/checkout-retry/</div><div class="row wrap"><span class="btn primary">Open</span><span class="btn ">Copy link</span><span class="btn ghost">Stop sharing</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

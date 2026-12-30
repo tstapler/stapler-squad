@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N22 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N22">
+<div data-where>Card in the session view (and tray) raised by an MCP tool call; nothing is scheduled until accepted. Accepted items appear on the Wakes page (N20).</div>
+<template data-desktop >
+<x-term></x-term><div class="pad"><div class="card info new"><b>⏰ Agent suggests a schedule <span class="newtag">NEW</span></b><div>"Re-check the flaky payment test tomorrow at 09:00 and tell you the result."</div><div class="row wrap"><span class="btn primary">Accept</span><span class="btn ">Edit time</span><span class="btn ghost">Dismiss</span></div></div></div>
+</template>
+<template data-phone data-keys="false">
+<x-term></x-term><div class="pad"><div class="card info new"><b>⏰ Agent suggests a schedule <span class="newtag">NEW</span></b><div>"Re-check the flaky payment test tomorrow at 09:00 and tell you the result."</div><div class="row wrap"><span class="btn primary">Accept</span><span class="btn ">Edit time</span><span class="btn ghost">Dismiss</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

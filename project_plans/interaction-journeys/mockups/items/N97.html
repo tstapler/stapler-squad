@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N97 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N97">
+<div data-where>A new Room page. Agents can already ask peers for help and see workspace peers (<code>components/sessions/WorkspacePeersPanel.tsx</code>, peer-help rows in notifications); there is no shared multi-agent thread. Scope outlier: one screen. Every reply costs a turn, so mention-only is the default.</div>
+<template data-desktop data-view="page" data-title="Room: payments" data-nav="Sessions">
+<div class="banner info new">Room “payments” · 3 agents · turn budget 4 of 10 <span class="newtag">NEW</span></div><div class="chat new"><div class="bubble user">@all How should the retry handle a 429 from the payment gateway?</div><div class="bubble"><b>api-agent</b><br>Honor Retry-After, fall back to backoff. @test-agent can you cover the header case?</div><div class="bubble"><b>test-agent</b><br>Yes. Adding a table test for seconds and HTTP-date forms.</div><div class="bubble"><b>docs-agent</b><br>Nothing to add until behavior is merged. Staying quiet.</div></div><div class="composer"><div class="box">@api-agent go ahead, keep the 30 s cap<span style="opacity:.6">▌</span></div><div class="row wrap"><span class="chip">api-agent</span><span class="chip">test-agent</span><span class="chip">docs-agent</span><span class="grow"></span><span class="small muted">Only mentioned agents reply</span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-view="page" data-title="Room: payments" data-nav="Sessions" data-bnav="false">
+<div class="banner info new">Room “payments” · turns 4/10 <span class="newtag">NEW</span></div><div class="chat new"><div class="bubble user">@all How should the retry handle a 429 from the payment gateway?</div><div class="bubble"><b>api-agent</b><br>Honor Retry-After, fall back to backoff. @test-agent can you cover the header case?</div><div class="bubble"><b>test-agent</b><br>Yes. Adding a table test for seconds and HTTP-date forms.</div><div class="bubble"><b>docs-agent</b><br>Nothing to add until behavior is merged. Staying quiet.</div></div><div class="composer"><div class="box">@api-agent go ahead, keep the 30 s cap<span style="opacity:.6">▌</span></div><div class="row wrap"><span class="chip">api-agent</span><span class="chip">test-agent</span><span class="chip">docs-agent</span><span class="grow"></span><span class="small muted">Only mentioned agents reply</span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

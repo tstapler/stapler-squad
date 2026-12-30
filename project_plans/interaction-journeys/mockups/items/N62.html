@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N62 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N62">
+<div data-where>Global header of the Sessions view (<code>SessionList.tsx</code>) and phone <b>More</b> menu. Today you interrupt or pause one session at a time (<code>BulkActions.tsx</code> covers a selection). New: one control that also holds automation.</div>
+<template data-desktop>
+<x-term></x-term><div class="scrim" data-overlay></div><div class="modal new" data-overlay><b>Stop all agents? <span class="newtag">NEW</span></b><div class="small">4 working sessions are interrupted. Worktrees and tmux sessions stay. Queued prompts, schedules and auto-resume are held until you resume.</div><div class="small muted">checkout-retry-backoff, billing-webhook-tests, image-resize-queue, mobile-onboarding</div><div class="row end"><span class="btn ">Cancel</span><span class="btn danger">Stop 4 agents</span></div></div>
+</template>
+<template data-phone data-view="page" data-title="Sessions" data-head="">
+<div class="pad"><span class="new"><span class="btn danger sm">■ Stop all agents</span></span><div class="card"><b class="small">checkout-retry-backoff</b><span class="small muted">Working</span></div><div class="card"><b class="small">billing-webhook-tests</b><span class="small muted">Needs approval</span></div></div><div class="scrim" data-overlay></div><div class="sheet new" data-overlay><b>Stop all agents? <span class="newtag">NEW</span></b><div class="small">4 working sessions are interrupted. Worktrees and tmux sessions stay. Queued prompts, schedules and auto-resume are held until you resume.</div><div class="small muted">checkout-retry-backoff, billing-webhook-tests, image-resize-queue, mobile-onboarding</div><div class="row end"><span class="btn ">Cancel</span><span class="btn danger">Stop 4 agents</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

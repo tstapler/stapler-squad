@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N99 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N99">
+<div data-where>A roster built on Profiles and Aliases (<code>components/settings/ProfilesManager.tsx</code>, <code>AliasesManager.tsx</code>), which already save program and launch settings. Persona text, a named identity and a sidebar list are the new parts.</div>
+<template data-desktop data-view="page" data-title="Agents" data-nav="Sessions">
+<div class="pad"><div class="row" style="align-items:stretch"><div class="col new" style="width:300px"><b>Agents <span class="newtag">NEW</span></b><div class="opt on"><span class="radio on"></span><div class="grow"><b>Reviewer Rae</b><div class="small muted">Careful code review · Opus · 2 sessions</div></div></div><div class="opt"><span class="radio"></span><div class="grow"><b>Builder Bo</b><div class="small muted">Implements backlog items · Sonnet · 1 session</div></div></div><div class="opt"><span class="radio"></span><div class="grow"><b>Docs Dee</b><div class="small muted">Writes and fixes docs · Haiku · idle</div></div></div><span class="btn">+ New agent</span></div><div class="card grow"><b>Reviewer Rae</b><div class="small muted">Persona</div><div class="input" style="min-height:66px">You review diffs. Report only defects you can point to by file and line.</div><div class="set"><div><b>Model</b><small>Passed to the program at start</small></div><span class="chip">Opus ⌄</span></div><div class="set"><div><b>Program</b><small>Saved as a profile underneath</small></div><span class="chip">claude ⌄</span></div><div class="row end"><span class="btn">Rename</span><span class="btn primary">Start session as Rae</span></div></div></div></div>
+</template>
+<template data-phone data-view="page" data-title="Agents" data-nav="More">
+<div class="pad"><div class="col new"><b>Agents <span class="newtag">NEW</span></b><div class="opt on"><span class="radio on"></span><div class="grow"><b>Reviewer Rae</b><div class="small muted">Careful code review · Opus · 2 sessions</div></div></div><div class="opt"><span class="radio"></span><div class="grow"><b>Builder Bo</b><div class="small muted">Implements backlog items · Sonnet · 1 session</div></div></div><div class="opt"><span class="radio"></span><div class="grow"><b>Docs Dee</b><div class="small muted">Writes and fixes docs · Haiku · idle</div></div></div><span class="btn">+ New agent</span></div><span class="btn primary">Start session as Reviewer Rae</span></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

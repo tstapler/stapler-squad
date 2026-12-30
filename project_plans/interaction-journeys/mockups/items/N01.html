@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N01 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N01">
+<div data-where>Link <code>web-app/public/manifest.json</code> from the HTML shell; an "Install app" row in the drawer footer and in the phone More sheet. iOS needs the installed app before web push works.</div>
+<template data-desktop >
+<x-term></x-term><div class="modal new" data-overlay><h2 class="h">Install Stapler Squad <span class="newtag">NEW</span></h2><div>Opens in its own window, shows alerts on this device and a count on the icon.</div><div class="row end"><span class="btn ghost">Not now</span><span class="btn primary">Install app</span></div></div>
+</template>
+<template data-phone >
+<x-term></x-term><div class="sheet new" data-overlay><b class="big">Add to home screen <span class="newtag">NEW</span></b><div class="small">Needed for push alerts on iPhone.</div><div class="card"><div>1. Tap the browser Share button</div><div>2. Choose <b>Add to Home Screen</b></div><div>3. Open Stapler Squad from the icon and allow notifications</div></div><span class="btn primary">Got it</span></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

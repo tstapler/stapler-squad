@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N25 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N25">
+<div data-where>Banner between terminal and message box after any Stop; the queue never drains on its own afterwards.</div>
+<template data-desktop >
+<x-term></x-term><div class="banner new">⏸ Turn stopped. 2 queued messages are held. <span class="newtag">NEW</span><span class="grow"></span><span class="btn primary sm">Resume queue</span><span class="btn sm">Discard</span></div><div class="composer "><div class="chip">1. add a test for the 30 s cap</div><div class="chip">2. open a draft PR</div><div class="box ph">Type a message to the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-keys="false">
+<x-term></x-term><div class="banner new">⏸ Turn stopped. 2 queued messages are held. <span class="newtag">NEW</span><span class="grow"></span><span class="btn primary sm">Resume queue</span><span class="btn sm">Discard</span></div><div class="composer "><div class="chip">1. add a test for the 30 s cap</div><div class="chip">2. open a draft PR</div><div class="box ph">Type a message to the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

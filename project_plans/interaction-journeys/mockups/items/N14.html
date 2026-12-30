@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N14 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N14">
+<div data-where>Badging API call from the same place that sets the tab-title unread count; needs the installed app (N01).</div>
+<template data-desktop data-view="page" data-title="Home screen / dock">
+<div class="pad"><h3 class="h">Installed app in the OS dock <span class="newtag">NEW</span></h3><div class="card"><div class="row" style="gap:28px"><div class="col" style="align-items:center"><div style="width:56px;height:56px;border-radius:14px;background:#3b5b8c;position:relative"></div><span class="small">Mail</span></div><div class="col" style="align-items:center"><div style="width:56px;height:56px;border-radius:14px;background:#c0a020;position:relative"><span class="new" style="position:absolute;right:-8px;top:-8px;background:#e5484d;color:#fff;border-radius:12px;padding:1px 7px;font-weight:700">3</span></div><span class="small">Stapler Squad</span></div><div class="col" style="align-items:center"><div style="width:56px;height:56px;border-radius:14px;background:#4a7c3f;position:relative"></div><span class="small">Calendar</span></div></div></div><div class="small muted">3 = sessions that need you (approvals, questions, errors). Clears when answered.</div></div>
+</template>
+<template data-phone data-view="lock">
+<div class="row" style="justify-content:center;gap:28px;margin-top:20px"><div class="col" style="align-items:center"><div style="width:58px;height:58px;border-radius:14px;background:#3b5b8c;position:relative"></div><span class="small">Mail</span></div><div class="col" style="align-items:center"><div style="width:58px;height:58px;border-radius:14px;background:#c0a020;position:relative"><span class="new" style="position:absolute;right:-8px;top:-8px;background:#e5484d;color:#fff;border-radius:12px;padding:1px 7px;font-weight:700">3</span></div><span class="small">Stapler Squad</span></div><div class="col" style="align-items:center"><div style="width:58px;height:58px;border-radius:14px;background:#4a7c3f;position:relative"></div><span class="small">Calendar</span></div></div><div style="text-align:center;font-size:12px;opacity:.7">Home screen · 3 need you</div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

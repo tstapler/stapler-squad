@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N20 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N20">
+<div data-where>A "Wakes" page next to Triggers in the Automation nav group. The wake engine exists behind an off-by-default flag (<code>sq:schedule-wake-and-reminders</code>); this is its missing UI.</div>
+<template data-desktop data-view="page" data-nav="Workflows" data-title="Automation · Wakes">
+<div class="pad"><div class="card new"><h3 class="h">New wake trigger <span class="newtag">NEW</span></h3><div class="row wrap">When <span class="input">PR checks pass ▾</span> on <span class="input">checkout-retry-backoff ▾</span></div><div class="row wrap">Then <span class="seg "><span class="on">Steer session</span><span class="">Tell me</span></span></div><div class="input">Checks are green. Mark the PR ready and summarize.</div><div class="row"><span class="btn primary">Create</span></div></div><table class="table"><tr><th>When</th><th>Then</th><th>State</th></tr><tr><td>PR #142 merged</td><td>Tell me</td><td>armed</td></tr><tr><td>docs-search-index idle 10 min</td><td>Steer</td><td>armed</td></tr><tr><td>At 09:00</td><td>Steer</td><td>fired</td></tr></table></div>
+</template>
+<template data-phone data-view="page" data-title="Wakes" data-nav="More">
+<div class="pad"><div class="card new"><h3 class="h">New wake trigger <span class="newtag">NEW</span></h3><div class="row wrap">When <span class="input">PR checks pass ▾</span> on <span class="input">checkout-retry-backoff ▾</span></div><div class="row wrap">Then <span class="seg "><span class="on">Steer session</span><span class="">Tell me</span></span></div><div class="input">Checks are green. Mark the PR ready and summarize.</div><div class="row"><span class="btn primary">Create</span></div></div><table class="table"><tr><th>When</th><th>Then</th><th>State</th></tr><tr><td>PR #142 merged</td><td>Tell me</td><td>armed</td></tr><tr><td>docs-search-index idle 10 min</td><td>Steer</td><td>armed</td></tr><tr><td>At 09:00</td><td>Steer</td><td>fired</td></tr></table></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

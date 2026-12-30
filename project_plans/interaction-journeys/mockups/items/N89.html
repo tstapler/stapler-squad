@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N89 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N89">
+<div data-where>Browser tab (<code>BrowserTab.tsx</code>). <code>CDPViewer.tsx</code> already forwards mouse, keyboard and touch to the browser, so you can type now. Missing: the agent asking for a takeover, pausing its browser actions and hiding frames while you type, and the explicit hand-back.</div>
+<template data-desktop data-tab="browser">
+<div class="banner new"><span class="grow">You have control. Agent is paused and sees no frames or keys. <span class="newtag">NEW</span></span><span class="btn sm primary">Hand back</span></div><div class="pad"><div class="card info"><span class="small"><b>Agent asked for help:</b> "The admin page needs a password. Please sign in, then hand back."</span></div><div class="card" style="background:#f4f4f5;color:#18181b;border-radius:6px;align-items:center;padding:20px"><b>Sign in to Acme Admin</b><div style="border:1px solid #aaa;padding:6px;width:220px">ops@acme.example</div><div style="border:2px solid #2563eb;padding:6px;width:220px">••••••••••|</div><div style="background:#2563eb;color:#fff;padding:6px;width:220px;text-align:center;border-radius:4px">Sign in</div></div></div>
+</template>
+<template data-phone data-tab="browser" data-head="&lt;span class=&quot;badge &quot;&gt;Browser&lt;/span&gt;">
+<div class="banner new"><span class="grow">You have control. Agent is paused and sees no frames or keys. <span class="newtag">NEW</span></span><span class="btn sm primary">Hand back</span></div><div class="pad"><div class="card info"><span class="small"><b>Agent asked for help:</b> "The admin page needs a password. Please sign in, then hand back."</span></div><div class="card" style="background:#f4f4f5;color:#18181b;border-radius:6px;align-items:center;padding:20px"><b>Sign in to Acme Admin</b><div style="border:1px solid #aaa;padding:6px;width:220px">ops@acme.example</div><div style="border:2px solid #2563eb;padding:6px;width:220px">••••••••••|</div><div style="background:#2563eb;color:#fff;padding:6px;width:220px;text-align:center;border-radius:4px">Sign in</div></div><div class="row"><span class="btn grow">⌨ Show keyboard</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

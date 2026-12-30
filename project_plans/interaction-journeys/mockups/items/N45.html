@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N45 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N45">
+<div data-where>Actions on a user bubble (hover on desktop, long-press on phone). Fork uses the existing <code>ForkSession</code>; rewind changes conversation only, not files.</div>
+<template data-desktop data-tab="chat">
+<x-chat><div class="row new" style="align-self:flex-end"><span class="btn sm">✎ Edit & resend</span><span class="btn sm">⑂ Fork from here</span><span class="btn sm">↶ Rewind</span><span class="newtag">NEW</span></div><div class="bubble user">Now switch it to a fixed delay instead.</div></x-chat><div class="composer "><div class="box ph">Message the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-tab="chat">
+<x-chat></x-chat><div class="sheet new" data-overlay><div class="small muted">"Make the payment retry use exponential backoff." <span class="newtag">NEW</span></div><span class="btn ">✎ Edit and resend</span><span class="btn ">⑂ Fork a new session from here</span><span class="btn ">↶ Rewind conversation to here</span><div class="small muted">Files in the worktree are not restored.</div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

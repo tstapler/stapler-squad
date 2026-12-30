@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N19 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N19">
+<div data-where>Toggle in the session Info tab and in the new-session form.</div>
+<template data-desktop data-tab="info">
+<div class="pad"><div class="card new"><div class="set "><div class="grow">Private session <span class="newtag">NEW</span><small>Push and Slack say only that something needs you: no names, commands or code</small></div><span class="tog on"></span></div></div><div class="card"><div class="small muted">What leaves the machine</div><div class="code">A session needs your attention. Open Stapler Squad.</div></div></div>
+</template>
+<template data-phone data-view="lock">
+<div class="push new"><div class="who"><span>▣ Stapler Squad</span><span>now</span></div><b>Stapler Squad</b><div>A session needs your attention.</div></div><div class="push "><div class="who"><span>▣ Stapler Squad</span><span>normal session</span></div><b>Approve? · docs-search-index</b><div>Bash: npm run build:index</div><div class="acts"><span>Approve</span><span>Deny</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

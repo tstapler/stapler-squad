@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N63 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N63">
+<div data-where>Program settings (<code>components/settings/ProgramsManager.tsx</code>) plus a session banner. Today a limited session waits and auto-resumes; <code>ProviderCapacityBadge.tsx</code> shows capacity. New: an opt-in backup program, always announced.</div>
+<template data-desktop>
+<div class="banner new">⚠ claude limit reached. Continuing on codex until 14:00. <span class="btn sm">Undo, wait instead</span> <span class="newtag">NEW</span></div><div class="pad"><div class="card new"><b>When a usage limit is hit <span class="newtag">NEW</span></b><div class="opt"><span class="radio"></span>Wait for reset (today, auto-resume)</div><div class="opt on"><span class="radio on"></span><div>Continue with a backup program<div class="small muted">Hands off a summary; context may be lost</div></div></div><div class="row wrap">Backup <span class="seg"><span class="on">codex</span><span class="">gemini</span><span class="">opencode</span></span></div></div></div><x-term></x-term>
+</template>
+<template data-phone data-keys="false">
+<div class="banner new">⚠ claude limit reached. Continuing on codex until 14:00. <span class="btn sm">Undo, wait instead</span> <span class="newtag">NEW</span></div><div class="pad"><div class="card new"><b>When a usage limit is hit <span class="newtag">NEW</span></b><div class="opt"><span class="radio"></span>Wait for reset (today, auto-resume)</div><div class="opt on"><span class="radio on"></span><div>Continue with a backup program<div class="small muted">Hands off a summary; context may be lost</div></div></div><div class="row wrap">Backup <span class="seg"><span class="on">codex</span><span class="">gemini</span><span class="">opencode</span></span></div></div></div><x-term></x-term>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

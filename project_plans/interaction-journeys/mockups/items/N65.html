@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N65 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N65">
+<div data-where>Approval area of a session (<code>ApprovalCard.tsx</code>) with a setting on the Rules page. No denial counter was found in the UI; each request is asked separately. New: a breaker after N denials that never allows anything, only refuses.</div>
+<template data-desktop>
+<x-term></x-term><div class="pad"><div class="card warn new"><b>3 denials in a row <span class="newtag">NEW</span></b><div class="small">The agent keeps trying to delete <code>vendor/</code>. Further asks like this are answered "no, change approach" for this turn.</div><div class="input">Do not remove vendor/. Fix the import instead.</div><div class="row wrap end"><span class="btn ghost">Keep asking me</span><span class="btn danger">Stop agent</span><span class="btn primary">Send guidance</span></div></div></div>
+</template>
+<template data-phone data-keys="false">
+<x-term></x-term><div class="pad"><div class="card warn new"><b>3 denials in a row <span class="newtag">NEW</span></b><div class="small">The agent keeps trying to delete <code>vendor/</code>. Further asks like this are answered "no, change approach" for this turn.</div><div class="input">Do not remove vendor/. Fix the import instead.</div><div class="row wrap end"><span class="btn ghost">Keep asking me</span><span class="btn danger">Stop agent</span><span class="btn primary">Send guidance</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

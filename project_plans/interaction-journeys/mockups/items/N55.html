@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N55 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N55">
+<div data-where>Button in the Diff tab toolbar (<code>DiffPane.tsx</code>). Backlog items already get an automated completion review; ad hoc sessions have no one-click reviewer. New: spawn a reviewer session and bring its findings back.</div>
+<template data-desktop data-tab="diff">
+<div class="pad"><div class="row end"><span class="new"><span class="btn sm">⚖ Second opinion</span></span></div><div class="card new"><b>Get a second opinion <span class="newtag">NEW</span></b><div class="small muted">Starts a separate read-only reviewer on this diff. Costs extra usage.</div><div class="row wrap"><span class="seg"><span class="">claude</span><span class="on">codex</span><span class="">gemini</span></span></div><div class="row wrap"><span class="check on"></span><span class="small">Do not show it the author's conversation</span></div><div class="row end"><span class="btn primary">Start review</span></div></div><div class="card info"><b>Reviewer (codex) · 2 findings</b><div class="small">retry.go:44 shift overflows after attempt 62.</div><div class="small">No test for the 30 s cap.</div><div class="row wrap"><span class="btn sm primary">Send to author</span><span class="btn sm">Open reviewer session</span><span class="btn sm ghost">Dismiss</span></div></div></div>
+</template>
+<template data-phone data-tab="diff">
+<div class="sheet new" data-overlay><b>Get a second opinion <span class="newtag">NEW</span></b><div class="small muted">Read-only reviewer on this diff. Costs extra usage.</div><span class="seg"><span class="">claude</span><span class="on">codex</span><span class="">gemini</span></span><span class="btn primary">Start review</span></div><div class="pad"><div class="code" style="word-break:normal">internal/payments/retry.go
+<span style="color:#9ca3af">@@ -41,6 +41,9 @@ func (r *Retrier) Do</span>
+<span style="color:#f87171">-  delay := base</span>
+<span style="color:#4ade80">+  delay := base &lt;&lt; attempt</span>
+<span style="color:#4ade80">+  delay = min(delay, maxDelay)</span>
+<span style="color:#4ade80">+  delay += jitter(delay)</span>
+   time.Sleep(delay)</div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

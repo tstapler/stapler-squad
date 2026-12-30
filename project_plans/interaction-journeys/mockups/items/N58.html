@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N58 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N58">
+<div data-where>Approvals list (<code>ReviewQueuePanel.tsx</code> and <code>ApprovalDrawer.tsx</code>). The drawer handles only Esc; the Diff tab already uses <code>useShortcut</code>, which this would reuse. Keys act on the focused card only and never while typing.</div>
+<template data-desktop data-view="page" data-title="Review Queue" data-nav="Review Queue">
+<div class="pad"><div class="row small new"><b>1 of 3</b> <span class="muted">Y approve · N deny · S skip · ↑↓ move · Z undo (5 s)</span> <span class="newtag">NEW</span></div><div class="card warn new"><div class="row between"><b class="small">billing-webhook-tests</b><span class="badge err">High</span></div><div class="code">git push --force-with-lease</div><div class="row wrap"><span class="btn sm ok">Approve <kbd>Y</kbd></span><span class="btn sm danger">Deny <kbd>N</kbd></span><span class="btn sm">Skip <kbd>S</kbd></span></div></div><div class="card "><div class="row between"><b class="small">mobile-onboarding</b><span class="badge warn">Medium</span></div><div class="code">npm install zod</div><div class="row wrap"><span class="btn sm ok">Approve <kbd>Y</kbd></span><span class="btn sm danger">Deny <kbd>N</kbd></span><span class="btn sm">Skip <kbd>S</kbd></span></div></div><div class="card "><div class="row between"><b class="small">docs-search-index</b><span class="badge ok">Low</span></div><div class="code">mkdir -p dist/index</div><div class="row wrap"><span class="btn sm ok">Approve <kbd>Y</kbd></span><span class="btn sm danger">Deny <kbd>N</kbd></span><span class="btn sm">Skip <kbd>S</kbd></span></div></div></div>
+</template>
+<template data-phone data-view="page" data-title="Review Queue" data-nav="Review">
+<div class="pad"><div class="small muted">Desktop and hardware keyboards only. Touch keeps buttons; adds Skip. <span class="newtag">NEW</span></div><div class="card warn new"><div class="row between"><b class="small">billing-webhook-tests</b><span class="badge err">High</span></div><div class="code">git push --force-with-lease</div><div class="row wrap"><span class="btn sm ok">Approve <kbd>Y</kbd></span><span class="btn sm danger">Deny <kbd>N</kbd></span><span class="btn sm">Skip <kbd>S</kbd></span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

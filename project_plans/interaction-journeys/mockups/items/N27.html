@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N27 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N27">
+<div data-where>Delivery state on each message the server holds, above the message box (also on Chat bubbles).</div>
+<template data-desktop >
+<x-term></x-term><div class="composer "><div class="col new"><b class="small">Sent messages <span class="newtag">NEW</span></b><div class="row"><span class="chip grow" style="overflow:hidden">use a 30 s cap</span><span class="badge ok">steered ✓</span></div><div class="row"><span class="chip grow" style="overflow:hidden">update the README</span><span class="badge info">queued</span></div><div class="row"><span class="chip grow" style="overflow:hidden">open a draft PR</span><span class="badge warn">unconfirmed</span></div><div class="row"><span class="chip grow" style="overflow:hidden">rename retry helper</span><span class="badge err">lost in restart</span><span class="btn sm">Copy</span><span class="btn sm">Discard</span></div><div class="small muted">Nothing is re-sent automatically.</div></div><div class="box ph">Type a message to the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-keys="false">
+<x-term></x-term><div class="composer "><div class="col new"><b class="small">Sent messages <span class="newtag">NEW</span></b><div class="row"><span class="chip grow" style="overflow:hidden">use a 30 s cap</span><span class="badge ok">steered ✓</span></div><div class="row"><span class="chip grow" style="overflow:hidden">update the README</span><span class="badge info">queued</span></div><div class="row"><span class="chip grow" style="overflow:hidden">open a draft PR</span><span class="badge warn">unconfirmed</span></div><div class="row"><span class="chip grow" style="overflow:hidden">rename retry helper</span><span class="badge err">lost in restart</span><span class="btn sm">Copy</span><span class="btn sm">Discard</span></div><div class="small muted">Nothing is re-sent automatically.</div></div><div class="box ph">Type a message to the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

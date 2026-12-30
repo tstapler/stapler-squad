@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N72 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N72">
+<div data-where>Composer under the terminal (N23) bound to the open session. Today: cron wake triggers that type text into a session exist behind <code>agent_wake_triggers</code> (off), listed in the notification panel (<code>ScheduledPrompts.tsx</code>); goal state shows in <code>GoalPanel.tsx</code>. There is no UI to start "every 20m until X". Who decides X is met (agent claim or a check command) is an open design point.</div>
+<template data-desktop>
+<div class="banner info new"><span class="grow">⟳ Every 20m until <b>all CI checks pass</b> · run 3 of 12 · next in 6m <span class="newtag">NEW</span></span><span class="btn sm">Stop</span></div><x-term></x-term><div class="composer new"><div class="box">Check CI on PR #142 and fix whatever is red.</div><div class="row wrap"><span class="seg" style="align-self:flex-start"><span class="">Once</span><span class="on">Repeat</span><span class="">Goal</span></span><span class="small">every</span><span class="chip">20m ▾</span><span class="small">until</span><span class="chip grow">all CI checks pass</span></div><div class="row wrap"><span class="small muted grow">Max 12 runs · skips while a turn is running <span class="newtag">NEW</span></span><span class="btn primary">Start loop</span></div></div>
+</template>
+<template data-phone>
+<div class="banner info new"><span class="grow">⟳ Every 20m until <b>all CI checks pass</b> · run 3 of 12 · next in 6m <span class="newtag">NEW</span></span><span class="btn sm">Stop</span></div><x-term></x-term><div class="composer new"><div class="box">Check CI on PR #142 and fix whatever is red.</div><div class="row wrap"><span class="seg" style="align-self:flex-start"><span class="">Once</span><span class="on">Repeat</span><span class="">Goal</span></span><span class="small">every</span><span class="chip">20m ▾</span><span class="small">until</span><span class="chip grow">all CI checks pass</span></div><div class="row wrap"><span class="small muted grow">Max 12 runs · skips while a turn is running <span class="newtag">NEW</span></span><span class="btn primary">Start loop</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

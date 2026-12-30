@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N32 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N32">
+<div data-where>⤢ button on the message box. The phone compose box (flag <code>mobile_input_compose</code>, off) is the natural base.</div>
+<template data-desktop >
+<x-term></x-term><div class="composer "><div class="box">Refactor the retry helper:…</div><div class="row wrap"><span class="btn sm ghost">⤢ Expand</span><span class="grow"></span><span class="btn primary">Send</span></div></div><div class="modal new" data-overlay style="width:720px;height:600px"><div class="row between"><h3 class="h">Prompt editor <span class="newtag">NEW</span></h3><span>⤡ ✕</span></div><div class="code" style="flex:1">Refactor the retry helper:
+
+1. keep the public signature
+2. add jitter (±20%)
+3. cap at 30 s
+4. table test for attempts 0..8
+
+Do not touch the webhook handler.</div><div class="row end"><span class="btn ghost">Cancel</span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-keys="false">
+<x-term></x-term><div class="sheet new" data-overlay style="height:92%;max-height:92%"><div class="row between"><h3 class="h">Prompt editor <span class="newtag">NEW</span></h3><span>⤡ ✕</span></div><div class="code" style="flex:1">Refactor the retry helper:
+
+1. keep the public signature
+2. add jitter (±20%)
+3. cap at 30 s
+4. table test for attempts 0..8
+
+Do not touch the webhook handler.</div><div class="row end"><span class="btn ghost">Cancel</span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

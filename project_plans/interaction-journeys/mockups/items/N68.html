@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N68 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N68">
+<div data-where>Workflow form (<code>components/workflows/WorkflowForm.tsx</code>, <code>CronScheduleInput.tsx</code>). The scheduler detects a missed fire and only logs a warning (<code>checkMissedCronFire</code>, <code>server/workflows/scheduler.go</code>). New: a per-workflow policy. Skip stays the default.</div>
+<template data-desktop data-view="page" data-title="Workflows" data-nav="Workflows">
+<div class="pad"><div class="card"><b>Edit workflow: nightly-deps</b><div class="small muted">Command</div><div class="input">/update-deps</div><div class="small muted">Cron schedule</div><div class="input">0 3 * * *</div><div class="col new"><span class="small b">If a run was missed (service down) <span class="newtag">NEW</span></span><div><span class="seg"><span class="">Skip</span><span class="on">Run once</span></span></div><span class="small muted">Run once fires a single catch-up at startup, however many were missed.</span></div><div class="row end"><span class="btn ">Cancel</span><span class="btn primary">Save</span></div></div><div class="card warn"><div class="row between"><b class="small">Tonight 03:00 missed</b><span class="badge warn">caught up 07:12</span></div><span class="small muted">1 run, service was down.</span></div></div>
+</template>
+<template data-phone data-view="page" data-title="Workflows" data-nav="More">
+<div class="pad"><div class="card"><b>Edit workflow: nightly-deps</b><div class="small muted">Command</div><div class="input">/update-deps</div><div class="small muted">Cron schedule</div><div class="input">0 3 * * *</div><div class="col new"><span class="small b">If a run was missed (service down) <span class="newtag">NEW</span></span><div><span class="seg"><span class="">Skip</span><span class="on">Run once</span></span></div><span class="small muted">Run once fires a single catch-up at startup, however many were missed.</span></div><div class="row end"><span class="btn ">Cancel</span><span class="btn primary">Save</span></div></div><div class="card warn"><div class="row between"><b class="small">Tonight 03:00 missed</b><span class="badge warn">caught up 07:12</span></div><span class="small muted">1 run, service was down.</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

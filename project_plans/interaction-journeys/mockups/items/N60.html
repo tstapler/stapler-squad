@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N60 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N60">
+<div data-where>Session menu and History detail (<code>HistoryDetailPanel.tsx</code>). History already exports one conversation as JSON (<code>app/history/page.tsx</code>). New: Markdown and printable formats, reachable from a live session.</div>
+<template data-desktop data-tab="chat">
+<x-chat></x-chat><div class="scrim" data-overlay></div><div class="modal new" data-overlay><b>Export conversation <span class="newtag">NEW</span></b><div class="opt on"><span class="radio on"></span>Markdown (.md)</div><div class="opt"><span class="radio"></span>JSON (today's History export)</div><div class="opt"><span class="radio"></span>Printable page (save as PDF)</div><div class="row small"><span class="check on"></span>Collapse tool output</div><div class="row small"><span class="check on"></span>Mask secrets found by the scanner</div><div class="row end"><span class="btn ">Copy</span><span class="btn primary">Download</span></div></div>
+</template>
+<template data-phone data-tab="chat">
+<x-chat></x-chat><div class="scrim" data-overlay></div><div class="sheet new" data-overlay><b>Export conversation <span class="newtag">NEW</span></b><div class="opt on"><span class="radio on"></span>Markdown (.md)</div><div class="opt"><span class="radio"></span>JSON (today's History export)</div><div class="opt"><span class="radio"></span>Printable page (save as PDF)</div><div class="row small"><span class="check on"></span>Collapse tool output</div><div class="row small"><span class="check on"></span>Mask secrets found by the scanner</div><div class="row end"><span class="btn ">Copy</span><span class="btn primary">Download</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

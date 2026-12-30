@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N52 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N52">
+<div data-where>Browser tab (<code>BrowserTab.tsx</code>) already has <b>Inspect</b>: pick one element, then <b>Send to Agent</b> types its context into the terminal without a written comment. New: a note per element, numbered pins, and one batched send.</div>
+<template data-desktop data-tab="browser">
+<div class="pad"><div class="row"><span class="btn sm primary">Inspect</span><span class="small muted">localhost:5173/checkout</span></div><div style="background:#f4f4f5;color:#18181b;border-radius:6px;padding:12px;font:12px system-ui" class="col"><b>Acme checkout</b><div class="row">Total $42.00 <span class="badge solid">1</span></div><div style="border:2px solid #38bdf8;border-radius:6px;padding:8px;text-align:center">Pay now <span class="badge solid">2</span></div><div style="color:#71717a">Payment failed. Retrying…</div></div><div class="card new"><b>2 comments <span class="newtag">NEW</span></b><div class="small">① <span class="muted">span.total</span> "show currency code"</div><div class="small">② <span class="muted">button#pay</span> "disable while retrying"</div><div class="row end"><span class="btn sm ghost">Clear</span><span class="btn primary">Send 2 to agent</span></div></div></div>
+</template>
+<template data-phone data-tab="browser" data-head="">
+<div class="pad"><div class="row"><span class="btn sm primary">Inspect</span><span class="small muted">localhost:5173/checkout</span></div><div style="background:#f4f4f5;color:#18181b;border-radius:6px;padding:12px;font:12px system-ui" class="col"><b>Acme checkout</b><div class="row">Total $42.00 <span class="badge solid">1</span></div><div style="border:2px solid #38bdf8;border-radius:6px;padding:8px;text-align:center">Pay now <span class="badge solid">2</span></div><div style="color:#71717a">Payment failed. Retrying…</div></div><div class="card new"><b>2 comments <span class="newtag">NEW</span></b><div class="small">① <span class="muted">span.total</span> "show currency code"</div><div class="small">② <span class="muted">button#pay</span> "disable while retrying"</div><div class="row end"><span class="btn sm ghost">Clear</span><span class="btn primary">Send 2 to agent</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

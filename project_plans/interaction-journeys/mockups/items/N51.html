@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N51 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N51">
+<div data-where>Diff tab (<code>diff/DiffFileSection.tsx</code>) plus a commit box. Today the diff is read-only and the VCS tab (<code>VcsPanel.tsx</code>) shows status; no stage or commit RPC was found in <code>session.proto</code>. The box must refuse to commit while the agent is mid-turn.</div>
+<template data-desktop data-tab="diff">
+<div class="pad"><div class="row between small"><span>retry.go · hunk 1 of 2</span><span class="new"><span class="btn sm">Stage hunk</span> <span class="btn sm ghost">Unstage</span></span></div><div class="code" style="word-break:normal">internal/payments/retry.go
+<span style="color:#9ca3af">@@ -41,6 +41,9 @@ func (r *Retrier) Do</span>
+<span style="color:#f87171">-  delay := base</span>
+<span style="color:#4ade80">+  delay := base &lt;&lt; attempt</span>
+<span style="color:#4ade80">+  delay = min(delay, maxDelay)</span>
+<span style="color:#4ade80">+  delay += jitter(delay)</span>
+   time.Sleep(delay)</div><div class="card new"><b>Staged 2 of 3 <span class="newtag">NEW</span></b><div class="row small"><span class="check on"></span><span class="grow">payments/retry.go</span><span class="badge ok">+3 −1</span></div><div class="row small"><span class="check on"></span><span class="grow">payments/retry_test.go</span><span class="badge ok">+41</span></div><div class="row small"><span class="check "></span><span class="grow">README.md</span><span class="badge ">+6</span></div><div class="input">fix(payments): cap and jitter retry backoff</div><div class="row end"><span class="btn sm ghost">Unstage all</span><span class="btn primary">Commit 2 files</span></div></div></div>
+</template>
+<template data-phone data-tab="diff">
+<div class="pad"><div class="row between small"><span>retry.go · hunk 1 of 2</span><span class="new"><span class="btn sm">Stage hunk</span> <span class="btn sm ghost">Unstage</span></span></div><div class="code" style="word-break:normal">internal/payments/retry.go
+<span style="color:#9ca3af">@@ -41,6 +41,9 @@ func (r *Retrier) Do</span>
+<span style="color:#f87171">-  delay := base</span>
+<span style="color:#4ade80">+  delay := base &lt;&lt; attempt</span>
+<span style="color:#4ade80">+  delay = min(delay, maxDelay)</span>
+<span style="color:#4ade80">+  delay += jitter(delay)</span>
+   time.Sleep(delay)</div><div class="card new"><b>Staged 2 of 3 <span class="newtag">NEW</span></b><div class="row small"><span class="check on"></span><span class="grow">payments/retry.go</span><span class="badge ok">+3 −1</span></div><div class="row small"><span class="check on"></span><span class="grow">payments/retry_test.go</span><span class="badge ok">+41</span></div><div class="row small"><span class="check "></span><span class="grow">README.md</span><span class="badge ">+6</span></div><div class="input">fix(payments): cap and jitter retry backoff</div><div class="row end"><span class="btn sm ghost">Unstage all</span><span class="btn primary">Commit 2 files</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

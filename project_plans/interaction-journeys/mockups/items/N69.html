@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N69 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N69">
+<div data-where>Workflow form (<code>WorkflowForm.tsx</code>). Each cron fire creates a new session (<code>server/workflows/scheduler.go</code>, duplicate titles get a " (n)" suffix), with no overlap check seen there. New: a per-workflow overlap policy and a visible record of skips.</div>
+<template data-desktop data-view="page" data-title="Workflows" data-nav="Workflows">
+<div class="pad"><div class="card"><b>Edit workflow: nightly-deps</b><div class="small muted">Command</div><div class="input">/update-deps</div><div class="small muted">Cron schedule</div><div class="input">0 3 * * *</div><div class="col new"><span class="small b">If the last run is still going <span class="newtag">NEW</span></span><div><span class="seg"><span class="on">Skip</span><span class="">Queue one</span><span class="">Parallel</span></span></div><span class="small muted">Parallel is today's behaviour and stays the default for existing workflows.</span></div><div class="row end"><span class="btn ">Cancel</span><span class="btn primary">Save</span></div></div><div class="card warn"><div class="row between"><b class="small">Today 03:00</b><span class="badge warn">skipped</span></div><span class="small muted">The 02:00 run was still working.</span></div></div>
+</template>
+<template data-phone data-view="page" data-title="Workflows" data-nav="More">
+<div class="pad"><div class="card"><b>Edit workflow: nightly-deps</b><div class="small muted">Command</div><div class="input">/update-deps</div><div class="small muted">Cron schedule</div><div class="input">0 3 * * *</div><div class="col new"><span class="small b">If the last run is still going <span class="newtag">NEW</span></span><div><span class="seg"><span class="on">Skip</span><span class="">Queue one</span><span class="">Parallel</span></span></div><span class="small muted">Parallel is today's behaviour and stays the default for existing workflows.</span></div><div class="row end"><span class="btn ">Cancel</span><span class="btn primary">Save</span></div></div><div class="card warn"><div class="row between"><b class="small">Today 03:00</b><span class="badge warn">skipped</span></div><span class="small muted">The 02:00 run was still working.</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

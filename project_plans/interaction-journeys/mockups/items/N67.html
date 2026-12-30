@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N67 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N67">
+<div data-where>Settings page (<code>app/settings/page.tsx</code>). Updating today is done outside the UI (rebuild and reinstall the service). Verdict is <b>no</b>: low value here, and a bad updater can take down the service other sessions depend on.</div>
+<template data-desktop data-view="page" data-title="Settings" data-nav="Settings">
+<div class="pad"><div class="card new"><b>Updates <span class="newtag">NEW</span></b><div class="row between"><span>Running 1.42.0</span><span class="badge info">1.43.0 available</span></div><div class="set"><div>Go back automatically<small>If the new version fails its health check within 2 min</small></div><span class="tog on"></span></div><div class="row end wrap"><span class="btn ghost">Release notes</span><span class="btn primary">Update and restart</span></div><div class="small muted">tmux sessions keep running.</div></div><div class="card err new"><b class="small">Last attempt: 1.41.2 rolled back</b><span class="small muted">Health check failed after 2 min. You are on the previous version.</span></div></div>
+</template>
+<template data-phone data-view="page" data-title="Settings" data-nav="More">
+<div class="pad"><div class="card new"><b>Updates <span class="newtag">NEW</span></b><div class="row between"><span>Running 1.42.0</span><span class="badge info">1.43.0 available</span></div><div class="set"><div>Go back automatically<small>If the new version fails its health check within 2 min</small></div><span class="tog on"></span></div><div class="row end wrap"><span class="btn ghost">Release notes</span><span class="btn primary">Update and restart</span></div><div class="small muted">tmux sessions keep running.</div></div><div class="card err new"><b class="small">Last attempt: 1.41.2 rolled back</b><span class="small muted">Health check failed after 2 min. You are on the previous version.</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N87 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N87">
+<div data-where>A new Skills page. No skill manager exists in <code>web-app/src</code>; skills are files the agent reads, and Settings only edits Claude config files. Draft capture and version history are new, effort L.</div>
+<template data-desktop data-view="page" data-title="Skills" data-nav="Settings">
+<div class="pad"><div class="row between"><h2 class="h">Skills <span class="newtag">NEW</span></h2><div class="row"><span class="btn sm">Install…</span></div></div><div class="row" style="align-items:flex-start"><div class="card new grow" style="gap:0"><div class="set"><div class="grow">release-notes<small>project · used 9 times this month</small></div><span class="badge ok">enabled</span><span class="tog on"></span></div><div class="set"><div class="grow">db-migration<small>user · used twice</small></div><span class="badge ok">enabled</span><span class="tog on"></span></div><div class="set"><div class="grow">fix-flaky-e2e<small>learned from a session today</small></div><span class="badge warn">draft</span><span class="tog"></span></div></div><div class="col grow"><div class="card warn"><b>Draft: fix-flaky-e2e</b><div class="code"><span style="color:#f87171">- Re-run the test until it passes.</span>
+<span style="color:#4ade80">+ Run the spec 10 times, keep the trace of</span>
+<span style="color:#4ade80">+ the first failure, fix the race; no sleeps.</span></div><div class="row wrap"><span class="btn sm ok">Accept</span><span class="btn sm">Edit</span><span class="btn sm">Reject</span></div></div><div class="card "><div class="row"><span class="grow small">release-notes updated yesterday by the agent</span><span class="btn sm">Undo</span></div></div></div></div></div>
+</template>
+<template data-phone data-view="page" data-title="Skills" data-nav="More">
+<div class="pad"><div class="card new" style="gap:0"><div class="set"><div class="grow">release-notes<small>project · used 9 times this month</small></div><span class="badge ok">enabled</span><span class="tog on"></span></div><div class="set"><div class="grow">db-migration<small>user · used twice</small></div><span class="badge ok">enabled</span><span class="tog on"></span></div><div class="set"><div class="grow">fix-flaky-e2e<small>learned from a session today</small></div><span class="badge warn">draft</span><span class="tog"></span></div></div><div class="card warn"><b>Draft: fix-flaky-e2e</b><div class="code"><span style="color:#f87171">- Re-run the test until it passes.</span>
+<span style="color:#4ade80">+ Run the spec 10 times, keep the trace of</span>
+<span style="color:#4ade80">+ the first failure, fix the race; no sleeps.</span></div><div class="row wrap"><span class="btn sm ok">Accept</span><span class="btn sm">Edit</span><span class="btn sm">Reject</span></div></div><div class="card "><div class="row"><span class="grow small">release-notes updated yesterday by the agent</span><span class="btn sm">Undo</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N54 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N54">
+<div data-where>New panel in the Diff tab. The existing Checkpoint action (<code>SessionActionsOverflow.tsx</code>, <code>CreateCheckpoint</code> RPC) is a manual, labelled point used for forking the conversation. New: automatic file snapshots at each turn with diff and restore.</div>
+<template data-desktop data-tab="diff">
+<div class="pad"><div class="col new"><b>Turn checkpoints <span class="newtag">NEW</span></b><div class="opt "><div class="grow"><b class="small">Turn 7 · now</b><div class="small muted">add jitter and a cap</div></div><span class="badge">1 file</span></div><div class="opt on"><div class="grow"><b class="small">Turn 6 · 9:31</b><div class="small muted">rewrite retry loop</div></div><span class="badge">3 files</span></div><div class="opt "><div class="grow"><b class="small">Turn 5 · 9:18</b><div class="small muted">add failing test</div></div><span class="badge">1 file</span></div></div><div class="card warn new"><b>Restore files to before turn 6? <span class="newtag">NEW</span></b><div class="small">4 files change. Current state is saved first, so this can be undone. The conversation is not rewound.</div><div class="row end"><span class="btn ">View diff</span><span class="btn danger">Restore files</span></div></div></div>
+</template>
+<template data-phone data-tab="diff">
+<div class="pad"><div class="col new"><b>Turn checkpoints <span class="newtag">NEW</span></b><div class="opt "><div class="grow"><b class="small">Turn 7 · now</b><div class="small muted">add jitter and a cap</div></div><span class="badge">1 file</span></div><div class="opt on"><div class="grow"><b class="small">Turn 6 · 9:31</b><div class="small muted">rewrite retry loop</div></div><span class="badge">3 files</span></div><div class="opt "><div class="grow"><b class="small">Turn 5 · 9:18</b><div class="small muted">add failing test</div></div><span class="badge">1 file</span></div></div><div class="card warn new"><b>Restore files to before turn 6? <span class="newtag">NEW</span></b><div class="small">4 files change. Current state is saved first, so this can be undone. The conversation is not rewound.</div><div class="row end"><span class="btn ">View diff</span><span class="btn danger">Restore files</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

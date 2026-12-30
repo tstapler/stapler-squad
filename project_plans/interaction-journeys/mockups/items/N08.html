@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N08 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N08">
+<div data-where>Extends <code>ReplyCard</code> (single-select reply ships today; structured AskUserQuestion is built-off). Shown above the terminal and in the sheet a push opens.</div>
+<template data-desktop >
+<x-term></x-term><div class="pad"><div class="card info new"><div class="row between"><b>Claude has 2 questions <span class="newtag">NEW</span></b><span class="badge ">1 of 2</span></div><div>How should failed payments be retried?</div><div class="opt on"><span class="radio on"></span><div class="grow">Exponential backoff<div class="small muted">200 ms doubling, 30 s cap</div></div></div><div class="opt"><span class="radio"></span><div class="grow">Fixed 1 s delay</div></div><div class="opt"><span class="radio"></span><div class="grow">Other…<div class="small muted">free text</div></div></div><div>Which errors retry? (pick any)</div><div class="opt on"><span class="check on"></span><div class="grow">Timeouts</div></div><div class="opt on"><span class="check on"></span><div class="grow">HTTP 429</div></div><div class="opt"><span class="check"></span><div class="grow">HTTP 5xx</div></div><div class="row"><span class="btn primary">Send answers</span><span class="btn ghost">Answer in terminal</span></div></div></div>
+</template>
+<template data-phone data-keys="false">
+<div class="scroll pad"><div class="card info new"><div class="row between"><b>Claude has 2 questions <span class="newtag">NEW</span></b><span class="badge ">1 of 2</span></div><div>How should failed payments be retried?</div><div class="opt on"><span class="radio on"></span><div class="grow">Exponential backoff<div class="small muted">200 ms doubling, 30 s cap</div></div></div><div class="opt"><span class="radio"></span><div class="grow">Fixed 1 s delay</div></div><div class="opt"><span class="radio"></span><div class="grow">Other…<div class="small muted">free text</div></div></div><div>Which errors retry? (pick any)</div><div class="opt on"><span class="check on"></span><div class="grow">Timeouts</div></div><div class="opt on"><span class="check on"></span><div class="grow">HTTP 429</div></div><div class="opt"><span class="check"></span><div class="grow">HTTP 5xx</div></div><div class="row"><span class="btn primary">Send answers</span><span class="btn ghost">Answer in terminal</span></div></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

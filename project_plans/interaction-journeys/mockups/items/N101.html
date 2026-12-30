@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N101 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N101">
+<div data-where>A separate native companion that calls the existing API. Today the web app is an installable PWA (<code>web-app/public/manifest.json</code>) with web push (<code>push-sw.js</code>); there is no tray code. Web first: push and the notification badge cover most of this.</div>
+<template data-desktop >
+<div data-overlay style="position:absolute;inset:0;z-index:8;background:linear-gradient(160deg,#1b2440,#0b0d16);font-family:system-ui,sans-serif">
+<div style="height:30px;background:#111a;display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 14px;color:#fff;font-size:12px"><span style="margin-right:auto">Desktop (operating system)</span><span class="new" style="background:#ffffff2a;border-radius:5px;padding:1px 8px">◆ SSQ 1 <span class="newtag">NEW</span></span><span>Wi-Fi</span><span>Tue 9:41</span></div>
+<div class="menu new" style="right:100px;top:36px;width:370px;font-family:var(--body)"><div class="b">2 working · 1 needs you</div>
+<div class="on">⚠ billing-webhook-tests<small>approval</small></div>
+<div style="display:block"><div class="code">make migrate</div><div class="row end" style="margin-top:6px"><span class="btn sm">Open</span><span class="btn sm danger">Deny</span><span class="btn sm ok">Approve</span></div></div>
+<div><span class="dot"></span>checkout-retry-backoff<small>1m 12s</small></div><div><span class="dot"></span>mobile-onboarding<small>waiting</small></div>
+<div>✓ image-resize-queue<small>PR #142</small></div><div>New session…<small></small></div><div>Start at login<small>on</small></div><div>Quit tray<small>server keeps running</small></div></div></div>
+</template>
+<template data-phone data-view="lock">
+<div class="push new"><div class="who"><span>Stapler Squad</span><span>now</span></div><b>billing-webhook-tests needs approval</b><div>make migrate</div><div class="acts"><span>Deny</span><span>Approve</span></div></div><div class="push" style="opacity:.8"><div>Phones have no tray. Push notifications are the equivalent and need no native app.</div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

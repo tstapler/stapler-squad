@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N47 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N47">
+<div data-where>Meter line on the message box (terminal and chat). Data comes from the Claude transcript usage fields and the rate-limit detector; other agents may show none.</div>
+<template data-desktop data-tab="chat">
+<x-chat></x-chat><div class="composer "><div class="row new"><span class="small">Context 72%</span><span class="meter grow"><i style="width:72%"></i></span><span class="small">5 h limit 88%</span><span class="meter grow"><i class="hot" style="width:88%"></i></span><span class="small muted">resets 15:00</span><span class="newtag">NEW</span></div><div class="box ph">Message the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<template data-phone data-tab="chat">
+<x-chat></x-chat><div class="composer "><div class="row new between"><span class="badge warn">ctx 72% · limit 88% ▸</span><span class="newtag">NEW</span></div><div class="box ph">Message the agent…</div><div class="row wrap"><span class="grow"></span><span class="btn primary">Send</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>

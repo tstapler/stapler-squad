@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>N43 mockup</title>
+<link rel="stylesheet" href="../shared/fonts.css"><link rel="stylesheet" href="../shared/app.css"></head>
+<body data-id="N43">
+<div data-where>While an approval or question is pending, it replaces the message box in the Chat tab, one at a time.</div>
+<template data-desktop data-tab="chat">
+<x-chat></x-chat><div class="composer new"><div class="row between"><b>Approval needed <span class="newtag">NEW</span></b><span class="row"><span class="btn sm">‹</span>1 of 3<span class="btn sm">›</span></span></div><div class="code">git push --force-with-lease origin fix/retry-backoff</div><div class="row wrap"><span class="btn ok">Approve</span><span class="btn danger">Deny</span><span class="grow"></span><span class="btn ghost sm">Hide, type instead</span></div></div>
+</template>
+<template data-phone data-tab="chat">
+<x-chat></x-chat><div class="composer new"><div class="row between"><b>Approval needed <span class="newtag">NEW</span></b><span class="row"><span class="btn sm">‹</span>1 of 3<span class="btn sm">›</span></span></div><div class="code">git push --force-with-lease origin fix/retry-backoff</div><div class="row wrap"><span class="btn ok">Approve</span><span class="btn danger">Deny</span><span class="grow"></span><span class="btn ghost sm">Hide, type instead</span></div></div>
+</template>
+<script src="../data.js"></script><script src="../shared/shell.js"></script><script>SSQ_render()</script>
+</body></html>
