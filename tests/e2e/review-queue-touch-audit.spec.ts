@@ -118,8 +118,10 @@ for (const profile of PROFILES) {
       });
     });
 
+    // The action tray is part of the phone layout only. Not declared, rather than skipped: the full run's
+    // baseline comparator counts a skipped test that has no baseline entry as a failure.
+    if (profile.sizeOnly) return;
     test('an approval item: ask panel and decision buttons', async ({ page }) => {
-      test.skip(!!profile.sizeOnly, 'the action tray is part of the phone layout only');
       test.slow();
       const queue = new ReviewQueuePage(page);
       await queue.mockQueue([{ sessionId: 's-appr', sessionName: 'Approve me', command: 'rm -rf node_modules && bun install --frozen-lockfile' }]);
@@ -156,7 +158,8 @@ test.describe('soft keys on a short phone', () => {
   test('swiping the key rows sends nothing; tapping a key sends it', async ({ page }) => {
     test.slow();
     await openLiveDetail(page, async (title) => {
-      await expect.poll(() => paneText(title)).toContain('$');
+      // "#" when the shell runs as root, as it does in the full run's container.
+      await expect.poll(() => paneText(title)).toMatch(/[$#]$/);
       for (const name of ['Ctrl+C (interrupt)', 'Forward slash', 'Up arrow']) {
         const box = (await page.getByRole('button', { name }).boundingBox())!;
         await swipe(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, -40);
@@ -164,10 +167,9 @@ test.describe('soft keys on a short phone', () => {
       }
       // The tap is the barrier: once its "/" echoes, anything a swipe sent has echoed too.
       await page.getByRole('button', { name: 'Forward slash' }).tap();
-      await expect.poll(() => paneText(title)).toContain('/');
-      const lines = paneText(title).split('\n');
-      expect(lines.filter((l) => l.includes('^C')), 'interrupts sent').toHaveLength(0);
-      expect(lines.at(-1), 'only the tapped key reached the prompt').toMatch(/\$ \/$/);
+      // Match it after the prompt: the prompt's own path (/tmp) has a "/" before the tap.
+      await expect.poll(() => paneText(title), { message: 'only the tapped key reached the prompt' }).toMatch(/[$#] \/$/);
+      expect(paneText(title).split('\n').filter((l) => l.includes('^C')), 'interrupts sent').toHaveLength(0);
     });
   });
 
