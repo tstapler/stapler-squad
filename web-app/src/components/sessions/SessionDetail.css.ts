@@ -1,11 +1,12 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars, breakpoints, zIndex } from "@/styles/theme.css";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 // Mirrors ViewportProvider's isMobile||isFoldable cutoff (< breakpoints.inner,
 // 900px), which PaneSplitRenderer uses to decide mobile pane chrome. Keep in
 // sync — a mismatch reintroduces the 768-900px gap where the tab row and pane
 // chrome disagreed on whether the viewport is "mobile".
-const mobileMediaQuery = `screen and (max-width: ${parseInt(breakpoints.inner, 10) - 1}px)`;
+const mobileMediaQuery = `screen and (max-width: ${parseInt(breakpoints.inner, 10) - 1}px), ${SHORT_LANDSCAPE}`;
 
 const tabFadeIn = keyframes({
   from: { opacity: 0, transform: "translateY(4px)" },

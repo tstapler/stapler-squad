@@ -6,6 +6,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { openLiveDetail, openLiveWorkspace, paneRows, tmux } from './helpers/live-session';
+import { auditTouchTargets } from './helpers/touch-audit';
 import { OWNER_ANDROID, openAndroidKeyboard } from './helpers/viewport-profiles';
 
 const soft = expect.configure({ soft: true });
@@ -152,7 +153,8 @@ const SHORT = [
   // The page-keys chip shows only in some layouts; `picker` is the view that has it at that size.
   { name: '320x568', width: 320, height: 568, keyboard: 260, picker: openLiveWorkspace },
   { name: '360x640', width: 360, height: 640, keyboard: 280, picker: openLiveDetail },
-  { name: 'landscape 844x390', width: 844, height: 390, keyboard: 190, picker: null },
+  { name: 'landscape 844x390', width: 844, height: 390, keyboard: 190, picker: openLiveWorkspace },
+  { name: 'landscape 932x430', width: 932, height: 430, keyboard: 210, picker: openLiveWorkspace },
 ];
 
 for (const size of SHORT) {
@@ -182,6 +184,66 @@ for (const size of SHORT) {
         await expect(close).toBeInViewport({ ratio: 0.9 });
       });
     });
+
+    // The "More" row exists on narrow screens only (max-width 768px).
+    if (size.width <= 768) test('"Less" closes the More row while typing', async ({ page }) => {
+      test.slow();
+      await openLiveWorkspace(page, async () => {
+        const toolbar = page.getByTestId('terminal-toolbar').filter({ visible: true });
+        await toolbar.getByTestId('toolbar-toggle').tap();
+        await toolbar.getByTestId('toolbar-more-button').tap();
+        await openAndroidKeyboard(page, size.keyboard);
+        await expect(page.locator('html')).toHaveAttribute('data-vkb', '1');
+        const less = toolbar.getByTestId('toolbar-more-button');
+        await expect(less).toBeInViewport({ ratio: 0.9 });
+        await less.tap();
+        await expect(page.getByTestId('toolbar-overflow-row')).toHaveCount(0);
+        await expect(page.getByTestId('mobile-key').filter({ visible: true }).first()).toBeVisible();
+      });
+    });
+  });
+}
+
+/** Clipped, covered or overlapping controls. Target size is touch-targets.spec's job. */
+async function misplacedControls(page: Page): Promise<string[]> {
+  const { violations } = await auditTouchTargets(page);
+  return violations.filter((v) => !v.startsWith('small ') && !v.includes('Skip to main content'));
+}
+
+/** A phone on its side. `floor` is the terminal lines each view must show while typing. */
+const LANDSCAPE = [
+  { width: 844, height: 390, keyboard: 190, floor: 5 },
+  { width: 932, height: 430, keyboard: 210, floor: 6 },
+];
+
+for (const size of LANDSCAPE) {
+  test.describe(`landscape ${size.width}x${size.height}`, () => {
+    test.use({ ...OWNER_ANDROID.use, viewport: { width: size.width, height: size.height }, contextOptions: { screen: { width: size.width, height: size.height } } });
+
+    for (const { view, open } of VIEWS) {
+      test(`${view}: nothing is clipped, and typing leaves only the terminal and its keys`, async ({ page }) => {
+        test.slow();
+        await open(page, async (title) => {
+          // The closed "More" sheet is parked below the screen on purpose.
+          await page.addStyleTag({ content: '[aria-label="More navigation"] { visibility: hidden }' });
+          const chrome = page.locator('[data-kb-hide]').filter({ visible: true });
+          await settledRows(page, title);
+          await soft.poll(() => misplacedControls(page), { message: 'keyboard closed' }).toEqual([]);
+
+          await openAndroidKeyboard(page, size.keyboard);
+          await expect(page.locator('html')).toHaveAttribute('data-vkb', '1');
+          // The bottom nav is under the keyboard now.
+          await page.addStyleTag({ content: '[aria-label="Bottom navigation"] { visibility: hidden }' });
+          await expect(chrome).toHaveCount(0);
+          expect(await settledRows(page, title), 'terminal lines').toBeGreaterThanOrEqual(size.floor);
+          await soft.poll(() => coveringTerminal(page), { message: 'over the terminal' }).toEqual([]);
+          await soft.poll(() => misplacedControls(page), { message: 'keyboard open' }).toEqual([]);
+          const line = await cursorLine(page, title, size.keyboard);
+          expect(line.bottom, 'input line above the keyboard').toBeLessThanOrEqual(line.visible);
+          await page.screenshot({ path: test.info().outputPath('typing.png') });
+        });
+      });
+    }
   });
 }
 

@@ -1,5 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 export const nav = style({
   position: "fixed",
@@ -44,6 +45,9 @@ export const navItem = style({
   textDecoration: "none",
   gap: vars.space["1"],
 
+  // On its side: icon and label share one 44px line (--bottom-nav-height follows in globals.css).
+  "@media": { [SHORT_LANDSCAPE]: { flexDirection: "row", minHeight: "44px", padding: 0 } },
+
   selectors: {
     "&:hover": {
       color: vars.color.textPrimary,
@@ -86,6 +90,9 @@ export const newSessionButton = style({
   cursor: "pointer",
   padding: `${vars.space["2"]} ${vars.space["1"]}`,
   gap: vars.space["1"],
+
+  // On its side: icon and label share one 44px line (--bottom-nav-height follows in globals.css).
+  "@media": { [SHORT_LANDSCAPE]: { flexDirection: "row", minHeight: "44px", padding: 0 } },
 
   selectors: {
     "&:hover": {

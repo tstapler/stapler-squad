@@ -1,5 +1,6 @@
-import { style } from "@vanilla-extract/css";
+import { globalStyle, style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 // A short touch screen gets the keyboard-open row layout even with the keyboard closed: the terminal needs the height.
 const SHORT_TOUCH = "(pointer: coarse) and (max-height: 760px)";
@@ -18,6 +19,9 @@ export const tray = style({
     "(max-width: 899px)": { paddingBottom: "calc(8px + var(--nav-clearance, var(--bottom-nav-height, 72px)) + var(--safe-area-bottom, 0px))" },
   },
 });
+
+// On its side the terminal needs the 12px more than the tray needs its breathing room.
+globalStyle(tray, { "@media": { [SHORT_LANDSCAPE]: { paddingTop: "2px", paddingBottom: "calc(2px + var(--nav-clearance, var(--bottom-nav-height, 72px)) + var(--safe-area-bottom, 0px))" } } });
 
 /** The tray's content, without the nav reserve: its height is what the toast dock must clear. */
 export const trayBody = style({
