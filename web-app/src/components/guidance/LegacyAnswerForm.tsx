@@ -10,6 +10,8 @@ export interface LegacyRequest {
   questionText: string;
   questionType: string;
   options: string[];
+  /** Empty on a reviewer escalation: no session is waiting to read typed text. */
+  askerSessionUuid?: string;
 }
 
 interface AnswerFormProps {
@@ -93,7 +95,10 @@ function ShortAnswerForm({ request, busy, onSubmit }: AnswerFormProps) {
     <>
     {isWaiverRequest(request.questionText) && (
       <p className={styles.waiverHint} id={`waiver-hint-${request.id}`} data-testid={`guidance-waiver-hint-${request.id}`}>
-        Typed text is sent as your reply and waives nothing. To waive, use the “Waive criterion” button.
+        {request.askerSessionUuid
+          ? "Typed text is sent as your reply and waives nothing."
+          : "No agent is waiting to read typed text, and it waives nothing."}{" "}
+        To waive, use the “Waive criterion” button.
       </p>
     )}
     <form

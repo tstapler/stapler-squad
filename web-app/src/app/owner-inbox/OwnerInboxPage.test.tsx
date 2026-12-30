@@ -46,6 +46,7 @@ describe("OwnerInboxPage", () => {
   it("says typed text waives nothing on a waiver request", () => {
     mockPending = [req({ questionText: "[Owner action] [waive criterion 2] no mac?" })];
     render(<OwnerInboxPage />);
+    expect(screen.getByTestId("guidance-waiver-hint-g1")).toHaveTextContent("No agent is waiting");
     expect(screen.getByTestId("guidance-waiver-hint-g1")).toHaveTextContent("waives nothing");
   });
 
