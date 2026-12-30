@@ -551,15 +551,10 @@ globalStyle(`${mobileKeyRow}:not(${mobileKeyExtraRow}:not([data-expanded="true"]
   "@media": { "(pointer: coarse) and (max-width: 359px)": { display: "contents" } },
 });
 
-// On its side a phone is wide enough for both key rows next to each other (16 keys of 44px), which gives the
-// terminal a row back.
+// On its side a phone may be wide enough for both key rows next to each other (16 keys of 44px), which gives the
+// terminal a row back. The pane, not the viewport, decides: rows that do not fit wrap under the two-row cap above.
 const WIDE_SHORT = `${SHORT_LANDSCAPE} and (min-width: 780px)`;
-globalStyle(mobileKeyboard, {
-  "@media": { [WIDE_SHORT]: { flexDirection: "row", flexWrap: "wrap", maxHeight: "calc(var(--min-touch-target, 44px) + 5px)" } },
-});
-globalStyle(`${mobileKeyboard}:has(${mobileKeyExtraRow}[data-expanded="true"])`, {
-  "@media": { [WIDE_SHORT]: { maxHeight: "calc(2 * var(--min-touch-target, 44px) + 8px)" } },
-});
+globalStyle(mobileKeyboard, { "@media": { [WIDE_SHORT]: { flexDirection: "row", flexWrap: "wrap" } } });
 globalStyle(`${mobileKeyRow}:not(${mobileKeyExtraRow})`, { "@media": { [WIDE_SHORT]: { flex: "1 1 352px" } } });
 globalStyle(`${mobileKeyExtraRow}[data-expanded="true"]`, { "@media": { [WIDE_SHORT]: { flex: "1 1 100%" } } });
 

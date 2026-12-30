@@ -204,10 +204,25 @@ for (const size of SHORT) {
   });
 }
 
-/** Clipped, covered or overlapping controls. Target size is touch-targets.spec's job. */
+/** Clipped, covered or overlapping controls; target size is `smallTargets`. */
 async function misplacedControls(page: Page): Promise<string[]> {
-  const { violations } = await auditTouchTargets(page);
+  const { audited, violations } = await auditTouchTargets(page);
+  expect(audited, 'controls audited').toBeGreaterThan(0);
   return violations.filter((v) => !v.startsWith('small ') && !v.includes('Skip to main content'));
+}
+
+/** Controls under `within` too small for a thumb. */
+async function smallTargets(page: Page, within: string): Promise<string[]> {
+  const { audited, violations } = await auditTouchTargets(page, within);
+  expect(audited, `controls audited in ${within}`).toBeGreaterThan(0);
+  return violations.filter((v) => v.startsWith('small '));
+}
+
+/** Every soft key, the Ctrl row included, is wholly on screen: none wrapped out of a capped keyboard. */
+async function expectAllKeysInViewport(page: Page): Promise<void> {
+  const keys = page.getByTestId('mobile-key').filter({ visible: true });
+  await expect(keys.first()).toBeVisible();
+  for (const key of await keys.all()) await soft(key).toBeInViewport({ ratio: 0.95 });
 }
 
 /** A phone on its side. `floor` is the terminal lines each view must show while typing. */
@@ -229,21 +244,47 @@ for (const size of LANDSCAPE) {
           const chrome = page.locator('[data-kb-hide]').filter({ visible: true });
           await settledRows(page, title);
           await soft.poll(() => misplacedControls(page), { message: 'keyboard closed' }).toEqual([]);
+          await soft.poll(() => smallTargets(page, '[aria-label="Bottom navigation"]'), { message: 'bottom nav targets' }).toEqual([]);
+          if (view === 'workspace') await soft.poll(() => smallTargets(page, '[data-touch-root]'), { message: 'workspace targets' }).toEqual([]);
+          expect(await chrome.count(), 'chrome to hide').toBeGreaterThan(0);
 
           await openAndroidKeyboard(page, size.keyboard);
           await expect(page.locator('html')).toHaveAttribute('data-vkb', '1');
           // The bottom nav is under the keyboard now.
           await page.addStyleTag({ content: '[aria-label="Bottom navigation"] { visibility: hidden }' });
           await expect(chrome).toHaveCount(0);
+          // Enough output to fill the screen, so the prompt sits on the last line.
+          tmux('send-keys', '-t', tmux('list-sessions', '-F', '#{session_name}').split('\n').find((n) => n.includes(title))!, 'seq 200', 'Enter');
           expect(await settledRows(page, title), 'terminal lines').toBeGreaterThanOrEqual(size.floor);
           await soft.poll(() => coveringTerminal(page), { message: 'over the terminal' }).toEqual([]);
           await soft.poll(() => misplacedControls(page), { message: 'keyboard open' }).toEqual([]);
           const line = await cursorLine(page, title, size.keyboard);
           expect(line.bottom, 'input line above the keyboard').toBeLessThanOrEqual(line.visible);
           await page.screenshot({ path: test.info().outputPath('typing.png') });
+
+          await page.getByRole('button', { name: 'More Ctrl keys' }).filter({ visible: true }).tap();
+          await expect(page.getByRole('button', { name: 'Ctrl+D (EOF)' }).filter({ visible: true })).toBeInViewport({ ratio: 0.95 });
+          await soft.poll(() => misplacedControls(page), { message: 'Ctrl keys open' }).toEqual([]);
+          await page.screenshot({ path: test.info().outputPath('ctrl-keys.png') });
         });
       });
     }
+
+    test('the open drawer narrows the pane and every soft key stays on screen', async ({ page }) => {
+      test.slow();
+      await openLiveWorkspace(page, async () => {
+        await page.getByRole('button', { name: 'Toggle navigation' }).tap();
+        await expectAllKeysInViewport(page);
+        await page.screenshot({ path: test.info().outputPath('drawer-open.png') });
+      });
+    });
+
+    test('the notification tray opens from the bottom nav', async ({ page }) => {
+      await openLiveWorkspace(page, async () => {
+        await page.getByTestId('nav-alerts').tap();
+        await expect(page.locator('#notification-tray')).toBeInViewport();
+      });
+    });
   });
 }
 

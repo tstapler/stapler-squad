@@ -13,11 +13,12 @@ export const nav = style({
   zIndex: zIndex.bottomNav,
   paddingBottom: "max(env(safe-area-inset-bottom, 0px), 8px)",
 
-  // Only show below 900px (mobile + foldable range)
+  // Only below 900px (mobile + foldable), and on a phone on its side, which has no TrayHandle to stand in.
   "@media": {
     "(min-width: 900px)": {
       display: "none",
     },
+    [SHORT_LANDSCAPE]: { display: "flex" },
   },
 
   // Left-handed mode: reverse item order so primary actions (New, More) move to left thumb zone.
@@ -169,6 +170,7 @@ export const moreBackdrop = style({
     "(min-width: 900px)": {
       display: "none",
     },
+    [SHORT_LANDSCAPE]: { display: "block" },
   },
 });
 
@@ -189,6 +191,7 @@ export const moreSheet = style({
     "(min-width: 900px)": {
       display: "none",
     },
+    [SHORT_LANDSCAPE]: { display: "block" },
   },
 });
 

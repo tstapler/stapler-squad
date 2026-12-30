@@ -8,9 +8,9 @@ import { SHORT_LANDSCAPE } from '@/styles/shortTouch';
 
 interface ViewportContextValue {
   isMobile: boolean;    // < 600px
-  isFoldable: boolean;  // 600px–899px
-  isInnerScreen: boolean; // >= 900px
-  isLandscape: boolean; // narrower than 900px and wider than tall (a phone on its side)
+  isFoldable: boolean;  // 600px–899px, or any width from 600px on a phone on its side
+  isInnerScreen: boolean; // >= 900px and not a phone on its side
+  isLandscape: boolean; // wider than tall, and narrower than 900px or a phone on its side
   hasFinePointer: boolean; // real mouse/trackpad attached (matchMedia: hover:hover and pointer:fine)
   isVirtualKeyboardOpen: boolean; // on-screen/virtual keyboard currently showing (visualViewport shrink)
 }

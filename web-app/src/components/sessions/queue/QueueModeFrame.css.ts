@@ -1,5 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { PHONE_MODAL_QUERY } from "./phoneModalQuery";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 // `display: contents` adds no box, so wrapping the page cannot change any container height; only the
 // custom properties below differ from legacy. --rq-vh and --rq-modal-pad-bottom are read (with legacy
@@ -26,7 +27,7 @@ export const frame = style({
       } as Record<string, string>,
     },
     // The cockpit is already shortened by the fixed BottomNav at this width (styles/layout.css.ts).
-    "(max-width: 899px)": {
+    [`(max-width: 899px), ${SHORT_LANDSCAPE}`]: {
       vars: {
         "--rq-page-height": "calc(var(--viewport-height, 100dvh) - var(--bottom-nav-height, 72px))",
       } as Record<string, string>,

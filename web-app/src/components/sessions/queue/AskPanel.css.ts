@@ -21,8 +21,9 @@ export const panel = style({
   selectors: { ':root[data-vkb="1"] &': { gap: "2px", padding: "4px 12px" } },
 });
 
-// On its side the ask is one line: meta, text and "More" next to each other.
+// On its side the ask is one line: meta, text and "More" next to each other, until "More" is pressed.
 globalStyle(panel, { "@media": { [SHORT_LANDSCAPE]: { flexDirection: "row", alignItems: "center", gap: "8px" } } });
+globalStyle(`${panel}[data-expanded="true"]`, { "@media": { [SHORT_LANDSCAPE]: { flexDirection: "column", alignItems: "stretch" } } });
 
 export const panelFill = style([panel, {
   flex: 1, maxHeight: "none", minHeight: 0,
@@ -79,8 +80,8 @@ export const terminalStrip = style({
 });
 
 // Phone: the ask is clamped to three lines and the directory/branch rows fold away until "More" is pressed, so the
-// terminal gets the height. At 900 px and up the pane has room and nothing is clamped.
-const NARROW = "(max-width: 899px)";
+// terminal gets the height. At 900 px and up the pane has room and nothing is clamped, unless the screen is short.
+const NARROW = `(max-width: 899px), ${SHORT_LANDSCAPE}`;
 export const textClamped = style({
   "@media": {
     [NARROW]: { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 3, overflow: "hidden" },
@@ -103,5 +104,5 @@ export const moreButton = style({
   border: "none",
   cursor: "pointer",
   selectors: { ':root[data-vkb="1"] &': { display: "none" } },
-  "@media": { "(min-width: 900px)": { display: "none" } },
+  "@media": { "(min-width: 900px)": { display: "none" }, [SHORT_LANDSCAPE]: { display: "block" } },
 });
