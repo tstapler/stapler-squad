@@ -589,6 +589,14 @@ type AcCriterion struct {
 	// copies of the authoritative AcAuditEvent row.
 	WaivedBy string `json:"waived_by,omitempty"`
 	WaivedAt string `json:"waived_at,omitempty"`
+	// OwnerKeptTextHash is CriterionTextHash of the text the owner chose to keep
+	// required; only the owner-keep writer sets it.
+	OwnerKeptTextHash string `json:"owner_kept_text_hash,omitempty"`
+}
+
+// IsOwnerKept reports that the owner declined to waive this text, so it is not asked again.
+func (c AcCriterion) IsOwnerKept() bool {
+	return c.OwnerKeptTextHash != "" && c.OwnerKeptTextHash == CriterionTextHash(c.Text)
 }
 
 // ParseAcCriteria deserializes acceptance criteria from a JSON string.

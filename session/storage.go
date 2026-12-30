@@ -1857,6 +1857,11 @@ func (s *Storage) WaiveAcCriterion(ctx context.Context, itemID string, criterion
 	return s.Repo.WaiveAcCriterion(ctx, itemID, criterionIndex, reason)
 }
 
+// KeepAcCriterion records that the owner declined to waive one criterion.
+func (s *Storage) KeepAcCriterion(ctx context.Context, itemID string, criterionIndex int, textHash string) error {
+	return s.Repo.KeepAcCriterion(ctx, itemID, criterionIndex, textHash)
+}
+
 // RecordAcAudit appends an AC audit row for an attempt refused before reaching the criterion.
 func (s *Storage) RecordAcAudit(ctx context.Context, d backlogdto.AcAuditEventData) error {
 	return s.Repo.RecordAcAudit(ctx, d)

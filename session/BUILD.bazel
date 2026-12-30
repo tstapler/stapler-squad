@@ -136,6 +136,7 @@ alias(
 go_test(
     name = "session_test",
     srcs = [
+        "ac_owner_keep_test.go",
         "ac_waiver_test.go",
         "adaptive_poller_test.go",
         "attention_test_helpers_test.go",

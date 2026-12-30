@@ -292,6 +292,7 @@ func guidanceRequestToProto(d *domain.GuidanceRequestData) *sessionv1.GuidanceRe
 		out.CancelledAt = timestamppb.New(*d.CancelledAt)
 	}
 	questionkit.SetGuidanceMirrorFields(out, d)
+	setAskFields(out, d)
 	return out
 }
 

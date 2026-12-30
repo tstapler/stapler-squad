@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "guidance",
     srcs = [
+        "ask_proto.go",
         "guidance_ack_detector.go",
         "guidance_answerer.go",
         "guidance_debug_seed_handler.go",
@@ -43,6 +44,7 @@ alias(
 go_test(
     name = "guidance_test",
     srcs = [
+        "ask_proto_test.go",
         "guidance_ack_detector_test.go",
         "guidance_answerer_test.go",
         "guidance_hook_row_answer_test.go",
