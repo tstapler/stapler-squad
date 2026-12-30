@@ -99,7 +99,7 @@ describe("GuidanceRequestPanel", () => {
 
     fireEvent.change(screen.getByTestId("guidance-answer-input-gr-sa"), { target: { value: "use option B" } });
     fireEvent.click(screen.getByTestId("guidance-answer-submit-gr-sa"));
-    await waitFor(() => expect(mockAnswer).toHaveBeenCalledWith({ id: "gr-sa", answer: "use option B" }));
+    await waitFor(() => expect(mockAnswer).toHaveBeenCalledWith({ id: "gr-sa", answer: "use option B", freeForm: true }));
   });
 
   it("lets a yes-no question be answered with typed free-form text", async () => {
@@ -108,7 +108,7 @@ describe("GuidanceRequestPanel", () => {
 
     fireEvent.change(screen.getByTestId("guidance-answer-input-gr-free"), { target: { value: "yes, but only for kibitzer" } });
     fireEvent.click(screen.getByTestId("guidance-answer-submit-gr-free"));
-    await waitFor(() => expect(mockAnswer).toHaveBeenCalledWith({ id: "gr-free", answer: "yes, but only for kibitzer" }));
+    await waitFor(() => expect(mockAnswer).toHaveBeenCalledWith({ id: "gr-free", answer: "yes, but only for kibitzer", freeForm: true }));
   });
 
   it("shows an already-answered message when the answer lost the race (applied=false)", async () => {

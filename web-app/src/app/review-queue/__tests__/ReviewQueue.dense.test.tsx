@@ -31,7 +31,7 @@ jest.mock("@/lib/analytics/usePageView", () => ({ usePageView: jest.fn() }));
 jest.mock("@/lib/hooks/useFocusTrap", () => ({ useFocusTrap: jest.fn() }));
 jest.mock("@/lib/hooks/useKeyboard", () => ({ useKeyboard: jest.fn() }));
 jest.mock("@/lib/hooks/useWatchBacklogItems", () => ({ useWatchBacklogItems: jest.fn(() => ({ items: [], connectionState: "live" })) }));
-jest.mock("@/lib/api/guidanceApi", () => ({ useListAllPendingGuidanceRequestsQuery: () => ({ data: [] }) }));
+jest.mock("@/lib/api/guidanceApi", () => ({ useAnswerGuidanceRequestMutation: () => [jest.fn(), {}], useListAllPendingGuidanceRequestsQuery: () => ({ data: [] }) }));
 jest.mock("@/components/sessions/ReviewQueuePanel", () => ({
   ReviewQueuePanel: (p: { onItemsChange?: typeof onItemsChange; onSessionClick?: typeof onSessionClick }) => {
     onItemsChange = p.onItemsChange;

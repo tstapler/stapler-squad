@@ -2,8 +2,9 @@
 // +feature: guidance:request-panel
 
 import { useState, useCallback } from "react";
-import { useListGuidanceRequestsQuery, useAnswerGuidanceRequestMutation } from "@/lib/api/guidanceApi";
-import { getErrorMessage } from "@/lib/utils/connectError";
+import { useGuidanceAnswering } from "./useGuidanceAnswering";
+import { GuidanceAnswerErrors } from "./GuidanceAnswerErrors";
+import { useListGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
 import { COPY } from "@/lib/copy/notificationCopy";
 import { ActionButton } from "@/components/ui/notification-actions/ActionButton";
 import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
@@ -26,37 +27,6 @@ export interface GuidanceRequestPanelProps {
 }
 
 
-/** Encapsulates the answer-submission mutation + in-flight/error state, split out to keep GuidanceRequestPanel short. */
-function useGuidanceAnswering() {
-  const [answerGuidanceRequest] = useAnswerGuidanceRequestMutation();
-  const [answeringId, setAnsweringId] = useState<string | null>(null);
-  const [answerError, setAnswerError] = useState<string | null>(null);
-
-  const submitAnswer = useCallback(
-    async (id: string, answer: string) => {
-      setAnsweringId(id);
-      setAnswerError(null);
-      try {
-        const result = await answerGuidanceRequest({ id, answer }).unwrap();
-        if (!result.applied) {
-          setAnswerError("This question was already answered by someone else.");
-        } else if (result.notAppliedReason) {
-          setAnswerError(`Not applied: ${result.notAppliedReason}`);
-        }
-      } catch (err) {
-        setAnswerError(
-          getErrorMessage(err, "Failed to submit answer. It may no longer be pending — reload and try again.")
-        );
-      } finally {
-        setAnsweringId(null);
-      }
-    },
-    [answerGuidanceRequest]
-  );
-
-  return { answeringId, answerError, submitAnswer };
-}
-
 /**
  * GuidanceRequestPanel — the one shared component (AC3) rendering durable
  * guidance requests' pending/answered state. Embedded identically in
@@ -73,7 +43,7 @@ export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance reques
     { scope, scopeKey },
     { skip: !scopeKey, pollingInterval: 5000 }
   );
-  const { answeringId, answerError, submitAnswer } = useGuidanceAnswering();
+  const { busyIds, errors, dismissError, submitAnswer } = useGuidanceAnswering();
 
   if (!scopeKey || isLoading || error) return null;
   const requests = data?.requests ?? [];
@@ -82,18 +52,14 @@ export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance reques
   return (
     <section className={styles.panel} aria-live="polite" data-testid="guidance-request-panel">
       <h3 className={styles.heading}>{title}</h3>
-      {answerError && (
-        <p className={styles.errorText} role="alert">
-          {answerError}
-        </p>
-      )}
+      <GuidanceAnswerErrors errors={errors} onDismiss={dismissError} />
       <ul className={styles.list}>
         {requests.map((r) => (
           <GuidanceRequestItem
             key={r.id}
             request={r}
-            busy={answeringId === r.id}
-            onSubmit={(answer) => void submitAnswer(r.id, answer)}
+            busy={busyIds.has(r.id)}
+            onSubmit={(answer, freeForm) => void submitAnswer(r, answer, freeForm)}
             onOpenSession={onOpenSession}
           />
         ))}
@@ -148,7 +114,7 @@ function GuidanceRequestItem({
 }: {
   request: PlainGuidanceRequest;
   busy: boolean;
-  onSubmit: (answer: string) => void;
+  onSubmit: (answer: string, freeForm?: boolean) => void;
   onOpenSession?: () => void;
 }) {
   const isPending = request.status === "pending";
