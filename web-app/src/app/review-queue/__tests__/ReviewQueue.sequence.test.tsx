@@ -21,6 +21,7 @@ jest.mock("@/lib/features/reviewQueueFlags", () => ({
   useReviewQueueFlags: () => ({ density: mockDensity, snapshotFirst: false, prefetchCap: 0 }),
 }));
 jest.mock("@/lib/nav", () => ({
+  Link: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
   useSearchParams: () => ({ get: () => null }),
   useRouter: () => ({ push: mockPush, replace: mockReplace, back: jest.fn() }),
 }));
@@ -29,7 +30,7 @@ jest.mock("@/lib/hooks/useFocusTrap", () => ({ useFocusTrap: jest.fn() }));
 jest.mock("@/lib/hooks/useKeyboard", () => ({ useKeyboard: jest.fn() }));
 jest.mock("@/lib/hooks/useWatchBacklogItems", () => ({ useWatchBacklogItems: () => ({ items: mockPlans, connectionState: "live" }) }));
 jest.mock("@/lib/backlog/itemActions", () => ({ getAvailableActions: () => ({ actions: new Set(["approve_plan"]) }) }));
-jest.mock("@/lib/api/guidanceApi", () => ({ useListAllPendingGuidanceRequestsQuery: () => ({ data: mockGuidance }) }));
+jest.mock("@/lib/api/guidanceApi", () => ({ useAnswerGuidanceRequestMutation: () => [jest.fn(), {}], useListAllPendingGuidanceRequestsQuery: () => ({ data: mockGuidance }) }));
 jest.mock("@/components/sessions/ReviewQueuePanel", () => ({
   ReviewQueuePanel: (p: typeof panelProps & { onItemsChange?: typeof onItemsChange; onSessionClick?: typeof onSessionClick }) => {
     onItemsChange = p.onItemsChange;

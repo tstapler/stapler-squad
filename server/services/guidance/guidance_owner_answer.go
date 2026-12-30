@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"connectrpc.com/connect"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -16,6 +18,16 @@ import (
 )
 
 const waiverFormatHint = `type "waive AC 1, 3" or "waive AC 1-4", numbered as on the item's criteria list`
+
+// errTypedWaiveResponse keeps the request pending: recording the typed button label would
+// look like a waiver to the asker and to the escalation router.
+var errTypedWaiveResponse = connect.NewError(connect.CodeInvalidArgument,
+	fmt.Errorf("typed text never waives a criterion; use the %q button", domain.OwnerActionWaiveResponse))
+
+func isWaiverRequest(data *domain.GuidanceRequestData) bool {
+	_, ok := domain.ParseOwnerActionWaiver(data.QuestionText)
+	return ok
+}
 
 func isOwnerAction(data *domain.GuidanceRequestData) bool {
 	return strings.HasPrefix(data.QuestionText, domain.OwnerActionQuestionPrefix)
@@ -54,7 +66,7 @@ func waiverTargets(data *domain.GuidanceRequestData, answer string) ([]int, bool
 // answer wake fires so the woken worker already sees the waivers. It returns why the answer
 // changed nothing (also noted on the item), or "" when there was nothing to report.
 // Best-effort: a failure never fails the already-durable answer.
-func (s *GuidanceRequestService) applyOwnerAnswer(ctx context.Context, data *domain.GuidanceRequestData) string {
+func (s *GuidanceRequestService) applyOwnerAnswer(ctx context.Context, data *domain.GuidanceRequestData, freeForm bool) string {
 	if data.ItemID == nil {
 		return ""
 	}
@@ -63,6 +75,11 @@ func (s *GuidanceRequestService) applyOwnerAnswer(ctx context.Context, data *dom
 	var waived []int
 	var refused []string
 	switch {
+	case freeForm && isWaiverRequest(data):
+		// The asker reads the text itself; with no asker, say that nothing will.
+		if data.AskerSessionUUID == "" && unrecognised(data) {
+			refused = []string{"typed text on a waiver request waives nothing and no agent is waiting to read it; choose one of the offered responses"}
+		}
 	case named && isOwnerAction(data):
 		waived, refused = s.waive(ctx, data, itemID, indices)
 	case named:

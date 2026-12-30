@@ -420,7 +420,10 @@ func (s *GuidanceRequestService) AnswerGuidanceRequest(
 	if launch.IsAgentRequest(req.Header()) {
 		ctx = domain.WithAcActor(ctx, domain.AcActor{Class: domain.AcActorAgentSession, Source: "api"})
 	}
-	data, applied, notApplied, err := s.answer(ctx, id.String(), req.Msg.GetAnswer(), HumanAnswerer())
+	data, applied, notApplied, err := s.answer(ctx, id.String(), req.Msg.GetAnswer(), HumanAnswerer(), req.Msg.GetFreeForm())
+	if errors.Is(err, errTypedWaiveResponse) {
+		return nil, errTypedWaiveResponse
+	}
 	if errors.Is(err, domain.ErrAnswererForbidden) {
 		return nil, connect.NewError(connect.CodePermissionDenied, err)
 	}

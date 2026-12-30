@@ -54,12 +54,12 @@ func (s *GuidanceRequestService) AnswerAsSession(ctx context.Context, id, answer
 // data then reflects the current persisted state. On an applied answer it
 // notifies, resumes triage and calls the answer listener, as for a human answer.
 func (s *GuidanceRequestService) AnswerAs(ctx context.Context, id, answer string, who Answerer) (data *domain.GuidanceRequestData, applied bool, err error) {
-	data, applied, _, err = s.answer(ctx, id, answer, who)
+	data, applied, _, err = s.answer(ctx, id, answer, who, false)
 	return data, applied, err
 }
 
 // answer is AnswerAs plus notApplied, which says why a stored answer changed nothing.
-func (s *GuidanceRequestService) answer(ctx context.Context, id, answer string, who Answerer) (data *domain.GuidanceRequestData, applied bool, notApplied string, err error) {
+func (s *GuidanceRequestService) answer(ctx context.Context, id, answer string, who Answerer, freeForm bool) (data *domain.GuidanceRequestData, applied bool, notApplied string, err error) {
 	parsed, err := uuid.Parse(id)
 	if err != nil {
 		return nil, false, "", fmt.Errorf("invalid guidance request id: %w", err)
@@ -74,6 +74,9 @@ func (s *GuidanceRequestService) answer(ctx context.Context, id, answer string, 
 	if err := s.denyAgentOwnerAction(ctx, data, answer); err != nil {
 		return data, false, "", err
 	}
+	if freeForm && answer == domain.OwnerActionWaiveResponse && isWaiverRequest(data) {
+		return data, false, "", errTypedWaiveResponse
+	}
 	applied, err = s.recordAnswer(ctx, parsed, answer, who, data)
 	if err != nil {
 		return nil, false, "", err
@@ -85,7 +88,7 @@ func (s *GuidanceRequestService) answer(ctx context.Context, id, answer string, 
 	if applied {
 		s.saveForLaterIfSessionEnded(ctx, data)
 		if who.kind == domain.AnswererKindHuman {
-			notApplied = s.applyOwnerAnswer(ctx, data)
+			notApplied = s.applyOwnerAnswer(ctx, data, freeForm)
 		}
 		s.notifyAnswered(data)
 		s.resumeTriageIfHalted(data)

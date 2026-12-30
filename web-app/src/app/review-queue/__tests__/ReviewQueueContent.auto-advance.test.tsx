@@ -53,7 +53,7 @@ jest.mock("@/lib/hooks/useWatchBacklogItems", () => ({
   useWatchBacklogItems: jest.fn(() => ({ items: [], connectionState: "live" })),
 }));
 
-jest.mock("@/lib/api/guidanceApi", () => ({
+jest.mock("@/lib/api/guidanceApi", () => ({ useAnswerGuidanceRequestMutation: () => [jest.fn(), {}],
   useListAllPendingGuidanceRequestsQuery: () => ({ data: [] }),
 }));
 
