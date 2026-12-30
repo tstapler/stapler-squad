@@ -80,7 +80,7 @@ func promptTick(t *testing.T, storage *session.Storage, itemID string, idle time
 	ch, _ := bus.Subscribe(t.Context())
 	ctx := t.Context()
 	if o.authors != nil {
-		ctx = markerstore.WithCommentPromptAuthors(ctx, o.authors)
+		ctx = markerstore.WithCommentPrompt(ctx, o.authors, commentAt)
 	}
 	require.NoError(t, svc.AutoReopenForPRFix(ctx, itemID, o.fixContext))
 	return len(steerer.steerCalls), drainNotifications(ch)
@@ -231,6 +231,8 @@ func TestAutoReopenForPRFixWithKnownSession_should_ReportAHeldPrompt(t *testing.
 	require.NoError(t, svc.AutoReopenForPRFix(t.Context(), itemID, ciOnlyFixContext))
 }
 
+var commentAt = time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+
 const commentFixContext = "## PR comments\n@ci-bot: coverage changed on the latest push\n"
 
 // Between two pushes the PR is healthy, which writes a reset marker.
@@ -280,4 +282,30 @@ func TestAutoReopenForPRFix_should_CountAnUnconfirmedDelivery(t *testing.T) {
 
 	sent, _ := promptTick(t, storage, itemID, time.Hour)
 	assert.Zero(t, sent)
+}
+
+func TestAutoReopenForPRFix_should_HandCappedCommentsToTheOwner_AndTellThemAgainLater(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	for range 3 {
+		sent, _ := promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+		require.Equal(t, 1, sent)
+	}
+	sent, notes := promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+	require.Zero(t, sent)
+	require.Len(t, notes, 1)
+
+	item, err := storage.GetBacklogItem(t.Context(), itemID)
+	require.NoError(t, err)
+	require.NotNil(t, item.PrFeedbackAddressedAt, "capped comments must not keep the PR unhealthy")
+	assert.True(t, item.PrFeedbackAddressedAt.Equal(commentAt))
+	assert.True(t, steerFailedOpen(t, storage, itemID))
+
+	sent, _ = promptTick(t, storage, itemID, time.Hour, withCommentFrom("reviewer"))
+	require.Equal(t, 1, sent)
+	assert.False(t, steerFailedOpen(t, storage, itemID))
+	_, notes = promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+	assert.NotEmpty(t, notes)
+	assert.True(t, steerFailedOpen(t, storage, itemID))
 }

@@ -386,6 +386,7 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 	s.steerDedup.Store(itemID, nextLastSteerReason(last, candidate, activeSessionUUID, sent))
 	if sent {
 		s.recordPrompt(ctx, itemID, activeSessionUUID, candidate)
+		s.resolveCommentCap(ctx, itemID)
 	}
 	s.notifyActiveSessionSteered(ctx, itemID, itemTitle, currentStatus, activeSessionUUID, message, program, candidate, deliverErr)
 	return sent

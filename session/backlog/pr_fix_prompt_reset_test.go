@@ -126,14 +126,18 @@ func TestReconcilePRPending_should_TagCommentAuthors_OnlyWhen_CommentsAreTheOnly
 		{"author":{"login":"ci-bot"},"body":"coverage changed on this push","createdAt":"2026-03-01T00:00:00Z"}]`
 	for name, tc := range map[string]struct {
 		checks string
+		extra  string
 		want   []string
 	}{
-		"comments only":   {checks: `[]`, want: []string{"ci-bot"}},
-		"with failing CI": {checks: `[{"name":"test","conclusion":"FAILURE"}]`},
+		"comments only":          {checks: `[]`, want: []string{"ci-bot"}},
+		"with failing CI":        {checks: `[{"name":"test","conclusion":"FAILURE"}]`},
+		"with a conflict":        {checks: `[]`, extra: `"mergeStateStatus":"DIRTY",`},
+		"with changes requested": {checks: `[]`, extra: `"reviews":[{"state":"CHANGES_REQUESTED","author":{"login":"lead"}}],`},
+		"with a review comment":  {checks: `[]`, want: []string{"ci-bot", "lead"}, extra: `"reviews":[{"state":"COMMENTED","author":{"login":"lead"},"body":"this loop looks unbounded","submittedAt":"2026-03-02T00:00:00Z"}],`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			status, err := git.ParsePRStatusPayload([]byte(`{"mergeable":"MERGEABLE","statusCheckRollup":` + tc.checks + `,` + comments + `}`))
+			status, err := git.ParsePRStatusPayload([]byte(`{"mergeable":"MERGEABLE",` + tc.extra + `"statusCheckRollup":` + tc.checks + `,` + comments + `}`))
 			require.NoError(t, err)
 			storage, cleanup := createTestStorage(t)
 			t.Cleanup(cleanup)
@@ -153,4 +157,22 @@ func TestReconcilePRPending_should_TagCommentAuthors_OnlyWhen_CommentsAreTheOnly
 			assert.Equal(t, tc.want, spawner.commentAuthors)
 		})
 	}
+}
+
+// A healthy PR refunds the CI cap but leaves comments handed to the owner flagged.
+func TestReconcilePRPending_should_KeepASpentCommentCapOpen_When_ThePRIsClean(t *testing.T) {
+	t.Parallel()
+	checker := failingCIChecker()
+	f := newLandedPR(t, checker, intoReleaseBranch)
+	ctx := context.Background()
+	_, err := f.storage.MarkStuck(ctx, f.itemID, domain.StuckReasonSteerFailed, domain.BacklogStatusPRPending,
+		markerstore.CommentPromptCapContext+" on PR #1: x")
+	require.NoError(t, err)
+
+	checker.status = &git.PRStatus{Mergeable: "MERGEABLE"}
+	f.sweep()
+
+	_, open, err := f.storage.UnresolvedStuckState(ctx, f.itemID, domain.StuckReasonSteerFailed)
+	require.NoError(t, err)
+	assert.True(t, open)
 }

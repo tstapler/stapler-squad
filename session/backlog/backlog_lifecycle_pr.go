@@ -1843,7 +1843,20 @@ func withCommentOnlyPrompt(ctx context.Context, status *git.PRStatus, addressedA
 	if status.CIFailing || status.HasBlockingReviews || status.HasConflicts {
 		return ctx
 	}
-	return markerstore.WithCommentPromptAuthors(ctx, status.FeedbackAuthorsSince(addressedAt))
+	return markerstore.WithCommentPrompt(ctx, status.FeedbackAuthorsSince(addressedAt), status.LatestFeedbackAt)
+}
+
+// resolveSteerFailedOnRecovery leaves a spent comment cap open: a healthy PR
+// does not mean the owner has read the comments handed to them.
+func (l *BacklogLifecycleListener) resolveSteerFailedOnRecovery(ctx context.Context, er *session.EntRepository, itemID string) {
+	row, open, err := l.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] read steer_failed item=%s: %v", itemID, err)
+		return
+	}
+	if open && !strings.HasPrefix(row.Context, markerstore.CommentPromptCapContext) {
+		l.resolveStuckLogged(ctx, er, itemID, domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
+	}
 }
 
 // reconcilePRPendingItem runs ReconcilePRPending's per-item reconciliation logic for
@@ -2158,7 +2171,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		if prStatus.Mergeable == "MERGEABLE" && !prStatus.CIPending {
 			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/healthy")
 			// Undelivered feedback never gets here (hasNewFeedback), so a standing comment does not block this.
-			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
+			l.resolveSteerFailedOnRecovery(ctx, er, item.ID.String())
 			resetPRFixPromptBudget(ctx, er, item.ID.String(), item.PrNumber)
 			l.landedTold.Delete(landedToldKey(item.ID.String(), item.PrNumber))
 		}

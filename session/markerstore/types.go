@@ -39,22 +39,37 @@ const (
 // PR recovered: prompts before it no longer count against the cap.
 const PRFixPromptResetPrefix = "recovered|"
 
-type commentAuthorsKey struct{}
+// CommentPromptCapContext starts the steer_failed context of a spent comment
+// cap. A healthy PR does not resolve that row.
+const CommentPromptCapContext = "PR-fix prompt cap reached for comments"
 
-// WithCommentPromptAuthors marks ctx's PR-fix prompt as driven only by new PR
-// comments from authors. Such prompts are capped per author, and a healthy PR
-// does not refund them: a PR is healthy between two comments.
-func WithCommentPromptAuthors(ctx context.Context, authors []string) context.Context {
+type commentPromptKey struct{}
+
+type commentPrompt struct {
+	authors  []string
+	latestAt time.Time
+}
+
+// WithCommentPrompt marks ctx's PR-fix prompt as driven only by new PR comments
+// from authors, the newest at latestAt. Such prompts are capped per author, and a
+// healthy PR does not refund them: a PR is healthy between two comments.
+func WithCommentPrompt(ctx context.Context, authors []string, latestAt time.Time) context.Context {
 	if len(authors) == 0 {
 		authors = []string{"unknown"}
 	}
-	return context.WithValue(ctx, commentAuthorsKey{}, authors)
+	return context.WithValue(ctx, commentPromptKey{}, commentPrompt{authors, latestAt})
 }
 
 // CommentPromptAuthors is nil unless the prompt is comment-only.
 func CommentPromptAuthors(ctx context.Context) []string {
-	authors, _ := ctx.Value(commentAuthorsKey{}).([]string)
-	return authors
+	p, _ := ctx.Value(commentPromptKey{}).(commentPrompt)
+	return p.authors
+}
+
+// CommentPromptLatestAt is the newest comment behind a comment-only prompt.
+func CommentPromptLatestAt(ctx context.Context) time.Time {
+	p, _ := ctx.Value(commentPromptKey{}).(commentPrompt)
+	return p.latestAt
 }
 
 // PR-fix trigger values.

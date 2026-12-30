@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/markerstore"
 )
 
@@ -22,6 +23,10 @@ import (
 const maxPRFixPrompts = 3
 
 const promptCapContext = "PR-fix prompt cap reached"
+
+// commentPromptWindow is how long a comment prompt counts against its author, so
+// a reviewer who spent the cap gets through again the next day.
+const commentPromptWindow = 24 * time.Hour
 
 func promptMarkerPrefix(sessionUUID string, reason reasonSignature) string {
 	return sessionUUID + "|" + reason.key("") + "|"
@@ -33,11 +38,11 @@ func commentMarkerPrefix(sessionUUID string) string { return sessionUUID + "|com
 
 // commentPromptCount is the fewest prompts any of authors has caused, so one
 // author who still has budget gets through.
-func commentPromptCount(markers []markerstore.FlowMarkerData, prNumber int, sessionUUID string, authors []string) int {
+func commentPromptCount(markers []markerstore.FlowMarkerData, prNumber int, sessionUUID string, authors []string, now time.Time) int {
 	perAuthor := map[string]int{}
 	for _, m := range markers {
 		rest, ok := strings.CutPrefix(m.Value, commentMarkerPrefix(sessionUUID))
-		if !ok || m.PRNumber != prNumber {
+		if !ok || m.PRNumber != prNumber || now.Sub(m.CreatedAt) > commentPromptWindow {
 			continue
 		}
 		names, _, _ := strings.Cut(rest, "|")
@@ -67,7 +72,7 @@ func (s *DeliveryHandlers) promptCount(ctx context.Context, itemID, sessionUUID 
 		return 0, 0, fmt.Errorf("list prompt markers: %w", err)
 	}
 	if authors := markerstore.CommentPromptAuthors(ctx); len(authors) > 0 {
-		return commentPromptCount(markers, item.PrNumber, sessionUUID, authors), item.PrNumber, nil
+		return commentPromptCount(markers, item.PrNumber, sessionUUID, authors, time.Now()), item.PrNumber, nil
 	}
 	n := 0
 	for _, m := range markers {
@@ -131,27 +136,45 @@ func (s *DeliveryHandlers) holdRepeatPrompt(ctx context.Context, itemID, itemTit
 }
 
 // surfacePromptCap marks the item stuck and notifies the owner once per PR until
-// it recovers.
+// it recovers. Capped comments are then left to the owner: the watermark moves
+// past them, or they would keep the PR from ever reading as healthy.
 func (s *DeliveryHandlers) surfacePromptCap(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, sessionUUID string, reason reasonSignature, prNumber int) {
+	authors := markerstore.CommentPromptAuthors(ctx)
+	prefix := fmt.Sprintf("%s for PR #%d:", promptCapContext, prNumber)
+	body := fmt.Sprintf("%s session %s was prompted %d times for %s and is idle again while the PR still needs fixes.",
+		prefix, sessionUUID, maxPRFixPrompts, humanReadableReasonSet(reason))
+	if len(authors) > 0 {
+		prefix = fmt.Sprintf("%s on PR #%d:", markerstore.CommentPromptCapContext, prNumber)
+		body = fmt.Sprintf("%s session %s was prompted %d times in a day for comments from %s. Read the newer comments yourself; they are not sent to the session.",
+			prefix, sessionUUID, maxPRFixPrompts, strings.Join(authors, ", "))
+	}
+	if !s.markPromptCap(ctx, itemID, itemTitle, currentStatus, prefix, body) || len(authors) == 0 {
+		return
+	}
+	latest := markerstore.CommentPromptLatestAt(ctx)
+	if _, err := s.storage.UpdateBacklogItem(ctx, itemID, backlogdto.BacklogItemUpdate{PrFeedbackAddressedAt: &latest}, nil); err != nil {
+		log.WarningLog().Printf("[AutoReopenForPRFix] advance feedback watermark past capped comments item=%s: %v", itemID, err)
+	}
+}
+
+// markPromptCap reports whether the owner has been told, now or earlier.
+func (s *DeliveryHandlers) markPromptCap(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, prefix, body string) bool {
 	row, open, err := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
 	if err != nil {
 		log.WarningLog().Printf("[AutoReopenForPRFix] read steer_failed item=%s: %v", itemID, err)
-		return
+		return false
 	}
-	prefix := fmt.Sprintf("%s for PR #%d:", promptCapContext, prNumber)
 	if open && strings.HasPrefix(row.Context, prefix) {
-		return
+		return true
 	}
-	body := fmt.Sprintf("%s session %s was prompted %d times for %s and is idle again while the PR still needs fixes.",
-		prefix, sessionUUID, maxPRFixPrompts, humanReadableReasonSet(reason))
 	applied, err := s.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, currentStatus, body)
 	if err != nil || !applied {
 		log.WarningLog().Printf("[AutoReopenForPRFix] MarkStuck(prompt cap) item=%s applied=%t: %v", itemID, applied, err)
-		return
+		return false
 	}
 	s.resolveRespawnBlockedActiveLogged(ctx, "AutoReopenForPRFix", itemID)
 	if s.eventBus() == nil {
-		return
+		return true
 	}
 	s.eventBus().Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
@@ -161,4 +184,20 @@ func (s *DeliveryHandlers) surfacePromptCap(ctx context.Context, itemID, itemTit
 		itemTitle+" — "+body,
 		map[string]string{"item_id": itemID},
 	))
+	return true
+}
+
+// resolveCommentCap closes a comment-cap row once a comment prompt gets through,
+// so the next time the cap is spent the owner is told again.
+func (s *DeliveryHandlers) resolveCommentCap(ctx context.Context, itemID string) {
+	if s.storage == nil || len(markerstore.CommentPromptAuthors(ctx)) == 0 {
+		return
+	}
+	row, open, err := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
+	if err != nil || !open || !strings.HasPrefix(row.Context, markerstore.CommentPromptCapContext) {
+		return
+	}
+	if _, err := s.storage.ResolveStuck(ctx, itemID, domain.StuckReasonSteerFailed); err != nil {
+		log.WarningLog().Printf("[AutoReopenForPRFix] ResolveStuck(comment cap) item=%s: %v", itemID, err)
+	}
 }

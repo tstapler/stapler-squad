@@ -241,6 +241,6 @@ func TestSteerInstanceGuarded_should_NotResend_When_TheWriteIsUnconfirmed(t *tes
 	clk.T = clk.T.Add(30 * time.Second)
 	out, err = svc.SteerInstanceGuarded(context.Background(), inst, "sigA", "msg")
 	require.NoError(t, err)
-	assert.Equal(t, access.SteerDuplicate, out)
+	assert.Equal(t, access.SteerCoolingDown, out, "held, never acknowledged as a duplicate")
 	assert.Equal(t, 1, rec.writes)
 }
