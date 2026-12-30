@@ -808,7 +808,6 @@ const withMore = `${container}:has(${mobileOverflowRow})`;
 const terminalFloor = { minHeight: "calc(var(--min-touch-target, 44px) + 16px)" };
 globalStyle(`${withMore} ${mobileOverflowRow}`, { "@media": { "(pointer: coarse)": { flexShrink: 1, minHeight: 0, overflowY: "auto" } } });
 globalStyle(`${withMore} ${terminal}`, { "@media": { "(pointer: coarse)": terminalFloor } });
-globalStyle(`:root[data-vkb="1"] ${terminal}`, { "@media": { [SHORT_TOUCH]: terminalFloor } });
 globalStyle(`${withMore} ${mobileKeyboard}`, { "@media": { [SHORT_TOUCH]: { display: "none" } } });
 
 // Keyboard open: the toolbar is one compact row, and an opened toolbar or panel takes the soft keys' place rather

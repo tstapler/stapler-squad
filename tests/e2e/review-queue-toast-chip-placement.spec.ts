@@ -35,7 +35,7 @@ const SIZES = [
  * its descendants, or the deck (a deck painted over the element is exactly the bug, so it must still count). An
  * element whose top is at or below the tray's top is under the tray (the cramped 320x568 and 844x390 cockpit tucks the
  * soft keys there with or without a toast), so it is not visible and the deck cannot be hiding it; tray buttons pass
- * `aboveTrayOnly = false` because they sit in the tray by design.
+ * `aboveTrayOnly = false` because they sit in the tray by design. A box is cut to the scroller that clips it.
  */
 async function paintedBoxes(locator: Locator, deck: Locator, page: Page, aboveTrayOnly = true): Promise<Box[]> {
   const deckHandle = await deck.elementHandle();
@@ -45,19 +45,23 @@ async function paintedBoxes(locator: Locator, deck: Locator, page: Page, aboveTr
   for (const el of await locator.all()) {
     const box = await el.boundingBox();
     if (!box || box.width <= 0 || box.height <= 0) continue;
-    const painted = await el.evaluate((node, [deckNode, top]) => {
+    const shown = await el.evaluate((node, [deckNode, top]) => {
       const r = node.getBoundingClientRect();
       const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      let from = r.top, to = r.bottom;
       // A soft key scrolled out of the capped key rows (short screens) is not on screen, whatever its box says.
       for (let p = node.parentElement; p; p = p.parentElement) {
         if (getComputedStyle(p).overflowY !== "auto") continue;
         const clip = p.getBoundingClientRect();
-        if (y < clip.top || y > clip.bottom) return false;
+        if (y < clip.top || y > clip.bottom) return null;
+        from = Math.max(from, clip.top);
+        to = Math.min(to, clip.bottom);
       }
       const hit = document.elementFromPoint(x, y);
-      return !!hit && (node.contains(hit) || (r.y < (top as number) && !!(deckNode as Element | null)?.contains(hit)));
+      const painted = !!hit && (node.contains(hit) || (r.y < (top as number) && !!(deckNode as Element | null)?.contains(hit)));
+      return painted ? { y: from, height: to - from } : null;
     }, [deckHandle, limit] as const);
-    if (painted) boxes.push(box);
+    if (shown) boxes.push({ ...box, ...shown });
   }
   return boxes;
 }
