@@ -5,10 +5,10 @@ import { useState, useCallback } from "react";
 import { useGuidanceAnswering } from "./useGuidanceAnswering";
 import { GuidanceAnswerErrors } from "./GuidanceAnswerErrors";
 import { useListGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
-import { COPY } from "@/lib/copy/notificationCopy";
+import { COPY, DELIVERY_COPY } from "@/lib/copy/notificationCopy";
 import { ActionButton } from "@/components/ui/notification-actions/ActionButton";
 import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
-import { deliveryView, snapshotOf } from "@/lib/guidance/deliveryView";
+import { deliveryView, snapshotOf, type DeliveryView } from "@/lib/guidance/deliveryView";
 import { GuidanceDeliveryLine } from "./GuidanceDeliveryLine";
 import { GuidanceQuestionForm, formatAnswers } from "./GuidanceQuestionForm";
 import { LegacyAnswerForm } from "./LegacyAnswerForm";
@@ -152,6 +152,13 @@ function GuidanceRequestItem({
 }
 
 
+/** Strips what a hook row cannot do from the panel, including copy that promises a save (9) or a retry (5). */
+function paneOnlyView(view: DeliveryView, pending: boolean): DeliveryView | null {
+  if (pending && view.row === 9) return null;
+  const text = view.row === 5 ? DELIVERY_COPY.notSentPaneOnly : view.text;
+  return { ...view, text, actions: view.actions.filter((a) => a === "open") };
+}
+
 /** A request that carries structured questions: the shared form, then its delivery-state line. */
 function StructuredRequestItem({ request, busy, onSubmit, onOpenSession }: { request: PlainGuidanceRequest; busy: boolean; onSubmit: (answer: string) => void; onOpenSession?: () => void }) {
   const questions = (request.questions ?? []).map((q) => ({
@@ -162,11 +169,11 @@ function StructuredRequestItem({ request, busy, onSubmit, onOpenSession }: { req
   }));
   const view = deliveryView(snapshotOf(request), { sending: busy });
   const pending = request.status === "pending";
-  // AnswerGuidanceRequest only records; a hook-mirrored dialog is answered in the pane.
-  const paneOnly = pending && request.source === "ask_user_question_hook";
-  const openControl = paneOnly && onOpenSession ? <ActionButton id="open-session" label={COPY.openSession} onClick={onOpenSession} /> : null;
-  // Nothing can be retried, dismissed or saved from here, so keep only "open" and drop the "will be saved" row (9).
-  const shown = paneOnly && view ? (view.row === 9 ? null : { ...view, actions: view.actions.filter((x) => x === "open") }) : view;
+  // AnswerGuidanceRequest only records and this panel runs no delivery action, so a hook row offers only "open".
+  const hook = request.source === "ask_user_question_hook";
+  const paneOnly = pending && hook;
+  const openControl = hook && onOpenSession ? <ActionButton id="open-session" label={COPY.openSession} onClick={onOpenSession} /> : null;
+  const shown = hook && view ? paneOnlyView(view, pending) : view;
   const line = shown && <GuidanceDeliveryLine view={shown} onAction={() => {}} openControl={openControl} />;
   // The read-only form drops its own control once a delivery line exists, so a line without "open" carries it.
   const delivery = paneOnly && shown && !shown.actions.includes("open") ? <>{line}{openControl}</> : line;

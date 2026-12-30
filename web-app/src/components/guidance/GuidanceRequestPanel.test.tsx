@@ -247,4 +247,22 @@ describe("GuidanceRequestPanel hook-mirrored questions", () => {
     expect(screen.queryByRole("button", { name: /retry|dismiss/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/will be saved/i)).not.toBeInTheDocument();
   });
+
+  it("keeps a pending structured question from any other source answerable", () => {
+    mockRequests = [{ ...hookRow(), source: "agent_mcp" }];
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={jest.fn()} />);
+
+    expect(screen.getByRole("button", { name: "Red" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Open session" })).not.toBeInTheDocument();
+  });
+
+  it("offers Open session instead of dead buttons on an answered row still showing", () => {
+    mockRequests = [{ ...hookRow(), status: "answered", answer: "Red", deliveryState: "delivery_failed" }];
+    const onOpenSession = jest.fn();
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={onOpenSession} />);
+
+    expect(screen.queryByRole("button", { name: /retry|handled|dismiss/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+  });
 });
