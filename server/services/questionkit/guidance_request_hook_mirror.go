@@ -23,6 +23,10 @@ import (
 // guidanceMirrorBound caps how long the hook path waits for the mirror write.
 const guidanceMirrorBound = 250 * time.Millisecond
 
+// SupersedeGrace separates questions asked together (parallel tool calls) from a
+// later question, which proves the earlier dialog is no longer on screen.
+const SupersedeGrace = 10 * time.Second
+
 // Failure reasons of guidance_mirror_failed_total.
 const (
 	MirrorFailTimeout    = "timeout"
@@ -54,10 +58,14 @@ type GuidanceHookMirror struct {
 	retireCard func(rowID string)
 	// enabled is read on every Mirror call so a live flag flip applies without a restart.
 	enabled func() bool
+	grace   time.Duration
 }
 
 // SetBound overrides the write bound; tests lengthen it for a race-instrumented store or shorten it to prove the give-up.
 func (m *GuidanceHookMirror) SetBound(d time.Duration) { m.bound = d }
+
+// SetSupersedeGrace overrides SupersedeGrace; tests use it to skip the wait.
+func (m *GuidanceHookMirror) SetSupersedeGrace(d time.Duration) { m.grace = d }
 
 // ForgetPending drops key from the in-memory pending store the mirror rehydrates.
 func (m *GuidanceHookMirror) ForgetPending(key QuestionKey) { m.pending.Forget(key) }
@@ -75,7 +83,7 @@ func (m *GuidanceHookMirror) SetPaneCapture(fn func(ctx context.Context, session
 // guidance_mirror_failed_total and guidance_mirror_cleared_total; either may be nil.
 // enabled reports the rollout flag and is read on every Mirror call.
 func NewGuidanceHookMirror(store GuidanceMirrorStore, pending *PendingQuestionStore, failed, cleared func(reason string), enabled func() bool) *GuidanceHookMirror {
-	return &GuidanceHookMirror{store: store, pending: pending, bound: guidanceMirrorBound, failed: failed, cleared: cleared, enabled: enabled}
+	return &GuidanceHookMirror{store: store, pending: pending, bound: guidanceMirrorBound, failed: failed, cleared: cleared, enabled: enabled, grace: SupersedeGrace}
 }
 
 // HookMirrorRequest is one AskUserQuestion to mirror.
@@ -136,8 +144,11 @@ func (m *GuidanceHookMirror) Mirror(req HookMirrorRequest) (id string, ok bool) 
 	done := make(chan result, 1) // buffered so a late write never blocks its goroutine
 	go func() {
 		row, cerr := m.store.CreateMirroredGuidanceRequest(ctx, gr, 0)
-		if errors.Is(cerr, domain.ErrPendingCapExceeded) && m.reverifyOpen(ctx, req.SessionUUID) > 0 {
+		if errors.Is(cerr, domain.ErrPendingCapExceeded) && m.supersedeOlder(ctx, req.SessionUUID, "")+m.reverifyOpen(ctx, req.SessionUUID) > 0 {
 			row, cerr = m.store.CreateMirroredGuidanceRequest(ctx, gr, 0)
+		}
+		if cerr == nil && row != nil {
+			m.supersedeOlder(ctx, req.SessionUUID, row.ID)
 		}
 		done <- result{row, cerr}
 	}()
@@ -155,6 +166,28 @@ func (m *GuidanceHookMirror) Mirror(req HookMirrorRequest) (id string, ok bool) 
 		m.fail(MirrorFailTimeout, req.SessionUUID, ctx.Err())
 	}
 	return "", false
+}
+
+// supersedeOlder cancels the session's open rows asked well before now, keeping
+// keepID (the row just written or re-fired), and returns how many it cleared.
+func (m *GuidanceHookMirror) supersedeOlder(ctx context.Context, sessionUUID, keepID string) int {
+	rows, err := m.store.ListOpenGuidanceRequestsByAsker(ctx, sessionUUID, domain.QuestionSourceHook)
+	if err != nil {
+		log.Warn("[GuidanceMirror] could not list superseded rows", "session", sessionUUID, "err", err)
+		return 0
+	}
+	cleared := 0
+	for _, row := range rows {
+		if row.ID == keepID || time.Since(row.CreatedAt) < m.grace {
+			continue
+		}
+		if err := m.Clear(ctx, row.ID, domain.CancelReasonDialogReplaced); err != nil {
+			log.Warn("[GuidanceMirror] superseded row not cleared", "row", row.ID, "err", err)
+			continue
+		}
+		cleared++
+	}
+	return cleared
 }
 
 func (m *GuidanceHookMirror) fail(reason, sessionUUID string, err error) {

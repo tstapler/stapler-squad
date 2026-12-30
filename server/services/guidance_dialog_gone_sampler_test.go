@@ -345,3 +345,14 @@ func TestClear_should_RetireTheCardOfATerminalAnswer_ButNotOfAnEndedSession(t *t
 
 	assert.Equal(t, []string{gone}, retired, "the session-ended card stays so the operator can Dismiss it")
 }
+
+func TestObserveTurnBoundary_should_CancelTheMirroredRows_WhenTheTurnResumed(t *testing.T) {
+	e := newRouterEnv(t)
+	inst, _ := e.addVisible("turn-resumed")
+	qid := e.hookRow(inst, colorDialog)
+	e.fix.svc.SetGuidanceMirror(questionkit.NewGuidanceHookMirror(e.fix.storage, e.fix.svc.PendingQuestions(), nil, nil, AskUserQuestionRenderGate(testFlagRegistry())))
+
+	e.fix.svc.ObserveTurnBoundary(context.Background(), inst.UUID)
+
+	assert.Equal(t, domain.CancelReasonDialogGone, e.row(qid).CancelReason)
+}
