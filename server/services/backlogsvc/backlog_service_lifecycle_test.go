@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
@@ -1002,7 +1005,7 @@ func TestSubmitManualReview_PassNoUnshippedCode_TransitionsToDone(t *testing.T) 
 	t.Parallel()
 	svc := newBacklogService(t)
 
-	created, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	created, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:        "item with nothing to ship",
 		SkipPlanning: true,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{

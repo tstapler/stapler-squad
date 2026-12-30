@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -270,7 +272,7 @@ func (h *epicE2E) waitValidated(version int) {
 
 // approve is the owner approving the epic's plan in the UI.
 func (h *epicE2E) approve() error {
-	_, err := h.svc.ApprovePlan(context.Background(), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: h.epicID()}))
+	_, err := h.svc.ApprovePlan(middleware.ContextWithOwnerSession(context.Background()), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: h.epicID()}))
 	return err
 }
 
@@ -648,7 +650,7 @@ func TestEpicE2E_should_RefuseAgents_And_EpicLinking(t *testing.T) {
 	for k, v := range agent {
 		approve.Header()[k], create.Header()[k] = v, v
 	}
-	_, err := h.svc.ApprovePlan(context.Background(), approve)
+	_, err := h.svc.ApprovePlan(middleware.ContextWithOwnerSession(context.Background()), approve)
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	_, err = h.svc.CreateBacklogItem(context.Background(), create)
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))

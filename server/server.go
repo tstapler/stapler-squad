@@ -121,26 +121,27 @@ type Server struct {
 	tlsConfig                  *tls.Config                              // non-nil when TLS is enabled
 	authMiddleware             func(http.Handler) http.Handler          // nil when auth is disabled
 	requiresAuth               bool                                     // explicit: a real validator is wired
-	dispatchersMu              sync.RWMutex                             // guards dispatchers
-	dispatchers                map[string]http.Handler                  // listener name -> dispatcher the unary WS bridge re-enters
-	httpsURL                   atomic.Pointer[string]                   // set when remote access is enabled
-	hostnames                  atomic.Pointer[[]string]                 // detected LAN hostnames; published add-only via SetHostnames, read lock-free via GetHostnames
-	trustedProxyHosts          atomic.Pointer[[]string]                 // hostnames of a trusted same-box reverse proxy; see trusted_proxy_hosts.go
-	verifiedHostnames          atomic.Pointer[[]string]                 // forward-verified subset; replaced wholesale via ReplaceVerifiedHostnames, read lock-free via GetVerifiedHostnames
-	origins                    []string                                 // allowed CORS origins
-	shutdownHooks              []func()                                 // called before HTTP server stops
-	closeAfterJoin             []func()                                 // run after background tasks join (databases whose writers those tasks drive)
-	connCtxCancel              context.CancelFunc                       // cancels BaseContext → closes active streams on shutdown
-	availablePrograms          []string                                 // cached once at startup; programs change only on system changes
-	startedAt                  time.Time                                // set once in newServerBase; used to gate orphan notification pruning until instance data has had time to load
-	approvalHandler            *approvals.ApprovalHandler               // set in wireDepsIntoServer; exposed only for wiring regression tests (same-package field access, e.g. TestWireDepsIntoServer_SharesSingleSlackNotifierInstance...)
-	slackInteractiveDisabled   bool                                     // set in wireDepsIntoServer; see ServeHTTP's doc comment for why this can't be expressed as an s.mux registration
-	finalStatsFlush            func()                                   // delivery-gate stats flush; deferred at the top of Shutdown
-	backgroundTasksWG          sync.WaitGroup                           // joined by Shutdown() — every goroutine wireDepsIntoServer starts (sweepers, pollers, watchers, tickers)
-	backgroundTasksJoinTimeout time.Duration                            // bounds Shutdown's join of backgroundTasksWG; defaults to defaultBackgroundTasksJoinTimeout, overridable in tests
-	selfAuthMu                 sync.RWMutex                             // guards selfAuthPaths
-	selfAuthPaths              []func(path string) bool                 // routes that authenticate every request themselves; the remote listener's passkey middleware steps aside for them (see SelfAuthenticatedPath)
-	hookIPC                    *hookIPCState                            // resident instance-scoped PreToolUse classifier; started with the HTTP server
+	ownerSessions              atomic.Pointer[func(string) bool]
+	dispatchersMu              sync.RWMutex               // guards dispatchers
+	dispatchers                map[string]http.Handler    // listener name -> dispatcher the unary WS bridge re-enters
+	httpsURL                   atomic.Pointer[string]     // set when remote access is enabled
+	hostnames                  atomic.Pointer[[]string]   // detected LAN hostnames; published add-only via SetHostnames, read lock-free via GetHostnames
+	trustedProxyHosts          atomic.Pointer[[]string]   // hostnames of a trusted same-box reverse proxy; see trusted_proxy_hosts.go
+	verifiedHostnames          atomic.Pointer[[]string]   // forward-verified subset; replaced wholesale via ReplaceVerifiedHostnames, read lock-free via GetVerifiedHostnames
+	origins                    []string                   // allowed CORS origins
+	shutdownHooks              []func()                   // called before HTTP server stops
+	closeAfterJoin             []func()                   // run after background tasks join (databases whose writers those tasks drive)
+	connCtxCancel              context.CancelFunc         // cancels BaseContext → closes active streams on shutdown
+	availablePrograms          []string                   // cached once at startup; programs change only on system changes
+	startedAt                  time.Time                  // set once in newServerBase; used to gate orphan notification pruning until instance data has had time to load
+	approvalHandler            *approvals.ApprovalHandler // set in wireDepsIntoServer; exposed only for wiring regression tests (same-package field access, e.g. TestWireDepsIntoServer_SharesSingleSlackNotifierInstance...)
+	slackInteractiveDisabled   bool                       // set in wireDepsIntoServer; see ServeHTTP's doc comment for why this can't be expressed as an s.mux registration
+	finalStatsFlush            func()                     // delivery-gate stats flush; deferred at the top of Shutdown
+	backgroundTasksWG          sync.WaitGroup             // joined by Shutdown() — every goroutine wireDepsIntoServer starts (sweepers, pollers, watchers, tickers)
+	backgroundTasksJoinTimeout time.Duration              // bounds Shutdown's join of backgroundTasksWG; defaults to defaultBackgroundTasksJoinTimeout, overridable in tests
+	selfAuthMu                 sync.RWMutex               // guards selfAuthPaths
+	selfAuthPaths              []func(path string) bool   // routes that authenticate every request themselves; the remote listener's passkey middleware steps aside for them (see SelfAuthenticatedPath)
+	hookIPC                    *hookIPCState              // resident instance-scoped PreToolUse classifier; started with the HTTP server
 
 	// workflowEngineSoak is what /actuator/workflow-engine reads; set via SetWorkflowEngineSoakSource.
 	workflowEngineSoak atomic.Pointer[actuator.WorkflowEngineSoakSource]
@@ -1688,6 +1689,17 @@ func (s *Server) SetupTLS(cfg *tls.Config) {
 	log.Info("TLS enabled", "addr", s.GetAddr())
 }
 
+// SetOwnerSessionValidator installs the sign-in session check behind owner-only actions.
+// Unset, every owner-only action is refused.
+func (s *Server) SetOwnerSessionValidator(valid func(token string) bool) {
+	s.ownerSessions.Store(&valid)
+}
+
+func (s *Server) validOwnerSession(token string) bool {
+	valid := s.ownerSessions.Load()
+	return valid != nil && (*valid)(token)
+}
+
 // SetupAuth installs authentication middleware.  Must be called before Start().
 // authMiddleware is a function that wraps an http.Handler; pass nil to disable.
 // requiresAuth must be true only when the wrapper was built from a non-nil
@@ -2211,7 +2223,8 @@ func (s *Server) unaryDispatcher(listener string) http.Handler {
 func (s *Server) stampRequest(listener string, requiresAuth bool) func(http.Handler) http.Handler {
 	record := access.WithRequestRecord(listener, requiresAuth)
 	verdict := access.WithLocalWriteVerdictConfig(s.LocalWriteVerdictConfig())
-	return func(next http.Handler) http.Handler { return record(verdict(next)) }
+	owner := middleware.WithOwnerSession(s.validOwnerSession)
+	return func(next http.Handler) http.Handler { return record(verdict(owner(next))) }
 }
 
 // probeGuardConfig reads everything lazily: origins, hostnames and the bound

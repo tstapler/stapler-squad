@@ -3,6 +3,7 @@ import { createContextValues } from "@connectrpc/connect";
 import type { Interceptor, Transport } from "@connectrpc/connect";
 import { createMethodUrl, runStreamingCall, runUnaryCall } from "@connectrpc/connect/protocol";
 import { getApiBaseUrl, createAuthInterceptor } from "@/lib/config";
+import { withOwnerSignIn } from "@/lib/auth/ownerSignIn";
 import { BATCH_FLAG, createBatchTransport } from "./batchTransport";
 import { createCoalescingInterceptor } from "./coalescingInterceptor";
 import { createPriorityInterceptor } from "./requestPriority";
@@ -140,7 +141,8 @@ export function getConnectTransport(opts: ConnectTransportOptions = {}): Transpo
       isEnabled: () => readWsFlag(BATCH_FLAG),
       isWsRouted: isUnaryWsRouted,
     });
-    transport = withOuterInterceptors(
+    // Outermost, so the retry after signing in gets a fresh deadline.
+    transport = withOwnerSignIn(withOuterInterceptors(
       batched,
       baseUrl,
       [
@@ -151,7 +153,7 @@ export function getConnectTransport(opts: ConnectTransportOptions = {}): Transpo
         createSharedRpcTimingInterceptor(),
       ],
       timeoutMs,
-    );
+    ));
     _transports.set(key, transport);
   }
   return transport;

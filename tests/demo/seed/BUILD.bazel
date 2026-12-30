@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "main.go",
         "records.go",
+        "signin.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/tests/demo/seed",
     visibility = ["//visibility:private"],
@@ -33,11 +34,16 @@ filegroup(
 
 go_test(
     name = "seed_test",
-    srcs = ["main_test.go"],
+    srcs = [
+        "main_test.go",
+        "signin_test.go",
+    ],
     embed = [":seed_lib"],
     deps = [
         "//proto/session/v1:sessionv1_go",
         "//proto/session/v1:sessionv1connect_go",
+        "//server/auth",
+        "//server/middleware",
         "//server/services/backlogsvc",
         "//session",
         "//tests/demo/scenario",

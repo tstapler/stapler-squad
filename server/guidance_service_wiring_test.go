@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,7 +41,7 @@ func TestNewGuidanceRequestService_should_NotifyThroughTheEventBus_When_AnAnswer
 		Scope: domain.RequestScopeBacklogItem, ItemID: &itemID, QuestionText: "ok?", QuestionType: domain.QuestionTypeYesNo,
 	})
 	require.NoError(t, err)
-	_, applied, err := svc.AnswerAs(ctx, row.ID, "yes", guidance.HumanAnswerer())
+	_, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), row.ID, "yes", guidance.HumanAnswerer())
 	require.NoError(t, err)
 	require.True(t, applied)
 
@@ -100,14 +102,14 @@ func TestNewGuidanceRequestService_should_ResumeThroughTheBacklogService_When_On
 	reviewed, waiver := newWaiverItem(t, storage, domain.BacklogStatusReview)
 	_, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: reviewed, SessionUUID: "live-work", SessionRole: "work"})
 	require.NoError(t, err)
-	_, applied, err := svc.AnswerAs(ctx, waiver, domain.OwnerActionWaiveResponse, guidance.HumanAnswerer())
+	_, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), waiver, domain.OwnerActionWaiveResponse, guidance.HumanAnswerer())
 	require.NoError(t, err)
 	require.True(t, applied)
 	assert.Equal(t, domain.BacklogStatusInProgress, statusOf(t, storage, reviewed), "waiver resumer not wired")
 
 	// The triage respawner moves a queued item back to idea before triaging it again.
 	queued, question := newWaiverItem(t, storage, domain.BacklogStatusQueued)
-	_, applied, err = svc.AnswerAs(ctx, question, "Keep", guidance.HumanAnswerer())
+	_, applied, err = svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), question, "Keep", guidance.HumanAnswerer())
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.Eventually(t, func() bool { return statusOf(t, storage, queued) == domain.BacklogStatusIdea },
@@ -121,7 +123,7 @@ func TestNewGuidanceRequestService_should_LeaveTheResumersUnset_When_ThereIsNoBa
 	svc := newGuidanceRequestService(&ServerDependencies{Storage: storage, EventBus: events.NewEventBus(8)})
 	itemID, waiver := newWaiverItem(t, storage, domain.BacklogStatusReview)
 
-	_, applied, err := svc.AnswerAs(context.Background(), waiver, domain.OwnerActionWaiveResponse, guidance.HumanAnswerer())
+	_, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(context.Background()), waiver, domain.OwnerActionWaiveResponse, guidance.HumanAnswerer())
 
 	require.NoError(t, err)
 	assert.True(t, applied)

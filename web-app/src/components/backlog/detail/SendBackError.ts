@@ -1,7 +1,7 @@
 import { getErrorMessage } from "@/lib/utils/connectError";
 import type { BacklogItemStatus } from "@/lib/hooks/useBacklogService";
 
-export type SendBackFailedAt = "transition" | "reject" | "triage";
+export type SendBackFailedAt = "reject" | "transition" | "triage";
 
 /**
  * Thrown by handleSendBackWithFeedback (Task 2.2.1a) so SendBackFeedbackBox
@@ -17,7 +17,9 @@ export class SendBackError extends Error {
   constructor(
     public readonly failedAt: SendBackFailedAt,
     public readonly itemStatusAfterFailure: BacklogItemStatus,
-    cause: unknown
+    cause: unknown,
+    /** Whether the plan rejection (the first call) had already been saved. */
+    public readonly feedbackRecorded: boolean = failedAt === "triage"
   ) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
     this.name = "SendBackError";
@@ -33,18 +35,30 @@ export interface SendBackErrorCopy {
 /**
  * Maps a handleSubmit failure to the recovery copy SendBackFeedbackBox
  * renders (ux.md Surface 6/7). A plain rejection with no SendBackError
- * wrapper falls back to the generic Surface 6 copy. `retryable` is true only
- * for the "landed at idea" case: idea→ready is itself a valid transition
- * (session/domain/backlog.go's validTransitions), so unlike the other two
- * branches — where resubmitting would replay transitionStatus against an
- * already-"ready" item and fail — retrying from "idea" is a genuine recovery
- * path, not a misleading affordance.
+ * wrapper, or a failure that changed nothing, falls back to the generic
+ * Surface 6 copy. `retryable` is true only where resubmitting the box is a
+ * genuine recovery: the item has not reached "ready", or fell back to "idea"
+ * (idea→ready is itself a valid transition).
  */
 const RETRIAGE_HEADLINE = "Sent back, but retriage didn't start";
 
 export function deriveSendBackErrorCopy(err: unknown): SendBackErrorCopy {
-  if (!(err instanceof SendBackError) || err.failedAt === "transition") {
+  if (
+    !(err instanceof SendBackError) ||
+    err.failedAt === "reject" ||
+    (err.failedAt === "transition" && !err.feedbackRecorded)
+  ) {
     return { headline: "Failed to send back", message: getErrorMessage(err, "Failed to send back.") };
+  }
+
+  if (err.failedAt === "transition") {
+    return {
+      headline: "Feedback saved, but the item didn't move",
+      message:
+        `${getErrorMessage(err, "The status change failed.")} Your feedback is recorded as ` +
+        'requested changes and still in this box — click Retry to move the item to "ready".',
+      retryable: true,
+    };
   }
 
   // triggerTriage's own internal ready→idea CAS can commit before a later
@@ -60,13 +74,13 @@ export function deriveSendBackErrorCopy(err: unknown): SendBackErrorCopy {
       retryable: true,
     };
   }
-  if (err.failedAt === "reject") {
+
+  if (!err.feedbackRecorded) {
     return {
       headline: RETRIAGE_HEADLINE,
       message:
-        'The item already moved to "ready." Close this form and use the ' +
-        '"Request Changes" button below to record your feedback and retry ' +
-        "— do not resubmit this box.",
+        'The item already moved to "ready." This item has no plan to attach your ' +
+        'feedback to, so copy it, close this form and use "Trigger Triage" to retry.',
     };
   }
 

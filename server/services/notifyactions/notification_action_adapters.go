@@ -6,6 +6,7 @@ import (
 	"connectrpc.com/connect"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/server/services/guidance"
@@ -66,6 +67,9 @@ func NewGuidanceAnswerer(svc *guidance.GuidanceRequestService) GuidanceAnswerer 
 func (a guidanceServiceAdapter) AnswerGuidance(ctx context.Context, requestID, answer string) (questionkit.ActionResult, error) {
 	resp, err := a.svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: requestID, Answer: answer}))
 	if err != nil {
+		if middleware.IsOwnerSignInRequired(err) {
+			return questionkit.ActionResult{}, err // an RPC error, so the UI offers sign-in
+		}
 		switch connect.CodeOf(err) {
 		case connect.CodeNotFound:
 			return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_ALREADY_RESOLVED, ""), nil
