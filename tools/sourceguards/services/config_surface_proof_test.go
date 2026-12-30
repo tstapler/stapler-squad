@@ -343,6 +343,10 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_HiddenSessionReadonlyGuards_ChangesWriteToHiddenSession",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
+	"flag:ask_owner": {
+		testName:   "TestConfigSurfaceProof_AskOwner_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
 	"flag:hidden_session_reply": {
 		testName:   "TestConfigSurfaceProof_HiddenSessionReply_ChangesReplyOutcome",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
