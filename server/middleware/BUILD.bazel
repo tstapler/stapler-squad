@@ -11,6 +11,7 @@ go_library(
         "gzip.go",
         "hostguard.go",
         "logging.go",
+        "owner.go",
         "probeguard.go",
         "safenext.go",
         "static.go",
@@ -20,6 +21,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//log",
+        "@com_connectrpc_connect//:connect",
         "@com_github_klauspost_compress//gzip",
         "@com_github_klauspost_compress//zstd",
     ],

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -42,7 +45,7 @@ func (f *fakePRRunner) RunOneShotForSession(_ context.Context, sessionID, prompt
 // stable UUID. Shared setup for TriggerShipPR's tests.
 func seedReviewItemWithWorkSession(t *testing.T, svc *BacklogService) (itemID, workSessionUUID string) {
 	t.Helper()
-	created, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	created, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:        "item ready to ship",
 		SkipPlanning: true,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -103,7 +106,7 @@ func TestTriggerShipPR_NotInReviewStatus_ReturnsFailedPrecondition(t *testing.T)
 	svc := newBacklogService(t)
 	svc.SetOneShotRunner(&fakePRRunner{prURL: "https://github.com/example/repo/pull/7"})
 
-	created, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	created, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:        "item still in progress",
 		SkipPlanning: true,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{

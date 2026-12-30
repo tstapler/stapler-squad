@@ -44,6 +44,8 @@ export interface AuthStatus {
   expires_in_seconds?: number;
   login_methods?: LoginMethod[];
   local_token_header_hint?: string;
+  /** Only from a server that needs no login: whether owner-only actions are accepted from this browser. */
+  owner_signed_in?: boolean;
   /** The proxy address passkeys are registered under; only present when authenticated on a proxy host. */
   passkey_rp_id?: string;
 }

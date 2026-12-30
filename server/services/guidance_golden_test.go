@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -227,7 +229,7 @@ func (g *guidanceTranscript) createAndRead() {
 		} else {
 			g.rpc("get "+id, resp.Msg, nil)
 		}
-		a, err := svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "x"}))
+		a, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "x"}))
 		if err != nil {
 			g.rpc("answer "+id, nil, err)
 		} else {
@@ -263,7 +265,7 @@ func (g *guidanceTranscript) answerAndNotify() {
 	defer bus.Unsubscribe(subID)
 
 	answer := func(label, id, text string) {
-		resp, err := svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: text}))
+		resp, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: text}))
 		if err != nil {
 			g.rpc("answer "+label, nil, err)
 		} else {
@@ -334,7 +336,7 @@ func (g *guidanceTranscript) authorize() {
 	_, applied, err := svc.AnswerAsSession(ctx, goldenPeerRow(t, storage, "peer two?"), "yes", goldenPeer)
 	g.logf("answerAsSession applied=%t %s", applied, g.errText(err))
 	human := goldenPeerRow(t, storage, "peer three?")
-	data, applied, err := svc.AnswerAs(ctx, human, "stand in", guidance.HumanAnswerer())
+	data, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), human, "stand in", guidance.HumanAnswerer())
 	g.logf("human on peer applied=%t answer=%q %s", applied, data.Answer, g.errText(err))
 	g.row("human on peer", storage, human)
 }
@@ -362,7 +364,7 @@ func (g *guidanceTranscript) savedAndDerived() {
 				n++
 				ended, archived = life.ended, life.archived
 				id := mk[src](t, storage, fmt.Sprintf("%s %s %d", src, probes, n))
-				_, applied, err := svc.AnswerAs(ctx, id, "a", guidance.HumanAnswerer())
+				_, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), id, "a", guidance.HumanAnswerer())
 				g.logf("saved probes=%s src=%s ended=%t archived=%t applied=%t %s", probes, src, ended, archived, applied, g.errText(err))
 				g.row("saved", storage, id)
 				_, err = storage.CancelGuidanceRequest(ctx, uuid.MustParse(id), "cleanup")
@@ -428,7 +430,7 @@ func (g *guidanceTranscript) waiverAndPeerCancel() {
 			QuestionText: domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(c.idx) + fmt.Sprintf("AC %d", i), Options: `["Waive criterion","Keep"]`,
 		})
 		require.NoError(t, err)
-		_, applied, err := svc.AnswerAs(ctx, row.ID, c.answer, guidance.HumanAnswerer())
+		_, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), row.ID, c.answer, guidance.HumanAnswerer())
 		got, gerr := storage.GetBacklogItem(ctx, item.ID)
 		require.NoError(t, gerr)
 		cs, gerr := domain.ParseAcCriteria(got.AcceptanceCriteria)
@@ -691,7 +693,7 @@ func TestGuidanceRace_should_ApplyExactlyOneAnswer_When_ManyAnswerAtOnce(t *test
 		go func() {
 			defer wg.Done()
 			text := fmt.Sprintf("answer %d", i)
-			_, applied, err := svc.AnswerAs(ctx, id, text, guidance.HumanAnswerer())
+			_, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), id, text, guidance.HumanAnswerer())
 			assert.NoError(t, err)
 			if applied {
 				mu.Lock()

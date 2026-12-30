@@ -21,6 +21,7 @@ go_library(
         "//internal/hookipc",
         "//log",
         "//proto/session/v1:sessionv1_go",
+        "//server/middleware",
         "//server/services/access",
         "//server/services/auditkit",
         "//server/services/featureflags",

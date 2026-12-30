@@ -47,15 +47,29 @@ export function usesDefaultHeaderPath(hint: string | undefined): boolean {
 export function signInCommand(origin: string, workspaceLabel?: string, headerHint?: string): string | null {
   if (!isValidOrigin(origin)) return null;
   const label = workspaceLabel !== undefined && isValidWorkspaceLabel(workspaceLabel) ? workspaceLabel : WORKSPACE_PLACEHOLDER;
+  return `work ssh ${label} -- ${shQuote(mintScript(LOCAL_MINT_URL, origin, headerHint))}`;
+}
+
+/** The same command for a server on this computer: no workspace to ssh into. */
+export function localSignInCommand(origin: string, headerHint?: string): string | null {
+  return isValidOrigin(origin) ? `sh -c ${shQuote(mintScript(`${origin}${LOGIN_PATH}/code`, origin, headerHint))}` : null;
+}
+
+export function isLoopbackOrigin(origin: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$/.test(origin);
+}
+
+/** Mints a one-time code at `mintUrl` and prints the sign-in link. Callers allowlist `origin` first. */
+function mintScript(mintUrl: string, origin: string, headerHint?: string): string {
   const headerPath = safeHeaderHint(headerHint) ?? DEFAULT_HEADER_PATH;
-  const mint = `curl -fsS -X POST -H @"$HOME/${headerPath}" ${LOCAL_MINT_URL}`;
+  const mint = `curl -fsS -X POST -H @"$HOME/${headerPath}" ${mintUrl}`;
   // sed prints only a well-formed code and tr strips anything else, so an error body never becomes a link.
   const extractCode = String.raw`sed -n "s/.*\"code\":\"\([A-Za-z0-9_-]*\)\".*/\1/p" | tr -cd "A-Za-z0-9_-"`;
   const link = `${origin}${LOGIN_PATH}?code=$code`;
-  const remote =
+  return (
     `code=$(${mint} | ${extractCode}); ` +
-    `[ -n "$code" ] && echo "${link}" || { echo "Could not mint a sign-in link" >&2; exit 1; }`;
-  return `work ssh ${label} -- ${shQuote(remote)}`;
+    `[ -n "$code" ] && echo "${link}" || { echo "Could not mint a sign-in link" >&2; exit 1; }`
+  );
 }
 
 /**

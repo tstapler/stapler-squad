@@ -3,10 +3,13 @@ package backlogsvc
 import (
 	"testing"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -25,7 +28,7 @@ func TestRoundMembership_ShouldHoldThenSwitch_WhenAttachSessionToItemCreatesWork
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 	ctx := t.Context()
 
-	created, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	created, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:              "round membership",
 		AcceptanceCriteria: []*sessionv1.AcCriterion{{Index: 0, Text: "x", Status: "pending"}},
 		SkipTriage:         true, SkipPlanning: true,

@@ -125,6 +125,7 @@ go_test(
         "backlog_service_lifecycle_test.go",
         "backlog_service_liveness_test.go",
         "backlog_service_pipeline_mode_test.go",
+        "backlog_service_plan_flags_owner_test.go",
         "backlog_service_pr_fix_steer_integration_test.go",
         "backlog_service_pr_fix_steer_outcome_test.go",
         "backlog_service_pr_fix_steer_test.go",

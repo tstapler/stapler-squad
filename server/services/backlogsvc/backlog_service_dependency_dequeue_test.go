@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -117,7 +119,7 @@ func TestDequeueNextQueuedItems_should_NotStartItem_When_PlanArtifactsPathDelete
 	planArtifactsPath := planDir
 	_, err = svc.storage.UpdateBacklogItem(ctx, itemID, backlogdto.BacklogItemUpdate{PlanArtifactsPath: &planArtifactsPath}, nil)
 	require.NoError(t, err)
-	_, err = svc.ApprovePlan(ctx, connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: itemID}))
+	_, err = svc.ApprovePlan(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: itemID}))
 	require.NoError(t, err)
 
 	_, err = svc.TransitionBacklogItemStatus(ctx, connect.NewRequest(&sessionv1.TransitionBacklogItemStatusRequest{ItemId: itemID, TargetStatus: "ready"}))
