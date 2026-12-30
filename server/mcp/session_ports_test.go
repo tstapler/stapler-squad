@@ -132,10 +132,6 @@ func (f *recordingSessionRPC) UpsertApprovalRule(_ context.Context, r *connect.R
 	return replyWith(f, "UpsertApprovalRule", r, &sessionv1.UpsertApprovalRuleResponse{})
 }
 
-func (f *recordingSessionRPC) DeleteApprovalRule(_ context.Context, r *connect.Request[sessionv1.DeleteApprovalRuleRequest]) (*connect.Response[sessionv1.DeleteApprovalRuleResponse], error) {
-	return replyWith(f, "DeleteApprovalRule", r, &sessionv1.DeleteApprovalRuleResponse{})
-}
-
 func (f *recordingSessionRPC) ReloadClaudeSettingsRules(_ context.Context, r *connect.Request[sessionv1.ReloadClaudeSettingsRulesRequest]) (*connect.Response[sessionv1.ReloadClaudeSettingsRulesResponse], error) {
 	return replyWith(f, "ReloadClaudeSettingsRules", r, &sessionv1.ReloadClaudeSettingsRulesResponse{Success: true, RuleCount: 7, Message: "reloaded"})
 }
@@ -514,9 +510,6 @@ func TestApprovalRuleTools_should_MapRPCErrors_When_ServiceFails(t *testing.T) {
 		"ListApprovalRules": func() (*mcpgo.CallToolResult, error) { return h.listApprovalRules(ctx, mcptest.MakeToolReq(nil)) },
 		"UpsertApprovalRule": func() (*mcpgo.CallToolResult, error) {
 			return h.upsertApprovalRule(ctx, mcptest.MakeToolReq(map[string]interface{}{"name": "r"}))
-		},
-		"DeleteApprovalRule": func() (*mcpgo.CallToolResult, error) {
-			return h.deleteApprovalRule(ctx, mcptest.MakeToolReq(map[string]interface{}{"id": "r1"}))
 		},
 		"ReloadClaudeSettingsRules": func() (*mcpgo.CallToolResult, error) {
 			return h.reloadClaudeSettingsRules(ctx, mcptest.MakeToolReq(nil))

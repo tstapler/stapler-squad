@@ -4,9 +4,11 @@ import (
 	"context"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
@@ -29,15 +31,14 @@ func registerRulesTools(s *mcpserver.MCPServer, h *rulesHandlers) {
 
 	s.AddTool(
 		mcpgo.NewTool("upsert_approval_rule",
-			mcpgo.WithDescription("Create or update a user-defined auto-approval rule. Pass an existing rule's id to update it, or omit id to create a new one."),
-			mcpgo.WithString("id", mcpgo.Description("Rule ID to update; omit to create a new rule")),
+			mcpgo.WithDescription("Add an auto-approval rule that tightens protections (auto_deny or escalate). Allow rules and changes to existing rules are made by the owner in the web UI."),
 			mcpgo.WithString("name", mcpgo.Description("Human-readable rule name"), mcpgo.Required()),
 			mcpgo.WithString("tool_name", mcpgo.Description("Exact tool name this rule applies to (e.g. Bash, Edit)")),
 			mcpgo.WithString("tool_pattern", mcpgo.Description("Regex pattern matching tool names this rule applies to")),
 			mcpgo.WithString("tool_category", mcpgo.Description("Tool category this rule applies to"), mcpgo.Enum("builtin", "builtin-agent", "mcp", "mcp-read", "mcp-write")),
 			mcpgo.WithString("command_pattern", mcpgo.Description("Regex pattern matching Bash command text")),
 			mcpgo.WithString("file_pattern", mcpgo.Description("Glob/regex pattern matching file paths for Edit/Write/Read tools")),
-			mcpgo.WithString("decision", mcpgo.Description("What to do when this rule matches"), mcpgo.DefaultString("escalate"), mcpgo.Enum("auto_allow", "auto_deny", "escalate")),
+			mcpgo.WithString("decision", mcpgo.Description("What to do when this rule matches"), mcpgo.DefaultString("escalate"), mcpgo.Enum("auto_deny", "escalate")),
 			mcpgo.WithString("risk_level", mcpgo.Description("Risk level this rule represents"), mcpgo.DefaultString("medium"), mcpgo.Enum("low", "medium", "high", "critical")),
 			mcpgo.WithString("reason", mcpgo.Description("Explanation shown to the user for why this rule fires")),
 			mcpgo.WithString("alternative", mcpgo.Description("Suggested alternative action when this rule denies a call")),
@@ -54,7 +55,7 @@ func registerRulesTools(s *mcpserver.MCPServer, h *rulesHandlers) {
 
 	s.AddTool(
 		mcpgo.NewTool("delete_approval_rule",
-			mcpgo.WithDescription("Delete a user-defined auto-approval rule by ID."),
+			mcpgo.WithDescription("Not available to agents: only the owner can delete approval rules, in the web UI."),
 			mcpgo.WithString("id", mcpgo.Description("Rule ID to delete"), mcpgo.Required()),
 		),
 		h.deleteApprovalRule,
@@ -177,6 +178,12 @@ func (h *rulesHandlers) upsertApprovalRule(ctx context.Context, req mcpgo.CallTo
 	if riskLevel == "" {
 		riskLevel = "medium"
 	}
+	if stringArg(args, "id") != "" {
+		return errRuleLoosens("an agent cannot change an existing rule"), nil
+	}
+	if decision != "auto_deny" && decision != "escalate" {
+		return errRuleLoosens("an agent can only add auto_deny or escalate rules"), nil
+	}
 	enabled := true
 	if v, ok := args["enabled"].(bool); ok {
 		enabled = v
@@ -186,7 +193,7 @@ func (h *rulesHandlers) upsertApprovalRule(ctx context.Context, req mcpgo.CallTo
 		priority = int32(v)
 	}
 	rule := &sessionv1.ApprovalRuleProto{
-		Id:                 stringArg(args, "id"),
+		Id:                 classifier.AgentRuleIDPrefix + uuid.NewString(),
 		Name:               name,
 		ToolName:           stringArg(args, "tool_name"),
 		ToolPattern:        stringArg(args, "tool_pattern"),
@@ -216,17 +223,12 @@ func (h *rulesHandlers) upsertApprovalRule(ctx context.Context, req mcpgo.CallTo
 	}), nil
 }
 
-func (h *rulesHandlers) deleteApprovalRule(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	args := req.GetArguments()
-	id, _ := args["id"].(string)
-	if id == "" {
-		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "id is required", ""), nil
-	}
-	resp, err := h.svc.DeleteApprovalRule(ctx, connect.NewRequest(&sessionv1.DeleteApprovalRuleRequest{Id: id}))
-	if err != nil {
-		return workflowServiceErrResult(err)
-	}
-	return mcpkit.OkResult(mcpkit.MCPResult{Success: resp.Msg.GetSuccess()}), nil
+func (h *rulesHandlers) deleteApprovalRule(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	return errRuleLoosens("an agent cannot delete approval rules"), nil
+}
+
+func errRuleLoosens(message string) *mcpgo.CallToolResult {
+	return mcpkit.ErrResult("PERMISSION_DENIED", message, "Ask the owner to make this change in the web UI.")
 }
 
 type ReloadClaudeSettingsRulesResult struct {

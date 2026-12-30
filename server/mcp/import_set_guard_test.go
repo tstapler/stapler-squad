@@ -40,6 +40,7 @@ var allowedImports = map[string]map[string]string{
 		modulePrefix + "gen/proto/go/session/v1":             "wire messages",
 		modulePrefix + "github":                              "M4b: value types and the GitHub port",
 		modulePrefix + "log":                                 "logging",
+		modulePrefix + "pkg/classifier":                      "agent rule ID prefix",
 		modulePrefix + "pkg/events":                          "event bus (outside the measured set)",
 		modulePrefix + "pkg/localtoken":                      "local token",
 		modulePrefix + "server/mcp/backlogtools":             "backlog, stuck-report and guidance tools",
