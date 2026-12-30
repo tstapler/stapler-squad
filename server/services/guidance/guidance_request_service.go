@@ -293,6 +293,7 @@ func guidanceRequestToProto(d *domain.GuidanceRequestData) *sessionv1.GuidanceRe
 		out.CancelledAt = timestamppb.New(*d.CancelledAt)
 	}
 	questionkit.SetGuidanceMirrorFields(out, d)
+	setAskFields(out, d)
 	return out
 }
 
@@ -424,6 +425,9 @@ func (s *GuidanceRequestService) AnswerGuidanceRequest(
 	data, applied, notApplied, err := s.answer(ctx, id.String(), req.Msg.GetAnswer(), HumanAnswerer(), req.Msg.GetFreeForm())
 	if errors.Is(err, errTypedWaiveResponse) {
 		return nil, errTypedWaiveResponse
+	}
+	if errors.Is(err, errBatchedAsk) {
+		return nil, errBatchedAsk
 	}
 	if middleware.IsOwnerSignInRequired(err) {
 		return nil, err

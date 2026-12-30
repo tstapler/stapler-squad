@@ -24,6 +24,10 @@ const waiverFormatHint = `type "waive AC 1, 3" or "waive AC 1-4", numbered as on
 var errTypedWaiveResponse = connect.NewError(connect.CodeInvalidArgument,
 	fmt.Errorf("typed text never waives a criterion; use the %q button", domain.OwnerActionWaiveResponse))
 
+// errBatchedAsk keeps a batched ask answerable only through SubmitAsk's per-question validation.
+var errBatchedAsk = connect.NewError(connect.CodeFailedPrecondition,
+	errors.New("this request is a batched ask; answer it with SubmitAsk"))
+
 func isWaiverRequest(data *domain.GuidanceRequestData) bool {
 	_, ok := domain.ParseOwnerActionWaiver(data.QuestionText)
 	return ok

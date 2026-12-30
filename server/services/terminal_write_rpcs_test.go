@@ -38,6 +38,7 @@ var notTerminalWriteReasons = map[string]string{
 	"SessionService.RestartTmuxServer":             `restarts the tmux server process; types into no pane`,
 	"HandoffSummaryService.TriggerHandoffSummary":  `restart with a handoff summary goes through Instance.Restart, pinned by the lifecycle caller test`,
 	"GuidanceRequestService.AnswerGuidanceRequest": `stores an answer for the triage pipeline; types into no pane`,
+	"GuidanceRequestService.SubmitAsk":             `stores answers to a batched ask; types into no pane`,
 	"HeadlessService.RunHeadlessCall":              `headless call, no pane`,
 	"TymuxRolloutService.ReplaceTymuxd":            `restarts the tymuxd process; panes are revived by the daemon, nothing is typed`,
 	"BacklogService.CreateEpicIntegrationChild":    `stores an idea item, its dependency edges and the epic's done gate (integration_child_id); types into no pane`,
@@ -81,7 +82,7 @@ var notTerminalWriteRPCs = map[string][]string{
 	},
 	"GuidanceRequestService": {
 		"AnswerGuidanceRequest", "CreateGuidanceRequest", "GetGuidanceRequest", "ListAllPendingGuidanceRequests",
-		"ListGuidanceRequests", "ListSavedGuidanceAnswers",
+		"ListGuidanceRequests", "ListSavedGuidanceAnswers", "SubmitAsk",
 	},
 	"HandoffSummaryService": {
 		"GetHandoffSummary", "TriggerHandoffSummary",

@@ -103,6 +103,21 @@ func TestAnswerAs_should_SkipTheHumanNotification_When_RowIsAPeerRequest(t *test
 	assert.Equal(t, []string{peer.ID}, heard, "the asker is reached through the answer listener's wake instead")
 }
 
+func TestAnswerAs_should_Refuse_When_RowIsABatchedAsk(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	ctx := context.Background()
+	row, err := storage.GetEntClient().GuidanceRequest.Create().
+		SetScope(string(domain.RequestScopeStandalone)).SetQuestionText("t").
+		SetQuestionType(string(domain.QuestionTypeShortAnswer)).SetAskVersion(domain.AskSpecVersion).
+		Save(ctx)
+	require.NoError(t, err)
+
+	_, applied, err := NewGuidanceRequestService(storage, nil, nil).AnswerAs(ctx, row.ID.String(), "waive", HumanAnswerer())
+	require.ErrorIs(t, err, errBatchedAsk)
+	assert.False(t, applied)
+}
+
 func TestAnswerAs_should_ReturnNotFound_When_RequestDoesNotExist(t *testing.T) {
 	t.Parallel()
 	svc := NewGuidanceRequestService(svctest.CreateTestStorage(t), nil, nil)

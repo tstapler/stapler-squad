@@ -1,5 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 export const nav = style({
   position: "fixed",
@@ -12,11 +13,12 @@ export const nav = style({
   zIndex: zIndex.bottomNav,
   paddingBottom: "max(env(safe-area-inset-bottom, 0px), 8px)",
 
-  // Only show below 900px (mobile + foldable range)
+  // Only below 900px (mobile + foldable), and on a phone on its side, which has no TrayHandle to stand in.
   "@media": {
     "(min-width: 900px)": {
       display: "none",
     },
+    [SHORT_LANDSCAPE]: { display: "flex" },
   },
 
   // Left-handed mode: reverse item order so primary actions (New, More) move to left thumb zone.
@@ -43,6 +45,9 @@ export const navItem = style({
   transition: "color 0.15s, background 0.15s",
   textDecoration: "none",
   gap: vars.space["1"],
+
+  // On its side: icon and label share one 44px line (--bottom-nav-height follows in globals.css).
+  "@media": { [SHORT_LANDSCAPE]: { flexDirection: "row", minHeight: "44px", padding: 0 } },
 
   selectors: {
     "&:hover": {
@@ -86,6 +91,9 @@ export const newSessionButton = style({
   cursor: "pointer",
   padding: `${vars.space["2"]} ${vars.space["1"]}`,
   gap: vars.space["1"],
+
+  // On its side: icon and label share one 44px line (--bottom-nav-height follows in globals.css).
+  "@media": { [SHORT_LANDSCAPE]: { flexDirection: "row", minHeight: "44px", padding: 0 } },
 
   selectors: {
     "&:hover": {
@@ -162,6 +170,7 @@ export const moreBackdrop = style({
     "(min-width: 900px)": {
       display: "none",
     },
+    [SHORT_LANDSCAPE]: { display: "block" },
   },
 });
 
@@ -182,6 +191,7 @@ export const moreSheet = style({
     "(min-width: 900px)": {
       display: "none",
     },
+    [SHORT_LANDSCAPE]: { display: "block" },
   },
 });
 

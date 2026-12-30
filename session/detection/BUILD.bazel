@@ -11,6 +11,7 @@ go_library(
         "event_sink.go",
         "events.go",
         "idle.go",
+        "idle_input_box.go",
         "normalizer.go",
         "osc_priority.go",
         "pattern_set.go",
@@ -52,6 +53,7 @@ go_test(
         "detector_snapshot_test.go",
         "detector_test.go",
         "event_sink_test.go",
+        "idle_input_box_test.go",
         "idle_status_test.go",
         "idle_test.go",
         "input_required_test.go",
@@ -75,6 +77,7 @@ go_test(
         "//session/detection/dtypes",
         "//testutil/wait",
         "@com_github_fsnotify_fsnotify//:fsnotify",
+        "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
 )

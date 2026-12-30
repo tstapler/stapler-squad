@@ -72,6 +72,9 @@ func (s *GuidanceRequestService) answer(ctx context.Context, id, answer string, 
 	if err := who.authorize(data); err != nil {
 		return data, false, "", err
 	}
+	if data.AskVersion > 0 {
+		return data, false, "", errBatchedAsk
+	}
 	if err := s.denyAgentOwnerAction(ctx, data, answer); err != nil {
 		return data, false, "", err
 	}

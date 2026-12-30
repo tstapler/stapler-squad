@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "doc.go",
         "handlers.go",
+        "pr_fix_prompt_cap.go",
         "pr_fix_steer.go",
         "pr_holds.go",
         "ship.go",

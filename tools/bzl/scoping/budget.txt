@@ -24,9 +24,9 @@ session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6
 session/analyticsstore files=1 loc=271 imports=5
 session/instancestore files=10 loc=1856 imports=12
-session/domain files=57 loc=6758 imports=0
+session/domain files=61 loc=7467 imports=0
 session/sessionpr files=6 loc=1900 imports=14
-session/backlogstore files=33 loc=6687 imports=21
+session/backlogstore files=33 loc=6907 imports=21
 session/claudectl files=3 loc=1407 imports=10
 session/claudectl/claudectltest files=1 loc=45 imports=3
 session/panereply files=6 loc=1310 imports=7
@@ -77,7 +77,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2028 imports=10
-server/services files=39 loc=9677 imports=115
+server/services files=39 loc=9726 imports=115
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
@@ -88,7 +88,7 @@ server/services/backlogsvc/epicflow files=4 loc=560 imports=7
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=6 loc=1076 imports=12
 server/services/backlogsvc/reads files=5 loc=1226 imports=15
-server/services/backlogsvc/steer files=9 loc=1485 imports=19
+server/services/backlogsvc/steer files=10 loc=1615 imports=19
 server/services/backlogsvc/triage files=12 loc=2958 imports=28
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
@@ -134,7 +134,7 @@ server/services/access files=11 loc=1311 imports=9
 server/services/fsops/memfs files=1 loc=208 imports=1
 server/services/auditkit files=1 loc=468 imports=2
 server/services/questionkit files=14 loc=1945 imports=10
-server/services/flagsvc files=9 loc=1812 imports=16
+server/services/flagsvc files=9 loc=1865 imports=16
 server/services/remote files=11 loc=1838 imports=12
 server/services/remoteregistry files=12 loc=2449 imports=10
 server/services/uploads files=5 loc=809 imports=3
@@ -157,7 +157,7 @@ server/services/taggingrules files=4 loc=781 imports=9
 server/services/healthnotify files=2 loc=382 imports=7
 server/services/streamhubrollout files=1 loc=170 imports=4
 server/services/domainage files=4 loc=1904 imports=2
-server/services/guidance files=9 loc=1807 imports=14
+server/services/guidance files=10 loc=1973 imports=14
 server/services/notify files=14 loc=2659 imports=22
 server/services/approvals files=13 loc=3781 imports=28
 server/services/notifyactions files=8 loc=1300 imports=18

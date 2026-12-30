@@ -39,6 +39,7 @@ alias(
 go_test(
     name = "guidancestore_test",
     srcs = [
+        "ask_columns_test.go",
         "cache_test.go",
         "created_hook_test.go",
         "guidance_test.go",

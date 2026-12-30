@@ -1,6 +1,7 @@
 import { style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
 import { viewportOverlay } from "@/styles/viewportOverlay";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 // Chrome budget (R1): the strip is one reserved 52 px element; chips and buttons are >= 44 px with >= 8 px gaps.
 export const strip = style({
@@ -107,7 +108,7 @@ export const snackbar = style({
   borderRadius: vars.radii.lg,
   "@media": {
     // Clear the fixed BottomNav and the detail tray (about 110 px) on a phone.
-    "(max-width: 899px)": { bottom: "calc(var(--bottom-nav-height, 72px) + 128px)" },
+    [`(max-width: 899px), ${SHORT_LANDSCAPE}`]: { bottom: "calc(var(--bottom-nav-height, 72px) + 128px)" },
   },
 });
 

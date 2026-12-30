@@ -395,6 +395,11 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Description: "Hold backlog auto-merge: no backlog PR is set to auto-merge, and PRs already set are disarmed within seconds. Turning it off re-arms them. A red required check on a repository's default branch holds that repository by itself, and turning this off does not clear that. An agent's own `gh pr merge` is not blocked: auto-merge it arms is only disarmed at the next sweep, and an immediate merge goes through. Applies at once; global only. Default: off.",
 	},
 	{
+		Name:        config.AskOwnerFlag,
+		Description: "Batched questions (ask_owner): one Review Queue entry per item with a single Submit. Stages: stage:ui, then stage:effects (waive, approve and close answers apply; switch on by name, the global value never turns it on), then stage:tool (agents may ask). Off stops new writes; existing rows stay answerable. Applies at once. Default: off.",
+		Scopes:      config.AskOwnerScopes(),
+	},
+	{
 		Name:        access.OwnerOnlyApprovalsFlag,
 		Description: "Only a signed-in browser may allow a tool call or loosen approval rules; deny always works, as do Slack clicks and rule reconciliation. Only the signed-in owner can change this flag. Default: off.",
 	},

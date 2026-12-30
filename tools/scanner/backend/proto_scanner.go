@@ -454,6 +454,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// verbatim, same failure mode as the SearchGitHubRepos comment above.
 	"CreateGuidanceRequest":          "guidance-request:create",
 	"AnswerGuidanceRequest":          "guidance-request:answer",
+	"SubmitAsk":                      "guidance-request:submit-ask",
 	"GetGuidanceRequest":             "guidance-request:get",
 	"ListGuidanceRequests":           "guidance-request:list",
 	"ListAllPendingGuidanceRequests": "guidance-request:list-all-pending",

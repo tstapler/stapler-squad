@@ -57,6 +57,7 @@ func (r *Repo) AnswerGuidanceRequestOnBehalf(ctx context.Context, id uuid.UUID, 
 	n, err := r.client.GuidanceRequest.Update().
 		Where(
 			guidancerequest.ID(id),
+			guidancerequest.AskVersion(0),
 			guidancerequest.AnsweredAtIsNil(),
 			guidancerequest.CancelledAtIsNil(),
 		).
