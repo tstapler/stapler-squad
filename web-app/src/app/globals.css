@@ -461,3 +461,10 @@ a {
     scroll-behavior: auto !important;
   }
 }
+
+/* A phone on its side (styles/shortTouch.ts): the compact BottomNav is one 44px line. */
+@media (pointer: coarse) and (max-height: 500px) {
+  :root {
+    --bottom-nav-height: 53px;
+  }
+}

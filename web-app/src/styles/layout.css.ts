@@ -1,6 +1,7 @@
 import { style } from "@vanilla-extract/css";
 import { recipe } from "@vanilla-extract/recipes";
 import { vars } from "./theme.css";
+import { SHORT_LANDSCAPE } from "./shortTouch";
 
 /**
  * Cockpit root — CSS Grid shell.
@@ -21,8 +22,8 @@ export const cockpitRoot = style({
     // underneath it. Breakpoint relationship:
     //   ≤768px  — pane header hidden (paneHeader.css.ts), BottomNav visible, cockpit shrunk
     //   769–900px — pane header visible, BottomNav visible, cockpit shrunk
-    //   >900px   — pane header visible, BottomNav hidden, full 100dvh available
-    "(max-width: 900px)": {
+    //   >900px   — pane header visible, BottomNav hidden, full 100dvh available (unless a phone on its side)
+    [`(max-width: 900px), ${SHORT_LANDSCAPE}`]: {
       height: "calc(100dvh - var(--bottom-nav-height, 72px))",
     },
   },

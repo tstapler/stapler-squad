@@ -1,5 +1,6 @@
 import { style, keyframes, globalStyle } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 const pulse = keyframes({
   "0%, 100%": { opacity: 1 },
@@ -38,6 +39,7 @@ export const toolbar = style({
   },
   selectors: { ':root[data-vkb="1"] &': { paddingTop: "2px", paddingBottom: "2px" } },
 });
+globalStyle(toolbar, { "@media": { [SHORT_LANDSCAPE]: { padding: "2px 8px" } } });
 
 // Typing on a very short screen (landscape, 320x568): a connected toolbar gives its height to the terminal until the
 // keyboard closes. Its children are hidden one by one so the live regions keep announcing, and a disconnected
@@ -549,6 +551,13 @@ globalStyle(`${mobileKeyRow}:not(${mobileKeyExtraRow}:not([data-expanded="true"]
   "@media": { "(pointer: coarse) and (max-width: 359px)": { display: "contents" } },
 });
 
+// On its side a phone may be wide enough for both key rows next to each other (16 keys of 44px), which gives the
+// terminal a row back. The pane, not the viewport, decides: rows that do not fit wrap under the two-row cap above.
+const WIDE_SHORT = `${SHORT_LANDSCAPE} and (min-width: 780px)`;
+globalStyle(mobileKeyboard, { "@media": { [WIDE_SHORT]: { flexDirection: "row", flexWrap: "wrap" } } });
+globalStyle(`${mobileKeyRow}:not(${mobileKeyExtraRow})`, { "@media": { [WIDE_SHORT]: { flex: "1 1 352px" } } });
+globalStyle(`${mobileKeyExtraRow}[data-expanded="true"]`, { "@media": { [WIDE_SHORT]: { flex: "1 1 100%" } } });
+
 export const mobileKey = style({
   flex: 1,
   padding: "0.45rem 0.25rem",
@@ -784,9 +793,12 @@ globalStyle(`${terminal} .xterm-helper-textarea`, {
 });
 
 const SHORT_TOUCH = "(pointer: coarse) and (max-height: 640px)";
-globalStyle(`${typingToolbar} ${status}, ${typingToolbar} button, ${typingToolbar} [data-testid="toolbar-actions"]`, {
-  "@media": { [SHORT_TOUCH]: { display: "none" } },
-});
+// The open "More" row keeps its own toggle, so it can be closed without picking an action.
+const openMore = '[data-testid="toolbar-more-button"][aria-expanded="true"]';
+globalStyle(
+  `${typingToolbar} ${status}, ${typingToolbar} button:not(${openMore}), ${typingToolbar} [data-testid="toolbar-actions"]:not(:has(${openMore}))`,
+  { "@media": { [SHORT_TOUCH]: { display: "none" } } },
+);
 globalStyle(mobileKeyboard, {
   "@media": {
     "(pointer: coarse) and (max-width: 359px)": {
