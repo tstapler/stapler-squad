@@ -146,7 +146,7 @@ func (m *GuidanceHookMirror) Mirror(req HookMirrorRequest) (id string, ok bool) 
 	done := make(chan result, 1) // buffered so a late write never blocks its goroutine
 	go func() {
 		row, cerr := m.store.CreateMirroredGuidanceRequest(ctx, gr, 0)
-		if errors.Is(cerr, domain.ErrPendingCapExceeded) && m.supersedeOlder(ctx, req.SessionUUID, "")+m.reverifyOpen(ctx, req.SessionUUID) > 0 {
+		if errors.Is(cerr, domain.ErrPendingCapExceeded) && m.reverifyOpen(ctx, req.SessionUUID) > 0 {
 			row, cerr = m.store.CreateMirroredGuidanceRequest(ctx, gr, 0)
 		}
 		done <- result{row, cerr}
@@ -173,36 +173,30 @@ func (m *GuidanceHookMirror) Mirror(req HookMirrorRequest) (id string, ok bool) 
 	return "", false
 }
 
-// supersedeOlder cancels the session's open rows asked well before now, keeping
-// keepID (the row just written or re-fired) and any dialog the pane still shows,
-// and returns how many it cleared.
-func (m *GuidanceHookMirror) supersedeOlder(ctx context.Context, sessionUUID, keepID string) int {
+// supersedeOlder cancels the session's rows asked well before the one just
+// written (keepID), but only where the pane proves their dialog is gone or
+// replaced: a newer question alone is no proof.
+func (m *GuidanceHookMirror) supersedeOlder(ctx context.Context, sessionUUID, keepID string) {
+	if m.capture == nil {
+		return
+	}
 	rows, err := m.store.ListOpenGuidanceRequestsByAsker(ctx, sessionUUID, domain.QuestionSourceHook)
 	if err != nil {
 		log.Warn("[GuidanceMirror] could not list superseded rows", "session", sessionUUID, "err", err)
-		return 0
+		return
 	}
-	cleared := 0
 	for _, row := range rows {
-		if row.ID == keepID || time.Since(row.CreatedAt) < m.grace || m.onScreen(ctx, row) {
+		if row.ID == keepID || time.Since(row.CreatedAt) < m.grace {
+			continue
+		}
+		capture, cerr := m.capture(ctx, sessionUUID)
+		if _, moved := JudgeRow(row, capture, cerr).cancelReason(); !moved {
 			continue
 		}
 		if err := m.Clear(ctx, row.ID, domain.CancelReasonDialogReplaced); err != nil {
 			log.Warn("[GuidanceMirror] superseded row not cleared", "row", row.ID, "err", err)
-			continue
 		}
-		cleared++
 	}
-	return cleared
-}
-
-// onScreen reports that a fresh capture shows row's own dialog.
-func (m *GuidanceHookMirror) onScreen(ctx context.Context, row *domain.GuidanceRequestData) bool {
-	if m.capture == nil {
-		return false
-	}
-	capture, err := m.capture(ctx, row.AskerSessionUUID)
-	return JudgeRow(row, capture, err) == VerdictMatch
 }
 
 func (m *GuidanceHookMirror) fail(reason, sessionUUID string, err error) {

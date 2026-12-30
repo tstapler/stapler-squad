@@ -36,6 +36,7 @@ func newCloserFixture(t *testing.T) *closerFixture {
 	f.mirror = newRealStoreMirror(storage, questionkit.NewPendingQuestionStore(nil), counts)
 	f.closer = NewStaleRequestCloser(storage, func(context.Context, string) (string, error) { return f.pane, nil }, f.mirror, counts.onCleared)
 	f.closer.grace = 0
+	f.mirror.SetPaneCapture(func(context.Context, string) (string, error) { return f.pane, nil })
 	f.closer.SetCardRetirer(func(id string) { f.retired = append(f.retired, id) })
 	return f
 }
@@ -53,6 +54,25 @@ func (f *closerFixture) ask(t *testing.T, itemID, question string) (*domain.Guid
 	return f.storage.CreateGuidanceRequest(context.Background(), domain.CreateGuidanceRequestInput{
 		Scope: domain.RequestScopeBacklogItem, ItemID: &id, QuestionText: question, QuestionType: domain.QuestionTypeYesNo,
 	})
+}
+
+func paneFixture(t *testing.T, path ...string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(append([]string{"..", "..", "..", "session", "testdata"}, path...)...))
+	require.NoError(t, err)
+	return string(b)
+}
+
+// onScreenReq asks exactly the question the captured single-select dialog shows.
+func onScreenReq(callID string) questionkit.HookMirrorRequest {
+	var options []interface{}
+	for _, label := range []string{"Red", "Green", "Blue"} {
+		options = append(options, map[string]interface{}{"label": label, "description": "d"})
+	}
+	asked := questionkit.ParseAskUserQuestion(map[string]interface{}{"questions": []interface{}{map[string]interface{}{
+		"question": "Which color should the spike use?", "header": "Color", "multiSelect": false, "options": options,
+	}}})
+	return questionkit.HookMirrorRequest{SessionUUID: mirrorSession, HookCallID: callID, Asked: asked, Replyable: true}
 }
 
 func (f *closerFixture) row(t *testing.T, id string) *domain.GuidanceRequestData {
@@ -107,9 +127,9 @@ func TestStaleRequestCloser_Sweep_should_CancelSeededStaleRows_AndKeepLiveOnes(t
 	f.mirror.SetSupersedeGrace(time.Hour) // seed the backlog as the old code left it: two open rows
 	older, ok := f.mirror.Mirror(mirrorReq(t, "toolu_1", "Which color?", true))
 	require.True(t, ok)
-	newer, ok := f.mirror.Mirror(mirrorReq(t, "toolu_2", "Which shade?", true))
+	newer, ok := f.mirror.Mirror(onScreenReq("toolu_2"))
 	require.True(t, ok)
-	f.pane = "" // nothing readable: the pane proves nothing
+	f.pane = paneFixture(t, "reply_dialogs", "question_single_select_3opts.txt")
 
 	f.closer.Sweep(ctx)
 	f.closer.Sweep(ctx)
@@ -126,9 +146,7 @@ func TestStaleRequestCloser_Sweep_should_CancelAGoneDialog_OnlyOnTheSecondAgreei
 	f := newCloserFixture(t)
 	id, ok := f.mirror.Mirror(mirrorReq(t, "toolu_1", "Which color?", true))
 	require.True(t, ok)
-	idle, err := os.ReadFile(filepath.Join("..", "..", "..", "session", "testdata", "dialog_presence", "idle_composer.txt"))
-	require.NoError(t, err)
-	f.pane = string(idle)
+	f.pane = paneFixture(t, "dialog_presence", "idle_composer.txt")
 
 	f.closer.Sweep(ctx)
 	assert.Equal(t, domain.GuidanceRequestStatusPending, f.row(t, id).Status(), "one sample is not proof")
@@ -142,6 +160,7 @@ func TestMirror_should_CancelTheEarlierQuestion_WhenALaterOneArrives(t *testing.
 	f.mirror.SetSupersedeGrace(0)
 	older, ok := f.mirror.Mirror(mirrorReq(t, "toolu_1", "Which color?", true))
 	require.True(t, ok)
+	f.pane = paneFixture(t, "dialog_presence", "idle_composer.txt")
 	newer, ok := f.mirror.Mirror(mirrorReq(t, "toolu_2", "Which shade?", true))
 	require.True(t, ok)
 
@@ -285,20 +304,18 @@ func TestStaleRequestCloser_should_KeepTheAnswerWake_WhenTheAnswerWinsTheRace(t 
 	assert.Empty(t, f.retired)
 }
 
-func TestMirror_should_SupersedeOlderRows_WhenTheSessionIsAtItsCap(t *testing.T) {
+func TestStaleRequestCloser_Sweep_should_KeepAnOlderQuestion_WhenThePaneProvesNothing(t *testing.T) {
 	t.Parallel()
 	f := newCloserFixture(t)
 	f.mirror.SetSupersedeGrace(time.Hour)
-	var ids []string
-	for _, q := range []string{"a?", "b?", "c?", "d?"} {
-		id, ok := f.mirror.Mirror(mirrorReq(t, q, q, true))
-		require.True(t, ok)
-		ids = append(ids, id)
-	}
-	f.mirror.SetSupersedeGrace(0)
-
-	_, ok := f.mirror.Mirror(mirrorReq(t, "e?", "e?", true))
-
+	older, ok := f.mirror.Mirror(mirrorReq(t, "toolu_1", "Which color?", false))
 	require.True(t, ok)
-	assert.Equal(t, domain.CancelReasonDialogReplaced, f.row(t, ids[0]).CancelReason)
+	_, ok = f.mirror.Mirror(mirrorReq(t, "toolu_2", "Which shade?", true))
+	require.True(t, ok)
+	f.pane = "" // unreadable layout
+
+	f.closer.Sweep(context.Background())
+	f.closer.Sweep(context.Background())
+
+	assert.Equal(t, domain.GuidanceRequestStatusPending, f.row(t, older).Status())
 }

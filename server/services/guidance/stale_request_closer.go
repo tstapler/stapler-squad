@@ -95,8 +95,8 @@ type closedState struct {
 	at     time.Time
 }
 
-// covers reports a request that predates the close. One asked afterwards (a
-// post-merge owner action) is deliberate and stays.
+// covers reports a request that predates the close. One asked after an item was
+// done (a post-merge owner action) is deliberate and stays until it is archived.
 func (s closedState) covers(row *domain.GuidanceRequestData) bool {
 	return s.closed && (s.at.IsZero() || !row.CreatedAt.After(s.at))
 }
@@ -174,21 +174,24 @@ func (c *StaleRequestCloser) Sweep(ctx context.Context) {
 	c.suspects = suspects
 }
 
-// sweepSession judges a session's dialogs against one capture of its pane. A
-// dialog a later one replaced goes at once unless the pane still shows it.
+// sweepSession judges a session's dialogs against one capture of its pane. An
+// older dialog goes at once when the pane proves the session moved past it: its
+// own dialog is gone or replaced, or the newest question is the one showing.
 func (c *StaleRequestCloser) sweepSession(ctx context.Context, sessionUUID string, open []*domain.GuidanceRequestData, suspects map[string]questionkit.DialogVerdict) {
-	newest := slices.MaxFunc(open, func(a, b *domain.GuidanceRequestData) int { return a.CreatedAt.Compare(b.CreatedAt) }).CreatedAt
+	newest := slices.MaxFunc(open, func(a, b *domain.GuidanceRequestData) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	var capture string
 	captureErr := errors.New("no pane capture")
 	if c.capture != nil {
 		capture, captureErr = c.capture(ctx, sessionUUID)
 	}
+	newestShowing := questionkit.JudgeRow(newest, capture, captureErr) == questionkit.VerdictMatch
 	for _, row := range open {
 		verdict := questionkit.JudgeRow(row, capture, captureErr)
 		if verdict == questionkit.VerdictMatch {
 			continue
 		}
-		if newest.Sub(row.CreatedAt) > c.grace {
+		moved := newestShowing || verdict == questionkit.VerdictGone || verdict == questionkit.VerdictReplaced
+		if moved && newest.CreatedAt.Sub(row.CreatedAt) > c.grace {
 			c.cancel(ctx, row, domain.CancelReasonDialogReplaced)
 			continue
 		}
