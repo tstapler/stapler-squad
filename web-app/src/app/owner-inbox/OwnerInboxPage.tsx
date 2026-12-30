@@ -1,6 +1,7 @@
 "use client";
 // +feature: ui:owner-inbox-page
 
+import { GuidanceAnswerErrors } from "@/components/guidance/GuidanceAnswerErrors";
 import { OwnerActionCards } from "@/components/guidance/OwnerActionCards";
 import { useGuidanceAnswering } from "@/components/guidance/useGuidanceAnswering";
 import { useListAllPendingGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
@@ -19,11 +20,7 @@ export function OwnerInboxPage() {
       <h1 className={styles.title}>
         Owner Inbox <span className={styles.count}>{requests.length}</span>
       </h1>
-      {answering.answerError && (
-        <p className={styles.error} role="alert">
-          {answering.answerError}
-        </p>
-      )}
+      <GuidanceAnswerErrors errors={answering.errors} />
       {isLoading && <p className={styles.muted}>Loading…</p>}
       {!isLoading && error && <p className={styles.error}>Could not load requests.</p>}
       {!isLoading && !error && requests.length === 0 && (

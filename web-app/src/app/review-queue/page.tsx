@@ -17,6 +17,7 @@ import { useBacklogSessionIndex } from "@/lib/hooks/useBacklogService";
 import { getAvailableActions } from "@/lib/backlog/itemActions";
 import { useListAllPendingGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
 import { isOwnerActionRequest } from "@/lib/guidance/ownerAction";
+import { GuidanceAnswerErrors } from "@/components/guidance/GuidanceAnswerErrors";
 import { OwnerActionCards } from "@/components/guidance/OwnerActionCards";
 import { useGuidanceAnswering } from "@/components/guidance/useGuidanceAnswering";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
@@ -442,7 +443,7 @@ function ReviewQueueContent() {
     <QueueModeFrame density={density}>
     <div className={split ? `${styles.page} ${styles.pageSplit}` : styles.page}>
       <div ref={trayClearanceRef} id="main-content" className={split ? `${styles.main} ${styles.mainSplit}` : styles.main}>
-        {answering.answerError && <p role="alert">{answering.answerError}</p>}
+        <GuidanceAnswerErrors errors={answering.errors} />
         {density !== "dense" && ownerActionRequests.length > 0 && (
           <section className={styles.inlineSection} aria-label="Pending questions" data-testid="owner-action-section">
             <h3 className={styles.inlineSectionTitle}>

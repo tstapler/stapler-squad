@@ -27,8 +27,10 @@ export function OwnerActionCards({ requests, answering, testIdPrefix, scroll }: 
           </Link>
           <LegacyAnswerForm
             request={r}
-            busy={answering.answeringId === r.id}
-            onSubmit={(answer, freeForm) => void answering.submitAnswer(r.id, answer, freeForm)}
+            busy={answering.busyIds.has(r.id)}
+            onSubmit={(answer, freeForm) => void answering.submitAnswer(r, answer, freeForm)}
+            draft={answering.drafts[r.id] ?? ""}
+            onDraftChange={(value) => answering.setDraft(r.id, value)}
           />
         </li>
       ))}

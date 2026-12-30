@@ -17,8 +17,11 @@ export interface LegacyRequest {
 interface AnswerFormProps {
   request: LegacyRequest;
   busy: boolean;
-  /** freeForm is true for typed text, which the server never treats as a waiver. */
+  /** freeForm is true for typed text, which on a waiver request never waives anything. */
   onSubmit: (answer: string, freeForm?: boolean) => void;
+  /** Controlled typed text, so a caller can keep it while the form is unmounted. */
+  draft?: string;
+  onDraftChange?: (value: string) => void;
 }
 
 export function LegacyAnswerForm(props: AnswerFormProps) {
@@ -89,8 +92,10 @@ function MultipleChoiceAnswer({ request, busy, onSubmit }: AnswerFormProps) {
   );
 }
 
-function ShortAnswerForm({ request, busy, onSubmit }: AnswerFormProps) {
-  const [value, setValue] = useState("");
+function ShortAnswerForm({ request, busy, onSubmit, draft, onDraftChange }: AnswerFormProps) {
+  const [localValue, setLocalValue] = useState("");
+  const value = draft ?? localValue;
+  const setValue = onDraftChange ?? setLocalValue;
   return (
     <>
     {isWaiverRequest(request.questionText) && (

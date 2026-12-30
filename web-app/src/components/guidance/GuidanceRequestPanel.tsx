@@ -3,6 +3,7 @@
 
 import { useState, useCallback } from "react";
 import { useGuidanceAnswering } from "./useGuidanceAnswering";
+import { GuidanceAnswerErrors } from "./GuidanceAnswerErrors";
 import { useListGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
 import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
 import { deliveryView, snapshotOf } from "@/lib/guidance/deliveryView";
@@ -38,7 +39,7 @@ export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance reques
     { scope, scopeKey },
     { skip: !scopeKey, pollingInterval: 5000 }
   );
-  const { answeringId, answerError, submitAnswer } = useGuidanceAnswering();
+  const { busyIds, errors, submitAnswer } = useGuidanceAnswering();
 
   if (!scopeKey || isLoading || error) return null;
   const requests = data?.requests ?? [];
@@ -47,18 +48,14 @@ export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance reques
   return (
     <section className={styles.panel} aria-live="polite" data-testid="guidance-request-panel">
       <h3 className={styles.heading}>{title}</h3>
-      {answerError && (
-        <p className={styles.errorText} role="alert">
-          {answerError}
-        </p>
-      )}
+      <GuidanceAnswerErrors errors={errors} />
       <ul className={styles.list}>
         {requests.map((r) => (
           <GuidanceRequestItem
             key={r.id}
             request={r}
-            busy={answeringId === r.id}
-            onSubmit={(answer, freeForm) => void submitAnswer(r.id, answer, freeForm)}
+            busy={busyIds.has(r.id)}
+            onSubmit={(answer, freeForm) => void submitAnswer(r, answer, freeForm)}
           />
         ))}
       </ul>

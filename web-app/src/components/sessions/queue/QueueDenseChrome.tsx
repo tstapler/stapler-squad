@@ -1,7 +1,7 @@
 "use client";
 // +feature: review-queue
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Session } from "@/gen/session/v1/types_pb";
 import { SessionStatus } from "@/gen/session/v1/types_pb";
 import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
@@ -41,7 +41,7 @@ export function QueueDenseChrome({
   ownerActionRequests, answering, planReviewItems, workingSessions, onOpenBacklogItem, onOpenSession,
 }: QueueDenseChromeProps) {
   const [openLane, setOpenLane] = useState<string | null>(null);
-  const lanes = useMemo<Lane[]>(() => [
+  const allLanes: Lane[] = [
     {
       key: "questions",
       label: "Questions",
@@ -68,7 +68,8 @@ export function QueueDenseChrome({
         testId: `working-session-${s.id}`, open: () => onOpenSession(s.id),
       })),
     },
-  ].filter((lane) => lane.count > 0), [ownerActionRequests, answering, planReviewItems, workingSessions, onOpenBacklogItem, onOpenSession]);
+  ];
+  const lanes = allLanes.filter((lane) => lane.count > 0);
 
   if (lanes.length === 0) return null;
   const open = lanes.find((l) => l.key === openLane);

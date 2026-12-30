@@ -89,7 +89,7 @@ describe("QueueFilterSheet", () => {
 
 describe("QueueDenseChrome", () => {
   const owner = { id: "g1", itemId: "item-1", questionText: "[Owner action] Pick a region", questionType: "multiple-choice", options: ["eu"] } as PlainGuidanceRequest;
-  const answering = { answeringId: null, answerError: null, submitAnswer: jest.fn() };
+  const answering = { busyIds: new Set<string>(), errors: {}, drafts: {}, setDraft: jest.fn(), submitAnswer: jest.fn() };
   const working = { id: "w1", title: "Builder", status: SessionStatus.ACTIVE } as unknown as Session;
 
   it("renders lane chips with counts, opens one lane, and keeps legacy testids", () => {

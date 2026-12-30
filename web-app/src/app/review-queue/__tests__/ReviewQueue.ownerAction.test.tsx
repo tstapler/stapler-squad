@@ -65,4 +65,35 @@ describe("review queue Pending Questions section", () => {
     fireEvent.click(screen.getByTestId("guidance-answer-submit-g1"));
     await waitFor(() => expect(mockAnswer).toHaveBeenCalledWith({ id: "g1", answer: "do it differently", freeForm: true }));
   });
+
+  describe.each(["comfortable", "dense"])("failed answers in the %s layout", (density) => {
+    it.each([
+      ["applied:false", () => Promise.resolve({ applied: false })],
+      ["a rejection", () => Promise.reject(new Error("boom"))],
+    ])("shows an alert naming the question on %s", async (_name, unwrap) => {
+      mockDensity = density;
+      mockPending = [req({})];
+      mockAnswer.mockImplementationOnce(() => ({ unwrap }));
+      render(<ReviewQueuePage />);
+      if (density === "dense") fireEvent.click(screen.getByRole("button", { name: /Questions/ }));
+      fireEvent.click(screen.getByTestId("guidance-answer-option-g1-yes please"));
+      expect(await screen.findByTestId("guidance-answer-error-g1")).toHaveTextContent("approve the waiver?");
+      expect(screen.getByTestId("guidance-answer-error-g1")).toHaveAttribute("role", "alert");
+    });
+  });
+
+  it("keeps a typed draft across closing the dense lane, and clears it once applied", async () => {
+    mockDensity = "dense";
+    mockPending = [req({})];
+    render(<ReviewQueuePage />);
+    const toggle = () => fireEvent.click(screen.getByRole("button", { name: /Questions/ }));
+    toggle();
+    fireEvent.change(screen.getByTestId("guidance-answer-input-g1"), { target: { value: "half typed" } });
+    toggle();
+    expect(screen.queryByTestId("guidance-answer-input-g1")).not.toBeInTheDocument();
+    toggle();
+    expect(screen.getByTestId("guidance-answer-input-g1")).toHaveValue("half typed");
+    fireEvent.click(screen.getByTestId("guidance-answer-submit-g1"));
+    await waitFor(() => expect(screen.getByTestId("guidance-answer-input-g1")).toHaveValue(""));
+  });
 });
