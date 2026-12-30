@@ -7,7 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type revokerStub struct{ fn func(match func(ref, rpID string) bool) }
+type revokerStub struct {
+	fn func(match func(ref, rpID string) bool)
+}
 
 func (r *revokerStub) SessionRef(string) (string, string, bool) { return "", "", false }
 func (r *revokerStub) OnRevoke(fn func(match func(ref, rpID string) bool)) {

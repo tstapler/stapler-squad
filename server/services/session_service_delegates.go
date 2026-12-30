@@ -346,6 +346,11 @@ func (s *SessionService) ResolveApproval(
 	ctx context.Context,
 	req *connect.Request[sessionv1.ResolveApprovalRequest],
 ) (*connect.Response[sessionv1.ResolveApprovalResponse], error) {
+	if req.Msg.GetDecision() != "deny" {
+		if err := s.requireOwnerToLoosen(ctx, "allow a tool call"); err != nil {
+			return nil, err
+		}
+	}
 	return s.approvalSvc.ResolveApproval(ctx, req)
 }
 
@@ -370,6 +375,11 @@ func (s *SessionService) UpsertApprovalRule(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpsertApprovalRuleRequest],
 ) (*connect.Response[sessionv1.UpsertApprovalRuleResponse], error) {
+	if !s.onlyTightens(ctx, req.Msg.GetRule()) {
+		if err := s.requireOwnerToLoosen(ctx, "write an approval rule"); err != nil {
+			return nil, err
+		}
+	}
 	return s.rulesSvc.UpsertApprovalRule(ctx, req)
 }
 
@@ -378,6 +388,9 @@ func (s *SessionService) DeleteApprovalRule(
 	ctx context.Context,
 	req *connect.Request[sessionv1.DeleteApprovalRuleRequest],
 ) (*connect.Response[sessionv1.DeleteApprovalRuleResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "delete an approval rule"); err != nil {
+		return nil, err
+	}
 	return s.rulesSvc.DeleteApprovalRule(ctx, req)
 }
 
@@ -467,6 +480,9 @@ func (s *SessionService) BulkUpsertRules(
 	ctx context.Context,
 	req *connect.Request[sessionv1.BulkUpsertRulesRequest],
 ) (*connect.Response[sessionv1.BulkUpsertRulesResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "import approval rules"); err != nil {
+		return nil, err
+	}
 	return s.rulesSvc.BulkUpsertRules(ctx, req)
 }
 

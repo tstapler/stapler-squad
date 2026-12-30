@@ -1215,7 +1215,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// config.LoadConfig() on every request (see its constructor doc comment),
 	// so only the route's presence/absence is decided here at boot.
 	if config.LoadConfig().Slack.ApprovalEnabled {
-		slackInteractiveHandler := notify.NewSlackInteractiveHandler(deps.SessionService)
+		slackInteractiveHandler := notify.NewSlackInteractiveHandler(deps.SessionService.SlackApprovals())
 		srv.mux.HandleFunc("/api/hooks/slack-interactive", slackInteractiveHandler.Handle)
 		log.Info("Registered Slack interactive-approvals handler at /api/hooks/slack-interactive")
 	} else {

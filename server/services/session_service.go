@@ -208,6 +208,8 @@ type SessionService struct {
 	debugLogs       *debuglogs.Service
 	windowFocus     *windowfocus.Service
 	rulesSvc        *rules.RulesService
+	// ownerOnlyApprovals overrides the approval_owner_only flag read in tests.
+	ownerOnlyApprovals func() bool
 	// taggingRulesSvc is exposed over ListTaggingRules/UpsertTaggingRule/DeleteTaggingRule
 	// (Phase 5 of the session-classifier-pipeline project). nil-safe: those RPC handlers
 	// guard with `if s.taggingRulesSvc == nil` and return CodeUnimplemented, mirroring the

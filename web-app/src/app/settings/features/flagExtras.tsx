@@ -33,6 +33,7 @@ export const FEATURE_META: Record<string, { label: string }> = {
   "backlog:sdd-default-pipeline": { label: "Backlog: default new items to SDD pipeline" },
   "backlog-triage-results-panel": { label: "Backlog: formatted triage results panel" },
   "backlog-review-results-panel": { label: "Backlog: formatted review results panel" },
+  approval_owner_only: { label: "Owner sign-in to approve or loosen rules" },
   "review:block-approval-on-ci-failure": { label: "Block Approve when CI is failing" },
   "terminal:resync-visibility-scope": { label: "Terminal resync: scope to visible terminal" },
   "terminal:resync-correlation-id": { label: "Terminal resync: correlation IDs" },

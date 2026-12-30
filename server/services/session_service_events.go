@@ -410,6 +410,9 @@ func (s *SessionService) UpdateFeatureFlag(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateFeatureFlagRequest],
 ) (*connect.Response[sessionv1.UpdateFeatureFlagResponse], error) {
+	if err := s.authorizeFlagChange(ctx, req.Msg); err != nil {
+		return nil, err
+	}
 	return s.featureFlagSvc.UpdateFeatureFlag(ctx, req)
 }
 
@@ -720,5 +723,8 @@ func (s *SessionService) SaveRulesToConfigFile(
 	ctx context.Context,
 	req *connect.Request[sessionv1.SaveRulesToConfigFileRequest],
 ) (*connect.Response[sessionv1.SaveRulesToConfigFileResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "save rules to the config file"); err != nil {
+		return nil, err
+	}
 	return s.rulesSvc.SaveRulesToConfigFile(ctx, req)
 }
