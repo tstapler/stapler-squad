@@ -172,26 +172,29 @@ func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthoriz
 			return fmt.Errorf("steer autonomous session %q: controller not started", instance.Snapshot().Title)
 		}
 
-		// SendCommandImmediate's own ~5min internal timeout doesn't protect
-		// against the raw PTY write itself hanging, which would leak
-		// SteerActiveSessionForPRFix's steerInFlight guard forever.
-		errCh := make(chan error, 1)
+		// Only the PTY write is awaited: the turn can run for minutes. The bound
+		// covers a hung write, which would otherwise leak the caller's in-flight
+		// guard; such a prompt may still arrive, so it is ErrSteerUnconfirmed.
+		written := make(chan error, 1)
 		go func() {
 			defer lease.Release()
-			_, sendErr := controller.SendCommandImmediate(message + "\r")
-			errCh <- sendErr
+			_, sendErr := controller.SendCommandImmediate(message+"\r", func(err error) { written <- err })
+			select {
+			case written <- sendErr: // refused before any write was attempted
+			default:
+			}
 		}()
 
 		timeoutCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 
 		select {
-		case sendErr := <-errCh:
+		case sendErr := <-written:
 			if sendErr != nil {
-				return fmt.Errorf("steer autonomous session %q: %w", instance.Snapshot().Title, sendErr)
+				return fmt.Errorf("steer autonomous session %q: failed to write command to PTY: %w", instance.Snapshot().Title, sendErr)
 			}
 		case <-timeoutCtx.Done():
-			return fmt.Errorf("timed out steering autonomous session %q: %w", instance.Snapshot().Title, timeoutCtx.Err())
+			return fmt.Errorf("timed out steering autonomous session %q: %w: %w", instance.Snapshot().Title, access.ErrSteerUnconfirmed, timeoutCtx.Err())
 		}
 		s.notifySteerSent(instance, message)
 		return nil

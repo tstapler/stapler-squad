@@ -341,6 +341,7 @@ go_test(
         "session_tag_poller_wiring_test.go",
         "ssq_hook_handler_stamp_test.go",
         "ssq_notify_enum_parity_test.go",
+        "steer_autonomous_delivery_test.go",
         "stream_ordering_test.go",
         "stream_reads_test.go",
         "stream_route_test.go",

@@ -185,6 +185,11 @@ func (s *SessionService) SteerInstanceGuarded(ctx context.Context, inst *instanc
 			abandoned = true
 			return access.SteerBusy, nil
 		}
+		if errors.Is(err, access.ErrSteerUnconfirmed) {
+			s.guardedSteer.guard.Unconfirmed(id, sig)
+			abandoned = true
+			return access.SteerFailed, err
+		}
 		release(false)
 		return access.SteerFailed, err
 	}

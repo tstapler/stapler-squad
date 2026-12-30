@@ -18,7 +18,7 @@ session/flowstore files=9 loc=936 imports=12
 session/wakestore files=5 loc=615 imports=4
 session/stagecfg files=11 loc=1832 imports=11
 session/workflowengine files=14 loc=3842 imports=12
-session/markerstore files=6 loc=451 imports=6
+session/markerstore files=6 loc=522 imports=6
 session/shellstore files=2 loc=130 imports=5
 session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6
@@ -27,7 +27,7 @@ session/instancestore files=10 loc=1856 imports=12
 session/domain files=61 loc=7467 imports=0
 session/sessionpr files=6 loc=1900 imports=14
 session/backlogstore files=33 loc=6907 imports=21
-session/claudectl files=3 loc=1400 imports=9
+session/claudectl files=3 loc=1448 imports=9
 session/claudectl/claudectltest files=1 loc=45 imports=3
 session/panereply files=6 loc=1310 imports=7
 session/writelease files=4 loc=860 imports=4
@@ -88,7 +88,7 @@ server/services/backlogsvc/epicflow files=4 loc=560 imports=7
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=6 loc=1076 imports=12
 server/services/backlogsvc/reads files=5 loc=1226 imports=15
-server/services/backlogsvc/steer files=10 loc=1615 imports=19
+server/services/backlogsvc/steer files=10 loc=1745 imports=19
 server/services/backlogsvc/triage files=12 loc=2958 imports=28
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
@@ -130,7 +130,7 @@ session/workspacepeers files=1 loc=316 imports=8
 session/backlogaux files=7 loc=342 imports=4
 server/services/fsops files=25 loc=2898 imports=7
 server/services/fsops/fsopstest files=1 loc=90 imports=1
-server/services/access files=10 loc=1281 imports=8
+server/services/access files=10 loc=1324 imports=8
 server/services/fsops/memfs files=1 loc=208 imports=1
 server/services/auditkit files=1 loc=468 imports=2
 server/services/questionkit files=14 loc=1945 imports=10

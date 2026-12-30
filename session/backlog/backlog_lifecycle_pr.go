@@ -1838,6 +1838,37 @@ func resetPRFixPromptBudget(ctx context.Context, er *session.EntRepository, item
 	er.RecordFlowMarker(ctx, itemID, markerstore.FlowMarkerPRFixPrompt, markerstore.PRFixPromptResetPrefix+uuid.New().String(), prNumber)
 }
 
+// withCommentOnlyPrompt tags ctx when new comments are the PR's only problem.
+func withCommentOnlyPrompt(ctx context.Context, status *git.PRStatus, addressedAt *time.Time) context.Context {
+	if status.CIFailing || status.HasBlockingReviews || status.HasConflicts {
+		return ctx
+	}
+	return markerstore.WithCommentPrompt(ctx, status.FeedbackAuthorsSince(addressedAt), status.LatestFeedbackAt)
+}
+
+// resolveSteerFailedOnRecovery leaves a spent comment cap open: a healthy PR
+// does not mean the owner has read the comments handed to them. Any other cap is
+// refunded by recovery, so its line goes.
+func (l *BacklogLifecycleListener) resolveSteerFailedOnRecovery(ctx context.Context, er *session.EntRepository, itemID string) {
+	row, open, err := l.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] read steer_failed item=%s: %v", itemID, err)
+		return
+	}
+	if !open {
+		return
+	}
+	comments, other := markerstore.SplitPromptCaps(row.Context)
+	switch {
+	case comments == "":
+		l.resolveStuckLogged(ctx, er, itemID, domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
+	case other != "":
+		if _, err := l.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, domain.BacklogStatusPRPending, comments); err != nil {
+			log.WarningLog().Printf("[BacklogLifecycle] drop refunded prompt cap item=%s: %v", itemID, err)
+		}
+	}
+}
+
 // reconcilePRPendingItem runs ReconcilePRPending's per-item reconciliation logic for
 // exactly one item, on demand. Extracted (ADR-002) so a webhook-triggered caller
 // (TriggerPRFixForEvent) can invoke the identical logic for a single item without
@@ -2150,7 +2181,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		if prStatus.Mergeable == "MERGEABLE" && !prStatus.CIPending {
 			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/healthy")
 			// Undelivered feedback never gets here (hasNewFeedback), so a standing comment does not block this.
-			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
+			l.resolveSteerFailedOnRecovery(ctx, er, item.ID.String())
 			resetPRFixPromptBudget(ctx, er, item.ID.String(), item.PrNumber)
 			l.landedTold.Delete(landedToldKey(item.ID.String(), item.PrNumber))
 		}
@@ -2214,6 +2245,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 
 	if hasNewFeedback {
 		logFeedbackBatchCoverage(item.ID.String(), prStatus)
+		ctx = withCommentOnlyPrompt(ctx, prStatus, item.PrFeedbackAddressedAt)
 	}
 
 	conflictOnly := prStatus.HasConflicts && !prStatus.CIFailing && !prStatus.HasBlockingReviews && !hasNewFeedback

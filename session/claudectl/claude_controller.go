@@ -536,8 +536,10 @@ func (cc *ClaudeController) SendCommand(text string, priority int) (string, erro
 	return cmd.ID, nil
 }
 
-// SendCommandImmediate sends a command for immediate execution (bypasses queue).
-func (cc *ClaudeController) SendCommandImmediate(text string) (*cmdexec.ExecutionResult, error) {
+// SendCommandImmediate sends a command for immediate execution (bypasses queue)
+// and blocks for the whole turn. A failed PTY write is only in result.Error;
+// onWrite callbacks receive the write result as soon as the write returns.
+func (cc *ClaudeController) SendCommandImmediate(text string, onWrite ...func(error)) (*cmdexec.ExecutionResult, error) {
 	if !cc.started.Load() {
 		return nil, fmt.Errorf("controller not started")
 	}
@@ -553,6 +555,11 @@ func (cc *ClaudeController) SendCommandImmediate(text string) (*cmdexec.Executio
 		Priority:  100, // High priority for immediate commands
 		Timestamp: time.Now(),
 		Status:    cmdexec.CommandPending,
+		OnWrite: func(err error) {
+			for _, f := range onWrite {
+				f(err)
+			}
+		},
 	}
 
 	result, err := exec.ExecuteImmediate(cmd)

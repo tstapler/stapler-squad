@@ -117,3 +117,82 @@ func TestReconcilePRPending_should_NotAdvanceTheFeedbackWatermark_When_ThePrompt
 		})
 	}
 }
+
+// Only a comment-only prompt is tagged with the authors of the new comments.
+func TestReconcilePRPending_should_TagCommentAuthors_OnlyWhen_CommentsAreTheOnlyProblem(t *testing.T) {
+	t.Parallel()
+	const comments = `"comments":[
+		{"author":{"login":"old"},"body":"please rename this thing","createdAt":"2026-01-01T00:00:00Z"},
+		{"author":{"login":"ci-bot"},"body":"coverage changed on this push","createdAt":"2026-03-01T00:00:00Z"}]`
+	for name, tc := range map[string]struct {
+		checks string
+		extra  string
+		want   []string
+	}{
+		"comments only":          {checks: `[]`, want: []string{"ci-bot"}},
+		"with failing CI":        {checks: `[{"name":"test","conclusion":"FAILURE"}]`},
+		"with a conflict":        {checks: `[]`, extra: `"mergeStateStatus":"DIRTY",`},
+		"with changes requested": {checks: `[]`, extra: `"reviews":[{"state":"CHANGES_REQUESTED","author":{"login":"lead"}}],`},
+		"with a review comment":  {checks: `[]`, want: []string{"ci-bot", "lead"}, extra: `"reviews":[{"state":"COMMENTED","author":{"login":"lead"},"body":"this loop looks unbounded","submittedAt":"2026-03-02T00:00:00Z"}],`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			status, err := git.ParsePRStatusPayload([]byte(`{"mergeable":"MERGEABLE",` + tc.extra + `"statusCheckRollup":` + tc.checks + `,` + comments + `}`))
+			require.NoError(t, err)
+			storage, cleanup := createTestStorage(t)
+			t.Cleanup(cleanup)
+			ctx := context.Background()
+			item := newPRPendingTestItem(t, storage, 153)
+			addressed := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+			_, err = storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrFeedbackAddressedAt: &addressed}, nil)
+			require.NoError(t, err)
+			listener := NewBacklogLifecycleListener(storage)
+			overridePRPendingChecker(t, listener, &fakePRPendingChecker{status: status})
+			spawner := &fakePRFixSpawner{}
+			listener.SetPRFixSpawner(spawner)
+
+			listener.ReconcilePRPending(ctx, storage.Repo)
+
+			require.True(t, spawner.spawnCalled)
+			assert.Equal(t, tc.want, spawner.commentAuthors)
+		})
+	}
+}
+
+// A healthy PR refunds the CI cap but leaves comments handed to the owner flagged.
+func TestReconcilePRPending_should_KeepASpentCommentCapOpen_When_ThePRIsClean(t *testing.T) {
+	t.Parallel()
+	checker := failingCIChecker()
+	f := newLandedPR(t, checker, intoReleaseBranch)
+	ctx := context.Background()
+	_, err := f.storage.MarkStuck(ctx, f.itemID, domain.StuckReasonSteerFailed, domain.BacklogStatusPRPending,
+		markerstore.CommentPromptCapContext+" on PR #1: x")
+	require.NoError(t, err)
+
+	checker.status = &git.PRStatus{Mergeable: "MERGEABLE"}
+	f.sweep()
+
+	_, open, err := f.storage.UnresolvedStuckState(ctx, f.itemID, domain.StuckReasonSteerFailed)
+	require.NoError(t, err)
+	assert.True(t, open)
+}
+
+// Recovery refunds the CI cap, so its line must go while the comment handoff stays.
+func TestReconcilePRPending_should_DropOnlyTheCICap_When_ThePRIsClean(t *testing.T) {
+	t.Parallel()
+	checker := failingCIChecker()
+	f := newLandedPR(t, checker, intoReleaseBranch)
+	ctx := context.Background()
+	comment := markerstore.CommentPromptCapContext + " on PR #1: x"
+	_, err := f.storage.MarkStuck(ctx, f.itemID, domain.StuckReasonSteerFailed, domain.BacklogStatusPRPending,
+		comment+"\n"+markerstore.PromptCapContext+" for PR #1: y")
+	require.NoError(t, err)
+
+	checker.status = &git.PRStatus{Mergeable: "MERGEABLE"}
+	f.sweep()
+
+	row, open, err := f.storage.UnresolvedStuckState(ctx, f.itemID, domain.StuckReasonSteerFailed)
+	require.NoError(t, err)
+	require.True(t, open)
+	assert.Equal(t, comment, row.Context)
+}
