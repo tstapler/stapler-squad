@@ -37,9 +37,10 @@ type screenRune struct {
 // its dim placeholder, with no spinner or dialog in sight. It fails closed: any
 // layout it does not recognise is not idle.
 func IsIdleClaudeInputBox(screen string) bool {
-	var runes [][]screenRune
-	var plain []string
-	for _, line := range strings.Split(screen, "\n") {
+	lines := strings.Split(screen, "\n")
+	runes := make([][]screenRune, 0, len(lines))
+	plain := make([]string, 0, len(lines))
+	for _, line := range lines {
 		cells := parseSGRLine(line)
 		var sb strings.Builder
 		for _, c := range cells {

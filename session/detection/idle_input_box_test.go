@@ -17,7 +17,8 @@ func screenWith(above, prompt string, footer ...string) string {
 	if len(footer) == 0 {
 		footer = []string{boxFooter}
 	}
-	lines := []string{above, boxRule, prompt, boxRule}
+	lines := make([]string, 0, 4+len(footer))
+	lines = append(lines, above, boxRule, prompt, boxRule)
 	return strings.Join(append(lines, footer...), "\n") + "\n\n\n"
 }
 
