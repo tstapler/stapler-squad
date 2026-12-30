@@ -50,6 +50,7 @@ function YesNoAnswer({ request, busy, onSubmit }: AnswerFormProps) {
         onClick={() => onSubmit("yes")}
         data-testid={`guidance-answer-yes-${request.id}`}
       >
+        {/* analytics-exempt */}
         Yes
       </button>
       <button
@@ -59,6 +60,7 @@ function YesNoAnswer({ request, busy, onSubmit }: AnswerFormProps) {
         onClick={() => onSubmit("no")}
         data-testid={`guidance-answer-no-${request.id}`}
       >
+        {/* analytics-exempt */}
         No
       </button>
     </div>
@@ -77,6 +79,7 @@ function MultipleChoiceAnswer({ request, busy, onSubmit }: AnswerFormProps) {
           onClick={() => onSubmit(opt)}
           data-testid={`guidance-answer-option-${request.id}-${opt}`}
         >
+          {/* analytics-exempt */}
           {opt}
         </button>
       ))}
