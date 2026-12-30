@@ -4,15 +4,27 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/session/dialogpresence"
 	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
-// HasPendingApproval reports whether a hook approval of this session is waiting.
+// SetDialogGate overrides the pane_write_gate reader; for tests. Call before the instance is shared.
+func (i *Instance) SetDialogGate(on func() bool) { i.dialogGateOn = on }
+
+func (i *Instance) dialogGateEnabled() bool {
+	if i.dialogGateOn != nil {
+		return i.dialogGateOn()
+	}
+	return config.FlagOn(config.FlagPaneWriteGate)
+}
+
+// HasPendingApproval reports whether a hook approval of this session is waiting. It and the
+// checks below answer "nothing is waiting" while pane_write_gate is off.
 func (i *Instance) HasPendingApproval() bool {
 	mgr := i.GetStatusManager()
-	if mgr == nil {
+	if mgr == nil || !i.dialogGateEnabled() {
 		return false
 	}
 	snap := i.Snapshot()
@@ -23,6 +35,9 @@ func (i *Instance) HasPendingApproval() bool {
 // pending or a dialog is on screen; for Claude, also when the bottom of the pane shows
 // neither a composer nor a working footer, because an unrecognised layout may be a dialog.
 func (i *Instance) CheckFreeformWrite() error {
+	if !i.dialogGateEnabled() {
+		return nil
+	}
 	if i.HasPendingApproval() {
 		return writelease.ErrDialogPending
 	}
@@ -63,6 +78,9 @@ func claudeComposerAtBottom(capture string) bool {
 // CheckSubmit implements writelease.DialogGate. Typed text can make the composer
 // unreadable, so only a pending approval or a positively visible dialog withholds Enter.
 func (i *Instance) CheckSubmit(typed string) error {
+	if !i.dialogGateEnabled() {
+		return nil
+	}
 	if i.HasPendingApproval() {
 		return writelease.ErrDialogPending
 	}

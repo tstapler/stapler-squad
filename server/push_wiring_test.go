@@ -21,6 +21,7 @@ func TestPushSubscription_should_EndWithTheSignIn_When_TheOwnerLogsOut(t *testin
 	token, err := sessions.CreateAuthSession(serverauth.SessionMethodPasskey)
 	require.NoError(t, err)
 	srv := &Server{mux: http.NewServeMux(), pushService: push.NewPushService(t.TempDir())}
+	srv.pushService.SetChecks(func() bool { return true })
 	srv.SetPushSessionRegistry(sessions)
 	handler := push.NewPushHandler(srv.pushService)
 	handler.SetRegistrar(srv.pushRegistration)
@@ -38,13 +39,4 @@ func TestPushSubscription_should_EndWithTheSignIn_When_TheOwnerLogsOut(t *testin
 	sessions.RevokeAuthSession(token)
 
 	assert.Empty(t, srv.pushService.GetSubscriptions())
-}
-
-func TestLocalChain_should_RefusePushSubscribe_When_OriginIsForeign(t *testing.T) {
-	t.Parallel()
-	srv, reached := newRebindingTestServer(t, "localhost:8543")
-	chain := srv.localChain()
-
-	assert.Equal(t, http.StatusForbidden, postPath(chain, "/api/push/subscribe", "localhost:8543", "https://evil.example"))
-	assert.Zero(t, *reached)
 }

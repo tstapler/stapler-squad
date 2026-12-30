@@ -28,6 +28,7 @@ func subscriptionJSON(endpoint string) string {
 func TestSubscribeRoute_should_Refuse_When_TheSubscriptionIsNotFromAPushService(t *testing.T) {
 	t.Parallel()
 	ps := NewPushService(t.TempDir())
+	ps.SetChecks(flagOn)
 	h := NewPushHandler(ps)
 	for name, c := range map[string]struct{ contentType, body string }{
 		"plain http":      {"application/json", subscriptionJSON("http://fcm.googleapis.com/fcm/send/x")},
@@ -50,6 +51,7 @@ func TestSubscribeRoute_should_Refuse_When_TheSubscriptionIsNotFromAPushService(
 func TestSubscribeRoute_should_Accept_When_TheEndpointIsAKnownPushService(t *testing.T) {
 	t.Parallel()
 	ps := NewPushService(t.TempDir())
+	ps.SetChecks(flagOn)
 	h := NewPushHandler(ps)
 	for _, endpoint := range []string{
 		"https://fcm.googleapis.com/fcm/send/abc",
@@ -60,4 +62,21 @@ func TestSubscribeRoute_should_Accept_When_TheEndpointIsAKnownPushService(t *tes
 		assert.Equal(t, http.StatusOK, postSubscribe(h, "application/json; charset=utf-8", subscriptionJSON(endpoint)).Code, endpoint)
 	}
 	assert.Len(t, ps.GetSubscriptions(), 4)
+}
+
+func flagOn() bool { return true }
+
+func TestSubscribeRoute_should_BehaveAsBefore_When_TheChecksAreOff(t *testing.T) {
+	t.Parallel()
+	ps := NewPushService(t.TempDir())
+	ps.SetChecks(func() bool { return false })
+	mux := http.NewServeMux()
+	NewPushHandler(ps).RegisterRoutes(mux)
+	rec := httptest.NewRecorder()
+
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/push/subscribe",
+		strings.NewReader(`{"endpoint":"http://127.0.0.1:9/any"}`)))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Len(t, ps.recipients(), 1)
 }

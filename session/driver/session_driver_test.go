@@ -11,10 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-
 	"github.com/tstapler/stapler-squad/session/detection"
-	"github.com/tstapler/stapler-squad/session/writelease"
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/driverrun"
@@ -1245,17 +1242,6 @@ func TestSessionDriver_DialogGaveUp_FallsThroughToInactivityEscalation(t *testin
 	}
 	inst, policy := newDialogGiveUpEscalationInstance(fakePM)
 
-	// The dialog never leaves the screen, so the prompt itself must not be typed into it;
-	// reaching the prompt step is observed at its seam instead.
-	reached := make(chan struct{})
-	var once sync.Once
-	realSubmit := submitInitialPrompt
-	t.Cleanup(func() { submitInitialPrompt = realSubmit })
-	submitInitialPrompt = func(ctx context.Context, inst *instance.Instance, lease *writelease.HeldLease, prompt string) error {
-		once.Do(func() { close(reached) })
-		return realSubmit(ctx, inst, lease, prompt)
-	}
-
 	baseline := goleak.IgnoreCurrent()
 	defer goleak.VerifyNone(t, append(fixturetest.KnownBackgroundGoroutines, baseline)...)
 
@@ -1265,14 +1251,14 @@ func TestSessionDriver_DialogGaveUp_FallsThroughToInactivityEscalation(t *testin
 	startSessionDriverForTest(inst, "/tmp", driverInitialPrompt, policy)
 	defer inst.Driver().Stop()
 
-	// The prompt step only fires via the timedOut fallback once driverReadyTimeout
-	// elapses; the 3x margin absorbs scheduler contention under -race.
-	select {
-	case <-reached:
-	case <-time.After(3*timing.readyTimeout + timing.pollInterval*3 + time.Second):
-		t.Fatal("the dialogGaveUp fall-through never reached the initial-prompt step (stuck in the continue trap)")
-	}
-	assert.EqualValues(t, maxDialogAnswerAttempts, fakePM.sendKeysCount.Load(), "nothing is typed into the waiting dialog")
+	// The next SendKeys call after maxDialogAnswerAttempts dialog-answer
+	// failures is the initial-prompt send — proof the loop escaped the
+	// `continue`. It only fires via the timedOut fallback once
+	// driverReadyTimeout elapses; the 3x margin absorbs scheduler contention
+	// under -race (confirmed flaky at tighter budgets).
+	deadline := time.After(3*timing.readyTimeout + timing.pollInterval*3 + time.Second)
+	waitForSendKeysCountAbove(t, fakePM, maxDialogAnswerAttempts, deadline,
+		"SendKeys count never exceeded the dialog-answer cap — the dialogGaveUp fall-through never reached the initial-prompt-send step (stuck in the continue trap)")
 }
 
 // waitForSendKeysCountAbove polls fakePM.sendKeysCount until it exceeds
@@ -1541,6 +1527,7 @@ func TestSendInitialPromptTick_should_KeepThePrompt_When_ADialogOutlastsTheAttem
 	t.Setenv("HOME", t.TempDir())
 	fakePM := &stuckDialogProcessManager{dialogText: trustDialogText}
 	inst, _ := newDialogGiveUpEscalationInstance(fakePM)
+	inst.SetDialogGate(func() bool { return true })
 	var sent bool
 	var sentAt time.Time
 	attempts := 0
@@ -1550,7 +1537,7 @@ func TestSendInitialPromptTick_should_KeepThePrompt_When_ADialogOutlastsTheAttem
 			time.Now().Add(-time.Second), &sent, &sentAt, &attempts)
 	}
 
-	assert.False(t, sent)
-	assert.Zero(t, attempts)
-	assert.Zero(t, fakePM.sendKeysCount.Load())
+	if sent || attempts != 0 || fakePM.sendKeysCount.Load() != 0 {
+		t.Fatalf("sent=%v attempts=%d writes=%d, want nothing typed and no attempt spent", sent, attempts, fakePM.sendKeysCount.Load())
+	}
 }

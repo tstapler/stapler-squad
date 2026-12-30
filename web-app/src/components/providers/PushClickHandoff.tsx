@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { useRouter } from "@/lib/nav";
 import { getApiBaseUrl } from "@/lib/config";
+import { useFeatureFlag } from "@/lib/contexts/FeatureFlagsContext";
 import { usePushClickHandoff, usePushResubscribe } from "@/lib/hooks/usePushNotifications";
 
 /**
@@ -11,7 +12,7 @@ import { usePushClickHandoff, usePushResubscribe } from "@/lib/hooks/usePushNoti
  */
 export function PushClickHandoff() {
   const router = useRouter();
-  usePushResubscribe(getApiBaseUrl());
+  usePushResubscribe(getApiBaseUrl(), useFeatureFlag("push_subscription_checks"));
   usePushClickHandoff(useCallback((url: string) => router.push(url), [router]));
   return null;
 }

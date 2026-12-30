@@ -57,9 +57,9 @@ export function usePushClickHandoff(navigate: (url: string) => void) {
  * Re-registers this browser's existing subscription, so the server ties it to the current
  * sign-in. The server drops subscriptions of revoked sign-ins and ignores unbound ones.
  */
-export function usePushResubscribe(baseUrl: string) {
+export function usePushResubscribe(baseUrl: string, enabled: boolean) {
   useEffect(() => {
-    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    if (!enabled || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
     navigator.serviceWorker
       .getRegistration?.()
       .then((registration) => registration?.pushManager?.getSubscription())
@@ -72,7 +72,7 @@ export function usePushResubscribe(baseUrl: string) {
         });
       })
       .catch((err) => console.warn("Push re-registration failed:", err));
-  }, [baseUrl]);
+  }, [baseUrl, enabled]);
 }
 
 export function usePushNotifications({ onNotification }: UsePushNotificationsOptions = {}) {

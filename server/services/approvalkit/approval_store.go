@@ -100,7 +100,13 @@ type ApprovalStore struct {
 	// "favor the human, not the automation"). Guarded by mu, same as
 	// pending/bySession.
 	humanResolving map[string]struct{}
+
+	// deliveryCheck, when it returns true, makes Resolve refuse a decision no hook can receive.
+	deliveryCheck func() bool
 }
+
+// SetDeliveryCheck installs the live switch for the delivery check; unset means off.
+func (s *ApprovalStore) SetDeliveryCheck(on func() bool) { s.deliveryCheck = on }
 
 // NewApprovalStore creates a new ApprovalStore.
 // If filePath is non-empty, persisted approvals are loaded from disk and marked as orphaned.
@@ -236,7 +242,8 @@ func (s *ApprovalStore) Resolve(id string, decision ApprovalDecision) error {
 		return fmt.Errorf("approval %s not found or already resolved", id)
 	}
 	orphaned := a.Orphaned || a.decisionCh == nil
-	if !orphaned && !a.ExpiresAt.IsZero() && !time.Now().Before(a.ExpiresAt) {
+	checked := s.deliveryCheck != nil && s.deliveryCheck()
+	if checked && !orphaned && !a.ExpiresAt.IsZero() && !time.Now().Before(a.ExpiresAt) {
 		return ErrApprovalExpired
 	}
 	delete(s.pending, id)
@@ -245,7 +252,10 @@ func (s *ApprovalStore) Resolve(id string, decision ApprovalDecision) error {
 
 	if orphaned {
 		log.Info("[ApprovalPersistence] removed orphaned approval", "approval_id", id, "session", a.SessionID)
-		return ErrApprovalOrphaned
+		if checked {
+			return ErrApprovalOrphaned
+		}
+		return nil
 	}
 
 	// Send decision non-blocking (channel is buffered with capacity 1)

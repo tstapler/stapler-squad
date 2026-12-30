@@ -163,7 +163,7 @@ describe("usePushResubscribe", () => {
     global.fetch = mockFetch;
     stubRegistration({ toJSON: () => json });
 
-    renderHook(() => usePushResubscribe("http://localhost:8543/api"));
+    renderHook(() => usePushResubscribe("http://localhost:8543/api", true));
     await act(async () => {});
 
     expect(mockFetch).toHaveBeenCalledWith(
@@ -177,7 +177,18 @@ describe("usePushResubscribe", () => {
     global.fetch = mockFetch;
     stubRegistration(null);
 
-    renderHook(() => usePushResubscribe("http://localhost:8543/api"));
+    renderHook(() => usePushResubscribe("http://localhost:8543/api", true));
+    await act(async () => {});
+
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing while the push checks flag is off", async () => {
+    const mockFetch = jest.fn();
+    global.fetch = mockFetch;
+    stubRegistration({ toJSON: () => json });
+
+    renderHook(() => usePushResubscribe("http://localhost:8543/api", false));
     await act(async () => {});
 
     expect(mockFetch).not.toHaveBeenCalled();

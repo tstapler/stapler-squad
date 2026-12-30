@@ -203,6 +203,21 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_ApprovalOwnerOnly_ChangesAllowRuleWrite",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
+	"flag:approval_delivery_check": {
+		testName:   "TestConfigSurfaceProof_ApprovalDeliveryCheck_ChangesResolveApproval",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:push_subscription_checks": {
+		testName:   "TestConfigSurfaceProof_PushSubscriptionChecks_ChangesRegister",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:pane_write_gate": {
+		testName:   "TestConfigSurfaceProof_PaneWriteGate_ChangesFreeformCheck",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:mcp_rules_tighten_only": {
+		exempt: "read in server/mcp/tools_rules.go, outside the scanned services directories; TestMCPRuleTools_* in server/mcp cover both states",
+	},
 	"flag:artifact_scan_v2": {
 		testName:   "TestConfigSurfaceProof_ArtifactScanV2_ChangesReader",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",

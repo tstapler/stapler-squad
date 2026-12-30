@@ -95,6 +95,19 @@ func newGatedInstance(t *testing.T, screen string) (*Instance, func() int) {
 	pm := &screenPM{screen: screen}
 	inst := NewWithData(fields.Data{Title: t.Name(), UUID: "uuid-gate", Program: "claude", Status: domain.Active}).
 		WithProcessManagerForTest(pm)
+	inst.SetDialogGate(func() bool { return true })
 	inst.MarkStarted()
 	return inst, func() int { return int(pm.writes.Load()) }
+}
+
+func TestSubmitPrimitives_should_TypeAsBefore_When_TheGateIsOff(t *testing.T) {
+	t.Parallel()
+	inst, sent := newGatedInstance(t, permissionScreen)
+	inst.SetDialogGate(func() bool { return false })
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterMCP)
+	require.True(t, ok)
+
+	require.NoError(t, writelease.SendKeysWithTimeout(context.Background(), inst, lease, "1", writelease.DefaultSendKeysTimeout))
+
+	assert.Equal(t, 1, sent())
 }

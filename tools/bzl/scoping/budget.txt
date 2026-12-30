@@ -2,7 +2,7 @@
 # A row is either the exact measured value or the initial value rounded up by 3% (`scoping budget --init <pkgs>`). A cap may only be lowered
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=50 loc=9956 imports=60
-session/instance files=52 loc=9763 imports=56
+session/instance files=52 loc=10077 imports=56
 session/instance/internal/record files=9 loc=1901 imports=2
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=6 loc=1646 imports=3
@@ -77,7 +77,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2028 imports=10
-server/services files=39 loc=9726 imports=115
+server/services files=39 loc=10021 imports=115
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
@@ -106,7 +106,7 @@ server/services/featureflags files=5 loc=239 imports=2
 server/services/secretscan files=5 loc=177 imports=0
 server/services/credkit files=3 loc=616 imports=4
 server/services/anthropicwire files=6 loc=828 imports=7
-server/services/approvalkit files=1 loc=478 imports=2
+server/services/approvalkit files=1 loc=503 imports=2
 session/driver files=8 loc=1941 imports=17
 session/external files=3 loc=1229 imports=10
 session/sweeper files=3 loc=940 imports=7

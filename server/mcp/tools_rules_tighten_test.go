@@ -35,6 +35,7 @@ func rulesByID(t *testing.T, h *rulesHandlers) map[string]*sessionv1.ApprovalRul
 func TestMCPRuleTools_should_Refuse_When_TheCallWouldLoosenProtections(t *testing.T) {
 	t.Parallel()
 	h := newTestRulesHandlers(t)
+	h.tightening = func() bool { return true }
 	ownerRule(t, h, "owner-deny", sessionv1.AutoDecision_AUTO_DECISION_DENY)
 	before := len(rulesByID(t, h))
 
@@ -63,6 +64,7 @@ func TestMCPRuleTools_should_Refuse_When_TheCallWouldLoosenProtections(t *testin
 func TestMCPRuleTools_should_AddARule_When_ItOnlyTightens(t *testing.T) {
 	t.Parallel()
 	h := newTestRulesHandlers(t)
+	h.tightening = func() bool { return true }
 
 	for _, decision := range []string{"auto_deny", "escalate"} {
 		res, err := h.upsertApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
@@ -73,4 +75,20 @@ func TestMCPRuleTools_should_AddARule_When_ItOnlyTightens(t *testing.T) {
 		assert.Equal(t, true, m["success"], decision)
 		assert.Equal(t, true, m["created"], decision)
 	}
+}
+
+func TestMCPRuleTools_should_BehaveAsBefore_When_TighteningIsOff(t *testing.T) {
+	t.Parallel()
+	h := newTestRulesHandlers(t)
+	h.tightening = func() bool { return false }
+
+	res, err := h.upsertApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
+		"id": "mine", "name": "allow git", "tool_name": "Bash", "decision": "auto_allow",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, true, mcptest.ParseResult(t, res)["success"])
+
+	res, err = h.deleteApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"id": "mine"}))
+	require.NoError(t, err)
+	assert.Equal(t, true, mcptest.ParseResult(t, res)["success"])
 }

@@ -772,6 +772,7 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 		log.Warn("failed to get config dir for approval persistence", "err", configErr)
 	}
 	approvalStore := approvalkit.NewApprovalStore(approvalFilePath)
+	approvalStore.SetDeliveryCheck(func() bool { return config.FlagOn(config.FlagApprovalDeliveryCheck) })
 	reviewQueueSvc := reviewqueuerpc.NewReviewQueueService(reviewQueue, concStorage, eventBus)
 
 	notificationSvc := notify.NewNotificationService(notify.NewNotificationRateLimiter(10, 20), eventBus)

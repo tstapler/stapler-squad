@@ -9,10 +9,10 @@ import (
 
 // OwnerOnlyApprovalsFlag, default off, reserves allow decisions and loosening of
 // protections for the signed-in owner.
-const OwnerOnlyApprovalsFlag = "approval_owner_only"
+const OwnerOnlyApprovalsFlag = config.FlagApprovalOwnerOnly
 
 // OwnerOnlyApprovals reads the flag live.
-func OwnerOnlyApprovals() bool { return config.LoadConfig().GetFeatureFlag(OwnerOnlyApprovalsFlag) }
+func OwnerOnlyApprovals() bool { return config.FlagOn(OwnerOnlyApprovalsFlag) }
 
 // HumanTypedWrite reports whether a pane write made by this request is the owner typing:
 // a signed-in browser, or any caller of a listener that needs no sign-in while

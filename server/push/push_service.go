@@ -13,7 +13,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/tstapler/stapler-squad/config"
+
 	"github.com/SherClockHolmes/webpush-go"
+
 	"github.com/tstapler/stapler-squad/log"
 )
 
@@ -39,6 +42,7 @@ type PushService struct {
 	subscriptions   map[string]storedSubscription
 	signInRequired  atomic.Bool
 	checkEndpoint   func(string) error
+	checksOn        func() bool // push_subscription_checks, read live
 	vapidPrivateKey *ecdsa.PrivateKey
 	vapidPublicKey  string
 	mu              sync.RWMutex
@@ -50,6 +54,7 @@ func NewPushService(configDir string) *PushService {
 	ps := &PushService{
 		subscriptions: make(map[string]storedSubscription),
 		checkEndpoint: validateEndpoint,
+		checksOn:      func() bool { return config.FlagOn(config.FlagPushSubscriptionChecks) },
 		subsPath:      filepath.Join(configDir, "push-subscriptions.json"),
 		vapidKeyPath:  filepath.Join(configDir, "vapid-keys.json"),
 	}
@@ -234,12 +239,15 @@ func (ps *PushService) sendToSubscription(sub PushSubscription, notif PushNotifi
 		return fmt.Errorf("failed to get private key PEM: %w", err)
 	}
 
-	resp, err := webpush.SendNotification(body, subInfo, &webpush.Options{
+	options := &webpush.Options{
 		VAPIDPrivateKey: privateKeyPEM,
 		VAPIDPublicKey:  ps.vapidPublicKey,
 		TTL:             60 * 60 * 24, // 24 hours
-		HTTPClient:      pushHTTPClient,
-	})
+	}
+	if ps.checksOn() {
+		options.HTTPClient = pushHTTPClient
+	}
+	resp, err := webpush.SendNotification(body, subInfo, options)
 	if resp != nil {
 		defer resp.Body.Close()
 		if resp.StatusCode == 410 || resp.StatusCode == 404 {

@@ -13,6 +13,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tstapler/stapler-squad/server/push"
+	"github.com/tstapler/stapler-squad/session/instance"
 
 	"github.com/tstapler/stapler-squad/server/services/access"
 
@@ -111,6 +115,42 @@ func TestConfigSurfaceProof_ApprovalOwnerOnly_ChangesAllowRuleWrite(t *testing.T
 		set(access.OwnerOnlyApprovalsFlag, setting.(bool))
 		attempts++
 		return connect.CodeOf(upsert(t.Context(), fix.svc, "proof-"+strings.Repeat("x", attempts), sessionv1.AutoDecision_AUTO_DECISION_ALLOW))
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_ApprovalDeliveryCheck_ChangesResolveApproval(t *testing.T) {
+	set := bkfFlagWriter(t)
+	attempts := 0
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagApprovalDeliveryCheck, setting.(bool))
+		store := approvalkit.NewApprovalStore("")
+		store.SetDeliveryCheck(func() bool { return config.FlagOn(config.FlagApprovalDeliveryCheck) })
+		attempts++
+		id := "delivery-" + strings.Repeat("x", attempts)
+		expired := newTestPendingApproval(id, "s1", "Bash")
+		expired.ExpiresAt = time.Now().Add(-time.Second)
+		require.NoError(t, store.Create(expired))
+		return store.Resolve(id, approvalkit.ApprovalDecision{Behavior: "allow"}) == nil
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_PushSubscriptionChecks_ChangesRegister(t *testing.T) {
+	set := bkfFlagWriter(t)
+	ps := push.NewPushService(t.TempDir())
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagPushSubscriptionChecks, setting.(bool))
+		_, err := ps.Register(push.PushSubscription{Endpoint: "http://127.0.0.1:9/any"}, push.Registration{})
+		return err == nil
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_PaneWriteGate_ChangesFreeformCheck(t *testing.T) {
+	set := bkfFlagWriter(t)
+	inst := instance.NewStartedInstanceForTest(t, "gate-proof", &steerRecordingPM{})
+	inst.Program = "claude"
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagPaneWriteGate, setting.(bool))
+		return inst.CheckFreeformWrite() == nil
 	}, false, true)
 }
 

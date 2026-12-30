@@ -13,8 +13,6 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/writelease"
 
-	"github.com/tstapler/stapler-squad/server/middleware"
-
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -2091,7 +2089,7 @@ func TestUpdateSession_SteerMessage_NonAutonomousSession_SendKeysFailure_Returns
 // Prior to Story 1.1.2 this test used an instance with no controller wired at
 // all and asserted success — that assertion documented the swallowed-error
 // bug Story 1.1.2 fixes (a nil controller now returns an error; see
-func TestUpdateSession_SteerMessage_should_Refuse_When_TheScreenIsUnreadableAndTheCallerIsNotAPerson(t *testing.T) {
+func TestUpdateSession_SteerMessage_should_Refuse_When_TheScreenIsUnreadableAndTheGateIsOn(t *testing.T) {
 	t.Parallel()
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
@@ -2101,6 +2099,7 @@ func TestUpdateSession_SteerMessage_should_Refuse_When_TheScreenIsUnreadableAndT
 		Permissions: domain.GetManagedPermissions(), AutonomousMode: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	})
+	inst.SetDialogGate(func() bool { return true })
 	inst.SetControllerForTest(newRealControllerForTest(t, "autonomous-dialog", true))
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
@@ -2132,7 +2131,7 @@ func TestUpdateSession_SteerMessage_AutonomousSession_StillUsesController(t *tes
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	msg := "focus on the auth module first"
-	resp, err := fix.svc.UpdateSession(middleware.ContextWithOwnerSession(context.Background()), connect.NewRequest(&sessionv1.UpdateSessionRequest{
+	resp, err := fix.svc.UpdateSession(context.Background(), connect.NewRequest(&sessionv1.UpdateSessionRequest{
 		Id:           "autonomous-session",
 		SteerMessage: &msg,
 	}))

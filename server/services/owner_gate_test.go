@@ -82,6 +82,12 @@ func TestOwnerGate_should_RefuseAllowAndLoosening_When_TheCallerIsNotSignedIn(t 
 			return err
 		},
 	}
+	for _, name := range []string{"approval_delivery_check", "push_subscription_checks", "pane_write_gate", "mcp_rules_tighten_only"} {
+		refused["turn off "+name] = func() error {
+			_, err := svc.UpdateFeatureFlag(ctx, connect.NewRequest(&sessionv1.UpdateFeatureFlagRequest{Name: name}))
+			return err
+		}
+	}
 	for name, call := range refused {
 		err := call()
 		assert.True(t, middleware.IsOwnerSignInRequired(err), "%s: %v", name, err)

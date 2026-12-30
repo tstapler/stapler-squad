@@ -14,6 +14,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 )
 
+func flagOn() bool { return true }
+
 func resolveViaRPC(svc *ApprovalService, id, decision string) (*connect.Response[sessionv1.ResolveApprovalResponse], error) {
 	return svc.ResolveApproval(context.Background(), connect.NewRequest(
 		&sessionv1.ResolveApprovalRequest{ApprovalId: id, Decision: decision}))
@@ -29,6 +31,7 @@ func TestResolveApproval_should_Fail_When_TheApprovalSurvivedAServerRestart(t *t
 			require.NoError(t, before.Create(newTestPendingApproval("a1", "s1", "Bash")))
 
 			reloaded := approvalkit.NewApprovalStore(path)
+			reloaded.SetDeliveryCheck(flagOn)
 			_, err := resolveViaRPC(NewApprovalService(reloaded), "a1", decision)
 
 			assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
@@ -42,6 +45,7 @@ func TestResolveApproval_should_Fail_When_TheApprovalSurvivedAServerRestart(t *t
 func TestResolveApproval_should_Fail_When_TheHookHasStoppedWaiting(t *testing.T) {
 	t.Parallel()
 	store := approvalkit.NewApprovalStore("")
+	store.SetDeliveryCheck(flagOn)
 	a := newTestPendingApproval("a1", "s1", "Bash")
 	a.ExpiresAt = time.Now().Add(-time.Second)
 	require.NoError(t, store.Create(a))
@@ -54,5 +58,21 @@ func TestResolveApproval_should_Fail_When_TheHookHasStoppedWaiting(t *testing.T)
 	case d := <-a.Decisions():
 		t.Fatalf("decision %q was queued for a hook that had stopped waiting", d.Behavior)
 	default:
+	}
+}
+
+func TestResolveApproval_should_KeepTheOldAnswer_When_TheDeliveryCheckIsOff(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "pending_approvals.json")
+	before := approvalkit.NewApprovalStore(path)
+	require.NoError(t, before.Create(newTestPendingApproval("a1", "s1", "Bash")))
+	reloaded := approvalkit.NewApprovalStore(path)
+	expired := newTestPendingApproval("a2", "s1", "Bash")
+	expired.ExpiresAt = time.Now().Add(-time.Second)
+	require.NoError(t, reloaded.Create(expired))
+
+	for _, id := range []string{"a1", "a2"} {
+		_, err := resolveViaRPC(NewApprovalService(reloaded), id, "allow")
+		assert.NoError(t, err, id)
 	}
 }

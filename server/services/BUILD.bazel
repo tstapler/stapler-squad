@@ -404,6 +404,7 @@ go_test(
         "//server/interceptors",
         "//server/middleware",
         "//server/notifications",
+        "//server/push",
         "//server/services/access",
         "//server/services/approvalkit",
         "//server/services/approvals",

@@ -42,6 +42,7 @@ func newDialogHarness(t *testing.T, screen string, approvalPending bool) (*termi
 	pm := &screenPM{screen: screen}
 	inst := instance.NewStartedInstanceForTest(t, "submit-s1", pm)
 	inst.Program = "claude"
+	inst.SetDialogGate(func() bool { return true })
 	if approvalPending {
 		mgr := statusmgr.NewInstanceStatusManager()
 		mgr.SetApprovalProvider(waitingApprovals{sessionID: "submit-s1"})
@@ -104,4 +105,20 @@ func TestSendControl_should_StillSendCtrlC_When_ADialogIsWaiting(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, true, mcptest.ParseResult(t, res)["success"])
 	assert.Equal(t, []string{"\x03"}, pm.writes())
+}
+
+func TestAgentWrites_should_TypeAsBefore_When_TheGateIsOff(t *testing.T) {
+	t.Parallel()
+	th, pm := newDialogHarness(t, dialogScreen, true)
+	inst, refused := th.findInstance("submit-s1")
+	require.Nil(t, refused)
+	inst.SetDialogGate(func() bool { return false })
+
+	res, err := th.writeToSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
+		"session_id": "submit-s1", "input": "1", "press_enter": false,
+	}))
+
+	require.NoError(t, err)
+	assert.Equal(t, true, mcptest.ParseResult(t, res)["success"])
+	assert.Equal(t, []string{"1"}, pm.writes())
 }

@@ -61,6 +61,8 @@ type Registration struct {
 	SessionRef string `json:"session_ref,omitempty"`
 	RPID       string `json:"rp_id,omitempty"`
 	Local      bool   `json:"local,omitempty"`
+	// Revoked marks a row whose sign-in ended while the checks were off.
+	Revoked bool `json:"revoked,omitempty"`
 }
 
 type storedSubscription struct {
@@ -81,6 +83,9 @@ func subscriptionID(endpoint string) string {
 	return base64.RawURLEncoding.EncodeToString(hash[:])
 }
 
+// SetChecks overrides the push_subscription_checks reader; for tests.
+func (ps *PushService) SetChecks(on func() bool) { ps.checksOn = on }
+
 // BindSessions removes a sign-in's subscriptions when it is revoked.
 func (ps *PushService) BindSessions(reg SessionRegistry) {
 	reg.OnRevoke(ps.removeRevoked)
@@ -90,16 +95,19 @@ func (ps *PushService) BindSessions(reg SessionRegistry) {
 // call it once any listener requires a credential.
 func (ps *PushService) RequireSignedInSubscriptions() { ps.signInRequired.Store(true) }
 
-// Register stores a validated subscription with its origin.
+// Register stores a subscription with its origin, validating it when the checks are on.
 func (ps *PushService) Register(sub PushSubscription, from Registration) (string, error) {
-	if err := ps.checkEndpoint(sub.Endpoint); err != nil {
-		return "", err
+	on := ps.checksOn()
+	if on {
+		if err := ps.checkEndpoint(sub.Endpoint); err != nil {
+			return "", err
+		}
 	}
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 
 	subID := subscriptionID(sub.Endpoint)
-	if _, known := ps.subscriptions[subID]; !known && len(ps.subscriptions) >= maxSubscriptions && !ps.evictUnboundLocked() {
+	if _, known := ps.subscriptions[subID]; on && !known && len(ps.subscriptions) >= maxSubscriptions && !ps.evictUnboundLocked() {
 		return "", errTooManySubscriptions
 	}
 	ps.subscriptions[subID] = storedSubscription{PushSubscription: sub, Registration: from}
@@ -107,10 +115,21 @@ func (ps *PushService) Register(sub PushSubscription, from Registration) (string
 	return subID, nil
 }
 
+// Subscribe stores sub with no origin and no validation.
+func (ps *PushService) Subscribe(sub PushSubscription) string {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	subID := subscriptionID(sub.Endpoint)
+	ps.subscriptions[subID] = storedSubscription{PushSubscription: sub}
+	ps.saveSubscriptions()
+	log.Info("added push subscription", "sub_id_prefix", subID[:8])
+	return subID
+}
+
 // evictUnboundLocked drops one row nothing vouches for, to make room for a new device.
 func (ps *PushService) evictUnboundLocked() bool {
 	for id, s := range ps.subscriptions {
-		if s.SessionRef == "" && !s.Local {
+		if s.Revoked || (s.SessionRef == "" && !s.Local) {
 			delete(ps.subscriptions, id)
 			return true
 		}
@@ -118,35 +137,42 @@ func (ps *PushService) evictUnboundLocked() bool {
 	return false
 }
 
+// removeRevoked drops a revoked sign-in's rows. With the checks off it only marks them, so
+// they keep receiving until the flag is turned on.
 func (ps *PushService) removeRevoked(match func(ref, rpID string) bool) {
+	on := ps.checksOn()
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 
-	removed := 0
+	changed := 0
 	for id, s := range ps.subscriptions {
-		if s.SessionRef != "" && match(s.SessionRef, s.RPID) {
-			delete(ps.subscriptions, id)
-			removed++
+		if s.SessionRef == "" || !match(s.SessionRef, s.RPID) {
+			continue
 		}
+		if on {
+			delete(ps.subscriptions, id)
+		} else {
+			s.Revoked = true
+			ps.subscriptions[id] = s
+		}
+		changed++
 	}
-	if removed > 0 {
+	if changed > 0 {
 		ps.saveSubscriptions()
-		log.Info("removed push subscriptions of revoked sign-ins", "count", removed)
+		log.Info("push subscriptions of revoked sign-ins", "count", changed, "removed", on)
 	}
 }
 
 // recipients are the subscriptions a notification may be sent to now.
 func (ps *PushService) recipients() []PushSubscription {
+	on := ps.checksOn()
 	ps.mu.RLock()
 	defer ps.mu.RUnlock()
 
 	signInRequired := ps.signInRequired.Load()
 	subs := make([]PushSubscription, 0, len(ps.subscriptions))
 	for _, s := range ps.subscriptions {
-		if signInRequired && s.SessionRef == "" && !s.Local {
-			continue
-		}
-		if err := ps.checkEndpoint(s.Endpoint); err != nil {
+		if on && (s.Revoked || (signInRequired && s.SessionRef == "" && !s.Local) || ps.checkEndpoint(s.Endpoint) != nil) {
 			continue
 		}
 		subs = append(subs, s.PushSubscription)

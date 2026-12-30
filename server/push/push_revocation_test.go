@@ -34,6 +34,7 @@ func TestRecipients_should_DropASubscription_When_ItsSignInIsRevoked(t *testing.
 	t.Parallel()
 	dir := t.TempDir()
 	ps := NewPushService(dir)
+	ps.SetChecks(flagOn)
 	reg := &revokerStub{}
 	ps.BindSessions(reg)
 	for name, from := range map[string]Registration{
@@ -48,12 +49,15 @@ func TestRecipients_should_DropASubscription_When_ItsSignInIsRevoked(t *testing.
 	reg.fn(func(ref, _ string) bool { return ref == "s1" })
 
 	assert.ElementsMatch(t, []string{"laptop", "desktop"}, endpoints(ps.recipients()))
-	assert.ElementsMatch(t, []string{"laptop", "desktop"}, endpoints(NewPushService(dir).recipients()), "removal is persisted")
+	reloaded := NewPushService(dir)
+	reloaded.SetChecks(flagOn)
+	assert.ElementsMatch(t, []string{"laptop", "desktop"}, endpoints(reloaded.recipients()), "removal is persisted")
 }
 
 func TestRecipients_should_SkipUnboundRows_When_AListenerRequiresSignIn(t *testing.T) {
 	t.Parallel()
 	ps := NewPushService(t.TempDir())
+	ps.SetChecks(flagOn)
 	_, err := ps.Register(sub("old"), Registration{})
 	require.NoError(t, err)
 	_, err = ps.Register(sub("bound"), Registration{SessionRef: "s1"})
@@ -68,6 +72,7 @@ func TestRecipients_should_SkipUnboundRows_When_AListenerRequiresSignIn(t *testi
 func TestRegister_should_CapTheNumberOfDevices(t *testing.T) {
 	t.Parallel()
 	ps := NewPushService(t.TempDir())
+	ps.SetChecks(flagOn)
 	for i := range maxSubscriptions {
 		_, err := ps.Register(sub(string(rune('a'+i))), Registration{SessionRef: "s"})
 		require.NoError(t, err)

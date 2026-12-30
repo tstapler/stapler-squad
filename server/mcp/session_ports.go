@@ -55,6 +55,7 @@ type WorkflowRPC interface {
 type ApprovalRulesRPC interface {
 	ListApprovalRules(context.Context, *connect.Request[sessionv1.ListApprovalRulesRequest]) (*connect.Response[sessionv1.ListApprovalRulesResponse], error)
 	UpsertApprovalRule(context.Context, *connect.Request[sessionv1.UpsertApprovalRuleRequest]) (*connect.Response[sessionv1.UpsertApprovalRuleResponse], error)
+	DeleteApprovalRule(context.Context, *connect.Request[sessionv1.DeleteApprovalRuleRequest]) (*connect.Response[sessionv1.DeleteApprovalRuleResponse], error)
 	ReloadClaudeSettingsRules(context.Context, *connect.Request[sessionv1.ReloadClaudeSettingsRulesRequest]) (*connect.Response[sessionv1.ReloadClaudeSettingsRulesResponse], error)
 }
 

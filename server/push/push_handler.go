@@ -27,9 +27,12 @@ func (h *PushHandler) SetRegistrar(registrar func(*http.Request) Registration) {
 	h.registrar = registrar
 }
 
-// decodeJSON reads a small JSON body; the content type requirement keeps cross-site
-// form posts out.
-func decodeJSON(w http.ResponseWriter, r *http.Request, into any) error {
+// decodeJSON reads a JSON body. With the checks on it must be small and declared as JSON,
+// which keeps cross-site form posts out.
+func (h *PushHandler) decodeJSON(w http.ResponseWriter, r *http.Request, into any) error {
+	if !h.pushService.checksOn() {
+		return json.NewDecoder(r.Body).Decode(into)
+	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		return errors.New("content type must be application/json")
@@ -58,12 +61,12 @@ func (h *PushHandler) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var sub PushSubscription
-	if err := decodeJSON(w, r, &sub); err != nil {
+	if err := h.decodeJSON(w, r, &sub); err != nil {
 		log.Warn("failed to decode push subscription", "err", err)
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	if sub.Keys.P256dh == "" || sub.Keys.Auth == "" {
+	if h.pushService.checksOn() && (sub.Keys.P256dh == "" || sub.Keys.Auth == "") {
 		http.Error(w, "Subscription keys are required", http.StatusBadRequest)
 		return
 	}
@@ -100,7 +103,7 @@ func (h *PushHandler) handleUnsubscribe(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		Endpoint string `json:"endpoint"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
+	if err := h.decodeJSON(w, r, &req); err != nil {
 		log.Error("failed to decode unsubscribe request", "err", err)
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return

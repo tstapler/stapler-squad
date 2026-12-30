@@ -343,8 +343,6 @@ func TestLocalWriteGuard_ShouldKeepProbeProgramByteForByteAndListOnlyRegisteredP
 	} {
 		want["/api"+p] = middleware.ProfileRebinding
 	}
-	want["/api/push/subscribe"] = middleware.ProfileRebinding
-	want["/api/push/unsubscribe"] = middleware.ProfileRebinding
 	assert.Equal(t, want, guardedProcedures)
 	_, hasClear := guardedProcedures["/api"+sessionv1connect.SessionServiceClearNotificationHistoryProcedure]
 	assert.False(t, hasClear)

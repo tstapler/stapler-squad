@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
@@ -54,14 +55,15 @@ func (s *SessionService) onlyTightens(ctx context.Context, rule *sessionv1.Appro
 }
 
 // authorizeFlagChange reserves the owner flag itself for the owner, and with it on, switching
-// off the CI approval guard.
+// off any of the other protections.
 func (s *SessionService) authorizeFlagChange(ctx context.Context, req *sessionv1.UpdateFeatureFlagRequest) error {
 	enabling := req.GetMutation() == sessionv1.FlagMutation_FLAG_MUTATION_SET_ENABLED ||
 		(req.GetMutation() == sessionv1.FlagMutation_FLAG_MUTATION_UNSPECIFIED && req.GetEnabled())
 	switch req.GetName() {
 	case access.OwnerOnlyApprovalsFlag:
 		return middleware.RequireOwner(ctx)
-	case flagsvc.BlockApprovalOnCIFailureFlagName:
+	case flagsvc.BlockApprovalOnCIFailureFlagName, config.FlagApprovalDeliveryCheck, config.FlagPushSubscriptionChecks,
+		config.FlagPaneWriteGate, config.FlagMCPRulesTightenOnly:
 		if !enabling {
 			return s.requireOwnerToLoosen(ctx, "disable "+req.GetName())
 		}

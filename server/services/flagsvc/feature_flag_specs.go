@@ -400,6 +400,22 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Scopes:      config.AskOwnerScopes(),
 	},
 	{
+		Name:        config.FlagApprovalDeliveryCheck,
+		Description: "Report failure, not success, for an approval decision no hook can receive (after a server restart or once the hook stopped waiting). Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagPushSubscriptionChecks,
+		Description: "Push subscriptions: accept only browser push services, stop sending when the sign-in that made a subscription is revoked, and origin-check the subscribe routes. Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagPaneWriteGate,
+		Description: "Hold agent and automated terminal writes while a session waits on an approval or dialog, including a Claude screen that cannot be read. Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagMCPRulesTightenOnly,
+		Description: "Agents using the MCP rule tools may only add deny or escalate rules, never edit, delete or allow. Applies at once. Default: off.",
+	},
+	{
 		Name:        access.OwnerOnlyApprovalsFlag,
 		Description: "Only a signed-in browser may allow a tool call or loosen approval rules; deny always works, as do Slack clicks and rule reconciliation. Only the signed-in owner can change this flag. Default: off.",
 	},
