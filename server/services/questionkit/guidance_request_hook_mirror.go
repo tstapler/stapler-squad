@@ -27,6 +27,8 @@ const guidanceMirrorBound = 250 * time.Millisecond
 // later question, which proves the earlier dialog is no longer on screen.
 const SupersedeGrace = 10 * time.Second
 
+const supersedeBound = 5 * time.Second
+
 // Failure reasons of guidance_mirror_failed_total.
 const (
 	MirrorFailTimeout    = "timeout"
@@ -147,10 +149,13 @@ func (m *GuidanceHookMirror) Mirror(req HookMirrorRequest) (id string, ok bool) 
 		if errors.Is(cerr, domain.ErrPendingCapExceeded) && m.supersedeOlder(ctx, req.SessionUUID, "")+m.reverifyOpen(ctx, req.SessionUUID) > 0 {
 			row, cerr = m.store.CreateMirroredGuidanceRequest(ctx, gr, 0)
 		}
-		if cerr == nil && row != nil {
-			m.supersedeOlder(ctx, req.SessionUUID, row.ID)
-		}
 		done <- result{row, cerr}
+		if cerr == nil && row != nil {
+			// After the reply, so tidying old rows never spends the hook path's bound.
+			after, stop := context.WithTimeout(context.WithoutCancel(ctx), supersedeBound)
+			defer stop()
+			m.supersedeOlder(after, req.SessionUUID, row.ID)
+		}
 	}()
 	select {
 	case res := <-done:
@@ -169,7 +174,8 @@ func (m *GuidanceHookMirror) Mirror(req HookMirrorRequest) (id string, ok bool) 
 }
 
 // supersedeOlder cancels the session's open rows asked well before now, keeping
-// keepID (the row just written or re-fired), and returns how many it cleared.
+// keepID (the row just written or re-fired) and any dialog the pane still shows,
+// and returns how many it cleared.
 func (m *GuidanceHookMirror) supersedeOlder(ctx context.Context, sessionUUID, keepID string) int {
 	rows, err := m.store.ListOpenGuidanceRequestsByAsker(ctx, sessionUUID, domain.QuestionSourceHook)
 	if err != nil {
@@ -178,7 +184,7 @@ func (m *GuidanceHookMirror) supersedeOlder(ctx context.Context, sessionUUID, ke
 	}
 	cleared := 0
 	for _, row := range rows {
-		if row.ID == keepID || time.Since(row.CreatedAt) < m.grace {
+		if row.ID == keepID || time.Since(row.CreatedAt) < m.grace || m.onScreen(ctx, row) {
 			continue
 		}
 		if err := m.Clear(ctx, row.ID, domain.CancelReasonDialogReplaced); err != nil {
@@ -188,6 +194,15 @@ func (m *GuidanceHookMirror) supersedeOlder(ctx context.Context, sessionUUID, ke
 		cleared++
 	}
 	return cleared
+}
+
+// onScreen reports that a fresh capture shows row's own dialog.
+func (m *GuidanceHookMirror) onScreen(ctx context.Context, row *domain.GuidanceRequestData) bool {
+	if m.capture == nil {
+		return false
+	}
+	capture, err := m.capture(ctx, row.AskerSessionUUID)
+	return JudgeRow(row, capture, err) == VerdictMatch
 }
 
 func (m *GuidanceHookMirror) fail(reason, sessionUUID string, err error) {
@@ -362,6 +377,13 @@ func (m *GuidanceHookMirror) ClearByHookCall(ctx context.Context, sessionUUID, h
 		}
 	}
 	return nil
+}
+
+// ClearGoneForSession clears the session's open rows whose dialog the pane shows
+// gone or replaced. A turn-boundary hook can name the wrong session (shared
+// directory, nested claude), so the pane decides.
+func (m *GuidanceHookMirror) ClearGoneForSession(ctx context.Context, sessionUUID string) {
+	m.reverifyOpen(ctx, sessionUUID)
 }
 
 // reverifyOpen takes one capture per open hook row of the session and clears the

@@ -562,9 +562,13 @@ type parityMirrorStore struct {
 	purge   int
 	// quiet keeps a late write off the transcript: the timeout case returns after Mirror gave up.
 	quiet bool
+	// mu guards rows: Mirror tidies older rows after it has replied.
+	mu sync.Mutex
 }
 
 func (s *parityMirrorStore) CreateMirroredGuidanceRequest(_ context.Context, req domain.GuidanceRequest, capLimit int) (*domain.GuidanceRequestData, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.next++
 	if s.create != nil {
 		if err := s.create(s.next); err != nil {
@@ -586,6 +590,8 @@ func (s *parityMirrorStore) CreateMirroredGuidanceRequest(_ context.Context, req
 }
 
 func (s *parityMirrorStore) CancelGuidanceRequest(_ context.Context, id uuid.UUID, reason string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	r, ok := s.rows[id.String()]
 	s.tr.w("  store.Cancel reason=%s known=%v", reason, ok)
 	if !ok {
@@ -600,6 +606,8 @@ func (s *parityMirrorStore) CancelGuidanceRequest(_ context.Context, id uuid.UUI
 }
 
 func (s *parityMirrorStore) GetGuidanceRequest(_ context.Context, id uuid.UUID) (*domain.GuidanceRequestData, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	r, ok := s.rows[id.String()]
 	if !ok {
 		return nil, domain.ErrNotFound
@@ -609,6 +617,8 @@ func (s *parityMirrorStore) GetGuidanceRequest(_ context.Context, id uuid.UUID) 
 }
 
 func (s *parityMirrorStore) sortedRows(open bool, asker string) []*domain.GuidanceRequestData {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var out []*domain.GuidanceRequestData
 	for _, r := range s.rows {
 		if open && (r.CancelledAt != nil || r.AnsweredAt != nil) {
@@ -624,12 +634,25 @@ func (s *parityMirrorStore) sortedRows(open bool, asker string) []*domain.Guidan
 	return out
 }
 
+// failList and listError lock because Mirror lists rows after it has replied.
+func (s *parityMirrorStore) failList(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.listErr = err
+}
+
+func (s *parityMirrorStore) listError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listErr
+}
+
 func (s *parityMirrorStore) ListAllPendingGuidanceRequests(context.Context) ([]*domain.GuidanceRequestData, error) {
-	return s.sortedRows(true, ""), s.listErr
+	return s.sortedRows(true, ""), s.listError()
 }
 
 func (s *parityMirrorStore) ListOpenGuidanceRequestsByAsker(_ context.Context, asker string, _ ...domain.QuestionSource) ([]*domain.GuidanceRequestData, error) {
-	return s.sortedRows(true, asker), s.listErr
+	return s.sortedRows(true, asker), s.listError()
 }
 
 func (s *parityMirrorStore) PurgeTerminalGuidanceQuestions(_ context.Context, cutoff time.Time) (int, error) {
@@ -715,10 +738,10 @@ func parityMirror(t *testing.T, tr *transcript) {
 	m2 := newMirror(store, restarted, nil, nil, on)
 	n, err := m2.Rehydrate(ctx)
 	tr.w("rehydrate -> %d %v len=%d", n, err, restarted.Len())
-	store.listErr = errors.New("list failed")
+	store.failList(errors.New("list failed"))
 	n, err = m2.Rehydrate(ctx)
 	tr.w("rehydrate list error -> %d %v", n, err)
-	store.listErr = nil
+	store.failList(nil)
 	var firstID string
 	for _, r := range rows {
 		if _, ok := rowDialog(r); ok {
@@ -742,10 +765,10 @@ func parityMirror(t *testing.T, tr *transcript) {
 	tr.w("byhook empty -> %v", m.ClearByHookCall(ctx, "sess", "", domain.CancelReasonDialogGone))
 	tr.w("byhook match -> %v", m.ClearByHookCall(ctx, "sess", "toolu_View only?", domain.CancelReasonSessionEnded))
 	tr.w("retired after a session-ended clear=%d", len(retired))
-	store.listErr = errors.New("list failed")
+	store.failList(errors.New("list failed"))
 	tr.w("byhook list error -> %v", m.ClearByHookCall(ctx, "sess", "x", domain.CancelReasonDialogGone))
 	tr.w("clear open list error -> %v", m.ClearOpenForSession(ctx, "sess", domain.CancelReasonDialogGone))
-	store.listErr = nil
+	store.failList(nil)
 	tr.w("clear open -> %v open-after=%d", m.ClearOpenForSession(ctx, "sess", domain.CancelReasonAnsweredInTerminal), len(store.sortedRows(true, "sess")))
 	store.purge = 4
 	pn, perr := m.PurgeTerminalQuestions(ctx, parityNow)

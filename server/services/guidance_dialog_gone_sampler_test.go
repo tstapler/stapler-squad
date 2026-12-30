@@ -346,13 +346,28 @@ func TestClear_should_RetireTheCardOfATerminalAnswer_ButNotOfAnEndedSession(t *t
 	assert.Equal(t, []string{gone}, retired, "the session-ended card stays so the operator can Dismiss it")
 }
 
-func TestObserveTurnBoundary_should_CancelTheMirroredRows_WhenTheTurnResumed(t *testing.T) {
-	e := newRouterEnv(t)
-	inst, _ := e.addVisible("turn-resumed")
-	qid := e.hookRow(inst, colorDialog)
-	e.fix.svc.SetGuidanceMirror(questionkit.NewGuidanceHookMirror(e.fix.storage, e.fix.svc.PendingQuestions(), nil, nil, AskUserQuestionRenderGate(testFlagRegistry())))
+func TestObserveTurnBoundary_should_CancelOnlyDialogsNoLongerOnScreen(t *testing.T) {
+	idle, err := os.ReadFile(filepath.Join("..", "..", "session", "testdata", "dialog_presence", "idle_composer.txt"))
+	require.NoError(t, err)
+	for name, tc := range map[string]struct {
+		pane string // "" keeps the dialog on screen
+		want domain.CancelReason
+	}{
+		"turn resumed": {string(idle), domain.CancelReasonDialogGone},
+		"hook from another session, dialog is live": {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRouterEnv(t)
+			inst, pm := e.addVisible("turn-boundary")
+			if tc.pane != "" {
+				pm.dialog = tc.pane
+			}
+			qid := e.hookRow(inst, colorDialog)
+			e.fix.svc.SetGuidanceMirror(questionkit.NewGuidanceHookMirror(e.fix.storage, e.fix.svc.PendingQuestions(), nil, nil, AskUserQuestionRenderGate(testFlagRegistry())))
 
-	e.fix.svc.ObserveTurnBoundary(context.Background(), inst.UUID)
+			e.fix.svc.ObserveTurnBoundary(context.Background(), inst.UUID)
 
-	assert.Equal(t, domain.CancelReasonDialogGone, e.row(qid).CancelReason)
+			assert.Equal(t, tc.want, e.row(qid).CancelReason)
+		})
+	}
 }

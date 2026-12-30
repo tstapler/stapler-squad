@@ -42,6 +42,7 @@ type StaleRequestCloser struct {
 	retire  func(rowID string)
 	now     func() time.Time
 	grace   time.Duration
+	confirm time.Duration
 	// suspects holds last sweep's pane verdicts; only the Run goroutine touches it.
 	suspects map[string]questionkit.DialogVerdict
 }
@@ -50,6 +51,7 @@ type StaleRequestCloser struct {
 func NewStaleRequestCloser(store staleStore, capture func(context.Context, string) (string, error), mirror *questionkit.GuidanceHookMirror, cleared func(reason string)) *StaleRequestCloser {
 	return &StaleRequestCloser{
 		store: store, capture: capture, mirror: mirror, cleared: cleared, now: time.Now, grace: questionkit.SupersedeGrace,
+		confirm:  staleConfirmAfter,
 		suspects: map[string]questionkit.DialogVerdict{},
 	}
 }
@@ -63,7 +65,7 @@ func (c *StaleRequestCloser) Run(ctx context.Context, bus *events.EventBus) {
 	eventCh, subID := bus.Subscribe(ctx)
 	defer bus.Unsubscribe(subID)
 	c.Sweep(ctx)
-	next := time.NewTimer(staleConfirmAfter)
+	next := time.NewTimer(c.confirm)
 	defer next.Stop()
 	for {
 		select {
@@ -86,6 +88,32 @@ func itemClosed(item *backlogdto.BacklogItemData) bool {
 	return item.ArchivedAt != nil || status == domain.BacklogStatusDone || status == domain.BacklogStatusArchived
 }
 
+// closedState is when an item closed. The zero time with closed set means
+// unknown or deleted: every request on it is stale.
+type closedState struct {
+	closed bool
+	at     time.Time
+}
+
+// covers reports a request that predates the close. One asked afterwards (a
+// post-merge owner action) is deliberate and stays.
+func (s closedState) covers(row *domain.GuidanceRequestData) bool {
+	return s.closed && (s.at.IsZero() || !row.CreatedAt.After(s.at))
+}
+
+func closedAt(item *backlogdto.BacklogItemData) time.Time {
+	if item.ArchivedAt != nil {
+		return *item.ArchivedAt
+	}
+	var at time.Time
+	for _, ev := range item.StatusEvents {
+		if ev.ToStatus == item.Status && ev.CreatedAt.After(at) {
+			at = ev.CreatedAt
+		}
+	}
+	return at
+}
+
 // HandleEvent cancels the requests of an item that just became done or archived.
 func (c *StaleRequestCloser) HandleEvent(ctx context.Context, ev *events.Event) {
 	if ev == nil || ev.Type != events.EventBacklogItemChanged || ev.BacklogItemPayload == nil {
@@ -100,8 +128,16 @@ func (c *StaleRequestCloser) HandleEvent(ctx context.Context, ev *events.Event) 
 		log.Warn("[StaleRequests] list failed", "err", err)
 		return
 	}
+	rows = slices.DeleteFunc(rows, func(row *domain.GuidanceRequestData) bool {
+		return row.Scope != domain.RequestScopeBacklogItem || row.ItemID == nil || row.ItemID.String() != item.ID
+	})
+	if len(rows) == 0 {
+		return
+	}
+	// The payload carries no status history, so read the item for its close time.
+	state := c.closedState(ctx, item.ID)
 	for _, row := range rows {
-		if row.Scope == domain.RequestScopeBacklogItem && row.ItemID != nil && row.ItemID.String() == item.ID {
+		if state.covers(row) {
 			c.cancel(ctx, row, domain.CancelReasonItemClosed)
 		}
 	}
@@ -116,15 +152,15 @@ func (c *StaleRequestCloser) Sweep(ctx context.Context) {
 		return
 	}
 	dialogs := map[string][]*domain.GuidanceRequestData{}
-	closed := map[uuid.UUID]bool{}
+	closed := map[uuid.UUID]closedState{}
 	for _, row := range rows {
 		switch {
 		case row.Scope == domain.RequestScopeBacklogItem && row.ItemID != nil:
 			id := *row.ItemID
 			if _, seen := closed[id]; !seen {
-				closed[id] = c.isClosed(ctx, id.String())
+				closed[id] = c.closedState(ctx, id.String())
 			}
-			if closed[id] {
+			if closed[id].covers(row) {
 				c.cancel(ctx, row, domain.CancelReasonItemClosed)
 			}
 		case row.Source == domain.QuestionSourceHook && row.AskerSessionUUID != "":
@@ -138,59 +174,69 @@ func (c *StaleRequestCloser) Sweep(ctx context.Context) {
 	c.suspects = suspects
 }
 
-// sweepSession cancels the dialogs a later one replaced, then judges the rest
-// against the pane.
+// sweepSession judges a session's dialogs against one capture of its pane. A
+// dialog a later one replaced goes at once unless the pane still shows it.
 func (c *StaleRequestCloser) sweepSession(ctx context.Context, sessionUUID string, open []*domain.GuidanceRequestData, suspects map[string]questionkit.DialogVerdict) {
 	newest := slices.MaxFunc(open, func(a, b *domain.GuidanceRequestData) int { return a.CreatedAt.Compare(b.CreatedAt) }).CreatedAt
+	var capture string
+	captureErr := errors.New("no pane capture")
+	if c.capture != nil {
+		capture, captureErr = c.capture(ctx, sessionUUID)
+	}
 	for _, row := range open {
+		verdict := questionkit.JudgeRow(row, capture, captureErr)
+		if verdict == questionkit.VerdictMatch {
+			continue
+		}
 		if newest.Sub(row.CreatedAt) > c.grace {
 			c.cancel(ctx, row, domain.CancelReasonDialogReplaced)
 			continue
 		}
-		if c.capture == nil || c.now().Sub(row.CreatedAt) < c.grace {
-			continue
+		if c.now().Sub(row.CreatedAt) >= c.grace {
+			c.confirmVerdict(ctx, row, verdict, suspects)
 		}
-		capture, err := c.capture(ctx, sessionUUID)
-		var reason domain.CancelReason
-		verdict := questionkit.JudgeRow(row, capture, err)
-		switch verdict {
-		case questionkit.VerdictGone:
-			reason = domain.CancelReasonDialogGone
-		case questionkit.VerdictReplaced:
-			reason = domain.CancelReasonDialogReplaced
-		case questionkit.VerdictIndeterminate, questionkit.VerdictMatch:
-			continue
-		}
-		if c.suspects[row.ID] == verdict {
-			c.cancel(ctx, row, reason)
-			continue
-		}
-		suspects[row.ID] = verdict
 	}
 }
 
-// isClosed reports a done, archived or deleted item; a read error keeps the request.
-func (c *StaleRequestCloser) isClosed(ctx context.Context, itemID string) bool {
+// confirmVerdict cancels on the second sweep in a row that reads the same verdict.
+func (c *StaleRequestCloser) confirmVerdict(ctx context.Context, row *domain.GuidanceRequestData, verdict questionkit.DialogVerdict, suspects map[string]questionkit.DialogVerdict) {
+	var reason domain.CancelReason
+	switch verdict {
+	case questionkit.VerdictGone:
+		reason = domain.CancelReasonDialogGone
+	case questionkit.VerdictReplaced:
+		reason = domain.CancelReasonDialogReplaced
+	case questionkit.VerdictIndeterminate, questionkit.VerdictMatch:
+		return
+	}
+	if c.suspects[row.ID] == verdict {
+		c.cancel(ctx, row, reason)
+		return
+	}
+	suspects[row.ID] = verdict
+}
+
+// closedState reads when an item closed. A deleted item counts as closed; a
+// read error keeps the request.
+func (c *StaleRequestCloser) closedState(ctx context.Context, itemID string) closedState {
 	item, err := c.store.GetBacklogItem(ctx, itemID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return true
+		return closedState{closed: true}
 	}
 	if err != nil {
 		log.Warn("[StaleRequests] item read failed", "item", itemID, "err", err)
-		return false
+		return closedState{}
 	}
-	return itemClosed(item)
+	if !itemClosed(item) {
+		return closedState{}
+	}
+	return closedState{closed: true, at: closedAt(item)}
 }
 
 func (c *StaleRequestCloser) cancel(ctx context.Context, row *domain.GuidanceRequestData, reason domain.CancelReason) {
 	id, err := uuid.Parse(row.ID)
 	if err != nil {
 		return
-	}
-	// Wakes go first: a pending answer wake would otherwise outlive its request
-	// and later alert as missed.
-	if reason.Silent() {
-		c.cancelAnswerWakes(ctx, row.ID)
 	}
 	applied, err := c.store.CancelGuidanceRequest(ctx, id, reason.String())
 	if err != nil {
@@ -201,7 +247,11 @@ func (c *StaleRequestCloser) cancel(ctx context.Context, row *domain.GuidanceReq
 		c.mirror.ForgetPending(questionkit.QuestionKey{SessionUUID: row.AskerSessionUUID, QuestionID: row.ID})
 	}
 	if !applied {
-		return
+		return // answered meanwhile: its wake must still fire
+	}
+	// A silent cancel never satisfies the wake, so drop it before it alerts as missed.
+	if reason.Silent() {
+		c.cancelAnswerWakes(ctx, row.ID)
 	}
 	log.Info("[StaleRequests] cancelled", "row", row.ID, "reason", reason)
 	if c.cleared != nil {

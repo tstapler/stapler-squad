@@ -112,17 +112,15 @@ func (s *SessionService) ObservePostToolUse(ctx context.Context, sessionID, tool
 	}
 }
 
-// ObserveTurnBoundary clears a session's mirrored questions once its turn ended
-// or a new prompt arrived: a dialog blocks both, so none is still on screen.
+// ObserveTurnBoundary re-checks a session's mirrored questions once its turn
+// ended or a new prompt arrived, and clears those no longer on screen.
 func (s *SessionService) ObserveTurnBoundary(ctx context.Context, sessionID string) {
 	inst := s.findInstance(sessionID)
 	m := s.guidanceMirror.Load()
 	if inst == nil || m == nil {
 		return
 	}
-	if err := m.ClearOpenForSession(ctx, inst.GetStableID(), domain.CancelReasonDialogGone); err != nil {
-		log.Warn("[GuidanceMirror] turn boundary not cleared", "session", inst.GetStableID(), "err", err)
-	}
+	m.ClearGoneForSession(ctx, inst.GetStableID())
 }
 
 // observeScheduleWakeup resolves the hook header (title or UUID) to the stable
