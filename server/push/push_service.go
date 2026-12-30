@@ -176,12 +176,15 @@ func (ps *PushService) Unsubscribe(endpoint string) bool {
 }
 
 func (ps *PushService) GetSubscriptions() []PushSubscription {
+	on := ps.checksOn()
 	ps.mu.RLock()
 	defer ps.mu.RUnlock()
 
 	subs := make([]PushSubscription, 0, len(ps.subscriptions))
 	for _, sub := range ps.subscriptions {
-		subs = append(subs, sub.PushSubscription)
+		if !on || !sub.Revoked {
+			subs = append(subs, sub.PushSubscription)
+		}
 	}
 	return subs
 }

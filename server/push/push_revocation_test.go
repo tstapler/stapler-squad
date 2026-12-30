@@ -69,16 +69,74 @@ func TestRecipients_should_SkipUnboundRows_When_AListenerRequiresSignIn(t *testi
 	assert.Equal(t, []string{"bound"}, endpoints(ps.recipients()))
 }
 
+func fillDevices(t *testing.T, ps *PushService, from Registration) {
+	t.Helper()
+	for i := range maxSubscriptions {
+		_, err := ps.Register(sub(string(rune('a'+i))), from)
+		require.NoError(t, err)
+	}
+}
+
 func TestRegister_should_CapTheNumberOfDevices(t *testing.T) {
 	t.Parallel()
 	ps := NewPushService(t.TempDir())
 	ps.SetChecks(flagOn)
-	for i := range maxSubscriptions {
-		_, err := ps.Register(sub(string(rune('a'+i))), Registration{SessionRef: "s"})
-		require.NoError(t, err)
+	fillDevices(t, ps, Registration{SessionRef: "s"})
+
+	for name, from := range map[string]Registration{"local": {Local: true}, "unbound": {}} {
+		_, err := ps.Register(sub(name), from)
+		assert.ErrorIs(t, err, errTooManySubscriptions, "an unsigned %s caller cannot push out a signed-in device", name)
 	}
-	_, err := ps.Register(sub("one-more"), Registration{SessionRef: "s"})
-	assert.ErrorIs(t, err, errTooManySubscriptions)
-	_, err = ps.Register(sub("a"), Registration{SessionRef: "s2"})
+	_, err := ps.Register(sub("a"), Registration{SessionRef: "s2"})
 	assert.NoError(t, err, "a known device can always re-register")
+}
+
+func TestRegister_should_ReplaceTheOldestDevice_When_TheCapIsFullAndTheNewOneIsSignedIn(t *testing.T) {
+	t.Parallel()
+	ps := NewPushService(t.TempDir())
+	ps.SetChecks(flagOn)
+	fillDevices(t, ps, Registration{SessionRef: "s"})
+
+	_, err := ps.Register(sub("new-phone"), Registration{SessionRef: "s2"})
+
+	require.NoError(t, err)
+	got := endpoints(ps.recipients())
+	assert.Len(t, got, maxSubscriptions)
+	assert.Contains(t, got, "new-phone")
+	assert.NotContains(t, got, "a", "the oldest registration makes room")
+}
+
+func TestRegister_should_NotReviveASubscription_When_ARevokedDeviceResubscribesUnsigned(t *testing.T) {
+	t.Parallel()
+	ps := NewPushService(t.TempDir())
+	ps.SetChecks(flagOn)
+	reg := &revokerStub{}
+	ps.BindSessions(reg)
+	_, err := ps.Register(sub("phone"), Registration{SessionRef: "s1"})
+	require.NoError(t, err)
+	reg.fn(func(ref, _ string) bool { return ref == "s1" })
+
+	_, err = ps.Register(sub("phone"), Registration{Local: true})
+	require.NoError(t, err)
+	assert.Empty(t, ps.recipients())
+
+	_, err = ps.Register(sub("phone"), Registration{SessionRef: "s2"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"phone"}, endpoints(ps.recipients()), "signing in again restores it")
+}
+
+func TestRegister_should_KeepTheSignInBinding_When_ADeviceResubscribesUnsigned(t *testing.T) {
+	t.Parallel()
+	ps := NewPushService(t.TempDir())
+	ps.SetChecks(flagOn)
+	reg := &revokerStub{}
+	ps.BindSessions(reg)
+	_, err := ps.Register(sub("phone"), Registration{SessionRef: "s1"})
+	require.NoError(t, err)
+	_, err = ps.Register(sub("phone"), Registration{Local: true})
+	require.NoError(t, err)
+
+	reg.fn(func(ref, _ string) bool { return ref == "s1" })
+
+	assert.Empty(t, ps.recipients())
 }

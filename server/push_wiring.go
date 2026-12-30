@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	serverauth "github.com/tstapler/stapler-squad/server/auth"
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/push"
 	"github.com/tstapler/stapler-squad/server/services/access"
 )
@@ -36,7 +37,9 @@ func (s *Server) pushRegistration(r *http.Request) push.Registration {
 		}
 	}
 	rec, ok := access.RequestRecordFrom(r.Context())
-	return push.Registration{Local: ok && rec.AuthMode == access.AuthModeNone}
+	// Local means a direct caller on this machine: a proxy also connects from loopback.
+	return push.Registration{Local: ok && rec.AuthMode == access.AuthModeNone &&
+		!rec.Proxied && middleware.PeerIsLoopback(r.RemoteAddr)}
 }
 
 var _ push.SessionRegistry = (*serverauth.SessionManager)(nil)

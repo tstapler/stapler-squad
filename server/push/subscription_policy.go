@@ -61,13 +61,15 @@ type Registration struct {
 	SessionRef string `json:"session_ref,omitempty"`
 	RPID       string `json:"rp_id,omitempty"`
 	Local      bool   `json:"local,omitempty"`
-	// Revoked marks a row whose sign-in ended while the checks were off.
+	// Revoked marks a row whose sign-in ended. It is kept so that an unsigned
+	// re-registration cannot revive it.
 	Revoked bool `json:"revoked,omitempty"`
 }
 
 type storedSubscription struct {
 	PushSubscription
 	Registration
+	RegisteredAt time.Time `json:"registered_at,omitzero"`
 }
 
 // SessionRegistry is the sign-in session store subscriptions are bound to.
@@ -107,10 +109,16 @@ func (ps *PushService) Register(sub PushSubscription, from Registration) (string
 	defer ps.mu.Unlock()
 
 	subID := subscriptionID(sub.Endpoint)
-	if _, known := ps.subscriptions[subID]; on && !known && len(ps.subscriptions) >= maxSubscriptions && !ps.evictUnboundLocked() {
+	existing, known := ps.subscriptions[subID]
+	row := storedSubscription{PushSubscription: sub, Registration: from, RegisteredAt: time.Now()}
+	// An unsigned re-registration never loosens what a sign-in established.
+	if known && from.SessionRef == "" && existing.SessionRef != "" {
+		row.Registration = existing.Registration
+	}
+	if on && !known && len(ps.subscriptions) >= maxSubscriptions && !ps.makeRoomLocked(from) {
 		return "", errTooManySubscriptions
 	}
-	ps.subscriptions[subID] = storedSubscription{PushSubscription: sub, Registration: from}
+	ps.subscriptions[subID] = row
 	ps.saveSubscriptions()
 	return subID, nil
 }
@@ -126,21 +134,29 @@ func (ps *PushService) Subscribe(sub PushSubscription) string {
 	return subID
 }
 
-// evictUnboundLocked drops one row nothing vouches for, to make room for a new device.
-func (ps *PushService) evictUnboundLocked() bool {
+// makeRoomLocked drops one row for a new device: one nothing vouches for, else the oldest
+// the newcomer outranks. A signed-in device outranks every row, a local one only local rows.
+func (ps *PushService) makeRoomLocked(from Registration) bool {
+	victim, oldest := "", time.Time{}
 	for id, s := range ps.subscriptions {
 		if s.Revoked || (s.SessionRef == "" && !s.Local) {
 			delete(ps.subscriptions, id)
 			return true
 		}
+		outranked := from.SessionRef != "" || (from.Local && s.Local && s.SessionRef == "")
+		if outranked && (victim == "" || s.RegisteredAt.Before(oldest)) {
+			victim, oldest = id, s.RegisteredAt
+		}
 	}
-	return false
+	if victim == "" {
+		return false
+	}
+	delete(ps.subscriptions, victim)
+	return true
 }
 
-// removeRevoked drops a revoked sign-in's rows. With the checks off it only marks them, so
-// they keep receiving until the flag is turned on.
+// removeRevoked marks a revoked sign-in's rows; with the checks on they get no more pushes.
 func (ps *PushService) removeRevoked(match func(ref, rpID string) bool) {
-	on := ps.checksOn()
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 
@@ -149,17 +165,13 @@ func (ps *PushService) removeRevoked(match func(ref, rpID string) bool) {
 		if s.SessionRef == "" || !match(s.SessionRef, s.RPID) {
 			continue
 		}
-		if on {
-			delete(ps.subscriptions, id)
-		} else {
-			s.Revoked = true
-			ps.subscriptions[id] = s
-		}
+		s.Revoked = true
+		ps.subscriptions[id] = s
 		changed++
 	}
 	if changed > 0 {
 		ps.saveSubscriptions()
-		log.Info("push subscriptions of revoked sign-ins", "count", changed, "removed", on)
+		log.Info("push subscriptions of revoked sign-ins", "count", changed)
 	}
 }
 
