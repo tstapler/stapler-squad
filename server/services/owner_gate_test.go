@@ -25,8 +25,9 @@ func ownerGateService(t *testing.T) *SessionService {
 
 func pendingApproval(t *testing.T, svc *SessionService, id string) {
 	t.Helper()
+	// No rule matches "Probe", so reconciliation leaves the approval alone.
 	require.NoError(t, svc.GetApprovalStore().Create(&approvalkit.PendingApproval{
-		ID: id, SessionID: "s1", ToolName: "Bash", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute),
+		ID: id, SessionID: "s1", ToolName: "Probe", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute),
 	}))
 }
 

@@ -199,6 +199,10 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_SessionMultiPR_ChangesReader",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
+	"flag:approval_owner_only": {
+		testName:   "TestConfigSurfaceProof_ApprovalOwnerOnly_ChangesAllowRuleWrite",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
 	"flag:artifact_scan_v2": {
 		testName:   "TestConfigSurfaceProof_ArtifactScanV2_ChangesReader",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",

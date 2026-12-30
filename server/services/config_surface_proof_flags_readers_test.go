@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/server/services/access"
+
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
 
@@ -97,6 +99,18 @@ func TestConfigSurfaceProof_BlockApprovalOnCIFailure_ChangesResolveApproval(t *t
 		require.NoError(t, store.Create(newTestPendingApproval(id, "bkf-session", "Bash")))
 		_, err := svc.ResolveApproval(t.Context(), connect.NewRequest(&sessionv1.ResolveApprovalRequest{ApprovalId: id, Decision: "allow"}))
 		return connect.CodeOf(err)
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_ApprovalOwnerOnly_ChangesAllowRuleWrite(t *testing.T) {
+	set := bkfFlagWriter(t)
+	fix := setupForkTestFixture(t)
+	t.Cleanup(fix.cleanup)
+	attempts := 0
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(access.OwnerOnlyApprovalsFlag, setting.(bool))
+		attempts++
+		return connect.CodeOf(upsert(t.Context(), fix.svc, "proof-"+strings.Repeat("x", attempts), sessionv1.AutoDecision_AUTO_DECISION_ALLOW))
 	}, false, true)
 }
 
