@@ -88,7 +88,7 @@ export function GhosttyCopyPasteUi({ terminal, actions, toast, showToast, active
 
   return (
     <>
-      <button aria-label="Copy terminal scrollback to clipboard" className={styles.scrollbackCopyButton} onPointerDown={(e) => (e.preventDefault(), actions.copyAll())}>
+      <button data-kb-hide="" aria-label="Copy terminal scrollback to clipboard" className={styles.scrollbackCopyButton} onPointerDown={(e) => (e.preventDefault(), actions.copyAll())}>
         📋 Copy all
       </button>
       {typeof document !== "undefined" &&

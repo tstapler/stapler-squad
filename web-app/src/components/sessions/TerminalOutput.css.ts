@@ -810,3 +810,36 @@ globalStyle(`${withMore} ${mobileOverflowRow}`, { "@media": { "(pointer: coarse)
 globalStyle(`${withMore} ${terminal}`, { "@media": { "(pointer: coarse)": terminalFloor } });
 globalStyle(`:root[data-vkb="1"] ${terminal}`, { "@media": { [SHORT_TOUCH]: terminalFloor } });
 globalStyle(`${withMore} ${mobileKeyboard}`, { "@media": { [SHORT_TOUCH]: { display: "none" } } });
+
+// Keyboard open: the toolbar is one compact row, and an opened toolbar or panel takes the soft keys' place rather
+// than stacking another bar over the terminal. The toolbar's own toggle closes it again.
+const typing = `:root[data-vkb="1"] ${container}`;
+globalStyle(`${typing} ${toolbar}`, { "@media": { "(pointer: coarse)": { alignItems: "center", padding: "2px 4px" } } });
+globalStyle(`${typing} ${actions}`, { "@media": { "(pointer: coarse)": { alignItems: "center" } } });
+globalStyle(`${typing} ${statusText}, ${typing} ${toolbarButtonLabel}`, { "@media": { "(pointer: coarse)": { display: "none" } } });
+globalStyle(
+  `${typing}:has(${toolbarActions}) ${mobileKeyboard}, ${typing}:has([data-testid^="scrolling-picker"], [data-testid^="scrolling-full"]) ${mobileKeyboard}`,
+  { "@media": { "(pointer: coarse)": { display: "none" } } },
+);
+// The scrolling panel stays within reach of its Close button and leaves ten terminal lines above it.
+globalStyle(`${typing} [data-testid^="scrolling-picker"], ${typing} [data-testid^="scrolling-full"]`, {
+  "@media": { "(pointer: coarse)": { maxHeight: "calc(100% - 240px) !important", minHeight: 0, overflowY: "auto" } },
+});
+globalStyle(`${typing} [data-testid^="scrolling-"] > button:last-of-type`, {
+  "@media": { "(pointer: coarse)": { position: "sticky", bottom: 0, flexShrink: 0, background: vars.color.cardBackground } },
+});
+// The output filter has its own close button, so the toolbar gives it the room. Children are hidden one by one, as
+// above, so the live regions keep announcing.
+const filtering = `${typing}:has([data-testid="terminal-output-filter"])`;
+globalStyle(`${filtering} ${toolbar}[data-connected="true"]`, { "@media": { "(pointer: coarse)": { padding: 0, borderBottom: "none" } } });
+globalStyle(
+  `${filtering} ${toolbar}[data-connected="true"] :is(${status}, button, [data-testid="toolbar-actions"])`,
+  { "@media": { "(pointer: coarse)": { display: "none" } } },
+);
+globalStyle(`${filtering} [data-testid="terminal-filter-status"]`, {
+  "@media": { "(pointer: coarse)": { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } },
+});
+// Two rows of "More" actions, the rest scroll: on a narrow phone the whole set would leave too few terminal lines.
+globalStyle(`${typing}:has(${mobileOverflowRow}) ${mobileOverflowRow}`, {
+  "@media": { "(pointer: coarse)": { maxHeight: "calc(2 * var(--min-touch-target, 44px) + 16px)" } },
+});

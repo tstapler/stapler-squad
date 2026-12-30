@@ -58,7 +58,7 @@ export function PaneHeader({
   return (
     <div
       className={paneHeader}
-      data-testid={`pane-header-${pane.id}`}
+      data-testid={`pane-header-${pane.id}`} data-kb-hide=""
       onClick={onFocus}
     >
       {onDragStart && (

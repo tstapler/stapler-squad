@@ -11,3 +11,8 @@ globalStyle('[data-touch-root] :is(button, select, summary, [role="button"], [ro
     },
   },
 });
+
+// Typing into a terminal: the chrome around it (data-kb-hide) leaves until the keyboard closes, unless one of its
+// own fields is what the keyboard is open for.
+const typingInTerminal = ':root[data-vkb="1"]:has([data-terminal-visible]):not(:has([data-kb-hide] :is(input, textarea):focus))';
+globalStyle(`${typingInTerminal} [data-kb-hide]`, { "@media": { "(pointer: coarse)": { display: "none !important" } } });

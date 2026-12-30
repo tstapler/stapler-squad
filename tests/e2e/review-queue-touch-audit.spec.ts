@@ -9,6 +9,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { SessionClient } from './helpers/session-client';
 import { baseUrl, tmuxSocket } from './helpers/base-url';
 import { auditTouchTargets } from './helpers/touch-audit';
+import { openLiveDetail, paneRows } from './helpers/live-session';
 import { ReviewQueuePage } from './pages/ReviewQueuePage';
 import { OWNER_ANDROID, OWNER_ANDROID_DPR, openAndroidKeyboard } from './helpers/viewport-profiles';
 
@@ -39,12 +40,6 @@ const PROFILES: Profile[] = [
   { name: 'landscape 844x390', width: 844, height: 390, screen: { width: 844, height: 390 }, dpr: 3, keyboard: 150, target: 44, sizeOnly: true },
   { name: 'landscape, zoomed out', width: 1055, height: 488, screen: { width: 844, height: 390 }, dpr: 2.4, keyboard: 188, target: 55, sizeOnly: true },
 ];
-
-/** Rows tmux was last resized to for this session: what the terminal can actually show. */
-function paneRows(sessionTitle: string): number {
-  const panes = execFileSync('tmux', ['-L', tmuxSocket()!, 'list-panes', '-a', '-F', '#{session_name} #{pane_height}'], { encoding: 'utf8' });
-  return Number(panes.split('\n').find((line) => line.includes(sessionTitle))?.split(' ')[1] ?? 0);
-}
 
 /** Screenshot plus the terminal's size: CSS px, and the rows tmux was resized to. */
 async function record(page: Page, label: string, sessionTitle: string): Promise<void> {
@@ -155,26 +150,6 @@ function paneText(sessionTitle: string): string {
   const names = execFileSync('tmux', ['-L', socket, 'list-sessions', '-F', '#{session_name}'], { encoding: 'utf8' });
   const name = names.split('\n').find((n) => n.includes(sessionTitle))!;
   return execFileSync('tmux', ['-L', socket, 'capture-pane', '-p', '-t', name], { encoding: 'utf8' }).trim();
-}
-
-/** Opens the queue detail of a real bash session at the current viewport, soft keys shown. */
-async function openLiveDetail(page: Page, run: (title: string) => Promise<void>): Promise<void> {
-  const client = new SessionClient(baseUrl());
-  const title = `e2e-keys-${Date.now()}`;
-  const { id } = await client.createIdleSession(title, '/tmp');
-  try {
-    await client.waitForSessionsActive([title], 20000);
-    await page.addInitScript((sid) => localStorage.setItem(`stapler-squad-mobile-keyboard-visible-${sid}`, 'true'), id);
-    const queue = new ReviewQueuePage(page);
-    await queue.mockQueue([{ sessionId: id, sessionName: title }]);
-    await queue.forceDenseFlag(true);
-    await queue.open();
-    await queue.row(id).tap();
-    await expect(page.getByTestId('terminal-connection-status')).toHaveText('Connected', { timeout: 15000 });
-    await run(title);
-  } finally {
-    await client.deleteSession(id, true).catch(() => {});
-  }
 }
 
 test.describe('soft keys on a short phone', () => {

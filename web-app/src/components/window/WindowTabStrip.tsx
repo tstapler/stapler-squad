@@ -475,7 +475,7 @@ const WindowTabStripInner = forwardRef<
     <>
       <div
         ref={containerRef}
-        className={windowTabStrip}
+        className={windowTabStrip} data-kb-hide=""
         // Mouse only, and only if some input can hover: taps synthesize mouseenter, and an emulated touch
         // browser reports a "mouse" parked at (0,0), on this strip. Touch users get the overview button.
         onPointerEnter={(e) =>
