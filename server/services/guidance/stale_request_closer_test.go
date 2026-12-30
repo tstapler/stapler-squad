@@ -65,8 +65,9 @@ func paneFixture(t *testing.T, path ...string) string {
 
 // onScreenReq asks exactly the question the captured single-select dialog shows.
 func onScreenReq(callID string) questionkit.HookMirrorRequest {
-	var options []interface{}
-	for _, label := range []string{"Red", "Green", "Blue"} {
+	labels := []string{"Red", "Green", "Blue"}
+	options := make([]interface{}, 0, len(labels))
+	for _, label := range labels {
 		options = append(options, map[string]interface{}{"label": label, "description": "d"})
 	}
 	asked := questionkit.ParseAskUserQuestion(map[string]interface{}{"questions": []interface{}{map[string]interface{}{
