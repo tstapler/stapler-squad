@@ -1,6 +1,7 @@
 package markerstore
 
 import (
+	"context"
 	"sync/atomic"
 	"time"
 )
@@ -37,6 +38,24 @@ const (
 // PRFixPromptResetPrefix marks a FlowMarkerPRFixPrompt value recording that the
 // PR recovered: prompts before it no longer count against the cap.
 const PRFixPromptResetPrefix = "recovered|"
+
+type commentAuthorsKey struct{}
+
+// WithCommentPromptAuthors marks ctx's PR-fix prompt as driven only by new PR
+// comments from authors. Such prompts are capped per author, and a healthy PR
+// does not refund them: a PR is healthy between two comments.
+func WithCommentPromptAuthors(ctx context.Context, authors []string) context.Context {
+	if len(authors) == 0 {
+		authors = []string{"unknown"}
+	}
+	return context.WithValue(ctx, commentAuthorsKey{}, authors)
+}
+
+// CommentPromptAuthors is nil unless the prompt is comment-only.
+func CommentPromptAuthors(ctx context.Context) []string {
+	authors, _ := ctx.Value(commentAuthorsKey{}).([]string)
+	return authors
+}
 
 // PR-fix trigger values.
 const (

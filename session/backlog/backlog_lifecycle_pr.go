@@ -1838,6 +1838,14 @@ func resetPRFixPromptBudget(ctx context.Context, er *session.EntRepository, item
 	er.RecordFlowMarker(ctx, itemID, markerstore.FlowMarkerPRFixPrompt, markerstore.PRFixPromptResetPrefix+uuid.New().String(), prNumber)
 }
 
+// withCommentOnlyPrompt tags ctx when new comments are the PR's only problem.
+func withCommentOnlyPrompt(ctx context.Context, status *git.PRStatus, addressedAt *time.Time) context.Context {
+	if status.CIFailing || status.HasBlockingReviews || status.HasConflicts {
+		return ctx
+	}
+	return markerstore.WithCommentPromptAuthors(ctx, status.FeedbackAuthorsSince(addressedAt))
+}
+
 // reconcilePRPendingItem runs ReconcilePRPending's per-item reconciliation logic for
 // exactly one item, on demand. Extracted (ADR-002) so a webhook-triggered caller
 // (TriggerPRFixForEvent) can invoke the identical logic for a single item without
@@ -2214,6 +2222,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 
 	if hasNewFeedback {
 		logFeedbackBatchCoverage(item.ID.String(), prStatus)
+		ctx = withCommentOnlyPrompt(ctx, prStatus, item.PrFeedbackAddressedAt)
 	}
 
 	conflictOnly := prStatus.HasConflicts && !prStatus.CIFailing && !prStatus.HasBlockingReviews && !hasNewFeedback

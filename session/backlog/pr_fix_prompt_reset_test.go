@@ -117,3 +117,40 @@ func TestReconcilePRPending_should_NotAdvanceTheFeedbackWatermark_When_ThePrompt
 		})
 	}
 }
+
+// Only a comment-only prompt is tagged with the authors of the new comments.
+func TestReconcilePRPending_should_TagCommentAuthors_OnlyWhen_CommentsAreTheOnlyProblem(t *testing.T) {
+	t.Parallel()
+	const comments = `"comments":[
+		{"author":{"login":"old"},"body":"please rename this thing","createdAt":"2026-01-01T00:00:00Z"},
+		{"author":{"login":"ci-bot"},"body":"coverage changed on this push","createdAt":"2026-03-01T00:00:00Z"}]`
+	for name, tc := range map[string]struct {
+		checks string
+		want   []string
+	}{
+		"comments only":   {checks: `[]`, want: []string{"ci-bot"}},
+		"with failing CI": {checks: `[{"name":"test","conclusion":"FAILURE"}]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			status, err := git.ParsePRStatusPayload([]byte(`{"mergeable":"MERGEABLE","statusCheckRollup":` + tc.checks + `,` + comments + `}`))
+			require.NoError(t, err)
+			storage, cleanup := createTestStorage(t)
+			t.Cleanup(cleanup)
+			ctx := context.Background()
+			item := newPRPendingTestItem(t, storage, 153)
+			addressed := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+			_, err = storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrFeedbackAddressedAt: &addressed}, nil)
+			require.NoError(t, err)
+			listener := NewBacklogLifecycleListener(storage)
+			overridePRPendingChecker(t, listener, &fakePRPendingChecker{status: status})
+			spawner := &fakePRFixSpawner{}
+			listener.SetPRFixSpawner(spawner)
+
+			listener.ReconcilePRPending(ctx, storage.Repo)
+
+			require.True(t, spawner.spawnCalled)
+			assert.Equal(t, tc.want, spawner.commentAuthors)
+		})
+	}
+}

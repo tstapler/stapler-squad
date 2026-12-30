@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -227,4 +228,19 @@ func TestSteerSessionGuarded_should_ReturnDuplicate_When_PRWatchSignatureRepeats
 		access.GuardSignature(guardedSteerWatchPR, access.ReasonSetSignature("FAILING_CHECKS")), "msg")
 	require.NoError(t, err)
 	assert.Equal(t, access.SteerDuplicate, out)
+}
+
+func TestSteerInstanceGuarded_should_NotResend_When_TheWriteIsUnconfirmed(t *testing.T) {
+	svc, inst, rec, clk := newGuardedSteerFixture(t, notReadyNone)
+	rec.writeErr = fmt.Errorf("timed out: %w", access.ErrSteerUnconfirmed)
+
+	out, err := svc.SteerInstanceGuarded(context.Background(), inst, "sigA", "msg")
+	require.ErrorIs(t, err, access.ErrSteerUnconfirmed)
+	assert.Equal(t, access.SteerFailed, out, "unconfirmed is not reported as delivered")
+
+	clk.T = clk.T.Add(30 * time.Second)
+	out, err = svc.SteerInstanceGuarded(context.Background(), inst, "sigA", "msg")
+	require.NoError(t, err)
+	assert.Equal(t, access.SteerDuplicate, out)
+	assert.Equal(t, 1, rec.writes)
 }

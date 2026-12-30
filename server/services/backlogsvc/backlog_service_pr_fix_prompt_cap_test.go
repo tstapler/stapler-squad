@@ -2,6 +2,7 @@ package backlogsvc
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
@@ -21,6 +23,7 @@ type promptTickOpts struct {
 	fixContext string
 	notReady   bool
 	steerErr   error
+	authors    []string
 }
 
 type promptTickOpt func(*promptTickOpts)
@@ -29,6 +32,10 @@ func withFixContext(c string) promptTickOpt { return func(o *promptTickOpts) { o
 func withNotReady() promptTickOpt           { return func(o *promptTickOpts) { o.notReady = true } }
 func withSteerError(err error) promptTickOpt {
 	return func(o *promptTickOpts) { o.steerErr = err }
+}
+
+func withCommentFrom(authors ...string) promptTickOpt {
+	return func(o *promptTickOpts) { o.fixContext, o.authors = commentFixContext, authors }
 }
 
 func spendPromptCap(t *testing.T, storage *session.Storage, itemID string) {
@@ -71,7 +78,11 @@ func promptTick(t *testing.T, storage *session.Storage, itemID string, idle time
 	bus := events.NewEventBus(16)
 	svc.SetEventBus(bus)
 	ch, _ := bus.Subscribe(t.Context())
-	require.NoError(t, svc.AutoReopenForPRFix(t.Context(), itemID, o.fixContext))
+	ctx := t.Context()
+	if o.authors != nil {
+		ctx = markerstore.WithCommentPromptAuthors(ctx, o.authors)
+	}
+	require.NoError(t, svc.AutoReopenForPRFix(ctx, itemID, o.fixContext))
 	return len(steerer.steerCalls), drainNotifications(ch)
 }
 
@@ -218,4 +229,55 @@ func TestAutoReopenForPRFixWithKnownSession_should_ReportAHeldPrompt(t *testing.
 
 	require.ErrorIs(t, svc.AutoReopenForPRFixWithKnownSession(t.Context(), itemID, ciOnlyFixContext, nil), backlog.ErrPRFixPromptHeld)
 	require.NoError(t, svc.AutoReopenForPRFix(t.Context(), itemID, ciOnlyFixContext))
+}
+
+const commentFixContext = "## PR comments\n@ci-bot: coverage changed on the latest push\n"
+
+// Between two pushes the PR is healthy, which writes a reset marker.
+func TestAutoReopenForPRFix_should_BoundCommentPrompts_When_HealthyTicksFollowEachOne(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+
+	total := 0
+	for i := range 6 {
+		sent, _ := promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+		total += sent
+		storage.RecordFlowMarker(t.Context(), itemID, markerstore.FlowMarkerPRFixPrompt,
+			fmt.Sprintf("%s%d", markerstore.PRFixPromptResetPrefix, i), 42)
+	}
+
+	assert.Equal(t, 3, total)
+}
+
+func TestAutoReopenForPRFix_should_PromptForANewAuthor_When_ABotSpentTheCommentCap(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	for range 3 {
+		sent, _ := promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+		require.Equal(t, 1, sent)
+	}
+	sent, notes := promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+	require.Zero(t, sent)
+	require.Len(t, notes, 1)
+
+	sent, _ = promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot", "reviewer"))
+	assert.Equal(t, 1, sent)
+
+	sent, _ = promptTick(t, storage, itemID, time.Hour)
+	assert.Equal(t, 1, sent, "comment prompts do not spend the CI cap")
+}
+
+func TestAutoReopenForPRFix_should_CountAnUnconfirmedDelivery(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	for range 3 {
+		sent, _ := promptTick(t, storage, itemID, time.Hour, withSteerError(access.ErrSteerUnconfirmed))
+		require.Equal(t, 1, sent)
+	}
+
+	sent, _ := promptTick(t, storage, itemID, time.Hour)
+	assert.Zero(t, sent)
 }

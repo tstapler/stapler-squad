@@ -185,7 +185,8 @@ func (s *SessionService) SteerInstanceGuarded(ctx context.Context, inst *instanc
 			abandoned = true
 			return access.SteerBusy, nil
 		}
-		release(false)
+		// A prompt that may have arrived is recorded as sent, so it is not resent.
+		release(errors.Is(err, access.ErrSteerUnconfirmed))
 		return access.SteerFailed, err
 	}
 	release(true)

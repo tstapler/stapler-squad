@@ -17,13 +17,39 @@ import (
 )
 
 // maxPRFixPrompts bounds how often one session is prompted for the same kind of
-// PR problem before the item is handed to the owner.
+// PR problem (or, for comment-only prompts, per comment author) before the item
+// is handed to the owner.
 const maxPRFixPrompts = 3
 
 const promptCapContext = "PR-fix prompt cap reached"
 
 func promptMarkerPrefix(sessionUUID string, reason reasonSignature) string {
 	return sessionUUID + "|" + reason.key("") + "|"
+}
+
+// commentMarkerPrefix keeps comment-only prompts apart from the other caps, which
+// a recovery marker resets.
+func commentMarkerPrefix(sessionUUID string) string { return sessionUUID + "|comments|" }
+
+// commentPromptCount is the fewest prompts any of authors has caused, so one
+// author who still has budget gets through.
+func commentPromptCount(markers []markerstore.FlowMarkerData, prNumber int, sessionUUID string, authors []string) int {
+	perAuthor := map[string]int{}
+	for _, m := range markers {
+		rest, ok := strings.CutPrefix(m.Value, commentMarkerPrefix(sessionUUID))
+		if !ok || m.PRNumber != prNumber {
+			continue
+		}
+		names, _, _ := strings.Cut(rest, "|")
+		for _, a := range strings.Split(names, ",") {
+			perAuthor[a]++
+		}
+	}
+	fewest := perAuthor[authors[0]]
+	for _, a := range authors[1:] {
+		fewest = min(fewest, perAuthor[a])
+	}
+	return fewest
 }
 
 // promptCount is durable, so a service restart does not reset the cap. It counts
@@ -39,6 +65,9 @@ func (s *DeliveryHandlers) promptCount(ctx context.Context, itemID, sessionUUID 
 	markers, err := s.storage.ListFlowMarkersForItem(ctx, itemID, markerstore.FlowMarkerPRFixPrompt, time.Time{}, time.Now().Add(time.Hour))
 	if err != nil {
 		return 0, 0, fmt.Errorf("list prompt markers: %w", err)
+	}
+	if authors := markerstore.CommentPromptAuthors(ctx); len(authors) > 0 {
+		return commentPromptCount(markers, item.PrNumber, sessionUUID, authors), item.PrNumber, nil
 	}
 	n := 0
 	for _, m := range markers {
@@ -66,8 +95,11 @@ func (s *DeliveryHandlers) recordPrompt(ctx context.Context, itemID, sessionUUID
 	if s.storage == nil {
 		return
 	}
-	s.storage.RecordFlowMarkerForItemPR(ctx, itemID, markerstore.FlowMarkerPRFixPrompt,
-		promptMarkerPrefix(sessionUUID, reason)+uuid.New().String())
+	prefix := promptMarkerPrefix(sessionUUID, reason)
+	if authors := markerstore.CommentPromptAuthors(ctx); len(authors) > 0 {
+		prefix = commentMarkerPrefix(sessionUUID) + strings.Join(authors, ",") + "|"
+	}
+	s.storage.RecordFlowMarkerForItemPR(ctx, itemID, markerstore.FlowMarkerPRFixPrompt, prefix+uuid.New().String())
 }
 
 func (s *DeliveryHandlers) quietPastStale(sessionUUID string) bool {
@@ -125,7 +157,7 @@ func (s *DeliveryHandlers) surfacePromptCap(ctx context.Context, itemID, itemTit
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
 		notify.DerivePriority(true, true), // urgent, important — automation gave up
-		fmt.Sprintf("Needs you — %s: PR still failing after %d prompts", itemTitle, maxPRFixPrompts),
+		fmt.Sprintf("Needs you — %s: PR still needs work after %d prompts", itemTitle, maxPRFixPrompts),
 		itemTitle+" — "+body,
 		map[string]string{"item_id": itemID},
 	))
