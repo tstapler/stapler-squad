@@ -60,6 +60,8 @@ func TestNewAskSpec_should_RejectTheAsk_When_ItBreaksARule(t *testing.T) {
 		"criterion elsewhere":    func(s *AskSpec) { s.Questions[0].Criterion = intPtr(1) },
 		"effect without item":    func(s *AskSpec) { s.ItemID = "" },
 		"agent target":           func(s *AskSpec) { s.Questions[4].Target = &AskTarget{} },
+		"repeated waive":         func(s *AskSpec) { s.Questions[0] = s.Questions[3]; s.Questions[0].ID = "again" },
+		"repeated plan":          func(s *AskSpec) { s.Questions[0] = s.Questions[4]; s.Questions[0].ID = "again" },
 		"javascript link":        func(s *AskSpec) { s.Context.Links = []string{"javascript:alert(1)"} },
 	}
 	for name, breakIt := range cases {

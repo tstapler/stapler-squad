@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -175,6 +176,7 @@ func (s AskSpec) validate() error {
 		return err
 	}
 	seen := make(map[string]bool, len(s.Questions))
+	targets := make(map[string]bool, len(s.Questions))
 	for _, q := range s.Questions {
 		if seen[q.ID] {
 			return askErrorf("duplicate question id %q", q.ID)
@@ -183,6 +185,18 @@ func (s AskSpec) validate() error {
 		if err := q.validate(s.ItemID); err != nil {
 			return err
 		}
+		if !q.Kind.HasServerChoices() {
+			continue
+		}
+		// Two questions on one target could be answered in opposite ways.
+		key := string(q.Kind)
+		if q.Criterion != nil {
+			key += "/" + strconv.Itoa(*q.Criterion)
+		}
+		if targets[key] {
+			return askErrorf("question %q: repeats the target of another %s question", q.ID, q.Kind)
+		}
+		targets[key] = true
 	}
 	return nil
 }
