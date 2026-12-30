@@ -2,6 +2,7 @@ package approvalkit
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -9,6 +10,12 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+)
+
+// Resolve refusals: the decision cannot reach the agent, so it was not delivered.
+var (
+	ErrApprovalOrphaned = errors.New("the server restarted while this request was waiting, so nothing is listening for the answer; answer it in the session's terminal")
+	ErrApprovalExpired  = errors.New("the request stopped waiting for an answer; answer it in the session's terminal")
 )
 
 // ApprovalDecision is the user's response to a pending approval.
@@ -218,25 +225,27 @@ func (s *ApprovalStore) IsHumanResolving(id string) bool {
 }
 
 // Resolve sends a decision to the pending approval and removes it from the store.
-// Returns an error if the approval doesn't exist or was already resolved.
-// For orphaned approvals (loaded from disk after restart), the record is simply removed
-// since there is no live HTTP connection to send the decision to.
+// It returns nil only when the decision was handed to a waiting hook handler.
+// ErrApprovalOrphaned also removes the record (nothing will ever wait on it);
+// ErrApprovalExpired leaves it for the handler or CleanupExpired to retire.
 func (s *ApprovalStore) Resolve(id string, decision ApprovalDecision) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	a, ok := s.pending[id]
 	if !ok {
-		s.mu.Unlock()
 		return fmt.Errorf("approval %s not found or already resolved", id)
+	}
+	orphaned := a.Orphaned || a.decisionCh == nil
+	if !orphaned && !a.ExpiresAt.IsZero() && !time.Now().Before(a.ExpiresAt) {
+		return ErrApprovalExpired
 	}
 	delete(s.pending, id)
 	s.removeFromSessionIndex(a.SessionID, id)
 	s.persistToDiskLocked()
-	s.mu.Unlock()
 
-	// Orphaned approvals have no live HTTP connection -- just remove the record.
-	if a.Orphaned || a.decisionCh == nil {
+	if orphaned {
 		log.Info("[ApprovalPersistence] removed orphaned approval", "approval_id", id, "session", a.SessionID)
-		return nil
+		return ErrApprovalOrphaned
 	}
 
 	// Send decision non-blocking (channel is buffered with capacity 1)

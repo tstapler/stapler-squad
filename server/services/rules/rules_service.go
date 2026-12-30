@@ -686,6 +686,9 @@ func (rs *RulesService) reconcilePendingApprovals(counts *reconcileCounts) {
 	pending := rs.approvalSvc.ListPendingApprovalsInternal()
 	sort.Slice(pending, func(i, j int) bool { return pending[i].CreatedAt.Before(pending[j].CreatedAt) })
 	for _, a := range pending {
+		if a.Orphaned {
+			continue // no hook is waiting, so a rule has nothing to answer
+		}
 		payload := classifier.PermissionRequestPayload{
 			ToolName: a.ToolName, ToolInput: a.ToolInput,
 			Cwd: a.Cwd, PermissionMode: a.PermissionMode,

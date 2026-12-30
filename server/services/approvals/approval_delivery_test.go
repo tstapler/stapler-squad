@@ -1,0 +1,58 @@
+package approvals
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
+)
+
+func resolveViaRPC(svc *ApprovalService, id, decision string) (*connect.Response[sessionv1.ResolveApprovalResponse], error) {
+	return svc.ResolveApproval(context.Background(), connect.NewRequest(
+		&sessionv1.ResolveApprovalRequest{ApprovalId: id, Decision: decision}))
+}
+
+func TestResolveApproval_should_Fail_When_TheApprovalSurvivedAServerRestart(t *testing.T) {
+	t.Parallel()
+	for _, decision := range []string{"allow", "deny"} {
+		t.Run(decision, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "pending_approvals.json")
+			before := approvalkit.NewApprovalStore(path)
+			require.NoError(t, before.Create(newTestPendingApproval("a1", "s1", "Bash")))
+
+			reloaded := approvalkit.NewApprovalStore(path)
+			_, err := resolveViaRPC(NewApprovalService(reloaded), "a1", decision)
+
+			assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+			assert.ErrorIs(t, err, approvalkit.ErrApprovalOrphaned)
+			_, stillListed := reloaded.Get("a1")
+			assert.False(t, stillListed, "an orphaned record is cleared by the refused attempt")
+		})
+	}
+}
+
+func TestResolveApproval_should_Fail_When_TheHookHasStoppedWaiting(t *testing.T) {
+	t.Parallel()
+	store := approvalkit.NewApprovalStore("")
+	a := newTestPendingApproval("a1", "s1", "Bash")
+	a.ExpiresAt = time.Now().Add(-time.Second)
+	require.NoError(t, store.Create(a))
+
+	_, err := resolveViaRPC(NewApprovalService(store), "a1", "allow")
+
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	assert.ErrorIs(t, err, approvalkit.ErrApprovalExpired)
+	select {
+	case d := <-a.Decisions():
+		t.Fatalf("decision %q was queued for a hook that had stopped waiting", d.Behavior)
+	default:
+	}
+}

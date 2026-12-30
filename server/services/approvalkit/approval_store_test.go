@@ -130,7 +130,7 @@ func TestResolve_should_RemoveOrphanedWithoutDelivering(t *testing.T) {
 	a := newPending("a1", "s", "Bash")
 	a.Orphaned = true
 	require.NoError(t, s.Create(a))
-	require.NoError(t, s.Resolve("a1", ApprovalDecision{Behavior: "allow"}))
+	require.ErrorIs(t, s.Resolve("a1", ApprovalDecision{Behavior: "allow"}), ErrApprovalOrphaned)
 	assertNoDecision(t, a)
 	_, ok := s.Get("a1")
 	assert.False(t, ok)
@@ -142,7 +142,7 @@ func TestResolve_should_RemoveWhenDecisionChannelNil(t *testing.T) {
 	a := newPending("a1", "s", "Bash")
 	s.pending["a1"] = a
 	s.bySession["s"] = []string{"a1"}
-	require.NoError(t, s.Resolve("a1", ApprovalDecision{Behavior: "allow"}))
+	require.ErrorIs(t, s.Resolve("a1", ApprovalDecision{Behavior: "allow"}), ErrApprovalOrphaned)
 	_, ok := s.Get("a1")
 	assert.False(t, ok)
 }

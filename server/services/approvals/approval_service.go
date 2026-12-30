@@ -168,6 +168,9 @@ func (as *ApprovalService) resolveApproval(ctx context.Context, approvalID, deci
 	}
 
 	if err := as.approvalStore.Resolve(approvalID, decision); err != nil {
+		if errors.Is(err, approvalkit.ErrApprovalOrphaned) || errors.Is(err, approvalkit.ErrApprovalExpired) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
 		if as.notificationStore != nil {
 			if rec, ok := as.notificationStore.GetByID(approvalID); ok && rec.IsReconciled() {
 				ruleName := rec.Metadata["classifier_rule_name"]
