@@ -149,6 +149,7 @@ describe("layer host", () => {
     const { host } = capturedXtermProps.mobileInput;
     expect(host.getModifiers().ctrl).toBe(false);
     fireEvent.pointerDown(screen.getByLabelText("Control modifier"));
+    fireEvent.pointerUp(screen.getByLabelText("Control modifier"));
     expect(host.getModifiers().ctrl).toBe(true);
     // The keymap turns "c" into ^C and consumes the armed modifier exactly once.
     expect(screen.getByLabelText(/Ctrl active/)).toHaveAttribute("aria-pressed", "true");

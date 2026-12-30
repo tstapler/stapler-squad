@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { mobileDebug } from '@/lib/terminal/mobileDebug';
 import { describeDevice } from '@/lib/telemetry/clientLogShipper';
 import { bottomExtra, createLvhProbe, isIosLike } from '@/lib/viewport/keyboardExtra';
+import { zoomedTouchTargetPx } from '@/lib/viewport/touchTarget';
 
 interface ViewportContextValue {
   isMobile: boolean;    // < 600px
@@ -90,6 +91,9 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
         root.style.removeProperty('--safe-area-bottom');
         delete root.dataset.vkb;
       }
+      const target = zoomedTouchTargetPx(window);
+      if (target) root.style.setProperty('--min-touch-target', `${target}px`);
+      else root.style.removeProperty('--min-touch-target');
       // Small threshold avoids false positives from browser chrome/rounding jitter.
       setViewport(prev => (prev.isVirtualKeyboardOpen === kb > 100 ? prev : { ...prev, isVirtualKeyboardOpen: kb > 100 }));
       return { kb, extra, zoomed };
@@ -135,6 +139,7 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       lvhProbe.dispose();
       document.documentElement.style.removeProperty('--vv-bottom-extra');
       document.documentElement.style.removeProperty('--nav-clearance');
+      document.documentElement.style.removeProperty('--min-touch-target');
       document.documentElement.style.removeProperty('--safe-area-bottom');
       document.documentElement.style.removeProperty('--viewport-offset-top');
       document.documentElement.style.removeProperty('--vv-top');
