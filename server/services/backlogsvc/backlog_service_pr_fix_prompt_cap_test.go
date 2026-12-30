@@ -3,6 +3,7 @@ package backlogsvc
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -324,4 +325,83 @@ func TestAutoReopenForPRFix_should_StillReportABlockedCIFix_When_TheCommentCapIs
 	_, notes = promptTick(t, storage, itemID, time.Hour, withNotReady())
 	assert.NotEmpty(t, notes, "a CI failure is a different problem")
 	assert.True(t, steerFailedOpen(t, storage, itemID))
+}
+
+func steerFailedContext(t *testing.T, storage *session.Storage, itemID string) string {
+	t.Helper()
+	row, open, err := storage.UnresolvedStuckState(t.Context(), itemID, domain.StuckReasonSteerFailed)
+	require.NoError(t, err)
+	require.True(t, open)
+	return row.Context
+}
+
+func spendCommentCap(t *testing.T, storage *session.Storage, itemID string) {
+	t.Helper()
+	for range 4 {
+		promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+	}
+	require.Contains(t, steerFailedContext(t, storage, itemID), markerstore.CommentPromptCapContext)
+}
+
+func TestAutoReopenForPRFix_should_KeepTheCommentHandoff_When_ALaterDeliveryFails(t *testing.T) {
+	t.Parallel()
+	for name, steerErr := range map[string]error{"failed": errors.New("pane gone"), "unconfirmed": access.ErrSteerUnconfirmed} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			storage := svctest.CreateTestStorage(t)
+			itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+			spendCommentCap(t, storage, itemID)
+
+			_, notes := promptTick(t, storage, itemID, time.Hour, withSteerError(steerErr))
+
+			assert.NotEmpty(t, notes, "the failure is still reported")
+			assert.True(t, strings.HasPrefix(steerFailedContext(t, storage, itemID), markerstore.CommentPromptCapContext))
+		})
+	}
+}
+
+// A spent CI cap shares the steer_failed row with the comment handoff.
+func TestAutoReopenForPRFix_should_KeepBothCaps_When_TheCICapIsSpentToo(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	spendCommentCap(t, storage, itemID)
+	spendPromptCap(t, storage, itemID)
+
+	_, notes := promptTick(t, storage, itemID, time.Hour)
+	require.Len(t, notes, 1)
+	row := steerFailedContext(t, storage, itemID)
+	assert.True(t, strings.HasPrefix(row, markerstore.CommentPromptCapContext), row)
+	assert.Contains(t, row, "failing CI")
+
+	for range 2 {
+		_, notes = promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+		assert.Empty(t, notes, "comment cap already told")
+		_, notes = promptTick(t, storage, itemID, time.Hour)
+		assert.Empty(t, notes, "CI cap already told")
+	}
+	_, notes = promptTick(t, storage, itemID, time.Hour, withNotReady())
+	assert.Empty(t, notes, "the spent CI cap still silences the degrade path")
+
+	sent, _ := promptTick(t, storage, itemID, time.Hour, withCommentFrom("reviewer"))
+	require.Equal(t, 1, sent)
+	row = steerFailedContext(t, storage, itemID)
+	assert.NotContains(t, row, markerstore.CommentPromptCapContext, "a delivered comment closes only the comment cap")
+	assert.Contains(t, row, "failing CI")
+}
+
+// The other order: the CI cap is open first, then the comment cap is spent.
+func TestAutoReopenForPRFix_should_KeepBothCaps_When_TheCommentCapIsSpentSecond(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	spendPromptCap(t, storage, itemID)
+	promptTick(t, storage, itemID, time.Hour)
+	spendCommentCap(t, storage, itemID)
+
+	row := steerFailedContext(t, storage, itemID)
+	assert.True(t, strings.HasPrefix(row, markerstore.CommentPromptCapContext), row)
+	assert.Contains(t, row, "failing CI")
+	_, notes := promptTick(t, storage, itemID, time.Hour)
+	assert.Empty(t, notes)
 }

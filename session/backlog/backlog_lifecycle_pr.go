@@ -1847,15 +1847,25 @@ func withCommentOnlyPrompt(ctx context.Context, status *git.PRStatus, addressedA
 }
 
 // resolveSteerFailedOnRecovery leaves a spent comment cap open: a healthy PR
-// does not mean the owner has read the comments handed to them.
+// does not mean the owner has read the comments handed to them. Any other cap is
+// refunded by recovery, so its line goes.
 func (l *BacklogLifecycleListener) resolveSteerFailedOnRecovery(ctx context.Context, er *session.EntRepository, itemID string) {
 	row, open, err := l.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
 	if err != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] read steer_failed item=%s: %v", itemID, err)
 		return
 	}
-	if open && !strings.HasPrefix(row.Context, markerstore.CommentPromptCapContext) {
+	if !open {
+		return
+	}
+	comments, other := markerstore.SplitPromptCaps(row.Context)
+	switch {
+	case comments == "":
 		l.resolveStuckLogged(ctx, er, itemID, domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
+	case other != "":
+		if _, err := l.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, domain.BacklogStatusPRPending, comments); err != nil {
+			log.WarningLog().Printf("[BacklogLifecycle] drop refunded prompt cap item=%s: %v", itemID, err)
+		}
 	}
 }
 

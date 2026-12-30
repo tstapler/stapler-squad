@@ -2,6 +2,7 @@ package markerstore
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -39,9 +40,32 @@ const (
 // PR recovered: prompts before it no longer count against the cap.
 const PRFixPromptResetPrefix = "recovered|"
 
+// PromptCapContext starts every prompt-cap line of a steer_failed context.
+const PromptCapContext = "PR-fix prompt cap reached"
+
 // CommentPromptCapContext starts the steer_failed context of a spent comment
 // cap. A healthy PR does not resolve that row.
-const CommentPromptCapContext = "PR-fix prompt cap reached for comments"
+const CommentPromptCapContext = PromptCapContext + " for comments"
+
+// SplitPromptCaps returns a steer_failed context's comment-cap line and its other
+// cap line, "" when absent. One row holds both, a line each.
+func SplitPromptCaps(stuckContext string) (comments, other string) {
+	for _, line := range strings.Split(stuckContext, "\n") {
+		switch {
+		case strings.HasPrefix(line, CommentPromptCapContext):
+			comments = line
+		case strings.HasPrefix(line, PromptCapContext):
+			other = line
+		}
+	}
+	return comments, other
+}
+
+// JoinPromptCaps is SplitPromptCaps's inverse. The comment line leads, so the
+// context still starts with CommentPromptCapContext.
+func JoinPromptCaps(comments, other string) string {
+	return strings.Trim(comments+"\n"+other, "\n")
+}
 
 type commentPromptKey struct{}
 

@@ -386,7 +386,7 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 	s.steerDedup.Store(itemID, nextLastSteerReason(last, candidate, activeSessionUUID, sent))
 	if sent {
 		s.recordPrompt(ctx, itemID, activeSessionUUID, candidate)
-		s.resolveCommentCap(ctx, itemID)
+		s.resolveCommentCap(ctx, itemID, currentStatus)
 	}
 	s.notifyActiveSessionSteered(ctx, itemID, itemTitle, currentStatus, activeSessionUUID, message, program, candidate, deliverErr)
 	return sent
@@ -519,7 +519,7 @@ func (s *DeliveryHandlers) notifyActiveSessionSteered(ctx context.Context, itemI
 
 	log.WarningLog().Printf("[AutoReopenForPRFix] failed to steer active session %s for item %s: %v", activeSessionUUID, itemID, deliverErr)
 	// An open prompt-cap row keeps its context: rewriting it would re-notify later.
-	if s.storage != nil && !s.promptCapSilences(ctx, itemID) {
+	if s.storage != nil && !s.promptCapOpen(ctx, itemID) {
 		if _, err := s.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, currentStatus,
 			fmt.Sprintf("AutoReopenForPRFix failed to steer active session %s (%s): %v", activeSessionUUID, reasonPhrase, deliverErr)); err != nil {
 			log.WarningLog().Printf("[AutoReopenForPRFix] MarkStuck(steer_failed) item=%s: %v", itemID, err)

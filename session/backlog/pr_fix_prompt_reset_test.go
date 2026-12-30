@@ -176,3 +176,23 @@ func TestReconcilePRPending_should_KeepASpentCommentCapOpen_When_ThePRIsClean(t 
 	require.NoError(t, err)
 	assert.True(t, open)
 }
+
+// Recovery refunds the CI cap, so its line must go while the comment handoff stays.
+func TestReconcilePRPending_should_DropOnlyTheCICap_When_ThePRIsClean(t *testing.T) {
+	t.Parallel()
+	checker := failingCIChecker()
+	f := newLandedPR(t, checker, intoReleaseBranch)
+	ctx := context.Background()
+	comment := markerstore.CommentPromptCapContext + " on PR #1: x"
+	_, err := f.storage.MarkStuck(ctx, f.itemID, domain.StuckReasonSteerFailed, domain.BacklogStatusPRPending,
+		comment+"\n"+markerstore.PromptCapContext+" for PR #1: y")
+	require.NoError(t, err)
+
+	checker.status = &git.PRStatus{Mergeable: "MERGEABLE"}
+	f.sweep()
+
+	row, open, err := f.storage.UnresolvedStuckState(ctx, f.itemID, domain.StuckReasonSteerFailed)
+	require.NoError(t, err)
+	require.True(t, open)
+	assert.Equal(t, comment, row.Context)
+}

@@ -18,7 +18,7 @@ session/flowstore files=9 loc=936 imports=12
 session/wakestore files=5 loc=615 imports=4
 session/stagecfg files=11 loc=1832 imports=11
 session/workflowengine files=14 loc=3842 imports=12
-session/markerstore files=6 loc=493 imports=6
+session/markerstore files=6 loc=518 imports=6
 session/shellstore files=2 loc=130 imports=5
 session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6

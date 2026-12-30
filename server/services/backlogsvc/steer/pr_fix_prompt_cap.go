@@ -22,8 +22,6 @@ import (
 // is handed to the owner.
 const maxPRFixPrompts = 3
 
-const promptCapContext = "PR-fix prompt cap reached"
-
 // commentPromptWindow is how long a comment prompt counts against its author, so
 // a reviewer who spent the cap gets through again the next day.
 const commentPromptWindow = 24 * time.Hour
@@ -93,7 +91,7 @@ func (s *DeliveryHandlers) promptCapOpen(ctx context.Context, itemID string) boo
 		return false
 	}
 	row, open, err := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
-	return err == nil && open && strings.HasPrefix(row.Context, promptCapContext)
+	return err == nil && open && strings.HasPrefix(row.Context, markerstore.PromptCapContext)
 }
 
 // promptCapSilences reports an open cap row that already covers this prompt's
@@ -106,7 +104,11 @@ func (s *DeliveryHandlers) promptCapSilences(ctx context.Context, itemID string)
 		return true
 	}
 	row, _, err := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
-	return err == nil && !strings.HasPrefix(row.Context, markerstore.CommentPromptCapContext)
+	if err != nil {
+		return false
+	}
+	_, other := markerstore.SplitPromptCaps(row.Context)
+	return other != ""
 }
 
 func (s *DeliveryHandlers) recordPrompt(ctx context.Context, itemID, sessionUUID string, reason reasonSignature) {
@@ -153,7 +155,7 @@ func (s *DeliveryHandlers) holdRepeatPrompt(ctx context.Context, itemID, itemTit
 // past them, or they would keep the PR from ever reading as healthy.
 func (s *DeliveryHandlers) surfacePromptCap(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, sessionUUID string, reason reasonSignature, prNumber int) {
 	authors := markerstore.CommentPromptAuthors(ctx)
-	prefix := fmt.Sprintf("%s for PR #%d:", promptCapContext, prNumber)
+	prefix := fmt.Sprintf("%s for PR #%d:", markerstore.PromptCapContext, prNumber)
 	body := fmt.Sprintf("%s session %s was prompted %d times for %s and is idle again while the PR still needs fixes.",
 		prefix, sessionUUID, maxPRFixPrompts, humanReadableReasonSet(reason))
 	if len(authors) > 0 {
@@ -177,10 +179,19 @@ func (s *DeliveryHandlers) markPromptCap(ctx context.Context, itemID, itemTitle 
 		log.WarningLog().Printf("[AutoReopenForPRFix] read steer_failed item=%s: %v", itemID, err)
 		return false
 	}
-	if open && strings.HasPrefix(row.Context, prefix) {
+	var comments, other string
+	if open {
+		comments, other = markerstore.SplitPromptCaps(row.Context)
+	}
+	line := &other
+	if strings.HasPrefix(prefix, markerstore.CommentPromptCapContext) {
+		line = &comments
+	}
+	if strings.HasPrefix(*line, prefix) {
 		return true
 	}
-	applied, err := s.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, currentStatus, body)
+	*line = body
+	applied, err := s.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, currentStatus, markerstore.JoinPromptCaps(comments, other))
 	if err != nil || !applied {
 		log.WarningLog().Printf("[AutoReopenForPRFix] MarkStuck(prompt cap) item=%s applied=%t: %v", itemID, applied, err)
 		return false
@@ -200,17 +211,26 @@ func (s *DeliveryHandlers) markPromptCap(ctx context.Context, itemID, itemTitle 
 	return true
 }
 
-// resolveCommentCap closes a comment-cap row once a comment prompt gets through,
-// so the next time the cap is spent the owner is told again.
-func (s *DeliveryHandlers) resolveCommentCap(ctx context.Context, itemID string) {
+// resolveCommentCap drops the comment cap once a comment prompt gets through, so
+// the next time the cap is spent the owner is told again. Another cap stays open.
+func (s *DeliveryHandlers) resolveCommentCap(ctx context.Context, itemID string, currentStatus domain.BacklogStatus) {
 	if s.storage == nil || len(markerstore.CommentPromptAuthors(ctx)) == 0 {
 		return
 	}
 	row, open, err := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
-	if err != nil || !open || !strings.HasPrefix(row.Context, markerstore.CommentPromptCapContext) {
+	if err != nil || !open {
 		return
 	}
-	if _, err := s.storage.ResolveStuck(ctx, itemID, domain.StuckReasonSteerFailed); err != nil {
-		log.WarningLog().Printf("[AutoReopenForPRFix] ResolveStuck(comment cap) item=%s: %v", itemID, err)
+	comments, other := markerstore.SplitPromptCaps(row.Context)
+	switch {
+	case comments == "":
+		return
+	case other == "":
+		_, err = s.storage.ResolveStuck(ctx, itemID, domain.StuckReasonSteerFailed)
+	default:
+		_, err = s.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, currentStatus, other)
+	}
+	if err != nil {
+		log.WarningLog().Printf("[AutoReopenForPRFix] drop comment cap item=%s: %v", itemID, err)
 	}
 }
