@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 )
 
@@ -74,5 +76,40 @@ func TestResolveApproval_should_KeepTheOldAnswer_When_TheDeliveryCheckIsOff(t *t
 	for _, id := range []string{"a1", "a2"} {
 		_, err := resolveViaRPC(NewApprovalService(reloaded), id, "allow")
 		assert.NoError(t, err, id)
+	}
+}
+
+func TestResolveApproval_should_TellEveryClient_When_TheDecisionCannotBeDelivered(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "pending_approvals.json")
+	require.NoError(t, approvalkit.NewApprovalStore(path).Create(newTestPendingApproval("orphaned", "s1", "Bash")))
+	store := approvalkit.NewApprovalStore(path)
+	store.SetDeliveryCheck(flagOn)
+	expired := newTestPendingApproval("expired", "s2", "Bash")
+	expired.ExpiresAt = time.Now().Add(-time.Second)
+	require.NoError(t, store.Create(expired))
+
+	for id, want := range map[string]struct{ session, stamp string }{
+		"orphaned": {"s1", "canceled"}, "expired": {"s2", "timeout"},
+	} {
+		spy, bus := &spyNotificationStore{}, events.NewEventBus(10)
+		svc := NewApprovalService(store)
+		svc.SetNotificationStore(spy)
+		svc.SetEventBus(bus)
+		ch, _ := bus.Subscribe(t.Context())
+
+		_, err := resolveViaRPC(svc, id, "allow")
+
+		require.Error(t, err, id)
+		assert.Equal(t, []string{"set:" + id, "read:" + id}, spy.callLog, id)
+		assert.Equal(t, want.stamp, spy.records[id].Metadata["approval_decision"], id)
+		select {
+		case event := <-ch:
+			assert.Equal(t, pkgevents.EventApprovalResponse, event.Type, id)
+			assert.Equal(t, want.session, event.SessionID, id)
+			assert.False(t, event.Approved, id)
+		case <-time.After(time.Second):
+			t.Fatalf("%s: no response event", id)
+		}
 	}
 }

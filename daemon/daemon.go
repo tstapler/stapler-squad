@@ -72,7 +72,7 @@ func RunDaemon(cfg *config.Config) error {
 				// We only store started instances, but check anyway.
 				if instance.Started() && !instance.Paused() {
 					if _, hasPrompt := instance.HasUpdated(); hasPrompt {
-						instance.Terminal().TapEnter()
+						autoAccept(instance, instance.Terminal().TapEnter)
 						if err := instance.UpdateDiffStats(); err != nil {
 							if everyN.ShouldLog() {
 								log.Warn("could not update diff stats", "session", instance.Title, "err", err)
@@ -371,4 +371,14 @@ func StopDaemon() error {
 
 	log.Info("daemon process stopped successfully", "pid", pid)
 	return nil
+}
+
+// autoAccept presses Enter for a detected prompt unless the pane write gate withholds
+// automated writes from it.
+func autoAccept(pane interface{ CheckFreeformWrite() error }, tap func()) {
+	if err := pane.CheckFreeformWrite(); err != nil {
+		log.Debug("auto-yes held back", "err", err)
+		return
+	}
+	tap()
 }

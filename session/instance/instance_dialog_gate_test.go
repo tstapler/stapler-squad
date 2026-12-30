@@ -34,6 +34,25 @@ func TestClaudeComposerAtBottom_should_RecogniseRealIdleAndWorkingScreens(t *tes
 	}
 }
 
+func TestClaudeComposerAtBottom_should_RecogniseAWrappedDraft_When_TheStatusLineIsCustom(t *testing.T) {
+	t.Parallel()
+	const status = "\n  main | 42k tokens | $0.10\n"
+	for _, draft := range []string{
+		"❯ please rename the file and then\n  run every test in the package",
+		"> a draft long enough to wrap onto\n  a second row",
+	} {
+		assert.True(t, claudeComposerAtBottom(rule+"\n"+draft+"\n"+rule+status), draft)
+	}
+	for _, screen := range []string{
+		rule + "\n❯ 1. Yes\n  2. No\n" + rule + status,
+		rule + "\nApply this change?\n  Yes\n" + rule + status,
+		rule + "\n❯ draft\nnot a continuation row\n" + rule + status,
+		rule + "\n❯ draft\n  more\n" + rule + "\na\nb\nc\nd\n",
+	} {
+		assert.False(t, claudeComposerAtBottom(screen), screen)
+	}
+}
+
 // echoCapture is a composer holding typed text that reads like a numbered dialog row.
 const echoCapture = rule + "\n❯ 1. rename the file\n  2. run the tests\n" + rule + "\n"
 

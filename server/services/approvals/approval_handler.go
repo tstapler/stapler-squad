@@ -632,8 +632,9 @@ Reply with APPROVE: <reason> if safe, or DENY: <reason> if risky.`
 	case decision = <-approval.Decisions():
 		// User responded via ResolveApproval RPC
 		log.ForSession(sessionID).Info("[ApprovalHandler] approval resolved", "approval_id", approvalID, "behavior", decision.Behavior)
-	case <-time.After(h.approvalTimeout()):
-		// Server-side timeout (before the hook's 5-minute timeout).
+	case <-time.After(time.Until(approval.ExpiresAt)):
+		// Server-side timeout (before the hook's 5-minute timeout). Firing at ExpiresAt
+		// means a later Resolve sees the approval as expired rather than queueing for no one.
 		h.store.Remove(approvalID)
 		h.stampResolved(approvalID, sessionID, "timeout")
 		log.ForSession(sessionID).Info("[ApprovalHandler] approval timed out", "approval_id", approvalID, "source", source)

@@ -62,6 +62,9 @@ const composerEvidenceLines = 3
 
 func claudeComposerAtBottom(capture string) bool {
 	lines := strings.Split(capture, "\n")
+	if wrappedDraftAtBottom(lines) {
+		return true
+	}
 	for n, seen := len(lines)-1, 0; n >= 0 && seen < composerEvidenceLines; n-- {
 		line := strings.TrimSpace(dialogpresence.ANSIEscape.ReplaceAllString(lines[n], ""))
 		if line == "" {
@@ -73,6 +76,41 @@ func claudeComposerAtBottom(capture string) bool {
 		seen++
 	}
 	return false
+}
+
+// draftPrompt starts a composer holding text; a numbered row is a dialog's selection.
+var draftPrompt = regexp.MustCompile(`^[>❯] `)
+var numberedRow = regexp.MustCompile(`^[>❯] \d+\.`)
+
+// wrappedDraftAtBottom reports rule, prompt, indented continuation rows, rule, then at most
+// composerEvidenceLines status lines: a long draft under a status line of any wording.
+func wrappedDraftAtBottom(raw []string) bool {
+	var lines []string
+	for _, l := range raw {
+		if l = strings.TrimRight(dialogpresence.ANSIEscape.ReplaceAllString(l, ""), " \t\r"); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	end := len(lines) - 1
+	for status := 0; end >= 0 && !isRule(lines[end]); end, status = end-1, status+1 {
+		if status == composerEvidenceLines {
+			return false
+		}
+	}
+	for n := end - 1; n > 0; n-- {
+		if isRule(lines[n-1]) {
+			return draftPrompt.MatchString(lines[n]) && !numberedRow.MatchString(lines[n])
+		}
+		if !strings.HasPrefix(lines[n], "  ") {
+			return false
+		}
+	}
+	return false
+}
+
+func isRule(line string) bool {
+	line = strings.TrimSpace(line)
+	return len([]rune(line)) >= 10 && strings.Trim(line, "─") == ""
 }
 
 // CheckSubmit implements writelease.DialogGate. Typed text can make the composer
