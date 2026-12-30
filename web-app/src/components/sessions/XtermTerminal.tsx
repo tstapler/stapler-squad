@@ -1691,6 +1691,7 @@ export const XtermTerminal = forwardRef<XtermTerminalHandle, XtermTerminalProps>
       <button
         aria-label="Copy terminal scrollback to clipboard"
         className={styles.scrollbackCopyButton}
+        data-kb-hide=""
         onPointerDown={handleCopyScrollbackPointerDown}
       >
         📋 Copy all

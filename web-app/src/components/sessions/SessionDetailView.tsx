@@ -820,7 +820,7 @@ export function SessionDetailView({
   return (
     <div ref={containerRef} className={`${styles.container} ${isFullscreen ? styles.fullscreen : ""}`}>
       {queueDetail && !embedded && queueView.header}
-      {!queueDetail && !embedded && <div className={`${styles.header} ${isFullscreen ? styles.fullscreenMobileHeader : ""}`} data-testid="session-header">
+      {!queueDetail && !embedded && <div className={`${styles.header} ${isFullscreen ? styles.fullscreenMobileHeader : ""}`} data-testid="session-header" data-kb-hide="">
         <h2
           className={`${styles.title} ${isFullscreen ? styles.fullscreenMobileTitle : ""}`}
           title={session.title}
@@ -938,7 +938,7 @@ export function SessionDetailView({
       </div>}
       {queueView.askPanel}
 
-      <div className={styles.tabsWrapper} ref={tabRowRef} style={queueView.tabsHidden ? COLLAPSED_BAND_STYLE : undefined} data-testid={queueDetail ? "tab-band" : undefined}>
+      <div className={styles.tabsWrapper} ref={tabRowRef} data-kb-hide="" style={queueView.tabsHidden ? COLLAPSED_BAND_STYLE : undefined} data-testid={queueDetail ? "tab-band" : undefined}>
       <div
         className={`${styles.tabs} ${isFullscreen ? styles.fullscreenMobileTabs : ""}`}
         role="tablist"
@@ -1054,6 +1054,7 @@ export function SessionDetailView({
           role="tabpanel"
           aria-labelledby="tab-terminal"
           aria-hidden={activeTab !== "terminal"}
+          data-terminal-visible={activeTab === "terminal" && !queueView.askFills ? "" : undefined}
           style={{ display: activeTab === "terminal" && !queueView.askFills ? "flex" : "none" }}
         >
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
@@ -1214,6 +1215,7 @@ export function SessionDetailView({
               role="tabpanel"
               aria-labelledby={`tab-${shellKey}`}
               aria-hidden={activeTabId !== shellKey}
+              data-terminal-visible={activeTabId === shellKey ? "" : undefined}
               style={{ display: activeTabId === shellKey ? "flex" : "none", flexDirection: "column" }}
             >
               <TerminalOutput
