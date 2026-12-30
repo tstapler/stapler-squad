@@ -35,6 +35,22 @@ type HookReceiver struct {
 
 	// postToolUse, when set, hears every PostToolUse receipt with the tool name.
 	postToolUse PostToolUseObserver
+	// turnBoundary, when set, hears every Stop and UserPromptSubmit.
+	turnBoundary TurnBoundaryObserver
+}
+
+// TurnBoundaryObserver is told a session's turn ended or a new one began, which
+// means no dialog of the earlier turn is still open. sessionID is as for
+// PostToolUseObserver.
+type TurnBoundaryObserver func(ctx context.Context, sessionID string)
+
+// SetTurnBoundaryObserver installs the observer; call it before serving.
+func (h *HookReceiver) SetTurnBoundaryObserver(o TurnBoundaryObserver) { h.turnBoundary = o }
+
+func (h *HookReceiver) observeTurnBoundary(ctx context.Context, sessionID string) {
+	if h.turnBoundary != nil {
+		h.turnBoundary(ctx, sessionID)
+	}
 }
 
 // PostToolUseObserver is told which tool a session's PostToolUse hook ran for.
@@ -66,6 +82,7 @@ func (h *HookReceiver) HandleStop(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.Header.Get(sessionIDHeader)
 	size := h.drainBody(r)
 	log.Info("[hook/stop]", "session", sessionID, "bytes", size)
+	h.observeTurnBoundary(r.Context(), sessionID)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -98,6 +115,7 @@ func (h *HookReceiver) HandlePromptSubmit(w http.ResponseWriter, r *http.Request
 	sessionID := r.Header.Get(sessionIDHeader)
 	size := h.drainBody(r)
 	log.Info("[hook/prompt-submit]", "session", sessionID, "bytes", size)
+	h.observeTurnBoundary(r.Context(), sessionID)
 	w.WriteHeader(http.StatusOK)
 }
 
