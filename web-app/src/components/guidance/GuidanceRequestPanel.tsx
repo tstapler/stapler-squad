@@ -152,10 +152,10 @@ function GuidanceRequestItem({
 }
 
 
-/** Strips what a hook row cannot do from the panel, including copy that promises a save (9) or a retry (5). */
+/** Strips what a hook row cannot do from the panel, including copy that promises a save (9) or a retry (5, 16). */
 function paneOnlyView(view: DeliveryView, pending: boolean): DeliveryView | null {
   if (pending && view.row === 9) return null;
-  const text = view.row === 5 ? DELIVERY_COPY.notSentPaneOnly : view.text;
+  const text = view.row === 5 ? DELIVERY_COPY.notSentPaneOnly : view.row === 16 ? DELIVERY_COPY.stillShowingPaneOnly : view.text;
   return { ...view, text, actions: view.actions.filter((a) => a === "open") };
 }
 

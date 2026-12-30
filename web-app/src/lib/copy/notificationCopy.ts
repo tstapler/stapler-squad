@@ -84,6 +84,7 @@ export const DELIVERY_COPY = {
   aborted: "Part of your answer was sent, then the prompt changed. Open session to finish.",
   stillShowing: "Sent, but the question is still showing. Check the session before retrying.",
   notSentPaneOnly: "Delivery didn't finish. Check the session.",
+  stillShowingPaneOnly: "Sent, but the question is still showing. Check the session.",
   alreadyAnsweredReload: "Already answered - reload to see the answer",
   sentSessionEnded: "Sent, but the session ended before confirming it.",
   markHandled: "Mark as handled",

@@ -262,6 +262,7 @@ describe("GuidanceRequestPanel hook-mirrored questions", () => {
     render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={onOpenSession} />);
 
     expect(screen.queryByRole("button", { name: /retry|handled|dismiss/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/before retrying/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open session" }));
     expect(onOpenSession).toHaveBeenCalledTimes(1);
   });
