@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { useOnboarding } from "@/components/onboarding/useOnboarding";
 import { lazyComponent } from "@/lib/lazy";
+import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 
 // First-visit only, so kept out of the initial chunk.
 const OnboardingModal = lazyComponent(() =>
@@ -39,7 +40,12 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
 
   return (
     <OnboardingContext.Provider value={value}>
-      {opened && <OnboardingModal isOpen={showOnboarding} onClose={setOnboardingComplete} />}
+      {/* A tour that fails to load must not take the app down; a null fallback would be ignored. */}
+      {opened && (
+        <ErrorBoundary fallback={<></>}>
+          <OnboardingModal isOpen={showOnboarding} onClose={setOnboardingComplete} />
+        </ErrorBoundary>
+      )}
       {children}
     </OnboardingContext.Provider>
   );

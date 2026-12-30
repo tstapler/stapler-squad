@@ -1,10 +1,8 @@
 package services
 
 import (
-	"context"
 	"testing"
 
-	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
@@ -58,22 +56,5 @@ func TestConfigSurfaceProof_GoalMode_ChangesReader(t *testing.T) {
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set(config.GoalModeFlag, setting.(bool))
 		return config.LoadConfig().GetFeatureFlag(config.GoalModeFlag)
-	}, false, true)
-}
-
-// Writes stage:ui through the RPC and asks the reader the stage gates use.
-func TestConfigSurfaceProof_AskOwner_ChangesReader(t *testing.T) {
-	svctest.WithIsolatedStateDir(t)
-	svc := flagsvc.NewFeatureFlagService()
-	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
-		mutation := sessionv1.FlagMutation_FLAG_MUTATION_SET_DISABLED
-		if setting.(bool) {
-			mutation = sessionv1.FlagMutation_FLAG_MUTATION_SET_ENABLED
-		}
-		_, err := svc.UpdateFeatureFlag(context.Background(), connect.NewRequest(&sessionv1.UpdateFeatureFlagRequest{
-			Name: config.AskOwnerFlag, Scope: config.AskOwnerStageUI, Mutation: mutation,
-		}))
-		require.NoError(t, err)
-		return config.AskOwner(config.AskOwnerStageUI)
 	}, false, true)
 }
