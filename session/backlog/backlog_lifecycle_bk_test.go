@@ -33,6 +33,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/markerstore"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -725,6 +726,7 @@ type fakePRFixSpawner struct {
 	spawnCalled    bool
 	callCount      int
 	lastFixContext string
+	commentAuthors []string
 	err            error
 	onCall         func()
 	// hasActiveWorkSession backs HasActiveWorkSession's returned session.
@@ -745,6 +747,7 @@ func (f *fakePRFixSpawner) AutoReopenForPRFix(ctx context.Context, itemID string
 	f.spawnCalled = true
 	f.callCount++
 	f.lastFixContext = fixContext
+	f.commentAuthors = markerstore.CommentPromptAuthors(ctx)
 	if f.onCall != nil {
 		f.onCall()
 	}

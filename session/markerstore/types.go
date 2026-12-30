@@ -1,8 +1,11 @@
 package markerstore
 
 import (
+	"context"
+	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // FlowMarkerKind names a family of server-decided flow markers. Only server
@@ -37,6 +40,81 @@ const (
 // PRFixPromptResetPrefix marks a FlowMarkerPRFixPrompt value recording that the
 // PR recovered: prompts before it no longer count against the cap.
 const PRFixPromptResetPrefix = "recovered|"
+
+// PromptCapContext starts every prompt-cap line of a steer_failed context.
+const PromptCapContext = "PR-fix prompt cap reached"
+
+// CommentPromptCapContext starts the steer_failed context of a spent comment
+// cap. A healthy PR does not resolve that row.
+const CommentPromptCapContext = PromptCapContext + " for comments"
+
+// SplitPromptCaps returns a steer_failed context's comment-cap line and its other
+// cap line, "" when absent. One row holds both, a line each.
+func SplitPromptCaps(stuckContext string) (comments, other string) {
+	for _, line := range strings.Split(stuckContext, "\n") {
+		switch {
+		case strings.HasPrefix(line, CommentPromptCapContext):
+			comments = line
+		case strings.HasPrefix(line, PromptCapContext):
+			other = line
+		}
+	}
+	return comments, other
+}
+
+// JoinPromptCaps is SplitPromptCaps's inverse. The comment line leads, so the
+// context still starts with CommentPromptCapContext.
+func JoinPromptCaps(comments, other string) string {
+	return strings.Trim(comments+"\n"+other, "\n")
+}
+
+type commentPromptKey struct{}
+
+type commentPrompt struct {
+	authors  []string
+	latestAt time.Time
+}
+
+// WithCommentPrompt marks ctx's PR-fix prompt as driven only by new PR comments
+// from authors, the newest at latestAt. Such prompts are capped per author, and a
+// healthy PR does not refund them: a PR is healthy between two comments.
+func WithCommentPrompt(ctx context.Context, authors []string, latestAt time.Time) context.Context {
+	clean := make([]string, 0, len(authors))
+	for _, a := range authors {
+		clean = append(clean, cleanLogin(a))
+	}
+	if len(clean) == 0 {
+		clean = []string{"unknown"}
+	}
+	authors = clean
+	return context.WithValue(ctx, commentPromptKey{}, commentPrompt{authors, latestAt})
+}
+
+// cleanLogin keeps only GitHub login characters ("[bot]" included): the name is
+// untrusted and is written into marker values and the line-based stuck context.
+func cleanLogin(login string) string {
+	if login == "" {
+		return "unknown"
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r == '[' || r == ']' || (r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r))) {
+			return r
+		}
+		return '_'
+	}, login)
+}
+
+// CommentPromptAuthors is nil unless the prompt is comment-only.
+func CommentPromptAuthors(ctx context.Context) []string {
+	p, _ := ctx.Value(commentPromptKey{}).(commentPrompt)
+	return p.authors
+}
+
+// CommentPromptLatestAt is the newest comment behind a comment-only prompt.
+func CommentPromptLatestAt(ctx context.Context) time.Time {
+	p, _ := ctx.Value(commentPromptKey{}).(commentPrompt)
+	return p.latestAt
+}
 
 // PR-fix trigger values.
 const (

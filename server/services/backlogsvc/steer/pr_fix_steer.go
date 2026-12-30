@@ -289,7 +289,7 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 // steer the already-running session with fixContext instead of skipping the
 // respawn outright, falling back to the existing notify-only behavior
 // whenever it can't safely do so. Never calls TransitionBacklogItemStatus.
-// delivered is false whenever fixContext did not reach the session.
+// delivered is false only when fixContext definitely did not reach the session.
 func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, active *backlogdto.ItemSessionSummary, fixContext string) (delivered bool) {
 	// Defense-in-depth, not an expected path (see Story 2.1.3's design note): a
 	// jules_work session has no tmux pane, so steering it would silently
@@ -381,12 +381,18 @@ func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemI
 			deliverErr = errors.New("guarded steer returned an unspecified outcome")
 		}
 	}
-	s.steerDedup.Store(itemID, nextLastSteerReason(last, candidate, activeSessionUUID, deliverErr == nil))
-	if deliverErr == nil {
+	// An unconfirmed write may have arrived: count it and don't resend it.
+	sent := deliverErr == nil || errors.Is(deliverErr, access.ErrSteerUnconfirmed)
+	s.steerDedup.Store(itemID, nextLastSteerReason(last, candidate, activeSessionUUID, sent))
+	if sent {
 		s.recordPrompt(ctx, itemID, activeSessionUUID, candidate)
 	}
+	// Only a confirmed delivery closes the comment handoff.
+	if deliverErr == nil {
+		s.resolveCommentCap(ctx, itemID, currentStatus)
+	}
 	s.notifyActiveSessionSteered(ctx, itemID, itemTitle, currentStatus, activeSessionUUID, message, program, candidate, deliverErr)
-	return deliverErr == nil
+	return sent
 }
 
 // prLinkKeyForItem is the item's PR in the key form the manual nudge uses, or ""
@@ -441,7 +447,7 @@ func (s *DeliveryHandlers) recordPRFixOutcome(ctx context.Context, itemID, outco
 func (s *DeliveryHandlers) degradeToRespawnBlocked(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, activeSessionUUID string) {
 	s.recordPRFixOutcome(ctx, itemID, markerstore.PRFixOutcomeSkippedActive)
 	// The owner already has the prompt-cap notice; don't raise a second one.
-	if s.promptCapOpen(ctx, itemID) {
+	if s.promptCapSilences(ctx, itemID) {
 		return
 	}
 	s.resolveSteerFailedLogged(ctx, "AutoReopenForPRFix", itemID)

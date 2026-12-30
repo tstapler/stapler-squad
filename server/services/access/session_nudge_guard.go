@@ -128,6 +128,19 @@ func (g *SessionNudgeGuard) Abandon(id string) {
 	delete(g.inflight, id)
 }
 
+// Unconfirmed releases id's claim after a write that may still arrive: sig cools
+// down for the duplicate window, so it is not resent and never reads as delivered.
+// The holder must not also call release.
+func (g *SessionNudgeGuard) Unconfirmed(id, sig string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.inflight, id)
+	if g.last == nil {
+		g.last = make(map[string]nudgeRecord)
+	}
+	g.last[id] = nudgeRecord{sig: sig, at: g.clock(), window: nudgeDuplicateWindow, failed: true}
+}
+
 func (g *SessionNudgeGuard) finish(id, sig string, success bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

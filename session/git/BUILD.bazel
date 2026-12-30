@@ -15,6 +15,7 @@ go_library(
         "move_pack_negotiate_fork.go",
         "native_wrappers.go",
         "ops.go",
+        "pr_feedback_authors.go",
         "range_walk.go",
         "remote_commit_for_removal.go",
         "remote_worktree.go",

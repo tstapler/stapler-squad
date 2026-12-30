@@ -11,6 +11,10 @@ import (
 // opposed to a failed write. Nothing was written.
 var ErrSteerPaneOwnership = errors.New("pane ownership verification failed")
 
+// ErrSteerUnconfirmed marks a steer whose write did not return in time: the text
+// may still reach the session, so it must not be resent at once.
+var ErrSteerUnconfirmed = errors.New("steer delivery unconfirmed")
+
 // SteerOutcome is the typed result of a guarded steer.
 type SteerOutcome int
 

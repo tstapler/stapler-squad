@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"github.com/tstapler/stapler-squad/server/deliverygate"
+	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
@@ -2205,24 +2206,10 @@ func (f *fakeControllerInstance) GetProgram() string                  { return "
 //
 // cancelImmediately controls the two distinct scenarios these tests need:
 //
-//   - true: the controller is started against an already-cancelled context.
-//     SendCommandImmediate's underlying executeCommand loop then observes
-//     ctx.Done() as the only ready select case on its very first iteration —
-//     deterministic, no real PTY-timing race — giving a fast, genuine
-//     "success" outcome (steerInternal's autonomous branch treats a nil
-//     SendCommandImmediate error as success regardless of the
-//     *ExecutionResult's own internal Error field; see ExecuteImmediate in
-//     session/command_executor.go). An earlier version of this helper
-//     instead closed the slave fd immediately to force an EOF/hangup on the
-//     master read — that raced the kernel's hangup delivery against
-//     steerInternal's 5s bound and flaked under -count=5. Used by
-//     TestUpdateSession_SteerMessage_AutonomousSession_StillUsesController.
-//   - false: the context is left live and the slave stays open for the whole
-//     test body (closed only in t.Cleanup, after assertions already ran), so
-//     nothing ever completes the read/response cycle and SendCommandImmediate
-//     genuinely blocks. Used by
-//     TestSteerInstance_AutonomousSendCommandImmediateHangs_
-//     TimesOutRatherThanBlockingForever.
+//   - true: the controller is started against an already-cancelled context, so
+//     SendCommandImmediate returns right after the PTY write.
+//   - false: the context is left live and the slave stays open, so the write
+//     succeeds but the turn never finishes and SendCommandImmediate blocks.
 //
 // Deliberately never calls ctrl.Stop(): confirmed via a goroutine dump
 // (test timeout with -timeout 40s) that ResponseStream's background read
@@ -2313,15 +2300,14 @@ func TestSteerInstance_AutonomousSendCommandImmediateError_ReturnsError(t *testi
 }
 
 // TestSteerInstance_AutonomousSendCommandImmediateHangs_TimesOutRatherThanBlockingForever
-// is the regression test for the unbounded-PTY-write bug: a wedged controller
-// (real, started, but nothing ever drains/responds on its pty) must not be
-// able to hang steerInternal forever — it must return within ~5s wrapping
-// context.DeadlineExceeded.
+// is the regression test for the unbounded-PTY-write bug: a write that never
+// returns (nothing drains the other end) must not hang steerInternal forever.
+// It returns within ~5s as unconfirmed, wrapping context.DeadlineExceeded.
 func TestSteerInstance_AutonomousSendCommandImmediateHangs_TimesOutRatherThanBlockingForever(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	ctrl := newRealControllerForTest(t, "autonomous-wedged-controller", false)
+	ctrl := newWedgedWriteControllerForTest(t, "autonomous-wedged-controller")
 
 	inst := instance.NewWithData(fields.Data{
 		Title:          "autonomous-wedged-controller",
@@ -2337,7 +2323,7 @@ func TestSteerInstance_AutonomousSendCommandImmediateHangs_TimesOutRatherThanBlo
 	done := make(chan result, 1)
 	start := time.Now()
 	go func() {
-		done <- result{err: fix.svc.steerInternal(context.Background(), inst, "fix the conflict")}
+		done <- result{err: fix.svc.steerInternal(context.Background(), inst, strings.Repeat("x", 1<<20))}
 	}()
 
 	select {
@@ -2345,6 +2331,7 @@ func TestSteerInstance_AutonomousSendCommandImmediateHangs_TimesOutRatherThanBlo
 		elapsed := time.Since(start)
 		require.Error(t, r.err)
 		assert.True(t, errors.Is(r.err, context.DeadlineExceeded), "expected error to wrap context.DeadlineExceeded, got: %v", r.err)
+		assert.ErrorIs(t, r.err, access.ErrSteerUnconfirmed)
 		assert.Less(t, elapsed, 10*time.Second, "steerInternal must bound the PTY write to ~5s, not block indefinitely")
 	case <-time.After(15 * time.Second):
 		t.Fatal("steerInternal did not return within 15s — the PTY write timeout did not fire")

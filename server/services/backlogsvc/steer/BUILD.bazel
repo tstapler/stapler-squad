@@ -51,6 +51,7 @@ go_test(
     name = "steer_test",
     srcs = [
         "fixtures_test.go",
+        "pr_fix_prompt_cap_test.go",
         "pr_fix_steer_test.go",
         "testmain_test.go",
         "verdict_escalation_test.go",
