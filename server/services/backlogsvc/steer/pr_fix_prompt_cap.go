@@ -1,0 +1,132 @@
+package steer
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/markerstore"
+)
+
+// maxPRFixPrompts bounds how often one session is prompted for the same kind of
+// PR problem before the item is handed to the owner.
+const maxPRFixPrompts = 3
+
+const promptCapContext = "PR-fix prompt cap reached"
+
+func promptMarkerPrefix(sessionUUID string, reason reasonSignature) string {
+	return sessionUUID + "|" + reason.key("") + "|"
+}
+
+// promptCount is durable, so a service restart does not reset the cap. It counts
+// only prompts about the item's current PR.
+func (s *DeliveryHandlers) promptCount(ctx context.Context, itemID, sessionUUID string, reason reasonSignature) (int, int, error) {
+	if s.storage == nil {
+		return 0, 0, nil
+	}
+	item, err := s.storage.GetBacklogItem(ctx, itemID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("load item: %w", err)
+	}
+	markers, err := s.storage.ListFlowMarkersForItem(ctx, itemID, markerstore.FlowMarkerPRFixPrompt, time.Time{}, time.Now().Add(time.Hour))
+	if err != nil {
+		return 0, 0, fmt.Errorf("list prompt markers: %w", err)
+	}
+	n := 0
+	for _, m := range markers {
+		if strings.HasPrefix(m.Value, markerstore.PRFixPromptResetPrefix) {
+			n = 0
+		}
+		if m.PRNumber == item.PrNumber && strings.HasPrefix(m.Value, promptMarkerPrefix(sessionUUID, reason)) {
+			n++
+		}
+	}
+	return n, item.PrNumber, nil
+}
+
+// promptCapOpen reports an unresolved prompt-cap row. A read error counts as
+// none; holdRepeatPrompt holds on its own reads.
+func (s *DeliveryHandlers) promptCapOpen(ctx context.Context, itemID string) bool {
+	if s.storage == nil {
+		return false
+	}
+	row, open, err := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
+	return err == nil && open && strings.HasPrefix(row.Context, promptCapContext)
+}
+
+func (s *DeliveryHandlers) recordPrompt(ctx context.Context, itemID, sessionUUID string, reason reasonSignature) {
+	if s.storage == nil {
+		return
+	}
+	s.storage.RecordFlowMarkerForItemPR(ctx, itemID, markerstore.FlowMarkerPRFixPrompt,
+		promptMarkerPrefix(sessionUUID, reason)+uuid.New().String())
+}
+
+func (s *DeliveryHandlers) quietPastStale(sessionUUID string) bool {
+	return s.sessionQuietPastStale != nil && s.sessionQuietPastStale(sessionUUID)
+}
+
+// holdRepeatPrompt reports whether this tick must not prompt. A repeat needs the
+// session to be quiet past the stale threshold; once the cap is spent, the item
+// is surfaced to the owner instead. An unreadable count holds the prompt.
+func (s *DeliveryHandlers) holdRepeatPrompt(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, sessionUUID string, reason reasonSignature) bool {
+	sent, prNumber, err := s.promptCount(ctx, itemID, sessionUUID, reason)
+	if err != nil {
+		log.WarningLog().Printf("[AutoReopenForPRFix] read prompt count item=%s, holding: %v", itemID, err)
+		return true
+	}
+	switch {
+	case sent == 0:
+		return false
+	case !s.quietPastStale(sessionUUID):
+		if sent < maxPRFixPrompts {
+			s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, sessionUUID)
+		}
+		return true
+	case sent < maxPRFixPrompts:
+		return false
+	}
+	s.surfacePromptCap(ctx, itemID, itemTitle, currentStatus, sessionUUID, reason, prNumber)
+	return true
+}
+
+// surfacePromptCap marks the item stuck and notifies the owner once per PR until
+// it recovers.
+func (s *DeliveryHandlers) surfacePromptCap(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, sessionUUID string, reason reasonSignature, prNumber int) {
+	row, open, err := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
+	if err != nil {
+		log.WarningLog().Printf("[AutoReopenForPRFix] read steer_failed item=%s: %v", itemID, err)
+		return
+	}
+	prefix := fmt.Sprintf("%s for PR #%d:", promptCapContext, prNumber)
+	if open && strings.HasPrefix(row.Context, prefix) {
+		return
+	}
+	body := fmt.Sprintf("%s session %s was prompted %d times for %s and is idle again while the PR still needs fixes.",
+		prefix, sessionUUID, maxPRFixPrompts, humanReadableReasonSet(reason))
+	applied, err := s.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, currentStatus, body)
+	if err != nil || !applied {
+		log.WarningLog().Printf("[AutoReopenForPRFix] MarkStuck(prompt cap) item=%s applied=%t: %v", itemID, applied, err)
+		return
+	}
+	s.resolveRespawnBlockedActiveLogged(ctx, "AutoReopenForPRFix", itemID)
+	if s.eventBus() == nil {
+		return
+	}
+	s.eventBus().Publish(events.NewNotificationEvent(
+		itemID, "", uuid.New().String(),
+		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
+		notify.DerivePriority(true, true), // urgent, important — automation gave up
+		fmt.Sprintf("Needs you — %s: PR still failing after %d prompts", itemTitle, maxPRFixPrompts),
+		itemTitle+" — "+body,
+		map[string]string{"item_id": itemID},
+	))
+}

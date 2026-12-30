@@ -39,6 +39,7 @@ var legacyItemPRReaders = map[string]itemPRReader{
 	"server/services/backlogsvc/backlogproto/item.go":             {itemScalarOK, "maps the stored scalars onto the item proto"},
 	"server/services/backlogsvc/backlogproto/stuck.go":            {itemScalarOK, "maps stored rows onto the stuck-item proto"},
 	"server/services/backlogsvc/backlog_service_lifecycle.go":     {itemScalarOK, "request validation for the explicit PR link/reassign RPC"},
+	"server/services/backlogsvc/steer/pr_fix_prompt_cap.go":       {itemScalarOK, "scopes the durable prompt count to the one tracked PR the steer is keyed on"},
 	"server/services/backlogsvc/steer/pr_fix_steer.go":            {itemScalarOK, "derives the steering link key from the tracked PR URL"},
 	"server/services/backlogsvc/steer/ship.go":                    {itemScalarOK, "ship refuses an item that already tracks a PR"},
 	"server/services/backlogsvc/steer/ship_status.go":             {itemScalarOK, "reports the tracked PR URL in the ship status"},

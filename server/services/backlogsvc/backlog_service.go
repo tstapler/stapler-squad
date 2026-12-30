@@ -429,6 +429,10 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		ResolveLatestWorkCommit:             s.resolveLatestWorkCommit,
 		NotifyRespawnBlockedByActiveSession: s.notifyRespawnBlockedByActiveSession,
 		ResolveRespawnBlockedActiveLogged:   s.resolveRespawnBlockedActiveLogged,
+		SessionQuietPastStale: func(sessionUUID string) bool {
+			_, _, stale := s.workSessionStaleness(sessionUUID)
+			return stale
+		},
 	})
 	s.ReadHandlers = reads.New(reads.Deps{
 		Storage:              storage,

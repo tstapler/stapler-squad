@@ -311,6 +311,7 @@ go_test(
         "session_service_misc_test.go",
         "session_service_move_host_test.go",
         "session_service_output_pr_test.go",
+        "session_service_pane_idle_test.go",
         "session_service_pr_ask_fix_test.go",
         "session_service_pr_refs_followup_test.go",
         "session_service_pr_refs_test.go",

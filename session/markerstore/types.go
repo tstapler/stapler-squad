@@ -12,6 +12,9 @@ type FlowMarkerKind string
 const (
 	FlowMarkerPRFixOutcome FlowMarkerKind = "pr_fix_outcome"
 	FlowMarkerPRFixTrigger FlowMarkerKind = "pr_fix_trigger"
+	// FlowMarkerPRFixPrompt is one delivered PR-fix prompt; values are unique so
+	// the limiter never merges two, and their count enforces the re-prompt cap.
+	FlowMarkerPRFixPrompt FlowMarkerKind = "pr_fix_prompt"
 	// FlowMarkerManualNudge is a user-originated intervention on a backlog
 	// session; written only by RPC handlers a human drives, never by automation.
 	FlowMarkerManualNudge FlowMarkerKind = "manual_nudge"
@@ -30,6 +33,10 @@ const (
 	PRFixOutcomeRespawned     = "respawned"
 	PRFixOutcomeSkippedActive = "skipped_active"
 )
+
+// PRFixPromptResetPrefix marks a FlowMarkerPRFixPrompt value recording that the
+// PR recovered: prompts before it no longer count against the cap.
+const PRFixPromptResetPrefix = "recovered|"
 
 // PR-fix trigger values.
 const (

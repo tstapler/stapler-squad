@@ -131,3 +131,14 @@ func TestAutoReopenAfterFailedReview_should_EscalateToOwner_When_VerdictFlagsACr
 	require.Len(t, rows, 1)
 	assert.Equal(t, []string{rows[0].ID}, announced, "the owner is told about the escalation once")
 }
+
+// Fails when the SessionQuietPastStale line of steer.Deps is removed: a second
+// prompt for a quiet session would be held.
+func TestNewBacklogService_should_WireSessionQuietPastStale(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	first, _ := promptTick(t, storage, itemID, time.Hour)
+	second, _ := promptTick(t, storage, itemID, time.Hour)
+	assert.Equal(t, []int{1, 1}, []int{first, second})
+}
