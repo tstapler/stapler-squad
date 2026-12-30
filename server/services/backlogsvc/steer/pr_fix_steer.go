@@ -444,7 +444,7 @@ func (s *DeliveryHandlers) recordPRFixOutcome(ctx context.Context, itemID, outco
 func (s *DeliveryHandlers) degradeToRespawnBlocked(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, activeSessionUUID string) {
 	s.recordPRFixOutcome(ctx, itemID, markerstore.PRFixOutcomeSkippedActive)
 	// The owner already has the prompt-cap notice; don't raise a second one.
-	if s.promptCapOpen(ctx, itemID) {
+	if s.promptCapSilences(ctx, itemID) {
 		return
 	}
 	s.resolveSteerFailedLogged(ctx, "AutoReopenForPRFix", itemID)
@@ -519,7 +519,7 @@ func (s *DeliveryHandlers) notifyActiveSessionSteered(ctx context.Context, itemI
 
 	log.WarningLog().Printf("[AutoReopenForPRFix] failed to steer active session %s for item %s: %v", activeSessionUUID, itemID, deliverErr)
 	// An open prompt-cap row keeps its context: rewriting it would re-notify later.
-	if s.storage != nil && !s.promptCapOpen(ctx, itemID) {
+	if s.storage != nil && !s.promptCapSilences(ctx, itemID) {
 		if _, err := s.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, currentStatus,
 			fmt.Sprintf("AutoReopenForPRFix failed to steer active session %s (%s): %v", activeSessionUUID, reasonPhrase, deliverErr)); err != nil {
 			log.WarningLog().Printf("[AutoReopenForPRFix] MarkStuck(steer_failed) item=%s: %v", itemID, err)

@@ -309,3 +309,19 @@ func TestAutoReopenForPRFix_should_HandCappedCommentsToTheOwner_AndTellThemAgain
 	assert.NotEmpty(t, notes)
 	assert.True(t, steerFailedOpen(t, storage, itemID))
 }
+
+func TestAutoReopenForPRFix_should_StillReportABlockedCIFix_When_TheCommentCapIsOpen(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	for range 4 {
+		promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+	}
+	require.True(t, steerFailedOpen(t, storage, itemID))
+
+	_, notes := promptTick(t, storage, itemID, time.Hour, withCommentFrom("reviewer"), withNotReady())
+	assert.Empty(t, notes, "comments are already with the owner")
+	_, notes = promptTick(t, storage, itemID, time.Hour, withNotReady())
+	assert.NotEmpty(t, notes, "a CI failure is a different problem")
+	assert.True(t, steerFailedOpen(t, storage, itemID))
+}

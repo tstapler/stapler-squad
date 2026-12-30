@@ -96,6 +96,19 @@ func (s *DeliveryHandlers) promptCapOpen(ctx context.Context, itemID string) boo
 	return err == nil && open && strings.HasPrefix(row.Context, promptCapContext)
 }
 
+// promptCapSilences reports an open cap row that already covers this prompt's
+// problem. A comment cap covers only comments, not a later CI failure or conflict.
+func (s *DeliveryHandlers) promptCapSilences(ctx context.Context, itemID string) bool {
+	if !s.promptCapOpen(ctx, itemID) {
+		return false
+	}
+	if len(markerstore.CommentPromptAuthors(ctx)) > 0 {
+		return true
+	}
+	row, _, err := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
+	return err == nil && !strings.HasPrefix(row.Context, markerstore.CommentPromptCapContext)
+}
+
 func (s *DeliveryHandlers) recordPrompt(ctx context.Context, itemID, sessionUUID string, reason reasonSignature) {
 	if s.storage == nil {
 		return

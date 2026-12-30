@@ -88,7 +88,7 @@ server/services/backlogsvc/epicflow files=4 loc=560 imports=7
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=6 loc=1076 imports=12
 server/services/backlogsvc/reads files=5 loc=1226 imports=15
-server/services/backlogsvc/steer files=10 loc=1691 imports=19
+server/services/backlogsvc/steer files=10 loc=1732 imports=19
 server/services/backlogsvc/triage files=12 loc=2958 imports=28
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
