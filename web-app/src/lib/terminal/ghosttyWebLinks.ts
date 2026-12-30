@@ -96,11 +96,12 @@ function isFullWidth(line: BufferLineLike, row: RowChars): boolean {
   return !!lastCell && lastCell.x >= line.length - 2;
 }
 
-/** `row` minus a 1-4 cell indent, or undefined when it has no such indent or nothing after it. */
+/** `row` minus a 1-4 cell indent, or undefined when it has no such indent, nothing after it, or the rest holds a space (prose, not a URL tail). */
 function withoutIndent(row: RowChars): RowChars | undefined {
   const indent = row.text.length - row.text.trimStart().length;
   if (indent < 1 || indent > MAX_CONTINUATION_INDENT || indent >= row.text.length) return undefined;
-  return { text: row.text.slice(indent), at: row.at.slice(indent) };
+  const rest = row.text.slice(indent);
+  return rest.includes(" ") ? undefined : { text: rest, at: row.at.slice(indent) };
 }
 
 /**

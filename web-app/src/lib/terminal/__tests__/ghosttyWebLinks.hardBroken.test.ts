@@ -25,6 +25,7 @@ describe("URL hard-broken by the agent UI (real newline, indented continuation)"
     expect(linksOn(three, 2)[0]?.text).toBe(URL_PART_1 + "c".repeat(COLS - 2) + "dd");
   });
 
+  // Known limit: a full-width URL row followed by an indented single word ("  Done.") is indistinguishable from a continuation.
   it("does not glue unrelated lines", () => {
     const short: Row[] = [["see https://example.com/x", false], ["  next line", false]];
     expect(linksOn(short, 0)[0].text).toBe("https://example.com/x");
@@ -32,6 +33,11 @@ describe("URL hard-broken by the agent UI (real newline, indented continuation)"
     expect(linksOn(noIndent, 0)[0].text).toBe(URL_PART_1);
     const deep: Row[] = [[URL_PART_1, false], ["        " + URL_PART_2, false]];
     expect(linksOn(deep, 0)[0].text).toBe(URL_PART_1);
+    for (const tail of ["  and more words", "  - item"]) {
+      const afterFullUrl: Row[] = [[URL_PART_1, false], [tail, false]];
+      expect(linksOn(afterFullUrl, 0)[0].text).toBe(URL_PART_1);
+      expect(linksOn(afterFullUrl, 1)).toHaveLength(0);
+    }
     const prose: Row[] = [["x".repeat(COLS), false], ["  " + URL_PART_2, false]];
     expect(linksOn(prose, 1)).toHaveLength(0);
   });
