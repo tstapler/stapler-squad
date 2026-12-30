@@ -106,6 +106,7 @@ describe("ViewportProvider", () => {
 
 describe("ViewportProvider on a short touch screen", () => {
   let coarse = true;
+  const limit = (query: string, side: string) => Number(query.match(new RegExp(`max-${side}: (\\d+)px`))?.[1] ?? Infinity);
   const setSize = (w: number, h: number) => {
     setWidth(w);
     Object.defineProperty(window, "innerHeight", { configurable: true, value: h });
@@ -123,7 +124,7 @@ describe("ViewportProvider on a short touch screen", () => {
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       value: (query: string) => ({
-        get matches() { return query === SHORT_LANDSCAPE && coarse && window.innerHeight <= 500; },
+        get matches() { return query === SHORT_LANDSCAPE && coarse && window.innerHeight <= limit(query, "height") && window.innerWidth <= limit(query, "width"); },
         media: query,
         addEventListener: (_: string, l: Listener) => { (queries.get(query) ?? queries.set(query, new Set()).get(query))?.add(l); },
         removeEventListener: (_: string, l: Listener) => { queries.get(query)?.delete(l); },
@@ -133,7 +134,9 @@ describe("ViewportProvider on a short touch screen", () => {
 
   it.each([
     ["a phone on its side (coarse 932x430)", true, 932, 430, "false true false true"],
+    ["a phone on its side, browser zoomed out (coarse 1055x488)", true, 1055, 488, "false true false true"],
     ["a tablet (coarse 820x1180)", true, 820, 1180, "false true false false"],
+    ["a tablet on its side with its keyboard open (coarse 1366x470)", true, 1366, 470, "false false true false"],
     ["a short desktop window (fine 932x430)", false, 932, 430, "false false true false"],
   ])("classifies %s", (_name, isCoarse, width, height, expected) => {
     coarse = isCoarse;
