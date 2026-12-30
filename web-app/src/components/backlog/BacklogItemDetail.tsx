@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { MouseEvent } from "react";
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { getConnectTransport, getWatchTransport } from "@/lib/api/transport";
 import type { BacklogItem, AcCriterion, BacklogItemInput, LinkedSession, PipelineMode } from "@/lib/hooks/useBacklogService";
 import { useBacklogService, mapBacklogItem } from "@/lib/hooks/useBacklogService";
@@ -1106,13 +1106,17 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
       try {
         // rejectPlan goes first: it is the owner-only step, so cancelling sign-in changes
         // nothing. The server refuses it for an item with no plan, so skip it there.
-        const hasPlan = Boolean(item.planArtifactsPath);
+        let hasPlan = Boolean(item.planArtifactsPath);
         let rejected: BacklogItem | null = null;
         if (hasPlan) {
           try {
             rejected = await rejectPlan(item.id, feedback);
           } catch (e) {
-            throw new SendBackError("reject", item.status, e);
+            // Plan files cleaned up since triage. The server checks the owner before this.
+            if (ConnectError.from(e).code !== Code.FailedPrecondition) {
+              throw new SendBackError("reject", item.status, e);
+            }
+            hasPlan = false;
           }
         }
         try {

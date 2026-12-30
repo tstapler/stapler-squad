@@ -8,6 +8,7 @@
  */
 
 import React from "react";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { BacklogItemDetail } from "./BacklogItemDetail";
@@ -154,6 +155,19 @@ describe("BacklogItemDetail — handleSendBackWithFeedback (Story 2.2.1)", () =>
     expect(await screen.findByText("Feedback saved, but the item didn't move")).toBeInTheDocument();
     expect(transitionStatus).toHaveBeenCalledWith("item-42", "ready", expect.objectContaining({ expectedUpdatedAt: T1 }));
     expect(triggerTriage).not.toHaveBeenCalled();
+  });
+
+  it("still sends back when the plan files are gone", async () => {
+    const item = makeReviewItem({ planArtifactsPath: PLAN });
+    rejectPlan.mockRejectedValue(new ConnectError("plan files removed", Code.FailedPrecondition));
+    transitionStatus.mockResolvedValue({ ...item, status: "ready" });
+    triggerTriage.mockResolvedValue({ itemSessionId: "session-x" });
+
+    await renderItemAndOpenForm(item);
+    submit();
+
+    await waitFor(() => expect(triggerTriage).toHaveBeenCalledWith("item-42", FEEDBACK));
+    expect(transitionStatus).toHaveBeenCalled();
   });
 
   it("skips rejectPlan for an item with no plan", async () => {
