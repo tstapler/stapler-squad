@@ -43,6 +43,10 @@ func (s *SessionService) instanceReadyForSteer(inst *instance.Instance) notReady
 	if h := s.guardedSteer.ready; h != nil {
 		return h(inst)
 	}
+	// An archived session whose pane outlived the kill must not be prompted.
+	if inst.Snapshot().ArchivedAt != nil {
+		return notReadyNoStatusSource
+	}
 	if s.statusManager == nil {
 		return notReadyNoStatusSource
 	}

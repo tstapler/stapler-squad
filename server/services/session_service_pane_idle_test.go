@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -76,4 +77,14 @@ func TestInstanceReadyForSteer_ControllerBranches(t *testing.T) {
 			assert.Equal(t, tc.wantCaptured, captured, "pane consulted")
 		})
 	}
+}
+
+func TestInstanceReadyForSteer_should_Refuse_When_SessionIsArchived(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewWithData(fields.Data{Title: "s", Program: "claude", CreatedAt: time.Now().Add(-time.Hour)})
+	archivedAt := time.Now()
+	require.NoError(t, inst.ArchiveWithStop(archivedAt))
+	svc := &SessionService{statusManager: statusmgr.NewInstanceStatusManager()}
+	svc.guardedSteer.capture = func(*instance.Instance) (string, error) { return idlePaneScreen, nil }
+	assert.Equal(t, notReadyNoStatusSource, svc.instanceReadyForSteer(inst))
 }
