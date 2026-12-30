@@ -1,4 +1,4 @@
-import type { PointerEvent } from "react";
+import type { MouseEvent, PointerEvent } from "react";
 
 /** Finger travel beyond this is a swipe, not a tap. */
 const TAP_SLOP_PX = 10;
@@ -15,6 +15,14 @@ export function tapKey(action: () => void) {
     },
     onPointerCancel: (e: PointerEvent<HTMLElement>) => {
       delete e.currentTarget.dataset.press;
+    },
+    // A mouse released elsewhere never reports back; touch is captured, so it only leaves after pointerup.
+    onPointerLeave: (e: PointerEvent<HTMLElement>) => {
+      delete e.currentTarget.dataset.press;
+    },
+    // Keyboard and switch access click without a pointer (detail 0); a tap's own click has detail 1.
+    onClick: (e: MouseEvent<HTMLElement>) => {
+      if (e.detail === 0) action();
     },
     onPointerUp: (e: PointerEvent<HTMLElement>) => {
       const press = e.currentTarget.dataset.press;

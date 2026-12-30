@@ -816,13 +816,15 @@ const typing = `:root[data-vkb="1"] ${container}`;
 globalStyle(`${typing} ${toolbar}`, { "@media": { "(pointer: coarse)": { alignItems: "center", padding: "2px 4px" } } });
 globalStyle(`${typing} ${actions}`, { "@media": { "(pointer: coarse)": { alignItems: "center" } } });
 globalStyle(`${typing} ${toolbar}[data-connected="true"] ${statusText}, ${typing} ${toolbarButtonLabel}`, { "@media": { "(pointer: coarse)": { display: "none" } } });
-globalStyle(
-  `${typing}:has(${toolbarActions}) ${mobileKeyboard}, ${typing}:has([data-testid^="scrolling-picker"], [data-testid^="scrolling-full"]) ${mobileKeyboard}`,
-  { "@media": { "(pointer: coarse)": { display: "none" } } },
-);
-// The scrolling panel stays within reach of its Close button and leaves ten terminal lines above it.
+// A short screen (SHORT_TOUCH) hides an expanded toolbar's actions while typing, so there the keys stay.
+globalStyle(`${typing}:has(${toolbarActions}) ${mobileKeyboard}`, { "@media": { "(pointer: coarse) and (min-height: 641px)": { display: "none" } } });
+globalStyle(`${typing}:has([data-testid^="scrolling-picker"], [data-testid^="scrolling-full"]) ${mobileKeyboard}`, {
+  "@media": { "(pointer: coarse)": { display: "none" } },
+});
+// The scrolling panel stays within reach of its Close button and leaves ten terminal lines above it,
+// but never shrinks below what it takes to show that button.
 globalStyle(`${typing} [data-testid^="scrolling-picker"], ${typing} [data-testid^="scrolling-full"]`, {
-  "@media": { "(pointer: coarse)": { maxHeight: "calc(100% - 240px) !important", minHeight: 0, overflowY: "auto" } },
+  "@media": { "(pointer: coarse)": { maxHeight: "max(calc(100% - 240px), min(100%, calc(3 * var(--min-touch-target, 44px)))) !important", minHeight: 0, overflowY: "auto" } },
 });
 globalStyle(`${typing} [data-testid^="scrolling-"] > button:last-of-type`, {
   "@media": { "(pointer: coarse)": { position: "sticky", bottom: 0, flexShrink: 0, background: vars.color.cardBackground } },

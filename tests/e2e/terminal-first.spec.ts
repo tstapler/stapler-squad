@@ -146,3 +146,56 @@ for (const profile of PROFILES) {
     }
   });
 }
+
+/** Too short for the toolbar to stay while typing: what was left open before the keyboard must not strand the reader. */
+const SHORT = [
+  // The page-keys chip shows only in some layouts; `picker` is the view that has it at that size.
+  { name: '320x568', width: 320, height: 568, keyboard: 260, picker: openLiveWorkspace },
+  { name: '360x640', width: 360, height: 640, keyboard: 280, picker: openLiveDetail },
+  { name: 'landscape 844x390', width: 844, height: 390, keyboard: 190, picker: null },
+];
+
+for (const size of SHORT) {
+  test.describe(`short screen ${size.name}`, () => {
+    test.use({ ...OWNER_ANDROID.use, viewport: { width: size.width, height: size.height }, contextOptions: { screen: { width: size.width, height: size.height } } });
+
+    test('a toolbar left expanded keeps the soft keys while typing', async ({ page }) => {
+      test.slow();
+      await openLiveWorkspace(page, async () => {
+        await page.getByTestId('toolbar-toggle').filter({ visible: true }).tap();
+        await openAndroidKeyboard(page, size.keyboard);
+        await expect(page.locator('html')).toHaveAttribute('data-vkb', '1');
+        await expect(page.getByTestId('mobile-key').filter({ visible: true }).first()).toBeVisible();
+      });
+    });
+
+    const openPicker = size.picker;
+    if (openPicker) test('a page-keys picker left open keeps its Close on screen while typing', async ({ page }) => {
+      test.slow();
+      await openPicker(page, async () => {
+        await page.getByTestId('toolbar-toggle').filter({ visible: true }).tap();
+        await page.getByRole('button', { name: /Page keys|Terminal history/ }).filter({ visible: true }).tap();
+        const close = page.getByRole('button', { name: 'Close', exact: true });
+        await expect(close).toBeVisible();
+        await openAndroidKeyboard(page, size.keyboard);
+        await expect(page.locator('html')).toHaveAttribute('data-vkb', '1');
+        await expect(close).toBeInViewport({ ratio: 0.9 });
+      });
+    });
+  });
+}
+
+test.describe('terminal first: tablet 820x1180', () => {
+  test.use({ ...OWNER_ANDROID.use, viewport: { width: 820, height: 1180 }, contextOptions: { screen: { width: 820, height: 1180 } } });
+
+  test('keeps the pane header and session tabs with the keyboard open', async ({ page }) => {
+    await openLiveWorkspace(page, async () => {
+      const chrome = page.locator('[data-kb-hide]').filter({ visible: true });
+      const before = await chrome.count();
+      expect(before).toBeGreaterThan(0);
+      await openAndroidKeyboard(page, 400);
+      await expect(page.locator('html')).toHaveAttribute('data-vkb', '1');
+      await expect(chrome).toHaveCount(before);
+    });
+  });
+});
