@@ -109,7 +109,9 @@ for (const profile of PROFILES) {
             const rows = await settledRows(page, title);
             const lines = opened ? await uncoveredLines(page, rows) : rows;
             counts.push(`${state} ${lines}`);
-            await page.screenshot({ path: test.info().outputPath(`${state}.png`) });
+            // Only what the keyboard leaves showing.
+            const clip = { x: 0, y: 0, width: profile.width, height: profile.height - profile.keyboard };
+            await page.screenshot({ path: test.info().outputPath(`${state}.png`), clip });
             expect.soft(lines, `${state}: terminal lines`).toBeGreaterThanOrEqual(floor);
             if (!opened) await soft.poll(() => coveringTerminal(page), { message: `${state}: over the terminal`, timeout: 3000 }).toEqual([]);
           };

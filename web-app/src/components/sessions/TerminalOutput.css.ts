@@ -816,7 +816,7 @@ globalStyle(`${withMore} ${mobileKeyboard}`, { "@media": { [SHORT_TOUCH]: { disp
 const typing = `:root[data-vkb="1"] ${container}`;
 globalStyle(`${typing} ${toolbar}`, { "@media": { "(pointer: coarse)": { alignItems: "center", padding: "2px 4px" } } });
 globalStyle(`${typing} ${actions}`, { "@media": { "(pointer: coarse)": { alignItems: "center" } } });
-globalStyle(`${typing} ${statusText}, ${typing} ${toolbarButtonLabel}`, { "@media": { "(pointer: coarse)": { display: "none" } } });
+globalStyle(`${typing} ${toolbar}[data-connected="true"] ${statusText}, ${typing} ${toolbarButtonLabel}`, { "@media": { "(pointer: coarse)": { display: "none" } } });
 globalStyle(
   `${typing}:has(${toolbarActions}) ${mobileKeyboard}, ${typing}:has([data-testid^="scrolling-picker"], [data-testid^="scrolling-full"]) ${mobileKeyboard}`,
   { "@media": { "(pointer: coarse)": { display: "none" } } },

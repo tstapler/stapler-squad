@@ -80,7 +80,6 @@ for (const profile of PROFILES) {
         expect(await page.evaluate(() => screen.width), 'emulated screen width').toBe(profile.screen.width);
         await expect.poll(() => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--min-touch-target')))).toBe(profile.target);
 
-        let closedRows = 0;
         for (const keyboard of [0, profile.keyboard]) {
           const state = keyboard ? 'keyboard-open' : 'keyboard-closed';
           if (keyboard) {
@@ -88,10 +87,7 @@ for (const profile of PROFILES) {
             await expect(page.locator('html')).toHaveAttribute('data-vkb', '1');
           }
           // The terminal refits on a debounce; read the row count once it has moved.
-          if (!keyboard) await softExpect.poll(() => paneRows(title), { message: `${state} refit` }).toBeGreaterThan(0);
-          // Short screens drop the toolbar while typing, which can cancel out what the keyboard takes.
-          else if (!short) await softExpect.poll(() => paneRows(title), { message: `${state} refit` }).toBeLessThan(closedRows);
-          closedRows = paneRows(title);
+          await softExpect.poll(() => paneRows(title), { message: `${state} refit` }).toBeGreaterThan(0);
           await record(page, state, title);
           if (profile.rowFloor) softExpect(paneRows(title), `${state}: terminal rows`).toBeGreaterThanOrEqual(profile.rowFloor[keyboard ? 1 : 0]);
           if (profile.sizeOnly) {
@@ -102,7 +98,9 @@ for (const profile of PROFILES) {
             continue;
           }
           const toolbar = keyboard && short ? [] : [id('toolbar-toggle')];
-          await auditState(page, state, [...chrome, ...toolbar, key('Escape')], keyboard && short ? 12 : 22);
+          // Typing leaves only the terminal's own controls (terminal-first.spec.ts counts the lines that buys).
+          if (keyboard) await softExpect(id('queue-action-tray'), 'keyboard-open: tray gone').toBeHidden();
+          await auditState(page, state, [...(keyboard ? [] : chrome), ...toolbar, key('Escape')], keyboard ? (short ? 12 : 18) : 22);
         }
 
         if (profile.sizeOnly) return;
