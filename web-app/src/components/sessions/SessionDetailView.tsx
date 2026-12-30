@@ -1751,7 +1751,7 @@ export function SessionDetailView({
             {/* Durable guidance requests scoped to this session (AC3) — same
                 shared component also embedded in BacklogItemDetail and
                 TriageReviewPanel. */}
-            <GuidanceRequestPanel scope="session" scopeKey={session.id} />
+            <GuidanceRequestPanel scope="session" scopeKey={session.id} onOpenSession={() => handleTabChange("terminal")} />
             {/* Other sessions sharing this workspace — shown when peers exist */}
             <WorkspacePeersPanel session={session} />
             {/* Restart-handoff summary record (Story 3.3.1) — always rendered,

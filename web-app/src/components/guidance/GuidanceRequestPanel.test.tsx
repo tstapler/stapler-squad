@@ -209,3 +209,61 @@ describe("GuidanceRequestPanel", () => {
     });
   });
 });
+
+describe("GuidanceRequestPanel hook-mirrored questions", () => {
+  const hookRow = () =>
+    row({
+      id: "gr-hook",
+      scope: "session",
+      sessionUuid: "s-1",
+      itemId: "",
+      source: "ask_user_question_hook",
+      deliveryRoute: "live_keystroke",
+      questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Red", description: "" }] }],
+    });
+
+  it("offers only Open session: the panel cannot type into the pane", () => {
+    mockRequests = [hookRow()];
+    const onOpenSession = jest.fn();
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={onOpenSession} />);
+
+    expect(screen.getByText("Which color?")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Red" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("guidance-other")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+    expect(mockAnswer).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["partly typed", { deliveryState: "aborted_partial" }],
+    ["not delivered", { deliveryState: "delivery_failed" }],
+    ["archived", { sessionArchived: true }],
+  ])("shows no retry, dismiss or save promise when the row is %s", (_name, extra) => {
+    mockRequests = [{ ...hookRow(), ...extra }];
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={jest.fn()} />);
+
+    expect(screen.getAllByRole("button", { name: "Open session" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /retry|dismiss/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/will be saved/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps a pending structured question from any other source answerable", () => {
+    mockRequests = [{ ...hookRow(), source: "agent_mcp" }];
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={jest.fn()} />);
+
+    expect(screen.getByRole("button", { name: "Red" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Open session" })).not.toBeInTheDocument();
+  });
+
+  it("offers Open session instead of dead buttons on an answered row still showing", () => {
+    mockRequests = [{ ...hookRow(), status: "answered", answer: "Red", deliveryState: "delivery_failed" }];
+    const onOpenSession = jest.fn();
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={onOpenSession} />);
+
+    expect(screen.queryByRole("button", { name: /retry|handled|dismiss/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/before retrying/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+  });
+});
