@@ -154,6 +154,9 @@ func (ts *TerminalService) WriteToSession(
 	if !ok {
 		return nil, submitErrToConnectError(writelease.ErrLeaseBusy)
 	}
+	if access.HumanTypedWrite(ctx) {
+		lease.AllowHumanTyped()
+	}
 	var err error
 	if req.Msg.PressEnter {
 		err = writelease.SubmitContentWithEnter(ctx, inst, lease, req.Msg.Input)
@@ -179,6 +182,9 @@ func (ts *TerminalService) WriteToSession(
 // three-way mapping for the MCP error-result shape instead of a connect
 // error.
 func submitErrToConnectError(err error) error {
+	if errors.Is(err, writelease.ErrDialogPending) {
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	}
 	if errors.Is(err, writelease.ErrLeaseBusy) {
 		// Retryable: another writer (a driver key, a steer, a nudge) holds the pane.
 		return connect.NewError(connect.CodeFailedPrecondition, err)

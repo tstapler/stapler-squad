@@ -738,6 +738,12 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 			log.Error("SessionDriver: lease API refused the initial prompt write", "session", inst.Title, "err", err)
 			return
 		}
+		if errors.Is(err, writelease.ErrDialogPending) {
+			// A person must answer first; the attempt limit is for failed deliveries.
+			*sendAttempts--
+			log.Debug("SessionDriver: a dialog is waiting, deferring initial prompt", "session", inst.Title)
+			return
+		}
 		if errors.Is(err, ErrPromptUndeliverable) {
 			// Deterministic: retrying cannot help, so stop and tell the operator.
 			log.Error("SessionDriver: initial prompt cannot be delivered; not sending it",
@@ -995,6 +1001,10 @@ func sendAnswerKeyUnderLease(inst *instance.Instance) error {
 		return writelease.ErrLeaseBusy
 	}
 	defer lease.Release()
+	// The dialog answerer handles the screen it matched, never a waiting hook approval.
+	if inst.HasPendingApproval() {
+		return writelease.ErrDialogPending
+	}
 	return inst.SendKeys("1\n")
 }
 
@@ -1023,7 +1033,11 @@ func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time
 		log.Debug("SessionDriver: write lease busy, skipping backlog nudge", "session", inst.Title)
 		return time.Time{}
 	}
-	if sendErr := writelease.SubmitDriverContent(ctx, inst, lease, nudge, writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait); sendErr != nil {
+	sendErr := writelease.SubmitDriverContent(ctx, inst, lease, nudge, writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait)
+	if errors.Is(sendErr, writelease.ErrDialogPending) {
+		return time.Time{} // like a busy lease: nudge on a later tick
+	}
+	if sendErr != nil {
 		log.Warn("SessionDriver: failed to send backlog nudge, will not retry — falling through to inactivity timeout",
 			"session", inst.Title, "err", sendErr)
 	} else {

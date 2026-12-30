@@ -548,7 +548,11 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 		}
 		if sendErr := writelease.SubmitDriverContent(ctx, d.inst, lease, nextMsg, d.paneSettlePollInterval, d.paneSettleMaxWait); sendErr != nil {
 			log.Warn("AutonomousDriver: failed to submit turn", "session", sessionName, "turn", turnCount+1, "err", sendErr)
-			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, domain.StopReasonSubmitFailed), Reason: sendErr.Error(), Turns: turnCount + 1}
+			siteReason := domain.StopReasonSubmitFailed
+			if errors.Is(sendErr, writelease.ErrLeaseBusy) {
+				siteReason = domain.StopReasonLeaseTimeout
+			}
+			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, siteReason), Reason: sendErr.Error(), Turns: turnCount + 1}
 			break
 		}
 		// Re-capture the pane AFTER delivery completes, rather than reusing the

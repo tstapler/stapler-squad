@@ -438,6 +438,11 @@ func (dh *diagnoseHandlers) writeNudge(ctx context.Context, callerUUID string, t
 	if busy != nil {
 		return busy
 	}
+	// Checked before the claim so a waiting dialog does not spend the one attempt.
+	if err := target.CheckFreeformWrite(); err != nil {
+		lease.Release()
+		return mcpkit.ErrResult(errDialogPending, err.Error(), dialogPendingRemediation)
+	}
 	if errRes := dh.claimNudgeAttemptForWrite(ctx, callerUUID); errRes != nil {
 		lease.Release()
 		return errRes

@@ -20,6 +20,7 @@ go_library(
         "//session/detection/dtypes",
         "//session/detection/ratelimit",
         "//session/ptyio",
+        "//session/writelease",
     ],
 )
 

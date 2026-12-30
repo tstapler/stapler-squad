@@ -125,7 +125,8 @@ func TestUpdateSessionSteer_ShouldSucceedOnMain_WhenHiddenLinkedReviewSession(t 
 	assert.Equal(t, []string{msg, writelease.EnterKeySequence}, pm.writes())
 }
 
-// CapturePaneContent reports no capture so submit confirmation falls back to HasUpdated.
+// CapturePaneContent is an unchanging idle composer, so submit confirmation falls back to
+// HasUpdated.
 func (r *steerRecordingPM) CapturePaneContent() (string, error) {
-	return "", errors.New("capture unsupported by fake")
+	return "> \n? for shortcuts\n", nil
 }

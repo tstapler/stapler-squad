@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "writelease",
     srcs = [
+        "dialog_gate.go",
         "pane_submit.go",
         "write_lease.go",
         "write_lease_metrics.go",

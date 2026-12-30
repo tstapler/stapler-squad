@@ -151,6 +151,7 @@ go_test(
         "tools_program_common_test.go",
         "tools_rules_test.go",
         "tools_tagging_rules_test.go",
+        "tools_terminal_dialog_test.go",
         "tools_terminal_redaction_test.go",
         "tools_terminal_submit_test.go",
         "tools_terminal_test.go",

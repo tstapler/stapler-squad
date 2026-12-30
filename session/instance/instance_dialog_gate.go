@@ -1,0 +1,92 @@
+package instance
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/tstapler/stapler-squad/session/dialogpresence"
+	"github.com/tstapler/stapler-squad/session/programkind"
+	"github.com/tstapler/stapler-squad/session/writelease"
+)
+
+// HasPendingApproval reports whether a hook approval of this session is waiting.
+func (i *Instance) HasPendingApproval() bool {
+	mgr := i.GetStatusManager()
+	if mgr == nil {
+		return false
+	}
+	snap := i.Snapshot()
+	return mgr.HasPendingApproval(i.GetStableID(), snap.UUID, snap.Title)
+}
+
+// CheckFreeformWrite implements writelease.DialogGate. It refuses while an approval is
+// pending or a dialog is on screen; for Claude, also when the bottom of the pane shows
+// neither a composer nor a working footer, because an unrecognised layout may be a dialog.
+func (i *Instance) CheckFreeformWrite() error {
+	if i.HasPendingApproval() {
+		return writelease.ErrDialogPending
+	}
+	capture, err := i.CapturePaneContent()
+	switch dialogpresence.DialogPresenceFromCapture(capture, err) {
+	case dialogpresence.DialogShowing:
+		return writelease.ErrDialogPending
+	case dialogpresence.DialogIndeterminate:
+		if programkind.IsClaude(i.Snapshot().Program) && (err != nil || !claudeComposerAtBottom(capture)) {
+			return writelease.ErrDialogPending
+		}
+	}
+	return nil
+}
+
+// composerEvidence matches the lines Claude Code draws only while its composer is up,
+// for the layouts dialogpresence does not know (a bare ">" prompt, footer hints).
+var composerEvidence = regexp.MustCompile(`^[>❯]\s*▌?$|\? for shortcuts|(?i:esc to interrupt)|shift\+tab to cycle`)
+
+// composerEvidenceLines is how far from the bottom the evidence may sit.
+const composerEvidenceLines = 3
+
+func claudeComposerAtBottom(capture string) bool {
+	lines := strings.Split(capture, "\n")
+	for n, seen := len(lines)-1, 0; n >= 0 && seen < composerEvidenceLines; n-- {
+		line := strings.TrimSpace(dialogpresence.ANSIEscape.ReplaceAllString(lines[n], ""))
+		if line == "" {
+			continue
+		}
+		if composerEvidence.MatchString(line) {
+			return true
+		}
+		seen++
+	}
+	return false
+}
+
+// CheckSubmit implements writelease.DialogGate. Typed text can make the composer
+// unreadable, so only a pending approval or a positively visible dialog withholds Enter.
+func (i *Instance) CheckSubmit(typed string) error {
+	if i.HasPendingApproval() {
+		return writelease.ErrDialogPending
+	}
+	capture, err := i.CapturePaneContent()
+	if err == nil && dialogpresence.PaneShowsDialog(withoutComposerEcho(capture, typed)) == dialogpresence.DialogShowing {
+		return writelease.ErrDialogPending
+	}
+	return nil
+}
+
+// withoutComposerEcho drops the composer line holding typed: text starting "1." otherwise
+// reads as a selected dialog row. Only a prompt directly under the composer's rule counts.
+func withoutComposerEcho(capture, typed string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(typed), "\n")
+	lines := strings.Split(capture, "\n")
+	afterRule := false
+	for n, line := range lines {
+		plain := strings.TrimSpace(dialogpresence.ANSIEscape.ReplaceAllString(line, ""))
+		if echo, ok := strings.CutPrefix(plain, "❯ "); ok && afterRule && echo != "" && strings.HasPrefix(first, strings.TrimSpace(echo)) {
+			lines[n] = "❯"
+		}
+		if plain != "" {
+			afterRule = strings.Trim(plain, "─") == ""
+		}
+	}
+	return strings.Join(lines, "\n")
+}
