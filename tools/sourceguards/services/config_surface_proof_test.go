@@ -343,6 +343,9 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_HiddenSessionReadonlyGuards_ChangesWriteToHiddenSession",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
+	"flag:ask_owner": {
+		exempt: "no consumer yet: only the flag spec and config.AskOwner exist (config/ask_owner_flag.go) and no production code calls it; replace with a runtime proof in the change that adds the first stage gate",
+	},
 	"flag:hidden_session_reply": {
 		testName:   "TestConfigSurfaceProof_HiddenSessionReply_ChangesReplyOutcome",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",

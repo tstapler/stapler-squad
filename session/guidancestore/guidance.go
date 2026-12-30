@@ -70,6 +70,13 @@ func guidanceRequestToData(row *ent.GuidanceRequest) *domain.GuidanceRequestData
 		HookCallID:          domain.HookCallID(row.HookCallID),
 		ExpiresAt:           row.ExpiresAt,
 		CancelReason:        domain.CancelReason(row.CancelReason),
+
+		AskVersion:     row.AskVersion,
+		AskSpecJSON:    row.AskSpecJSON,
+		AskSpecHash:    row.AskSpecHash,
+		AskAnswersJSON: row.AskAnswersJSON,
+		AskEffectsJSON: row.AskEffectsJSON,
+		ContextJSON:    row.ContextJSON,
 	}
 }
 
@@ -296,6 +303,7 @@ func (r *Repo) AnswerGuidanceRequest(ctx context.Context, id uuid.UUID, answer s
 	n, err := r.client.GuidanceRequest.Update().
 		Where(
 			guidancerequest.ID(id),
+			guidancerequest.AskVersion(0),
 			guidancerequest.AnsweredAtIsNil(),
 			guidancerequest.CancelledAtIsNil(),
 		).

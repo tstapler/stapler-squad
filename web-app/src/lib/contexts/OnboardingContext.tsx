@@ -1,8 +1,14 @@
 "use client";
 
-import { createContext, useContext, ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { useOnboarding } from "@/components/onboarding/useOnboarding";
-import { OnboardingModal } from "@/components/onboarding/OnboardingModal";
+import { lazyComponent } from "@/lib/lazy";
+import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
+
+// First-visit only, so kept out of the initial chunk.
+const OnboardingModal = lazyComponent(() =>
+  import("@/components/onboarding/OnboardingModal").then((m) => ({ default: m.OnboardingModal })),
+);
 
 interface OnboardingContextValue {
   triggerOnboarding: () => void;
@@ -24,6 +30,9 @@ interface OnboardingProviderProps {
 
 export function OnboardingProvider({ children }: OnboardingProviderProps) {
   const { showOnboarding, setOnboardingComplete, resetOnboarding } = useOnboarding();
+  // Stays mounted after the first open, so the tour keeps its step on reopen.
+  const [opened, setOpened] = useState(showOnboarding);
+  if (showOnboarding && !opened) setOpened(true);
 
   const value: OnboardingContextValue = {
     triggerOnboarding: resetOnboarding,
@@ -31,7 +40,12 @@ export function OnboardingProvider({ children }: OnboardingProviderProps) {
 
   return (
     <OnboardingContext.Provider value={value}>
-      <OnboardingModal isOpen={showOnboarding} onClose={setOnboardingComplete} />
+      {/* A tour that fails to load must not take the app down; a null fallback would be ignored. */}
+      {opened && (
+        <ErrorBoundary fallback={<></>}>
+          <OnboardingModal isOpen={showOnboarding} onClose={setOnboardingComplete} />
+        </ErrorBoundary>
+      )}
       {children}
     </OnboardingContext.Provider>
   );

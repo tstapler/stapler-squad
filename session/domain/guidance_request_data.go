@@ -67,6 +67,14 @@ type GuidanceRequestData struct {
 	HookCallID          HookCallID
 	ExpiresAt           *time.Time
 	CancelReason        CancelReason
+
+	// Batched-ask columns (ask_owner); AskVersion 0 is a legacy single question.
+	AskVersion     int
+	AskSpecJSON    string
+	AskSpecHash    string
+	AskAnswersJSON string
+	AskEffectsJSON string
+	ContextJSON    string
 }
 
 // Status derives the row's lifecycle state from its timestamps. Cancelled is

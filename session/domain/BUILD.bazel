@@ -9,6 +9,10 @@ go_library(
         "approval_metadata.go",
         "artifact_records.go",
         "artifacts_blob.go",
+        "ask_answer.go",
+        "ask_choices.go",
+        "ask_hash.go",
+        "ask_spec.go",
         "autonomous_stop.go",
         "backlog.go",
         "backlog_crypto.go",
@@ -75,6 +79,7 @@ go_test(
     name = "domain_test",
     srcs = [
         "ac_actor_test.go",
+        "ask_spec_test.go",
         "autonomous_stop_test.go",
         "backlog_crypto_test.go",
         "backlog_end_reason_test.go",
