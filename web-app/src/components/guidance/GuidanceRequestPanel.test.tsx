@@ -234,4 +234,17 @@ describe("GuidanceRequestPanel hook-mirrored questions", () => {
     expect(onOpenSession).toHaveBeenCalledTimes(1);
     expect(mockAnswer).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["partly typed", { deliveryState: "aborted_partial" }],
+    ["not delivered", { deliveryState: "delivery_failed" }],
+    ["archived", { sessionArchived: true }],
+  ])("shows no retry, dismiss or save promise when the row is %s", (_name, extra) => {
+    mockRequests = [{ ...hookRow(), ...extra }];
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={jest.fn()} />);
+
+    expect(screen.getAllByRole("button", { name: "Open session" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /retry|dismiss/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/will be saved/i)).not.toBeInTheDocument();
+  });
 });
