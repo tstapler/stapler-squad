@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // FlowMarkerKind names a family of server-decided flow markers. Only server
@@ -78,10 +79,29 @@ type commentPrompt struct {
 // from authors, the newest at latestAt. Such prompts are capped per author, and a
 // healthy PR does not refund them: a PR is healthy between two comments.
 func WithCommentPrompt(ctx context.Context, authors []string, latestAt time.Time) context.Context {
-	if len(authors) == 0 {
-		authors = []string{"unknown"}
+	clean := make([]string, 0, len(authors))
+	for _, a := range authors {
+		clean = append(clean, cleanLogin(a))
 	}
+	if len(clean) == 0 {
+		clean = []string{"unknown"}
+	}
+	authors = clean
 	return context.WithValue(ctx, commentPromptKey{}, commentPrompt{authors, latestAt})
+}
+
+// cleanLogin keeps only GitHub login characters ("[bot]" included): the name is
+// untrusted and is written into marker values and the line-based stuck context.
+func cleanLogin(login string) string {
+	if login == "" {
+		return "unknown"
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r == '[' || r == ']' || (r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r))) {
+			return r
+		}
+		return '_'
+	}, login)
 }
 
 // CommentPromptAuthors is nil unless the prompt is comment-only.

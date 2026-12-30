@@ -3,6 +3,7 @@ package steer
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -150,8 +151,8 @@ func (s *DeliveryHandlers) holdRepeatPrompt(ctx context.Context, itemID, itemTit
 	return true
 }
 
-// surfacePromptCap marks the item stuck and notifies the owner once per PR until
-// it recovers. Capped comments are then left to the owner: the watermark moves
+// surfacePromptCap marks the item stuck and notifies the owner once per PR (and
+// per newly capped comment author) until it recovers. Capped comments are then left to the owner: the watermark moves
 // past them, or they would keep the PR from ever reading as healthy.
 func (s *DeliveryHandlers) surfacePromptCap(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, sessionUUID string, reason reasonSignature, prNumber int) {
 	authors := markerstore.CommentPromptAuthors(ctx)
@@ -160,10 +161,9 @@ func (s *DeliveryHandlers) surfacePromptCap(ctx context.Context, itemID, itemTit
 		prefix, sessionUUID, maxPRFixPrompts, humanReadableReasonSet(reason))
 	if len(authors) > 0 {
 		prefix = fmt.Sprintf("%s on PR #%d:", markerstore.CommentPromptCapContext, prNumber)
-		body = fmt.Sprintf("%s session %s was prompted %d times in a day for comments from %s. Read the newer comments yourself; they are not sent to the session.",
-			prefix, sessionUUID, maxPRFixPrompts, strings.Join(authors, ", "))
+		body = commentCapLine(prefix, sessionUUID, authors)
 	}
-	if !s.markPromptCap(ctx, itemID, itemTitle, currentStatus, prefix, body) || len(authors) == 0 {
+	if !s.markPromptCap(ctx, itemID, itemTitle, currentStatus, sessionUUID, prefix, body) || len(authors) == 0 {
 		return
 	}
 	latest := markerstore.CommentPromptLatestAt(ctx)
@@ -172,8 +172,32 @@ func (s *DeliveryHandlers) surfacePromptCap(ctx context.Context, itemID, itemTit
 	}
 }
 
+// commentAuthorsLead precedes the comment-cap line's author list, which ends at
+// the next "."; sanitized logins contain neither "." nor ",".
+const commentAuthorsLead = " for comments from "
+
+func commentCapLine(prefix, sessionUUID string, authors []string) string {
+	return fmt.Sprintf("%s session %s was prompted %d times in a day%s%s. Read the newer comments yourself; they are not sent to the session.",
+		prefix, sessionUUID, maxPRFixPrompts, commentAuthorsLead, strings.Join(authors, ", "))
+}
+
+// withNewAuthors adds authors to those line already names. ok is false when
+// there is nobody new, or when line has no author list to compare against.
+func withNewAuthors(line string, authors []string) (all []string, ok bool) {
+	_, rest, found := strings.Cut(line, commentAuthorsLead)
+	if !found {
+		return nil, false
+	}
+	names, _, _ := strings.Cut(rest, ".")
+	listed := strings.Split(names, ", ")
+	all = slices.Concat(listed, authors)
+	slices.Sort(all)
+	all = slices.Compact(all)
+	return all, len(all) > len(listed)
+}
+
 // markPromptCap reports whether the owner has been told, now or earlier.
-func (s *DeliveryHandlers) markPromptCap(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, prefix, body string) bool {
+func (s *DeliveryHandlers) markPromptCap(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, sessionUUID, prefix, body string) bool {
 	row, open, err := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
 	if err != nil {
 		log.WarningLog().Printf("[AutoReopenForPRFix] read steer_failed item=%s: %v", itemID, err)
@@ -188,7 +212,11 @@ func (s *DeliveryHandlers) markPromptCap(ctx context.Context, itemID, itemTitle 
 		line = &comments
 	}
 	if strings.HasPrefix(*line, prefix) {
-		return true
+		all, ok := withNewAuthors(*line, markerstore.CommentPromptAuthors(ctx))
+		if !ok {
+			return true
+		}
+		body = commentCapLine(prefix, sessionUUID, all)
 	}
 	*line = body
 	applied, err := s.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, currentStatus, markerstore.JoinPromptCaps(comments, other))

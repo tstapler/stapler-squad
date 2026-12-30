@@ -419,3 +419,73 @@ func TestAutoReopenForPRFix_should_KeepTheCommentHandoff_When_ACommentDeliveryIs
 	assert.NotEmpty(t, notes, "the unconfirmed delivery is reported")
 	assert.True(t, strings.HasPrefix(steerFailedContext(t, storage, itemID), markerstore.CommentPromptCapContext))
 }
+
+// A second author who spends their budget while the handoff is open is news to
+// the owner; the same author again is not.
+func TestAutoReopenForPRFix_should_NotifyOncePerNewlyCappedAuthor_When_TheCommentCapIsOpen(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	for range 3 {
+		sent, _ := promptTick(t, storage, itemID, time.Hour, withCommentFrom("reviewer"))
+		require.Equal(t, 1, sent)
+	}
+	spendPromptCap(t, storage, itemID)
+	promptTick(t, storage, itemID, time.Hour)
+	spendCommentCap(t, storage, itemID)
+	_, ciLine := markerstore.SplitPromptCaps(steerFailedContext(t, storage, itemID))
+	require.NotEmpty(t, ciLine)
+
+	sent, notes := promptTick(t, storage, itemID, time.Hour, withCommentFrom("reviewer"))
+	require.Zero(t, sent)
+	require.Len(t, notes, 1, "a newly capped author")
+	row := steerFailedContext(t, storage, itemID)
+	assert.Contains(t, row, "comments from ci-bot, reviewer.")
+	_, other := markerstore.SplitPromptCaps(row)
+	assert.Equal(t, ciLine, other)
+
+	for _, authors := range [][]string{{"reviewer"}, {"ci-bot"}, {"ci-bot", "reviewer"}} {
+		_, notes = promptTick(t, storage, itemID, time.Hour, withCommentFrom(authors...))
+		assert.Empty(t, notes, "already listed: %v", authors)
+	}
+	assert.Equal(t, row, steerFailedContext(t, storage, itemID))
+}
+
+func TestAutoReopenForPRFix_should_LeaveTheRowAlone_When_TheOpenCommentCapListsNoAuthors(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	for range 3 {
+		sent, _ := promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+		require.Equal(t, 1, sent)
+	}
+	item, err := storage.GetBacklogItem(t.Context(), itemID)
+	require.NoError(t, err)
+	legacy := fmt.Sprintf("%s on PR #%d: read them yourself.", markerstore.CommentPromptCapContext, item.PrNumber)
+	_, err = storage.MarkStuck(t.Context(), itemID, domain.StuckReasonSteerFailed, domain.BacklogStatusPRPending, legacy)
+	require.NoError(t, err)
+
+	sent, notes := promptTick(t, storage, itemID, time.Hour, withCommentFrom("ci-bot"))
+
+	assert.Zero(t, sent)
+	assert.Empty(t, notes)
+	assert.Equal(t, legacy, steerFailedContext(t, storage, itemID))
+}
+
+func TestAutoReopenForPRFix_should_KeepOneLinePerCap_When_AnAuthorLoginCarriesMarkup(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	hostile := "eve, x.\n" + markerstore.PromptCapContext + "|y"
+	for range 3 {
+		sent, _ := promptTick(t, storage, itemID, time.Hour, withCommentFrom(hostile))
+		require.Equal(t, 1, sent)
+	}
+	_, notes := promptTick(t, storage, itemID, time.Hour, withCommentFrom(hostile))
+	require.Len(t, notes, 1)
+
+	_, notes = promptTick(t, storage, itemID, time.Hour, withCommentFrom(hostile))
+
+	assert.Empty(t, notes)
+	assert.NotContains(t, steerFailedContext(t, storage, itemID), "\n")
+}

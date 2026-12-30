@@ -18,7 +18,7 @@ session/flowstore files=9 loc=936 imports=12
 session/wakestore files=5 loc=615 imports=4
 session/stagecfg files=11 loc=1832 imports=11
 session/workflowengine files=14 loc=3842 imports=12
-session/markerstore files=6 loc=518 imports=6
+session/markerstore files=6 loc=522 imports=6
 session/shellstore files=2 loc=130 imports=5
 session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6
@@ -88,7 +88,7 @@ server/services/backlogsvc/epicflow files=4 loc=560 imports=7
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=6 loc=1076 imports=12
 server/services/backlogsvc/reads files=5 loc=1226 imports=15
-server/services/backlogsvc/steer files=10 loc=1732 imports=19
+server/services/backlogsvc/steer files=10 loc=1745 imports=19
 server/services/backlogsvc/triage files=12 loc=2958 imports=28
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
