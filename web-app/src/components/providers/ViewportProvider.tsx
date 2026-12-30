@@ -193,7 +193,7 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     // Track breakpoint state for responsive rendering
     const update = () => {
       const w = window.innerWidth;
-      // A phone on its side can be 900px wide; its height, not its width, decides that it is not a desktop.
+      // A phone on its side can be 900px wide, so width alone cannot tell it from a desktop.
       const short = window.matchMedia(SHORT_LANDSCAPE).matches;
       const next = {
         isMobile: w < 600,
