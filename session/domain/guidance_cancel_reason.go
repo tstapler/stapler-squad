@@ -13,7 +13,12 @@ const (
 	CancelReasonDialogGone CancelReason = "dialog_gone"
 	// CancelReasonDialogReplaced: the session is now asking something else.
 	CancelReasonDialogReplaced CancelReason = "dialog_replaced"
+	// CancelReasonItemClosed: the backlog item is done, archived or deleted.
+	CancelReasonItemClosed CancelReason = "item_closed"
 )
 
 // String returns the stored form, for CancelGuidanceRequest's reason argument.
 func (r CancelReason) String() string { return string(r) }
+
+// Silent reports a housekeeping cancel that must never wake the asking session.
+func (r CancelReason) Silent() bool { return r == CancelReasonItemClosed }

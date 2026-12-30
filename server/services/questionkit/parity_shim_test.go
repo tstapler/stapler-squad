@@ -85,6 +85,7 @@ func verdictReason(v DialogVerdict) (domain.CancelReason, bool) { return v.cance
 func newMirror(store GuidanceMirrorStore, pending *PendingQuestionStore, failed, cleared func(string), enabled func() bool) *GuidanceHookMirror {
 	m := NewGuidanceHookMirror(store, pending, failed, cleared, enabled)
 	m.SetBound(30 * time.Second) // the 250ms production bound flakes on a loaded machine
+	m.SetSupersedeGrace(1 << 62) // the recorded transcript predates superseding; see the closer tests
 	return m
 }
 

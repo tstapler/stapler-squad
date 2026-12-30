@@ -41,3 +41,16 @@ func TestHandlePostToolUse_ShouldStillAnswer_WhenNoObserverIsSet(t *testing.T) {
 	t.Parallel()
 	postToolUse(t, NewHookReceiver(), nil, `{"tool_name":"AskUserQuestion"}`)
 }
+
+func TestHandleStopAndPromptSubmit_ShouldReportATurnBoundary(t *testing.T) {
+	t.Parallel()
+	var seen []string
+	h := NewHookReceiver()
+	h.SetTurnBoundaryObserver(func(_ context.Context, id string) { seen = append(seen, id) })
+	for _, handle := range []http.HandlerFunc{h.HandleStop, h.HandlePromptSubmit} {
+		req := httptest.NewRequest(http.MethodPost, "/api/hooks/x", strings.NewReader("{}"))
+		req.Header.Set(sessionIDHeader, "s1")
+		handle(httptest.NewRecorder(), req)
+	}
+	assert.Equal(t, []string{"s1", "s1"}, seen)
+}
