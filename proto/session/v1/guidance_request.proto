@@ -121,6 +121,9 @@ message CreateGuidanceRequestResponse {
 message AnswerGuidanceRequestRequest {
   string id = 1;
   string answer = 2;
+  // free_form marks text the owner typed, as opposed to an offered response.
+  // On a waiver request it is delivered to the asker and waives nothing.
+  bool free_form = 3;
 }
 
 message AnswerGuidanceRequestResponse {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { isWaiverRequest } from "@/lib/guidance/ownerAction";
 import * as styles from "./GuidanceRequestPanel.css";
 
 /** The yes/no, multiple-choice and short-answer forms of a request that carries no structured questions. */
@@ -14,7 +15,8 @@ export interface LegacyRequest {
 interface AnswerFormProps {
   request: LegacyRequest;
   busy: boolean;
-  onSubmit: (answer: string) => void;
+  /** freeForm is true for typed text, which the server never treats as a waiver. */
+  onSubmit: (answer: string, freeForm?: boolean) => void;
 }
 
 export function LegacyAnswerForm(props: AnswerFormProps) {
@@ -85,12 +87,18 @@ function MultipleChoiceAnswer({ request, busy, onSubmit }: AnswerFormProps) {
 function ShortAnswerForm({ request, busy, onSubmit }: AnswerFormProps) {
   const [value, setValue] = useState("");
   return (
+    <>
+    {isWaiverRequest(request.questionText) && (
+      <p className={styles.waiverHint} id={`waiver-hint-${request.id}`} data-testid={`guidance-waiver-hint-${request.id}`}>
+        Typed text is sent as your reply and waives nothing. To waive, use the “Waive criterion” button.
+      </p>
+    )}
     <form
       className={styles.shortAnswerForm}
       onSubmit={(e) => {
         e.preventDefault();
         const trimmed = value.trim();
-        if (trimmed) onSubmit(trimmed);
+        if (trimmed) onSubmit(trimmed, true);
       }}
     >
       <textarea
@@ -102,9 +110,10 @@ function ShortAnswerForm({ request, busy, onSubmit }: AnswerFormProps) {
           // Enter inserts a newline; Ctrl/Cmd+Enter submits.
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && value.trim()) {
             e.preventDefault();
-            onSubmit(value.trim());
+            onSubmit(value.trim(), true);
           }
         }}
+        aria-describedby={isWaiverRequest(request.questionText) ? `waiver-hint-${request.id}` : undefined}
         placeholder="Or type a free-form answer… (Ctrl+Enter to send)"
         disabled={busy}
         aria-label={`Answer for: ${request.questionText}`}
@@ -119,5 +128,6 @@ function ShortAnswerForm({ request, busy, onSubmit }: AnswerFormProps) {
         Submit
       </button>
     </form>
+    </>
   );
 }

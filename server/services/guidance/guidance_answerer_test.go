@@ -400,3 +400,38 @@ func TestAnswerGuidanceRequest_should_AuditEachDeniedCriterion_When_CallerIsAnAg
 	}
 	assert.ElementsMatch(t, []int{1, 3}, denied)
 }
+
+func TestAnswerGuidanceRequest_should_DeliverTextAndWaiveNothing_When_TypedOnAWaiverRequest(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		answer, asker string
+		reported      bool
+	}{
+		{"waive AC 2", "worker", false},
+		{"use the other fixture", "worker", false},
+		{"close: waive AC2-4", "", true},
+	} {
+		svc, ask, statuses, _ := ownerActionFixture(t)
+		id := ask(tc.asker)
+		resp, err := svc.AnswerGuidanceRequest(context.Background(), connect.NewRequest(
+			&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: tc.answer, FreeForm: true}))
+		require.NoError(t, err)
+		assert.True(t, resp.Msg.GetApplied(), tc.answer)
+		assert.Equal(t, tc.answer, resp.Msg.GetRequest().GetAnswer())
+		assert.Equal(t, tc.reported, resp.Msg.GetNotAppliedReason() != "", tc.answer)
+		assert.Equal(t, []domain.AcStatus{pending, pending, pending, pending}, statuses(), tc.answer)
+	}
+}
+
+func TestAnswerGuidanceRequest_should_StayPending_When_TheWaiveButtonLabelIsTyped(t *testing.T) {
+	t.Parallel()
+	svc, ask, statuses, _ := ownerActionFixture(t)
+	id := ask("worker")
+	_, err := svc.AnswerGuidanceRequest(context.Background(), connect.NewRequest(
+		&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: domain.OwnerActionWaiveResponse, FreeForm: true}))
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	assert.Equal(t, []domain.AcStatus{pending, pending, pending, pending}, statuses())
+	resp, err := answerRPC(t, svc, id, domain.OwnerActionWaiveResponse, "")
+	require.NoError(t, err)
+	assert.True(t, resp.GetApplied())
+}

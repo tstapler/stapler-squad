@@ -2,8 +2,8 @@
 // +feature: guidance:request-panel
 
 import { useState, useCallback } from "react";
-import { useListGuidanceRequestsQuery, useAnswerGuidanceRequestMutation } from "@/lib/api/guidanceApi";
-import { getErrorMessage } from "@/lib/utils/connectError";
+import { useGuidanceAnswering } from "./useGuidanceAnswering";
+import { useListGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
 import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
 import { deliveryView, snapshotOf } from "@/lib/guidance/deliveryView";
 import { GuidanceDeliveryLine } from "./GuidanceDeliveryLine";
@@ -21,37 +21,6 @@ export interface GuidanceRequestPanelProps {
   title?: string;
 }
 
-
-/** Encapsulates the answer-submission mutation + in-flight/error state, split out to keep GuidanceRequestPanel short. */
-function useGuidanceAnswering() {
-  const [answerGuidanceRequest] = useAnswerGuidanceRequestMutation();
-  const [answeringId, setAnsweringId] = useState<string | null>(null);
-  const [answerError, setAnswerError] = useState<string | null>(null);
-
-  const submitAnswer = useCallback(
-    async (id: string, answer: string) => {
-      setAnsweringId(id);
-      setAnswerError(null);
-      try {
-        const result = await answerGuidanceRequest({ id, answer }).unwrap();
-        if (!result.applied) {
-          setAnswerError("This question was already answered by someone else.");
-        } else if (result.notAppliedReason) {
-          setAnswerError(`Not applied: ${result.notAppliedReason}`);
-        }
-      } catch (err) {
-        setAnswerError(
-          getErrorMessage(err, "Failed to submit answer. It may no longer be pending — reload and try again.")
-        );
-      } finally {
-        setAnsweringId(null);
-      }
-    },
-    [answerGuidanceRequest]
-  );
-
-  return { answeringId, answerError, submitAnswer };
-}
 
 /**
  * GuidanceRequestPanel — the one shared component (AC3) rendering durable
@@ -89,7 +58,7 @@ export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance reques
             key={r.id}
             request={r}
             busy={answeringId === r.id}
-            onSubmit={(answer) => void submitAnswer(r.id, answer)}
+            onSubmit={(answer, freeForm) => void submitAnswer(r.id, answer, freeForm)}
           />
         ))}
       </ul>
@@ -142,7 +111,7 @@ function GuidanceRequestItem({
 }: {
   request: PlainGuidanceRequest;
   busy: boolean;
-  onSubmit: (answer: string) => void;
+  onSubmit: (answer: string, freeForm?: boolean) => void;
 }) {
   const isPending = request.status === "pending";
   const ownerAction = isOwnerActionRequest(request);

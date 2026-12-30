@@ -88,21 +88,21 @@ describe("QueueFilterSheet", () => {
 });
 
 describe("QueueDenseChrome", () => {
-  const owner = { id: "g1", itemId: "item-1", questionText: "[Owner action] Pick a region" } as PlainGuidanceRequest;
+  const owner = { id: "g1", itemId: "item-1", questionText: "[Owner action] Pick a region", questionType: "multiple-choice", options: ["eu"] } as PlainGuidanceRequest;
+  const answering = { answeringId: null, answerError: null, submitAnswer: jest.fn() };
   const working = { id: "w1", title: "Builder", status: SessionStatus.ACTIVE } as unknown as Session;
 
   it("renders lane chips with counts, opens one lane, and keeps legacy testids", () => {
-    const onOpenBacklogItem = jest.fn();
     render(
-      <QueueDenseChrome ownerActionRequests={[owner]} planReviewItems={[]} workingSessions={[working]}
-        onOpenBacklogItem={onOpenBacklogItem} onOpenSession={jest.fn()} />
+      <QueueDenseChrome ownerActionRequests={[owner]} answering={answering} planReviewItems={[]} workingSessions={[working]}
+        onOpenBacklogItem={jest.fn()} onOpenSession={jest.fn()} />
     );
     expect(screen.queryByTestId("lane-chip-plans")).toBeNull();
     expect(screen.getByTestId("lane-chip-questions")).toHaveTextContent("Questions 1");
     fireEvent.click(screen.getByTestId("lane-chip-questions"));
     expect(screen.getByTestId("lane-chip-questions")).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(screen.getByTestId("owner-action-item-g1"));
-    expect(onOpenBacklogItem).toHaveBeenCalledWith("item-1");
+    expect(screen.getByTestId("owner-action-item-g1")).toHaveTextContent("Pick a region");
+    expect(screen.getByTestId("guidance-answer-input-g1")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("lane-chip-working"));
     expect(screen.queryByTestId("owner-action-item-g1")).toBeNull();
     expect(screen.getByTestId("working-session-w1")).toHaveTextContent("In progress");
@@ -110,7 +110,7 @@ describe("QueueDenseChrome", () => {
 
   it("renders nothing when every lane is empty", () => {
     const { container } = render(
-      <QueueDenseChrome ownerActionRequests={[]} planReviewItems={[]} workingSessions={[]} onOpenBacklogItem={jest.fn()} onOpenSession={jest.fn()} />
+      <QueueDenseChrome ownerActionRequests={[]} answering={answering} planReviewItems={[]} workingSessions={[]} onOpenBacklogItem={jest.fn()} onOpenSession={jest.fn()} />
     );
     expect(container).toBeEmptyDOMElement();
   });

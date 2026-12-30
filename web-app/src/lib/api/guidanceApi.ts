@@ -106,11 +106,11 @@ export const guidanceApi = connectApi.injectEndpoints({
       },
       providesTags: ["GuidanceRequests"],
     }),
-    answerGuidanceRequest: builder.mutation<{ applied: boolean; notAppliedReason?: string }, { id: string; answer: string }>({
-      queryFn: async ({ id, answer }) => {
+    answerGuidanceRequest: builder.mutation<{ applied: boolean; notAppliedReason?: string }, { id: string; answer: string; freeForm?: boolean }>({
+      queryFn: async ({ id, answer, freeForm }) => {
         try {
           const client = getClient();
-          const req = create(AnswerGuidanceRequestRequestSchema, { id, answer });
+          const req = create(AnswerGuidanceRequestRequestSchema, { id, answer, freeForm });
           // applied is false when a losing racer answers an already-answered/cancelled
           // request (server-side dedup guard) — callers must surface that, not treat it
           // as a normal success.
