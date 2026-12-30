@@ -122,6 +122,8 @@ type Server struct {
 	authMiddleware             func(http.Handler) http.Handler          // nil when auth is disabled
 	requiresAuth               bool                                     // explicit: a real validator is wired
 	ownerSessions              atomic.Pointer[func(string) bool]
+	pushSessions               atomic.Pointer[push.SessionRegistry]
+	pushService                *push.PushService          // nil without a config dir
 	dispatchersMu              sync.RWMutex               // guards dispatchers
 	dispatchers                map[string]http.Handler    // listener name -> dispatcher the unary WS bridge re-enters
 	httpsURL                   atomic.Pointer[string]     // set when remote access is enabled
@@ -547,6 +549,8 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	if configErr == nil {
 		pushService := push.NewPushService(configDir)
 		pushHandler := push.NewPushHandler(pushService)
+		srv.pushService = pushService
+		pushHandler.SetRegistrar(srv.pushRegistration)
 		pushHandler.RegisterRoutes(srv.mux)
 		var pushOpts []push.DeliveryOption
 		if gate := deps.SessionService.DeliveryGate(); gate != nil {
@@ -1707,6 +1711,9 @@ func (s *Server) validOwnerSession(token string) bool {
 func (s *Server) SetupAuth(authMiddleware func(http.Handler) http.Handler, requiresAuth bool) {
 	s.authMiddleware = authMiddleware
 	s.requiresAuth = requiresAuth
+	if requiresAuth {
+		s.requireSignedInPush()
+	}
 }
 
 // RegisterConnectHandler registers a ConnectRPC service handler.
@@ -2242,6 +2249,9 @@ func (s *Server) probeGuardConfig() middleware.ProbeGuardConfig {
 // It binds eagerly (returns a bind error immediately if the port is in use),
 // then runs the server in a background goroutine until ctx is cancelled.
 func (s *Server) StartRemote(ctx context.Context, remoteAddr string, tlsCfg *tls.Config, authMW func(http.Handler) http.Handler, requiresAuth bool) error {
+	if requiresAuth {
+		s.requireSignedInPush()
+	}
 	remoteDispatcher := s.remoteDispatcher(authMW, requiresAuth)
 	s.setUnaryDispatcher(access.ListenerRemote, remoteDispatcher)
 	handler := instrumentHTTP(wrapOuterMiddleware(remoteDispatcher, s.origins), "stapler-squad-remote")

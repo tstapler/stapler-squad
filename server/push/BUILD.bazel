@@ -8,6 +8,7 @@ go_library(
         "push_handler.go",
         "push_service.go",
         "subscriber.go",
+        "subscription_policy.go",
         "trigger_constants.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/server/push",
@@ -30,7 +31,10 @@ go_test(
     name = "push_test",
     srcs = [
         "delivery_gate_test.go",
+        "push_handler_security_test.go",
+        "push_revocation_test.go",
         "push_service_test.go",
+        "push_testing_test.go",
         "subscriber_test.go",
     ],
     embed = [":push"],

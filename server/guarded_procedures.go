@@ -58,6 +58,10 @@ var guardedProcedures = map[string]middleware.GuardProfile{
 
 	updateClaudeConfigProcedurePath: middleware.ProfileRebinding,
 
+	// Push subscriptions decide which devices receive notifications.
+	"/api/push/subscribe":   middleware.ProfileRebinding,
+	"/api/push/unsubscribe": middleware.ProfileRebinding,
+
 	// Host-changing actions the web UI starts: tmux server restart and hook install.
 	"/api" + sessionv1connect.SessionServiceRestartTmuxServerProcedure: middleware.ProfileRebinding,
 	"/api" + sessionv1connect.SessionServiceInstallHooksProcedure:      middleware.ProfileRebinding,

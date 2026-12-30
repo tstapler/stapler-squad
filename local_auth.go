@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/server"
 	serverauth "github.com/tstapler/stapler-squad/server/auth"
 	"github.com/tstapler/stapler-squad/server/middleware"
+	"github.com/tstapler/stapler-squad/server/push"
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/telemetry"
 )
@@ -44,6 +45,7 @@ type authHost interface {
 	Mux() *http.ServeMux
 	SetupAuth(authMiddleware func(http.Handler) http.Handler, requiresAuth bool)
 	SetOwnerSessionValidator(valid func(token string) bool)
+	SetPushSessionRegistry(reg push.SessionRegistry)
 	IsTrustedProxyHost(host string) bool
 	IsAllowedOrigin(origin string) bool
 }
@@ -115,6 +117,7 @@ func setupLocalAuth(srv authHost, cfg *config.Config, withStatusRoute bool) erro
 	// Owner-only actions need a signed-in browser whatever require_local_auth says.
 	sessions := sharedAuthSessions(configDir)
 	srv.SetOwnerSessionValidator(sessions.ValidateAuthSession)
+	srv.SetPushSessionRegistry(sessions)
 	validator := serverauth.NewLocalValidator(sessions, token)
 	loginOpts := []serverauth.LocalLoginOption{
 		serverauth.WithLoginHeaderHint(localTokenHeaderHint(configDir)),

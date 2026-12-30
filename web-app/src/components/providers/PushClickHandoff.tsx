@@ -2,7 +2,8 @@
 
 import { useCallback } from "react";
 import { useRouter } from "@/lib/nav";
-import { usePushClickHandoff } from "@/lib/hooks/usePushNotifications";
+import { getApiBaseUrl } from "@/lib/config";
+import { usePushClickHandoff, usePushResubscribe } from "@/lib/hooks/usePushNotifications";
 
 /**
  * Mounted at the app root so a push click is routed from any page; the service
@@ -10,6 +11,7 @@ import { usePushClickHandoff } from "@/lib/hooks/usePushNotifications";
  */
 export function PushClickHandoff() {
   const router = useRouter();
+  usePushResubscribe(getApiBaseUrl());
   usePushClickHandoff(useCallback((url: string) => router.push(url), [router]));
   return null;
 }
