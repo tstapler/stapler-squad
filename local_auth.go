@@ -93,7 +93,8 @@ func uniqueHosts(hosts []string) []string {
 // setupLocalAuth enforces credentials on the :8543 listener when
 // cfg.RequireLocalAuth is set: passkey session cookie or the local API token as
 // a Bearer, plus the one-time-code login routes used by --open-url. With the
-// flag off it only serves an "auth is off" /auth/status (when withStatusRoute).
+// flag off nothing needs a credential, but owner-only actions still do: it installs
+// the owner validator and login routes, plus an "auth is off" /auth/status (when withStatusRoute).
 //
 // With passkey_proxy_enabled as well, and no remote access (withStatusRoute is
 // true exactly then), it also builds the token-only passkey stack and hands

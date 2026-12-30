@@ -83,6 +83,8 @@ function submit() {
   fireEvent.click(screen.getByTestId("backlog-action-send-back-feedback-submit"));
 }
 
+const PLAN = "/tmp/plan";
+
 describe("BacklogItemDetail — handleSendBackWithFeedback (Story 2.2.1)", () => {
   beforeEach(() => {
     transitionStatus.mockReset();
@@ -91,8 +93,8 @@ describe("BacklogItemDetail — handleSendBackWithFeedback (Story 2.2.1)", () =>
     showActionToast.mockClear();
   });
 
-  it("submits feedback through transitionStatus, rejectPlan, and triggerTriage in order, shows a success toast, and reloads", async () => {
-    const item = makeReviewItem({ updatedAtRaw: T1 });
+  it("submits feedback through rejectPlan, transitionStatus, and triggerTriage in order, shows a success toast, and reloads", async () => {
+    const item = makeReviewItem({ updatedAtRaw: T1, planArtifactsPath: PLAN });
     transitionStatus.mockResolvedValue({ ...item, status: "ready" });
     rejectPlan.mockResolvedValue({ ...item, status: "ready", planRejectionReason: FEEDBACK });
     triggerTriage.mockResolvedValue({ itemSessionId: "session-x" });
@@ -111,12 +113,12 @@ describe("BacklogItemDetail — handleSendBackWithFeedback (Story 2.2.1)", () =>
     expect(rejectPlan).toHaveBeenCalledWith("item-42", FEEDBACK);
     expect(triggerTriage).toHaveBeenCalledWith("item-42", FEEDBACK);
 
-    // Call order: transitionStatus -> rejectPlan -> triggerTriage.
+    // Call order: rejectPlan -> transitionStatus -> triggerTriage.
     const [transitionOrder] = transitionStatus.mock.invocationCallOrder;
     const [rejectOrder] = rejectPlan.mock.invocationCallOrder;
     const [triageOrder] = triggerTriage.mock.invocationCallOrder;
-    expect(transitionOrder).toBeLessThan(rejectOrder);
-    expect(rejectOrder).toBeLessThan(triageOrder);
+    expect(rejectOrder).toBeLessThan(transitionOrder);
+    expect(transitionOrder).toBeLessThan(triageOrder);
 
     await waitFor(() =>
       expect(showActionToast).toHaveBeenCalledWith("Feedback sent — retriage started.", "success", "item-42:send_back_ready")
@@ -126,31 +128,48 @@ describe("BacklogItemDetail — handleSendBackWithFeedback (Story 2.2.1)", () =>
     await waitFor(() => expect(getBacklogItem.mock.calls.length).toBeGreaterThan(initialGetBacklogItemCalls));
   });
 
-  it("does not call rejectPlan or triggerTriage when transitionStatus rejects", async () => {
-    const item = makeReviewItem();
-    transitionStatus.mockRejectedValue(new Error("transitionStatus: precondition failed"));
+  it("changes nothing when rejectPlan is refused (sign-in cancelled)", async () => {
+    const item = makeReviewItem({ planArtifactsPath: PLAN });
+    rejectPlan.mockRejectedValue(new Error("it is reserved for the owner"));
 
     await renderItemAndOpenForm(item);
     submit();
 
-    await waitFor(() => expect(showActionToast).toHaveBeenCalled());
-
-    expect(transitionStatus).toHaveBeenCalledTimes(1);
-    expect(rejectPlan).not.toHaveBeenCalled();
-    expect(triggerTriage).not.toHaveBeenCalled();
-    // getErrorMessage (web-app/src/lib/utils/connectError.ts) prefers the
-    // real Error#message over the "Failed to send back." fallback, which
-    // this branch keeps (unlike the partial-failure branches below) since
-    // nothing changed server-side.
-    expect(showActionToast).toHaveBeenCalledWith(
-      "transitionStatus: precondition failed",
-      "error",
-      "item-42:send_back_ready"
+    await waitFor(() =>
+      expect(showActionToast).toHaveBeenCalledWith("it is reserved for the owner", "error", "item-42:send_back_ready")
     );
+    expect(await screen.findByText("Failed to send back")).toBeInTheDocument();
+    expect(transitionStatus).not.toHaveBeenCalled();
+    expect(triggerTriage).not.toHaveBeenCalled();
   });
 
-  it("reloads before showing the error toast when triggerTriage fails after transitionStatus and rejectPlan succeed", async () => {
+  it("says the feedback was saved when transitionStatus fails after rejectPlan", async () => {
+    const item = makeReviewItem({ planArtifactsPath: PLAN });
+    rejectPlan.mockResolvedValue({ ...item, updatedAtRaw: T1 });
+    transitionStatus.mockRejectedValue(new Error("cas mismatch"));
+
+    await renderItemAndOpenForm(item);
+    submit();
+
+    expect(await screen.findByText("Feedback saved, but the item didn't move")).toBeInTheDocument();
+    expect(transitionStatus).toHaveBeenCalledWith("item-42", "ready", expect.objectContaining({ expectedUpdatedAt: T1 }));
+    expect(triggerTriage).not.toHaveBeenCalled();
+  });
+
+  it("skips rejectPlan for an item with no plan", async () => {
     const item = makeReviewItem();
+    transitionStatus.mockResolvedValue({ ...item, status: "ready" });
+    triggerTriage.mockResolvedValue({ itemSessionId: "session-x" });
+
+    await renderItemAndOpenForm(item);
+    submit();
+
+    await waitFor(() => expect(triggerTriage).toHaveBeenCalledWith("item-42", FEEDBACK));
+    expect(rejectPlan).not.toHaveBeenCalled();
+  });
+
+  it("reloads before showing the error toast when triggerTriage fails after rejectPlan and transitionStatus succeed", async () => {
+    const item = makeReviewItem({ planArtifactsPath: PLAN });
     transitionStatus.mockResolvedValue({ ...item, status: "ready" });
     rejectPlan.mockResolvedValue({ ...item, status: "ready", planRejectionReason: FEEDBACK });
     triggerTriage.mockRejectedValue(new Error("triggerTriage: headless pool nil"));
@@ -173,34 +192,6 @@ describe("BacklogItemDetail — handleSendBackWithFeedback (Story 2.2.1)", () =>
     expect(transitionStatus).toHaveBeenCalledTimes(1);
     expect(rejectPlan).toHaveBeenCalledTimes(1);
     expect(triggerTriage).toHaveBeenCalledTimes(1);
-
-    const lastGetBacklogItemOrder =
-      getBacklogItem.mock.invocationCallOrder[getBacklogItem.mock.invocationCallOrder.length - 1];
-    const errorToastCallIndex = showActionToast.mock.calls.findIndex(([, type]) => type === "error");
-    const errorToastOrder = showActionToast.mock.invocationCallOrder[errorToastCallIndex];
-    expect(lastGetBacklogItemOrder).toBeLessThan(errorToastOrder);
-  });
-
-  it("reloads before showing the error toast when rejectPlan fails after transitionStatus succeeds", async () => {
-    const item = makeReviewItem();
-    transitionStatus.mockResolvedValue({ ...item, status: "ready" });
-    rejectPlan.mockRejectedValue(new Error("rejectPlan: no plan artifacts path"));
-    getBacklogItem.mockResolvedValue({ ...item, status: "ready" });
-
-    await renderItemAndOpenForm(item);
-    submit();
-
-    await waitFor(() =>
-      expect(showActionToast).toHaveBeenCalledWith(
-        "Send-back needs attention — see details below.",
-        "error",
-        "item-42:send_back_ready"
-      )
-    );
-
-    expect(transitionStatus).toHaveBeenCalledTimes(1);
-    expect(rejectPlan).toHaveBeenCalledTimes(1);
-    expect(triggerTriage).not.toHaveBeenCalled();
 
     const lastGetBacklogItemOrder =
       getBacklogItem.mock.invocationCallOrder[getBacklogItem.mock.invocationCallOrder.length - 1];

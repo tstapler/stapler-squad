@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import type { BrowserContext, Page } from '@playwright/test';
+import type { APIRequestContext, BrowserContext, Page } from '@playwright/test';
 import { TestServer } from './test-server';
 import { baseUrl, testDir } from './base-url';
 
@@ -47,10 +47,15 @@ export async function ownerSignInLink(): Promise<string> {
   return `${baseUrl()}/auth/local-login?code=${code}`;
 }
 
+/** Signs `request`'s cookie jar in as the owner on the pool server. */
+export async function signInRequestAsOwner(request: APIRequestContext): Promise<void> {
+  const response = await request.get(await ownerSignInLink());
+  if (!response.ok()) throw new Error(`owner sign-in failed: ${response.status()}`);
+}
+
 /** Signs `context` in as the owner on the pool server, so owner-only actions are accepted. */
 export async function signInAsOwner(context: BrowserContext): Promise<void> {
-  const response = await context.request.get(await ownerSignInLink());
-  if (!response.ok()) throw new Error(`owner sign-in failed: ${response.status()}`);
+  await signInRequestAsOwner(context.request);
 }
 
 /** Absolute sign-in link for a freshly minted code, as the printed command would show it. */

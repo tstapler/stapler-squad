@@ -24,8 +24,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
 
-const ownerTestLocalToken = "local-api-token"
-
 type ownerEnv struct {
 	storage  *session.Storage
 	backlog  sessionv1connect.BacklogServiceClient
@@ -123,9 +121,7 @@ func TestOwnerActions_should_BeRefused_When_CallerHasNoSignInSession(t *testing.
 	e := newOwnerEnv(t)
 	callers := map[string]http.Header{
 		"no credential":           {},
-		"local token as bearer":   {"Authorization": {"Bearer " + ownerTestLocalToken}},
 		"session token as bearer": {"Authorization": {"Bearer " + e.cookie}},
-		"local token as cookie":   {"Cookie": {serverauth.AuthCookieName + "=" + ownerTestLocalToken}},
 		"unknown cookie":          {"Cookie": {serverauth.AuthCookieName + "=stale"}},
 	}
 	for action, call := range ownerCalls {

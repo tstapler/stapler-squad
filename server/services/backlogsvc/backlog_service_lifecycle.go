@@ -195,6 +195,9 @@ func (s *BacklogService) CreateBacklogItem(
 	if req.Msg.Title == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("title is required"))
 	}
+	if err := requireOwnerToSkipPlanDecision(ctx, req.Msg.SkipPlanning, req.Msg.AutoApprovePlan); err != nil {
+		return nil, err
+	}
 	category := ""
 	if req.Msg.Category != nil {
 		category = *req.Msg.Category
@@ -287,6 +290,15 @@ func (s *BacklogService) CreateBacklogItem(
 	}), nil
 }
 
+// requireOwnerToSkipPlanDecision refuses a caller that turns on a flag which bypasses the
+// owner's plan decision, unless it is the signed-in owner.
+func requireOwnerToSkipPlanDecision(ctx context.Context, skipPlanning, autoApprovePlan bool) error {
+	if !skipPlanning && !autoApprovePlan {
+		return nil
+	}
+	return middleware.RequireOwner(ctx)
+}
+
 // --- UpdateBacklogItem ---
 
 // UpdateBacklogItem modifies the properties of an existing backlog item.
@@ -315,6 +327,12 @@ func (s *BacklogService) UpdateBacklogItem(
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("backlog item %q not found", req.Msg.ItemId))
 		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to load backlog item: %w", err))
+	}
+	// The edit form resubmits current values, so only a false->true change counts.
+	if err = requireOwnerToSkipPlanDecision(ctx,
+		req.Msg.SkipPlanning && !existing.SkipPlanning,
+		req.Msg.AutoApprovePlan && !existing.AutoApprovePlan); err != nil {
+		return nil, err
 	}
 
 	ctx = domain.WithAcActor(ctx, acActorFromRequest(ctx, req.Header(), req.Peer().Addr))
@@ -670,13 +688,14 @@ func (s *BacklogService) WaiveAcceptanceCriterion(
 		s.recordDeniedAcAttempt(ctx, current.ID, idx, m.Reason, outcome)
 		return nil, connect.NewError(code, cause)
 	}
+	ownerErr := middleware.RequireOwner(ctx)
 	switch {
 	case domain.AcActorFrom(ctx).Class == domain.AcActorAgentSession:
 		return deny(connect.CodePermissionDenied, "denied:agent_session",
 			errors.New("acceptance criteria cannot be waived from a request carrying an agent-session identity"))
-	case middleware.RequireOwner(ctx) != nil:
+	case ownerErr != nil:
 		s.recordDeniedAcAttempt(ctx, current.ID, idx, m.Reason, "denied:not_signed_in")
-		return nil, middleware.RequireOwner(ctx)
+		return nil, ownerErr
 	case current.ArchivedAt != nil || current.Status == string(domain.BacklogStatusDone) || current.Status == string(domain.BacklogStatusArchived):
 		return deny(connect.CodeFailedPrecondition, "denied:item_terminal",
 			fmt.Errorf("backlog item %q is %s; its criteria can no longer be waived", m.ItemId, current.Status))

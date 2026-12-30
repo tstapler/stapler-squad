@@ -4,8 +4,8 @@
  * (project_plans/plan-feedback, Epic 3.1 / Story 3.1.1) — sending a
  * `review`-status item back to `ready` with typed feedback via
  * `SendBackFeedbackBox` (web-app/src/components/backlog/detail/
- * SendBackFeedbackBox.tsx), chained through `transitionStatus` ->
- * `rejectPlan` -> `triggerTriage` (BacklogItemDetail.tsx's
+ * SendBackFeedbackBox.tsx), chained through `rejectPlan` ->
+ * `transitionStatus` -> `triggerTriage` (BacklogItemDetail.tsx's
  * `handleSendBackWithFeedback`).
  *
  * Seeding: RejectPlan's precondition requires a non-empty
@@ -351,7 +351,7 @@ test.describe("backlog send-back-with-feedback", () => {
   });
 
   // Criterion 4
-  test("transitionStatus failure shows 'Failed to send back' with typed text preserved and Submit re-enabled", async ({
+  test("rejectPlan failure shows 'Failed to send back' with typed text preserved and Submit re-enabled", async ({
     page,
     request,
   }) => {
@@ -363,8 +363,8 @@ test.describe("backlog send-back-with-feedback", () => {
       itemId = await seedReviewItemWithPlan(request, title);
       await mockRpcFailure(
         page,
-        "TransitionBacklogItemStatus",
-        "simulated e2e transitionStatus failure"
+        "RejectPlan",
+        "simulated e2e rejectPlan failure"
       );
 
       const backlogPage = new BacklogPage(page);
@@ -392,7 +392,7 @@ test.describe("backlog send-back-with-feedback", () => {
   });
 
   // Criterion 5
-  test("rejectPlan/triggerTriage failure after transitionStatus succeeds shows 'Sent back, but retriage didn't start' pointing at PlanVerdictBox", async ({
+  test("triggerTriage failure after rejectPlan and transitionStatus succeed shows 'Sent back, but retriage didn't start' pointing at PlanVerdictBox", async ({
     page,
     request,
   }) => {
@@ -402,8 +402,8 @@ test.describe("backlog send-back-with-feedback", () => {
 
     try {
       itemId = await seedReviewItemWithPlan(request, title);
-      // Only TriggerTriage is intercepted — TransitionBacklogItemStatus and
-      // RejectPlan hit the real server (per the task's instructions), so the
+      // Only TriggerTriage is intercepted — RejectPlan and
+      // TransitionBacklogItemStatus hit the real server (per the task's instructions), so the
       // item genuinely lands at "ready" with planRejectionReason set.
       await mockRpcFailure(page, "TriggerTriage", "simulated e2e triggerTriage failure");
 
@@ -437,12 +437,12 @@ test.describe("backlog send-back-with-feedback", () => {
     page,
     request,
   }) => {
-    // Call-1 fixture: transitionStatus itself fails, nothing changed.
+    // Call-1 fixture: rejectPlan itself fails, nothing changed.
     const title1 = `send-back-feedback-deadend-call1 ${Date.now()}`;
     let itemId1: string | undefined;
     try {
       itemId1 = await seedReviewItemWithPlan(request, title1);
-      await mockRpcFailure(page, "TransitionBacklogItemStatus", "simulated e2e call-1 failure");
+      await mockRpcFailure(page, "RejectPlan", "simulated e2e call-1 failure");
 
       const backlogPage = new BacklogPage(page);
       await backlogPage.goto();
@@ -462,12 +462,12 @@ test.describe("backlog send-back-with-feedback", () => {
       if (itemId1) await archiveItem(request, itemId1);
     }
 
-    // Call-2/3 fixture: transitionStatus+rejectPlan succeed, triggerTriage fails.
+    // Call-2/3 fixture: rejectPlan+transitionStatus succeed, triggerTriage fails.
     const title2 = `send-back-feedback-deadend-call23 ${Date.now()}`;
     let itemId2: string | undefined;
     try {
       itemId2 = await seedReviewItemWithPlan(request, title2);
-      await page.unroute("**/api/session.v1.BacklogService/TransitionBacklogItemStatus");
+      await page.unroute("**/api/session.v1.BacklogService/RejectPlan");
       await mockRpcFailure(page, "TriggerTriage", "simulated e2e call-2/3 failure");
 
       const backlogPage = new BacklogPage(page);
@@ -677,10 +677,10 @@ test.describe("backlog send-back-with-feedback", () => {
 
     try {
       itemId = await seedReviewItemWithPlan(request, title);
-      // Delay the real TransitionBacklogItemStatus response to make the
+      // Delay the RejectPlan response to make the
       // pending frame observable, then let it fail so the form stays
       // mounted for a "resolved" frame to assert against too.
-      await mockRpcFailure(page, "TransitionBacklogItemStatus", "simulated e2e busy-sync failure", 700);
+      await mockRpcFailure(page, "RejectPlan", "simulated e2e busy-sync failure", 700);
 
       const backlogPage = new BacklogPage(page);
       await backlogPage.goto();
@@ -722,7 +722,7 @@ test.describe("backlog send-back-with-feedback", () => {
 
     try {
       itemId = await seedReviewItemWithPlan(request, title);
-      await mockRpcFailure(page, "TransitionBacklogItemStatus", "simulated e2e alert-live failure");
+      await mockRpcFailure(page, "RejectPlan", "simulated e2e alert-live failure");
 
       const backlogPage = new BacklogPage(page);
       await backlogPage.goto();

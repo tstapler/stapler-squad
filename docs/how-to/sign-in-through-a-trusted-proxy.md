@@ -24,7 +24,7 @@ The link works once and expires after 60 seconds. A used, expired or unknown cod
 
 ## Owner-only actions need a sign-in even without `require_local_auth`
 
-Waiving a criterion, approving or rejecting a plan, and answering an owner-action request need a signed-in browser on every server, including from localhost. The API token is not enough. The UI asks you to sign in the first time, then completes the action. On a server without `require_local_auth`, `GET /auth/status` reports this as `owner_signed_in`.
+Waiving a criterion, approving or rejecting a plan, turning on skip-planning or auto-approve-plan for a backlog item, and answering an owner-action request need a signed-in browser on every server, including from localhost. The API token is not enough. The UI asks you to sign in the first time, then completes the action. On a server without `require_local_auth`, `GET /auth/status` reports this as `owner_signed_in`.
 
 `stapler-squad --open-url <ssq:// link>` also opens a signed-in browser.
 

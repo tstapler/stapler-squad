@@ -1093,7 +1093,7 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
     [item, rejectPlan, load, showActionToast]
   );
 
-  // Story 2.2.1: chains transitionStatus -> rejectPlan -> triggerTriage as
+  // Story 2.2.1: chains rejectPlan -> transitionStatus -> triggerTriage as
   // one operator action. Each call is wrapped in its own try/catch (not one
   // shared try) so the outer catch knows exactly which of the three failed
   // (resolves BLOCKER 5.2) — SendBackFeedbackBox renders distinct recovery
@@ -1104,22 +1104,26 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
       const toastKey = `${item.id}:send_back_ready`;
       setActionLoading("send_back_ready");
       try {
+        // rejectPlan goes first: it is the owner-only step, so cancelling sign-in changes
+        // nothing. The server refuses it for an item with no plan, so skip it there.
+        const hasPlan = Boolean(item.planArtifactsPath);
+        let rejected: BacklogItem | null = null;
+        if (hasPlan) {
+          try {
+            rejected = await rejectPlan(item.id, feedback);
+          } catch (e) {
+            throw new SendBackError("reject", item.status, e);
+          }
+        }
         try {
           await transitionStatus(item.id, "ready", {
             expectedStatus: item.status,
-            expectedUpdatedAt: item.updatedAtRaw,
+            // Rejecting touched the item, so the CAS needs the timestamp it returned.
+            expectedUpdatedAt: rejected?.updatedAtRaw ?? item.updatedAtRaw,
             overrideReason: feedback,
           });
         } catch (e) {
-          // Nothing has changed server-side — item.status is still accurate.
-          throw new SendBackError("transition", item.status, e);
-        }
-        try {
-          await rejectPlan(item.id, feedback);
-        } catch (e) {
-          // transitionStatus committed; the item is "ready" even though this
-          // call failed (rejectPlan doesn't change status).
-          throw new SendBackError("reject", "ready", e);
+          throw new SendBackError("transition", item.status, e, hasPlan);
         }
         try {
           await triggerTriage(item.id, feedback);
@@ -1129,21 +1133,19 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
           // this failure. Re-fetch directly (not via load(), whose result
           // isn't returned to this scope) to learn the real status.
           const fresh = await getBacklogItem(item.id);
-          throw new SendBackError("triage", fresh?.status ?? "ready", e);
+          throw new SendBackError("triage", fresh?.status ?? "ready", e, hasPlan);
         }
         showActionToast("Feedback sent — retriage started.", "success", toastKey);
         await load();
       } catch (e) {
-        // Re-fetch unconditionally: once transitionStatus (call 1) commits, a
-        // stale local `item` would replay it with an outdated CAS precondition
-        // on retry, failing again with a confusing ErrPreconditionFailed.
+        // Re-fetch unconditionally: once any call commits, a stale local `item`
+        // would replay with an outdated CAS precondition on retry.
         await load();
-        // Partial failure (call 1 committed, call 2/3 failed) gets a neutral
-        // toast so it doesn't contradict SendBackFeedbackBox's more specific
-        // in-form message (ux.md Surface 7); only a true call-1 failure keeps
-        // the "Failed to send back." framing.
+        // Partial failure gets a neutral toast so it doesn't contradict
+        // SendBackFeedbackBox's in-form message (ux.md Surface 7); only a failure
+        // that changed nothing keeps the "Failed to send back." framing.
         const toastMessage =
-          e instanceof SendBackError && e.failedAt !== "transition"
+          e instanceof SendBackError && (e.failedAt === "triage" || e.feedbackRecorded)
             ? "Send-back needs attention — see details below."
             : getErrorMessage(e, "Failed to send back.");
         showActionToast(toastMessage, "error", toastKey);

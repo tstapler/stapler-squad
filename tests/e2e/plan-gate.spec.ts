@@ -84,10 +84,12 @@ test.describe('Plan Gate', () => {
     await expect(spawnBtn).toHaveAttribute('title', 'Approve the plan or enable skip_planning to spawn a session');
 
     // Enabling skip_planning lifts the gate without requiring plan approval.
-    await request.post(`${BASE_URL}/api/session.v1.BacklogService/UpdateBacklogItem`, {
+    // Owner-only, so it goes through the signed-in page context.
+    const skipRes = await page.request.post(`${BASE_URL}/api/session.v1.BacklogService/UpdateBacklogItem`, {
       headers: { 'Content-Type': 'application/json' },
       data: { itemId: createdItemId, skipPlanning: true },
     });
+    expect(skipRes.ok()).toBe(true);
 
     await backlogPage.closeItemDetail();
     await backlogPage.openItemDetail(itemTitle);

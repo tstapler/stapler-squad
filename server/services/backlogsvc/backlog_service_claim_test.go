@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -260,7 +262,7 @@ func createQueuedItemWithURL(t *testing.T, svc *BacklogService, repoPath, extern
 	svc.claimDedupFlag = func() bool { return false }
 	defer func() { svc.claimDedupFlag = flag }()
 	ctx := context.Background()
-	resp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	resp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title: "queued " + externalURL, RepoPath: repoPath, ExternalUrl: &externalURL,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{{Index: 0, Text: "test", Status: "pending"}},
 		SkipTriage:         true, SkipPlanning: true,

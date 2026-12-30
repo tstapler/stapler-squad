@@ -761,7 +761,7 @@ func TestListBacklogItems_DoneStatusIsTerminal(t *testing.T) {
 	svc := newBacklogService(t)
 
 	create := func(title string) string {
-		resp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+		resp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 			Title:        title,
 			SkipPlanning: true,
 			// AC criteria required for idea→ready transition.
@@ -830,7 +830,7 @@ func TestListBacklogItems_DefaultView_ShowsDoneButHidesArchived(t *testing.T) {
 	svc := newBacklogService(t)
 
 	create := func(title string) string {
-		resp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+		resp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 			Title:        title,
 			SkipPlanning: true,
 			AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -1785,7 +1785,7 @@ func TestSpawnSessionFromItem_Reopen_SetsBacklogCategory(t *testing.T) {
 	repoPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    "reopen item",
 		RepoPath: repoPath,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -2028,7 +2028,7 @@ func currentBranch(t *testing.T, path string) string {
 // that don't care about the triage/planning flow.
 func createReadyItemForSpawn(t *testing.T, svc *BacklogService, repoPath, title string) string {
 	t.Helper()
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    title,
 		RepoPath: repoPath,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -2052,7 +2052,7 @@ func createReadyItemForSpawn(t *testing.T, svc *BacklogService, repoPath, title 
 // (1 = P1/highest ... 5 = P5/lowest), for tests asserting dequeue ordering.
 func createReadyItemWithPriority(t *testing.T, svc *BacklogService, repoPath, title string, priority int32) string {
 	t.Helper()
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    title,
 		RepoPath: repoPath,
 		Priority: priority,
@@ -3027,7 +3027,7 @@ func TestTriggerReReview_MissingRepoPath_ReturnsFailedPrecondition(t *testing.T)
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 
 	// Create item with AC so it can transition to ready.
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title: "test item",
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
 			{Index: 0, Text: "test", Status: "pending"},
@@ -3074,7 +3074,7 @@ func TestTriggerReReview_HappyPath_NoSessionCreator_ReturnsPlaceholder(t *testin
 	svc := newBacklogService(t)
 
 	// Create item with repo_path and AC.
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    "test item",
 		RepoPath: "/tmp/test-repo",
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -3133,7 +3133,7 @@ func TestTriggerReReview_HeadlessPassAutoTransitionsToDone(t *testing.T) {
 	svc.SetHeadlessPool(pool)
 	svc.SetCapabilityCheck(headless.NewPassedCapabilitySelfCheckForTesting())
 
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    "test item",
 		RepoPath: repoDir,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -3194,7 +3194,7 @@ func TestTriggerReReview_HeadlessPassWithUnshippedCode_StaysInReviewForShipPR(t 
 	svc.SetHeadlessPool(pool)
 	svc.SetCapabilityCheck(headless.NewPassedCapabilitySelfCheckForTesting())
 
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    "test item",
 		RepoPath: repoDir,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -3254,7 +3254,7 @@ func TestTriggerReReview_SetsBacklogCategory(t *testing.T) {
 	creator := &mockSessionCreator{}
 	svc := NewBacklogService(storage, creator, nil, nil, nil, nil)
 
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    "test item",
 		RepoPath: "/tmp/test-repo",
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -3300,7 +3300,7 @@ func TestTriggerReReview_SetsBacklogCategory(t *testing.T) {
 // the empty-diff (codebase-read) path for tests that don't need real diff content.
 func setupItemInReview(t *testing.T, svc *BacklogService, repoPath string) string {
 	t.Helper()
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    "test item",
 		RepoPath: repoPath,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -3513,7 +3513,7 @@ func TestTriggerReReview_should_ResolveFamilyAliasToConcreteModelId_When_ReviewS
 	repoDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "marker.txt"), []byte("x"), 0o644))
 
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:        "family-opus review item",
 		RepoPath:     repoDir,
 		PipelineMode: svctest.StrPtr("strong-review"),
