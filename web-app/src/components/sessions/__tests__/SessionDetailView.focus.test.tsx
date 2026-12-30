@@ -46,6 +46,12 @@ jest.mock("@/components/ui/ActionBar", () => ({
 }));
 jest.mock("../WorkspaceSwitchModal", () => ({ WorkspaceSwitchModal: () => null }));
 jest.mock("../TagEditor", () => ({ TagEditor: () => null }));
+jest.mock("@/components/guidance/GuidanceRequestPanel", () => ({
+  GuidanceRequestPanel: ({ onOpenSession }: { onOpenSession?: () => void }) => (
+    // analytics-exempt
+    <button type="button" data-testid="guidance-open-session" onClick={onOpenSession} />
+  ),
+}));
 
 jest.mock("@/components/ui/Modal", () => ({
   Modal: ({ children, open }: { children: React.ReactNode; open: boolean }) =>
@@ -118,5 +124,26 @@ describe("SessionDetailView resume-modal focus restoration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     await waitFor(() => expect(document.activeElement).toBe(moreActions));
+  });
+});
+
+describe("SessionDetailView guidance panel", () => {
+  it("opens the terminal tab when a guidance question asks to open the session", () => {
+    const session = makeSession();
+    const onTabChange = jest.fn();
+    render(
+      <SessionDetailView
+        session={session}
+        allSessions={[session]}
+        actions={{} as unknown as ReturnType<typeof useSessionActions>}
+        onClose={() => {}}
+        onTabChange={onTabChange}
+        initialTab="info"
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("guidance-open-session"));
+
+    expect(onTabChange).toHaveBeenCalledWith("terminal");
   });
 });

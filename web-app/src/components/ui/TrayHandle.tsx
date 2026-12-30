@@ -74,6 +74,7 @@ export function TrayHandle() {
       type="button"
       className={trayHandle}
       data-testid="tray-handle"
+      data-kb-hide=""
       data-open={isPanelOpen}
       aria-expanded={isPanelOpen}
       aria-controls={TRAY_ID}

@@ -112,6 +112,17 @@ func (s *SessionService) ObservePostToolUse(ctx context.Context, sessionID, tool
 	}
 }
 
+// ObserveTurnBoundary re-checks a session's mirrored questions once its turn
+// ended or a new prompt arrived, and clears those no longer on screen.
+func (s *SessionService) ObserveTurnBoundary(ctx context.Context, sessionID string) {
+	inst := s.findInstance(sessionID)
+	m := s.guidanceMirror.Load()
+	if inst == nil || m == nil {
+		return
+	}
+	m.ClearGoneForSession(ctx, inst.GetStableID())
+}
+
 // observeScheduleWakeup resolves the hook header (title or UUID) to the stable
 // session id before counting, so the log line and the role lookup agree.
 func (s *SessionService) observeScheduleWakeup(ctx context.Context, sessionID string) {

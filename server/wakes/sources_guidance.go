@@ -23,7 +23,8 @@ func (d *Dispatcher) registerGuidanceSource() {
 		if err != nil {
 			return false, fmt.Errorf("guidance predicate %s: %w", s.GuidanceRequestID, err)
 		}
-		return f.Exists && (f.Answered || f.Cancelled), nil
+		silent := domain.CancelReason(f.CancelReason).Silent()
+		return f.Exists && (f.Answered || (f.Cancelled && !silent)), nil
 	})
 }
 

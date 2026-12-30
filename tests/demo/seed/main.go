@@ -143,7 +143,12 @@ func runRPC(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := c.SeedRPC(ctx, scenario.HTTPClient{BaseURL: o.url}, ref); err != nil {
+	// Creating plan-skipping backlog items is owner-only; --workdir sits in the server's data dir.
+	hc, err := ownerClient(ctx, o.url, filepath.Dir(filepath.Clean(o.workdir)))
+	if err != nil {
+		return fmt.Errorf("owner sign-in: %w", err)
+	}
+	if err := c.SeedRPC(ctx, scenario.HTTPClient{BaseURL: o.url, HTTP: hc}, ref); err != nil {
 		return err
 	}
 	fmt.Printf("rpc-seeded scenarios %s into %s\n", c.Name(), o.url)

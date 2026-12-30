@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
@@ -432,4 +433,23 @@ func TestMapReplyOutcome_ShouldCoverEveryReplyOutcome(t *testing.T) {
 	}
 	assert.Equal(t, "dialog_gone", mapReplyOutcome(&sessionv1.ReplyToPendingQuestionResponse{Outcome: sessionv1.ReplyOutcome_REPLY_OUTCOME_NO_PENDING}).StaleReason)
 	assert.Equal(t, "dialog_replaced", mapReplyOutcome(&sessionv1.ReplyToPendingQuestionResponse{Outcome: sessionv1.ReplyOutcome_REPLY_OUTCOME_STALE_PROMPT}).StaleReason)
+}
+
+func TestAnswerRouter_ShouldRefuseAnOwnerActionRow_WhenCallerIsNotSignedIn(t *testing.T) {
+	e := newRouterEnv(t)
+	inst, _ := e.addVisible("owner-store", func(i *instance.Instance) { i.Status = domain.Stopped })
+	row, err := e.storage.CreateGuidanceRequest(context.Background(), domain.CreateGuidanceRequestInput{
+		Scope: domain.RequestScopeSession, SessionUUID: inst.UUID, QuestionText: domain.OwnerActionQuestionPrefix + " pick one",
+		QuestionType: domain.QuestionTypeMultipleChoice, Options: `["Redis","Memcached"]`,
+	})
+	require.NoError(t, err)
+	in := notifyactions.QuestionAnswer{SessionID: inst.UUID, QuestionID: row.ID, OptionLabel: "Redis", ReplyID: "r-owner"}
+
+	_, err = e.router.ReplyToQuestion(e.localCtx(), in)
+	assert.True(t, middleware.IsOwnerSignInRequired(err), "got %v", err)
+	assert.Nil(t, e.row(row.ID).AnsweredAt)
+
+	res, err := e.router.ReplyToQuestion(middleware.ContextWithOwnerSession(e.localCtx()), in)
+	require.NoError(t, err)
+	assert.Equal(t, outApplied, res.Outcome)
 }

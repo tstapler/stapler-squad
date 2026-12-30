@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"net/http"
 	"strings"
 	"time"
@@ -39,6 +40,8 @@ func (sm *SessionManager) Authenticate(token string) (AuthInfo, bool) {
 // SessionStatus is the /auth/status body: the four base keys every handler
 // fills, plus keys added by the shared decorator.
 type SessionStatus struct {
+	// OwnerSignedIn is set on an open server only: whether owner-only actions will be accepted.
+	OwnerSignedIn  bool `json:"owner_signed_in,omitempty"`
 	AuthEnabled    bool `json:"auth_enabled"`
 	HasCredentials bool `json:"has_credentials"`
 	Authenticated  bool `json:"authenticated"`
@@ -88,6 +91,13 @@ func secondsUntil(end, now time.Time) int64 {
 		secs++
 	}
 	return secs
+}
+
+// setOwnerSignIn reports, on a server that lets anyone in, whether this browser may do
+// owner-only actions and where to read the token that signs it in.
+func (s *SessionStatus) setOwnerSignIn(r *http.Request, sessions *SessionManager, headerHint string) {
+	s.OwnerSignedIn = sessions != nil && middleware.HasOwnerSession(r, sessions.ValidateAuthSession)
+	s.LocalTokenHeaderHint = headerHint
 }
 
 // setLoginMethods records which methods work on this server. The header hint is

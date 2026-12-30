@@ -28,10 +28,21 @@ describe("deriveSendBackErrorCopy", () => {
     expect(copy.retryable).toBeUndefined();
   });
 
-  it('failedAt="reject" points at "Request Changes" and is not retryable', () => {
-    const copy = deriveSendBackErrorCopy(new SendBackError("reject", "ready", new Error("reject failed")));
-    expect(copy.headline).toBe("Sent back, but retriage didn't start");
-    expect(copy.message).toMatch(/Request Changes/);
+  it('failedAt="reject" uses the generic headline — nothing changed server-side', () => {
+    const copy = deriveSendBackErrorCopy(new SendBackError("reject", "idea", new Error("reject failed")));
+    expect(copy).toEqual({ headline: "Failed to send back", message: "reject failed" });
+  });
+
+  it('failedAt="transition" after the rejection was saved says so and is retryable', () => {
+    const copy = deriveSendBackErrorCopy(new SendBackError("transition", "review", new Error("cas mismatch"), true));
+    expect(copy.headline).toBe("Feedback saved, but the item didn't move");
+    expect(copy.message).toMatch(/cas mismatch/);
+    expect(copy.retryable).toBe(true);
+  });
+
+  it('failedAt="triage" for an item with no plan does not claim the feedback was recorded', () => {
+    const copy = deriveSendBackErrorCopy(new SendBackError("triage", "ready", new Error("triage failed"), false));
+    expect(copy.message).toMatch(/no plan/);
     expect(copy.retryable).toBeUndefined();
   });
 

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -618,7 +620,7 @@ func TestDequeueNextQueuedItems_RollsBackToQueuedOnSpawnFailure(t *testing.T) {
 	creator := &mockSessionCreator{}
 	svc := NewBacklogService(storage, creator, nil, nil, nil, nil)
 
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:              "no repo path",
 		AcceptanceCriteria: []*sessionv1.AcCriterion{{Index: 0, Text: "test", Status: "pending"}},
 		SkipTriage:         true,
@@ -959,7 +961,7 @@ func TestDequeueNextQueuedItems_should_RollBackToReady_When_AutoClaimedReadyItem
 	creator := &mockSessionCreator{}
 	svc := NewBacklogService(storage, creator, nil, nil, nil, nil)
 
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:              "ready with no repo path",
 		AcceptanceCriteria: []*sessionv1.AcCriterion{{Index: 0, Text: "test", Status: "pending"}},
 		SkipTriage:         true,
@@ -2427,7 +2429,7 @@ func TestAutoRespawnReview_NoActiveSession_TriggersReReview(t *testing.T) {
 	svc.SetHeadlessPool(pool)
 	svc.SetCapabilityCheck(headless.NewPassedCapabilitySelfCheckForTesting())
 
-	createResp, err := svc.CreateBacklogItem(context.Background(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(context.Background()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    "Abandoned review item",
 		RepoPath: repoDir,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -3241,7 +3243,7 @@ func TestSpawnSessionFromItem_should_SnapshotResolvedModeSlugAndContentHash_When
 	repoPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	createResp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:        "quick-mode item",
 		RepoPath:     repoPath,
 		PipelineMode: svctest.StrPtr("quick"),
@@ -3280,7 +3282,7 @@ func spawnReadyItemWithActiveWorkSession(t *testing.T, svc *BacklogService, stor
 	repoPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	createResp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:        "blocked-spawn test item",
 		RepoPath:     repoPath,
 		SkipTriage:   true,
@@ -3602,7 +3604,7 @@ func TestSpawnSessionFromItem_should_RejectEmptyRepoPath_BeforeSpawnInFlight(t *
 	svc := NewBacklogService(storage, creator, nil, nil, nil, nil)
 	ctx := t.Context()
 
-	createResp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title: "no-repo-path-item",
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
 			{Index: 0, Text: "test", Status: "pending"},
@@ -3668,7 +3670,7 @@ func TestSpawnSessionFromItem_should_SnapshotEmptyHash_When_PipelineModeIsDefaul
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			createResp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+			createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 				Title:        "item: " + tc.name,
 				RepoPath:     repoPath,
 				PipelineMode: tc.pipelineMode,
@@ -3735,7 +3737,7 @@ func TestSpawnSessionFromItem_should_SetInstanceProgramViaInstanceOptions_When_W
 	repoPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	createResp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:        "work-stage override item",
 		RepoPath:     repoPath,
 		PipelineMode: svctest.StrPtr("sonnet-work"),
@@ -3790,7 +3792,7 @@ func TestSpawnSessionFromItem_should_LeaveInstanceProgramUnchanged_When_NoWorkSt
 	repoPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	createResp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    "default mode item",
 		RepoPath: repoPath,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -3870,7 +3872,7 @@ func TestSpawnAndAttachSessionFromItem_should_ProduceIdenticalCommandFiles_When_
 	repoPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	createResp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:        "quick-mode parity item",
 		RepoPath:     repoPath,
 		PipelineMode: svctest.StrPtr("quick"),
@@ -4479,7 +4481,7 @@ func TestSpawnSessionFromItem_should_UseModeSpecificInitialPrompt_When_AutoSpawn
 	repoPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	createResp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:        "quick-mode autonomous item",
 		RepoPath:     repoPath,
 		PipelineMode: svctest.StrPtr("quick"),
@@ -4523,7 +4525,7 @@ func TestSpawnSessionFromItem_should_UseDefaultInitialPrompt_When_PipelineModeIs
 	repoPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	createResp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    "default-mode item",
 		RepoPath: repoPath,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -5175,7 +5177,7 @@ func spawnReadyItemForDriftHookTest(t *testing.T, svc *BacklogService, title str
 	repoPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:    title,
 		RepoPath: repoPath,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{
@@ -6452,7 +6454,7 @@ func TestSpawnSessionFromItem_should_Refuse_When_RepeatedNoopDispatchRowOpen(t *
 
 	repoPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repoPath)
-	createResp, err := svc.CreateBacklogItem(ctx, connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title: "noop gate item", RepoPath: repoPath, SkipTriage: true, SkipPlanning: true,
 		AcceptanceCriteria: []*sessionv1.AcCriterion{{Index: 0, Text: "test", Status: "pending"}},
 	}))

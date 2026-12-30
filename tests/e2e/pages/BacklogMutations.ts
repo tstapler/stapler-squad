@@ -1,5 +1,6 @@
 import { APIRequestContext } from "@playwright/test";
 import { baseUrl } from '../helpers/base-url';
+import { signInRequestAsOwner } from '../helpers/local-sign-in';
 
 const BASE_URL = baseUrl();
 
@@ -225,8 +226,9 @@ export async function seedWorkSessionWithWorktreeDirect(
   return (await resp.json()) as { itemId: string; sessionId: string; worktreePath: string };
 }
 
-/** Sets skip_planning, which Jules dispatch needs on a ready item. */
+/** Sets skip_planning, which Jules dispatch needs on a ready item. Signs `request` in: it is owner-only. */
 export async function skipPlanningDirect(request: APIRequestContext, itemId: string): Promise<void> {
+  await signInRequestAsOwner(request);
   const resp = await request.post(`${BASE_URL}/api/session.v1.BacklogService/UpdateBacklogItem`, {
     headers: { "Content-Type": "application/json" },
     data: { itemId, skipPlanning: true },

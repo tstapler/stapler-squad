@@ -120,8 +120,8 @@ func (s *SessionService) InstanceReadyForSteer(inst *instance.Instance) bool {
 
 // SteerInstanceGuarded delivers msg to inst under the per-session nudge guard
 // shared by the manual nudge RPC and PR-fix auto-steer. Order: guard ->
-// idle gate -> pane-ownership verification -> write. Pane ownership is
-// verified unconditionally and immediately before the write because
+// idle gate -> pane-ownership verification -> write. tmux pane ownership is
+// verified immediately before the write because
 // steerInternal does not do it itself (tmux-name collision, ce71ad1a).
 // Not-delivered outcomes other than SteerFailed return a nil error.
 func (s *SessionService) SteerInstanceGuarded(ctx context.Context, inst *instance.Instance, sig, msg string) (access.SteerOutcome, error) {

@@ -246,6 +246,7 @@ go_test(
         "//envtest",
         "//internal/testenv",
         "//log",
+        "//pkg/localtoken",
         "//server",
         "//server/auth",
         "//server/middleware",

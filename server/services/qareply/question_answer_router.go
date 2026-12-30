@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 
 	"connectrpc.com/connect"
@@ -324,6 +326,11 @@ func (r *AnswerRouter) storeAnswer(ctx context.Context, route domain.DeliveryRou
 	}
 	if res, done := settledAnswer(row); done {
 		return res, nil
+	}
+	if strings.HasPrefix(row.QuestionText, domain.OwnerActionQuestionPrefix) {
+		if err := middleware.RequireOwner(ctx); err != nil {
+			return questionkit.ActionResult{}, err
+		}
 	}
 	if !answerFitsQuestion(row, in.OptionLabel) {
 		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_INVALID, "that option is not available for this question"), nil

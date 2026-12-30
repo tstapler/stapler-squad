@@ -518,6 +518,9 @@ describe('useTerminalStream — auto-reconnect', () => {
     const stream = makePushStream<object>();
     mockStreamTerminal.mockReturnValue(stream.iterable);
     const onError = jest.fn();
+    // Pin the reconnect jitter: a sub-1ms draw reconnects inside waitFor, and the
+    // already-ended stream then surfaces a second error.
+    jest.spyOn(Math, 'random').mockReturnValue(1);
 
     const { result } = renderHook(() => useTerminalStream({ ...RECONNECT_OPTIONS, onError }));
     await act(async () => { result.current.connect(); });
@@ -1609,6 +1612,9 @@ describe('useTerminalStream — foreground connect-timeout', () => {
   }
 
   it('connect_should_useFastTimeout_When_foregroundResumeReconnects', async () => {
+    // Pin the reconnect jitter: on a sub-1ms draw the background retry connects first,
+    // with the normal timeout instead of the foreground one.
+    jest.spyOn(Math, 'random').mockReturnValue(1);
     const { signals } = await resumeIntoForeground();
     expect(signals[1]?.aborted).toBe(false);
     await act(async () => { jest.advanceTimersByTime(FOREGROUND_CONNECT_TIMEOUT_MS); });
