@@ -175,7 +175,7 @@ export const waiverHint = style({ margin: 0, fontSize: vars.fontSize.sm, color: 
 
 export const ownerCards = style({ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: vars.space["3"] });
 /** Inside the review queue the cards must not push the queue off screen. */
-export const ownerCardsScroll = style({ maxHeight: "50dvh", overflowY: "auto", marginTop: vars.space["2"] });
+export const ownerCardsScroll = style({ maxHeight: "min(35dvh, 20rem)", overflowY: "auto", marginTop: vars.space["2"] });
 export const ownerCard = style({
   display: "flex",
   flexDirection: "column",
