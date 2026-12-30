@@ -45,6 +45,17 @@ keyboard, and that closing gives the lines back.
 
 Floors: 18 lines (owner phone at 100%, 390x844), 22 (owner phone at 67%), 14 (360x740); 10 with anything open.
 
+Terminal lines measured in headless Chromium (workspace / review queue):
+
+| Profile | Keyboard | Toolbar | More | Filter | Scrolling picker |
+|---|---|---|---|---|---|
+| Owner phone 100% (444 wide, 530 visible) | 24 / 19 | 29 / 25 | 23 / 25 | 28 / 23 | 11 / 11 |
+| Owner phone 67% | 29 / 24 | 38 / 32 | 38 / 32 | 36 / 31 | 10 / 10 |
+| 390x844 | 22 / 18 | 22 / 23 | 21 / 16 | 26 / 22 | 11 / 11 |
+| 360x740 | 18 / 14 | 20 / 16 | 14 / 16 | 22 / 18 | 11 / 11 |
+
+The review queue is lower because it keeps the Prev/Skip/Next tray (about 4-5 lines).
+
 With the keyboard open, anything marked `data-kb-hide` leaves (workspace bar, pane title, pane switcher, tabs,
 session header, ask, floating bell, "Copy all"), unless one of its own fields holds the focus. The action tray stays, as one row. Close
 the keyboard to get them back. New chrome around the terminal needs the attribute.
