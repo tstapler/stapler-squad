@@ -20,7 +20,7 @@ export function OwnerInboxPage() {
       <h1 className={styles.title}>
         Owner Inbox <span className={styles.count}>{requests.length}</span>
       </h1>
-      <GuidanceAnswerErrors errors={answering.errors} />
+      <GuidanceAnswerErrors errors={answering.errors} onDismiss={answering.dismissError} />
       {isLoading && <p className={styles.muted}>Loading…</p>}
       {!isLoading && error && <p className={styles.error}>Could not load requests.</p>}
       {!isLoading && !error && requests.length === 0 && (

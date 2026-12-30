@@ -447,7 +447,7 @@ describe("ReviewQueuePanel dense strip", () => {
   });
 
   it("renders no lane row when no lane has entries", () => {
-    render(<ReviewQueuePanel density="dense" denseChrome={{ lanes: <QueueDenseChrome ownerActionRequests={[]} answering={{ busyIds: new Set<string>(), errors: {}, drafts: {}, setDraft: jest.fn(), submitAnswer: jest.fn() }} planReviewItems={[]} workingSessions={[]} onOpenBacklogItem={jest.fn()} onOpenSession={jest.fn()} /> }} />);
+    render(<ReviewQueuePanel density="dense" denseChrome={{ lanes: <QueueDenseChrome ownerActionRequests={[]} answering={{ busyIds: new Set<string>(), errors: {}, drafts: {}, setDraft: jest.fn(), dismissError: jest.fn(), submitAnswer: jest.fn() }} planReviewItems={[]} workingSessions={[]} onOpenBacklogItem={jest.fn()} onOpenSession={jest.fn()} /> }} />);
     expect(screen.queryByTestId("queue-dense-chrome")).toBeNull();
   });
 

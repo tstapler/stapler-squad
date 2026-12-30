@@ -25,6 +25,8 @@ export function useGuidanceAnswering() {
 
   const setDraft = useCallback((id: string, value: string) => setDrafts((d) => ({ ...d, [id]: value })), []);
 
+  const dismissError = useCallback((id: string) => setErrors((e) => without(e, id)), []);
+
   const submitAnswer = useCallback(
     async (request: Pick<PlainGuidanceRequest, "id" | "questionText">, answer: string, freeForm?: boolean) => {
       const { id, questionText: question } = request;
@@ -52,7 +54,7 @@ export function useGuidanceAnswering() {
     [answerGuidanceRequest]
   );
 
-  return { busyIds, errors, drafts, setDraft, submitAnswer };
+  return { busyIds, errors, drafts, setDraft, dismissError, submitAnswer };
 }
 
 export type GuidanceAnswering = ReturnType<typeof useGuidanceAnswering>;

@@ -443,7 +443,7 @@ function ReviewQueueContent() {
     <QueueModeFrame density={density}>
     <div className={split ? `${styles.page} ${styles.pageSplit}` : styles.page}>
       <div ref={trayClearanceRef} id="main-content" className={split ? `${styles.main} ${styles.mainSplit}` : styles.main}>
-        <GuidanceAnswerErrors errors={answering.errors} />
+        <GuidanceAnswerErrors errors={answering.errors} onDismiss={answering.dismissError} />
         {density !== "dense" && ownerActionRequests.length > 0 && (
           <section className={styles.inlineSection} aria-label="Pending questions" data-testid="owner-action-section">
             <h3 className={styles.inlineSectionTitle}>

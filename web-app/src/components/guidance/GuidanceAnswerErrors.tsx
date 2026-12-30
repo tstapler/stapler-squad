@@ -12,12 +12,16 @@ const preview = (questionText: string): string => {
 };
 
 /** One alert per request whose answer failed or was not applied. */
-export function GuidanceAnswerErrors({ errors }: { errors: GuidanceAnswering["errors"] }) {
+export function GuidanceAnswerErrors({ errors, onDismiss }: { errors: GuidanceAnswering["errors"]; onDismiss: (id: string) => void }) {
   return (
     <>
       {Object.entries(errors).map(([id, { question, message }]) => (
         <p key={id} className={styles.errorText} role="alert" data-testid={`guidance-answer-error-${id}`}>
-          “{preview(question)}”: {message}
+          “{preview(question)}”: {message}{" "}
+          <button type="button" className={styles.answerButton} onClick={() => onDismiss(id)} data-testid={`guidance-answer-error-dismiss-${id}`}>
+            {/* analytics-exempt */}
+            Dismiss
+          </button>
         </p>
       ))}
     </>

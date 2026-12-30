@@ -39,7 +39,7 @@ export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance reques
     { scope, scopeKey },
     { skip: !scopeKey, pollingInterval: 5000 }
   );
-  const { busyIds, errors, submitAnswer } = useGuidanceAnswering();
+  const { busyIds, errors, dismissError, submitAnswer } = useGuidanceAnswering();
 
   if (!scopeKey || isLoading || error) return null;
   const requests = data?.requests ?? [];
@@ -48,7 +48,7 @@ export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance reques
   return (
     <section className={styles.panel} aria-live="polite" data-testid="guidance-request-panel">
       <h3 className={styles.heading}>{title}</h3>
-      <GuidanceAnswerErrors errors={errors} />
+      <GuidanceAnswerErrors errors={errors} onDismiss={dismissError} />
       <ul className={styles.list}>
         {requests.map((r) => (
           <GuidanceRequestItem

@@ -98,6 +98,19 @@ describe("OwnerInboxPage", () => {
     expect(screen.getByTestId("guidance-answer-error-g1")).toBeInTheDocument();
   });
 
+  it("dismisses an error whose card is gone", async () => {
+    mockAnswer.mockImplementationOnce(() => ({ unwrap: () => Promise.resolve({ applied: false }) }));
+    mockPending = [req({})];
+    const { rerender } = render(<OwnerInboxPage />);
+    fireEvent.click(screen.getByTestId("guidance-answer-option-g1-reject"));
+    await screen.findByRole("alert");
+
+    mockPending = [];
+    rerender(<OwnerInboxPage />);
+    fireEvent.click(screen.getByTestId("guidance-answer-error-dismiss-g1"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("shows an empty state when nothing is waiting", () => {
     mockPending = [];
     render(<OwnerInboxPage />);
