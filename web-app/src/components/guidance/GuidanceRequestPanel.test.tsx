@@ -209,3 +209,29 @@ describe("GuidanceRequestPanel", () => {
     });
   });
 });
+
+describe("GuidanceRequestPanel hook-mirrored questions", () => {
+  const hookRow = () =>
+    row({
+      id: "gr-hook",
+      scope: "session",
+      sessionUuid: "s-1",
+      itemId: "",
+      source: "ask_user_question_hook",
+      deliveryRoute: "live_keystroke",
+      questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Red", description: "" }] }],
+    });
+
+  it("offers only Open session: the panel cannot type into the pane", () => {
+    mockRequests = [hookRow()];
+    const onOpenSession = jest.fn();
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={onOpenSession} />);
+
+    expect(screen.getByText("Which color?")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Red" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("guidance-other")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+    expect(mockAnswer).not.toHaveBeenCalled();
+  });
+});

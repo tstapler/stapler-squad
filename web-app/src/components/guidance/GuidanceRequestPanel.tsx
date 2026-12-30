@@ -4,6 +4,8 @@
 import { useState, useCallback } from "react";
 import { useListGuidanceRequestsQuery, useAnswerGuidanceRequestMutation } from "@/lib/api/guidanceApi";
 import { getErrorMessage } from "@/lib/utils/connectError";
+import { COPY } from "@/lib/copy/notificationCopy";
+import { ActionButton } from "@/components/ui/notification-actions/ActionButton";
 import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
 import { deliveryView, snapshotOf } from "@/lib/guidance/deliveryView";
 import { GuidanceDeliveryLine } from "./GuidanceDeliveryLine";
@@ -19,6 +21,8 @@ export interface GuidanceRequestPanelProps {
   scopeKey: string;
   /** Heading text; defaults to "Guidance requests". */
   title?: string;
+  /** Takes the operator to the session's terminal; hook-mirrored questions can only be answered there. */
+  onOpenSession?: () => void;
 }
 
 
@@ -64,7 +68,7 @@ function useGuidanceAnswering() {
  * Renders nothing (no empty state) when the scope has no open/recent
  * requests, mirroring TriageReviewPanel's "nothing to show" convention.
  */
-export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance requests" }: GuidanceRequestPanelProps) {
+export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance requests", onOpenSession }: GuidanceRequestPanelProps) {
   const { data, error, isLoading } = useListGuidanceRequestsQuery(
     { scope, scopeKey },
     { skip: !scopeKey, pollingInterval: 5000 }
@@ -90,6 +94,7 @@ export function GuidanceRequestPanel({ scope, scopeKey, title = "Guidance reques
             request={r}
             busy={answeringId === r.id}
             onSubmit={(answer) => void submitAnswer(r.id, answer)}
+            onOpenSession={onOpenSession}
           />
         ))}
       </ul>
@@ -139,17 +144,19 @@ function GuidanceRequestItem({
   request,
   busy,
   onSubmit,
+  onOpenSession,
 }: {
   request: PlainGuidanceRequest;
   busy: boolean;
   onSubmit: (answer: string) => void;
+  onOpenSession?: () => void;
 }) {
   const isPending = request.status === "pending";
   const ownerAction = isOwnerActionRequest(request);
   const questionStr = ownerActionQuestion(request);
   const answerStr = request.answer ?? "";
   const a = useExpandable(answerStr);
-  if ((request.questions?.length ?? 0) > 0) return <StructuredRequestItem request={request} busy={busy} onSubmit={onSubmit} />;
+  if ((request.questions?.length ?? 0) > 0) return <StructuredRequestItem request={request} busy={busy} onSubmit={onSubmit} onOpenSession={onOpenSession} />;
   return (
     <li
       className={`${styles.item} ${ownerAction && isPending ? styles.ownerActionItem : ""}`}
@@ -180,7 +187,7 @@ function GuidanceRequestItem({
 
 
 /** A request that carries structured questions: the shared form, then its delivery-state line. */
-function StructuredRequestItem({ request, busy, onSubmit }: { request: PlainGuidanceRequest; busy: boolean; onSubmit: (answer: string) => void }) {
+function StructuredRequestItem({ request, busy, onSubmit, onOpenSession }: { request: PlainGuidanceRequest; busy: boolean; onSubmit: (answer: string) => void; onOpenSession?: () => void }) {
   const questions = (request.questions ?? []).map((q) => ({
     text: q.question,
     header: q.header || undefined,
@@ -189,6 +196,12 @@ function StructuredRequestItem({ request, busy, onSubmit }: { request: PlainGuid
   }));
   const view = deliveryView(snapshotOf(request), { sending: busy });
   const pending = request.status === "pending";
+  // AnswerGuidanceRequest only records; a hook-mirrored dialog is answered in the pane.
+  const paneOnly = pending && request.source === "ask_user_question_hook";
+  const openControl = paneOnly && onOpenSession ? <ActionButton id="open-session" label={COPY.openSession} onClick={onOpenSession} /> : null;
+  const line = view && <GuidanceDeliveryLine view={view} onAction={() => {}} openControl={openControl} />;
+  // The read-only form drops its own control once a delivery line exists, so a line without "open" carries it.
+  const delivery = paneOnly && line && !view.actions.includes("open") ? <>{line}{openControl}</> : line;
   return (
     <li className={styles.item} data-testid={`guidance-request-${request.id}`}>
       <div className={styles.itemHeader}>
@@ -200,12 +213,12 @@ function StructuredRequestItem({ request, busy, onSubmit }: { request: PlainGuid
       <GuidanceQuestionForm
         id={request.id}
         questions={questions}
-        mode={pending ? "answer" : "readonly"}
+        mode={pending && !paneOnly ? "answer" : "readonly"}
         canTypeText
         locked={busy || (view?.locked ?? false)}
-        openControl={null}
+        openControl={openControl}
         onSubmit={(answers) => onSubmit(formatAnswers(answers))}
-        delivery={view && <GuidanceDeliveryLine view={view} onAction={() => {}} openControl={null} />}
+        delivery={delivery}
       />
     </li>
   );
