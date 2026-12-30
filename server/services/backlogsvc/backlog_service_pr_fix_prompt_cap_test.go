@@ -405,3 +405,17 @@ func TestAutoReopenForPRFix_should_KeepBothCaps_When_TheCommentCapIsSpentSecond(
 	_, notes := promptTick(t, storage, itemID, time.Hour)
 	assert.Empty(t, notes)
 }
+
+// An unconfirmed comment prompt may not have arrived, so the handoff stays.
+func TestAutoReopenForPRFix_should_KeepTheCommentHandoff_When_ACommentDeliveryIsUnconfirmed(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	spendCommentCap(t, storage, itemID)
+
+	sent, notes := promptTick(t, storage, itemID, time.Hour, withCommentFrom("reviewer"), withSteerError(access.ErrSteerUnconfirmed))
+
+	require.Equal(t, 1, sent)
+	assert.NotEmpty(t, notes, "the unconfirmed delivery is reported")
+	assert.True(t, strings.HasPrefix(steerFailedContext(t, storage, itemID), markerstore.CommentPromptCapContext))
+}
