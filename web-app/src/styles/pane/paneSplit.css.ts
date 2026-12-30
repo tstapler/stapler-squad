@@ -1,12 +1,13 @@
 import { style } from "@vanilla-extract/css";
 import { recipe } from "@vanilla-extract/recipes";
 import { vars, breakpoints } from "@/styles/theme.css";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 // PaneSplitRenderer hides ResizeHandle below breakpoints.inner (900px, its isNarrow
 // check) — the horizontal-split override below must trigger at the same width or a
 // split created at a non-0.5 ratio (paneReducer.ts/paneUtils.ts default new splits to
 // 0.35/0.28) renders lopsided on mobile with no drag handle left to fix it.
-const narrowMediaQuery = `(max-width: ${parseInt(breakpoints.inner, 10) - 1}px)`;
+const narrowMediaQuery = `(max-width: ${parseInt(breakpoints.inner, 10) - 1}px), ${SHORT_LANDSCAPE}`;
 
 /**
  * Split container: CSS grid with a ratio-driven first column/row and a 6px handle column/row.

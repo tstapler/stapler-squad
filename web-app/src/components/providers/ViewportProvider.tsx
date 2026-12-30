@@ -4,12 +4,13 @@ import { mobileDebug } from '@/lib/terminal/mobileDebug';
 import { describeDevice } from '@/lib/telemetry/clientLogShipper';
 import { bottomExtra, createLvhProbe, isIosLike } from '@/lib/viewport/keyboardExtra';
 import { zoomedTouchTargetPx } from '@/lib/viewport/touchTarget';
+import { SHORT_LANDSCAPE } from '@/styles/shortTouch';
 
 interface ViewportContextValue {
   isMobile: boolean;    // < 600px
-  isFoldable: boolean;  // 600px–899px
-  isInnerScreen: boolean; // >= 900px
-  isLandscape: boolean; // narrower than 900px and wider than tall (a phone on its side)
+  isFoldable: boolean;  // 600px–899px, or any width from 600px on a phone on its side
+  isInnerScreen: boolean; // >= 900px and not a phone on its side
+  isLandscape: boolean; // wider than tall, and narrower than 900px or a phone on its side
   hasFinePointer: boolean; // real mouse/trackpad attached (matchMedia: hover:hover and pointer:fine)
   isVirtualKeyboardOpen: boolean; // on-screen/virtual keyboard currently showing (visualViewport shrink)
 }
@@ -192,11 +193,13 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     // Track breakpoint state for responsive rendering
     const update = () => {
       const w = window.innerWidth;
+      // A phone on its side can be 900px wide; its height, not its width, decides that it is not a desktop.
+      const short = window.matchMedia(SHORT_LANDSCAPE).matches;
       const next = {
         isMobile: w < 600,
-        isFoldable: w >= 600 && w < 900,
-        isInnerScreen: w >= 900,
-        isLandscape: w < 900 && w > window.innerHeight,
+        isFoldable: w >= 600 && (w < 900 || short),
+        isInnerScreen: w >= 900 && !short,
+        isLandscape: (w < 900 || short) && w > window.innerHeight,
       };
       // Focus/visibility fire often; keep the same object when nothing changed so consumers don't re-render.
       setViewport(prev => (
@@ -210,7 +213,7 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
     // `resize` alone can be missed when the window moves between monitors (devicePixelRatio
     // change, or a background tab that never got the event), leaving JS breakpoints stale
     // while CSS media queries have already flipped. Re-measure on the media-query flips too.
-    const widthQueries = [window.matchMedia('(max-width: 599px)'), window.matchMedia('(max-width: 899px)')];
+    const widthQueries = [window.matchMedia('(max-width: 599px)'), window.matchMedia('(max-width: 899px)'), window.matchMedia(SHORT_LANDSCAPE)];
     // A resolution query only fires once for the DPR it was built with, so re-subscribe with the new one.
     let dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
     const onDprChange = () => {
