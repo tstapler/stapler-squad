@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
@@ -643,11 +644,9 @@ const maxWaiverReason = 2000
 
 // --- WaiveAcceptanceCriterion ---
 
-// WaiveAcceptanceCriterion records an audited waiver of one acceptance criterion. No MCP tool
-// exposes it, and a request that carries an agent-session identity is denied. The Connect surface
-// has no per-caller identity of its own, so a plain loopback caller is recorded as "unverified",
-// not trusted and not blocked: every attempt, applied or refused, is written to the AC audit trail.
-// This is an audit control, not owner-only enforcement.
+// WaiveAcceptanceCriterion records an audited waiver of one acceptance criterion. It is owner-only:
+// it needs a signed-in browser, and a request carrying an agent-session identity is denied. Every
+// attempt, applied or refused, is written to the AC audit trail.
 // +api: WaiveAcceptanceCriterion
 func (s *BacklogService) WaiveAcceptanceCriterion(
 	ctx context.Context,
@@ -675,6 +674,9 @@ func (s *BacklogService) WaiveAcceptanceCriterion(
 	case domain.AcActorFrom(ctx).Class == domain.AcActorAgentSession:
 		return deny(connect.CodePermissionDenied, "denied:agent_session",
 			errors.New("acceptance criteria cannot be waived from a request carrying an agent-session identity"))
+	case middleware.RequireOwner(ctx) != nil:
+		s.recordDeniedAcAttempt(ctx, current.ID, idx, m.Reason, "denied:not_signed_in")
+		return nil, middleware.RequireOwner(ctx)
 	case current.ArchivedAt != nil || current.Status == string(domain.BacklogStatusDone) || current.Status == string(domain.BacklogStatusArchived):
 		return deny(connect.CodeFailedPrecondition, "denied:item_terminal",
 			fmt.Errorf("backlog item %q is %s; its criteria can no longer be waived", m.ItemId, current.Status))
@@ -1151,6 +1153,9 @@ func (s *BacklogService) ApprovePlan(
 	if s.storage == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
 	}
+	if err := middleware.RequireOwner(ctx); err != nil {
+		return nil, err
+	}
 
 	item, err := s.storage.GetBacklogItem(ctx, req.Msg.ItemId)
 	if err != nil {
@@ -1211,6 +1216,9 @@ func (s *BacklogService) RejectPlan(
 ) (*connect.Response[sessionv1.RejectPlanResponse], error) {
 	if s.storage == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
+	}
+	if err := middleware.RequireOwner(ctx); err != nil {
+		return nil, err
 	}
 
 	reason := strings.TrimSpace(req.Msg.Reason)

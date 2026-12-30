@@ -18,6 +18,7 @@ go_library(
         "//config",
         "//log",
         "//proto/session/v1:sessionv1_go",
+        "//server/middleware",
         "//server/notifications",
         "//server/services/access",
         "//server/services/approvalkit",

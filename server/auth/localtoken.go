@@ -74,6 +74,13 @@ type LocalLogin struct {
 	sessionRPID func(*http.Request) string
 
 	metrics *authMetrics
+	// refuseRemote turns both routes away from requests stamped remote.
+	refuseRemote bool
+}
+
+// WithLoginRefusedOnRemote keeps the local-token sign-in off the remote listener.
+func WithLoginRefusedOnRemote() LocalLoginOption {
+	return func(l *LocalLogin) { l.refuseRemote = true }
 }
 
 // NewLocalLogin builds the code-exchange handlers. sessions must be non-nil.
@@ -99,10 +106,12 @@ func RegisterLocalLoginRoutes(mux *http.ServeMux, l *LocalLogin, withStatus bool
 
 // RegisterAuthDisabledStatusRoute registers GET /auth/status for a server with no auth at all
 // (no remote access, passkeys or local auth), so the UI gets JSON instead of the SPA fallback page.
-func RegisterAuthDisabledStatusRoute(mux *http.ServeMux) {
-	mux.HandleFunc("GET /auth/status", func(w http.ResponseWriter, _ *http.Request) {
+// owner_signed_in still reports a sign-in session, which owner-only actions need.
+func RegisterAuthDisabledStatusRoute(mux *http.ServeMux, sessions *SessionManager, headerHint string) {
+	mux.HandleFunc("GET /auth/status", func(w http.ResponseWriter, r *http.Request) {
 		st := SessionStatus{Authenticated: true}
 		st.setLoginMethods(nil, "")
+		st.setOwnerSignIn(r, sessions, headerHint)
 		writeStatus(w, st)
 	})
 }
@@ -119,6 +128,10 @@ func (l *LocalLogin) status(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *LocalLogin) mintCode(w http.ResponseWriter, r *http.Request) {
+	if l.refuseRemote && l.listener(r) == ListenerRemote {
+		http.NotFound(w, r)
+		return
+	}
 	auth := r.Header.Get("Authorization")
 	if !strings.HasPrefix(auth, "Bearer ") || !l.validator.isLocalToken(auth[7:]) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -153,6 +166,10 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 	// The "GET" mux pattern also routes HEAD; a prefetch must not burn the code.
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if l.refuseRemote && l.listener(r) == ListenerRemote {
+		http.NotFound(w, r)
 		return
 	}
 	// The URL carries a one-time code: never leak it through Referer.

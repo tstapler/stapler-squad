@@ -14,6 +14,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -423,6 +424,9 @@ func (s *GuidanceRequestService) AnswerGuidanceRequest(
 	data, applied, notApplied, err := s.answer(ctx, id.String(), req.Msg.GetAnswer(), HumanAnswerer(), req.Msg.GetFreeForm())
 	if errors.Is(err, errTypedWaiveResponse) {
 		return nil, errTypedWaiveResponse
+	}
+	if middleware.IsOwnerSignInRequired(err) {
+		return nil, err
 	}
 	if errors.Is(err, domain.ErrAnswererForbidden) {
 		return nil, connect.NewError(connect.CodePermissionDenied, err)

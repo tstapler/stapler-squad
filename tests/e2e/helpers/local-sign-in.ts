@@ -1,6 +1,8 @@
 import * as fs from 'fs';
+import * as path from 'path';
 import type { BrowserContext, Page } from '@playwright/test';
 import { TestServer } from './test-server';
+import { baseUrl, testDir } from './base-url';
 
 // Copied from web-app/src/components/onboarding/useOnboarding.ts (ONBOARDED_KEY) and
 // web-app/src/components/backlog/useBacklogTour.ts (BACKLOG_ONBOARDED_KEY); a jest drift guard in
@@ -28,6 +30,27 @@ export async function mintSignInCode(server: TestServer): Promise<string> {
   if (!response.ok) throw new Error(`mint sign-in code failed: ${response.status}`);
   const { code } = (await response.json()) as { code: string };
   return code;
+}
+
+/**
+ * Sign-in link for this worker's pool server. That server needs no login, but owner-only actions
+ * (waive a criterion, decide a plan) still need a signed-in browser.
+ */
+export async function ownerSignInLink(): Promise<string> {
+  const dir = testDir();
+  if (!dir) throw new Error('owner sign-in needs the pool server test dir (TEST_SERVER_TESTDIR)');
+  const header = (await fs.promises.readFile(path.join(dir, 'auth', 'local-api-token.header'), 'utf8')).trim();
+  const token = header.slice(header.indexOf(':') + 1).trim();
+  const response = await fetch(`${baseUrl()}/auth/local-login/code`, { method: 'POST', headers: { Authorization: token } });
+  if (!response.ok) throw new Error(`mint sign-in code failed: ${response.status}`);
+  const { code } = (await response.json()) as { code: string };
+  return `${baseUrl()}/auth/local-login?code=${code}`;
+}
+
+/** Signs `context` in as the owner on the pool server, so owner-only actions are accepted. */
+export async function signInAsOwner(context: BrowserContext): Promise<void> {
+  const response = await context.request.get(await ownerSignInLink());
+  if (!response.ok()) throw new Error(`owner sign-in failed: ${response.status()}`);
 }
 
 /** Absolute sign-in link for a freshly minted code, as the printed command would show it. */

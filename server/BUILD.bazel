@@ -387,6 +387,7 @@ go_test(
         "notification_decision_lister_adapter_test.go",
         "notification_priority_test.go",
         "notification_wiring_test.go",
+        "owner_actions_test.go",
         "port_owner_test.go",
         "pr_annotations_test.go",
         "pr_body_base_url_test.go",

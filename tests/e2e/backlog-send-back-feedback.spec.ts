@@ -47,6 +47,7 @@ import { test, expect, APIRequestContext, Page } from "@playwright/test";
 import { BacklogPage } from "./pages/BacklogPage";
 import { BacklogItemDetailPage } from "./pages/BacklogItemDetailPage";
 import { baseUrl } from './helpers/base-url';
+import { signInAsOwner } from './helpers/local-sign-in';
 
 const BASE_URL = baseUrl();
 
@@ -184,6 +185,10 @@ async function injectItemSessions(
 }
 
 test.describe("backlog send-back-with-feedback", () => {
+  test.beforeEach(async ({ context }) => {
+    await signInAsOwner(context);
+  });
+
   test.beforeAll(async ({ request }) => {
     await request.post(`${BASE_URL}/api/session.v1.SessionService/UpdateFeatureFlag`, {
       headers: { "Content-Type": "application/json" },

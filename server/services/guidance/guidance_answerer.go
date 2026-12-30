@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -73,6 +74,11 @@ func (s *GuidanceRequestService) answer(ctx context.Context, id, answer string, 
 	}
 	if err := s.denyAgentOwnerAction(ctx, data, answer); err != nil {
 		return data, false, "", err
+	}
+	if who.kind == domain.AnswererKindHuman && isOwnerAction(data) {
+		if err := middleware.RequireOwner(ctx); err != nil {
+			return data, false, "", err
+		}
 	}
 	if freeForm && answer == domain.OwnerActionWaiveResponse && isWaiverRequest(data) {
 		return data, false, "", errTypedWaiveResponse

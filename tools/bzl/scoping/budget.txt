@@ -157,11 +157,11 @@ server/services/taggingrules files=4 loc=781 imports=9
 server/services/healthnotify files=2 loc=382 imports=7
 server/services/streamhubrollout files=1 loc=170 imports=4
 server/services/domainage files=4 loc=1904 imports=2
-server/services/guidance files=9 loc=1719 imports=13
+server/services/guidance files=9 loc=1807 imports=14
 server/services/notify files=14 loc=2659 imports=22
 server/services/approvals files=13 loc=3781 imports=28
 server/services/notifyactions files=8 loc=1300 imports=18
-server/services/qareply files=9 loc=1734 imports=16
+server/services/qareply files=10 loc=1794 imports=18
 server/services/rules files=7 loc=3378 imports=12
 server/services/prs files=9 loc=897 imports=15
 server/services/contentsearch files=5 loc=1329 imports=3

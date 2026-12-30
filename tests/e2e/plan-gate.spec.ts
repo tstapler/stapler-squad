@@ -2,10 +2,15 @@
 import { test, expect } from '@playwright/test';
 import { BacklogPage } from './pages/BacklogPage';
 import { baseUrl } from './helpers/base-url';
+import { signInAsOwner } from './helpers/local-sign-in';
 
 const BASE_URL = baseUrl();
 
 test.describe('Plan Gate', () => {
+  test.beforeEach(async ({ context }) => {
+    await signInAsOwner(context);
+  });
+
   test.beforeAll(async ({ request }) => {
     await request.post(`${BASE_URL}/api/session.v1.SessionService/UpdateFeatureFlag`, {
       headers: { 'Content-Type': 'application/json' },

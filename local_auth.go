@@ -43,6 +43,7 @@ func sharedAuthSessions(configDir string) *serverauth.SessionManager {
 type authHost interface {
 	Mux() *http.ServeMux
 	SetupAuth(authMiddleware func(http.Handler) http.Handler, requiresAuth bool)
+	SetOwnerSessionValidator(valid func(token string) bool)
 	IsTrustedProxyHost(host string) bool
 	IsAllowedOrigin(origin string) bool
 }
@@ -110,14 +111,9 @@ func setupLocalAuth(srv authHost, cfg *config.Config, withStatusRoute bool) erro
 	}
 	proxyOn := passkeyProxyEnabled(cfg)
 	passkeyProxyOn.Store(proxyOn)
-	if !cfg.RequireLocalAuth {
-		if withStatusRoute {
-			// The UI treats a failed status fetch as unknown, not as "auth off", so say it explicitly.
-			serverauth.RegisterAuthDisabledStatusRoute(srv.Mux())
-		}
-		return nil
-	}
+	// Owner-only actions need a signed-in browser whatever require_local_auth says.
 	sessions := sharedAuthSessions(configDir)
+	srv.SetOwnerSessionValidator(sessions.ValidateAuthSession)
 	validator := serverauth.NewLocalValidator(sessions, token)
 	loginOpts := []serverauth.LocalLoginOption{
 		serverauth.WithLoginHeaderHint(localTokenHeaderHint(configDir)),
@@ -129,7 +125,19 @@ func setupLocalAuth(srv authHost, cfg *config.Config, withStatusRoute bool) erro
 	if proxyOn {
 		loginOpts = append(loginOpts, serverauth.WithLoginSessionRPID(proxyRPIDOf(srv)))
 	}
+	if !cfg.RequireLocalAuth {
+		// The local token is no credential on :8444, so it must not mint a session there.
+		loginOpts = append(loginOpts, serverauth.WithLoginRefusedOnRemote())
+	}
 	login := serverauth.NewLocalLogin(sessions, validator, loginOpts...)
+	if !cfg.RequireLocalAuth {
+		serverauth.RegisterLocalLoginRoutes(srv.Mux(), login, false)
+		if withStatusRoute {
+			// The UI treats a failed status fetch as unknown, not as "auth off", so say it explicitly.
+			serverauth.RegisterAuthDisabledStatusRoute(srv.Mux(), sessions, localTokenHeaderHint(configDir))
+		}
+		return nil
+	}
 	proxyPasskeys := withStatusRoute && proxyOn
 	serverauth.RegisterLocalLoginRoutes(srv.Mux(), login, withStatusRoute && !proxyPasskeys)
 	if proxyPasskeys {
@@ -235,6 +243,11 @@ func remoteRouteOptions(srv authHost, requireLocalAuth bool) []serverauth.RouteO
 		serverauth.WithListener(listenerOf),
 		serverauth.WithTrustedProxyHost(srv.IsTrustedProxyHost),
 		serverauth.WithRouteMetrics(telemetry.GetMeter()),
+	}
+	if !requireLocalAuth {
+		if configDir, err := config.GetConfigDir(); err == nil {
+			opts = append(opts, serverauth.WithOwnerSignInHint(localTokenHeaderHint(configDir)))
+		}
 	}
 	if passkeyProxyOn.Load() {
 		opts = append(opts, serverauth.SessionOnlyOnProxy(), serverauth.WithRouteAllowedOrigin(srv.IsAllowedOrigin))

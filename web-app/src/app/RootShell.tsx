@@ -2,6 +2,7 @@ import { useEffect, type ReactNode, type RefObject } from "react";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { AuthProvider } from "@/lib/contexts/AuthContext";
 import { ExpiryBanner } from "@/components/auth/LazyExpiryBanner";
+import { OwnerSignInHost } from "@/components/auth/OwnerSignInHost";
 import { SessionExpiredOverlay } from "@/components/auth/SessionExpiredOverlay";
 import { Providers } from "./Providers";
 import { NotificationPanel } from "@/components/ui/NotificationPanel";
@@ -38,6 +39,7 @@ export function RootShell({ children, mainRef }: { children: ReactNode; mainRef?
                   {children}
                 </main>
                 <SessionExpiredOverlay />
+                <OwnerSignInHost />
                 <TrayErrorBoundary>
                   <NotificationPanel />
                 </TrayErrorBoundary>

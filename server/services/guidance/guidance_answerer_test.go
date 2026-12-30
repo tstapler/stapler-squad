@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -104,7 +106,7 @@ func TestAnswerAs_should_SkipTheHumanNotification_When_RowIsAPeerRequest(t *test
 func TestAnswerAs_should_ReturnNotFound_When_RequestDoesNotExist(t *testing.T) {
 	t.Parallel()
 	svc := NewGuidanceRequestService(svctest.CreateTestStorage(t), nil, nil)
-	_, _, err := svc.AnswerAs(context.Background(), "5d1c8ec3-3f6b-4c0e-9a3e-0a6b4d6b1f11", "x", HumanAnswerer())
+	_, _, err := svc.AnswerAs(middleware.ContextWithOwnerSession(context.Background()), "5d1c8ec3-3f6b-4c0e-9a3e-0a6b4d6b1f11", "x", HumanAnswerer())
 	assert.ErrorIs(t, err, domain.ErrNotFound)
 }
 
@@ -142,18 +144,18 @@ func TestAnswerAs_should_WaiveCriterion_Only_When_OwnerPicksWaiveResponse(t *tes
 		return out
 	}
 
-	_, applied, err := svc.AnswerAs(ctx, ask(1), "Keep", HumanAnswerer())
+	_, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), ask(1), "Keep", HumanAnswerer())
 	require.NoError(t, err)
 	require.True(t, applied)
 	assert.Equal(t, []domain.AcStatus{domain.AcStatusPending, domain.AcStatusPending}, statuses(), "other answers waive nothing")
 
-	_, applied, err = svc.AnswerAs(ctx, ask(1), domain.OwnerActionWaiveResponse, HumanAnswerer())
+	_, applied, err = svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), ask(1), domain.OwnerActionWaiveResponse, HumanAnswerer())
 	require.NoError(t, err)
 	require.True(t, applied)
 	assert.Equal(t, []domain.AcStatus{domain.AcStatusPending, domain.AcStatusWaived}, statuses())
 
 	// A second waive of the same criterion is refused by storage; the answer still lands.
-	_, applied, err = svc.AnswerAs(ctx, ask(1), domain.OwnerActionWaiveResponse, HumanAnswerer())
+	_, applied, err = svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), ask(1), domain.OwnerActionWaiveResponse, HumanAnswerer())
 	require.NoError(t, err)
 	assert.True(t, applied)
 }
@@ -211,7 +213,7 @@ func answerRPC(t *testing.T, svc *GuidanceRequestService, id, answer, agentSessi
 	if agentSession != "" {
 		req.Header().Set("X-Stapler-Session-UUID", agentSession)
 	}
-	resp, err := svc.AnswerGuidanceRequest(context.Background(), req)
+	resp, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(context.Background()), req)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +332,7 @@ func TestAnswerGuidanceRequest_should_Refuse_When_AgentSendsOnlyTheProofHeader(t
 	svc, ask, statuses, _ := ownerActionFixture(t)
 	req := connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: ask(""), Answer: "waive AC 1"})
 	req.Header().Set(launch.MCPProofHeader, "x")
-	_, err := svc.AnswerGuidanceRequest(context.Background(), req)
+	_, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(context.Background()), req)
 	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	assert.Equal(t, []domain.AcStatus{pending, pending, pending, pending}, statuses())
 }
@@ -413,7 +415,7 @@ func TestAnswerGuidanceRequest_should_DeliverTextAndWaiveNothing_When_TypedOnAWa
 	} {
 		svc, ask, statuses, _ := ownerActionFixture(t)
 		id := ask(tc.asker)
-		resp, err := svc.AnswerGuidanceRequest(context.Background(), connect.NewRequest(
+		resp, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(context.Background()), connect.NewRequest(
 			&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: tc.answer, FreeForm: true}))
 		require.NoError(t, err)
 		assert.True(t, resp.Msg.GetApplied(), tc.answer)
@@ -427,7 +429,7 @@ func TestAnswerGuidanceRequest_should_StayPending_When_TheWaiveButtonLabelIsType
 	t.Parallel()
 	svc, ask, statuses, _ := ownerActionFixture(t)
 	id := ask("worker")
-	_, err := svc.AnswerGuidanceRequest(context.Background(), connect.NewRequest(
+	_, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(context.Background()), connect.NewRequest(
 		&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: domain.OwnerActionWaiveResponse, FreeForm: true}))
 	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 	assert.Equal(t, []domain.AcStatus{pending, pending, pending, pending}, statuses())
@@ -438,7 +440,7 @@ func TestAnswerGuidanceRequest_should_StayPending_When_TheWaiveButtonLabelIsType
 
 func answerTyped(t *testing.T, svc *GuidanceRequestService, id, answer string) *sessionv1.AnswerGuidanceRequestResponse {
 	t.Helper()
-	resp, err := svc.AnswerGuidanceRequest(context.Background(), connect.NewRequest(
+	resp, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(context.Background()), connect.NewRequest(
 		&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: answer, FreeForm: true}))
 	require.NoError(t, err)
 	require.True(t, resp.Msg.GetApplied())

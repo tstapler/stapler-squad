@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -92,7 +94,7 @@ func TestAnswerGuidanceRequest_should_PublishDurableNotification_When_ScopeIsSes
 	ch, subID := bus.Subscribe(ctx)
 	defer bus.Unsubscribe(subID)
 
-	answerResp, err := svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{
+	answerResp, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{
 		Id:     id,
 		Answer: "A",
 	}))
@@ -137,11 +139,11 @@ func TestAnswerGuidanceRequest_should_NotReapplyOrRenotify_When_AlreadyAnswered(
 	require.NoError(t, err)
 	id := createResp.Msg.GetRequest().GetId()
 
-	first, err := svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "yes"}))
+	first, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "yes"}))
 	require.NoError(t, err)
 	assert.True(t, first.Msg.GetApplied())
 
-	second, err := svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "no"}))
+	second, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "no"}))
 	require.NoError(t, err)
 	assert.False(t, second.Msg.GetApplied(), "a second answer must not be applied")
 	assert.Equal(t, "yes", second.Msg.GetRequest().GetAnswer(), "the original answer must be preserved, not overwritten")
@@ -166,7 +168,7 @@ func TestListGuidanceRequests_should_IncludeAnsweredRows_When_IncludeAnsweredSet
 	require.NoError(t, err)
 	id := createResp.Msg.GetRequest().GetId()
 
-	_, err = svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "yes"}))
+	_, err = svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "yes"}))
 	require.NoError(t, err)
 
 	pendingOnly, err := svc.ListGuidanceRequests(ctx, connect.NewRequest(&sessionv1.ListGuidanceRequestsRequest{Scope: "standalone", ScopeKey: ""}))
@@ -287,7 +289,7 @@ func TestAnswerGuidanceRequest_should_RespawnTriage_When_BacklogItemScopeAnswere
 	require.NoError(t, err)
 	id := createResp.Msg.GetRequest().GetId()
 
-	_, err = svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "yes"}))
+	_, err = svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "yes"}))
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {
@@ -320,7 +322,7 @@ func TestAnswerGuidanceRequest_should_CallAnswerListenerOnce_When_AnswerApplied(
 	id := created.Msg.GetRequest().GetId()
 
 	for range 2 {
-		_, err = svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "yes"}))
+		_, err = svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "yes"}))
 		require.NoError(t, err)
 	}
 

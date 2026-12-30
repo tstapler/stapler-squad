@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -1172,7 +1174,7 @@ func TestApprovePlan_MissingPlanArtifactsPath_ReturnsFailedPrecondition(t *testi
 	}))
 	require.NoError(t, err)
 
-	_, err = svc.ApprovePlan(t.Context(), connect.NewRequest(&sessionv1.ApprovePlanRequest{
+	_, err = svc.ApprovePlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.ApprovePlanRequest{
 		ItemId: createResp.Msg.Item.Id,
 	}))
 	require.Error(t, err)
@@ -1208,7 +1210,7 @@ func TestApprovePlan_PlanArtifactsPathDeletedAfterTriage_ReturnsDistinctErrorMes
 	}, nil)
 	require.NoError(t, err)
 
-	_, err = svc.ApprovePlan(t.Context(), connect.NewRequest(&sessionv1.ApprovePlanRequest{
+	_, err = svc.ApprovePlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.ApprovePlanRequest{
 		ItemId: itemID,
 	}))
 	require.Error(t, err)
@@ -1245,7 +1247,7 @@ func TestApprovePlan_HappyPath_SetsPlanApprovedAndTimestamp(t *testing.T) {
 	require.NoError(t, err)
 
 	// Now approve the plan.
-	approveResp, err := svc.ApprovePlan(t.Context(), connect.NewRequest(&sessionv1.ApprovePlanRequest{
+	approveResp, err := svc.ApprovePlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.ApprovePlanRequest{
 		ItemId: itemID,
 	}))
 	require.NoError(t, err)
@@ -1274,7 +1276,7 @@ func TestApprovePlan_ClearsExistingRejectionReason(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 
-	rejectResp, err := svc.RejectPlan(t.Context(), connect.NewRequest(&sessionv1.RejectPlanRequest{
+	rejectResp, err := svc.RejectPlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.RejectPlanRequest{
 		ItemId: itemID,
 		Reason: "missing caching plan",
 	}))
@@ -1282,7 +1284,7 @@ func TestApprovePlan_ClearsExistingRejectionReason(t *testing.T) {
 	require.Equal(t, "missing caching plan", rejectResp.Msg.Item.PlanRejectionReason)
 	require.NotNil(t, rejectResp.Msg.Item.PlanRejectedAt)
 
-	approveResp, err := svc.ApprovePlan(t.Context(), connect.NewRequest(&sessionv1.ApprovePlanRequest{
+	approveResp, err := svc.ApprovePlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.ApprovePlanRequest{
 		ItemId: itemID,
 	}))
 	require.NoError(t, err)
@@ -1312,7 +1314,7 @@ func TestRejectPlan_HappyPath_SetsReasonAndTimestamp(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 
-	rejectResp, err := svc.RejectPlan(t.Context(), connect.NewRequest(&sessionv1.RejectPlanRequest{
+	rejectResp, err := svc.RejectPlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.RejectPlanRequest{
 		ItemId: itemID,
 		Reason: "missing caching plan",
 	}))
@@ -1333,7 +1335,7 @@ func TestRejectPlan_EmptyReason_ReturnsInvalidArgument(t *testing.T) {
 	}))
 	require.NoError(t, err)
 
-	_, err = svc.RejectPlan(t.Context(), connect.NewRequest(&sessionv1.RejectPlanRequest{
+	_, err = svc.RejectPlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.RejectPlanRequest{
 		ItemId: createResp.Msg.Item.Id,
 		Reason: "",
 	}))
@@ -1352,7 +1354,7 @@ func TestRejectPlan_WhitespaceOnlyReason_ReturnsInvalidArgument(t *testing.T) {
 	}))
 	require.NoError(t, err)
 
-	_, err = svc.RejectPlan(t.Context(), connect.NewRequest(&sessionv1.RejectPlanRequest{
+	_, err = svc.RejectPlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.RejectPlanRequest{
 		ItemId: createResp.Msg.Item.Id,
 		Reason: "   \n\t  ",
 	}))
@@ -1373,7 +1375,7 @@ func TestRejectPlan_ReasonExceedsMaxLength_ReturnsInvalidArgument(t *testing.T) 
 	require.NoError(t, err)
 
 	tooLong := strings.Repeat("a", maxRejectReasonLength+1)
-	_, err = svc.RejectPlan(t.Context(), connect.NewRequest(&sessionv1.RejectPlanRequest{
+	_, err = svc.RejectPlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.RejectPlanRequest{
 		ItemId: createResp.Msg.Item.Id,
 		Reason: tooLong,
 	}))
@@ -1393,7 +1395,7 @@ func TestRejectPlan_MissingPlanArtifactsPath_ReturnsFailedPrecondition(t *testin
 	}))
 	require.NoError(t, err)
 
-	_, err = svc.RejectPlan(t.Context(), connect.NewRequest(&sessionv1.RejectPlanRequest{
+	_, err = svc.RejectPlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.RejectPlanRequest{
 		ItemId: createResp.Msg.Item.Id,
 		Reason: "no plan yet, but a reason anyway",
 	}))
@@ -1423,7 +1425,7 @@ func TestRejectPlan_PlanArtifactsPathDeletedAfterTriage_ReturnsFailedPreconditio
 	}, nil)
 	require.NoError(t, err)
 
-	_, err = svc.RejectPlan(t.Context(), connect.NewRequest(&sessionv1.RejectPlanRequest{
+	_, err = svc.RejectPlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.RejectPlanRequest{
 		ItemId: itemID,
 		Reason: "stale path, reject anyway",
 	}))
@@ -1458,13 +1460,13 @@ func TestRejectPlan_ClearsExistingApproval(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 
-	approveResp, err := svc.ApprovePlan(t.Context(), connect.NewRequest(&sessionv1.ApprovePlanRequest{
+	approveResp, err := svc.ApprovePlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.ApprovePlanRequest{
 		ItemId: itemID,
 	}))
 	require.NoError(t, err)
 	require.True(t, approveResp.Msg.Item.PlanApproved)
 
-	rejectResp, err := svc.RejectPlan(t.Context(), connect.NewRequest(&sessionv1.RejectPlanRequest{
+	rejectResp, err := svc.RejectPlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.RejectPlanRequest{
 		ItemId: itemID,
 		Reason: "actually, reconsider the approach",
 	}))
@@ -1514,7 +1516,7 @@ func TestTransitionBacklogItemStatus_SendBackToIdea_ClearsRejectionReason(t *tes
 	}, nil)
 	require.NoError(t, err)
 
-	rejectResp, err := svc.RejectPlan(t.Context(), connect.NewRequest(&sessionv1.RejectPlanRequest{
+	rejectResp, err := svc.RejectPlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.RejectPlanRequest{
 		ItemId: item.ID,
 		Reason: "needs a different approach entirely",
 	}))
@@ -1641,7 +1643,7 @@ func TestBacklogFullLifecycle_TriageApprovalSpawn_CarriesRealPromptContent(t *te
 	require.NotEmpty(t, readyItem.PlanArtifactsPath, "TriggerTriage should persist plan_artifacts_path")
 
 	// 3. Approve the plan (real ApprovePlan handler).
-	approveResp, err := svc.ApprovePlan(t.Context(), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: itemID}))
+	approveResp, err := svc.ApprovePlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: itemID}))
 	require.NoError(t, err)
 	require.True(t, approveResp.Msg.Item.PlanApproved)
 
@@ -4216,7 +4218,7 @@ func TestTriggerTriage_CommitsSDDArtifactsInWorktree_AndUpdatesPlanArtifactsPath
 	// Survival: remove the worktree the way terminal/reopen cleanup does; the
 	// recorded path must still resolve, so ApprovePlan does not report "does not exist".
 	require.NoError(t, os.RemoveAll(workDir))
-	_, approveErr := svc.ApprovePlan(t.Context(), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: item.ID}))
+	_, approveErr := svc.ApprovePlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: item.ID}))
 	require.NoError(t, approveErr, "plan path must survive removal of the triage worktree")
 }
 
@@ -4338,7 +4340,7 @@ func TestBacklogFullLifecycle_SDDTriageWorktreeIsReusedBySpawnedWorkSession(t *t
 	triageWorktreePath := pool.firstCall().workDir
 	require.NotEqual(t, repoPath, triageWorktreePath, "sanity: triage must have run in an isolated worktree")
 
-	_, err = svc.ApprovePlan(t.Context(), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: itemID}))
+	_, err = svc.ApprovePlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: itemID}))
 	require.NoError(t, err)
 
 	_, err = svc.SpawnSessionFromItem(t.Context(), connect.NewRequest(&sessionv1.SpawnSessionFromItemRequest{ItemId: itemID}))
@@ -4722,7 +4724,7 @@ func TestTriggerTriage_RefineWithFeedback_ResetsPlanApproved(t *testing.T) {
 		return loadErr == nil && updated.Status == string(domain.BacklogStatusReady)
 	}, 5*time.Second, 50*time.Millisecond, "initial triage should mark item ready")
 
-	approveResp, err := svc.ApprovePlan(t.Context(), connect.NewRequest(&sessionv1.ApprovePlanRequest{
+	approveResp, err := svc.ApprovePlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.ApprovePlanRequest{
 		ItemId: item.ID,
 	}))
 	require.NoError(t, err)
@@ -4768,7 +4770,7 @@ func TestTriggerTriage_RefineWithFeedback_ClearsRejectionReason(t *testing.T) {
 		return loadErr == nil && updated.Status == string(domain.BacklogStatusReady)
 	}, 5*time.Second, 50*time.Millisecond, "initial triage should mark item ready")
 
-	rejectResp, err := svc.RejectPlan(t.Context(), connect.NewRequest(&sessionv1.RejectPlanRequest{
+	rejectResp, err := svc.RejectPlan(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.RejectPlanRequest{
 		ItemId: item.ID,
 		Reason: "This missed the mobile case entirely.",
 	}))

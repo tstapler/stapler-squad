@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -311,7 +313,7 @@ func (h *epicProd) runningCheck() string {
 	h.t.Helper()
 	h.createEpic()
 	h.waitValidated()
-	_, err := h.svc.ApprovePlan(context.Background(), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: h.epic}))
+	_, err := h.svc.ApprovePlan(middleware.ContextWithOwnerSession(context.Background()), connect.NewRequest(&sessionv1.ApprovePlanRequest{ItemId: h.epic}))
 	require.NoError(h.t, err)
 	h.waitStatus(h.child("contract"), domain.BacklogStatusInProgress)
 	h.waitStatus(h.child("tracer"), domain.BacklogStatusInProgress)

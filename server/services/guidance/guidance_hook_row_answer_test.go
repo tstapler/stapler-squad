@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -31,7 +33,7 @@ func TestAnswerGuidanceRequest_should_DeliverNothing_When_RowIsHookMirrored(t *t
 	ch, subID := bus.Subscribe(ctx)
 	defer bus.Unsubscribe(subID)
 
-	resp, err := svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "Red"}))
+	resp, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "Red"}))
 
 	require.NoError(t, err)
 	assert.True(t, resp.Msg.GetApplied(), "the RPC reports success")
