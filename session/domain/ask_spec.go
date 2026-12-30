@@ -300,7 +300,7 @@ func (s AskSpec) Hash() (string, error) {
 // the item. The agent's id, wording of why, evidence and recommendation are not inputs.
 func (q AskQuestion) Hash() string {
 	parts := []string{string(q.Kind), CriterionTextKey(q.Prompt)}
-	parts = append(parts, q.Options...)
+	parts = append(parts, slices.Sorted(slices.Values(q.Options))...)
 	if q.Target != nil {
 		parts = append(parts, "target", q.Target.ItemID, q.Target.Hash)
 	}

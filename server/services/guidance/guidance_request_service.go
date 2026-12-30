@@ -426,6 +426,9 @@ func (s *GuidanceRequestService) AnswerGuidanceRequest(
 	if errors.Is(err, errTypedWaiveResponse) {
 		return nil, errTypedWaiveResponse
 	}
+	if errors.Is(err, errBatchedAsk) {
+		return nil, errBatchedAsk
+	}
 	if middleware.IsOwnerSignInRequired(err) {
 		return nil, err
 	}

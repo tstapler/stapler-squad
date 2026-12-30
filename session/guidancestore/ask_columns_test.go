@@ -36,3 +36,21 @@ func TestCreateGuidanceRequest_should_DefaultToLegacyAskVersion_When_NotABatched
 	require.NoError(t, err)
 	assert.Zero(t, got.AskVersion)
 }
+
+func TestAnswerGuidanceRequest_should_NotApply_When_RowIsABatchedAsk(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	row, err := repo.client.GuidanceRequest.Create().
+		SetScope(string(domain.RequestScopeStandalone)).SetQuestionText("t").
+		SetQuestionType(string(domain.QuestionTypeShortAnswer)).SetAskVersion(domain.AskSpecVersion).
+		Save(ctx)
+	require.NoError(t, err)
+
+	applied, err := repo.AnswerGuidanceRequest(ctx, row.ID, "waive")
+	require.NoError(t, err)
+	assert.False(t, applied)
+	applied, err = repo.AnswerGuidanceRequestOnBehalf(ctx, row.ID, "waive")
+	require.NoError(t, err)
+	assert.False(t, applied)
+}

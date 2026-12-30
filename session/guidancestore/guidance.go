@@ -303,6 +303,7 @@ func (r *Repo) AnswerGuidanceRequest(ctx context.Context, id uuid.UUID, answer s
 	n, err := r.client.GuidanceRequest.Update().
 		Where(
 			guidancerequest.ID(id),
+			guidancerequest.AskVersion(0),
 			guidancerequest.AnsweredAtIsNil(),
 			guidancerequest.CancelledAtIsNil(),
 		).

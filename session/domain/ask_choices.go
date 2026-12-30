@@ -69,7 +69,7 @@ func (q AskQuestion) Choices() []AskChoice {
 	case AskKindWaiveCriterion:
 		n := 0
 		if q.Criterion != nil {
-			n = *q.Criterion
+			n = CriterionNumber(*q.Criterion)
 		}
 		return []AskChoice{
 			{ChoiceWaive, "Waive", fmt.Sprintf("Criterion %d is waived and no longer blocks completion.", n)},

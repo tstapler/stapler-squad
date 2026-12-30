@@ -49,7 +49,7 @@ var ErrPlanNotHashable = errors.New("plan cannot be hashed")
 
 // PlanContentHash is the stale check of a plan_review question: plan.md and, when
 // present, validation.md in the item's plan artifacts directory. Research files
-// are not part of the plan. Symlinks are not followed: an agent writes this tree.
+// are not part of the plan. A symlinked plan file is refused: an agent writes this tree.
 func PlanContentHash(dir fs.FS) (string, error) {
 	entries, err := fs.ReadDir(dir, ".")
 	if err != nil {
@@ -64,8 +64,12 @@ func PlanContentHash(dir fs.FS) (string, error) {
 	}
 	var parts []string
 	for _, name := range []string{PlanHashRequiredFile, PlanHashOptionalFile} {
-		if !regular[name] {
+		isRegular, present := regular[name]
+		if !present {
 			continue
+		}
+		if !isRegular {
+			return "", fmt.Errorf("%w: %s is not a regular file", ErrPlanNotHashable, name)
 		}
 		content, err := readPlanFile(dir, name)
 		if err != nil {

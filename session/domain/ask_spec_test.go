@@ -147,6 +147,10 @@ func TestAskQuestionHash_should_ChangeOnlyWithItsInputs_When_Compared(t *testing
 	same := q
 	same.ID, same.Why, same.Prompt = "b", "because", "approve the plan?"
 	assert.Equal(t, q.Hash(), same.Hash())
+	ab := AskQuestion{Kind: AskKindSingle, Prompt: "p", Options: []string{"a", "b"}}
+	ba := AskQuestion{Kind: AskKindSingle, Prompt: "p", Options: []string{"b", "a"}}
+	assert.Equal(t, ab.Hash(), ba.Hash())
+	assert.Equal(t, []string{"b", "a"}, ba.Options, "hashing does not reorder the question")
 	moved := q
 	moved.Target = &AskTarget{ItemID: askItem, Hash: "2"}
 	assert.NotEqual(t, q.Hash(), moved.Hash())
@@ -172,6 +176,10 @@ func TestAskChoices_should_BeServerWritten_When_KindHasEffects(t *testing.T) {
 			assert.Equal(t, v != ChoiceWaive && v != ChoiceApprove && v != ChoiceClose, ChoicePreselectable(kind, v), v)
 		}
 	}
+	waive := (AskQuestion{Kind: AskKindWaiveCriterion, Criterion: intPtr(0)}).Choices()
+	assert.Equal(t, "Criterion 1 is waived and no longer blocks completion.", waive[0].Effect)
+	assert.Contains(t, waive[1].Effect, "Criterion 1 stays required")
+
 	free := AskQuestion{Kind: AskKindSingle, Options: []string{"close", "b"}}
 	assert.Len(t, free.Choices(), 3)
 	assert.False(t, ChoiceHasEffect(free.Kind, "close"))
@@ -209,11 +217,18 @@ func TestValidateAnswers_should_RequireOneValidAnswerPerQuestion_When_Submitted(
 		"text on effect":    func(a []AskAnswer) []AskAnswer { a[3].Text = "waive it"; return a },
 		"empty text":        func(a []AskAnswer) []AskAnswer { a[2].Text = " "; return a },
 		"revise w/o reason": func(a []AskAnswer) []AskAnswer { a[4].Comment = ""; return a },
+		"repeated choice":   func(a []AskAnswer) []AskAnswer { a[1].Choices = []string{"a", "a"}; return a },
+		"text plus not_now": func(a []AskAnswer) []AskAnswer { a[2].Choices = []string{ChoiceNotNow}; return a },
 		"long comment":      func(a []AskAnswer) []AskAnswer { a[0].Comment = strings.Repeat("a", maxAskComment+1); return a },
 	} {
 		_, err := spec.ValidateAnswers(breakIt(validAskAnswers()))
 		assert.ErrorIs(t, err, ErrInvalidAsk, name)
 	}
+
+	skipped := validAskAnswers()
+	skipped[2] = AskAnswer{QuestionID: "say", Choices: []string{ChoiceNotNow}}
+	_, err = spec.ValidateAnswers(skipped)
+	require.NoError(t, err)
 }
 
 func TestAskHash_should_SeparateParts_When_ConcatenationWouldCollide(t *testing.T) {
@@ -236,9 +251,10 @@ func TestPlanContentHash_should_CoverPlanAndValidationOnly_When_Hashing(t *testi
 	assert.NotEqual(t, base, hash(fstest.MapFS{"plan.md": file("p"), "validation.md": file("v")}))
 
 	for name, fsys := range map[string]fstest.MapFS{
-		"no plan":   {"validation.md": file("v")},
-		"symlink":   {"plan.md": {Data: []byte("/etc/passwd"), Mode: fs.ModeSymlink}},
-		"too large": {"plan.md": file(strings.Repeat("a", maxPlanHashFileBytes+1))},
+		"no plan":           {"validation.md": file("v")},
+		"symlink":           {"plan.md": {Data: []byte("/etc/passwd"), Mode: fs.ModeSymlink}},
+		"linked validation": {"plan.md": file("p"), "validation.md": {Data: []byte("/x"), Mode: fs.ModeSymlink}},
+		"too large":         {"plan.md": file(strings.Repeat("a", maxPlanHashFileBytes+1))},
 	} {
 		_, err := PlanContentHash(fsys)
 		assert.ErrorIs(t, err, ErrPlanNotHashable, name)
