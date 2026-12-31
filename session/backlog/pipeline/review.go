@@ -832,6 +832,7 @@ func planArtifactsAllowedRoots(repoPath string) []string {
 	}
 	if configDir, err := config.GetConfigDir(); err == nil {
 		roots = append(roots, filepath.Join(configDir, "worktrees"))
+		roots = append(roots, filepath.Join(configDir, "triage-artifacts"))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		roots = append(roots, filepath.Join(home, ".stapler-squad", "triage-artifacts"))
