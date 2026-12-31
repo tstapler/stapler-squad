@@ -37,3 +37,6 @@ var ErrAcCriterionAlreadyDone = errors.New("acceptance criterion is already done
 // ErrIntegrationCheckPending is returned when an epic's done transition is attempted while its
 // integration child has not passed (done, or archived out of done; re-planning replaces any other archived child).
 var ErrIntegrationCheckPending = errors.New("epic integration check is still pending")
+
+// ErrAcCriterionTextChanged is returned when the owner answered about a text the criterion no longer has.
+var ErrAcCriterionTextChanged = errors.New("acceptance criterion text changed since it was asked about")

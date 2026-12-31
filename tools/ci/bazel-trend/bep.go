@@ -73,6 +73,7 @@ func (s *Summary) ParseBEP(r io.Reader) error {
 				case rc.Name == "remote cache hit" || rc.Name == "disk cache hit":
 					s.CacheHits += c
 					s.Spawns += c
+				case rc.Name == "total": // Bazel's aggregate of every other entry; counting it double-counts.
 				case rc.Name != "internal":
 					s.Spawns += c
 				}

@@ -35,7 +35,7 @@ go_test(
         "limiter_test.go",
         "no_mcp_exposure_test.go",
     ],
-    data = ["//tools/bzl/scandata:module_go_sources"],
+    data = ["//server/mcp:tree_go_sources"],
     embed = [":markerstore"],
     deps = [
         "@com_github_stretchr_testify//assert",
@@ -43,12 +43,12 @@ go_test(
     ],
 )
 
-# Read by session's legacy item-PR reader scan.
+# Read by the session guards' legacy item-PR reader scan.
 filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//server/services:__pkg__",
-        "//session:__pkg__",
+        "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )

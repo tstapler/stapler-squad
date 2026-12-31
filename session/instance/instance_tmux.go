@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/internal/termlat"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -90,9 +91,12 @@ func (i *Instance) wireTmuxSession(command launchcmd.LaunchCommand) {
 		if extraEnv := i.buildExtraEnv(); len(extraEnv) > 0 {
 			session.SetExtraEnv(extraEnv)
 		}
+		// Every handle needs its own registration: a first start and a rebuild replace
+		// whatever handle startLocked registered on.
+		session.SetOnExitCallback(instanceOnExitCallback(i))
 		return session
 	}
-	i.processManager.WireLaunch(proccontract.LaunchSpec{Program: program, Command: command, NewTmuxSession: newTmuxSession})
+	i.processManager.WireLaunch(proccontract.LaunchSpec{Program: program, Command: command, NewTmuxSession: newTmuxSession, SessionEnv: launch.SessionEnv(snap.UUID)})
 }
 
 // updateProcessManagerForRestart swaps i.processManager and persists
@@ -161,11 +165,18 @@ func validateBackendOverride(backendOverride domain.ProcessManagerBackend) error
 	return nil
 }
 
+// handleRetired reports a handle Close() has retired: no PTY can be installed on it again.
+func (i *Instance) handleRetired() bool {
+	closed, ok := proccontract.CapabilityOf[proccontract.ClosedReporter](i.pm())
+	return ok && closed.Closed()
+}
+
 // initTmuxSession creates (or reuses) the tmux.TmuxSession object without starting it.
 // Reuse needs HasSession() AND (cached IsAlive() OR IsBackendProcessAlive()): the pointer
 // stays non-nil after the tmux server dies, which once skipped the --resume rebuild (#791).
+// A closed handle is never reused: the pane-PID fallback stays "alive" until the old process exits.
 func (i *Instance) initTmuxSession() {
-	if i.pm().HasSession() && (i.pm().IsAlive() || i.Terminal().IsBackendProcessAlive()) {
+	if !i.handleRetired() && i.pm().HasSession() && (i.pm().IsAlive() || i.Terminal().IsBackendProcessAlive()) {
 		log.Info("reusing existing tmux session", "session", i.Title)
 		return
 	}
@@ -277,12 +288,54 @@ func (i *Instance) LiveInstance() *LiveInstance { return i.liveInstance.Load() }
 // concrete *tmux.TmuxSession's RestoreWithWorkDir().
 //
 // A destroyed or deleted record is refused: the backend would recreate a pane the delete just
-// killed, and nothing would destroy it again.
+// killed, and nothing would destroy it again. A retired handle is replaced first, except for a
+// session that only an explicit resume may relaunch. It waits out a Restart or Resume.
 func (i *Instance) RestoreProcess(workDir string) error {
+	i.restartMu.RLock()
+	defer i.restartMu.RUnlock()
+	return i.restoreProcessLocked(workDir)
+}
+
+// restoreProcessLocked is RestoreProcess for a caller already holding restartMu.
+func (i *Instance) restoreProcessLocked(workDir string) error {
 	if i.IsDestroyed() || i.IsDeleted() {
 		return ErrSessionDeleted
 	}
+	// A record loaded from storage has a fresh handle, so the retired check below misses it.
+	if i.relaunchRefused() && !i.Terminal().IsBackendProcessAlive() {
+		return ErrSessionRetired
+	}
+	if i.handleRetired() {
+		// On the actor, so it cannot interleave with a Start or Pause.
+		if err := i.sendSyncErr(func(s *instanceState) error { return replaceRetiredHandleLocked(s) }); err != nil {
+			return err
+		}
+	}
 	return i.pm().RestoreWithWorkDir(workDir)
+}
+
+func replaceRetiredHandleLocked(s *instanceState) error {
+	i := s.inst
+	if i.IsDestroyed() || i.IsDeleted() {
+		return ErrSessionDeleted // both can land while this waits in the mailbox
+	}
+	if !i.handleRetired() {
+		return nil // a concurrent restore replaced it while this one waited
+	}
+	if i.relaunchRefused() {
+		return ErrSessionRetired
+	}
+	i.initTmuxSession()
+	return nil
+}
+
+// relaunchRefused reports a session that only an explicit resume may relaunch.
+func (i *Instance) relaunchRefused() bool {
+	switch i.Snapshot().Status {
+	case domain.Paused, domain.Hibernated, domain.Crashed:
+		return true
+	}
+	return i.IsArchived()
 }
 
 // IsRemote reports whether this instance's tmux session runs on a remote

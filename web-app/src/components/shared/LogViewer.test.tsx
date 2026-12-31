@@ -7,7 +7,8 @@
  */
 
 import { createRef } from "react";
-import { render, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, waitFor, fireEvent } from "@testing-library/react";
+import { setSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { LogViewer, type LogViewerHandle } from "./LogViewer";
 
 const mockGetLogs = jest.fn();
@@ -42,11 +43,8 @@ jest.mock("./VirtualLogList", () => ({
 jest.mock("./JumpToLatestButton", () => ({
   JumpToLatestButton: () => null,
 }));
-jest.mock("./LogViewerToolbar", () => ({
-  LogViewerToolbar: () => <div data-testid="toolbar-stub" />,
-}));
 jest.mock("./ShortcutHelpOverlay", () => ({
-  ShortcutHelpOverlay: () => null,
+  ShortcutHelpOverlay: ({ isOpen }: { isOpen?: boolean }) => (isOpen ? <div data-testid="help-open" /> : null),
 }));
 
 function protoEntry(message: string) {
@@ -56,6 +54,38 @@ function protoEntry(message: string) {
 describe("LogViewer", () => {
   beforeEach(() => {
     mockGetLogs.mockReset();
+    localStorage.clear();
+  });
+
+  it("? opens the shortcut help only while single-character shortcuts are on", () => {
+    mockGetLogs.mockResolvedValue({ entries: [], totalCount: 0 });
+    const view = render(<LogViewer source="app" />);
+    act(() => setSingleCharEnabled(false));
+    fireEvent.keyDown(document.body, { key: "?" });
+    expect(view.queryByTestId("help-open")).toBeNull();
+    act(() => setSingleCharEnabled(true));
+    fireEvent.keyDown(document.body, { key: "?" });
+    expect(view.queryByTestId("help-open")).not.toBeNull();
+  });
+
+  it("opens the shortcut help through the ref while single-character shortcuts are off", () => {
+    mockGetLogs.mockResolvedValue({ entries: [], totalCount: 0 });
+    const ref = createRef<LogViewerHandle>();
+    const view = render(<LogViewer source="app" ref={ref} />);
+    act(() => setSingleCharEnabled(false));
+    act(() => ref.current?.openShortcutHelp());
+    expect(view.queryByTestId("help-open")).not.toBeNull();
+    act(() => setSingleCharEnabled(true));
+  });
+
+  it("gives the session tab a shortcut help button only while single-character shortcuts are off", () => {
+    mockGetLogs.mockResolvedValue({ entries: [], totalCount: 0 });
+    const view = render(<LogViewer source="session" sessionId="s1" />);
+    expect(view.queryByRole("button", { name: "Shortcuts" })).toBeNull();
+    act(() => setSingleCharEnabled(false));
+    fireEvent.click(view.getByRole("button", { name: "Shortcuts" }));
+    expect(view.queryByTestId("help-open")).not.toBeNull();
+    act(() => setSingleCharEnabled(true));
   });
 
   it("reports logs, rawEntries, and error via onStateChange after a successful fetch", async () => {

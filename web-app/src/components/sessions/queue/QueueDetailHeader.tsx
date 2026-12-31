@@ -25,7 +25,7 @@ export const QueueDetailHeader = forwardRef<HTMLButtonElement, QueueDetailHeader
   { title, position, total, onClose, onMore, tabsExpanded, onToggleTabs, onPrevious, onNext }, moreRef,
 ) {
   return (
-    <div className={styles.header} data-testid="session-header">
+    <div className={styles.header} data-testid="session-header" data-kb-hide="">
       <button type="button" className={styles.iconButton} onClick={onClose} aria-label="Close and return to the queue">{/* analytics-exempt */}✕</button>
       <h2 className={styles.title} title={title} data-testid="session-header-title">{title}</h2>
       {position > 0 && total > 0 && <span className={styles.position} data-testid="queue-position">{itemPositionLabel(position, total)}</span>}

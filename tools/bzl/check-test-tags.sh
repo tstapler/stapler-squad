@@ -8,8 +8,6 @@ set -u
 root="${BZL_TAGS_ROOT:-$(git rev-parse --show-toplevel)}"
 cd "$root" || exit 2
 tags='no-sandbox|local|requires-network|external|no-cache|no-remote-cache'
-nontag='^[[:space:]]*(name|actual|importpath)[[:space:]]*=[[:space:]]*"[^"]*",?[[:space:]]*$'
-reason='#[[:space:]]*tag-reason:[[:space:]]*.+\(#[0-9]+\)'
 baseline=tools/bzl/test-tags-baseline.txt
 
 if [ -d .git ] || git rev-parse --git-dir >/dev/null 2>&1; then
@@ -18,35 +16,36 @@ else
   files=$(find . -type f \( -name BUILD -o -name BUILD.bazel -o -name '*.bzl' -o -name '*.bazelrc' -o -name .bazelrc \) | sed 's|^\./||')
 fi
 
-bad=0
-# shellcheck disable=SC2094,SC2086
-for f in $files; do
+# One awk pass over every file: the per-line bash loop forked grep and tr per line and took ~100 s on the PR runner.
+list=()
+while IFS= read -r f; do
   case "$f" in tools/bzl/check-test-tags*|tools/bzl/go_test_test.bzl|*/testdata/*) continue ;; esac
-  [ -f "$f" ] || continue
-  prev=""
-  n=0
-  while IFS= read -r line || [ -n "$line" ]; do
-    n=$((n + 1))
-    code=${line%%#*}
-    hit=""
-    case "$f" in
-      *bazelrc) hit=$(printf '%s' "$code" | grep -E 'tag' | grep -oE "(^|[=, +-])($tags)($|[, ])" | tr -d '=, +-' | head -n1) ;;
-      *)
-        # A package or target named like a tag (name = "external") is not a tag.
-        if ! printf '%s' "$code" | grep -qE "$nontag"; then
-          hit=$(printf '%s' "$code" | grep -oE "\"($tags)\"" | tr -d '"' | head -n1)
-        fi ;;
-    esac
-    if [ -n "$hit" ]; then
-      if ! printf '%s\n%s\n' "$prev" "$line" | grep -qE "$reason"; then
-        if [ -f "$baseline" ] && grep -qxF "$f $hit" "$baseline"; then :; else
-          echo "FAIL $f:$n: tag \"$hit\" needs a '# tag-reason: <text> (#<issue>)' comment on this or the preceding line"
-          bad=1
-        fi
-      fi
-    fi
-    prev=$line
-  done < "$f"
-done
-if [ "$bad" = 0 ]; then echo PASS; exit 0; fi
+  [ -f "$f" ] && list+=("$f")
+done <<<"$files"
+[ "${#list[@]}" -gt 0 ] || { echo PASS; exit 0; }
+
+out=$(awk -v baseline="$baseline" -v tags="$tags" '
+BEGIN {
+  if (baseline != "") while ((getline l < baseline) > 0) base[l] = 1
+  nontag = "^[ \t]*(name|actual|importpath)[ \t]*=[ \t]*\"[^\"]*\",?[ \t]*$"
+  reason = "#[ \t]*tag-reason:[ \t]*.+\\(#[0-9]+\\)"
+  rcre = "(^|[=, +-])(" tags ")([, ]|$)"
+  qre = "\"(" tags ")\""
+}
+FNR == 1 { prev = "" }
+{
+  line = $0; code = line
+  i = index(code, "#"); if (i) code = substr(code, 1, i - 1)
+  hit = ""
+  if (FILENAME ~ /bazelrc$/) {
+    if (code ~ /tag/ && match(code, rcre)) { hit = substr(code, RSTART, RLENGTH); gsub(/[=, +-]/, "", hit) }
+  } else if (code !~ nontag && match(code, qre)) {
+    hit = substr(code, RSTART + 1, RLENGTH - 2)
+  }
+  if (hit != "" && prev !~ reason && line !~ reason && !((FILENAME " " hit) in base))
+    printf "FAIL %s:%d: tag \"%s\" needs a '"'"'# tag-reason: <text> (#<issue>)'"'"' comment on this or the preceding line\n", FILENAME, FNR, hit
+  prev = line
+}' "${list[@]}") || { echo "FAIL: awk scan errored; the tag check did not run" >&2; exit 2; }
+if [ -z "$out" ]; then echo PASS; exit 0; fi
+printf '%s\n' "$out"
 exit 1

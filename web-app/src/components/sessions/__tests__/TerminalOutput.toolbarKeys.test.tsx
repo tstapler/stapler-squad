@@ -84,7 +84,11 @@ async function renderTerminal(readOnly = false, announce?: jest.Mock) {
   return { unmount: view.unmount, reflow: async () => { view.rerender(ui()); await act(async () => {}); } };
 }
 
-const tap = (name: string) => fireEvent.pointerDown(screen.getByRole("button", { name }));
+const tap = (name: string) => {
+  const key = screen.getByRole("button", { name });
+  fireEvent.pointerDown(key);
+  fireEvent.pointerUp(key);
+};
 const setMode = (mode: { bufferType: string; mouseTrackingMode: string }) =>
   act(() => capturedXtermProps.onScrollModeChange(mode));
 

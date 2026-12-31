@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/guidancestore"
 )
 
 // This file forwards *EntRepository's GuidanceRequest methods
@@ -17,6 +18,11 @@ import (
 // CreateGuidanceRequest forwards to EntRepository.CreateGuidanceRequest.
 func (s *Storage) CreateGuidanceRequest(ctx context.Context, in domain.CreateGuidanceRequestInput) (*domain.GuidanceRequestData, error) {
 	return s.Repo.CreateGuidanceRequest(ctx, in)
+}
+
+// SetGuidanceCreatedHook forwards to guidancestore.Repo.SetGuidanceCreatedHook.
+func (s *Storage) SetGuidanceCreatedHook(fn guidancestore.CreatedHook) {
+	s.Repo.SetGuidanceCreatedHook(fn)
 }
 
 // AnswerGuidanceRequest forwards to EntRepository.AnswerGuidanceRequest.
@@ -52,4 +58,24 @@ func (s *Storage) ListGuidanceRequestsForScope(ctx context.Context, scope domain
 // ListAllPendingGuidanceRequests forwards to EntRepository.ListAllPendingGuidanceRequests.
 func (s *Storage) ListAllPendingGuidanceRequests(ctx context.Context) ([]*domain.GuidanceRequestData, error) {
 	return s.Repo.ListAllPendingGuidanceRequests(ctx)
+}
+
+// CreateAsk forwards to guidancestore.Repo.CreateAsk.
+func (s *Storage) CreateAsk(ctx context.Context, in domain.CreateAskInput) (*domain.GuidanceRequestData, bool, error) {
+	return s.Repo.CreateAsk(ctx, in)
+}
+
+// AnswerAsk forwards to guidancestore.Repo.AnswerAsk.
+func (s *Storage) AnswerAsk(ctx context.Context, id uuid.UUID, answers []domain.AskAnswer, effects []domain.AskEffectResult, summary string) (bool, error) {
+	return s.Repo.AnswerAsk(ctx, id, answers, effects, summary)
+}
+
+// ListAsksWithPendingEffects forwards to guidancestore.Repo.ListAsksWithPendingEffects.
+func (s *Storage) ListAsksWithPendingEffects(ctx context.Context) ([]*domain.GuidanceRequestData, error) {
+	return s.Repo.ListAsksWithPendingEffects(ctx)
+}
+
+// SetAskEffects forwards to guidancestore.Repo.SetAskEffects.
+func (s *Storage) SetAskEffects(ctx context.Context, id uuid.UUID, previousJSON string, effects []domain.AskEffectResult) (bool, error) {
+	return s.Repo.SetAskEffects(ctx, id, previousJSON, effects)
 }

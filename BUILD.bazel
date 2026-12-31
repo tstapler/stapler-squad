@@ -58,6 +58,7 @@ sh_binary(
 )
 
 exports_files([
+    "MODULE.bazel",
     "buf.yaml",
     "buf.gen.bazel.yaml",
     "buf.gen.bazel-ts.yaml",
@@ -82,6 +83,7 @@ go_library(
         "main_cleanup.go",
         "netchange_source.go",
         "open_url.go",
+        "tymux_snapshot_cmd.go",
     ],
     cgo = True,
     embedsrcs = ["CHANGELOG.md"],
@@ -112,6 +114,7 @@ go_library(
         "//server/services/federation",
         "//server/services/webhooks",
         "//server/tlscert",
+        "//server/web",
         "//session",
         "//session/deeplink",
         "//session/detection",
@@ -212,6 +215,10 @@ otel_weave_hermetic(
         "@platforms//os:macos": ["//macos:Info.plist"],
         "//conditions:default": [],
     }),
+    stamp = select({
+        ":stamped": True,
+        "//conditions:default": False,
+    }),
     visibility = ["//visibility:public"],
     web = "//server/web:dist_staged",
 )
@@ -231,6 +238,7 @@ go_test(
         "netchange_source_integration_test.go",
         "netchange_source_test.go",
         "open_url_test.go",
+        "tymux_snapshot_cmd_test.go",
     ],
     embed = [":stapler-squad_lib"],
     deps = [
@@ -238,6 +246,7 @@ go_test(
         "//envtest",
         "//internal/testenv",
         "//log",
+        "//pkg/localtoken",
         "//server",
         "//server/auth",
         "//server/middleware",
@@ -250,6 +259,7 @@ go_test(
         "//session/hostclaim",
         "//session/tymux",
         "@com_github_go_webauthn_webauthn//webauthn",
+        "@com_github_spf13_cobra//:cobra",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_goleak//:goleak",

@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
@@ -218,4 +219,29 @@ func TestTriggerTriage_WaitingTwice_RecordsParseErrorAfterTwoCalls(t *testing.T)
 	u, err := storage.GetBacklogItem(t.Context(), item.ID)
 	require.NoError(t, err)
 	assert.Equal(t, string(domain.BacklogStatusIdea), u.Status)
+}
+
+// Wiring: a parse_error at the configured cap must open the orphaned_triage stuck row
+// immediately and write end_reason triage_circuit_tripped (not parse_error).
+func TestTriggerTriage_ParseErrorAtCap_TripsCircuitImmediately(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	pool := &fakeHeadlessPool{responses: []string{waitingStatus, waitingStatus, waitingStatus}}
+	cfg := &config.Config{BacklogCircuitBreaker: config.BacklogCircuitBreakerConfig{TriageParseErrorCap: 1}}
+	svc := NewBacklogService(storage, nil, cfg, nil, nil, nil)
+	svc.SetHeadlessPool(pool)
+	item := newNoAcItem(t, storage)
+
+	_, err := svc.TriggerTriage(t.Context(), connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: item.ID}))
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		sessions, listErr := storage.ListItemSessions(t.Context(), item.ID)
+		return listErr == nil && len(sessions) == 1 && sessions[0].EndReason == "triage_circuit_tripped"
+	}, 30*time.Second, 50*time.Millisecond)
+	// The end reason is written before tripTriageCircuit's MarkStuck, so the row lands slightly later.
+	require.Eventually(t, func() bool {
+		_, open, stuckErr := storage.OpenStuckState(t.Context(), item.ID, domain.StuckReasonOrphanedTriage)
+		return stuckErr == nil && open
+	}, 30*time.Second, 50*time.Millisecond, "orphaned_triage stuck row opened at trip time")
 }

@@ -3,6 +3,7 @@ package backlog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -665,4 +666,118 @@ func TestPrFixReopen_should_RecordClosedTriggerWithoutCountingUnknown_When_PRClo
 	listener.ReconcilePRPending(ctx, er)
 	assert.Equal(t, []string{markerstore.PRFixTriggerClosed}, triggerValuesFor(t, er, item.ID))
 	assert.Equal(t, before, markerstore.PRFixTriggerUnknownCount(), "closed branch must not move the unknown counter")
+}
+
+type recordingMergeHold struct {
+	held     bool
+	deferred []int
+	disarmed []int
+	// comesOnAfter turns the hold on after that many Held calls; 0 never.
+	comesOnAfter, asked int
+}
+
+func (h *recordingMergeHold) Held(github.RepoRef) bool {
+	h.asked++
+	return h.held || (h.comesOnAfter > 0 && h.asked > h.comesOnAfter)
+}
+func (h *recordingMergeHold) Disarm(_ context.Context, _ github.RepoRef, number int) {
+	h.disarmed = append(h.disarmed, number)
+}
+func (h *recordingMergeHold) Defer(_ github.RepoRef, number int) {
+	h.deferred = append(h.deferred, number)
+}
+
+func TestDeferAutoMergeIfHeld_should_DeferOnlyWhileHeld(t *testing.T) {
+	t.Parallel()
+	const prURL = "https://github.com/o/r/pull/7"
+	l := &BacklogLifecycleListener{}
+	assert.False(t, l.deferAutoMergeIfHeld("", prURL, 7), "no hold wired")
+
+	hold := &recordingMergeHold{}
+	l.SetMergeHold(hold)
+	assert.False(t, l.deferAutoMergeIfHeld("", prURL, 7))
+	assert.Empty(t, hold.deferred)
+
+	hold.held = true
+	assert.True(t, l.deferAutoMergeIfHeld("", prURL, 7))
+	assert.Equal(t, []int{7}, hold.deferred)
+
+	noRemote := t.TempDir()
+	assert.True(t, l.deferAutoMergeIfHeld(noRemote, "not a url", 8), "an unresolved repository is still held")
+	l.disarmIfHeld(context.Background(), noRemote, "not a url", 8)
+	assert.Equal(t, []int{7}, hold.deferred, "nothing to record without a repository")
+	assert.Empty(t, hold.disarmed)
+}
+
+func TestMergeHoldTargets_should_CoverSecondaryPRs_Workspaces_And_SharedPRs(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	newItem := func(title string, status domain.BacklogStatus, repoPath string) string {
+		item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: title, Status: string(status), RepoPath: repoPath})
+		require.NoError(t, err)
+		return item.ID
+	}
+	setPR := func(itemID, repo string, number int) {
+		url := fmt.Sprintf("https://github.com/o/%s/pull/%d", repo, number)
+		require.NoError(t, storage.SetItemPRFieldsWithLink(ctx, itemID, url, number, domain.AttachSourcePRCreationService))
+	}
+
+	multi := newItem("multi", domain.BacklogStatusPRPending, "")
+	setPR(multi, "primary", 1)
+	ref, err := domain.NewPRRef("github.com", "o", "secondary", 2)
+	require.NoError(t, err)
+	_, err = storage.Repo.UpsertSessionPR(ctx, domain.ItemPROwner(multi), ref,
+		domain.PRLink{Role: domain.PRRoleFollowup, Source: domain.AttachSourceManual})
+	require.NoError(t, err)
+
+	workspace := t.TempDir()
+	runGitTestCmd(t, workspace, "init")
+	runGitTestCmd(t, workspace, "remote", "add", "origin", "https://github.com/o/workspace.git")
+	newItem("unpushed", domain.BacklogStatusInProgress, workspace)
+
+	setPR(newItem("finished", domain.BacklogStatusArchived, ""), "shared", 3)
+	setPR(newItem("retry", domain.BacklogStatusPRPending, ""), "shared", 3)
+
+	targets, err := NewBacklogLifecycleListener(storage).MergeHoldTargets(ctx)
+	require.NoError(t, err)
+
+	prs := map[string]bool{}
+	for _, pr := range targets.PRs {
+		prs[fmt.Sprintf("%s#%d", pr.Repo.Repo(), pr.Number)] = pr.Active
+	}
+	assert.Equal(t, map[string]bool{"primary#1": true, "secondary#2": true, "shared#3": true}, prs)
+	assert.Len(t, targets.PRs, 3, "a shared PR is listed once")
+	repos := make([]string, 0, len(targets.Repos))
+	for _, r := range targets.Repos {
+		repos = append(repos, r.Repo())
+	}
+	assert.ElementsMatch(t, []string{"primary", "secondary", "shared", "workspace"}, repos)
+}
+
+func TestMergeHoldTargets_should_MarkOnlyOpenItemsActive(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	for i, status := range []domain.BacklogStatus{domain.BacklogStatusPRPending, domain.BacklogStatusArchived} {
+		number := i + 1
+		repoName := fmt.Sprintf("r%d", number)
+		item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: repoName, Status: string(status)})
+		require.NoError(t, err)
+		prURL := fmt.Sprintf("https://github.com/o/%s/pull/%d", repoName, number)
+		require.NoError(t, storage.SetItemPRFieldsWithLink(ctx, item.ID, prURL, number, domain.AttachSourcePRCreationService))
+	}
+
+	targets, err := NewBacklogLifecycleListener(storage).MergeHoldTargets(ctx)
+	require.NoError(t, err)
+
+	active := map[string]bool{}
+	for _, pr := range targets.PRs {
+		active[pr.Repo.Repo()] = pr.Active
+	}
+	assert.Equal(t, map[string]bool{"r1": true, "r2": false}, active)
+	require.Len(t, targets.Repos, 1, "only open work has its default branch watched")
+	assert.Equal(t, "r1", targets.Repos[0].Repo())
 }

@@ -72,13 +72,19 @@ func newTmuxExitAs(t *testing.T, role string) *tmuxExit {
 
 func newTmuxExitIn(t *testing.T, role string, status domain.BacklogStatus) *tmuxExit {
 	t.Helper()
+	return newTmuxExitRunning(t, role, status, "")
+}
+
+// newTmuxExitRunning is newTmuxExitIn with a shell line run before the program waits.
+func newTmuxExitRunning(t *testing.T, role string, status domain.BacklogStatus, prelude string) *tmuxExit {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts real tmux sessions")
 	}
 	server := testutil.CreateIsolatedTmuxServer(t)
 	dir := t.TempDir()
 	script := filepath.Join(dir, "program.sh")
-	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nwhile [ ! -s \"$1\" ]; do sleep 0.05; done\nexit \"$(cat \"$1\")\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\n"+prelude+"\nn=0\nwhile [ -e \"$0\" ] && [ ! -s \"$1\" ] && [ $n -lt 2400 ]; do n=$((n+1)); sleep 0.05; done\nexit \"$(cat \"$1\")\"\n"), 0o755))
 	release := filepath.Join(dir, "release")
 
 	storage, cleanup := createTestStorage(t)
@@ -238,8 +244,22 @@ func TestRealTmux_should_KeepAControllerAndStaySilent_When_WorkspaceSwitchRestar
 	assert.Nil(t, f.row(t).EndedAt)
 }
 
-// killFromOutside removes the tmux session behind the app's back, so only the PTY EOF reports it.
-func (f *tmuxExit) killFromOutside(t *testing.T) {
+// The old program outlives kill-session, so the pane-PID check still says "alive" during the
+// restart. That once made the restart reuse the closed tmux handle and lose the controller.
+func TestRealTmux_should_KeepAController_When_TheOldProgramOutlivesTheRestart(t *testing.T) {
+	t.Parallel()
+	f := newTmuxExitRunning(t, "triage", domain.BacklogStatusIdea, "trap '' HUP; : > \"$1.ready\"")
+	require.NoError(t, wait.WaitForCondition(func() bool { _, err := os.Stat(f.release + ".ready"); return err == nil },
+		wait.WaitConfig{Timeout: 20 * time.Second, PollInterval: 20 * time.Millisecond, Description: "HUP trapped"}))
+
+	_, err := f.inst.SwitchWorkspace(instance.WorkspaceSwitchRequest{Type: instance.SwitchTypeRevision, Target: "unused"})
+
+	require.NoError(t, err)
+	require.NotNil(t, f.inst.GetController())
+}
+
+// sessionName is the instance's tmux session on its private server.
+func (f *tmuxExit) sessionName(t *testing.T) string {
 	t.Helper()
 	names, err := safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", f.socket, "list-sessions", "-F", "#{session_name}").Output()
 	require.NoError(t, err)
@@ -250,8 +270,13 @@ func (f *tmuxExit) killFromOutside(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, target)
+	return target
+}
 
-	require.NoError(t, safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", f.socket, "kill-session", "-t", target).Run())
+// killFromOutside removes the tmux session behind the app's back, so only the PTY EOF reports it.
+func (f *tmuxExit) killFromOutside(t *testing.T) {
+	t.Helper()
+	require.NoError(t, safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", f.socket, "kill-session", "-t", f.sessionName(t)).Run())
 }
 
 func TestRealTmux_should_NotCallItACrash_When_OnlyThePTYEnds(t *testing.T) {

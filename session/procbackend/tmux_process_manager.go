@@ -445,6 +445,8 @@ func (tm *TmuxProcessManager) RestoreWithWorkDir(workDir string) error {
 	}
 	err := s.RestoreWithWorkDir(workDir)
 	if err == nil {
+		// Restore recreates a missing session, with a new pane process.
+		tm.panePIDSet.Store(false)
 		tm.primePanePID()
 	}
 	return err
@@ -467,6 +469,8 @@ func (tm *TmuxProcessManager) Start(dir string) error {
 	}
 	err := s.Start(dir)
 	if err == nil {
+		// A relaunch on the same session object has a new pane process.
+		tm.panePIDSet.Store(false)
 		tm.primePanePID()
 	}
 	return err

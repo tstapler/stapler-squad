@@ -70,7 +70,8 @@ type Service struct {
 	notices noticeLedger
 
 	// OnWarning, when set, is told every non-fatal degradation of a move (for example a session
-	// that will restart from the summary); the composition root logs it.
+	// that will restart from the summary); the composition root logs it. It must be safe for
+	// concurrent use and must not block: an import waits for the lease heartbeat, which calls it.
 	OnWarning func(MoveWarning)
 }
 

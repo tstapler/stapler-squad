@@ -70,6 +70,12 @@ filegroup(
     ),
 )
 
+# build/plugins/ghostty-wasm.ts reads these for the wasm pin.
+_DIST_REPO_READS = [
+    "//:MODULE.bazel",
+    "//scripts:ghostty-wasm.sha256",
+]
+
 bun_dist(
     name = "dist",
     srcs = [":dist_srcs"],
@@ -78,6 +84,7 @@ bun_dist(
     gen = "//proto/session/v1:session_ts",
     node = "@node_host//:node",
     node_modules = "@web_node_modules//:node_modules",
+    repo_reads = _DIST_REPO_READS,
 )
 
 # Task 0.6b probe: the same action under strace (log at bazel-bin/web-app/dist_trace.strace).
@@ -90,6 +97,7 @@ bun_dist(
     gen = "//proto/session/v1:session_ts",
     node = "@node_host//:node",
     node_modules = "@web_node_modules//:node_modules",
+    repo_reads = _DIST_REPO_READS,
     tags = ["manual"],
     trace = True,
 )
@@ -138,6 +146,8 @@ bun_jest_test(
         "//tests/e2e:tools/parity-collect.ts",
     ],
     shard_count = 4,
+    # tag-reason: each shard (2 jest workers) peaks near 3.5 GB; undeclared, all four ran beside the whole build and exhausted a 16 GB runner.
+    tags = ["resources:memory:3500"],
 )
 
 filegroup(

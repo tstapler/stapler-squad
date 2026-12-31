@@ -10,6 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/server/services/guidance"
 	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/notifyactions"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -67,6 +68,9 @@ func wireGuidanceMirror(h *approvals.ApprovalHandler, deps *ServerDependencies, 
 	goBackground(func() { reaper.Run(serverCtx, deps.EventBus) })
 	sampler := questionkit.NewDialogGoneSampler(deps.Storage, deps.SessionService.PaneCapture, mirror, nil)
 	goBackground(func() { sampler.Run(serverCtx) })
+	closer := guidance.NewStaleRequestCloser(deps.Storage, deps.SessionService.PaneCapture, mirror, cleared)
+	closer.SetCardRetirer(notifyactions.NewNotificationResolver(deps.SessionService.GetNotificationStore()).ResolveGuidanceNotifications)
+	goBackground(func() { closer.Run(serverCtx, deps.EventBus) })
 }
 
 // storageSessionEnds answers the reaper's session questions from stored instances.

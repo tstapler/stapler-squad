@@ -131,8 +131,9 @@ A re-run can reuse the original run's context, so after changing it, push a new 
 
 ## D-PROTECT-MERGE
 
-`main` has no branch protection and no ruleset. A "blocking" check therefore means a job without `continue-on-error`,
-plus this merge convention:
+`main` requires three checks: `bazel`, `bazel-coverage` and `pr-guards`. They also apply to pushes, so a workflow
+cannot commit to `main`; it records data on a branch of its own (`tools/ci/push-data-branch.sh`). The other checks are
+"blocking" only as jobs without `continue-on-error`, plus this merge convention:
 
 - Merge only when `gh pr checks <n> --repo tstapler/stapler-squad` shows no failing, pending or cancelled check.
   Skipped is accepted, but a pull request touching e2e paths must show `e2e` present and passing.

@@ -36,6 +36,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/backlog/reviewgate"
 	"github.com/tstapler/stapler-squad/session/backlog/stuck"
@@ -2358,14 +2359,18 @@ func (s *BacklogService) HasActiveWorkSession(ctx context.Context, itemID string
 // fixContext (see SteerActiveSessionForPRFix) rather than spawning a
 // duplicate.
 func (s *BacklogService) AutoReopenForPRFix(ctx context.Context, itemID string, fixContext string) error {
-	return s.autoReopenForPRFix(ctx, itemID, fixContext, nil)
+	if err := s.autoReopenForPRFix(ctx, itemID, fixContext, nil); !errors.Is(err, backlog.ErrPRFixPromptHeld) {
+		return err
+	}
+	return nil
 }
 
 // AutoReopenForPRFixWithKnownSession implements session.PRFixSpawner's
 // TOCTOU-safe variant: knownActive (from a prior HasActiveWorkSession call
 // in the same tick) is trusted as a floor on activity, so this call's
 // steer-vs-spawn decision can't diverge from the caller's already-decided
-// backoff bypass even if the session ended in between.
+// backoff bypass even if the session ended in between. It returns
+// backlog.ErrPRFixPromptHeld when fixContext did not reach an active session.
 func (s *BacklogService) AutoReopenForPRFixWithKnownSession(ctx context.Context, itemID, fixContext string, knownActive *backlogdto.ItemSessionSummary) error {
 	return s.autoReopenForPRFix(ctx, itemID, fixContext, knownActive)
 }
@@ -2418,7 +2423,9 @@ func (s *BacklogService) autoReopenForPRFix(ctx context.Context, itemID string, 
 		active = knownActive
 	}
 	if active != nil {
-		s.SteerActiveSessionForPRFix(ctx, itemID, item.Title, domain.BacklogStatus(item.Status), active, fixContext)
+		if !s.SteerActiveSessionForPRFix(ctx, itemID, item.Title, domain.BacklogStatus(item.Status), active, fixContext) {
+			return backlog.ErrPRFixPromptHeld
+		}
 		return nil
 	}
 	s.resolveRespawnBlockedActiveLogged(ctx, "AutoReopenForPRFix", itemID)
@@ -2672,6 +2679,11 @@ func (s *BacklogService) respawnTriage(ctx context.Context, itemID string, apply
 		return nil
 	}
 
+	if applyGate && s.TriageHeld(itemID) {
+		log.Debug("[AutoRespawnTriage] skipping item: triage circuit hold active", "item", itemID)
+		return nil
+	}
+
 	if applyGate {
 		sessions, listErr := s.storage.ListItemSessions(ctx, itemID)
 		if listErr != nil {
@@ -2825,6 +2837,9 @@ func (s *BacklogService) MaybeTriggerTriage(ctx context.Context, itemID string, 
 		return false
 	}
 	if s.storage != nil && s.triageHeldByDenial(ctx, itemID) {
+		return false
+	}
+	if s.TriageHeld(itemID) {
 		return false
 	}
 	if s.storage != nil && s.skipTriageForNewItem(ctx, itemID) {

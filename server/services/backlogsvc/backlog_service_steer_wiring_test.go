@@ -105,7 +105,7 @@ func TestNewBacklogService_should_WireEveryDeliveryHandlersDependency(t *testing
 // The failed-review router must park an item whose reviewer flagged a criterion for the owner.
 func TestAutoReopenAfterFailedReview_should_EscalateToOwner_When_VerdictFlagsACriterion(t *testing.T) {
 	t.Parallel()
-	svc, storage, bus := newTestBacklogServiceWithBus(t)
+	svc, storage, _ := newTestBacklogServiceWithBus(t)
 	ctx := context.Background()
 	criteria, err := domain.SerializeAcCriteria([]domain.AcCriterion{{Index: 0, Text: "c", Status: domain.AcStatusPending}})
 	require.NoError(t, err)
@@ -120,15 +120,25 @@ func TestAutoReopenAfterFailedReview_should_EscalateToOwner_When_VerdictFlagsACr
 	require.NoError(t, err)
 	require.NoError(t, storage.SaveReviewVerdict(ctx, is.ID, backlogdto.ReviewVerdictData{
 		ItemSessionID: is.ID, OverallOutcome: domain.ReviewOutcomeFail, PerCriterion: string(perCriterion)}))
-	subCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	ch, _ := bus.Subscribe(subCtx)
+	var announced []string
+	storage.SetGuidanceCreatedHook(func(_ context.Context, d *domain.GuidanceRequestData) { announced = append(announced, d.ID) })
 
 	require.NoError(t, svc.AutoReopenAfterFailedReview(ctx, item.ID))
 
 	requireItemStatus(t, storage, item.ID, string(domain.BacklogStatusReview))
 	rows, _, _, err := storage.ListGuidanceRequestsForScope(ctx, domain.RequestScopeBacklogItem, item.ID, 0)
 	require.NoError(t, err)
-	assert.Len(t, rows, 1)
-	assert.Contains(t, drainNotificationTitles(ch), "Review needs your decision")
+	require.Len(t, rows, 1)
+	assert.Equal(t, []string{rows[0].ID}, announced, "the owner is told about the escalation once")
+}
+
+// Fails when the SessionQuietPastStale line of steer.Deps is removed: a second
+// prompt for a quiet session would be held.
+func TestNewBacklogService_should_WireSessionQuietPastStale(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+	first, _ := promptTick(t, storage, itemID, time.Hour)
+	second, _ := promptTick(t, storage, itemID, time.Hour)
+	assert.Equal(t, []int{1, 1}, []int{first, second})
 }

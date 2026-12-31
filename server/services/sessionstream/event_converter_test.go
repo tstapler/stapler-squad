@@ -7,6 +7,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 )
 
@@ -218,5 +219,24 @@ func TestEventConverter_ShouldStampIsPendingDecision_WhenLiveApprovalNeededOrUns
 				t.Errorf("IsPendingDecision = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestConvertEventToProto_should_NotPanic_When_SessionIsNilInstance(t *testing.T) {
+	t.Parallel()
+	var nilInst *instance.Instance
+	for _, ev := range []*events.Event{
+		events.NewSessionCreatedEvent(nilInst),
+		events.NewSessionUpdatedEvent(nilInst, []string{"status"}),
+	} {
+		if ev.Session != nil {
+			t.Fatal("Event.Session must be a true nil interface")
+		}
+		if got := convertEventToProto(ev); got == nil {
+			t.Fatal("expected a proto event")
+		}
+		if eventInstance(ev) != nil {
+			t.Fatal("eventInstance must be nil for a nil session")
+		}
 	}
 }

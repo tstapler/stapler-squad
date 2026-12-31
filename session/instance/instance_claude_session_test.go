@@ -143,18 +143,36 @@ func TestForgetResumeConversation_should_ClearTheUUIDAndHistoryPathUnderTheLocks
 	assert.True(t, snap.EverHadConversationHistory, "unlike ClearConversationState it keeps the history flag")
 }
 
-// A cold restore must not resume the stale UUID it is about to re-detect.
-func TestStart_should_ForgetTheStaleConversation_When_ColdRestoring(t *testing.T) {
+// A resume whose transcript is gone must not be retried forever.
+func TestStart_should_ForgetTheStaleConversation_When_ItsTranscriptIsGone(t *testing.T) {
 	t.Parallel()
 	f := newDisplayFixture(t)
-	f.inst.SetClaudeSession(&domain.ClaudeSessionData{ConversationUUID: "stale"})
-	f.inst.HistoryFilePath = "/history/stale.jsonl"
-	require.True(t, f.inst.piState.SetSessionID("kept-pi-session"))
+	f.inst.historyDetector = newClaimFixture(t, f.inst.GetEffectiveRootDir()).detector
+	f.inst.SetHistoryInfo("stale", "/history/stale.jsonl")
 
 	require.NoError(t, f.inst.Start(false))
 
 	assert.Empty(t, f.inst.GetConversationUUID())
 	assert.Empty(t, f.inst.Snapshot().HistoryFilePath)
+}
+
+// A shared directory cannot be re-detected from, so the resumed id is the only record of it.
+func TestStart_should_KeepTheResumedConversation_When_ColdRestoringInASharedDirectory(t *testing.T) {
+	t.Parallel()
+	f := newDisplayFixture(t)
+	files := newClaimFixture(t, f.inst.GetEffectiveRootDir())
+	f.inst.historyDetector = files.detector
+	own := files.write(t, claimOldStart, "{}", time.Hour)
+	files.write(t, claimSibling, "{}", time.Minute)
+	files.write(t, claimOther, "{}", time.Second)
+	f.inst.SetHistoryInfo(claimOldStart, own)
+	require.True(t, f.inst.piState.SetSessionID("kept-pi-session"))
+
+	require.NoError(t, f.inst.Start(false))
+
+	assert.Equal(t, claimOldStart, f.inst.GetConversationUUID())
+	assert.Equal(t, own, f.inst.Snapshot().HistoryFilePath)
+	assert.Equal(t, domain.ReviveOutcomeResumeLive, f.inst.Snapshot().LastReviveOutcome)
 	assert.Equal(t, "kept-pi-session", f.inst.piState.SessionID(),
 		"a cold restore in the same worktree resumes pi's session; only a recreated worktree forgets it")
 }

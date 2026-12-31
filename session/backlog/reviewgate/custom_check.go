@@ -166,7 +166,7 @@ func InvokeCustomGateCheck(
 	}
 
 	userPrompt := fmt.Sprintf("Title: %s\n\nDescription:\n%s", item.Title, item.Description)
-	output, callErr := caller.CallBlocking(callCtx, headless.FeatureKey("gate-custom-check:"+cfg.SkillID), systemPrompt, userPrompt, headless.CallOptions{}, headless.DiscardCost)
+	output, callErr := caller.CallBlocking(callCtx, headless.FeatureKey("gate-custom-check:"+cfg.SkillID), systemPrompt, userPrompt, headless.CallOptions{FreshSession: true}, headless.DiscardCost)
 	if callErr != nil {
 		log.WarningLog().Printf("[GateCustomCheck] item=%s gate=%s skill=%s invocation failed: %v", item.ID, gateID, cfg.SkillID, callErr)
 		recordCustomCheckTerminalOutcome(repo, itemID, gateID, false, map[string]interface{}{"error": callErr.Error()})

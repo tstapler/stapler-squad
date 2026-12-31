@@ -33,6 +33,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/markerstore"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -725,6 +726,7 @@ type fakePRFixSpawner struct {
 	spawnCalled    bool
 	callCount      int
 	lastFixContext string
+	commentAuthors []string
 	err            error
 	onCall         func()
 	// hasActiveWorkSession backs HasActiveWorkSession's returned session.
@@ -745,6 +747,7 @@ func (f *fakePRFixSpawner) AutoReopenForPRFix(ctx context.Context, itemID string
 	f.spawnCalled = true
 	f.callCount++
 	f.lastFixContext = fixContext
+	f.commentAuthors = markerstore.CommentPromptAuthors(ctx)
 	if f.onCall != nil {
 		f.onCall()
 	}
@@ -5039,4 +5042,48 @@ func landedBranchRepo(t *testing.T, branch string) (dir, baseSHA, tip string) {
 	runGitTestCmd(t, dir, "checkout", "main")
 	runGitTestCmd(t, dir, "merge", "--ff-only", branch)
 	return dir, baseSHA, tip
+}
+
+func TestPushAndCreatePR_should_ArmAutoMerge_Only_When_NotHeld(t *testing.T) {
+	t.Parallel()
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held=%t", held), func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+			item, is := newPushAndCreatePRTestFixture(t, storage)
+
+			listener := NewBacklogLifecycleListener(storage)
+			creator := &fakePRCreator{createURL: "https://github.com/o/r/pull/321", createNumber: 321}
+			listener.SetPRCreatorFactory(func(_, _, _, _, _ string) prCreator { return creator })
+			hold := &recordingMergeHold{held: held}
+			listener.SetMergeHold(hold)
+
+			listener.pushAndCreatePR(context.Background(), item, is)
+
+			assert.Equal(t, !held, creator.autoMergeCalled)
+			assert.Equal(t, held, len(hold.deferred) == 1)
+			fetched, err := storage.GetBacklogItem(context.Background(), item.ID)
+			require.NoError(t, err)
+			assert.Equal(t, string(domain.BacklogStatusPRPending), fetched.Status)
+		})
+	}
+}
+
+func TestPushAndCreatePR_should_DisarmAutoMerge_When_HoldComesOnWhileArming(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	item, is := newPushAndCreatePRTestFixture(t, storage)
+
+	listener := NewBacklogLifecycleListener(storage)
+	creator := &fakePRCreator{createURL: "https://github.com/o/r/pull/321", createNumber: 321}
+	listener.SetPRCreatorFactory(func(_, _, _, _, _ string) prCreator { return creator })
+	hold := &recordingMergeHold{comesOnAfter: 1}
+	listener.SetMergeHold(hold)
+
+	listener.pushAndCreatePR(context.Background(), item, is)
+
+	assert.True(t, creator.autoMergeCalled)
+	assert.Equal(t, []int{321}, hold.disarmed)
 }

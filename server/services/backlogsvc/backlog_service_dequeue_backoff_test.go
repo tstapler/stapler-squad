@@ -7,9 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
@@ -27,7 +30,7 @@ func newReadyItemThatCannotSpawn(t *testing.T) (*BacklogService, *session.Storag
 	t.Helper()
 	storage := svctest.CreateTestStorage(t)
 	svc := NewBacklogService(storage, &mockSessionCreator{}, nil, nil, nil, nil)
-	createResp, err := svc.CreateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
+	createResp, err := svc.CreateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
 		Title:              "cannot spawn",
 		AcceptanceCriteria: []*sessionv1.AcCriterion{{Index: 0, Text: "test", Status: "pending"}},
 		SkipTriage:         true,
@@ -292,7 +295,7 @@ func TestDequeueSpawnBackoff_ClearedByOperatorActions(t *testing.T) {
 		svc, storage, itemID := setup(t)
 		newRepo := t.TempDir()
 		svctest.InitGitRepoWithCommit(t, newRepo)
-		_, err := svc.UpdateBacklogItem(t.Context(), connect.NewRequest(&sessionv1.UpdateBacklogItemRequest{
+		_, err := svc.UpdateBacklogItem(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.UpdateBacklogItemRequest{
 			ItemId: itemID, RepoPath: newRepo, SkipPlanning: true, // the RPC overwrites these booleans
 		}))
 		require.NoError(t, err)

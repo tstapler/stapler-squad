@@ -374,7 +374,7 @@ func (d *DefaultsService) UpsertAlias(
 		Tags:        req.Msg.Alias.Tags,
 		EnvVars:     req.Msg.Alias.EnvVars,
 		CLIFlags:    req.Msg.Alias.CliFlags,
-		SessionType: protoToAliasSessionType(req.Msg.Alias.SessionType),
+		SessionType: string(protoToAliasSessionType(req.Msg.Alias.SessionType)),
 		NamePrefix:  req.Msg.Alias.NamePrefix,
 	}
 	if alias.EnvVars == nil {
@@ -476,7 +476,7 @@ func aliasConfigToProto(a config.AliasConfig) *sessionv1.AliasProto {
 		Tags:        a.Tags,
 		EnvVars:     a.EnvVars,
 		CliFlags:    a.CLIFlags,
-		SessionType: aliasSessionTypeToProto(a.SessionType),
+		SessionType: aliasSessionTypeToProto(domain.SessionType(a.SessionType)),
 		NamePrefix:  a.NamePrefix,
 	}
 }

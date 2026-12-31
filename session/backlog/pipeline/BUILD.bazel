@@ -49,6 +49,7 @@ go_test(
         "attached_images_test.go",
         "commands_bk_test.go",
         "context_bk_test.go",
+        "engine_ac_index_test.go",
         "engine_bk_test.go",
         "engine_characterization_test.go",
         "mode_validation_bk_test.go",
@@ -87,7 +88,7 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//server/services:__pkg__",
-        "//session:__pkg__",
+        "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )

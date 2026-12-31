@@ -624,7 +624,7 @@ func (s *BacklogService) pendingEscalation(ctx context.Context, epicID string) (
 		return false, fmt.Errorf("list pending escalations: %w", err)
 	}
 	return slices.ContainsFunc(pending, func(p *domain.GuidanceRequestData) bool {
-		return strings.HasPrefix(p.QuestionText, epicEscalationPrefix)
+		return strings.HasPrefix(p.LegacyQuestionText(), epicEscalationPrefix)
 	}), nil
 }
 
@@ -651,7 +651,7 @@ func (s *BacklogService) escalateEpicLocked(ctx context.Context, epic *backlogdt
 		return ""
 	}
 	for _, p := range pending {
-		if strings.HasPrefix(p.QuestionText, epicEscalationPrefix) {
+		if strings.HasPrefix(p.LegacyQuestionText(), epicEscalationPrefix) {
 			return p.ID
 		}
 	}

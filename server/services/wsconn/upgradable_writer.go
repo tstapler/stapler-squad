@@ -256,5 +256,5 @@ func isSessionChangeFor(ev *events.Event, instance *instance.Instance) bool {
 	if ev.Type != events.EventSessionUpdated && ev.Type != events.EventSessionArchived {
 		return false
 	}
-	return ev.Session != nil && ev.Session.UUID == instance.UUID
+	return ev.Session != nil && ev.Session.Snapshot().UUID == instance.UUID
 }

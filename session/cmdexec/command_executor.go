@@ -297,7 +297,11 @@ func (ce *CommandExecutor) executeCommand(ctx context.Context, cmd *Command, res
 
 	// Write command to PTY
 	commandText := cmd.Text + "\n"
-	if _, err := ce.ptyAccess.Write([]byte(commandText)); err != nil {
+	_, err := ce.ptyAccess.Write([]byte(commandText))
+	if cmd.OnWrite != nil {
+		cmd.OnWrite(err)
+	}
+	if err != nil {
 		result.Error = fmt.Errorf("failed to write command to PTY: %w", err)
 		result.EndTime = time.Now()
 		log.Error("failed to write command to PTY", "cmd_id", cmd.ID, "err", err)

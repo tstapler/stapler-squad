@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,9 +72,21 @@ func (h *Harness) DropWT(wt string) {
 	ob, _ := h.OutputBase(wt)
 	_, _ = h.Bazel(ctx, wt, "shutdown")
 	if ob != "" {
-		_ = os.RemoveAll(ob)
+		removeTree(ob)
 	}
+	removeTree(filepath.Join(wt, ".bazel-out")) // the BAZEL_WORKTREE_OUTPUT_BASE=1 location
 	_ = h.git("worktree", "remove", "--force", wt)
+}
+
+// removeTree deletes a Bazel output tree; its read-only directories stop a plain RemoveAll part way.
+func removeTree(dir string) {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, _ error) error {
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(dir)
 }
 
 func (h *Harness) env(extra ...string) []string {

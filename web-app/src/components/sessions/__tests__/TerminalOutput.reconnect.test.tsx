@@ -85,6 +85,10 @@ import { TerminalOutput } from "../TerminalOutput";
 import { TerminalPoolProvider } from "@/lib/terminal/TerminalPool";
 // eslint-disable-next-line import/first
 import { useTerminalStream } from "@/lib/hooks/useTerminalStream";
+// eslint-disable-next-line import/first
+import { Code, ConnectError } from "@connectrpc/connect";
+// eslint-disable-next-line import/first
+import { SessionStatus } from "@/gen/session/v1/types_pb";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -418,6 +422,25 @@ describe("TerminalOutput reconnect banner", () => {
     // Click Retry
     const retryButton = screen.getByRole("button", { name: /Retry/i });
     fireEvent.click(retryButton);
+
+    expect(handleManualReconnect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TerminalOutput after a refused attach", () => {
+  it("TerminalOutput_should_reconnectOnce_When_theRefusedSessionBecomesActive", () => {
+    const handleManualReconnect = jest.fn();
+    const error = new ConnectError("session was paused or archived", Code.Aborted);
+    (useTerminalStream as jest.Mock).mockReturnValue(
+      makeStreamMock({ isHardFailed: true, error, handleManualReconnect })
+    );
+    const terminal = (status: SessionStatus) =>
+      withPool(<TerminalOutput sessionId="session-abc" baseUrl="/api" isVisible={false} sessionStatus={status} />);
+    const { rerender } = render(terminal(SessionStatus.PAUSED));
+    expect(handleManualReconnect).not.toHaveBeenCalled();
+
+    rerender(terminal(SessionStatus.ACTIVE));
+    rerender(terminal(SessionStatus.ACTIVE));
 
     expect(handleManualReconnect).toHaveBeenCalledTimes(1);
   });

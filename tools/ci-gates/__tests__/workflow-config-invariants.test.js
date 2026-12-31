@@ -55,6 +55,9 @@ test('bazelE2e_E2eJob_should_BeBlockingUnlessBazelAdvisoryIsTrue', () => {
   const job = loadWorkflow('bazel-e2e.yml').jobs.e2e;
   assert.equal(job.name, 'e2e');
   assert.equal(job['continue-on-error'], "${{ vars.BAZEL_ADVISORY == 'true' }}");
+  const shards = loadWorkflow('bazel-e2e.yml').jobs['e2e-shard'];
+  assert.equal(shards['continue-on-error'], job['continue-on-error']);
+  assert.ok(job.needs.includes('e2e-shard'), 'the e2e status must depend on the shards');
 });
 
 test('e2eFull_ShouldRunOnPushAndCalls_But_NotOnPullRequests', () => {
@@ -82,4 +85,13 @@ test('uxAnalysis_should_RunOnPullRequestsOnlyWhenLabelled', () => {
   assert.deepEqual(doc.on.pull_request.types, ['labeled']);
   assert.ok(doc.on.schedule && doc.on.push);
   assert.match(doc.jobs['ux-analysis'].if, /run-ux-analysis/);
+});
+
+// main has required checks, so GitHub refuses a direct push (GH006): ten nightly rows were lost that way in December 2026.
+test('nightlyFlake_should_RecordItsRowOnTheLedgerBranch_NotOnMain', () => {
+  const step = findStep(loadWorkflow('bazel-nightly-flake.yml'), 'flake', 'Append the run to the soak ledger');
+  assert.match(step.run, /push-data-branch\.sh \$\{DRY_RUN:\+"\$DRY_RUN"\} ci-soak-ledger /);
+  assert.doesNotMatch(step.run, /git push/);
+  assert.equal(step.env.DRY_RUN, "${{ github.ref != 'refs/heads/main' && '--dry-run' || '' }}");
+  assert.equal(step['continue-on-error'], undefined, 'a lost row must turn the run red');
 });

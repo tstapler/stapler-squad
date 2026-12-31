@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
@@ -20,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -376,14 +378,11 @@ func (s *SessionService) ConversationOwnedByOtherLiveSession(q conversationOwner
 	}
 	for _, inst := range s.ReviewQueuePoller.GetInstances() {
 		// Not IsLiveOrStoredSessionLive: the cwd check below needs a live pane, which a pane-less view lacks.
-		if inst == nil || inst.UUID == q.selfUUID || !inst.Terminal().IsBackendProcessAlive() {
+		if inst == nil || inst.UUID == q.selfUUID {
 			continue
 		}
-		if inst.GetClaudeConversationUUID() != q.conversationUUID {
-			continue
-		}
-		cwd, cwdErr := inst.Terminal().GetCurrentWorkingDirectory()
-		if cwdErr != nil || cwd == "" {
+		cwd, ok := conversationOwnerDir(inst, q.conversationUUID)
+		if !ok {
 			continue
 		}
 		cleanCwd, absErr := canonicalizeAbsPath(cwd)
@@ -395,6 +394,26 @@ func (s *SessionService) ConversationOwnedByOtherLiveSession(q conversationOwner
 		}
 	}
 	return "", false
+}
+
+// conversationOwnerDir returns the directory in which inst may own the conversation.
+// A live pane owns the one it is linked to. A dead, unarchived session still owns its
+// own (every pane is dead after a tmux crash), and while unlinked it may own any
+// conversation in its directory, so nobody else can take one by guessing.
+func conversationOwnerDir(inst *instance.Instance, conversationUUID string) (string, bool) {
+	uuid := inst.GetClaudeConversationUUID()
+	if uuid != "" && uuid != conversationUUID {
+		return "", false
+	}
+	if uuid != "" && inst.Terminal().IsBackendProcessAlive() {
+		cwd, err := inst.Terminal().GetCurrentWorkingDirectory()
+		return cwd, err == nil && cwd != ""
+	}
+	snap := inst.Snapshot()
+	if snap.ArchivedAt != nil || (uuid == "" && snap.Program != "" && !programkind.IsClaude(snap.Program)) {
+		return "", false
+	}
+	return inst.GetEffectiveRootDir(), true
 }
 
 // conversationClaim is one inFlightConversationClaims entry.

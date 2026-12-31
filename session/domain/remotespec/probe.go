@@ -4,6 +4,7 @@ package remotespec
 type ProbeStepID string
 
 const (
+	StepSSHConfig     ProbeStepID = "ssh_config"
 	StepWrapperFound  ProbeStepID = "wrapper_found"
 	StepSSHBanner     ProbeStepID = "ssh_banner"
 	StepSSHAuth       ProbeStepID = "ssh_auth"

@@ -1,7 +1,8 @@
 import type { LeafPane, PaneNode, PaneState } from "./paneTypes";
 import { generatePaneId, getAllLeaves } from "./paneUtils";
 
-/** Viewports narrower than this collapse to one visible pane (matches ViewportProvider's isInnerScreen). */
+// Narrower viewports get a plain stack. Width only, unlike ViewportProvider's isInnerScreen: a phone on its
+// side that is this wide is better laid out side by side than stacked.
 const NARROW_VIEWPORT_PX = 900;
 // 600 gives common laptop widths (1280, 1366) two detail columns.
 const TARGET_PANE_WIDTH_PX = 600;

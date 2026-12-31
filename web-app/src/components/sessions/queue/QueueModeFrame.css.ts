@@ -1,6 +1,6 @@
-import { globalStyle, style } from "@vanilla-extract/css";
+import { style } from "@vanilla-extract/css";
 import { PHONE_MODAL_QUERY } from "./phoneModalQuery";
-import { mobileKey, mobileKeyRow, mobileKeyboard } from "@/components/sessions/TerminalOutput.css";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 // `display: contents` adds no box, so wrapping the page cannot change any container height; only the
 // custom properties below differ from legacy. --rq-vh and --rq-modal-pad-bottom are read (with legacy
@@ -27,26 +27,10 @@ export const frame = style({
       } as Record<string, string>,
     },
     // The cockpit is already shortened by the fixed BottomNav at this width (styles/layout.css.ts).
-    "(max-width: 899px)": {
+    [`(max-width: 899px), ${SHORT_LANDSCAPE}`]: {
       vars: {
         "--rq-page-height": "calc(var(--viewport-height, 100dvh) - var(--bottom-nav-height, 72px))",
       } as Record<string, string>,
     },
   },
 });
-
-// Phone terminal soft keys: the three stacked rows become one horizontally scrollable row, so the terminal keeps
-// the height. Every key stays reachable; only the layout changes, and only in the dense layout.
-const PHONE = PHONE_MODAL_QUERY;
-globalStyle(`${frame} ${mobileKeyboard}`, {
-  "@media": {
-    [PHONE]: {
-      flexDirection: "row", overflowX: "auto", gap: "0.3rem", padding: "0.25rem 1.75rem 0.25rem 0.5rem", paddingBottom: "max(var(--safe-area-bottom, 0px), 0.25rem)",
-      // A fade on the right edge says the row scrolls; the end padding keeps the last key clear of it.
-      maskImage: "linear-gradient(to right, #000 calc(100% - 1.5rem), transparent)",
-      WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 1.5rem), transparent)",
-    },
-  },
-});
-globalStyle(`${frame} ${mobileKeyRow}`, { "@media": { [PHONE]: { display: "contents" } } });
-globalStyle(`${frame} ${mobileKey}`, { "@media": { [PHONE]: { flex: "0 0 auto", minWidth: "48px", padding: "0.45rem 0.6rem" } } });

@@ -8,7 +8,7 @@ const _features = [
   FEATURE_CATALOG['unfinished-dismiss'],
   FEATURE_CATALOG['unfinished-snooze'],
 ] as const;
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -92,6 +92,13 @@ async function triggerScanAndWaitForBranch(branch: string, timeoutMs = 15000): P
   }
 }
 
+// Rows of one fixture repo; `.first()` over the whole list can pick another test's repo.
+const repoItem = (page: Page, dir: string) =>
+  page
+    .getByRole('region', { name: new RegExp(`Repository: ${path.basename(dir)}`) })
+    .getByTestId('unfinished-item')
+    .first();
+
 test.beforeAll(async () => {
   // 1. Create a temp bare repo + worktree with uncommitted changes
   testRepoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sq-e2e-repo-'));
@@ -106,7 +113,7 @@ test.beforeAll(async () => {
   execSync('git config user.name "Test"', { cwd: testSeedDir });
   fs.writeFileSync(path.join(testSeedDir, 'README.md'), 'init\n');
   execSync('git add . && git commit -m "init"', { cwd: testSeedDir });
-  execSync('git push origin main', { cwd: testSeedDir });
+  execSync('git push origin HEAD:main', { cwd: testSeedDir });
 
   // Add a worktree on a feature branch — the scanner will detect it
   execSync(`git worktree add -b e2e-feature-branch "${testWorktreeDir}"`, { cwd: testSeedDir });
@@ -246,7 +253,7 @@ test.describe('unfinished-work', () => {
     execSync('git config user.name "Test"', { cwd: noSessionSeedDir });
     fs.writeFileSync(path.join(noSessionSeedDir, 'README.md'), 'init\n');
     execSync('git add . && git commit -m "init"', { cwd: noSessionSeedDir });
-    execSync('git push origin main', { cwd: noSessionSeedDir });
+    execSync('git push origin HEAD:main', { cwd: noSessionSeedDir });
     fs.writeFileSync(path.join(noSessionSeedDir, 'wip-open-session.ts'), 'export const wip = true;\n');
     try {
       await addPinnedRepoViaApi([testSeedDir, noSessionSeedDir]);
@@ -296,9 +303,11 @@ test.describe('unfinished-work', () => {
   });
 
   test('unfinished-work > Dismiss button calls DismissWorktree RPC', async ({ page }) => {
+    // Answered in the browser: a real dismissal is permanent and removes the fixture later tests use.
+    await page.route('**/DismissWorktree', (route) => route.fulfill({ contentType: 'application/json', body: '{}' }));
     await page.goto(UNFINISHED_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
 
-    const item = page.locator('[data-testid="unfinished-item"]').first();
+    const item = repoItem(page, testSeedDir);
     await expect(item).toBeVisible({ timeout: 10000 });
 
     const dismissRequest = page.waitForRequest(
@@ -314,7 +323,9 @@ test.describe('unfinished-work', () => {
     await expect(dismissBtn).toBeVisible({ timeout: 3000 });
     await dismissBtn.click();
 
-    await dismissRequest;
+    const body = (await dismissRequest).postDataJSON();
+    expect(path.basename(body.repoPath)).toBe(path.basename(testSeedDir));
+    expect(body.branch).toBe('e2e-feature-branch');
   });
 
   test('unfinished-work > scan completed event updates last-scanned timestamp', async ({ page }) => {
@@ -334,22 +345,15 @@ test.describe('unfinished-work', () => {
   });
 
   test('unfinished-work > Reattach Session button navigates to session detail', async ({ page }) => {
-    // This test only runs when a worktree has a matching session.
-    // It verifies the ?session= URL param navigation path.
-    // The session matching is done by the backend sessionPathIndex() using worktree path.
     await page.goto(UNFINISHED_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
 
-    const item = page.locator('[data-testid="unfinished-item"]').first();
+    // The fixture repo has a session, while other listed repos may not.
+    const item = repoItem(page, testSeedDir);
     await expect(item).toBeVisible({ timeout: 10000 });
     await item.click();
 
-    // "Reattach Session" only appears when sessionIds.length > 0 — skip if absent
     const reattachBtn = page.getByRole('button', { name: /Reattach Session/i });
-    const hasReattach = await reattachBtn.isVisible({ timeout: 2000 }).catch(() => false);
-    if (!hasReattach) {
-      test.skip();
-      return;
-    }
+    await expect(reattachBtn).toBeVisible({ timeout: 5000 });
 
     await reattachBtn.click();
     await expect(page).toHaveURL(/[?&]session=/, { timeout: 5000 });

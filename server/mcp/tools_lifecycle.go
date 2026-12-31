@@ -240,6 +240,7 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 				ID:     sessionID,
 				Title:  title,
 				Status: domain.Creating.String(),
+				UIURL:  uiURL,
 			}},
 			StillCreating:  true,
 			ProgramWarning: programWarning,
@@ -283,7 +284,7 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save session: %v", err), ""), nil
 	}
 
-	detail := instanceToDetail(inst)
+	detail := instanceToDetail(inst, lh.publicURL)
 	return mcpkit.OkResult(CreateSessionResult{
 		MCPResult:      mcpkit.MCPResult{Success: true},
 		Session:        &detail,
@@ -435,6 +436,12 @@ func (lh *lifecycleHandlers) refuseIfWorktreeSharedWithOtherLiveSession(inst *in
 		"Stop or pause that session first, or wait for it to finish, before removing this worktree.")
 }
 
+// sessionResult is the success reply of the tools that return the session they changed.
+func (lh *lifecycleHandlers) sessionResult(inst *instance.Instance, warnings []string) *mcpgo.CallToolResult {
+	detail := instanceToDetail(inst, lh.publicURL)
+	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Session: &detail, Warnings: warnings})
+}
+
 func (lh *lifecycleHandlers) pauseSession(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
@@ -467,8 +474,7 @@ func (lh *lifecycleHandlers) pauseSession(ctx context.Context, req mcpgo.CallToo
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
 	}
 
-	detail := instanceToDetail(inst)
-	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Session: &detail, Warnings: warnings}), nil
+	return lh.sessionResult(inst, warnings), nil
 }
 
 func (lh *lifecycleHandlers) resumeSession(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -501,8 +507,7 @@ func (lh *lifecycleHandlers) resumeSession(ctx context.Context, req mcpgo.CallTo
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
 	}
 
-	detail := instanceToDetail(inst)
-	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Session: &detail}), nil
+	return lh.sessionResult(inst, nil), nil
 }
 
 func (lh *lifecycleHandlers) stopSession(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -652,8 +657,7 @@ func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallTo
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
 	}
 
-	detail := instanceToDetail(inst)
-	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Session: &detail}), nil
+	return lh.sessionResult(inst, nil), nil
 }
 
 // findAndHydrate returns the live in-memory instance for sessionID, ensuring it is

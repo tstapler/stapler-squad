@@ -51,3 +51,32 @@ func TestEventBacklogItemChanged_should_beDistinctFromExistingEventTypes_When_Co
 		t.Errorf("Expected EventBacklogItemChanged == %q, got %q", "backlog_item_changed", EventBacklogItemChanged)
 	}
 }
+
+func TestSessionRef_should_NormalizeTypedNil_When_BuiltByConstructors(t *testing.T) {
+	t.Parallel()
+	var typedNil *fakeSession
+	evs := map[string]*Event{
+		"created":   NewSessionCreatedEvent(typedNil),
+		"updated":   NewSessionUpdatedEvent(typedNil, nil),
+		"detection": NewSessionUpdatedEventWithDetection(typedNil, nil, 0, ""),
+	}
+	for name, ev := range evs {
+		if ev.Session != nil {
+			t.Errorf("%s: Session is a non-nil interface holding a nil pointer", name)
+		}
+	}
+	if NewSessionCreatedEvent(newFakeSession("x")).Session == nil {
+		t.Error("a real session must be kept")
+	}
+}
+
+func TestEventBus_should_NormalizeTypedNil_When_PublishedViaStructLiteral(t *testing.T) {
+	t.Parallel()
+	var typedNil *fakeSession
+	eb := NewEventBus(4)
+	ev := &Event{Type: EventSessionUpdated, Session: typedNil}
+	eb.Publish(ev)
+	if ev.Session != nil {
+		t.Fatal("Publish left a typed-nil SessionRef on the event")
+	}
+}

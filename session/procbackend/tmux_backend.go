@@ -34,6 +34,12 @@ func (b *TmuxBackend) WireLaunch(spec proccontract.LaunchSpec) {
 	b.mgr.SetSession(spec.NewTmuxSession(opts...))
 }
 
+// Closed reports whether the current tmux handle was closed.
+func (b *TmuxBackend) Closed() bool {
+	s := b.mgr.Session()
+	return s != nil && s.Closed()
+}
+
 // AppendLaunchEnv adds env to the tmux session's launch environment.
 func (b *TmuxBackend) AppendLaunchEnv(env ...string) {
 	if s := b.mgr.Session(); s != nil {
@@ -44,6 +50,7 @@ func (b *TmuxBackend) AppendLaunchEnv(env ...string) {
 // --- Capabilities (see process_capabilities.go) ---
 
 var (
+	_ proccontract.ClosedReporter       = (*TmuxBackend)(nil)
 	_ proccontract.ExitStatusReporter   = (*TmuxBackend)(nil)
 	_ proccontract.OrphanProber         = (*TmuxBackend)(nil)
 	_ proccontract.PriorityCapturer     = (*TmuxBackend)(nil)

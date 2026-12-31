@@ -17,6 +17,23 @@ type fakeGraph struct {
 	rdeps   map[string][]string // seed -> test targets
 	failAll bool
 	ignored []string
+	defs    []string // DefinitionSeeds result; nil means "every touched package", the pre-narrowing behaviour
+	defsErr error
+}
+
+func (f fakeGraph) DefinitionSeeds(files []string) ([]string, error) {
+	if f.defsErr != nil {
+		return nil, f.defsErr
+	}
+	if f.defs != nil {
+		return f.defs, nil
+	}
+	var out []string
+	for _, p := range files {
+		pkg, _ := f.PackageOf(p)
+		out = append(out, pkg+":all")
+	}
+	return out, nil
 }
 
 func (f fakeGraph) Ignored(p string) bool {
@@ -299,10 +316,11 @@ func TestRunWritesBuildsOutAndWidensOnGlobalInput(t *testing.T) {
 func TestGatesSkipOnlyForPreciseSelections(t *testing.T) {
 	web := Select([]Change{{"web-app/src/app.tsx", Modified}}, rules, graph())
 	g := Gates(web, []Change{{"web-app/src/app.tsx", Modified}})
-	if g["mode"] != ModeSubset || g["mcp"] != "false" || g["oracle"] != "false" || g["scanner"] != "false" || g["smoke"] != "true" {
+	if g["mode"] != ModeSubset || g["mcp"] != "false" || g["oracle"] != "false" || g["scanner"] != "false" || g["smoke"] != "false" {
 		t.Fatalf("web change: %v", g)
 	}
-	all := Gates(Select([]Change{{"go.mod", Modified}}, rules, graph()), nil)
+	mod := []Change{{"go.mod", Modified}}
+	all := Gates(Select(mod, rules, graph()), mod)
 	for k, v := range all {
 		if k != "mode" && v != "true" || k == "mode" && v != ModeAll {
 			t.Fatalf("global input must open every gate: %v", all)
@@ -316,10 +334,212 @@ func TestGatesSkipOnlyForPreciseSelections(t *testing.T) {
 	if sess["guards"] != "true" || sess["mcp"] != "false" {
 		t.Fatalf("session change: %v", sess)
 	}
-	if sv := Gates(Select([]Change{{"server/services/x.go", Modified}}, rules, graph()), nil); sv["services"] == "" {
-		t.Fatalf("services gate missing: %v", sv)
+	if w := Gates(Result{Targets: []string{"//web-app:jest"}, Builds: []string{"//web-app:jest"}}, nil); w["jest"] != "true" || w["smoke"] != "false" {
+		t.Fatalf("jest only: %v", w)
 	}
 	if got := FormatGates(map[string]string{"b": "x", "a": "y"}); got != "a=y\nb=x\n" {
 		t.Fatalf("format: %q", got)
+	}
+}
+
+func TestSmokeGateFollowsWeaveInputsNotTheBinaryRebuild(t *testing.T) {
+	t.Parallel()
+	rebuilt := Result{Targets: []string{"//session:session_test"}, Builds: []string{"//:stapler-squad", "//session:session"}}
+	for path, want := range map[string]string{
+		"session/health.go":                   "false",
+		"main.go":                             "false",
+		"session/BUILD.bazel":                 "false",
+		"BUILD.bazel":                         "true",
+		"go.sum":                              "true",
+		"MODULE.bazel":                        "true",
+		"instrumentation/otelc/safeexec/a.go": "true",
+		"tools/bzl/otel_weave.bzl":            "true",
+		"executor/safeexec/safeexec.go":       "true",
+		"server/web/BUILD.bazel":              "true",
+		"third_party/x/y.go":                  "true",
+		"telemetry/tracer.go":                 "true",
+		".bazelversion":                       "true",
+		"MODULE.bazel.lock":                   "true",
+		".github/workflows/bazel.yml":         "true",
+	} {
+		if got := Gates(rebuilt, []Change{{path, Modified}})["smoke"]; got != want {
+			t.Errorf("%s: smoke=%s, want %s", path, got, want)
+		}
+	}
+	if got := Gates(Result{Builds: []string{allTargets}}, []Change{{"session/health.go", Modified}})["smoke"]; got != "true" {
+		t.Errorf("full selection: smoke=%s, want true", got)
+	}
+}
+
+func TestOtelGateFollowsOverlayInputsNotMode(t *testing.T) {
+	t.Parallel()
+	all := Result{Builds: []string{allTargets}}
+	for path, want := range map[string]string{
+		"go.mod": "true", "go.sum": "true", "instrumentation/otelc/safeexec/otelc.yaml": "true",
+		"executor/safeexec/safeexec.go": "true", "tools/bzl/otel_overlay/gen.sh": "true",
+		".github/workflows/bazel.yml":    "true",
+		"proto/session/v1/session.proto": "false", "tools/lint/go.mod": "false", "session/health.go": "false",
+	} {
+		if got := Gates(all, []Change{{path, Modified}})["otel"]; got != want {
+			t.Errorf("%s: otel=%s, want %s", path, got, want)
+		}
+	}
+}
+
+func TestBuildFileSelectsOnlyChangedDefinitions(t *testing.T) {
+	t.Parallel()
+	g := graph()
+	g.defs = []string{"//session:health_lib"}
+	g.rdeps["//session:health_lib"] = []string{"//session:health_test"}
+	r := Select([]Change{{"session/BUILD.bazel", Modified}}, rules, g)
+	if !reflect.DeepEqual(r.Targets, []string{"//session:health_test"}) {
+		t.Fatalf("got %v", r.Targets)
+	}
+}
+
+func TestBuildFileWithNoDefinitionChangeSelectsNothing(t *testing.T) {
+	t.Parallel()
+	g := graph()
+	g.defs = []string{}
+	if r := Select([]Change{{"session/BUILD.bazel", Modified}}, rules, g); len(r.Targets) != 0 || len(r.Builds) != 0 {
+		t.Fatalf("a format-only BUILD edit must select nothing: %+v", r)
+	}
+}
+
+func TestDefinitionQueryErrorWidens(t *testing.T) {
+	t.Parallel()
+	g := graph()
+	g.defsErr = errors.New("base query failed")
+	for _, f := range []string{"session/BUILD.bazel", "session/macro.bzl"} {
+		if r := Select([]Change{{f, Modified}}, rules, g); !reflect.DeepEqual(r.Targets, []string{"//..."}) {
+			t.Fatalf("%s: %v", f, r.Targets)
+		}
+	}
+}
+
+func TestDeletedBzlWidens(t *testing.T) {
+	t.Parallel()
+	if r := sel(Change{"session/macro.bzl", Deleted}); !reflect.DeepEqual(r.Targets, []string{"//..."}) {
+		t.Fatalf("got %v", r.Targets)
+	}
+}
+
+func TestBzlGoesThroughDefinitions(t *testing.T) {
+	t.Parallel()
+	g := graph()
+	g.defs = []string{"//session:gen"}
+	g.rdeps["//session:gen"] = []string{"//session:gen_test"}
+	if r := Select([]Change{{"session/macro.bzl", Modified}}, rules, g); !reflect.DeepEqual(r.Targets, []string{"//session:gen_test"}) {
+		t.Fatalf("got %v", r.Targets)
+	}
+}
+
+// repoRules loads the checked-in lists, so the tests below fail when an edit to them changes a verdict.
+func repoRules(t *testing.T) Rules {
+	t.Helper()
+	r, err := loadRules("../../bzl/global-inputs.txt", "../../bzl/non-bazel-inputs.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestCheckedInGlobalInputsVerdicts(t *testing.T) {
+	t.Parallel()
+	r := repoRules(t)
+	cases := []struct {
+		path   string
+		global bool
+	}{
+		{"MODULE.bazel", true},
+		{"MODULE.bazel.lock", true},
+		{".bazelrc", true},
+		{".bazelrc.ci", true},
+		{".bazelversion", true},
+		{"go.mod", true},
+		{"BUILD.bazel", false}, // root package: compared per rule, not widened
+		{"tools/bzl/go_test.bzl", true},
+		{"tools/bzl/toolchains/x.sh", true},
+		{"tools/bazel", true},
+		{".github/workflows/bazel.yml", true},
+		{".github/workflows/bazel-e2e.yml", false},
+		{".github/workflows/bazel-main-repair.yml", false},
+		{".github/workflows/nightly.yml", false},
+		{".github/workflows/e2e-full.yml", false},
+		{"third_party/ghostty/ghostty_wasm.bzl", false},
+		{"session/BUILD.bazel", false},
+		{"web-app/BUILD.bazel", false},
+		{".golangci.yml", false}, // only golangci-lint (lint.yml) reads it
+	}
+	for _, c := range cases {
+		if got := isGlobal(r.Global, c.path); got != c.global {
+			t.Errorf("isGlobal(%q) = %v, want %v", c.path, got, c.global)
+		}
+	}
+}
+
+// Every changed path must end in exactly one disposition: no path may be silently dropped, and a precise
+// (non-widened) selection may not leave one unexamined.
+func TestEveryChangedPathIsAccountedFor(t *testing.T) {
+	t.Parallel()
+	r := repoRules(t)
+	g := graph()
+	g.pkgs = append(g.pkgs, ".github", "tests/e2e", "third_party/ghostty")
+	g.files["//.github:workflows/bazel-e2e.yml"] = true
+	g.rdeps["//.github:workflows/bazel-e2e.yml"] = []string{"//tools/ci/workflowguards:workflowguards_test"}
+	g.defs = []string{"//session:health_lib"}
+	changes := []Change{
+		{".github/workflows/bazel-e2e.yml", Modified},
+		{".github/workflows/nightly.yml", Modified},
+		{"session/BUILD.bazel", Modified},
+		{"third_party/ghostty/ghostty_wasm.bzl", Modified},
+		{"session/health.go", Modified},
+		{"session/old.go", Deleted},
+		{"tests/e2e/a.spec.ts", Modified},
+		{"docs/registry/features/x.json", Modified},
+		{"web-app/src/app.tsx", Modified},
+	}
+	res, disp := SelectExplained(changes, r, g)
+	if len(res.Targets) == 1 && res.Targets[0] == allTargets {
+		t.Fatalf("fixture widened: %v", res.Targets)
+	}
+	seen := map[string]bool{}
+	for _, c := range changes {
+		d, ok := disp[c.Path]
+		if !ok || d == "" || d == DispUnreached || d == DispWiden || d == DispGlobal {
+			t.Errorf("%s has disposition %q on a precise selection", c.Path, d)
+		}
+		seen[c.Path] = true
+	}
+	if len(disp) != len(seen) {
+		t.Errorf("disposition map has %d paths, input has %d", len(disp), len(seen))
+	}
+}
+
+func TestWorkflowOnlyChangeSelectsNothingForBazelJob(t *testing.T) {
+	t.Parallel()
+	r := repoRules(t)
+	res := Select([]Change{{".github/workflows/bazel-e2e.yml", Modified}, {".github/workflows/e2e-full.yml", Modified}}, r, graph())
+	if len(res.Builds) != 0 {
+		t.Fatalf("got %+v", res)
+	}
+	if !contains(res.Jobs, "workflow-lint") {
+		t.Fatalf("workflow-lint must still run: %v", res.Jobs)
+	}
+	if res = Select([]Change{{".github/workflows/bazel.yml", Modified}}, r, graph()); !reflect.DeepEqual(res.Targets, []string{"//..."}) {
+		t.Fatalf("the bazel job's own workflow must stay global: %v", res.Targets)
+	}
+}
+
+func TestWebEmbedRebuildDoesNotOpenServerGates(t *testing.T) {
+	t.Parallel()
+	res := Result{Targets: []string{"//server/web:web_test"}, Builds: []string{"//:stapler-squad", "//server/web:dist_staged", "//server/web:web", "//server/web:web_test"}}
+	g := Gates(res, []Change{{"web-app/src/app.tsx", Modified}})
+	if g["guards"] != "false" || g["mcp"] != "false" || g["smoke"] != "false" {
+		t.Fatalf("web embed rebuild: %v", g)
+	}
+	res.Builds = append(res.Builds, "//server:server")
+	if g := Gates(res, nil); g["guards"] != "true" {
+		t.Fatalf("a real server rebuild must still open guards: %v", g)
 	}
 }

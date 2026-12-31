@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/githubrpc"
+	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -29,6 +31,8 @@ const (
 type guardedSteerState struct {
 	guard      access.SessionNudgeGuard
 	ready      func(*instance.Instance) notReadyReason
+	capture    func(*instance.Instance) (string, error)
+	probe      func(*instance.Instance) controllerProbe
 	verifyPane func(context.Context, *instance.Instance) error
 	write      func(context.Context, *instance.Instance, string) error
 }
@@ -39,23 +43,77 @@ func (s *SessionService) instanceReadyForSteer(inst *instance.Instance) notReady
 	if h := s.guardedSteer.ready; h != nil {
 		return h(inst)
 	}
+	// An archived session whose pane outlived the kill must not be prompted.
+	if inst.Snapshot().ArchivedAt != nil {
+		return notReadyNoStatusSource
+	}
 	if s.statusManager == nil {
 		return notReadyNoStatusSource
 	}
-	info := s.statusManager.GetStatus(inst)
-	if !info.IsControllerActive {
+	probe := s.guardedSteer.probe
+	if probe == nil {
+		probe = s.probeController
+	}
+	info := probe(inst)
+	if info.active {
+		if info.queued || info.running {
+			return notReadyBusy
+		}
+		if info.status != detection.StatusUnknown {
+			if isSafeSteerStatus(info.status, info.statusContext) {
+				return notReadyNone
+			}
+			return notReadyBusy
+		}
+	}
+	// steerAuthorized refuses an autonomous session without a controller.
+	if inst.Snapshot().Autonomous.AutonomousMode {
+		if c := inst.GetController(); c == nil || !c.IsStarted() {
+			return notReadyNoStatusSource
+		}
+	}
+	// The PTY stream gave no status (common for a long-idle session and after a
+	// restart), so read the rendered screen instead.
+	if s.renderedPaneSafe(inst) {
+		return notReadyNone
+	}
+	if !info.active {
 		return notReadyNoStatusSource
 	}
-	if info.QueuedCommands > 0 {
-		return notReadyBusy
+	return notReadyBusy
+}
+
+// controllerProbe is what the live controller knows about a session.
+type controllerProbe struct {
+	active, queued, running bool
+	status                  detection.DetectedStatus
+	statusContext           string
+}
+
+func (s *SessionService) probeController(inst *instance.Instance) controllerProbe {
+	info := s.statusManager.GetStatus(inst)
+	p := controllerProbe{active: info.IsControllerActive, queued: info.QueuedCommands > 0,
+		status: info.ClaudeStatus, statusContext: info.StatusContext}
+	if ctrl, ok := s.statusManager.GetController(inst.Snapshot().Title); ok && ctrl != nil {
+		p.running = ctrl.GetCurrentCommand() != nil
 	}
-	if ctrl, ok := s.statusManager.GetController(inst.Snapshot().Title); ok && ctrl != nil && ctrl.GetCurrentCommand() != nil {
-		return notReadyBusy
+	return p
+}
+
+// paneFallbackMinQuiet keeps the rendered-screen fallback off a session that is producing output.
+const paneFallbackMinQuiet = time.Minute
+
+// renderedPaneSafe reports whether a quiet session's screen ends at Claude's empty input box.
+func (s *SessionService) renderedPaneSafe(inst *instance.Instance) bool {
+	if inst.GetTimeSinceLastMeaningfulOutput() < paneFallbackMinQuiet {
+		return false
 	}
-	if !isSafeSteerStatus(info.ClaudeStatus, info.StatusContext) {
-		return notReadyBusy
+	capture := s.guardedSteer.capture
+	if capture == nil {
+		capture = (*instance.Instance).CapturePaneContent
 	}
-	return notReadyNone
+	content, err := capture(inst)
+	return err == nil && detection.IsIdleClaudeInputBox(content)
 }
 
 // InstanceReadyForSteer implements githubrpc.PRNudger: true only when the shared idle
@@ -66,8 +124,8 @@ func (s *SessionService) InstanceReadyForSteer(inst *instance.Instance) bool {
 
 // SteerInstanceGuarded delivers msg to inst under the per-session nudge guard
 // shared by the manual nudge RPC and PR-fix auto-steer. Order: guard ->
-// idle gate -> pane-ownership verification -> write. Pane ownership is
-// verified unconditionally and immediately before the write because
+// idle gate -> pane-ownership verification -> write. tmux pane ownership is
+// verified immediately before the write because
 // steerInternal does not do it itself (tmux-name collision, ce71ad1a).
 // Not-delivered outcomes other than SteerFailed return a nil error.
 func (s *SessionService) SteerInstanceGuarded(ctx context.Context, inst *instance.Instance, sig, msg string) (access.SteerOutcome, error) {
@@ -126,6 +184,11 @@ func (s *SessionService) SteerInstanceGuarded(ctx context.Context, inst *instanc
 			s.guardedSteer.guard.Abandon(id)
 			abandoned = true
 			return access.SteerBusy, nil
+		}
+		if errors.Is(err, access.ErrSteerUnconfirmed) {
+			s.guardedSteer.guard.Unconfirmed(id, sig)
+			abandoned = true
+			return access.SteerFailed, err
 		}
 		release(false)
 		return access.SteerFailed, err

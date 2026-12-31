@@ -19,11 +19,19 @@ import (
 // process left them running after the move was cancelled.
 func TestGitRunner_should_KillGrandchildren_When_ContextCancelled(t *testing.T) {
 	t.Parallel()
-	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "grandchild.pid")
+	// Only the grandchild keeps this FIFO open for writing, so EOF means it exited. kill(pid, 0)
+	// cannot tell: a zombie still answers until whichever subreaper adopted it calls wait.
+	alive := filepath.Join(dir, "alive")
+	require.NoError(t, syscall.Mkfifo(alive, 0o600))
+	fd, err := syscall.Open(alive, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = syscall.Close(fd) })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := gitRunner{}.Run(ctx, "", "sh", "-c", `sleep 300 & echo $! > "$1"; wait`, "sh", pidFile)
+		_, err := gitRunner{}.Run(ctx, "", "sh", "-c", `exec 3>"$2"; sleep 300 & exec 3>&-; echo $! > "$1"; wait`, "sh", pidFile, alive)
 		done <- err
 	}()
 
@@ -43,6 +51,10 @@ func TestGitRunner_should_KillGrandchildren_When_ContextCancelled(t *testing.T) 
 		}
 	})
 
+	// EAGAIN, not EOF: the grandchild holds the FIFO, so the EOF below is about it.
+	_, err = syscall.Read(fd, make([]byte, 1))
+	require.ErrorIs(t, err, syscall.EAGAIN)
+
 	cancel()
 	select {
 	case err := <-done:
@@ -50,6 +62,9 @@ func TestGitRunner_should_KillGrandchildren_When_ContextCancelled(t *testing.T) 
 	case <-time.After(20 * time.Second):
 		t.Fatal("Run did not return after cancel")
 	}
-	require.Eventually(t, func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH },
+	require.Eventually(t, func() bool {
+		n, err := syscall.Read(fd, make([]byte, 1))
+		return n == 0 && err == nil
+	},
 		10*time.Second, 20*time.Millisecond, "grandchild %d survived cancellation", pid)
 }

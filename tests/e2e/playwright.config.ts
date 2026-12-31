@@ -61,6 +61,7 @@ const MOBILE_ONLY_SPECS = [
   '**/artifacts-view-mobile.spec.ts',
   '**/omnibar-find-pr-mobile.spec.ts',
   '**/backlog-import-close-issue-mobile.spec.ts',
+  '**/terminal-link-tap-mobile.spec.ts',
 ];
 const MOBILE_SPECS = ['**/files-mobile*.spec.ts', '**/files-large.spec.ts', '**/files-lazydoc-spike.spec.ts', '**/files-transport-spike.spec.ts', ...MOBILE_ONLY_SPECS];
 

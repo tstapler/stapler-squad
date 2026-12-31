@@ -166,7 +166,7 @@ func TestObserveTCP_ReusesProbeDaemonsTCPResult_AndBoundsTheExtraProbe(t *testin
 	require.Zero(t, extra.Load(), "Degraded already proves TCP answers: no second probe")
 
 	// The default monitor stashes probeDaemon's own TCP result and consumes it instead of re-probing.
-	dm := newDaemonMonitor(nil, nil)
+	dm := newDaemonMonitor(nil)
 	cfg := DaemonConfig{Addr: tcpAnswering(t), SocketPath: missingSocketPath(t)}
 	require.Equal(t, daemonProbeHealthy, dm.probe(context.Background(), cfg))
 	res, ok := dm.tcpProbe(context.Background(), cfg)

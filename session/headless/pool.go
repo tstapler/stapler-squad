@@ -12,6 +12,9 @@ type FeatureKey string
 // sessionState holds per-feature-key LLM session tracking.
 type sessionState struct {
 	sessionID         string
+	model             string // model and systemPrompt the session was started with
+	systemPrompt      string
+	total             sessionTotal
 	callCount         int
 	consecutiveErrors int
 }
@@ -30,7 +33,7 @@ type PoolConfig struct {
 	DefaultModel string
 
 	// FeatureModel, if set, is consulted on every call (so config edits apply live) for
-	// the model pinned to a feature key. Precedence: per-call opts.Model > FeatureModel
+	// the model pinned to a feature key, passed without its ":suffix". Precedence: per-call opts.Model > FeatureModel
 	// > DefaultModel. The pool only launches claude, so a pin cannot reach another program.
 	FeatureModel func(FeatureKey) string
 }
@@ -41,15 +44,16 @@ func (p *Pool) modelFor(key FeatureKey, explicit string) string {
 		return explicit
 	}
 	if p.cfg.FeatureModel != nil {
-		if m := p.cfg.FeatureModel(key); m != "" {
+		// Settings are keyed by feature; a ":suffix" only separates sessions.
+		if m := p.cfg.FeatureModel(FeatureKey(featureSettingKey(key))); m != "" {
 			return m
 		}
 	}
 	return p.cfg.DefaultModel
 }
 
-// Pool manages a map of named LLM feature sessions, providing session reuse
-// for prefix-cache optimization and bounded concurrency.
+// Pool runs headless LLM calls with bounded concurrency. A call with neither
+// WorkDir nor FreshSession resumes its FeatureKey's session.
 type Pool struct {
 	claudeBin string
 	cfg       PoolConfig
@@ -63,9 +67,9 @@ type Pool struct {
 	// concurrencySem limits max simultaneous subprocess calls.
 	concurrencySem chan struct{}
 
-	// fanout is the per-call turn/subagent ceiling applied to first-call
+	// fanout is the per-call turn/subagent ceiling applied to a call's
 	// streams. Set only on the one-shot pool CallWithOptions builds for a
-	// WorkDir call, so it is immutable once the pool is serving.
+	// WorkDir or FreshSession call, so it is immutable once the pool is serving.
 	fanout FanoutLimits
 }
 
@@ -111,7 +115,7 @@ const defaultMaxConcurrent = 5
 // session/backlog_remediation.go).
 var maxQueueWait = 2 * time.Minute
 
-// idleTimeout bounds how long a first call (--output-format stream-json) may go
+// idleTimeout bounds how long a call (--output-format stream-json) may go
 // with no new output line before it's considered stalled and killed with
 // ErrIdleTimeout — the primary defense against a hung call. The caller's own
 // ctx deadline is now just a backstop against a call that never stops
@@ -120,11 +124,11 @@ var maxQueueWait = 2 * time.Minute
 // A var, not a const, for the same test-injectability reason as maxQueueWait.
 var idleTimeout = 10 * time.Minute
 
-// maxFirstCallOutputBytes caps the cumulative stream-json transcript
-// readFirstCallStream (caller.go) accumulates for one call, independent of
+// maxCallOutputBytes caps the cumulative stream-json transcript
+// readCallStream (caller.go) accumulates for one call, independent of
 // the per-line scanner buffer cap — so a long-running, non-idle stream can't
 // grow this buffer unbounded before idleTimeout or ctx would otherwise catch it.
-var maxFirstCallOutputBytes = 32 * 1024 * 1024
+var maxCallOutputBytes = 32 * 1024 * 1024
 
 // acquireKeyMu returns (and lazily creates) the per-key mutex.
 // Caller must hold p.mu.

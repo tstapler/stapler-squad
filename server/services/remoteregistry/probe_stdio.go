@@ -133,8 +133,23 @@ func isAuthFailure(err error) bool { return strings.Contains(err.Error(), "unabl
 
 // handshakeFailure maps a failed dial to the step that explains it and skips the steps after it.
 func (t *stdioTransport) handshakeFailure(report *remotespec.ProbeReport, banner remotespec.ProbeStep, err error, name string) []remotespec.ProbeStep {
+	var skipped []string
+	if auth, aerr := t.f.authMethods(""); aerr == nil {
+		skipped = auth.skipped
+	}
+	return handshakeSteps(report, banner, err, name, "", skipped)
+}
+
+// handshakeSteps is the kind-independent mapping of a failed handshake onto probe steps. hostLabel,
+// when set, prefixes the host-key causes so a trust decision names the host it vouches for;
+// authSkipped lists credential sources that were not offered, appended to an authentication failure.
+func handshakeSteps(report *remotespec.ProbeReport, banner remotespec.ProbeStep, err error, name, hostLabel string, authSkipped []string) []remotespec.ProbeStep {
 	var we *wrapperError
 	var unknown *sshtransport.ErrUnknownHostKey
+	label := ""
+	if hostLabel != "" {
+		label = hostLabel + ": "
+	}
 	switch {
 	case errors.As(err, &we) && we.step == remotespec.StepWrapperFound:
 		return append([]remotespec.ProbeStep{remotespec.FailStep(remotespec.StepWrapperFound, we.Error())}, skipFrom(remotespec.StepSSHBanner, "wrapper did not start")...)
@@ -142,15 +157,15 @@ func (t *stdioTransport) handshakeFailure(report *remotespec.ProbeReport, banner
 		return append([]remotespec.ProbeStep{banner}, skipFrom(remotespec.StepHostKey, "no SSH banner")...)
 	case errors.As(err, &unknown):
 		report.HostKeyFingerprint = unknown.Fingerprint
-		cause := fmt.Sprintf("host key %s is not trusted yet: trust it in Settings or run `stapler-squad remote trust %s`", unknown.Fingerprint, name)
+		cause := fmt.Sprintf("%shost key %s is not trusted yet: trust it in Settings or run `stapler-squad remote trust %s`", label, unknown.Fingerprint, name)
 		return append([]remotespec.ProbeStep{banner, remotespec.FailStep(remotespec.StepHostKey, cause)}, skipFrom(remotespec.StepSSHAuth, "host key not trusted")...)
 	case sshremote.IsHostKeyMismatch(err):
-		cause := "the host key changed since it was trusted; verify the workspace, then re-trust it"
+		cause := label + "the host key changed since it was trusted; verify the workspace, then re-trust it"
 		return append([]remotespec.ProbeStep{banner, remotespec.FailStep(remotespec.StepHostKey, cause)}, skipFrom(remotespec.StepSSHAuth, "host key mismatch")...)
 	default:
 		cause := "SSH handshake failed: " + err.Error()
-		if auth, aerr := t.f.authMethods(""); aerr == nil && len(auth.skipped) > 0 && isAuthFailure(err) {
-			cause += "; " + strings.Join(auth.skipped, "; ")
+		if len(authSkipped) > 0 && isAuthFailure(err) {
+			cause += "; " + strings.Join(authSkipped, "; ")
 		}
 		steps := []remotespec.ProbeStep{banner}
 		if isAuthFailure(err) {

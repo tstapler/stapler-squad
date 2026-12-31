@@ -7,8 +7,10 @@ session/backlog/liveness !server
 session/backlog/pipeline !server
 session/backlog/reviewgate !server
 session/backlog/chains !server
+session/backlog/mergehold !server
 session/internal/sessiontest !server
 session/internal/procbackendtest !server
+server !server/web  # main wires the embed, so a web-only change does not retest the server
 server/services/sessionbundle !server/web
 server/services/devtools !server/web
 server/services/backlogsvc !server/web
@@ -23,6 +25,7 @@ session/importer !server
 session/procbackend !server
 session/sshtransport !server
 session/cmdtransport !server
+session/sshconfig !server
 session/domain/remotespec !server
 server/services/wsconn !server/web
 server/services/wsconn/prewarm !server/web

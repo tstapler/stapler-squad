@@ -3,6 +3,7 @@
 
 import { useEffect, useRef } from "react";
 import { claimKeyEvent } from "@/lib/shortcuts/shortcutRegistry";
+import { getSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 
 interface Options {
   enabled: boolean;
@@ -50,7 +51,7 @@ export function useQueueDenseKeys({ enabled, blocked, onStep, onToggleHelp, onCl
       }
       if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229 || isTypingTarget(e.target)) return;
       if (e.key !== "]" && e.key !== "[" && e.key !== "?") return;
-      if (foreignOverlayOpen(e.target)) return;
+      if (!getSingleCharEnabled() || foreignOverlayOpen(e.target)) return;
       claimKeyEvent(e);
       e.preventDefault();
       const { blocked: isBlocked, onStep: step, onToggleHelp: toggle } = latest.current;

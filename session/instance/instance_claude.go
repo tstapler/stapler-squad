@@ -230,7 +230,7 @@ func (i *Instance) SupportsTranscript() bool {
 // functions take their own.
 func (i *Instance) TryExtractConversationUUID() {
 	// Skip if we already have a conversation UUID.
-	if i.HasClaudeSession() {
+	if i.HasClaudeSession() || i.IsRemote() {
 		return
 	}
 
@@ -324,6 +324,13 @@ func (i *Instance) RunWithResume(ctx context.Context, message string) (string, e
 		return "", fmt.Errorf("claude subprocess error: %w", runErr)
 	}
 	return result, nil
+}
+
+// SetLiveHistoryInfo is SetHistoryInfo for a running process's report; see record.SetLiveHistoryInfo.
+func (i *Instance) SetLiveHistoryInfo(conversationUUID, historyFilePath string, processStarted time.Time) {
+	if record.SetLiveHistoryInfo(&i.rec, conversationUUID, historyFilePath, processStarted) {
+		log.ForSession(i.Title).Info("conversation uuid set", "uuid", conversationUUID, "history", historyFilePath)
+	}
 }
 
 // SetHistoryInfo updates the conversation UUID and history file path; see record.SetHistoryInfo.

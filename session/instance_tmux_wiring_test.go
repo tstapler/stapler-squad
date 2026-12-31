@@ -2,16 +2,20 @@ package session
 
 import (
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 // TestIsBackendProcessAlive_UsesNoCacheCheck_UnlikeTmuxAlive is the
@@ -159,10 +163,98 @@ func TestInitTmuxSession_ReuseRequiresAliveNotJustConstructed(t *testing.T) {
 	}
 }
 
+// A liveness answer can still say "alive" just after our own kill. Close() retires the handle for
+// good (no PTY can ever be installed on it), so reusing it leaves a session without a controller.
+func TestInitTmuxSession_should_Rebuild_When_HandleIsClosedButReportsAlive(t *testing.T) {
+	t.Parallel()
+	cmdExec := tmux.MockCmdExec{
+		RunFunc:            func(*exec.Cmd) error { return nil },
+		OutputFunc:         func(*exec.Cmd) ([]byte, error) { return nil, nil },
+		CombinedOutputFunc: func(*exec.Cmd) ([]byte, error) { return nil, nil },
+	}
+	closed := tmux.NewTmuxSessionWithDeps(t.Name(), "echo", tmux.MakePtyFactory(), cmdExec, tmux.WithRegistry(nil))
+	require.NoError(t, closed.Close())
+	mock := &procbackendtest.MockTmuxManager{HasSessionReturn: true, IsAliveReturn: true, ExistsNoCacheReturn: true, SessionReturn: closed}
+	inst := (instance.NewWithData(fields.Data{Title: "t", Program: "claude", LaunchCommand: "sentinel"})).
+		WithProcessManagerForTest(procbackend.NewTmuxBackend(mock))
+
+	inst.InitTmuxSessionForTest()
+
+	assert.NotEqual(t, "sentinel", inst.LaunchCommand, "a closed handle must be rebuilt")
+}
+
 func TestInstance_CanFallBackToTmuxSendKeys_OnlyForATmuxBackend(t *testing.T) {
 	tmuxInst := (instance.NewWithData(fields.Data{Title: "t"})).WithProcessManagerForTest(procbackend.NewTmuxBackend(&procbackend.TmuxProcessManager{}))
 	tymuxInst := (instance.NewWithData(fields.Data{Title: "t"})).WithProcessManagerForTest(procbackend.NewTymuxBackend(nil))
 
 	assert.True(t, tmuxInst.Terminal().CanFallBackToTmuxSendKeys())
 	assert.False(t, tymuxInst.Terminal().CanFallBackToTmuxSendKeys())
+}
+
+// swappableTmuxManager is MockTmuxManager with a SetSession that takes effect.
+type swappableTmuxManager struct {
+	*procbackendtest.MockTmuxManager
+}
+
+func (m swappableTmuxManager) SetSession(s *tmux.TmuxSession) { m.SessionReturn = s }
+
+func retiredHandle(t *testing.T) *tmux.TmuxSession {
+	t.Helper()
+	cmdExec := tmux.MockCmdExec{
+		RunFunc:            func(*exec.Cmd) error { return nil },
+		OutputFunc:         func(*exec.Cmd) ([]byte, error) { return nil, nil },
+		CombinedOutputFunc: func(*exec.Cmd) ([]byte, error) { return nil, nil },
+	}
+	s := tmux.NewTmuxSessionWithDeps(t.Name(), "echo", tmux.MakePtyFactory(), cmdExec, tmux.WithRegistry(nil))
+	require.NoError(t, s.Close())
+	return s
+}
+
+func TestRestoreProcessAndResume_should_ReplaceARetiredHandle(t *testing.T) {
+	t.Parallel()
+	for name, act := range map[string]func(*instance.Instance) error{
+		"restore": func(i *instance.Instance) error { return i.RestoreProcess(i.Path) },
+		"resume":  (*instance.Instance).Resume,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			status := domain.Active
+			if name == "resume" {
+				status = domain.Paused
+			}
+			// IsAlive answers true: a stale cache, or a kill that failed.
+			mock := &procbackendtest.MockTmuxManager{HasSessionReturn: true, IsAliveReturn: true, SessionReturn: retiredHandle(t)}
+			inst := (instance.NewWithData(fields.Data{Title: "t", Path: t.TempDir(), Program: "echo", Status: status, TmuxServerSocket: "ssq-test-retired"})).
+				WithProcessManagerForTest(procbackend.NewTmuxBackend(swappableTmuxManager{mock}))
+			inst.Permissions = domain.GetManagedPermissions()
+
+			require.NoError(t, act(inst))
+
+			assert.False(t, mock.SessionReturn.Closed(), "acted on a handle Close() had retired")
+			assert.Equal(t, 1, mock.RestoreCalls)
+		})
+	}
+}
+
+func TestRestoreProcess_should_Refuse_When_RetiredSessionWasPausedOrArchived(t *testing.T) {
+	t.Parallel()
+	archived := time.Now()
+	for name, data := range map[string]fields.Data{
+		"paused":     {Status: domain.Paused},
+		"hibernated": {Status: domain.Hibernated},
+		"crashed":    {Status: domain.Crashed},
+		"archived":   {Status: domain.Stopped, ArchivedAt: &archived},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			data.Title, data.Path, data.Program, data.TmuxServerSocket = "t", t.TempDir(), "echo", "ssq-test-retired"
+			mock := &procbackendtest.MockTmuxManager{HasSessionReturn: true, SessionReturn: retiredHandle(t)}
+			inst := instance.NewWithData(data).WithProcessManagerForTest(procbackend.NewTmuxBackend(swappableTmuxManager{mock}))
+
+			err := inst.RestoreProcess(data.Path)
+
+			require.ErrorIs(t, err, instance.ErrSessionRetired)
+			assert.Zero(t, mock.RestoreCalls)
+		})
+	}
 }

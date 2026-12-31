@@ -1,15 +1,17 @@
 import React, { forwardRef, useImperativeHandle } from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
+import { setSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import type { LogViewerTimeRange } from "@/lib/hooks/useLogViewer";
 import LogsPage from "./page";
 
 let range: LogViewerTimeRange | undefined;
 const refresh = jest.fn();
+const openShortcutHelp = jest.fn();
 
 jest.mock("@/components/shared/LogViewer", () => ({
   LogViewer: forwardRef(function LogViewerStub({ timeRange }: { timeRange?: LogViewerTimeRange }, ref) {
     range = timeRange;
-    useImperativeHandle(ref, () => ({ refresh }), []);
+    useImperativeHandle(ref, () => ({ refresh, openShortcutHelp }), []);
     return null;
   }),
 }));
@@ -75,5 +77,20 @@ describe("logs page time range", () => {
 
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(range?.end).toEqual(new Date("2025-12-01T11:00"));
+  });
+});
+
+describe("logs page shortcut help button", () => {
+  afterEach(() => act(() => setSingleCharEnabled(true)));
+
+  it("opens the help, and stops advertising ? while single-character shortcuts are off", () => {
+    render(<LogsPage />);
+    const button = screen.getByRole("button", { name: /All shortcuts/ });
+    expect(button).toHaveTextContent("? All shortcuts");
+
+    act(() => setSingleCharEnabled(false));
+    expect(button).not.toHaveTextContent("?");
+    fireEvent.click(button);
+    expect(openShortcutHelp).toHaveBeenCalledTimes(1);
   });
 });

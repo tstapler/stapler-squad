@@ -794,6 +794,53 @@ func TestUpsertAlias_AllFieldsRoundTrip(t *testing.T) {
 	assert.Equal(t, "--verbose", a.CLIFlags)
 }
 
+// TestUpsertAlias_SessionTypeRoundTrip pins AliasConfig.SessionType (a string, so config does not import
+// session/domain) through UpsertAlias, the persisted JSON and aliasConfigToProto.
+func TestUpsertAlias_SessionTypeRoundTrip(t *testing.T) {
+	cases := []struct {
+		name      string
+		proto     sessionv1.SessionType
+		wantStr   string
+		wantProto sessionv1.SessionType
+	}{
+		{"directory", sessionv1.SessionType_SESSION_TYPE_DIRECTORY, "directory", sessionv1.SessionType_SESSION_TYPE_DIRECTORY},
+		{"new_worktree", sessionv1.SessionType_SESSION_TYPE_NEW_WORKTREE, "new_worktree", sessionv1.SessionType_SESSION_TYPE_NEW_WORKTREE},
+		{"unspecified", sessionv1.SessionType_SESSION_TYPE_UNSPECIFIED, "", sessionv1.SessionType_SESSION_TYPE_UNSPECIFIED},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newIsolatedDefaultsService(t)
+			resp, err := svc.UpsertAlias(context.Background(), connect.NewRequest(&sessionv1.UpsertAliasRequest{
+				Alias: &sessionv1.AliasProto{Name: "st", SessionType: tc.proto},
+			}))
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantProto, resp.Msg.Alias.SessionType)
+
+			cfg := config.LoadConfig()
+			require.Len(t, cfg.SessionDefaults.Aliases, 1)
+			assert.Equal(t, tc.wantStr, cfg.SessionDefaults.Aliases[0].SessionType)
+
+			b, err := json.Marshal(cfg.SessionDefaults.Aliases[0])
+			require.NoError(t, err)
+			var back config.AliasConfig
+			require.NoError(t, json.Unmarshal(b, &back))
+			assert.Equal(t, tc.wantStr, back.SessionType)
+			assert.Equal(t, tc.wantProto, aliasConfigToProto(back).SessionType)
+		})
+	}
+}
+
+// An unrecognised stored value survives JSON unchanged and reads back to the proto as UNSPECIFIED.
+func TestAliasConfig_SessionTypeUnknownString_should_SurviveJSONAndMapToUnspecified(t *testing.T) {
+	var a config.AliasConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"name":"x","session_type":"future_mode"}`), &a))
+	assert.Equal(t, "future_mode", a.SessionType)
+	b, err := json.Marshal(a)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"session_type":"future_mode"`)
+	assert.Equal(t, sessionv1.SessionType_SESSION_TYPE_UNSPECIFIED, aliasConfigToProto(a).SessionType)
+}
+
 // TestUpsertAlias_WhitespaceOnlyName verifies that a whitespace-only name returns
 // CodeInvalidArgument (treated as empty after trimming).
 func TestUpsertAlias_WhitespaceOnlyName(t *testing.T) {

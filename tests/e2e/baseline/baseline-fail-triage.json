@@ -67,7 +67,7 @@
   },
   {
    "id": "fixed-by-this-pr-verified-locally",
-   "rows": 93,
+   "rows": 135,
    "issue": null,
    "rootCause": "Passed on a local Bun build (chromium project) after this PR; chromium-dom rows share the spec and are unverified until CI.",
    "specs": {
@@ -75,15 +75,28 @@
     "backlog-send-back-feedback.spec.ts": 1,
     "backlog-session-steer.spec.ts": 1,
     "backlog.spec.ts": 16,
+    "browser-passthrough.spec.ts": 4,
+    "create-pull-request.spec.ts": 6,
+    "demo.spec.ts": 2,
     "escape-analytics-global-view.spec.ts": 2,
+    "hidden-session-quiet.spec.ts": 2,
+    "idle-session-chip.spec.ts": 2,
     "log-viewer.spec.ts": 14,
+    "mobile-navigation.spec.ts": 2,
     "multi-window.spec.ts": 1,
     "plan-gate.spec.ts": 1,
+    "review-queue-priority-tiers.spec.ts": 2,
     "rules-yaml-import.spec.ts": 8,
-    "session-board-view.spec.ts": 4,
+    "session-actions-steer-focus.spec.ts": 2,
+    "session-artifacts.spec.ts": 2,
+    "session-board-view.spec.ts": 6,
     "session-create-new-worktree.spec.ts": 2,
-    "session-list-collapse-groups.spec.ts": 3,
+    "session-list-collapse-groups.spec.ts": 5,
+    "session-list-density.spec.ts": 2,
+    "session-pin.spec.ts": 4,
+    "session-program-change.spec.ts": 4,
     "shell-tabs.spec.ts": 4,
+    "smoke.spec.ts": 4,
     "terminal-stress/ascii-video.spec.ts": 6,
     "terminal-stress/log-flood.spec.ts": 6,
     "terminal-stress/memory-leak.spec.ts": 10,
@@ -112,26 +125,12 @@
   },
   {
    "id": "session-list-fixtures-or-ui-drift",
-   "rows": 48,
+   "rows": 6,
    "issue": "https://github.com/tstapler/stapler-squad/issues/1181",
-   "rootCause": "Seeded session cards / list controls not found.",
+   "rootCause": "Quarantined with test.fixme. App bugs: a reload overwrites the saved collapsed groups with an empty set, and Ctrl+T does nothing inside the terminal. Coverage gap, not a bug: the header actions menu is hidden by design in the embedded session detail. The other 42 rows now pass: mostly spec drift, plus one server fix (UpdatedAt on program change); idle-session-chip and review-queue-priority-tiers needed no change in this PR (see project_plans/e2e-session-list-baseline-fix/research.md).",
    "specs": {
-    "browser-passthrough.spec.ts": 4,
-    "create-pull-request.spec.ts": 6,
-    "demo.spec.ts": 2,
-    "hidden-session-quiet.spec.ts": 2,
-    "idle-session-chip.spec.ts": 2,
-    "mobile-navigation.spec.ts": 2,
-    "review-queue-priority-tiers.spec.ts": 2,
-    "session-actions-steer-focus.spec.ts": 2,
-    "session-artifacts.spec.ts": 2,
-    "session-board-view.spec.ts": 2,
-    "session-list-collapse-groups.spec.ts": 4,
-    "session-list-density.spec.ts": 2,
-    "session-pin.spec.ts": 4,
-    "session-program-change.spec.ts": 4,
-    "shell-tabs.spec.ts": 4,
-    "smoke.spec.ts": 4
+    "session-list-collapse-groups.spec.ts": 2,
+    "shell-tabs.spec.ts": 4
    },
    "coveredBy1208": []
   },
@@ -190,7 +189,8 @@
     "notification-tray-variants.spec.ts": 3,
     "notifications-needs-decision.spec.ts": 2
    },
-   "coveredBy1208": []
+   "coveredBy1208": [],
+   "resolved": "All 6 specs now have 0 fail rows in next-e2e-baseline.json. Their 112 rows were re-recorded from 3 CI e2e-full runs at 5d96d6523 (runs 52500323416, 52521939651, 52546124418); meta.runDates still describes the other specs; see project_plans/fix-notification-tray-e2e-drift."
   },
   {
    "id": "environment-and-misc",
@@ -209,6 +209,20 @@
     "route-focus-and-announce.spec.ts",
     "visual-regression.spec.ts"
    ]
+  },
+  {
+   "id": "window-switcher-and-jump-to-session",
+   "rows": 31,
+   "issue": "https://github.com/tstapler/stapler-squad/issues/1240",
+   "rootCause": "Rows as filed on the Next build of 961107063. The Next build is gone (PR 1385). Rename textbox (window-switch-a11y, multi-window-cross-tab): handleWindowSwitchCommitted stole focus from the rename input, fixed in PR 1413; PR 1415 fixed stale assertions. a11y-responsiveness-states was a real nested-interactive violation (close button inside role=tab), fixed in the 1240 PR. window-keepalive as filed clicked the pane body, which ignores the split shortcut (fixed by ada87345b); a later hover-preview click interception is fixed in the 1240 PR. jump-to-session's role menu item was outside the viewport (inferred fixed by b9d3fe68e). These three also failed on the Bun shards of the same runs. Two later window-switch-a11y races (late pane focus, command-bar idle close) are also fixed in the 1240 PR. Six next-e2e-baseline.json rows (a11y-responsiveness-states, window-keepalive and tablistKeys, on both chromium projects) had their class set to pass by hand; their recorded runs still show the original failures. Evidence for the pass is E2E full run 52165264167.",
+   "specs": {
+    "window-switch-a11y.spec.ts": 24,
+    "a11y-responsiveness-states.spec.ts": 2,
+    "window-keepalive.spec.ts": 2,
+    "multi-window-cross-tab.spec.ts": 2,
+    "jump-to-session.spec.ts": 1
+   },
+   "coveredBy1208": []
   }
  ]
 }

@@ -549,7 +549,7 @@ func TestCreatePullRequest_should_PersistAndPublishEvent_When_CreateSucceeds(t *
 		assert.Equal(t, events.EventSessionUpdated, ev.Type)
 		assert.ElementsMatch(t, []string{"github_pr_url", "github_pr_number"}, ev.UpdatedFields)
 		require.NotNil(t, ev.Session)
-		assert.Equal(t, inst.UUID, ev.Session.UUID)
+		assert.Equal(t, inst.UUID, ev.Session.Snapshot().UUID)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SessionUpdatedEvent")
 	}

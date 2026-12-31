@@ -39,9 +39,9 @@ var claudeVersionCheckedPaths sync.Map
 
 // scrollForwardVersionMismatchCheck compares binaryPath's actual
 // `--version` against verifiedAgainstVersion (the version scroll-forwarding's
-// PageUp keybinding was verified against), logging log.Error the first time a
-// mismatch is found for binaryPath and never again (LoadOrStore memoizes per
-// path). Deliberately not volume-gated like scrollForwardKeybindingCanary: a
+// PageUp keybinding was verified against), logging once per binaryPath
+// (LoadOrStore memoizes): log.Warn for a patch-only difference, log.Error for
+// a major or minor one. Deliberately not volume-gated like scrollForwardKeybindingCanary: a
 // version mismatch means a confirmed input to the scroll-forwarding contract
 // changed, which warrants immediate visibility even from a low-traffic
 // session. A run failure (binary not found, non-zero exit) logs log.Warn
@@ -70,10 +70,24 @@ func scrollForwardVersionMismatchCheck(ctx context.Context, binaryPath, verified
 		return
 	}
 
+	// Claude Code auto-updates its patch number often; an error on each one is noise.
+	if sameMajorMinor(actualVersion, verifiedAgainstVersion) {
+		log.Warn("scroll_forward: claude patch version differs from the one scroll-forwarding was verified against",
+			"binary_path", binaryPath,
+			"expected_version", verifiedAgainstVersion,
+			"actual_version", actualVersion)
+		return
+	}
+
 	log.Error("scroll_forward: claude binary version no longer matches the version scroll-forwarding's keybinding was verified against -- forwarding may silently regress to a no-op",
 		"binary_path", binaryPath,
 		"expected_version", verifiedAgainstVersion,
 		"actual_version", actualVersion)
+}
+
+func sameMajorMinor(a, b string) bool {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	return len(as) == 3 && len(bs) == 3 && as[0] == bs[0] && as[1] == bs[1]
 }
 
 // claudeVersionNumberRegex extracts the leading semver-shaped token from

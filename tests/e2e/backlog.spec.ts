@@ -68,7 +68,7 @@ test.describe('Backlog', () => {
 
       // Check if backlog is empty. Fail loudly if items exist — the test environment
       // must be clean for empty-state tests to be meaningful.
-      const tableRows = await backlogPage.getTableRows().count();
+      const tableRows = await backlogPage.countLoadedRows();
       expect(
         tableRows,
         `Empty-state test requires a clean backlog but found ${tableRows} item(s); an earlier test leaked state.`,
@@ -98,7 +98,7 @@ test.describe('Backlog', () => {
     test('e2e:backlog-empty-form-opens - Clicking CTA button opens the new-item form', async ({ page }) => {
       const backlogPage = new BacklogPage(page);
 
-      const tableRows = await backlogPage.getTableRows().count();
+      const tableRows = await backlogPage.countLoadedRows();
       expect(
         tableRows,
         `Empty-state test requires a clean backlog but found ${tableRows} item(s); an earlier test leaked state.`,
@@ -119,7 +119,7 @@ test.describe('Backlog', () => {
     test('e2e:backlog-empty-form-cancel - Clicking cancel closes the form', async ({ page }) => {
       const backlogPage = new BacklogPage(page);
 
-      const tableRows = await backlogPage.getTableRows().count();
+      const tableRows = await backlogPage.countLoadedRows();
       expect(
         tableRows,
         `Empty-state test requires a clean backlog but found ${tableRows} item(s); an earlier test leaked state.`,
@@ -139,7 +139,7 @@ test.describe('Backlog', () => {
     test('e2e:backlog-empty-form-submit - Form requires a title; submitting empty shows an error', async ({ page }) => {
       const backlogPage = new BacklogPage(page);
 
-      const tableRows = await backlogPage.getTableRows().count();
+      const tableRows = await backlogPage.countLoadedRows();
       expect(
         tableRows,
         `Empty-state test requires a clean backlog but found ${tableRows} item(s); an earlier test leaked state.`,
@@ -163,7 +163,7 @@ test.describe('Backlog', () => {
       const backlogPage = new BacklogPage(page);
 
       // Check if backlog is empty. Fail loudly so the environment issue is surfaced.
-      const tableRows = await backlogPage.getTableRows().count();
+      const tableRows = await backlogPage.countLoadedRows();
       expect(
         tableRows,
         `Empty-state test requires a clean backlog but found ${tableRows} item(s); an earlier test leaked state.`,
@@ -186,7 +186,7 @@ test.describe('Backlog', () => {
       const backlogPage = new BacklogPage(page);
 
       // If already has items, verify they are visible
-      const itemCards = await backlogPage.getTableRows().count();
+      const itemCards = await backlogPage.countLoadedRows();
 
       if (itemCards === 0) {
         // Create an item
@@ -206,7 +206,7 @@ test.describe('Backlog', () => {
     test('e2e:backlog-default-priority - Items created with default priority (P3)', async ({ page }) => {
       const backlogPage = new BacklogPage(page);
 
-      const tableRows = await backlogPage.getTableRows().count();
+      const tableRows = await backlogPage.countLoadedRows();
       expect(
         tableRows,
         `Empty-state test requires a clean backlog but found ${tableRows} item(s); an earlier test leaked state.`,
@@ -238,7 +238,7 @@ test.describe('Backlog', () => {
       const backlogPage = new BacklogPage(page);
 
       // Get item count before filtering
-      const beforeCount = await backlogPage.getTableRows().count();
+      const beforeCount = await backlogPage.countLoadedRows();
 
       if (beforeCount === 0) {
         // Need items to filter; create one
@@ -283,7 +283,7 @@ test.describe('Backlog', () => {
     test('e2e:backlog-clear-filters - Clear filters button resets filters', async ({ page }) => {
       const backlogPage = new BacklogPage(page);
 
-      const beforeCount = await backlogPage.getTableRows().count();
+      const beforeCount = await backlogPage.countLoadedRows();
 
       if (beforeCount === 0) {
         // Create an item first

@@ -4,7 +4,9 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "config",
     srcs = [
+        "ask_owner_flag.go",
         "background_models.go",
+        "backlog_circuit_breaker.go",
         "claude.go",
         "claude_confine.go",
         "claude_open_unix.go",
@@ -37,7 +39,6 @@ go_library(
         "//executor/safeexec",
         "//log",
         "//pkg/credfiles",
-        "//session/domain",
         "//session/domain/remotespec",
         "//telemetry",
         "@com_github_gofrs_flock//:flock",
@@ -56,7 +57,10 @@ alias(
 go_test(
     name = "config_test",
     srcs = [
+        "ask_owner_flag_test.go",
         "background_models_test.go",
+        "backlog_auto_merge_hold_test.go",
+        "backlog_circuit_breaker_test.go",
         "claude_confine_race_test.go",
         "claude_confine_test.go",
         "claude_editable_test.go",
@@ -150,7 +154,8 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//server/services:__pkg__",
         "//tools/bzl/scandata:__pkg__",
+        "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )

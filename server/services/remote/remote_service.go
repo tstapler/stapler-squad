@@ -40,6 +40,8 @@ type RemoteService struct {
 	cooldown   *probeCooldown
 	// onRemotesChanged runs after a remote is created, updated or deleted, so health probers follow.
 	onRemotesChanged func()
+	// aliasResolver serves ListSSHAliases and ResolveSSHAlias; nil means the real ssh config.
+	aliasResolver sshAliasResolver
 }
 
 // ServiceOption configures NewRemoteService.
@@ -625,15 +627,15 @@ func BuildRemoteHealthProber(reg *remoteregistry.Registry, remote *config.Remote
 	if caps.SpawnsProcess != remotespec.SpawnNever {
 		proberOpts = append(proberOpts, sshremote.WithCostPolicy(sshremote.DefaultWrapperCostPolicy()))
 	}
-	if caps.RequiresHostKeyTrust {
-		if trust == nil {
-			return nil, fmt.Errorf("remote %q needs a host-key trust store to be probed", remote.Name)
-		}
-		proberOpts = append(proberOpts, sshremote.WithTrustCheck(trustCheckFor(kind, remote.Name, po.bindingSource(remote), trust)))
+	if caps.RequiresHostKeyTrust && trust == nil {
+		return nil, fmt.Errorf("remote %q needs a host-key trust store to be probed", remote.Name)
 	}
 	tr, err := reg.TransportFor(remote)
 	if err != nil {
 		return nil, err
+	}
+	if caps.RequiresHostKeyTrust {
+		proberOpts = append(proberOpts, sshremote.WithTrustCheck(trustCheckWithTarget(kind, remote.Name, po.bindingSource(remote), trust, tr)))
 	}
 	return sshremote.NewRemoteHealthProber(tr.Liveness(), remote.Name, publisher, proberOpts...)
 }
@@ -672,13 +674,34 @@ func (o proberOptions) bindingSource(remote *config.RemoteConfig) func() (string
 
 // trustCheckFor asks trust about the remote's known-hosts identity, re-reading the store each call.
 // binding reports the remote's current binding, or false once the remote is no longer saved.
-func trustCheckFor(kind remotespec.RemoteKind, name string, binding func() (string, bool), trust HostTrustChecker) func() (bool, error) {
+//
+// A transport that pins somewhere other than the per-remote identity (an alias remote pins its final
+// hop) names the identity and binding itself through remoteregistry.HostKeyTargeter.
+func trustCheckWithTarget(kind remotespec.RemoteKind, name string, binding func() (string, bool), trust HostTrustChecker, tr remoteregistry.Transport) func() (bool, error) {
 	identity := remotespec.HostKeyIdentity(kind, name)
 	return func() (bool, error) {
 		b, ok := binding()
 		if !ok {
 			return false, nil
 		}
+		if tt, isTargeter := tr.(remoteregistry.HostKeyTargeter); isTargeter {
+			ctx, cancel := context.WithTimeout(context.Background(), trustTargetTimeout)
+			defer cancel()
+			target, err := tt.HostKeyTarget(ctx)
+			switch {
+			case err == nil:
+				return trust.EnforceBinding(target.Identity, target.Binding)
+			case !errors.Is(err, remoteregistry.ErrNoHostKeyTarget):
+				return false, err
+			}
+		}
 		return trust.EnforceBinding(identity, b)
 	}
 }
+
+func trustCheckFor(kind remotespec.RemoteKind, name string, binding func() (string, bool), trust HostTrustChecker) func() (bool, error) {
+	return trustCheckWithTarget(kind, name, binding, trust, nil)
+}
+
+// trustTargetTimeout bounds resolving an alias remote's pinned host for one trust check.
+const trustTargetTimeout = 10 * time.Second

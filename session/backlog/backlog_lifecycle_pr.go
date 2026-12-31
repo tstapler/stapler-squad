@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
@@ -31,6 +33,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 )
+
+// ErrPRFixPromptHeld means the fix context did not reach the active session, so
+// its feedback must not be marked addressed.
+var ErrPRFixPromptHeld = errors.New("PR fix prompt held")
 
 // PRFixSpawner can reopen a pr_pending item for rework when CI checks fail or
 // reviewers request changes. The fixContext string contains a summary of the
@@ -758,14 +764,14 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 			if diffErr != nil {
 				log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR GetGitDiff for description item=%s: %v; using fallback body", item.ID, diffErr)
 			} else {
-				drafted, draftCostUSD, draftErr := headless.DraftPRDescription(ctx, pool, item.Title, item.Description, diff, wt.BranchName)
-				if draftCostUSD > 0 {
-					// DraftPRDescription is Claude-only today, so its cost is always
-					// authoritative.
-					if costErr := l.storage.UpdateItemSessionCost(ctx, is.ID, draftCostUSD, true); costErr != nil {
+				drafted, draftErr := headless.DraftPRDescription(ctx, pool, item.Title, item.Description, diff, wt.BranchName, func(usd float64, priced bool) {
+					if usd <= 0 && priced {
+						return
+					}
+					if costErr := l.storage.UpdateItemSessionCost(ctx, is.ID, usd, priced); costErr != nil {
 						log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR failed to persist PR-description cost item=%s: %v", item.ID, costErr)
 					}
-				}
+				})
 				if draftErr != nil {
 					log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR DraftPRDescription item=%s: %v; using fallback body", item.ID, draftErr)
 				} else if drafted != "" {
@@ -807,21 +813,7 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 	// operator must merge it manually, so this needs a notification, not just a log line
 	// (same silent-failure pattern found and fixed elsewhere in this codebase — see
 	// docs/tasks/backlog-feature-improvement.md).
-	preflightSent := l.autoMergePreflight(wt.RepoPath, item.ID)
-	if autoErr := g.EnablePRAutoMerge(ctx, prNumber); autoErr != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR auto-merge item=%s pr=%d: %v", item.ID, prNumber, autoErr)
-		// A preflight sent for this PR already covers it: one message per PR.
-		if !preflightSent {
-			l.notify(item.ID,
-				"Auto-merge not enabled",
-				fmt.Sprintf("%s — PR #%d could not be set to auto-merge (%v). It will need to be merged manually once checks pass.", item.Title, prNumber, autoErr),
-				8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
-				false, true, // urgent, important — needs eventual manual merge, but only once checks pass
-			)
-		}
-	} else {
-		log.InfoLog().Printf("[BacklogLifecycle] pushAndCreatePR item=%s PR #%d auto-merge enabled", item.ID, prNumber)
-	}
+	l.armAutoMerge(ctx, g, item, wt.RepoPath, prURL, prNumber)
 
 	// Request a GitHub Copilot review so async Copilot feedback has a chance
 	// to land before the item goes unwatched at pr_pending. Best-effort: a
@@ -845,6 +837,30 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 		return
 	}
 	log.InfoLog().Printf("[BacklogLifecycle] pushAndCreatePR item=%s → pr_pending (PR #%d %s)", item.ID, prNumber, prURL)
+}
+
+// armAutoMerge sets the PR to auto-merge, unless the hold is on.
+func (l *BacklogLifecycleListener) armAutoMerge(ctx context.Context, g prCreator, item *backlogdto.BacklogItemData, repoPath, prURL string, prNumber int) {
+	if l.deferAutoMergeIfHeld(repoPath, prURL, prNumber) {
+		log.InfoLog().Printf("[BacklogLifecycle] pushAndCreatePR item=%s PR #%d auto-merge held", item.ID, prNumber)
+		return
+	}
+	preflightSent := l.autoMergePreflight(repoPath, item.ID)
+	if autoErr := g.EnablePRAutoMerge(ctx, prNumber); autoErr != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR auto-merge item=%s pr=%d: %v", item.ID, prNumber, autoErr)
+		// A preflight sent for this PR already covers it: one message per PR.
+		if !preflightSent {
+			l.notify(item.ID,
+				"Auto-merge not enabled",
+				fmt.Sprintf("%s — PR #%d could not be set to auto-merge (%v). It will need to be merged manually once checks pass.", item.Title, prNumber, autoErr),
+				8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
+				false, true, // urgent, important — needs eventual manual merge, but only once checks pass
+			)
+		}
+	} else {
+		log.InfoLog().Printf("[BacklogLifecycle] pushAndCreatePR item=%s PR #%d auto-merge enabled", item.ID, prNumber)
+		l.disarmIfHeld(ctx, repoPath, prURL, prNumber)
+	}
 }
 
 func prePRCommitMessage(itemTitle string) string {
@@ -1731,7 +1747,11 @@ func (l *BacklogLifecycleListener) remediatePRFixWithBackoffGate(ctx context.Con
 		// as every other best-effort check in this function.
 	} else if active != nil {
 		log.InfoLog().Printf("[BacklogLifecycle] remediatePRFixWithBackoffGate item=%s: active session found, steering unconditionally (bypassing backoff gate)", itemID)
-		return true, fixSpawner.AutoReopenForPRFixWithKnownSession(ctx, itemID, fixCtx, active)
+		steerErr := fixSpawner.AutoReopenForPRFixWithKnownSession(ctx, itemID, fixCtx, active)
+		if errors.Is(steerErr, ErrPRFixPromptHeld) {
+			return false, nil
+		}
+		return true, steerErr
 	}
 	if dispatchHeld(ctx, fixSpawner, itemID) {
 		return false, nil
@@ -1788,7 +1808,9 @@ func (l *BacklogLifecycleListener) remediatePRFixWithBackoffGate(ctx context.Con
 	// webhook side (the poller never writes to that table, by design — AC3).
 	log.InfoLog().Printf("[BacklogLifecycle] remediatePRFixWithBackoffGate item=%s: attempting fix (trigger_source=%s)", itemID, prFixTriggerSourceFrom(ctx))
 
-	fixErr := fixSpawner.AutoReopenForPRFix(ctx, itemID, fixCtx)
+	// The known-session form (nil here) reports a hold if a session appeared since the check above.
+	fixErr := fixSpawner.AutoReopenForPRFixWithKnownSession(ctx, itemID, fixCtx, nil)
+	held := errors.Is(fixErr, ErrPRFixPromptHeld)
 	if grantedHere {
 		if fixErr != nil {
 			l.conflictRetries.Refund(itemID) // no session started: don't spend the attempt budget
@@ -1796,7 +1818,55 @@ func (l *BacklogLifecycleListener) remediatePRFixWithBackoffGate(ctx context.Con
 			l.conflictRetries.ConfirmStarted(itemID)
 		}
 	}
+	if held {
+		return false, nil
+	}
 	return true, fixErr
+}
+
+// resetPRFixPromptBudget records that a PR recovered, so a later failure gets a
+// fresh prompt cap. It writes only when prompts were sent since the last reset.
+func resetPRFixPromptBudget(ctx context.Context, er *session.EntRepository, itemID string, prNumber int) {
+	markers, err := er.ListFlowMarkersForItem(ctx, itemID, markerstore.FlowMarkerPRFixPrompt, time.Time{}, time.Now().Add(time.Hour))
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] read PR-fix prompts item=%s: %v", itemID, err)
+		return
+	}
+	if len(markers) == 0 || strings.HasPrefix(markers[len(markers)-1].Value, markerstore.PRFixPromptResetPrefix) {
+		return
+	}
+	er.RecordFlowMarker(ctx, itemID, markerstore.FlowMarkerPRFixPrompt, markerstore.PRFixPromptResetPrefix+uuid.New().String(), prNumber)
+}
+
+// withCommentOnlyPrompt tags ctx when new comments are the PR's only problem.
+func withCommentOnlyPrompt(ctx context.Context, status *git.PRStatus, addressedAt *time.Time) context.Context {
+	if status.CIFailing || status.HasBlockingReviews || status.HasConflicts {
+		return ctx
+	}
+	return markerstore.WithCommentPrompt(ctx, status.FeedbackAuthorsSince(addressedAt), status.LatestFeedbackAt)
+}
+
+// resolveSteerFailedOnRecovery leaves a spent comment cap open: a healthy PR
+// does not mean the owner has read the comments handed to them. Any other cap is
+// refunded by recovery, so its line goes.
+func (l *BacklogLifecycleListener) resolveSteerFailedOnRecovery(ctx context.Context, er *session.EntRepository, itemID string) {
+	row, open, err := l.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonSteerFailed)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] read steer_failed item=%s: %v", itemID, err)
+		return
+	}
+	if !open {
+		return
+	}
+	comments, other := markerstore.SplitPromptCaps(row.Context)
+	switch {
+	case comments == "":
+		l.resolveStuckLogged(ctx, er, itemID, domain.StuckReasonSteerFailed, "ReconcilePRPending/healthy")
+	case other != "":
+		if _, err := l.storage.MarkStuck(ctx, itemID, domain.StuckReasonSteerFailed, domain.BacklogStatusPRPending, comments); err != nil {
+			log.WarningLog().Printf("[BacklogLifecycle] drop refunded prompt cap item=%s: %v", itemID, err)
+		}
+	}
 }
 
 // reconcilePRPendingItem runs ReconcilePRPending's per-item reconciliation logic for
@@ -2110,6 +2180,9 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		// them would re-notify when the same hold comes back.
 		if prStatus.Mergeable == "MERGEABLE" && !prStatus.CIPending {
 			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/healthy")
+			// Undelivered feedback never gets here (hasNewFeedback), so a standing comment does not block this.
+			l.resolveSteerFailedOnRecovery(ctx, er, item.ID.String())
+			resetPRFixPromptBudget(ctx, er, item.ID.String(), item.PrNumber)
 			l.landedTold.Delete(landedToldKey(item.ID.String(), item.PrNumber))
 		}
 		l.ciReruns.clear(item.ID.String())
@@ -2172,6 +2245,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 
 	if hasNewFeedback {
 		logFeedbackBatchCoverage(item.ID.String(), prStatus)
+		ctx = withCommentOnlyPrompt(ctx, prStatus, item.PrFeedbackAddressedAt)
 	}
 
 	conflictOnly := prStatus.HasConflicts && !prStatus.CIFailing && !prStatus.HasBlockingReviews && !hasNewFeedback

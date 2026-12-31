@@ -694,7 +694,7 @@ func TestBuildRuntimeDeps_should_WirePRWatchStatusProviderAndClearOnShutdown_Whe
 
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
-	srv := NewServerWithDeps("localhost:0", deps)
+	srv := NewServerWithDeps("localhost:0", deps, nil)
 	require.NotNil(t, prwatchhost.CurrentStatusProvider(), "startPRWatch must install the status provider")
 	st := prwatchhost.CurrentStatusProvider()()
 	assert.False(t, st.Polls, "flag defaults off: nothing polls")

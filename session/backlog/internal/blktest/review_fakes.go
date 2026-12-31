@@ -51,10 +51,12 @@ type FakeCustomCheckCaller struct {
 	LastKey      headless.FeatureKey
 	LastSystem   string
 	LastUserText string
+	LastOpts     headless.CallOptions
 }
 
-func (f *FakeCustomCheckCaller) CallBlocking(_ context.Context, key headless.FeatureKey, systemPrompt, userPrompt string, _ headless.CallOptions, _ headless.CostSink) (string, error) {
+func (f *FakeCustomCheckCaller) CallBlocking(_ context.Context, key headless.FeatureKey, systemPrompt, userPrompt string, opts headless.CallOptions, _ headless.CostSink) (string, error) {
 	f.Called = true
+	f.LastOpts = opts
 	f.LastKey = key
 	f.LastSystem = systemPrompt
 	f.LastUserText = userPrompt

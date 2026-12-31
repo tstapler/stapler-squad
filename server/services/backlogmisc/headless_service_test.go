@@ -286,3 +286,25 @@ func TestHeadlessService_RunHeadlessCall_UserPromptOverLimit_ReturnsInvalidArgum
 		assert.Equal(t, connect.CodeInvalidArgument, connectErr.Code())
 	}
 }
+
+// The caller picks the feature key, so two requests with one key are unrelated.
+func TestHeadlessService_RunHeadlessCall_should_NotResume_When_KeyIsReused(t *testing.T) {
+	t.Parallel()
+	runner := headless.NewFakeRunner(firstCallJSONHS("s1", "one"), firstCallJSONHS("s2", "two"))
+	_, client := newHeadlessTestServer(t, headless.NewPoolWithRunner(headless.PoolConfig{}, runner))
+
+	for range 2 {
+		stream, err := client.RunHeadlessCall(t.Context(), connect.NewRequest(&sessionv1.RunHeadlessCallRequest{
+			FeatureKey: "custom",
+			UserPrompt: "say hello",
+		}))
+		require.NoError(t, err)
+		for stream.Receive() {
+		}
+		require.NoError(t, stream.Err())
+		require.NoError(t, stream.Close())
+	}
+
+	require.Equal(t, 2, runner.CallCount())
+	assert.NotContains(t, runner.ArgsForCall(1), "--resume")
+}

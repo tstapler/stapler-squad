@@ -23,7 +23,6 @@ go_library(
         "//log",
         "//pkg/events",
         "//proto/session/v1:sessionv1_go",
-        "//session",
         "//session/dbpool",
         "//session/domain",
         "//telemetry",
@@ -65,7 +64,6 @@ go_test(
     deps = [
         "//internal/termlat",
         "//pkg/events",
-        "//session",
         "//session/dbpool",
         "//session/domain",
         "//session/instance",

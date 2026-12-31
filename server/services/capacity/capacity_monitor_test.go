@@ -302,6 +302,13 @@ func TestCapacityMonitor_RateLimitWarning(t *testing.T) {
 	}
 }
 
+func TestEstimateCost_SonnetFloorMatchesModelRate(t *testing.T) {
+	t.Parallel()
+	m := &CapacityMonitor{}
+	assert.InDelta(t, 12.0, m.estimateCost("claude --model claude-sonnet-5-6", 1_000_000, 1_000_000), 0.0001)
+	assert.InDelta(t, 18.0, m.estimateCost("claude --model claude-sonnet-4-6", 1_000_000, 1_000_000), 0.0001)
+}
+
 func TestIsIdleWaitTurn(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

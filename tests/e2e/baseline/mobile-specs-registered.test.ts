@@ -5,12 +5,13 @@ import * as path from "path";
 const e2eDir = path.join(__dirname, "..");
 const config = fs.readFileSync(path.join(e2eDir, "playwright.config.ts"), "utf8");
 
-const MULTI_PR_MOBILE_SPECS = [
+const MOBILE_ONLY_SPEC_FILES = [
   "multi-pr-session-mobile.spec.ts",
   "artifacts-tab-mobile.spec.ts",
   "artifacts-view-mobile.spec.ts",
   "omnibar-find-pr-mobile.spec.ts",
   "backlog-import-close-issue-mobile.spec.ts",
+  "terminal-link-tap-mobile.spec.ts",
 ];
 
 // Desktop-run before this plan and unchanged by it; moving them is out of scope.
@@ -36,8 +37,8 @@ function projectBlock(name: string): string {
 describe("mobile spec registration", () => {
   const mobileOnly = arrayLiteral("MOBILE_ONLY_SPECS");
 
-  test("MS1: the five multi-PR mobile specs are MOBILE_ONLY_SPECS patterns", () => {
-    expect(mobileOnly.sort()).toEqual(MULTI_PR_MOBILE_SPECS.map((f) => `**/${f}`).sort());
+  test("MS1: MOBILE_ONLY_SPECS holds exactly the listed mobile specs", () => {
+    expect(mobileOnly.sort()).toEqual(MOBILE_ONLY_SPEC_FILES.map((f) => `**/${f}`).sort());
   });
 
   test("MS2: MOBILE_SPECS includes MOBILE_ONLY_SPECS, so both mobile projects run them", () => {

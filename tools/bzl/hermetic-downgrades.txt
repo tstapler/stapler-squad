@@ -11,9 +11,7 @@
 #                   unchecked) covers it. `pending` rows still count in H4.
 #
 # A row is removed together with its tag once `bazel run //tools/bzl/determinism` (bazel-determinism.yml) reports
-# the action matched ("NOTE ... may be removed"). Rows below are the tags that exist in the tree today; add a row in
-# the same change that adds a new `no-remote-cache` tag.
+# the action matched ("NOTE ... may be removed"). Add a row in the same change that adds a new `no-remote-cache` tag.
 #
 # Not listed: the tmux build (tools/bzl/tmux) builds from the pinned tarball through rules_foreign_cc and carries no
 # downgrade tag; D-HERMETIC would only apply if that build were changed to a host cc genrule.
-BunWebBuild | bun + node_modules from the web_node_modules repository rule | .bun-version, web-app/bun.lock | tools/bzl/bun/bun.bzl exec_tags: node_modules not proven byte-reproducible (Story 7.7); also no-sandbox (S4: sandboxed cost 2.6x make) | pending

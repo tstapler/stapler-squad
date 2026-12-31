@@ -1,8 +1,9 @@
 version: "2"
 
 run:
-  # ponytail: single-threaded to avoid golangci-lint v2.11.4 race on //go:build go1.26 files
-  concurrency: 1
+  # Was 1 while go.mod said go 1.25 and dependencies shipped go1.26-tagged files (v2.11.4 panicked on them).
+  # Set it back to 1 if a type-checking panic returns, e.g. under a Go newer than the one golangci-lint was built with.
+  concurrency: 4
 
 linters:
   enable:
@@ -139,6 +140,14 @@ linters:
           deny:
             - pkg: "github.com/tstapler/stapler-squad/server/services/fsops/fsopstest"
               desc: "server/services/fsops/fsopstest holds test fixtures; import it from _test.go files only"
+        # main wires the embed; an import from server would make every web-only change rebuild and retest it.
+        server_no_web_embed:
+          files:
+            - "**/server/**"
+            - "!**/server/web/**"
+          deny:
+            - pkg: "github.com/tstapler/stapler-squad/server/web$"
+              desc: "server takes the web UI as a WebDistFunc from main; importing server/web retests the server on every web change"
         push_no_services:
           files:
             - "**/server/push/**"
@@ -217,6 +226,18 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/ent
             - github.com/tstapler/stapler-squad/session/flow
+        # session/backlog/mergehold is the auto-merge hold leaf: it never imports session or server;
+        # the backlog's PRs and the notifier arrive as Ports.
+        isolate_mergehold:
+          list-mode: strict
+          files:
+            - "**/session/backlog/mergehold/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/github
+            - github.com/tstapler/stapler-squad/log
+            - github.com/tstapler/stapler-squad/session/domain
         # session/wakestore is a persistence leaf embedded by session.EntRepository: it never imports
         # session, github or server.
         isolate_wakestore:
@@ -777,6 +798,16 @@ linters:
             - $gostd
             - github.com/tstapler/stapler-squad/executor/safeexec$
             - github.com/tstapler/stapler-squad/session/domain/remotespec$
+        # session/sshconfig resolves an ssh_config alias with `ssh -G`: stdlib, safeexec and the remotespec alias type.
+        isolate_sshconfig:
+          list-mode: strict
+          files:
+            - "**/session/sshconfig/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/executor/safeexec$
+            - github.com/tstapler/stapler-squad/session/domain/remotespec$
         # session/shellstore is a persistence leaf embedded by session.EntRepository: it never
         # imports session, github or server.
         isolate_shellstore:
@@ -1085,6 +1116,7 @@ linters:
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/server/notifications
+            - github.com/tstapler/stapler-squad/server/middleware
             - github.com/tstapler/stapler-squad/server/services/access
             - github.com/tstapler/stapler-squad/server/services/approvalkit
             - github.com/tstapler/stapler-squad/server/services/approvals
@@ -1113,6 +1145,7 @@ linters:
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
             - github.com/tstapler/stapler-squad/internal/hookipc
             - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/server/middleware
             - github.com/tstapler/stapler-squad/server/services/access
             - github.com/tstapler/stapler-squad/server/services/auditkit
             - github.com/tstapler/stapler-squad/server/services/featureflags
@@ -1895,6 +1928,7 @@ linters:
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/cmdtransport$
             - github.com/tstapler/stapler-squad/session/domain/remotespec$
+            - github.com/tstapler/stapler-squad/session/sshconfig$
             - github.com/tstapler/stapler-squad/session/sshremote$
             - github.com/tstapler/stapler-squad/session/sshtransport$
             - github.com/tstapler/stapler-squad/session/tmux$
@@ -2626,6 +2660,9 @@ linters:
       - path: "^session/"
         linters: [gochecknoglobals]
       - path: "^server/"
+        linters: [gochecknoglobals]
+      # Source guards moved here from server/ and session/ keep those packages' exemption.
+      - path: "^tools/sourceguards/"
         linters: [gochecknoglobals]
       - path: "^cmd/"
         linters: [gochecknoglobals]

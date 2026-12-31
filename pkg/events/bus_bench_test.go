@@ -3,9 +3,6 @@ package events
 import (
 	"context"
 	"testing"
-
-	"github.com/tstapler/stapler-squad/session/instance"
-	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // BenchmarkEventBusPublish benchmarks event publishing throughput.
@@ -13,7 +10,7 @@ func BenchmarkEventBusPublish(b *testing.B) {
 	bus := NewEventBus(100)
 	defer bus.Close()
 
-	testEvent := NewSessionCreatedEvent(instance.NewWithData(fields.Data{Title: "bench-test"}))
+	testEvent := NewSessionCreatedEvent(newFakeSession("bench-test"))
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -61,7 +58,7 @@ func BenchmarkEventBusPublishWithSubscribers(b *testing.B) {
 				}()
 			}
 
-			testEvent := NewSessionCreatedEvent(instance.NewWithData(fields.Data{Title: "bench-test"}))
+			testEvent := NewSessionCreatedEvent(newFakeSession("bench-test"))
 
 			b.ResetTimer()
 			b.ReportAllocs()
@@ -88,7 +85,7 @@ func BenchmarkEventBusConcurrentPublish(b *testing.B) {
 		}
 	}()
 
-	testEvent := NewSessionCreatedEvent(instance.NewWithData(fields.Data{Title: "bench-test"}))
+	testEvent := NewSessionCreatedEvent(newFakeSession("bench-test"))
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -123,7 +120,7 @@ func BenchmarkEventBusSubscriberCount(b *testing.B) {
 
 // BenchmarkEventCreation benchmarks event constructor performance.
 func BenchmarkEventCreation(b *testing.B) {
-	testSession := instance.NewWithData(fields.Data{Title: "test"})
+	testSession := newFakeSession("test")
 
 	b.Run("SessionCreated", func(b *testing.B) {
 		b.ReportAllocs()
@@ -167,7 +164,7 @@ func BenchmarkEventBusEndToEnd(b *testing.B) {
 		}
 	}()
 
-	testEvent := NewSessionCreatedEvent(instance.NewWithData(fields.Data{Title: "bench-test"}))
+	testEvent := NewSessionCreatedEvent(newFakeSession("bench-test"))
 
 	b.ResetTimer()
 	b.ReportAllocs()

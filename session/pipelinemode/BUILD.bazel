@@ -8,6 +8,7 @@ go_library(
         "pipeline_mode_seed.go",
         "pipeline_mode_validation.go",
         "prompt_sections.go",
+        "seed_upgrade.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/session/pipelinemode",
     visibility = ["//visibility:public"],
@@ -16,6 +17,7 @@ go_library(
         "//session/domain",
         "//session/stagecfg",
         "//session/tokens",
+        "//tools/bzl/ent",
     ],
 )
 
@@ -31,7 +33,9 @@ go_test(
         "pipeline_mode_seed_test.go",
         "pipeline_mode_validation_test.go",
         "prompt_sections_test.go",
+        "seed_upgrade_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":pipelinemode"],
     deps = [
         "//session/domain",
@@ -49,7 +53,7 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//server/services:__pkg__",
-        "//session:__pkg__",
+        "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )

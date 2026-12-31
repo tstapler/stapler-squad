@@ -26,13 +26,18 @@ func ResolveEnvVars(program string, own map[string]string) map[string]string {
 	return envVars
 }
 
+// SessionEnv returns the pair that marks a process as belonging to a session, if it has a UUID.
+func SessionEnv(sessionUUID string) []string {
+	if sessionUUID == "" {
+		return nil
+	}
+	return []string{"STAPLER_SESSION_UUID=" + sessionUUID}
+}
+
 // ExtraEnv returns the KEY=VALUE pairs to inject via tmux new-session -e flags:
 // STAPLER_SESSION_UUID plus ResolveEnvVars.
 func ExtraEnv(sessionUUID, program string, own map[string]string) []string {
-	var extraEnv []string
-	if sessionUUID != "" {
-		extraEnv = append(extraEnv, "STAPLER_SESSION_UUID="+sessionUUID)
-	}
+	extraEnv := SessionEnv(sessionUUID)
 	for k, v := range ResolveEnvVars(program, own) {
 		extraEnv = append(extraEnv, fmt.Sprintf("%s=%s", k, v))
 	}

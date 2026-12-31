@@ -17,6 +17,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -93,4 +94,27 @@ func TestNativeProcessManager_Close_should_TerminateWholeProcessGroup(t *testing
 
 	require.NoError(t, wait.WaitForCondition(func() bool { return processGone(grandchild) }, wait.SlowWaitConfig()),
 		"Close must terminate the grandchild through the process-group signal")
+}
+
+// Resume relaunches on the same session object; a PID cached from the old pane
+// would stop the history linker from recognising the new process.
+func TestTmuxProcessManager_Start_should_ForgetTheOldPanePID_When_Relaunching(t *testing.T) {
+	t.Parallel()
+	s := tmux.NewTmuxSessionWithServerSocket("relaunch", "sleep 300", "test_", testTmuxSocket(t))
+	tm := &TmuxProcessManager{}
+	tm.SetSession(s)
+	require.NoError(t, tm.Start(t.TempDir()))
+	t.Cleanup(func() { _ = tm.Close() })
+	before, err := tm.GetPanePID()
+	require.NoError(t, err)
+
+	for name, relaunch := range map[string]func(string) error{"Start": tm.Start, "RestoreWithWorkDir": tm.RestoreWithWorkDir} {
+		require.NoError(t, s.Close())
+		require.NoError(t, relaunch(t.TempDir()))
+
+		after, err := tm.GetPanePID()
+		require.NoError(t, err)
+		assert.NotEqual(t, before, after, name)
+		before = after
+	}
 }

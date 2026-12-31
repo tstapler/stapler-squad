@@ -419,3 +419,39 @@ func TestSchedule_should_ReturnUnavailable_When_PRSourceCannotServeTheTrigger(t 
 	require.NoError(t, cerr)
 	assert.Zero(t, live)
 }
+
+func TestSchedule_should_RefuseGuidanceAnswered_When_RequestHasNoAsker(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.guidance.open("gNone", "")
+
+	err := r.scheduleAs("session-a", domain.GuidanceAnsweredSpec{GuidanceRequestID: "gNone"})
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Contains(t, err.Error(), "is not yours")
+	r.requireNoRows("session-a")
+}
+
+// An empty owner equals an empty asker, so only the explicit empty-asker clause refuses it.
+func TestAuthorizeGuidanceRequest_should_RefuseEmptyOwner_When_RequestHasNoAsker(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.guidance.open("gNone", "")
+
+	err := r.d.authorizeGuidanceRequest(context.Background(), "", "gNone")
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Contains(t, err.Error(), "is not yours")
+}
+
+func TestOnGuidanceAnswered_should_NotWake_When_RequestWasCancelledSilently(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.start(r.d)
+	r.guidance.open("g3", "owner-1")
+	row := r.schedule(domain.GuidanceAnsweredSpec{GuidanceRequestID: "g3"}, "owner action answered")
+	r.eventually(func() bool { return len(r.d.index.lookup(domain.WakeTriggerGuidanceAnswered, "g3")) == 1 })
+	r.guidance.cancel("g3", domain.CancelReasonItemClosed.String())
+
+	r.d.OnGuidanceAnswered(context.Background(), "g3")
+
+	assert.Equal(t, domain.WakeStatusPending, r.status(row.ID))
+}

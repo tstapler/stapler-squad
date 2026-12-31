@@ -96,7 +96,7 @@ type controlModeCommander interface {
 var cmReadAttemptTimeout = 3 * time.Second
 
 func isReadOnlyTmuxCommand(args []string) bool {
-	return len(args) > 0 && (args[0] == "list-sessions" || args[0] == "show-environment")
+	return len(args) > 0 && (args[0] == "list-sessions" || args[0] == "show-environment" || args[0] == "list-panes")
 }
 
 // newControlModeFirstRunner routes each tmux command over the first control-mode
@@ -185,6 +185,9 @@ var safeSessionNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // already rejected by the missing-separator check; this catches a name+epoch that
 // still carries a separator.
 var mangledSuffixRe = regexp.MustCompile(`_\d{9,}$`)
+
+// muxSessionPrefix starts every ssq-mux session name (mux.GenerateSessionName, mux.RunWithName).
+const muxSessionPrefix = tmux.TmuxPrefix + "ext_"
 
 // sweepVerdict is the decision for one candidate tmux session.
 type sweepVerdict int
@@ -301,10 +304,33 @@ func (k knownSessions) classifyByUUID(run tmuxRunFunc, target string) sweepVerdi
 		}
 		return verdictOrphan
 	case strings.Contains(stderr, "unknown variable: STAPLER_SESSION_UUID"):
+		name := strings.TrimPrefix(target, "=")
+		// ssq-mux sessions never carry the variable; one with a running pane hosts
+		// a process in the user's terminal, so only a finished one is an orphan.
+		if strings.HasPrefix(name, muxSessionPrefix) && !allPanesDead(run, target) {
+			return verdictIgnore
+		}
 		return verdictOrphan // pre-UUID session
 	default:
 		return verdictUnsure // timeout, vanished session, or any other failure
 	}
+}
+
+// allPanesDead reports that every pane of the session has exited; false when unsure.
+func allPanesDead(run tmuxRunFunc, target string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), orphanStepTimeout)
+	defer cancel()
+	out, _, err := run(ctx, "list-panes", "-s", "-t", target+":", "-F", "#{pane_dead}")
+	if err != nil {
+		return false
+	}
+	states := strings.Fields(string(out))
+	for _, dead := range states {
+		if dead != "1" {
+			return false
+		}
+	}
+	return len(states) > 0
 }
 
 // stillSameSession re-reads the target right before the kill: the name must still

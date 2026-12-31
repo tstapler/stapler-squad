@@ -198,6 +198,9 @@ func (c *CLIBackend) Available() bool    { _, err := c.lookPath(c.spec.Binary); 
 
 // CallBlocking implements PoolClient.
 func (c *CLIBackend) CallBlocking(ctx context.Context, _ FeatureKey, systemPrompt, userPrompt string, opts CallOptions, sink CostSink) (string, error) {
+	if opts.NoTools {
+		return "", fmt.Errorf("%s backend: %w", c.spec.Name, errNoToolsUnsupported)
+	}
 	bin, err := c.lookPath(c.spec.Binary)
 	if err != nil {
 		return "", fmt.Errorf("%s backend: %w", c.spec.Name, err)

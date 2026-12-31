@@ -1,6 +1,7 @@
 "use client";
 
 import { ArgvEditor } from "./ArgvEditor";
+import { SshAliasFields, type SshAliasApi } from "./SshAliasFields";
 import { CommandPreview } from "./CommandPreview";
 import { TrustNote } from "./TrustNote";
 import { envNamesError, previewArgv, targetError } from "./remoteCommandValidation";
@@ -9,7 +10,7 @@ import * as formStyles from "./AddRemoteForm.css";
 import * as styles from "./RemoteKindFields.css";
 
 /** The remote kinds this form can create. `ssh` is the default direct connection. */
-export type FormRemoteKind = "ssh" | "stdio";
+export type FormRemoteKind = "ssh" | "stdio" | "sshconfig";
 
 export interface DirectFieldsState {
   host: string;
@@ -34,7 +35,7 @@ export interface RemoteKindRadiosProps {
 
 /** Kind radios; rendered only when `ssh_command_remotes` is on. The stdio radio carries its own disabled reason. */
 export function RemoteKindRadios({ kind, onChange, gate, disabled }: RemoteKindRadiosProps) {
-  if (!gate.flagOn) return null;
+  if (!gate.flagOn && !gate.aliasFlagOn) return null;
   const reason = commandKindDisabledReason(gate);
   return (
     <fieldset className={styles.fieldset} data-testid="add-remote-kind">
@@ -50,18 +51,34 @@ export function RemoteKindRadios({ kind, onChange, gate, disabled }: RemoteKindR
         />
         Direct SSH
       </label>
-      <label className={styles.radioRow}>
-        <input
-          type="radio"
-          name="add-remote-kind"
-          checked={kind === "stdio"}
-          onChange={() => onChange("stdio")}
-          disabled={disabled || reason !== null}
-          aria-describedby={reason ? "add-remote-kind-stdio-reason" : undefined}
-          data-testid="add-remote-kind-stdio"
-        />
-        SSH via command
-      </label>
+      {gate.flagOn && (
+        <label className={styles.radioRow}>
+          <input
+            type="radio"
+            name="add-remote-kind"
+            checked={kind === "stdio"}
+            onChange={() => onChange("stdio")}
+            disabled={disabled || reason !== null}
+            aria-describedby={reason ? "add-remote-kind-stdio-reason" : undefined}
+            data-testid="add-remote-kind-stdio"
+          />
+          SSH via command
+        </label>
+      )}
+      {gate.aliasFlagOn && (
+        <label className={styles.radioRow}>
+          <input
+            type="radio"
+            name="add-remote-kind"
+            checked={kind === "sshconfig"}
+            onChange={() => onChange("sshconfig")}
+            disabled={disabled || reason !== null}
+            aria-describedby={reason ? "add-remote-kind-stdio-reason" : undefined}
+            data-testid="add-remote-kind-sshconfig"
+          />
+          SSH config alias
+        </label>
+      )}
       {reason && (
         <p id="add-remote-kind-stdio-reason" className={styles.reason} data-testid="add-remote-kind-stdio-reason">
           {reason}
@@ -80,6 +97,10 @@ export interface RemoteKindFieldsProps {
   command: CommandFieldsState;
   onCommandChange: (patch: Partial<CommandFieldsState>) => void;
   locked: boolean;
+  /** Required for kind "sshconfig": the alias RPCs and the selected alias. */
+  aliasApi?: SshAliasApi;
+  alias?: string;
+  onAliasChange?: (alias: string) => void;
 }
 
 /** The fields that differ per kind: host/user/port for direct SSH, the argv editor and workspace for `stdio`. */
@@ -91,7 +112,17 @@ export function RemoteKindFields({
   command,
   onCommandChange,
   locked,
+  aliasApi,
+  alias = "",
+  onAliasChange,
 }: RemoteKindFieldsProps) {
+  if (kind === "sshconfig" && aliasApi && onAliasChange) {
+    return (
+      <>
+        <SshAliasFields api={aliasApi} value={alias} onChange={onAliasChange} disabled={locked} />
+      </>
+    );
+  }
   if (kind === "stdio") {
     const targetMsg = command.target === "" ? null : targetError(command.target);
     const envMsg = envNamesError(command.envNames);

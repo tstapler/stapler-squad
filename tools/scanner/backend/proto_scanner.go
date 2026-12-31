@@ -365,6 +365,8 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"CreateRemote":           "remote:create",
 	"DeleteRemote":           "remote:delete",
 	"UpdateRemote":           "remote:update",
+	"ListSSHAliases":         "remote:list-ssh-aliases",
+	"ResolveSSHAlias":        "remote:resolve-ssh-alias",
 	// Session move RPCs (SessionMoveService in session_move.proto).
 	"CheckSessionMove":  "session-move:check",
 	"StartSessionMove":  "session-move:start",
@@ -452,6 +454,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// verbatim, same failure mode as the SearchGitHubRepos comment above.
 	"CreateGuidanceRequest":          "guidance-request:create",
 	"AnswerGuidanceRequest":          "guidance-request:answer",
+	"SubmitAsk":                      "guidance-request:submit-ask",
 	"GetGuidanceRequest":             "guidance-request:get",
 	"ListGuidanceRequests":           "guidance-request:list",
 	"ListAllPendingGuidanceRequests": "guidance-request:list-all-pending",

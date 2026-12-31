@@ -1,6 +1,7 @@
 import { fireEvent, render } from "@testing-library/react";
 import { useQueueDenseKeys } from "../useQueueDenseKeys";
 import { registry } from "@/lib/shortcuts/shortcutRegistry";
+import { setSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 
 function Harness(p: { enabled?: boolean; blocked?: boolean; onStep: (d: 1 | -1) => void; onToggleHelp: () => void; onCloseHelp?: () => void; foreign?: boolean; nested?: boolean; tray?: boolean; openMenu?: boolean; trigger?: boolean }) {
   useQueueDenseKeys({ enabled: p.enabled ?? true, blocked: p.blocked ?? false, onStep: p.onStep, onToggleHelp: p.onToggleHelp, onCloseHelp: p.onCloseHelp ?? (() => undefined) });
@@ -30,6 +31,19 @@ const setup = (props: Partial<Parameters<typeof Harness>[0]> = {}) => {
 };
 
 describe("useQueueDenseKeys", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("]/[/? do nothing and are left unclaimed while single-character shortcuts are off; Escape still works", () => {
+    const onCloseHelp = jest.fn();
+    const { onStep, onToggleHelp, getByTestId } = setup({ blocked: true, onCloseHelp });
+    setSingleCharEnabled(false);
+    for (const key of ["]", "[", "?"]) expect(fireEvent.keyDown(getByTestId("row"), { key })).toBe(true);
+    expect(onStep).not.toHaveBeenCalled();
+    expect(onToggleHelp).not.toHaveBeenCalled();
+    fireEvent.keyDown(getByTestId("row"), { key: "Escape" });
+    expect(onCloseHelp).toHaveBeenCalledTimes(1);
+  });
+
   it("] steps forward, [ steps back, ? toggles help", () => {
     const { onStep, onToggleHelp, getByTestId } = setup();
     fireEvent.keyDown(getByTestId("row"), { key: "]" });

@@ -1,5 +1,6 @@
 "use client";
 
+import { getSingleCharEnabled, useSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import { useEffect, useRef, useState, useCallback, useImperativeHandle, forwardRef } from "react";
 import type { LogEntry as ProtoLogEntry } from "@/gen/session/v1/session_pb";
 import { useLogViewer, type LogViewerTimeRange, type LogEntry } from "@/lib/hooks/useLogViewer";
@@ -35,6 +36,7 @@ interface LogViewerProps {
 export interface LogViewerHandle {
   /** Re-fetches from the server — for a page-level "Refresh" action. */
   refresh: () => void;
+  openShortcutHelp: () => void;
 }
 
 /**
@@ -73,7 +75,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
     refresh,
   } = useLogViewer(source, sessionId, { timeRange, limit });
 
-  useImperativeHandle(ref, () => ({ refresh }), [refresh]);
+  useImperativeHandle(ref, () => ({ refresh, openShortcutHelp: () => setShowShortcutHelp(true) }), [refresh]);
 
   useEffect(() => {
     onStateChange?.({ logs, rawEntries, totalCount: serverTotalCount, lastRefresh, error });
@@ -88,6 +90,8 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
+  // The app logs page has its own footer button; the session tab needs one once `?` is off.
+  const sessionNeedsHelpButton = !useSingleCharEnabled() && source === "session";
 
   // T9: Keyboard shortcuts — liveTailEnabled in a ref to avoid stale closure
   const liveTailEnabledRef = useRef(liveTailEnabled);
@@ -139,7 +143,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
           setLiveTailEnabled(!liveTailEnabledRef.current);
           break;
         case "?":
-          setShowShortcutHelp((prev) => !prev);
+          if (getSingleCharEnabled()) setShowShortcutHelp((prev) => !prev);
           break;
         case "j":
         case "ArrowDown": {
@@ -233,6 +237,7 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
         liveTailEnabled={liveTailEnabled}
         isFollowing={isFollowing}
         onLiveTailChange={setLiveTailEnabled}
+        onOpenShortcutHelp={sessionNeedsHelpButton ? () => setShowShortcutHelp(true) : undefined}
       />
 
       {/* Scroll region — flex: 1 so it fills the remaining height */}
@@ -255,8 +260,8 @@ export const LogViewer = forwardRef<LogViewerHandle, LogViewerProps>(function Lo
         />
       </div>
 
-      {/* Shortcut help overlay is app-surface-only — session tab is too compact */}
-      {source === "app" && (
+      {/* The session tab is too compact for `?` help, except via its button when `?` is off. */}
+      {(source === "app" || sessionNeedsHelpButton) && (
         <ShortcutHelpOverlay
           isOpen={showShortcutHelp}
           onClose={() => setShowShortcutHelp(false)}

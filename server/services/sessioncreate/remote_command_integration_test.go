@@ -173,3 +173,83 @@ func TestStdioRemoteSession_should_StillCreateDirectRemote_When_FlagOff(t *testi
 	require.NoError(t, err)
 	env.requireWorktreeAndTmux(t, created, title)
 }
+
+const (
+	sshStubArg         = "__ssh_stub__"
+	sshConfigFlagName  = "ssh_config_remotes"
+	sshconfigAliasName = "dev-box"
+	// The stub's canned ssh -G answer: a proxied alias, so the dial goes through `ssh -W`.
+	stubFinalHop = "dev.example.com:2222"
+)
+
+// runSSHStub is the fake `ssh`: `-G -- <alias>` prints a canned resolution and `-W host:port -- <alias>`
+// relays stdio to the sshd address given as its first argument.
+func runSSHStub(args []string) int {
+	if len(args) < 1 {
+		return 2
+	}
+	sshdAddr, rest := args[0], args[1:]
+	for _, a := range rest {
+		switch a {
+		case "-G":
+			_, _ = os.Stdout.WriteString("hostname dev.example.com\nport 2222\nproxyjump jump.example.com\n")
+			return 0
+		case "-W":
+			return runStdioRelay([]string{"relay", sshdAddr})
+		}
+	}
+	return 2
+}
+
+// R3: session creation on an ssh_config alias whose final hop is reached through `ssh -W`, with the
+// final hop's key (not a jump host's) trusted. The stub `ssh` on PATH answers `-G` and `-W`.
+func TestCreateSession_SshconfigAlias(t *testing.T) {
+	requireTmux(t)
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh: the in-process sshd runs commands through it")
+	}
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	sshd := startNoAuthSSHD(t)
+	env := newRemoteCreateEnv(t, sshd)
+
+	binDir := t.TempDir()
+	require.NoError(t, os.Chmod(binDir, 0o700))
+	script := "#!/bin/sh\nexec '" + exe + "' " + sshStubArg + " '" + sshd.addr + "' \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "ssh"), []byte(script), 0o700))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	sshCfg := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, os.WriteFile(sshCfg, []byte("Host "+sshconfigAliasName+"\n"), 0o600))
+	t.Setenv("STAPLER_SQUAD_SSH_CONFIG", sshCfg)
+
+	keyStore, _ := env.f.deps.RemoteStores()
+	known, err := sshremote.NewKnownHostsStore(sshremote.WithKnownHostsPath(filepath.Join(t.TempDir(), "known_hosts")))
+	require.NoError(t, err)
+	require.NoError(t, known.Trust(stubFinalHop, sshd.hostKey), "only the final hop is trusted; the jump host has no entry")
+	require.NoError(t, known.Trust(sshd.addr, sshd.hostKey))
+
+	reg := remoteregistry.NewRegistry(remoteregistry.WithSSHPool(sshtransport.NewSSHClientPool()),
+		remoteregistry.WithFlagEnabled(func(f string) bool { return f == sshConfigFlagName }))
+	require.NoError(t, remoteregistry.RegisterBuiltinFactories(reg, remoteregistry.BuiltinDeps{
+		Stores: func() (*sshremote.KeyStore, *sshremote.KnownHostsStore) { return keyStore, known },
+	}))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = reg.CloseAll(ctx)
+	})
+	env.f.deps.Remotes = func() *remoteregistry.Registry { return reg }
+
+	const name = "alias-1"
+	cfg := &config.Config{BranchPrefix: "session/", Remotes: []config.RemoteConfig{{
+		Name: name, Kind: string(remotespec.KindSSHConfig), Alias: sshconfigAliasName, BasePath: env.basePath,
+	}}}
+	e := &stdioCreateEnv{remoteCreateEnv: env, cfg: cfg}
+	const title = "sshconfig-approval"
+
+	created, err := e.setup(&proccontract.RemoteTarget{Name: name, BasePath: env.basePath}, title)
+
+	require.NoError(t, err)
+	env.requireWorktreeAndTmux(t, created, title)
+	env.requireApprovalRoundTrip(t, created, title)
+}

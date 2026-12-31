@@ -113,6 +113,12 @@ func (Session) Fields() []ent.Field {
 		field.Bool("one_shot").
 			Default(false).
 			Comment("When true, runs claude in -p mode; session exits after task completes."),
+		field.String("conversation_cleared_uuid").
+			Optional().
+			Comment("Claude conversation the user last cleared; it must not be resumed or re-adopted."),
+		field.Time("conversation_cleared_at").
+			Optional().
+			Nillable(),
 		// Review-queue interaction state — persisted so these survive restarts.
 		field.Time("last_user_response").
 			Optional().

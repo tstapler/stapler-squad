@@ -1,4 +1,5 @@
 import type { PaneId, PaneNode, LeafPane, SplitPane, PaneState, SessionDetailTab, PaneViewKind } from "./paneTypes";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 export const MIN_RATIO = 0.1;
 export const MAX_RATIO = 0.9;
@@ -28,7 +29,16 @@ export function createLeaf(id?: PaneId, activeTab: SessionDetailTab = "terminal"
   return { type: "leaf", id: id ?? generatePaneId(), sessionId: null, activeTab, viewKind };
 }
 
-/** Return the initial pane state: a vertical split with session-list on the left and session-detail on the right */
+/** Matches PaneSplitRenderer's narrow layout, where only the focused pane is rendered. */
+function isNarrowViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.innerWidth < 900 || window.matchMedia?.(SHORT_LANDSCAPE).matches === true;
+}
+
+/**
+ * Return the initial pane state: a vertical split with session-list on the left and session-detail on the right.
+ * Focus starts on the detail pane, or on the list when narrow so the first screen isn't an empty pane.
+ */
 export function initialPaneState(): PaneState {
   const listLeaf = createLeaf(undefined, "terminal", "session-list");
   const detailLeaf = createLeaf(undefined, "terminal", "session-detail");
@@ -42,7 +52,7 @@ export function initialPaneState(): PaneState {
   };
   return {
     root: splitNode,
-    focusedPaneId: detailLeaf.id,
+    focusedPaneId: isNarrowViewport() ? listLeaf.id : detailLeaf.id,
     zoomedPaneId: null,
   };
 }

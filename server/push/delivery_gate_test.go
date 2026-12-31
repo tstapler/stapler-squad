@@ -102,7 +102,7 @@ func TestStatusChangePush_ShouldPassSessionUUIDToGate_WhenInstanceHasUUID(t *tes
 	var seen string
 	n := &mockNotifier{name: "rec"}
 	ev := stoppedEvent("t", false)
-	ev.Session.UUID = "uuid-1"
+	ev.Session.(*instance.Instance).UUID = "uuid-1"
 	deliverEvent(context.Background(), ev, newDedupTracker(0), []Notifier{n}, gateFunc(func(id string) bool {
 		seen = id
 		return false

@@ -12,11 +12,11 @@ service HeadlessService {
 
 // RunHeadlessCallRequest specifies the parameters for a headless LLM call.
 message RunHeadlessCallRequest {
-  // feature_key identifies which AI feature session pool to use.
+  // feature_key identifies the AI feature. Every call starts a new conversation.
   // Allowed values: "review", "summarize", "pr-description", "commit-message", "custom".
   string feature_key = 1;
 
-  // system_prompt is the stable system-level instruction sent on first call.
+  // system_prompt is the stable system-level instruction for the call.
   string system_prompt = 2;
 
   // user_prompt is the per-call user message.

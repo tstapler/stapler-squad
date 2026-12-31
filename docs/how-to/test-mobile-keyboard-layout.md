@@ -10,7 +10,7 @@ How to check that a modal fills the area above the soft keyboard, what each tool
 | `resizes-content` | shrinks | shrinks | Chrome Android before 108, or `<meta name="viewport" content="..., interactive-widget=resizes-content">` (same source) |
 | `overlays-content` | unchanged | unchanged | `navigator.virtualKeyboard.overlaysContent = true`; the page reads `env(keyboard-inset-height)` ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/VirtualKeyboard_API)) |
 
-The app targets `resizes-visual`: `ViewportProvider` publishes `--vv-top` / `--vv-height` / `--keyboard-height` / `data-vkb` and `styles/viewportOverlay.ts` sizes overlays from them. Safe-area insets are separate: while the keyboard is open `--safe-area-bottom` is zeroed (the keyboard covers the home-indicator area).
+The app targets `resizes-visual`: `ViewportProvider` publishes `--vv-top` / `--vv-height` / `--vv-bottom-extra` / `--keyboard-height` / `data-vkb` and `styles/viewportOverlay.ts` sizes overlays from them. Safe-area insets are separate: while the keyboard is open `--safe-area-bottom` is zeroed (the keyboard covers the home-indicator area).
 
 ## Options
 
@@ -73,10 +73,55 @@ Use it when `?kbdebug=1` shows the dead band sits below `visualViewport` (so CSS
 | `vk.overlaysContent=true` / `false` | Sets `navigator.virtualKeyboard.overlaysContent` |
 | `log now` | Ships a reading immediately |
 
-Lines: red = visual viewport bottom, lime = `innerHeight`, magenta = `virtualKeyboard.boundingRect.top`, orange = `innerHeight - boundingRect.height`, cyan = our overlay frame. The panel shows `inner`, `outer`, `screen`, `availH`, `clientH`, `docClientH`, `vv` height/top/pageTop/scale, `dpr`, `vkBox`, and `zoom` (`screen.width / innerWidth`). Each mode change, `geometrychange`, resize and focus change also ships one `[kbdebug-lab] ...` line (at most 60 per load) to `~/.stapler-squad/**/logs/staplersquad.log`: `grep -F '[kbdebug-lab]'`.
+Lines: red = visual viewport bottom, lime = `innerHeight`, magenta = `virtualKeyboard.boundingRect.top`, orange = `innerHeight - boundingRect.height`, cyan = our overlay frame. The panel shows `inner`, `outer`, `screen`, `availH`, `clientH`, `docClientH`, `vv` height/top/pageTop/scale, `dpr`, `vkBox`, and `zoom` (`screen.width / innerWidth`; only meaningful for Android page zoom, desktop browser zoom moves both sides). Each mode change, `geometrychange`, resize and focus change also ships one `[kbdebug-lab] ...` line (at most 60 per load) to `~/.stapler-squad/**/logs/staplersquad.log`: `grep -F '[kbdebug-lab]'`.
 
 Owner steps: (1) as is, one screenshot per mode with the keyboard open; (2) repeat once at Chrome page zoom 100% (Chrome menu, Settings, Accessibility, Default zoom), because the 2026-12-20 phone reading had `zoom=0.67` (`innerWidth` 662 vs `screen.width` 444, `dpr` 1.632); (3) say which line sits on Gboard's top edge.
 
 ### Emulator reproduction of page zoom (2026-12-20)
 
 On Chrome 113 (the image's), `echo "_ --disable-fre --no-first-run --enable-features=AccessibilityPageZoom,AccessibilityPageZoomEnhancements" > /data/local/tmp/chrome-command-line` after one launch with `--force-device-scale-factor=1.632` (apparently it left a 0.67 zoom stored for `localhost`; mechanism not confirmed) gave `inner=663x1240 outer=444x830 screen=444x961 dpr=1.632`, the same ratios as the owner's phone. With `wm size 1080x2342` and `wm density 390`, the keyboard-open reading was `vvH=775.7`, so the visual viewport bottom (775.7 CSS px x 1.632 + toolbar) sat on Gboard's top edge: no dead band. The dead band therefore does not reproduce under page zoom on Chrome 113; the owner's Chrome 159 is the unmodelled variable. One emulator finding: under zoom, `virtualKeyboard.boundingRect` had the right height (464) but a wrong `top` (77 instead of about 776), which is why the lab also draws the orange `innerHeight - height` line.
+
+## The 2026-12-24 dead band: real-device numbers
+
+PR #2139 (zero `--safe-area-bottom` while the keyboard is open) did not remove the band on the owner's phone. The live service log holds the phone's own `[viewport]` lines (`grep -h '\[viewport\]' ~/.stapler-squad/workspaces/*/logs/staplersquad.log`) and the owner's screenshot; together they place the gap (VERIFIED from those two sources, arithmetic by hand):
+
+| Quantity | Value |
+|---|---|
+| `screen` 444x961 CSS, screenshot 1080 px wide | native density 2.432 px per CSS px |
+| `innerWidth` 662, `devicePixelRatio` 1.632 | Chrome page zoom about 67%, so one CSS px is 1.632 device px |
+| `innerHeight` 1119, keyboard closed `vv` 1119 | 1826 device px of layout viewport |
+| keyboard open: `kb=413`, `vv.height` 706 | `vv` bottom at 320 (toolbar) + 706 x 1.632 = 1472 device px |
+| screenshot: modal bottom ~1470, Gboard top ~1608 | the modal ends on `vv`'s bottom, 136 device px (83 CSS px) above the keyboard |
+| log excerpt (2026-12-24 05:58, `[viewport] keyboard=open`) | `kb=413 screen=444x961 inner=662x1119 vv=662x706@1 dpr=1.632 touch=5`; `[kbdebug]` lines add `outer=444x961 availH=863 clientH=1119 safeBottomVar=0px vkRect=0..0 overlays=false` |
+| `--safe-area-bottom` | 0 while open (the #2139 change works), `virtualKeyboard.boundingRect` 0..0, `overlaysContent=false` |
+
+So no layer of ours contributes: the detail modal is sized from `--viewport-height` (= `vv.height`), ModalFrame from `--vv-height`/`--keyboard-height`, and both end exactly on `vv`'s bottom. The 136 px is Chrome's visual viewport being shorter than the area the keyboard leaves free. `tests/e2e/mobile-keyboard-layout.spec.ts` ("owner phone numbers") pins this at the owner's viewport (662x1119, dpr 1.632, 413 px keyboard): the dialog and a ModalFrame sheet end on `vv`'s bottom.
+
+### The cause, from the phone's own `lvh` readings (2026-12-24, later the same day)
+
+The `[viewport]` lines with `lvh/svh/dvh` shipped from the phone (`grep -h -F '[viewport]' ~/.stapler-squad/workspaces/*/logs/staplersquad.log | grep lvh=`, 127 lines). VERIFIED from those lines, arithmetic by hand:
+
+| State | `innerHeight` | `vv.height` | `lvh` | `svh` / `dvh` |
+|---|---|---|---|---|
+| keyboard closed | 1119 | 1119 | 1323 | 1119 / 1119 |
+| keyboard open, settled (`kb=413`) | 1119 | 706 (= 1119 - 413) | **1203** | 1119 / 1119 |
+
+With the keyboard open `lvh - innerHeight` = 84 CSS px = 137 device px at dpr 1.632, against the 136 device px (83 CSS px) the screenshot shows between the modal's bottom (`vv`'s bottom) and Gboard's top. `lvh - keyboardHeight` (1203 - 413 = 790) is therefore where the free area ends, and Chrome's visual viewport stops 84 px short of it. Also seen with `kb=537` (`vv` 582, `lvh` still 1203): the same 84 px, so the extra does not depend on the keyboard's own height. Not verified: no log line has a dialog open (`dlgBottom=na` in all 127 `lvh=` lines; each event is logged by two sinks), so the equality with the on-screen dialog bottom rests on the screenshot, not on a `gap` reading; why Chrome 159 gives back only part of the browser controls' height when the keyboard hides them is not known.
+
+Fix (this change): while the keyboard is open (`kb > 100`), `ViewportProvider` measures a hidden `100lvh` probe and publishes `--vv-bottom-extra = clamp(lvh - innerHeight, 0, 25% of innerHeight)`; it adds that to `--vv-height` and `--viewport-height` and subtracts it from `--keyboard-height`, so every overlay, docked sheet and `--viewport-height` page ends on the free area's bottom (`lib/viewport/keyboardExtra.ts`). The extra is 0 when the keyboard is closed (there `lvh - innerHeight` is just the browser controls: 204 here), under pinch zoom, on iOS (UA or touch-capable `MacIntel`; there the gap is the toolbar), when `lvh <= innerHeight` (desktop, the emulator's Chrome 113), and when it is not smaller than the reported keyboard height (an inconsistent reading). It is re-measured on window resize and 800 ms after the keyboard opens as a safety net (INFERRED need: in the phone's lines `lvh` was already 1203 on the first open line). The guard that drops an extra above half the keyboard height comes from the phone's own transient `inner=1323 vv=1119 lvh=1527 kb=204` line (browser controls hiding, not a keyboard), where extra would equal kb.
+
+Status: the cause is VERIFIED from the logs; that the fix closes the band on the phone is NOT yet verified. CI proves the CSS follows the published extra by overriding what the `100lvh` probe reads (Chromium reports `lvh == innerHeight`); it cannot show that Chrome 159 reports 1203.
+
+Next reading to ask the owner for: open any modal, open Gboard, wait one second; the `[viewport] settled` line should show `extra=84`, `dlgBottom` 84 more than `vvBottom`, and `gap=0`. `gap` is now `vvBottom + extra - dlgBottom`. A screenshot with no band confirms it.
+
+### Reading the next report
+
+The `[viewport]` line (shipped once on each keyboard transition, plus `[viewport] settled` 800 ms after an open) now also carries `outer`, `zoom` (`screen.width / innerWidth`; only meaningful for Android page zoom, desktop browser zoom moves both sides), `vk=<top>/<height>` (`virtualKeyboard.boundingRect`, `+o` when `overlaysContent`), `lvh/svh/dvh` (heights of 100lvh/100svh/100dvh), `dlgBottom` (last labelled `[role=dialog][aria-label]` with a box, in DOM order), `vvBottom`, `extra` (`--vv-bottom-extra`) and `gap` (`vvBottom + extra - dlgBottom`):
+
+```
+grep -h '\[viewport\]' ~/.stapler-squad/workspaces/*/logs/staplersquad.log | grep -E 'keyboard=open|settled' | tail
+```
+
+- `gap` not 0: a layer of ours; look at the padding the dialog has.
+- `gap=0` and a band in the screenshot: the free area ends lower than `vvBottom + extra`; compare `lvh`, `innerHeight` and the band (see the section above).
+- `vk` height while `overlaysContent=false` is expected to be `0/0`; the `?kbdebug=lab` button `vk.overlaysContent=true` is the way to read the keyboard rectangle (its `top` is wrong under zoom on Chrome 113; the height was right).

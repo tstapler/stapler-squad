@@ -78,6 +78,7 @@ func newTestHandlers(t *testing.T, storage *session.Storage) *TriageHandlers {
 type fakePoolCall struct {
 	key        headless.FeatureKey
 	userPrompt string
+	opts       headless.CallOptions
 }
 
 // fakeHeadlessPool answers every call with response and records what it was asked.
@@ -87,10 +88,10 @@ type fakeHeadlessPool struct {
 	calls    []fakePoolCall
 }
 
-func (f *fakeHeadlessPool) CallBlocking(_ context.Context, key headless.FeatureKey, _, userPrompt string, _ headless.CallOptions, sink headless.CostSink) (string, error) {
+func (f *fakeHeadlessPool) CallBlocking(_ context.Context, key headless.FeatureKey, _, userPrompt string, opts headless.CallOptions, sink headless.CostSink) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, fakePoolCall{key: key, userPrompt: userPrompt})
+	f.calls = append(f.calls, fakePoolCall{key: key, userPrompt: userPrompt, opts: opts})
 	sink(0, true)
 	return f.response, nil
 }

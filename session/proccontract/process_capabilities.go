@@ -73,6 +73,12 @@ type DaemonReadiness interface {
 	EnsureDaemonReady() error
 }
 
+// ClosedReporter reports that the backend's session handle was closed, so it
+// cannot be reused even if the backend still answers that a session is alive.
+type ClosedReporter interface {
+	Closed() bool
+}
+
 // AltScreenQuerier asks the backend whether the pane shows its alternate screen.
 type AltScreenQuerier interface {
 	IsAlternateScreenActive() (bool, error)

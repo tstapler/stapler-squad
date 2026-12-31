@@ -104,7 +104,7 @@ export function KeyboardShortcutOverlay({ isOpen, onClose }: KeyboardShortcutOve
                   {shortcuts.map((s) => (
                     <div key={s.label} className={shortcutRow}>
                       <span className={shortcutLabel}>{s.label}</span>
-                      <Kbd size="sm">
+                      {s.key && <Kbd size="sm">
                         {[
                           s.modifiers?.meta && "⌘",
                           s.modifiers?.ctrl && "Ctrl",
@@ -114,7 +114,7 @@ export function KeyboardShortcutOverlay({ isOpen, onClose }: KeyboardShortcutOve
                         ]
                           .filter(Boolean)
                           .join("+")}
-                      </Kbd>
+                      </Kbd>}
                     </div>
                   ))}
                 </section>

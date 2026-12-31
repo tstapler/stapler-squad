@@ -104,7 +104,7 @@ export const MobilePaneTabStrip = forwardRef<HTMLDivElement, MobilePaneTabStripP
     const active = entries.find((e) => e.id === focusedPaneId) ?? entries[0];
 
     return (
-      <div ref={ref} className={mobileTabStrip}>
+      <div ref={ref} className={mobileTabStrip} data-kb-hide="">
         <button
           type="button"
           className={mobileSwitcherButton}

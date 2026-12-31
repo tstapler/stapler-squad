@@ -654,7 +654,12 @@ func (h *TriageHandlers) TriggerTriage(
 			}
 			log.Error("[TriggerTriage] headless triage failed",
 				"item", itemID, "elapsed", callElapsed.Round(time.Second), "errType", errType, "capture", capturePath, "error", callErr)
-			h.endItemSessionForCallError(cleanupCtx, isID, errType, callErr)
+			if errType == "pool_saturated" && h.triageGuard.RecordPoolSaturated(itemID, h.cfg.BacklogCircuitBreakerSettings()) {
+				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), endReasonTriageCircuitTripped) //nolint:silenttransition best-effort close; tripTriageCircuit below marks the item stuck and notifies regardless of this write
+				h.tripTriageCircuit(cleanupCtx, itemID, item.Title, domain.BacklogStatus(item.Status), "triage kept failing with pool saturation")
+			} else {
+				h.endItemSessionForCallError(cleanupCtx, isID, errType, callErr)
+			}
 			if capturePath != "" {
 				_ = h.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
 			}
@@ -664,10 +669,11 @@ func (h *TriageHandlers) TriggerTriage(
 
 		if isMidTaskStatus(raw) {
 			var contCost float64
-			raw, contCost = h.continueTriageAfterStatus(triageCaller, itemID, triagePrompt, triageResolvedModel, triageWorkDir, raw)
-			if contCost > 0 {
-				triageCostUSD += contCost
-				_ = h.storage.UpdateItemSessionCost(cleanupCtx, isID, triageCostUSD, triageCostPriced)
+			var contPriced bool
+			raw, contCost, contPriced = h.continueTriageAfterStatus(triageCaller, itemID, triagePrompt, triageResolvedModel, triageWorkDir, raw)
+			if contCost > 0 || !contPriced {
+				// Additive: the first call's cost is already on the row.
+				_ = h.storage.UpdateItemSessionCost(cleanupCtx, isID, contCost, contPriced)
 			}
 		}
 
@@ -685,7 +691,12 @@ func (h *TriageHandlers) TriggerTriage(
 			// though captureHeadlessFailure just wrote the full raw output to
 			// capturePath — the diagnostic exists but the UI has no reason string to
 			// key off, so it never links to it.
-			_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "parse_error") //nolint:silenttransition the orphaned-triage sweep surfaces a row left open here
+			if h.triageGuard.RecordParseError(itemID, h.cfg.BacklogCircuitBreakerSettings()) {
+				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), endReasonTriageCircuitTripped) //nolint:silenttransition the orphaned-triage sweep surfaces a row left open here
+				h.tripTriageCircuit(cleanupCtx, itemID, item.Title, domain.BacklogStatus(item.Status), "triage output could not be parsed")
+			} else {
+				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "parse_error") //nolint:silenttransition the orphaned-triage sweep surfaces a row left open here
+			}
 			if capturePath != "" {
 				_ = h.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
 			}
@@ -872,6 +883,7 @@ func (h *TriageHandlers) TriggerTriage(
 		// time Ready is observable to any caller, this item is already re-triggerable.
 		_ = h.storage.UpdateItemSessionEndedWithReason(persistCtx, isID, time.Now(), domain.EndReasonClean) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 		release()
+		h.triageGuard.OnTriageSuccess(itemID)
 
 		precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusIdea)}
 		statusAdvanced := true
@@ -1013,7 +1025,7 @@ func applyTriageResultToUpdate(result *pipeline.HeadlessTriageResult, update *ba
 // sdd-mode triage gets the fan-out ceiling (ADR-029): default triage's single
 // 4-subagent wave showed no material waste, so it runs unbounded as before.
 func triageCallOptions(cfg *config.Config, pipelineMode, workDir, model string, onConversationID func(string)) headless.CallOptions {
-	opts := headless.CallOptions{WorkDir: workDir, Model: model, MaxCostUSD: cfg.HeadlessTriageMaxCostUSDOrDefault(), OnConversationID: onConversationID}
+	opts := headless.CallOptions{WorkDir: workDir, Model: model, FreshSession: true, MaxCostUSD: cfg.HeadlessTriageMaxCostUSDOrDefault(), OnConversationID: onConversationID}
 	if pipelineMode == pipelinemode.DefaultSDDPipelineModeSlug && cfg != nil {
 		opts.MaxTurns = cfg.HeadlessTriageMaxTurnsOrDefault()
 		opts.MaxSubagents = cfg.HeadlessTriageMaxSubagentsOrDefault()

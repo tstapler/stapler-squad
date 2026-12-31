@@ -13,7 +13,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import {
   BackoffState, CONNECT_TIMEOUT_ABORT_CAP, GAVE_UP_AFTER_ATTEMPTS, RECONNECT_BASE_MS, RECONNECT_CAP_MS,
   SERVER_END_GIVE_UP_MS, STREAM_REFUSED_CLOSE_CODE, connectTimeoutAbortDelay, connectTimeoutMs, getWsCloseCode, isNonRetriableConnectError,
-  isWorktreeMissingError, jitteredDelay,
+  isSessionRetiredError, isWorktreeMissingError, jitteredDelay,
 } from "@/lib/utils/backoff";
 import { queueForConnectSlot, tryAcquireConnectSlot } from "@/lib/utils/connectGate";
 import { MessageQueue } from "@/lib/terminal/MessageQueue";
@@ -662,7 +662,7 @@ export function useTerminalStream({
             // not folded into the shared isNonRetriableConnectError — see that
             // function's doc comment for why.
             lastAttemptRefusedRef.current = getWsCloseCode(err) === STREAM_REFUSED_CLOSE_CODE;
-            if (isNonRetriableConnectError(err) || isWorktreeMissingError(err)) {
+            if (isNonRetriableConnectError(err) || isWorktreeMissingError(err) || isSessionRetiredError(err)) {
               shouldReconnectRef.current = false;
               isHardFailedRef.current = true;
               setIsHardFailed(true);

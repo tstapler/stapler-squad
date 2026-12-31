@@ -301,7 +301,7 @@ func TestRegistry_should_RegisterOnlyKindsInTheRemotespecTable(t *testing.T) {
 	for _, k := range reg.Kinds() {
 		require.True(t, table[k], "registered kind %q is not a remotespec table key", k)
 	}
-	require.Equal(t, []remotespec.RemoteKind{remotespec.KindSSH, remotespec.KindStdio}, reg.Kinds(), "command (exec transport) is not built under Path A")
+	require.Equal(t, []remotespec.RemoteKind{remotespec.KindSSH, remotespec.KindSSHConfig, remotespec.KindStdio}, reg.Kinds(), "command (exec transport) is not built under Path A")
 	for _, k := range []remotespec.RemoteKind{remotespec.KindStdio, remotespec.KindCommand, remotespec.KindSSHConfig} {
 		caps, _ := remotespec.Capabilities(k)
 		require.True(t, caps.PathConditional, "%s must stay PathConditional", k)

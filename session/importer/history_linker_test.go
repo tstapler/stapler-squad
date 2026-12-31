@@ -102,6 +102,7 @@ func TestHistoryLinker_CorrelateSession_Force_UpdatesUUIDAfterClear(t *testing.T
 	inst.SetHistoryInfo(oldUUID, filepath.Join(projectDir, oldUUID+".jsonl"))
 	require.True(t, inst.HasClaudeSession())
 
+	inst.SetProcessManagerForTest(livePanePM{})
 	linker := NewHistoryLinker(detector, nil)
 	linker.correlateSession(inst, true)
 

@@ -7,6 +7,7 @@ import {
   type RemoteConfigInfo,
   type GeneratedIdentityInfo,
 } from "@/lib/hooks/useRemotesService";
+import { useSshAliasApi } from "@/lib/hooks/useSshAliasApi";
 import { HostKeyTrustDialog } from "./HostKeyTrustDialog";
 import {
   EMPTY_COMMAND_FIELDS,
@@ -64,7 +65,11 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
     editing
   );
 
-  const [kind, setKind] = useState<FormRemoteKind>(editing ? "stdio" : "ssh");
+  const [kind, setKind] = useState<FormRemoteKind>(editing ? (editing.kind === "sshconfig" ? "sshconfig" : "stdio") : "ssh");
+  const [alias, setAlias] = useState(editing?.alias ?? "");
+  const aliasApi = useSshAliasApi();
+  // Every kind except direct SSH is saved first and then tested, through the same flow.
+  const commandKind = kind !== "ssh";
   const [name, setName] = useState(editing?.name ?? "");
   const [direct, setDirect] = useState<DirectFieldsState>({ host: "", user: "", port: "" });
   const [command, setCommand] = useState<CommandFieldsState>(
@@ -101,7 +106,11 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
 
   const stdioBusy = stdio.phase === "saving" || stdio.phase === "testing";
   const kindBlocker =
-    kind === "stdio"
+    kind === "sshconfig"
+      ? alias
+        ? null
+        : "Pick an SSH config host to continue."
+      : kind === "stdio"
       ? argvError(command.argv) ?? targetError(command.target) ?? envNamesError(command.envNames)
       : !host.trim() || !user.trim()
         ? "Enter a host and user to continue."
@@ -152,13 +161,14 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
       user: "",
       port: 0,
       basePath: basePath.trim(),
-      kind: "stdio",
-      command: command.argv,
-      target: command.target.trim(),
-      envPassthrough: parseEnvNames(command.envNames),
+      kind,
+      command: kind === "stdio" ? command.argv : [],
+      target: kind === "stdio" ? command.target.trim() : "",
+      alias: kind === "sshconfig" ? alias : "",
+      envPassthrough: kind === "stdio" ? parseEnvNames(command.envNames) : [],
       acknowledgeTrust: true,
     }),
-    [name, basePath, command]
+    [name, basePath, command, kind, alias]
   );
 
   const { saveWithoutTesting, saveAndTest, retest, saved: stdioSaved } = stdio;
@@ -171,7 +181,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
     async (e: React.FormEvent) => {
       e.preventDefault();
       if (!canSubmit) return;
-      if (kind === "stdio") {
+      if (commandKind) {
         await (stdioSaved ? retest() : saveAndTest(stdioInput()));
         return;
       }
@@ -198,7 +208,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
         setTesting(false);
       }
     },
-    [canSubmit, kind, stdioSaved, retest, saveAndTest, stdioInput, identity, name, generateRemoteIdentity, testRemoteConnectionDraft, currentDraft, persistRemote]
+    [canSubmit, commandKind, stdioSaved, retest, saveAndTest, stdioInput, identity, name, generateRemoteIdentity, testRemoteConnectionDraft, currentDraft, persistRemote]
   );
 
   const handleTrust = useCallback(async () => {
@@ -262,7 +272,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
   }, [identity]);
 
   let submitLabel = "Test connection";
-  if (kind === "stdio") {
+  if (commandKind) {
     if (stdio.phase === "saving") submitLabel = "Saving…";
     else if (stdio.phase === "testing") submitLabel = "Testing…";
     else if (stdio.saved) submitLabel = "Test again";
@@ -282,7 +292,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
 
         {editing ? (
           <p className={styles.hint} data-testid="add-remote-kind-readonly">
-            <strong>SSH via command.</strong> {KIND_READ_ONLY_TEXT}
+            <strong>{kind === "sshconfig" ? "SSH config alias." : "SSH via command."}</strong> {KIND_READ_ONLY_TEXT}
           </p>
         ) : (
           <RemoteKindRadios kind={kind} onChange={setKind} gate={gate} disabled={fieldsLocked} />
@@ -313,6 +323,9 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
           onDirectChange={(patch) => setDirect((prev) => ({ ...prev, ...patch }))}
           command={command}
           onCommandChange={(patch) => setCommand((prev) => ({ ...prev, ...patch }))}
+          aliasApi={aliasApi}
+          alias={alias}
+          onAliasChange={setAlias}
           locked={fieldsLocked}
         />
 
@@ -361,8 +374,8 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
           </div>
         )}
 
-        {kind === "stdio" && stdio.phase === "testing" && <ProbeRunning onCancel={stdio.cancelTest} />}
-        {kind === "stdio" && stdio.phase === "done" && stdio.outcome && (
+        {commandKind && stdio.phase === "testing" && <ProbeRunning onCancel={stdio.cancelTest} />}
+        {commandKind && stdio.phase === "done" && stdio.outcome && (
           <ProbeResult
             success={stdio.outcome.success}
             report={stdio.outcome.result?.report}
@@ -387,7 +400,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
           >{/* analytics-exempt */}
             {stdio.saved ? (stdio.outcome?.success ? "Done" : "Close") : "Cancel"}
           </button>
-          {kind === "stdio" && !stdio.saved && (
+          {commandKind && !stdio.saved && (
             <button
               type="button"
               className={styles.cancelBtn}
@@ -417,7 +430,7 @@ export function AddRemoteForm({ onSaved, onCancel, editing = null }: AddRemoteFo
         )}
       </form>
 
-      {kind === "stdio" && stdio.pendingFingerprint && (
+      {commandKind && stdio.pendingFingerprint && (
         <HostKeyTrustDialog
           host={command.target.trim()}
           port={0}

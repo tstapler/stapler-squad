@@ -16,6 +16,8 @@ import (
 
 type discoveryHandlers struct {
 	store session.InstanceStore
+	// publicURL is STAPLER_SQUAD_PUBLIC_URL; empty means results carry no ui_url.
+	publicURL string
 }
 
 // paginationCursor encodes the last-seen session title for list_sessions pagination.
@@ -42,7 +44,7 @@ func decodeCursor(s string) (*paginationCursor, error) {
 	return &c, nil
 }
 
-func instanceToSummary(inst *instance.Instance) mcpkit.SessionSummary {
+func instanceToSummary(inst *instance.Instance, publicURL string) mcpkit.SessionSummary {
 	snap := inst.Snapshot()
 	ws := inst.Workspace()
 	tags := snap.Tags
@@ -64,13 +66,15 @@ func instanceToSummary(inst *instance.Instance) mcpkit.SessionSummary {
 		ExistingDir:    ws.ExistingDir,
 		CreatedAt:      snap.CreatedAt,
 		LastActivityAt: lastActivity,
+		// The stable ID, not the title: it survives rename and is what the UI matches.
+		UIURL: sessionUIURL(publicURL, inst.GetStableID()),
 	}
 }
 
-func instanceToDetail(inst *instance.Instance) mcpkit.SessionDetail {
+func instanceToDetail(inst *instance.Instance, publicURL string) mcpkit.SessionDetail {
 	snap := inst.Snapshot()
 	return mcpkit.SessionDetail{
-		SessionSummary:  instanceToSummary(inst),
+		SessionSummary:  instanceToSummary(inst, publicURL),
 		Program:         snap.Program,
 		SessionType:     string(snap.SessionType),
 		WorkingDir:      snap.WorkingDir,
@@ -137,7 +141,7 @@ func (d *discoveryHandlers) listSessions(ctx context.Context, req mcpgo.CallTool
 
 	summaries := make([]mcpkit.SessionSummary, len(instances))
 	for i, inst := range instances {
-		summaries[i] = instanceToSummary(inst)
+		summaries[i] = instanceToSummary(inst, d.publicURL)
 	}
 
 	return mcpkit.OkResult(mcpkit.ListSessionsResult{
@@ -162,7 +166,7 @@ func (d *discoveryHandlers) getSession(ctx context.Context, req mcpgo.CallToolRe
 
 	for _, inst := range instances {
 		if inst.MatchesID(sessionID) {
-			detail := instanceToDetail(inst)
+			detail := instanceToDetail(inst, d.publicURL)
 			return mcpkit.OkResult(mcpkit.GetSessionResult{
 				MCPResult:    mcpkit.MCPResult{Success: true},
 				Session:      &detail,
@@ -222,7 +226,7 @@ func (d *discoveryHandlers) searchSessions(ctx context.Context, req mcpgo.CallTo
 
 	summaries := make([]mcpkit.SessionSummary, len(matched))
 	for i, inst := range matched {
-		summaries[i] = instanceToSummary(inst)
+		summaries[i] = instanceToSummary(inst, d.publicURL)
 	}
 
 	return mcpkit.OkResult(mcpkit.SearchSessionsResult{

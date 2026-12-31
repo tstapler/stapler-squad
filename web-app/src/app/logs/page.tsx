@@ -12,6 +12,7 @@ import { LogViewer, type LogViewerHandle } from "@/components/shared/LogViewer";
 import { ActionBar } from "@/components/ui/ActionBar";
 import { usePageView } from "@/lib/analytics/usePageView";
 import { useAnalytics } from "@/lib/analytics";
+import { useSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
 import * as styles from "./page.css";
 
 type ViewMode = "table" | "patterns";
@@ -19,6 +20,7 @@ type ViewMode = "table" | "patterns";
 export default function LogsPage() {
   usePageView();
   const { track } = useAnalytics();
+  const singleCharEnabled = useSingleCharEnabled();
 
   // Time range and limit are the two real, wired filters for this page —
   // LogViewer owns search/level filtering itself (see LogViewerToolbar,
@@ -215,7 +217,11 @@ export default function LogsPage() {
           Showing {logs.length} of {serverTotalCount} log entries
         </span>
         <span className={styles.shortcuts}>
-          <kbd>R</kbd> Refresh • <kbd>/</kbd> Search • <kbd>?</kbd> All shortcuts
+          <kbd>R</kbd> Refresh • <kbd>/</kbd> Search •{" "}
+          {// analytics-exempt
+          <button type="button" className={styles.viewTab} onClick={() => logViewerRef.current?.openShortcutHelp()}>
+            {singleCharEnabled && <kbd>?</kbd>} All shortcuts
+          </button>}
         </span>
       </footer>
     </main>

@@ -20,6 +20,7 @@ go_library(
         "http_client.go",
         "keychain.go",
         "keychain_file.go",
+        "merge_hold.go",
         "pr_comments.go",
         "pr_draft.go",
         "pr_key.go",
@@ -91,6 +92,8 @@ go_test(
         "keychain_marker_test.go",
         "keychain_test.go",
         "main_test.go",
+        "merge_hold_gateway_test.go",
+        "merge_hold_test.go",
         "pr_comments_test.go",
         "pr_draft_test.go",
         "pr_key_test.go",
@@ -137,12 +140,11 @@ go_test(
     ],
 )
 
-# Read by session/pr_dashboard_test.go, which scans Go sources for metric names.
+# Read by tools/sourceguards/session/pr_dashboard_test.go, which scans Go sources for metric names.
 filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
-        "//session:__pkg__",
         "//tools/bzl/scandata:__pkg__",
     ],
 )

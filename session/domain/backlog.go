@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -466,31 +467,45 @@ const OwnerActionQuestionPrefix = "[Owner action] "
 // request_owner_action raised with waive_criterion_index, waives that criterion.
 const OwnerActionWaiveResponse = "Waive criterion"
 
-var ownerActionWaiverMarker = regexp.MustCompile(`^\[waive AC (\d+)\] `)
+var (
+	ownerActionWaiverMarker = regexp.MustCompile(`^\[waive criterion (\d+(?:, \d+)*)\] `)
+	// Rows raised before the marker became 1-based hold one 0-based index.
+	legacyOwnerActionWaiverMarker = regexp.MustCompile(`^\[waive AC (\d+)\] `)
+)
 
 // FormatOwnerActionWaiver is the marker a waiver-bearing owner-action question carries
-// after OwnerActionQuestionPrefix, so the target criterion survives in the existing row
-// and is visible to the owner.
-func FormatOwnerActionWaiver(criterionIndex int) string {
-	return fmt.Sprintf("[waive AC %d] ", criterionIndex)
+// after OwnerActionQuestionPrefix, so the target criteria survive in the existing row
+// and are visible to the owner. It takes 0-based indices and shows 1-based numbers.
+func FormatOwnerActionWaiver(criterionIndices ...int) string {
+	names := make([]string, len(criterionIndices))
+	for i, n := range criterionIndices {
+		names[i] = strconv.Itoa(CriterionNumber(n))
+	}
+	return fmt.Sprintf("[waive criterion %s] ", strings.Join(names, ", "))
 }
 
-// ParseOwnerActionWaiver returns the criterion a request_owner_action question asks to
+// ParseOwnerActionWaiver returns the 0-based criteria an owner-action question asks to
 // waive, or ok=false when questionText is not a waiver-bearing owner-action question.
-func ParseOwnerActionWaiver(questionText string) (criterionIndex int, ok bool) {
+func ParseOwnerActionWaiver(questionText string) (criterionIndices []int, ok bool) {
 	rest, found := strings.CutPrefix(questionText, OwnerActionQuestionPrefix)
 	if !found {
-		return 0, false
+		return nil, false
 	}
-	m := ownerActionWaiverMarker.FindStringSubmatch(rest)
+	m, offset := ownerActionWaiverMarker.FindStringSubmatch(rest), CriterionNumber(0)
 	if m == nil {
-		return 0, false
+		m, offset = legacyOwnerActionWaiverMarker.FindStringSubmatch(rest), 0
 	}
-	n, err := strconv.Atoi(m[1])
-	if err != nil {
-		return 0, false
+	if m == nil {
+		return nil, false
 	}
-	return n, true
+	for _, field := range strings.Split(m[1], ", ") {
+		n, err := strconv.Atoi(field)
+		if err != nil || n < offset {
+			return nil, false
+		}
+		criterionIndices = append(criterionIndices, n-offset)
+	}
+	return criterionIndices, true
 }
 
 // AcStatus represents the status of a single acceptance criterion.
@@ -574,6 +589,14 @@ type AcCriterion struct {
 	// copies of the authoritative AcAuditEvent row.
 	WaivedBy string `json:"waived_by,omitempty"`
 	WaivedAt string `json:"waived_at,omitempty"`
+	// OwnerKeptTextHash is CriterionTextHash of the text the owner chose to keep
+	// required; only the owner-keep writer sets it.
+	OwnerKeptTextHash string `json:"owner_kept_text_hash,omitempty"`
+}
+
+// IsOwnerKept reports that the owner declined to waive this text, so it is not asked again.
+func (c AcCriterion) IsOwnerKept() bool {
+	return c.OwnerKeptTextHash != "" && c.OwnerKeptTextHash == CriterionTextHash(c.Text)
 }
 
 // ParseAcCriteria deserializes acceptance criteria from a JSON string.
@@ -585,7 +608,33 @@ func ParseAcCriteria(raw AcCriteriaJSON) ([]AcCriterion, error) {
 	if err := json.Unmarshal([]byte(raw), &criteria); err != nil {
 		return nil, err
 	}
+	// Colliding indexes cannot identify a criterion, so number those lists by position.
+	// Unique indexes, gaps included, are kept.
+	seen := make(map[int]bool, len(criteria))
+	for _, c := range criteria {
+		seen[c.Index] = true
+	}
+	if len(seen) < len(criteria) {
+		for i := range criteria {
+			criteria[i].Index = i
+		}
+	}
 	return criteria, nil
+}
+
+// AcPosition returns the slice position of the criterion numbered index, or -1. That number is
+// what every surface prints, so callers must not use it as a slice position directly.
+func AcPosition(criteria []AcCriterion, index int) int {
+	return slices.IndexFunc(criteria, func(c AcCriterion) bool { return c.Index == index })
+}
+
+// AcNumbers lists the criteria's printed numbers, in slice order.
+func AcNumbers(criteria []AcCriterion) []int {
+	numbers := make([]int, len(criteria))
+	for i, c := range criteria {
+		numbers[i] = c.Index
+	}
+	return numbers
 }
 
 // SerializeAcCriteria serializes acceptance criteria to an AcCriteriaJSON value.

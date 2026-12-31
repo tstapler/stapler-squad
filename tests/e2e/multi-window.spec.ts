@@ -168,6 +168,8 @@ test.describe('multi-window UX acceptance', () => {
     await strip.createWindow();
     await strip.createWindow();
     await expect(strip.tabs).toHaveCount(3);
+    // A new workspace moves focus into its pane after it commits; wait, or that steals focus back from the tab.
+    await expect(page.locator('[data-testid^="pane-leaf-"] :focus')).toHaveCount(1);
 
     // Focus the sole tabindex=0 tab directly — a bare page-level Tab press
     // would first land on layout.tsx's "Skip to main content" link (and any

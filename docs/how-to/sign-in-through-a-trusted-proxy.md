@@ -22,6 +22,12 @@ Sign in to a stapler-squad UI that sits behind a reverse proxy, using a one-time
 
 The link works once and expires after 60 seconds. A used, expired or unknown code returns you to `/login` with a notice; run the command again for a new link.
 
+## Owner-only actions need a sign-in even without `require_local_auth`
+
+Waiving a criterion, approving or rejecting a plan, turning on skip-planning or auto-approve-plan for a backlog item, and answering an owner-action request need a signed-in browser on every server, including from localhost. The API token is not enough. The UI asks you to sign in the first time, then completes the action. On a server without `require_local_auth`, `GET /auth/status` reports this as `owner_signed_in`.
+
+`stapler-squad --open-url <ssq:// link>` also opens a signed-in browser.
+
 ## Session length and expiry
 
 A sign-in session lasts 12 hours. The session row counts down. A banner warns before expiry, and an overlay with the command appears after it. Sign in again with the same steps.

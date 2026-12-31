@@ -73,6 +73,16 @@ service RemoteService {
   // ux.md Surface 1's interaction flow) -- only the config entry and keychain
   // identity are removed.
   rpc DeleteRemote(DeleteRemoteRequest) returns (DeleteRemoteResponse) {}
+
+  // ListSSHAliases lists the concrete Host names in the operator's ssh config. It spawns nothing.
+  // Needs an authenticated caller and the ssh_config_remotes flag; a config that uses Match exec
+  // is refused with blocked_reason set.
+  rpc ListSSHAliases(ListSSHAliasesRequest) returns (ListSSHAliasesResponse) {}
+
+  // ResolveSSHAlias runs `ssh -G` for an alias that ListSSHAliases returned and reports the supported
+  // fields. A free-typed alias that is not in that list is rejected without spawning ssh. Same fence
+  // as ListSSHAliases, because `ssh -G` can run Match exec.
+  rpc ResolveSSHAlias(ResolveSSHAliasRequest) returns (ResolveSSHAliasResponse) {}
 }
 
 // RemoteConfigProto mirrors config.RemoteConfig for RPC transport. Port is
@@ -303,3 +313,36 @@ message DeleteRemoteRequest {
 }
 
 message DeleteRemoteResponse {}
+
+message ListSSHAliasesRequest {}
+
+message ListSSHAliasesResponse {
+  repeated string aliases = 1;
+  // blocked_reason names a directive (such as Match exec) that makes the config unusable; aliases is empty then.
+  string blocked_reason = 2;
+}
+
+message ResolveSSHAliasRequest {
+  // host_entry is a Host name chosen from ListSSHAliases (named for the ssh_config term so it is not
+  // mistaken for the saved-remote alias field, which only saved-remote messages may carry).
+  string host_entry = 1;
+}
+
+// SSHAliasInfo is the supported subset of `ssh -G` for one alias.
+message SSHAliasInfo {
+  string host_entry = 1;
+  string host = 2;
+  int32 port = 3;
+  string user = 4;
+  repeated string identity_files = 5;
+  // proxy_via names the jump host, or "ProxyCommand"; empty for a direct connection. A ProxyCommand's argv is never sent.
+  string proxy_via = 6;
+  // unsupported lists directives that are set but not honored (certificatefile, stricthostkeychecking=no, ...).
+  repeated string unsupported = 7;
+}
+
+message ResolveSSHAliasResponse {
+  SSHAliasInfo info = 1;
+  // error_message is set when the alias could not be resolved (blocked config, ssh missing, timeout).
+  string error_message = 2;
+}

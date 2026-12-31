@@ -10,6 +10,7 @@ go_library(
         "remote_convert.go",
         "remote_kinds.go",
         "remote_service.go",
+        "sshconfig_rpc.go",
         "stdio_rpc.go",
         "trust_cli.go",
         "wiring.go",
@@ -24,6 +25,7 @@ go_library(
         "//server/middleware",
         "//server/services/remoteregistry",
         "//session/domain/remotespec",
+        "//session/sshconfig",
         "//session/sshremote",
         "//session/sshtransport",
         "//session/tmux",
@@ -52,11 +54,12 @@ go_test(
         "remote_service_kinds_test.go",
         "remote_service_registry_test.go",
         "remote_service_test.go",
+        "sshconfig_rpc_test.go",
         "stdio_rpc_test.go",
         "trust_cli_test.go",
         "wiring_test.go",
     ],
-    data = glob(["testdata/**"]) + ["//tools/bzl/scandata:module_go_sources"],
+    data = glob(["testdata/**"]) + ["//server/mcp:tree_go_sources"],
     embed = [":remote"],
     deps = [
         "//config",
@@ -66,6 +69,7 @@ go_test(
         "//server/services/internal/svctest",
         "//server/services/remoteregistry",
         "//session/domain/remotespec",
+        "//session/sshconfig",
         "//session/sshremote",
         "//session/sshtransport",
         "//session/tmux",
@@ -80,7 +84,7 @@ go_test(
     ],
 )
 
-# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+# Read by the module-walking guard tests via //server/mcp:tree_go_sources.
 filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),

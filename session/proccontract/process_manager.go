@@ -103,6 +103,9 @@ type LaunchSpec struct {
 	// NewTmuxSession builds the instance-configured tmux session (runner,
 	// prefix, socket, env) around Program; only the tmux backend calls it.
 	NewTmuxSession func(extra ...tmux.TmuxSessionOption) *tmux.TmuxSession
+	// SessionEnv identifies the session to its processes, for backends that do not
+	// build a tmux session. tymuxd stores it in plaintext: never add secrets.
+	SessionEnv []string
 }
 
 // ProcessManagerOptions holds constructor parameters for NewProcessManager.

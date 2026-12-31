@@ -31,7 +31,7 @@ jest.mock("@/lib/analytics/usePageView", () => ({ usePageView: jest.fn() }));
 jest.mock("@/lib/hooks/useFocusTrap", () => ({ useFocusTrap: jest.fn() }));
 jest.mock("@/lib/hooks/useKeyboard", () => ({ useKeyboard: jest.fn() }));
 jest.mock("@/lib/hooks/useWatchBacklogItems", () => ({ useWatchBacklogItems: jest.fn(() => ({ items: [], connectionState: "live" })) }));
-jest.mock("@/lib/api/guidanceApi", () => ({ useListAllPendingGuidanceRequestsQuery: () => ({ data: [] }) }));
+jest.mock("@/lib/api/guidanceApi", () => ({ useAnswerGuidanceRequestMutation: () => [jest.fn(), {}], useListAllPendingGuidanceRequestsQuery: () => ({ data: [] }) }));
 jest.mock("@/components/sessions/ReviewQueuePanel", () => ({
   ReviewQueuePanel: (p: { onItemsChange?: typeof onItemsChange; onSessionClick?: typeof onSessionClick }) => {
     onItemsChange = p.onItemsChange;
@@ -51,6 +51,8 @@ jest.mock("@/lib/contexts/SessionServiceContext", () => ({ useSessionServiceCont
 import { useReviewQueueContext } from "@/lib/contexts/ReviewQueueContext";
 import { useSessionServiceContext } from "@/lib/contexts/SessionServiceContext";
 import ReviewQueuePage from "../page";
+import { setSingleCharEnabled } from "@/lib/shortcuts/singleCharConfig";
+import { useKeyboard } from "@/lib/hooks/useKeyboard";
 
 const session = (id: string) => ({ id, title: id, path: `/w/${id}`, workingDir: `/w/${id}`, branch: "main", program: "claude", tags: [] }) as unknown as Session;
 const item = (id: string, reason: AttentionReason) =>
@@ -308,5 +310,27 @@ describe("dense detail chrome stays compact", () => {
     act(() => onItemsChange?.(ITEMS.filter((i) => i.sessionId !== "a")));
     expect(detail.queueDetail).toBeDefined();
     expect(detail.queueDetail?.item.sessionId).toBe("a");
+  });
+});
+
+describe("legacy ? with single-character shortcuts setting", () => {
+  const pressHelp = () => {
+    const calls = (useKeyboard as jest.Mock).mock.calls;
+    act(() => calls[calls.length - 1][0]["?"]());
+  };
+
+  it("opens the help while on and not while off", () => {
+    mockDensity = "legacy";
+    const view = mount();
+    act(() => setSingleCharEnabled(false));
+    pressHelp();
+    expect(view.queryByText("Keyboard Shortcuts")).toBeNull();
+    act(() => setSingleCharEnabled(true));
+    pressHelp();
+    expect(view.queryByText("Keyboard Shortcuts")).not.toBeNull();
+    expect(view.queryByText("Next queue item")).not.toBeNull();
+    act(() => setSingleCharEnabled(false));
+    expect(view.queryByText("Next queue item")).toBeNull();
+    expect(view.queryByText("Close dialog or modal")).not.toBeNull();
   });
 });

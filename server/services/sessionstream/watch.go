@@ -38,7 +38,7 @@ func (h *Handler) WatchSessions(
 		// Reconnecting client: replay events missed since last disconnect.
 		// This covers the period between disconnect and the new subscription above.
 		for _, event := range h.bus.EventsSince(req.Msg.AfterSeq) {
-			if event.Session != nil && event.Session.Hidden {
+			if event.Session != nil && event.Session.Snapshot().Hidden {
 				continue
 			}
 			if err := stream.Send(convertEventToProto(event)); err != nil {
@@ -137,16 +137,16 @@ func (h *Handler) WatchSessions(
 
 			// Apply filters to real-time events
 			if req.Msg.CategoryFilter != nil && *req.Msg.CategoryFilter != "" {
-				if event.Session != nil && event.Session.Category != *req.Msg.CategoryFilter {
+				if event.Session != nil && event.Session.Snapshot().Category != *req.Msg.CategoryFilter {
 					continue
 				}
 			}
 
 			if req.Msg.StatusFilter != nil && *req.Msg.StatusFilter != sessionv1.SessionStatus_SESSION_STATUS_UNSPECIFIED {
 				if event.Session != nil {
-					evtProto, err := adapters.StatusToProto(domain.Status(event.Session.GetStatus()))
+					evtProto, err := adapters.StatusToProto(event.Session.Snapshot().Status)
 					if err != nil {
-						log.Error("WatchSessions: unrecognized session.Status on event", "status", event.Session.GetStatus(), "err", err)
+						log.Error("WatchSessions: unrecognized session.Status on event", "status", event.Session.Snapshot().Status, "err", err)
 						continue
 					}
 					if evtProto != *req.Msg.StatusFilter {
@@ -155,7 +155,7 @@ func (h *Handler) WatchSessions(
 				}
 			}
 
-			if event.Session != nil && event.Session.Hidden {
+			if event.Session != nil && event.Session.Snapshot().Hidden {
 				continue
 			}
 

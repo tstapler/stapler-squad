@@ -4,9 +4,8 @@ package pipelinemode
 // (project_plans/backlog-sdd-default-pipeline). Mirrors the create-if-missing
 // discipline ADR-001 (project_plans/backlog-configurable-pipeline/decisions/
 // ADR-001-pipeline-mode-db-persisted.md) requires of runtime-editable content:
-// this seed creates the row exactly once and never touches it again, so an
-// operator's later hand-edit via /settings/pipeline-modes survives every
-// subsequent server restart.
+// an operator's later hand-edit via /settings/pipeline-modes survives every
+// restart. A row still holding a previously shipped default is upgraded.
 
 import (
 	"context"
@@ -23,10 +22,9 @@ import (
 // (sdd:2-research through sdd:6-verify) instead of the flat default pipeline.
 const DefaultSDDPipelineModeSlug = "sdd"
 
-// EnsureDefaultSDDPipelineMode creates the "sdd" PipelineMode row if (and only
-// if) no row with that slug exists yet. It is a pure no-op — it never calls
-// Create or Update — when the row already exists, so an operator's later
-// hand-edit is never reverted by a restart.
+// EnsureDefaultSDDPipelineMode creates the "sdd" PipelineMode row when it is
+// missing, and upgrades it when it still holds an older shipped default. A row
+// the operator edited is left alone and logged.
 //
 // Never returns an error for a lost create-race (another boot, or a concurrent
 // call, won it first) — that outcome means the row now exists, which is
@@ -39,9 +37,8 @@ func EnsureDefaultSDDPipelineMode(ctx context.Context, repo stagecfg.PipelineMod
 		return nil
 	}
 
-	if _, err := repo.GetBySlug(ctx, DefaultSDDPipelineModeSlug); err == nil {
-		return nil
-	} else if !errors.Is(err, domain.ErrNotFound) {
+	existing, err := repo.GetBySlug(ctx, DefaultSDDPipelineModeSlug)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return fmt.Errorf("EnsureDefaultSDDPipelineMode: GetBySlug: %w", err)
 	}
 
@@ -68,6 +65,10 @@ func EnsureDefaultSDDPipelineMode(ctx context.Context, repo stagecfg.PipelineMod
 		InitialPromptTemplate: input.InitialPromptTemplate,
 	}); err != nil {
 		return fmt.Errorf("EnsureDefaultSDDPipelineMode: seed content failed validation (this is a bug in defaultSDDPipelineModeInput, not an operator error): %w", err)
+	}
+
+	if existing != nil {
+		return upgradeSDDPipelineMode(ctx, repo, existing, input)
 	}
 
 	if _, err := repo.Create(ctx, input); err != nil {
@@ -160,13 +161,11 @@ reports PASS, or you have deliberately accepted and documented any remaining CON
 Once sdd:6-verify is clean, call request_review with item_id={{item_id}} and a 2-3
 sentence summary of what was built, including the sdd:6-verify verdict.
 
-Then ` + ForSeed(SecAwaitVerdict) + "\n\n" + ForSeed(SecOnPass) + "\n\n" + ForSeed(OnFailSection()) + "\n"
+Then ` + ForSeed(SecAwaitVerdict) + "\n\n" + ForSeed(SecOnPass) + "\n\n" + ForSeed(onFailAskOwnerSection()) + "\n"
 
-// sddShipCommandTemplate is functionally identical to
-// buildDefaultSlashCommandSet's ship.md — /github:pr-ship already handles
-// CI/review/conflict-resolution robustly regardless of pipeline mode, so
-// there is nothing sdd-specific to add here.
-var sddShipCommandTemplate = ForSeed(SecShipIntro+"\n\n"+SecShipSteps) + "\n"
+// sddShipCommandTemplate omits the default ship.md's "review never converged" route:
+// this mode asks the owner at the review cap instead.
+var sddShipCommandTemplate = ForSeed(secShipPassOnly) + "\n"
 
 // sddHelpCommandTemplate is a single static render (no per-criterion loop is
 // available in a seeded template), so it refers to /backlog/status for the numbered list.
@@ -176,7 +175,7 @@ var sddHelpCommandTemplate = `# Available Backlog Commands (sdd pipeline mode)
 - /backlog/done-N and /backlog/fail-N for each of the {{criteria_count}} acceptance
 criteria (see /backlog/status for the numbered list of valid N values)
 - /backlog/review - Run sdd:6-verify, then submit for review with a summary
-- /backlog/ship - Create a PR with /github:pr-ship and submit for review
+- /backlog/ship - Create a PR with /github:pr-ship and report it, after review passes
 - /backlog/block - Report that you're stuck and hand this item back (not for bugs you can fix yourself)
 - /backlog/duplicate - Report this item is already covered by an existing PR, issue, or commit
 - ` + HelpOwnerActionLine + `
@@ -220,23 +219,12 @@ skills normally do. ` + SecTriageCriteriaCheck + `
 Important: this is a single, non-interactive call with no later turn. Once you stop
 producing tool calls, this process exits immediately and whatever text you last wrote
 becomes the final result of the whole triage attempt - there is no follow-up message
-coming to resume you. sdd:2-research, sdd:3-plan, and sdd:4-validate each dispatch
-several subagents in parallel that may report they are running in the background. You
-must still wait for each one to actually finish and produce its real output before
-moving on - keep checking within this same call rather than ending your turn on the
-assumption a later message will notify you when it completes. Do not end your response
-with a status update describing work still in progress, such as saying a subagent is
-running in the background and you will wait for it - that sentence would become this
-entire call's output, with none of the research, plan, or validation actually written.
-
-This item's four-phase SDD pipeline routinely dispatches dozens of subagents across its
-research/plan/validate phases. Waiting for each one is required, but checking on them
-one at a time is not: each subagent's completion already interrupts your wait
-automatically the instant it happens, so re-checking status after every individual
-notification burns a full turn re-reading this call's entire accumulated context for no
-new information. Wait for an entire phase's whole batch of dispatched subagents to
-report back before you re-check overall status, not for each one individually - this is
-the single biggest cost driver in this pipeline mode when it goes wrong.
+coming to resume you. Any subagent you dispatch for sdd:2-research, sdd:3-plan, or
+sdd:4-validate must run in the foreground, a phase's subagents in one message, so that
+tool call returns only when every result is in. Do not start them in the background, and
+do not spend turns checking on their status. Do not end your response with a status
+update describing work still in progress, because that sentence would become this entire
+call's output, with none of the research, plan, or validation actually written.
 
 Budget: this call is hard-stopped by the host if it runs past a ceiling on total turns or
 subagents (several hundred turns / over a hundred subagents), and a stopped call loses
@@ -347,4 +335,4 @@ are durable planning output, not scratch files.
 
 ` + ForSeed(SecNeverEnd) + " After /backlog/review, " + ForSeed(SecAwaitVerdict) + `
 ` + ForSeed(SecOnPass) + `
-` + ForSeed(OnFailSection()) + "\n"
+` + ForSeed(onFailAskOwnerSection()) + "\n"

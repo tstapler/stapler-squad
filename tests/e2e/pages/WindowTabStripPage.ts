@@ -113,16 +113,20 @@ export class WindowTabStripPage {
    */
   async splitFirstPaneVertically(): Promise<void> {
     const before = await this.paneLeaves.count();
-    // A pointer left over the tab strip opens the hover preview, which covers the first pane's header.
-    await this.page.mouse.move(700, 400);
-    await expect(this.page.getByTestId('window-hover-preview')).toBeHidden();
+    await this.dismissHoverPreview();
     await this.page.getByTestId('pane-split-vertical-btn').first().click();
     await expect(this.paneLeaves).toHaveCount(before + 1);
   }
 
-  /** Click the "×" close button for a window's tab (only present once 2+ windows exist). */
+  /** A pointer left over the tab strip opens the hover preview, which covers the first pane's header. */
+  async dismissHoverPreview(): Promise<void> {
+    await this.page.mouse.move(700, 400);
+    await expect(this.page.getByTestId('window-hover-preview')).toBeHidden();
+  }
+
+  /** Click the "×" on a window's tab (only present once 2+ windows exist). */
   async closeTab(name: string): Promise<void> {
-    await this.page.getByRole('button', { name: `Close ${name}` }).click();
+    await this.getTab(name).locator('[data-testid^="window-tab-close-"]').click();
   }
 
   /**

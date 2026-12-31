@@ -58,6 +58,7 @@ go_test(
         "guidance_handlers_port_test.go",
         "new_test.go",
         "owner_waiver_backlog_test.go",
+        "tools_backlog_ac_index_test.go",
         "tools_backlog_blocked_notify_test.go",
         "tools_backlog_dependencies_test.go",
         "tools_backlog_epic_test.go",
@@ -84,6 +85,7 @@ go_test(
         "//server/mcp/mcpkit",
         "//server/services/backlogsvc",
         "//session",
+        "//session/backlog/pipeline",
         "//session/domain",
         "//session/domain/backlogdto",
         "//session/git",
@@ -113,6 +115,7 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
+        "//server/mcp:__pkg__",
         "//tools/bzl/scandata:__pkg__",
     ],
 )

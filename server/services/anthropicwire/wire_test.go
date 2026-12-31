@@ -238,6 +238,9 @@ func TestAnthropicContextWindow(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, 200_000, AnthropicContextWindow("claude-opus-4-5"))
 	assert.Equal(t, 200_000, AnthropicContextWindow("unknown-model"))
+	for _, m := range []string{"claude-sonnet-5", "claude --model claude-sonnet-5-6 --effort medium"} {
+		assert.Equal(t, 1_000_000, AnthropicContextWindow(m), m)
+	}
 	assert.Equal(t, 200_000, (&AnthropicLimitsClient{}).ModelContextWindow("claude-sonnet-4-5"))
 }
 
@@ -423,4 +426,29 @@ func TestNewCLIAIClient_DefaultsPromptSeparator(t *testing.T) {
 	out, err := c.Complete(context.Background(), "S", "U")
 	require.NoError(t, err)
 	assert.Equal(t, "S\n\n---\n\nU", out)
+}
+
+type optsBackend struct{ opts headless.CallOptions }
+
+func (*optsBackend) Name() string                { return "agy" }
+func (*optsBackend) Capabilities() headless.Caps { return headless.Caps{SystemPrompt: true} }
+func (*optsBackend) Available() bool             { return true }
+func (b *optsBackend) CallBlocking(_ context.Context, _ headless.FeatureKey, _, _ string, opts headless.CallOptions, _ headless.CostSink) (string, error) {
+	b.opts = opts
+	return "ok", nil
+}
+
+func TestWrapRulesAIClient_should_UseAFreshSession_When_RoutedThroughTheSelector(t *testing.T) {
+	t.Cleanup(func() { headless.SetDefaultSelector(nil) })
+	backend := &optsBackend{}
+	sel := headless.NewSelector(func() headless.BackendSettings {
+		return headless.BackendSettings{PerFeature: map[string]string{"rules-generation": "agy"}}
+	})
+	sel.Register(backend)
+	headless.SetDefaultSelector(sel)
+
+	_, err := WrapRulesAIClient(&recordingAIClient{}).Complete(context.Background(), "s", "u")
+
+	require.NoError(t, err)
+	assert.True(t, backend.opts.FreshSession)
 }

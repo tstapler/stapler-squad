@@ -48,7 +48,7 @@ jest.mock('@connectrpc/connect', () => {
   return {
     createClient: () => ({ streamTerminal: mockStreamTerminal }),
     ConnectError,
-    Code: { Unauthenticated: 16, NotFound: 5, FailedPrecondition: 9 },
+    Code: { Unauthenticated: 16, NotFound: 5, FailedPrecondition: 9, Aborted: 10 },
   };
 });
 
@@ -518,6 +518,9 @@ describe('useTerminalStream — auto-reconnect', () => {
     const stream = makePushStream<object>();
     mockStreamTerminal.mockReturnValue(stream.iterable);
     const onError = jest.fn();
+    // Pin the reconnect jitter: a sub-1ms draw reconnects inside waitFor, and the
+    // already-ended stream then surfaces a second error.
+    jest.spyOn(Math, 'random').mockReturnValue(1);
 
     const { result } = renderHook(() => useTerminalStream({ ...RECONNECT_OPTIONS, onError }));
     await act(async () => { result.current.connect(); });
@@ -709,6 +712,30 @@ describe('useTerminalStream — auto-reconnect', () => {
     // No reconnect attempt should follow — shouldReconnectRef was never
     // exhausted via backoff, it was set false immediately.
     expect(callCount).toBe(callCountSnapshot);
+  });
+
+  it('connect_should_notReconnect_When_theSessionIsPausedOrArchived', async () => {
+    const { ConnectError } = require('@connectrpc/connect');
+    let callCount = 0;
+    mockStreamTerminal.mockImplementation(() => {
+      callCount++;
+      return {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            const err = new ConnectError('session was paused or archived');
+            err.code = 10;
+            throw err;
+          },
+        }),
+      };
+    });
+
+    const { result } = renderHook(() => useTerminalStream(RECONNECT_OPTIONS));
+    await act(async () => { result.current.connect(); });
+    await waitFor(() => expect(result.current.isHardFailed).toBe(true));
+    await act(async () => { jest.advanceTimersByTime(35000); });
+
+    expect(callCount).toBe(1);
   });
 
   it('connect_should_notReconnect_When_wsClosesWithCode4001', async () => {
@@ -1585,6 +1612,9 @@ describe('useTerminalStream — foreground connect-timeout', () => {
   }
 
   it('connect_should_useFastTimeout_When_foregroundResumeReconnects', async () => {
+    // Pin the reconnect jitter: on a sub-1ms draw the background retry connects first,
+    // with the normal timeout instead of the foreground one.
+    jest.spyOn(Math, 'random').mockReturnValue(1);
     const { signals } = await resumeIntoForeground();
     expect(signals[1]?.aborted).toBe(false);
     await act(async () => { jest.advanceTimersByTime(FOREGROUND_CONNECT_TIMEOUT_MS); });

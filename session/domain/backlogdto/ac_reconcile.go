@@ -2,12 +2,11 @@ package backlogdto
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
-func acTextKey(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+func acTextKey(s string) string { return domain.CriterionTextKey(s) }
 
 // ReconcileAcWaivers enforces the waiver invariant for any whole-list rewrite of an item's
 // criteria (UI edit, headless re-triage, MCP triage result). A waiver belongs to a criterion's
@@ -19,7 +18,11 @@ func acTextKey(s string) string { return strings.ToLower(strings.Join(strings.Fi
 // longer appears are returned in cleared so the caller can audit their removal.
 func ReconcileAcWaivers(existing, incoming []domain.AcCriterion) (merged, cleared []domain.AcCriterion, err error) {
 	waived := map[string][]domain.AcCriterion{}
+	kept := map[string]string{}
 	for _, c := range existing {
+		if c.IsOwnerKept() {
+			kept[acTextKey(c.Text)] = c.OwnerKeptTextHash
+		}
 		if k := acTextKey(c.Text); c.Status == domain.AcStatusWaived && k != "" {
 			waived[k] = append(waived[k], c)
 		}
@@ -28,6 +31,8 @@ func ReconcileAcWaivers(existing, incoming []domain.AcCriterion) (merged, cleare
 	copy(merged, incoming)
 	for i, c := range merged {
 		k := acTextKey(c.Text)
+		// Like a waiver, an owner "keep" follows the text and an update cannot set it.
+		merged[i].OwnerKeptTextHash = kept[k]
 		if q := waived[k]; k != "" && len(q) > 0 {
 			w := q[0]
 			waived[k] = q[1:]

@@ -3,6 +3,8 @@ package backlogsvc
 import (
 	"testing"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,7 +35,7 @@ func TestWaiveAcceptanceCriterion_should_RecordWaiverAndReturnItem_When_ReasonGi
 	t.Parallel()
 	svc, id := newWaiveService(t)
 
-	resp, err := svc.WaiveAcceptanceCriterion(t.Context(), connect.NewRequest(&sessionv1.WaiveAcceptanceCriterionRequest{
+	resp, err := svc.WaiveAcceptanceCriterion(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(&sessionv1.WaiveAcceptanceCriterionRequest{
 		ItemId: id, CriterionIndex: 0, Reason: "owner accepts",
 	}))
 
@@ -58,7 +60,7 @@ func TestWaiveAcceptanceCriterion_should_MapErrorCodes_When_InputInvalid(t *test
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := svc.WaiveAcceptanceCriterion(t.Context(), connect.NewRequest(tc.req))
+			_, err := svc.WaiveAcceptanceCriterion(middleware.ContextWithOwnerSession(t.Context()), connect.NewRequest(tc.req))
 			require.Error(t, err)
 			assert.Equal(t, tc.code, connect.CodeOf(err))
 		})

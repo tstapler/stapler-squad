@@ -20,7 +20,7 @@ type daemonMonitor struct {
 	tcpProbe             func(context.Context, DaemonConfig) (daemonProbeResult, bool) // nil: no TCP-liveness signal; false: inconclusive
 	probe                func(context.Context, DaemonConfig) daemonProbeResult         // preferred over healthy when set; lets the monitor tell Busy from Healthy
 	ensure               func(context.Context, DaemonConfig) (TymuxdReady, error)
-	onSpawn              func()
+	hold                 func() // registers this process as a daemon user; nil in tests
 	onWedged             func() // test hook, called after each wedged report
 }
 
@@ -43,18 +43,15 @@ const neededCacheTTL = 15 * time.Second
 
 // MonitorDaemon repairs an unavailable daemon until ctx is cancelled. It does not revive
 // session processes; existing streams retain their own reconnect and archival policies.
-// onSpawn, if non-nil, runs once when the monitor first starts a daemon, so the caller can
-// register that daemon's shutdown with its own lifecycle (the monitor never stops it itself:
-// stopping before the sessions' own close hooks ran would make their KillSession hit a dead daemon).
-func MonitorDaemon(ctx context.Context, cfg DaemonConfig, needed func() bool, onSpawn func()) {
-	newDaemonMonitor(needed, onSpawn).run(ctx, cfg)
+func MonitorDaemon(ctx context.Context, cfg DaemonConfig, needed func() bool) {
+	newDaemonMonitor(needed).run(ctx, cfg)
 }
 
-func newDaemonMonitor(needed func() bool, onSpawn func()) daemonMonitor {
+func newDaemonMonitor(needed func() bool) daemonMonitor {
 	probe, tcpProbe := monitorProbes()
 	return daemonMonitor{
 		interval: 5 * time.Second, maxBackoff: time.Minute, threshold: daemonMonitorThreshold,
-		probe: probe, tcpProbe: tcpProbe, ensure: EnsureDaemonRunning, needed: cachedFor(neededCacheTTL, time.Now, needed), onSpawn: onSpawn,
+		probe: probe, tcpProbe: tcpProbe, ensure: EnsureDaemonRunning, needed: cachedFor(neededCacheTTL, time.Now, needed), hold: holdTymuxd,
 	}
 }
 
@@ -138,8 +135,8 @@ func (w *wedgeTracker) observe(ctx context.Context, cfg DaemonConfig, result dae
 	}
 	w.lastReport = now
 	daemonWedgedCounter.Add(ctx, 1)
-	log.Warn("[tymux] daemon accepts connections but has not answered a probe for a long time; it may be wedged (not restarting it automatically)",
-		"addr", cfg.Addr, "busy_for", now.Sub(w.busySince).Round(time.Second))
+	log.Warn("[tymux] daemon accepts connections but has not answered a probe for a long time; it may be wedged (not restarting it automatically; kill the pid in tymuxd.pid to force a replacement, losing its sessions)",
+		"addr", cfg.Addr, "pid", recordedDaemonPID(), "busy_for", now.Sub(w.busySince).Round(time.Second))
 	return true
 }
 
@@ -213,7 +210,6 @@ func (m daemonMonitor) observeTCP(ctx context.Context, cfg DaemonConfig, result 
 }
 
 func (m daemonMonitor) run(ctx context.Context, cfg DaemonConfig) {
-	owned := false
 	var wedge wedgeTracker
 	var degraded degradedTracker
 	var tcp tcpListenerTracker
@@ -248,6 +244,9 @@ func (m daemonMonitor) run(ctx context.Context, cfg DaemonConfig) {
 		m.observeTCP(ctx, cfg, result, &tcp)
 		healthy := result >= daemonProbeBusy
 		if healthy {
+			if m.hold != nil {
+				m.hold()
+			}
 			if failures > 0 {
 				log.Info("[tymux] daemon health recovered", "addr", cfg.Addr, "consecutive_failures", failures)
 			}
@@ -263,13 +262,7 @@ func (m daemonMonitor) run(ctx context.Context, cfg DaemonConfig) {
 		}
 		log.Warn("[tymux] daemon unhealthy, attempting recovery", "addr", cfg.Addr, "consecutive_failures", failures)
 		recoverCtx := withStopReason(ctx, StopReason{Kind: StopMonitorRecovery, Detail: fmt.Sprintf("%d consecutive failed probes (threshold %d)", failures, m.threshold)})
-		ready, err := m.ensure(recoverCtx, cfg)
-		if ready.Spawned && !owned {
-			owned = true
-			if m.onSpawn != nil {
-				m.onSpawn()
-			}
-		}
+		_, err := m.ensure(recoverCtx, cfg)
 		if ctx.Err() != nil {
 			return
 		}

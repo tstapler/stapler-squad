@@ -9,6 +9,13 @@
 import { test, expect, Page } from '@playwright/test';
 import { WindowTabStripPage } from './pages/WindowTabStripPage';
 
+const activeElementInsidePanel = (page: Page) =>
+  page.evaluate(() => {
+    const panel = document.querySelector('[role="tabpanel"]');
+    const el = document.activeElement;
+    return !!panel && !!el && panel.contains(el);
+  });
+
 async function seedThreeWindows(page: Page): Promise<WindowTabStripPage> {
   await page.goto('/');
   const strip = new WindowTabStripPage(page);
@@ -19,6 +26,8 @@ async function seedThreeWindows(page: Page): Promise<WindowTabStripPage> {
   await strip.renameTab('Workspace 2', 'api');
   await strip.switchToTab('Workspace 1');
   await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
+  // The click moves focus into the pane only after the URL commits; wait, or it steals a test's later tab focus.
+  await expect.poll(() => activeElementInsidePanel(page)).toBe(true);
   return strip;
 }
 
@@ -27,13 +36,6 @@ const activeElementIsTab = (page: Page, name: string) =>
     const el = document.activeElement;
     return el?.getAttribute('role') === 'tab' && el.getAttribute('aria-label') === n;
   }, name);
-
-const activeElementInsidePanel = (page: Page) =>
-  page.evaluate(() => {
-    const panel = document.querySelector('[role="tabpanel"]');
-    const el = document.activeElement;
-    return !!panel && !!el && panel.contains(el);
-  });
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem('stapler-squad:onboarded', 'true'));
@@ -161,7 +163,10 @@ test.describe('window switch: highlight, focus, announcement, tabpanel', () => {
     const strip = await seedThreeWindows(page);
     await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
     await page.keyboard.press('Alt+w');
+    await expect(page.getByTestId('command-bar')).toBeVisible();
     await page.clock.fastForward(4000);
+    // The idle close renders after fastForward returns; a '2' sent before that still switches.
+    await expect(page.getByTestId('command-bar')).toBeHidden({ timeout: 1000 });
     await page.keyboard.press('2');
     await expect(strip.getActiveTab()).toHaveAttribute('title', 'Workspace 1');
     // Control: the same sequence without idle does switch, so the disarm assertion above is not vacuous.

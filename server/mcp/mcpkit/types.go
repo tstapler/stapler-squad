@@ -47,6 +47,8 @@ type SessionSummary struct {
 	ExistingDir    string    `json:"existing_dir"`
 	CreatedAt      time.Time `json:"created_at"`
 	LastActivityAt time.Time `json:"last_activity_at"`
+	// UIURL deep-links to the session in the web UI; set only when STAPLER_SQUAD_PUBLIC_URL is configured.
+	UIURL string `json:"ui_url,omitempty"`
 }
 
 // SessionDetail extends SessionSummary with additional fields returned by get_session.

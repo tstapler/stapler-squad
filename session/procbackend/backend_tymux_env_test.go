@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 func TestTymuxBackend_AppendLaunchEnv_ForwardsToManager(t *testing.T) {
@@ -23,4 +24,12 @@ func TestTymuxBackend_AppendLaunchEnv_ForwardsToManager(t *testing.T) {
 			assert.Equal(t, tc.env, fake.GotEnv)
 		})
 	}
+}
+
+// The session UUID is what ties a tymux pane's Claude record to its session.
+func TestTymuxBackend_WireLaunch_PassesSessionEnv(t *testing.T) {
+	t.Parallel()
+	fake := &procbackendtest.FakeTymuxManagerForSetCommand{}
+	NewTymuxBackend(fake).WireLaunch(proccontract.LaunchSpec{SessionEnv: []string{"STAPLER_SESSION_UUID=u1"}})
+	assert.Equal(t, []string{"STAPLER_SESSION_UUID=u1"}, fake.GotEnv)
 }

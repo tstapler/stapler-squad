@@ -17,7 +17,7 @@ func TestNewWiring_should_RegisterBuiltinKindsAndKeepGivenStores(t *testing.T) {
 	w := NewWiring(nil, keys, nil)
 
 	assert.Same(t, keys, w.KeyStore)
-	assert.ElementsMatch(t, []remotespec.RemoteKind{remotespec.KindSSH, remotespec.KindStdio}, w.Registry.Kinds())
+	assert.ElementsMatch(t, []remotespec.RemoteKind{remotespec.KindSSH, remotespec.KindSSHConfig, remotespec.KindStdio}, w.Registry.Kinds())
 }
 
 func TestNewRemoteService_should_Panic_When_NoRegistryInjected(t *testing.T) {

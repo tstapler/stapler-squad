@@ -567,16 +567,13 @@ func testSessionDataPersistence(t *testing.T) {
 	err = inst.Start(false)
 	require.NoError(t, err)
 
-	// Verify session data persists across restart — but SessionID is cleared
-	// intentionally so HistoryLinker can re-detect the actual UUID from the
-	// running process's open files (Claude may resume the same session or create
-	// a new one if the old UUID is no longer valid).
+	// The resumed id survives the cold restore: a shared directory cannot be re-detected from.
 	retrievedAfterRestart := inst.GetClaudeSession()
 	require.NotNil(t, retrievedAfterRestart, "Claude session data should persist after restart")
-	assert.Equal(t, "", retrievedAfterRestart.ConversationUUID, "ConversationUUID cleared after cold restore; HistoryLinker will re-detect")
+	assert.Equal(t, validSessionID, retrievedAfterRestart.ConversationUUID)
 	assert.Equal(t, "conv-persist", retrievedAfterRestart.SquadSessionID)
 
-	t.Logf("✓ Claude session data (minus SessionID) persisted across restart")
+	t.Logf("✓ Claude session data persisted across restart")
 }
 
 // TestInstanceWithWorktreeAndClaudeSession verifies Claude sessions work with git worktrees

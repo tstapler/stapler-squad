@@ -16,7 +16,6 @@ go_library(
         "//log",
         "//server/events",
         "//session/domain",
-        "//session/instance",
         "@com_github_sherclockholmes_webpush_go//:webpush-go",
     ],
 )

@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
@@ -194,6 +195,9 @@ func (s *BacklogService) CreateBacklogItem(
 	if req.Msg.Title == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("title is required"))
 	}
+	if err := requireOwnerToSkipPlanDecision(ctx, req.Msg.SkipPlanning, req.Msg.AutoApprovePlan); err != nil {
+		return nil, err
+	}
 	category := ""
 	if req.Msg.Category != nil {
 		category = *req.Msg.Category
@@ -286,6 +290,15 @@ func (s *BacklogService) CreateBacklogItem(
 	}), nil
 }
 
+// requireOwnerToSkipPlanDecision refuses a caller that turns on a flag which bypasses the
+// owner's plan decision, unless it is the signed-in owner.
+func requireOwnerToSkipPlanDecision(ctx context.Context, skipPlanning, autoApprovePlan bool) error {
+	if !skipPlanning && !autoApprovePlan {
+		return nil
+	}
+	return middleware.RequireOwner(ctx)
+}
+
 // --- UpdateBacklogItem ---
 
 // UpdateBacklogItem modifies the properties of an existing backlog item.
@@ -314,6 +327,12 @@ func (s *BacklogService) UpdateBacklogItem(
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("backlog item %q not found", req.Msg.ItemId))
 		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to load backlog item: %w", err))
+	}
+	// The edit form resubmits current values, so only a false->true change counts.
+	if err = requireOwnerToSkipPlanDecision(ctx,
+		req.Msg.SkipPlanning && !existing.SkipPlanning,
+		req.Msg.AutoApprovePlan && !existing.AutoApprovePlan); err != nil {
+		return nil, err
 	}
 
 	ctx = domain.WithAcActor(ctx, acActorFromRequest(ctx, req.Header(), req.Peer().Addr))
@@ -643,11 +662,9 @@ const maxWaiverReason = 2000
 
 // --- WaiveAcceptanceCriterion ---
 
-// WaiveAcceptanceCriterion records an audited waiver of one acceptance criterion. No MCP tool
-// exposes it, and a request that carries an agent-session identity is denied. The Connect surface
-// has no per-caller identity of its own, so a plain loopback caller is recorded as "unverified",
-// not trusted and not blocked: every attempt, applied or refused, is written to the AC audit trail.
-// This is an audit control, not owner-only enforcement.
+// WaiveAcceptanceCriterion records an audited waiver of one acceptance criterion. It is owner-only:
+// it needs a signed-in browser, and a request carrying an agent-session identity is denied. Every
+// attempt, applied or refused, is written to the AC audit trail.
 // +api: WaiveAcceptanceCriterion
 func (s *BacklogService) WaiveAcceptanceCriterion(
 	ctx context.Context,
@@ -671,10 +688,14 @@ func (s *BacklogService) WaiveAcceptanceCriterion(
 		s.recordDeniedAcAttempt(ctx, current.ID, idx, m.Reason, outcome)
 		return nil, connect.NewError(code, cause)
 	}
+	ownerErr := middleware.RequireOwner(ctx)
 	switch {
 	case domain.AcActorFrom(ctx).Class == domain.AcActorAgentSession:
 		return deny(connect.CodePermissionDenied, "denied:agent_session",
 			errors.New("acceptance criteria cannot be waived from a request carrying an agent-session identity"))
+	case ownerErr != nil:
+		s.recordDeniedAcAttempt(ctx, current.ID, idx, m.Reason, "denied:not_signed_in")
+		return nil, ownerErr
 	case current.ArchivedAt != nil || current.Status == string(domain.BacklogStatusDone) || current.Status == string(domain.BacklogStatusArchived):
 		return deny(connect.CodeFailedPrecondition, "denied:item_terminal",
 			fmt.Errorf("backlog item %q is %s; its criteria can no longer be waived", m.ItemId, current.Status))
@@ -1151,6 +1172,9 @@ func (s *BacklogService) ApprovePlan(
 	if s.storage == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
 	}
+	if err := middleware.RequireOwner(ctx); err != nil {
+		return nil, err
+	}
 
 	item, err := s.storage.GetBacklogItem(ctx, req.Msg.ItemId)
 	if err != nil {
@@ -1211,6 +1235,9 @@ func (s *BacklogService) RejectPlan(
 ) (*connect.Response[sessionv1.RejectPlanResponse], error) {
 	if s.storage == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
+	}
+	if err := middleware.RequireOwner(ctx); err != nil {
+		return nil, err
 	}
 
 	reason := strings.TrimSpace(req.Msg.Reason)

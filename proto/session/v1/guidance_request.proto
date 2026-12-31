@@ -25,6 +25,10 @@ service GuidanceRequestService {
   // a conflict error.
   rpc AnswerGuidanceRequest(AnswerGuidanceRequestRequest) returns (AnswerGuidanceRequestResponse) {}
 
+  // SubmitAsk answers every question of one batched ask (ask_owner) at once.
+  // A row is answered exactly once; applied=false reports the stored state.
+  rpc SubmitAsk(SubmitAskRequest) returns (SubmitAskResponse) {}
+
   // GetGuidanceRequest reads a single GuidanceRequest by id.
   rpc GetGuidanceRequest(GetGuidanceRequestRequest) returns (GetGuidanceRequestResponse) {}
 
@@ -83,6 +87,11 @@ message GuidanceRequest {
   string cancel_reason = 26; // why a cancelled row was cancelled, e.g. "answered_in_terminal"
   bool session_ended = 27; // the asker session is gone, archived or stopped; set only for sent or failed rows
   bool session_archived = 28; // the session is archived: an answer is stored, never delivered (UX-AC27)
+  // ask_version is 0 for a single-question row; the ask_* fields below are set otherwise.
+  int32 ask_version = 29;
+  Ask ask = 30;
+  repeated AskAnswer ask_answers = 31;
+  repeated AskEffectResult ask_effects = 32;
 }
 
 // GuidanceQuestion is one question of a mirrored harness prompt; its shape
@@ -121,6 +130,9 @@ message CreateGuidanceRequestResponse {
 message AnswerGuidanceRequestRequest {
   string id = 1;
   string answer = 2;
+  // free_form marks text the owner typed, as opposed to an offered response.
+  // On a waiver request it is delivered to the asker and waives nothing.
+  bool free_form = 3;
 }
 
 message AnswerGuidanceRequestResponse {
@@ -129,6 +141,9 @@ message AnswerGuidanceRequestResponse {
   // when the request was already answered/cancelled by a prior call, in
   // which case request reflects that pre-existing state.
   bool applied = 2;
+  // not_applied_reason is set when the answer was stored but changed nothing
+  // on the backlog item (e.g. unrecognised waiver text); empty otherwise.
+  string not_applied_reason = 3;
 }
 
 message GetGuidanceRequestRequest {
@@ -164,4 +179,68 @@ message ListSavedGuidanceAnswersRequest {}
 
 message ListSavedGuidanceAnswersResponse {
   repeated GuidanceRequest requests = 1;
+}
+
+// Ask is one batch of questions.
+message Ask {
+  string title = 1;
+  AskContext context = 2;
+  repeated AskQuestion questions = 3;
+}
+
+// AskContext is what the owner reads next to the questions, already redacted.
+message AskContext {
+  string markdown = 1;
+  string diff = 2;
+  repeated string links = 3;
+}
+
+message AskQuestion {
+  string id = 1;
+  // single, multi, text, waive_criterion, plan_review or item_disposition.
+  string kind = 2;
+  string prompt = 3;
+  string why = 4;
+  string evidence = 5;
+  repeated string recommended = 6;
+  optional int32 criterion = 7;
+  // choices are every selectable answer, labelled by the server, including not_now.
+  repeated AskChoice choices = 8;
+}
+
+message AskChoice {
+  string value = 1;
+  string label = 2;
+  // effect says what picking the choice does; empty when it changes nothing.
+  string effect = 3;
+  // preselectable is false for waive, approve and close.
+  bool preselectable = 4;
+}
+
+message AskAnswer {
+  string question_id = 1;
+  repeated string choices = 2;
+  // text answers a text question; it never applies an effect.
+  string text = 3;
+  string comment = 4;
+}
+
+message AskEffectResult {
+  string question_id = 1;
+  // none, pending, applied or refused.
+  string status = 2;
+  string reason = 3;
+}
+
+message SubmitAskRequest {
+  string id = 1;
+  // answers holds exactly one entry per question.
+  repeated AskAnswer answers = 2;
+}
+
+message SubmitAskResponse {
+  GuidanceRequest request = 1;
+  // applied is true when this call's answers were the ones stored.
+  bool applied = 2;
+  repeated AskEffectResult results = 3;
 }

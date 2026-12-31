@@ -1726,8 +1726,8 @@ func (s *Storage) UpdateItemSessionBranch(ctx context.Context, id string, branch
 
 // AddHeadlessCostBySessionUUID adds usd to the estimated_cost_usd of the ItemSession
 // for sessionUUID, if any. See EntRepository.AddHeadlessCostBySessionUUID.
-func (s *Storage) AddHeadlessCostBySessionUUID(ctx context.Context, sessionUUID string, usd float64) error {
-	return s.Repo.AddHeadlessCostBySessionUUID(ctx, sessionUUID, usd)
+func (s *Storage) AddHeadlessCostBySessionUUID(ctx context.Context, sessionUUID string, usd float64, priced bool) error {
+	return s.Repo.AddHeadlessCostBySessionUUID(ctx, sessionUUID, usd, priced)
 }
 
 // GetItemSessionBySessionAndItem looks up an ItemSession by both sessionUUID and backlog item ID.
@@ -1855,6 +1855,11 @@ func (s *Storage) UpdateAcCriterionStatus(ctx context.Context, itemID string, cr
 // WaiveAcCriterion records an owner waiver (status waived + reason) on one criterion.
 func (s *Storage) WaiveAcCriterion(ctx context.Context, itemID string, criterionIndex int, reason string) error {
 	return s.Repo.WaiveAcCriterion(ctx, itemID, criterionIndex, reason)
+}
+
+// KeepAcCriterion records that the owner declined to waive one criterion.
+func (s *Storage) KeepAcCriterion(ctx context.Context, itemID string, criterionIndex int, textHash string) error {
+	return s.Repo.KeepAcCriterion(ctx, itemID, criterionIndex, textHash)
 }
 
 // RecordAcAudit appends an AC audit row for an attempt refused before reaching the criterion.

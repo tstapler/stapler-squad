@@ -31,6 +31,7 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = [
+        "//server/mcp:__pkg__",
         "//tools/bzl/scandata:__pkg__",
     ],
 )

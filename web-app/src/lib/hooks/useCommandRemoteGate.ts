@@ -5,10 +5,13 @@ import { useFeatureFlag } from "@/lib/contexts/FeatureFlagsContext";
 import { getAuthStatus } from "@/lib/auth/passkey";
 
 export const SSH_COMMAND_REMOTES_FLAG = "ssh_command_remotes";
+export const SSH_CONFIG_REMOTES_FLAG = "ssh_config_remotes";
 
 export interface CommandRemoteGate {
   /** `ssh_command_remotes` is on (config file only; the UI cannot change it). */
   flagOn: boolean;
+  /** `ssh_config_remotes` is on (config file only): ssh_config alias remotes may be added. */
+  aliasFlagOn: boolean;
   /** "idle" until auth status is needed, then "loading" -> "ready" | "error". */
   authState: "idle" | "loading" | "ready" | "error";
   authEnabled: boolean;
@@ -22,7 +25,8 @@ export interface CommandRemoteGate {
  */
 export function useCommandRemoteGate(alwaysReadAuth = false): CommandRemoteGate {
   const flagOn = useFeatureFlag(SSH_COMMAND_REMOTES_FLAG);
-  const needAuth = flagOn || alwaysReadAuth;
+  const aliasFlagOn = useFeatureFlag(SSH_CONFIG_REMOTES_FLAG);
+  const needAuth = flagOn || aliasFlagOn || alwaysReadAuth;
   const [auth, setAuth] = useState<{ state: CommandRemoteGate["authState"]; enabled: boolean; authenticated: boolean }>({
     state: "idle",
     enabled: false,
@@ -45,12 +49,12 @@ export function useCommandRemoteGate(alwaysReadAuth = false): CommandRemoteGate 
     };
   }, [needAuth]);
 
-  return { flagOn, authState: auth.state, authEnabled: auth.enabled, authenticated: auth.authenticated };
+  return { flagOn, aliasFlagOn, authState: auth.state, authEnabled: auth.enabled, authenticated: auth.authenticated };
 }
 
 /** True when the caller may add or trust a command-bearing remote from this UI. */
 export function canUseCommandRemotes(gate: CommandRemoteGate): boolean {
-  return gate.flagOn && gate.authState === "ready" && gate.authEnabled && gate.authenticated;
+  return (gate.flagOn || gate.aliasFlagOn) && gate.authState === "ready" && gate.authEnabled && gate.authenticated;
 }
 
 /** Why the "SSH via command" kind is unavailable, or null when it is available. */

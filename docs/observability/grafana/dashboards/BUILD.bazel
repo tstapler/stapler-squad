@@ -5,6 +5,6 @@ filegroup(
     visibility = [
         "//internal/termlat:__pkg__",
         "//server/analytics:__pkg__",
-        "//session:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
     ],
 )

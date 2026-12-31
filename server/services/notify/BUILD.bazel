@@ -5,6 +5,7 @@ go_library(
     name = "notify",
     srcs = [
         "backlog_notifier.go",
+        "guidance_created_notifier.go",
         "notification_actions.go",
         "notification_priority.go",
         "notification_prune.go",
@@ -35,6 +36,7 @@ go_library(
         "//server/services/flagsvc",
         "//server/services/gatestats",
         "//server/services/questionkit",
+        "//server/services/secretscan",
         "//session",
         "//session/domain",
         "//session/panereply",
@@ -57,6 +59,7 @@ go_test(
     name = "notify_test",
     srcs = [
         "backlog_notifier_test.go",
+        "guidance_created_notifier_test.go",
         "helpers_test.go",
         "local_caller_test.go",
         "notification_actions_descriptor_test.go",
@@ -70,6 +73,7 @@ go_test(
         "rate_limiter_test.go",
         "slack_config_service_test.go",
         "slack_gate_test.go",
+        "slack_guidance_test.go",
         "slack_interactive_handler_test.go",
         "slack_notifier_test.go",
         "slack_replay_guard_test.go",
@@ -79,7 +83,7 @@ go_test(
     data = glob([
         "*.go",
         "testdata/**",
-    ]) + ["//tools/bzl/scandata:module_go_sources"],
+    ]) + ["//server/mcp:tree_go_sources"],
     embed = [":notify"],
     deps = [
         "//config",
@@ -109,12 +113,13 @@ go_test(
         "//testutil",
         "//testutil/wait",
         "@com_connectrpc_connect//:connect",
+        "@com_github_google_uuid//:uuid",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
 )
 
-# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+# Read by the module-walking guard tests via //server/mcp:tree_go_sources.
 filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -300,7 +302,7 @@ func TestNotifyAnswered_should_BeSuppressed_ForHookSourceRows(t *testing.T) {
 	ch, subID := bus.Subscribe(ctx)
 	defer bus.Unsubscribe(subID)
 
-	resp, err := svc.AnswerGuidanceRequest(ctx, connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "Red"}))
+	resp, err := svc.AnswerGuidanceRequest(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.AnswerGuidanceRequestRequest{Id: id, Answer: "Red"}))
 	require.NoError(t, err)
 	assert.True(t, resp.Msg.GetApplied())
 	select {
@@ -349,7 +351,7 @@ func TestNotifyAnswered_should_BeSuppressed_ForPeerRows_ButNotForAgentRows(t *te
 		Scope: domain.RequestScopeSession, SessionUUID: asker, QuestionText: "Ship it?", QuestionType: domain.QuestionTypeYesNo,
 	})
 	require.NoError(t, err)
-	_, applied, err = svc.AnswerAs(ctx, agent.ID, "yes", guidance.HumanAnswerer())
+	_, applied, err = svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), agent.ID, "yes", guidance.HumanAnswerer())
 	require.NoError(t, err)
 	require.True(t, applied)
 	select {

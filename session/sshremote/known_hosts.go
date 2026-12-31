@@ -495,3 +495,12 @@ func lineMatchesHost(line, storageKey string) bool {
 	}
 	return false
 }
+
+// FinalHopTrustPrompt names what a host-key trust decision vouches for when the connection is reached
+// through another host: the final hop's address, never the jump host. via is empty for a direct dial.
+func FinalHopTrustPrompt(hostPort, via string) string {
+	if via == "" {
+		return "Host " + hostPort
+	}
+	return "Host " + hostPort + ", reached through " + via
+}

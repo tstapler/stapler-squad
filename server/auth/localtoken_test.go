@@ -435,7 +435,7 @@ func TestLogout_ShouldRevokeEveryPresentedCsAuth_When_TwoLiveCookies(t *testing.
 func TestRegisterAuthDisabledStatusRoute_should_ServeJSON_AuthOffAndSignedIn(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
-	RegisterAuthDisabledStatusRoute(mux)
+	RegisterAuthDisabledStatusRoute(mux, nil, "")
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/status", nil))

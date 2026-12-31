@@ -266,7 +266,7 @@ export function WorkflowForm({ existing, onSubmit, onCancel }: WorkflowFormProps
             id="wf-model"
             value={formData.model ?? ""}
             onChange={(v) => setField("model", v)}
-            placeholder="claude-sonnet-4-6"
+            placeholder="claude-sonnet-5-6"
             suggestions={modelSuggestions}
             filterFn={fuzzyMatchModels}
             getLabel={getModelLabel}

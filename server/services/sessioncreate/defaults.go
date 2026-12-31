@@ -68,7 +68,7 @@ func (h *Handler) resolveAliasSessionDefaults(
 	// Read session type directly from the alias config — it is an alias-specific
 	// property, not a cascading default, so it is not part of ResolvedDefaults.
 	if alias := config.FindAlias(cfg, msg.AliasName); alias != nil {
-		aliasSessionType = alias.SessionType
+		aliasSessionType = domain.SessionType(alias.SessionType)
 	}
 	return program, autoYes, resolved.CLIFlags, resolvedPath, aliasSessionType, nil
 }

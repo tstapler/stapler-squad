@@ -854,6 +854,7 @@ test-integration: gen-gate-strict ensure-tools proto-gen server/web/dist $(GOTES
 	# Only packages that actually carry integration-tagged test files: the tag adds nothing to the rest, so running
 	# them again here duplicated the whole unit suite (~17.6k tests, 1233 s of a 4657 s `make ready`).
 	$(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -race -tags integration -timeout 20m $(filter-out ./session ./session/tmux,$(INTEGRATION_PKGS))
+	@go test -count=1 ./tests/mcphandshake # skipped under -short, so make test does not cover it
 endif
 
 # Differential oracle tests (go-git fork plan Story 1.3.3): files tagged `//go:build gitoracle`
@@ -878,12 +879,14 @@ endif
 
 # The run half has no tool/codegen prerequisites so CI can call it directly
 # after `bazel run //:sync-gen` (bazel.yml's coverage shards).
+# One `go test` over every guarded directory: the packages compile and run in parallel. -run is the union of the guard
+# names, so a same-named test elsewhere in those directories also runs.
 test-delivery-guards-run: $(GOTESTSUM_BIN)
-	@set -e; for d in $$(grep -rl --include='*_test.go' '^//go:build sinkguard' server session cmd pkg 2>/dev/null | xargs -r -n1 dirname | sort -u); do \
-		names=$$(grep -h -oE '^func (Test[A-Za-z0-9_]+)' $$(grep -l '^//go:build sinkguard' $$d/*_test.go) | sed 's/^func //' | paste -sd'|' -); \
-		[ -n "$$names" ] || continue; \
-		$(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -tags sinkguard -timeout 20m -run "^($$names)$$" ./$$d; \
-	done
+	@set -e; files=$$(grep -rl --include='*_test.go' '^//go:build sinkguard' server session cmd pkg); \
+	dirs=$$(echo "$$files" | xargs -r -n1 dirname | sort -u | sed 's|^|./|'); \
+	names=$$(grep -h -oE '^func (Test[A-Za-z0-9_]+)' $$files | sed 's/^func //' | sort -u | paste -sd'|' -); \
+	[ -n "$$names" ] || { echo "no sinkguard tests found" >&2; exit 1; }; \
+	$(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -tags sinkguard -timeout 20m -run "^($$names)$$" $$dirs
 
 test-triage-harness: proto-gen ## Run all backlog triage harness phases (no UI/browser needed)
 	go test -v -tags=harness -run TestTriageHarness ./server/services/backlogsvc/
@@ -1011,6 +1014,14 @@ lint-custom: $(LINTER_BIN) ## Run project-specific custom linters (entfullscan, 
 	@go -C tools/lint test -count=1 ./norawgitcli/...
 	@echo "custom lint: ok"
 
+# For PRs: Bazel nogo already runs these analyzers on what the PR builds, so only the directories
+# tools/bzl/nogo/nogo_config.json excludes need the native pass.
+lint-custom-pr: $(LINTER_BIN) ## Custom linters on the directories Bazel nogo excludes (CI pull requests)
+	@$(LINTER_BIN) ./tools/ci/... ./tools/bzl/...
+	@go run ./tools/bzl/nogotwins
+	@go -C tools/lint test -count=1 ./norawgitcli/...
+	@echo "custom lint (nogo-excluded directories): ok"
+
 $(LINTER_BIN): $(LINTER_SRC)
 	@mkdir -p $(CURDIR)/bin
 	@go -C tools/lint build -o $(LINTER_BIN) ./cmd/linter
@@ -1083,11 +1094,18 @@ space := $(subst ,, )
 VET_TAGS_EXCLUDE := darwin linux unix windows race embed_tmux embed_tymux tools ignore
 VET_TAGS = $(shell git ls-files -z '*.go' | xargs -0 grep -hoE '^//go:build [a-z0-9_]+$$' | awk '{print $$2}' | sort -u | grep -vxE '$(subst $(space),|,$(VET_TAGS_EXCLUDE))' | paste -sd, -)
 
+# CI narrows this to the tagged packages a PR can affect (tools/ci/gatescope).
+VET_PKGS ?= ./...
+
+.PHONY: print-vet-tags
+print-vet-tags:
+	@echo $(VET_TAGS)
+
 .PHONY: vet-tags
 vet-tags: ## go vet every opt-in feature build tag in one pass (needs gen/, session/ent and server/web/dist already present; make vet provides them)
 	@test -n "$(VET_TAGS)" || { echo "vet-tags: derived build-tag list is empty (is this a git checkout?)" >&2; exit 1; }
-	@echo "go vet -tags=$(VET_TAGS) ./..."
-	go vet -tags=$(VET_TAGS) ./...
+	@echo "go vet -tags=$(VET_TAGS) $(VET_PKGS)"
+	go vet -tags=$(VET_TAGS) $(VET_PKGS)
 
 # Rollback guard: with the fork's `replace` dropped, the ssqstock build of the pack-move packages must
 # still compile and pass (docs/how-to/roll-back-go-git-fork.md). A -modfile under .cache/ (git-ignored,
@@ -1292,7 +1310,7 @@ FILES_VIEWER_GO_TEST_RUN ?= ^(TestOsRoot|TestResolveInWorktree|TestResolveFileRe
 .PHONY: files-viewer-go-tests files-viewer-perf files-viewer-gates files-viewer-server-length-probe
 
 files-viewer-go-tests: ensure-tools proto-gen ## Iterate on the files-viewer Go tests only, with -race (fixed -run prefix list)
-	go test -race -short -timeout=20m -run '$(FILES_VIEWER_GO_TEST_RUN)' ./server/services ./server/services/contentsearch ./server/services/fileops ./server/services/pathcomplete ./server/services/fsops ./server/services/sessioncreate
+	go test -race -short -timeout=20m -run '$(FILES_VIEWER_GO_TEST_RUN)' ./server/services ./server/services/contentsearch ./server/services/fileops ./server/services/pathcomplete ./server/services/fsops ./server/services/sessioncreate ./tools/sourceguards/services
 
 files-viewer-perf: ensure-tools proto-gen ## Files-viewer benchmarks on full 50k-file fixtures (non-race, run in the background)
 	go test -run '^$$' -bench 'ContentSearch|Transport|Scan64MiB' -benchtime=1x -timeout=30m ./server/services ./server/services/contentsearch

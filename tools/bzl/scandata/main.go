@@ -1,8 +1,7 @@
 // Command scandata checks that every Go package the source-scanning guard
 // tests walk is visible to them when they run under Bazel.
 //
-// The scanners (session's legacy_*_readers/pr_state_writer_guard tests and
-// server/services' workflow_bypass_* tests) walk the whole module. Bazel
+// The scanners (the tests in tools/sourceguards) walk the whole module. Bazel
 // sandboxes only declared inputs, so a package without a go_sources filegroup,
 // or one missing from the scanners' go_test data, is silently skipped and a
 // planted violation there goes unseen. session/ leaves are listed one by one
@@ -29,7 +28,7 @@ import (
 )
 
 // scanners are the go_test packages whose data must list every leaf.
-var scanners = []string{"session", "server/services"}
+var scanners = []string{"tools/sourceguards/services", "tools/sourceguards/session"}
 
 // scanRoot is the tree whose leaves are checked.
 const scanRoot = "session"
@@ -80,7 +79,7 @@ func printFooter(problems []string) {
 	}
 	if fixable {
 		fmt.Fprintln(os.Stderr, "Run `go run ./tools/bzl/scandata -fix .` to add missing go_sources filegroups (including session/ leaves and their\n"+
-			"label in the go_test data of session/BUILD.bazel and server/services/BUILD.bazel) and regenerate the aggregator.")
+			"label in the go_test data of tools/sourceguards/{session,services}/BUILD.bazel) and regenerate the aggregator.")
 	}
 	if visibility {
 		fmt.Fprintln(os.Stderr, "For a go_sources reference that is not visible: -fix does not change visibility. Add the referencing package's\n"+

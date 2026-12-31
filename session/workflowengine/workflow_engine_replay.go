@@ -385,7 +385,7 @@ func (r *ReplayReport) Render() string {
 	for _, s := range statuses {
 		fmt.Fprintf(&b, "  %-12s %d\n", s, r.Stranded[domain.BacklogStatus(s)])
 	}
-	b.WriteString("detector-guard table: pinned by the session tests TestEveryStuckDetectorIsClassified, TestDeniedGuards_should_AllShareOnePredicate and TestDetectorLocalGuards_should_CallTheSharedHelper; not derived from the database\n")
+	b.WriteString("detector-guard table: pinned by the tools/sourceguards/session tests TestEveryStuckDetectorIsClassified, TestDeniedGuards_should_AllShareOnePredicate and TestDetectorLocalGuards_should_CallTheSharedHelper; not derived from the database\n")
 	if r.Failed() {
 		fmt.Fprintf(&b, "FAIL: %d fixed agent or system edge(s) denied with no gate:\n", len(r.Failures))
 		for _, f := range r.Failures {

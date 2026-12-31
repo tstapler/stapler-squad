@@ -44,13 +44,13 @@ func convertEventToProto(event *events.Event) *sessionv1.SessionEvent {
 	case events.EventSessionCreated:
 		protoEvent.Event = &sessionv1.SessionEvent_SessionCreated{
 			SessionCreated: &sessionv1.SessionCreatedEvent{
-				Session: adapters.InstanceToProto(event.Session, nil),
+				Session: adapters.InstanceToProto(eventInstance(event), nil),
 			},
 		}
 
 	case events.EventSessionUpdated:
 		sessionUpdatedProto := &sessionv1.SessionUpdatedEvent{
-			Session:       adapters.InstanceToProto(event.Session, nil),
+			Session:       adapters.InstanceToProto(eventInstance(event), nil),
 			UpdatedFields: event.UpdatedFields,
 		}
 		// Populate detection fields when detection data is present.
@@ -146,4 +146,11 @@ func createInitialSnapshotEvent(instance *instance.Instance) *sessionv1.SessionE
 			},
 		},
 	}
+}
+
+// eventInstance recovers the concrete *instance.Instance published on the bus;
+// nil when the event carries no session (or a non-Instance SessionRef).
+func eventInstance(event *events.Event) *instance.Instance {
+	inst, _ := event.Session.(*instance.Instance)
+	return inst
 }

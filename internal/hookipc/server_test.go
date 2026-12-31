@@ -28,7 +28,7 @@ func TestServer_should_ReturnExactPreToolUseReply_When_ClientUsesProtocolV1(t *t
 				PermissionDecisionReason: "seed-safe-git: read-only command",
 			}},
 		}, nil
-	})
+	}, relaxedBudgets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestServer_should_ReturnExactPreToolUseReply_When_ClientUsesProtocolV1(t *t
 		_ = server.Close(ctx)
 	})
 
-	client, err := NewClient(endpoint)
+	client, err := NewClient(endpoint, WithClientTimeout(testClientTimeout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestServer_should_RejectRequestBeforeClassification_When_InstanceFingerprin
 	server, err := NewServer(endpoint, func(_ context.Context, request ClassificationEnvelope) (ClassificationReply, error) {
 		calls.Add(1)
 		return ClassificationReply{}, errors.New("must not run")
-	})
+	}, relaxedBudgets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestServer_should_RejectRequestBeforeClassification_When_InstanceFingerprin
 
 	clientEndpoint := endpoint
 	clientEndpoint.InstanceFingerprint = Fingerprint("another-instance")
-	client, err := NewClient(clientEndpoint)
+	client, err := NewClient(clientEndpoint, WithClientTimeout(testClientTimeout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestServer_should_NotUnlinkLiveSocket_When_SecondServerStarts(t *testing.T)
 			Source:              DecisionSourcePrimary,
 		}, nil
 	}
-	first, err := NewServer(endpoint, handler)
+	first, err := NewServer(endpoint, handler, relaxedBudgets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestServer_should_NotUnlinkLiveSocket_When_SecondServerStarts(t *testing.T)
 		_ = first.Close(ctx)
 	})
 
-	second, err := NewServer(endpoint, handler)
+	second, err := NewServer(endpoint, handler, relaxedBudgets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,13 +128,24 @@ func TestServer_should_NotUnlinkLiveSocket_When_SecondServerStarts(t *testing.T)
 	if errors.Is(secondStartErr, syscall.EPERM) {
 		t.Skipf("sandbox forbids Unix-socket connect: %v", secondStartErr)
 	}
-	client, err := NewClient(endpoint)
+	client, err := NewClient(endpoint, WithClientTimeout(testClientTimeout))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.Classify(context.Background(), validEnvelope(endpoint, "still-live")); err != nil {
 		t.Fatalf("first server no longer reachable: %v", err)
 	}
+}
+
+// Production budgets are tens of milliseconds; tests only assert behavior, so
+// they get budgets large enough that CPU starvation under -race cannot fire them.
+const testClientTimeout = 10 * time.Second
+
+func relaxedBudgets(s *Server) {
+	s.probeTimeout = 10 * time.Second
+	s.server.ReadHeaderTimeout = 10 * time.Second
+	s.server.ReadTimeout = 10 * time.Second
+	s.server.WriteTimeout = 10 * time.Second
 }
 
 func testEndpoint(t *testing.T) HookEndpoint {
@@ -172,7 +183,7 @@ func TestServer_should_RemoveStaleSocket_When_NoListenerOwnsIt(t *testing.T) {
 			RequestID:           request.RequestID,
 			Source:              DecisionSourceDefer,
 		}, nil
-	})
+	}, relaxedBudgets)
 	if err != nil {
 		t.Fatal(err)
 	}

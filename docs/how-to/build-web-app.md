@@ -1,6 +1,6 @@
 # Build the web UI
 
-The web UI is built by Bun (`web-app/build/`, ADR-006; plan: `project_plans/web-app-bun-build/`). It writes `web-app/out/`, and `make web-build` copies it to `server/web/dist`, which the Go binary embeds.
+The web UI is built by Bun (`web-app/build/`, ADR-006; plan: `project_plans/web-app-bun-build/`). It writes `web-app/out/`, and `make web-build` copies it to `server/web/dist`, which the Go binary embeds. Only `main` imports `server/web` and passes `web.GetDistFS` to `server.NewServerWithDeps`; `server` must not import it, so a web-only change does not rebuild or retest the Go server.
 
 ```bash
 make web-build                    # unminified (WEB_MINIFY defaults to 0 in the Makefile)

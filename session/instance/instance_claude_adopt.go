@@ -1,6 +1,9 @@
 package instance
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
@@ -18,8 +21,34 @@ func (i *Instance) detectAdoptableByPath(detector *claudeproc.HistoryFileDetecto
 		return nil, err
 	}
 
-	clearedAt := record.ConversationClearedAt(&i.rec)
+	filter := i.AdoptionFilter(false)
+	filter.OwnedByOther = i.conversationOwnershipGuard
+	picked := claudeproc.PickAdoptable(candidates, path, filter)
+	if picked != nil && detector.IsRunning(picked.ConversationUUID) {
+		return nil, nil //nolint:nilnil // another live process is writing it
+	}
+	return picked, nil
+}
 
+// resumedTranscriptMissing reports that the recorded history file no longer exists,
+// so resuming it again could only fail. An unrecorded path proves nothing.
+func resumedTranscriptMissing(historyFile string) bool {
+	if historyFile == "" {
+		return false
+	}
+	_, err := os.Stat(historyFile)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// ClearedConversation returns the conversation the user last cleared, and when.
+func (i *Instance) ClearedConversation() (uuid string, at time.Time) {
+	return record.ClearedConversation(&i.rec)
+}
+
+// AdoptionFilter returns the rules for adopting a path-detected conversation,
+// without an ownership check. sharedDir says another session works in the same
+// directory, which makes even a worktree non-exclusive.
+func (i *Instance) AdoptionFilter(sharedDir bool) claudeproc.AdoptionFilter {
 	var notBefore time.Time
 	if snap := i.Snapshot(); !snap.EverHadConversationHistory {
 		notBefore = snap.CreatedAt
@@ -27,11 +56,12 @@ func (i *Instance) detectAdoptableByPath(detector *claudeproc.HistoryFileDetecto
 
 	// A worktree is this session's own directory, so its newest conversation is its own.
 	// Any other directory can hold several sessions' conversations: never guess there.
-	return claudeproc.PickAdoptable(candidates, path, claudeproc.AdoptionFilter{
+	clearedUUID, clearedAt := record.ClearedConversation(&i.rec)
+	return claudeproc.AdoptionFilter{
 		SessionTitle: i.Title,
 		ClearedAt:    clearedAt,
+		ClearedUUID:  clearedUUID,
 		NotBefore:    notBefore,
-		ExclusiveDir: i.gitManager.HasWorktree(),
-		OwnedByOther: i.conversationOwnershipGuard,
-	}), nil
+		ExclusiveDir: !sharedDir && i.gitManager.HasWorktree(),
+	}
 }

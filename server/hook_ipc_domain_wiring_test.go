@@ -19,7 +19,7 @@ func TestServer_should_WireTheDomainChecker_Only_When_TheToggleIsOn(t *testing.T
 			deps, err := BuildDependencies()
 			require.NoError(t, err)
 
-			srv := NewServerWithDeps("localhost:0", deps)
+			srv := NewServerWithDeps("localhost:0", deps, nil)
 			t.Cleanup(func() { require.NoError(t, srv.Shutdown()) })
 
 			require.NotNil(t, srv.hookIPC)
