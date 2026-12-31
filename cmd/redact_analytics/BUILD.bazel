@@ -1,0 +1,41 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "redact_analytics_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/tstapler/stapler-squad/cmd/redact_analytics",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//config",
+        "//server/services/secretscan",
+        "//session/analyticsstore",
+        "//session/dbpool",
+        "//tools/bzl/ent",
+    ],
+)
+
+go_binary(
+    name = "redact_analytics",
+    embed = [":redact_analytics_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "redact_analytics_test",
+    srcs = ["main_test.go"],
+    embed = [":redact_analytics_lib"],
+    deps = [
+        "//session",
+        "//session/domain",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = ["//tools/bzl/scandata:__pkg__"],
+)

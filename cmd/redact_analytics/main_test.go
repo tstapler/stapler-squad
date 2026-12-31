@@ -1,0 +1,200 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+)
+
+// Made-up values shaped like the secrets the scanner knows.
+const (
+	fakeKey      = "AKIAABCDEFGHIJKLMNOP"
+	fakePassword = "hunter2hunter2"
+)
+
+func newDB(t *testing.T, rows ...domain.AnalyticsData) (string, *session.EntRepository) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	repo, err := session.NewEntRepository(session.WithDatabasePath(path))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = repo.Close() })
+	require.NoError(t, repo.RecordAnalyticsBatch(context.Background(), rows))
+	return path, repo
+}
+
+func record(id, preview, program, sub, reason string) domain.AnalyticsData {
+	return domain.AnalyticsData{
+		ID: id, ToolName: "Bash", CommandPreview: preview, CommandProgram: program, CommandSubcategory: sub,
+		Reason: reason, Alternative: reason, Decision: "allow", RiskLevel: "low", CreatedAt: time.Now(),
+	}
+}
+
+func stored(t *testing.T, repo *session.EntRepository) map[string]domain.AnalyticsData {
+	t.Helper()
+	rows, err := repo.ListAnalytics(context.Background(), 0)
+	require.NoError(t, err)
+	byID := make(map[string]domain.AnalyticsData, len(rows))
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	return byID
+}
+
+func fixtures() []domain.AnalyticsData {
+	return []domain.AnalyticsData{
+		record("flag", "deploy --password "+fakePassword, "deploy", fakePassword, "ran deploy --password "+fakePassword),
+		record("key", "tool "+fakeKey, "tool", fakeKey, ""),
+		record("env", "PGPASSWORD="+fakePassword+" psql -h db", "psql", "", ""),
+		record("cut", "echo "+strings.Repeat("x", 200), "echo", fakeKey, ""),
+		record("clean", "git status", "git", "status", "read only"),
+	}
+}
+
+func TestRun_should_ChangeNothingAndPrintOnlyCounts_When_ApplyIsNotSet(t *testing.T) {
+	t.Parallel()
+	path, repo := newDB(t, fixtures()...)
+	before := stored(t, repo)
+	var out bytes.Buffer
+
+	require.NoError(t, run(context.Background(), []string{"--db", path}, &out, io.Discard))
+
+	assert.Equal(t, before, stored(t, repo))
+	assert.Contains(t, out.String(), "Records scanned: 5")
+	assert.Contains(t, out.String(), "Records needing redaction: 4")
+	assert.NotContains(t, out.String(), fakePassword)
+	assert.NotContains(t, out.String(), fakeKey)
+}
+
+func TestRun_should_RedactEveryFieldOnce_When_ApplyIsSet(t *testing.T) {
+	t.Parallel()
+	path, repo := newDB(t, fixtures()...)
+	before := stored(t, repo)
+	var first, second bytes.Buffer
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, &first, io.Discard))
+	after := stored(t, repo)
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, &second, io.Discard))
+
+	for id, r := range after {
+		text := strings.Join([]string{r.CommandPreview, r.CommandProgram, r.CommandSubcategory, r.Reason, r.Alternative}, "\n")
+		assert.NotContains(t, text, fakePassword[:7], id)
+		assert.NotContains(t, text, fakeKey[:8], id)
+	}
+	assert.Equal(t, "psql", after["env"].CommandProgram)
+	assert.Contains(t, after["env"].CommandPreview, "psql -h db")
+	assert.Equal(t, before["clean"], after["clean"])
+	assert.Equal(t, before["cut"].CommandPreview, after["cut"].CommandPreview)
+	assert.Contains(t, first.String(), "Records redacted: 4")
+	assert.Contains(t, second.String(), "Records redacted: 0")
+	assert.Equal(t, after, stored(t, repo))
+}
+
+// The first connection stays open, as a server's would, so closing the tool's does not drop the WAL.
+func TestRun_should_LeaveNoSecretInTheFiles_When_Applied(t *testing.T) {
+	t.Parallel()
+	// Long enough to spill into overflow pages, which are freed when the text shrinks.
+	long := strings.Repeat("x ", 4000) + strings.Repeat(" "+fakeKey, 400)
+	path, _ := newDB(t, append(fixtures(), record("long", long, "tool", "", ""))...)
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, io.Discard, io.Discard))
+
+	files, err := filepath.Glob(path + "*")
+	require.NoError(t, err)
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), fakePassword, filepath.Base(f))
+		assert.NotContains(t, string(raw), fakeKey, filepath.Base(f))
+	}
+}
+
+func TestRun_should_RedactAllRows_When_TheyExceedOneBatch(t *testing.T) {
+	t.Parallel()
+	rows := make([]domain.AnalyticsData, 0, 1200)
+	for i := range 1200 {
+		rows = append(rows, record(fmt.Sprintf("row-%d", i), "tool "+fakeKey, "tool", "", ""))
+	}
+	path, _ := newDB(t, rows...)
+	var out bytes.Buffer
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, &out, io.Discard))
+
+	assert.Contains(t, out.String(), "Records scanned: 1200")
+	assert.Contains(t, out.String(), "Records redacted: 1200")
+}
+
+func TestRun_should_NotCreateADatabase_When_ThePathIsMissing(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "absent.db")
+
+	err := run(context.Background(), []string{"--db", path, "--apply"}, io.Discard, io.Discard)
+
+	require.Error(t, err)
+	assert.NoFileExists(t, path)
+}
+
+// Sets the environment, so it cannot be parallel.
+func TestDefaultDBPath_should_FollowTheConfigDir_When_TheTestDirIsSet(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("STAPLER_SQUAD_TEST_DIR", dir)
+
+	path, err := defaultDBPath()
+
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "sessions.db"), path)
+}
+
+func TestRun_should_NotFailEitherSide_When_TheDatabaseIsBeingWritten(t *testing.T) {
+	t.Parallel()
+	rows := make([]domain.AnalyticsData, 0, 1200)
+	for i := range 1200 {
+		rows = append(rows, record(fmt.Sprintf("old-%d", i), "tool "+fakeKey, "tool", "", ""))
+	}
+	path, server := newDB(t, rows...)
+	written := make(chan error, 1)
+	go func() {
+		var err error
+		for i := range 100 {
+			err = errors.Join(err, server.RecordAnalytics(context.Background(), record(fmt.Sprintf("new-%d", i), "ls", "ls", "", "")))
+		}
+		written <- err
+	}()
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, io.Discard, io.Discard))
+
+	require.NoError(t, <-written)
+	assert.Len(t, stored(t, server), 1300)
+}
+
+func TestRun_should_WarnAboutTheLog_When_AReaderHoldsItOpen(t *testing.T) {
+	t.Parallel()
+	path, _ := newDB(t, fixtures()...)
+	reader, err := sql.Open("sqlite", path) //nolint:norawdb a plain reader of the test's own database
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	tx, err := reader.Begin()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	var n int
+	require.NoError(t, tx.QueryRow("SELECT count(*) FROM classification_analytics").Scan(&n))
+	var out bytes.Buffer
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, &out, io.Discard))
+
+	assert.Contains(t, out.String(), "Records redacted: 4")
+	assert.Contains(t, out.String(), "Warning: the database was busy")
+}

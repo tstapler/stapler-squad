@@ -22,7 +22,7 @@ session/markerstore files=6 loc=522 imports=6
 session/shellstore files=2 loc=130 imports=5
 session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6
-session/analyticsstore files=1 loc=271 imports=5
+session/analyticsstore files=3 loc=403 imports=6
 session/instancestore files=10 loc=1856 imports=12
 session/domain files=61 loc=7467 imports=0
 session/sessionpr files=6 loc=1900 imports=14
