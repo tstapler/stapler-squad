@@ -46,6 +46,7 @@ func newPlanLoop(t *testing.T, program string, first captureResult) *planLoop {
 		seen:   make(chan detection.DetectedStatus, 16),
 	}
 	p.screen.Store(&first)
+	cc.statusCheckCh = make(chan struct{}, 1)
 	inst.program = program
 	inst.capture = func(context.Context) (string, error) {
 		r := p.screen.Load()
@@ -168,6 +169,7 @@ func TestPlanReview_Controller_CancelInterruptsACapture(t *testing.T) {
 	t.Parallel()
 	cc, inst := newControllerWithMock("output\n")
 	inst.program = "claude"
+	cc.statusCheckCh = make(chan struct{}, 1)
 	capturing := make(chan struct{})
 	inst.capture = func(ctx context.Context) (string, error) {
 		close(capturing)
