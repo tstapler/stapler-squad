@@ -183,9 +183,32 @@ func TestRun_should_NotFailEitherSide_When_TheDatabaseIsBeingWritten(t *testing.
 	assert.Len(t, stored(t, server), 1300)
 }
 
-func TestRun_should_WarnAboutTheLog_When_AReaderHoldsItOpen(t *testing.T) {
+func TestRun_should_WarnAboutTheFiles_When_AReaderHoldsThem(t *testing.T) {
 	t.Parallel()
 	path, _ := newDB(t, fixtures()...)
+	holdReadTx(t, path)
+	var out bytes.Buffer
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, &out, io.Discard))
+
+	assert.Contains(t, out.String(), "Records redacted: 4")
+	assert.Contains(t, out.String(), "database file and its -wal file may still hold old text")
+}
+
+func TestRun_should_Fail_When_AReaderStopsTheVacuumFromReachingTheFile(t *testing.T) {
+	t.Parallel()
+	path, _ := newDB(t, fixtures()...)
+	holdReadTx(t, path)
+
+	err := run(context.Background(), []string{"--db", path, "--apply", "--vacuum"}, io.Discard, io.Discard)
+
+	require.ErrorContains(t, err, "may still hold old text")
+	require.ErrorContains(t, err, "run again")
+}
+
+// holdReadTx keeps a read transaction open, which blocks a WAL truncation.
+func holdReadTx(t *testing.T, path string) {
+	t.Helper()
 	reader, err := sql.Open("sqlite", path) //nolint:norawdb a plain reader of the test's own database
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
@@ -194,12 +217,6 @@ func TestRun_should_WarnAboutTheLog_When_AReaderHoldsItOpen(t *testing.T) {
 	t.Cleanup(func() { _ = tx.Rollback() })
 	var n int
 	require.NoError(t, tx.QueryRow("SELECT count(*) FROM classification_analytics").Scan(&n))
-	var out bytes.Buffer
-
-	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, &out, io.Discard))
-
-	assert.Contains(t, out.String(), "Records redacted: 4")
-	assert.Contains(t, out.String(), "Warning: the database was busy")
 }
 
 func TestRun_should_BlankAParsedSecret_When_ItsContextWasCutFromThePreview(t *testing.T) {
@@ -349,4 +366,60 @@ func TestRun_should_LeaveTheFileByteForByte_When_DryRunning(t *testing.T) {
 		assert.True(t, bytes.Equal(before, after), "%s: the dry run wrote to the database", mode)
 		assert.Contains(t, out.String(), "Records needing redaction: 4", mode)
 	}
+}
+
+func TestRun_should_RedactToTheEnd_When_ACutPreviewStopsInsideASecret(t *testing.T) {
+	t.Parallel()
+	const secret = "Zq7made9up"
+	pad := func(head string) string {
+		return head + secret + strings.Repeat(" z", (200-len(head)-len(secret))/2+1)
+	}
+	rows := make([]domain.AnalyticsData, 0, 4)
+	for i, head := range []string{
+		`login --password "`,
+		`PASSWORD='`,
+		`curl -d '{"password": "`,
+	} {
+		rows = append(rows, record(fmt.Sprintf("quote-%d", i), pad(head)[:200], "login", "", ""))
+	}
+	url := "psql --note " + strings.Repeat("a", 200-len("psql --note  postgres://u:")-len(secret)) + " postgres://u:" + secret
+	require.Len(t, url, 200)
+	rows = append(rows, record("url", url, "psql", "", ""))
+	path, repo := newDB(t, rows...)
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, io.Discard, io.Discard))
+
+	for id, r := range stored(t, repo) {
+		assert.NotContains(t, r.CommandPreview, secret, id)
+		assert.Contains(t, r.CommandPreview, "[redacted]", id)
+	}
+}
+
+func TestRun_should_UseTheRealDirectorysLock_When_TheDatabaseIsGivenAsASymlink(t *testing.T) {
+	t.Parallel()
+	path, repo := newDB(t, fixtures()...)
+	before := stored(t, repo)
+	link := filepath.Join(t.TempDir(), "linked.db")
+	require.NoError(t, os.Symlink(path, link))
+	lock, err := config.AcquireInstanceLock(filepath.Dir(path), time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lock.Unlock() })
+
+	err = run(context.Background(), []string{"--db", link, "--apply", "--vacuum"}, io.Discard, io.Discard)
+
+	require.ErrorContains(t, err, "server appears to be using")
+	assert.Equal(t, before, stored(t, repo))
+}
+
+func TestRun_should_PrintNoCounts_When_TheDryRunFails(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "other.db")
+	execSQL(t, path, "CREATE TABLE unrelated(v TEXT)")
+	var out bytes.Buffer
+
+	err := run(context.Background(), []string{"--db", path}, &out, io.Discard)
+
+	require.ErrorContains(t, err, "dry run failed")
+	assert.NotContains(t, out.String(), "Records")
+	assert.NotContains(t, out.String(), "nothing was changed")
 }

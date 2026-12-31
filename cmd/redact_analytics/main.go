@@ -47,7 +47,9 @@ parsed these from the whole command, so either can be a secret whose context was
 cut off. When the preview was cut, a subcommand not found in it is blanked, and so
 is a program that is neither found in it nor a well-known tool name. This also
 drops some harmless values, which lowers subcommand statistics for long commands.
-The same happens to a value that redaction removed from the preview.
+The same happens to a value that redaction removed from the preview. A cut preview
+that ends in an open quote after a secret name, or in a URL user and password, is
+redacted to its end.
 
 --vacuum rebuilds the database afterwards, which removes old text left in free
 pages by earlier deletes and updates. It needs the server stopped (it refuses
@@ -57,7 +59,8 @@ database size.
 Limitations:
   - A secret that was already truncated mid-value when stored may not be
     recognized, and so may be missed.
-  - Only secrets the redaction rules recognize are removed.
+  - Only secrets the redaction rules recognize are removed. Unrecognised forms
+    remain, such as a password given to a program the rules do not know.
   - Without --vacuum, old text can remain in free pages of the database file.
   - Backups, copies and filesystem snapshots of the database are not touched.
 
@@ -89,12 +92,17 @@ func redactText(t analyticsstore.Text) (analyticsstore.Text, bool) {
 }
 
 func redactOnce(t analyticsstore.Text) (analyticsstore.Text, bool) {
-	command := secretscan.RedactCommand(t.Preview)
 	cut := len(t.Preview) == oldPreviewLimit || len(t.Preview) > redactScanLimit
 	visible := t.Preview
 	if len(visible) > redactScanLimit {
 		visible = visible[:redactScanLimit]
 	}
+	// Only a cut preview can end inside a secret.
+	stored := visible
+	if cut {
+		stored = secretscan.RedactCutTail(stored)
+	}
+	command := secretscan.RedactCommand(stored)
 	unverifiable := false
 	part := func(value string, knownSafe bool) string {
 		switch {
@@ -159,6 +167,11 @@ type options struct {
 // redactDatabase works on an existing database without running schema creation or
 // startup migrations, which belong to the server.
 func redactDatabase(ctx context.Context, path string, opts options, out io.Writer) (err error) {
+	// The server's lock and the -wal file sit beside the real file, not beside a link to it.
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("database: %w", err)
@@ -190,15 +203,25 @@ func redactDatabase(ctx context.Context, path string, opts options, out io.Write
 	report, err := analyticsstore.RewriteText(ctx, ent.NewClient(ent.Driver(core.Driver())), true, redactText)
 	printReport(out, report, true)
 	if err != nil {
+		_, _ = fmt.Fprintln(out, "Stopped early: the counts cover stored batches only.")
 		return err
 	}
 	if opts.vacuum {
 		if _, err := core.Writer().ExecContext(ctx, "VACUUM"); err != nil {
-			return fmt.Errorf("vacuum (records are redacted, free pages are not cleared): %w", err)
+			return fmt.Errorf("vacuum: records are redacted, but the database file may still hold old text; run again with --apply --vacuum: %w", err)
 		}
 		_, _ = fmt.Fprintln(out, "Database vacuumed.")
 	}
-	return truncateWAL(ctx, core, out)
+	busy, err := truncateWAL(ctx, core)
+	switch {
+	case err != nil:
+		return err
+	case busy && opts.vacuum:
+		return errors.New("the database was busy: the database file and its -wal file may still hold old text; run again with --apply --vacuum")
+	case busy:
+		_, _ = fmt.Fprintln(out, "Warning: the database was busy, so the database file and its -wal file may still hold old text. Run again with --apply.")
+	}
+	return nil
 }
 
 // dryRun reads through a read-only connection, which cannot change the journal mode or checkpoint.
@@ -215,20 +238,22 @@ func dryRun(ctx context.Context, path string, out io.Writer) (err error) {
 	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.SQLite, db)))
 	defer func() { err = errors.Join(err, client.Close()) }()
 	report, err := analyticsstore.RewriteText(ctx, client, false, redactText)
+	if err != nil {
+		// Partial counts would read as a clean result.
+		return fmt.Errorf("dry run failed, no counts: %w", err)
+	}
 	printReport(out, report, false)
-	return err
+	return nil
 }
 
-// truncateWAL empties the write-ahead log, which still holds the earlier page images.
-func truncateWAL(ctx context.Context, core dbpool.CoreDB, out io.Writer) error {
-	var busy, logFrames, moved int
-	if err := core.Writer().QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &moved); err != nil {
-		return fmt.Errorf("checkpoint: %w", err)
+// truncateWAL moves the write-ahead log into the database and empties it. Until that
+// happens both can hold earlier page images; busy reports that another connection stopped it.
+func truncateWAL(ctx context.Context, core dbpool.CoreDB) (busy bool, err error) {
+	var blocked, logFrames, moved int
+	if err := core.Writer().QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&blocked, &logFrames, &moved); err != nil {
+		return false, fmt.Errorf("checkpoint: %w", err)
 	}
-	if busy != 0 {
-		_, _ = fmt.Fprintln(out, "Warning: the database was busy, so its -wal file may still hold old text. Run again with --apply later.")
-	}
-	return nil
+	return blocked != 0, nil
 }
 
 func printReport(out io.Writer, r analyticsstore.RewriteReport, apply bool) {
