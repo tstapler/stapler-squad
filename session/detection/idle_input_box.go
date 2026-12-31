@@ -56,6 +56,10 @@ func IsIdleClaudeInputBox(screen string) bool {
 	for bottom >= 0 && !isBoxSeparator(plain[bottom]) {
 		bottom--
 	}
+	// The plan pane leaves the box empty, but Enter there answers the review.
+	if DetectPlanPane(plain) != PlanPaneNone {
+		return false
+	}
 	if bottom < 2 || !isBoxSeparator(plain[bottom-2]) || !isEmptyPrompt(runes[bottom-1]) {
 		return false
 	}

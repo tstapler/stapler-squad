@@ -92,7 +92,7 @@ func TestInitialPrompt_should_AskForAttention_When_ADialogKeepsItBack(t *testing
 	promptTick(inst, &sent, &state)
 
 	require.Len(t, rq.List(), 1)
-	assert.Contains(t, rq.List()[0].Context, "a dialog or approval is waiting")
+	assert.Contains(t, rq.List()[0].Context, "a dialog, approval or plan review is waiting")
 	assert.False(t, sent)
 }
 

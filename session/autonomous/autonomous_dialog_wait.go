@@ -13,7 +13,7 @@ const (
 	defaultDialogReportAfter = 10 * time.Minute
 )
 
-// waitForDialogClear blocks while a dialog needs a person, without touching the pane, and
+// waitForDialogClear blocks while a dialog or plan review needs a person, without touching the pane, and
 // marks the session needs-attention once the wait gets long. It returns false when ctx ends.
 func (d *AutonomousDriver) waitForDialogClear(ctx context.Context) bool {
 	poll, reportAfter := d.dialogPoll, d.dialogReportAfter
@@ -26,7 +26,7 @@ func (d *AutonomousDriver) waitForDialogClear(ctx context.Context) bool {
 	since, reported := time.Now(), false
 	for d.inst.WaitingOnPerson() {
 		if !reported && time.Since(since) >= reportAfter {
-			instance.MarkSessionNeedsAttention(d.inst, "autonomous run is waiting on a dialog or approval")
+			instance.MarkSessionNeedsAttention(d.inst, "autonomous run is waiting on a dialog, approval or plan review")
 			reported = true
 		}
 		select {
