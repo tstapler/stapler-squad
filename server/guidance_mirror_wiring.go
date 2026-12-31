@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
 	"github.com/tstapler/stapler-squad/server/services"
@@ -41,7 +42,9 @@ func newGuidanceRequestService(deps *ServerDependencies) *guidance.GuidanceReque
 	svc := guidance.NewGuidanceRequestService(deps.Storage, &notify.EventBusNotifier{Bus: deps.EventBus}, triageRespawner)
 	if deps.BacklogService != nil {
 		svc.SetWaiverResumer(deps.BacklogService.ResumeAfterOwnerWaiver)
+		svc.SetAskBacklog(deps.BacklogService)
 	}
+	svc.SetEffectsGate(func() bool { return config.AskOwner(config.AskOwnerStageEffects) })
 	return svc
 }
 

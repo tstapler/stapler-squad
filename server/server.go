@@ -814,6 +814,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		failInterruptedGuidanceDeliveries(deps) // before any attempt can start
 		guidanceRequestSvc = newGuidanceRequestService(deps)
 		wakeTriggerSvc = registerWakeTriggerService(srv, deps, guidanceRequestSvc)
+		srv.goBackground(func() { guidanceRequestSvc.FinishPendingAskEffects(serverCtx) })
 		if deps.SessionService != nil {
 			var backlogTransitions notifyactions.BacklogTransitioner // stays nil unless set: a boxed nil *BacklogService would defeat the nil check
 			if deps.BacklogService != nil {

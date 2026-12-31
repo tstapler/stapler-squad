@@ -29,6 +29,16 @@ func (b *Backlog) UpdateAcCriterionStatus(ctx context.Context, itemID string, cr
 // WaiveAcCriterion marks a criterion waived with a non-empty reason. Refused (and audited) when
 // the criterion is already done or already waived.
 func (b *Backlog) WaiveAcCriterion(ctx context.Context, itemID string, criterionIndex int, reason string) error {
+	return b.waiveAcCriterion(ctx, itemID, criterionIndex, "", reason)
+}
+
+// WaiveAcCriterionWithText is WaiveAcCriterion for an owner who was asked about one
+// wording: an edit since (domain.CriterionTextHash) is refused with ErrAcCriterionTextChanged.
+func (b *Backlog) WaiveAcCriterionWithText(ctx context.Context, itemID string, criterionIndex int, textHash, reason string) error {
+	return b.waiveAcCriterion(ctx, itemID, criterionIndex, textHash, reason)
+}
+
+func (b *Backlog) waiveAcCriterion(ctx context.Context, itemID string, criterionIndex int, textHash, reason string) error {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return backlogdto.ErrWaiverReasonRequired
@@ -40,6 +50,9 @@ func (b *Backlog) WaiveAcCriterion(ctx context.Context, itemID string, criterion
 			return backlogdto.ErrAcCriterionAlreadyDone
 		case domain.AcStatusWaived:
 			return backlogdto.ErrAcCriterionAlreadyWaived
+		}
+		if textHash != "" && domain.CriterionTextHash(c.Text) != textHash {
+			return backlogdto.ErrAcCriterionTextChanged
 		}
 		c.Status = domain.AcStatusWaived
 		c.WaiverReason = reason

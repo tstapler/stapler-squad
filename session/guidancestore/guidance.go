@@ -77,6 +77,8 @@ func guidanceRequestToData(row *ent.GuidanceRequest) *domain.GuidanceRequestData
 		AskAnswersJSON: row.AskAnswersJSON,
 		AskEffectsJSON: row.AskEffectsJSON,
 		ContextJSON:    row.ContextJSON,
+
+		AskFollowedUpAt: row.AskFollowedUpAt,
 	}
 }
 

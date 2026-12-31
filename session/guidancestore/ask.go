@@ -266,23 +266,31 @@ func (r *Repo) AnswerAsk(ctx context.Context, id uuid.UUID, answers []domain.Ask
 	return n > 0, nil
 }
 
-// ListAsksWithPendingEffects returns answered asks with an effect still to apply,
-// oldest answer first, for the startup pass.
-func (r *Repo) ListAsksWithPendingEffects(ctx context.Context) ([]*domain.GuidanceRequestData, error) {
+// ListUnfinishedAsks returns answered asks whose effects or follow-ups have not all
+// run, oldest answer first, so a startup pass can finish what a dead process left.
+func (r *Repo) ListUnfinishedAsks(ctx context.Context) ([]*domain.GuidanceRequestData, error) {
 	rows, err := r.client.GuidanceRequest.Query().
 		Where(
 			guidancerequest.AskVersionGT(0),
 			guidancerequest.AnsweredAtNotNil(),
 			guidancerequest.CancelledAtIsNil(),
-			// Exact in the encoded list: a quote inside a reason is escaped.
-			guidancerequest.AskEffectsJSONContains(fmt.Sprintf(`"status":%q`, domain.AskEffectPending)),
+			guidancerequest.AskFollowedUpAtIsNil(),
 		).
 		Order(guidancerequest.ByAnsweredAt()).
 		All(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list asks with pending effects: %w", err)
+		return nil, fmt.Errorf("list unfinished asks: %w", err)
 	}
 	return guidanceRequestsToData(rows), nil
+}
+
+// MarkAskFollowedUp records that nothing is left to do for an answered ask.
+func (r *Repo) MarkAskFollowedUp(ctx context.Context, id uuid.UUID) error {
+	if err := r.client.GuidanceRequest.UpdateOneID(id).SetAskFollowedUpAt(time.Now()).Exec(ctx); err != nil {
+		return fmt.Errorf("mark ask %s followed up: %w", id, err)
+	}
+	r.cache.invalidate()
+	return nil
 }
 
 // SetAskEffects replaces the effect list of an answered ask, only while it still
