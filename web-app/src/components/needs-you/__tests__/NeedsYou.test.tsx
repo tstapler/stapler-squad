@@ -167,6 +167,11 @@ describe.each(LAYOUTS)("Needs you, %s layout", (_name, Layout) => {
       "https://github.com/example/repo/pull/2211",
       "https://example.com/run",
     ]);
+    for (const link of context.querySelectorAll("a")) {
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    }
+    expect(context).toHaveTextContent("the run (example.com)");
   });
 
   it("says when nothing needs you", () => {
@@ -212,9 +217,13 @@ describe.each(LAYOUTS)("Needs you, %s layout", (_name, Layout) => {
     expect(a.submitAsk).toHaveBeenCalledWith("ask-choices", [{ questionId: "banner", choices: ["not_now"], text: "", comment: "" }]);
   });
 
-  it("announces results in a region that is there before the first one", () => {
+  it("announces results in a region that is there before the first one", async () => {
     const { container } = show([planRow]);
-    expect(container.querySelector('[role="status"]')).toBeEmptyDOMElement();
+    const live = container.querySelector('[role="status"]') as HTMLElement;
+    expect(live).toBeEmptyDOMElement();
+    tap("ask-plan:plan", "approve");
+    await submit();
+    expect(within(live).getByTestId("ask-result-ask-plan:plan")).toBeInTheDocument();
   });
 
   it("accepts recommendations without replacing a choice or a comment", () => {
@@ -289,9 +298,86 @@ describe.each(LAYOUTS)("Needs you, %s layout", (_name, Layout) => {
   });
 
   it("warns that typed text on an older waiver request waives nothing", () => {
-    show([legacyWaiverRow]);
+    show([{ ...legacyWaiverRow, askerSessionUuid: "asker" }]);
     typeInto("old-waiver:legacy", "go ahead");
     expect(within(screen.getByTestId("ask-question-old-waiver:legacy")).getByRole("status")).toHaveTextContent(/will not waive or close/);
+  });
+
+  it("warns up front when nothing will read a waiver's typed text", () => {
+    show([legacyWaiverRow]);
+    expect(within(screen.getByTestId("ask-question-old-waiver:legacy")).getByRole("status")).toHaveTextContent(/No agent is waiting/);
+  });
+
+  it.each([
+    ["answered", "Already answered"],
+    ["cancelled", "Cancelled"],
+  ])("keeps the draft when the row turns out to be %s", async (status, label) => {
+    const a = actions();
+    a.answerLegacy.mockResolvedValue({ applied: false, request: { ...legacyTextRow, status } });
+    render(<Layout requests={[legacyTextRow]} actions={a} onAnswerMirrored={jest.fn()} />);
+    typeInto("old-text:legacy", "flag_x");
+    await submit();
+    expect(screen.getByTestId("ask-result-old-text:legacy")).toHaveTextContent(label);
+    expect(window.localStorage.getItem("ssq:ask-draft:old-text")).toContain("flag_x");
+  });
+
+  it("does not preselect or send a row that joins an entry later", async () => {
+    const a = actions();
+    const props = { actions: a, onAnswerMirrored: jest.fn() };
+    const older = { ...legacyTextRow, itemId: "item-jules" };
+    const { rerender } = render(<Layout requests={[older]} {...props} />);
+    rerender(<Layout requests={[older, waiverRow]} {...props} />);
+    expect(pressed("ask-waivers:ac3", "keep")).toBe("false");
+    typeInto("old-text:legacy", "flag_x");
+    await submit();
+    expect(a.submitAsk).not.toHaveBeenCalled();
+  });
+
+  it("sends an older text answer on Ctrl+Enter", async () => {
+    const { actions: a } = show([legacyTextRow]);
+    typeInto("old-text:legacy", "flag_x");
+    await act(async () => void fireEvent.keyDown(screen.getByTestId("ask-text-old-text:legacy"), { key: "Enter", ctrlKey: true }));
+    expect(a.answerLegacy).toHaveBeenCalledWith("old-text", "flag_x", true);
+  });
+
+  it("links to the backlog item", () => {
+    show([planRow]);
+    expect(screen.getByRole("link", { name: "Open backlog item" })).toHaveAttribute("href", "/backlog?item=item-tmux");
+  });
+
+  it("calls a lost response unconfirmed once the question closes, and prefers what the server stored", async () => {
+    const a = actions();
+    a.submitAsk.mockRejectedValue(new Error("offline"));
+    const props = { actions: a, onAnswerMirrored: jest.fn() };
+    const { rerender } = render(<Layout requests={[planRow]} {...props} />);
+    tap("ask-plan:plan", "approve");
+    await submit();
+    rerender(<Layout requests={[]} {...props} />);
+    expect(screen.getByTestId("ask-result-ask-plan:plan")).toHaveTextContent("Unconfirmed");
+    expect(screen.queryByText("Answered")).not.toBeInTheDocument();
+    const askAnswers = [{ questionId: "plan", choices: ["approve"], text: "", comment: "" }];
+    rerender(<Layout requests={[{ ...planRow, status: "answered", askAnswers }]} {...props} />);
+    expect(screen.getByTestId("ask-result-ask-plan:plan")).toHaveTextContent("Answered");
+  });
+
+  it("says nothing needs you once everything is answered, keeping the results", async () => {
+    show([planRow]);
+    expect(screen.queryByTestId("needs-you-empty")).not.toBeInTheDocument();
+    tap("ask-plan:plan", "approve");
+    await submit();
+    expect(screen.getByTestId("needs-you-empty")).toBeInTheDocument();
+    expect(screen.getByTestId("ask-result-ask-plan:plan")).toBeInTheDocument();
+  });
+
+  it("opens each mirrored row's own session and keeps it once answered", () => {
+    const onOpenSession = jest.fn();
+    const older = { ...legacyTextRow, itemId: "item-jules", sessionUuid: "other-session" };
+    const mirroredOwn = { ...mirroredRow, itemId: "item-jules" };
+    const { rerender, actions: a } = show([older, mirroredOwn], { onOpenSession });
+    fireEvent.click(screen.getByRole("button", { name: /open session/i }));
+    expect(onOpenSession).toHaveBeenCalledWith("session-mirror");
+    rerender(<Layout requests={[older, { ...mirroredOwn, status: "answered" }]} actions={a} onAnswerMirrored={jest.fn()} />);
+    expect(screen.getByTestId("guidance-request-mirrored")).toHaveTextContent("Answered");
   });
 
   it("drops a draft on success and keeps it on failure", async () => {
@@ -371,6 +457,14 @@ describe("layout behaviour", () => {
     rerender(<Layout requests={[dispositionRow, planRow]} {...props} />);
     expect(screen.getByTestId("ask-question-ask-plan:plan")).toBeInTheDocument();
     expect(screen.queryByTestId("ask-question-ask-stale:st")).not.toBeInTheDocument();
+  });
+
+  it("moves focus to the opened entry and back to its row", () => {
+    render(<NeedsYouSplit requests={[planRow, dispositionRow]} actions={actions()} onAnswerMirrored={jest.fn()} />);
+    fireEvent.click(screen.getByTestId("needs-you-row-item:item-tmux"));
+    expect(screen.getByRole("heading", { level: 3 })).toHaveFocus();
+    fireEvent.click(screen.getByTestId("needs-you-back"));
+    expect(screen.getByTestId("needs-you-row-item:item-tmux")).toHaveFocus();
   });
 
   it("returns to the list when the open entry is removed", () => {

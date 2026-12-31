@@ -114,6 +114,20 @@ describe("footer summary and limits", () => {
     expect(planSubmit([q], choose([value])).summary).toBe(summary);
   });
 
+  it("calls a comment without a choice a note", () => {
+    expect(planSubmit([ttl], choose([], "later")).summary).toBe("Submit will: send 1 note that changes nothing.");
+  });
+
+  it.each([
+    ["waive AC 2", "Submit will: waive the criteria your answer names."],
+    ["close: waive criteria 1, 3 and 4.", "Submit will: waive the criteria your answer names."],
+    ["do not waive AC 2", "Submit will: send 1 answer."],
+    ["waive AC 4-2", "Submit will: send 1 answer."],
+  ])("reads %j on an unmarked owner-action row as the server does", (text, summary) => {
+    const [q] = rowQuestions({ ...legacyWaiverRow, questionText: "[Owner action] Flaky test", questionType: "short-answer" });
+    expect(planSubmit([q], choose([], text)).summary).toBe(summary);
+  });
+
   it("limits text in UTF-8 bytes", () => {
     const text = (s: string) => ({ choices: [], text: s });
     expect(draftError(banner, text("é".repeat(MAX_ANSWER_TEXT / 2)))).toBe("");

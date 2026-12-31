@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { PlainAskAnswer, PlainAskEffect, PlainGuidanceRequest } from "@/lib/api/guidanceApi";
 import { getErrorMessage } from "@/lib/utils/connectError";
 import { sendRow, type RowSubmission } from "./sendRow";
@@ -20,7 +20,11 @@ import {
 /** The two write paths; the page supplies them (guidanceApi), fixtures and tests fake them. */
 export interface AnswerActions {
   submitAsk: (id: string, answers: PlainAskAnswer[]) => Promise<{ applied: boolean; request?: PlainGuidanceRequest; results: PlainAskEffect[] }>;
-  answerLegacy: (id: string, answer: string, freeForm: boolean) => Promise<{ applied: boolean; notAppliedReason?: string }>;
+  answerLegacy: (
+    id: string,
+    answer: string,
+    freeForm: boolean,
+  ) => Promise<{ applied: boolean; notAppliedReason?: string; request?: PlainGuidanceRequest }>;
 }
 
 const DRAFT_PREFIX = "ssq:ask-draft:";
@@ -65,7 +69,18 @@ export interface NeedsYou {
 /** Drafts, submission and results for every entry, shared by both layouts so switching entries loses nothing. */
 export function useNeedsYou(actions: AnswerActions, requests: PlainGuidanceRequest[]): NeedsYou {
   const [submitted, setSubmitted] = useState<Record<string, { entry: Entry; index: number }>>({});
-  const entries = keepSubmitted(groupEntries(requests), Object.values(submitted));
+  const live = groupEntries(requests);
+  const entries = keepSubmitted(live, Object.values(submitted));
+  // Rows that join an entry later get no preselection: Submit must not send what the owner has not seen.
+  const [firstRows, setFirstRows] = useState<Record<string, string[]>>({});
+  const unrecorded = live.filter((e) => !firstRows[e.key]);
+  if (unrecorded.length) {
+    setFirstRows((all) => ({ ...all, ...Object.fromEntries(unrecorded.map((e) => [e.key, e.rows.map((r) => r.id)])) }));
+  }
+  const late = useMemo(
+    () => new Set(groupEntries(requests).flatMap((e) => e.rows.map((r) => r.id).filter((id) => firstRows[e.key]?.includes(id) === false))),
+    [requests, firstRows],
+  );
   const [drafts, setDrafts] = useState<Record<string, RowDrafts>>({});
   const [outcomes, setOutcomes] = useState<Record<string, Result[]>>({});
   const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
@@ -74,9 +89,10 @@ export function useNeedsYou(actions: AnswerActions, requests: PlainGuidanceReque
   const draftOf = useCallback(
     (q: Question): Draft => {
       const saved = (drafts[q.rowId] ?? loadRow(q.rowId))[q.id];
-      return usable(q, saved) ? saved : initialDraft(q);
+      if (usable(q, saved)) return saved;
+      return late.has(q.rowId) ? { choices: [], text: "" } : initialDraft(q);
     },
-    [drafts],
+    [drafts, late],
   );
 
   const setDraft = useCallback((q: Question, d: Draft) => {

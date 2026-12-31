@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import "@/styles/touchRoot.css";
-import { Context, EmptyState, EntryFooter, MirroredErrors, Questions, ResultList, ageLabel, waitingCount, type EntryProps } from "./EntryParts";
+import { Context, EmptyState, EntryFooter, MirroredErrors, Questions, ResultList, ageLabel, statusTag, waitingCount, type EntryProps } from "./EntryParts";
 import { useNeedsYou, type AnswerActions } from "./useNeedsYou";
 import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
 import * as styles from "./needsYou.css";
@@ -27,11 +27,10 @@ export function NeedsYouCards({ requests, actions, onAnswerMirrored, mirroredSen
     <section className={styles.cards} aria-label="Needs you" data-testid="needs-you-cards" data-touch-root="">
       <h2 className={styles.heading}>Needs you</h2>
       <MirroredErrors sends={mirroredSends} />
-      {entries.length === 0 && <EmptyState />}
+      {entries.every((entry) => waitingCount({ entry, state }) === 0) && <EmptyState />}
       {entries.map((entry) => {
         const open = entry.key === openKey;
         const props: EntryProps = { entry, state, onAnswerMirrored, mirroredSends, onOpenSession };
-        const left = waitingCount(props);
         return (
           <article key={entry.key} className={styles.card} data-testid={`needs-you-card-${entry.key}`}>
             <button
@@ -42,7 +41,7 @@ export function NeedsYouCards({ requests, actions, onAnswerMirrored, mirroredSen
                   {entry.who} · {ageLabel(entry.createdAtSeconds)}
                 </span>
               </span>
-              <span className={styles.tag}>{left ? `${left} waiting` : "Answered"}</span>
+              <span className={styles.tag}>{statusTag(props)}</span>
               {/* analytics-exempt */}
             </button>
             {open && (

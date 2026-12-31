@@ -10,6 +10,8 @@ interface QuestionFieldProps {
   draft: Draft;
   disabled: boolean;
   onChange: (next: Draft) => void;
+  /** Ctrl/Cmd+Enter in an older row's text field, as on the older answer form. */
+  onSend: () => void;
 }
 
 function textLabel(q: Question, d: Draft): string {
@@ -25,15 +27,16 @@ const scrollIntoView = (e: React.FocusEvent<HTMLElement>) => e.currentTarget.scr
  * One question of any kind. Choices are toggle buttons, never radios: arrow keys on radios
  * would change the selection while someone browses (design/ux.md 3.1).
  */
-export function QuestionField({ q, draft, disabled, onChange }: QuestionFieldProps) {
+export function QuestionField({ q, draft, disabled, onChange, onSend }: QuestionFieldProps) {
   const uid = useId();
   const labelId = `${uid}-prompt`;
   const error = draftError(q, draft);
-  const hint = textOnly(q, draft)
+  let hint = textOnly(q, draft)
     ? q.kind === "plan_review"
       ? "Text alone will not approve the plan. Choose an option to do that."
       : "Text alone will not waive or close anything. Choose an option to do that."
     : "";
+  if (q.waiver && q.noReader) hint = "No agent is waiting to read typed text, and it waives nothing. To waive, choose “Waive criterion”.";
   // A text question offers only "Not now", the way to decline an ask that is all text (D4).
   const choices = q.kind === "text" ? q.choices.filter((c) => c.value === NOT_NOW) : q.choices;
   return (
@@ -76,6 +79,12 @@ export function QuestionField({ q, draft, disabled, onChange }: QuestionFieldPro
         aria-describedby={hint || error ? `${uid}-hint` : undefined}
         onFocus={scrollIntoView}
         onChange={(e) => onChange(typeText(q, draft, e.target.value))}
+        onKeyDown={(e) => {
+          if (q.legacy && e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            onSend();
+          }
+        }}
       />
       {(hint || error) && (
         <p id={`${uid}-hint`} className={styles.hint} role="status">

@@ -17,6 +17,12 @@ function ExternalLink({ href, children }: { href?: string; children?: React.Reac
   );
 }
 
+/** Shown after link text that is not the address itself, so the text cannot hide where it goes. */
+function Destination({ href, text }: { href?: string; text: React.ReactNode }) {
+  if (!href || String(text) === href) return null;
+  return <span> ({/^https?:\/\/(?:[^/?#@]*@)?([^/?#]*)/i.exec(href)?.[1]})</span>;
+}
+
 const diffLine = (line: string) => (line.startsWith("+") ? styles.diffAdd : line.startsWith("-") ? styles.diffDel : styles.diffLine);
 
 /** The context attached to an ask. Images are never loaded: their alt text stands in. */
@@ -40,7 +46,12 @@ export function AskContextView({ context }: { context: NonNullable<PlainAsk["con
             urlTransform={safeUrl}
             components={{
               img: ({ alt }) => <span>[image not loaded{alt ? `: ${alt}` : ""}]</span>,
-              a: ({ href, children }) => <ExternalLink href={href}>{children}</ExternalLink>,
+              a: ({ href, children }) => (
+                <>
+                  <ExternalLink href={href}>{children}</ExternalLink>
+                  <Destination href={href} text={children} />
+                </>
+              ),
             }}
           >
             {context.markdown}

@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "@/styles/touchRoot.css";
-import { Context, EmptyState, EntryFooter, MirroredErrors, Questions, ResultList, ageLabel, waitingCount, type EntryProps } from "./EntryParts";
+import { Context, EmptyState, EntryFooter, MirroredErrors, Questions, ResultList, ageLabel, statusTag, waitingCount, type EntryProps } from "./EntryParts";
 import { useNeedsYou } from "./useNeedsYou";
 import type { NeedsYouProps } from "./NeedsYouCards";
 import * as styles from "./needsYou.css";
@@ -17,6 +17,17 @@ export function NeedsYouSplit({ requests, actions, onAnswerMirrored, mirroredSen
   const { entries } = state;
   const [selected, setSelected] = useState<{ key?: string; index: number }>({ index: 0 });
   const [detail, setDetail] = useState(false);
+  // On a phone, opening or leaving an entry hides the focused control, so focus follows.
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const rowRef = useRef<HTMLButtonElement>(null);
+  const navigated = useRef(false);
+  useEffect(() => {
+    if (navigated.current) (detail ? titleRef : rowRef).current?.focus();
+  }, [detail]);
+  const show = (next: boolean) => {
+    navigated.current = true;
+    setDetail(next);
+  };
   const found = entries.findIndex((e) => e.key === selected.key);
   // Pinned by key; a removed entry gives way to its neighbour, and a phone goes back to the list.
   const index = found >= 0 ? found : Math.max(0, Math.min(selected.index, entries.length - 1));
@@ -36,44 +47,46 @@ export function NeedsYouSplit({ requests, actions, onAnswerMirrored, mirroredSen
       </section>
     );
   }
+  const waiting = entries.filter((e) => waitingCount({ entry: e, state }) > 0).length;
   return (
     <section className={styles.split} aria-label="Needs you" data-testid="needs-you-split" data-detail={detail} data-touch-root="">
       <div className={styles.list}>
-        <h2 className={styles.heading}>Needs you · {entries.length}</h2>
-        {entries.map((e, i) => {
-          const left = waitingCount({ entry: e, state });
-          return (
-            <button
-              key={e.key}
-              type="button"
-              className={styles.entryButton}
-              aria-current={e.key === entry.key}
-              data-testid={`needs-you-row-${e.key}`}
-              onClick={() => {
-                select(i);
-                setDetail(true);
-              }}
-            >
-              <span className={styles.entryText}>
-                <strong>{e.title}</strong>
-                <span className={styles.why}>
-                  {e.who} · {ageLabel(e.createdAtSeconds)}
-                </span>
+        <h2 className={styles.heading}>Needs you · {waiting}</h2>
+        {waiting === 0 && <EmptyState />}
+        {entries.map((e, i) => (
+          <button
+            key={e.key}
+            ref={e.key === entry.key ? rowRef : undefined}
+            type="button"
+            className={styles.entryButton}
+            aria-current={e.key === entry.key}
+            data-testid={`needs-you-row-${e.key}`}
+            onClick={() => {
+              select(i);
+              show(true);
+            }}
+          >
+            <span className={styles.entryText}>
+              <strong>{e.title}</strong>
+              <span className={styles.why}>
+                {e.who} · {ageLabel(e.createdAtSeconds)}
               </span>
-              <span className={styles.tag}>{left ? `${left} waiting` : "Answered"}</span>
-              {/* analytics-exempt */}
-            </button>
-          );
-        })}
+            </span>
+            <span className={styles.tag}>{statusTag({ entry: e, state })}</span>
+            {/* analytics-exempt */}
+          </button>
+        ))}
       </div>
       <div className={styles.pane}>
         <header className={styles.paneHeader}>
           <button
-            type="button" className={styles.back} aria-label="Back to list" data-testid="needs-you-back" onClick={() => setDetail(false)}>
+            type="button" className={styles.back} aria-label="Back to list" data-testid="needs-you-back" onClick={() => show(false)}>
             ‹
             {/* analytics-exempt */}
           </button>
-          <h3 className={styles.paneTitle}>{entry.title}</h3>
+          <h3 className={styles.paneTitle} ref={titleRef} tabIndex={-1}>
+            {entry.title}
+          </h3>
           <button
             type="button" className={styles.button} aria-label="Previous item" disabled={index === 0} onClick={() => select(index - 1)}>
             ↑

@@ -1,5 +1,5 @@
 import type { PlainAsk, PlainAskAnswer, PlainAskChoice, PlainAskEffect, PlainGuidanceRequest } from "@/lib/api/guidanceApi";
-import { isOwnerActionRequest, isWaiverRequest, ownerActionQuestion } from "@/lib/guidance/ownerAction";
+import { isOwnerActionRequest, isWaiverDirective, isWaiverRequest, ownerActionQuestion } from "@/lib/guidance/ownerAction";
 
 /** Server limits (session/domain/ask_answer.go), in UTF-8 bytes. */
 export const MAX_ANSWER_TEXT = 4000;
@@ -64,6 +64,10 @@ export interface Question {
   legacy: boolean;
   /** A legacy waiver request: typed text waives nothing. */
   waiver: boolean;
+  /** A legacy owner-action request: a typed waiver directive on it waives. */
+  ownerAction: boolean;
+  /** No session is waiting to read typed text (a reviewer escalation). */
+  noReader: boolean;
   prompt: string;
   why: string;
   evidence: string;
@@ -83,6 +87,8 @@ function legacyQuestion(r: PlainGuidanceRequest): Question {
     kind: choices.length ? "single" : "text",
     legacy: true,
     waiver: isWaiverRequest(r.questionText),
+    ownerAction: isOwnerActionRequest(r),
+    noReader: !r.askerSessionUuid,
     prompt: ownerActionQuestion(r),
     why: isOwnerActionRequest(r) ? "The agent is waiting for your decision." : "",
     evidence: "",
@@ -100,6 +106,8 @@ export function rowQuestions(r: PlainGuidanceRequest): Question[] {
     kind: q.kind,
     legacy: false,
     waiver: false,
+    ownerAction: false,
+    noReader: false,
     prompt: q.prompt,
     why: q.why,
     evidence: q.evidence,
@@ -192,12 +200,16 @@ const EFFECT_SUMMARY: Record<string, (n: number) => string> = {
   close: () => "close the item",
   retry: () => "retry the item",
   waiver: () => "waive what the waiver request names",
+  directive: () => "waive the criteria your answer names",
   answer: (n) => `send ${n} ${n === 1 ? "answer" : "answers"}`,
   note: (n) => `send ${n} ${n === 1 ? "note that changes" : "notes that change"} nothing`,
 };
 
 function summaryKind(q: Question, d: Draft): string {
-  if (textOnly(q, d)) return "note";
+  // A comment without a choice is sent as "Not now", so it changes nothing.
+  const commentOnly = !q.legacy && q.kind !== "text" && d.choices.length === 0;
+  if (commentOnly || textOnly(q, d)) return "note";
+  if (q.ownerAction && !q.waiver && isWaiverDirective(legacyAnswer(d).answer)) return "directive";
   const choice = d.choices[0];
   if (choice === NOT_NOW) return "";
   if (q.waiver && choice === LEGACY_WAIVE_ANSWER) return "waiver";

@@ -1,12 +1,23 @@
 "use client";
 
 import { Fragment } from "react";
+import { Link } from "@/lib/nav";
 import { GuidanceAnswerErrors } from "@/components/guidance/GuidanceAnswerErrors";
 import { GuidanceRequestItem } from "@/components/guidance/GuidanceRequestPanel";
 import type { GuidanceAnswering } from "@/components/guidance/useGuidanceAnswering";
 import { AskContextView } from "./AskContextView";
 import { QuestionField } from "./QuestionField";
-import { isAskRow, isMirroredRow, planSubmit, safeRecommended, storedResults, unsentQuestions, type Entry, type Result } from "./model";
+import {
+  isAskRow,
+  isMirroredRow,
+  pendingQuestions,
+  planSubmit,
+  safeRecommended,
+  storedResults,
+  unsentQuestions,
+  type Entry,
+  type Result,
+} from "./model";
 import type { NeedsYou } from "./useNeedsYou";
 import * as styles from "./needsYou.css";
 
@@ -20,10 +31,19 @@ export interface EntryProps {
   onOpenSession?: (sessionUuid: string) => void;
 }
 
+/** What the server stores beats a "Not sent"; one whose question has closed is unknown. */
 const allResults = (entry: Entry, state: NeedsYou): Result[] => {
-  const sent = state.results(entry);
-  const stored = entry.rows.flatMap(storedResults).filter((r) => !sent.some((s) => s.key === r.key));
-  return [...stored, ...sent];
+  const stored = entry.rows.flatMap(storedResults);
+  const open = new Set(pendingQuestions(entry).map((q) => q.key));
+  const sent = state
+    .results(entry)
+    .filter((r) => r.label !== "Not sent" || !stored.some((s) => s.key === r.key))
+    .map((r): Result =>
+      r.label === "Not sent" && !open.has(r.key)
+        ? { ...r, tone: "warn", label: "Unconfirmed", detail: "No longer open. Your answer may not have arrived." }
+        : r,
+    );
+  return [...stored.filter((r) => !sent.some((s) => s.key === r.key)), ...sent];
 };
 
 export const openQuestions = ({ entry, state }: Pick<EntryProps, "entry" | "state">) => unsentQuestions(entry, state.results(entry));
@@ -34,9 +54,25 @@ function openAsks(props: Pick<EntryProps, "entry" | "state">) {
   return props.entry.rows.filter(isAskRow).filter((r) => rowIds.has(r.id));
 }
 
-const mirrored = (entry: Entry) => entry.rows.filter((r) => isMirroredRow(r) && r.status === "pending");
+/** Answered rows stay for their delivery line. */
+const mirrored = (entry: Entry) => entry.rows.filter((r) => isMirroredRow(r) && (r.status === "pending" || r.status === "answered"));
 
-export const waitingCount = (props: Pick<EntryProps, "entry" | "state">): number => openQuestions(props).length + mirrored(props.entry).length;
+export const waitingCount = (props: Pick<EntryProps, "entry" | "state">): number =>
+  openQuestions(props).length + mirrored(props.entry).filter((r) => r.status === "pending").length;
+
+export function statusTag(props: Pick<EntryProps, "entry" | "state">): string {
+  const left = waitingCount(props);
+  if (left) return `${left} waiting`;
+  return allResults(props.entry, props.state).some((r) => r.label === "Unconfirmed") ? "Unconfirmed" : "Answered";
+}
+
+/** Submit is possible: something is chosen, nothing is invalid and nothing is in flight. */
+function submitPlan({ entry, state }: Pick<EntryProps, "entry" | "state">) {
+  const questions = openQuestions({ entry, state });
+  const plan = planSubmit(questions, state.draftOf);
+  const busy = state.busy(entry);
+  return { questions, plan, busy, blocked: busy || plan.answered === 0 || !!plan.error };
+}
 
 export function ResultList({ entry, state }: Pick<EntryProps, "entry" | "state">) {
   const results = allResults(entry, state);
@@ -72,13 +108,17 @@ export function MirroredErrors({ sends }: { sends: EntryProps["mirroredSends"] }
 }
 
 export function Questions({ entry, state, onAnswerMirrored, mirroredSends, onOpenSession }: EntryProps) {
-  const busy = state.busy(entry);
-  const { sessionUuid } = entry;
-  const open = sessionUuid && onOpenSession ? () => onOpenSession(sessionUuid) : undefined;
-  const questions = openQuestions({ entry, state });
+  const { questions, busy, blocked } = submitPlan({ entry, state });
+  const send = () => void (!blocked && state.submit(entry));
+  const opener = (uuid: string | undefined) => (uuid && onOpenSession ? () => onOpenSession(uuid) : undefined);
   const asks = openAsks({ entry, state });
   return (
     <>
+      {entry.itemId && (
+        <Link href={`/backlog?item=${entry.itemId}`} className={styles.link}>
+          Open backlog item
+        </Link>
+      )}
       {questions.map((q, i) => {
         const startsAsk = asks.length > 1 && questions[i - 1]?.rowId !== q.rowId;
         const ask = startsAsk ? asks.find((r) => r.id === q.rowId)?.ask : undefined;
@@ -86,7 +126,7 @@ export function Questions({ entry, state, onAnswerMirrored, mirroredSends, onOpe
           <Fragment key={q.key}>
             {ask && <h4 className={styles.prompt}>{ask.title}</h4>}
             {ask?.context && <AskContextView context={ask.context} />}
-            <QuestionField q={q} draft={state.draftOf(q)} disabled={busy} onChange={(d) => state.setDraft(q, d)} />
+            <QuestionField q={q} draft={state.draftOf(q)} disabled={busy} onChange={(d) => state.setDraft(q, d)} onSend={send} />
           </Fragment>
         );
       })}
@@ -98,7 +138,7 @@ export function Questions({ entry, state, onAnswerMirrored, mirroredSends, onOpe
               request={r}
               busy={mirroredSends?.busyIds.has(r.id) ?? false}
               onSubmit={(answer) => onAnswerMirrored(r.id, answer)}
-              onOpenSession={open}
+              onOpenSession={opener(r.sessionUuid || r.askerSessionUuid)}
             />
           ))}
         </ul>
@@ -109,11 +149,8 @@ export function Questions({ entry, state, onAnswerMirrored, mirroredSends, onOpe
 
 /** One Submit per entry, above it a line saying what it will do. Renders nothing when no question is left. */
 export function EntryFooter({ entry, state, className }: Pick<EntryProps, "entry" | "state"> & { className: string }) {
-  const questions = openQuestions({ entry, state });
+  const { questions, plan, busy, blocked } = submitPlan({ entry, state });
   if (questions.length === 0) return null;
-  const plan = planSubmit(questions, state.draftOf);
-  const busy = state.busy(entry);
-  const blocked = busy || plan.answered === 0 || !!plan.error;
   return (
     <div className={className} data-testid={`ask-footer-${entry.key}`}>
       <p className={styles.plan} aria-live="polite" data-testid="ask-plan">
