@@ -79,3 +79,16 @@ func TestAutoYesEnabled_should_FollowTheStoredSettingOfThatSameSession(t *testin
 	assert.False(t, autoYesEnabled(sessionStub{&domain.InstanceData{UUID: "u1"}}, "t", "u1"))
 	assert.False(t, autoYesEnabled(sessionStub{}, "t", "u1"))
 }
+
+type autoYesRecorder struct{ set []bool }
+
+func (r *autoYesRecorder) SetAutoYes(v bool) { r.set = append(r.set, v) }
+
+func TestAssumeAutoYes_should_ForceItOn_Only_When_TheWriteGateIsOff(t *testing.T) {
+	t.Parallel()
+	off, on := &autoYesRecorder{}, &autoYesRecorder{}
+	assumeAutoYes(off, false)
+	assumeAutoYes(on, true)
+	assert.Equal(t, []bool{true}, off.set)
+	assert.Empty(t, on.set, "under the gate the stored value stands")
+}

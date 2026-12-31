@@ -82,3 +82,11 @@ func pendingApprovalsPath() string {
 	}
 	return filepath.Join(dir, "pending_approvals.json")
 }
+
+// assumeAutoYes treats every session as auto-yes because the daemon is running. That value
+// is saved back on a clean exit; under the write gate the stored per-session one stands.
+func assumeAutoYes(session interface{ SetAutoYes(bool) }, gateOn bool) {
+	if !gateOn {
+		session.SetAutoYes(true)
+	}
+}

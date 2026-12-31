@@ -37,6 +37,9 @@ func RunDaemon(cfg *config.Config) error {
 	if err != nil {
 		return fmt.Errorf("failed to load instances: %w", err)
 	}
+	for _, instance := range instances {
+		assumeAutoYes(instance, config.FlagOn(config.FlagPaneWriteGate))
+	}
 	pollInterval := time.Duration(cfg.DaemonPollInterval) * time.Millisecond
 
 	// Setup file watcher for state.json if enabled
@@ -311,6 +314,7 @@ func detectAndAddNewSessions(currentInstances *[]*instance.Instance, storage *se
 
 			// Only add the instance if it's been properly started
 			if instance.Started() {
+				assumeAutoYes(instance, config.FlagOn(config.FlagPaneWriteGate))
 				newInstances = append(newInstances, instance)
 			} else {
 				log.Info("skipping new session because it's not started", "session", instance.Title, "status", instance.Status)
