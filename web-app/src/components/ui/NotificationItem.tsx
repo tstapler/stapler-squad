@@ -7,6 +7,8 @@ import { useSessionHidden } from "@/lib/hooks/useSessionHidden";
 import { useFeatureFlag } from "@/lib/contexts/FeatureFlagsContext";
 import { useFeatureFlagValue } from "@/lib/hooks/useFeatureFlagValue";
 import { useGuidanceRow } from "@/lib/hooks/useGuidanceRow";
+import { askHref } from "@/lib/guidance/askHref";
+import { COPY } from "@/lib/copy/notificationCopy";
 import { SAVED_ANSWERS_CHANGED } from "@/lib/hooks/useSavedAnswers";
 import { useNotificationCommands } from "@/lib/contexts/notificationContexts";
 import type { DeliveryView } from "@/lib/guidance/deliveryView";
@@ -267,6 +269,16 @@ export function NotificationItem({
   );
   const openLinks = (
     <>
+          {notification.metadata?.["ask_id"] && (
+            <Link
+              href={askHref(notification.metadata["ask_id"])}
+              className={viewButton}
+              onClick={() => navigate(group.allIds, undefined, notification.sessionId)}
+              data-testid="notification-answer-in-review-queue"
+            >
+              {COPY.answerInReviewQueue}
+            </Link>
+          )}
           {notification.metadata?.["item_id"] && (
             <Link
               href={`/backlog?item=${encodeURIComponent(notification.metadata["item_id"])}`}

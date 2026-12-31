@@ -160,6 +160,8 @@ type OpenGuidance struct {
 	Source domain.QuestionSource
 	// PeerHelp marks an agent-to-agent request: the operator may also withdraw it.
 	PeerHelp bool
+	// BatchedAsk marks an ask_owner row: it is answered only in the Review Queue.
+	BatchedAsk bool
 	// Tabbed holds the questions of a hook row in the measured multi-question shape.
 	Tabbed []panereply.TabbedQuestion
 }
@@ -421,7 +423,7 @@ func (b *DescriptorBuilder) tabbedQuestionDescriptor(r *sessionv1.NotificationHi
 func (b *DescriptorBuilder) guidanceDescriptors(r *sessionv1.NotificationHistoryRecord, st pageState) []*sessionv1.NotificationActionDescriptor {
 	id := r.GetMetadata()[questionkit.MetaGuidanceRequestID]
 	g, open := st.guidance[id]
-	if id == "" || !open || g.Source == domain.QuestionSourceHook {
+	if id == "" || !open || g.BatchedAsk || g.Source == domain.QuestionSourceHook {
 		return nil
 	}
 	d := tierADescriptor(sessionv1.ActionKind_ACTION_KIND_ANSWER_GUIDANCE, "Answer",
