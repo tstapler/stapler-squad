@@ -92,6 +92,7 @@ filegroup(
         "//session/claudectl:__pkg__",
         "//session/driver:__pkg__",
         "//session/historyadapters:__pkg__",
+        "//session/instance:__pkg__",
     ],
 )
 
