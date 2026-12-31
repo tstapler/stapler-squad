@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,6 +29,9 @@ type askOwnerHandlers struct {
 	asks *session.Storage
 	// redact scrubs the context before it is stored; nil refuses context.
 	redact func(string) string
+	// mu spans create, arm and withdraw: otherwise a failing call can withdraw
+	// the ask a concurrent retry has just reported as armed.
+	mu sync.Mutex
 }
 
 func registerAskOwnerTool(s *mcpserver.MCPServer, h *askOwnerHandlers) {
@@ -99,6 +103,8 @@ func (h *askOwnerHandlers) askOwner(ctx context.Context, caller string, req mcpg
 		}
 	}
 
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	announce := func() {}
 	row, created, err := h.asks.CreateAsk(ctx, domain.CreateAskInput{
 		Spec: spec, SessionUUID: caller, AskerSessionUUID: caller, AskerPolicy: domain.AskerTakesOver,

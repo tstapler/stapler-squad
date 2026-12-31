@@ -5,9 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -308,5 +312,117 @@ func TestAskOwner_should_KeepTheAsk_When_AnotherSessionTookItOverDuringArming(t 
 	row := r.askRow(r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("a"))))
 
 	assert.Equal(t, other, row.AskerSessionUUID)
+	assert.Nil(t, row.CancelledAt)
+}
+
+func TestAskOwner_should_AnnounceOnlyANewStandingAsk(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		scheduleErr error
+		oneShot     bool
+		want        int
+	}{
+		"armed":    {want: 1},
+		"refused":  {scheduleErr: wakes.ErrUnavailable, want: 0},
+		"one-shot": {oneShot: true, want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := askRig(t, false)
+			sid := uuid.NewString()
+			r.owners.facts[sid] = wakes.OwnerFacts{Exists: true, OneShot: tc.oneShot}
+			var announced []string
+			r.storage.SetGuidanceCreatedHook(func(_ context.Context, d *domain.GuidanceRequestData) { announced = append(announced, d.ID) })
+			r.backend.scheduleErr = func(call int, _ wakes.ScheduleRequest) error {
+				if call == 1 {
+					assert.Empty(t, announced, "announced before the wake was armed")
+				}
+				return tc.scheduleErr
+			}
+
+			r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("a")))
+			assert.Len(t, announced, tc.want)
+			if tc.want == 1 {
+				r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("a")))
+				assert.Len(t, announced, 1, "a reused ask is not announced again")
+			}
+		})
+	}
+}
+
+func TestAskOwner_should_RefuseWhatItCannotDoSafely(t *testing.T) {
+	t.Parallel()
+	sid := uuid.NewString()
+	withContext := askOwnerArgs("", textQuestion("a"))
+	withContext["context"] = map[string]any{"markdown": "m"}
+
+	noRedactor := askRig(t, false)
+	noRedactor.server = mcpserver.NewMCPServer("test", "0.0.0")
+	registerAskOwnerTool(noRedactor.server, &askOwnerHandlers{
+		peerHelpHandlers: &peerHelpHandlers{
+			gate:  &mcpkit.CallerIdentityGate{Metrics: noRedactor.metrics, RoleOf: func(context.Context, string) mcpkit.CallerRole { return mcpkit.RoleWork }},
+			flags: wakeFlags{cfg: func() *config.Config { return noRedactor.cfg }},
+			deps:  func() *WakeToolDeps { return noRedactor.deps }, storage: noRedactor.storage,
+		},
+		asks: noRedactor.storage,
+	})
+	assert.Equal(t, mcpkit.CodeUnavailable, mcptest.ResultCode(noRedactor.call(as(sid), mcpkit.ToolAskOwner, withContext)))
+	assert.Empty(t, noRedactor.pendingAsks(domain.RequestScopeSession, sid))
+
+	noTrigger := askRig(t, false)
+	noTrigger.cfg.FeatureFlags[config.WakeTriggersFlag] = false
+	assert.Equal(t, mcpkit.CodeFlagOff, mcptest.ResultCode(noTrigger.call(as(sid), mcpkit.ToolAskOwner, withContext)))
+
+	noDispatcher := askRig(t, false)
+	noDispatcher.deps = nil
+	assert.Equal(t, mcpkit.CodeUnavailable, mcptest.ResultCode(noDispatcher.call(as(sid), mcpkit.ToolAskOwner, withContext)))
+}
+
+// gatedOwners fails the first lookup once released; later lookups succeed.
+type gatedOwners struct {
+	calls            atomic.Int32
+	entered, release chan struct{}
+}
+
+func (g *gatedOwners) Owner(context.Context, string) (wakes.OwnerFacts, error) {
+	if g.calls.Add(1) == 1 {
+		close(g.entered)
+		<-g.release
+		return wakes.OwnerFacts{}, errors.New("transient")
+	}
+	return wakes.OwnerFacts{Exists: true}, nil
+}
+
+func TestAskOwner_should_NotWithdrawARetrysAsk_When_TheFirstCallFails(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, false)
+	sid := uuid.NewString()
+	owners := &gatedOwners{entered: make(chan struct{}), release: make(chan struct{})}
+	r.deps.Owners = owners
+	call := func() chan map[string]any {
+		done := make(chan map[string]any, 1)
+		tool := r.server.GetTool(mcpkit.ToolAskOwner)
+		go func() {
+			res, err := tool.Handler(as(sid), mcptest.MakeToolReq(askOwnerArgs("", textQuestion("a"))))
+			assert.NoError(t, err)
+			done <- mcptest.ParseResult(t, res)
+		}()
+		return done
+	}
+	release := sync.OnceFunc(func() { close(owners.release) })
+	t.Cleanup(release)
+
+	first := call()
+	<-owners.entered
+	retry := call()
+	select {
+	case m := <-retry:
+		t.Fatalf("the retry ran inside the first call's create-to-withdraw window: %v", m)
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+	<-first
+
+	row := r.askRow(<-retry)
 	assert.Nil(t, row.CancelledAt)
 }
