@@ -45,13 +45,13 @@ const askAgain = "; ask me again"
 // errEffectLater leaves an effect pending for the next start instead of refusing it.
 var errEffectLater = errors.New("effect not attempted")
 
-// FinishPendingAskEffects applies the effects a dead process stored but did not apply. It
+// FinishPendingAskEffects completes the answered asks a dead process left unfinished. It
 // runs once at start. Only SubmitAsk stores a pending effect, after its owner check, so the
 // owner's decision is replayed with the owner's authority.
 func (s *GuidanceRequestService) FinishPendingAskEffects(ctx context.Context) {
-	rows, err := s.storage.ListAsksWithPendingEffects(ctx)
+	rows, err := s.storage.ListUnfinishedAsks(ctx)
 	if err != nil {
-		log.Warn("[GuidanceRequest] could not list pending ask effects", "err", err)
+		log.Warn("[GuidanceRequest] could not list unfinished asks", "err", err)
 		return
 	}
 	for _, row := range rows {
@@ -62,27 +62,23 @@ func (s *GuidanceRequestService) FinishPendingAskEffects(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		s.applyAskEffects(middleware.ContextWithOwnerSession(ctx), id)
-		data, spec, err := s.loadAsk(ctx, id)
-		if err != nil {
-			log.Warn("[GuidanceRequest] could not reread ask after its effects", "id", row.ID, "err", err)
-			continue
-		}
-		s.afterAskAnswered(ctx, data, spec)
+		s.completeAsk(middleware.ContextWithOwnerSession(ctx), id)
 	}
 }
 
 // askRun is one pass over the pending effects of one answered ask.
 type askRun struct {
+	id      uuid.UUID
 	data    *domain.GuidanceRequestData
 	spec    domain.AskSpec
 	answers []domain.AskAnswer
 	effects []domain.AskEffectResult
 }
 
-// applyAskEffects applies every pending effect of request id and records each result as soon
-// as it is known. A disposition runs last: closing or retrying ends what the others act on.
-func (s *GuidanceRequestService) applyAskEffects(ctx context.Context, id uuid.UUID) {
+// completeAsk applies what is still pending of request id and, once nothing is, runs the
+// follow-ups. The lock and the followed-up mark keep a live submit and the startup pass
+// from both running them; a crash before the mark repeats them.
+func (s *GuidanceRequestService) completeAsk(ctx context.Context, id uuid.UUID) {
 	lock, _ := s.applying.LoadOrStore(id, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)
 	mu.Lock()
@@ -93,6 +89,20 @@ func (s *GuidanceRequestService) applyAskEffects(ctx context.Context, id uuid.UU
 		log.Warn("[GuidanceRequest] could not load ask effects", "id", id, "err", err)
 		return
 	}
+	if run.data.AskFollowedUpAt != nil || !s.applyAskEffects(ctx, run) {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	s.afterAskAnswered(ctx, run)
+	if err := s.storage.MarkAskFollowedUp(ctx, id); err != nil {
+		log.Warn("[GuidanceRequest] could not mark ask followed up", "id", id, "err", err)
+	}
+}
+
+// applyAskEffects applies every pending effect and records each result as soon as it is
+// known. A disposition runs last: closing or retrying ends what the others act on. It
+// reports whether nothing is left pending.
+func (s *GuidanceRequestService) applyAskEffects(ctx context.Context, run askRun) bool {
 	order := make([]int, 0, len(run.spec.Questions))
 	for i := range run.spec.Questions {
 		order = append(order, i)
@@ -105,8 +115,7 @@ func (s *GuidanceRequestService) applyAskEffects(ctx context.Context, id uuid.UU
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return isDisposition(a) - isDisposition(b) })
 
-	var refused []string
-	waived, disposed := false, false
+	done := true
 	for _, i := range order {
 		if run.effects[i].Status != domain.AskEffectPending {
 			continue
@@ -114,30 +123,20 @@ func (s *GuidanceRequestService) applyAskEffects(ctx context.Context, id uuid.UU
 		q := run.spec.Questions[i]
 		err := s.applyAskEffect(ctx, run, i)
 		if errors.Is(err, errEffectLater) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			log.Warn("[GuidanceRequest] ask effect left pending", "id", id, "question", q.ID, "err", err)
+			log.Warn("[GuidanceRequest] ask effect left pending", "id", run.id, "question", q.ID, "err", err)
+			done = false
 			continue
 		}
-		run.effects[i].Status = domain.AskEffectApplied
+		run.effects[i].Status, run.effects[i].Reason = domain.AskEffectApplied, ""
 		if err != nil {
 			run.effects[i].Status, run.effects[i].Reason = domain.AskEffectRefused, effectReason(err)
-			refused = append(refused, fmt.Sprintf("question %d: %s", i+1, run.effects[i].Reason))
-		} else {
-			choice := run.answers[i].Choices[0]
-			waived = waived || choice == domain.ChoiceWaive
-			disposed = disposed || q.Kind == domain.AskKindItemDisposition
 		}
-		if err := s.storeAskEffects(ctx, id, run); err != nil {
-			log.Warn("[GuidanceRequest] could not record ask effect", "id", id, "question", q.ID, "err", err)
-			return
+		if err := s.storeAskEffects(ctx, run); err != nil {
+			log.Warn("[GuidanceRequest] could not record ask effect", "id", run.id, "question", q.ID, "err", err)
+			return false
 		}
 	}
-	s.reportRefused(ctx, run.data, refused)
-	// A retry already started work and a close ended it; otherwise a waiver may unblock the item.
-	if waived && !disposed {
-		if fn := s.waiverResumer.Load(); fn != nil && *fn != nil {
-			(*fn)(context.WithoutCancel(ctx), run.spec.ItemID)
-		}
-	}
+	return done
 }
 
 func (s *GuidanceRequestService) loadAskRun(ctx context.Context, id uuid.UUID) (askRun, error) {
@@ -145,7 +144,7 @@ func (s *GuidanceRequestService) loadAskRun(ctx context.Context, id uuid.UUID) (
 	if err != nil {
 		return askRun{}, err
 	}
-	run := askRun{data: data, spec: spec}
+	run := askRun{id: id, data: data, spec: spec}
 	decodeAskColumn(data.ID, "ask_answers_json", data.AskAnswersJSON, &run.answers)
 	decodeAskColumn(data.ID, "ask_effects_json", data.AskEffectsJSON, &run.effects)
 	if len(run.answers) != len(spec.Questions) || len(run.effects) != len(spec.Questions) {
@@ -154,15 +153,15 @@ func (s *GuidanceRequestService) loadAskRun(ctx context.Context, id uuid.UUID) (
 	return run, nil
 }
 
-func (s *GuidanceRequestService) storeAskEffects(ctx context.Context, id uuid.UUID, run askRun) error {
-	stored, err := s.storage.SetAskEffects(ctx, id, run.data.AskEffectsJSON, run.effects)
+func (s *GuidanceRequestService) storeAskEffects(ctx context.Context, run askRun) error {
+	stored, err := s.storage.SetAskEffects(ctx, run.id, run.data.AskEffectsJSON, run.effects)
 	if err != nil {
 		return err
 	}
 	if !stored {
 		return errors.New("the effect list changed under this pass")
 	}
-	current, err := s.storage.GetGuidanceRequest(ctx, id)
+	current, err := s.storage.GetGuidanceRequest(ctx, run.id)
 	if err != nil {
 		return err
 	}
@@ -170,16 +169,41 @@ func (s *GuidanceRequestService) storeAskEffects(ctx context.Context, id uuid.UU
 	return nil
 }
 
-func (s *GuidanceRequestService) reportRefused(ctx context.Context, data *domain.GuidanceRequestData, refused []string) {
-	if len(refused) == 0 || data.ItemID == nil {
+// reportRefused and resumeWaived read the stored results, so a replay reports and resumes
+// what an earlier pass applied.
+func (s *GuidanceRequestService) reportRefused(ctx context.Context, run askRun) {
+	var refused []string
+	for i, e := range run.effects {
+		if e.Status == domain.AskEffectRefused {
+			refused = append(refused, fmt.Sprintf("question %d: %s", i+1, e.Reason))
+		}
+	}
+	if len(refused) == 0 || run.data.ItemID == nil {
 		return
 	}
-	itemID := data.ItemID.String()
+	itemID := run.data.ItemID.String()
 	reason := strings.Join(refused, "; ")
-	s.note(ctx, itemID, fmt.Sprintf("Owner answer was not applied: %s (request %s)", reason, data.ID))
+	s.note(ctx, itemID, fmt.Sprintf("Owner answer was not applied: %s (request %s)", reason, run.data.ID))
 	if s.notifier != nil {
 		s.notifier.Notify(itemID, "Part of your answer was not applied", truncateForNotification(reason),
 			int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INPUT_REQUIRED), true, true)
+	}
+}
+
+func (s *GuidanceRequestService) resumeWaived(ctx context.Context, run askRun) {
+	waived, disposed := false, false
+	for i, e := range run.effects {
+		if e.Status != domain.AskEffectApplied {
+			continue
+		}
+		waived = waived || run.answers[i].Choices[0] == domain.ChoiceWaive
+		disposed = disposed || run.spec.Questions[i].Kind == domain.AskKindItemDisposition
+	}
+	// A retry already started work and a close ended it; otherwise a waiver may unblock the item.
+	if waived && !disposed {
+		if fn := s.waiverResumer.Load(); fn != nil && *fn != nil {
+			(*fn)(ctx, run.spec.ItemID)
+		}
 	}
 }
 
@@ -214,7 +238,7 @@ func (s *GuidanceRequestService) applyAskEffect(ctx context.Context, run askRun,
 	case domain.AskKindPlanReview:
 		return s.applyPlanChoice(ctx, item, *q.Target, choice, strings.TrimSpace(run.answers[i].Comment))
 	case domain.AskKindItemDisposition:
-		return s.applyDisposition(ctx, run.data, item, *q.Target, choice)
+		return s.applyDisposition(ctx, run, i, item)
 	default:
 		return fmt.Errorf("kind %s has no effect", q.Kind)
 	}
@@ -246,7 +270,7 @@ func (s *GuidanceRequestService) applyCriterionChoice(ctx context.Context, reque
 		return s.storage.KeepAcCriterion(ctx, item.ID, *target.Criterion, target.Hash)
 	}
 	actor := domain.AcActor{Class: domain.AcActorSystem, Source: "ask_owner_answer"}
-	return s.storage.WaiveAcCriterion(domain.WithAcActor(ctx, actor), item.ID, *target.Criterion,
+	return s.storage.WaiveAcCriterionWithText(domain.WithAcActor(ctx, actor), item.ID, *target.Criterion, target.Hash,
 		"owner chose Waive on ask "+requestID)
 }
 
@@ -279,12 +303,18 @@ func (s *GuidanceRequestService) applyPlanChoice(ctx context.Context, item *back
 	return err
 }
 
-func (s *GuidanceRequestService) applyDisposition(ctx context.Context, data *domain.GuidanceRequestData, item *backlogdto.BacklogItemData, target domain.AskTarget, choice string) error {
-	done, err := s.dispositionHolds(ctx, data, item, choice)
+// retryStarted is the reason of a retry still pending after its spawn was called. The spawn
+// first resets the item to in_progress, so a replay must not read that as a stale question.
+const retryStarted = "retry started"
+
+func (s *GuidanceRequestService) applyDisposition(ctx context.Context, run askRun, i int, item *backlogdto.BacklogItemData) error {
+	target, choice := *run.spec.Questions[i].Target, run.answers[i].Choices[0]
+	done, err := s.dispositionHolds(ctx, run.data, item, choice)
 	if err != nil || done {
 		return err
 	}
-	if target.Stale(domain.ItemStatusHash(item.Status)) {
+	interrupted := run.effects[i].Reason == retryStarted && item.Status == string(domain.BacklogStatusInProgress)
+	if !interrupted && target.Stale(domain.ItemStatusHash(item.Status)) {
 		return fmt.Errorf("the item is now %s%s", item.Status, askAgain)
 	}
 	backlog := s.askBacklog.Load()
@@ -294,6 +324,10 @@ func (s *GuidanceRequestService) applyDisposition(ctx context.Context, data *dom
 	if choice == domain.ChoiceClose {
 		_, err = (*backlog).ArchiveBacklogItem(ctx, connect.NewRequest(&sessionv1.ArchiveBacklogItemRequest{ItemId: item.ID}))
 		return err
+	}
+	run.effects[i].Reason = retryStarted
+	if err := s.storeAskEffects(ctx, run); err != nil {
+		return fmt.Errorf("%w: record the retry: %w", errEffectLater, err)
 	}
 	// Force stops a stuck work or review session before starting the new one.
 	_, err = (*backlog).SpawnSessionFromItem(ctx, connect.NewRequest(&sessionv1.SpawnSessionFromItemRequest{ItemId: item.ID, Force: true}))

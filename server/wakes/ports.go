@@ -171,6 +171,8 @@ type GuidanceFacts struct {
 	Answer       string
 	// Batched marks an ask_owner request: the wake points to it instead of quoting answers.
 	Batched bool
+	// EffectsPending holds the wake until the answer's effects have results to read.
+	EffectsPending bool
 	// AskerSessionUUID is the session whose question this is; only it may wait on the answer.
 	AskerSessionUUID    string
 	AnswererKind        string

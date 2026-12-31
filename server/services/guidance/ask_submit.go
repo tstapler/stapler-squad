@@ -46,13 +46,10 @@ func (s *GuidanceRequestService) SubmitAsk(
 		return nil, err
 	}
 	if applied {
-		s.applyAskEffects(ctx, id)
+		s.completeAsk(ctx, id)
 	}
 	if data, err = s.storage.GetGuidanceRequest(ctx, id); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	if applied {
-		s.afterAskAnswered(ctx, data, spec)
 	}
 	out := s.toProto(data)
 	return connect.NewResponse(&sessionv1.SubmitAskResponse{Request: out, Applied: applied, Results: out.GetAskEffects()}), nil
@@ -177,13 +174,16 @@ func choiceLabel(q domain.AskQuestion, value string) string {
 	return value
 }
 
-// afterAskAnswered is what follows a stored answer and its effects: the asker is woken only
-// now, so it already sees the results.
-func (s *GuidanceRequestService) afterAskAnswered(ctx context.Context, data *domain.GuidanceRequestData, spec domain.AskSpec) {
+// afterAskAnswered is what follows a stored answer once no effect is pending: the asker is
+// woken only now, so it already sees the results.
+func (s *GuidanceRequestService) afterAskAnswered(ctx context.Context, run askRun) {
+	data, spec := run.data, run.spec
+	s.reportRefused(ctx, run)
+	s.resumeWaived(ctx, run)
 	s.saveForLaterIfSessionEnded(ctx, data)
 	s.notifyAnswered(data)
 	if data.ItemID != nil {
-		s.noteAndResumeTriage(data.ItemID.String(), askNote(data, spec), !movedItemOn(data))
+		s.recordAndResumeTriage(data.ItemID.String(), askNote(data, spec), !movedItemOn(data))
 	}
 	s.notifyAnswerListener(ctx, data.ID)
 }

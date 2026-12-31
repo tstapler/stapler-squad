@@ -159,3 +159,23 @@ func TestNewGuidanceRequestService_should_ApplyAskEffects_When_TheBacklogService
 	assert.Equal(t, "applied", resp.Msg.GetResults()[0].GetStatus(), resp.Msg.GetResults()[0].GetReason())
 	assert.Equal(t, domain.BacklogStatusArchived, statusOf(t, storage, item.ID))
 }
+
+func TestWakeGuidance_should_ReportEffectsPending_Until_TheyAreRecorded(t *testing.T) {
+	t.Parallel()
+	storage, err := session.NewStorageWithRepository(session.NewTestEntRepository(t))
+	require.NoError(t, err)
+	ctx := context.Background()
+	spec, err := domain.NewAskSpec(domain.AskSpec{Title: "t", Questions: []domain.AskQuestion{{ID: "q", Kind: domain.AskKindText, Prompt: "p"}}})
+	require.NoError(t, err)
+	row, _, err := storage.CreateAsk(ctx, domain.CreateAskInput{Spec: spec, SessionUUID: "s", AskerSessionUUID: "s"})
+	require.NoError(t, err)
+	id := uuid.MustParse(row.ID)
+	_, err = storage.AnswerAsk(ctx, id, []domain.AskAnswer{{QuestionID: "q", Text: "x"}},
+		[]domain.AskEffectResult{{QuestionID: "q", Status: domain.AskEffectPending}}, "Answered")
+	require.NoError(t, err)
+
+	facts, err := wakeGuidance{storage: storage}.Guidance(ctx, row.ID)
+
+	require.NoError(t, err)
+	assert.True(t, facts.EffectsPending)
+}

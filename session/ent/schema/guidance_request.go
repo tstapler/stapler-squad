@@ -124,6 +124,10 @@ func (GuidanceRequest) Fields() []ent.Field {
 		field.String("ask_effects_json").
 			Optional().
 			Comment("JSON list of domain.AskEffectResult, one per question."),
+		field.Time("ask_followed_up_at").
+			Optional().
+			Nillable().
+			Comment("When an answered ask's note, waiver resume and wake ran; NULL = the next start finishes it."),
 		field.String("context_json").
 			Optional().
 			Comment("Redacted domain.AskContext."),

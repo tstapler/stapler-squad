@@ -2,8 +2,10 @@ package guidance
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,6 +28,8 @@ type fakeAskBacklog struct {
 	mu    sync.Mutex
 	calls []string
 	err   error
+	// onSpawn replaces SpawnSessionFromItem's result, to act out a process dying mid-spawn.
+	onSpawn func() error
 }
 
 func (f *fakeAskBacklog) record(call string) error {
@@ -54,7 +58,11 @@ func (f *fakeAskBacklog) ArchiveBacklogItem(_ context.Context, r *connect.Reques
 }
 
 func (f *fakeAskBacklog) SpawnSessionFromItem(_ context.Context, r *connect.Request[sessionv1.SpawnSessionFromItemRequest]) (*connect.Response[sessionv1.SpawnSessionFromItemResponse], error) {
-	return nil, f.record("spawn " + r.Msg.GetItemId())
+	err := f.record("spawn " + r.Msg.GetItemId())
+	if f.onSpawn != nil {
+		err = f.onSpawn()
+	}
+	return nil, err
 }
 
 type askRig struct {
@@ -278,7 +286,7 @@ func TestFinishPendingAskEffects_should_ApplyThem_When_ProcessDiedAfterTheAnswer
 
 	assert.Equal(t, domain.AcStatusWaived, r.criterion().Status)
 	assert.Equal(t, []string{"spawn " + r.item.ID}, r.backlog.made())
-	left, err := r.storage.ListAsksWithPendingEffects(context.Background())
+	left, err := r.storage.ListUnfinishedAsks(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, left)
 }
@@ -299,7 +307,7 @@ func TestFinishPendingAskEffects_should_NotRetryAgain_When_AWorkSessionStartedSi
 	r.svc.FinishPendingAskEffects(context.Background())
 
 	assert.Empty(t, r.backlog.made())
-	left, err := r.storage.ListAsksWithPendingEffects(context.Background())
+	left, err := r.storage.ListUnfinishedAsks(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, left)
 }
@@ -423,4 +431,219 @@ func TestSubmitAsk_should_ResumeTriage_Unless_TheAnswerMovedTheItemOn(t *testing
 			}
 		})
 	}
+}
+
+type recordingNotifier struct {
+	mu     sync.Mutex
+	titles []string
+}
+
+func (n *recordingNotifier) Notify(_, title, _ string, _ int32, _, _ bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.titles = append(n.titles, title)
+}
+
+func (n *recordingNotifier) sent() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]string(nil), n.titles...)
+}
+
+// followUps records everything that runs after an ask's effects.
+type followUps struct {
+	mu       sync.Mutex
+	resumed  []string
+	woken    []string
+	triage   *fakeTriageRespawner
+	notifier *recordingNotifier
+}
+
+func (r *askRig) watch() *followUps {
+	f := &followUps{triage: &fakeTriageRespawner{}, notifier: &recordingNotifier{}}
+	r.svc.triageRespawner, r.svc.notifier = f.triage, f.notifier
+	r.svc.SetWaiverResumer(func(_ context.Context, id string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.resumed = append(f.resumed, id)
+	})
+	r.svc.SetAnswerListener(func(_ context.Context, id string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.woken = append(f.woken, id)
+	})
+	return f
+}
+
+func (r *askRig) notes() []string {
+	r.t.Helper()
+	notes, err := r.storage.ListActivityNotesForItem(context.Background(), r.item.ID)
+	require.NoError(r.t, err)
+	out := make([]string, len(notes))
+	for i, n := range notes {
+		out[i] = n.Message
+	}
+	return out
+}
+
+// answerOnly stores answers with pending effects and runs nothing, as a crash would.
+func (r *askRig) answerOnly(id string, choices map[string]string, order ...string) {
+	r.t.Helper()
+	answers := make([]domain.AskAnswer, 0, len(order))
+	effects := make([]domain.AskEffectResult, 0, len(order))
+	for _, q := range order {
+		answers = append(answers, domain.AskAnswer{QuestionID: q, Choices: []string{choices[q]}})
+		effects = append(effects, domain.AskEffectResult{QuestionID: q, Status: domain.AskEffectPending})
+	}
+	applied, err := r.storage.AnswerAsk(context.Background(), uuid.MustParse(id), answers, effects, "Answered")
+	require.NoError(r.t, err)
+	require.True(r.t, applied)
+}
+
+func TestSubmitAsk_should_ResumeAfterTheWaiver_Unless_TheItemWasDisposed(t *testing.T) {
+	t.Parallel()
+	for name, disposed := range map[string]bool{"waiver only": false, "waiver and retry": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newAskRig(t)
+			f := r.watch()
+			questions, answers := []domain.AskQuestion{waiveQ()}, []*sessionv1.AskAnswer{pick("w", domain.ChoiceWaive)}
+			if disposed {
+				questions, answers = append(questions, dispositionQ()), append(answers, pick("d", domain.ChoiceRetry))
+			}
+
+			_, err := r.submit(ownerCtx(), r.ask(questions...), answers...)
+
+			require.NoError(t, err)
+			if disposed {
+				assert.Empty(t, f.resumed)
+			} else {
+				assert.Equal(t, []string{r.item.ID}, f.resumed)
+			}
+		})
+	}
+}
+
+func TestSubmitAsk_should_HoldTheFollowUps_While_AnEffectIsPending(t *testing.T) {
+	t.Parallel()
+	r := newAskRig(t)
+	f := r.watch()
+	r.backlog.onSpawn = func() error { return context.Canceled }
+	id := r.ask(waiveQ(), dispositionQ())
+
+	resp, err := r.submit(ownerCtx(), id, pick("w", domain.ChoiceWaive), pick("d", domain.ChoiceRetry))
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"w=applied", "d=pending"}, statuses(resp.GetResults()))
+	r.svc.FinishPendingAskEffects(context.Background()) // a restart that still cannot spawn
+	assert.Empty(t, f.woken)
+	assert.Empty(t, f.resumed)
+	assert.Empty(t, f.triage.called())
+	assert.Empty(t, f.notifier.sent())
+	assert.Empty(t, r.notes())
+
+	r.backlog.onSpawn = nil
+	r.svc.FinishPendingAskEffects(context.Background())
+	r.svc.FinishPendingAskEffects(context.Background())
+
+	assert.Equal(t, []string{id}, f.woken)
+	assert.Len(t, r.notes(), 1)
+}
+
+func TestSubmitAsk_should_NoteAndNotify_When_AnEffectIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newAskRig(t)
+	f := r.watch()
+	r.backlog.err = connect.NewError(connect.CodeFailedPrecondition, errors.New("plan has open comments"))
+	id := r.ask(planQ())
+
+	resp, err := r.submit(ownerCtx(), id, pick("p", domain.ChoiceApprove))
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"p=refused"}, statuses(resp.GetResults()))
+	assert.Equal(t, "plan has open comments", resp.GetResults()[0].GetReason())
+	assert.Contains(t, f.notifier.sent(), "Part of your answer was not applied")
+	assert.Contains(t, strings.Join(r.notes(), "\n"), "Owner answer was not applied: question 1: plan has open comments")
+}
+
+func TestFinishPendingAskEffects_should_RunTheFollowUps_When_ProcessDiedAfterTheEffects(t *testing.T) {
+	t.Parallel()
+	r := newAskRig(t)
+	f := r.watch()
+	id := r.ask(waiveQ())
+	r.answerOnly(id, map[string]string{"w": domain.ChoiceWaive}, "w")
+	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(id))
+	require.NoError(t, err)
+	stored, err := r.storage.SetAskEffects(context.Background(), uuid.MustParse(id), row.AskEffectsJSON,
+		[]domain.AskEffectResult{{QuestionID: "w", Status: domain.AskEffectApplied}})
+	require.NoError(t, err)
+	require.True(t, stored)
+
+	r.svc.FinishPendingAskEffects(context.Background())
+	r.svc.FinishPendingAskEffects(context.Background())
+
+	assert.Equal(t, []string{r.item.ID}, f.resumed)
+	assert.Equal(t, []string{id}, f.woken)
+	assert.Equal(t, []string{r.item.ID}, f.triage.called())
+	assert.Len(t, r.notes(), 1)
+}
+
+func TestFinishPendingAskEffects_should_Retry_When_ProcessDiedAfterTheForceReset(t *testing.T) {
+	t.Parallel()
+	r := newAskRig(t)
+	id := r.ask(dispositionQ()) // asked while the item is in review
+	r.backlog.onSpawn = func() error {
+		_, err := r.storage.GatedTransition(context.Background(), backlogdto.TransitionRequest{
+			Caller: domain.CallerOperatorForceReset, ItemID: r.item.ID, To: domain.BacklogStatusInProgress, Unconditional: true,
+		})
+		require.NoError(t, err)
+		return context.Canceled
+	}
+	_, err := r.submit(ownerCtx(), id, pick("d", domain.ChoiceRetry))
+	require.NoError(t, err)
+	r.backlog.onSpawn = nil
+
+	r.svc.FinishPendingAskEffects(context.Background())
+
+	assert.Equal(t, []string{"spawn " + r.item.ID, "spawn " + r.item.ID}, r.backlog.made())
+	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(id))
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"question_id":"d","status":"applied"}]`, row.AskEffectsJSON)
+}
+
+func TestFinishPendingAskEffects_should_FollowUpOnce_When_ASubmitRunsAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	r := newAskRig(t)
+	f := r.watch()
+	spawning, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	open := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(open)
+	r.backlog.onSpawn = func() error {
+		close(spawning)
+		<-release
+		return nil
+	}
+	id := r.ask(dispositionQ())
+	submitted := make(chan error, 1)
+	go func() {
+		_, err := r.submit(ownerCtx(), id, pick("d", domain.ChoiceRetry))
+		submitted <- err
+	}()
+	select {
+	case <-spawning:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the submit never spawned")
+	}
+	finished := make(chan struct{})
+	go func() {
+		r.svc.FinishPendingAskEffects(context.Background())
+		close(finished)
+	}()
+	open()
+	require.NoError(t, <-submitted)
+	<-finished
+
+	assert.Equal(t, []string{id}, f.woken)
+	assert.Len(t, r.notes(), 1)
 }

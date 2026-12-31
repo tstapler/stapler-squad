@@ -336,6 +336,24 @@ func TestGuidanceSource_should_PointToTheRequest_When_ABatchedAskIsAnswered(t *t
 	assert.NotContains(t, text, "Waive")
 }
 
+func TestGuidanceSource_should_HoldTheWake_Until_NoEffectIsPending(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.start(r.d)
+	r.guidance.open("g6", "owner-1")
+	row := r.schedule(domain.GuidanceAnsweredSpec{GuidanceRequestID: "g6"}, "your questions were answered")
+	r.eventually(func() bool { return len(r.d.index.lookup(domain.WakeTriggerGuidanceAnswered, "g6")) == 1 })
+
+	r.guidance.answer("g6", GuidanceFacts{Batched: true, EffectsPending: true})
+	r.d.OnGuidanceAnswered(context.Background(), "g6")
+	r.d.Reconcile(context.Background())
+	assert.Len(t, r.d.index.lookup(domain.WakeTriggerGuidanceAnswered, "g6"), 1, "fired with effects pending")
+
+	r.guidance.answer("g6", GuidanceFacts{Batched: true})
+	r.d.OnGuidanceAnswered(context.Background(), "g6")
+	r.eventually(r.delivered(row.ID))
+}
+
 func TestGuidanceSource_should_SkipAsArchived_When_OwnerArchivedBeforeOperatorAnswers(t *testing.T) {
 	t.Parallel()
 	r := newSourceRig(t)

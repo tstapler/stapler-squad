@@ -271,7 +271,7 @@ func TestAskEffects_should_LeavePendingList_When_Finished(t *testing.T) {
 	_, err = repo.AnswerAsk(ctx, id, answers, []domain.AskEffectResult{{QuestionID: "q1", Status: domain.AskEffectPending}}, "chose a")
 	require.NoError(t, err)
 
-	pending, err := repo.ListAsksWithPendingEffects(ctx)
+	pending, err := repo.ListUnfinishedAsks(ctx)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 
@@ -283,7 +283,8 @@ func TestAskEffects_should_LeavePendingList_When_Finished(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ok, "a stale writer must not overwrite")
 
-	pending, err = repo.ListAsksWithPendingEffects(ctx)
+	require.NoError(t, repo.MarkAskFollowedUp(ctx, id))
+	pending, err = repo.ListUnfinishedAsks(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, pending)
 }

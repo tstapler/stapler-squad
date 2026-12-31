@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -74,7 +76,9 @@ type GuidanceRequestData struct {
 	AskSpecHash    string
 	AskAnswersJSON string
 	AskEffectsJSON string
-	ContextJSON    string
+	// AskFollowedUpAt is nil until everything after an answered ask has run.
+	AskFollowedUpAt *time.Time
+	ContextJSON     string
 }
 
 // LegacyQuestionText is question_text for readers that match it as text. It is ""
@@ -150,4 +154,13 @@ type CreateAskInput struct {
 	AskerPolicy      AskerPolicy // AskerTakesOver hands a reused row to this asker
 	// HoldAnnouncement is CreateGuidanceRequestInput.HoldAnnouncement.
 	HoldAnnouncement func(announce func())
+}
+
+// HasPendingAskEffects reports an effect of a batched ask that is still to be applied.
+func (d GuidanceRequestData) HasPendingAskEffects() bool {
+	var effects []AskEffectResult
+	if d.AskEffectsJSON == "" || json.Unmarshal([]byte(d.AskEffectsJSON), &effects) != nil {
+		return false
+	}
+	return slices.ContainsFunc(effects, func(e AskEffectResult) bool { return e.Status == AskEffectPending })
 }

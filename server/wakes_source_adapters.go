@@ -75,6 +75,7 @@ func (w wakeGuidance) Guidance(ctx context.Context, id string) (wakes.GuidanceFa
 		CancelReason:        string(data.CancelReason),
 		Answer:              data.Answer,
 		Batched:             data.AskVersion > 0,
+		EffectsPending:      data.HasPendingAskEffects(),
 		AskerSessionUUID:    askerOf(data),
 		AnswererKind:        string(data.AnswererKind),
 		AnswererSessionUUID: data.AnswererSessionUUID,

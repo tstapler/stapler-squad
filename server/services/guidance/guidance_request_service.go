@@ -190,18 +190,20 @@ func (s *GuidanceRequestService) resumeTriageIfHalted(data *domain.GuidanceReque
 
 // noteAndResumeTriage records note on the item's activity log and, with resume, resumes a halted triage.
 func (s *GuidanceRequestService) noteAndResumeTriage(itemID, note string, resume bool) {
-	go func() {
-		ctx := context.Background()
-		if err := s.storage.AppendActivityNote(ctx, itemID, "", "Guidance Request", note); err != nil {
-			log.WarningLog().Printf("[GuidanceRequestService] resumeTriageIfHalted: AppendActivityNote item=%s: %v", itemID, err)
-		}
-		if !resume || s.triageRespawner == nil {
-			return
-		}
-		if err := s.triageRespawner.ResumeTriage(ctx, itemID); err != nil {
-			log.WarningLog().Printf("[GuidanceRequestService] resumeTriageIfHalted: ResumeTriage item=%s: %v", itemID, err)
-		}
-	}()
+	go s.recordAndResumeTriage(itemID, note, resume)
+}
+
+func (s *GuidanceRequestService) recordAndResumeTriage(itemID, note string, resume bool) {
+	ctx := context.Background()
+	if err := s.storage.AppendActivityNote(ctx, itemID, "", "Guidance Request", note); err != nil {
+		log.WarningLog().Printf("[GuidanceRequestService] resumeTriageIfHalted: AppendActivityNote item=%s: %v", itemID, err)
+	}
+	if !resume || s.triageRespawner == nil {
+		return
+	}
+	if err := s.triageRespawner.ResumeTriage(ctx, itemID); err != nil {
+		log.WarningLog().Printf("[GuidanceRequestService] resumeTriageIfHalted: ResumeTriage item=%s: %v", itemID, err)
+	}
 }
 
 func (s *GuidanceRequestService) notifyAnswerListener(ctx context.Context, id string) {

@@ -24,7 +24,7 @@ func (d *Dispatcher) registerGuidanceSource() {
 			return false, fmt.Errorf("guidance predicate %s: %w", s.GuidanceRequestID, err)
 		}
 		silent := domain.CancelReason(f.CancelReason).Silent()
-		return f.Exists && (f.Answered || (f.Cancelled && !silent)), nil
+		return f.Exists && !f.EffectsPending && (f.Answered || (f.Cancelled && !silent)), nil
 	})
 }
 
