@@ -636,4 +636,9 @@ func TestStallRecovery_should_LeaveThePaneAlone_When_TextIsWaitingUnsent(t *test
 
 	assert.Zero(t, f.nudger.callCount())
 	f.requireNoRespawn(t)
+	open, err := f.storage.FindOpenStuckStates(context.Background())
+	require.NoError(t, err)
+	require.Len(t, open, 1, "a durable row, so the stop stays visible")
+	assert.Equal(t, domain.StuckReasonAutonomousStuck, open[0].Reason)
+	assert.Contains(t, open[0].Context, "not submitted")
 }

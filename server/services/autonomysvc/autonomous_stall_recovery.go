@@ -357,15 +357,14 @@ func stallStuckReason(outcome autonomous.AutonomousDriverOutcome) domain.StuckRe
 	return domain.StuckReasonAutonomousStuck
 }
 
-// parkLoopingSession records the repeated_action_loop row and leaves the session
-// alone: no nudge and no respawn, since either would resume the loop the driver
-// just gave up on. The operator is notified through the stuck row.
-func (a *AutonomousOrchestrationService) parkLoopingSession(ctx context.Context, storage *session.Storage, item *backlogdto.BacklogItemData, rec *stopRecord, applyStop func(domain.StallAction)) stallResult {
+// parkSession records the stuck row and leaves the session alone: a nudge or respawn would
+// resume a loop, or submit or discard unsent text. The operator sees it through the row.
+func (a *AutonomousOrchestrationService) parkSession(ctx context.Context, storage *session.Storage, item *backlogdto.BacklogItemData, reason domain.StuckReason, rec *stopRecord, applyStop func(domain.StallAction)) stallResult {
 	rec.Recovery = stopRecovery{Action: stopActionNone}
-	if _, err := storage.MarkStuck(ctx, item.ID, domain.StuckReasonRepeatedLoop, domain.BacklogStatus(item.Status), formatStopDetail(*rec)); err != nil {
-		log.Warn("[AutonomousDriver] MarkStuck(repeated_action_loop) failed", "item", item.ID, "err", err)
-	} else if _, err := storage.MarkStuckNotified(ctx, item.ID, domain.StuckReasonRepeatedLoop); err != nil {
-		log.Warn("[AutonomousDriver] MarkStuckNotified(repeated_action_loop) failed", "item", item.ID, "err", err)
+	if _, err := storage.MarkStuck(ctx, item.ID, reason, domain.BacklogStatus(item.Status), formatStopDetail(*rec)); err != nil {
+		log.Warn("[AutonomousDriver] MarkStuck for a parked session failed", "item", item.ID, "reason", reason, "err", err)
+	} else if _, err := storage.MarkStuckNotified(ctx, item.ID, reason); err != nil {
+		log.Warn("[AutonomousDriver] MarkStuckNotified for a parked session failed", "item", item.ID, "reason", reason, "err", err)
 	}
 	applyStop(domain.StallActionNone)
 	return stallResult{Action: domain.StallActionNone}
