@@ -25,6 +25,9 @@ var modelRedactions = []struct {
 
 // RedactForModel removes secrets from text that is about to be sent to a model.
 func RedactForModel(text string) string {
+	for _, r := range commandRedactions {
+		text = r.pattern.ReplaceAllString(text, r.replace)
+	}
 	for _, r := range modelRedactions {
 		text = r.pattern.ReplaceAllString(text, r.replace)
 	}
