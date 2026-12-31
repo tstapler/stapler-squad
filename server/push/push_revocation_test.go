@@ -140,3 +140,19 @@ func TestRegister_should_KeepTheSignInBinding_When_ADeviceResubscribesUnsigned(t
 
 	assert.Empty(t, ps.recipients())
 }
+
+// A sign-in can end between reading the cookie and storing the row.
+func TestRegister_should_RefuseASubscription_When_ItsSignInEndedMeanwhile(t *testing.T) {
+	t.Parallel()
+	ps := NewPushService(t.TempDir())
+	ps.SetChecks(flagOn)
+	_, err := ps.Register(sub("late"), Registration{SessionRef: "gone", StillSignedIn: func() bool { return false }})
+	require.Error(t, err)
+	assert.Empty(t, ps.recipients())
+
+	off := NewPushService(t.TempDir())
+	_, err = off.Register(sub("late"), Registration{SessionRef: "gone", StillSignedIn: func() bool { return false }})
+	require.NoError(t, err)
+	off.SetChecks(flagOn)
+	assert.Empty(t, off.recipients(), "kept as revoked for when the checks come on")
+}

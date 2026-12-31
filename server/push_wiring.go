@@ -32,7 +32,11 @@ func (s *Server) pushRegistration(r *http.Request) push.Registration {
 				continue
 			}
 			if ref, rpID, ok := (*reg).SessionRef(cookie.Value); ok {
-				return push.Registration{SessionRef: ref, RPID: rpID}
+				sessions, token := *reg, cookie.Value
+				return push.Registration{SessionRef: ref, RPID: rpID, StillSignedIn: func() bool {
+					_, _, live := sessions.SessionRef(token)
+					return live
+				}}
 			}
 		}
 	}

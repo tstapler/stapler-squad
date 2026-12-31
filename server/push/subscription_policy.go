@@ -26,6 +26,7 @@ var (
 var (
 	errEndpointNotAllowed   = errors.New("endpoint is not a browser push service")
 	errTooManySubscriptions = errors.New("too many push subscriptions; remove one first")
+	errSignInEnded          = errors.New("the sign-in ended; sign in again to subscribe")
 )
 
 // pushHTTPClient never follows redirects, so an allowed host cannot forward a push elsewhere.
@@ -64,6 +65,8 @@ type Registration struct {
 	// Revoked marks a row whose sign-in ended. It is kept so that an unsigned
 	// re-registration cannot revive it.
 	Revoked bool `json:"revoked,omitempty"`
+	// StillSignedIn re-reads the sign-in at the moment the row is stored.
+	StillSignedIn func() bool `json:"-"`
 }
 
 type storedSubscription struct {
@@ -111,6 +114,14 @@ func (ps *PushService) Register(sub PushSubscription, from Registration) (string
 	subID := subscriptionID(sub.Endpoint)
 	existing, known := ps.subscriptions[subID]
 	row := storedSubscription{PushSubscription: sub, Registration: from, RegisteredAt: time.Now()}
+	// Under the lock, so a revocation either sees this row or is seen here.
+	if from.StillSignedIn != nil && !from.StillSignedIn() {
+		if on {
+			return "", errSignInEnded
+		}
+		row.Revoked = true
+	}
+	row.StillSignedIn = nil
 	// An unsigned re-registration never loosens what a sign-in established.
 	if known && from.SessionRef == "" && existing.SessionRef != "" {
 		row.Registration = existing.Registration
