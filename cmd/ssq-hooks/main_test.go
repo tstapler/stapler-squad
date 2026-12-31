@@ -1081,3 +1081,25 @@ func TestClassifyViaResident_Transport(t *testing.T) {
 		})
 	}
 }
+
+// Not parallel: it replaces os.Stdout.
+func TestWriteHookDecision_should_Ask_When_APolicyInputIsHeld(t *testing.T) {
+	output := func(result classifier.ClassificationResult, mode string) string {
+		orig := os.Stdout
+		r, w, err := os.Pipe()
+		require.NoError(t, err)
+		os.Stdout = w
+		defer func() { os.Stdout = orig }()
+		writeHookDecision(result, mode)
+		require.NoError(t, w.Close())
+		out, err := io.ReadAll(r)
+		require.NoError(t, err)
+		return string(out)
+	}
+
+	hold := classifier.ClassificationResult{Decision: classifier.Escalate, RuleID: classifier.RuleIDPolicyInput, Reason: "held"}
+	assert.Contains(t, output(hold, "bypassPermissions"), `"permissionDecision":"deny"`)
+	held := output(hold, "default")
+	assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"held"}}`, held)
+	assert.Empty(t, output(classifier.ClassificationResult{Decision: classifier.Escalate}, "bypassPermissions"))
+}

@@ -10,8 +10,10 @@ const (
 	FlagApprovalOwnerOnly      = "approval_owner_only"
 	// FlagApprovalReviewerRestricted runs the autonomous approval reviewer without tools.
 	FlagApprovalReviewerRestricted = "approval_reviewer_restricted"
-	FlagSessionTokenHashing        = "auth_session_token_hashing"
-	FlagSetupTokenBootstrap        = "setup_token_bootstrap_only"
+	// FlagPolicyInputProtection keeps tool calls that touch policy inputs or credentials for a person.
+	FlagPolicyInputProtection = "policy_input_protection"
+	FlagSessionTokenHashing   = "auth_session_token_hashing"
+	FlagSetupTokenBootstrap   = "setup_token_bootstrap_only"
 )
 
 // FlagOn reads a feature flag from the current config file.

@@ -573,7 +573,7 @@ createApproval:
 	autonomous := h.autonomousChecker != nil && h.autonomousChecker(sessionID)
 	restricted := autonomous && h.reviewerRestricted()
 	humanOnly := classifier.CategorizeEscalationRuleID(escalation.RuleID).HumanOnly() ||
-		(restricted && reviewkit.WritesPolicyInput(payload.ToolName, payload.ToolInput, payload.Cwd))
+		(restricted && classifier.WritesPolicyInput(payload.ToolName, payload.ToolInput, payload.Cwd))
 	// Deny rather than defer when no person is sure to see a prompt: pi has none, and an
 	// autonomous session may be unattended when a human-only escalation goes undecided.
 	denyIfUndecided := source == "pi" || (humanOnly && autonomous)

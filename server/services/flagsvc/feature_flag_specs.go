@@ -431,6 +431,10 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Name:        config.FlagApprovalReviewerRestricted,
 		Description: "Run the autonomous-session approval reviewer with no tools, in an empty directory, and leave file-tool writes to Claude settings, .mcp.json and app config, and approval-rule loosening, for a person. Shell commands are not checked, so the reviewer can still approve a command that writes those files. A selected non-claude backend is replaced by claude, which can disable tools; if the call cannot be made without tools the request is left for a person. Applies at once. Default: off.",
 	},
+	{
+		Name:        config.FlagPolicyInputProtection,
+		Description: "Keep for a person any Write or Edit of Claude settings, .mcp.json, hooks, plugins or this app's config, rules and credential stores, and any Read or Grep that reaches a Claude or app credential file, whatever allow rules say. A run with nobody to answer is refused, as is one that bypasses permission prompts. Other credentials (SSH, cloud, gh) and shell commands are not covered. Applies to Claude Code, pi and OpenCode (blocked there), not Gemini or Antigravity. Applies at once. Default: off.",
+	},
 }
 
 // coreFlagSpecs returns a copy so callers cannot reorder or edit the table.

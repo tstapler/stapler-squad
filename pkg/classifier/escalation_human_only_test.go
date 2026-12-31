@@ -11,6 +11,7 @@ func TestEscalationCategory_should_BeHumanOnly_When_DomainAgeOrUnexpected(t *tes
 	for ruleID, want := range map[string]bool{
 		RuleIDNewDomainCheck:        true,
 		RuleIDUnexpectedDecision:    true,
+		RuleIDPolicyInput:           true,
 		"":                          false,
 		"seed-escalate-gh-api":      false,
 		RuleIDSecretScan:            false,

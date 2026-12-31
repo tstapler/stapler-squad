@@ -2355,3 +2355,24 @@ func TestReconcilePendingApprovals_should_SkipAnOrphan_When_DeliveryIsChecked(t 
 	assert.True(t, resolver.wasCalled("live"))
 	assert.False(t, resolver.wasCalled("orphan"))
 }
+
+// An allow rule must not answer a held policy-input request, even once the flag is off.
+func TestReconcilePendingApprovals_should_LeaveAPolicyInputHoldForAPerson(t *testing.T) {
+	t.Parallel()
+	store := approvalkit.NewApprovalStore("")
+	rulesSvc := newRulesService(t)
+	rulesSvc.SetApprovalService(approvals.NewApprovalService(store))
+	held := bashApproval("appr-held", "sess-held", "git status", time.Now())
+	held.EscalationCategory = string(classifier.EscalationPolicyInput)
+	require.NoError(t, store.Create(held))
+	require.NoError(t, store.Create(bashApproval("appr-plain", "sess-plain", "git status", time.Now())))
+	addBashRuleDirect(rulesSvc, "allow-status", "Allow git status", "^git status$")
+
+	counts := &reconcileCounts{}
+	rulesSvc.reconcilePendingApprovals(counts)
+
+	assert.Equal(t, 1, counts.resolved)
+	pending := store.ListAll()
+	require.Len(t, pending, 1)
+	assert.Equal(t, "appr-held", pending[0].ID)
+}

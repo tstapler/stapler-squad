@@ -24,6 +24,8 @@ const (
 	// EscalationUnclassifiable means the command's actual executable could not
 	// be statically determined (e.g. a shell-expansion program).
 	EscalationUnclassifiable EscalationCategory = "unclassifiable"
+	// EscalationPolicyInput means the call may change a policy input or read a credential file.
+	EscalationPolicyInput EscalationCategory = "policy-input"
 	// EscalationUnexpected means an internal classifier bug produced a result
 	// that doesn't fit any known escalation path — see RuleIDUnexpectedDecision.
 	EscalationUnexpected EscalationCategory = "unexpected"
@@ -32,7 +34,7 @@ const (
 // HumanOnly reports whether an escalation of this category may be approved only by a
 // person: no automated reviewer or rule re-evaluation may allow it.
 func (c EscalationCategory) HumanOnly() bool {
-	return c == EscalationDomainAge || c == EscalationUnexpected
+	return c == EscalationDomainAge || c == EscalationUnexpected || c == EscalationPolicyInput
 }
 
 // Shared sentinel RuleID constants. These are the single source of truth for
@@ -46,6 +48,8 @@ const (
 	// RuleIDSecretScan is emitted by the plaintext secret scan auto-deny
 	// branch in approval_handler.go.
 	RuleIDSecretScan = "secret-scan"
+	// RuleIDPolicyInput is emitted by the policy-input guard (policy_inputs.go).
+	RuleIDPolicyInput = "policy-input"
 	// RuleIDShellExpansionProgram is emitted by classifier.go when a command's
 	// program cannot be statically determined because it is a shell expansion.
 	RuleIDShellExpansionProgram = "shell-expansion-program"
@@ -69,6 +73,8 @@ func CategorizeEscalationRuleID(ruleID string) EscalationCategory {
 		return EscalationNoMatch
 	case RuleIDNewDomainCheck:
 		return EscalationDomainAge
+	case RuleIDPolicyInput:
+		return EscalationPolicyInput
 	case RuleIDSecretScan:
 		return EscalationSecretScan
 	case RuleIDShellExpansionProgram:
