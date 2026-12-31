@@ -74,6 +74,14 @@ describe("planSubmit", () => {
     expect(planSubmit(questions, withDrafts({ ac1: ["waive"] })).summary).toBe('Submit will: waive 1 criterion. 1 answered "Not now".');
   });
 
+  it("says an older waiver choice waives", () => {
+    const questions = rowQuestions(legacyWaiverRow);
+    expect(planSubmit(questions, () => ({ choices: ["Waive criterion"], text: "" })).summary).toBe(
+      "Submit will: waive what the waiver request names.",
+    );
+    expect(planSubmit(questions, () => ({ choices: ["Keep it"], text: "" })).summary).toBe("Submit will: send 1 answer.");
+  });
+
   it("leaves a row nobody touched waiting", () => {
     const questions = [...rowQuestions(waiverRow), ...rowQuestions(legacyWaiverRow)];
     expect(planSubmit(questions, withDrafts({ ac1: ["waive"], ac3: ["keep"] })).summary).toBe(

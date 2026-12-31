@@ -136,7 +136,7 @@ export const legacyWaiverRow = row({
   itemId: "item-old",
   questionText: "[Owner action] [waive criterion 2] Needs real credentials.",
   questionType: "multiple-choice",
-  options: ["Waive criterion 2", "Keep it"],
+  options: ["Waive criterion", "Keep it"],
 });
 export const legacyTextRow = row({ id: "old-text", itemId: "item-old", questionText: "What name should the flag have?" });
 

@@ -7,6 +7,9 @@ export const MAX_COMMENT = 2000;
 
 export const NOT_NOW = "not_now";
 
+/** Mirrors domain.OwnerActionWaiveResponse: the one answer that waives on an older waiver request. */
+export const LEGACY_WAIVE_ANSWER = "Waive criterion";
+
 /** One entry per item, else per session: the rows the owner answers together. */
 export interface Entry {
   key: string;
@@ -170,6 +173,7 @@ const EFFECT_SUMMARY: Record<string, (n: number) => string> = {
   revise: () => "send the plan back",
   close: () => "close the item",
   retry: () => "retry the item",
+  waiver: () => "waive what the waiver request names",
   answer: (n) => `send ${n} ${n === 1 ? "answer" : "answers"}`,
   note: (n) => `send ${n} ${n === 1 ? "note that changes" : "notes that change"} nothing`,
 };
@@ -178,6 +182,7 @@ function summaryKind(q: Question, d: Draft): string {
   if (textOnly(q, d)) return "note";
   const choice = d.choices[0];
   if (choice === NOT_NOW) return "";
+  if (q.waiver && choice === LEGACY_WAIVE_ANSWER) return "waiver";
   const serverChoice = q.kind === "waive_criterion" || q.kind === "plan_review" || q.kind === "item_disposition";
   return serverChoice && choice ? choice : "answer";
 }
