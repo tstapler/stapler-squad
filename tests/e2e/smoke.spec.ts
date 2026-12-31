@@ -22,6 +22,7 @@ test.describe('Smoke Tests', () => {
 
     // Verify panel title is present using role-based locator (more specific than text match)
     await expect(page.getByRole('heading', { name: 'Review Queue' })).toBeVisible();
+    await expect(page.getByTestId('review-queue-loaded')).toBeAttached({ timeout: 10000 });
 
     console.log('✅ Review queue page loaded successfully');
   });

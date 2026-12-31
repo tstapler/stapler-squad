@@ -47,6 +47,7 @@ test.describe('session-program-change', () => {
   });
 
   test('changing program via the overflow menu saves and updates the session list', async ({ page }) => {
+    test.slow(); // two save flows; the restore must not run out of time
     const sessionsPage = new SessionsPage(page);
     const card = sessionsPage.getSessionCard(SEEDED_PAUSED_SESSION_TITLE);
     await expect(card).toBeVisible({ timeout: 10000 });

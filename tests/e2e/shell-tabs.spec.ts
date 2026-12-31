@@ -159,7 +159,7 @@ test.describe('shell-tabs', () => {
   // User clicks the "⋯" / "Session actions" button in the session header,
   // selects "Spawn new shell", and the New Shell dialog opens.
   // -------------------------------------------------------------------------
-  // The home page embeds SessionDetail, which hides the header holding this menu (follow-up 4006d95d).
+  // Not an app bug: home panes hide this header by design. Needs a non-embedded surface (follow-up 4006d95d).
   test.fixme(
     'shell-tabs_should_openNewShellDialog_When_actionMenuSpawnShellClicked',
     async ({ page }) => {
