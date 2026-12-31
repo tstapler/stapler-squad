@@ -70,6 +70,12 @@ describe("installable app links", () => {
     expect(() => injectPwaLinks("<head></head>")).toThrow(/found 0/);
   });
 
+  it("uses the default theme's dark background for the title bar and splash", () => {
+    const css = readFileSync(path.join(WEB_APP, "src/styles/theme.css.ts"), "utf8");
+    const dark = /cleanTheme = createTheme[\s\S]*?background: "(#[0-9a-f]{6})"/.exec(css)?.[1];
+    expect(manifest).toMatchObject({ theme_color: dark, background_color: dark });
+  });
+
   it("has an id, leaves orientation free, and splits any from maskable at 192 and 512", () => {
     expect(manifest.id).toBe("/");
     expect(manifest.orientation).toBeUndefined();

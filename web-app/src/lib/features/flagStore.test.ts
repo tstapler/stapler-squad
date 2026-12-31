@@ -314,3 +314,15 @@ describe("mobile_input_layer flag", () => {
     expect(MOBILE_INPUT_OVERRIDE_KEY.startsWith("ssq:flag:")).toBe(false);
   });
 });
+
+describe("install prompt pre-load hint", () => {
+  it("flagStore_should_ClearTheStoredInstallHint_When_TheFlagGoesOff", async () => {
+    mockGetFeatureFlags.mockResolvedValueOnce({ flags: [flag("pwa_install_prompt", true)] });
+    await loadFlags();
+    expect(preloadFlagValue("pwa_install_prompt")).toBe(true);
+    mockGetFeatureFlags.mockResolvedValueOnce({ flags: [flag("pwa_install_prompt", false)] });
+    await loadFlags(Date.now, { force: true });
+    expect(localStorage.getItem("ssq:flag:pwa_install_prompt")).toBeNull();
+    expect(preloadFlagValue("pwa_install_prompt")).toBe(false);
+  });
+});

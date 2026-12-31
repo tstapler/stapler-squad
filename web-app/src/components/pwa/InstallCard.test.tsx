@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { InstallCard } from "./InstallCard";
 import { PushNotificationSettings } from "@/components/settings/PushNotificationSettings";
 import { resetInstallStateForTest } from "@/lib/pwa/useInstallState";
+import { offerInstall as dispatchInstall } from "@/test-utils/offerInstall";
 
 let flagOn = true;
 jest.mock("@/lib/contexts/FeatureFlagsContext", () => ({
@@ -31,15 +32,11 @@ function setStandalone(matches: boolean) {
 }
 
 function offerInstall() {
-  const prompt = jest.fn().mockResolvedValue(undefined);
-  const event = Object.assign(new Event("beforeinstallprompt", { cancelable: true }), {
-    prompt,
-    userChoice: Promise.resolve({ outcome: "accepted" as const }),
-  });
+  let offered!: ReturnType<typeof dispatchInstall>;
   act(() => {
-    window.dispatchEvent(event);
+    offered = dispatchInstall();
   });
-  return { event, prompt };
+  return offered;
 }
 
 beforeEach(() => {
@@ -64,6 +61,34 @@ describe("InstallCard", () => {
     });
     expect(prompt).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("install-card")).toBeNull();
+  });
+
+  it("hides on appinstalled, and stays hidden if the event is offered again", () => {
+    render(<InstallCard />);
+    offerInstall();
+    expect(screen.getByTestId("install-card")).toBeTruthy();
+    act(() => {
+      window.dispatchEvent(new Event("appinstalled"));
+    });
+    expect(screen.queryByTestId("install-card")).toBeNull();
+    offerInstall();
+    expect(screen.queryByTestId("install-card")).toBeNull();
+  });
+
+  it.each(["install-app", "install-not-now"])("moves focus to the previous control when %s removes the card", async (testId) => {
+    render(
+      <>
+        <button type="button">before</button>
+        <InstallCard />
+        <input aria-label="after" />
+      </>,
+    );
+    offerInstall();
+    screen.getByTestId(testId).focus();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(testId));
+    });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "before" }));
   });
 
   it("suppresses the browser banner only when the flag was seen on", () => {

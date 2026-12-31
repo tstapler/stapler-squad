@@ -9,11 +9,11 @@
   },
   {
     "path": "manifest.json",
-    "reason": "PWA manifest; linked with crossorigin=use-credentials, so a signed-in page fetches it with the cookie"
+    "reason": "PWA manifest; linked with crossorigin=use-credentials, so a signed-in page fetches it with the cookie. The signed-out login page shares that link and gets a redirect to /login for it"
   },
   {
     "path": "icons/*",
-    "reason": "PWA, home screen and notification icons; fetched by a signed-in browser"
+    "reason": "PWA, home screen and notification icons; fetched by a signed-in browser. The signed-out login page links apple-touch-icon.png and gets a redirect for it"
   },
   {
     "path": "logo.svg",

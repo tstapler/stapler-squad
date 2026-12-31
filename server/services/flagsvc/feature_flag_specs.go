@@ -392,7 +392,7 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        featureflags.PWAInstallPromptFlagName,
-		Description: "Install prompt: offer to add the app to the home screen (nav drawer, phone More sheet, push settings), with written steps on iOS. Read by the web client; applies within 30 seconds. Default: off.",
+		Description: "Install prompt: offer to add the app to the home screen (nav drawer, phone More sheet, push settings), with written steps on iOS. Read by the web client; applies on next page load (at once in the tab that changes it). Default: off.",
 	},
 	{
 		Name:        config.BacklogAutoMergeHoldFeatureFlag,

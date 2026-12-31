@@ -1,5 +1,6 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { offerInstall } from "@/test-utils/offerInstall";
 import { DrawerNav } from "../DrawerNav";
 import type { AuthContextValue } from "@/lib/contexts/AuthContext";
 import { makeAuthContextValue } from "@/test-utils/authContextMock";
@@ -73,6 +74,7 @@ jest.mock("../DrawerNav.css", () => ({
   navBadgeWrapper: jest.fn(() => "navBadgeWrapper"),
   toggleButton: "toggleButton",
   drawerDivider: "drawerDivider",
+  installSlot: "installSlot",
 }));
 
 describe("DrawerNav", () => {
@@ -114,6 +116,18 @@ describe("DrawerNav", () => {
     render(<DrawerNav />);
     const reviewLink = screen.getByText("Review Queue").closest("a");
     expect(reviewLink).toHaveAttribute("aria-current", "page");
+  });
+
+  it("DrawerNav_should_ShowInstallCardInItsOwnSlot_When_BrowserOffersInstall", () => {
+    mockUseFeatureFlags.mockReturnValue({ flags: { pwa_install_prompt: true } });
+    render(<DrawerNav />);
+    act(offerInstall);
+    const card = screen.getByRole("group", { name: "Install Stapler Squad" });
+    expect(card.parentElement).toHaveClass("installSlot");
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByTestId("install-card")).toBeNull();
+    // focus lands on the control before the card: the last nav link
+    expect(document.activeElement?.tagName).toBe("A");
   });
 
   describe("auth chip (real AuthIndicator, only useAuth mocked)", () => {

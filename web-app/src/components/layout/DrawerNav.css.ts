@@ -40,8 +40,18 @@ export const navList = style({
   margin: 0,
   padding: `${vars.space[2]} 0`,
   flex: 1,
+  // Keeps three rows reachable when the drawer is short; the install slot below gives way first.
+  minHeight: "132px",
   overflowY: "auto",
   overflowX: "hidden",
+});
+
+/** Holds the install card, which scrolls here instead of pushing the footer out of a short drawer. */
+export const installSlot = style({
+  flex: "0 1 auto",
+  minHeight: 0,
+  maxHeight: "40%",
+  overflowY: "auto",
 });
 
 export const navItem = recipe({

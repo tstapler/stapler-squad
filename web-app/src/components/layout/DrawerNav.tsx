@@ -24,6 +24,7 @@ import {
   navLabel,
   navBadgeWrapper,
   toggleButton,
+  installSlot,
   drawerDivider,
   sectionHeader,
   sectionSpacer,
@@ -102,7 +103,11 @@ export function DrawerNav() {
         ))}
       </ul>
 
-      {isDrawerOpen && <InstallCard />}
+      {isDrawerOpen && (
+        <div className={installSlot}>
+          <InstallCard />
+        </div>
+      )}
 
       <div className={drawerDivider} />
 
