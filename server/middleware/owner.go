@@ -56,7 +56,8 @@ func HasOwnerSession(r *http.Request, valid func(token string) bool) bool {
 }
 
 // ContextWithOwnerSession marks ctx as coming from the signed-in owner. Production code
-// reaches it only through WithOwnerSession; tests use it to call handlers directly.
+// reaches it through WithOwnerSession, and through GuidanceRequestService.FinishPendingAskEffects,
+// which replays a decision SubmitAsk recorded from a signed-in owner. Tests call it directly.
 func ContextWithOwnerSession(ctx context.Context) context.Context {
 	return context.WithValue(ctx, ownerSessionKey{}, true)
 }

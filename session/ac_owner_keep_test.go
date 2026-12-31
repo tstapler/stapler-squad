@@ -54,3 +54,14 @@ func TestReconcileAcWaivers_should_CarryOwnerKeepByText_When_ListIsRewritten(t *
 	assert.False(t, merged[0].IsOwnerKept(), "an update cannot set a keep")
 	assert.True(t, merged[1].IsOwnerKept(), "the keep follows the text")
 }
+
+func TestWaiveAcCriterionWithText_should_Refuse_When_TheTextChanged(t *testing.T) {
+	t.Parallel()
+	repo := session.NewTestEntRepository(t)
+	ctx := context.Background()
+	id := newWaiverItem(t, repo)
+
+	err := repo.WaiveAcCriterionWithText(ctx, id, 0, domain.CriterionTextHash("old words"), "why")
+	require.ErrorIs(t, err, backlogdto.ErrAcCriterionTextChanged)
+	require.NoError(t, repo.WaiveAcCriterionWithText(ctx, id, 0, domain.CriterionTextHash("Needs  macOS proof"), "why"))
+}

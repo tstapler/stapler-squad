@@ -24,7 +24,7 @@ func (d *Dispatcher) registerGuidanceSource() {
 			return false, fmt.Errorf("guidance predicate %s: %w", s.GuidanceRequestID, err)
 		}
 		silent := domain.CancelReason(f.CancelReason).Silent()
-		return f.Exists && (f.Answered || (f.Cancelled && !silent)), nil
+		return f.Exists && !f.EffectsPending && (f.Answered || (f.Cancelled && !silent)), nil
 	})
 }
 
@@ -55,6 +55,10 @@ func (d *Dispatcher) guidanceDetail(ctx context.Context, id string) string {
 	}
 	if f.Cancelled && !f.Answered {
 		return fmt.Sprintf("help request %s was cancelled (%s); no answer will come", id, cancelReasonText(f.CancelReason))
+	}
+	if f.Batched {
+		return fmt.Sprintf("your questions (guidance request %s) were answered by the operator; "+
+			"call get_guidance_request with that id to read each answer, comment and effect result", id)
 	}
 	answer := truncateRunes(f.Answer, maxAnswerDetailRunes)
 	if f.AnswererKind == string(domain.AnswererKindSession) {

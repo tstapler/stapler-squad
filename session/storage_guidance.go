@@ -75,9 +75,14 @@ func (s *Storage) AnswerAsk(ctx context.Context, id uuid.UUID, answers []domain.
 	return s.Repo.AnswerAsk(ctx, id, answers, effects, summary)
 }
 
-// ListAsksWithPendingEffects forwards to guidancestore.Repo.ListAsksWithPendingEffects.
-func (s *Storage) ListAsksWithPendingEffects(ctx context.Context) ([]*domain.GuidanceRequestData, error) {
-	return s.Repo.ListAsksWithPendingEffects(ctx)
+// ListUnfinishedAsks forwards to guidancestore.Repo.ListUnfinishedAsks.
+func (s *Storage) ListUnfinishedAsks(ctx context.Context) ([]*domain.GuidanceRequestData, error) {
+	return s.Repo.ListUnfinishedAsks(ctx)
+}
+
+// MarkAskFollowedUp forwards to guidancestore.Repo.MarkAskFollowedUp.
+func (s *Storage) MarkAskFollowedUp(ctx context.Context, id uuid.UUID) error {
+	return s.Repo.MarkAskFollowedUp(ctx, id)
 }
 
 // SetAskEffects forwards to guidancestore.Repo.SetAskEffects.

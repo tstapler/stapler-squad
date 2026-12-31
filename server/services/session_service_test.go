@@ -2186,10 +2186,12 @@ type fakeControllerInstance struct {
 	ptyReader *os.File
 }
 
-func (f *fakeControllerInstance) GetTitle() string                    { return f.title }
-func (f *fakeControllerInstance) GetStableID() string                 { return f.title }
-func (f *fakeControllerInstance) GetPTYReader() (*os.File, error)     { return f.ptyReader, nil }
-func (f *fakeControllerInstance) Preview() (string, error)            { return "", nil }
+func (f *fakeControllerInstance) GetTitle() string                { return f.title }
+func (f *fakeControllerInstance) GetStableID() string             { return f.title }
+func (f *fakeControllerInstance) GetPTYReader() (*os.File, error) { return f.ptyReader, nil }
+func (f *fakeControllerInstance) CapturePaneContentContext(context.Context) (string, error) {
+	return "", nil
+}
 func (f *fakeControllerInstance) LastMeaningfulOutputTime() time.Time { return time.Time{} }
 func (f *fakeControllerInstance) GetCreatedAt() time.Time             { return time.Time{} }
 func (f *fakeControllerInstance) SetLastMeaningfulOutput(_ time.Time) {}

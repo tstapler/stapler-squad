@@ -39,6 +39,8 @@ export const FEATURE_META: Record<string, { label: string }> = {
   mcp_rules_tighten_only: { label: "Agents may only tighten approval rules" },
   approval_reviewer_restricted: { label: "Run the approval reviewer without tools" },
   policy_input_protection: { label: "Ask a person before editing settings or reading credentials" },
+  auth_session_token_hashing: { label: "Store sign-in sessions as hashes" },
+  setup_token_bootstrap_only: { label: "Setup token only before the first passkey" },
   approval_owner_only: { label: "Owner sign-in to approve or loosen rules" },
   "review:block-approval-on-ci-failure": { label: "Block Approve when CI is failing" },
   "terminal:resync-visibility-scope": { label: "Terminal resync: scope to visible terminal" },

@@ -227,6 +227,7 @@ otel_weave_hermetic(
 go_test(
     name = "stapler-squad_test",
     srcs = [
+        "auth_hardening_flags_test.go",
         "deps_guard_test.go",
         "desktop_registration_test.go",
         "hostname_detector_endpoint_test.go",
@@ -243,7 +244,10 @@ go_test(
         "tymux_snapshot_cmd_test.go",
     ],
     embed = [":stapler-squad_lib"],
-    embedsrcs = ["local_auth.go"],
+    embedsrcs = [
+        "local_auth.go",
+        "main.go",
+    ],
     deps = [
         "//config",
         "//envtest",

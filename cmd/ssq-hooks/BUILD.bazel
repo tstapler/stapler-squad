@@ -37,6 +37,7 @@ go_test(
         "analytics_redaction_test.go",
         "ask_user_question_test.go",
         "main_test.go",
+        "serve_test.go",
     ],
     embed = [":ssq-hooks_lib"],
     deps = [

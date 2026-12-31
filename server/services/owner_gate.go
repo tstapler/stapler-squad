@@ -64,7 +64,7 @@ func (s *SessionService) authorizeFlagChange(ctx context.Context, req *sessionv1
 		return middleware.RequireOwner(ctx)
 	case flagsvc.BlockApprovalOnCIFailureFlagName, config.FlagApprovalDeliveryCheck, config.FlagPushSubscriptionChecks,
 		config.FlagPaneWriteGate, config.FlagMCPRulesTightenOnly, config.FlagApprovalReviewerRestricted,
-		config.FlagPolicyInputProtection:
+		config.FlagPolicyInputProtection, config.FlagSessionTokenHashing, config.FlagSetupTokenBootstrap:
 		if !enabling {
 			return s.requireOwnerToLoosen(ctx, "disable "+req.GetName())
 		}

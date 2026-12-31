@@ -61,6 +61,7 @@ var clsLegacyAllowedFiles = map[string]bool{
 // its name with an old writer but routes through the gate, so they hold no write.
 var clsLegacyHandlerForwarders = map[string]string{
 	"server/services/notifyactions/notification_action_backlog.go backlogDecider.transition": "forwards the operator's click to the TransitionBacklogItemStatus handler, which resolves operator_notification_action and writes through GatedTransition",
+	"server/services/guidance/ask_effects.go GuidanceRequestService.applyDisposition":        "applies the owner's Close answer through the ArchiveBacklogItem handler, which writes through GatedArchive",
 }
 
 func clsScanLegacyCalls(t *testing.T, root string) map[string]int {

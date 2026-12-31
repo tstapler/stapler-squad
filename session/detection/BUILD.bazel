@@ -15,6 +15,7 @@ go_library(
         "normalizer.go",
         "osc_priority.go",
         "pattern_set.go",
+        "plan_review.go",
         "plugin_watcher.go",
         "plugins.go",
         "proto_mapping.go",
@@ -60,6 +61,7 @@ go_test(
         "normalizer_test.go",
         "osc_priority_test.go",
         "pattern_set_test.go",
+        "plan_review_test.go",
         "plugin_watcher_test.go",
         "plugins_test.go",
         "proto_mapping_test.go",
@@ -87,8 +89,10 @@ filegroup(
     srcs = glob(["testdata/**"]),
     visibility = [
         "//session:__pkg__",
+        "//session/claudectl:__pkg__",
         "//session/driver:__pkg__",
         "//session/historyadapters:__pkg__",
+        "//session/instance:__pkg__",
     ],
 )
 

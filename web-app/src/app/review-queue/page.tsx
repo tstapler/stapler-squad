@@ -402,7 +402,11 @@ function ReviewQueueContent() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reviewQueueItems]);
 
-  const selectedQueueItem = selectedSession ? queueItems.find((i) => i.sessionId === selectedSession.id) : undefined;
+  // The visible list drops a session that turns ACTIVE while it is open; without the store fallback the detail
+  // loses its queue config and flips to the legacy header.
+  const selectedQueueItem = selectedSession
+    ? queueItems.find((i) => i.sessionId === selectedSession.id) ?? allQueueItems.find((i) => i.sessionId === selectedSession.id)
+    : undefined;
   const nextQueueTitle = dense ? sequence.nextLabel : selectedSession && reviewQueueItems.length > 1
     ? reviewQueueItems[(reviewQueueItems.findIndex((s) => s.id === selectedSession.id) + 1) % reviewQueueItems.length]?.title
     : undefined;

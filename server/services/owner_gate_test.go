@@ -82,7 +82,8 @@ func TestOwnerGate_should_RefuseAllowAndLoosening_When_TheCallerIsNotSignedIn(t 
 			return err
 		},
 	}
-	for _, name := range []string{"approval_delivery_check", "push_subscription_checks", "pane_write_gate", "mcp_rules_tighten_only", "approval_reviewer_restricted", "policy_input_protection"} {
+	for _, name := range []string{"approval_delivery_check", "push_subscription_checks", "pane_write_gate", "mcp_rules_tighten_only",
+		"approval_reviewer_restricted", "policy_input_protection", "auth_session_token_hashing", "setup_token_bootstrap_only"} {
 		refused["turn off "+name] = func() error {
 			_, err := svc.UpdateFeatureFlag(ctx, connect.NewRequest(&sessionv1.UpdateFeatureFlagRequest{Name: name}))
 			return err

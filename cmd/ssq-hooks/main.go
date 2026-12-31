@@ -6,12 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -548,13 +550,21 @@ func parseGeminiPayload(defaultSource string) classifier.PermissionRequestPayloa
 	}
 }
 
-func handleServe() {
+// parseServeFlags returns the listen address and database path for "serve".
+// /classify has no authentication, so the default is loopback only.
+func parseServeFlags(args []string) (addr, dbPath string) {
 	serveCmd := flag.NewFlagSet("serve", flag.ExitOnError)
+	host := serveCmd.String("host", "127.0.0.1", `Address to listen on; --host "" listens on every interface (unauthenticated)`)
 	port := serveCmd.Int("port", 8544, "Port to listen on")
-	dbPath := serveCmd.String("db", getDefaultDBPath(), "Path to SQLite database")
-	_ = serveCmd.Parse(os.Args[2:]) // flag.ExitOnError already exits the process on a parse failure
+	db := serveCmd.String("db", getDefaultDBPath(), "Path to SQLite database")
+	_ = serveCmd.Parse(args) // flag.ExitOnError already exits the process on a parse failure
+	return net.JoinHostPort(*host, strconv.Itoa(*port)), *db
+}
 
-	storage := loadStorage(*dbPath)
+func handleServe() {
+	addr, dbPath := parseServeFlags(os.Args[2:])
+
+	storage := loadStorage(dbPath)
 	defer storage.Close()
 
 	c := loadClassifier(storage)
@@ -585,8 +595,8 @@ func handleServe() {
 		}
 	})
 
-	fmt.Fprintf(os.Stderr, "SSQ-Hooks server starting on port %d (DB: %s)...\n", *port, *dbPath)
-	if err := http.ListenAndServe(fmt.Sprintf(":%d", *port), nil); err != nil {
+	fmt.Fprintf(os.Stderr, "SSQ-Hooks server listening on %s (DB: %s)...\n", addr, dbPath)
+	if err := http.ListenAndServe(addr, nil); err != nil {
 		fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 		os.Exit(1)
 	}

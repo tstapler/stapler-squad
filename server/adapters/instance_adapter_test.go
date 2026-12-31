@@ -649,3 +649,15 @@ func TestArtifactsToProto_ShouldLeaveRecordsEmpty_WhenBlobIsV1(t *testing.T) {
 	require.Empty(t, got.GetRecords())
 	require.Equal(t, []string{"u"}, got.GetPrUrls())
 }
+
+func TestToProtoSubStatus_PlanReview_InputRequired(t *testing.T) {
+	t.Parallel()
+	info := statusmgr.InstanceStatusInfo{
+		IsControllerActive: true,
+		ClaudeStatus:       detection.StatusInputRequired,
+		StatusContext:      detection.PlanReviewContext,
+	}
+	if got := toProtoSubStatusFromInfo(domain.Active, 0, info); got != sessionv1.SubStatus_SUB_STATUS_INPUT_REQUIRED {
+		t.Errorf("toProtoSubStatusFromInfo(plan review) = %v, want SUB_STATUS_INPUT_REQUIRED", got)
+	}
+}

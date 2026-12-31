@@ -1,22 +1,13 @@
 package guidance
 
 import (
-	"context"
 	"testing"
 
-	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
-
-func TestSubmitAsk_should_ReturnUnimplemented_When_Called(t *testing.T) {
-	t.Parallel()
-	_, err := (&GuidanceRequestService{}).SubmitAsk(context.Background(), connect.NewRequest(&sessionv1.SubmitAskRequest{}))
-	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
-}
 
 func TestGuidanceRequestToProto_should_CarryAskFields_When_RowIsABatchedAsk(t *testing.T) {
 	t.Parallel()

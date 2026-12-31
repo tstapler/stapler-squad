@@ -226,6 +226,12 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 	"flag:mcp_rules_tighten_only": {
 		exempt: "read in server/mcp/tools_rules.go, outside the scanned services directories; TestMCPRuleTools_* in server/mcp cover both states",
 	},
+	"flag:auth_session_token_hashing": {
+		exempt: "read at server start in local_auth.go, outside the scanned services directories; TestSharedAuthSessions_* there covers both states",
+	},
+	"flag:setup_token_bootstrap_only": {
+		exempt: "read in local_auth.go, outside the scanned services directories; TestSetupTokenGate_* there covers both states",
+	},
 	"flag:artifact_scan_v2": {
 		testName:   "TestConfigSurfaceProof_ArtifactScanV2_ChangesReader",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",

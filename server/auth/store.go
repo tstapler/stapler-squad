@@ -3,7 +3,9 @@ package auth
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -73,7 +75,7 @@ func NewCredentialStore() (*CredentialStore, error) {
 func NewCredentialStoreAt(filePath string) (*CredentialStore, error) {
 	cs := &CredentialStore{filePath: filePath}
 
-	if err := cs.load(); err != nil && !os.IsNotExist(err) {
+	if err := cs.load(); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("load credential store: %w", err)
 	}
 

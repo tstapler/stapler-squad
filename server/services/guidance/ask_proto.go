@@ -1,25 +1,12 @@
 package guidance
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
-
-	"connectrpc.com/connect"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
-
-// SubmitAsk answers a batched ask. Not implemented until the submit path lands.
-// +api: guidance-request:submit-ask
-func (s *GuidanceRequestService) SubmitAsk(
-	context.Context,
-	*connect.Request[sessionv1.SubmitAskRequest],
-) (*connect.Response[sessionv1.SubmitAskResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("SubmitAsk is not implemented yet"))
-}
 
 // setAskFields fills the batched-ask fields of a row with ask_version > 0. A column
 // that does not parse is logged and left empty, so the row still lists.

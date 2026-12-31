@@ -54,7 +54,7 @@ func goSourceText(t *testing.T, size int) string {
 		b.Write(src)
 		if b.Len() >= size {
 			all := b.String()
-			for size > 0 && !utf8.RuneStart(all[size]) { // a mid-rune cut is invalid UTF-8, which proto marshalling rejects
+			for size > 0 && size < len(all) && !utf8.RuneStart(all[size]) { // a mid-rune cut is invalid UTF-8, which proto marshalling rejects
 				size--
 			}
 			return all[:size]
