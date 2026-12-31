@@ -258,6 +258,17 @@ func TestBuildDescriptors_ShouldOfferAnswerGuidance_WhenGuidanceOpen(t *testing.
 	assert.Equal(t, []string{"OPEN"}, Kinds(closed))
 }
 
+func TestBuildDescriptors_should_OfferOnlyOpen_When_TheRowIsABatchedAsk(t *testing.T) {
+	t.Parallel()
+	f := NewDescriptorFixture()
+	f.guidance.open["ask"] = OpenGuidance{Source: domain.QuestionSourceAgentMCP, BatchedAsk: true}
+	r := &sessionv1.NotificationHistoryRecord{Id: "n1", Metadata: map[string]string{questionkit.MetaGuidanceRequestID: "ask"}}
+
+	f.builder().Annotate(context.Background(), []*sessionv1.NotificationHistoryRecord{r}, ListenerClassLocal)
+
+	assert.Equal(t, []string{"OPEN"}, Kinds(r))
+}
+
 func TestBuildDescriptors_ShouldNotOfferAnswerGuidance_WhenTheOpenRowIsHookSourced(t *testing.T) {
 	t.Parallel()
 	f := NewDescriptorFixture()

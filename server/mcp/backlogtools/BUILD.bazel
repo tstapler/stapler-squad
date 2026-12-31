@@ -69,6 +69,7 @@ go_test(
         "tools_backlog_provenance_test.go",
         "tools_backlog_test.go",
         "tools_backlog_wait_cap_test.go",
+        "tools_guidance_ask_test.go",
         "tools_guidance_questions_test.go",
         "tools_guidance_test.go",
         "tools_stuck_report_test.go",

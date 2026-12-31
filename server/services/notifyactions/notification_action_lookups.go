@@ -57,7 +57,7 @@ func (l guidanceStorageLookup) OpenGuidance(ctx context.Context, ids []string) (
 	out := map[string]notify.OpenGuidance{}
 	for _, r := range rows {
 		if want[r.ID] {
-			g := notify.OpenGuidance{Options: guidance.DecodeGuidanceOptions(r.Options), Source: r.Source, PeerHelp: r.Source == domain.QuestionSourcePeer}
+			g := notify.OpenGuidance{Options: guidance.DecodeGuidanceOptions(r.Options), Source: r.Source, PeerHelp: r.Source == domain.QuestionSourcePeer, BatchedAsk: r.AskVersion > 0}
 			if qs, ok := questionkit.TabbedFromRow(r); ok {
 				g.Tabbed = qs
 			}

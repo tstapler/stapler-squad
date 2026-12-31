@@ -267,3 +267,34 @@ describe("GuidanceRequestPanel hook-mirrored questions", () => {
     expect(onOpenSession).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("GuidanceRequestPanel batched asks", () => {
+  const ask = row({
+    id: "gr-ask",
+    questionText: "Release plan",
+    questionType: "short-answer",
+    askVersion: 1,
+    ask: {
+      title: "Release plan",
+      questions: [{ id: "a", kind: "text", prompt: "Which database?", why: "", evidence: "", recommended: [], choices: [] }],
+    },
+  });
+
+  it("lists the prompts with a Review Queue link and no input", () => {
+    mockRequests = [ask];
+    render(<GuidanceRequestPanel scope="backlog-item" scopeKey="item-1" />);
+
+    expect(screen.getByText("Which database?")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Answer in Review Queue" })).toHaveAttribute("href", "/review-queue?ask=gr-ask");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("shows the server's summary and no link once answered", () => {
+    mockRequests = [{ ...ask, status: "answered", answer: "Release plan: sqlite" }];
+    render(<GuidanceRequestPanel scope="backlog-item" scopeKey="item-1" />);
+
+    expect(screen.getByTestId("guidance-answer-text")).toHaveTextContent("Release plan: sqlite");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+});
