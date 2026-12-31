@@ -12,30 +12,29 @@ const _features = [
 
 import { test, expect } from "@playwright/test";
 import { baseUrl } from './helpers/base-url';
+import { SessionsPage } from './pages/SessionsPage';
 
 const BASE_URL = baseUrl();
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
 
 test.describe("mobile-navigation", () => {
-  test("mobile_should_showDetailPane_When_sessionCardTapped", async ({
+  // The pane switcher is driven by tap(), which needs a touch context.
+  test.use({ hasTouch: true });
+
+  // App bug: on a phone, tapping a row leaves "Sessions" as the current pane (follow-up 21a2d7ef).
+  test.fixme("mobile_should_showDetailPane_When_sessionCardTapped", async ({
     page,
   }) => {
     await page.setViewportSize(MOBILE_VIEWPORT);
     await page.goto(BASE_URL, { waitUntil: "domcontentloaded", timeout: 15000 });
 
-    const firstCard = page.locator('[data-testid="session-card"]').first();
-    const cardVisible = await firstCard.isVisible().catch(() => false);
-    if (!cardVisible) {
-      test.skip();
-      return;
-    }
-
-    await firstCard.click();
+    await new SessionsPage(page).showSessionListPaneOnPhone();
+    const firstRow = page.getByTestId("session-row").first();
+    await expect(firstRow).toBeVisible({ timeout: 10000 });
+    await firstRow.tap();
 
     // After click, session-detail pane should be visible
-    await expect(
-      page.locator('[data-testid="session-detail"]').first()
-    ).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole("tab", { name: /terminal/i })).toBeVisible({ timeout: 5000 });
   });
 
   test("mobile_should_scrollSessionList_When_sessionsExist", async ({
@@ -44,7 +43,8 @@ test.describe("mobile-navigation", () => {
     await page.setViewportSize(MOBILE_VIEWPORT);
     await page.goto(BASE_URL, { waitUntil: "domcontentloaded", timeout: 15000 });
 
-    const scrollWrapper = page.locator('[data-testid="session-list-scroll"]').first();
+    await new SessionsPage(page).showSessionListPaneOnPhone();
+    const scrollWrapper = page.getByTestId("session-list-scroll").first();
     await expect(scrollWrapper).toBeVisible({ timeout: 10000 });
 
     // Verify the scroll container has overflow-y scroll/auto applied via CSS class

@@ -116,6 +116,7 @@ test.describe("session-actions-steer-focus", () => {
       const card = sessionsPage.getSessionCard(title);
       await expect(card).toBeVisible({ timeout: 10000 });
       await card.getByRole("button", { name: /more session actions|more actions/i }).click();
+      await page.getByRole("menuitem", { name: "Modes", exact: true }).click();
       await page.getByRole("menuitem", { name: /give direction/i }).click();
 
       const dialog = page.getByRole("dialog", { name: "Give Direction" });
