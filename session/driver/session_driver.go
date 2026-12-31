@@ -741,42 +741,11 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 	contentBefore, _ := inst.Terminal().PreviewContext(ctx)
 
 	if err := submitInitialPrompt(ctx, inst, lease, initialPrompt); err != nil {
-		if errors.Is(err, writelease.ErrNoLease) || errors.Is(err, writelease.ErrLeaseMismatch) {
-			// A programming error (the lease was acquired just above), not a
-			// failed delivery: it must neither count toward the attempt limit
-			// nor drop the prompt.
-			*sendAttempts--
-			log.Error("SessionDriver: lease API refused the initial prompt write", "session", inst.Title, "err", err)
-			return
-		}
-		if pending.held(inst, "initial prompt not sent", err) {
-			// A person must answer first; the attempt limit is for failed deliveries.
-			*sendAttempts--
-			log.Debug("SessionDriver: a dialog is waiting, deferring initial prompt", "session", inst.Title)
-			return
-		}
-		if errors.Is(err, ErrPromptUndeliverable) {
-			// Deterministic: retrying cannot help, so stop and tell the operator.
-			log.Error("SessionDriver: initial prompt cannot be delivered; not sending it",
-				"session", inst.Title, "promptLen", len(initialPrompt), "err", err)
-			instance.MarkSessionNeedsAttention(inst, "initial prompt not delivered: "+err.Error())
-			markSent()
-			return
-		}
-		log.Warn("SessionDriver: failed to send initial prompt",
-			"session", inst.Title,
-			"claudeAtPrompt", claudeAtPrompt,
-			"timedOut", timedOut,
-			"attempt", *sendAttempts,
-			"err", err,
-		)
-		if *sendAttempts >= 3 {
-			log.Error("SessionDriver: giving up on initial prompt after 3 failed attempts",
-				"session", inst.Title,
-			)
+		if handleInitialPromptError(inst, err, len(initialPrompt), sendAttempts, pending,
+			"claudeAtPrompt", claudeAtPrompt, "timedOut", timedOut) {
 			markSent()
 		}
-		// sentInitial stays false → retry next tick
+		// Otherwise sentInitial stays false and the next tick retries.
 		return
 	}
 
@@ -825,6 +794,38 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 		"attempt", *sendAttempts,
 	)
 	markSent()
+}
+
+// handleInitialPromptError accounts for a failed initial prompt submit. done is true when
+// the prompt must not be tried again.
+func handleInitialPromptError(inst *instance.Instance, err error, promptLen int, sendAttempts *int, pending *promptState, logAttrs ...any) (done bool) {
+	if errors.Is(err, writelease.ErrNoLease) || errors.Is(err, writelease.ErrLeaseMismatch) {
+		// A programming error (the lease was just acquired), not a failed delivery: it
+		// must neither count toward the attempt limit nor drop the prompt.
+		*sendAttempts--
+		log.Error("SessionDriver: lease API refused the initial prompt write", "session", inst.Title, "err", err)
+		return false
+	}
+	if pending.held(inst, "initial prompt not sent", err) {
+		// A person must answer first; the attempt limit is for failed deliveries.
+		*sendAttempts--
+		log.Debug("SessionDriver: a dialog is waiting, deferring initial prompt", "session", inst.Title)
+		return false
+	}
+	if errors.Is(err, ErrPromptUndeliverable) {
+		// Deterministic: retrying cannot help, so stop and tell the operator.
+		log.Error("SessionDriver: initial prompt cannot be delivered; not sending it",
+			"session", inst.Title, "promptLen", promptLen, "err", err)
+		instance.MarkSessionNeedsAttention(inst, "initial prompt not delivered: "+err.Error())
+		return true
+	}
+	log.Warn("SessionDriver: failed to send initial prompt",
+		append([]any{"session", inst.Title, "attempt", *sendAttempts, "err", err}, logAttrs...)...)
+	if *sendAttempts >= 3 {
+		log.Error("SessionDriver: giving up on initial prompt after 3 failed attempts", "session", inst.Title)
+		return true
+	}
+	return false
 }
 
 func driverWaitingForOperator(inst *instance.Instance) bool {
