@@ -1,5 +1,7 @@
-import { allRows, choicesRow, legacyWaiverRow, planRow, waiverRow } from "../fixtures";
+import { allRows, choicesRow, dispositionRow, legacyWaiverRow, planRow, waiverRow } from "../fixtures";
 import {
+  MAX_ANSWER_TEXT,
+  MAX_COMMENT,
   askAnswer,
   draftError,
   groupEntries,
@@ -93,6 +95,31 @@ describe("planSubmit", () => {
     const result = planSubmit(rowQuestions(waiverRow), (q) => ({ choices: [], text: q.id === "ac1" ? "please waive" : "" }));
     expect(result.summary).toContain("send 1 note that changes nothing");
     expect(result.summary).not.toContain("waive 1");
+  });
+});
+
+describe("footer summary and limits", () => {
+  const choose = (choices: string[], text = "") => () => ({ choices, text });
+
+  it.each([
+    [plan, "approve", "Submit will: approve the plan."],
+    [plan, "revise", "Submit will: send the plan back."],
+    [rowQuestions(dispositionRow)[0], "close", "Submit will: close the item."],
+    [rowQuestions(dispositionRow)[0], "retry", "Submit will: retry the item."],
+    [waiveOne, "keep", "Submit will: keep 1 criterion."],
+    [ttl, "5 seconds", "Submit will: send 1 answer."],
+    [ttl, "not_now", 'Submit will change nothing. 1 answered "Not now".'],
+    [banner, "not_now", 'Submit will change nothing. 1 answered "Not now".'],
+  ])("says what %#. %s will do", (q, value, summary) => {
+    expect(planSubmit([q], choose([value])).summary).toBe(summary);
+  });
+
+  it("limits text in UTF-8 bytes", () => {
+    const text = (s: string) => ({ choices: [], text: s });
+    expect(draftError(banner, text("é".repeat(MAX_ANSWER_TEXT / 2)))).toBe("");
+    expect(draftError(banner, text("é".repeat(MAX_ANSWER_TEXT / 2 + 1)))).toMatch(/too long/);
+    expect(draftError(ttl, text("a".repeat(MAX_COMMENT)))).toBe("");
+    expect(draftError(ttl, text("a".repeat(MAX_COMMENT + 1)))).toMatch(/too long/);
   });
 });
 

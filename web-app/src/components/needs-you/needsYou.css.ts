@@ -151,6 +151,8 @@ export const tone = styleVariants({
   warn: [toneBase, { background: vars.color.warningBg, color: vars.color.warningText }],
   error: [toneBase, { background: vars.color.errorBg, color: vars.color.errorText }],
 });
+// Out of flow while empty, so it adds no flex gap; display:none would drop the live region.
+export const live = style({ selectors: { "&:empty": { position: "absolute" } } });
 export const mirrored = style({ ...column, gap: vars.space["3"], margin: 0, padding: 0, listStyle: "none" });
 
 export const context = style({ ...column, gap: vars.space["2"], minWidth: 0, fontSize: vars.fontSize.sm });

@@ -41,7 +41,7 @@ export function groupEntries(requests: PlainGuidanceRequest[]): Entry[] {
   }
   return [...byKey].map(([key, rows]) => {
     const ordered = [...rows].sort((a, b) => Number(isAskRow(b)) - Number(isAskRow(a)) || seconds(a) - seconds(b));
-    const first = ordered[0];
+    const first = ordered.find((r) => r.status === "pending") ?? ordered[0];
     return {
       key,
       rows: ordered,
@@ -111,6 +111,22 @@ export function rowQuestions(r: PlainGuidanceRequest): Question[] {
 /** Questions of the rows still waiting. */
 export const pendingQuestions = (entry: Entry): Question[] => entry.rows.filter((r) => r.status === "pending").flatMap(rowQuestions);
 
+/** Pending questions this tab has not already sent; a "Not sent" one can be retried. */
+export function unsentQuestions(entry: Entry, results: Result[]): Question[] {
+  const done = new Set(results.filter((r) => r.label !== "Not sent").map((r) => r.key));
+  return pendingQuestions(entry).filter((q) => !done.has(q.key));
+}
+
+/** A submitted entry the source has dropped stays, closed, so its results can still be read. */
+export function keepSubmitted(live: Entry[], submitted: { entry: Entry; index: number }[]): Entry[] {
+  const out = [...live];
+  for (const { entry, index } of [...submitted].sort((a, b) => a.index - b.index)) {
+    if (out.some((e) => e.key === entry.key)) continue;
+    out.splice(index, 0, { ...entry, rows: entry.rows.map((r) => ({ ...r, status: "closed" })) });
+  }
+  return out;
+}
+
 export interface Draft {
   choices: string[];
   /** A text question's answer, or a comment on a choice question. */
@@ -123,20 +139,22 @@ export const safeRecommended = (q: Question): string[] =>
 
 export const initialDraft = (q: Question): Draft => ({ choices: safeRecommended(q), text: "" });
 
-export const isAnswered = (q: Question, d: Draft): boolean =>
-  (q.kind !== "text" && d.choices.length > 0) || d.text.trim() !== "";
+export const isAnswered = (q: Question, d: Draft): boolean => d.choices.length > 0 || d.text.trim() !== "";
 
-/** Toggles a choice. "Not now" excludes every other choice; a legacy answer is one string, so it drops typed text. */
+/** A legacy answer is one string and a text question's only choice is "Not now": choice and text exclude each other. */
+const eitherOr = (q: Question) => q.legacy || q.kind === "text";
+
+/** Toggles a choice. "Not now" excludes every other choice. */
 export function toggleChoice(q: Question, d: Draft, value: string): Draft {
   const on = d.choices.includes(value);
   let choices: string[];
   if (on) choices = d.choices.filter((c) => c !== value);
   else if (q.kind !== "multi" || value === NOT_NOW) choices = [value];
   else choices = [...d.choices.filter((c) => c !== NOT_NOW), value];
-  return { choices, text: q.legacy ? "" : d.text };
+  return { choices, text: eitherOr(q) ? "" : d.text };
 }
 
-export const typeText = (q: Question, d: Draft, text: string): Draft => ({ choices: q.legacy && text ? [] : d.choices, text });
+export const typeText = (q: Question, d: Draft, text: string): Draft => ({ choices: eitherOr(q) && text ? [] : d.choices, text });
 
 /** True when the owner typed a comment on a choice that changes state but picked nothing. */
 export const textOnly = (q: Question, d: Draft): boolean =>

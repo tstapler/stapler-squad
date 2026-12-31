@@ -34,8 +34,8 @@ export function QuestionField({ q, draft, disabled, onChange }: QuestionFieldPro
       ? "Text alone will not approve the plan. Choose an option to do that."
       : "Text alone will not waive or close anything. Choose an option to do that."
     : "";
-  // A text question's only server choice is "Not now", which an empty field already means.
-  const choices = q.kind === "text" ? [] : q.choices;
+  // A text question offers only "Not now", the way to decline an ask that is all text (D4).
+  const choices = q.kind === "text" ? q.choices.filter((c) => c.value === NOT_NOW) : q.choices;
   return (
     <div className={styles.question} role="group" aria-labelledby={labelId} data-testid={`ask-question-${q.key}`} data-kind={q.kind}>
       <p id={labelId} className={styles.prompt}>
