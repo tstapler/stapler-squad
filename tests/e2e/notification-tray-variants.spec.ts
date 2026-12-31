@@ -122,11 +122,14 @@ test.describe('notification tray variants', () => {
       await tray.expectOpen();
       await tray.dismissWhatChanged();
 
+      // Network first, so the stream is never down while the browser still reports being online.
+      await page.context().setOffline(true);
+      // The banner follows navigator.onLine here; the stream-down-plus-failed-fetch path is not exercised.
+      await page.evaluate(() => window.dispatchEvent(new Event('offline')));
       blocked = true;
       for (const ws of sockets) await ws.close();
       // Cutting the sockets alone is not an outage: the app claims offline only when the stream has been down 10s AND
-      // history fetches fail (useNotificationConnectivity), or the browser reports no network. Take the network away.
-      await page.context().setOffline(true);
+      // history fetches fail (useNotificationConnectivity), or the browser reports no network.
       await expect(tray.tray.getByTestId('tray-banner-offline')).toBeVisible({ timeout: 30_000 });
       await expect(tray.tray.getByRole('button', { name: 'Mark activity read' })).toHaveAttribute('aria-disabled', 'true');
       await expect(tray.tray.getByText('All caught up')).toHaveCount(0);
@@ -203,10 +206,13 @@ test.describe('notification tray variants', () => {
           }).observe(document.body, { childList: true, subtree: true });
         });
 
+        const idleRows = (await readTerminalFacts(page)).rows;
         await setKeyboardOpen(page, 300);
         await expect(tray.entry).toHaveAttribute('data-content', 'keyboard-chip');
         await setKeyboardOpen(page, 0);
         await expect(tray.entry).toHaveAttribute('data-content', 'more-row');
+        // The terminal refits after the chip flips back; reading the size earlier captures the keyboard-open rows.
+        await expect.poll(async () => (await readTerminalFacts(page)).rows).toBe(idleRows);
 
         const stable = await page.evaluate(() => {
           const w = window as unknown as { __entryMutations: number; __entryNode: Element | null };
@@ -217,7 +223,7 @@ test.describe('notification tray variants', () => {
 
         // The entry never covers the input line or page keys (TH-2).
         const entryBox = await tray.entry.boundingBox();
-        const inputBox = await page.getByRole('textbox', { name: 'Terminal input' }).boundingBox();
+        const inputBox = await page.getByRole('textbox', { name: 'Terminal input' }).last().boundingBox();
         if (inputBox && entryBox) {
           const overlap = entryBox.y < inputBox.y + inputBox.height && entryBox.y + entryBox.height > inputBox.y;
           expect(overlap).toBe(false);
@@ -371,7 +377,7 @@ test.describe('notification tray variants', () => {
       try {
         const tray = new NotificationTray(page);
         await seed(request, `tray-v4-${Date.now()}`, 2);
-        const textarea = page.getByRole('textbox', { name: 'Terminal input' });
+        const textarea = page.getByRole('textbox', { name: 'Terminal input' }).last();
         await textarea.focus();
         await setKeyboardOpen(page, 300);
         await expect(tray.entry).toHaveAttribute('data-content', 'keyboard-chip');

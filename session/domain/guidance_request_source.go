@@ -93,13 +93,14 @@ func (s DeliveryState) IsValid() bool {
 // deliveryTransitions is the single transition table. The empty state is the
 // start: a read-only or stopped-session row is born saved_for_later, stale or failed.
 var deliveryTransitions = map[DeliveryState][]DeliveryState{
-	"":                          {DeliveryStatePending, DeliveryStateSavedForLater, DeliveryStateStale, DeliveryStateFailed},
-	DeliveryStatePending:        {DeliveryStateSent, DeliveryStateFailed, DeliveryStateSavedForLater, DeliveryStateStale, DeliveryStateAbortedPartial},
-	DeliveryStateSent:           {DeliveryStateAcknowledged, DeliveryStateFailed, DeliveryStateStale},
-	DeliveryStateSavedForLater:  {DeliveryStatePending, DeliveryStateStale},
-	DeliveryStateFailed:         {DeliveryStatePending, DeliveryStateStale},
-	DeliveryStateAcknowledged:   nil,
-	DeliveryStateStale:          nil,
+	"":                         {DeliveryStatePending, DeliveryStateSavedForLater, DeliveryStateStale, DeliveryStateFailed},
+	DeliveryStatePending:       {DeliveryStateSent, DeliveryStateFailed, DeliveryStateSavedForLater, DeliveryStateStale, DeliveryStateAbortedPartial},
+	DeliveryStateSent:          {DeliveryStateAcknowledged, DeliveryStateFailed, DeliveryStateStale},
+	DeliveryStateSavedForLater: {DeliveryStatePending, DeliveryStateStale},
+	DeliveryStateFailed:        {DeliveryStatePending, DeliveryStateStale},
+	DeliveryStateAcknowledged:  nil,
+	// Stale -> pending: a stale outcome leaves the question answerable, and the next attempt is recorded.
+	DeliveryStateStale:          {DeliveryStatePending},
 	DeliveryStateAbortedPartial: nil,
 }
 
@@ -313,6 +314,7 @@ type GuidanceRequestParams struct {
 	Source       QuestionSource
 	// AskerSessionUUID is the waiting session; required for hook and peer sources.
 	AskerSessionUUID    string
+	AskerPolicy         AskerPolicy // agent_mcp only
 	AnswererKind        AnswererKind
 	AnswererSessionUUID string
 	MultiSelect         bool // question 1's flag when a Payload is set

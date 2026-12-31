@@ -2,8 +2,10 @@
 
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { NamedWindow, WindowId } from "@/lib/window/windowTypes";
+import { workspaceDisplayName, uniqueWorkspaceLabels } from "@/lib/window/workspaceName";
 import { WindowPreviewCard, type SessionTitleLookup } from "./WindowLayoutPreview";
 import * as overviewStyles from "@/styles/window/windowOverview.css";
+import { visuallyHidden } from "@/styles/a11y.css";
 import { GESTURE_MOVEMENT_THRESHOLD_PX } from "@/lib/window/windowGestureConstants";
 import { useWindowSwipe } from "@/lib/window/useWindowSwipe";
 import type { WindowSwitchTrigger } from "@/lib/window/useWindowFocusMemory";
@@ -57,6 +59,10 @@ interface WindowTabStripProps {
   getWindows?: () => NamedWindow[];
   getSessionTitle?: SessionTitleLookup;
   onOpenOverview?: () => void;
+  /** Re-flows the current workspace's panes for the current screen; keeps every session. */
+  onAutoLayout?: () => void;
+  /** Opens the searchable list of the current workspace's sessions. */
+  onOpenSessions?: () => void;
 }
 
 const HOVER_PREVIEW_DELAY_MS = 300;
@@ -113,18 +119,25 @@ function useLongPress(onLongPress: (id: WindowId, name: string) => void) {
   return { onTouchStart, onTouchMove, onTouchEnd: clear };
 }
 
-interface WindowTabProps {
-  window: NamedWindow;
-  isActive: boolean;
+/** Inline-rename state shared by every tab; only the tab being edited renders the editor. */
+interface WindowTabEditState {
   isEditing: boolean;
   draftName: string;
+  onDraftChange: (value: string) => void;
+  onCommit: (id: WindowId) => void;
+  onCancel: () => void;
+}
+
+interface WindowTabProps {
+  window: NamedWindow;
+  /** Unique display label (see uniqueWorkspaceLabels). */
+  label: string;
+  isActive: boolean;
   showClose: boolean;
   onSwitch: (id: WindowId, trigger?: WindowSwitchTrigger) => void;
   onClose: (id: WindowId) => void;
   onBeginEdit: (id: WindowId, name: string) => void;
-  onDraftChange: (value: string) => void;
-  onCommit: (id: WindowId) => void;
-  onCancel: () => void;
+  edit: WindowTabEditState;
   longPress: ReturnType<typeof useLongPress>;
   tabRef: (id: WindowId, el: HTMLDivElement | null) => void;
 }
@@ -181,6 +194,10 @@ interface WindowTabCloseButtonProps {
   onClose: (id: WindowId) => void;
 }
 
+/**
+ * Pointer-only "×" inside the tab. Not a <button>: an interactive control nested in role="tab" fails axe's
+ * nested-interactive. Keyboard closes with Delete; screen readers use the hidden button beside the tablist.
+ */
 function WindowTabCloseButton({
   id,
   name,
@@ -188,15 +205,10 @@ function WindowTabCloseButton({
   onClose,
 }: WindowTabCloseButtonProps) {
   return (
-    <button
+    <span
       className={windowTabCloseButton({ active: isActive })}
       data-testid={`window-tab-close-${id}`}
-      // Roving tabindex (WAI-ARIA APG "tabs" pattern) means the tablist is a
-      // single stop in page Tab order; a native button defaults to tabIndex
-      // 0 and would add a second, per-tab stop. Closing is still reachable
-      // via mouse/touch here or via the tab's own Delete key (handleKeyDown).
-      tabIndex={-1}
-      aria-label={`Close ${name}`}
+      aria-hidden="true"
       title={`Close ${name}`}
       onClick={(e) => {
         e.stopPropagation();
@@ -205,7 +217,7 @@ function WindowTabCloseButton({
     >
       {/* analytics-exempt */}
       &times;
-    </button>
+    </span>
   );
 }
 
@@ -218,6 +230,7 @@ function clickTrigger(e: React.MouseEvent): WindowSwitchTrigger {
 
 interface WindowTabButtonProps {
   window: NamedWindow;
+  label: string;
   isActive: boolean;
   showClose: boolean;
   onSwitch: (id: WindowId, trigger?: WindowSwitchTrigger) => void;
@@ -227,20 +240,11 @@ interface WindowTabButtonProps {
   tabRef: (id: WindowId, el: HTMLDivElement | null) => void;
 }
 
-// A <div role="tab"> rather than a native <button> — the close "×" control
-// must live inside the tab's own DOM subtree (nesting it as a sibling makes
-// it a direct, non-"tab"-role child of the parent role="tablist", which
-// fails axe's aria-required-children rule) and a real <button> cannot be
-// nested inside another <button>. `aria-label={w.name}` keeps this
-// element's own accessible name pinned to just the window name rather than
-// accumulating the nested close button's "Close <name>" text via
-// name-from-content. The nested real <button> still trips axe's separate
-// nested-interactive rule; this mirrors ShellTabLabel's identical
-// tab-with-inline-actions structure (SessionDetailView.tsx's shell tab
-// button), an established, pre-existing pattern in this codebase rather
-// than a new tradeoff introduced here.
+// A <div role="tab"> rather than a native <button> so the pointer "×" can live inside the tab's own DOM
+// subtree. `aria-label` pins the accessible name to the label, without the "×".
 function WindowTabButton({
   window: w,
+  label,
   isActive,
   showClose,
   onSwitch,
@@ -250,9 +254,6 @@ function WindowTabButton({
   tabRef,
 }: WindowTabButtonProps) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    // Ignore keys that bubbled up from the nested close button — only the
-    // tab itself (not its child) should respond to these.
-    if (e.target !== e.currentTarget) return;
     if (e.key === "F2") {
       onBeginEdit(w.id, w.name);
     } else if (e.key === "Delete") {
@@ -277,11 +278,12 @@ function WindowTabButton({
       aria-selected={isActive}
       // Only the selected tab's panel is guaranteed to be in the DOM (the keep-alive host adds the rest).
       aria-controls={isActive ? windowPanelDomId(w.id) : undefined}
-      aria-label={w.name}
+      aria-label={label}
+      aria-keyshortcuts={showClose ? "Delete" : undefined}
       tabIndex={isActive ? 0 : -1}
       data-testid={`window-tab-${w.id}`}
       className={windowTabButton({ active: isActive })}
-      title={w.name}
+      title={label}
       onClick={handleClick}
       onDoubleClick={() => onBeginEdit(w.id, w.name)}
       onKeyDown={handleKeyDown}
@@ -289,11 +291,11 @@ function WindowTabButton({
       onTouchMove={longPress.onTouchMove}
       onTouchEnd={longPress.onTouchEnd}
     >
-      {w.name}
+      {label}
       {showClose && (
         <WindowTabCloseButton
           id={w.id}
-          name={w.name}
+          name={label}
           isActive={isActive}
           onClose={onClose}
         />
@@ -304,27 +306,24 @@ function WindowTabButton({
 
 function WindowTab({
   window: w,
+  label,
   isActive,
-  isEditing,
-  draftName,
   showClose,
   onSwitch,
   onClose,
   onBeginEdit,
-  onDraftChange,
-  onCommit,
-  onCancel,
+  edit,
   longPress,
   tabRef,
 }: WindowTabProps) {
-  if (isEditing) {
+  if (edit.isEditing) {
     return (
       <WindowTabEditor
         id={w.id}
-        draftName={draftName}
-        onDraftChange={onDraftChange}
-        onCommit={onCommit}
-        onCancel={onCancel}
+        draftName={edit.draftName}
+        onDraftChange={edit.onDraftChange}
+        onCommit={edit.onCommit}
+        onCancel={edit.onCancel}
       />
     );
   }
@@ -333,6 +332,7 @@ function WindowTab({
     <div className={windowTabWrapper}>
       <WindowTabButton
         window={w}
+        label={label}
         isActive={isActive}
         showClose={showClose}
         onSwitch={onSwitch}
@@ -359,9 +359,12 @@ const WindowTabStripInner = forwardRef<
     getWindows,
     getSessionTitle,
     onOpenOverview,
+    onAutoLayout,
+    onOpenSessions,
   },
   ref,
 ) {
+  const labels = uniqueWorkspaceLabels(windows.map((w) => w.name));
   const [editingId, setEditingId] = useState<WindowId | null>(null);
   const [draftName, setDraftName] = useState("");
   const [previewWindows, setPreviewWindows] = useState<NamedWindow[] | null>(null);
@@ -380,15 +383,20 @@ const WindowTabStripInner = forwardRef<
   };
   useEffect(() => clearHoverTimer, []);
 
+  // Callers pass the stored name; the editor shows (and compares against) the display name so
+  // pressing Enter without typing never rewrites a legacy "Window N" to "Workspace N".
+  const editSeedRef = useRef("");
   const beginEdit = useCallback((id: WindowId, name: string) => {
+    const seed = workspaceDisplayName(name);
+    editSeedRef.current = seed;
     setEditingId(id);
-    setDraftName(name);
+    setDraftName(seed);
   }, []);
 
   const commitRename = (id: WindowId) => {
     clearHoverTimer();
     const trimmed = draftName.trim();
-    if (trimmed.length > 0) {
+    if (trimmed.length > 0 && trimmed !== editSeedRef.current) {
       onRename(id, trimmed);
     }
     setEditingId(null);
@@ -461,14 +469,18 @@ const WindowTabStripInner = forwardRef<
     tabNodesRef.current.get(target.id)?.focus();
   };
 
+  const currentIndex = windows.findIndex((w) => w.id === currentWindowId);
+
   return (
     <>
       <div
         ref={containerRef}
-        className={windowTabStrip}
-        // Mouse only: a touch tap synthesizes mouseenter, which would pop the preview
-        // open on every tap. Touch users get the overview button instead.
-        onPointerEnter={(e) => e.pointerType === "mouse" && scheduleHover(true)}
+        className={windowTabStrip} data-kb-hide=""
+        // Mouse only, and only if some input can hover: taps synthesize mouseenter, and an emulated touch
+        // browser reports a "mouse" parked at (0,0), on this strip. Touch users get the overview button.
+        onPointerEnter={(e) =>
+          e.pointerType === "mouse" && !window.matchMedia("(any-hover: none)").matches && scheduleHover(true)
+        }
         onPointerLeave={(e) => e.pointerType === "mouse" && scheduleHover(false)}
         onKeyDown={(e) => {
           if (e.key === "Escape") setPreviewWindows(null);
@@ -481,38 +493,80 @@ const WindowTabStripInner = forwardRef<
         <div
           className={windowTabList}
           role="tablist"
-          aria-label="Window switcher"
+          aria-label="Workspace switcher"
           onKeyDown={handleTabListKeyDown}
         >
           {windows.map((w) => (
             <WindowTab
               key={w.id}
               window={w}
+              label={labels[windows.indexOf(w)]}
               isActive={w.id === currentWindowId}
-              isEditing={editingId === w.id}
-              draftName={draftName}
               showClose={windows.length > 1}
               onSwitch={onSwitch}
               onClose={onClose}
               onBeginEdit={beginEdit}
-              onDraftChange={setDraftName}
-              onCommit={commitRename}
-              onCancel={cancelRename}
+              edit={{
+                isEditing: editingId === w.id,
+                draftName,
+                onDraftChange: setDraftName,
+                onCommit: commitRename,
+                onCancel: cancelRename,
+              }}
               longPress={longPress}
               tabRef={setTabRef}
             />
           ))}
         </div>
+        {/* Outside the tablist (aria-required-children); acts on the current workspace only. */}
+        {windows.length > 1 && currentIndex !== -1 && (
+          <button
+            className={visuallyHidden}
+            data-testid="window-close-current"
+            tabIndex={-1}
+            onClick={() => onClose(currentWindowId)}
+          >
+            {/* analytics-exempt */}
+            Close {labels[currentIndex]}
+          </button>
+        )}
         <button
           className={windowAddButton}
           data-testid="window-add-button"
           onClick={onCreate}
-          title="New window"
-          aria-label="New window"
+          title="New workspace"
+          aria-label="New workspace"
         >
           {/* analytics-exempt */}
           +
         </button>
+        {onOpenSessions && (
+          <button
+            className={windowAddButton}
+            data-testid="workspace-sessions-button"
+            onClick={() => {
+              setPreviewWindows(null);
+              onOpenSessions();
+            }}
+            title="Sessions in this workspace"
+            aria-label="Sessions in this workspace"
+          >
+            {/* analytics-exempt */}
+            ☰
+          </button>
+        )}
+        {onAutoLayout && (
+          <button
+            className={windowAddButton}
+            data-testid="workspace-auto-layout-button"
+            onClick={onAutoLayout}
+            title="Auto layout to fit current screen"
+            aria-label="Auto layout to fit current screen"
+          >
+            {/* analytics-exempt */}
+            ▦
+          </button>
+        )}
         {onOpenOverview && (
           <button
             className={windowAddButton}
@@ -521,8 +575,8 @@ const WindowTabStripInner = forwardRef<
               setPreviewWindows(null);
               onOpenOverview();
             }}
-            title="Window overview"
-            aria-label="Window overview"
+            title="Workspace overview"
+            aria-label="Workspace overview"
           >
             {/* analytics-exempt */}
             ⊞
@@ -558,7 +612,7 @@ const WindowTabStripInner = forwardRef<
           role="note"
         >
           <span>
-            ⓘ Windows group your panes into separate workspaces — like a tmux
+            ⓘ Workspaces group your panes into separate layouts — like a tmux
             window, but the &quot;sessions&quot; here are your agent panes, not
             tmux sessions.
           </span>
@@ -587,6 +641,8 @@ function arePropsEqual(
   next: WindowTabStripProps,
 ): boolean {
   if (prev.currentWindowId !== next.currentWindowId) return false;
+  // The button is absent on narrow screens, so its presence (not identity) matters.
+  if (!prev.onAutoLayout !== !next.onAutoLayout) return false;
   if (prev.windows.length !== next.windows.length) return false;
   for (let i = 0; i < prev.windows.length; i++) {
     if (prev.windows[i].id !== next.windows[i].id) return false;

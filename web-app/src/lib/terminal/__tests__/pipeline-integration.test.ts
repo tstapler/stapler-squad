@@ -213,7 +213,7 @@ describe('Pipeline Integration (Phase 1)', () => {
     });
 
     test('Pipeline_should_coalesceMultipleRedraws_When_burstArrives', () => {
-      // Multiple full redraws within the throttle window should coalesce to last
+      // Multiple full redraws within the throttle window should batch into one write
       manager.write('\x1b[3A\x1b[2K' + 'Frame 1');
       manager.write('\x1b[3A\x1b[2K' + 'Frame 2');
       manager.write('\x1b[3A\x1b[2K' + 'Frame 3');
@@ -224,11 +224,12 @@ describe('Pipeline Integration (Phase 1)', () => {
       // Advance past throttle window
       jest.advanceTimersByTime(34);
 
-      // Only the last frame should have been written (coalesced)
+      // Batched into one write; every frame is kept (differential TUI frames depend on each other)
+      expect(terminal.getWrittenData()).toHaveLength(1);
       const allWritten = terminal.getAllWrittenText();
+      expect(allWritten).toContain('Frame 1');
+      expect(allWritten).toContain('Frame 2');
       expect(allWritten).toContain('Frame 3');
-      expect(allWritten).not.toContain('Frame 1');
-      expect(allWritten).not.toContain('Frame 2');
     });
   });
 

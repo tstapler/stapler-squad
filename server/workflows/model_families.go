@@ -6,16 +6,17 @@ import (
 	"os"
 
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/stagecfg"
 )
 
 // DefaultModelFamilies returns the hardcoded family alias → concrete model ID
-// map, e.g. "sonnet" → "claude-sonnet-4-6". Keep in sync with the frontend's
+// map, e.g. "sonnet" → "claude-sonnet-5-6". Keep in sync with the frontend's
 // MODEL_FAMILIES (web-app/src/lib/constants/programs.ts) so every alias the UI
 // offers actually resolves.
 func DefaultModelFamilies() map[string]string {
 	return map[string]string{
 		"opus":   "claude-opus-4-8",
-		"sonnet": "claude-sonnet-4-6",
+		"sonnet": "claude-sonnet-5-6",
 		"haiku":  "claude-haiku-4-5-20251001",
 	}
 }
@@ -72,10 +73,10 @@ func ResolveModel(families map[string]string, model string) (string, error) {
 // silently breaking workflow launch later at fire time. Empty is always valid
 // (means "use the program's default model").
 //
-// Delegates to session.ValidateModel — the pure character-class check moved
-// there so session/pipeline_mode_validation.go (which cannot import
+// Delegates to stagecfg.ValidateModel — the pure character-class check moved
+// there so session/pipelinemode (which cannot import
 // server/workflows) can reuse the identical check for PipelineMode stage
 // executors without a second, independently-drifting copy.
 func ValidateModel(model string) error {
-	return session.ValidateModel(model)
+	return stagecfg.ValidateModel(model)
 }

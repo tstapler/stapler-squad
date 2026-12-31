@@ -1,5 +1,7 @@
 import React from "react";
 import { renderHook, act } from "@testing-library/react";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { isAlreadyHandled } from "@/components/sessions/queue/queueFeedback";
 import { ApprovalsProvider, useApprovalsContext } from "../ApprovalsContext";
 
 // ---------------------------------------------------------------------------
@@ -138,6 +140,21 @@ describe("ApprovalsContext", () => {
         approvalId: "a1",
         decision: "allow",
       });
+    });
+
+    it("rejects with a ConnectError that keeps the code, so a dead approval reads as already handled", async () => {
+      mockResolveApproval.mockImplementationOnce(() => {
+        const promise = Promise.reject({ status: -1, error: "approval not found", code: Code.NotFound });
+        promise.catch(() => undefined);
+        return Object.assign(promise, { unwrap: () => promise });
+      });
+      const { result } = renderHook(() => useApprovalsContext(), { wrapper });
+      let caught: unknown;
+      await act(async () => {
+        await result.current.approve("a1").catch((e: unknown) => { caught = e; });
+      });
+      expect(caught).toBeInstanceOf(ConnectError);
+      expect(isAlreadyHandled(caught)).toBe(true);
     });
 
     it("deny calls resolveApproval with deny decision", async () => {

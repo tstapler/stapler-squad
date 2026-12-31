@@ -1,0 +1,8 @@
+> Preview the storefront and check the product cards
+
+Opening the page in a headless browser.
+
+* Read(README.md)
+* Bash(open preview.html)
+
+Preview is running.

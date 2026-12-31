@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { create } from "@bufbuild/protobuf";
 import { SessionDetailDrawer } from "./SessionDetailDrawer";
 import { SessionTokenSummarySchema, type SessionTokenSummary } from "@/gen/session/v1/insights_pb";
@@ -14,8 +14,10 @@ jest.mock("@/lib/hooks/useInsightsService", () => ({
 // See SessionDetailContent.test.tsx for the rationale on overriding the
 // generic .css.ts jest mock with real class-name strings for this module.
 jest.mock("./SessionDetailDrawer.css", () => ({
-  overlay: "overlay",
-  drawer: "drawer",
+  frameOverlay: "overlay",
+  frameSize: {},
+  frameVariant: {},
+  drawerBody: "drawerBody",
   drawerHeader: "drawerHeader",
   drawerTitle: "drawerTitle",
   sessionIdChip: "sessionIdChip",
@@ -92,15 +94,14 @@ describe("SessionDetailDrawer", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("SessionDetailDrawer_should_callOnClose_when_overlayClicked", () => {
+  it("SessionDetailDrawer_should_callOnClose_when_overlayClicked", async () => {
     const onClose = jest.fn();
     const session = makeSession();
     render(<SessionDetailDrawer session={session} onClose={onClose} />);
 
-    // The drawer renders via createPortal to document.body, so it's outside
-    // RTL's default `container` — query the document directly.
-    const overlayEl = document.querySelector(".overlay") as HTMLElement;
-    fireEvent.click(overlayEl);
+    // Radix registers its outside-pointer listener on the next tick.
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    fireEvent.pointerDown(screen.getByTestId("session-detail-overlay"));
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -114,7 +115,7 @@ describe("SessionDetailDrawer", () => {
     );
   });
 
-  it("SessionDetailDrawer_should_restoreFocusToTrigger_when_sessionClosed", () => {
+  it("SessionDetailDrawer_should_restoreFocusToTrigger_when_sessionClosed", async () => {
     const trigger = document.createElement("button");
     trigger.textContent = "open session";
     document.body.appendChild(trigger);
@@ -130,7 +131,7 @@ describe("SessionDetailDrawer", () => {
 
     rerender(<SessionDetailDrawer session={null} onClose={jest.fn()} />);
 
-    expect(document.activeElement).toBe(trigger);
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
     document.body.removeChild(trigger);
   });
 

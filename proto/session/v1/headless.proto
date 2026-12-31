@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package session.v1;
 
+option go_package = "github.com/tstapler/stapler-squad/gen/proto/go/session/v1";
+
 // HeadlessService provides streaming LLM calls via the headless pool.
 service HeadlessService {
   // RunHeadlessCall runs a headless LLM call and streams chunks back to the client.
@@ -10,11 +12,11 @@ service HeadlessService {
 
 // RunHeadlessCallRequest specifies the parameters for a headless LLM call.
 message RunHeadlessCallRequest {
-  // feature_key identifies which AI feature session pool to use.
+  // feature_key identifies the AI feature. Every call starts a new conversation.
   // Allowed values: "review", "summarize", "pr-description", "commit-message", "custom".
   string feature_key = 1;
 
-  // system_prompt is the stable system-level instruction sent on first call.
+  // system_prompt is the stable system-level instruction for the call.
   string system_prompt = 2;
 
   // user_prompt is the per-call user message.

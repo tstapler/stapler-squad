@@ -8,6 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/stagecfg"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
@@ -45,8 +50,8 @@ type triggerFireEventRecorder interface {
 }
 
 // triggerRateLimiterGate is the narrow interface Scheduler needs for per-Workflow rate
-// limiting (webhook-triggers Epic 2.4.2) — satisfied by *services.TriggerRateLimiter's
-// Allow method. Defined here (consumer-defined), not in server/services, to avoid a
+// limiting (webhook-triggers Epic 2.4.2) — satisfied by *triggerlimit.TriggerRateLimiter's
+// Allow method. Defined here (consumer-defined), not in server/services/triggerlimit, to avoid a
 // server/workflows -> server/services import — per the `interface-pollution-checklist`
 // skill.
 type triggerRateLimiterGate interface {
@@ -57,7 +62,7 @@ type triggerRateLimiterGate interface {
 // Scheduler manages cron-based workflow execution.
 type Scheduler struct {
 	c          *cron.Cron
-	repo       session.WorkflowRepository
+	repo       stagecfg.WorkflowRepository
 	sessionSvc SessionServiceInterface
 	eventBus   *events.EventBus
 	mu         sync.Mutex
@@ -82,7 +87,7 @@ type Scheduler struct {
 }
 
 // NewScheduler creates a new WorkflowScheduler.
-func NewScheduler(repo session.WorkflowRepository, sessionSvc SessionServiceInterface, eventBus *events.EventBus) *Scheduler {
+func NewScheduler(repo stagecfg.WorkflowRepository, sessionSvc SessionServiceInterface, eventBus *events.EventBus) *Scheduler {
 	return &Scheduler{
 		c: cron.New(
 			cron.WithParser(cron.NewParser(
@@ -252,14 +257,37 @@ func (s *Scheduler) Remove(workflowID string) error {
 // prompt from wf.Command/wf.InputTemplate/arg exactly as before, then delegates all
 // admission/rate-limit/CreateSession/audit logic to FireTrigger with deliveryID=""
 // (FireNow's manual/cron callers have no webhook delivery to attribute the fire to).
-func (s *Scheduler) FireNow(ctx context.Context, wf *ent.Workflow, arg string) (string, error) {
+//
+// attachments are already-validated absolute image paths (see
+// WorkflowService.validateAttachmentPaths); they are listed at the end of the prompt.
+func (s *Scheduler) FireNow(ctx context.Context, wf *ent.Workflow, arg string, attachments []string) (string, error) {
 	title := deriveWorkflowSessionTitle(wf, arg)
-	prompt := buildTemplatedPrompt(wf, arg, title)
+	render := func(t string) string {
+		return appendAttachmentBlock(buildTemplatedPrompt(wf, arg, t), attachments)
+	}
 	return s.fireTrigger(ctx, wf, fireParams{
-		renderedPrompt: prompt,
+		renderedPrompt: render(title),
 		title:          title,
-		rerender:       func(t string) string { return buildTemplatedPrompt(wf, arg, t) },
+		rerender:       render,
 	})
+}
+
+// appendAttachmentBlock lists image paths at the end of prompt; a no-op without paths.
+func appendAttachmentBlock(prompt string, attachments []string) string {
+	if len(attachments) == 0 {
+		return prompt
+	}
+	var b strings.Builder
+	b.WriteString(prompt)
+	if prompt != "" {
+		b.WriteString("\n\n")
+	}
+	b.WriteString("Reference images (read each with your Read tool before you start):")
+	for _, p := range attachments {
+		b.WriteString("\n- ")
+		b.WriteString(p)
+	}
+	return b.String()
 }
 
 // defaultWorkflowSessionTitle is the timestamp-based title every workflow fire
@@ -314,14 +342,14 @@ func deriveWorkflowSessionTitle(wf *ent.Workflow, arg string) string {
 	if trimmed == "" {
 		return defaultWorkflowSessionTitle(wf)
 	}
-	ref, err := session.ParseGitHubURLWithHosts(trimmed, enterpriseHostnames(config.LoadConfig().GetGitHubEnterpriseHosts()))
+	ref, err := repopath.ParseGitHubURLWithHosts(trimmed, enterpriseHostnames(config.LoadConfig().GetGitHubEnterpriseHosts()))
 	if err != nil {
 		return defaultWorkflowSessionTitle(wf)
 	}
 	switch ref.Type {
-	case session.GitHubRefTypePR:
+	case repopath.GitHubRefTypePR:
 		return fmt.Sprintf("%s/%s#%d", ref.Owner, ref.Repo, ref.PRNumber)
-	case session.GitHubRefTypeBranch:
+	case repopath.GitHubRefTypeBranch:
 		return fmt.Sprintf("%s/%s:%s", ref.Owner, ref.Repo, ref.Branch)
 	default:
 		return fmt.Sprintf("%s/%s", ref.Owner, ref.Repo)
@@ -372,7 +400,7 @@ func buildTemplatedPrompt(wf *ent.Workflow, arg string, sessionTitle string) str
 //
 // deliveryID identifies the inbound webhook delivery that caused this fire, or "" for
 // FireNow's manual/cron callers. It is significant to the audit trail: webhook callers
-// (server/services/webhook_trigger_common.go's claimAndFireTrigger /
+// (server/services/webhooktrigger/webhook_trigger_common.go's claimAndFireTrigger /
 // renderAndFireTrigger) already claim a "pending" TriggerFireEvent row for
 // (wf.ID, deliveryID) via TriggerFireEventRepository.Create *before* calling
 // FireTrigger, and update that same row's outcome themselves once FireTrigger returns
@@ -469,7 +497,7 @@ func (s *Scheduler) fireTrigger(ctx context.Context, wf *ent.Workflow, p firePar
 		}
 	}
 
-	sessionType := sessionTypeToProto(session.SessionType(wf.SessionType))
+	sessionType := sessionTypeToProto(domain.SessionType(wf.SessionType))
 
 	// Resolve a family alias (e.g. "family:sonnet") to a concrete model ID and
 	// append it to the program via the shared helper (session.ResolveExecutorProgram),
@@ -501,6 +529,7 @@ func (s *Scheduler) fireTrigger(ctx context.Context, wf *ent.Workflow, p firePar
 		WorkflowId:            wf.ID.String(),
 		TriggeredByChainDepth: chainDepth,
 	})
+	ctx = instancepkg.WithServerOrigin(ctx) // a workflow run may carry its workflow id
 	resp, err := s.sessionSvc.CreateSession(ctx, req)
 	// Auto-dedupe a title collision (e.g. re-running the same PR reference, or a
 	// racing sibling fire): retry with " (n)" appended. The prompt embeds the
@@ -531,7 +560,7 @@ func (s *Scheduler) fireTrigger(ctx context.Context, wf *ent.Workflow, p firePar
 	// propagated — it must never turn an otherwise-successful fire into an error.
 	if s.repo != nil {
 		now := time.Now()
-		if _, updErr := s.repo.Update(ctx, wf.ID, session.WorkflowUpdateInput{LastFiredAt: &now}); updErr != nil {
+		if _, updErr := s.repo.Update(ctx, wf.ID, stagecfg.WorkflowUpdateInput{LastFiredAt: &now}); updErr != nil {
 			log.Warn("[WorkflowScheduler] failed to update last_fired_at", "slug", wf.Slug, "err", updErr)
 		}
 	}
@@ -556,7 +585,7 @@ func (s *Scheduler) addCronEntry(wf *ent.Workflow) error {
 	entryID, err := s.c.AddFunc(wf.CronExpression, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if _, fireErr := s.FireNow(ctx, wfCopy, ""); fireErr != nil {
+		if _, fireErr := s.FireNow(ctx, wfCopy, "", nil); fireErr != nil {
 			log.Error("[WorkflowScheduler] cron job failed", "slug", wfCopy.Slug, "err", fireErr)
 		}
 	})
@@ -664,17 +693,17 @@ func ValidateCronExpression(expr string) error {
 }
 
 // sessionTypeToProto converts a session.SessionType string to the proto enum.
-func sessionTypeToProto(st session.SessionType) sessionv1.SessionType {
+func sessionTypeToProto(st domain.SessionType) sessionv1.SessionType {
 	switch st {
-	case session.SessionTypeDirectory:
+	case domain.SessionTypeDirectory:
 		return sessionv1.SessionType_SESSION_TYPE_DIRECTORY
-	case session.SessionTypeNewWorktree:
+	case domain.SessionTypeNewWorktree:
 		return sessionv1.SessionType_SESSION_TYPE_NEW_WORKTREE
-	case session.SessionTypeExistingWorktree:
+	case domain.SessionTypeExistingWorktree:
 		return sessionv1.SessionType_SESSION_TYPE_EXISTING_WORKTREE
-	case session.SessionTypeNewProject:
+	case domain.SessionTypeNewProject:
 		return sessionv1.SessionType_SESSION_TYPE_NEW_PROJECT
-	case session.SessionTypeOneOff:
+	case domain.SessionTypeOneOff:
 		return sessionv1.SessionType_SESSION_TYPE_ONE_OFF
 	default:
 		return sessionv1.SessionType_SESSION_TYPE_UNSPECIFIED

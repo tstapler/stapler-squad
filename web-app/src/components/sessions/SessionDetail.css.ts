@@ -1,11 +1,12 @@
 import { style, keyframes } from "@vanilla-extract/css";
 import { vars, breakpoints, zIndex } from "@/styles/theme.css";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
-// Mirrors ViewportProvider's isMobile||isFoldable cutoff (< breakpoints.inner,
-// 900px), which PaneSplitRenderer uses to decide mobile pane chrome. Keep in
+// Mirrors ViewportProvider's isMobile||isFoldable (< breakpoints.inner, 900px, or
+// SHORT_LANDSCAPE), which PaneSplitRenderer uses for mobile pane chrome. Keep in
 // sync — a mismatch reintroduces the 768-900px gap where the tab row and pane
 // chrome disagreed on whether the viewport is "mobile".
-const mobileMediaQuery = `screen and (max-width: ${parseInt(breakpoints.inner, 10) - 1}px)`;
+const mobileMediaQuery = `screen and (max-width: ${parseInt(breakpoints.inner, 10) - 1}px), ${SHORT_LANDSCAPE}`;
 
 const tabFadeIn = keyframes({
   from: { opacity: 0, transform: "translateY(4px)" },
@@ -34,7 +35,7 @@ export const header = style({
   background: vars.color.cardBackground,
   position: "sticky",
   top: 0,
-  zIndex: 10,
+  zIndex: zIndex.raised,
   flexShrink: 0,
   minHeight: "40px",
   selectors: {
@@ -238,9 +239,12 @@ export const tabs = style({
   padding: "0 0.5rem",
   gap: "0.125rem",
   flexShrink: 0,
+  // Scrollable at every width; thin visible scrollbar on desktop so mouse users can drag it.
+  overflowX: "auto",
+  overflowY: "hidden",
+  scrollbarWidth: "thin",
   "@media": {
     [mobileMediaQuery]: {
-      overflowX: "auto",
       padding: "0 0.25rem",
       gap: "0",
       scrollbarWidth: "none",
@@ -283,6 +287,7 @@ export const tab = style({
   transition: "color 0.2s, border-color 0.2s",
   borderBottom: "2px solid transparent",
   position: "relative",
+  flexShrink: 0,
   whiteSpace: "nowrap",
   selectors: {
     "&:hover": {
@@ -337,6 +342,8 @@ export const content = style({
       padding: "0.75rem",
     },
   },
+  // On touch screens the terminal takes the full width and height of its tab: thumb-sized keys need both.
+  selectors: { "&:has(> [data-terminal-visible])": { "@media": { "(pointer: coarse)": { padding: 0 } } } },
 });
 
 export const fullscreenContent = style({

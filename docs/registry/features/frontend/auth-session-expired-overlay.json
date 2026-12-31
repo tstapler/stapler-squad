@@ -1,0 +1,14 @@
+{
+  "id": "auth:session-expired-overlay",
+  "type": "frontend",
+  "description": "In-place alertdialog with the sign-in command when the session ends, collapsible to a bar",
+  "component": "SessionExpiredOverlay",
+  "path": "web-app/src/components/auth/SessionExpiredOverlay.tsx",
+  "markerLine": 2,
+  "tested": true,
+  "testIds": [
+    "SessionExpiredOverlay_should_OpenAndKeepDraft_When_401OnInteractivePage",
+    "SessionExpiredOverlay_should_CollapseToBarAndReopen_When_KeepLookingOrEscape"
+  ],
+  "lastModified": "2026-12-01T00:51:02Z"
+}

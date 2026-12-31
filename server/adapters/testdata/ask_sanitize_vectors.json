@@ -1,0 +1,33 @@
+{
+  "_comment": "Shared golden vectors for ask-text sanitizing: Go oneLine (server/adapters/review_ask_snippet.go) and web sanitizeAskText (web-app/src/components/sessions/queue/reviewRowFields.ts) must both map each `in` to `out`. Redaction and truncation are server-only and not covered here.",
+  "vectors": [
+    {"name": "plain", "in": "rm -rf build/", "out": "rm -rf build/"},
+    {"name": "empty", "in": "", "out": ""},
+    {"name": "only whitespace", "in": " \t\n\r ", "out": ""},
+    {"name": "collapse and trim", "in": "  a \t\n b\r\nc  ", "out": "a b c"},
+    {"name": "vertical tab and form feed are whitespace", "in": "a\u000bb\u000cc", "out": "a b c"},
+    {"name": "bidi override dropped", "in": "rm\u202e -rf", "out": "rm -rf"},
+    {"name": "zero width space dropped", "in": "a\u200bb", "out": "ab"},
+    {"name": "zero width joiner and non-joiner dropped", "in": "a\u200cb\u200dc", "out": "abc"},
+    {"name": "ESC dropped, rest kept", "in": "/\u001b[31mfoo", "out": "/[31mfoo"},
+    {"name": "C0 separators 1c-1f dropped", "in": "a\u001cb\u001fc", "out": "abc"},
+    {"name": "DEL dropped", "in": "a\u007fb", "out": "ab"},
+    {"name": "C1 control dropped", "in": "a\u0090b", "out": "ab"},
+    {"name": "NEL is whitespace", "in": "a\u0085b", "out": "a b"},
+    {"name": "NBSP is whitespace", "in": "a\u00a0b", "out": "a b"},
+    {"name": "unicode space separators are whitespace", "in": "a\u2003b\u3000c\u202fd\u1680e", "out": "a b c d e"},
+    {"name": "line and paragraph separators are whitespace", "in": "a\u2028b\u2029c", "out": "a b c"},
+    {"name": "BOM dropped, not whitespace", "in": "a\ufeffb", "out": "ab"},
+    {"name": "soft hyphen dropped", "in": "a\u00adb", "out": "ab"},
+    {"name": "Arabic letter mark dropped", "in": "a\u061cb", "out": "ab"},
+    {"name": "mongolian vowel separator dropped", "in": "a\u180eb", "out": "ab"},
+    {"name": "astral tag character dropped", "in": "a\udb40\udc41b", "out": "ab"},
+    {"name": "hangul fillers dropped", "in": "a\u115f\u1160\u3164\uffa0b", "out": "ab"},
+    {"name": "braille blank dropped", "in": "a\u2800b", "out": "ab"},
+    {"name": "replacement char kept", "in": "a\ufffdb", "out": "a\ufffdb"},
+    {"name": "private use kept", "in": "a\ue000b", "out": "a\ue000b"},
+    {"name": "astral emoji kept", "in": "ok \ud83d\ude00 go", "out": "ok \ud83d\ude00 go"},
+    {"name": "non-latin text kept", "in": "ls \u00e9\u00e8 \u65e5\u672c", "out": "ls \u00e9\u00e8 \u65e5\u672c"},
+    {"name": "spoofed extension", "in": "ls \u202etxt.exe\nrm x", "out": "ls txt.exe rm x"}
+  ]
+}

@@ -18,7 +18,11 @@ const _features = [
  */
 
 import { test, expect, Page } from '@playwright/test';
+import { SessionDetailPage } from './pages/SessionDetailPage';
+import { SessionsPage } from './pages/SessionsPage';
 import { WindowTabStripPage } from './pages/WindowTabStripPage';
+import { SessionClient } from './helpers/session-client';
+import { baseUrl } from './helpers/base-url';
 
 const MIN_PX = 44;
 
@@ -51,7 +55,9 @@ test.describe('Touch targets — sessions list page (mobile)', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
-    await page.waitForSelector('[aria-label="Search sessions"], nav', {
+    // A phone shows one pane at a time, and the home page opens on an empty one.
+    await new SessionsPage(page).showSessionListPaneOnPhone();
+    await expect(page.locator('[data-testid="session-row"], [data-testid="session-card"]').first()).toBeVisible({
       timeout: 15000,
     });
   });
@@ -74,10 +80,10 @@ test.describe('Touch targets — sessions list page (mobile)', () => {
   });
 
   test('new session button is ≥44×44px', async ({ page }) => {
+    // The phone's primary control: the session list header has a second, smaller "+" with the same name.
     const btn = page
-      .getByRole('button', { name: /new session/i })
-      .or(page.getByTestId('new-session-button'))
-      .first();
+      .getByRole('navigation', { name: 'Bottom navigation' })
+      .getByRole('button', { name: 'Create new session' });
     await expect(btn).toBeVisible();
     const box = await btn.boundingBox();
     expect(box).not.toBeNull();
@@ -146,36 +152,28 @@ test.describe('Touch targets — sessions list page (mobile)', () => {
 // ─── Session detail page (mobile) ────────────────────────────────────────────
 
 test.describe('Touch targets — session detail (mobile)', () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  let sessionId: string;
 
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-    await page.waitForSelector('[aria-label="Search sessions"]', {
-      timeout: 15000,
+    const session = await new SessionClient(baseUrl()).createSession({
+      title: `e2e-touch-${Date.now()}`,
+      path: '/tmp',
+      program: 'bash',
     });
+    sessionId = session.id;
+    await new SessionDetailPage(page).gotoSession(sessionId);
+    // The terminal's own toolbar, not session-header: a cockpit pane renders SessionDetail without one.
+    await expect(page.getByTestId('toolbar-toggle')).toBeVisible({ timeout: 15000 });
+  });
 
-    // Navigate into the first available session, if any.
-    const firstSession = page
-      .getByTestId('session-card')
-      .or(page.locator('[class*="sessionCard"]'))
-      .first();
-
-    const hasSession = (await firstSession.count()) > 0;
-    if (hasSession) {
-      await firstSession.click();
-      await page.waitForSelector('[data-testid="session-header"]', {
-        timeout: 10000,
-      });
-    }
+  test.afterEach(async () => {
+    if (sessionId) await new SessionClient(baseUrl()).deleteSession(sessionId, true);
+    sessionId = '';
   });
 
   test('terminal toolbar toggle is ≥44×44px', async ({ page }) => {
-    const toggle = page.getByTestId('toolbar-toggle');
-    const visible = await toggle.isVisible().catch(() => false);
-    if (!visible) {
-      test.skip(true, 'No session open — toolbar toggle not visible');
-      return;
-    }
     await assertTouchTarget(page, 'toolbar-toggle', 'Terminal toolbar toggle');
   });
 
@@ -183,7 +181,7 @@ test.describe('Touch targets — session detail (mobile)', () => {
     const btn = page.getByTestId('more-actions-button');
     const visible = await btn.isVisible().catch(() => false);
     if (!visible) {
-      test.skip(true, 'No session open — more-actions button not visible');
+      test.skip(true, 'SessionDetail header (and its more-actions button) is not rendered inside a cockpit pane');
       return;
     }
     await assertTouchTarget(
@@ -194,27 +192,25 @@ test.describe('Touch targets — session detail (mobile)', () => {
   });
 
   test('mobile keyboard keys are ≥44×44px', async ({ page }) => {
-    const keys = page.getByTestId('mobile-key');
+    const show = page.getByRole('button', { name: 'Show mobile keyboard' });
+    if (await show.isVisible()) await show.click();
+    const keys = page.getByTestId('mobile-key').filter({ visible: true });
+    await page.getByRole('button', { name: 'More Ctrl keys' }).tap();
+    // 16 always shown plus the 7 behind "^…": a key that vanishes must not pass.
+    await expect(keys).toHaveCount(23);
     const count = await keys.count();
-    if (count === 0) {
-      test.skip(
-        true,
-        'No mobile keyboard keys found — keyboard overlay not visible on this viewport',
-      );
-      return;
-    }
 
-    for (let i = 0; i < count; i++) {
-      const box = await keys.nth(i).boundingBox();
-      if (!box) continue;
-      expect(
-        box.width,
-        `Mobile key ${i} width ${box.width}px < ${MIN_PX}px`,
-      ).toBeGreaterThanOrEqual(MIN_PX);
-      expect(
-        box.height,
-        `Mobile key ${i} height ${box.height}px < ${MIN_PX}px`,
-      ).toBeGreaterThanOrEqual(MIN_PX);
+    // 320px is too narrow for eight keys in a row: they must wrap, not shrink.
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (let i = 0; i < count; i++) {
+        await expect
+          .poll(async () => (await keys.nth(i).boundingBox())?.width ?? 0, { message: `Mobile key ${i} width at ${width}px` })
+          .toBeGreaterThanOrEqual(MIN_PX);
+        const box = await keys.nth(i).boundingBox();
+        expect(box?.height ?? 0, `Mobile key ${i} height at ${width}px`).toBeGreaterThanOrEqual(MIN_PX);
+        await expect(keys.nth(i), `Mobile key ${i} fully on screen at ${width}px`).toBeInViewport({ ratio: 1 });
+      }
     }
   });
 });
@@ -248,7 +244,7 @@ test.describe('Touch targets — window tab strip (mobile)', () => {
 
     await assertTouchTarget(page, `window-tab-${activeId}`, 'Active window tab');
     await assertTouchTarget(page, `window-tab-close-${activeId}`, 'Window tab close button');
-    await assertTouchTarget(page, 'window-add-button', 'New window button');
+    await assertTouchTarget(page, 'window-add-button', 'New workspace button');
   });
 });
 

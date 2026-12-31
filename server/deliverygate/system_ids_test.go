@@ -32,7 +32,9 @@ var reviewedDynamicIDForms = map[string]string{
 	"resolvedSessionID":    "SendNotification's resolved UUID, else the raw hook id",
 	"is.BacklogItemID":     "backlog item id (item_id stamp: NotASession)",
 	"item.ID":              "backlog item id (item_id stamp: NotASession)",
+	"st.Item.ID":           "backlog item id (item_id stamp: NotASession)",
 	"itemID":               "backlog item id (item_id stamp: NotASession)",
+	"subject":              "guidance subject: asker or owning session UUID, backlog item id (item_id stamp: NotASession), else the request id of a session-less question",
 	"quotaGateNotifierKey": "constant \"backlog-quota-gate\" (in the system set)",
 }
 

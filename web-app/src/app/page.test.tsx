@@ -7,7 +7,7 @@
  */
 
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import Home from "./page";
 import { useCockpitActions } from "@/lib/contexts/CockpitActionsContext";
 import { initialPaneState } from "@/lib/pane/paneReducer";
@@ -282,6 +282,19 @@ describe("HomeContent multi-window wiring", () => {
     expect(mockDispatchPane).toHaveBeenCalledWith("win-B", { type: "ZOOM_PANE", paneId: "pane-1" });
     expect(mockSwitchToWindow).not.toHaveBeenCalled();
     expect(mockSwitchToWindowTab2).not.toHaveBeenCalled();
+  });
+});
+
+describe("HomeContent leader-key rename", () => {
+  it("opens the inline editor with the displayed workspace name, not the stored one", () => {
+    mockWindowManagerReturning([{ id: "win-1", name: "Window 1", paneState: initialPaneState() }]);
+    mockUrlSyncResolvingTo("win-1");
+    render(<Home />);
+
+    const requestRename = (useWindowShortcuts as jest.Mock).mock.calls.at(-1)[3];
+    act(() => requestRename("win-1"));
+
+    expect(screen.getByDisplayValue("Workspace 1")).toBeInTheDocument();
   });
 });
 

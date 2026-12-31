@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { titleWithCount } from "@/lib/utils/attentionIndicator";
 import { subscribeAnnouncements } from "./announce";
 import { ANNOUNCE_CLEAR_MS, ANNOUNCE_DELAY_MS } from "./policy";
 import { usePathnameChange } from "./usePathnameChange";
@@ -15,7 +16,7 @@ const VISUALLY_HIDDEN = {
   whiteSpace: "nowrap",
 } as const;
 
-/** Polite live region that speaks `document.title` after each pathname change (Next's own announcer is assertive; ADR-001). */
+/** Polite live region that speaks `document.title` (minus the attention-count prefix, which would be read as a bare number) after each pathname change (Next's own announcer is assertive; ADR-001). */
 export function RouteAnnouncer() {
   const [message, setMessage] = useState("");
   const [generation, setGeneration] = useState(0);
@@ -50,7 +51,7 @@ export function RouteAnnouncer() {
 
   useEffect(() => {
     if (generation === 0) return;
-    const announce = setTimeout(() => setMessage(pending.current ?? document.title), ANNOUNCE_DELAY_MS);
+    const announce = setTimeout(() => setMessage(pending.current ?? titleWithCount(document.title, 0)), ANNOUNCE_DELAY_MS);
     const clear = setTimeout(() => setMessage(""), ANNOUNCE_DELAY_MS + ANNOUNCE_CLEAR_MS);
     return () => {
       clearTimeout(announce);

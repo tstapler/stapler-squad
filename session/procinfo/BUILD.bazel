@@ -1,0 +1,50 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "procinfo",
+    srcs = [
+        "inspector.go",
+        "inspector_other.go",
+        "openfiles_darwin.go",
+        "openfiles_darwin_nocgo.go",
+        "process_tree.go",
+    ],
+    cgo = True,
+    importpath = "github.com/tstapler/stapler-squad/session/procinfo",
+    visibility = ["//visibility:public"],
+    deps = ["@com_github_shirou_gopsutil_v4//process"],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":procinfo",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "procinfo_test",
+    srcs = ["inspector_test.go"],
+    embed = [":procinfo"],
+    deps = select({
+        "@rules_go//go/platform:darwin": [
+            "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
+        ],
+        "@rules_go//go/platform:ios": [
+            "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//tools/sourceguards/services:__pkg__",
+        "//tools/sourceguards/session:__pkg__",
+    ],
+)

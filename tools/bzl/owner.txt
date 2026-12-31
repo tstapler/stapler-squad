@@ -1,0 +1,2 @@
+# Commit email of the owner; bazel-parity.yml checks owner-attestations.yaml was last changed by it.
+tystapler@gmail.com

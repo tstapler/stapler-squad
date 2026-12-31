@@ -13,6 +13,7 @@ import {
   sendNotification,
   sendOnceStreamLive,
   watchStreamLive,
+  WHAT_CHANGED_SEEN_KEY,
 } from './pages/NotificationPanel';
 import { profiles } from './helpers/viewport-profiles';
 import { baseUrl } from './helpers/base-url';
@@ -78,11 +79,12 @@ const CLEAR_RPC = 'ClearNotificationHistory';
 test.describe('tray bulk actions with seeded decisions (Story 4.4)', () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript(
-      ([onboarded, undoKey]) => {
+      ([onboarded, undoKey, seenKey]) => {
         localStorage.setItem(onboarded, 'true');
+        localStorage.setItem(seenKey, 'true');
         localStorage.setItem(undoKey, '5000'); // the shortest undo window keeps the spec fast
       },
-      [ONBOARDED_KEY, 'ssq.notifications.undoWindow'],
+      [ONBOARDED_KEY, 'ssq.notifications.undoWindow', WHAT_CHANGED_SEEN_KEY],
     );
   });
 
@@ -103,7 +105,7 @@ test.describe('tray bulk actions with seeded decisions (Story 4.4)', () => {
     await expect(tray.handle).toBeVisible();
     await tray.handle.click();
     await tray.expectOpen();
-    await tray.dismissWhatChanged();
+    await tray.expandIfPeek();
     return tray;
   }
 
@@ -111,7 +113,7 @@ test.describe('tray bulk actions with seeded decisions (Story 4.4)', () => {
     const prefix = `tray-clear-${Date.now()}`;
     await seedMixed(request, prefix);
     const tray = await openTray(page);
-    await expect(tray.tray.getByTestId('tray-needs-attention')).toContainText('need attention');
+    await expect(tray.tray.getByTestId('tray-needs-attention')).toContainText('need you');
 
     await tray.clickMenuItem('clear-informational');
     await expect(tray.confirm).toContainText(/\d+ awaiting decision kept/);

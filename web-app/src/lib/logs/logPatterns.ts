@@ -32,8 +32,8 @@ export interface LogPatternGroup {
 }
 
 /**
- * Groups log entries into patterns by (level, normalized message), sorted by
- * count descending, so a page full of near-identical lines collapses into
+ * Groups log entries (oldest first, as the viewer holds them) into patterns by
+ * (level, normalized message), sorted by count descending, so a page full of near-identical lines collapses into
  * one row with an expandable list of the actual matching entries (which
  * still show whatever varied — the path, the UUID, the count — since
  * normalization only affects the grouping key, not what's displayed on
@@ -42,7 +42,7 @@ export interface LogPatternGroup {
 export function groupLogsByPattern(entries: LogEntry[]): LogPatternGroup[] {
   const groups = new Map<string, LogPatternGroup>();
 
-  for (const entry of entries) {
+  for (const entry of [...entries].reverse()) {
     const pattern = normalizeMessage(entry.message);
     const key = `${entry.level} ${pattern}`;
     const existing = groups.get(key);

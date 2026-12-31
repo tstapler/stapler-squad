@@ -1,42 +1,13 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
-import { breakpoints, zIndex } from "@/styles/theme-contract.css";
+import { visibleVh } from "@/styles/viewportOverlay";
 
-export const overlay = style({
-  position: "fixed",
-  inset: 0,
-  background: vars.color.overlayBackground,
-  display: "flex",
-  alignItems: "stretch",
-  justifyContent: "center",
-  zIndex: zIndex.modal,
-  padding: "3rem 1rem 1rem",
-  "@media": {
-    [`(max-width: ${breakpoints.md})`]: {
-      padding: 0,
-    },
-  },
-});
-
+/** Fills the frame's panel so the diff keeps its tall footprint. */
 export const modal = style({
-  background: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
   display: "flex",
   flexDirection: "column",
-  width: "min(900px, 95vw)",
-  maxHeight: "calc(var(--viewport-height, 100dvh) - 4rem)",
-  overflow: "hidden",
-  "@media": {
-    [`(max-width: ${breakpoints.md})`]: {
-      position: "fixed",
-      inset: 0,
-      width: "100%",
-      maxHeight: "var(--viewport-height, 100dvh)",
-      borderRadius: 0,
-      border: "none",
-    },
-  },
+  height: visibleVh(80),
+  minHeight: 0,
 });
 
 export const header = style({
@@ -85,6 +56,7 @@ export const closeButton = style({
 
 export const body = style({
   flex: 1,
+  minHeight: 0,
   overflow: "hidden",
   display: "flex",
   flexDirection: "column",

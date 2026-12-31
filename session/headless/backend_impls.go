@@ -161,7 +161,7 @@ func httpReachable(ctx context.Context, baseURL string) bool {
 type cliRunFunc func(ctx context.Context, bin string, args []string, stdin io.Reader, dir string) ([]byte, error)
 
 // CLIBackendSpec describes a one-shot CLI agent. Mirrors services.CLIAgentSpec
-// (server/services/cli_ai_client.go) for the agents the selector supports.
+// (server/services/anthropicwire/cli_ai_client.go) for the agents the selector supports.
 type CLIBackendSpec struct {
 	Name        string
 	Binary      string
@@ -198,6 +198,9 @@ func (c *CLIBackend) Available() bool    { _, err := c.lookPath(c.spec.Binary); 
 
 // CallBlocking implements PoolClient.
 func (c *CLIBackend) CallBlocking(ctx context.Context, _ FeatureKey, systemPrompt, userPrompt string, opts CallOptions, sink CostSink) (string, error) {
+	if opts.NoTools {
+		return "", fmt.Errorf("%s backend: %w", c.spec.Name, errNoToolsUnsupported)
+	}
 	bin, err := c.lookPath(c.spec.Binary)
 	if err != nil {
 		return "", fmt.Errorf("%s backend: %w", c.spec.Name, err)

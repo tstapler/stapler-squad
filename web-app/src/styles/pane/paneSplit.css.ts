@@ -1,12 +1,13 @@
 import { style } from "@vanilla-extract/css";
 import { recipe } from "@vanilla-extract/recipes";
 import { vars, breakpoints } from "@/styles/theme.css";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 // PaneSplitRenderer hides ResizeHandle below breakpoints.inner (900px, its isNarrow
 // check) — the horizontal-split override below must trigger at the same width or a
 // split created at a non-0.5 ratio (paneReducer.ts/paneUtils.ts default new splits to
 // 0.35/0.28) renders lopsided on mobile with no drag handle left to fix it.
-const narrowMediaQuery = `(max-width: ${parseInt(breakpoints.inner, 10) - 1}px)`;
+const narrowMediaQuery = `(max-width: ${parseInt(breakpoints.inner, 10) - 1}px), ${SHORT_LANDSCAPE}`;
 
 /**
  * Split container: CSS grid with a ratio-driven first column/row and a 6px handle column/row.
@@ -62,6 +63,9 @@ export const leafContainer = recipe({
     outline: "2px solid transparent",
     outlineOffset: "-2px",
     transition: "outline-color 120ms ease",
+    selectors: {
+      "&[data-drop-active='true']": { outline: `2px dashed ${vars.color.primary}`, background: vars.color.hoverBackground },
+    },
   },
   variants: {
     focused: {
@@ -79,6 +83,7 @@ export const leafContainer = recipe({
 export const leafZoomed = style({
   position: "absolute",
   inset: 0,
+  // eslint-disable-next-line no-restricted-syntax -- local stacking inside the pane, not a global layer
   zIndex: 10,
   background: vars.color.background,
 });
@@ -111,11 +116,14 @@ export const sessionListScroll = style({
   flex: 1,
   overflowY: "auto",
   minHeight: 0,
+  paddingRight: "var(--tray-clearance, 0px)",
+  paddingLeft: "var(--tray-clearance-left, 0px)",
 });
 
 export const resetLayoutBar = style({
   display: "flex",
   justifyContent: "flex-end",
+  gap: vars.space["1"],
   padding: `2px ${vars.space["1"]}`,
   flexShrink: 0,
   background: "transparent",

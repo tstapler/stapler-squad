@@ -28,24 +28,39 @@ type Server struct {
 	server    *http.Server
 	listener  net.Listener
 	closeOnce sync.Once
+
+	probeTimeout time.Duration
 }
 
-func NewServer(endpoint HookEndpoint, handler Handler) (*Server, error) {
+// serverOption lets in-package tests widen the production latency budgets so
+// scheduler starvation under -race cannot trip them.
+type serverOption func(*Server)
+
+const (
+	defaultProbeTimeout      = 50 * time.Millisecond
+	defaultReadHeaderTimeout = 100 * time.Millisecond
+	defaultReadWriteTimeout  = 500 * time.Millisecond
+)
+
+func NewServer(endpoint HookEndpoint, handler Handler, options ...serverOption) (*Server, error) {
 	if endpoint.SocketPath == "" || endpoint.InstanceFingerprint == "" || endpoint.ProtocolVersion == 0 {
 		return nil, errors.New("hookipc: complete endpoint is required")
 	}
 	if handler == nil {
 		return nil, errors.New("hookipc: handler is required")
 	}
-	s := &Server{endpoint: endpoint, handler: handler}
+	s := &Server{endpoint: endpoint, handler: handler, probeTimeout: defaultProbeTimeout}
 	mux := http.NewServeMux()
 	mux.HandleFunc(classifyPath, s.handleClassify)
 	s.server = &http.Server{
 		Handler:           mux,
-		ReadHeaderTimeout: 100 * time.Millisecond,
-		ReadTimeout:       500 * time.Millisecond,
-		WriteTimeout:      500 * time.Millisecond,
+		ReadHeaderTimeout: defaultReadHeaderTimeout,
+		ReadTimeout:       defaultReadWriteTimeout,
+		WriteTimeout:      defaultReadWriteTimeout,
 		IdleTimeout:       30 * time.Second,
+	}
+	for _, option := range options {
+		option(s)
 	}
 	return s, nil
 }
@@ -54,7 +69,7 @@ func NewServer(endpoint HookEndpoint, handler Handler) (*Server, error) {
 // background. A live socket is never unlinked; only a socket that fails a
 // bounded connection probe is treated as stale.
 func (s *Server) Start() error {
-	if err := removeStaleSocket(s.endpoint.SocketPath); err != nil {
+	if err := removeStaleSocket(s.endpoint.SocketPath, s.probeTimeout); err != nil {
 		return err
 	}
 	listener, err := net.Listen("unix", s.endpoint.SocketPath)
@@ -129,7 +144,7 @@ func (s *Server) handleClassify(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func removeStaleSocket(path string) error {
+func removeStaleSocket(path string, probeTimeout time.Duration) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -143,7 +158,7 @@ func removeStaleSocket(path string) error {
 		}
 		return nil
 	}
-	conn, err := net.DialTimeout("unix", path, 50*time.Millisecond)
+	conn, err := net.DialTimeout("unix", path, probeTimeout)
 	if err == nil {
 		_ = conn.Close()
 		return ErrEndpointInUse

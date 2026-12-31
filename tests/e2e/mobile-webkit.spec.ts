@@ -37,6 +37,8 @@ test.describe('iPhone WebKit (report-only)', () => {
     await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
     const tray = new NotificationTray(page);
     await expect(tray.entryOpen).toBeVisible();
+    // The app adds its ?window=<id> (useWindowUrlSync) after mount, so the baseline is the URL once that has settled.
+    await expect(page).toHaveURL(/[?&]window=/);
     const urlBefore = page.url();
 
     await tray.entryOpen.click();

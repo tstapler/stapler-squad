@@ -1,8 +1,7 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme-contract.css";
 import {
-  backdrop as reviewBackdrop,
-  modal as reviewModal,
+  shell as reviewShell,
   modalHeader as reviewModalHeader,
   modalTitle as reviewModalTitle,
   modalLabel as reviewModalLabel,
@@ -11,9 +10,8 @@ import {
 } from "./ReviewChangesModal.css";
 
 // Reuse the ReviewChangesModal chrome (backdrop, header, title, close button) —
-// same modal shell, different body layout below.
-export const backdrop = reviewBackdrop;
-export const modal = reviewModal;
+// same panel contents, different body layout below.
+export const shell = reviewShell;
 export const modalHeader = reviewModalHeader;
 export const modalTitle = reviewModalTitle;
 export const modalLabel = reviewModalLabel;
@@ -22,6 +20,7 @@ export const openTerminalLink = reviewOpenTerminalLink;
 
 export const modalBody = style({
   flex: 1,
+  minHeight: 0,
   overflow: "hidden",
   display: "flex",
   background: vars.color.terminalBackground,

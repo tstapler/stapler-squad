@@ -336,7 +336,7 @@ export const matrixTheme = createTheme(vars, {
 
     accentBg: "rgba(0,255,65,0.1)",
     accentHover: "rgba(0,255,65,0.2)",
-    // accentText: unchanged from pre-fix behavior (same as primary) — not in scope for this fix.
+    // accentText: lighter than primary so text on cardBackground (#12122a) reaches 4.5:1 (primary is 3.48:1).
     accentText: "#00ff41",
 
     inputBackground: "#050505",
@@ -455,8 +455,8 @@ export const cyberpunk77Theme = createTheme(vars, {
 
     accentBg: "rgba(255,45,120,0.1)",
     accentHover: "rgba(255,45,120,0.2)",
-    // accentText: unchanged from pre-fix behavior (same as primary) — not in scope for this fix.
-    accentText: "#cc245f",
+    // accentText: lighter than primary so text on cardBackground (#12122a) reaches 4.5:1 (primary is 3.48:1).
+    accentText: "#ff5c93",
 
     inputBackground: "#0f0f22",
     inputText: "#fcee09",
@@ -520,9 +520,9 @@ export const cyberpunk77Theme = createTheme(vars, {
 });
 
 // ---------------------------------------------------------------------------
-// WH40K theme — grimdark parchment + gold on near-black
+// Grimdark theme — parchment + gold on near-black
 // ---------------------------------------------------------------------------
-export const wh40kTheme = createTheme(vars, {
+export const grimdarkTheme = createTheme(vars, {
   color: {
     textPrimary: "#c8b89a",
     textSecondary: "#a89878",
@@ -566,7 +566,7 @@ export const wh40kTheme = createTheme(vars, {
     warningText: "#e4c840",
     error: "#8b1a1a",
     errorBg: "#1a0808",
-    errorText: "#d46060", /* was #cc5656 = 4.34:1 on cardBackground (tray header); #d46060 = 4.87:1, 5.21:1 on errorBg */
+    errorText: "#d86868", /* #d46060 was under 4.5:1 on hovered and unread tray rows (outline Deny) */
     errorDark: "#6b1010",
     critical: "#6b3d8b",
     criticalBg: "#1a0808",
@@ -574,7 +574,7 @@ export const wh40kTheme = createTheme(vars, {
 
     accentBg: "rgba(192,160,32,0.1)",
     accentHover: "rgba(192,160,32,0.2)",
-    // accentText: unchanged from pre-fix behavior (same as primary) — not in scope for this fix.
+    // accentText: lighter than primary so text on cardBackground (#12122a) reaches 4.5:1 (primary is 3.48:1).
     accentText: "#c0a020",
 
     inputBackground: "#120e0a",

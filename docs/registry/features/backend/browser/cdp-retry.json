@@ -1,0 +1,13 @@
+{
+  "id": "browser:cdp-retry",
+  "type": "backend",
+  "service": "HTTPHandler",
+  "method": "POST /api/sessions/{id}/cdp-retry",
+  "httpMethod": "POST",
+  "httpPath": "/api/sessions/{id}/cdp-retry",
+  "markerFound": true,
+  "handlerFile": "server/services/devtools/cdp_retry_handler.go",
+  "tested": false,
+  "testIds": [],
+  "lastModified": "2026-12-08T11:46:26.503934451Z"
+}

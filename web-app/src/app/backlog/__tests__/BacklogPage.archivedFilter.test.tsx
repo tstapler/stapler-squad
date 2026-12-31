@@ -92,11 +92,18 @@ jest.mock("@/lib/config", () => ({
   createAuthInterceptor: () => jest.fn(),
 }));
 
+jest.mock("@/lib/hooks/useStuckBacklogItems", () => {
+  const items: never[] = [];
+  return { useStuckBacklogItems: () => ({ items }) };
+});
+
 jest.mock("@/lib/hooks/useBacklogService", () => {
   const actual = jest.requireActual("@/lib/hooks/useBacklogService");
+  const listForeignClaims = jest.fn().mockResolvedValue([]); // stable identity: the page effect depends on it
   return {
     ...actual,
     useBacklogService: () => ({
+      listForeignClaims,
       createBacklogItem: jest.fn(),
       importGitHubIssue: jest.fn(),
       triggerTriage: jest.fn(),
@@ -209,7 +216,7 @@ describe("BacklogPage bulk actions", () => {
     fireEvent.click(boxes[1]);
     expect(screen.getByText("2 of 4 selected")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("backlog-bulk-delete-selected"));
-    expect(screen.getByRole("dialog")).toHaveTextContent("Delete 2 items?");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete 2 items?");
     fireEvent.click(screen.getByTestId("backlog-bulk-delete-confirm"));
     await waitFor(() => expect(screen.getByText("Deleted 1 of 2 (1 failed)")).toBeInTheDocument());
     expect(store.getState().backlogBulkSelection.selectedIds).toHaveLength(1);

@@ -1,0 +1,66 @@
+name: Bazel parity
+
+# PROVISIONAL (Story 7.5, Task 7.5c). Runs the P1-P10 gate (tools/bzl/parity/run-all) and saves the report.
+# Disk cache only: the remote cache is deferred (owner decision, owner-attestations.yaml remote_cache_s10).
+# P8 and the waiver list come from owner-attestations.yaml, so the job that reads it runs in the GitHub
+# environment `bazel-owner-attest` (required reviewer = the owner; approval is the signature) and first checks
+# that the last commit touching the file was authored by the identity in tools/bzl/owner.txt.
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bazel-parity
+  cancel-in-progress: false
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: bazel-owner-attest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Attestation was last changed by the owner
+        run: |
+          [ -f tools/bzl/owner.txt ] || { echo "::error::tools/bzl/owner.txt is missing (owner action: put the owner commit email in it)"; exit 1; }
+          owner=$(grep -v '^#' tools/bzl/owner.txt | head -n 1 | tr -d '[:space:]')
+          read -r author sig < <(git log -1 --format='%ae %G?' -- project_plans/bazel-conversion/implementation/owner-attestations.yaml)
+          if [ "$author" != "$owner" ] && [ "$sig" != "G" ]; then
+            echo "::error::owner-attestations.yaml was last changed by $author (signature $sig), not the owner"; exit 1
+          fi
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Set up Bazel
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}
+          repository-cache: true
+
+      - name: Build the parity tools
+        run: bazel build --config=ci //tools/bzl/parity/... //tools/ci/bazel-trend //tools/bzl/manual-instance
+
+      - name: Run the parity gate
+        run: |
+          set -o pipefail
+          bazel-bin/tools/bzl/parity/run-all/run-all_/run-all -bazel-bin bazel-bin | tee parity-report.txt
+          { echo '### Parity gate'; echo '```'; cat parity-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bazel-parity-report
+          path: parity-report.txt
+          if-no-files-found: warn

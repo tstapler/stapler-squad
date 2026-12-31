@@ -1,35 +1,13 @@
-import { style, keyframes } from "@vanilla-extract/css";
-import { vars, zIndex } from "@/styles/theme-contract.css";
+import { style } from "@vanilla-extract/css";
+import { vars } from "@/styles/theme-contract.css";
+import { visibleVh } from "@/styles/viewportOverlay";
 
-const fadeIn = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
-const scaleIn = keyframes({
-  from: { opacity: 0, transform: "scale(0.96) translateY(8px)" },
-  to: { opacity: 1, transform: "scale(1) translateY(0)" },
-});
-
-export const backdrop = style({
-  position: "fixed",
-  inset: 0,
-  background: "rgba(0,0,0,0.6)",
-  zIndex: zIndex.modal - 1,
-  animation: `${fadeIn} 120ms ease`,
-});
-
-export const modal = style({
-  position: "fixed",
-  top: "3vh",
-  left: "3vw",
-  right: "3vw",
-  bottom: "3vh",
-  zIndex: zIndex.modal,
+/** Fills the frame's panel so the viewer keeps its tall, near-full-screen footprint. */
+export const shell = style({
   display: "flex",
   flexDirection: "column",
-  background: vars.color.modalBackground,
-  border: `1px solid ${vars.color.modalBorder}`,
-  borderRadius: vars.radii.lg,
-  boxShadow: vars.shadow.lg,
-  overflow: "hidden",
-  animation: `${scaleIn} 140ms ease`,
+  height: visibleVh(80),
+  minHeight: 0,
 });
 
 export const modalHeader = style({
@@ -49,6 +27,7 @@ export const modalTitle = style({
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
   flex: 1,
+  margin: 0,
 });
 
 export const modalLabel = style({
@@ -90,6 +69,7 @@ export const closeButton = style({
 
 export const modalBody = style({
   flex: 1,
+  minHeight: 0,
   overflow: "hidden",
   display: "flex",
   flexDirection: "column",

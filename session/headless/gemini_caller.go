@@ -161,7 +161,7 @@ func warnIgnoredClaudeOnlyOptions(opts CallOptions) {
 }
 
 // validateGeminiWorkDir mirrors TriggerTriage's eager filepath.IsAbs+os.Stat
-// guard (BUG-062 precedent, server/services/backlog_service_trigger_triage.go)
+// guard (BUG-062 precedent, server/services/backlogsvc/triage/trigger_triage.go)
 // rather than rediscovering it: os/exec.Cmd.Dir has a well-documented quirk
 // where a non-existent Dir makes the resulting fork/exec error name the
 // EXECUTABLE path, not the directory, which looks exactly like the gemini
@@ -229,6 +229,9 @@ func (g *GeminiCaller) runGemini(ctx context.Context, systemPrompt, userPrompt s
 // (see the Unresolved Questions in plan.md) — every call is a fresh,
 // self-contained subprocess.
 func (g *GeminiCaller) CallBlocking(ctx context.Context, _ FeatureKey, systemPrompt, userPrompt string, opts CallOptions, sink CostSink) (string, error) {
+	if opts.NoTools {
+		return "", fmt.Errorf("gemini caller: %w", errNoToolsUnsupported)
+	}
 	if err := validateGeminiWorkDir(opts.WorkDir); err != nil {
 		return "", err
 	}

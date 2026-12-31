@@ -88,10 +88,10 @@ function buildHistoryResponse(notifications: FixtureNotification[]) {
 async function mockNotificationHistory(
   page: Page,
   notifications: FixtureNotification[],
-  opts?: { delayMs?: number }
+  opts?: { heldUntil?: Promise<void> }
 ) {
   await page.route("**/api/session.v1.SessionService/GetNotificationHistory", async (route) => {
-    if (opts?.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+    await opts?.heldUntil;
     await route.fulfill({ json: buildHistoryResponse(notifications) });
   });
 }
@@ -201,13 +201,12 @@ test.describe("notifications-needs-decision", () => {
     const headerBadge = page.getByTestId("notifications-unread-badge");
     // BottomNav.tsx caps its own badge at "9+" (a different, lower cap than the
     // header's 99+) — kept at 3 unread so the two are directly comparable.
-    // Anchored regex: the surrounding link's own aria-label is "Notifications (3
-    // unread)", which a substring match on "\d+ unread" would also match —
-    // anchoring to the badge span's exact "3 unread" label disambiguates.
-    const bellBadge = page.locator('nav[aria-label="Bottom navigation"]').getByLabel(/^\d+ unread$/);
+    // The visible badge is aria-hidden, so check both its text and the label that carries the count.
+    const bellButton = page.getByTestId("nav-alerts");
 
     await expect.poll(async () => (await headerBadge.textContent())?.trim()).toBe("3");
-    await expect.poll(async () => (await bellBadge.textContent())?.trim()).toBe("3");
+    await expect(bellButton).toHaveAttribute("aria-label", /\b3 unread\b/);
+    await expect(bellButton).toContainText(/(^|\D)3(\D|$)/);
   });
 
   test("header badge shows 99+ above 99, literal number at or below 99", async ({ page }) => {
@@ -364,10 +363,12 @@ test.describe("notifications-needs-decision", () => {
   });
 
   test("loading indicator shows before first poll response, never a false All caught up", async ({ page }) => {
+    let release = () => {};
+    const heldUntil = new Promise<void>((resolve) => { release = resolve; });
     await mockNotificationHistory(
       page,
       [{ id: "n-loading-read", sessionId: "s-loading-read", notificationType: "NOTIFICATION_TYPE_TASK_COMPLETE", isRead: true }],
-      { delayMs: 800 }
+      { heldUntil }
     );
     const main = await openNotificationsPage(page);
 
@@ -377,6 +378,7 @@ test.describe("notifications-needs-decision", () => {
     const emptyStateText = main.getByTestId("needs-decision-empty").getByText("All caught up");
     await expect(main.getByText("Loading notifications...")).toBeVisible();
     await expect(emptyStateText).toHaveCount(0);
+    release();
     await expect(emptyStateText).toBeVisible({ timeout: 5000 });
   });
 });

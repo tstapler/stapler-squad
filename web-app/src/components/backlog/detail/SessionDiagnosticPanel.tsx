@@ -68,7 +68,7 @@ export function SessionDiagnosticPanel({ session, item }: SessionDiagnosticPanel
             verdict={reviewVerdict.overallOutcome ?? "UNVERIFIABLE"}
             summary={reviewVerdict.summary || "No summary recorded."}
             criteria={reviewVerdict.perCriterion?.map((c) => ({
-              label: `#${c.criterionIndex} ${c.outcome}${c.evidence ? ` — ${c.evidence}` : ""}`,
+              label: `#${c.criterionIndex + 1} ${c.outcome}${c.evidence ? ` — ${c.evidence}` : ""}`,
               passed: c.outcome === "PASS",
             }))}
             readOnly

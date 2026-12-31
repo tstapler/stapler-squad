@@ -2,7 +2,7 @@
 // `bun-expected-diff.json`) against the committed per-test classes in
 // `tests/e2e/baseline/next-e2e-baseline.json` (recorded from the last Next build, before Next was
 // removed) and the expected-diff list (`tests/e2e/baseline/bun-expected-diff.json`), applying the
-// gate rule defined in plan Story 0.1. Used by `.github/workflows/build.yml`'s `e2e-bun` job and by
+// gate rule defined in plan Story 0.1. Used by `.github/workflows/e2e-full.yml`'s `e2e` job and by
 // scripts/e2e-confirm.ts.
 //
 // There is no live Next control run any more. Without `--next-report` Next is treated as clean for
@@ -140,13 +140,14 @@ export function collectAttempts(report: PwReport): Map<string, { key: SpecKey; a
 }
 
 /**
- * True when this run's result is NOT a clean attempt-0 pass (a failure, or a retry that then passed). A lone `skipped`
+ * True when this run's result is NOT a clean pass (a failure, or a retry that followed a failure and then passed). A lone `skipped`
  * attempt is an unintended gap and counts as a failure, as does a test that never reported at all.
  */
 export function failedOrRetried(attempts: Attempt[]): boolean {
   if (attempts.length === 0) return true; // did not run this run -- treated as a failure to run
-  if (attempts.length !== 1) return true;
-  return attempts[0].status !== "passed";
+  // Every attempt passed: a serial-mode group reran after a sibling's retry, so this test never failed.
+  if (attempts.every((a) => a.status === "passed")) return false;
+  return attempts.length !== 1 || attempts[0].status !== "passed";
 }
 
 // One Bun run cannot tell a persistent flake from a one-off, so retry-then-pass escalates only with >= 2 runs (local 3-run procedures).

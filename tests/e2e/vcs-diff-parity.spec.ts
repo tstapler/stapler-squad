@@ -125,8 +125,8 @@ test.describe("vcs-diff-parity", () => {
     await page.getByTestId("diff-mode-split").click();
     const grid = page.getByTestId("diff-split-grid").first();
     await expect(grid).toBeVisible();
-    await expect(grid.locator('[data-side="left"]').nth(1)).toHaveText("old one");
-    await expect(grid.locator('[data-side="right"]').nth(1)).toHaveText("new one");
+    await expect(grid.locator('[data-side="left"]').nth(1)).toHaveText("-old one");
+    await expect(grid.locator('[data-side="right"]').nth(1)).toHaveText("+new one");
     // 2 deletes vs 1 add: one placeholder on the right, none on the left.
     await expect(grid.locator('[data-testid="diff-split-placeholder"][data-side="right"]')).toHaveCount(1);
 

@@ -1,0 +1,4 @@
+# UNOBSERVED: shape taken from the wrapper's help text, not from a real generated block.
+Host *.work
+    ProxyCommand wrapper ssh --stdio %h
+    StrictHostKeyChecking accept-new

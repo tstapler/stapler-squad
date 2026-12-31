@@ -1,0 +1,81 @@
+name: Bazel nightly flake
+
+# PROVISIONAL (Task 4.9c, pre-mortem #3). Nightly on main: every test three times with no cached results, so a
+# flake PR CI never reported still becomes a row in the soak ledger (same schema and attribution classes as
+# Story 7.6; rows are written by tools/bzl/soak/soak-append). A nightly failure is left unattributed on purpose
+# (infra exit codes aside): a human attributes it (flake with a BUG id, bazel-real, ...) before the soak can be met.
+# The ledger is soak-ledger.yaml on the branch ci-soak-ledger, not on main: main has required checks since December
+# 2026, so a row pushed there is refused (GH006). The default token pushes it, never forced, and starts no other
+# workflow. Attribute a failed run by editing its row on that branch.
+# Action pins are SHAs (version in the trailing comment).
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bazel-nightly-flake
+  cancel-in-progress: false
+
+jobs:
+  flake:
+    name: bazel test //... x3, uncached
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Set up Bazel
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          disk-cache: false  # the proxy is the one remote cache; a saved disk cache (6 GB here) evicted its packs from the 10 GB quota
+          repository-cache: true
+
+      - name: Test three times without cached results
+        id: test
+        run: |
+          set +e
+          bazel test //... --config=ci --nocache_test_results --runs_per_test=3 --test_tag_filters=-manual --keep_going 2>&1 | tee "$RUNNER_TEMP/bazel-test.log"
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          {
+            echo "### bazel test exit code: $code"
+            echo '```'
+            grep -E '(FAILED|FLAKY|TIMEOUT)' "$RUNNER_TEMP/bazel-test.log" | sort -u | head -100
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Append the run to the soak ledger
+        if: always() && steps.test.outputs.exit_code != ''
+        env:
+          EXIT_CODE: ${{ steps.test.outputs.exit_code }}
+          RUN_ID: nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          # A run on another branch prints its row and records nothing.
+          DRY_RUN: ${{ github.ref != 'refs/heads/main' && '--dry-run' || '' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # soak-append is idempotent per run_id, which push-data-branch.sh needs to start over after a lost race.
+          tools/ci/push-data-branch.sh ${DRY_RUN:+"$DRY_RUN"} ci-soak-ledger "chore(build): record nightly flake run $RUN_ID" -- \
+            bash -euc '
+              ledger="$DATA_DIR/soak-ledger.yaml"
+              go run ./tools/bzl/soak/soak-append -file "$ledger" -run-id "$RUN_ID" -exit-code "$EXIT_CODE"
+              go run ./tools/bzl/soak/soak-check -file "$ledger" -validate
+            '
+
+      - name: Fail the job when tests failed
+        if: steps.test.outputs.exit_code != '0'
+        env:
+          EXIT_CODE: ${{ steps.test.outputs.exit_code }}
+        run: |
+          echo "::error::bazel test exited $EXIT_CODE; see the job summary"
+          exit 1

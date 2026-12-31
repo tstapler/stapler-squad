@@ -15,8 +15,6 @@
 import { test, expect, Page } from "@playwright/test";
 import { baseUrl, slotTmp } from './helpers/base-url';
 
-import { sessionEntry } from './pages/SessionsPage';
-
 const BASE_URL = baseUrl();
 
 interface QueueFixtureItem {
@@ -159,7 +157,9 @@ test.describe("review-queue-priority-tiers", () => {
     ]);
 
     await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
-    const sessionRow = sessionEntry(page, title);
+    // Matched by the row's aria-label (`Session <title>, status: ...`), not by path text: SessionRow's
+    // path line renders `existingDir`, which this fabricated session does not carry, so no path text exists.
+    const sessionRow = page.getByTestId("session-row").and(page.getByLabel(`Session ${title},`));
     await expect(sessionRow).toBeVisible({ timeout: 10000 });
     await expect(sessionRow.getByRole("status", { name: "Session is idle" })).toBeVisible();
 

@@ -1,11 +1,11 @@
 import { style } from "@vanilla-extract/css";
-import { vars } from "@/styles/theme.css";
+import { vars, zIndex } from "@/styles/theme.css";
+import { viewportOverlay } from "@/styles/viewportOverlay";
 
 export const backdrop = style({
-  position: "fixed",
-  inset: 0,
+  ...viewportOverlay,
   background: "rgba(0,0,0,0.5)",
-  zIndex: 1000,
+  zIndex: zIndex.modal,
   display: "flex",
   alignItems: "flex-start",
   justifyContent: "center",

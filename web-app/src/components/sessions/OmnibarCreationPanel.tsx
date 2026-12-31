@@ -137,6 +137,7 @@ function SessionTypeRadioGroup({ value, onChange }: SessionTypeRadioGroupProps) 
           className={styles.radioBtn}
           style={{ opacity: 0.65, fontSize: "0.75em" }}
         >
+          {/* analytics-exempt */}
           {advancedOpen ? "▴ Less" : "▾ More"}
         </button>
       }
@@ -146,7 +147,7 @@ function SessionTypeRadioGroup({ value, onChange }: SessionTypeRadioGroupProps) 
 
 // ─── OmnibarCreationPanel ────────────────────────────────────────────────────
 
-export interface OmnibarCreationPanelProps {
+interface CreationFormProps {
   formState: OmnibarFormState;
   setFormField: <K extends keyof OmnibarFormState>(key: K, value: OmnibarFormState[K]) => void;
   onSubmit: () => void;
@@ -160,6 +161,9 @@ export interface OmnibarCreationPanelProps {
   isSubmitting: boolean;
   canSubmit: boolean;
   error: string | null;
+}
+
+interface CreationTargetProps {
   showAdvanced: boolean;
   onToggleAdvanced: () => void;
   /** Pre-selected repo path (creation_with_repo mode). Shown read-only above form. */
@@ -178,6 +182,9 @@ export interface OmnibarCreationPanelProps {
   destinationPreviewIsExact?: boolean;
   /** True while the destination path preview request is in flight. */
   isDestinationPreviewLoading?: boolean;
+}
+
+interface CreationLaunchProps {
   /** Called when the user selects a launcher preset from the Presets section. */
   onPresetSelect?: (preset: LauncherPresetEntry) => void;
   /** Launcher presets — fetched once by OmnibarContext (shared with PresetDetector), passed
@@ -197,6 +204,8 @@ export interface OmnibarCreationPanelProps {
    */
   piApprovalExtensionFailed?: boolean;
 }
+
+export interface OmnibarCreationPanelProps extends CreationFormProps, CreationTargetProps, CreationLaunchProps {}
 
 // Helper: file → base64 string (strips data URL prefix).
 function fileToBase64(file: File): Promise<string> {
@@ -260,7 +269,8 @@ export function OmnibarCreationPanel({
   const [slashSuggestIndex, setSlashSuggestIndex] = useState(-1);
   const { commands: slashCommands } = useSlashCommands(path ?? "");
   const slashState = useSlashCommandSuggestions(firstPrompt, firstPromptCursor, slashCommands);
-  const isSlashDropdownVisible = slashState.isActive && slashState.suggestions.length > 0;
+  const [isSlashDismissed, setSlashDismissed] = useState(false);
+  const isSlashDropdownVisible = slashState.isActive && slashState.suggestions.length > 0 && !isSlashDismissed;
 
   const handleSlashSelect = useCallback((cmd: Parameters<typeof slashState.complete>[1]) => {
     const { newValue, newCursorPos } = slashState.complete(firstPrompt, cmd);
@@ -277,23 +287,25 @@ export function OmnibarCreationPanel({
 
   const handleFirstPromptKeyDown = useCallback((e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!isSlashDropdownVisible) return;
-    if (e.key === "ArrowDown") {
+    // A key the dropdown handles must not reach the omnibar's modal/document handlers.
+    const consume = () => {
       e.preventDefault();
+      e.stopPropagation();
+    };
+    if (e.key === "ArrowDown") {
+      consume();
       setSlashSuggestIndex((i) => Math.min(i + 1, slashState.suggestions.length - 1));
     } else if (e.key === "ArrowUp") {
-      e.preventDefault();
+      consume();
       setSlashSuggestIndex((i) => Math.max(i - 1, -1));
-    } else if (e.key === "Tab") {
-      e.preventDefault();
-      const idx = slashSuggestIndex >= 0 ? slashSuggestIndex : 0;
-      if (slashState.suggestions[idx]) handleSlashSelect(slashState.suggestions[idx]);
-    } else if (e.key === "Enter" && slashSuggestIndex >= 0) {
-      if (slashState.suggestions[slashSuggestIndex]) {
-        e.preventDefault();
-        handleSlashSelect(slashState.suggestions[slashSuggestIndex]);
-      }
+    } else if (e.key === "Tab" || (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey)) {
+      consume();
+      // With nothing highlighted, accept the top suggestion, as the "@" list does.
+      handleSlashSelect(slashState.suggestions[slashSuggestIndex] ?? slashState.suggestions[0]);
     } else if (e.key === "Escape") {
+      consume();
       setSlashSuggestIndex(-1);
+      setSlashDismissed(true);
     }
   }, [isSlashDropdownVisible, slashState, slashSuggestIndex, handleSlashSelect]);
 
@@ -307,14 +319,19 @@ export function OmnibarCreationPanel({
     pathDoesNotExist === true && sessionType === "existing_worktree";
 
   // ─── Load default parentDir from config when new_project mode is first selected ──
+  // Read at reply time: the user may have typed while the request was in flight.
+  const parentDirRef = useRef(parentDir);
+  parentDirRef.current = parentDir;
   useEffect(() => {
     if (sessionType !== "new_project" || parentDir) return;
+    // A reply for a closed panel must not reach the form, whose state outlives it.
+    let cancelled = false;
     const load = async () => {
       try {
         const client = createClient(SessionService, getConnectTransport());
         const resp = await client.getSessionDefaults({});
         const dir = resp.defaults?.newProjectBaseDir;
-        if (dir && !parentDir) {
+        if (dir && !cancelled && !parentDirRef.current) {
           setFormField("parentDir", dir);
         }
       } catch {
@@ -322,6 +339,9 @@ export function OmnibarCreationPanel({
       }
     };
     void load();
+    return () => {
+      cancelled = true;
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionType]);
 
@@ -682,6 +702,7 @@ export function OmnibarCreationPanel({
                       .filter(Boolean)
                       .join(" ")}
                   >
+                    {/* analytics-exempt */}
                     {opt.label}
                   </button>
                 ))}
@@ -851,6 +872,7 @@ export function OmnibarCreationPanel({
             disabled={isAttaching}
             aria-label="Attach files"
           >
+            {/* analytics-exempt */}
             {isAttaching ? "⏳ Uploading..." : "📎 Attach files"}
           </button>
           {attachError && (
@@ -882,6 +904,7 @@ export function OmnibarCreationPanel({
                 setFormField("firstPrompt", e.target.value);
                 setFirstPromptCursor(e.target.selectionStart ?? 0);
                 setSlashSuggestIndex(-1);
+                setSlashDismissed(false);
               }}
               onSelect={(e) => setFirstPromptCursor((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
               onKeyDown={handleFirstPromptKeyDown}
@@ -1058,6 +1081,7 @@ export function OmnibarCreationPanel({
           />
         )}
         <button type="button" className={`${buttonClass} ${buttonSecondary}`} onClick={onCancel}>
+          {/* analytics-exempt */}
           Cancel
         </button>
         <button
@@ -1067,6 +1091,7 @@ export function OmnibarCreationPanel({
           onClick={onSubmit}
           disabled={!canSubmit || isSubmitting}
         >
+          {/* analytics-exempt */}
           {isSubmitting ? "Creating..." : "Create Session"}
         </button>
       </div>

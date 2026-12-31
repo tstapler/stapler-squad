@@ -6,6 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"runtime/debug"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
 	cmdbridge "github.com/tstapler/stapler-squad/cmd"
 	"github.com/tstapler/stapler-squad/cmd/commands"
 	"github.com/tstapler/stapler-squad/config"
@@ -20,29 +35,28 @@ import (
 	mcpserver "github.com/tstapler/stapler-squad/server/mcp"
 	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
+	"github.com/tstapler/stapler-squad/server/services/federation"
+	"github.com/tstapler/stapler-squad/server/tlscert"
+	"github.com/tstapler/stapler-squad/server/web"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
-	"github.com/tstapler/stapler-squad/session/scrollback"
+	"github.com/tstapler/stapler-squad/session/hostclaim"
+	"github.com/tstapler/stapler-squad/session/movestore"
+	"github.com/tstapler/stapler-squad/session/peertunnel"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/ptydiscovery"
+	"github.com/tstapler/stapler-squad/session/sessionmove"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/telemetry"
-	"io"
-	"net"
-	"net/http"
-	"os"
-	"os/signal"
-	"path/filepath"
-	"regexp"
-	"runtime/debug"
-	"sort"
-	"strings"
-	"syscall"
-	"text/tabwriter"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
+	"github.com/tstapler/stapler-squad/server/services/claimcheck"
+	"github.com/zalando/go-keyring"
 )
 
 // Tuning for --profile's lock profiles; see profiling.Config.
@@ -75,6 +89,7 @@ var (
 	traceFlag               bool
 	listenAddrFlag          string
 	remoteAccessFlag        bool
+	enableFederationFlag    bool
 	remotePortFlag          int
 	rpIDFlag                string
 	tmuxKeepServerFlag      bool
@@ -138,7 +153,7 @@ var (
 			// subagent via .mcp.json, once per subagent process), proxy stdio tool
 			// calls to its existing /mcp endpoint instead of opening a second
 			// ent/SQLite connection + EventBus + ReviewQueue in this subprocess. Only
-			// falls back to the fully-local path (buildMCPDeps) when the HTTP server
+			// falls back to the fully-local path (server.RunStdioMCP) when the HTTP server
 			// isn't reachable, e.g. before the daemon has started.
 			if mcpFlag {
 				mcpserver.InitMCPLogging()
@@ -154,21 +169,8 @@ var (
 						return proxyErr
 					}
 				}
-				store, svc, sbMgr, storage, mcpErr := buildMCPDeps()
-				if mcpErr != nil {
-					return fmt.Errorf("mcp: init deps: %w", mcpErr)
-				}
-				// The stdio MCP server is a short-lived subprocess per session, so a
-				// load-time read of the flag (rather than a live BacklogController,
-				// which BuildCoreDeps doesn't construct) is sufficient.
-				backlogEnabled := func() bool { return cfg.GetFeatureFlag("backlog") }
-				// No BacklogService/liveness checker on this stdio fallback path
-				// (buildMCPDeps only builds Phase 1 CoreDeps) — submit_review_verdict's
-				// eager review->in_progress transition is skipped here,
-				// create_backlog_item/import_github_issue skip auto-triage, and
-				// link_session_to_item degrades to UNAVAILABLE; see RunServer's doc
-				// comment and ADR-001.
-				return mcpserver.RunServer(ctx, store, svc, sbMgr, storage, nil, nil, backlogEnabled, nil, nil, nil)
+				// Short-lived per-session subprocess: a load-time flag read suffices.
+				return server.RunStdioMCP(ctx, func() bool { return cfg.GetFeatureFlag("backlog") })
 			}
 
 			// Enable test mode if flag is set
@@ -183,6 +185,8 @@ var (
 					log.Warn("Failed to set STAPLER_SQUAD_TEST_DIR; test mode may use the wrong data directory", "err", err)
 				}
 				log.Info("Test mode enabled: using isolated data directory", "dir", testDir)
+				// No Secret Service on headless CI: without this, keychain writes fail with a D-Bus error.
+				keyring.MockInit()
 			}
 
 			// Load config first so we can configure logging properly
@@ -194,7 +198,7 @@ var (
 			// for tymuxNeeded's startup-supervision decision below: whether
 			// tymuxd needs to be running *right now*, given the flag's value at
 			// this instant.
-			resolvedBackend := session.ResolveSessionBackend(cfg, "", "")
+			resolvedBackend := proccontract.ResolveSessionBackend(cfg, "", "")
 
 			// Load discovery config
 			discoveryCfg := config.LoadDiscoveryConfig()
@@ -256,13 +260,6 @@ var (
 					return fmt.Errorf("failed to start profiling: %w", err)
 				}
 				defer cleanup()
-
-				// Monitor goroutines periodically
-				if profileFlag {
-					ctx, cancel := context.WithCancel(context.Background())
-					defer cancel()
-					go profiling.MonitorGoroutines(ctx, 10*time.Second)
-				}
 			}
 
 			// Load user-defined detector plugins from the config dir's detectors/
@@ -375,13 +372,16 @@ var (
 				svcDeps  *server.ServiceDeps
 				srv      *server.Server
 				// backlogSvc is captured from the runtime phase for startRemoteAccess.
-				backlogSvc *services.BacklogService
+				backlogSvc *backlogsvc.BacklogService
 			)
 
-			app.Phase("core-deps", func(ctx context.Context, a *warren.App) error {
+			// The signal-bound ctx, not the phase's: PR maintenance retries must stop on
+			// SIGTERM, and its retry ticker outlives this phase.
+			signalCtx := ctx
+			app.Phase("core-deps", func(_ context.Context, a *warren.App) error {
 				log.Info("Building core dependencies (phase 1/3)...")
 				var err error
-				coreDeps, err = server.BuildCoreDepsWithOptions(server.BuildOptions{})
+				coreDeps, err = server.BuildCoreDepsWithOptions(server.BuildOptions{RunPRMaintenance: true, Context: signalCtx})
 				return err
 			})
 
@@ -423,17 +423,9 @@ var (
 				// is tmux, so a session pinned to tymux by a prior process finds a daemon
 				// running when it resumes.
 				monitorTymuxd := func(ctx context.Context, daemonCfg tymux.DaemonConfig) {
-					var onSpawn func()
-					if !tymuxdKeepServerFlag {
-						// A daemon the monitor started has no startup OnStop hook; register one so
-						// it is stopped after the session close hooks (hooks run in reverse order).
-						onSpawn = func() {
-							a.OnStop("tymuxd", func(context.Context) error { return tymux.StopTymuxd() })
-						}
-					}
 					tymux.MonitorDaemon(ctx, daemonCfg, func() bool {
 						current := config.LoadConfig()
-						if tymuxNeeded(current, session.ResolveSessionBackend(current, "", "")) {
+						if tymuxNeeded(current, proccontract.ResolveSessionBackend(current, "", "")) {
 							return true
 						}
 						rows, err := coreDeps.Storage.ListInstanceData()
@@ -442,12 +434,12 @@ var (
 							return true
 						}
 						for _, row := range rows {
-							if row.Backend == session.BackendTymux && row.ArchivedAt == nil && !row.Status.IsSuspended() {
+							if row.Backend == domain.BackendTymux && row.ArchivedAt == nil && !row.Status.IsSuspended() {
 								return true
 							}
 						}
 						return false
-					}, onSpawn)
+					})
 				}
 				if tymuxNeeded(cfg, resolvedBackend) {
 					if err := startTymuxdSupervisor(ctx, tymux.ResolveDaemonConfig(), strictStartup, tymuxdKeepServerFlag,
@@ -455,6 +447,7 @@ var (
 						return err
 					}
 				} else {
+					registerTymuxdStop(tymuxdKeepServerFlag, a.OnStop)
 					a.Go("tymuxd-supervisor", func(ctx context.Context) { monitorTymuxd(ctx, tymux.ResolveDaemonConfig()) })
 				}
 
@@ -488,7 +481,7 @@ var (
 					return err
 				}
 
-				srv = server.NewServerWithDeps(address, rt.ToServerDeps())
+				srv = server.NewServerWithDeps(address, rt.ToServerDeps(), web.GetDistFS)
 				backlogSvc = rt.BacklogService
 				srv.SetHostnames(hostnames)
 
@@ -512,6 +505,12 @@ var (
 						srv.SetOrigins(append(srv.GetOrigins(), validExtraOrigins...))
 					}
 					log.Info("CORS trusted origins", "origins", srv.GetOrigins())
+				}
+
+				if raw := os.Getenv(server.TrustedProxyHostsEnv); raw != "" {
+					valid, rejected := server.ParseTrustedProxyHosts(raw)
+					srv.SetTrustedProxyHosts(valid)
+					log.Info("Trusted proxy hosts for the local listener", "hosts", valid, "rejected", len(rejected))
 				}
 
 				if err := setupLocalAuth(srv, cfg, !remoteAccessFlag && !cfg.PasskeyEnabled); err != nil {
@@ -543,7 +542,7 @@ var (
 				var remoteAccess *remoteAccessResult
 				if remoteAccessFlag || cfg.PasskeyEnabled {
 					var raErr error
-					remoteAccess, raErr = startRemoteAccess(ctx, srv, address, cfg, remotePortFlag, coreDeps.Storage, backlogSvc)
+					remoteAccess, raErr = startRemoteAccess(ctx, srv, address, cfg, remotePortFlag, coreDeps.Storage, backlogSvc, coreDeps.SessionService)
 					if raErr != nil {
 						return fmt.Errorf("start remote access: %w", raErr)
 					}
@@ -694,7 +693,7 @@ var (
 				return fmt.Errorf("failed to initialize storage: %w", err)
 			}
 
-			instances, err := storage.LoadInstances()
+			instances, err := storage.LoadInstances() //nolint:forbidigo // this CLI path acts on every stored instance
 			if err != nil {
 				return fmt.Errorf("failed to load instances: %w", err)
 			}
@@ -741,7 +740,7 @@ var (
 
 			// Test PTY discovery
 			fmt.Println("=== PTY Discovery Test ===")
-			discovery := session.NewPTYDiscovery()
+			discovery := ptydiscovery.NewPTYDiscovery()
 			discovery.SetSessions(instances)
 			err = discovery.Refresh()
 			if err != nil {
@@ -782,7 +781,7 @@ var (
 				return fmt.Errorf("failed to initialize storage: %w", err)
 			}
 
-			instances, err := storage.LoadInstances()
+			instances, err := storage.LoadInstances() //nolint:forbidigo // this CLI path acts on every stored instance
 			if err != nil {
 				return fmt.Errorf("failed to load instances: %w", err)
 			}
@@ -926,6 +925,8 @@ func init() {
 	rootCmd.Flags().BoolVar(&remoteAccessFlag, "remote-access", false,
 		"Enable remote access: starts a second HTTPS server with passkey auth on --remote-port (default 8444). "+
 			"Local server on localhost remains unchanged.")
+	rootCmd.Flags().BoolVar(&enableFederationFlag, "enable-federation", false,
+		"Federate sessions with enrolled peer instances (read-only list, detail and terminal). Requires remote access/gossip; off by default.")
 	rootCmd.Flags().IntVar(&remotePortFlag, "remote-port", 8444,
 		"Port for the remote access HTTPS server (used with --remote-access, default: 8444)")
 	rootCmd.Flags().StringVar(&rpIDFlag, "rp-id", "",
@@ -968,6 +969,7 @@ func init() {
 	rootCmd.AddCommand(resetCmd)
 	rootCmd.AddCommand(testPtyCmd)
 	rootCmd.AddCommand(listSessionsCmd)
+	rootCmd.AddCommand(newTymuxSnapshotCmd())
 	rootCmd.AddCommand(newIntegrationCredentialCmd())
 	rootCmd.AddCommand(newContractBundleCmd())
 	rootCmd.AddCommand(printQRCodesCmd)
@@ -977,6 +979,10 @@ func init() {
 	rootCmd.AddCommand(commands.NewSteerCmd())
 	rootCmd.AddCommand(commands.NewGetDiffCmd())
 	rootCmd.AddCommand(commands.EnsurePortsFreeCmd)
+	rootCmd.AddCommand(commands.NewRemoteCmd())
+	rootCmd.AddCommand(commands.NewPeerCmd())
+	rootCmd.AddCommand(commands.NewWorkspaceCmd())
+	rootCmd.AddCommand(commands.NewPeerBridgeCmd())
 }
 
 // tymuxNeeded reports whether tymuxd supervision should run for this process
@@ -987,8 +993,8 @@ func init() {
 // this process started must also trigger startup supervision, otherwise a
 // session already pinned to tymux from a prior process would find no daemon
 // running when it starts.
-func tymuxNeeded(cfg *config.Config, resolvedBackend session.ProcessManagerBackend) bool {
-	if resolvedBackend == session.BackendTymux {
+func tymuxNeeded(cfg *config.Config, resolvedBackend domain.ProcessManagerBackend) bool {
+	if resolvedBackend == domain.BackendTymux {
 		return true
 	}
 	if cfg == nil {
@@ -1016,6 +1022,7 @@ func tymuxNeeded(cfg *config.Config, resolvedBackend session.ProcessManagerBacke
 func superviseTymuxd(ctx context.Context, cfg tymux.DaemonConfig, strictStartup, keepServer bool,
 	ensure func(context.Context, tymux.DaemonConfig) (tymux.TymuxdReady, error),
 	registerStop func(name string, fn func(context.Context) error)) error {
+	registerTymuxdStop(keepServer, registerStop)
 	tymuxdReady, tymuxErr := ensure(ctx, cfg)
 	if tymuxErr != nil {
 		if strictStartup {
@@ -1025,25 +1032,19 @@ func superviseTymuxd(ctx context.Context, cfg tymux.DaemonConfig, strictStartup,
 		return nil
 	}
 
-	switch {
-	case !tymuxdReady.Spawned:
-		// This process only reused an already-healthy tymuxd -- per
-		// TymuxdReady.Spawned's doc comment (session/tymux/supervise.go),
-		// that daemon may belong to a DIFFERENT process sharing the same
-		// configDir (default/"shared" instance, or a named instance
-		// started twice). Never register a stop hook for a daemon this
-		// process didn't start -- StopTymuxd() has no ownership check of
-		// its own, only a PID file, so doing so could kill a daemon a
-		// still-running sibling process depends on (the same "isolated
-		// config dir, shared daemon" hazard config.IsNamedInstance's doc
-		// comment documents for tmux).
-		log.Info("tymuxd already running (reused, not started by this process) -- not registering a stop hook for it")
-	case !keepServer:
-		registerStop("tymuxd", func(ctx context.Context) error { return tymux.StopTymuxd() })
-	default:
-		log.Info("tymuxd will remain running across this shutdown (--tymuxd-keep-server=true)")
+	if keepServer {
+		log.Info("tymuxd will remain running across this shutdown (--tymuxd-keep-server=true)", "spawned", tymuxdReady.Spawned)
 	}
 	return nil
+}
+
+// registerTymuxdStop registers the --tymuxd-keep-server=false shutdown hook. It is registered
+// whether or not this process has spawned a daemon yet: the monitor or a first tymux session can
+// start one later, and StopOwnedTymuxd leaves a live sibling server's daemon alone.
+func registerTymuxdStop(keepServer bool, registerStop func(string, func(context.Context) error)) {
+	if !keepServer {
+		registerStop("tymuxd", func(context.Context) error { return tymux.StopOwnedTymuxd(tymux.ShutdownStopReason) })
+	}
 }
 
 func startTymuxdSupervisor(ctx context.Context, cfg tymux.DaemonConfig, strictStartup, keepServer bool,
@@ -1436,7 +1437,7 @@ func verifyHostnameOwnership(ctx context.Context, hostname string) bool {
 // per-IP hostname map (the detector's starting `networks` state).
 type remoteAccessResult struct {
 	Handler   *serverauth.Handler
-	CertStore *server.NetworkCertStore
+	CertStore *tlscert.NetworkCertStore
 	Networks  map[string][]string
 	// VerifiedHostnames is the boot-time set that passed verifyHostnameOwnership;
 	// Networks holds the raw, unverified candidates and must not feed the verdict.
@@ -1479,6 +1480,7 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 	if err != nil {
 		return nil, fmt.Errorf("create webauthn handler: %w", err)
 	}
+	installProxyPasskeyOrigins(waHandler, srv)
 
 	setupMgr := serverauth.NewSetupManager()
 	inviteMgr := serverauth.NewInviteManager()
@@ -1493,7 +1495,7 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 	go setupMgr.WatchFile(ctx, setupTokenPath)
 
 	// Register auth routes on the shared mux (accessible via both servers).
-	serverauth.RegisterRoutes(srv.Mux(), waHandler, sessions, store, setupMgr, inviteMgr, caFile, displayHost, remotePort, serverauth.RequireLocalAuth(requireLocalAuth))
+	serverauth.RegisterRoutes(srv.Mux(), waHandler, sessions, store, setupMgr, inviteMgr, caFile, displayHost, remotePort, remoteRouteOptions(srv, requireLocalAuth)...)
 
 	return &remoteAuthSetup{
 		ConfigDir: configDir,
@@ -1513,16 +1515,22 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 // project_plans/cross-host-claim-dedup/decisions/), and hands backlogSvc and
 // storage the claim checkers. backlogSvc may be nil. Failures disable gossip
 // with a warning rather than aborting remote access.
-func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, hostnames, lanIPs []string, remotePort int, storage *session.Storage, backlogSvc *services.BacklogService) {
-	hostIdentity, err := session.LoadOrCreateHostIdentity(configDir)
+//
+// The returned wait blocks until the advertiser, prune and claim-gossip loops
+// have exited, which they do once ctx is cancelled. A loop can still touch
+// configDir after the cancel, so a caller that removes configDir must wait first.
+func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, hostnames, lanIPs []string, remotePort int, storage *session.Storage, backlogSvc *backlogsvc.BacklogService, sessionSvc *services.SessionService, tlsPin func() string, tlsPinFor func(*http.Request) string, bindMove func(*sessionmove.Service, *movestore.Moves)) (wait func()) {
+	var loops sync.WaitGroup
+	wait = loops.Wait
+	hostIdentity, err := hostclaim.LoadOrCreateHostIdentity(configDir)
 	if err != nil {
 		log.Warn("failed to load/create host identity, host advertisement disabled", "err", err)
-		return
+		return wait
 	}
-	hostRegistry, err := session.NewHostRegistry(configDir, session.DefaultHostRegistryTTL)
+	hostRegistry, err := hostclaim.NewHostRegistry(configDir, hostclaim.DefaultHostRegistryTTL)
 	if err != nil {
 		log.Warn("failed to open host registry, host advertisement disabled", "err", err)
-		return
+		return wait
 	}
 	selfAddresses := make([]string, 0, len(hostnames)+len(lanIPs))
 	for _, hn := range hostnames {
@@ -1531,27 +1539,46 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 	for _, ip := range lanIPs {
 		selfAddresses = append(selfAddresses, fmt.Sprintf("%s:%d", ip, remotePort))
 	}
-	advertiser := session.NewHostAdvertiser(hostIdentity, hostRegistry, selfAddresses, session.DefaultHostAdvertisementInterval)
+	advertiser := hostclaim.NewHostAdvertiser(hostIdentity, hostRegistry, selfAddresses, hostclaim.DefaultHostAdvertisementInterval)
+	peerRoutes := peertunnel.NewRoutes(configDir)
+	advertiser.SetDialerFor(func(id hostclaim.HostID) hostclaim.DialFunc {
+		if argv, ok := peerRoutes.Lookup(id.String()); ok {
+			return peertunnel.Dialer{Argv: argv}.DialContext
+		}
+		return nil
+	})
 	serverauth.RegisterHostAdvertisementRoute(mux, hostIdentity, hostRegistry, advertiser, selfAddresses)
-	go advertiser.Run(ctx)
-	pruneTicker := time.NewTicker(session.DefaultHostAdvertisementInterval)
-	go func() {
+	wirePeerPairing(mux, advertiser, configDir, hostIdentity, hostRegistry, tlsPin, tlsPinFor)
+	if storage != nil && sessionSvc != nil {
+		// The routes answer 404 until the config-only session_move and peer_write_channel flags are on.
+		if _, err := server.WireSessionMove(ctx, mux, server.SessionMoveBoot{
+			ConfigDir: configDir, Identity: hostIdentity, Registry: hostRegistry, Storage: storage, Sessions: sessionSvc, Bind: bindMove,
+		}); err != nil {
+			log.Warn("failed to wire session move", "err", err)
+		}
+	}
+	loops.Go(func() { advertiser.Run(ctx) })
+	if enableFederationFlag {
+		startSessionFederation(ctx, mux, hostIdentity, hostRegistry, sessionSvc)
+	}
+	pruneTicker := time.NewTicker(hostclaim.DefaultHostAdvertisementInterval)
+	loops.Go(func() {
 		defer pruneTicker.Stop()
 		hostRegistry.RunPruneLoop(ctx, pruneTicker.C)
-	}()
+	})
 
-	claimIndex, err := session.NewClaimIndex(configDir, hostRegistry)
+	claimIndex, err := hostclaim.NewClaimIndex(configDir, hostRegistry)
 	if err != nil {
 		log.Warn("failed to open claim index, cross-host claim gossip disabled", "err", err)
-		return
+		return wait
 	}
-	claimGossiper, err := session.NewClaimGossiper(hostIdentity, hostRegistry, claimIndex, selfAddresses, session.DefaultHostAdvertisementInterval)
+	claimGossiper, err := hostclaim.NewClaimGossiper(hostIdentity, hostRegistry, claimIndex, selfAddresses, hostclaim.DefaultHostAdvertisementInterval)
 	if err != nil {
 		log.Warn("failed to build claim gossiper, cross-host claim gossip disabled", "err", err)
-		return
+		return wait
 	}
 	serverauth.RegisterClaimAdvertisementRoute(mux, claimIndex, claimGossiper)
-	go claimGossiper.Run(ctx)
+	loops.Go(func() { claimGossiper.Run(ctx) })
 
 	deepLinkHost := ""
 	if len(selfAddresses) > 0 {
@@ -1560,23 +1587,49 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 	recorder, err := session.NewClaimIndexRecorder(hostIdentity, claimIndex, claimGossiper, deepLinkHost, nil)
 	if err != nil {
 		log.Warn("failed to build claim recorder, claims will not be recorded", "err", err)
-		return
+		return wait
 	}
 	storage.SetClaimRecorder(recorder)
 
 	// The checks below are all gated by the cross_host_claim_dedup feature flag
 	// (off by default), so wiring them here changes nothing until it is enabled.
-	storage.SetForeignClaimLookup(services.NewFlagGatedForeignClaimLookup(recorder))
-	storage.SetPRProvenanceSource(services.NewFlagGatedPRProvenance(recorder))
+	storage.SetForeignClaimLookup(claimcheck.NewFlagGatedForeignClaimLookup(recorder))
+	storage.SetPRProvenanceSource(backlogsvc.NewFlagGatedPRProvenance(recorder))
 	if backlogSvc != nil {
-		checker := services.NewLocalClaimChecker(claimIndex, hostIdentity.ID, hostRegistry).SignLookupsWith(hostIdentity)
+		checker := claimcheck.NewLocalClaimChecker(claimIndex, hostIdentity.ID, hostRegistry).SignLookupsWith(hostIdentity)
 		backlogSvc.SetClaimChecker(checker, checker)
 	}
+	return wait
+}
+
+// wirePeerPairing makes the advertisement carry the TLS leaf pin and registers the pairing
+// endpoint. The endpoint answers 404 for everyone until the config-only peer_write_channel
+// flag is on, so wiring it changes nothing by default.
+func wirePeerPairing(mux *http.ServeMux, advertiser *hostclaim.HostAdvertiser, configDir string, identity hostclaim.HostIdentity, registry *hostclaim.HostRegistry, tlsPin func() string, tlsPinFor func(*http.Request) string) {
+	if tlsPin != nil {
+		advertiser.SetTLSPin(tlsPin)
+	}
+	if err := server.RegisterPeerPairing(mux, server.PeerPairingConfig{ConfigDir: configDir, Identity: identity, Registry: registry, TLSPin: tlsPin, TLSPinFor: tlsPinFor}); err != nil {
+		log.Warn("failed to register the peer pairing endpoint", "err", err)
+	}
+}
+
+// startSessionFederation serves this host's own sessions to enrolled peers and
+// merges theirs into sessionSvc's ListSessions. sessionSvc may be nil.
+func startSessionFederation(ctx context.Context, mux *http.ServeMux, identity hostclaim.HostIdentity, registry *hostclaim.HostRegistry, sessionSvc *services.SessionService) {
+	if sessionSvc == nil {
+		return
+	}
+	mux.HandleFunc("GET "+hostclaim.SessionFederationEndpointPath, federation.SessionFederationHandler(registry, sessionSvc.LocalSessions))
+	mux.HandleFunc("GET "+hostclaim.SessionFederationTerminalPath, federation.SessionFederationTerminalHandler(registry, sessionSvc.LocalPaneSnapshot, 250*time.Millisecond))
+	federated := federation.NewFederatedSessions(identity, registry)
+	sessionSvc.SetFederation(federated)
+	go federated.Run(ctx, federation.DefaultFederationRefreshInterval)
 }
 
 // startRemoteAccess starts a second HTTPS server on all interfaces with passkey
 // authentication, while the local server on localhost stays unchanged.
-func startRemoteAccess(ctx context.Context, srv *server.Server, localAddr string, cfg *config.Config, remotePort int, storage *session.Storage, backlogSvc *services.BacklogService) (*remoteAccessResult, error) {
+func startRemoteAccess(ctx context.Context, srv *server.Server, localAddr string, cfg *config.Config, remotePort int, storage *session.Storage, backlogSvc *backlogsvc.BacklogService, sessionSvc *services.SessionService) (*remoteAccessResult, error) {
 	// Detect every LAN IP (not just the OS-preferred outbound one, which can
 	// be a VPN tunnel) for QR code URLs and TLS cert SANs.
 	lanIPs := detectLANIPs(ctx)
@@ -1600,14 +1653,14 @@ func startRemoteAccess(ctx context.Context, srv *server.Server, localAddr string
 		networks[ip] = append([]string{ip}, resolveLANHostnames(ctx, ip)...)
 	}
 
-	caFile, netCerts, err := server.EnsureNetworkTLSCerts(networks)
+	caFile, netCerts, err := tlscert.EnsureNetworkTLSCerts(networks)
 	if err != nil {
 		return nil, fmt.Errorf("ensure TLS certs: %w", err)
 	}
-	certStore := server.NewNetworkCertStore(netCerts)
+	certStore := tlscert.NewNetworkCertStore(netCerts)
 
 	tlsCfg := &tls.Config{
-		GetCertificate: server.GetCertificateByLocalAddr(certStore),
+		GetCertificate: tlscert.GetCertificateByLocalAddr(certStore),
 		MinVersion:     tls.VersionTLS12,
 	}
 
@@ -1682,7 +1735,20 @@ func startRemoteAccess(ctx context.Context, srv *server.Server, localAddr string
 	}
 	configDir, store, sessions, waHandler, setupMgr := auth.ConfigDir, auth.Store, auth.Sessions, auth.WAHandler, auth.SetupMgr
 
-	startHostGossip(ctx, srv.Mux(), configDir, hostnames, lanIPs, remotePort, storage, backlogSvc)
+	// The advertisement carries the primary LAN leaf's pin; pairing reports the leaf served on its own
+	// connection (LeafPinForRequest), which is the loopback leaf through a tunnel.
+	primaryLeafPin := func() string {
+		nc, ok := certStore.Load()[lanIPStr]
+		if !ok {
+			return ""
+		}
+		pin, err := tlscert.LeafSPKIPin(nc.Cert)
+		if err != nil {
+			return ""
+		}
+		return pin
+	}
+	startHostGossip(ctx, srv.Mux(), configDir, hostnames, lanIPs, remotePort, storage, backlogSvc, sessionSvc, primaryLeafPin, tlscert.LeafPinForRequest(certStore), srv.BindSessionMove)
 
 	// Start the remote HTTPS server with auth middleware applied.
 	if err := srv.StartRemote(ctx, remoteAddr, tlsCfg, middleware.Auth(sessions, middleware.WithSelfAuthenticatedPaths(srv.SelfAuthenticatedPath)), middleware.AuthRequires(sessions)); err != nil {
@@ -1693,7 +1759,7 @@ func startRemoteAccess(ctx context.Context, srv *server.Server, localAddr string
 	srv.SetHTTPSURL(origin)
 
 	// Bootstrap: if no passkeys registered, print setup + CA QR codes.
-	if !store.HasCredentials() {
+	if needsRemoteBootstrap(store, passkeyProxyOn.Load()) {
 		token, tokenErr := setupMgr.Init()
 		if tokenErr != nil {
 			log.Warn("Failed to generate setup token", "err", tokenErr)
@@ -1746,7 +1812,7 @@ func startHostnameDetector(mux *http.ServeMux, srv *server.Server, remoteAccess 
 	onStop func(name string, fn func(context.Context) error)) *HostnameDetector {
 	initialNetworks := map[string][]string{}
 	var waHandler *serverauth.Handler
-	var certStore *server.NetworkCertStore
+	var certStore *tlscert.NetworkCertStore
 	var initialVerified []string
 	if remoteAccess != nil {
 		initialVerified = remoteAccess.VerifiedHostnames
@@ -1904,30 +1970,9 @@ func mcpProxyURL(listenAddr string) string {
 	return "http://" + net.JoinHostPort(host, port) + "/mcp"
 }
 
-// buildMCPDeps creates the minimal server dependencies needed by the MCP server.
-// Uses Phase 1+2 only (no tmux startup, no HTTP listener, no background pollers).
-// The ScrollbackManager is read-only in MCP mode — it reads from the same storage
-// path written by the HTTP server process.
-func buildMCPDeps() (session.InstanceStore, *services.SessionService, *scrollback.ScrollbackManager, *session.Storage, error) {
-	core, err := server.BuildCoreDeps()
-	if err != nil {
-		return nil, nil, nil, nil, err
-	}
-
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("cannot determine home directory for scrollback storage: %w", err)
-	}
-	sbConfig := scrollback.DefaultScrollbackConfig()
-	sbConfig.StoragePath = filepath.Join(homeDir, ".stapler-squad", "sessions")
-	sbMgr := scrollback.NewScrollbackManager(sbConfig)
-
-	return core.Storage, core.SessionService, sbMgr, core.Storage, nil
-}
-
 // runListKnownHosts implements --list-known-hosts: open this instance's
 // local Workspace Host Registry (using the same state-dir resolution as
-// startRemoteAccess's session.NewHostRegistry call) and print its current
+// startRemoteAccess's hostclaim.NewHostRegistry call) and print its current
 // contents to out. Registry-open failures (e.g. a corrupted
 // host_registry.json) are returned as a single-line error, mirroring
 // runOpenURL's error-handling convention, rather than exiting via panic.
@@ -1936,7 +1981,7 @@ func runListKnownHosts(out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("list-known-hosts: failed to resolve config directory: %w", err)
 	}
-	registry, err := session.NewHostRegistry(configDir, session.DefaultHostRegistryTTL)
+	registry, err := hostclaim.NewHostRegistry(configDir, hostclaim.DefaultHostRegistryTTL)
 	if err != nil {
 		return fmt.Errorf("list-known-hosts: failed to open host registry: %w", err)
 	}
@@ -1948,7 +1993,7 @@ func runListKnownHosts(out io.Writer) error {
 // advertised address(es), last-seen time) to out, sorted by HostID for
 // deterministic output. Separated from runListKnownHosts so the formatting
 // logic is directly testable without touching disk.
-func formatKnownHosts(out io.Writer, entries []session.RegistryEntry) {
+func formatKnownHosts(out io.Writer, entries []hostclaim.RegistryEntry) {
 	if len(entries) == 0 {
 		fmt.Fprintln(out, "No known hosts.")
 		return

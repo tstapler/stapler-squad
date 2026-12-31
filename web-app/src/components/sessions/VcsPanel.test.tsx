@@ -11,7 +11,11 @@ jest.mock("@/lib/contexts/SessionVcsContext", () => ({
 }));
 
 jest.mock("./DiffPane", () => ({
-  DiffPane: ({ content }: { content: string }) => <pre data-testid="mock-diff-pane">{content}</pre>,
+  DiffPane: ({ content, contentContextLines }: { content: string; contentContextLines?: number }) => (
+    <pre data-testid="mock-diff-pane" data-content-context={contentContextLines}>
+      {content}
+    </pre>
+  ),
 }));
 
 jest.mock("@/lib/contexts/AnalyticsContext", () => ({
@@ -136,7 +140,7 @@ describe("VcsPanel", () => {
         statusLoading: false,
         error: null,
         refresh: jest.fn(),
-        diff: diffContent === null ? null : { content: diffContent, added: 1, removed: 1 },
+        diff: diffContent === null ? null : { content: diffContent, added: 1, removed: 1, contextLines: 23 },
         diffLoading,
         diffContextLines: 0,
         setDiffContextLines: jest.fn(),
@@ -150,6 +154,7 @@ describe("VcsPanel", () => {
       fireEvent.click(screen.getByRole("button", { name: /src\/foo\.ts/ }));
       expect(screen.getByTestId("file-diff-view")).toBeInTheDocument();
       expect(screen.getByTestId("mock-diff-pane")).toHaveTextContent("+b");
+      expect(screen.getByTestId("mock-diff-pane")).toHaveAttribute("data-content-context", "23");
       expect(screen.queryByTestId("vcs-widget-loaded")).not.toBeInTheDocument();
       expect(onNavigateToFile).not.toHaveBeenCalled();
 

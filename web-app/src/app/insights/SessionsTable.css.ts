@@ -61,7 +61,6 @@ export const th = style({
   fontSize: vars.fontSize.xs,
   fontWeight: vars.fontWeight.medium,
   borderBottom: `1px solid ${vars.color.borderSubtle}`,
-  whiteSpace: "nowrap",
 });
 
 export const thRight = style([
@@ -84,7 +83,8 @@ export const td = style({
   padding: `${vars.space[2]} ${vars.space[2]}`,
   color: vars.color.textPrimary,
   borderBottom: `1px solid ${vars.color.borderSubtle}`,
-  maxWidth: "180px",
+  // Narrow enough that all 11 columns fit a 1280px window; the full text is in each cell's title.
+  maxWidth: "140px",
   overflow: "hidden",
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
@@ -97,7 +97,7 @@ export const tdRight = style([
 
 export const tdMono = style([
   td,
-  { fontFamily: vars.font.mono, fontSize: vars.fontSize.xs, color: vars.color.textMuted },
+  { fontFamily: vars.font.mono, fontSize: vars.fontSize.xs, color: vars.color.textMuted, maxWidth: "150px" },
 ]);
 
 export const orphanBadge = style({

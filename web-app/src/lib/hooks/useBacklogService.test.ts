@@ -21,7 +21,7 @@
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { renderHook, waitFor } from "@testing-library/react";
-import { BacklogItemSchema, ItemSessionSchema, TriageResultSchema } from "@/gen/session/v1/backlog_pb";
+import { BacklogItemSchema, ItemSessionSchema, TriageResultSchema, WorkflowSuggestionSchema } from "@/gen/session/v1/backlog_pb";
 import { mapBacklogItem, useBacklogSessionIndex } from "./useBacklogService";
 
 const mockGetSessionBacklogIndex = jest.fn();
@@ -29,6 +29,24 @@ jest.mock("@connectrpc/connect", () => ({
   createClient: () => ({ getSessionBacklogIndex: mockGetSessionBacklogIndex }),
 }));
 jest.mock("@/lib/api/transport", () => ({ getConnectTransport: () => ({}) }));
+
+describe("mapBacklogItem workflowSuggestions targetStatus", () => {
+  it("mapBacklogItem_should_MapTargetStatus_When_Set_And_EmptyString_When_Absent", () => {
+    const proto = create(BacklogItemSchema, {
+      id: "item-ts",
+      title: "t",
+      status: "review",
+      workflowSuggestions: [
+        create(WorkflowSuggestionSchema, { suggestionId: "a", actionType: "transition_status", recommendation: "r", targetStatus: "done" }),
+        create(WorkflowSuggestionSchema, { suggestionId: "b", actionType: "operator_note", recommendation: "r" }),
+      ],
+    });
+
+    const item = mapBacklogItem(proto);
+
+    expect(item.workflowSuggestions?.map((w) => w.targetStatus)).toEqual(["done", ""]);
+  });
+});
 
 describe("mapBacklogItem triageStatus derivation", () => {
   it("mapBacklogItem_should_LeaveTriageStatusUndefined_When_NoTriageSessionExists", () => {

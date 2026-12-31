@@ -1,8 +1,8 @@
 "use client";
 // +feature: shell-tabs
 
-import { useState, useCallback, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useState, useCallback, useRef } from "react";
+import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { RepoPathInput } from "@/components/ui/RepoPathInput";
 import { addRecentShellCommand, getRecentShellCommands } from "@/lib/omnibar/recentShellCommands";
 import * as styles from "./NewShellDialog.css";
@@ -23,20 +23,6 @@ export function NewShellDialog({ onSubmit, onCancel, defaultWorkingDir = "" }: N
 
   const nameInputRef = useRef<HTMLInputElement>(null);
 
-  // Focus name input on mount
-  useEffect(() => {
-    nameInputRef.current?.focus();
-  }, []);
-
-  // Close on Escape key
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [onCancel]);
-
   const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -56,14 +42,10 @@ export function NewShellDialog({ onSubmit, onCancel, defaultWorkingDir = "" }: N
     }
   }, [onSubmit, name, command, workingDir]);
 
-  const handleOverlayClick = useCallback((e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) onCancel();
-  }, [onCancel]);
-
-  const content = (
-    <div className={styles.overlay} onClick={handleOverlayClick} role="dialog" aria-modal="true" aria-labelledby="new-shell-dialog-title">
-      <div className={styles.dialog}>
-        <h2 id="new-shell-dialog-title" className={styles.title}>New Shell</h2>
+  return (
+    <ModalFrame onClose={onCancel} size="sm" focus={{ initial: nameInputRef }} testIds={{ overlay: "new-shell-overlay" }}>
+      <div className={styles.content}>
+        <ModalHeading className={styles.title}>New Shell</ModalHeading>
 
         <form onSubmit={handleSubmit}>
           <div className={styles.fieldGroup}>
@@ -100,7 +82,7 @@ export function NewShellDialog({ onSubmit, onCancel, defaultWorkingDir = "" }: N
                     className={styles.suggestionChip}
                     data-testid="new-shell-recent-command"
                     onClick={() => setCommand(cmd)}
-                  >
+                  >{/* analytics-exempt */}
                     {cmd}
                   </button>
                 ))}
@@ -121,17 +103,16 @@ export function NewShellDialog({ onSubmit, onCancel, defaultWorkingDir = "" }: N
           {error && <p className={styles.errorText} style={{ marginTop: "8px" }}>{error}</p>}
 
           <div className={styles.actions}>
+            {// analytics-exempt
             <button type="button" className={styles.cancelButton} onClick={onCancel} disabled={isSubmitting}>
               Cancel
-            </button>
+            </button>}
             <button type="submit" className={styles.submitButton} disabled={isSubmitting}>
               {isSubmitting ? "Spawning..." : "Spawn Shell"}
             </button>
           </div>
         </form>
       </div>
-    </div>
+    </ModalFrame>
   );
-
-  return createPortal(content, document.body);
 }

@@ -1,8 +1,8 @@
 /**
  * Seeds the pending entities behind inline notification actions through seams the server already
  * exposes: the real PermissionRequest hook (a pending approval), CreateGuidanceRequest, the e2e-local
- * backlog debug endpoints and SendNotification for the history row that carries the metadata keys the
- * descriptor builder reads (server/services/notification_actions.go).
+ * backlog debug endpoints and SendNotification (except guidance, whose row the server raises) for the
+ * history row that carries the metadata keys the descriptor builder reads (server/services/notification_actions.go).
  */
 import os from 'os';
 import path from 'path';
@@ -92,7 +92,7 @@ export interface SeededGuidance {
   question: string;
 }
 
-/** A standalone guidance request with `options` as one-tap answers, plus the history row that offers it. */
+/** A standalone guidance request with `options` as one-tap answers; the server raises the history row that offers it. */
 export async function seedGuidance(
   request: APIRequestContext,
   baseUrl: string,
@@ -108,12 +108,6 @@ export async function seedGuidance(
   );
   if (!created.ok()) throw new Error(`CreateGuidanceRequest failed: ${created.status()} ${await created.text()}`);
   const { request: row } = (await created.json()) as { request: { id: string } };
-  await sendNotification(request, baseUrl, {
-    sessionId: `e2e-guidance-${question}`,
-    type: 'INFO',
-    title: question,
-    metadata: { guidance_request_id: row.id },
-  });
   await untilPersisted(request, baseUrl, 'guidance_request_id', row.id);
   return { id: row.id, question };
 }
@@ -175,6 +169,7 @@ export interface SeedQuestion {
 export interface SeededQuestionCard {
   rowId: string;
   question: string;
+  sessionUuid: string;
 }
 
 /**
@@ -214,7 +209,7 @@ export async function seedQuestionCard(
     },
   });
   await untilPersisted(request, baseUrl, 'guidance_request_id', id);
-  return { rowId: id, question: first.text };
+  return { rowId: id, question: first.text, sessionUuid };
 }
 
 /** Reads a durable question back, the way the card does. */
@@ -238,9 +233,27 @@ const FAKE_PANE = path.resolve(__dirname, '../fixtures/fake-question-pane.sh');
 // The captured dialog's own question and labels (session/testdata/reply_dialogs/question_single_select_3opts.txt).
 export const DIALOG_QUESTION = { text: 'Which color should the spike use?', header: 'Color', options: ['Red', 'Green', 'Blue'] };
 
+const sessionTitlesToCleanUp = new Set<string>();
+
+/** Remember a session this worker created so `deleteTrackedSessions` removes it before another project reuses the server. */
+export function trackSessionForCleanup(title: string): void {
+  sessionTitlesToCleanUp.add(title);
+}
+
+/** Delete every tracked session: a live question session otherwise shows up in later specs' review queue. */
+export async function deleteTrackedSessions(client: SessionClient): Promise<void> {
+  if (sessionTitlesToCleanUp.size === 0) return;
+  const sessions = await client.listSessions();
+  for (const s of sessions.filter((x) => sessionTitlesToCleanUp.has(x.title))) {
+    await client.deleteSession(s.id, true).catch(() => {});
+  }
+  sessionTitlesToCleanUp.clear();
+}
+
 /** A session whose pane shows the fixture dialog; `keyFile` receives the key it is sent. */
 export async function fakePaneSession(client: SessionClient, title: string, mode = ''): Promise<{ title: string; keyFile: string }> {
   const keyFile = path.join(os.tmpdir(), `ssq-fake-pane-${title}.key`);
+  trackSessionForCleanup(title);
   await client.createSession({ title, path: '/tmp', program: `bash ${FAKE_PANE} ${keyFile} ${mode}`.trim() });
   return { title, keyFile };
 }

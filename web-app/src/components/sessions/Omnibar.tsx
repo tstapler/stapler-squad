@@ -75,6 +75,8 @@ import {
 } from "./Omnibar.css";
 import { lazyComponent } from "@/lib/lazy";
 import { OmnibarBacklogButton } from "./OmnibarBacklogButton";
+import { OmnibarFindPrAction } from "./OmnibarFindPrAction";
+import { useSessionRepoPaths } from "@/lib/hooks/useSessionRepoPaths";
 import { useBacklogService, type BacklogItem } from "@/lib/hooks/useBacklogService";
 import { useBacklogCreationNotifier } from "@/lib/hooks/useBacklogCreationNotifier";
 import { useNotificationCommands } from "@/lib/contexts/notificationContexts";
@@ -310,14 +312,51 @@ export function Omnibar({
 }: OmnibarProps) {
   const router = useRouter();
   const { setTheme } = useTheme();
-  const { createBacklogItemFromChat } = useBacklogService();
+  const { createBacklogItemFromChat, parseBacklogItemIntent, getBacklogItem, updateBacklogItem } = useBacklogService();
   const { trackItem } = useBacklogCreationNotifier();
   const { addNotification } = useNotificationCommands();
+  const knownRepoPaths = useSessionRepoPaths();
+
+  // Fire-and-forget: best-effort title/description/AC enrichment for items triage
+  // did not pick up. Skips if the user edited the item while the LLM call ran.
+  const enrichBacklogItemInBackground = useCallback(
+    async (item: BacklogItem, text: string) => {
+      const draft = await parseBacklogItemIntent(text, knownRepoPaths);
+      if (!draft) return;
+      const current = await getBacklogItem(item.id);
+      if (
+        !current ||
+        current.title !== item.title ||
+        current.description !== item.description ||
+        current.acCriteria.length !== item.acCriteria.length
+      ) {
+        return;
+      }
+      const updated = await updateBacklogItem(item.id, {
+        title: draft.title || item.title,
+        description: draft.description || item.description,
+        ...(draft.acceptanceCriteria.length > 0 && {
+          acCriteria: draft.acceptanceCriteria.map((acText, index) => ({ index, text: acText, status: "pending" as const })),
+        }),
+      });
+      if (!updated) return;
+      addNotification({
+        sessionId: "",
+        sessionName: "",
+        title: "Backlog item enriched",
+        message: updated.title,
+        notificationType: "info",
+        onView: () => router.push(`/backlog?item=${item.id}`),
+      });
+    },
+    [parseBacklogItemIntent, getBacklogItem, updateBacklogItem, knownRepoPaths, addNotification, router]
+  );
+
   const createBacklogItemInBackground = useCallback(
-    async (text: string) => {
+    async (text: string, repoPath: string) => {
       let result: Awaited<ReturnType<typeof createBacklogItemFromChat>> = null;
       try {
-        result = await createBacklogItemFromChat(text);
+        result = await createBacklogItemFromChat(text, undefined, repoPath);
       } catch {
         // fall through to the failure notification
       }
@@ -331,17 +370,23 @@ export function Omnibar({
         });
         return;
       }
-      trackItem(result.item.id, result.item.title);
+      const { item, triageTriggered } = result;
+      trackItem(item.id, item.title);
       addNotification({
         sessionId: "",
         sessionName: "",
-        title: "Backlog item created — triage starting",
-        message: result.item.title,
+        title: triageTriggered
+          ? "Backlog item created — triage underway"
+          : "Backlog item created — triage could not start",
+        message: triageTriggered
+          ? item.title
+          : `${item.title}\n${repoPath ? "Check the repo path and re-run triage from the item." : "Add a repo path to enable automatic triage."}`,
         notificationType: "info",
-        onView: () => router.push(`/backlog?item=${result.item.id}`),
+        onView: () => router.push(`/backlog?item=${item.id}`),
       });
+      if (!triageTriggered) enrichBacklogItemInBackground(item, text).catch(() => {});
     },
-    [createBacklogItemFromChat, trackItem, addNotification, router]
+    [createBacklogItemFromChat, trackItem, addNotification, router, enrichBacklogItemInBackground]
   );
 
   // Input state
@@ -381,11 +426,6 @@ export function Omnibar({
       setUIState((prev) => ({ ...prev, [key]: value })),
     [],
   );
-
-  const [activeDropdown, setActiveDropdown] = useState<
-    "alias" | "workflow" | "search" | null
-  >(null);
-  const [aliasSuggestIndex, setAliasSuggestIndex] = useState(-1);
 
   // Submission state
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -676,6 +716,14 @@ export function Omnibar({
 
   // Discovery mode derived from modeState
   const isDiscoveryMode = modeState.type === "discovery";
+
+  // A pasted github.com PR URL also offers "Find sessions for owner/repo#N" (design/ux.md S9).
+  const findPrRef = useRef<HTMLButtonElement>(null);
+  const findPrTarget = useMemo(() => {
+    const ref = detection?.gitHubRef;
+    if (detection?.type !== InputType.GitHubPR || !ref?.prNumber || isDiscoveryMode) return null;
+    return { host: ref.host ?? "github.com", owner: ref.owner, repo: ref.repo, number: ref.prNumber };
+  }, [detection, isDiscoveryMode]);
 
   // @command autocomplete — active while user is typing "@slug" (no space yet)
   const {
@@ -1021,16 +1069,6 @@ export function Omnibar({
     }
   }, [isAtCommand, setUIField]);
 
-  useEffect(() => {
-    if (isAliasPaletteVisible) {
-      setActiveDropdown("alias");
-    } else if (isAtDropdownVisible) {
-      setActiveDropdown("workflow");
-    } else {
-      setActiveDropdown(null);
-    }
-  }, [isAliasPaletteVisible, isAtDropdownVisible]);
-
   // On open: apply initialMode if provided
   useEffect(() => {
     if (isOpen && initialMode === "creation") {
@@ -1132,71 +1170,44 @@ export function Omnibar({
   // Handle keyboard shortcuts
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      // Alias palette keyboard navigation
-      if (activeDropdown === "alias" && filteredAliases.length > 0) {
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          setAliasSuggestIndex((i) =>
-            Math.min(i + 1, filteredAliases.length - 1),
-          );
-          return;
-        }
-        if (e.key === "ArrowUp") {
-          e.preventDefault();
-          setAliasSuggestIndex((i) => Math.max(i - 1, -1));
-          return;
-        }
-        if (e.key === "Tab" || e.key === "Enter") {
-          e.preventDefault();
-          // Default to the top suggestion when nothing has been arrow-key-highlighted,
-          // matching Tab's fallback so a bare Enter accepts the best match.
-          const idx = aliasSuggestIndex >= 0 ? aliasSuggestIndex : 0;
-          if (filteredAliases[idx]) {
-            setInput(completeAlias(filteredAliases[idx]));
-            setAliasSuggestIndex(-1);
-          }
-          return;
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          if (input.length > 1) {
-            setInput("@");
-          } else {
-            setInput("");
-          }
-          setAliasSuggestIndex(-1);
-          return;
-        }
+      if (findPrTarget && e.key === "ArrowDown" && e.target === inputRef.current) {
+        e.preventDefault();
+        findPrRef.current?.focus();
+        return;
       }
-
-      // @command autocomplete (highest priority when visible)
-      if (isAtDropdownVisible) {
+      // "@" list: aliases then workflows, under one cursor (atSuggestIndex).
+      if (isAliasPaletteVisible || isAtDropdownVisible) {
+        const total = filteredAliases.length + atSuggestions.length;
+        const cursor = atSuggestIndex < total ? atSuggestIndex : -1;
         if (e.key === "ArrowDown") {
           e.preventDefault();
-          setUIField(
-            "atSuggestIndex",
-            Math.min(atSuggestIndex + 1, atSuggestions.length - 1),
-          );
+          setUIField("atSuggestIndex", Math.min(cursor + 1, total - 1));
           return;
         }
         if (e.key === "ArrowUp") {
           e.preventDefault();
-          setUIField("atSuggestIndex", Math.max(atSuggestIndex - 1, -1));
+          setUIField("atSuggestIndex", Math.max(cursor - 1, -1));
           return;
         }
         if (e.key === "Tab" || e.key === "Enter") {
-          // Default to the top suggestion when nothing has been arrow-key-highlighted,
-          // matching Tab's existing fallback so a bare Enter accepts the best match.
-          const idx = atSuggestIndex >= 0 ? atSuggestIndex : 0;
-          if (atSuggestions[idx]) {
+          // With nothing highlighted, Tab and Enter both accept the top suggestion.
+          const idx = Math.max(cursor, 0);
+          if (idx < total) {
             e.preventDefault();
-            setInput(completeAtCommand(atSuggestions[idx]));
+            setInput(
+              idx < filteredAliases.length
+                ? completeAlias(filteredAliases[idx])
+                : completeAtCommand(atSuggestions[idx - filteredAliases.length]),
+            );
             setUIField("atSuggestIndex", -1);
           }
           return;
         }
         if (e.key === "Escape") {
+          // Stop the native event so the global document listener doesn't also close the omnibar.
+          e.preventDefault();
           e.nativeEvent.stopImmediatePropagation();
+          setInput(input.length > 1 ? "@" : "");
           setUIField("atSuggestIndex", -1);
           return;
         }
@@ -1340,11 +1351,11 @@ export function Omnibar({
       atSuggestions,
       completeAtCommand,
       setUIField,
-      activeDropdown,
-      aliasSuggestIndex,
+      isAliasPaletteVisible,
       filteredAliases,
       completeAlias,
       input,
+      findPrTarget,
     ],
   );
 
@@ -1764,7 +1775,6 @@ export function Omnibar({
       setIsSubmitting(false);
       isSubmittingRef.current = false;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- pre-existing; adding formState.fanoutCount/setFormField would change re-render/callback-identity behavior, unverified here
   }, [
     canSubmit,
     isSubmitting,
@@ -1793,6 +1803,8 @@ export function Omnibar({
     formState.autonomousMode,
     formState.extraArgs,
     formState.remoteName,
+    formState.fanoutCount,
+    setFormField,
     router,
     setTheme,
   ]);
@@ -1847,10 +1859,10 @@ export function Omnibar({
         <div className={modal} data-testid="omnibar-modal" onClick={(e) => e.stopPropagation()}>
           <BacklogComposeWidget
             initialText={backlogComposeText}
-            onSubmit={(text) => {
+            onSubmit={(text, repoPath) => {
               setBacklogComposeText(null);
               onClose();
-              void createBacklogItemInBackground(text);
+              void createBacklogItemInBackground(text, repoPath);
             }}
             onCancel={(draft) => {
               setInput(draft);
@@ -1987,10 +1999,10 @@ export function Omnibar({
           <AliasPalette
             aliases={filteredAliases}
             input={input}
-            selectedIndex={aliasSuggestIndex}
+            selectedIndex={atSuggestIndex < filteredAliases.length ? atSuggestIndex : -1}
             onSelect={(alias) => {
               setInput(completeAlias(alias));
-              setAliasSuggestIndex(-1);
+              setUIField("atSuggestIndex", -1);
             }}
             error={aliasError}
           />
@@ -2001,7 +2013,7 @@ export function Omnibar({
           <AtCommandDropdown
             id="at-command-listbox"
             suggestions={atSuggestions}
-            selectedIndex={atSuggestIndex}
+            selectedIndex={atSuggestIndex < filteredAliases.length ? -1 : atSuggestIndex - filteredAliases.length}
             onSelect={(wf) => {
               setInput(completeAtCommand(wf));
               setUIField("atSuggestIndex", -1);
@@ -2206,6 +2218,16 @@ export function Omnibar({
               {typeInfo.icon} {typeInfo.label}
             </span>
           </div>
+        )}
+
+        {findPrTarget && sessionType !== "one_off" && (
+          <OmnibarFindPrAction
+            ref={findPrRef}
+            pr={findPrTarget}
+            onOpenSession={onNavigateToSession}
+            onDone={onClose}
+            onFocusInput={() => inputRef.current?.focus()}
+          />
         )}
 
         {/* Creation form + footer — delegated to OmnibarCreationPanel */}

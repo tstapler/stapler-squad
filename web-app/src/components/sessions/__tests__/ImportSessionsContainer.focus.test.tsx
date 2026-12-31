@@ -55,10 +55,10 @@ jest.mock("../ImportExternalSessionsPanel", () => ({
     onImport?: (candidates: ExternalSessionCandidateRef[]) => void;
   }) => (
     <>
-      <button data-testid="import-row-a" onClick={() => onImport?.([candidate("a")])}>
+      <button data-testid="import-row-a" onClick={() => onImport?.([candidate("a")])}>{/* analytics-exempt */}
         Import a
       </button>
-      <button data-testid="import-row-b" onClick={() => onImport?.([candidate("b")])}>
+      <button data-testid="import-row-b" onClick={() => onImport?.([candidate("b")])}>{/* analytics-exempt */}
         Import b
       </button>
     </>
@@ -143,6 +143,7 @@ describe("Import flow focus restoration", () => {
     fireEvent.click(opener);
     await waitFor(() => expect(screen.getByTestId("import-preview-dialog")).toBeInTheDocument());
 
+    await waitFor(() => expect(screen.getByTestId("import-preview-confirm-button")).toBeEnabled());
     fireEvent.click(screen.getByTestId("import-preview-confirm-button"));
 
     await waitFor(() => expect(screen.getByTestId("confirm-kill-dialog")).toBeInTheDocument());
@@ -179,6 +180,7 @@ describe("Import flow focus restoration", () => {
     fireEvent.click(opener);
     await waitFor(() => expect(screen.getByTestId("import-preview-dialog")).toBeInTheDocument());
 
+    await waitFor(() => expect(screen.getByTestId("import-preview-confirm-button")).toBeEnabled());
     fireEvent.click(screen.getByTestId("import-preview-confirm-button"));
 
     await waitFor(() => expect(screen.getByTestId("confirm-kill-dialog")).toBeInTheDocument());

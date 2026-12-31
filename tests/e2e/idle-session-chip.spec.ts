@@ -29,8 +29,6 @@
 import { test, expect, Page } from "@playwright/test";
 import { baseUrl, slotTmp } from './helpers/base-url';
 
-import { sessionEntry } from './pages/SessionsPage';
-
 const BASE_URL = baseUrl();
 
 async function mockIdleSession(page: Page, sessionId: string, title: string) {
@@ -61,7 +59,9 @@ test.describe("idle-session-chip", () => {
 
     await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
 
-    const row = sessionEntry(page, title);
+    // Matched by the row's aria-label (`Session <title>, status: ...`), not by path text: SessionRow's
+    // path line renders `existingDir`, which this fabricated session does not carry, so no path text exists.
+    const row = page.getByTestId("session-row").and(page.getByLabel(`Session ${title},`));
     await expect(row).toBeVisible({ timeout: 10000 });
 
     const chip = row.getByRole("status", { name: "Session is idle" });

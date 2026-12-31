@@ -8,22 +8,34 @@ import { resizeHandle as resizeHandleCss } from "@/styles/pane/resizeHandle.css"
 import { useRouter, useSearchParams } from "@/lib/nav";
 import { useAnalytics } from "@/lib/analytics";
 import { usePageView } from "@/lib/analytics/usePageView";
-import { AppLink } from "@/components/ui/AppLink";
+import { BacklogViewTabs } from "@/components/backlog/BacklogViewTabs";
 import { BacklogItemDetail } from "@/components/backlog/BacklogItemDetail";
 import { BacklogItemForm } from "@/components/backlog/BacklogItemForm";
 import { BacklogEmptyState, FilterZeroState, FooterNudge } from "@/components/backlog/BacklogEmptyState";
 import { VaguenessPromptModal } from "@/components/backlog/VaguenessPromptModal";
 import { BacklogTourModal } from "@/components/backlog/BacklogTourModal";
+import { ModalFrame } from "@/components/ui/ModalFrame";
 import { useBacklogTour } from "@/components/backlog/useBacklogTour";
 import { GitHubIssuePicker } from "@/components/backlog/GitHubIssuePicker";
 import { ClaimedElsewhereNotice, type ClaimedElsewhereEntry } from "@/components/backlog/ClaimedElsewhereNotice";
 import { ConnectionIndicator } from "@/components/backlog/ConnectionIndicator";
-import { BacklogService } from "@/gen/session/v1/backlog_pb";
+import { BacklogService, type StuckBacklogItem, type StuckReason } from "@/gen/session/v1/backlog_pb";
+import { AcSummary, ProvenanceBadge, VerdictBadge } from "@/components/backlog/BacklogItemCard";
+import { BlockerChip } from "@/components/backlog/BlockerChip";
+import { ClaimChip } from "@/components/backlog/ClaimChip";
+import { DependencyChip } from "@/components/backlog/DependencyChip";
+import { DuplicatePendingBadge } from "@/components/backlog/DuplicatePendingBadge";
+import { EpicBadge } from "@/components/backlog/EpicBadge";
+import { IntegrationCheckBadge } from "@/components/backlog/IntegrationCheckBadge";
+import { TriageLoadingIndicator } from "@/components/backlog/TriageLoadingIndicator";
+import { useStuckBacklogItems } from "@/lib/hooks/useStuckBacklogItems";
+import { groupStuckItemsByItemId, summarizeStuckItemGroup } from "@/components/backlog-stuck/stuckReason";
 import {
   useBacklogService,
   type BacklogItem,
   type BacklogItemStatus,
   type BacklogItemInput,
+  type ClaimedElsewhere,
   type GitHubIssue,
 } from "@/lib/hooks/useBacklogService";
 import { useBacklogStream } from "@/components/backlog/BacklogStreamContext";
@@ -42,6 +54,7 @@ import { ALL_STATUSES, BACKLOG_FILTER_FIELDS, filterBacklogItems } from "@/lib/h
 import { BacklogFilterBar } from "@/components/backlog/BacklogFilterBar";
 import { useOmnibar } from "@/lib/contexts/OmnibarContext";
 import * as styles from "./backlog.css";
+import { useTrayClearanceRef } from "@/lib/hooks/useTrayClearance";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -146,6 +159,9 @@ const BacklogTableRow = memo(function BacklogTableRow({
   isSelectMode,
   onRowClick,
   onToggleSelect,
+  stuckItem,
+  otherStuckReasons,
+  claim,
 }: {
   item: BacklogItem;
   isActive: boolean;
@@ -154,8 +170,10 @@ const BacklogTableRow = memo(function BacklogTableRow({
   isSelectMode: boolean;
   onRowClick: (itemId: string) => void;
   onToggleSelect: (itemId: string) => void;
+  stuckItem?: StuckBacklogItem;
+  otherStuckReasons?: StuckReason[];
+  claim?: ClaimedElsewhere;
 }) {
-  const acDone = item.acCriteria.filter((c) => c.status === "done").length;
 
   const prevLiveVersionRef = useRef(item.liveVersion);
   const [justChanged, setJustChanged] = useState(false);
@@ -210,6 +228,23 @@ const BacklogTableRow = memo(function BacklogTableRow({
       </td>
       <td className={`${styles.tableCell} ${styles.titleCell}`}>
         {item.title}
+        <div className={styles.rowWidgets} data-testid="backlog-row-widgets">
+          {item.itemType === "epic" && <EpicBadge />}
+          {item.isIntegrationChild && <IntegrationCheckBadge />}
+          {item.duplicatePending && <DuplicatePendingBadge duplicateRef={item.duplicateRef ?? ""} />}
+          <VerdictBadge item={item} />
+          {item.externalUrl && item.externalId && (
+            <ProvenanceBadge externalUrl={item.externalUrl} externalId={item.externalId} pluginId={item.pluginId} />
+          )}
+          {claim && <ClaimChip claim={claim} />}
+          {stuckItem && <BlockerChip variant="compact" item={stuckItem} otherReasons={otherStuckReasons} />}
+          {item.blockedBy && item.blockedBy.length > 0 && (
+            <DependencyChip deps={item.blockedBy} onItemClick={onRowClick} />
+          )}
+          {item.triageStatus === "running" && (
+            <TriageLoadingIndicator elapsedSeconds={0} context="list" onCancel={() => {}} compact />
+          )}
+        </div>
       </td>
       <td className={styles.tableCell}>
         <span
@@ -231,9 +266,7 @@ const BacklogTableRow = memo(function BacklogTableRow({
         </span>
       </td>
       <td className={`${styles.tableCell} ${styles.acProgressCell}`}>
-        {item.acCriteria.length > 0
-          ? `${acDone}/${item.acCriteria.length}`
-          : "—"}
+        {item.acCriteria.length > 0 ? <AcSummary item={item} /> : "—"}
       </td>
       <td className={styles.tableCell} style={{ whiteSpace: "nowrap" }}>
         {formatDateShort(item.updatedAt)}
@@ -250,9 +283,27 @@ const BacklogTableRow = memo(function BacklogTableRow({
 // ---------------------------------------------------------------------------
 
 function BacklogPageInner() {
+  const trayClearanceRef = useTrayClearanceRef();
   usePageView();
   const { track } = useAnalytics();
-  const { createBacklogItem, importGitHubIssue, triggerTriage, spawnSessionFromItem, archiveBacklogItem, deleteBacklogItem } = useBacklogService();
+  const { createBacklogItem, importGitHubIssue, triggerTriage, spawnSessionFromItem, archiveBacklogItem, deleteBacklogItem, listForeignClaims } = useBacklogService();
+  // One call each for the whole list (never per row), mirroring the board page.
+  const { items: stuckItems } = useStuckBacklogItems();
+  const stuckItemsById = useMemo(() => groupStuckItemsByItemId(stuckItems), [stuckItems]);
+  const [foreignClaims, setForeignClaims] = useState<ClaimedElsewhere[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void listForeignClaims().then((claims) => {
+      if (!cancelled) setForeignClaims(claims);
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [listForeignClaims]);
+  const claimsByUrl = useMemo(
+    () => new Map(foreignClaims.map((c) => [c.externalUrl, c])),
+    [foreignClaims]
+  );
   const { openOmnibar } = useOmnibar();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -813,6 +864,8 @@ function BacklogPageInner() {
   const renderItemRow = (item: BacklogItem) => {
     const isActive = selectedItemId === item.id;
     const isExiting = exitingItems.has(item.id);
+    const stuckGroup = stuckItemsById.get(item.id);
+    const stuckSummary = stuckGroup ? summarizeStuckItemGroup(stuckGroup) : undefined;
     return (
       <BacklogTableRow
         key={item.id}
@@ -823,6 +876,9 @@ function BacklogPageInner() {
         isSelectMode={selectMode}
         onRowClick={handleRowClick}
         onToggleSelect={handleToggleSelect}
+        stuckItem={stuckSummary?.primary}
+        otherStuckReasons={stuckSummary?.otherReasons}
+        claim={item.externalUrl ? claimsByUrl.get(item.externalUrl) : undefined}
       />
     );
   };
@@ -865,24 +921,7 @@ function BacklogPageInner() {
         </div>
       </div>
 
-      {/* Tab Bar */}
-      <nav className={styles.tabBar} aria-label="Backlog views">
-        <button
-          type="button"
-          className={`${styles.tab} ${styles.tabActive}`}
-          aria-current="page"
-          data-testid="backlog-tab-list"
-        >
-          List
-        </button>
-        <AppLink
-          href="/backlog/board"
-          className={styles.tab}
-          data-testid="backlog-tab-board"
-        >
-          Board
-        </AppLink>
-      </nav>
+      <BacklogViewTabs active="list" />
 
       {/* Filter Bar */}
       <BacklogFilterBar
@@ -920,7 +959,7 @@ function BacklogPageInner() {
 
       {/* Content */}
       <div className={styles.contentArea}>
-        <div className={styles.listPane}>
+        <div ref={trayClearanceRef} className={styles.listPane}>
           {loading ? (
             <div role="status" aria-label="Loading backlog items" style={{ padding: "32px", textAlign: "center", color: "inherit", opacity: 0.6 }}>
               Loading…
@@ -1065,17 +1104,13 @@ function BacklogPageInner() {
 
       {/* New Item Modal */}
       {showForm && (
-        <div
-          className={styles.modalOverlay}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Create new backlog item"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) { setShowForm(false); setGithubIssueUrl(""); setGithubImportError(null); }
-          }}
-          data-testid="backlog-form-modal"
+        <ModalFrame
+          onClose={() => { setShowForm(false); setGithubIssueUrl(""); setGithubImportError(null); }}
+          size="lg"
+          label="Create new backlog item"
+          testIds={{ panel: "backlog-form-modal" }}
         >
-          <div className={styles.modalBox} onClick={(e) => e.stopPropagation()}>
+          <div className={styles.modalBox}>
             <h2 className={styles.modalTitle}>New Backlog Item</h2>
             {/* Mode toggle */}
             <div style={{ display: "flex", gap: "8px", marginBottom: "16px" }}>
@@ -1162,7 +1197,7 @@ function BacklogPageInner() {
               </form>
             )}
           </div>
-        </div>
+        </ModalFrame>
       )}
 
       {/* First-visit walkthrough */}

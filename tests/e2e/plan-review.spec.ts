@@ -26,6 +26,7 @@ import { test, expect, APIRequestContext, Page } from "@playwright/test";
 import { BacklogPage } from "./pages/BacklogPage";
 import { BacklogItemDetailPage } from "./pages/BacklogItemDetailPage";
 import { baseUrl } from './helpers/base-url';
+import { ownerSignInLink, signInAsOwner } from './helpers/local-sign-in';
 
 const BASE_URL = baseUrl();
 
@@ -58,7 +59,7 @@ async function archiveItem(request: APIRequestContext, itemId: string) {
   await request
     .post(`${BASE_URL}/api/session.v1.BacklogService/ArchiveBacklogItem`, {
       headers: { "Content-Type": "application/json" },
-      data: { id: itemId },
+      data: { itemId },
     })
     .catch(() => {
       // Best-effort cleanup — do not fail the test on cleanup errors.
@@ -79,6 +80,10 @@ function planReviewStatus(page: Page) {
 }
 
 test.describe("plan-review", () => {
+  test.beforeEach(async ({ context }) => {
+    await signInAsOwner(context);
+  });
+
   test.beforeAll(async ({ request }) => {
     await request.post(`${BASE_URL}/api/session.v1.SessionService/UpdateFeatureFlag`, {
       headers: { "Content-Type": "application/json" },
@@ -103,6 +108,29 @@ test.describe("plan-review", () => {
       localStorage.setItem("stapler-squad:onboarded", "true");
       localStorage.setItem("stapler-squad:backlog-onboarded", "true");
     });
+  });
+
+  test("asks an unsigned browser to sign in, then completes the approval", async ({ page, context, request }) => {
+    await context.clearCookies();
+    const itemTitle = `plan-review-sign-in-${Date.now()}`;
+    const id = await seedItemWithPlan(request, itemTitle);
+    try {
+      await openDetail(page, itemTitle);
+      await page.getByTestId("backlog-action-approve-plan").click();
+      const dialog = page.getByTestId("owner-sign-in-dialog");
+      await expect(dialog).toBeVisible();
+      await expect(page.getByTestId("owner-command")).toContainText("/auth/local-login/code");
+
+      // The printed link opens in another tab of the same browser; the waiting page picks it up.
+      const tab = await context.newPage();
+      await tab.goto(await ownerSignInLink());
+      await tab.close();
+
+      await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+      await expect(page.getByTestId("backlog-action-approve-plan")).toHaveCount(0);
+    } finally {
+      await archiveItem(request, id);
+    }
   });
 
   test("shows Approve and Request Changes together and updates status after rejecting", async ({

@@ -80,7 +80,7 @@ afterAll(() => {
 // ("item-42") — none of its assertions depend on the exact value, but the
 // per-call getBacklogItem mock below keys its updatedAt bump off it.
 function makeReviewItem(overrides: Partial<BacklogItem> = {}): BacklogItem {
-  return makeReviewItemBase({ id: "item-1", ...overrides });
+  return makeReviewItemBase({ id: "item-1", planArtifactsPath: "/tmp/plan", ...overrides });
 }
 
 /** True only when the toggle, the form, AND the partial-failure error copy are ALL absent at once. */

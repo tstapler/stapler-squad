@@ -59,10 +59,12 @@ export function TerminalStressTest() {
     elapsed: 0,
     framesGenerated: 0,
     bytesGenerated: 0,
+    linesProcessed: 0,
   });
 
   // Refs for test control
   const abortControllerRef = useRef<AbortController | null>(null);
+  const flushProgressRef = useRef<(() => void) | null>(null);
   const frameTimesRef = useRef<number[]>([]);
   const lastFrameTimeRef = useRef<number>(0);
   const metricsRef = useRef(renderMetrics);
@@ -126,6 +128,7 @@ export function TerminalStressTest() {
     resizeObserver.observe(terminalRef.current);
 
     return () => {
+      abortControllerRef.current?.abort();
       resizeObserver.disconnect();
       term.dispose();
     };
@@ -182,7 +185,7 @@ export function TerminalStressTest() {
   }, [percentile]);
 
   // Handle frame received
-  const handleFrame = useCallback((frame: GeneratorFrame) => {
+  const handleFrame = useCallback((frame: GeneratorFrame, onParsed?: () => void) => {
     if (!terminal) return;
 
     const now = performance.now();
@@ -198,7 +201,7 @@ export function TerminalStressTest() {
     lastFrameTimeRef.current = now;
 
     // Write frame to terminal
-    terminal.write(frame.content);
+    terminal.write(frame.content, onParsed);
 
     // Update metrics periodically
     if (frameTimesRef.current.length % 10 === 0) {
@@ -214,7 +217,7 @@ export function TerminalStressTest() {
     setStatus('running');
     frameTimesRef.current = [];
     lastFrameTimeRef.current = 0;
-    setProgress({ elapsed: 0, framesGenerated: 0, bytesGenerated: 0 });
+    setProgress({ elapsed: 0, framesGenerated: 0, bytesGenerated: 0, linesProcessed: 0 });
     setRenderMetrics({
       framesRendered: 0,
       frameTimes: [],
@@ -230,8 +233,10 @@ export function TerminalStressTest() {
     // Clear terminal
     terminal.clear();
 
-    // Create abort controller
-    abortControllerRef.current = new AbortController();
+    // The loop holds its own signal: stopTest nulls the ref, so reading through it would never stop.
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const { signal } = controller;
 
     // Get config
     const config = customConfig || TEST_PRESETS[selectedPreset];
@@ -242,25 +247,53 @@ export function TerminalStressTest() {
     const durationMs = config.duration * 1000;
     const targetIntervalMs = 1000 / config.rate;
 
-    // For log flood, use batching
-    const batchSize = config.type === 'log-flood' ? Math.ceil(config.rate / 100) : 1;
+    // A log flood owes rate*duration lines however often requestAnimationFrame fires: each tick writes the backlog.
+    const scheduledLines = config.type === 'log-flood' ? config.rate * config.duration : 0;
+    let emittedLines = 0;
+    let linesProcessed = 0;
 
     // Track last frame time for throttling
     let lastRenderTime = 0;
     let totalBytesGenerated = 0;
 
+    const publishProgress = (elapsed: number) =>
+      setProgress({
+        elapsed,
+        framesGenerated: generator.getSequence(),
+        bytesGenerated: totalBytesGenerated,
+        linesProcessed,
+      });
+
+    flushProgressRef.current = () => publishProgress(performance.now() - startTime);
+
     // Use requestAnimationFrame for proper vsync and frame timing
     const runLoop = (currentTime: number) => {
-      if (abortControllerRef.current?.signal.aborted) {
-        setStatus('completed');
-        updateMetrics();
-        return;
-      }
+      // stopTest/resetTest already set status and metrics.
+      if (signal.aborted) return;
 
       const elapsed = currentTime - startTime;
+      const emit = (batchSize: number) => {
+        const frame = generator.nextFrame(batchSize);
+        // Counted from the chunk, not from batchSize, so a short batch shows up as missing lines.
+        const lines = scheduledLines > 0 ? frame.content.split('\n').length - 1 : 0;
+        if (scheduledLines > 0) emittedLines += batchSize;
+        totalBytesGenerated += frame.content.length;
+        // xterm runs this once it has parsed the chunk, so the count means "handled", not "queued".
+        handleFrame(frame, () => { linesProcessed += lines; });
+      };
+      const linesDue = () =>
+        Math.min(scheduledLines, Math.floor((elapsed * scheduledLines) / durationMs)) - emittedLines;
+
       if (elapsed >= durationMs) {
-        setStatus('completed');
-        updateMetrics();
+        if (linesDue() > 0) emit(linesDue());
+        // Write callbacks run in order, so this one follows every batch above.
+        terminal.write('', () => {
+          if (signal.aborted) return;
+          setStatus('completed');
+          updateMetrics();
+          publishProgress(elapsed);
+          flushProgressRef.current = null;
+        });
         return;
       }
 
@@ -270,17 +303,12 @@ export function TerminalStressTest() {
         lastRenderTime = currentTime;
 
         // Generate and render frame
-        const frame = generator.nextFrame(batchSize);
-        handleFrame(frame);
-        totalBytesGenerated += frame.content.length;
+        const batchSize = scheduledLines > 0 ? linesDue() : 1;
+        if (batchSize > 0) emit(batchSize);
 
         // Update progress (batch updates to reduce React overhead)
         if (frameTimesRef.current.length % 5 === 0) {
-          setProgress({
-            elapsed,
-            framesGenerated: generator.getSequence(),
-            bytesGenerated: totalBytesGenerated,
-          });
+          publishProgress(elapsed);
         }
       }
 
@@ -298,6 +326,8 @@ export function TerminalStressTest() {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    flushProgressRef.current?.();
+    flushProgressRef.current = null;
     setStatus('completed');
     updateMetrics();
   }, [updateMetrics]);
@@ -309,7 +339,7 @@ export function TerminalStressTest() {
     setStatus('idle');
     frameTimesRef.current = [];
     lastFrameTimeRef.current = 0;
-    setProgress({ elapsed: 0, framesGenerated: 0, bytesGenerated: 0 });
+    setProgress({ elapsed: 0, framesGenerated: 0, bytesGenerated: 0, linesProcessed: 0 });
     setRenderMetrics({
       framesRendered: 0,
       frameTimes: [],
@@ -494,7 +524,7 @@ export function TerminalStressTest() {
       </div>
 
       {/* Layout: Metrics and Terminal side by side */}
-      <div style={{ display: 'grid', gridTemplateColumns: '350px 1fr', gap: '20px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '350px minmax(0, 1fr)', gap: '20px' }}>
         {/* Metrics Panel */}
         <div
           data-testid="metrics-panel"
@@ -572,6 +602,13 @@ export function TerminalStressTest() {
               <span>Bytes Generated</span>
               <span data-testid="bytes-generated" style={{ fontWeight: 600 }}>
                 {formatBytes(progress.bytesGenerated)}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Log Lines Processed</span>
+              <span data-testid="lines-processed" style={{ fontWeight: 600 }}>
+                {progress.linesProcessed}
               </span>
             </div>
 
@@ -666,16 +703,17 @@ export function TerminalStressTest() {
 
         {/* Terminal */}
         <div
-          ref={terminalRef}
           data-testid="terminal-container"
           style={{
             border: '1px solid #374151',
             borderRadius: '8px',
             background: '#1e1e1e',
             padding: '8px',
-            minHeight: '500px',
           }}
-        />
+        >
+          {/* FitAddon sizes rows from this box: a padded or content-sized one grows by a row on every fit. */}
+          <div ref={terminalRef} style={{ height: '500px', overflow: 'hidden' }} />
+        </div>
       </div>
 
       {/* Test expectations */}

@@ -20,9 +20,10 @@ type StreamChunk struct {
 	Text    string
 	Err     error
 	Done    bool
-	CostUSD float64 // non-zero only on the final chunk from a first-call JSON response
+	CostUSD float64 // this call's cost, set on the final chunk
+	Priced  bool    // whether CostUSD is this call's real cost
 	// ConversationID is the Claude session_id of the call (its transcript's file
-	// name); set only on the final chunk of a first-call JSON response.
+	// name); set only on the final chunk of a successful call.
 	ConversationID string
 }
 
@@ -62,8 +63,8 @@ var (
 	// from the caller's own ctx deadline, so classifyHeadlessCallError can bucket
 	// "genuinely stalled" separately from "hit the ceiling while still active."
 	ErrIdleTimeout = errors.New("headless pool: no output for the idle timeout window")
-	// ErrOutputCapExceeded is returned when a first-call subprocess's cumulative
-	// stream-json output exceeds maxFirstCallOutputBytes (pool.go) — a memory
+	// ErrOutputCapExceeded is returned when a subprocess's cumulative
+	// stream-json output exceeds maxCallOutputBytes (pool.go) — a memory
 	// safeguard independent of idleTimeout for a long-running, non-idle stream.
 	ErrOutputCapExceeded = errors.New("headless pool: cumulative output exceeded the byte cap")
 )
@@ -75,6 +76,8 @@ type ProcessRunner struct {
 	allowedTools    string // optional --allowedTools value; empty = not passed
 	permissionMode  string // optional --permission-mode value; empty = not passed
 	disallowedTools string // optional --disallowedTools value; empty = not passed
+	// mcpConfig, when set, is the call's only MCP configuration — see WithMCPConfig.
+	mcpConfig string
 	// noTools strips every built-in tool, MCP server, and skill from the call — see WithNoTools.
 	noTools bool
 	// interpreter, when non-empty, is exec'd instead of claudeBin, with claudeBin
@@ -105,11 +108,17 @@ func (r *ProcessRunner) WithToolAccess(allowedTools, permissionMode, disallowedT
 	return &cp
 }
 
-// WithNoTools returns a copy of this ProcessRunner whose calls can only emit text: all
-// built-in tools are disabled (--tools ""), only MCP servers named by --mcp-config are
-// loaded (none are passed, --strict-mcp-config), and skills are off. Unlike
-// allowedTools/disallowedTools this does not rely on permission-mode semantics — there is
-// no tool to grant or deny. It overrides any allowedTools/disallowedTools already set.
+// WithMCPConfig returns a copy of this ProcessRunner whose calls load MCP servers from config
+// only (a file path or inline JSON).
+func (r *ProcessRunner) WithMCPConfig(config string) *ProcessRunner {
+	cp := *r
+	cp.mcpConfig = config
+	return &cp
+}
+
+// WithNoTools returns a copy of this ProcessRunner with no built-in tools, MCP servers or
+// skills, overriding any allowedTools/disallowedTools. --restricted is also required: without
+// it an "@/path" in the prompt still attaches that file, and user settings hooks still run.
 func (r *ProcessRunner) WithNoTools() *ProcessRunner {
 	cp := *r
 	cp.noTools = true
@@ -121,9 +130,12 @@ func (r *ProcessRunner) WithNoTools() *ProcessRunner {
 // pairs for r's configured values, in that order.
 func (r *ProcessRunner) toolAccessArgs() []string {
 	if r.noTools {
-		return []string{"--tools", "", "--strict-mcp-config", "--disable-slash-commands"}
+		return []string{"--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--restricted"}
 	}
 	var extra []string
+	if r.mcpConfig != "" {
+		extra = append(extra, "--mcp-config", r.mcpConfig, "--strict-mcp-config")
+	}
 	if r.allowedTools != "" {
 		extra = append(extra, "--allowedTools", r.allowedTools)
 	}

@@ -17,7 +17,7 @@
  * a normal deploy.
  */
 
-import { test, expect, APIRequestContext } from "@playwright/test";
+import { test, expect, APIRequestContext, Locator, Page } from "@playwright/test";
 import {
   StuckItemsPage,
   seedStuckItem,
@@ -40,6 +40,21 @@ async function waitForBacklogRPCsEnabled(request: APIRequestContext) {
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error("BacklogService RPCs did not become enabled in time");
+}
+
+/**
+ * Selects a reason chip that currently lists no card and returns it. The worker's server also runs the real
+ * bounce sweep over items other specs create, so no fixed reason (not even "bouncing") is guaranteed empty.
+ */
+async function selectEmptyReasonChip(stuckPage: StuckItemsPage, page: Page): Promise<Locator> {
+  const chips = stuckPage.filterGroup.locator('[data-testid^="stuck-filter-chip-"]:not([data-testid="stuck-filter-chip-all"])');
+  const n = await chips.count();
+  for (let i = 0; i < n; i++) {
+    await chips.nth(i).click();
+    await expect(chips.nth(i)).toHaveAttribute("aria-pressed", "true");
+    if ((await page.getByTestId("stuck-item").count()) === 0) return chips.nth(i);
+  }
+  throw new Error("every stuck reason has at least one item; cannot reach the filtered-empty state");
 }
 
 test.describe("stuck items", () => {
@@ -152,8 +167,7 @@ test.describe("stuck items", () => {
     const stuckPage = new StuckItemsPage(page);
     await stuckPage.goto();
 
-    // No spec seeds "bouncing" (keep it that way), so this reason is always empty.
-    await stuckPage.filterChip("5").click(); // STUCK_REASON_BOUNCING = 5
+    await selectEmptyReasonChip(stuckPage, page);
     await expect(stuckPage.filteredEmptyState).toBeVisible();
     await expect(stuckPage.clearFilterButton).toBeVisible();
 
@@ -172,7 +186,7 @@ test.describe("stuck items", () => {
 
     const stuckPage = new StuckItemsPage(page);
     await stuckPage.goto();
-    await stuckPage.filterChip("5").click(); // STUCK_REASON_BOUNCING: 0-count, never seeded
+    await selectEmptyReasonChip(stuckPage, page);
     await expect(stuckPage.clearFilterButton).toBeVisible();
     await stuckPage.clearFilterButton.click();
     await expect(stuckPage.filterChip("all")).toHaveAttribute("aria-pressed", "true");

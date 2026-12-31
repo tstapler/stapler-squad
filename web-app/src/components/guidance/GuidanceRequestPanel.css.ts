@@ -73,16 +73,52 @@ export const badgeAnswered = style({
   border: `1px solid ${vars.color.success}`,
 });
 
-export const questionText = style({
+const questionTextBase = {
   margin: 0,
+  whiteSpace: "pre-wrap" as const,
+  overflowWrap: "anywhere" as const,
+  minWidth: 0,
   fontSize: vars.fontSize.base,
   color: vars.color.textPrimary,
-});
+};
 
-export const answerText = style({
+const answerTextBase = {
   margin: 0,
+  whiteSpace: "pre-wrap" as const,
+  overflowWrap: "anywhere" as const,
+  minWidth: 0,
   fontSize: vars.fontSize.sm,
   color: vars.color.textSecondary,
+};
+
+const lineClamp = {
+  display: "-webkit-box",
+  WebkitLineClamp: 5,
+  WebkitBoxOrient: "vertical" as const,
+  overflow: "hidden",
+};
+
+/** Wraps the question text and its toggle so the badge/text flex layout is unchanged. */
+export const questionWrapper = style({ flex: 1, minWidth: 0 });
+
+export const questionClamped = style({ ...questionTextBase, ...lineClamp });
+export const questionExpanded = style(questionTextBase);
+
+export const answerClamped = style({ ...answerTextBase, ...lineClamp });
+export const answerExpanded = style(answerTextBase);
+
+/** "Show more" / "Show less" toggle button. */
+export const expandToggle = style({
+  display: "inline-block",
+  marginTop: vars.space["1"],
+  padding: 0,
+  border: "none",
+  background: "transparent",
+  color: vars.color.accentText,
+  fontSize: vars.fontSize.sm,
+  fontWeight: 600,
+  cursor: "pointer",
+  selectors: { "&:hover": { textDecoration: "underline" } },
 });
 
 export const actions = style({
@@ -92,6 +128,7 @@ export const actions = style({
 });
 
 export const answerButton = style({
+  minHeight: "44px",
   padding: `${vars.space["2"]} ${vars.space["3"]}`,
   border: `1px solid ${vars.color.borderColor}`,
   borderRadius: vars.radii.md,
@@ -114,15 +151,48 @@ export const answerButton = style({
 
 export const shortAnswerForm = style({
   display: "flex",
+  alignItems: "flex-end",
   gap: vars.space["2"],
 });
 
 export const shortAnswerInput = style({
   flex: 1,
+  minWidth: 0,
+  minHeight: "4.5em",
+  resize: "vertical",
+  fontFamily: "inherit",
   padding: `${vars.space["2"]} ${vars.space["3"]}`,
   border: `1px solid ${vars.color.borderColor}`,
   borderRadius: vars.radii.md,
   background: vars.color.background,
   color: vars.color.textPrimary,
   fontSize: vars.fontSize.sm,
+  // Below 16px iOS zooms the page when the field is focused.
+  "@media": { "(max-width: 640px)": { fontSize: "16px" } },
+});
+
+export const waiverHint = style({ margin: 0, fontSize: vars.fontSize.sm, color: vars.color.warningText });
+
+export const ownerCards = style({ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: vars.space["3"] });
+/** Inside the review queue the cards must not push the queue off screen. */
+export const ownerCardsScroll = style({ maxHeight: "min(35dvh, 20rem)", overflowY: "auto", marginTop: vars.space["2"] });
+export const ownerCard = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: vars.space["2"],
+  flexShrink: 0,
+  minWidth: 0,
+  border: `1px solid ${vars.color.borderColor}`,
+  borderLeft: `3px solid ${vars.color.warningText}`,
+  borderRadius: vars.radii.lg,
+  background: vars.color.cardBackground,
+  padding: vars.space["3"],
+});
+export const ownerCardQuestion = style({ margin: 0, color: vars.color.textPrimary, whiteSpace: "pre-wrap", overflowWrap: "anywhere" });
+export const ownerCardLink = style({ fontSize: vars.fontSize.sm, alignSelf: "flex-start" });
+
+/** Pending request_owner_action: only the owner can unblock the agent, so it gets a warning edge. */
+export const ownerActionItem = style({
+  borderLeft: `3px solid ${vars.color.warningText}`,
+  paddingLeft: vars.space["3"],
 });

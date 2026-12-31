@@ -12,7 +12,7 @@ import { spawnSync } from "child_process";
 import {
   compare,
   collectAttempts,
-  hardFailed,
+  failedOrRetried,
   keyString,
   type Baseline,
   type ExpectedDiff,
@@ -60,7 +60,11 @@ function walkTests(report: PwReport, visit: Visit): void {
   for (const top of report.suites ?? []) walk(top, []);
 }
 
-/** Tests the comparator would fail that a rerun can address: a finding with a project that hard-failed on Bun. */
+/**
+ * Tests the comparator would fail that a rerun can address: a `fail` finding with a project whose test failed at least one
+ * attempt. That includes fail-then-pass: the comparator gates it for specs absent from the baseline, so requiring every
+ * attempt to fail here would leave those tests failing the run with no isolated rerun to clear them.
+ */
 export function selectCandidates(findings: Finding[], bunReport: PwReport, max = MAX_CONFIRM_TESTS): Selection {
   const wanted = new Set(findings.filter((f) => f.severity === "fail" && f.project).map((f) => keyString({ spec: f.spec, project: f.project!, title: f.title })));
   const attempts = collectAttempts(bunReport);
@@ -71,7 +75,7 @@ export function selectCandidates(findings: Finding[], bunReport: PwReport, max =
     // A skipped test has nothing a rerun could change. One with no result at all was cut off by the shard's
     // --global-timeout (the JSON reporter lists unreached tests without results): a rerun is exactly what it needs.
     const got = attempts.get(key)?.attempts ?? [];
-    if (got.length > 0 && !hardFailed(got)) return;
+    if (got.length > 0 && (!failedOrRetried(got) || got.every((a) => a.status === "skipped"))) return;
     candidates.push({ spec: file, project: t.projectName, title: fullTitle, leafTitle });
   });
   const status = candidates.length === 0 ? "none" : candidates.length > max ? "too-many" : "rerun";
@@ -143,7 +147,7 @@ export function summaryMarkdown(selection: Selection, entries: MergeEntry[] | nu
     ...lines,
     `Reran ${selection.candidates.length} gate-failing test(s) with one worker.`,
     "",
-    ...section("Flaky under load (passed on the isolated rerun, not a gate failure)", "flaky-under-load"),
+    ...section("Flaky under load (passed on the isolated rerun; a test absent from the baseline still gates if the rerun needed a retry too)", "flaky-under-load"),
     ...section("Confirmed (failed again on the isolated rerun, still gates)", "confirmed"),
     "_Note: a test in a `describe.configure({ mode: 'serial' })` block is rerun without its earlier setup tests, so it can fail again for that reason alone; treat a confirmed serial test as unverified._",
     "",

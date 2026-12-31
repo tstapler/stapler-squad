@@ -34,6 +34,7 @@ import {
   disableBacklogFeatureFlag,
 } from "./pages/StuckItemsPage";
 import { baseUrl } from './helpers/base-url';
+import { signInAsOwner } from './helpers/local-sign-in';
 
 const BASE_URL = baseUrl();
 
@@ -55,6 +56,10 @@ test.afterEach(async ({ request }) => {
 });
 
 test.describe("plan-approval flicker fix", () => {
+  test.beforeEach(async ({ context }) => {
+    await signInAsOwner(context);
+  });
+
   test.beforeAll(async ({ request }) => {
     await enableBacklogFeatureFlag(request);
     await waitForBacklogRPCsEnabled(request);

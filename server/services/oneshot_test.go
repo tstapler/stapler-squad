@@ -12,7 +12,10 @@ import (
 	connect "connectrpc.com/connect"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // ─── extractPRURL unit tests ──────────────────────────────────────────────────
@@ -97,7 +100,7 @@ func TestExtractPRURL_NotFound(t *testing.T) {
 
 func TestBatchCreateSessions_SemaphoreLimitsConcurrency(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := NewSessionService(storage, events.NewEventBus(10))
 	t.Cleanup(func() { svc.Shutdown() })
 
@@ -140,7 +143,7 @@ func TestBatchCreateSessions_SemaphoreLimitsConcurrency(t *testing.T) {
 func TestBatchCreateSessions_MaxConcurrencyEnforced(t *testing.T) {
 	t.Parallel()
 	// Verify that the server caps MaxConcurrency at 3 even if caller requests more.
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := NewSessionService(storage, events.NewEventBus(10))
 	t.Cleanup(func() { svc.Shutdown() })
 
@@ -171,7 +174,7 @@ func TestBatchCreateSessions_MaxConcurrencyEnforced(t *testing.T) {
 
 func TestBatchCreateSessions_EmptyRequest(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := NewSessionService(storage, events.NewEventBus(10))
 	t.Cleanup(func() { svc.Shutdown() })
 
@@ -186,19 +189,19 @@ func TestBatchCreateSessions_EmptyRequest(t *testing.T) {
 }
 
 func TestBatchCreateSessions_DuplicateTitlesRejected(t *testing.T) {
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := NewSessionService(storage, events.NewEventBus(10))
 	// Without a poller FindLiveInstance is always nil, so DeleteSession would
 	// skip Destroy() and leave the created session's SessionDriver polling
 	// config.LoadConfig() (which writes config.json) into later tests' state dirs.
-	svc.SetReviewQueuePoller(session.NewReviewQueuePoller(session.NewReviewQueue(), session.NewInstanceStatusManager(), nil))
+	svc.SetReviewQueuePoller(session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil))
 
 	// The first "dup" passes validation and reaches real session creation.
 	// Isolate config to this test and use a trivial program so it doesn't spawn
 	// the real "claude" binary (and everything it starts: MCP tool subprocesses,
 	// subagents) as an orphaned, unbounded background process.
 	testDir := t.TempDir()
-	withIsolatedStateDirPath(t, testDir)
+	svctest.WithIsolatedStateDirPath(t, testDir)
 	if err := os.WriteFile(filepath.Join(testDir, "config.json"),
 		[]byte(`{"default_program": "bash -c 'sleep 30'"}`), 0o644); err != nil {
 		t.Fatalf("write config.json: %v", err)

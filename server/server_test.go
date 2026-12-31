@@ -208,7 +208,7 @@ func Test_Start_should_ReturnListenError_When_RequestedPortIsAlreadyBound(t *tes
 // bounded by a timeout, not a bare Wait(). Coverage of the underlying
 // timeout-bounded join primitive itself now lives in
 // internal/syncutil/syncutil_test.go (WaitWithTimeout), shared with
-// session/pty_discovery.go instead of duplicated here.
+// session/ptydiscovery/pty_discovery.go instead of duplicated here.
 
 // Test_Shutdown_should_BlockUntilBackgroundTasksExit_When_BackgroundTaskIsRunning
 // is the integration-level proof for AC0-AC2: a test-only goroutine registered
@@ -614,7 +614,7 @@ func TestServer_should_LeaveJulesSessionPollerNil_When_JulesConfigDisabled(t *te
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
 
-	srv := NewServerWithDeps("localhost:0", deps)
+	srv := NewServerWithDeps("localhost:0", deps, nil)
 	// Shut down before reading buf: wireDepsIntoServer starts background
 	// goroutines (SessionRetentionSweeper, MemoryPressureNotifier, etc.) that
 	// write to this same shared, unsynchronized bytes.Buffer via the default
@@ -645,7 +645,7 @@ func TestServer_should_LogJulesSessionPollerStarted_When_JulesEnabledAndKeyResol
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
 
-	srv := NewServerWithDeps("localhost:0", deps)
+	srv := NewServerWithDeps("localhost:0", deps, nil)
 	// Shut down before reading buf — see the sibling
 	// TestServer_should_LeaveJulesSessionPollerNil_When_JulesConfigDisabled's
 	// comment: background goroutines wireDepsIntoServer starts write to this

@@ -6,23 +6,31 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
+	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
 
 // addTestPeer creates a peer session sharing repoPath's workspace, with a goal set, for
 // use by the workspace-peers-nudge tests below.
 func addTestPeer(t *testing.T, storage *session.Storage, repoPath string) {
 	t.Helper()
-	peer := &session.Instance{
+	peer := instance.NewWithData(fields.Data{
 		Title: "peer-session", UUID: "peer-uuid", Path: repoPath, Branch: "main",
-		Status: session.Active, Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+		Status: domain.Active, Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	})
 	require.NoError(t, storage.AddInstance(peer))
-	_, err := storage.SetSessionGoal(t.Context(), "peer-uuid", "fix the widget loader", session.GoalStatusWorking, nil, "", "")
+	_, err := storage.SetSessionGoal(t.Context(), "peer-uuid", "fix the widget loader", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
-	require.NoError(t, storage.SetSessionGoalWorkspaceKey(t.Context(), "peer-uuid", peer.WorkspaceKey()))
+	require.NoError(t, workspacepeers.New(storage).SetSessionGoalWorkspaceKey(t.Context(), "peer-uuid", peer.WorkspaceKey()))
 }
 
 // TestSessionServiceWorkspacePeersBlockFor_should_IncludePeerNudge_When_FlagEnabledAndPeerExists
@@ -30,13 +38,13 @@ func addTestPeer(t *testing.T, storage *session.Storage, repoPath string) {
 // initialPromptFor, covered separately in backlog_service_workspace_peers_test.go): the nudge
 // is opt-in via the workspacePeersNudgeFlagName feature flag.
 func TestSessionServiceWorkspacePeersBlockFor_should_IncludePeerNudge_When_FlagEnabledAndPeerExists(t *testing.T) {
-	withIsolatedStateDir(t)
-	require.NoError(t, config.LoadConfig().SetFeatureFlag(workspacePeersNudgeFlagName, true))
+	svctest.WithIsolatedStateDir(t)
+	require.NoError(t, config.LoadConfig().SetFeatureFlag(featureflags.WorkspacePeersNudgeFlagName, true))
 
 	repoPath := t.TempDir()
-	initGitRepoWithCommit(t, repoPath)
+	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := NewSessionService(storage, events.NewEventBus(10))
 	t.Cleanup(func() { svc.Shutdown() })
 
@@ -53,12 +61,12 @@ func TestSessionServiceWorkspacePeersBlockFor_should_IncludePeerNudge_When_FlagE
 // covers AC0: the nudge must not appear by default even when a peer exists, since the flag
 // defaults to off/unset.
 func TestSessionServiceWorkspacePeersBlockFor_should_OmitPeerNudge_When_FlagDisabledByDefault(t *testing.T) {
-	withIsolatedStateDir(t)
+	svctest.WithIsolatedStateDir(t)
 
 	repoPath := t.TempDir()
-	initGitRepoWithCommit(t, repoPath)
+	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := NewSessionService(storage, events.NewEventBus(10))
 	t.Cleanup(func() { svc.Shutdown() })
 
@@ -68,13 +76,13 @@ func TestSessionServiceWorkspacePeersBlockFor_should_OmitPeerNudge_When_FlagDisa
 }
 
 func TestSessionServiceWorkspacePeersBlockFor_should_ReturnEmpty_When_NoPeersExist(t *testing.T) {
-	withIsolatedStateDir(t)
-	require.NoError(t, config.LoadConfig().SetFeatureFlag(workspacePeersNudgeFlagName, true))
+	svctest.WithIsolatedStateDir(t)
+	require.NoError(t, config.LoadConfig().SetFeatureFlag(featureflags.WorkspacePeersNudgeFlagName, true))
 
 	repoPath := t.TempDir()
-	initGitRepoWithCommit(t, repoPath)
+	svctest.InitGitRepoWithCommit(t, repoPath)
 
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := NewSessionService(storage, events.NewEventBus(10))
 	t.Cleanup(func() { svc.Shutdown() })
 
@@ -83,7 +91,7 @@ func TestSessionServiceWorkspacePeersBlockFor_should_ReturnEmpty_When_NoPeersExi
 
 func TestSessionServiceWorkspacePeersBlockFor_should_ReturnEmpty_When_RepoPathIsEmpty(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	svc := NewSessionService(storage, events.NewEventBus(10))
 	t.Cleanup(func() { svc.Shutdown() })
 

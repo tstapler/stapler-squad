@@ -8,7 +8,7 @@ export interface ProgramOption {
   cliFlags?: string;
 }
 
-// pi-support's flag name (mirrors config.FeaturePiSupport / feature_flag_service.go's
+// pi-support's flag name (mirrors config.FeaturePiSupport / feature_flag_specs.go's
 // piSupportFlagName — kept as a plain string constant here since the frontend has no
 // shared import path to those Go constants). Single source of truth for the frontend;
 // import this everywhere instead of redeclaring the literal.
@@ -37,6 +37,7 @@ export interface ModelOption {
 /** Known Claude model IDs, newest first. */
 export const CLAUDE_MODELS: ModelOption[] = [
   { value: "claude-opus-4-8",            label: "Claude Opus 4.8 (latest)" },
+  { value: "claude-sonnet-5-6",          label: "Claude Sonnet 5.6 (latest)" },
   { value: "claude-sonnet-4-6",          label: "Claude Sonnet 4.6" },
   { value: "claude-haiku-4-5-20251001",  label: "Claude Haiku 4.5" },
   { value: "claude-opus-4-5",            label: "Claude Opus 4.5" },

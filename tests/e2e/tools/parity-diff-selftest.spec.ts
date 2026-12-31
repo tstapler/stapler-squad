@@ -80,7 +80,7 @@ test.describe('parity harness self-test', () => {
     const [red, redToo, blue] = await Promise.all([serve('red'), serve('red'), serve('blue')]);
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'parity-selftest-'));
     const cli = (a: http.Server, b: http.Server, extra: string[] = []) =>
-      run('node', ['--no-warnings', path.join(__dirname, 'parity-diff.ts'), '--a', `http://127.0.0.1:${port(a)}`, '--b', `http://127.0.0.1:${port(b)}`, '--quick', '--out', path.join(out, 'r.json'), ...extra], {
+      run('bun', [path.join(__dirname, 'parity-diff.ts'), '--a', `http://127.0.0.1:${port(a)}`, '--b', `http://127.0.0.1:${port(b)}`, '--quick', '--out', path.join(out, 'r.json'), ...extra], {
         cwd: path.join(__dirname, '..'),
       });
     try {
