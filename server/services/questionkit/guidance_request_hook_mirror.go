@@ -154,7 +154,7 @@ func (m *GuidanceHookMirror) Mirror(req HookMirrorRequest) (id string, ok bool) 
 			// After the reply, so tidying old rows never spends the hook path's bound.
 			after, stop := context.WithTimeout(context.WithoutCancel(ctx), supersedeBound)
 			defer stop()
-			m.supersedeOlder(after, req.SessionUUID, row.ID)
+			m.supersedeOlder(after, req.SessionUUID, row)
 		}
 	}()
 	select {
@@ -174,9 +174,10 @@ func (m *GuidanceHookMirror) Mirror(req HookMirrorRequest) (id string, ok bool) 
 }
 
 // supersedeOlder cancels the session's rows asked well before the one just
-// written (keepID), but only where the pane proves their dialog is gone or
-// replaced: a newer question alone is no proof.
-func (m *GuidanceHookMirror) supersedeOlder(ctx context.Context, sessionUUID, keepID string) {
+// written (kept), but only where the pane proves their dialog is gone or
+// replaced: a newer question alone is no proof. Age is measured from kept, not
+// from now: this runs after the reply, so a later question may already be open.
+func (m *GuidanceHookMirror) supersedeOlder(ctx context.Context, sessionUUID string, kept *domain.GuidanceRequestData) {
 	if m.capture == nil {
 		return
 	}
@@ -186,7 +187,7 @@ func (m *GuidanceHookMirror) supersedeOlder(ctx context.Context, sessionUUID, ke
 		return
 	}
 	for _, row := range rows {
-		if row.ID == keepID || time.Since(row.CreatedAt) < m.grace {
+		if row.ID == kept.ID || kept.CreatedAt.Sub(row.CreatedAt) <= m.grace {
 			continue
 		}
 		capture, cerr := m.capture(ctx, sessionUUID)
