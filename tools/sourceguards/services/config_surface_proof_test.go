@@ -203,6 +203,10 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_ApprovalOwnerOnly_ChangesAllowRuleWrite",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
+	"flag:approval_reviewer_restricted": {
+		testName:   "TestConfigSurfaceProof_ApprovalReviewerRestricted_ChangesReviewerCall",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
 	"flag:approval_delivery_check": {
 		testName:   "TestConfigSurfaceProof_ApprovalDeliveryCheck_ChangesResolveApproval",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",

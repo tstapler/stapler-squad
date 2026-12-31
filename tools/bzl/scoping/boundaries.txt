@@ -272,3 +272,4 @@ session/sessionmove !server
 session/sessionmove !github
 session/peertrust !server
 session/peertrust !github
+server/services/reviewkit !server/web

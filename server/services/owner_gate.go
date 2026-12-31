@@ -63,7 +63,7 @@ func (s *SessionService) authorizeFlagChange(ctx context.Context, req *sessionv1
 	case access.OwnerOnlyApprovalsFlag:
 		return middleware.RequireOwner(ctx)
 	case flagsvc.BlockApprovalOnCIFailureFlagName, config.FlagApprovalDeliveryCheck, config.FlagPushSubscriptionChecks,
-		config.FlagPaneWriteGate, config.FlagMCPRulesTightenOnly:
+		config.FlagPaneWriteGate, config.FlagMCPRulesTightenOnly, config.FlagApprovalReviewerRestricted:
 		if !enabling {
 			return s.requireOwnerToLoosen(ctx, "disable "+req.GetName())
 		}

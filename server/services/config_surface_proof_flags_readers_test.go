@@ -7,6 +7,7 @@ package services
 // prefix.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/display"
 	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 	"github.com/tstapler/stapler-squad/session/gitwt"
+	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
 	"github.com/tstapler/stapler-squad/session/unfinished"
@@ -115,6 +117,28 @@ func TestConfigSurfaceProof_ApprovalOwnerOnly_ChangesAllowRuleWrite(t *testing.T
 		set(access.OwnerOnlyApprovalsFlag, setting.(bool))
 		attempts++
 		return connect.CodeOf(upsert(t.Context(), fix.svc, "proof-"+strings.Repeat("x", attempts), sessionv1.AutoDecision_AUTO_DECISION_ALLOW))
+	}, false, true)
+}
+
+type noToolsRecorder struct{ noTools bool }
+
+func (r *noToolsRecorder) CallBlocking(_ context.Context, _ headless.FeatureKey, _, _ string, opts headless.CallOptions, _ headless.CostSink) (string, error) {
+	r.noTools = opts.NoTools
+	return "DENY: no", nil
+}
+
+func TestConfigSurfaceProof_ApprovalReviewerRestricted_ChangesReviewerCall(t *testing.T) {
+	set := bkfFlagWriter(t)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagApprovalReviewerRestricted, setting.(bool))
+		pool := &noToolsRecorder{}
+		h := approvals.NewApprovalHandler(approvalkit.NewApprovalStore(""), nil, nil)
+		h.SetHeadlessPool(pool)
+		h.SetAutonomousChecker(func(string) bool { return true })
+		req := httptest.NewRequest(http.MethodPost, "/api/hooks/permission-request",
+			strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"make x"},"cwd":"/"}`))
+		h.HandlePermissionRequest(httptest.NewRecorder(), req.WithContext(t.Context()))
+		return pool.noTools
 	}, false, true)
 }
 
