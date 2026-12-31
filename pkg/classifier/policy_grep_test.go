@@ -68,6 +68,20 @@ func TestPolicyGuard_should_HoldAGrep_When_ItsRootHoldsACredentialFile(t *testin
 	assert.True(t, held(repo, in("~/.stapler-squad", "local-api-token")), "auth directory")
 	assert.False(t, held(repo, in("~/.stapler-squad", "*.txt")), "ordinary file in a store")
 
+	stateFile := filepath.Join(home, ".claude.json")
+	for label, p := range map[string]string{
+		"bare tilde": "~", "padded tilde": " ~ ", "padded root": "  " + home + "\t",
+		"padded credential file": " " + stateFile + " ", "whitespace only": "  ",
+	} {
+		cwd := repo
+		if label == "whitespace only" {
+			cwd = home
+		}
+		assert.True(t, held(cwd, in(p, "")), label)
+	}
+	read := PermissionRequestPayload{ToolName: "Read", ToolInput: map[string]interface{}{"file_path": stateFile + " "}}
+	assert.Equal(t, RuleIDPolicyInput, c.Classify(read, ClassificationContext{Cwd: repo}).RuleID, "padded Read")
+
 	for glob, want := range map[string]bool{
 		"*.md": false, "*.{go,ts}": false, "**/*.md": false, "*.log, *.md": false,
 		"*.json": true, "*.{md,json}": true, "*.json,*.md": true, "*.md *.json": true, "projects/**": true, "!*.md": true, "[": true,

@@ -75,7 +75,8 @@ func isPolicyPath(p, cwd string) bool {
 // pathCandidates is p as written and where its symlinks lead. ok is false when p cannot be
 // followed; candidates then holds only what is known from the text.
 func pathCandidates(p, cwd string) (candidates []string, ok bool) {
-	if rest, cut := strings.CutPrefix(p, "~/"); cut {
+	p = strings.TrimSpace(p) // Claude Code trims a path and expands "~" before using it
+	if rest, cut := strings.CutPrefix(p, "~"); cut && (rest == "" || rest[0] == '/') {
 		if home, err := os.UserHomeDir(); err == nil {
 			p = filepath.Join(home, rest)
 		}
