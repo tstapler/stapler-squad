@@ -421,7 +421,7 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        config.FlagApprovalReviewerRestricted,
-		Description: "Run the autonomous-session approval reviewer with no tools, in an empty directory, and leave recognised writes to Claude settings, .mcp.json and app config, and approval-rule loosening, for a person. Writes are recognised from the request text, so a command that builds a path at run time or runs a script is not caught. A selected non-claude backend is replaced by claude, which can disable tools; if the call cannot be made without tools the request is left for a person. Applies at once. Default: off.",
+		Description: "Run the autonomous-session approval reviewer with no tools, in an empty directory, and leave file-tool writes to Claude settings, .mcp.json and app config, and approval-rule loosening, for a person. Shell commands are not checked, so the reviewer can still approve a command that writes those files. A selected non-claude backend is replaced by claude, which can disable tools; if the call cannot be made without tools the request is left for a person. Applies at once. Default: off.",
 	},
 }
 

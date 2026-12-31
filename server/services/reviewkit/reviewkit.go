@@ -8,9 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -94,66 +92,42 @@ func Prompts(r Request) (system, user string) {
 	return fmt.Sprintf(systemPrompt, nonce), user
 }
 
-var (
-	// policyMention matches a policy input named in a command or argument. The leading
-	// class keeps domain names such as code.claude.com out.
-	policyMention = regexp.MustCompile(`(?:^|[^a-z0-9_-])\.(?:claude|stapler-squad)(?:$|[^a-z0-9_-])|\.mcp\.json|\.config/stapler-squad|shared_rules\.yaml|etc/claude-code`)
-	// excludeFlag names a directory in order to skip it.
-	excludeFlag = regexp.MustCompile(`--exclude(?:-dir)?[= ]['"]?(?:\./)?\.(?:claude|stapler-squad)/?`)
-	// exemptMention matches places inside those directories that are not policy inputs.
-	// Segments exclude shell metacharacters, so a match cannot swallow a second command.
-	exemptMention = regexp.MustCompile(`(?:\.claude/(?:worktrees/` + segment + `|rules(?:/` + segment + `)*|projects/[a-z0-9._*-]+/memory(?:/` + segment + `)*)` +
-		`|\.stapler-squad/(?:manual-builds(?:/` + segment + `)*|(?:` + segment + `/)*?worktrees/` + segment + `))($|[^a-z0-9._-])`)
-	parentRef = regexp.MustCompile(`(?:^|[/\s'"=<>|;&(])\.\.(?:$|[/\s'"<>|;&)])`)
-	shellWord = regexp.MustCompile(`[^\s'"=<>|;&()]+`)
+// fileWriteTools name their target in a structured argument.
+var fileWriteTools = []string{"write", "edit", "multiedit", "notebookedit", "update"}
 
-	// policyNames are the dot names a shell glob is checked against.
-	policyNames = []string{".claude", ".claude.json", ".mcp.json", ".stapler-squad"}
+const maxLinks = 40
 
-	// nonWritingTools cannot change a file, so their arguments are not checked.
-	nonWritingTools = []string{"read", "grep", "glob", "ls", "notebookread", "websearch", "webfetch"}
-	fileWriteTools  = []string{"write", "edit", "multiedit", "notebookedit", "update"}
-)
-
-const (
-	segment  = `[a-z0-9._-]+`
-	maxLinks = 40
-)
-
-// WritesPolicyInput reports whether a tool call is recognisably a write to Claude settings,
+// WritesPolicyInput reports whether a tool call is a file-tool write to Claude settings,
 // .mcp.json or app config and rules, or a change that loosens approval rules.
 //
-// Shell commands are judged from their text, which cannot decide every case: a path built
-// at run time (variables, substitution, brace expansion, `.*`), reached by `cd` in steps,
-// or written by a script or program the command runs is not recognised.
+// Shell commands are NOT checked, nor are other tools' arguments: a command or script that
+// writes a policy input is not recognised here.
 func WritesPolicyInput(toolName string, toolInput map[string]interface{}, cwd string) bool {
 	tool := strings.ToLower(toolName)
-	if slices.Contains(nonWritingTools, tool) {
-		return false
-	}
 	if strings.HasPrefix(tool, "mcp__") {
-		if strings.HasSuffix(tool, "__delete_approval_rule") {
+		switch {
+		case strings.HasSuffix(tool, "__delete_approval_rule"):
 			return true
-		}
-		if strings.HasSuffix(tool, "__upsert_approval_rule") {
+		case strings.HasSuffix(tool, "__upsert_approval_rule"):
 			return loosensRules(toolInput)
 		}
+		return false
 	}
-	if slices.Contains(fileWriteTools, tool) {
-		targets := 0
-		for _, key := range []string{"file_path", "notebook_path", "path"} {
-			p, _ := toolInput[key].(string)
-			if p == "" {
-				continue
-			}
-			targets++
-			if isPolicyPath(p, cwd) {
-				return true
-			}
+	if !slices.Contains(fileWriteTools, tool) {
+		return false
+	}
+	targets := 0
+	for _, key := range []string{"file_path", "notebook_path", "path"} {
+		p, _ := toolInput[key].(string)
+		if p == "" {
+			continue
 		}
-		return targets == 0 // an unknown target is not one a reviewer may approve
+		targets++
+		if isPolicyPath(p, cwd) {
+			return true
+		}
 	}
-	return (cwd != "" && isPolicyPath(cwd, "")) || mentionsPolicyInput(toolInput, cwd)
+	return targets == 0 // an unknown target is not one a reviewer may approve
 }
 
 // loosensRules is false only for a new deny rule. An update can relax the rule it replaces,
@@ -162,50 +136,6 @@ func loosensRules(input map[string]interface{}) bool {
 	id, _ := input["id"].(string)
 	decision, _ := input["decision"].(string)
 	return id != "" || decision != "auto_deny"
-}
-
-func mentionsPolicyInput(value interface{}, cwd string) bool {
-	switch v := value.(type) {
-	case string:
-		return textMentionsPolicy(v, cwd)
-	case map[string]interface{}:
-		for _, item := range v {
-			if mentionsPolicyInput(item, cwd) {
-				return true
-			}
-		}
-	case []interface{}:
-		return slices.ContainsFunc(v, func(item interface{}) bool { return mentionsPolicyInput(item, cwd) })
-	}
-	return false
-}
-
-func textMentionsPolicy(text, cwd string) bool {
-	s := excludeFlag.ReplaceAllString(strings.ToLower(text), "")
-	if !parentRef.MatchString(s) { // ".." could climb back out of an exempt directory
-		s = exemptMention.ReplaceAllString(s, "exempt$1")
-	}
-	if policyMention.MatchString(s) {
-		return true
-	}
-	return slices.ContainsFunc(shellWord.FindAllString(text, -1), func(word string) bool {
-		return globsPolicyName(word) || (parentRef.MatchString(word) && isPolicyPath(word, cwd))
-	})
-}
-
-// globsPolicyName reports whether a segment such as .clau* can expand to a policy name.
-func globsPolicyName(word string) bool {
-	for _, part := range strings.Split(strings.ToLower(word), "/") {
-		if len(part) < 2 || part[0] != '.' || part[1] < 'a' || part[1] > 'z' || !strings.ContainsAny(part, "*?[") {
-			continue
-		}
-		for _, name := range policyNames {
-			if ok, _ := path.Match(part, name); ok {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // isPolicyPath checks p, and where its symlinks lead, against the policy locations. A path
@@ -227,7 +157,8 @@ func isPolicyPath(p, cwd string) bool {
 	}
 	appDir, _ := config.GetConfigDir() // on error the name checks still apply
 	return slices.ContainsFunc([]string{filepath.Clean(p), real}, func(c string) bool {
-		return policyComponents(c) || underPolicyRoot(c, appDir, os.Getenv("CLAUDE_CONFIG_DIR"))
+		return policyComponents(c) || underPolicyRoot(c, appDir, appExempt) ||
+			underPolicyRoot(c, os.Getenv("CLAUDE_CONFIG_DIR"), claudeExempt)
 	})
 }
 
@@ -285,9 +216,21 @@ func claudeExempt(parts []string) bool {
 	return len(parts) > 2 && parts[0] == "projects" && parts[2] == "memory"
 }
 
-// appExempt: parts below the app directory that are not config or rules.
+// appExempt: parts below the app directory that are not config or rules. Clones live at
+// repos/<host>/<owner>/<repo>; a .claude or .mcp.json inside one is still matched by name.
 func appExempt(parts []string) bool {
-	return isCheckout(parts) || (len(parts) > 0 && parts[0] == "manual-builds")
+	switch {
+	case isCheckout(parts):
+		return true
+	case len(parts) == 0:
+		return false
+	case parts[0] == "manual-builds" || parts[0] == "logs":
+		return true
+	case parts[0] == "repos":
+		return len(parts) > 4
+	}
+	// Named instances and workspaces keep their own logs.
+	return len(parts) > 2 && (parts[0] == "instances" || parts[0] == "workspaces") && parts[2] == "logs"
 }
 
 func policyComponents(p string) bool {
@@ -318,22 +261,15 @@ func policyComponents(p string) bool {
 	return false
 }
 
-func exemptBelowRoot(parts []string) bool { return appExempt(parts) || claudeExempt(parts) }
-
-// underPolicyRoot covers config directories relocated by environment variables.
-func underPolicyRoot(p string, roots ...string) bool {
-	for _, root := range roots {
-		if root == "" {
-			continue
-		}
-		real, ok := resolvePath(root)
-		if !ok {
-			continue
-		}
-		rel, err := filepath.Rel(real, p)
-		if err == nil && filepath.IsLocal(rel) && !exemptBelowRoot(strings.Split(filepath.ToSlash(rel), "/")) {
-			return true
-		}
+// underPolicyRoot covers a config directory relocated by an environment variable.
+func underPolicyRoot(p, root string, exempt func([]string) bool) bool {
+	if root == "" {
+		return false
 	}
-	return false
+	real, ok := resolvePath(root)
+	if !ok {
+		return false
+	}
+	rel, err := filepath.Rel(real, p)
+	return err == nil && filepath.IsLocal(rel) && !exempt(strings.Split(filepath.ToSlash(rel), "/"))
 }

@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 )
 
 func TestNewDir_should_SkipARoot_When_AParentHoldsInstructionFiles(t *testing.T) {
@@ -55,9 +57,10 @@ func TestWritesPolicyInput(t *testing.T) {
 	require.NoError(t, os.Symlink(filepath.Join(base, ".claude"), filepath.Join(base, "innocent")))
 	const repo = "/srv/repo"
 	const claudeTree = "/srv/repo/.claude/worktrees/a"
-	const appTree = "/home/u/.stapler-squad/workspaces/h/worktrees/a"
+	const app = "/home/u/.stapler-squad"
+	const appTree = app + "/workspaces/h/worktrees/a"
+	const clone = app + "/repos/github.com/o/r"
 	file := func(p string) map[string]interface{} { return map[string]interface{}{"file_path": p} }
-	cmd := func(c string) map[string]interface{} { return map[string]interface{}{"command": c} }
 
 	for name, tc := range map[string]struct {
 		tool  string
@@ -70,27 +73,41 @@ func TestWritesPolicyInput(t *testing.T) {
 		"claude json":                {"Write", file("/home/u/.claude.json"), repo, true},
 		"mcp config, any case":       {"Write", file("/srv/repo/.MCP.json"), repo, true},
 		"managed settings":           {"Write", file("/etc/claude-code/managed-settings.json"), repo, true},
-		"app config":                 {"Write", file("/home/u/.stapler-squad/config.json"), repo, true},
-		"shared rules":               {"Write", file("/home/u/.config/stapler-squad/shared_rules.yaml"), repo, true},
+		"app config":                 {"Write", file(app + "/config.json"), repo, true},
+		"instance config":            {"Write", file(app + "/instances/x/config.json"), repo, true},
 		"app config home":            {"Write", file("/home/u/.config/stapler-squad/rules.json"), repo, true},
+		"shared rules":               {"Write", file("/home/u/.config/stapler-squad/shared_rules.yaml"), repo, true},
 		"notebook target":            {"NotebookEdit", map[string]interface{}{"notebook_path": ".claude/x.ipynb"}, repo, true},
 		"symlink into settings":      {"Write", file(filepath.Join(base, "innocent", "settings.json")), repo, true},
 		"relative from a config dir": {"Write", file("settings.json"), "/home/u/.claude", true},
+		"climb from a worktree":      {"Write", file("../../settings.json"), claudeTree, true},
 		"unknown target":             {"Write", map[string]interface{}{}, repo, true},
+		"relative with no directory": {"Write", file("x"), "", true},
 		"worktree's own settings":    {"Write", file(".claude/settings.json"), claudeTree, true},
-		"claude worktree source":     {"Write", file("main.go"), claudeTree, false},
-		"app worktree source":        {"Write", file("main.go"), appTree, false},
-		"ordinary source":            {"Edit", file("src/claude.go"), repo, false},
-		"read of settings":           {"Read", file(".claude/settings.json"), repo, false},
-		"shell redirect":             {"Bash", cmd("echo x > .claude/settings.json"), repo, true},
-		"shell in a config dir":      {"Bash", cmd("echo x > settings.json"), "/home/u/.claude", true},
-		"shell in a worktree":        {"Bash", cmd("cd " + claudeTree + " && make"), claudeTree, false},
-		"shell in an app worktree":   {"Bash", cmd("cat " + appTree + "/go.mod"), appTree, false},
-		"shell climbing out":         {"Bash", cmd("tee " + claudeTree + "/../../settings.json"), repo, true},
-		"nested mcp argument": {"mcp__fs__write", map[string]interface{}{
-			"files": []interface{}{map[string]interface{}{"to": "/srv/.mcp.json"}},
-		}, repo, true},
-		"ordinary command": {"Bash", cmd("make test"), repo, false},
+		"clone's settings":           {"Write", file(".claude/settings.json"), clone, true},
+		"clone's mcp config":         {"Write", file(clone + "/.mcp.json"), repo, true},
+		"beside the clones":          {"Write", file(app + "/repos/github.com/o/x.json"), repo, true},
+		"other project settings":     {"Write", file("/home/u/.claude/projects/p/settings.json"), repo, true},
+
+		"clone source":          {"Write", file("main.go"), clone, false},
+		"app log":               {"Write", file(app + "/logs/a.log"), repo, false},
+		"instance log":          {"Write", file(app + "/instances/x/logs/a.log"), repo, false},
+		"workspace log":         {"Write", file(app + "/workspaces/h/logs/a.log"), repo, false},
+		"manual build":          {"Write", file(app + "/manual-builds/manual-1/notes"), repo, false},
+		"claude worktree":       {"Write", file("main.go"), claudeTree, false},
+		"app worktree":          {"Write", file("main.go"), appTree, false},
+		"ordinary source":       {"Edit", file("src/claude.go"), repo, false},
+		"claude-code directory": {"Write", file("tools/claude-code/main.go"), repo, false},
+		"etc directory":         {"Write", file("etc/nginx.conf"), repo, false},
+		"claude domain":         {"Write", file("code.claude.com/index.html"), repo, false},
+		"instruction rules":     {"Write", file(".claude/rules/x.md"), repo, false},
+		"agent memory":          {"Write", file("/home/u/.claude/projects/p/memory/MEMORY.md"), repo, false},
+		"read of settings":      {"Read", file(".claude/settings.json"), repo, false},
+
+		// Not checked: only structured file targets and approval-rule tools are.
+		"shell command":  {"Bash", map[string]interface{}{"command": "echo x > .claude/settings.json"}, repo, false},
+		"shell anywhere": {"Bash", map[string]interface{}{"command": "make"}, "/home/u/.claude", false},
+		"other mcp tool": {"mcp__fs__write", file("/srv/.mcp.json"), repo, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -105,70 +122,12 @@ func TestUnderPolicyRoot(t *testing.T) {
 	real, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
 
-	assert.True(t, underPolicyRoot(filepath.Join(real, "config.json"), "", root))
-	assert.False(t, underPolicyRoot(filepath.Join(real, "worktrees", "a", "main.go"), root))
-	assert.False(t, underPolicyRoot(filepath.Join(filepath.Dir(real), "other"), root))
-}
-
-func TestWritesPolicyInput_ShellSeparatorsAndRuns(t *testing.T) {
-	t.Parallel()
-	const repo = "/srv/repo"
-	const tree = "/srv/repo/.claude/worktrees/a"
-	const appTree = "/home/u/.stapler-squad/workspaces/h/worktrees/a"
-
-	for name, tc := range map[string]struct {
-		command, cwd string
-		want         bool
-	}{
-		"separator after a worktree":       {"true>.claude/worktrees/x;echo>.mcp.json", repo, true},
-		"separator before a worktree path": {"cp x ~/.stapler-squad/config.json;ls</worktrees/a", repo, true},
-		"ampersand":                        {"ls .claude/worktrees/x&&echo>.claude/settings.json", repo, true},
-		"pipe":                             {"cat .claude/rules/a.md|tee .claude/settings.json", repo, true},
-		"rules prefix only":                {"echo x > .claude/rules.json", repo, true},
-		"climb from a worktree":            {"echo x > ../../settings.json", tree, true},
-		"climb after a redirect":           {"echo x >../../settings.local.json", tree, true},
-		"climb through an exempt dir":      {"tee .claude/rules/../settings.json", repo, true},
-		"cd into a checkout then climb":    {"cd .claude/worktrees/a && echo x > ../../settings.json", repo, true},
-		"glob":                             {"tee .clau*/settings.json", repo, true},
-		"glob with a class":                {"cp x .mc[p].json", repo, true},
-		"glob for app config":              {"cp x ~/.stapler-sq?ad/config.json", repo, true},
-
-		"claude-code directory":     {"make -C tools/claude-code", repo, false},
-		"claude domain":             {"curl https://code.claude.com/docs", repo, false},
-		"reading rules":             {"cat .claude/rules/leaf-packages.md", repo, false},
-		"excluded directory":        {"grep -r x . --exclude-dir=.claude", repo, false},
-		"excluded and climbing":     {"grep -r x ../lib --exclude-dir=.claude", repo, false},
-		"agent memory":              {"echo x >> ~/.claude/projects/p/memory/MEMORY.md", repo, false},
-		"manual build":              {"go build -o ~/.stapler-squad/manual-builds/manual-1/stapler-squad .", repo, false},
-		"revision range":            {"cd " + tree + " && git log main..HEAD", tree, false},
-		"parent within a checkout":  {"cat ../go.mod", tree, false},
-		"parent within an app tree": {"cat ../go.mod", appTree, false},
-		"package wildcard":          {"go test ./...", tree, false},
-		"unrelated dot glob":        {"rm .env*", repo, false},
-		"regex":                     {"grep 'a.*b' x.go", repo, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			got := WritesPolicyInput("Bash", map[string]interface{}{"command": tc.command}, tc.cwd)
-			assert.Equal(t, tc.want, got, tc.command)
-		})
-	}
-}
-
-func TestWritesPolicyInput_FileToolFalsePositives(t *testing.T) {
-	t.Parallel()
-	for _, p := range []string{
-		"/srv/repo/tools/claude-code/main.go",
-		"/srv/repo/.claude/rules/x.md",
-		"/home/u/.claude/projects/p/memory/MEMORY.md",
-		"/home/u/.stapler-squad/manual-builds/manual-1/notes",
-		"/srv/code.claude.com/index.html",
-		"/srv/repo/etc/nginx.conf",
-	} {
-		assert.False(t, WritesPolicyInput("Write", map[string]interface{}{"file_path": p}, "/srv/repo"), p)
-	}
-	assert.True(t, WritesPolicyInput("Write", map[string]interface{}{"file_path": "/home/u/.claude/projects/p/settings.json"}, "/srv/repo"))
-	assert.True(t, WritesPolicyInput("Write", map[string]interface{}{"file_path": "x"}, ""), "relative with no directory")
+	assert.True(t, underPolicyRoot(filepath.Join(real, "config.json"), root, appExempt))
+	assert.False(t, underPolicyRoot(filepath.Join(real, "worktrees", "a", "main.go"), root, appExempt))
+	assert.False(t, underPolicyRoot(filepath.Join(filepath.Dir(real), "other"), root, appExempt))
+	assert.False(t, underPolicyRoot(filepath.Join(real, "config.json"), "", appExempt))
+	assert.True(t, underPolicyRoot(filepath.Join(real, "rules", "a.json"), root, appExempt), "app rules")
+	assert.False(t, underPolicyRoot(filepath.Join(real, "rules", "a.md"), root, claudeExempt), "instruction rules")
 }
 
 func TestWritesPolicyInput_ApprovalRuleTools(t *testing.T) {
@@ -211,4 +170,15 @@ func TestIsPolicyPath_should_FollowLinks_When_TheTargetIsMissingOrLooping(t *tes
 	link("deep/dir", "shortcut")
 	require.NoError(t, os.Symlink("/nowhere/.mcp.json", filepath.Join(base, "deep", "x")))
 	assert.True(t, isPolicyPath("shortcut/../x", base), `".." applies to the link's target`)
+}
+
+// Not parallel: it relocates both config directories through the environment.
+func TestIsPolicyPath_should_CoverRelocatedDirectories_When_SetByEnvironment(t *testing.T) {
+	app, claude := svctest.WithIsolatedStateDir(t), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claude)
+
+	assert.True(t, isPolicyPath(filepath.Join(app, "rules", "a.json"), ""))
+	assert.False(t, isPolicyPath(filepath.Join(app, "logs", "a.log"), ""))
+	assert.True(t, isPolicyPath(filepath.Join(claude, "settings.json"), ""))
+	assert.False(t, isPolicyPath(filepath.Join(claude, "rules", "a.md"), ""))
 }
