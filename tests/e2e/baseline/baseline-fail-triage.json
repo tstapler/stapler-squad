@@ -112,7 +112,7 @@
   },
   {
    "id": "session-list-fixtures-or-ui-drift",
-   "rows": 48,
+   "rows": 46,
    "issue": "https://github.com/tstapler/stapler-squad/issues/1181",
    "rootCause": "Seeded session cards / list controls not found.",
    "specs": {
@@ -121,7 +121,6 @@
     "demo.spec.ts": 2,
     "hidden-session-quiet.spec.ts": 2,
     "idle-session-chip.spec.ts": 2,
-    "mobile-navigation.spec.ts": 2,
     "review-queue-priority-tiers.spec.ts": 2,
     "session-actions-steer-focus.spec.ts": 2,
     "session-artifacts.spec.ts": 2,

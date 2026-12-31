@@ -355,9 +355,9 @@ function PaneLeafComponent({ pane, state, dispatch, sessions, isMobile, hasSplit
 
   const handleFocus = () => dispatch({ type: "FOCUS_PANE", paneId: pane.id });
 
-  // A pooled terminal lives in a React portal owned by TerminalPool, so a click inside it bubbles
-  // through the pool's React ancestors and never reaches the leaf's onClick. The DOM node is still
-  // inside the leaf, so a native listener catches it.
+  // Focus on pointerdown, not click: a click handler here runs after the content's own and would undo a
+  // focus change it made (opening a session from the list). Native, because a pooled terminal is a React
+  // portal whose events never reach this component's React handlers.
   const leafRef = useRef<HTMLDivElement>(null);
   const isFocusedRef = useRef(isFocused);
   isFocusedRef.current = isFocused;
@@ -420,7 +420,6 @@ function PaneLeafComponent({ pane, state, dispatch, sessions, isMobile, hasSplit
       onDragOver={handleDragOver}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropActive(false); }}
       onDrop={handleDrop}
-      onClick={handleFocus}
     >
       <PaneHeader
         pane={pane}
