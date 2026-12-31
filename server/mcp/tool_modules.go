@@ -76,7 +76,7 @@ func defaultToolModules(d coreDeps) []ToolModule {
 		newHistoryModule(d.svc),
 	}
 	mods = append(mods, newBacklogModules(d, liveFinder)...)
-	mods = append(mods, newIdentityGatedModules(d.gate, d.storage, d.eventBus)...)
+	mods = append(mods, newIdentityGatedModules(d.gate, d.storage, d.cfg.askRedactor)...)
 	mods = append(mods, newGitHubModule(d.cfg.userPRs, d.store, d.svc, createLimiter))
 	return append(mods, d.cfg.extraModules...)
 }
@@ -219,9 +219,9 @@ func newFlowModule(flowSvc FlowService, enabled func() bool) ToolModule {
 	})
 }
 
-// newIdentityGatedModules returns the wake, peer-help and owner-action modules,
-// which share one identity gate and (peer-help, owner-action) one handler set.
-func newIdentityGatedModules(gate *mcpkit.CallerIdentityGate, storage *session.Storage, bus *events.EventBus) []ToolModule {
+// newIdentityGatedModules returns the wake, peer-help, owner-action and ask_owner
+// modules, which share one identity gate and (all but wake) one handler set.
+func newIdentityGatedModules(gate *mcpkit.CallerIdentityGate, storage *session.Storage, askRedactor func(string) string) []ToolModule {
 	if storage == nil || gate == nil {
 		return nil
 	}
@@ -231,6 +231,9 @@ func newIdentityGatedModules(gate *mcpkit.CallerIdentityGate, storage *session.S
 		toolModuleFunc(func(s *mcpserver.MCPServer) { registerWakeTools(s, newWakeHandlers(gate)) }),
 		toolModuleFunc(func(s *mcpserver.MCPServer) { registerPeerHelpTools(s, peerHelp) }),
 		toolModuleFunc(func(s *mcpserver.MCPServer) { registerOwnerActionTools(s, peerHelp) }),
+		toolModuleFunc(func(s *mcpserver.MCPServer) {
+			registerAskOwnerTool(s, &askOwnerHandlers{peerHelpHandlers: peerHelp, asks: storage, redact: askRedactor})
+		}),
 	}
 }
 

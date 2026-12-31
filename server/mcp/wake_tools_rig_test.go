@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -155,6 +156,9 @@ func newToolRigWithGuidance(t *testing.T, wrap func(*session.Storage) mcpkit.Gui
 	peerHelp := &peerHelpHandlers{gate: gate, flags: flags, deps: deps, storage: gs, now: func() time.Time { return wakeToolsNow }}
 	registerPeerHelpTools(r.server, peerHelp)
 	registerOwnerActionTools(r.server, peerHelp)
+	registerAskOwnerTool(r.server, &askOwnerHandlers{peerHelpHandlers: peerHelp, asks: storage, redact: func(s string) string {
+		return strings.ReplaceAll(s, "hunter2", "[redacted]")
+	}})
 	return r
 }
 

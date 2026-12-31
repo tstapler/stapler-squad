@@ -44,6 +44,7 @@ var wantToolSets = map[string][]string{
 	"storage": {
 		"add_backlog_item_dependency",
 		"answer_help",
+		"ask_owner",
 		"cancel_wake",
 		"compare_flow_windows",
 		"create_backlog_item",
@@ -108,6 +109,7 @@ var wantToolSets = map[string][]string{
 	},
 	"storage_backlog_disabled": {
 		"answer_help",
+		"ask_owner",
 		"cancel_wake",
 		"create_session",
 		"get_session",
@@ -165,6 +167,7 @@ var wantToolSets = map[string][]string{
 	"svc_storage_pr_backlogsvc": {
 		"add_backlog_item_dependency",
 		"answer_help",
+		"ask_owner",
 		"cancel_wake",
 		"check_cross_host_claim",
 		"compare_flow_windows",

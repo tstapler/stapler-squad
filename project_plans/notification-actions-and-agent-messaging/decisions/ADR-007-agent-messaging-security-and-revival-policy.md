@@ -44,3 +44,7 @@
 ## Amendment 2026-11-06: `report_pr_created` joins the identity-gated set
 
 `report_pr_created` (a backlog tool, `server/mcp/tools_backlog_pr.go`) authorised its caller with the unverified `callerSessionUUID(ctx)`, the forged-header case rule 0 exists to close: any process that knew a work session's UUID could record a PR on that session's backlog item. It now has a work-only row in `identityGatedTools` and is registered through `withCallerIdentityGate`, so the caller is `verifiedCallerSessionUUID(ctx)`; an unverified caller gets `identity_unverified` and nothing is written. Behaviour change: sessions with no credential (see `docs/reference/wake-triggers-and-agent-messaging.md`) can no longer use this tool until relaunched. The other backlog tools that use `callerSessionUUID` have the same weakness and are not covered by this amendment.
+
+## Amendment 2026-12-31: `ask_owner` joins the identity-gated set
+
+`ask_owner` (plan `project_plans/review-queue-questions/implementation/plan.md`, approved 2026-12-29) has a work and triage row in `identityGatedTools`: triage asks its owner-only criteria up front. The whole tool requires a verified identity, not only its effect kinds, because every ask arms an answer wake for the caller. The handler also requires the caller's link to `item_id`. Review and diagnose sessions are refused.

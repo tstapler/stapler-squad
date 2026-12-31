@@ -65,6 +65,11 @@ func (s *Storage) CreateAsk(ctx context.Context, in domain.CreateAskInput) (*dom
 	return s.Repo.CreateAsk(ctx, in)
 }
 
+// CancelAskIfAsker forwards to guidancestore.Repo.CancelAskIfAsker.
+func (s *Storage) CancelAskIfAsker(ctx context.Context, id uuid.UUID, asker, reason string) (bool, error) {
+	return s.Repo.CancelAskIfAsker(ctx, id, asker, reason)
+}
+
 // AnswerAsk forwards to guidancestore.Repo.AnswerAsk.
 func (s *Storage) AnswerAsk(ctx context.Context, id uuid.UUID, answers []domain.AskAnswer, effects []domain.AskEffectResult, summary string) (bool, error) {
 	return s.Repo.AnswerAsk(ctx, id, answers, effects, summary)
