@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -33,8 +34,14 @@ type composerPM struct {
 	screen string
 	sent   []string
 	onSend func(keys string) string
+
+	captureErr error
+	dead       bool
 }
 
+func (p *composerPM) PaneExitStatus() (int, string, bool) { return 1, "", p.dead }
+
+func (p *composerPM) HasLiveSessionNoCache() bool          { return !p.dead }
 func (p *composerPM) HasSession() bool                     { return true }
 func (p *composerPM) IsAlive() bool                        { return true }
 func (p *composerPM) HasMeaningfulContent(string) bool     { return false }
@@ -43,7 +50,7 @@ func (p *composerPM) HasUpdated() (bool, bool, string)     { return false, false
 func (p *composerPM) CapturePaneContent() (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.screen, nil
+	return p.screen, p.captureErr
 }
 func (p *composerPM) SendKeys(keys string) (int, error) {
 	p.mu.Lock()
@@ -88,21 +95,44 @@ func TestInitialPrompt_should_AskForAttention_When_ADialogKeepsItBack(t *testing
 	assert.False(t, sent)
 }
 
-func TestInitialPrompt_should_PressEnterWithoutRetyping_When_ADialogInterruptedIt(t *testing.T) {
+func TestInitialPrompt_should_LeaveTheTextUnsent_When_ADialogInterruptedIt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	pm := &composerPM{screen: waitIdle, onSend: func(string) string { return waitDialog }}
-	inst, _ := newComposerInstance(t, pm)
+	inst, rq := newComposerInstance(t, pm)
 	var sent bool
 	var state promptState
 	promptTick(inst, &sent, &state)
-	promptTick(inst, &sent, &state)
-	require.Equal(t, []string{"do the thing"}, pm.sent)
+	require.Len(t, rq.List(), 1, "flagged at once")
+	assert.Contains(t, rq.List()[0].Context, "waiting unsent")
 
-	pm.screen, pm.onSend = waitRule+"\n❯ do the thing\n"+waitRule+"\n", nil
-	promptTick(inst, &sent, &state)
+	for _, screen := range []string{waitDialog, waitRule + "\n❯ do the thing\n" + waitRule + "\n", waitIdle} {
+		pm.screen, pm.onSend = screen, nil
+		promptTick(inst, &sent, &state)
+	}
 
-	assert.Equal(t, []string{"do the thing", "\r"}, pm.sent)
-	assert.True(t, sent)
+	assert.Equal(t, []string{"do the thing"}, pm.sent, "never retyped, Enter never pressed")
+	assert.False(t, sent, "not recorded as delivered")
+}
+
+func TestInactivity_should_RestartAsBefore_When_ThePaneOnlyLooksUnfamiliar(t *testing.T) {
+	t.Parallel()
+	for name, pm := range map[string]*composerPM{
+		"unrecognised layout": {screen: "Segmentation fault\n"},
+		"capture error":       {captureErr: errors.New("no pane")},
+		"dead pane":           {screen: waitDialog, dead: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst, _ := newComposerInstance(t, pm)
+			inst.SetRetryProgress(func(st *domain.RetryState) { st.RetryMaxAttempts = 1 })
+			now := time.Now()
+			attempt := driverAttempt{startedAt: now.Add(-time.Hour), sentInitial: true}
+
+			handleInactivityTick(context.Background(), inst, "", retryEverything(), nil, &attempt, now)
+
+			assert.True(t, inst.IsRetryPending(), "the stall handling still runs")
+		})
+	}
 }
 
 func TestBacklogNudge_should_AskForAttentionAndNotRestart_When_ADialogKeepsItBack(t *testing.T) {
@@ -110,9 +140,11 @@ func TestBacklogNudge_should_AskForAttentionAndNotRestart_When_ADialogKeepsItBac
 	pm := &composerPM{screen: waitDialog}
 	inst, rq := newComposerInstance(t, pm)
 	var state promptState
-	require.True(t, attemptBacklogNudge(context.Background(), inst, time.Hour, &state).IsZero())
+	sentAt, _ := attemptBacklogNudge(context.Background(), inst, time.Hour, &state)
+	require.True(t, sentAt.IsZero())
 	state.wait.since = time.Now().Add(-dialogReportAfter)
-	require.True(t, attemptBacklogNudge(context.Background(), inst, time.Hour, &state).IsZero())
+	sentAt, _ = attemptBacklogNudge(context.Background(), inst, time.Hour, &state)
+	require.True(t, sentAt.IsZero())
 	assert.Len(t, rq.List(), 1)
 
 	now := time.Now()
@@ -122,6 +154,23 @@ func TestBacklogNudge_should_AskForAttentionAndNotRestart_When_ADialogKeepsItBac
 	assert.False(t, ret)
 	assert.False(t, inst.IsRetryPending(), "a session waiting on a person is not restarted")
 	assert.Empty(t, pm.sent)
+}
+
+func TestBacklogNudge_should_NeitherRetypeNorRecordIt_When_EnterWasWithheld(t *testing.T) {
+	t.Parallel()
+	pm := &composerPM{screen: waitIdle, onSend: func(string) string { return waitDialog }}
+	inst, rq := newComposerInstance(t, pm)
+	now := time.Now()
+	attempt := driverAttempt{startedAt: now.Add(-driverBacklogNudgeDelay - time.Second), sentInitial: true}
+
+	handleInactivityTick(context.Background(), inst, "", retryEverything(), nil, &attempt, now)
+	pm.screen, pm.onSend = waitIdle, nil
+	handleInactivityTick(context.Background(), inst, "", retryEverything(), nil, &attempt, now)
+
+	assert.Len(t, pm.sent, 1, "typed once, Enter never pressed")
+	assert.True(t, attempt.nudgeSentAt.IsZero(), "not recorded as sent")
+	require.Len(t, rq.List(), 1)
+	assert.Contains(t, rq.List()[0].Context, "waiting unsent")
 }
 
 type oneApproval struct{}

@@ -2,10 +2,8 @@ package autonomous
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -26,7 +24,7 @@ func (d *AutonomousDriver) waitForDialogClear(ctx context.Context) bool {
 		reportAfter = defaultDialogReportAfter
 	}
 	since, reported := time.Now(), false
-	for d.inst.CheckFreeformWrite() != nil {
+	for d.inst.WaitingOnPerson() {
 		if !reported && time.Since(since) >= reportAfter {
 			instance.MarkSessionNeedsAttention(d.inst, "autonomous run is waiting on a dialog or approval")
 			reported = true
@@ -38,34 +36,6 @@ func (d *AutonomousDriver) waitForDialogClear(ctx context.Context) bool {
 		}
 	}
 	return ctx.Err() == nil
-}
-
-// submitWithheld presses Enter for a turn whose text is typed but not submitted. sent is
-// false when a person dealt with the text first.
-func (d *AutonomousDriver) submitWithheld(ctx context.Context, typed string) (sent bool, err error) {
-	for {
-		if !d.waitForDialogClear(ctx) {
-			return false, ctx.Err()
-		}
-		lease, leaseErr := d.inst.AcquireTerminalWriteLease(ctx, writelease.LeaseWriterAutonomous, d.leaseWait())
-		if leaseErr == nil {
-			leaseErr = writelease.SubmitPendingEnter(ctx, d.inst, lease, typed)
-		}
-		switch {
-		case leaseErr == nil:
-			return true, nil
-		case errors.Is(leaseErr, writelease.ErrNothingPending):
-			log.Info("AutonomousDriver: typed turn was handled before it was submitted", "session", d.inst.Title)
-			return false, nil
-		case !errors.Is(leaseErr, writelease.ErrLeaseBusy):
-			return false, leaseErr
-		}
-		select {
-		case <-ctx.Done():
-			return false, ctx.Err()
-		case <-time.After(defaultDialogPoll):
-		}
-	}
 }
 
 func (d *AutonomousDriver) leaseWait() time.Duration {

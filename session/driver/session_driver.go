@@ -661,9 +661,9 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 		inst.SetInitialPromptSentAt(now)
 	}
 
-	if pending.typed {
-		typed, err := ParseDriverPrompt(initialPrompt)
-		if err == nil && pending.pressEnter(ctx, inst, typed.Keys(), writelease.LeaseWriterDriver, "initial prompt typed but not submitted") {
+	if pending.unsent {
+		// Only a conversation on disk shows that a person submitted it.
+		if _, err := claudehistory.FindConversationFilePath(ctx, inst.GetStableID()); err == nil {
 			markSent()
 		}
 		return
@@ -860,9 +860,12 @@ func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedP
 	// For backlog work sessions: send a task-reminder nudge before restarting.
 	// This preserves conversational context when Claude finishes but forgets to
 	// call /backlog/review or report_progress.
-	if inst.HasTag(tagging.TagBacklogWork) && nudgeSentAt.IsZero() && idle > driverBacklogNudgeDelay {
-		*nudgeSentAt = attemptBacklogNudge(ctx, inst, idle, &attempt.nudge)
-		return true, false
+	if inst.HasTag(tagging.TagBacklogWork) && nudgeSentAt.IsZero() && !attempt.nudge.unsent && idle > driverBacklogNudgeDelay {
+		var retry bool
+		*nudgeSentAt, retry = attemptBacklogNudge(ctx, inst, idle, &attempt.nudge)
+		if retry {
+			return true, false
+		}
 	}
 
 	graceTimeout := driverInactivityTimeout
@@ -870,7 +873,7 @@ func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedP
 		graceTimeout = driverBacklogNudgeGrace
 	}
 	if idle > graceTimeout {
-		if inst.CheckFreeformWrite() != nil {
+		if inst.WaitingOnPerson() {
 			// Restarting would discard what the person has to answer.
 			attempt.nudge.wait.refused(inst, "stalled session not restarted")
 			return false, false
@@ -1039,26 +1042,22 @@ func sendAnswerKeyUnderLease(inst *instance.Instance) error {
 // driverBacklogNudgeGrace of continued silence it logs "session stuck" and calls
 // handleDriverFailure, which restarts the session once and marks it for human attention
 // on a second failure — the give-up signal this nudge path previously lacked.
-func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time.Duration, pending *promptState) time.Time {
+func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time.Duration, pending *promptState) (sentAt time.Time, retry bool) {
 	nudge := "You appear to have paused. Run `/backlog/status` to see remaining " +
 		"acceptance criteria. Mark each complete criterion with `/backlog/done-N`, " +
 		"then submit with `/backlog/review` once all are done."
-	if pending.typed {
-		if !pending.pressEnter(ctx, inst, nudge, writelease.LeaseWriterNudge, "backlog nudge typed but not submitted") {
-			return time.Time{}
-		}
-		return time.Now()
-	}
 	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterNudge)
 	if !ok {
 		// Another writer holds the pane: skip this tick and nudge on the next
 		// (a zero time leaves the caller's nudgeSentAt unset).
 		log.Debug("SessionDriver: write lease busy, skipping backlog nudge", "session", inst.Title)
-		return time.Time{}
+		return time.Time{}, true
 	}
 	sendErr := writelease.SubmitDriverContent(ctx, inst, lease, nudge, writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait)
 	if pending.held(inst, "backlog nudge not sent", sendErr) {
-		return time.Time{} // like a busy lease: nudge on a later tick
+		// Unsent, or refused: retry only while a person is visibly needed, so a doubtful
+		// pane still reaches the inactivity handling below.
+		return time.Time{}, !pending.unsent && inst.WaitingOnPerson()
 	}
 	if sendErr != nil {
 		log.Warn("SessionDriver: failed to send backlog nudge, will not retry — falling through to inactivity timeout",
@@ -1069,7 +1068,7 @@ func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time
 			"idle", idle.Round(time.Second),
 		)
 	}
-	return time.Now()
+	return time.Now(), true
 }
 
 // handleDriverFailure is called when the driver detects a stuck or crashed

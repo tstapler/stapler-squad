@@ -168,7 +168,7 @@ func (a *AutonomousOrchestrationService) planStall(ctx context.Context, storage 
 		ItemInWorkStatus: domain.BacklogStatus(item.Status) == domain.BacklogStatusInProgress,
 		Archived:         inst.IsArchived(),
 		RetryPending:     inst.IsRetryPending(),
-		DialogPending:    errors.Is(inst.CheckFreeformWrite(), writelease.ErrDialogPending),
+		DialogPending:    inst.WaitingOnPerson(),
 	}
 	// Fail closed: an unreadable allowance is "not allowed"; the claim is authoritative.
 	allowed, _, err := storage.DiagnoseNudgeAllowedWithReserve(ctx, item.ID, domain.StuckReasonAutonomousStuck, stallNudgeReserve)
@@ -246,8 +246,6 @@ func classifyNudgeError(err error) (outcome nudgeOutcome, leavePane bool) {
 		return nudgeOutcomeSlotUnavailable, false
 	case errors.Is(err, autonomous.ErrNudgeTargetNotIdle):
 		return nudgeOutcomeNotIdle, false
-	case errors.Is(err, writelease.ErrDialogPending): // before ErrLeaseBusy, which it matches
-		return nudgeOutcomeLeaseBusy, true
 	case errors.Is(err, writelease.ErrLeaseBusy):
 		return nudgeOutcomeLeaseBusy, false
 	case errors.Is(err, autonomous.ErrNudgeSlotUnavailable):
@@ -284,6 +282,8 @@ func (a *AutonomousOrchestrationService) nudgeStalledWorkSession(ctx, rctx conte
 		err = a.nudger().NudgeStalledSession(rctx, inst, claim)
 	}
 	outcome, leave := classifyNudgeError(err)
+	// A write refused on doubt alone still falls back to the respawn.
+	leave = leave || errors.Is(err, writelease.ErrDialogPending) && inst.WaitingOnPerson()
 	recordStallNudgeOutcome(title, outcome)
 	if err != nil {
 		log.Warn("[AutonomousDriver] stall nudge not delivered", "session", title, "item", item.ID, "nudge_outcome", string(outcome), "err", err)

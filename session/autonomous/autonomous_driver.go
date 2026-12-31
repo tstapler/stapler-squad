@@ -460,6 +460,9 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 				Turns:  turnCount + 1,
 			})
 			return
+		case loopUnsent:
+			d.finish(sessionName, domain.StopReasonUnsentText, AutonomousDriverOutcome{Turns: turnCount + 1})
+			return
 		case loopSteered:
 			turnCtx, turnCancel := context.WithTimeout(ctx, 5*time.Minute)
 			waitForIdle(turnCtx, statusCh, d.controller, d.idleSettleWindow, d.idleSettlePollInterval)
@@ -552,19 +555,22 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 			break
 		}
 		sendErr := writelease.SubmitDriverContent(ctx, d.inst, lease, nextMsg, d.paneSettlePollInterval, d.paneSettleMaxWait)
-		if errors.Is(sendErr, writelease.ErrDialogPending) {
+		if errors.Is(sendErr, writelease.ErrDialogPending) && d.inst.WaitingOnPerson() {
 			turnCount-- // nothing was typed; ask again once a person has answered
 			continue
 		}
 		if errors.Is(sendErr, writelease.ErrEnterWithheld) {
-			var sent bool
-			if sent, sendErr = d.submitWithheld(ctx, nextMsg); !sent && sendErr == nil {
-				continue
-			}
+			instance.ReportUnsentText(d.inst, "autonomous run stopped")
+			exit = AutonomousDriverOutcome{StopReason: domain.StopReasonUnsentText, Turns: turnCount + 1}
+			break
 		}
 		if sendErr != nil {
 			log.Warn("AutonomousDriver: failed to submit turn", "session", sessionName, "turn", turnCount+1, "err", sendErr)
-			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, domain.StopReasonSubmitFailed), Reason: sendErr.Error(), Turns: turnCount + 1}
+			siteReason := domain.StopReasonSubmitFailed
+			if errors.Is(sendErr, writelease.ErrLeaseBusy) {
+				siteReason = domain.StopReasonLeaseTimeout
+			}
+			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, siteReason), Reason: sendErr.Error(), Turns: turnCount + 1}
 			break
 		}
 		// Re-capture the pane AFTER delivery completes, rather than reusing the

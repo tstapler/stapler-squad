@@ -150,3 +150,24 @@ func TestCheckFreeformWrite_should_AllowARealComposer_When_TheStatusLineIsCustom
 	inst, _ := newGatedInstance(t, strings.ReplaceAll(permissionScreen, "❯ ", "❯"+nbsp))
 	assert.ErrorIs(t, inst.CheckFreeformWrite(), writelease.ErrDialogPending)
 }
+
+func TestWaitingOnPerson_should_NeedPositiveEvidence(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		screen string
+		want   bool
+	}{
+		"dialog":              {" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n", true},
+		"dialog under a rule": {rule + "\n Proceed?\n ❯ 1. Yes\n   2. No\n" + rule + "\n", true},
+		"numbered draft":      {echoCapture + "  my status\n", false},
+		"unrecognised layout": {"Segmentation fault\n", false},
+		"empty pane":          {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst, _ := newGatedInstance(t, tc.screen)
+
+			assert.Equal(t, tc.want, inst.WaitingOnPerson())
+		})
+	}
+}

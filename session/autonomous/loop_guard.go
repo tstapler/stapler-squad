@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudehistory"
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/driver"
+	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/nudgeoutcomes"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -204,6 +205,7 @@ const (
 	loopNone loopVerdict = iota
 	loopSteered
 	loopPark
+	loopUnsent
 )
 
 // checkLoop runs the detector once at a turn boundary. The first trip types the
@@ -236,7 +238,11 @@ func (d *AutonomousDriver) checkLoop(ctx context.Context, w *loopWindow) (loopVe
 		log.Warn("AutonomousDriver: loop persisted after steer, parking", "session", d.inst.Snapshot().Title, "pattern", kind)
 		return loopPark, kind
 	}
-	steered, leaseErr := d.steerLoop(ctx)
+	steered, leaseErr, unsent := d.steerLoop(ctx)
+	if unsent {
+		instance.ReportUnsentText(d.inst, "autonomous run stopped")
+		return loopUnsent, kind
+	}
 	if steered {
 		w.steerDelivered = true
 		w.reset()
@@ -256,22 +262,19 @@ func (d *AutonomousDriver) checkLoop(ctx context.Context, w *loopWindow) (loopVe
 
 // steerLoop types the steer prompt. leaseFailed separates "could not get the
 // write lease" from a submit failure so the outcome counter stays accurate.
-func (d *AutonomousDriver) steerLoop(ctx context.Context) (delivered, leaseFailed bool) {
+func (d *AutonomousDriver) steerLoop(ctx context.Context) (delivered, leaseFailed, unsent bool) {
 	lease, err := d.inst.AcquireTerminalWriteLease(ctx, writelease.LeaseWriterAutonomous, d.leaseWait())
 	if err != nil {
 		log.Warn("AutonomousDriver: loop steer could not get write lease", "session", d.inst.Snapshot().Title, "err", err)
-		return false, true
+		return false, true, false
 	}
 	err = writelease.SubmitDriverContent(ctx, d.inst, lease, loopSteerText, d.paneSettlePollInterval, d.paneSettleMaxWait)
 	if errors.Is(err, writelease.ErrEnterWithheld) {
-		var sent bool
-		if sent, err = d.submitWithheld(ctx, loopSteerText); !sent && err == nil {
-			return false, false
-		}
+		return false, false, true
 	}
 	if err != nil {
 		log.Warn("AutonomousDriver: loop steer failed", "session", d.inst.Snapshot().Title, "err", err)
-		return false, false
+		return false, false, false
 	}
-	return true, false
+	return true, false, false
 }

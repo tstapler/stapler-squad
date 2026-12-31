@@ -163,6 +163,19 @@ func MarkSessionPermanentlyFailed(inst *Instance, reason string) {
 	}
 }
 
+// ReportUnsentText tells the operator that automated text is still in the composer. It
+// also notifies, because the review queue poller may drop the queue entry.
+func ReportUnsentText(inst *Instance, what string) {
+	msg := what + ": the text is waiting unsent in the composer"
+	MarkSessionNeedsAttention(inst, msg)
+	if n := inst.GetNotifier(); n != nil {
+		n.Notify(inst.UUID, "Text waiting unsent", fmt.Sprintf("%s: %s", inst.Title, msg),
+			8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
+			false, true, // important, not urgent
+		)
+	}
+}
+
 // markSessionNeedsAttention adds the instance to its ReviewQueue (if any)
 // so the UI surfaces it for operator intervention.
 //

@@ -220,6 +220,7 @@ const (
 	reasonSentenceStaleWork          = "The session made no progress for a long time."
 	reasonSentenceDeadPane           = "The session's terminal process exited."
 	reasonSentenceLoopDetected       = "The session kept repeating the same action even after being told to change approach, so it was parked."
+	reasonSentenceUnsentText         = "Text is typed into the session but was not submitted."
 )
 
 // reasonSentence returns the plain sentence for a stalling reason, "" for done
@@ -240,6 +241,8 @@ func reasonSentence(r domain.StopReason) string {
 		return reasonSentenceRateLimitExhausted
 	case domain.StopReasonLoopDetected:
 		return reasonSentenceLoopDetected
+	case domain.StopReasonUnsentText:
+		return reasonSentenceUnsentText
 	case domain.StopReasonPanic:
 		return reasonSentencePanic
 	case domain.StopReasonStaleWork:

@@ -205,7 +205,7 @@ func TestAttemptBacklogNudge_ShouldSkipTheTickAndWriteNothing_WhenTheLeaseIsBusy
 	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
 	held, _ := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
-	got := attemptBacklogNudge(context.Background(), inst, time.Hour, &promptState{})
+	got, _ := attemptBacklogNudge(context.Background(), inst, time.Hour, &promptState{})
 	assert.True(t, got.IsZero(), "a skipped tick leaves nudgeSentAt unset so the next tick nudges")
 	assert.Zero(t, pm.sendKeysCount.Load())
 	held.Release()

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/queue"
@@ -76,19 +77,34 @@ func TestAutonomousDriver_should_WaitAndSurfaceIt_When_ADialogNeedsAPerson(t *te
 	assert.Equal(t, []string{"hello", "\r"}, pm.recorded()[:2])
 }
 
-func TestAutonomousDriver_should_PressEnterOnceWithoutRetyping_When_ADialogInterruptsTheSubmit(t *testing.T) {
+func TestAutonomousDriver_should_StopWithTheTextUnsent_When_ADialogInterruptsTheSubmit(t *testing.T) {
 	t.Parallel()
 	pm := &screenPM{screen: emptyScreen}
 	pm.onSend = func(string) string { return dialogScreen }
 	h, rq := newDialogHarness(t, pm)
 	h.startWithIdle(t)
-	wait.RequireEventually(t, func() bool { return len(rq.List()) == 1 }, 5*time.Second, 5*time.Millisecond, "needs attention")
-	assert.Equal(t, []string{"hello"}, pm.recorded())
 
-	pm.onSend = func(string) string { return emptyScreen }
-	pm.show(typedScreen)
-	assert.Equal(t, domain.StopReasonMaxTurns, h.outcome(t).StopReason)
-	assert.Equal(t, []string{"hello", "\r"}, pm.recorded())
+	assert.Equal(t, domain.StopReasonUnsentText, h.outcome(t).StopReason)
+	assert.Equal(t, []string{"hello"}, pm.recorded(), "never retyped, Enter never pressed")
+	require.Len(t, rq.List(), 1)
+	assert.Contains(t, rq.List()[0].Context, "waiting unsent")
+}
+
+func TestAutonomousDriver_should_NotWait_When_NothingShowsAPersonIsNeeded(t *testing.T) {
+	t.Parallel()
+	for name, screen := range map[string]string{
+		"unrecognised layout": "Segmentation fault\n",
+		"numbered draft":      ruleLine + "\n❯ 1. fix the test\n  2. push\n" + ruleLine + "\n  custom status\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pm := &screenPM{screen: screen}
+			h, _ := newDialogHarness(t, pm)
+			h.startWithIdle(t)
+
+			assert.NotEmpty(t, h.outcome(t).StopReason, "the run ends instead of waiting")
+		})
+	}
 }
 
 func TestNudgeStalledAutonomousSession_should_NotClaim_When_ADialogIsWaiting(t *testing.T) {

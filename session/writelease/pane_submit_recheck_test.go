@@ -39,7 +39,7 @@ func TestSubmitDriverContent_should_RecheckBeforeEveryEnter(t *testing.T) {
 		withheld   bool
 	}{
 		"before the first Enter": {1, []string{"hi"}, true},
-		"before the retry":       {2, []string{"hi", "\r"}, false},
+		"before the retry":       {2, []string{"hi", "\r"}, true},
 	} {
 		var slot writelease.Slot
 		holder := &fakeHolder{seed: name}

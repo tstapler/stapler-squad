@@ -3,6 +3,18 @@ package writelease
 // CtrlC can only cancel or deny, so it is never held back by a dialog.
 const CtrlC = "\x03"
 
+// ErrEnterWithheld means the text is typed but Enter was held back for a dialog. It matches
+// ErrSubmitNotConfirmed. Nothing presses Enter later or retypes: callers report it.
+var ErrEnterWithheld error = enterWithheldError{}
+
+type enterWithheldError struct{}
+
+func (enterWithheldError) Error() string {
+	return "the text is typed, but Enter was held back because a dialog needs a person"
+}
+
+func (enterWithheldError) Is(target error) bool { return target == ErrSubmitNotConfirmed }
+
 // ErrDialogPending means nothing was typed because a permission or question dialog may be
 // waiting for a person. It matches ErrLeaseBusy, so callers retry later without counting
 // an attempt.

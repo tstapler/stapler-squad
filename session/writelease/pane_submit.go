@@ -176,7 +176,7 @@ func SubmitDriverContent(ctx context.Context, inst PaneSubmitter, lease *HeldLea
 	}
 	if gate != nil {
 		if err := gate.CheckSubmit(content); err != nil {
-			return fmt.Errorf("%w: Enter not retried: %s", ErrSubmitNotConfirmed, err)
+			return fmt.Errorf("%w: not retried: %s", ErrEnterWithheld, err)
 		}
 	}
 	// Retry once: resend just the Enter keystroke in case the first one was

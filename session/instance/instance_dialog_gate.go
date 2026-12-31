@@ -31,6 +31,50 @@ func (i *Instance) HasPendingApproval() bool {
 	return mgr.HasPendingApproval(i.GetStableID(), snap.UUID, snap.Title)
 }
 
+// WaitingOnPerson is positive evidence that a person must answer: a pending approval, or a
+// recognised dialog, on a pane that is still running. Liveness decisions (wait, restart,
+// respawn) use it; CheckFreeformWrite also refuses on doubt and must not decide them.
+func (i *Instance) WaitingOnPerson() bool {
+	if !i.dialogGateEnabled() {
+		return false
+	}
+	if dead, _, _ := i.Terminal().PaneExitInfoIgnoringStatus(); dead {
+		return false
+	}
+	if i.HasPendingApproval() {
+		return true
+	}
+	capture, err := i.CapturePaneContent()
+	return err == nil && dialogpresence.PaneShowsDialog(withoutBoxedDraft(capture)) == dialogpresence.DialogShowing
+}
+
+// withoutBoxedDraft blanks a prompt closed in by two composer rules: automated text left
+// there can start "1." and would read as a selected dialog row. A dialog has its question,
+// not a rule, above the selection.
+func withoutBoxedDraft(capture string) string {
+	lines := strings.Split(capture, "\n")
+	prompt, afterRule := -1, false
+	for n, line := range lines {
+		plain := strings.TrimRight(dialogpresence.PlainLine(line), " \t\r")
+		switch {
+		case plain == "":
+			continue
+		case isRule(plain):
+			if prompt >= 0 {
+				lines[prompt] = "❯"
+			}
+			prompt, afterRule = -1, true
+			continue
+		case afterRule && strings.HasPrefix(plain, "❯ "):
+			prompt = n
+		case !strings.HasPrefix(plain, "  "):
+			prompt = -1
+		}
+		afterRule = false
+	}
+	return strings.Join(lines, "\n")
+}
+
 // CheckFreeformWrite implements writelease.DialogGate. It refuses while an approval is
 // pending or a dialog is on screen; for Claude, also when the bottom of the pane shows
 // neither a composer nor a working footer, because an unrecognised layout may be a dialog.
