@@ -301,6 +301,18 @@ describe("dense desktop master-detail (R1 V3)", () => {
   });
 });
 
+describe("dense detail chrome stays compact", () => {
+  it("keeps the queue detail config for a selected session the panel's visible list dropped but the store still holds", () => {
+    mount();
+    act(() => onSessionClick?.("a"));
+    expect(detail.queueDetail).toBeDefined();
+    // "a" turns ACTIVE: filtered from the visible list, still in the unfiltered store.
+    act(() => onItemsChange?.(ITEMS.filter((i) => i.sessionId !== "a")));
+    expect(detail.queueDetail).toBeDefined();
+    expect(detail.queueDetail?.item.sessionId).toBe("a");
+  });
+});
+
 describe("legacy ? with single-character shortcuts setting", () => {
   const pressHelp = () => {
     const calls = (useKeyboard as jest.Mock).mock.calls;

@@ -24,7 +24,15 @@ export interface RenderOptions {
 export async function loadGhostty(): Promise<Ghostty> {
   // The UMD build reads `self`, which a node test environment lacks.
   (globalThis as { self?: unknown }).self ??= globalThis;
-  return (await import("ghostty-web")).Ghostty.load();
+  const mod = await import("ghostty-web");
+  const wasmPath = process.env.GHOSTTY_WASM_PATH;
+  if (!wasmPath) return mod.Ghostty.load();
+  // Ghostty.load(path) falls back to fetch under jest, so instantiate the file ourselves (same imports as ghostty-web).
+  const { readFileSync } = await import("node:fs");
+  const instance: WebAssembly.Instance = await WebAssembly.instantiate(await WebAssembly.compile(readFileSync(wasmPath)), {
+    env: { log: () => {} },
+  });
+  return new (mod.Ghostty as unknown as new (i: WebAssembly.Instance) => Ghostty)(instance);
 }
 
 /** xterm.js holds output (and its write callbacks) while synchronized output is open; close it so snapshots are comparable. */
