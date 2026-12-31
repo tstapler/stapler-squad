@@ -110,6 +110,8 @@ func TestInviteGenerate_ShouldRefuseProxySession_And_StillServeOtherCallers(t *t
 func TestRevokeCredential_ShouldTellRevocationListeners_AboutThatAddressOnly(t *testing.T) {
 	t.Parallel()
 	g := newPrivRig(t, SessionOnlyOnProxy())
+	// A second passkey there, so the last-credential revocation does not fire instead.
+	require.NoError(t, g.h.store.AddCredential(webauthn.Credential{ID: []byte("proxy-cred-0002")}, proxyTestHost, proxyTestHost))
 	var matches []func(ref, rpID string) bool
 	session := g.session(t)
 	g.sessions.OnRevoke(func(match func(ref, rpID string) bool) { matches = append(matches, match) })
