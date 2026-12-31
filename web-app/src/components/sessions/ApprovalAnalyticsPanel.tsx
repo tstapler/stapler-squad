@@ -103,6 +103,7 @@ const ESCALATION_CATEGORY_LABELS: Record<EscalationCategory, string> = {
   "domain-age": "Newly-registered domain",
   "secret-scan": "Plaintext secret detected",
   "unclassifiable": "Shell expansion — couldn't classify",
+  "policy-input": "Settings, hooks or credential access",
   "unexpected": "Internal classification error",
 };
 

@@ -9,6 +9,8 @@ const (
 	FlagApprovalOwnerOnly      = "approval_owner_only"
 	// FlagApprovalReviewerRestricted runs the autonomous approval reviewer without tools.
 	FlagApprovalReviewerRestricted = "approval_reviewer_restricted"
+	// FlagPolicyInputProtection keeps tool calls that touch policy inputs or credentials for a person.
+	FlagPolicyInputProtection = "policy_input_protection"
 )
 
 // FlagOn reads a feature flag from the current config file.

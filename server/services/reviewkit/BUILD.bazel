@@ -6,7 +6,6 @@ go_library(
     srcs = ["reviewkit.go"],
     importpath = "github.com/tstapler/stapler-squad/server/services/reviewkit",
     visibility = ["//visibility:public"],
-    deps = ["//config"],
 )
 
 alias(
@@ -20,7 +19,6 @@ go_test(
     srcs = ["reviewkit_test.go"],
     embed = [":reviewkit"],
     deps = [
-        "//server/services/internal/svctest",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

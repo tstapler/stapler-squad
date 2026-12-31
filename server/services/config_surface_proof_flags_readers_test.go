@@ -27,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
@@ -139,6 +140,19 @@ func TestConfigSurfaceProof_ApprovalReviewerRestricted_ChangesReviewerCall(t *te
 			strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"make x"},"cwd":"/"}`))
 		h.HandlePermissionRequest(httptest.NewRecorder(), req.WithContext(t.Context()))
 		return pool.noTools
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_PolicyInputProtection_ChangesClassification(t *testing.T) {
+	set := bkfFlagWriter(t)
+	cwd := t.TempDir()
+	c := classifier.NewRuleBasedClassifier()
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagPolicyInputProtection, setting.(bool))
+		payload := classifier.PermissionRequestPayload{
+			ToolName: "Write", ToolInput: map[string]interface{}{"file_path": cwd + "/.claude/settings.json"},
+		}
+		return c.Classify(payload, classifier.ClassificationContext{Cwd: cwd}).Decision
 	}, false, true)
 }
 
