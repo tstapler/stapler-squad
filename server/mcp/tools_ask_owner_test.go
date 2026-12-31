@@ -202,6 +202,21 @@ func TestAskOwner_should_FollowFlagStages(t *testing.T) {
 	r.askRow(r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs(itemID, textQuestion("a"))))
 }
 
+func TestAskOwner_should_KeepTheStoredAsk_When_TheFlagIsRolledBack(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, false)
+	sid := uuid.NewString()
+	row := r.askRow(r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("a"))))
+
+	r.cfg.ApplyFeatureFlagScope(config.AskOwnerFlag, config.AskOwnerStageUI, false)
+	m := r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("b")))
+
+	assert.Equal(t, mcpkit.CodeFlagOff, mcptest.ResultCode(m), "no new writes")
+	open := r.pendingAsks(domain.RequestScopeSession, sid)
+	require.Len(t, open, 1)
+	assert.Equal(t, row.ID, open[0].ID, "the existing row stays open")
+}
+
 func TestAskOwner_should_GateOnIdentityAndRole(t *testing.T) {
 	t.Parallel()
 	r := askRig(t, false)

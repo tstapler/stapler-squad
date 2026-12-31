@@ -100,9 +100,10 @@ export function NeedsYouSplit({ requests, actions, onAnswerMirrored, mirroredSen
         </header>
         <MirroredErrors sends={mirroredSends} />
         <div className={styles.paneScroll} key={entry.key}>
-          <aside className={styles.aside} aria-label="Context">
+          {/* Not <aside>: a complementary landmark must be top level, and this pane sits inside the page. */}
+          <div className={styles.aside} role="group" aria-label="Context">
             <Context {...props} />
-          </aside>
+          </div>
           <div className={styles.paneQuestions}>
             <ResultList {...props} />
             <Questions {...props} />
