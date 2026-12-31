@@ -12,46 +12,56 @@ const _features = [
 
 import { test, expect } from "@playwright/test";
 import { baseUrl } from './helpers/base-url';
-import { SessionsPage } from './pages/SessionsPage';
 
 const BASE_URL = baseUrl();
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
+// The list view renders rows; other views render cards.
+const SESSION_ITEM = '[data-testid="session-row"], [data-testid="session-card"]';
 
 test.describe("mobile-navigation", () => {
-  // The pane switcher is driven by tap(), which needs a touch context.
+  // tap() needs a touch context.
   test.use({ hasTouch: true });
 
-  // App bug: on a phone, tapping a row leaves "Sessions" as the current pane (follow-up 21a2d7ef).
-  test.fixme("mobile_should_showDetailPane_When_sessionCardTapped", async ({
+  test("mobile_should_showDetailPane_When_sessionCardTapped", async ({
     page,
   }) => {
     await page.setViewportSize(MOBILE_VIEWPORT);
     await page.goto(BASE_URL, { waitUntil: "domcontentloaded", timeout: 15000 });
 
-    await new SessionsPage(page).showSessionListPaneOnPhone();
-    const firstRow = page.getByTestId("session-row").first();
+    // A fresh phone layout opens on the list; the server seeds sessions, so a missing row is a failure.
+    const firstRow = page.locator(SESSION_ITEM).first();
     await expect(firstRow).toBeVisible({ timeout: 10000 });
     await firstRow.tap();
 
-    // After click, session-detail pane should be visible
+    // Narrow screens render one pane: the detail header must replace the list.
+    await expect(
+      page.getByRole("button", { name: "Switch to session list" })
+    ).toBeVisible({ timeout: 5000 });
+    await expect(page.getByTestId("session-list-scroll")).toHaveCount(0);
     await expect(page.getByRole("tab", { name: /terminal/i })).toBeVisible({ timeout: 5000 });
   });
 
   test("mobile_should_scrollSessionList_When_sessionsExist", async ({
     page,
   }) => {
-    await page.setViewportSize(MOBILE_VIEWPORT);
+    // Shorter than a phone so the seeded sessions are sure to overflow.
+    await page.setViewportSize({ width: MOBILE_VIEWPORT.width, height: 500 });
     await page.goto(BASE_URL, { waitUntil: "domcontentloaded", timeout: 15000 });
 
-    await new SessionsPage(page).showSessionListPaneOnPhone();
     const scrollWrapper = page.getByTestId("session-list-scroll").first();
     await expect(scrollWrapper).toBeVisible({ timeout: 10000 });
 
-    // Verify the scroll container has overflow-y scroll/auto applied via CSS class
-    const overflowY = await scrollWrapper.evaluate((el) =>
-      getComputedStyle(el).overflowY
-    );
-    expect(["auto", "scroll"]).toContain(overflowY);
+    const cards = scrollWrapper.locator(SESSION_ITEM);
+    await expect(cards.first()).toBeInViewport();
+    const lastCard = cards.last();
+    await expect(lastCard).not.toBeInViewport();
+
+    // Wheel input, not scrollIntoView: the latter also scrolls overflow:hidden containers.
+    await scrollWrapper.hover();
+    await expect(async () => {
+      await page.mouse.wheel(0, 600);
+      await expect(lastCard).toBeInViewport({ timeout: 500 });
+    }).toPass({ timeout: 10000 });
   });
 
   test("mobile_should_setBottomNavHeightVar_When_pageLoads", async ({

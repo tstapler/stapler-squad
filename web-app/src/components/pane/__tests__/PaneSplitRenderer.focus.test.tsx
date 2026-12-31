@@ -125,6 +125,20 @@ describe("PaneSplitRenderer — focusing a pane by pressing inside its portaled 
     expect(dispatch).toHaveBeenCalledWith({ type: "FOCUS_PANE", paneId: "p2" });
   });
 
+  it("focuses the leaf on a keyboard click, but leaves a pointer click to pointerdown", () => {
+    const dispatch = jest.fn();
+    render(
+      <>
+        <PaneSplitRenderer state={splitPaneState} dispatch={dispatch} sessions={[]} />
+        <PortalIntoLeaf leafTestId="pane-leaf-p2" />
+      </>
+    );
+    act(() => { fireEvent.click(screen.getByTestId("portal-terminal"), { detail: 1 }); });
+    expect(dispatch).not.toHaveBeenCalled();
+    act(() => { fireEvent.click(screen.getByTestId("portal-terminal"), { detail: 0 }); });
+    expect(dispatch).toHaveBeenCalledWith({ type: "FOCUS_PANE", paneId: "p2" });
+  });
+
   it("does not re-dispatch when the pressed pane is already focused", () => {
     const dispatch = jest.fn();
     render(
@@ -216,7 +230,7 @@ describe("PaneSplitRenderer — pointerdown listener lifecycle and side effects"
     const control = screen.getByTestId("leaf-control");
     let notPrevented = true;
     act(() => { notPrevented = fireEvent.pointerDown(control); });
-    fireEvent.click(control);
+    fireEvent.click(control, { detail: 1 }); // a real pointer click; detail 0 means keyboard
     document.removeEventListener("pointerdown", seenAtDocument);
 
     expect(notPrevented).toBe(true);
