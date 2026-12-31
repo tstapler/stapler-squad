@@ -409,7 +409,7 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        config.FlagPaneWriteGate,
-		Description: "Hold agent, automated and signed-out terminal writes (daemon auto-yes included) while a session waits on an approval or dialog, including a Claude screen that cannot be read. Applies at once. Default: off.",
+		Description: "Hold agent, automated and signed-out terminal writes (the auto-yes daemon still accepts dialogs for sessions you enabled it on, unless an approval is pending) while a session waits on an approval or dialog, including a Claude screen that cannot be read. Applies at once. Default: off.",
 	},
 	{
 		Name:        config.FlagMCPRulesTightenOnly,

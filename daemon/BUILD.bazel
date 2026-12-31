@@ -3,13 +3,17 @@ load("//tools/bzl:go_test.bzl", "go_test")
 
 go_library(
     name = "daemon",
-    srcs = ["daemon.go"],
+    srcs = [
+        "auto_accept.go",
+        "daemon.go",
+    ],
     importpath = "github.com/tstapler/stapler-squad/daemon",
     visibility = ["//visibility:public"],
     deps = [
         "//config",
         "//log",
         "//session",
+        "//session/domain",
         "//session/instance",
         "@com_github_fsnotify_fsnotify//:fsnotify",
     ],
@@ -33,7 +37,9 @@ go_test(
     srcs = ["auto_accept_test.go"],
     embed = [":daemon"],
     deps = [
+        "//session/domain",
         "//session/writelease",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

@@ -37,11 +37,6 @@ func RunDaemon(cfg *config.Config) error {
 	if err != nil {
 		return fmt.Errorf("failed to load instances: %w", err)
 	}
-	for _, instance := range instances {
-		// Assume AutoYes is true if the daemon is running.
-		instance.SetAutoYes(true)
-	}
-
 	pollInterval := time.Duration(cfg.DaemonPollInterval) * time.Millisecond
 
 	// Setup file watcher for state.json if enabled
@@ -72,7 +67,16 @@ func RunDaemon(cfg *config.Config) error {
 				// We only store started instances, but check anyway.
 				if instance.Started() && !instance.Paused() {
 					if _, hasPrompt := instance.HasUpdated(); hasPrompt {
-						autoAccept(instance, instance.Terminal().TapEnter)
+						autoAccept(instance, autoYesPolicy{
+							gateOn: config.FlagOn(config.FlagPaneWriteGate),
+							ownerEnabled: func() bool {
+								return autoYesEnabled(repo, instance.Title, instance.Snapshot().UUID)
+							},
+							approvalWaiting: func() bool {
+								return approvalWaiting(pendingApprovalsPath(),
+									instance.GetStableID(), instance.Snapshot().UUID, instance.Title)
+							},
+						}, instance.Terminal().TapEnter)
 						if err := instance.UpdateDiffStats(); err != nil {
 							if everyN.ShouldLog() {
 								log.Warn("could not update diff stats", "session", instance.Title, "err", err)
@@ -307,8 +311,6 @@ func detectAndAddNewSessions(currentInstances *[]*instance.Instance, storage *se
 
 			// Only add the instance if it's been properly started
 			if instance.Started() {
-				// Assume AutoYes is true if the daemon is running
-				instance.SetAutoYes(true)
 				newInstances = append(newInstances, instance)
 			} else {
 				log.Info("skipping new session because it's not started", "session", instance.Title, "status", instance.Status)
@@ -371,14 +373,4 @@ func StopDaemon() error {
 
 	log.Info("daemon process stopped successfully", "pid", pid)
 	return nil
-}
-
-// autoAccept presses Enter for a detected prompt unless the pane write gate withholds
-// automated writes from it.
-func autoAccept(pane interface{ CheckFreeformWrite() error }, tap func()) {
-	if err := pane.CheckFreeformWrite(); err != nil {
-		log.Debug("auto-yes held back", "err", err)
-		return
-	}
-	tap()
 }
