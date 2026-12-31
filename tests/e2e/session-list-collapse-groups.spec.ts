@@ -96,7 +96,7 @@ test.describe('session-list-collapse-groups', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   });
 
-  // App bug: a reload overwrites the saved collapsed set with an empty one.
+  // App bug: a reload overwrites the saved collapsed set with an empty one (follow-up 5acaddf3).
   test.fixme('collapsed state persists across page reload (AC 3)', async ({ page }) => {
     const ts = Date.now();
     const { category } = await seedTwoCategorySessions(ts);

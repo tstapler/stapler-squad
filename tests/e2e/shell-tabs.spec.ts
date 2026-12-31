@@ -86,7 +86,7 @@ test.describe('shell-tabs', () => {
   // User presses Ctrl+T while the terminal area is focused; the dialog opens.
   // Filling the dialog and submitting adds a new shell tab.
   // -------------------------------------------------------------------------
-  // App bug: Ctrl+T pressed with focus inside the terminal does not open the dialog.
+  // App bug: Ctrl+T pressed with focus inside the terminal does not open the dialog (follow-up 4006d95d).
   test.fixme(
     'shell-tabs_should_openNewShellDialog_When_ctrlTPressed',
     async ({ page }) => {
@@ -159,7 +159,7 @@ test.describe('shell-tabs', () => {
   // User clicks the "⋯" / "Session actions" button in the session header,
   // selects "Spawn new shell", and the New Shell dialog opens.
   // -------------------------------------------------------------------------
-  // The home page embeds SessionDetail, which hides the header holding this menu.
+  // The home page embeds SessionDetail, which hides the header holding this menu (follow-up 4006d95d).
   test.fixme(
     'shell-tabs_should_openNewShellDialog_When_actionMenuSpawnShellClicked',
     async ({ page }) => {

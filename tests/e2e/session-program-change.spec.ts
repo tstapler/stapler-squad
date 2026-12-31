@@ -51,13 +51,16 @@ test.describe('session-program-change', () => {
     const card = sessionsPage.getSessionCard(SEEDED_PAUSED_SESSION_TITLE);
     await expect(card).toBeVisible({ timeout: 10000 });
 
-    await saveProgram(page, card, 'aider');
+    // Projects share one seeded server, so restore the program even if an assertion fails.
+    try {
+      await saveProgram(page, card, 'aider');
 
-    // The Agent column is hidden by default; the row's accessible name carries it.
-    await expect(card).toHaveAccessibleName(/agent: aider/, { timeout: 10000 });
-
-    // Projects share one seeded server, so put the program back for the next run.
-    await saveProgram(page, card, 'claude');
-    await expect(card).toHaveAccessibleName(/agent: claude/, { timeout: 10000 });
+      // The Agent column is hidden by default; the row's accessible name carries it.
+      await expect(card).toHaveAccessibleName(/agent: aider/, { timeout: 10000 });
+    } finally {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await saveProgram(page, card, 'claude');
+      await expect(card).toHaveAccessibleName(/agent: claude/, { timeout: 10000 });
+    }
   });
 });

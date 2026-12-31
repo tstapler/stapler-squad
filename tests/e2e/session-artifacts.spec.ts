@@ -7,7 +7,7 @@ test.describe("session-artifacts", () => {
   }) => {
     await page.goto("/");
 
-    // Navigate to first available session — skip test if none present.
+    // Navigate to first available session (the server is seeded).
     // getByRole("listitem") would hit the side navigation first.
     const firstSession = page.getByTestId("session-row").first();
     await expect(firstSession).toBeVisible({ timeout: 10000 });

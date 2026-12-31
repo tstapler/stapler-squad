@@ -21,7 +21,7 @@ test.describe("mobile-navigation", () => {
   // The pane switcher is driven by tap(), which needs a touch context.
   test.use({ hasTouch: true });
 
-  // App bug: on a phone, tapping a row leaves "Sessions" as the current pane.
+  // App bug: on a phone, tapping a row leaves "Sessions" as the current pane (follow-up 21a2d7ef).
   test.fixme("mobile_should_showDetailPane_When_sessionCardTapped", async ({
     page,
   }) => {

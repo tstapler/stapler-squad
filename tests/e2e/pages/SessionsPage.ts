@@ -9,7 +9,7 @@ export function sessionEntry(page: Page, title: string): Locator {
   return page
     .getByTestId('session-card')
     .filter({ hasText: title })
-    .or(page.getByTestId('session-row').and(page.getByLabel(new RegExp(`^Session .*${escaped}.*, status:`))));
+    .or(page.getByTestId('session-row').and(page.getByLabel(new RegExp(`^Session ${escaped}, status:`))));
 }
 
 /** List filters, including "Group sessions by", sit behind a collapsed "Filters" toggle. */
