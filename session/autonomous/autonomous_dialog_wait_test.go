@@ -1,0 +1,90 @@
+package autonomous
+
+import (
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/testutil/wait"
+)
+
+const (
+	dialogScreen = " Bash command\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
+	ruleLine     = "────────────────────────────────"
+	emptyScreen  = ruleLine + "\n❯ \n" + ruleLine + "\n  ? for shortcuts\n"
+	typedScreen  = ruleLine + "\n❯ hello\n" + ruleLine + "\n  ? for shortcuts\n"
+)
+
+// screenPM is a fake pane whose visible screen the test controls.
+type screenPM struct {
+	fakeSendKeysProcessManager
+	screenMu sync.Mutex
+	screen   string
+	onSend   func(keys string) (screen string)
+}
+
+func (s *screenPM) show(screen string) {
+	s.screenMu.Lock()
+	defer s.screenMu.Unlock()
+	s.screen = screen
+}
+
+func (s *screenPM) CapturePaneContent() (string, error) {
+	s.screenMu.Lock()
+	defer s.screenMu.Unlock()
+	return s.screen, nil
+}
+
+func (s *screenPM) SendKeys(keys string) (int, error) {
+	if s.onSend != nil {
+		s.show(s.onSend(keys))
+	}
+	return s.fakeSendKeysProcessManager.SendKeys(keys)
+}
+
+func newDialogHarness(t *testing.T, pm *screenPM) (*stopHarness, *queue.ReviewQueue) {
+	t.Helper()
+	src := &fakeStopSource{status: detection.StatusIdle, tmuxAlive: true, ctrlActive: true}
+	h := newStopHarness(t, &scriptedPool{steps: []poolStep{{resp: "NEXT_MESSAGE: hello"}}}, 1, src)
+	h.inst.SetProcessManagerForTest(pm)
+	h.inst.SetDialogGate(func() bool { return true })
+	rq := queue.NewReviewQueue()
+	h.inst.SetReviewQueue(rq)
+	h.driver.dialogPoll, h.driver.dialogReportAfter = 5*time.Millisecond, 20*time.Millisecond
+	return h, rq
+}
+
+func TestAutonomousDriver_should_WaitAndSurfaceIt_When_ADialogNeedsAPerson(t *testing.T) {
+	t.Parallel()
+	pm := &screenPM{screen: dialogScreen}
+	h, rq := newDialogHarness(t, pm)
+	h.startWithIdle(t)
+
+	wait.RequireEventually(t, func() bool { return len(rq.List()) == 1 }, 5*time.Second, 5*time.Millisecond, "needs attention")
+	assert.Empty(t, pm.recorded())
+	assert.Empty(t, h.outcomes, "the run has not ended")
+
+	pm.onSend = func(string) string { return typedScreen }
+	pm.show(emptyScreen)
+	assert.Equal(t, domain.StopReasonMaxTurns, h.outcome(t).StopReason)
+	assert.Equal(t, []string{"hello", "\r"}, pm.recorded()[:2])
+}
+
+func TestAutonomousDriver_should_PressEnterOnceWithoutRetyping_When_ADialogInterruptsTheSubmit(t *testing.T) {
+	t.Parallel()
+	pm := &screenPM{screen: emptyScreen}
+	pm.onSend = func(string) string { return dialogScreen }
+	h, rq := newDialogHarness(t, pm)
+	h.startWithIdle(t)
+	wait.RequireEventually(t, func() bool { return len(rq.List()) == 1 }, 5*time.Second, 5*time.Millisecond, "needs attention")
+	assert.Equal(t, []string{"hello"}, pm.recorded())
+
+	pm.onSend = func(string) string { return emptyScreen }
+	pm.show(typedScreen)
+	assert.Equal(t, domain.StopReasonMaxTurns, h.outcome(t).StopReason)
+	assert.Equal(t, []string{"hello", "\r"}, pm.recorded())
+}

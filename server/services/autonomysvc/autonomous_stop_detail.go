@@ -186,9 +186,10 @@ type noneCause string
 
 const (
 	// noneCauseHandled is today's handling: nothing automatic, the operator acts.
-	noneCauseHandled      noneCause = ""
-	noneCauseArchived     noneCause = "archived"
-	noneCauseRetryPending noneCause = "retry_pending"
+	noneCauseHandled       noneCause = ""
+	noneCauseArchived      noneCause = "archived"
+	noneCauseRetryPending  noneCause = "retry_pending"
+	noneCauseDialogPending noneCause = "dialog_pending"
 )
 
 // stopResuperviseCap is the re-supervise budget shown as resupervise=n/cap until
@@ -322,6 +323,8 @@ func actionSentence(r stopRecovery) string {
 			return "Nothing was restarted because the session is archived. You do not need to do anything."
 		case r.NoneBecause == noneCauseRetryPending:
 			return "Nothing was restarted because an automatic retry is already scheduled. You do not need to do anything."
+		case r.NoneBecause == noneCauseDialogPending:
+			return "Nothing was restarted because a dialog or approval is waiting. Open the session and answer it."
 		}
 		return actionSentenceNone
 	default:

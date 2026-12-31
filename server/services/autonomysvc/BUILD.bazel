@@ -78,6 +78,7 @@ go_test(
         "//session/instance",
         "//session/instance/fields",
         "//session/nudgeoutcomes",
+        "//session/proccontract",
         "//session/writelease",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

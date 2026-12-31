@@ -168,6 +168,7 @@ func (a *AutonomousOrchestrationService) planStall(ctx context.Context, storage 
 		ItemInWorkStatus: domain.BacklogStatus(item.Status) == domain.BacklogStatusInProgress,
 		Archived:         inst.IsArchived(),
 		RetryPending:     inst.IsRetryPending(),
+		DialogPending:    errors.Is(inst.CheckFreeformWrite(), writelease.ErrDialogPending),
 	}
 	// Fail closed: an unreadable allowance is "not allowed"; the claim is authoritative.
 	allowed, _, err := storage.DiagnoseNudgeAllowedWithReserve(ctx, item.ID, domain.StuckReasonAutonomousStuck, stallNudgeReserve)
@@ -181,6 +182,8 @@ func (a *AutonomousOrchestrationService) planStall(ctx context.Context, storage 
 		none = noneCauseArchived
 	case in.RetryPending:
 		none = noneCauseRetryPending
+	case in.DialogPending:
+		none = noneCauseDialogPending
 	}
 	return plan, wouldNudge, none
 }
@@ -243,6 +246,8 @@ func classifyNudgeError(err error) (outcome nudgeOutcome, leavePane bool) {
 		return nudgeOutcomeSlotUnavailable, false
 	case errors.Is(err, autonomous.ErrNudgeTargetNotIdle):
 		return nudgeOutcomeNotIdle, false
+	case errors.Is(err, writelease.ErrDialogPending): // before ErrLeaseBusy, which it matches
+		return nudgeOutcomeLeaseBusy, true
 	case errors.Is(err, writelease.ErrLeaseBusy):
 		return nudgeOutcomeLeaseBusy, false
 	case errors.Is(err, autonomous.ErrNudgeSlotUnavailable):

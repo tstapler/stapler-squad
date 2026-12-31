@@ -161,7 +161,7 @@ func SubmitDriverContent(ctx context.Context, inst PaneSubmitter, lease *HeldLea
 	// is already typed, so this is "not confirmed", never "busy, type it again".
 	if gate != nil {
 		if err := gate.CheckSubmit(content); err != nil {
-			return fmt.Errorf("%w: Enter withheld: %s", ErrSubmitNotConfirmed, err)
+			return fmt.Errorf("%w (%s)", ErrEnterWithheld, err)
 		}
 	}
 	baseline, haveBaseline := capturePaneBaseline(inst)

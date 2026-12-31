@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "dialog_gate.go",
         "pane_submit.go",
+        "pending_enter.go",
         "write_lease.go",
         "write_lease_metrics.go",
         "write_lease_testing.go",

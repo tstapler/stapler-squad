@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -357,6 +358,7 @@ func TestClassifyNudgeError(t *testing.T) {
 		{"nil", nil, nudgeOutcomeSuccess, false},
 		{"not idle", fmt.Errorf("x: %w", autonomous.ErrNudgeTargetNotIdle), nudgeOutcomeNotIdle, false},
 		{"lease busy", writelease.ErrLeaseBusy, nudgeOutcomeLeaseBusy, false},
+		{"dialog pending", writelease.ErrDialogPending, nudgeOutcomeLeaseBusy, true},
 		{"slot unavailable", autonomous.ErrNudgeSlotUnavailable, nudgeOutcomeSlotUnavailable, false},
 		{"claim failed", fmt.Errorf("%w: db down", autonomous.ErrNudgeClaimFailed), nudgeOutcomeSlotUnavailable, false},
 		{"uncertain", fmt.Errorf("%w: %w", domain.ErrNudgeSubmitUncertain, errors.New("io")), nudgeOutcomeUncertain, true},
@@ -553,4 +555,36 @@ func TestOnAutonomousDriverComplete_ReplacedDriverCallbackLeavesNewDriver(t *tes
 	_, still := svc.drivers[f.title]
 	svc.mu.Unlock()
 	assert.False(t, still, "the current run's own completion deregisters it")
+}
+
+type dialogPane struct{ proccontract.ProcessManager }
+
+func (dialogPane) CapturePaneContent() (string, error) {
+	return " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n", nil
+}
+
+func TestStallRecovery_should_LeaveThePaneAlone_When_ADialogNeedsAPerson(t *testing.T) {
+	for _, reason := range []domain.StopReason{domain.StopReasonMaxTurns, domain.StopReasonOrchestratorError} {
+		t.Run(string(reason), func(t *testing.T) {
+			f := newStallNudgeFixture(t, "dialog-"+string(reason), domain.BacklogStatusInProgress, true, true)
+			f.inst.SetProcessManagerForTest(dialogPane{})
+			f.inst.SetDialogGate(func() bool { return true })
+			f.inst.MarkStarted()
+
+			f.complete(stallIn(domain.ObservedNeedsApproval, reason))
+
+			assert.Zero(t, f.nudger.callCount())
+			f.requireNoRespawn(t)
+			assert.Zero(t, f.restarts)
+		})
+	}
+}
+
+func TestStallRecovery_should_NotRespawn_When_TheNudgeMeetsADialog(t *testing.T) {
+	f := newStallNudgeFixture(t, "dialog-late", domain.BacklogStatusInProgress, true, true)
+	f.nudger.err = writelease.ErrDialogPending
+
+	f.complete(stallIn(domain.ObservedIdlePrompt, domain.StopReasonOrchestratorError))
+
+	f.requireNoRespawn(t)
 }

@@ -222,6 +222,7 @@ type StallDecisionInput struct {
 	ItemInWorkStatus   bool
 	Archived           bool
 	RetryPending       bool
+	DialogPending      bool // a permission or question dialog waits for a person
 }
 
 // DecideStallAction implements the ADR-001 decision table; the first matching
@@ -233,6 +234,8 @@ func DecideStallAction(in StallDecisionInput) StallAction {
 	case in.Archived: // row 2
 		return StallActionNone
 	case in.RetryPending: // row 3
+		return StallActionNone
+	case in.DialogPending: // a restart or a typed nudge would disturb what the person must answer
 		return StallActionNone
 	case in.Reason == StopReasonLoopDetected: // parked on purpose; respawning would resume the loop
 		return StallActionNone

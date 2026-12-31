@@ -257,16 +257,19 @@ func (d *AutonomousDriver) checkLoop(ctx context.Context, w *loopWindow) (loopVe
 // steerLoop types the steer prompt. leaseFailed separates "could not get the
 // write lease" from a submit failure so the outcome counter stays accurate.
 func (d *AutonomousDriver) steerLoop(ctx context.Context) (delivered, leaseFailed bool) {
-	wait := d.turnLeaseWait
-	if wait <= 0 {
-		wait = writelease.AutonomousTurnLeaseWait
-	}
-	lease, err := d.inst.AcquireTerminalWriteLease(ctx, writelease.LeaseWriterAutonomous, wait)
+	lease, err := d.inst.AcquireTerminalWriteLease(ctx, writelease.LeaseWriterAutonomous, d.leaseWait())
 	if err != nil {
 		log.Warn("AutonomousDriver: loop steer could not get write lease", "session", d.inst.Snapshot().Title, "err", err)
 		return false, true
 	}
-	if err := writelease.SubmitDriverContent(ctx, d.inst, lease, loopSteerText, d.paneSettlePollInterval, d.paneSettleMaxWait); err != nil {
+	err = writelease.SubmitDriverContent(ctx, d.inst, lease, loopSteerText, d.paneSettlePollInterval, d.paneSettleMaxWait)
+	if errors.Is(err, writelease.ErrEnterWithheld) {
+		var sent bool
+		if sent, err = d.submitWithheld(ctx, loopSteerText); !sent && err == nil {
+			return false, false
+		}
+	}
+	if err != nil {
 		log.Warn("AutonomousDriver: loop steer failed", "session", d.inst.Snapshot().Title, "err", err)
 		return false, false
 	}

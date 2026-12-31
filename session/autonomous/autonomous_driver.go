@@ -159,6 +159,9 @@ type AutonomousDriver struct {
 	captureTimeout   time.Duration
 	turnLeaseWait    time.Duration
 	rateLimitWaitMax time.Duration
+	// dialogPoll and dialogReportAfter pace the wait while a dialog needs a person.
+	dialogPoll        time.Duration
+	dialogReportAfter time.Duration
 	// loopThresholds and toolUses configure the stuck-loop detector (loop_guard.go);
 	// zero/nil fall back to config defaults and the conversation file.
 	loopThresholds config.LoopThresholds
@@ -444,6 +447,12 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 			break
 		}
 
+		// Waits rather than ending the run: a person has to answer, and the pane stays as it is.
+		if !d.waitForDialogClear(ctx) {
+			exit = AutonomousDriverOutcome{StopReason: d.cancelReason(), Turns: turnCount + 1}
+			break
+		}
+
 		switch verdict, pattern := d.checkLoop(ctx, &loops); verdict {
 		case loopPark:
 			d.finish(sessionName, d.stopReasonFor(ctx, domain.StopReasonLoopDetected), AutonomousDriverOutcome{
@@ -532,11 +541,7 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 		// The turn is this chain's acquirer (Story 5.0): a bounded blocking
 		// acquire, because a Reply or a steer holds the lease for a short time
 		// only, and a timeout takes the existing submit-error path.
-		leaseWait := d.turnLeaseWait
-		if leaseWait <= 0 {
-			leaseWait = writelease.AutonomousTurnLeaseWait
-		}
-		lease, leaseErr := d.inst.AcquireTerminalWriteLease(ctx, writelease.LeaseWriterAutonomous, leaseWait)
+		lease, leaseErr := d.inst.AcquireTerminalWriteLease(ctx, writelease.LeaseWriterAutonomous, d.leaseWait())
 		if leaseErr != nil {
 			log.Warn("AutonomousDriver: failed to submit turn", "session", sessionName, "turn", turnCount+1, "err", leaseErr)
 			siteReason := domain.StopReasonSubmitFailed
@@ -546,13 +551,20 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, siteReason), Reason: leaseErr.Error(), Turns: turnCount + 1}
 			break
 		}
-		if sendErr := writelease.SubmitDriverContent(ctx, d.inst, lease, nextMsg, d.paneSettlePollInterval, d.paneSettleMaxWait); sendErr != nil {
-			log.Warn("AutonomousDriver: failed to submit turn", "session", sessionName, "turn", turnCount+1, "err", sendErr)
-			siteReason := domain.StopReasonSubmitFailed
-			if errors.Is(sendErr, writelease.ErrDialogPending) {
-				siteReason = domain.StopReasonLeaseTimeout
+		sendErr := writelease.SubmitDriverContent(ctx, d.inst, lease, nextMsg, d.paneSettlePollInterval, d.paneSettleMaxWait)
+		if errors.Is(sendErr, writelease.ErrDialogPending) {
+			turnCount-- // nothing was typed; ask again once a person has answered
+			continue
+		}
+		if errors.Is(sendErr, writelease.ErrEnterWithheld) {
+			var sent bool
+			if sent, sendErr = d.submitWithheld(ctx, nextMsg); !sent && sendErr == nil {
+				continue
 			}
-			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, siteReason), Reason: sendErr.Error(), Turns: turnCount + 1}
+		}
+		if sendErr != nil {
+			log.Warn("AutonomousDriver: failed to submit turn", "session", sessionName, "turn", turnCount+1, "err", sendErr)
+			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, domain.StopReasonSubmitFailed), Reason: sendErr.Error(), Turns: turnCount + 1}
 			break
 		}
 		// Re-capture the pane AFTER delivery completes, rather than reusing the
