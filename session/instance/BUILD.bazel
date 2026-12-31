@@ -165,6 +165,7 @@ go_test(
         "instance_pane_write_test.go",
         "instance_pi_lifecycle_test.go",
         "instance_pi_wiring_test.go",
+        "instance_plan_gate_test.go",
         "instance_program_extension_test.go",
         "instance_record_private_test.go",
         "instance_record_shape_test.go",
@@ -220,7 +221,10 @@ go_test(
         "wire_callbacks_concurrency_test.go",
         "worktree_type_mismatch_metrics_test.go",
     ],
-    data = glob(["*.go"]) + ["//session/instance/internal/record:go_sources"],
+    data = glob(["*.go"]) + [
+        "//session/detection:testdata",
+        "//session/instance/internal/record:go_sources",
+    ],
     embed = [":instance"],
     deps = [
         "//config",

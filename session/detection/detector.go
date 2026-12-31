@@ -665,7 +665,8 @@ func (sd *StatusDetector) detectFromLines(lines []string) (DetectedStatus, strin
 // call pair.
 func (sd *StatusDetector) detectFromLinesWithFooter(lines []string) (DetectedStatus, string, int) {
 	s, desc, count := sd.detectFromLines(lines)
-	return applyFooterIdleOverride(lines, s, desc, count)
+	s, desc, count = applyFooterIdleOverride(lines, s, desc, count)
+	return applyPlanPaneOverride(lines, s, desc, count)
 }
 
 // DetectFromLines analyzes multiple lines of output and returns the most relevant status.
