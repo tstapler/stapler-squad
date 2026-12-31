@@ -91,8 +91,22 @@ func TestInitialPrompt_should_AskForAttention_When_ADialogKeepsItBack(t *testing
 	state.wait.since = time.Now().Add(-dialogReportAfter)
 	promptTick(inst, &sent, &state)
 
-	assert.Len(t, rq.List(), 1)
+	require.Len(t, rq.List(), 1)
+	assert.Contains(t, rq.List()[0].Context, "a dialog or approval is waiting")
 	assert.False(t, sent)
+}
+
+func TestInitialPrompt_should_SayTheScreenIsUnreadable_When_NoDialogIsVisible(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	inst, rq := newComposerInstance(t, &composerPM{screen: "Segmentation fault\n"})
+	var sent bool
+	state := promptState{wait: dialogWait{since: time.Now().Add(-dialogReportAfter)}}
+
+	promptTick(inst, &sent, &state)
+
+	require.Len(t, rq.List(), 1)
+	assert.Contains(t, rq.List()[0].Context, "could not be read or recognised")
+	assert.NotContains(t, rq.List()[0].Context, "approval is waiting")
 }
 
 func TestInitialPrompt_should_LeaveTheTextUnsent_When_ADialogInterruptedIt(t *testing.T) {

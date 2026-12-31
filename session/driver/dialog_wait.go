@@ -23,7 +23,11 @@ func (w *dialogWait) refused(inst *instance.Instance, what string) {
 		w.since = time.Now()
 	}
 	if !w.reported && time.Since(w.since) >= dialogReportAfter {
-		instance.MarkSessionNeedsAttention(inst, what+": a dialog or approval is waiting")
+		why := "the screen could not be read or recognised, so nothing was typed"
+		if inst.WaitingOnPerson() {
+			why = "a dialog or approval is waiting"
+		}
+		instance.MarkSessionNeedsAttention(inst, what+": "+why)
 		w.reported = true
 	}
 }
