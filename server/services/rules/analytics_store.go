@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
+	"github.com/tstapler/stapler-squad/server/services/secretscan"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
@@ -219,6 +220,10 @@ func (s *AnalyticsStore) Record(entry AnalyticsEntry) {
 	if entry.Timestamp.IsZero() {
 		entry.Timestamp = time.Now()
 	}
+	// Every writer passes here, so free text is redacted whoever built the entry.
+	entry.CommandPreview = secretscan.RedactForModel(entry.CommandPreview)
+	entry.Reason = secretscan.RedactForModel(entry.Reason)
+	entry.Alternative = secretscan.RedactForModel(entry.Alternative)
 	select {
 	case s.ch <- entry:
 	default:
@@ -234,9 +239,10 @@ func (s *AnalyticsStore) Record(entry AnalyticsEntry) {
 func (s *AnalyticsStore) RecordFromResult(payload classifier.PermissionRequestPayload, result classifier.ClassificationResult, sessionID, approvalID string, durationMs int64, source string) {
 	cmd, _ := payload.ToolInput["command"].(string)
 	filePath, _ := payload.ToolInput["file_path"].(string)
-	preview := cmd
+	safe := secretscan.RedactCommand(cmd)
+	preview := safe.Text
 	if preview == "" {
-		preview = filePath
+		preview = secretscan.RedactForModel(filePath)
 	}
 	if len(preview) > 200 {
 		preview = preview[:200]
@@ -261,9 +267,9 @@ func (s *AnalyticsStore) RecordFromResult(payload classifier.PermissionRequestPa
 	// For Bash tool calls, extract which programs are being invoked.
 	if payload.ToolName == "Bash" && cmd != "" {
 		info := classifier.ParseBashCommand(cmd)
-		entry.CommandProgram = info.Program
+		entry.CommandProgram = safe.Part(info.Program)
 		entry.CommandCategory = info.Category
-		entry.CommandSubcategory = info.Subcommand
+		entry.CommandSubcategory = safe.Part(info.Subcommand)
 		// For Python interpreter calls, also extract inline imports.
 		if classifier.PythonPrograms[info.Program] {
 			pyInfo := classifier.ParsePythonCommand(cmd)

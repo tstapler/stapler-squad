@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/pkg/localtoken"
 	"github.com/tstapler/stapler-squad/server/services/antigravityexport"
+	"github.com/tstapler/stapler-squad/server/services/secretscan"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
@@ -734,18 +735,19 @@ func loadClassifier(storage *session.Storage) *classifier.RuleBasedClassifier {
 
 func recordResult(storage *session.Storage, payload classifier.PermissionRequestPayload, result classifier.ClassificationResult, durationMs int64) {
 	cmd, _ := payload.ToolInput["command"].(string)
+	safe := secretscan.RedactCommand(cmd)
 
 	entry := domain.AnalyticsData{
 		ID:             uuid.New().String(),
 		ToolName:       payload.ToolName,
-		CommandPreview: cmd,
+		CommandPreview: safe.Text,
 		Cwd:            payload.Cwd,
 		Decision:       decisionString(result.Decision),
 		RiskLevel:      riskLevelString(result.RiskLevel),
 		RuleID:         result.RuleID,
 		RuleName:       result.RuleName,
-		Reason:         result.Reason,
-		Alternative:    result.Alternative,
+		Reason:         secretscan.RedactForModel(result.Reason),
+		Alternative:    secretscan.RedactForModel(result.Alternative),
 		DurationMs:     durationMs,
 		CreatedAt:      time.Now(),
 	}
@@ -757,9 +759,9 @@ func recordResult(storage *session.Storage, payload classifier.PermissionRequest
 	// Extract program info
 	if payload.ToolName == "Bash" && cmd != "" {
 		info := classifier.ParseBashCommand(cmd)
-		entry.CommandProgram = info.Program
+		entry.CommandProgram = safe.Part(info.Program)
 		entry.CommandCategory = info.Category
-		entry.CommandSubcategory = info.Subcommand
+		entry.CommandSubcategory = safe.Part(info.Subcommand)
 		if classifier.PythonPrograms[info.Program] {
 			pyInfo := classifier.ParsePythonCommand(cmd)
 			entry.PythonImports = pyInfo.Imports
