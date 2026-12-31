@@ -88,3 +88,26 @@ func TestRecordFromResult_should_KeepTheCategory_When_TheCommandIsRedacted(t *te
 	assert.Equal(t, "psql", e.CommandProgram)
 	assert.Contains(t, e.CommandPreview, "psql -h db")
 }
+
+func TestRecordFromResult_should_NotStoreAnUnnamedSecret_When_TheCommandTakesOne(t *testing.T) {
+	t.Parallel()
+	const value = "Zq7made9up"
+	for _, command := range []string{
+		"cli --token " + value,
+		"sshpass -p " + value + " ssh host",
+		"mysql -p" + value,
+		"curl -u alice:" + value + " https://api.example",
+		"op --session " + value + " item list",
+		"vault login " + value,
+		"echo " + value + " | docker login --password-stdin",
+		"gh auth login --with-token <<< " + value,
+		"aws configure set aws_secret_access_key " + value,
+	} {
+		store := NewAnalyticsStore(nil)
+		store.RecordFromResult(
+			classifier.PermissionRequestPayload{ToolName: "Bash", ToolInput: map[string]interface{}{"command": command}},
+			classifier.ClassificationResult{}, "s", "", 0, "claude")
+
+		assert.NotContains(t, storedText(recordedEntry(t, store)), value, command)
+	}
+}

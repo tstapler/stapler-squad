@@ -48,6 +48,7 @@ filegroup(
         "//cmd/commands:go_sources",
         "//cmd/goal-pilot:go_sources",
         "//cmd/interfaces:go_sources",
+        "//cmd/redact_analytics:go_sources",
         "//cmd/ssq:go_sources",
         "//cmd/ssq-hooks:go_sources",
         "//cmd/ssq-mux:go_sources",
