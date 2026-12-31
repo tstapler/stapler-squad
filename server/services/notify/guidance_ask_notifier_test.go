@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -51,7 +52,32 @@ func TestGuidanceCreatedNotifier_should_BuildTextFromTheSpec_When_AskIsBatched(t
 	assert.Equal(t, strings.Join(lines, "\n"), ev.NotificationMessage)
 	assert.NotContains(t, ev.NotificationMessage, askTestSecret)
 	assert.Equal(t, "/review-queue?ask=r1", path)
-	assert.Equal(t, "r1", ev.NotificationMetadata[MetaAskID])
+	// The literal key: push and web read "ask_id".
+	assert.Equal(t, "r1", ev.NotificationMetadata["ask_id"])
+	for _, l := range lines {
+		assert.NotContains(t, l, "\n")
+	}
+}
+
+func TestGuidanceCreatedNotifier_should_RedactBeforeTruncating_When_SecretSpansALimit(t *testing.T) {
+	t.Parallel()
+	// Each secret starts 10 runes before its limit, so a cut made first would leave an unmatched "ghp_" stub.
+	straddle := func(limit int) string { return strings.Repeat("x", limit-11) + " " + askTestSecret }
+	d := askRow(t, straddle(maxAskNoticePromptLen))
+	spec, err := domain.ParseStoredAskSpec(d.AskSpecJSON, "")
+	require.NoError(t, err)
+	spec.Title = straddle(maxAskNoticeTitleLen) + "\nforged title line"
+	d.AskSpecJSON, _, err = spec.Encode()
+	require.NoError(t, err)
+
+	ev, lines, _ := announce(t, d)
+
+	require.Len(t, lines, 2)
+	assert.NotContains(t, ev.NotificationMessage, "ghp_")
+	for _, l := range lines {
+		assert.NotContains(t, l, "ghp_")
+		assert.NotContains(t, l, "\n")
+	}
 }
 
 func TestGuidanceCreatedNotifier_should_KeepEveryPrompt_When_AskIsFull(t *testing.T) {
@@ -86,10 +112,9 @@ func TestNotifyGuidance_should_PostOneLinePerPrompt(t *testing.T) {
 	NewSlackNotifier().notifyGuidance(context.Background(), slackConfigFor(t, srv.URL),
 		"2 questions waiting for your answer", []string{"Title", "1. <!here>\nforged", "2. b"}, "http://dash", "/review-queue?ask=r1")
 
-	body := string(waitForCapturedRequest(t, ch).body)
-	assert.Contains(t, body, `Title\n1. `)
-	assert.Contains(t, body, `forged\n2. b`)
-	assert.NotContains(t, body, `\nforged`)
-	assert.NotContains(t, body, "<!here>")
-	assert.Contains(t, body, "http://dash/review-queue?ask=r1")
+	var payload slackWebhookPayload
+	require.NoError(t, json.Unmarshal(waitForCapturedRequest(t, ch).body, &payload))
+	require.Len(t, payload.Blocks, 3)
+	assert.Equal(t, "Title\n1. &lt;!here&gt; forged\n2. b", payload.Blocks[1].Text.Text)
+	assert.Contains(t, payload.Blocks[2].Text.Text, "http://dash/review-queue?ask=r1")
 }

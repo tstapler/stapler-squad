@@ -2,6 +2,7 @@ package backlogtools
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -54,4 +55,29 @@ func TestGetGuidanceRequest_should_OmitAskFields_When_RowIsSingleQuestion(t *tes
 
 	assert.Equal(t, "Proceed?", m["question_text"])
 	assert.NotContains(t, m, "ask_questions")
+}
+
+func TestGuidanceRequestToResult_should_StripTargetsAndKeepTheRow_When_AnswersColumnIsCorrupt(t *testing.T) {
+	t.Parallel()
+	criterion := 0
+	specJSON, _, err := domain.AskSpec{Title: "Release", Questions: []domain.AskQuestion{{
+		ID: "w", Kind: domain.AskKindWaiveCriterion, Prompt: "Waive?", Criterion: &criterion,
+		Target: &domain.AskTarget{ItemID: "item", Criterion: &criterion, Hash: "h"},
+	}}}.Encode()
+	require.NoError(t, err)
+
+	b, err := json.Marshal(guidanceRequestToResult(&domain.GuidanceRequestData{
+		ID: "r1", QuestionText: "Release", AskVersion: domain.AskSpecVersion,
+		AskSpecJSON: specJSON, AskAnswersJSON: "{",
+	}))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(b, &m))
+
+	assert.Equal(t, true, m["success"])
+	assert.Equal(t, "Release", m["question_text"])
+	assert.NotContains(t, m, "ask_answers")
+	question := m["ask_questions"].([]any)[0].(map[string]any)
+	assert.Equal(t, "Waive?", question["prompt"])
+	assert.NotContains(t, question, "target")
 }

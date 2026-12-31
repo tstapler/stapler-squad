@@ -120,10 +120,12 @@ describe("NotificationItem saved answers", () => {
 describe("NotificationItem batched ask", () => {
   it("links to the Review Queue and offers no input", () => {
     row = makeGuidanceRow({ questions: [], askVersion: 1 });
-    renderQuestion(makeNotification({ metadata: { guidance_request_id: "g1", ask_id: "g1" }, actions: [] }));
+    // The server offers only Open for a batched ask.
+    renderQuestion(makeNotification({ metadata: { guidance_request_id: "g1", ask_id: "g1" }, actions: [makeDescriptor()] }));
 
     expect(screen.getByTestId("notification-answer-in-review-queue")).toHaveAttribute("href", "/review-queue?ask=g1");
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /answer|send/i })).not.toBeInTheDocument();
   });
 
   it("adds no Review Queue link to a single-question row", () => {

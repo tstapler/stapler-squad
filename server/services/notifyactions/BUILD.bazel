@@ -54,6 +54,7 @@ go_test(
         "notification_action_adapters_test.go",
         "notification_action_backlog_test.go",
         "notification_action_group_test.go",
+        "notification_action_lookups_test.go",
         "notification_action_metrics_test.go",
         "notification_action_service_test.go",
         "notification_action_tier_test.go",
