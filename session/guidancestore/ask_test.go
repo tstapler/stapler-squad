@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/internal/entdbtest"
 )
 
 func testAsk(t *testing.T, itemID, title, prompt string) domain.CreateAskInput {
@@ -491,4 +493,28 @@ func TestCreateAsk_should_HashTheSame_When_ItemIDSpellingDiffers(t *testing.T) {
 	got, _, err := repo.CreateAsk(ctx, domain.CreateAskInput{Spec: upperSpec})
 	require.NoError(t, err)
 	assert.Equal(t, lowerHash, got.AskSpecHash)
+}
+
+func TestAsk_should_RepublishItemAndHoldAnnouncement_When_CreatedAndAnswered(t *testing.T) {
+	t.Parallel()
+	var republished, announced int
+	repo := New(entdbtest.NewClient(t), func(context.Context, *ent.BacklogItem) { republished++ })
+	repo.SetGuidanceCreatedHook(func(context.Context, *domain.GuidanceRequestData) { announced++ })
+	ctx := context.Background()
+	in := testAsk(t, createTestBacklogItemForGuidance(t, repo).String(), "Ask", "Pick?")
+	var held func()
+	in.HoldAnnouncement = func(announce func()) { held = announce }
+
+	row, _, err := repo.CreateAsk(ctx, in)
+	require.NoError(t, err)
+	assert.Equal(t, 1, republished)
+	assert.Zero(t, announced, "a held announcement must wait for the caller")
+	require.NotNil(t, held)
+	held()
+	assert.Equal(t, 1, announced)
+
+	answers, effects := answerQ1("a")
+	_, err = repo.AnswerAsk(ctx, uuid.MustParse(row.ID), answers, effects, "chose a")
+	require.NoError(t, err)
+	assert.Equal(t, 2, republished)
 }
