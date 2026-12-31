@@ -518,3 +518,96 @@ func TestAsk_should_RepublishItemAndHoldAnnouncement_When_CreatedAndAnswered(t *
 	require.NoError(t, err)
 	assert.Equal(t, 2, republished)
 }
+
+// onFirstWrite runs fn inside the next guidance write, after its caller has read the row.
+func onFirstWrite(repo *Repo, fn func(ctx context.Context)) {
+	var fired atomic.Bool // not sync.Once: fn's own write re-enters the hook
+	repo.client.GuidanceRequest.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if fired.CompareAndSwap(false, true) {
+				fn(ctx)
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+}
+
+func TestAnswerAsk_should_NotApply_When_RowSettlesBetweenReadAndWrite(t *testing.T) {
+	t.Parallel()
+	answers, effects := answerQ1("a")
+	for name, settle := range map[string]func(context.Context, *testing.T, *Repo, uuid.UUID){
+		"cancelled": func(ctx context.Context, t *testing.T, repo *Repo, id uuid.UUID) {
+			_, err := repo.CancelGuidanceRequest(ctx, id, "raced")
+			assert.NoError(t, err)
+		},
+		"answered": func(ctx context.Context, t *testing.T, repo *Repo, id uuid.UUID) {
+			ok, err := repo.AnswerAsk(ctx, id, answers, effects, "first")
+			assert.NoError(t, err)
+			assert.True(t, ok)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := newTestRepo(t)
+			ctx := context.Background()
+			item := createTestBacklogItemForGuidance(t, repo).String()
+			row, _, err := repo.CreateAsk(ctx, testAsk(t, item, "Ask", "Pick?"))
+			require.NoError(t, err)
+			id := uuid.MustParse(row.ID)
+			onFirstWrite(repo, func(ctx context.Context) { settle(ctx, t, repo, id) })
+
+			ok, err := repo.AnswerAsk(ctx, id, answers, effects, "second")
+			require.NoError(t, err)
+			assert.False(t, ok)
+			got, err := repo.GetGuidanceRequest(ctx, id)
+			require.NoError(t, err)
+			assert.NotEqual(t, "second", got.Answer)
+		})
+	}
+}
+
+func TestAskEffects_should_Refuse_When_TheyDoNotMatchTheQuestions(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	spec, err := domain.NewAskSpec(domain.AskSpec{Title: "Two", Questions: []domain.AskQuestion{
+		{ID: "q1", Kind: domain.AskKindText, Prompt: "one?"},
+		{ID: "q2", Kind: domain.AskKindText, Prompt: "two?"},
+	}})
+	require.NoError(t, err)
+	row, _, err := repo.CreateAsk(ctx, domain.CreateAskInput{Spec: spec, SessionUUID: "sess-1"})
+	require.NoError(t, err)
+	id := uuid.MustParse(row.ID)
+	answers := []domain.AskAnswer{{QuestionID: "q2", Text: "b"}, {QuestionID: "q1", Text: "a"}}
+	none := func(ids ...string) []domain.AskEffectResult {
+		out := make([]domain.AskEffectResult, 0, len(ids))
+		for _, q := range ids {
+			out = append(out, domain.AskEffectResult{QuestionID: q, Status: domain.AskEffectNone})
+		}
+		return out
+	}
+
+	for _, bad := range [][]domain.AskEffectResult{none("q2", "q1"), none("q1", "q2", "q2")} {
+		_, err = repo.AnswerAsk(ctx, id, answers, bad, "s")
+		require.ErrorIs(t, err, domain.ErrInvalidAsk)
+	}
+	ok, err := repo.AnswerAsk(ctx, id, answers, none("q1", "q2"), "s")
+	require.NoError(t, err)
+	require.True(t, ok)
+	got, err := repo.GetGuidanceRequest(ctx, id)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"question_id":"q1","text":"a"},{"question_id":"q2","text":"b"}]`, got.AskAnswersJSON, "stored in question order")
+	_, err = repo.SetAskEffects(ctx, id, got.AskEffectsJSON, none("q2", "q1"))
+	require.ErrorIs(t, err, domain.ErrInvalidAsk)
+}
+
+func TestCreateAsk_should_NotVeto_When_QuestionWasAnsweredOnAnotherItem(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	answeredWith(t, repo, createTestBacklogItemForGuidance(t, repo).String(), "a", domain.AskEffectNone)
+
+	other := createTestBacklogItemForGuidance(t, repo).String()
+	_, created, err := repo.CreateAsk(context.Background(), testAsk(t, other, "Ask", "Pick?"))
+	require.NoError(t, err)
+	assert.True(t, created)
+}

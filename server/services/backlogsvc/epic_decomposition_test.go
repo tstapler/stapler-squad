@@ -701,7 +701,9 @@ func TestEscalation_should_IgnoreBatchedAsk_When_TitleUsesEscalationPrefix(t *te
 	pending, err := f.svc.pendingEscalation(ctx, f.epic.ID)
 	require.NoError(t, err)
 	assert.False(t, pending)
-	assert.NotEqual(t, row.ID, f.svc.escalateEpic(ctx, f.epic, "test", "real question?"))
+	id := f.svc.escalateEpic(ctx, f.epic, "test", "real question?")
+	require.NotEmpty(t, id)
+	assert.NotEqual(t, row.ID, id)
 }
 
 func (f *epicDecompFixture) spoofAsk(t *testing.T, title string) *domain.GuidanceRequestData {
@@ -723,6 +725,7 @@ func TestEscalateIntegrationFailure_should_IgnoreBatchedAsk_When_TitleLooksLikeO
 
 	id, err := f.svc.escalateIntegrationFailure(context.Background(), f.epic, f.epic, []string{"a.go"}, "boom")
 	require.NoError(t, err)
+	require.NotEmpty(t, id)
 	assert.NotEqual(t, row.ID, id)
 }
 
