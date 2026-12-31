@@ -35,6 +35,7 @@ go_test(
     srcs = [
         "claude_controller_test.go",
         "ptyio_testdoubles_test.go",
+        "ratelimit_writer_pending_test.go",
     ],
     embed = [":claudectl"],
     deps = [
@@ -44,7 +45,9 @@ go_test(
         "//session/detection",
         "//session/detection/dtypes",
         "//session/ptyio",
+        "//session/writelease",
         "//testutil/wait",
+        "@com_github_stretchr_testify//assert",
     ],
 )
 

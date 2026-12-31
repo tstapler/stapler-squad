@@ -7,6 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services"
 )
@@ -236,4 +240,18 @@ func TestReloadClaudeSettingsRules_should_ReturnFailureMessage_When_SettingsFile
 	if out["rule_count"] != float64(0) {
 		t.Errorf("expected rule_count=0 when the only settings file failed to parse, got %v", out["rule_count"])
 	}
+}
+
+func TestUpsertApprovalRule_should_MarkTheRuleAsAnAgents_When_OnlyTighteningIsAllowed(t *testing.T) {
+	h := newTestRulesHandlers(t)
+	h.tightening = func() bool { return true }
+
+	res, err := h.upsertApprovalRule(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
+		"name": "Ask before deploying", "tool_name": "Bash", "decision": "escalate",
+	}))
+	require.NoError(t, err)
+
+	rule, ok := mcptest.ParseResult(t, res)["rule"].(map[string]interface{})
+	require.True(t, ok)
+	assert.True(t, strings.HasPrefix(rule["id"].(string), classifier.AgentRuleIDPrefix), "got %v", rule["id"])
 }

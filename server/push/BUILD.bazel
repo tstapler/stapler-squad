@@ -35,9 +35,11 @@ go_test(
         "push_handler_security_test.go",
         "push_revocation_test.go",
         "push_service_test.go",
+        "redirect_guard_test.go",
         "subscriber_test.go",
     ],
     embed = [":push"],
+    embedsrcs = ["push_service.go"],
     deps = [
         "//server/deliverygate",
         "//server/events",

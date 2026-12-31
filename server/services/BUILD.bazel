@@ -208,6 +208,7 @@ go_test(
         "config_surface_proof_stateful_test.go",
         "current_pane_gone_test.go",
         "delete_session_dirty_worktree_test.go",
+        "delivery_check_wiring_guard_test.go",
         "driver_leak_test.go",
         "escape_tagging_wiring_test.go",
         "feature_flag_audit_test.go",
@@ -387,6 +388,7 @@ go_test(
         "//session/tokens:testdata",
     ],
     embed = [":services"],
+    embedsrcs = ["session_service.go"],
     deps = [
         "//config",
         "//config/clihelp",

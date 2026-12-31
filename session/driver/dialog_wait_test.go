@@ -15,7 +15,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tagging"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 const (
@@ -119,5 +121,23 @@ func TestBacklogNudge_should_AskForAttentionAndNotRestart_When_ADialogKeepsItBac
 	assert.False(t, cont)
 	assert.False(t, ret)
 	assert.False(t, inst.IsRetryPending(), "a session waiting on a person is not restarted")
+	assert.Empty(t, pm.sent)
+}
+
+type oneApproval struct{}
+
+func (oneApproval) GetApprovalMetadataBySession(string) []domain.ApprovalMetadata {
+	return []domain.ApprovalMetadata{{CreatedAt: time.Now()}}
+}
+
+func TestSendAnswerKey_should_WriteNothing_When_AHookApprovalIsPending(t *testing.T) {
+	t.Parallel()
+	pm := &composerPM{screen: waitIdle}
+	inst, _ := newComposerInstance(t, pm)
+	mgr := statusmgr.NewInstanceStatusManager()
+	mgr.SetApprovalProvider(oneApproval{})
+	inst.SetStatusManager(mgr)
+
+	assert.ErrorIs(t, sendAnswerKeyUnderLease(inst), writelease.ErrDialogPending)
 	assert.Empty(t, pm.sent)
 }

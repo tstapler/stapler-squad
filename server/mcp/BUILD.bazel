@@ -176,6 +176,7 @@ go_test(
         "//executor/safeexec",
         "//github",
         "//log",
+        "//pkg/classifier",
         "//pkg/events",
         "//proto/session/v1:sessionv1_go",
         "//server/events",

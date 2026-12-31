@@ -1,6 +1,7 @@
 package autonomous
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/writelease"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -87,4 +89,18 @@ func TestAutonomousDriver_should_PressEnterOnceWithoutRetyping_When_ADialogInter
 	pm.show(typedScreen)
 	assert.Equal(t, domain.StopReasonMaxTurns, h.outcome(t).StopReason)
 	assert.Equal(t, []string{"hello", "\r"}, pm.recorded())
+}
+
+func TestNudgeStalledAutonomousSession_should_NotClaim_When_ADialogIsWaiting(t *testing.T) {
+	t.Parallel()
+	pm := &screenPM{screen: dialogScreen}
+	inst := newNudgeWriterInstance(t, nudgeTestIdlePane, pm)
+	inst.SetDialogGate(func() bool { return true })
+	cc := &claimCounter{granted: true}
+
+	err := nudgeStalledWith(context.Background(), inst, cc.claim, testNudgeSeams(inst))
+
+	assert.ErrorIs(t, err, writelease.ErrDialogPending)
+	assert.Zero(t, cc.calls.Load(), "a waiting dialog spends no nudge budget")
+	assert.Empty(t, pm.recorded())
 }

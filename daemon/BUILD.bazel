@@ -34,8 +34,12 @@ filegroup(
 
 go_test(
     name = "daemon_test",
-    srcs = ["auto_accept_test.go"],
+    srcs = [
+        "auto_accept_test.go",
+        "wiring_guard_test.go",
+    ],
     embed = [":daemon"],
+    embedsrcs = ["daemon.go"],
     deps = [
         "//session/domain",
         "//session/writelease",

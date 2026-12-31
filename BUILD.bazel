@@ -232,6 +232,7 @@ go_test(
         "hostname_detector_endpoint_test.go",
         "hostname_detector_test.go",
         "local_auth_test.go",
+        "local_auth_wiring_guard_test.go",
         "main_cleanup_test.go",
         "main_integration_test.go",
         "main_test.go",
@@ -242,6 +243,7 @@ go_test(
         "tymux_snapshot_cmd_test.go",
     ],
     embed = [":stapler-squad_lib"],
+    embedsrcs = ["local_auth.go"],
     deps = [
         "//config",
         "//envtest",

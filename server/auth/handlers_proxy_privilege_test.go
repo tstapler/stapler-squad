@@ -106,3 +106,17 @@ func TestInviteGenerate_ShouldRefuseProxySession_And_StillServeOtherCallers(t *t
 	off := newPrivRig(t)
 	assert.Equal(t, http.StatusOK, off.do(gateReq{path: "/auth/invite/generate", host: proxyTestHost, stamp: ListenerLocal, cookies: []string{off.session(t)}}).Code, "flag off unchanged")
 }
+
+func TestRevokeCredential_ShouldTellRevocationListeners_AboutThatAddressOnly(t *testing.T) {
+	t.Parallel()
+	g := newPrivRig(t, SessionOnlyOnProxy())
+	var matches []func(ref, rpID string) bool
+	session := g.session(t)
+	g.sessions.OnRevoke(func(match func(ref, rpID string) bool) { matches = append(matches, match) })
+
+	require.Equal(t, http.StatusOK, g.revoke(g.proxyID, gateReq{host: proxyTestHost, stamp: ListenerLocal, origin: "https://" + proxyTestHost, cookies: []string{session}}).Code)
+
+	require.NotEmpty(t, matches)
+	assert.True(t, matches[0]("any", proxyTestHost))
+	assert.False(t, matches[0]("any", lanTestHost))
+}

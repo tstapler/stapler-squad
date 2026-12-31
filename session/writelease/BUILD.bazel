@@ -32,7 +32,10 @@ alias(
 
 go_test(
     name = "writelease_test",
-    srcs = ["write_lease_test.go"],
+    srcs = [
+        "pane_submit_recheck_test.go",
+        "write_lease_test.go",
+    ],
     data = [":go_sources"],  # keep: the BUG-031 guard parses this package's sources
     deps = [
         ":writelease",
