@@ -557,8 +557,9 @@ type mockInstance struct {
 	ptyReader  *os.File // nil = GetPTYReader() errors, matching the old always-error behavior
 	preview    string
 	previewErr error
-	previews   atomic.Int32
-	program    string // "" (the zero value used by every test that doesn't care) matches no registered detector
+	captures   atomic.Int32
+	capture    func(context.Context) (string, error) // overrides preview
+	program    string                                // "" (the zero value used by every test that doesn't care) matches no registered detector
 }
 
 func (m *mockInstance) GetTitle() string { return m.title }
@@ -579,8 +580,11 @@ func (m *mockInstance) GetPTYReader() (*os.File, error) {
 	}
 	return nil, fmt.Errorf("no PTY in mock")
 }
-func (m *mockInstance) Preview() (string, error) {
-	m.previews.Add(1)
+func (m *mockInstance) CapturePaneContentContext(ctx context.Context) (string, error) {
+	m.captures.Add(1)
+	if m.capture != nil {
+		return m.capture(ctx)
+	}
 	return m.preview, m.previewErr
 }
 func (m *mockInstance) LastMeaningfulOutputTime() time.Time { return time.Time{} }

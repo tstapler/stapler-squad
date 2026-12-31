@@ -145,3 +145,20 @@ func TestPlanReview_ClassicPlanMode_InputRequired(t *testing.T) {
 	status, _ := detectScreen(t, planFixture(t, "claude_plan_mode_approval"))
 	assert.Equal(t, StatusInputRequired, status)
 }
+
+// Enter in the empty box would answer the review, so it is not an idle input box.
+func TestIsIdleClaudeInputBox_PlanPaneIsNotIdle(t *testing.T) {
+	t.Parallel()
+	narrow, err := os.ReadFile("testdata/claude_plan_review_idle_narrow.txt")
+	require.NoError(t, err)
+	wide, err := os.ReadFile("testdata/claude_plan_review_idle.txt")
+	require.NoError(t, err)
+	truncated := strings.Replace(string(wide), "→ to comment · esc to close", "→ to comment ·…            ", 1)
+	require.NotEqual(t, string(wide), truncated)
+	for name, screen := range map[string]string{"narrow": string(narrow), "truncated wide": truncated} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, IsIdleClaudeInputBox(screen))
+		})
+	}
+}

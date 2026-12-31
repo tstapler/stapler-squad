@@ -531,12 +531,6 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 
 		nextMsg := payload
 
-		// The plan pane can open while the orchestrator call is in flight.
-		if d.planReviewOpen() {
-			turnCount-- // nothing was typed; the loop top waits for the pane to close
-			continue
-		}
-
 		// Use SendKeys (raw PTY write) instead of SendCommandImmediate so that only
 		// "\r" is sent. SendCommandImmediate goes through the command executor which
 		// appends "\n", producing "\r\n". In Claude Code's TUI input, "\r\n" inserts

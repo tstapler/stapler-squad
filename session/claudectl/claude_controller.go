@@ -34,7 +34,8 @@ type InstanceContext interface {
 	GetTitle() string
 	GetStableID() string
 	GetPTYReader() (*os.File, error)
-	Preview() (string, error)
+	// CapturePaneContentContext returns the rendered screen, or an error; never raw PTY bytes.
+	CapturePaneContentContext(ctx context.Context) (string, error)
 	LastMeaningfulOutputTime() time.Time
 	GetCreatedAt() time.Time
 	SetLastMeaningfulOutput(t time.Time)
@@ -56,16 +57,14 @@ type statusCacheEntry struct {
 	desc           string
 	subagentCount  int
 	oscContributed bool
-	// recheckAt, when set, expires the entry once: see planRecheckAt.
-	recheckAt time.Time
 }
 
-// planSettleDelay outlasts the 1s capture-pane cache behind Preview().
+// planSettleDelay outlasts the 1s capture-pane cache, so the check after output goes quiet
+// sees the final paint.
 const planSettleDelay = 1500 * time.Millisecond
 
-func (e *statusCacheEntry) matches(tailHash uint64, now time.Time) bool {
-	return e.tailHash == tailHash && (e.recheckAt.IsZero() || now.Before(e.recheckAt))
-}
+// planCaptureRetries bounds the rechecks after a failed capture on a quiet pane.
+const planCaptureRetries = 5
 
 // idleCacheEntry holds the result of the last successful idle state detection
 // along with the FNV hash of the tail content that produced it. See
@@ -173,8 +172,12 @@ type ClaudeController struct {
 	// Written only by the single runStatusChangeLoop goroutine; atomic so no lock needed.
 	lastEmittedStatus atomic.Int64
 
-	// now replaces time.Now in tests.
-	now func() time.Time
+	// planPane is the detection.PlanPane last seen on the rendered screen.
+	// Written only by runStatusChangeLoop; read paths overlay it on the tail status.
+	planPane atomic.Int32
+
+	// settleAfter replaces time.After in tests.
+	settleAfter func(time.Duration) <-chan time.Time
 
 	// statusCache and idleCache replace the former Locked[cacheState]:
 	// atomic.Pointer[T] gives lock-free reads on the ~100ms poll hot path.
@@ -481,6 +484,8 @@ func (cc *ClaudeController) Stop() error {
 	cc.statusDetector.Store(nil)
 	cc.idleDetector.Store(nil)
 
+	cc.planPane.Store(int32(detection.PlanPaneNone))
+
 	// Phase 3: slow cleanup — outside any lock.
 	var errs []error
 
@@ -739,7 +744,15 @@ func applyOSCStatusOverride(textStatus detection.DetectedStatus, textDesc string
 	return textStatus, textDesc
 }
 
-// GetCurrentStatus detects the current status of the Claude instance.
+// GetCurrentStatus detects the current status of the Claude instance: the status of the
+// PTY tail, overlaid with the plan pane state the status loop last saw on screen. It never
+// captures the screen itself.
+func (cc *ClaudeController) GetCurrentStatus() (detection.DetectedStatus, string) {
+	status, desc := cc.tailStatus()
+	return detection.OverlayPlanPane(detection.PlanPane(cc.planPane.Load()), status, desc)
+}
+
+// tailStatus detects the status shown by the PTY tail.
 //
 // Two optimisations are applied on every call:
 //  1. Tail slicing — only the last statusDetectionTailBytes bytes of the
@@ -752,9 +765,8 @@ func applyOSCStatusOverride(textStatus detection.DetectedStatus, textDesc string
 //
 // This function holds no lifecycle lock — it reads ptyAccess and statusDetector
 // via atomic.Pointer, and the status/idle caches via atomic.Pointer. It therefore never
-// blocks when Stop() is running its slow cleanup. For a Claude session, a cache miss can
-// block on a tmux capture (see applyPlanPane).
-func (cc *ClaudeController) GetCurrentStatus() (detection.DetectedStatus, string) {
+// blocks when Stop() is running its slow cleanup.
+func (cc *ClaudeController) tailStatus() (detection.DetectedStatus, string) {
 	pa := cc.ptyAccess.Load()
 	if pa == nil {
 		return detection.StatusUnknown, "PTY not initialized"
@@ -766,7 +778,7 @@ func (cc *ClaudeController) GetCurrentStatus() (detection.DetectedStatus, string
 		return detection.StatusUnknown, "No terminal content"
 	}
 
-	if sc := cc.statusCache.Load(); sc != nil && sc.matches(h, cc.clock()) && cc.oscCacheStillFresh(sc.oscContributed) {
+	if sc := cc.statusCache.Load(); sc != nil && sc.tailHash == h && cc.oscCacheStillFresh(sc.oscContributed) {
 		return sc.status, sc.desc
 	}
 
@@ -841,12 +853,11 @@ func (cc *ClaudeController) GetCurrentStatus() (detection.DetectedStatus, string
 		}
 		status, desc = newStatus, newDesc
 	}
-	status, desc = cc.applyPlanPane(status, desc, osc)
 
 	// count is stored in the cache (not returned — GetCurrentStatus's callers don't need
 	// it) purely for coherence with GetStatusAndIdleInfo, which shares this same
 	// atomic.Pointer[statusCacheEntry] cache keyed by tail hash. See ADR-001.
-	cc.statusCache.Store(&statusCacheEntry{tailHash: h, status: status, desc: desc, subagentCount: count, oscContributed: oscOK, recheckAt: cc.planRecheckAt(h)})
+	cc.statusCache.Store(&statusCacheEntry{tailHash: h, status: status, desc: desc, subagentCount: count, oscContributed: oscOK})
 	return status, desc
 }
 
@@ -1109,64 +1120,43 @@ func (cc *ClaudeController) resolveStatusFromTail(filtered, tail string) (detect
 	return status, desc, count
 }
 
-// applyPlanPane checks the rendered screen for Claude Code's plan sidebar. The raw PTY tail
-// cannot show it: the pane is painted by cursor position and not repainted once idle.
-// The capture can block for the tmux timeout, so a busy OSC title, which already decides the
-// answer, skips it. Tail text does not: the pane may quote "esc to interrupt".
-func (cc *ClaudeController) applyPlanPane(status detection.DetectedStatus, desc string, osc dtypes.OSCStatus) (detection.DetectedStatus, string) {
-	busy := osc == dtypes.OSCStatusExecuting && status == detection.StatusExecuting
-	if busy || !cc.runsClaude() {
-		return status, desc
+// refreshPlanPane publishes what the rendered screen shows of Claude Code's plan sidebar.
+// The raw PTY tail cannot show it: the pane is painted by cursor position and not repainted
+// once idle. It reports false, keeping the previous value, when the screen cannot be read.
+func (cc *ClaudeController) refreshPlanPane(ctx context.Context) bool {
+	if cc.instance == nil || !strings.Contains(strings.ToLower(cc.instance.GetProgram()), "claude") {
+		return true
 	}
-	screen, err := cc.instance.Preview()
+	// A busy title already decides the answer, so spare the capture. Tail text alone does
+	// not: the pane may quote "esc to interrupt".
+	if status, _ := cc.tailStatus(); status == detection.StatusExecuting && cc.titleShowsWork() {
+		cc.planPane.Store(int32(detection.PlanPaneNone))
+		return true
+	}
+	screen, err := cc.instance.CapturePaneContentContext(ctx)
 	if err != nil {
-		log.Debug("plan pane check: preview failed", "session", cc.sessionName, "err", err)
-		return status, desc
+		log.Debug("plan pane check: capture failed", "session", cc.sessionName, "err", err)
+		return false
 	}
-	switch detection.DetectPlanPane(strings.Split(screen, "\n")) {
-	case detection.PlanPaneWaiting:
-		return detection.StatusInputRequired, detection.PlanReviewContext
-	case detection.PlanPaneWorking:
-		if status != detection.StatusCompacting && status != detection.StatusWaitingForAgent {
-			return detection.StatusExecuting, "Working with the plan pane open"
-		}
-	case detection.PlanPaneNone:
-	}
-	return status, desc
+	cc.planPane.Store(int32(detection.DetectPlanPane(strings.Split(screen, "\n"))))
+	return true
 }
 
-// planRecheckAt schedules one more screen check for a newly seen tail, because the capture
-// taken just now may predate the final paint and an idle tail never changes again.
-func (cc *ClaudeController) planRecheckAt(tailHash uint64) time.Time {
-	if !cc.runsClaude() {
-		return time.Time{}
-	}
-	now := cc.clock()
-	if prev := cc.statusCache.Load(); prev != nil && prev.tailHash == tailHash {
-		// Recomputed early: the pending check still has to happen.
-		if now.Before(prev.recheckAt) {
-			return prev.recheckAt
-		}
-		return time.Time{}
-	}
-	return now.Add(planSettleDelay)
-}
-
-func (cc *ClaudeController) clock() time.Time {
-	if cc.now != nil {
-		return cc.now()
-	}
-	return time.Now()
-}
-
-func (cc *ClaudeController) runsClaude() bool {
-	return cc.instance != nil && strings.Contains(strings.ToLower(cc.instance.GetProgram()), "claude")
+func (cc *ClaudeController) titleShowsWork() bool {
+	osc, ok := cc.classifyOSC(string(cc.GetRecentOutput(statusDetectionTailBytes)))
+	return ok && osc == dtypes.OSCStatusExecuting
 }
 
 // GetStatusAndIdleInfo returns both the detected status and idle state info in one call.
 // Saves one GetRecentHash (murmur3 over 4KB) and one cache.Read on every poll tick
 // compared to calling GetCurrentStatus + GetIdleStateInfo separately.
 func (cc *ClaudeController) GetStatusAndIdleInfo() (detection.DetectedStatus, string, detection.IdleStateInfo, int) {
+	status, desc, idle, count := cc.tailStatusAndIdleInfo()
+	status, desc = detection.OverlayPlanPane(detection.PlanPane(cc.planPane.Load()), status, desc)
+	return status, desc, idle, count
+}
+
+func (cc *ClaudeController) tailStatusAndIdleInfo() (detection.DetectedStatus, string, detection.IdleStateInfo, int) {
 	id := cc.idleDetector.Load()
 	pa := cc.ptyAccess.Load()
 
@@ -1200,7 +1190,7 @@ func (cc *ClaudeController) GetStatusAndIdleInfo() (detection.DetectedStatus, st
 	var cachedDesc string
 	var cachedCount int
 	var cachedIdleState detection.IdleState
-	if sc := cc.statusCache.Load(); sc != nil && sc.matches(h, cc.clock()) && cc.oscCacheStillFresh(sc.oscContributed) {
+	if sc := cc.statusCache.Load(); sc != nil && sc.tailHash == h && cc.oscCacheStillFresh(sc.oscContributed) {
 		statusHit = true
 		cachedStatus = sc.status
 		cachedDesc = sc.desc
@@ -1249,7 +1239,6 @@ func (cc *ClaudeController) GetStatusAndIdleInfo() (detection.DetectedStatus, st
 			}
 			status, desc = newStatus, newDesc
 		}
-		status, desc = cc.applyPlanPane(status, desc, osc)
 	}
 
 	if idleHit {
@@ -1263,7 +1252,7 @@ func (cc *ClaudeController) GetStatusAndIdleInfo() (detection.DetectedStatus, st
 	}
 
 	if !statusHit {
-		cc.statusCache.Store(&statusCacheEntry{tailHash: h, status: status, desc: desc, subagentCount: count, oscContributed: oscOK, recheckAt: cc.planRecheckAt(h)})
+		cc.statusCache.Store(&statusCacheEntry{tailHash: h, status: status, desc: desc, subagentCount: count, oscContributed: oscOK})
 	}
 	if !idleHit {
 		cc.idleCache.Store(&idleCacheEntry{tailHash: h, state: idleState, oscContributed: oscOK})
@@ -1351,34 +1340,64 @@ func (cc *ClaudeController) GetStatusDetector() detection.TerminalDetector {
 	return cc.statusDetector.Load()
 }
 
-// runStatusChangeLoop waits for output signals on statusCheckCh, checks the current
-// status, and calls registered listeners whenever the status transitions to a new value.
+// runStatusChangeLoop waits for output signals on statusCheckCh, and once more after output
+// goes quiet, and calls registered listeners whenever the status transitions to a new value.
+// It alone captures the screen, bounded by ctx, so Stop() can interrupt a capture.
 // Exits when ctx is cancelled (i.e., when Stop() calls cancel()).
 func (cc *ClaudeController) runStatusChangeLoop(ctx context.Context, done chan struct{}) {
 	defer close(done)
+	after := cc.settleAfter
+	if after == nil {
+		after = time.After
+	}
+	var settle <-chan time.Time
+	retries := 0
 	for {
+		output := false
 		select {
 		case <-ctx.Done():
 			return
 		case <-cc.statusCheckCh:
-			newStatus, _ := cc.GetCurrentStatus()
-
-			last := detection.DetectedStatus(cc.lastEmittedStatus.Load())
-			if newStatus == last {
-				continue
-			}
-			cc.lastEmittedStatus.Store(int64(newStatus))
-
-			var ls []StatusChangeListener
-			cc.listeners.Read(func(listeners []StatusChangeListener) {
-				ls = make([]StatusChangeListener, len(listeners))
-				copy(ls, listeners)
-			})
-
-			for _, fn := range ls {
-				fn(newStatus, cc.sessionName)
-			}
+			output = true
+		case <-settle:
 		}
+
+		captured := cc.refreshPlanPane(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		cc.emitStatusChange()
+
+		// Armed after the capture, so the next one is not served from its cache.
+		switch {
+		case output:
+			retries, settle = planCaptureRetries, after(planSettleDelay)
+		case !captured && retries > 0:
+			retries, settle = retries-1, after(planSettleDelay)
+		default:
+			settle = nil
+		}
+	}
+}
+
+// emitStatusChange calls the listeners if the status differs from the one last sent.
+func (cc *ClaudeController) emitStatusChange() {
+	newStatus, _ := cc.GetCurrentStatus()
+
+	last := detection.DetectedStatus(cc.lastEmittedStatus.Load())
+	if newStatus == last {
+		return
+	}
+	cc.lastEmittedStatus.Store(int64(newStatus))
+
+	var ls []StatusChangeListener
+	cc.listeners.Read(func(listeners []StatusChangeListener) {
+		ls = make([]StatusChangeListener, len(listeners))
+		copy(ls, listeners)
+	})
+
+	for _, fn := range ls {
+		fn(newStatus, cc.sessionName)
 	}
 }
 

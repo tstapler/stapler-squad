@@ -1,10 +1,12 @@
 package instance
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/dialogpresence"
 	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/writelease"
@@ -21,7 +23,7 @@ func (i *Instance) dialogGateEnabled() bool {
 }
 
 // HasPendingApproval reports whether a hook approval of this session is waiting. It and the
-// checks below answer "nothing is waiting" while pane_write_gate is off.
+// dialog checks below answer "nothing is waiting" while pane_write_gate is off.
 func (i *Instance) HasPendingApproval() bool {
 	mgr := i.GetStatusManager()
 	if mgr == nil || !i.dialogGateEnabled() {
@@ -31,13 +33,19 @@ func (i *Instance) HasPendingApproval() bool {
 	return mgr.HasPendingApproval(i.GetStableID(), snap.UUID, snap.Title)
 }
 
-// WaitingOnPerson is positive evidence that a person must answer: a pending approval, or a
-// recognised dialog, on a pane that is still running. Liveness decisions (wait, restart,
+// errPlanReview matches writelease.ErrDialogPending, so callers retry later.
+var errPlanReview = fmt.Errorf("a plan is under review: %w", writelease.ErrDialogPending)
+
+// planUnderReview reports an idle plan pane. Its input box looks free, but text submitted
+// there answers the review. Unlike the dialog checks it does not depend on pane_write_gate.
+func planUnderReview(capture string, err error) bool {
+	return err == nil && detection.DetectPlanPane(strings.Split(capture, "\n")) == detection.PlanPaneWaiting
+}
+
+// WaitingOnPerson is positive evidence that a person must answer: a plan under review, a
+// pending approval, or a recognised dialog, on a pane that is still running. Liveness decisions (wait, restart,
 // respawn) use it; CheckFreeformWrite also refuses on doubt and must not decide them.
 func (i *Instance) WaitingOnPerson() bool {
-	if !i.dialogGateEnabled() {
-		return false
-	}
 	if dead, _, _ := i.Terminal().PaneExitInfoIgnoringStatus(); dead {
 		return false
 	}
@@ -45,7 +53,11 @@ func (i *Instance) WaitingOnPerson() bool {
 		return true
 	}
 	capture, err := i.CapturePaneContent()
-	return err == nil && dialogpresence.PaneShowsDialog(withoutBoxedDraft(capture)) == dialogpresence.DialogShowing
+	if planUnderReview(capture, err) {
+		return true
+	}
+	return err == nil && i.dialogGateEnabled() &&
+		dialogpresence.PaneShowsDialog(withoutBoxedDraft(capture)) == dialogpresence.DialogShowing
 }
 
 // withoutBoxedDraft blanks a prompt closed in by two composer rules: automated text left
@@ -75,17 +87,20 @@ func withoutBoxedDraft(capture string) string {
 	return strings.Join(lines, "\n")
 }
 
-// CheckFreeformWrite implements writelease.DialogGate. It refuses while an approval is
-// pending or a dialog is on screen; for Claude, also when the bottom of the pane shows
+// CheckFreeformWrite implements writelease.DialogGate. It refuses while a plan is under
+// review and, under pane_write_gate, while an approval is pending or a dialog is on screen; for Claude, also when the bottom of the pane shows
 // neither a composer nor a working footer, because an unrecognised layout may be a dialog.
 func (i *Instance) CheckFreeformWrite() error {
-	if !i.dialogGateEnabled() {
-		return nil
-	}
 	if i.HasPendingApproval() {
 		return writelease.ErrDialogPending
 	}
 	capture, err := i.CapturePaneContent()
+	if planUnderReview(capture, err) {
+		return errPlanReview
+	}
+	if !i.dialogGateEnabled() {
+		return nil
+	}
 	switch dialogpresence.DialogPresenceFromCapture(capture, err) {
 	case dialogpresence.DialogShowing:
 		return writelease.ErrDialogPending
@@ -158,16 +173,17 @@ func isRule(line string) bool {
 }
 
 // CheckSubmit implements writelease.DialogGate. Typed text can make the composer
-// unreadable, so only a pending approval or a positively visible dialog withholds Enter.
+// unreadable, so only a plan review, a pending approval or a positively visible dialog
+// withholds Enter.
 func (i *Instance) CheckSubmit(typed string) error {
-	if !i.dialogGateEnabled() {
-		return nil
-	}
 	if i.HasPendingApproval() {
 		return writelease.ErrDialogPending
 	}
 	capture, err := i.CapturePaneContent()
-	if err == nil && dialogpresence.PaneShowsDialog(withoutComposerEcho(capture, typed)) == dialogpresence.DialogShowing {
+	if planUnderReview(capture, err) {
+		return errPlanReview
+	}
+	if err == nil && i.dialogGateEnabled() && dialogpresence.PaneShowsDialog(withoutComposerEcho(capture, typed)) == dialogpresence.DialogShowing {
 		return writelease.ErrDialogPending
 	}
 	return nil

@@ -3,6 +3,7 @@
 package claudectltest
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
@@ -12,16 +13,18 @@ import (
 	"github.com/tstapler/stapler-squad/session/ptyio"
 )
 
-// Instance is a minimal claudectl.InstanceContext whose Preview is fixed.
+// Instance is a minimal claudectl.InstanceContext whose screen is fixed.
 type Instance struct {
 	Title   string
 	Content string
 }
 
-func (m *Instance) GetTitle() string                    { return m.Title }
-func (m *Instance) GetStableID() string                 { return "UNSET-STABLE-ID" }
-func (m *Instance) GetPTYReader() (*os.File, error)     { return nil, fmt.Errorf("no PTY in mock") }
-func (m *Instance) Preview() (string, error)            { return m.Content, nil }
+func (m *Instance) GetTitle() string                { return m.Title }
+func (m *Instance) GetStableID() string             { return "UNSET-STABLE-ID" }
+func (m *Instance) GetPTYReader() (*os.File, error) { return nil, fmt.Errorf("no PTY in mock") }
+func (m *Instance) CapturePaneContentContext(context.Context) (string, error) {
+	return m.Content, nil
+}
 func (m *Instance) LastMeaningfulOutputTime() time.Time { return time.Time{} }
 func (m *Instance) GetCreatedAt() time.Time             { return time.Time{} }
 func (m *Instance) SetLastMeaningfulOutput(time.Time)   {}

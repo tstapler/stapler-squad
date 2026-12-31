@@ -59,20 +59,27 @@ func DetectPlanPane(lines []string) PlanPane {
 	return PlanPaneWaiting
 }
 
-// applyPlanPaneOverride replaces the per-line scan result when the plan pane is open: the
-// pane's own text ("Error:", "Do you want to proceed?") otherwise decides the status.
-func applyPlanPaneOverride(lines []string, status DetectedStatus, desc string, count int) (DetectedStatus, string, int) {
-	switch DetectPlanPane(lines) {
+// OverlayPlanPane replaces a status derived from text with what the plan pane shows: the
+// pane's own text ("Error:", "Do you want to proceed?") otherwise decides it.
+func OverlayPlanPane(pane PlanPane, status DetectedStatus, desc string) (DetectedStatus, string) {
+	switch pane {
 	case PlanPaneWaiting:
-		return StatusInputRequired, PlanReviewContext, 0
+		return StatusInputRequired, PlanReviewContext
 	case PlanPaneWorking:
-		if status == StatusCompacting || status == StatusWaitingForAgent {
-			return status, desc, count
+		if status != StatusCompacting && status != StatusWaitingForAgent {
+			return StatusExecuting, "Working with the plan pane open"
 		}
-		return StatusExecuting, "Working with the plan pane open", 0
 	case PlanPaneNone:
 	}
-	return status, desc, count
+	return status, desc
+}
+
+func applyPlanPaneOverride(lines []string, status DetectedStatus, desc string, count int) (DetectedStatus, string, int) {
+	newStatus, newDesc := OverlayPlanPane(DetectPlanPane(lines), status, desc)
+	if newStatus != status || newDesc != desc {
+		count = 0
+	}
+	return newStatus, newDesc, count
 }
 
 // mayShowPlanPane is the cheap precheck that spares ordinary screens the ANSI stripping.
