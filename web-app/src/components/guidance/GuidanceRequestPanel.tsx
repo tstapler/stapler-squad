@@ -106,7 +106,8 @@ function ExpandableQuestion({ text }: { text: string }) {
   );
 }
 
-function GuidanceRequestItem({
+/** One single-question row. Also used by the Review Queue's "Needs you" group for mirrored questions. */
+export function GuidanceRequestItem({
   request,
   busy,
   onSubmit,

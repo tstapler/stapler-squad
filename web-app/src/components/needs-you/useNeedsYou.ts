@@ -1,0 +1,133 @@
+"use client";
+
+import { useCallback, useRef, useState } from "react";
+import type { PlainAskAnswer, PlainAskEffect, PlainGuidanceRequest } from "@/lib/api/guidanceApi";
+import { getErrorMessage } from "@/lib/utils/connectError";
+import { sendRow, type RowSubmission } from "./sendRow";
+import { initialDraft, isAnswered, pendingQuestions, safeRecommended, type Draft, type Entry, type Question, type Result } from "./model";
+
+/** The two write paths; the page supplies them (guidanceApi), fixtures and tests fake them. */
+export interface AnswerActions {
+  submitAsk: (id: string, answers: PlainAskAnswer[]) => Promise<{ applied: boolean; request?: PlainGuidanceRequest; results: PlainAskEffect[] }>;
+  answerLegacy: (id: string, answer: string, freeForm: boolean) => Promise<{ applied: boolean; notAppliedReason?: string }>;
+}
+
+const DRAFT_PREFIX = "ssq:ask-draft:";
+
+type RowDrafts = Record<string, Draft>;
+
+/** Drafts live in local storage (not shared between devices); a blocked store leaves them in memory. */
+function loadRow(rowId: string): RowDrafts {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(DRAFT_PREFIX + rowId) ?? "{}");
+    return parsed && typeof parsed === "object" ? (parsed as RowDrafts) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveRow(rowId: string, drafts: RowDrafts | null): void {
+  try {
+    if (drafts) window.localStorage.setItem(DRAFT_PREFIX + rowId, JSON.stringify(drafts));
+    else window.localStorage.removeItem(DRAFT_PREFIX + rowId);
+  } catch {
+    // the in-memory copy still holds the draft
+  }
+}
+
+/** A stored draft whose choices the question no longer offers is dropped. */
+function usable(q: Question, d: Draft | undefined): d is Draft {
+  return !!d && typeof d.text === "string" && Array.isArray(d.choices) && d.choices.every((v) => q.choices.some((c) => c.value === v));
+}
+
+export interface NeedsYou {
+  draftOf: (q: Question) => Draft;
+  setDraft: (q: Question, d: Draft) => void;
+  acceptRecommended: (entry: Entry) => void;
+  submit: (entry: Entry) => Promise<void>;
+  busy: (entry: Entry) => boolean;
+  results: (entry: Entry) => Result[];
+}
+
+/** Drafts, submission and results for every entry, shared by both layouts so switching entries loses nothing. */
+export function useNeedsYou(actions: AnswerActions): NeedsYou {
+  const [drafts, setDrafts] = useState<Record<string, RowDrafts>>({});
+  const [outcomes, setOutcomes] = useState<Record<string, Result[]>>({});
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
+  const inFlight = useRef(new Set<string>());
+
+  const draftOf = useCallback(
+    (q: Question): Draft => {
+      const saved = (drafts[q.rowId] ?? loadRow(q.rowId))[q.id];
+      return usable(q, saved) ? saved : initialDraft(q);
+    },
+    [drafts],
+  );
+
+  const setDraft = useCallback((q: Question, d: Draft) => {
+    setDrafts((all) => {
+      const row = { ...(all[q.rowId] ?? loadRow(q.rowId)), [q.id]: d };
+      saveRow(q.rowId, row);
+      return { ...all, [q.rowId]: row };
+    });
+  }, []);
+
+  const acceptRecommended = useCallback(
+    (entry: Entry) => {
+      for (const q of pendingQuestions(entry)) {
+        const choices = safeRecommended(q);
+        if (choices.length) setDraft(q, { choices, text: q.legacy ? "" : draftOf(q).text });
+      }
+    },
+    [draftOf, setDraft],
+  );
+
+  const forget = useCallback((rowId: string) => {
+    saveRow(rowId, null);
+    setDrafts((all) => ({ ...all, [rowId]: {} }));
+  }, []);
+
+  const record = useCallback((key: string, next: Result[]) => {
+    setOutcomes((all) => ({ ...all, [key]: [...(all[key] ?? []).filter((r) => !next.some((n) => n.key === r.key)), ...next] }));
+  }, []);
+
+  /** Sends one row and reports each of its questions; a failure keeps the draft. */
+  const send = useCallback(
+    async (key: string, item: RowSubmission) => {
+      try {
+        const { results, sent } = await sendRow(actions, item);
+        record(key, results);
+        if (sent) forget(item.row.id);
+      } catch (err) {
+        const detail = getErrorMessage(err, "Could not send. Your answer is kept.");
+        record(key, item.questions.map((q) => ({ key: q.key, prompt: q.prompt, tone: "error", label: "Not sent", detail })));
+      }
+    },
+    [actions, forget, record],
+  );
+
+  const submit = useCallback(
+    async (entry: Entry) => {
+      if (inFlight.current.has(entry.key)) return;
+      inFlight.current.add(entry.key);
+      setBusyKeys(new Set(inFlight.current));
+      try {
+        // One by one, in order, so each row reports its own result.
+        for (const row of entry.rows) {
+          const questions = pendingQuestions({ ...entry, rows: [row] });
+          if (!questions.some((q) => isAnswered(q, draftOf(q)))) continue;
+          await send(entry.key, { row, questions, draftOf });
+        }
+      } finally {
+        inFlight.current.delete(entry.key);
+        setBusyKeys(new Set(inFlight.current));
+      }
+    },
+    [draftOf, send],
+  );
+
+  const busy = useCallback((entry: Entry) => busyKeys.has(entry.key), [busyKeys]);
+  const results = useCallback((entry: Entry) => outcomes[entry.key] ?? [], [outcomes]);
+
+  return { draftOf, setDraft, acceptRecommended, submit, busy, results };
+}

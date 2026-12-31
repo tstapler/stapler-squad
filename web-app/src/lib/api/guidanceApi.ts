@@ -20,6 +20,46 @@ export interface PlainGuidanceQuestion {
   options: { label: string; description: string }[];
 }
 
+/** A batched ask (session.v1.Ask). The server writes every choice label and effect line. */
+export interface PlainAskChoice {
+  value: string;
+  label: string;
+  effect: string;
+  /** False for waive, approve and close: never preselected or bulk-accepted. */
+  preselectable: boolean;
+}
+
+export interface PlainAskQuestion {
+  id: string;
+  kind: string;
+  prompt: string;
+  why: string;
+  evidence: string;
+  recommended: string[];
+  criterion?: number;
+  choices: PlainAskChoice[];
+}
+
+export interface PlainAsk {
+  title: string;
+  context?: { markdown: string; diff: string; links: string[] };
+  questions: PlainAskQuestion[];
+}
+
+export interface PlainAskAnswer {
+  questionId: string;
+  choices: string[];
+  text: string;
+  comment: string;
+}
+
+export interface PlainAskEffect {
+  questionId: string;
+  /** "none" | "pending" | "applied" | "refused" */
+  status: string;
+  reason: string;
+}
+
 export interface PlainGuidanceRequest {
   id: string;
   scope: string;
@@ -43,6 +83,11 @@ export interface PlainGuidanceRequest {
   cancelReason?: string;
   sessionEnded?: boolean;
   sessionArchived?: boolean;
+  /** 0 or absent for a single-question row; the ask fields below are set otherwise. */
+  askVersion?: number;
+  ask?: PlainAsk;
+  askAnswers?: PlainAskAnswer[];
+  askEffects?: PlainAskEffect[];
 }
 
 function getClient() {
