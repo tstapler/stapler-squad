@@ -139,8 +139,9 @@ func upsertAsk(ctx context.Context, tx *ent.Tx, in domain.CreateAskInput, row as
 	return saved, true, nil
 }
 
-// rejectAnswered refuses questions identical to ones answered on the item. A row
-// whose stored spec no longer parses is logged and skipped, not a veto.
+// rejectAnswered refuses questions identical to ones answered on the item, unless
+// that answer's effect was refused. A row whose stored spec no longer parses is
+// logged and skipped, not a veto.
 func rejectAnswered(ctx context.Context, tx *ent.Tx, itemKey string, questions []domain.AskQuestion) error {
 	rows, err := tx.GuidanceRequest.Query().Where(
 		guidancerequest.Scope(string(domain.RequestScopeBacklogItem)),
@@ -159,8 +160,11 @@ func rejectAnswered(ctx context.Context, tx *ent.Tx, itemKey string, questions [
 			log.Warn("[GuidanceRequest] unreadable answered ask spec", "id", row.ID, "error", err)
 			continue
 		}
+		refused := refusedQuestions(row)
 		for _, q := range spec.Questions {
-			answered[q.Hash()] = true
+			if !refused[q.ID] {
+				answered[q.Hash()] = true
+			}
 		}
 	}
 	var repeated []string
@@ -173,6 +177,23 @@ func rejectAnswered(ctx context.Context, tx *ent.Tx, itemKey string, questions [
 		return fmt.Errorf("%w: %s", domain.ErrAskAlreadyAnswered, strings.Join(repeated, ", "))
 	}
 	return nil
+}
+
+// refusedQuestions is the ids whose effect was refused, which the owner was told to
+// ask again. Unreadable effects yield none, so the answers keep vetoing.
+func refusedQuestions(row *ent.GuidanceRequest) map[string]bool {
+	var effects []domain.AskEffectResult
+	if err := json.Unmarshal([]byte(row.AskEffectsJSON), &effects); err != nil {
+		log.Warn("[GuidanceRequest] unreadable answered ask effects", "id", row.ID, "error", err)
+		return nil
+	}
+	refused := map[string]bool{}
+	for _, e := range effects {
+		if e.Status == domain.AskEffectRefused {
+			refused[e.QuestionID] = true
+		}
+	}
+	return refused
 }
 
 // AnswerAsk validates the answers against the stored spec and writes them, the

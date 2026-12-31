@@ -2,9 +2,11 @@ package guidancestore
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -282,4 +284,211 @@ func TestAskEffects_should_LeavePendingList_When_Finished(t *testing.T) {
 	pending, err = repo.ListAsksWithPendingEffects(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, pending)
+}
+
+// answeredWith creates an ask on item and answers q1 with choice and effect status.
+func answeredWith(t *testing.T, repo *Repo, item, choice string, status domain.AskEffectStatus) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	row, created, err := repo.CreateAsk(ctx, testAsk(t, item, "Ask", "Pick?"))
+	require.NoError(t, err)
+	require.True(t, created)
+	id := uuid.MustParse(row.ID)
+	answers, _ := answerQ1(choice)
+	ok, err := repo.AnswerAsk(ctx, id, answers, []domain.AskEffectResult{{QuestionID: "q1", Status: status}}, "chose "+choice)
+	require.NoError(t, err)
+	require.True(t, ok)
+	return id
+}
+
+func TestCreateAsk_should_AllowReask_When_EffectWasRefused(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	item := createTestBacklogItemForGuidance(t, repo).String()
+	answeredWith(t, repo, item, "a", domain.AskEffectRefused)
+
+	_, created, err := repo.CreateAsk(context.Background(), testAsk(t, item, "Again", "Pick?"))
+	require.NoError(t, err)
+	assert.True(t, created)
+}
+
+func TestCreateAsk_should_VetoOnlyUnrefusedQuestions_When_OneEffectOfABatchWasRefused(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	item := createTestBacklogItemForGuidance(t, repo).String()
+	ask := func(ids ...string) (domain.CreateAskInput, []domain.AskAnswer) {
+		qs := make([]domain.AskQuestion, 0, len(ids))
+		answers := make([]domain.AskAnswer, 0, len(ids))
+		for _, id := range ids {
+			qs = append(qs, domain.AskQuestion{ID: id, Kind: domain.AskKindText, Prompt: id + "?"})
+			answers = append(answers, domain.AskAnswer{QuestionID: id, Text: "yes"})
+		}
+		spec, err := domain.NewAskSpec(domain.AskSpec{ItemID: item, Title: "Batch", Questions: qs})
+		require.NoError(t, err)
+		return domain.CreateAskInput{Spec: spec}, answers
+	}
+	in, answers := ask("kept", "failed")
+	row, _, err := repo.CreateAsk(ctx, in)
+	require.NoError(t, err)
+	_, err = repo.AnswerAsk(ctx, uuid.MustParse(row.ID), answers, []domain.AskEffectResult{
+		{QuestionID: "kept", Status: domain.AskEffectApplied},
+		{QuestionID: "failed", Status: domain.AskEffectRefused},
+	}, "done")
+	require.NoError(t, err)
+
+	in, _ = ask("kept")
+	_, _, err = repo.CreateAsk(ctx, in)
+	require.ErrorIs(t, err, domain.ErrAskAlreadyAnswered)
+	in, _ = ask("failed")
+	_, created, err := repo.CreateAsk(ctx, in)
+	require.NoError(t, err)
+	assert.True(t, created)
+}
+
+func TestCreateAsk_should_KeepVetoing_When_StoredEffectsAreUnreadable(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	item := createTestBacklogItemForGuidance(t, repo).String()
+	id := answeredWith(t, repo, item, "a", domain.AskEffectRefused)
+	require.NoError(t, repo.client.GuidanceRequest.UpdateOneID(id).SetAskEffectsJSON("{broken").Exec(ctx))
+
+	_, _, err := repo.CreateAsk(ctx, testAsk(t, item, "Again", "Pick?"))
+	require.ErrorIs(t, err, domain.ErrAskAlreadyAnswered)
+}
+
+// Documents current behaviour: "not now" still counts as answered.
+func TestCreateAsk_should_RejectQuestion_When_AnsweredNotNow(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	item := createTestBacklogItemForGuidance(t, repo).String()
+	answeredWith(t, repo, item, domain.ChoiceNotNow, domain.AskEffectNone)
+
+	_, _, err := repo.CreateAsk(context.Background(), testAsk(t, item, "Again", "Pick?"))
+	require.ErrorIs(t, err, domain.ErrAskAlreadyAnswered)
+}
+
+func TestCreateAsk_should_SkipAnsweredRow_When_ItsSpecIsUnreadable(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	item := createTestBacklogItemForGuidance(t, repo).String()
+	id := answeredWith(t, repo, item, "a", domain.AskEffectNone)
+	require.NoError(t, repo.client.GuidanceRequest.UpdateOneID(id).SetAskSpecJSON("{broken").Exec(ctx))
+
+	_, created, err := repo.CreateAsk(ctx, testAsk(t, item, "Again", "Pick?"))
+	require.NoError(t, err)
+	assert.True(t, created)
+}
+
+func TestCreateAsk_should_NotReuseOrVeto_When_AskWasCancelled(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	item := createTestBacklogItemForGuidance(t, repo).String()
+	first, _, err := repo.CreateAsk(ctx, testAsk(t, item, "Ask", "Pick?"))
+	require.NoError(t, err)
+	_, err = repo.CancelGuidanceRequest(ctx, uuid.MustParse(first.ID), "test")
+	require.NoError(t, err)
+
+	second, created, err := repo.CreateAsk(ctx, testAsk(t, item, "Ask", "Pick?"))
+	require.NoError(t, err)
+	assert.True(t, created)
+	assert.NotEqual(t, first.ID, second.ID)
+
+	// A row both answered and cancelled reads as cancelled, so it must not veto.
+	require.NoError(t, repo.client.GuidanceRequest.UpdateOneID(uuid.MustParse(second.ID)).
+		SetAnsweredAt(time.Now()).SetCancelledAt(time.Now()).Exec(ctx))
+	_, created, err = repo.CreateAsk(ctx, testAsk(t, item, "Ask", "Pick?"))
+	require.NoError(t, err)
+	assert.True(t, created)
+}
+
+func waiveSpec(t *testing.T, item string) domain.AskSpec {
+	t.Helper()
+	criterion := 0
+	spec, err := domain.NewAskSpec(domain.AskSpec{
+		ItemID: item, Title: "Waive?",
+		Questions: []domain.AskQuestion{{ID: "q1", Kind: domain.AskKindWaiveCriterion, Prompt: "Waive it?", Criterion: &criterion}},
+	})
+	require.NoError(t, err)
+	return spec
+}
+
+func withWaiveTarget(t *testing.T, spec domain.AskSpec, itemID, hash string) domain.AskSpec {
+	t.Helper()
+	criterion := 0
+	out, err := spec.WithTargets(map[string]domain.AskTarget{"q1": {ItemID: itemID, Criterion: &criterion, Hash: hash}})
+	require.NoError(t, err)
+	return out
+}
+
+func TestCreateAsk_should_RequireTarget_When_KindHasServerChoices(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	item := createTestBacklogItemForGuidance(t, repo).String()
+	spec := waiveSpec(t, item)
+
+	_, _, err := repo.CreateAsk(ctx, domain.CreateAskInput{Spec: spec})
+	require.ErrorIs(t, err, domain.ErrInvalidAsk)
+
+	_, created, err := repo.CreateAsk(ctx, domain.CreateAskInput{Spec: withWaiveTarget(t, spec, item, "h1")})
+	require.NoError(t, err)
+	assert.True(t, created)
+}
+
+func TestCreateAsk_should_AllowReask_When_TargetHashChanged(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	item := createTestBacklogItemForGuidance(t, repo).String()
+	spec := waiveSpec(t, item)
+	row, _, err := repo.CreateAsk(ctx, domain.CreateAskInput{Spec: withWaiveTarget(t, spec, item, "h1")})
+	require.NoError(t, err)
+	answers, effects := answerQ1(domain.ChoiceKeep)
+	_, err = repo.AnswerAsk(ctx, uuid.MustParse(row.ID), answers, effects, "kept")
+	require.NoError(t, err)
+
+	_, _, err = repo.CreateAsk(ctx, domain.CreateAskInput{Spec: withWaiveTarget(t, spec, item, "h1")})
+	require.ErrorIs(t, err, domain.ErrAskAlreadyAnswered)
+	_, created, err := repo.CreateAsk(ctx, domain.CreateAskInput{Spec: withWaiveTarget(t, spec, item, "h2")})
+	require.NoError(t, err)
+	assert.True(t, created)
+}
+
+func TestCreateAsk_should_Refuse_When_SpecIsUnbuiltOrItemIDInvalid(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	_, _, err := repo.CreateAsk(ctx, domain.CreateAskInput{SessionUUID: "sess-1"})
+	require.ErrorIs(t, err, domain.ErrInvalidAsk)
+	_, _, err = repo.CreateAsk(ctx, testAsk(t, "not-a-uuid", "Ask", "Pick?"))
+	require.ErrorIs(t, err, domain.ErrInvalidAsk)
+}
+
+func TestCreateAsk_should_HashTheSame_When_ItemIDSpellingDiffers(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	item := createTestBacklogItemForGuidance(t, repo).String()
+	upper := strings.ToUpper(item)
+	lowerSpec := withWaiveTarget(t, waiveSpec(t, item), item, "h1")
+	upperSpec := withWaiveTarget(t, waiveSpec(t, upper), upper, "h1")
+
+	lowerHash, err := lowerSpec.Hash()
+	require.NoError(t, err)
+	upperHash, err := upperSpec.Hash()
+	require.NoError(t, err)
+	assert.Equal(t, lowerHash, upperHash)
+	assert.Equal(t, lowerSpec.Questions[0].Hash(), upperSpec.Questions[0].Hash())
+	// A target spelled differently from the spec still matches it.
+	mixed := withWaiveTarget(t, waiveSpec(t, item), upper, "h1")
+	assert.Equal(t, lowerSpec.Questions[0].Hash(), mixed.Questions[0].Hash())
+
+	got, _, err := repo.CreateAsk(ctx, domain.CreateAskInput{Spec: upperSpec})
+	require.NoError(t, err)
+	assert.Equal(t, lowerHash, got.AskSpecHash)
 }

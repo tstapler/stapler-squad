@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -701,4 +702,40 @@ func TestEscalation_should_IgnoreBatchedAsk_When_TitleUsesEscalationPrefix(t *te
 	require.NoError(t, err)
 	assert.False(t, pending)
 	assert.NotEqual(t, row.ID, f.svc.escalateEpic(ctx, f.epic, "test", "real question?"))
+}
+
+func (f *epicDecompFixture) spoofAsk(t *testing.T, title string) *domain.GuidanceRequestData {
+	t.Helper()
+	spec, err := domain.NewAskSpec(domain.AskSpec{
+		ItemID: f.epic.ID, Title: title,
+		Questions: []domain.AskQuestion{{ID: "q1", Kind: domain.AskKindText, Prompt: "why?"}},
+	})
+	require.NoError(t, err)
+	row, _, err := f.svc.storage.CreateAsk(context.Background(), domain.CreateAskInput{Spec: spec})
+	require.NoError(t, err)
+	return row
+}
+
+func TestEscalateIntegrationFailure_should_IgnoreBatchedAsk_When_TitleLooksLikeOne(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	row := f.spoofAsk(t, epicEscalationPrefix+"Integration check spoof")
+
+	id, err := f.svc.escalateIntegrationFailure(context.Background(), f.epic, f.epic, []string{"a.go"}, "boom")
+	require.NoError(t, err)
+	assert.NotEqual(t, row.ID, id)
+}
+
+func TestAnswersForPrompt_should_IgnoreBatchedAsk_When_TitleUsesEscalationPrefix(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	ctx := context.Background()
+	row := f.spoofAsk(t, epicEscalationPrefix+"test: spoof")
+	ok, err := f.svc.storage.AnswerAsk(ctx, uuid.MustParse(row.ID),
+		[]domain.AskAnswer{{QuestionID: "q1", Text: "because"}},
+		[]domain.AskEffectResult{{QuestionID: "q1", Status: domain.AskEffectNone}}, "spoofed summary")
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	assert.Empty(t, f.svc.epicFlow.AnswersForPrompt(ctx, f.epic.ID))
 }
