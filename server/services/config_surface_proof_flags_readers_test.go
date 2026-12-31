@@ -39,6 +39,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 	"github.com/tstapler/stapler-squad/session/gitwt"
 	"github.com/tstapler/stapler-squad/session/headless"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
 	"github.com/tstapler/stapler-squad/session/unfinished"
@@ -153,6 +154,16 @@ func TestConfigSurfaceProof_PolicyInputProtection_ChangesClassification(t *testi
 			ToolName: "Write", ToolInput: map[string]interface{}{"file_path": cwd + "/.claude/settings.json"},
 		}
 		return c.Classify(payload, classifier.ClassificationContext{Cwd: cwd}).Decision
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_SessionHookPinning_ChangesLaunchCommand(t *testing.T) {
+	set := bkfFlagWriter(t)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagSessionHookPinning, setting.(bool))
+		var state launch.State
+		cmd := state.Command(launch.Input{ConfiguredProgram: "claude"})
+		return strings.Contains(cmd.ShellString(), "disableAllHooks")
 	}, false, true)
 }
 

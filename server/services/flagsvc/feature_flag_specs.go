@@ -435,6 +435,10 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Name:        config.FlagPolicyInputProtection,
 		Description: "Keep for a person any Write or Edit of Claude settings, .mcp.json, hooks, plugins or this app's config, rules and credential stores, and any Read or Grep that reaches a Claude or app credential file, whatever allow rules say. A run with nobody to answer is refused, as is one that bypasses permission prompts. Other credentials (SSH, cloud, gh) and shell commands are not covered. Applies to Claude Code, pi and OpenCode (blocked there), not Gemini or Antigravity. Applies at once. Default: off.",
 	},
+	{
+		Name:        config.FlagSessionHookPinning,
+		Description: "Pass each local Claude Code session its pre-tool hook on the command line, so project settings files cannot disable or redirect it. It fails closed: while this server cannot be reached, or ssq-hooks is missing or too old (make install-hooks), every tool call in such a session is refused. It does not stop a project's own hooks or allow rules, replaces a --settings flag the session passes itself, and clears LD_PRELOAD-style variables in the session. Applies when a session is next started or resumed. Default: off.",
+	},
 }
 
 // coreFlagSpecs returns a copy so callers cannot reorder or edit the table.

@@ -11,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // Every Input field gets a distinct value, so a dropped or crossed assignment fails. The
@@ -24,6 +25,7 @@ func TestLaunchInput_should_CopyEachSessionField_When_Built(t *testing.T) {
 		PermissionMode: "in-mode", AppendSystemPrompt: "in-system", AllowedTools: "in-tools",
 		AutoYes: true, AutoApprove: true, OneShot: true,
 	})
+	inst.ExecutionTarget = proccontract.NewLazyRemoteExecutionTarget("box", nil)
 	inst.snapshot().Store(BuildSnapshot(inst))
 	inst.Title, inst.UUID, inst.Prompt = "raw-title", "raw-uuid", "raw-prompt"
 	inst.Program, inst.CLIFlags, inst.MCPServerURL = "/raw/program", "--raw-flag", "http://raw/mcp"
@@ -42,7 +44,7 @@ func TestLaunchInput_should_CopyEachSessionField_When_Built(t *testing.T) {
 		SessionUUID: "in-uuid", PromptKey: "in-uuid", Prompt: "in-prompt",
 		ResumeSessionID: "in-resume", PiSessionID: "in-pi",
 		PermissionMode: "in-mode", AppendSystemPrompt: "in-system", AllowedTools: "in-tools",
-		AutoYes: true, AutoApprove: true, OneShot: true,
+		AutoYes: true, AutoApprove: true, OneShot: true, Remote: true,
 		MCPURLProvider: inst.mcpServerURLProvider.Load(), MCPURLFallback: "http://snap/mcp",
 	}, got)
 	fields := reflect.ValueOf(got)

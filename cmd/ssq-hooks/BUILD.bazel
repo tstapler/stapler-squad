@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "ask_user_question.go",
         "main.go",
+        "pinned.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/cmd/ssq-hooks",
     visibility = ["//visibility:private"],
@@ -37,6 +38,7 @@ go_test(
         "analytics_redaction_test.go",
         "ask_user_question_test.go",
         "main_test.go",
+        "pinned_test.go",
         "serve_test.go",
     ],
     embed = [":ssq-hooks_lib"],
@@ -45,6 +47,7 @@ go_test(
         "//internal/hookipc",
         "//log",
         "//pkg/classifier",
+        "//testutil/socket",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
