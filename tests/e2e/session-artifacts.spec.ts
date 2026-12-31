@@ -16,10 +16,10 @@ test.describe("session-artifacts", () => {
     // Click Artifacts tab
     await page.getByRole("tab", { name: "Artifacts" }).click();
 
-    // Assert panel is present (any of the three sub-states)
+    // Assert panel is present (any of the panel's sub-states)
     await expect(
       page.getByText(
-        /Extraction pending|No artifacts found|Pull Requests|Commits|External URLs/
+        /no linked transcript yet|does not produce a transcript|Scanning transcript|No artifacts found|Pull Requests|Commits|External URLs/
       )
     ).toBeVisible();
   });
