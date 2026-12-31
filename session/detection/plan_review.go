@@ -30,7 +30,7 @@ const (
 )
 
 var (
-	planPaneFooter     = regexp.MustCompile(`^(?:\[ Start \]\s+)?(?:(?:enter to start · )?→ to comment(?: · esc to close)?|type to comment · ↑/↓ to move(?: · esc to go back)?)$`)
+	planPaneFooter     = regexp.MustCompile(`^(?:\[ Start \]\s+)?(?:(?:enter to start · )?→ to comment(?: · esc to close|(?: ·[a-z ]*)?…)?|type to comment · ↑/↓ to move(?: · esc to go back)?)$`)
 	planBackgroundWait = regexp.MustCompile(`^\S\s+Waiting for \d+ background agent`)
 )
 
@@ -180,14 +180,15 @@ func isPlanFooter(footer string, above []string) bool {
 }
 
 // planPaneBusy checks the status bar under the input box and, because narrow panes truncate
-// it, the transcript's spinner line. Pane rows start with a space or a border, never a glyph.
+// it, the transcript's spinner line. Pane text right of the divider is not Claude's activity.
 func planPaneBusy(transcript, statusBar []string) bool {
 	for _, l := range statusBar {
 		if strings.Contains(l, "esc to int") {
 			return true
 		}
 	}
-	for _, l := range transcript {
+	for _, row := range transcript {
+		l, _, _ := strings.Cut(row, "│")
 		if l == "" || l[0] == ' ' {
 			continue
 		}

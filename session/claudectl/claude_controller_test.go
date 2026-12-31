@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -556,6 +557,7 @@ type mockInstance struct {
 	ptyReader  *os.File // nil = GetPTYReader() errors, matching the old always-error behavior
 	preview    string
 	previewErr error
+	previews   atomic.Int32
 	program    string // "" (the zero value used by every test that doesn't care) matches no registered detector
 }
 
@@ -577,7 +579,10 @@ func (m *mockInstance) GetPTYReader() (*os.File, error) {
 	}
 	return nil, fmt.Errorf("no PTY in mock")
 }
-func (m *mockInstance) Preview() (string, error)            { return m.preview, m.previewErr }
+func (m *mockInstance) Preview() (string, error) {
+	m.previews.Add(1)
+	return m.preview, m.previewErr
+}
 func (m *mockInstance) LastMeaningfulOutputTime() time.Time { return time.Time{} }
 func (m *mockInstance) GetCreatedAt() time.Time             { return time.Time{} }
 func (m *mockInstance) SetLastMeaningfulOutput(_ time.Time) {}

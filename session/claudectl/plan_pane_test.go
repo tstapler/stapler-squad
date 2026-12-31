@@ -57,14 +57,55 @@ func TestPlanReview_Controller_RechecksScreenOnceAfterSettle(t *testing.T) {
 	require.NotEqual(t, detection.PlanReviewContext, desc)
 
 	inst.preview = planTestdata(t, "claude_plan_review_idle.txt")
-	entry := *cc.statusCache.Load()
-	require.False(t, entry.recheckAt.IsZero())
-	entry.recheckAt = time.Now().Add(-time.Millisecond)
-	cc.statusCache.Store(&entry)
+	require.False(t, cc.statusCache.Load().recheckAt.IsZero())
+	later := time.Now().Add(planSettleDelay)
+	cc.now = func() time.Time { return later }
 
 	_, desc, _, _ = cc.GetStatusAndIdleInfo()
 	assert.Equal(t, detection.PlanReviewContext, desc)
 	assert.True(t, cc.statusCache.Load().recheckAt.IsZero())
+}
+
+// A recompute of the same tail before the deadline must not cancel the settle recheck.
+func TestPlanReview_Controller_EarlyRecomputeKeepsTheRecheck(t *testing.T) {
+	t.Parallel()
+	cc, inst := newPlanController(t, "claude", planTestdata(t, "claude_plan_review_closed.txt"))
+	clock := time.Now()
+	cc.now = func() time.Time { return clock }
+	cc.GetStatusAndIdleInfo()
+	want := cc.statusCache.Load().recheckAt
+
+	clock = clock.Add(planSettleDelay / 2)
+	entry := *cc.statusCache.Load()
+	entry.oscContributed = true // a stale OSC result is what forces an early recompute
+	cc.statusCache.Store(&entry)
+	cc.idleDetector.Load().InitializeFromTimestamp(time.Now().Add(-time.Hour))
+	cc.GetCurrentStatus()
+	require.Equal(t, int32(2), inst.previews.Load(), "recomputed")
+	assert.Equal(t, want, cc.statusCache.Load().recheckAt)
+
+	inst.preview = planTestdata(t, "claude_plan_review_idle.txt")
+	clock = clock.Add(planSettleDelay)
+	_, desc := cc.GetCurrentStatus()
+	assert.Equal(t, detection.PlanReviewContext, desc)
+}
+
+// The capture can block, and a busy OSC title already decides the answer.
+func TestPlanReview_Controller_BusyTitleSkipsTheCapture(t *testing.T) {
+	t.Parallel()
+	for name, get := range map[string]func(*ClaudeController) detection.DetectedStatus{
+		"status":          func(cc *ClaudeController) detection.DetectedStatus { s, _ := cc.GetCurrentStatus(); return s },
+		"status and idle": func(cc *ClaudeController) detection.DetectedStatus { s, _, _, _ := cc.GetStatusAndIdleInfo(); return s },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cc, inst := newControllerWithMock("working\n\x1b]0;⠂ task\x07")
+			inst.program = "claude"
+			cc.started.Store(true)
+			assert.Equal(t, detection.StatusExecuting, get(cc))
+			assert.Zero(t, inst.previews.Load())
+		})
+	}
 }
 
 func TestPlanReview_Controller_IgnoresOtherPrograms(t *testing.T) {

@@ -74,6 +74,47 @@ func TestPlanReview_WorkingFixtures_StayExecuting(t *testing.T) {
 	}
 }
 
+// In the wide layout a transcript row carries pane text after the divider.
+func TestPlanReview_PaneTextOnSpinnerRow_InputRequired(t *testing.T) {
+	t.Parallel()
+	idle := planFixture(t, "claude_plan_review_idle")
+	for name, transcript := range map[string]string{
+		"finished turn, truncated pane line": "✻ Baked for 33s · done 11:34 AM      │   2. Run the build and check the outpu…",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			lines := strings.Split(idle, "\n")
+			replaced := false
+			for i, l := range lines {
+				if strings.HasSuffix(l, "│   Verification") {
+					lines[i], replaced = transcript, true
+				}
+			}
+			require.True(t, replaced)
+			assert.Equal(t, PlanPaneWaiting, DetectPlanPane(lines))
+		})
+	}
+}
+
+func TestPlanReview_TruncatedFooter_InputRequired(t *testing.T) {
+	t.Parallel()
+	// full is the footer text plus the padding up to the pane's right edge.
+	for name, full := range map[string]string{
+		"idle":        "→ to comment · esc to close",
+		"idle_narrow": "→ to comment              ",
+	} {
+		screen := planFixture(t, "claude_plan_review_"+name)
+		require.Contains(t, screen, full)
+		for _, cut := range []string{"→ to comment · esc to clo…", "→ to comment · e…", "→ to comment ·…", "→ to comment…"} {
+			t.Run(name+" "+cut, func(t *testing.T) {
+				t.Parallel()
+				pad := strings.Repeat(" ", max(0, len([]rune(full))-len([]rune(cut))))
+				assert.Equal(t, PlanPaneWaiting, DetectPlanPane(strings.Split(strings.Replace(screen, full, cut+pad, 1), "\n")))
+			})
+		}
+	}
+}
+
 func TestPlanReview_QuotedText_NotReported(t *testing.T) {
 	t.Parallel()
 	const rule = "────────────────────────────────────────"
@@ -85,6 +126,7 @@ func TestPlanReview_QuotedText_NotReported(t *testing.T) {
 		"table cell":                   "  ┌───────┬──────────────┐\n  │ key   │ → to comment │\n  └───────┴──────────────┘\n\n" + box,
 		"table row last above the box": "  │ a │ b │\n  │ key │ → to comment\n\n" + box,
 		"pasted pane in scrollback":    idle + "\n● That was the old screen.\n\n✻ Worked for 3s\n\n" + box,
+		"truncated footer in prose":    "● The footer says → to comment · esc to clo…\n\n" + box,
 		"pane closed":                  planFixture(t, "claude_plan_review_closed"),
 		"classic plan approval":        planFixture(t, "claude_plan_mode_approval"),
 	} {
