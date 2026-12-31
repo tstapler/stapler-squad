@@ -44,7 +44,8 @@ type SessionManager struct {
 	revocationListeners []RevocationListener // +checklocks:mu
 	mu                  sync.Mutex
 	ceremonies          map[string]*ceremony    // key → ceremony session
-	authSessions        map[string]*authSession // token → auth session
+	authSessions        map[string]*authSession // sessionRef(token) → auth session
+	hashTokens          bool                    // new sessions are stored by hash; raw records are not loaded
 	sessionsPath        string                  // file path for persistence; empty = in-memory only
 	stopCleanup         chan struct{}           // closed by Close to stop the cleanup goroutine
 	closeOnce           sync.Once
@@ -58,6 +59,13 @@ type SessionManagerOption func(*SessionManager)
 // WithClock replaces the wall clock, so expiry is deterministic in tests.
 func WithClock(now func() time.Time) SessionManagerOption {
 	return func(sm *SessionManager) { sm.now = now }
+}
+
+// WithTokenHashing stores new sessions by the hash of their token and drops the
+// stored raw-token sessions at load, so those sign in again. Sessions stored by
+// hash load either way.
+func WithTokenHashing(on bool) SessionManagerOption {
+	return func(sm *SessionManager) { sm.hashTokens = on }
 }
 
 type ceremony struct {
@@ -141,8 +149,10 @@ type SessionInfo struct {
 }
 
 type authSession struct {
-	Token  string        `json:"token"`
-	Method SessionMethod `json:"method,omitempty"`
+	// Exactly one of Token and TokenHash is set.
+	Token     string        `json:"token,omitempty"`
+	TokenHash string        `json:"token_hash,omitempty"`
+	Method    SessionMethod `json:"method,omitempty"`
 	// RPID confines the session to one proxy origin; absent in every record
 	// written before the field existed, which therefore load as LAN class.
 	RPID      string    `json:"rp_id,omitempty"`
@@ -174,6 +184,9 @@ func NewSessionManager(sessionsPath string, opts ...SessionManagerOption) *Sessi
 // persistedSessions is the JSON format used on disk.
 type persistedSessions struct {
 	Sessions []*authSession `json:"sessions"`
+	// Hashed is a separate key so a binary that predates it ignores these rows
+	// instead of loading them under an empty token.
+	Hashed []*authSession `json:"hashed_sessions,omitempty"`
 }
 
 // loadFromDisk restores auth sessions from disk, ignoring already-expired ones.
@@ -191,14 +204,31 @@ func (sm *SessionManager) loadFromDisk() {
 		return
 	}
 	now := sm.now()
-	loaded := 0
-	for _, s := range p.Sessions {
+	add := func(key string, s *authSession) {
 		if now.Before(s.ExpiresAt) {
-			sm.authSessions[s.Token] = s
-			loaded++
+			sm.authSessions[key] = s
 		}
 	}
-	log.Info("auth: loaded active sessions from disk", "count", loaded)
+	for _, s := range p.Hashed {
+		if s.TokenHash != "" {
+			add(s.TokenHash, s)
+		}
+	}
+	dropped := 0
+	for _, s := range p.Sessions {
+		switch {
+		case s.Token == "":
+		case sm.hashTokens:
+			dropped++
+		default:
+			add(sessionRef(s.Token), s)
+		}
+	}
+	log.Info("auth: loaded active sessions from disk", "count", len(sm.authSessions))
+	if dropped > 0 {
+		log.Info("auth: dropped sessions stored with a raw token; they must sign in again", "count", dropped)
+		sm.saveToDisk()
+	}
 }
 
 // saveToDisk writes all non-expired auth sessions to disk.
@@ -208,13 +238,17 @@ func (sm *SessionManager) saveToDisk() {
 		return
 	}
 	now := sm.now()
-	var sessions []*authSession
+	var p persistedSessions
 	for _, s := range sm.authSessions {
-		if now.Before(s.ExpiresAt) {
-			sessions = append(sessions, s)
+		switch {
+		case !now.Before(s.ExpiresAt):
+		case s.TokenHash != "":
+			p.Hashed = append(p.Hashed, s)
+		default:
+			p.Sessions = append(p.Sessions, s)
 		}
 	}
-	data, err := json.Marshal(persistedSessions{Sessions: sessions})
+	data, err := json.Marshal(p)
 	if err != nil {
 		log.Warn("auth: failed to marshal sessions", "err", err)
 		return
@@ -325,13 +359,19 @@ func (sm *SessionManager) CreateAuthSessionRP(ttl time.Duration, method SessionM
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
-	sm.authSessions[token] = &authSession{
-		Token:     token,
+	key := sessionRef(token)
+	s := &authSession{
 		Method:    method,
 		RPID:      rpID,
 		CreatedAt: now,
 		ExpiresAt: now.Add(ttl),
 	}
+	if sm.hashTokens {
+		s.TokenHash = key
+	} else {
+		s.Token = token
+	}
+	sm.authSessions[key] = s
 	sm.saveToDisk()
 	return token, nil
 }
@@ -341,12 +381,13 @@ func (sm *SessionManager) ValidateAuthSession(token string) bool {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
-	s, ok := sm.authSessions[token]
+	key := sessionRef(token)
+	s, ok := sm.authSessions[key]
 	if !ok {
 		return false
 	}
 	if sm.now().After(s.ExpiresAt) {
-		sm.expireLocked(token, s)
+		sm.expireLocked(key, s)
 		return false
 	}
 	return true
@@ -358,12 +399,13 @@ func (sm *SessionManager) SessionInfo(token string) (SessionInfo, bool) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
-	s, ok := sm.authSessions[token]
+	key := sessionRef(token)
+	s, ok := sm.authSessions[key]
 	if !ok {
 		return SessionInfo{}, false
 	}
 	if sm.now().After(s.ExpiresAt) {
-		sm.expireLocked(token, s)
+		sm.expireLocked(key, s)
 		return SessionInfo{}, false
 	}
 	return SessionInfo{RPID: s.RPID, Method: s.Method, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt}, true
@@ -371,8 +413,8 @@ func (sm *SessionManager) SessionInfo(token string) (SessionInfo, bool) {
 
 // expireLocked removes an expired session and counts it; the caller holds sm.mu. It is the only
 // expiry removal point, so each session is counted once however it is found.
-func (sm *SessionManager) expireLocked(token string, s *authSession) {
-	delete(sm.authSessions, token)
+func (sm *SessionManager) expireLocked(key string, s *authSession) {
+	delete(sm.authSessions, key)
 	sm.metrics.recordExpired(s.Method)
 	log.Info("auth_session_expired", "method", methodLabel(s.Method))
 }
@@ -384,7 +426,7 @@ func (sm *SessionManager) RevokeAuthSession(token string) {
 	defer sm.notifyRevoked(func(ref, _ string) bool { return ref == want })
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
-	delete(sm.authSessions, token)
+	delete(sm.authSessions, want)
 	sm.saveToDisk()
 }
 

@@ -41,6 +41,24 @@ type SetupManager struct {
 	token     string
 	expiresAt time.Time
 	used      bool
+	fromFile  bool        // the current token was read from, or written to, the token file
+	fileGate  func() bool // nil = file tokens are always honoured
+}
+
+// SetFileTokenGate makes a token from the setup-token file count only while
+// allow returns true. Tokens from Init are not affected.
+func (s *SetupManager) SetFileTokenGate(allow func() bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fileGate = allow
+}
+
+// usableLocked reports whether the current token is unused and may be honoured.
+func (s *SetupManager) usableLocked() bool {
+	if s.token == "" || s.used {
+		return false
+	}
+	return !s.fromFile || s.fileGate == nil || s.fileGate()
 }
 
 // NewSetupManager creates a SetupManager. Call Init() to generate a token.
@@ -61,6 +79,7 @@ func (s *SetupManager) Init() (string, error) {
 	s.token = token
 	s.expiresAt = time.Now().Add(setupTokenTTL)
 	s.used = false
+	s.fromFile = false
 
 	log.Info("auth: setup token generated", "expires_in", "1h")
 	return token, nil
@@ -117,6 +136,7 @@ func (s *SetupManager) loadRecord(rec setupTokenRecord) {
 	s.token = rec.Token
 	s.expiresAt = rec.ExpiresAt
 	s.used = false
+	s.fromFile = true
 }
 
 // WatchFile watches path for writes and reloads the token on each change.
@@ -189,7 +209,7 @@ func (s *SetupManager) IsValid(candidate string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.token == "" || s.used {
+	if !s.usableLocked() {
 		return false
 	}
 	if time.Now().After(s.expiresAt) {
@@ -203,7 +223,7 @@ func (s *SetupManager) Consume(candidate string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.token == "" || s.used {
+	if !s.usableLocked() {
 		return false
 	}
 	if subtle.ConstantTimeCompare([]byte(s.token), []byte(candidate)) != 1 {
@@ -217,7 +237,7 @@ func (s *SetupManager) Consume(candidate string) bool {
 func (s *SetupManager) IsActive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.token != "" && !s.used && time.Now().Before(s.expiresAt)
+	return s.usableLocked() && time.Now().Before(s.expiresAt)
 }
 
 // dirOf returns the directory containing path.

@@ -32,10 +32,38 @@ var (
 // same auth-sessions.json would overwrite each other's persisted sessions.
 func sharedAuthSessions(configDir string) *serverauth.SessionManager {
 	authSessionsOnce.Do(func() {
-		authSessions = serverauth.NewSessionManager(filepath.Join(configDir, "auth-sessions.json"),
-			serverauth.WithMetrics(telemetry.GetMeter()))
+		authSessions = newAuthSessions(configDir)
 	})
 	return authSessions
+}
+
+func newAuthSessions(configDir string) *serverauth.SessionManager {
+	return serverauth.NewSessionManager(filepath.Join(configDir, "auth-sessions.json"),
+		serverauth.WithMetrics(telemetry.GetMeter()),
+		serverauth.WithTokenHashing(config.FlagOn(config.FlagSessionTokenHashing)))
+}
+
+// newRemoteSetupManager is the SetupManager for :8444. Under
+// setup_token_bootstrap_only a token-file token counts only while that listener
+// has no passkey to sign in with.
+func newRemoteSetupManager(store *serverauth.CredentialStore) *serverauth.SetupManager {
+	mgr := serverauth.NewSetupManager()
+	mgr.SetFileTokenGate(func() bool { return setupFileTokenAllowed(store) })
+	return mgr
+}
+
+func setupFileTokenAllowed(store *serverauth.CredentialStore) bool {
+	return !config.FlagOn(config.FlagSetupTokenBootstrap) || needsRemoteBootstrap(store, passkeyProxyOn.Load())
+}
+
+// checkSetupTokenUsable stops print-qr-codes from printing a link the running
+// server would refuse.
+func checkSetupTokenUsable(store *serverauth.CredentialStore, proxyOn bool) error {
+	if !config.FlagOn(config.FlagSetupTokenBootstrap) || needsRemoteBootstrap(store, proxyOn) {
+		return nil
+	}
+	return fmt.Errorf("a passkey is already registered and %s is on, so a setup token would be refused; "+
+		"add a device with an invite from a signed-in browser", config.FlagSetupTokenBootstrap)
 }
 
 // authHost is the part of *server.Server the auth wiring needs: the shared mux,

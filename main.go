@@ -823,6 +823,13 @@ var (
 			if err != nil {
 				return fmt.Errorf("get config dir: %w", err)
 			}
+			store, err := serverauth.NewCredentialStore()
+			if err != nil {
+				return fmt.Errorf("read passkeys: %w", err)
+			}
+			if err := checkSetupTokenUsable(store, passkeyProxyEnabled(config.LoadConfig())); err != nil {
+				return err
+			}
 			setupTokenPath := filepath.Join(configDir, serverauth.SetupTokenDir, serverauth.SetupTokenFile)
 			mgr := serverauth.NewSetupManager()
 			token, err := mgr.GenerateToFile(setupTokenPath)
@@ -1482,7 +1489,7 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 	}
 	installProxyPasskeyOrigins(waHandler, srv)
 
-	setupMgr := serverauth.NewSetupManager()
+	setupMgr := newRemoteSetupManager(store)
 	inviteMgr := serverauth.NewInviteManager()
 
 	// Ensure the auth subdirectory exists so WatchFile can watch a quiet directory
