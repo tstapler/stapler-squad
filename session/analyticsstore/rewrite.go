@@ -19,10 +19,13 @@ type Text struct {
 	Alternative string
 }
 
-// RewriteReport counts what RewriteText found. Changed* count rows per column.
+// RewriteReport counts what RewriteText found. Changed* count rows per column. When applying,
+// only rows of stored batches are counted.
 type RewriteReport struct {
-	Scanned            int
-	Changed            int
+	Scanned int
+	Changed int
+	// Unverifiable counts changed rows where a value was dropped only because it could not be checked.
+	Unverifiable       int
 	ChangedPreview     int
 	ChangedProgram     int
 	ChangedSubcommand  int
@@ -30,10 +33,13 @@ type RewriteReport struct {
 	ChangedAlternative int
 }
 
+// RewriteFunc returns the text to store, and whether it dropped a value it could not check.
+type RewriteFunc func(Text) (Text, bool)
+
 // RewriteText passes every record's free text through rewrite and, when apply is set, stores
 // what differs. Each batch is one short transaction, so a server can keep writing meanwhile; an
 // interrupted run is safe to repeat. A function, not a method, to stay off EntRepository.
-func RewriteText(ctx context.Context, client *ent.Client, apply bool, rewrite func(Text) Text) (RewriteReport, error) {
+func RewriteText(ctx context.Context, client *ent.Client, apply bool, rewrite RewriteFunc) (RewriteReport, error) {
 	var report RewriteReport
 	lastID := 0
 	for {
@@ -59,14 +65,19 @@ func RewriteText(ctx context.Context, client *ent.Client, apply bool, rewrite fu
 		lastID = rows[len(rows)-1].ID
 
 		changes := make(map[int]Text, len(rows))
+		// Added to report only once the batch is stored.
+		batch := report
 		for _, row := range rows {
-			report.Scanned++
+			batch.Scanned++
 			old := Text{
 				Preview: row.CommandPreview, Program: row.CommandProgram, Subcommand: row.CommandSubcategory,
 				Reason: row.Reason, Alternative: row.Alternative,
 			}
-			if next := rewrite(old); next != old {
-				report.count(old, next)
+			if next, unverifiable := rewrite(old); next != old {
+				batch.count(old, next)
+				if unverifiable {
+					batch.Unverifiable++
+				}
 				changes[row.ID] = next
 			}
 		}
@@ -75,6 +86,7 @@ func RewriteText(ctx context.Context, client *ent.Client, apply bool, rewrite fu
 				return report, fmt.Errorf("update records up to row %d: %w", lastID, err)
 			}
 		}
+		report = batch
 	}
 }
 

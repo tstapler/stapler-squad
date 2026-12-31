@@ -8,10 +8,13 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//config",
+        "//pkg/classifier",
         "//server/services/secretscan",
         "//session/analyticsstore",
         "//session/dbpool",
         "//tools/bzl/ent",
+        "@io_entgo_ent//dialect",
+        "@io_entgo_ent//dialect/sql",
     ],
 )
 
@@ -26,6 +29,9 @@ go_test(
     srcs = ["main_test.go"],
     embed = [":redact_analytics_lib"],
     deps = [
+        "//config",
+        "//pkg/classifier",
+        "//server/services/secretscan",
         "//session",
         "//session/domain",
         "@com_github_stretchr_testify//assert",

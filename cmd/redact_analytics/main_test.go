@@ -16,6 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/pkg/classifier"
+	"github.com/tstapler/stapler-squad/server/services/secretscan"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
@@ -197,4 +200,153 @@ func TestRun_should_WarnAboutTheLog_When_AReaderHoldsItOpen(t *testing.T) {
 
 	assert.Contains(t, out.String(), "Records redacted: 4")
 	assert.Contains(t, out.String(), "Warning: the database was busy")
+}
+
+func TestRun_should_BlankAParsedSecret_When_ItsContextWasCutFromThePreview(t *testing.T) {
+	t.Parallel()
+	command := "deploy --tag=" + strings.Repeat("a", 200) + " --password " + fakePassword
+	info := classifier.ParseBashCommand(command)
+	require.Equal(t, fakePassword, info.Subcommand, "the parser must put the secret in the subcommand")
+	path, repo := newDB(t,
+		record("cut", command[:200], info.Program, info.Subcommand, ""),
+		// A known tool name is safe even when the cut preview does not show it.
+		record("known", "X="+strings.Repeat("a", 198), "git", "", ""))
+	var out bytes.Buffer
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, &out, io.Discard))
+
+	after := stored(t, repo)
+	assert.Empty(t, after["cut"].CommandSubcategory)
+	assert.Equal(t, "deploy", after["cut"].CommandProgram)
+	assert.Equal(t, "git", after["known"].CommandProgram)
+	assert.Contains(t, out.String(), "cut preview could not vouch for: 1")
+}
+
+func TestRun_should_KeepASplitSubcommand_When_AnotherPartOfTheCommandIsRedacted(t *testing.T) {
+	t.Parallel()
+	command := "PGPASSWORD=" + fakePassword + " kubectl get -n prod pods " + strings.Repeat("x", 300)
+	info := classifier.ParseBashCommand(command)
+	require.Equal(t, "get prod", info.Subcommand)
+	path, repo := newDB(t, record("split", command[:200], info.Program, info.Subcommand, ""))
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, io.Discard, io.Discard))
+
+	after := stored(t, repo)["split"]
+	assert.NotContains(t, after.CommandPreview, fakePassword)
+	assert.Equal(t, "kubectl", after.CommandProgram)
+	assert.Equal(t, "get prod", after.CommandSubcategory)
+}
+
+// One redaction pass over this text leaves something a second pass still changes.
+func TestRun_should_FindNothingToDo_When_RunAgainOnTextNeedingTwoPasses(t *testing.T) {
+	t.Parallel()
+	const twoPass = "=&passwd:'&'."
+	once := secretscan.RedactForModel(twoPass)
+	require.NotEqual(t, once, secretscan.RedactForModel(once), "the input no longer needs two passes")
+	path, _ := newDB(t, record("twice", "ls", "ls", "", twoPass))
+	var out bytes.Buffer
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, io.Discard, io.Discard))
+	require.NoError(t, run(context.Background(), []string{"--db", path}, &out, io.Discard))
+
+	assert.Contains(t, out.String(), "Records needing redaction: 0")
+}
+
+func TestRun_should_CountOnlyStoredBatches_When_ALaterBatchFails(t *testing.T) {
+	t.Parallel()
+	rows := make([]domain.AnalyticsData, 0, 1200)
+	for i := range 1200 {
+		rows = append(rows, record(fmt.Sprintf("row-%d", i), "tool "+fakeKey, "tool", "", ""))
+	}
+	path, _ := newDB(t, rows...)
+	execSQL(t, path, "CREATE TRIGGER boom BEFORE UPDATE ON classification_analytics "+
+		"WHEN old.analytics_id = 'row-700' BEGIN SELECT RAISE(ABORT, 'boom'); END")
+	var out bytes.Buffer
+
+	err := run(context.Background(), []string{"--db", path, "--apply"}, &out, io.Discard)
+
+	require.ErrorContains(t, err, "boom")
+	assert.Contains(t, out.String(), "Records scanned: 500")
+	assert.Contains(t, out.String(), "Records redacted: 500")
+}
+
+func execSQL(t *testing.T, path string, statements ...string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path) //nolint:norawdb the test's own database
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+	for _, s := range statements {
+		_, err := db.Exec(s)
+		require.NoError(t, err)
+	}
+}
+
+func fileContains(t *testing.T, path, text string) bool {
+	t.Helper()
+	files, err := filepath.Glob(path + "*")
+	require.NoError(t, err)
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		require.NoError(t, err)
+		if strings.Contains(string(raw), text) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRun_should_RemoveTextFromFreePages_When_VacuumIsSet(t *testing.T) {
+	t.Parallel()
+	path, repo := newDB(t, fixtures()...)
+	require.NoError(t, repo.Close())
+	// A copy freed before the tool ran, as retention deletes leave behind.
+	execSQL(t, path, "PRAGMA secure_delete=OFF", "CREATE TABLE stale(v TEXT)",
+		"INSERT INTO stale VALUES (hex(zeroblob(8000)) || 'stale-marker-value' || hex(zeroblob(8000)))", "DROP TABLE stale")
+	require.True(t, fileContains(t, path, "stale-marker-value"))
+
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply"}, io.Discard, io.Discard))
+	require.True(t, fileContains(t, path, "stale-marker-value"), "the fixture must survive a plain apply")
+	require.NoError(t, run(context.Background(), []string{"--db", path, "--apply", "--vacuum"}, io.Discard, io.Discard))
+
+	assert.False(t, fileContains(t, path, "stale-marker-value"))
+}
+
+func TestRun_should_RefuseToVacuumAndChangeNothing_When_TheServerLockIsHeld(t *testing.T) {
+	t.Parallel()
+	path, repo := newDB(t, fixtures()...)
+	before := stored(t, repo)
+	lock, err := config.AcquireInstanceLock(filepath.Dir(path), time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lock.Unlock() })
+
+	err = run(context.Background(), []string{"--db", path, "--apply", "--vacuum"}, io.Discard, io.Discard)
+
+	require.ErrorContains(t, err, "server appears to be using")
+	assert.Equal(t, before, stored(t, repo))
+}
+
+func TestRun_should_RejectVacuum_When_ApplyIsNotSet(t *testing.T) {
+	t.Parallel()
+	err := run(context.Background(), []string{"--vacuum", "--db", "unused"}, io.Discard, io.Discard)
+
+	require.ErrorContains(t, err, "needs --apply")
+}
+
+func TestRun_should_LeaveTheFileByteForByte_When_DryRunning(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"wal", "delete"} {
+		path, repo := newDB(t, fixtures()...)
+		require.NoError(t, repo.Close())
+		execSQL(t, path, "PRAGMA journal_mode="+mode)
+		before, err := os.ReadFile(path)
+		require.NoError(t, err)
+		var out bytes.Buffer
+
+		require.NoError(t, run(context.Background(), []string{"--db", path}, &out, io.Discard), mode)
+
+		after, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.True(t, bytes.Equal(before, after), "%s: the dry run wrote to the database", mode)
+		assert.Contains(t, out.String(), "Records needing redaction: 4", mode)
+	}
 }
