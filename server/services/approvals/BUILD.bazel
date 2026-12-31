@@ -94,6 +94,7 @@ go_test(
         "hook_proof_test.go",
         "mcp_proof_test.go",
         "pi_extension_loaded_handler_test.go",
+        "policy_hold_test.go",
         "reviewer_restricted_test.go",
         "testmain_test.go",
     ],

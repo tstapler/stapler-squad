@@ -36,12 +36,16 @@ func (c *RuleBasedClassifier) guardPolicyInput(payload PermissionRequestPayload,
 	if result.Decision == AutoDeny || c.protectPolicyInputs == nil {
 		return result
 	}
+	// The flag is read only for file tools, and before any look at the file system.
+	if !isFileTool(payload.ToolName) || !c.protectPolicyInputs() {
+		return result
+	}
 	cwd := ctx.Cwd
 	if cwd == "" {
 		cwd = payload.Cwd
 	}
 	hit := touchedByCall(payload, cwd)
-	if hit == policyNone || !c.protectPolicyInputs() {
+	if hit == policyNone {
 		return result
 	}
 	reason := policyWriteReason
@@ -58,13 +62,31 @@ func (c *RuleBasedClassifier) guardPolicyInput(payload PermissionRequestPayload,
 	}
 }
 
+// PolicyHoldDecision is what a PreToolUse hook answers for a policy-input hit. Claude Code
+// (2.1.358) writes .mcp.json and .claude/ despite "ask" under bypassPermissions; "deny" holds.
+func PolicyHoldDecision(permissionMode, reason string) (decision, explanation string) {
+	if permissionMode == "bypassPermissions" {
+		return "deny", reason + " Refused because permission prompts are bypassed."
+	}
+	return "ask", reason
+}
+
 func policyInputProtectionOn() bool { return config.FlagOn(config.FlagPolicyInputProtection) }
 
+func isReadTool(tool string) bool {
+	tool = strings.ToLower(tool)
+	return tool == "read" || tool == "grep" || tool == "notebookread"
+}
+
+func isFileTool(tool string) bool {
+	return isReadTool(tool) || slices.Contains(fileWriteTools, strings.ToLower(tool))
+}
+
+// touchedByCall judges a file tool's path argument, and what a Grep of a directory would reach.
 func touchedByCall(payload PermissionRequestPayload, cwd string) policyHit {
-	tool := strings.ToLower(payload.ToolName)
-	reads := tool == "read" || tool == "grep" || tool == "notebookread"
-	if !reads && !slices.Contains(fileWriteTools, tool) {
-		return policyNone
+	reads := isReadTool(payload.ToolName)
+	if strings.EqualFold(payload.ToolName, "grep") && grepReachesCredential(payload.ToolInput, cwd) {
+		return credentialFile
 	}
 	hit := policyNone
 	for _, key := range []string{"file_path", "notebook_path", "path"} {

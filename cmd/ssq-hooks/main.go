@@ -140,7 +140,7 @@ func handleCheck() {
 	} else if *opencodeMode {
 		writeOpenCodeHookDecision(result)
 	} else {
-		writeHookDecision(result)
+		writeHookDecision(result, payload.PermissionMode)
 	}
 }
 
@@ -204,8 +204,9 @@ type hookSpecificOutput struct {
 }
 
 // writeHookDecision writes the Claude Code PreToolUse hook JSON for allow/deny decisions.
-// For Escalate, it writes nothing — Claude Code then shows its own permission prompt.
-func writeHookDecision(result classifier.ClassificationResult) {
+// For Escalate, it writes nothing — Claude Code then shows its own permission prompt — except
+// for a policy-input hold, which says "ask" or "deny" (classifier.PolicyHoldDecision).
+func writeHookDecision(result classifier.ClassificationResult, permissionMode string) {
 	switch result.Decision {
 	case classifier.AutoAllow:
 		reason := result.Reason
@@ -237,6 +238,19 @@ func writeHookDecision(result classifier.ClassificationResult) {
 		}
 	default:
 		// Escalate: write nothing; Claude Code shows its own permission prompt.
+		if result.RuleID != classifier.RuleIDPolicyInput {
+			return
+		}
+		decision, reason := classifier.PolicyHoldDecision(permissionMode, result.Reason)
+		if err := json.NewEncoder(os.Stdout).Encode(hookOutput{
+			HookSpecificOutput: hookSpecificOutput{
+				HookEventName:            "PreToolUse",
+				PermissionDecision:       decision,
+				PermissionDecisionReason: reason,
+			},
+		}); err != nil {
+			log.Warn("Failed to write held hook decision to stdout", "err", err)
+		}
 	}
 }
 

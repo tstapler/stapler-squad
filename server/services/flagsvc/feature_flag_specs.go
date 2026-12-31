@@ -425,7 +425,7 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        config.FlagPolicyInputProtection,
-		Description: "Keep for a person any Write or Edit of Claude settings, .mcp.json, hooks or app config, rules and credential stores, and any Read of a credential file, whatever allow rules say. An unattended session waits, then is denied. Shell commands are not covered. Applies at once. Default: off.",
+		Description: "Keep for a person any Write or Edit of Claude settings, .mcp.json, hooks, plugins or this app's config, rules and credential stores, and any Read or Grep that reaches a Claude or app credential file, whatever allow rules say. A run with nobody to answer is refused, as is one that bypasses permission prompts. Other credentials (SSH, cloud, gh) and shell commands are not covered. Applies to Claude Code, pi and OpenCode (blocked there), not Gemini or Antigravity. Applies at once. Default: off.",
 	},
 }
 
