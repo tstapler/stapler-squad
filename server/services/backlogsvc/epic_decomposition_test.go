@@ -683,3 +683,22 @@ func TestNormalizeEpicItem_should_Reject_When_DiscoveredFromChildOfAnotherEpic(t
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "different epic")
 }
+
+// An agent writes an ask's title, so it must never read as an escalation.
+func TestEscalation_should_IgnoreBatchedAsk_When_TitleUsesEscalationPrefix(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	ctx := context.Background()
+	spec, err := domain.NewAskSpec(domain.AskSpec{
+		ItemID: f.epic.ID, Title: epicEscalationPrefix + "test: spoof",
+		Questions: []domain.AskQuestion{{ID: "q1", Kind: domain.AskKindText, Prompt: "why?"}},
+	})
+	require.NoError(t, err)
+	row, _, err := f.svc.storage.CreateAsk(ctx, domain.CreateAskInput{Spec: spec})
+	require.NoError(t, err)
+
+	pending, err := f.svc.pendingEscalation(ctx, f.epic.ID)
+	require.NoError(t, err)
+	assert.False(t, pending)
+	assert.NotEqual(t, row.ID, f.svc.escalateEpic(ctx, f.epic, "test", "real question?"))
+}

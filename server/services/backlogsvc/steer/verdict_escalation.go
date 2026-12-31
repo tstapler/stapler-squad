@@ -117,7 +117,7 @@ func (s *DeliveryHandlers) priorEscalation(ctx context.Context, itemID, question
 	}
 	for _, r := range rows {
 		unapplied := r.Answer != "" && !slices.Contains(responses, r.Answer)
-		if r.QuestionText == questionText && !unapplied {
+		if r.LegacyQuestionText() == questionText && !unapplied {
 			return r, true
 		}
 	}

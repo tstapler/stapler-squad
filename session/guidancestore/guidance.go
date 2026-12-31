@@ -277,6 +277,7 @@ func enforceGuidanceRequestPendingCap(ctx context.Context, tx *ent.Tx, scope dom
 			guidancerequest.Scope(string(scope)),
 			guidancerequest.ScopeKey(scopeKey),
 			guidancerequest.Source(string(source)),
+			guidancerequest.AskVersion(0), // batched asks are bounded by coalescing instead
 			guidancerequest.AnsweredAtIsNil(),
 			guidancerequest.CancelledAtIsNil(),
 		).

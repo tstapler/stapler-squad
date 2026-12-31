@@ -34,6 +34,9 @@ const (
 // ErrInvalidAsk wraps every validation failure of an ask or its answers.
 var ErrInvalidAsk = errors.New("invalid ask")
 
+// ErrAskAlreadyAnswered refuses a question the owner already answered on the item.
+var ErrAskAlreadyAnswered = errors.New("already answered on this item")
+
 var askQuestionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // AskContext is what the owner reads next to the questions. The caller redacts it.
