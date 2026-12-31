@@ -6,13 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
+	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
@@ -50,7 +54,7 @@ func registerAskOwnerTool(s *mcpserver.MCPServer, h *askOwnerHandlers) {
 			"Batch every open question into one call: only one ask is open per item (per session without item_id), and a second call returns the open one unchanged. "+
 			"Kinds single, multi and text are yours; waive_criterion (give criterion and evidence), plan_review and item_disposition (close or retry) need item_id, "+
 			"and the server writes their choices and applies them, so send no options. Questions already answered on the item are refused. "+
-			"If this reports the flag off, use request_owner_action."),
+			"One-shot (triage) sessions are not woken. If this reports the flag off, use request_owner_action."),
 		mcpgo.WithString("item_id", mcpgo.Description("UUID of the backlog item you are linked to; omit for a question about this session only.")),
 		mcpgo.WithString("title", mcpgo.Required(), mcpgo.Description("One line saying what the batch is about.")),
 		mcpgo.WithObject("context", mcpgo.Description("What the owner reads next to the questions."), mcpgo.AdditionalProperties(false),
@@ -79,7 +83,7 @@ func (h *askOwnerHandlers) askOwner(ctx context.Context, caller string, req mcpg
 		return flagOff(scope), nil // without the answer wake the asker could only poll
 	}
 	deps := h.deps()
-	if deps == nil || deps.Backend == nil {
+	if deps == nil || deps.Backend == nil || deps.Owners == nil {
 		return mcpkit.TypedErrorResult(mcpkit.CodeUnavailable, "", "the wake dispatcher is not running in this process", "Try again later."), nil
 	}
 	spec, errRes := h.parseAsk(req.GetArguments())
@@ -107,18 +111,47 @@ func (h *askOwnerHandlers) askOwner(ctx context.Context, caller string, req mcpg
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create ask: %v", err), ""), nil
 	}
 
-	out := AskOwnerResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, ItemID: spec.ItemID, Reused: !created, WakeOnAnswer: true}
-	if err := h.armAnswerWake(ctx, caller, row.ID); err != nil {
-		// A reused row is someone's standing question, so only a new one is withdrawn.
-		if created && !h.abortUnlessArmed(ctx, deps, caller, row.ID) {
+	out := AskOwnerResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, ItemID: spec.ItemID, Reused: !created}
+	if err := h.wakeAsker(ctx, deps, caller, row.ID); err != nil {
+		out.WakeUnavailable = err.Error()
+		if created && !errors.Is(err, errOneShotNotWoken) && h.withdraw(ctx, caller, row.ID) {
 			return scheduleErrorResult(err), nil
 		}
-		if !created {
-			out.WakeOnAnswer, out.WakeUnavailable = false, err.Error()
-		}
 	}
-	announce() // only once the wake is settled: an aborted ask must not page the owner
+	out.WakeOnAnswer = out.WakeUnavailable == ""
+	announce() // only once the wake is settled: a withdrawn ask must not page the owner
 	return mcpkit.OkResult(out), nil
+}
+
+var errOneShotNotWoken = errors.New("one-shot sessions are not woken; the answer is kept on the request")
+
+// wakeAsker arms the caller's answer wake. A one-shot session's wake would be
+// skipped at delivery, so none is armed and the caller is told.
+func (h *askOwnerHandlers) wakeAsker(ctx context.Context, deps *WakeToolDeps, caller, requestID string) error {
+	facts, err := deps.Owners.Owner(ctx, caller)
+	if err != nil {
+		return fmt.Errorf("read the asking session: %w", err)
+	}
+	if facts.OneShot {
+		return errOneShotNotWoken
+	}
+	return h.armAnswerWake(ctx, caller, requestID)
+}
+
+// withdraw cancels a just-created ask whose wake could not be armed, unless
+// another session has taken it over. It reports whether it was cancelled.
+func (h *askOwnerHandlers) withdraw(ctx context.Context, caller, requestID string) bool {
+	id, err := uuid.Parse(requestID)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	withdrawn, err := h.asks.CancelAskIfAsker(ctx, id, caller, helpAbortReason)
+	if err != nil {
+		log.Warn("ask_owner: could not withdraw the ask after a wake refusal", "request_id", requestID, "error", err)
+	}
+	return withdrawn
 }
 
 // parseAsk strictly decodes the arguments (unknown fields are refused) and redacts the context.
@@ -203,6 +236,9 @@ func askTargetHash(item *backlogdto.BacklogItemData, q domain.AskQuestion) (stri
 		}
 		if item.PlanArtifactsPath == "" {
 			return "", errors.New("the item has no plan to review")
+		}
+		if !pipeline.PlanArtifactsDirAllowed(item.PlanArtifactsPath, item.RepoPath) {
+			return "", errors.New("the item's plan path is outside the allowed directories")
 		}
 		return domain.PlanContentHash(os.DirFS(item.PlanArtifactsPath))
 	default:

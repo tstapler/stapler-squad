@@ -856,6 +856,12 @@ func isPathUnderAnyRoot(cleanPath string, roots []string) bool {
 	return false
 }
 
+// PlanArtifactsDirAllowed reports whether dir, an agent-settable
+// plan_artifacts_path, is under a root the server may read plans from.
+func PlanArtifactsDirAllowed(dir, repoPath string) bool {
+	return isPathUnderAnyRoot(filepath.Clean(dir), planArtifactsAllowedRoots(repoPath))
+}
+
 // readPlanFile reads plan.md from the given artifacts directory.
 // artifactsDir originates from backlogdto.BacklogItemData.PlanArtifactsPath, which can be
 // set directly from untrusted MCP tool input (server/mcp/backlogtools/tools_backlog.go's

@@ -112,6 +112,7 @@ func TestAskOwner_should_ResolveServerTargets_When_EffectsAreOn(t *testing.T) {
 	itemID := r.askItem(sid, backlogdto.BacklogItemData{
 		AcceptanceCriteria: `[{"index":0,"text":"macOS proof","status":"pending"}]`,
 		PlanArtifactsPath:  plan,
+		RepoPath:           plan,
 	})
 
 	row := r.askRow(r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs(itemID,
@@ -232,5 +233,80 @@ func TestAskOwner_should_WithdrawOnlyANewAsk_When_TheWakeCannotBeArmed(t *testin
 	assert.Equal(t, "no more wakes", again["wake_unavailable"])
 	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(first.ID))
 	require.NoError(t, err)
+	assert.Nil(t, row.CancelledAt)
+}
+
+func TestAskOwner_should_RefuseSettledOrUnreadableSubjects(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, true)
+	sid := uuid.NewString()
+	plan := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(plan, domain.PlanHashRequiredFile), []byte("# plan"), 0o600))
+	review := map[string]any{"id": "p", "kind": "plan_review", "prompt": "Approve?"}
+
+	cases := map[string]struct {
+		item backlogdto.BacklogItemData
+		text string
+	}{
+		"done item":     {backlogdto.BacklogItemData{Status: string(domain.BacklogStatusDone)}, "already done"},
+		"approved plan": {backlogdto.BacklogItemData{PlanApproved: true, PlanArtifactsPath: plan, RepoPath: plan}, "already approved"},
+		"outside roots": {backlogdto.BacklogItemData{PlanArtifactsPath: plan}, "outside the allowed directories"},
+		"no plan.md":    {backlogdto.BacklogItemData{PlanArtifactsPath: plan + "/none", RepoPath: plan}, "cannot be hashed"},
+	}
+	for name, tc := range cases {
+		m := r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs(r.askItem(sid, tc.item), review))
+		assert.Contains(t, errorText(m), tc.text, "%s: %v", name, m)
+	}
+}
+
+func TestAskOwner_should_RefuseAQuestionAlreadyAnsweredOnTheItem(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, false)
+	sid := uuid.NewString()
+	itemID := r.askItem(sid, backlogdto.BacklogItemData{})
+	row := r.askRow(r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs(itemID, textQuestion("a"))))
+	applied, err := r.storage.AnswerAsk(context.Background(), uuid.MustParse(row.ID),
+		[]domain.AskAnswer{{QuestionID: "a", Text: "eu"}},
+		[]domain.AskEffectResult{{QuestionID: "a", Status: domain.AskEffectNone}}, "answered")
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	m := r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs(itemID, textQuestion("a")))
+
+	assert.Equal(t, mcpkit.ErrInvalidArgument, mcptest.ResultCode(m), "%v", m)
+	assert.Contains(t, errorText(m), "already answered")
+}
+
+func TestAskOwner_should_NotArmAWake_ForAOneShotCaller(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, false)
+	sid := uuid.NewString()
+	r.owners.facts[sid] = wakes.OwnerFacts{Exists: true, OneShot: true}
+
+	m := r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("a")))
+
+	r.askRow(m)
+	assert.Nil(t, m["wake_on_answer"], "%v", m)
+	assert.Contains(t, m["wake_unavailable"], "one-shot")
+	assert.Empty(t, r.backend.scheduleCalls())
+}
+
+func TestAskOwner_should_KeepTheAsk_When_AnotherSessionTookItOverDuringArming(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, false)
+	sid, other := uuid.NewString(), uuid.NewString()
+	spec, err := domain.NewAskSpec(domain.AskSpec{Title: "t", Questions: []domain.AskQuestion{{ID: "b", Kind: domain.AskKindText, Prompt: "B?"}}})
+	require.NoError(t, err)
+	r.backend.scheduleErr = func(int, wakes.ScheduleRequest) error {
+		_, _, takeErr := r.storage.CreateAsk(context.Background(), domain.CreateAskInput{
+			Spec: spec, SessionUUID: sid, AskerSessionUUID: other, AskerPolicy: domain.AskerTakesOver,
+		})
+		require.NoError(t, takeErr)
+		return errors.New("not yours")
+	}
+
+	row := r.askRow(r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("a"))))
+
+	assert.Equal(t, other, row.AskerSessionUUID)
 	assert.Nil(t, row.CancelledAt)
 }
