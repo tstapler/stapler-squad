@@ -56,6 +56,15 @@ type statusCacheEntry struct {
 	desc           string
 	subagentCount  int
 	oscContributed bool
+	// recheckAt, when set, expires the entry once: see planRecheckAt.
+	recheckAt time.Time
+}
+
+// planSettleDelay outlasts the 1s capture-pane cache behind Preview().
+const planSettleDelay = 1500 * time.Millisecond
+
+func (e *statusCacheEntry) matches(tailHash uint64) bool {
+	return e.tailHash == tailHash && (e.recheckAt.IsZero() || time.Now().Before(e.recheckAt))
 }
 
 // idleCacheEntry holds the result of the last successful idle state detection
@@ -753,7 +762,7 @@ func (cc *ClaudeController) GetCurrentStatus() (detection.DetectedStatus, string
 		return detection.StatusUnknown, "No terminal content"
 	}
 
-	if sc := cc.statusCache.Load(); sc != nil && sc.tailHash == h && cc.oscCacheStillFresh(sc.oscContributed) {
+	if sc := cc.statusCache.Load(); sc != nil && sc.matches(h) && cc.oscCacheStillFresh(sc.oscContributed) {
 		return sc.status, sc.desc
 	}
 
@@ -828,11 +837,12 @@ func (cc *ClaudeController) GetCurrentStatus() (detection.DetectedStatus, string
 		}
 		status, desc = newStatus, newDesc
 	}
+	status, desc = cc.applyPlanPane(status, desc)
 
 	// count is stored in the cache (not returned — GetCurrentStatus's callers don't need
 	// it) purely for coherence with GetStatusAndIdleInfo, which shares this same
 	// atomic.Pointer[statusCacheEntry] cache keyed by tail hash. See ADR-001.
-	cc.statusCache.Store(&statusCacheEntry{tailHash: h, status: status, desc: desc, subagentCount: count, oscContributed: oscOK})
+	cc.statusCache.Store(&statusCacheEntry{tailHash: h, status: status, desc: desc, subagentCount: count, oscContributed: oscOK, recheckAt: cc.planRecheckAt(h)})
 	return status, desc
 }
 
@@ -1095,6 +1105,42 @@ func (cc *ClaudeController) resolveStatusFromTail(filtered, tail string) (detect
 	return status, desc, count
 }
 
+// applyPlanPane checks the rendered screen for Claude Code's plan sidebar. The raw PTY tail
+// cannot show it: the pane is painted by cursor position and not repainted once idle.
+func (cc *ClaudeController) applyPlanPane(status detection.DetectedStatus, desc string) (detection.DetectedStatus, string) {
+	if !cc.runsClaude() {
+		return status, desc
+	}
+	screen, err := cc.instance.Preview()
+	if err != nil {
+		log.Debug("plan pane check: preview failed", "session", cc.sessionName, "err", err)
+		return status, desc
+	}
+	switch detection.DetectPlanPane(strings.Split(screen, "\n")) {
+	case detection.PlanPaneWaiting:
+		return detection.StatusInputRequired, detection.PlanReviewContext
+	case detection.PlanPaneWorking:
+		if status != detection.StatusCompacting && status != detection.StatusWaitingForAgent {
+			return detection.StatusExecuting, "Working with the plan pane open"
+		}
+	case detection.PlanPaneNone:
+	}
+	return status, desc
+}
+
+// planRecheckAt schedules one more screen check for a newly seen tail, because the capture
+// taken just now may predate the final paint and an idle tail never changes again.
+func (cc *ClaudeController) planRecheckAt(tailHash uint64) time.Time {
+	if prev := cc.statusCache.Load(); !cc.runsClaude() || (prev != nil && prev.tailHash == tailHash) {
+		return time.Time{}
+	}
+	return time.Now().Add(planSettleDelay)
+}
+
+func (cc *ClaudeController) runsClaude() bool {
+	return cc.instance != nil && strings.Contains(strings.ToLower(cc.instance.GetProgram()), "claude")
+}
+
 // GetStatusAndIdleInfo returns both the detected status and idle state info in one call.
 // Saves one GetRecentHash (murmur3 over 4KB) and one cache.Read on every poll tick
 // compared to calling GetCurrentStatus + GetIdleStateInfo separately.
@@ -1132,7 +1178,7 @@ func (cc *ClaudeController) GetStatusAndIdleInfo() (detection.DetectedStatus, st
 	var cachedDesc string
 	var cachedCount int
 	var cachedIdleState detection.IdleState
-	if sc := cc.statusCache.Load(); sc != nil && sc.tailHash == h && cc.oscCacheStillFresh(sc.oscContributed) {
+	if sc := cc.statusCache.Load(); sc != nil && sc.matches(h) && cc.oscCacheStillFresh(sc.oscContributed) {
 		statusHit = true
 		cachedStatus = sc.status
 		cachedDesc = sc.desc
@@ -1181,6 +1227,7 @@ func (cc *ClaudeController) GetStatusAndIdleInfo() (detection.DetectedStatus, st
 			}
 			status, desc = newStatus, newDesc
 		}
+		status, desc = cc.applyPlanPane(status, desc)
 	}
 
 	if idleHit {
@@ -1194,7 +1241,7 @@ func (cc *ClaudeController) GetStatusAndIdleInfo() (detection.DetectedStatus, st
 	}
 
 	if !statusHit {
-		cc.statusCache.Store(&statusCacheEntry{tailHash: h, status: status, desc: desc, subagentCount: count, oscContributed: oscOK})
+		cc.statusCache.Store(&statusCacheEntry{tailHash: h, status: status, desc: desc, subagentCount: count, oscContributed: oscOK, recheckAt: cc.planRecheckAt(h)})
 	}
 	if !idleHit {
 		cc.idleCache.Store(&idleCacheEntry{tailHash: h, state: idleState, oscContributed: oscOK})
