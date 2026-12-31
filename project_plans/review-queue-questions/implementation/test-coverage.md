@@ -1,6 +1,6 @@
 # Coverage of the plan's Tests section
 
-Checked on 2026-12-31 against main (`1bc125d44`) and [PR #2321](https://github.com/tstapler/stapler-squad/pull/2321), which was open with failing checks: rows citing it count only once it merges. No case has a browser end-to-end test yet, because no page renders the "Needs you" components (plan task F).
+Checked on 2026-12-31 against main (`1bc125d44`) and [PR #2321](https://github.com/tstapler/stapler-squad/pull/2321), which was open with failing checks: rows citing it count only once it merges. `..._KeepTheStoredAsk_When_TheFlagIsRolledBack` and `NeedsYou.a11y.test.tsx` are added with this change. No case has a browser end-to-end test yet, because no page renders the "Needs you" components (plan task F).
 
 | Case | State | Tests, or why not |
 |---|---|---|

@@ -23,13 +23,13 @@ describe.each([
 ] as const)("Needs you accessibility, %s layout", (_name, Layout) => {
   it.each(allRows.map((row) => [row.id, row] as const))("has no axe violations for %s", async (_id, row) => {
     const { container } = render(<Layout requests={[row]} actions={actions} onAnswerMirrored={jest.fn()} />);
+    expect(screen.queryByTestId("needs-you-empty")).toBeNull();
     expect(await violations(container)).toEqual([]);
   });
 
   it("has no axe violations with every entry listed and a choice made", async () => {
     const { container } = render(<Layout requests={allRows} actions={actions} onAnswerMirrored={jest.fn()} />);
-    const choice = screen.queryAllByRole("button", { pressed: false })[0];
-    if (choice) fireEvent.click(choice);
+    fireEvent.click(screen.getAllByRole("button", { pressed: false })[0]);
     expect(await violations(container)).toEqual([]);
   });
 });

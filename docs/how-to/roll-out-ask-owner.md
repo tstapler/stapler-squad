@@ -57,7 +57,7 @@ ssq session update-feature-flag --name ask_owner --scope stage:tool --mutation F
 ```
 
 - `stage:tool` off: agents get `flag_off` and are told by their prompt to use `request_owner_action`.
-- `stage:effects` off: answers are still stored; no waive, approve or close is applied.
+- `stage:effects` off: answers are still stored, but every effect is refused (waive, approve, close, keep, revise, retry). A refused effect is not applied when you turn the stage back on; ask again.
 - `stage:ui` off: no new batched asks, and `/owner-inbox` works as before. Open batched rows are kept, so answer them **first**.
 - Before rolling back the **binary**, submit every open batched entry (skipped questions become "Not now"). There is no cancel action for them, and an older binary reads each as a single short-answer question.
 
