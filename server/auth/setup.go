@@ -53,9 +53,9 @@ func (s *SetupManager) SetFileTokenGate(allow func() bool) {
 	s.fileGate = allow
 }
 
-// usableLocked reports whether the current token is unused and may be honoured.
+// usableLocked reports whether the current token is unused, unexpired and may be honoured.
 func (s *SetupManager) usableLocked() bool {
-	if s.token == "" || s.used {
+	if s.token == "" || s.used || time.Now().After(s.expiresAt) {
 		return false
 	}
 	return !s.fromFile || s.fileGate == nil || s.fileGate()
@@ -212,9 +212,6 @@ func (s *SetupManager) IsValid(candidate string) bool {
 	if !s.usableLocked() {
 		return false
 	}
-	if time.Now().After(s.expiresAt) {
-		return false
-	}
 	return subtle.ConstantTimeCompare([]byte(s.token), []byte(candidate)) == 1
 }
 
@@ -237,7 +234,7 @@ func (s *SetupManager) Consume(candidate string) bool {
 func (s *SetupManager) IsActive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.usableLocked() && time.Now().Before(s.expiresAt)
+	return s.usableLocked()
 }
 
 // dirOf returns the directory containing path.

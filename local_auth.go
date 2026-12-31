@@ -44,26 +44,36 @@ func newAuthSessions(configDir string) *serverauth.SessionManager {
 }
 
 // newRemoteSetupManager is the SetupManager for :8444. Under
-// setup_token_bootstrap_only a token-file token counts only while that listener
-// has no passkey to sign in with.
+// setup_token_bootstrap_only a token-file token counts only while there is no LAN passkey.
 func newRemoteSetupManager(store *serverauth.CredentialStore) *serverauth.SetupManager {
 	mgr := serverauth.NewSetupManager()
 	mgr.SetFileTokenGate(func() bool { return setupFileTokenAllowed(store) })
 	return mgr
 }
 
+// Only LAN passkeys (no RP ID) can sign in on :8444, so proxy passkeys never block.
+// The store does not record a LAN passkey's host name, so one from an old name still does.
 func setupFileTokenAllowed(store *serverauth.CredentialStore) bool {
-	return !config.FlagOn(config.FlagSetupTokenBootstrap) || needsRemoteBootstrap(store, passkeyProxyOn.Load())
+	return !config.FlagOn(config.FlagSetupTokenBootstrap) || !store.HasCredentialsForRP("")
 }
 
 // checkSetupTokenUsable stops print-qr-codes from printing a link the running
-// server would refuse.
-func checkSetupTokenUsable(store *serverauth.CredentialStore, proxyOn bool) error {
-	if !config.FlagOn(config.FlagSetupTokenBootstrap) || needsRemoteBootstrap(store, proxyOn) {
-		return nil
+// server would refuse. The note warns that the server's passkeys may differ from
+// the file's. The store is opened only when the flag is on.
+func checkSetupTokenUsable() (note string, err error) {
+	if !config.FlagOn(config.FlagSetupTokenBootstrap) {
+		return "", nil
 	}
-	return fmt.Errorf("a passkey is already registered and %s is on, so a setup token would be refused; "+
-		"add a device with an invite from a signed-in browser", config.FlagSetupTokenBootstrap)
+	store, err := serverauth.NewCredentialStore()
+	if err != nil {
+		return "", fmt.Errorf("read passkeys: %w", err)
+	}
+	if !setupFileTokenAllowed(store) {
+		return "", fmt.Errorf("a passkey is already registered and %s is on, so a setup token would be refused; "+
+			"add a device with an invite from a signed-in browser. If no passkey works at this address, "+
+			"remove passkeys.json from the config directory and restart the server", config.FlagSetupTokenBootstrap)
+	}
+	return "If you just removed passkeys.json, restart the server first: it keeps passkeys in memory until then.", nil
 }
 
 // authHost is the part of *server.Server the auth wiring needs: the shared mux,

@@ -421,7 +421,7 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        config.FlagSetupTokenBootstrap,
-		Description: "Accept a print-qr-codes setup token only while no passkey exists. Add more devices with an invite from a signed-in browser; if every passkey is lost, remove the passkey file and restart. Applies at once. Default: off.",
+		Description: "Accept a print-qr-codes setup token only while no passkey is registered for the LAN or Tailscale address. Add more devices with an invite from a signed-in browser. A passkey from an old host name still counts: if none works, remove passkeys.json from the config directory and restart the server. Applies at once. Default: off.",
 	},
 	{
 		Name:        access.OwnerOnlyApprovalsFlag,

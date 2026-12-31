@@ -46,6 +46,7 @@ type SessionManager struct {
 	ceremonies          map[string]*ceremony    // key → ceremony session
 	authSessions        map[string]*authSession // sessionRef(token) → auth session
 	hashTokens          bool                    // new sessions are stored by hash; raw records are not loaded
+	droppedRefs         map[string]bool         // raw sessions dropped at load, replayed to revocation listeners
 	sessionsPath        string                  // file path for persistence; empty = in-memory only
 	stopCleanup         chan struct{}           // closed by Close to stop the cleanup goroutine
 	closeOnce           sync.Once
@@ -214,18 +215,22 @@ func (sm *SessionManager) loadFromDisk() {
 			add(s.TokenHash, s)
 		}
 	}
-	dropped := 0
 	for _, s := range p.Sessions {
 		switch {
 		case s.Token == "":
 		case sm.hashTokens:
-			dropped++
+			if now.Before(s.ExpiresAt) {
+				if sm.droppedRefs == nil {
+					sm.droppedRefs = make(map[string]bool)
+				}
+				sm.droppedRefs[sessionRef(s.Token)] = true
+			}
 		default:
 			add(sessionRef(s.Token), s)
 		}
 	}
 	log.Info("auth: loaded active sessions from disk", "count", len(sm.authSessions))
-	if dropped > 0 {
+	if dropped := len(sm.droppedRefs); dropped > 0 {
 		log.Info("auth: dropped sessions stored with a raw token; they must sign in again", "count", dropped)
 		sm.saveToDisk()
 	}

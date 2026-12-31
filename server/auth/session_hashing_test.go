@@ -95,3 +95,23 @@ func TestSessionHashing_should_RefuseAnEmptyToken_When_ARecordHasNoKey(t *testin
 	assert.False(t, sm.ValidateAuthSession(""))
 	assert.Empty(t, sm.authSessions)
 }
+
+func TestSessionHashing_should_RevokeDroppedSessions_When_AListenerRegisters(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "s.json")
+	raw := newSessionIn(t, openSessions(t, path))
+	kept := newSessionIn(t, openSessions(t, filepath.Join(t.TempDir(), "other.json")))
+
+	var matched []bool
+	openSessions(t, path, WithTokenHashing(true)).OnRevoke(func(match func(ref, rpID string) bool) {
+		matched = append(matched, match(sessionRef(raw), ""), match(sessionRef(kept), ""))
+	})
+
+	assert.Equal(t, []bool{true, false}, matched)
+}
+
+func TestSessionHashing_should_ReportNothing_When_NothingWasDropped(t *testing.T) {
+	t.Parallel()
+	openSessions(t, filepath.Join(t.TempDir(), "s.json"), WithTokenHashing(true)).
+		OnRevoke(func(func(ref, rpID string) bool) { t.Error("no session was dropped") })
+}

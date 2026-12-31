@@ -823,11 +823,8 @@ var (
 			if err != nil {
 				return fmt.Errorf("get config dir: %w", err)
 			}
-			store, err := serverauth.NewCredentialStore()
+			note, err := checkSetupTokenUsable()
 			if err != nil {
-				return fmt.Errorf("read passkeys: %w", err)
-			}
-			if err := checkSetupTokenUsable(store, passkeyProxyEnabled(config.LoadConfig())); err != nil {
 				return err
 			}
 			setupTokenPath := filepath.Join(configDir, serverauth.SetupTokenDir, serverauth.SetupTokenFile)
@@ -837,6 +834,9 @@ var (
 				return fmt.Errorf("generate setup token: %w", err)
 			}
 			fmt.Fprintf(os.Stderr, "New setup token written to %s (valid 1h)\n", setupTokenPath)
+			if note != "" {
+				fmt.Fprintln(os.Stderr, note)
+			}
 
 			lanIPs := detectLANIPs(cmd.Context())
 			lanIPStr := lanIPs[0]
