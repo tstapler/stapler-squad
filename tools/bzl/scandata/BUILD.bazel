@@ -193,6 +193,7 @@ filegroup(
         "//server/services/quota:go_sources",
         "//server/services/remote:go_sources",
         "//server/services/remoteregistry:go_sources",
+        "//server/services/reviewkit:go_sources",
         "//server/services/reviewqueuerpc:go_sources",
         "//server/services/rules:go_sources",
         "//server/services/searchrpc:go_sources",
