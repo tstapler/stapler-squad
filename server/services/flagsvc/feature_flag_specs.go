@@ -419,6 +419,10 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Name:        access.OwnerOnlyApprovalsFlag,
 		Description: "Only a signed-in browser may allow a tool call, loosen approval rules, write Claude or Slack config, change saved programs and session defaults, or start a session that skips prompts; deny always works, as do Slack clicks and rule reconciliation. It does not cover typing in the web or shell terminal. It does not stop commands being run through the app's shell or terminal features. Only the signed-in owner can change this flag. Default: off.",
 	},
+	{
+		Name:        config.FlagApprovalReviewerRestricted,
+		Description: "Run the autonomous-session approval reviewer with no tools, in an empty directory, and keep writes to Claude settings, .mcp.json and app config for a person. A backend that cannot disable tools leaves the request for a person. Applies at once. Default: off.",
+	},
 }
 
 // coreFlagSpecs returns a copy so callers cannot reorder or edit the table.

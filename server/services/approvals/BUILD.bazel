@@ -38,6 +38,7 @@ go_library(
         "//server/services/notify",
         "//server/services/piextension",
         "//server/services/questionkit",
+        "//server/services/reviewkit",
         "//server/services/secretscan",
         "//session",
         "//session/domain",
@@ -93,6 +94,7 @@ go_test(
         "hook_proof_test.go",
         "mcp_proof_test.go",
         "pi_extension_loaded_handler_test.go",
+        "reviewer_restricted_test.go",
         "testmain_test.go",
     ],
     # The sender table in approval_question_test.go reads these sources.
@@ -120,6 +122,7 @@ go_test(
         "//server/services/notify",
         "//server/services/piextension",
         "//server/services/questionkit",
+        "//server/services/reviewkit",
         "//session",
         "//session/domain",
         "//session/headless",

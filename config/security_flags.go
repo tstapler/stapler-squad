@@ -7,6 +7,8 @@ const (
 	FlagPaneWriteGate          = "pane_write_gate"
 	FlagMCPRulesTightenOnly    = "mcp_rules_tighten_only"
 	FlagApprovalOwnerOnly      = "approval_owner_only"
+	// FlagApprovalReviewerRestricted runs the autonomous approval reviewer without tools.
+	FlagApprovalReviewerRestricted = "approval_reviewer_restricted"
 )
 
 // FlagOn reads a feature flag from the current config file.
