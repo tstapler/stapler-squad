@@ -34,7 +34,7 @@ describe("OSC 8 URIs through our own ghostty-vt.wasm", () => {
     const { wasmTerm, term } = await termWith(`PR ${link(uri, "#1334")} merged`);
     expect(wasmTerm.getHyperlinkUri(1)).toBeNull(); // stock stub before the shim
     expect(installHyperlinkUri(term)).toBe(true);
-    const cells = wasmTerm.getLine(0)!;
+    const cells = wasmTerm.getLine(0) ?? [];
     const id = cells[3].hyperlink_id;
     expect(id).toBeGreaterThan(0);
     expect(cells[8].hyperlink_id).toBe(0);
@@ -47,7 +47,7 @@ describe("OSC 8 URIs through our own ghostty-vt.wasm", () => {
     const long = `https://example.com/${"x".repeat(1500)}`;
     const { wasmTerm, term } = await termWith(`${link("https://a.example/1", "A")} ${link(long, "B")}`);
     installHyperlinkUri(term);
-    const cells = wasmTerm.getLine(0)!;
+    const cells = wasmTerm.getLine(0) ?? [];
     const [a, b] = [cells[0].hyperlink_id, cells[2].hyperlink_id];
     expect(a).not.toBe(b);
     expect(wasmTerm.getHyperlinkUri(a)).toBe("https://a.example/1");
@@ -59,7 +59,7 @@ describe("OSC 8 URIs through our own ghostty-vt.wasm", () => {
     const { wasmTerm, term } = await termWith(`${link(uri, "#9")}${"\r\nfiller".repeat(8)}`);
     installHyperlinkUri(term);
     expect(wasmTerm.getScrollbackLength()).toBeGreaterThan(0);
-    const id = wasmTerm.getScrollbackLine(0)![0].hyperlink_id;
+    const id = (wasmTerm.getScrollbackLine(0) ?? [])[0].hyperlink_id;
     expect(wasmTerm.getHyperlinkUri(id)).toBe(uri);
   });
 });
