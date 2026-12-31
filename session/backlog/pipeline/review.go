@@ -832,6 +832,7 @@ func planArtifactsAllowedRoots(repoPath string) []string {
 	}
 	if configDir, err := config.GetConfigDir(); err == nil {
 		roots = append(roots, filepath.Join(configDir, "worktrees"))
+		roots = append(roots, filepath.Join(configDir, "triage-artifacts"))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		roots = append(roots, filepath.Join(home, ".stapler-squad", "triage-artifacts"))
@@ -854,6 +855,12 @@ func isPathUnderAnyRoot(cleanPath string, roots []string) bool {
 		return true
 	}
 	return false
+}
+
+// PlanArtifactsDirAllowed reports whether dir, an agent-settable
+// plan_artifacts_path, is under a root the server may read plans from.
+func PlanArtifactsDirAllowed(dir, repoPath string) bool {
+	return isPathUnderAnyRoot(filepath.Clean(dir), planArtifactsAllowedRoots(repoPath))
 }
 
 // readPlanFile reads plan.md from the given artifacts directory.

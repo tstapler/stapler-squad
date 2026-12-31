@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/detection"
+
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/driverrun"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -397,7 +399,7 @@ func TestAttemptBacklogNudge_FailedSend_StillReturnsNonZeroTime(t *testing.T) {
 	})
 
 	before := time.Now()
-	got := attemptBacklogNudge(context.Background(), inst, 6*time.Minute)
+	got, _ := attemptBacklogNudge(context.Background(), inst, 6*time.Minute, &promptState{})
 
 	if got.IsZero() {
 		t.Fatal("attemptBacklogNudge returned zero time on failed send — this reproduces BUG-041: " +
@@ -426,7 +428,7 @@ func TestAttemptBacklogNudge_FailedSend_RateLimitsRetry(t *testing.T) {
 	if !nudgeSentAt.IsZero() || idle <= driverBacklogNudgeDelay {
 		t.Fatal("test setup invalid: nudge guard should be open before the first attempt")
 	}
-	nudgeSentAt = attemptBacklogNudge(context.Background(), inst, idle)
+	nudgeSentAt, _ = attemptBacklogNudge(context.Background(), inst, idle, &promptState{})
 
 	// Second tick (simulating the very next driver poll, "idle" recomputed relative to the
 	// just-set nudgeSentAt so it is effectively ~0): guard must now be closed even though
@@ -1518,4 +1520,24 @@ func TestDriverRetryPaths_should_LeaveASessionAlone_When_AMoveHoldsIt(t *testing
 			t.Errorf("got (%v, %v) starts=%d, want (true, false) and no start", shouldContinue, shouldReturn, mock.startCalls)
 		}
 	})
+}
+
+func TestSendInitialPromptTick_should_KeepThePrompt_When_ADialogOutlastsTheAttemptLimit(t *testing.T) {
+	// Not t.Parallel(): t.Setenv keeps FindConversationFilePath off real session history.
+	t.Setenv("HOME", t.TempDir())
+	fakePM := &stuckDialogProcessManager{dialogText: trustDialogText}
+	inst, _ := newDialogGiveUpEscalationInstance(fakePM)
+	inst.SetDialogGate(func() bool { return true })
+	var sent bool
+	var sentAt time.Time
+	attempts := 0
+
+	for range 5 {
+		sendInitialPromptTick(context.Background(), inst, driverInitialPrompt, "", detection.StatusIdle,
+			time.Now().Add(-time.Second), &sent, &sentAt, &attempts, &promptState{})
+	}
+
+	if sent || attempts != 0 || fakePM.sendKeysCount.Load() != 0 {
+		t.Fatalf("sent=%v attempts=%d writes=%d, want nothing typed and no attempt spent", sent, attempts, fakePM.sendKeysCount.Load())
+	}
 }

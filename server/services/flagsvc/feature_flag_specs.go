@@ -3,6 +3,8 @@ package flagsvc
 import (
 	"slices"
 
+	"github.com/tstapler/stapler-squad/server/services/access"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
@@ -396,6 +398,34 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Name:        config.AskOwnerFlag,
 		Description: "Batched questions (ask_owner): one Review Queue entry per item with a single Submit. Stages: stage:ui, then stage:effects (waive, approve and close answers apply; switch on by name, the global value never turns it on), then stage:tool (agents may ask). Off stops new writes; existing rows stay answerable. Applies at once. Default: off.",
 		Scopes:      config.AskOwnerScopes(),
+	},
+	{
+		Name:        config.FlagApprovalDeliveryCheck,
+		Description: "Report failure, not success, for an approval decision no hook can receive (after a server restart or once the hook stopped waiting). Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagPushSubscriptionChecks,
+		Description: "Push subscriptions: accept only browser push services, and stop sending when the sign-in that made a subscription is revoked. Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagPaneWriteGate,
+		Description: "Hold agent, automated and signed-out terminal writes (the auto-yes daemon still accepts dialogs for sessions you enabled it on, unless an approval is pending) while a session waits on an approval or dialog, including a Claude screen that cannot be read. Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagMCPRulesTightenOnly,
+		Description: "Agents using the MCP rule tools may only add deny or escalate rules, never edit, delete or allow. Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagSessionTokenHashing,
+		Description: "Store sign-in sessions by a hash of their token, not the token itself. Takes effect at the next server restart, which signs every browser out once. Turning it off keeps hashed sessions working and stores new ones as before; an older binary does not read hashed sessions. Default: off.",
+	},
+	{
+		Name:        config.FlagSetupTokenBootstrap,
+		Description: "Accept a print-qr-codes setup token only while no passkey is registered for the LAN or Tailscale address. Add more devices with an invite from a signed-in browser. A passkey from an old host name still counts: if none works, remove passkeys.json from the config directory and restart the server. Applies at once. Default: off.",
+	},
+	{
+		Name:        access.OwnerOnlyApprovalsFlag,
+		Description: "Only a signed-in browser may allow a tool call, loosen approval rules, write Claude or Slack config, change saved programs and session defaults, or start a session that skips prompts; deny always works, as do Slack clicks and rule reconciliation. It does not cover typing in the web or shell terminal. It does not stop commands being run through the app's shell or terminal features. Only the signed-in owner can change this flag. Default: off.",
 	},
 }
 

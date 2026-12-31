@@ -3,7 +3,10 @@ load("//tools/bzl:go_test.bzl", "go_test")
 
 go_library(
     name = "analyticsstore",
-    srcs = ["analytics.go"],
+    srcs = [
+        "analytics.go",
+        "rewrite.go",
+    ],
     importpath = "github.com/tstapler/stapler-squad/session/analyticsstore",
     visibility = ["//visibility:public"],
     deps = [

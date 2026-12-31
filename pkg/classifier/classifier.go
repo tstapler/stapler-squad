@@ -572,23 +572,39 @@ func (c *RuleBasedClassifier) classifyInternal(payload PermissionRequestPayload,
 	return c.classifySingle(payload, ctx)
 }
 
+// AgentRuleIDPrefix marks a rule an agent added. Such a rule may only tighten: its
+// escalate never outranks a deny, whatever the priorities.
+const AgentRuleIDPrefix = "agent-"
+
 // classifySingle evaluates rules against a single (non-compound) payload.
 func (c *RuleBasedClassifier) classifySingle(payload PermissionRequestPayload, ctx ClassificationContext) ClassificationResult {
+	var agentEscalate *ClassificationResult
 	for _, rule := range c.rules {
-		if !rule.Enabled {
+		if !rule.Enabled || !c.matchesRule(rule, payload, ctx) {
 			continue
 		}
-		if c.matchesRule(rule, payload, ctx) {
-			return ClassificationResult{
-				Decision:    rule.Decision,
-				RiskLevel:   rule.RiskLevel,
-				Reason:      rule.Reason,
-				Alternative: rule.Alternative,
-				RuleID:      rule.ID,
-				RuleName:    rule.Name,
-				Source:      rule.Source,
-			}
+		result := ClassificationResult{
+			Decision:    rule.Decision,
+			RiskLevel:   rule.RiskLevel,
+			Reason:      rule.Reason,
+			Alternative: rule.Alternative,
+			RuleID:      rule.ID,
+			RuleName:    rule.Name,
+			Source:      rule.Source,
 		}
+		if rule.Decision == Escalate && strings.HasPrefix(rule.ID, AgentRuleIDPrefix) {
+			if agentEscalate == nil {
+				agentEscalate = &result
+			}
+			continue
+		}
+		if agentEscalate != nil && rule.Decision != AutoDeny {
+			continue
+		}
+		return result
+	}
+	if agentEscalate != nil {
+		return *agentEscalate
 	}
 	return ClassificationResult{
 		Decision:  Escalate,

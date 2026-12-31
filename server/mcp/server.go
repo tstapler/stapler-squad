@@ -26,6 +26,8 @@ type coreConfig struct {
 	peers     PeerLister
 	plugins   *session.PluginRegistry
 	refParser backlogtools.TrackerRefParser
+	// askRedactor scrubs ask_owner context; nil refuses context.
+	askRedactor func(string) string
 	// wakeMetrics is the process-wide wake counter mirror; nil drops counts (a nil *wakes.Metrics is a no-op).
 	wakeMetrics *wakes.Metrics
 	// openWorktree builds worktrees for the VCS and stuck-report tools; nil reports them unavailable.
@@ -77,6 +79,12 @@ func WithNudgeGate(g NudgeGate) CoreOption {
 // NudgeGateFromOptions returns the nudge gate the options carry, or nil.
 func NudgeGateFromOptions(opts ...CoreOption) NudgeGate {
 	return newCoreConfig(opts).nudgeGate
+}
+
+// WithAskRedactor supplies the scrubber ask_owner runs on a question's context
+// before storing it. Without it an ask that carries context is refused.
+func WithAskRedactor(redact func(string) string) CoreOption {
+	return func(c *coreConfig) { c.askRedactor = redact }
 }
 
 // WithPluginRegistry supplies the item-source plugins the tracker import tools

@@ -52,6 +52,9 @@ func (s *SessionService) UpdateClaudeConfig(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateClaudeConfigRequest],
 ) (*connect.Response[sessionv1.UpdateClaudeConfigResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "write a Claude config file"); err != nil {
+		return nil, err
+	}
 	return s.configSvc.UpdateClaudeConfig(ctx, req)
 }
 
@@ -346,6 +349,11 @@ func (s *SessionService) ResolveApproval(
 	ctx context.Context,
 	req *connect.Request[sessionv1.ResolveApprovalRequest],
 ) (*connect.Response[sessionv1.ResolveApprovalResponse], error) {
+	if req.Msg.GetDecision() != "deny" {
+		if err := s.requireOwnerToLoosen(ctx, "allow a tool call"); err != nil {
+			return nil, err
+		}
+	}
 	return s.approvalSvc.ResolveApproval(ctx, req)
 }
 
@@ -370,6 +378,11 @@ func (s *SessionService) UpsertApprovalRule(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpsertApprovalRuleRequest],
 ) (*connect.Response[sessionv1.UpsertApprovalRuleResponse], error) {
+	if !s.onlyTightens(ctx, req.Msg.GetRule()) {
+		if err := s.requireOwnerToLoosen(ctx, "write an approval rule"); err != nil {
+			return nil, err
+		}
+	}
 	return s.rulesSvc.UpsertApprovalRule(ctx, req)
 }
 
@@ -378,6 +391,9 @@ func (s *SessionService) DeleteApprovalRule(
 	ctx context.Context,
 	req *connect.Request[sessionv1.DeleteApprovalRuleRequest],
 ) (*connect.Response[sessionv1.DeleteApprovalRuleResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "delete an approval rule"); err != nil {
+		return nil, err
+	}
 	return s.rulesSvc.DeleteApprovalRule(ctx, req)
 }
 
@@ -467,6 +483,9 @@ func (s *SessionService) BulkUpsertRules(
 	ctx context.Context,
 	req *connect.Request[sessionv1.BulkUpsertRulesRequest],
 ) (*connect.Response[sessionv1.BulkUpsertRulesResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "import approval rules"); err != nil {
+		return nil, err
+	}
 	return s.rulesSvc.BulkUpsertRules(ctx, req)
 }
 
@@ -751,6 +770,9 @@ func (s *SessionService) ResolveDefaults(ctx context.Context, req *connect.Reque
 
 // UpdateGlobalDefaults replaces the global default fields.
 func (s *SessionService) UpdateGlobalDefaults(ctx context.Context, req *connect.Request[sessionv1.UpdateGlobalDefaultsRequest]) (*connect.Response[sessionv1.UpdateGlobalDefaultsResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "change the global defaults"); err != nil {
+		return nil, err
+	}
 	return s.defaultsSvc.UpdateGlobalDefaults(ctx, req)
 }
 
@@ -761,6 +783,9 @@ func (s *SessionService) GetSlackConfig(ctx context.Context, req *connect.Reques
 
 // UpdateSlackConfig updates the Slack notification configuration.
 func (s *SessionService) UpdateSlackConfig(ctx context.Context, req *connect.Request[sessionv1.UpdateSlackConfigRequest]) (*connect.Response[sessionv1.UpdateSlackConfigResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "change the Slack configuration"); err != nil {
+		return nil, err
+	}
 	return s.slackConfigSvc.UpdateSlackConfig(ctx, req)
 }
 
@@ -846,6 +871,9 @@ func (s *SessionService) SetSharedCallbackConfig(cfg *config.Config, mu *sync.RW
 
 // UpsertProfile creates or updates a named profile.
 func (s *SessionService) UpsertProfile(ctx context.Context, req *connect.Request[sessionv1.UpsertProfileRequest]) (*connect.Response[sessionv1.UpsertProfileResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "save a profile"); err != nil {
+		return nil, err
+	}
 	return s.defaultsSvc.UpsertProfile(ctx, req)
 }
 
@@ -856,6 +884,9 @@ func (s *SessionService) DeleteProfile(ctx context.Context, req *connect.Request
 
 // UpsertDirectoryRule creates or updates a directory rule.
 func (s *SessionService) UpsertDirectoryRule(ctx context.Context, req *connect.Request[sessionv1.UpsertDirectoryRuleRequest]) (*connect.Response[sessionv1.UpsertDirectoryRuleResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "save a directory rule"); err != nil {
+		return nil, err
+	}
 	return s.defaultsSvc.UpsertDirectoryRule(ctx, req)
 }
 
@@ -885,6 +916,9 @@ func (s *SessionService) ListAliases(ctx context.Context, req *connect.Request[s
 
 // UpsertAlias creates or updates a named alias preset.
 func (s *SessionService) UpsertAlias(ctx context.Context, req *connect.Request[sessionv1.UpsertAliasRequest]) (*connect.Response[sessionv1.UpsertAliasResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "save an alias"); err != nil {
+		return nil, err
+	}
 	return s.defaultsSvc.UpsertAlias(ctx, req)
 }
 
@@ -900,6 +934,9 @@ func (s *SessionService) ListProgramsConfig(ctx context.Context, req *connect.Re
 
 // UpsertProgramConfig creates or updates a custom program configuration.
 func (s *SessionService) UpsertProgramConfig(ctx context.Context, req *connect.Request[sessionv1.UpsertProgramConfigRequest]) (*connect.Response[sessionv1.UpsertProgramConfigResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "save a program"); err != nil {
+		return nil, err
+	}
 	return s.defaultsSvc.UpsertProgramConfig(ctx, req)
 }
 

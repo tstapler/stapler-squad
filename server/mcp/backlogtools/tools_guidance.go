@@ -12,6 +12,7 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/epicplan"
@@ -32,6 +33,11 @@ type GuidanceRequestResult struct {
 	Questions []domain.Question `json:"questions,omitempty"`
 	Answer    string            `json:"answer,omitempty"`
 	Status    string            `json:"status"`
+	// The Ask fields are set for a batched ask, whose question_text is only its
+	// title. The owner answers it in the Review Queue.
+	AskQuestions []domain.AskQuestion     `json:"ask_questions,omitempty"`
+	AskAnswers   []domain.AskAnswer       `json:"ask_answers,omitempty"`
+	AskEffects   []domain.AskEffectResult `json:"ask_effects,omitempty"`
 	// AnsweredAt (RFC 3339) and DeliveryState let a respawned agent see that a stored
 	// answer is waiting even though nothing was pushed to its pane.
 	AnsweredAt    string `json:"answered_at,omitempty"`
@@ -77,7 +83,33 @@ func guidanceRequestToResult(d *domain.GuidanceRequestData) GuidanceRequestResul
 			res.Questions = payload.Questions()
 		}
 	}
+	if d.AskVersion > 0 {
+		setAskResult(&res, d)
+	}
 	return res
+}
+
+// setAskResult adds the typed questions, answers and effect results of a batched
+// ask. A column that does not parse is logged and left out, so the row still reads.
+func setAskResult(res *GuidanceRequestResult, d *domain.GuidanceRequestData) {
+	decode := func(column, raw string, into any) {
+		if raw == "" {
+			return
+		}
+		if err := json.Unmarshal([]byte(raw), into); err != nil {
+			log.Warn("[get_guidance_request] unreadable ask column", "id", d.ID, "column", column, "error", err)
+		}
+	}
+	if spec, err := domain.ParseStoredAskSpec(d.AskSpecJSON, ""); err != nil {
+		log.Warn("[get_guidance_request] unreadable ask spec", "id", d.ID, "error", err)
+	} else {
+		for _, q := range spec.Questions {
+			q.Target = nil // server-side stale check, meaningless to the agent
+			res.AskQuestions = append(res.AskQuestions, q)
+		}
+	}
+	decode("ask_answers_json", d.AskAnswersJSON, &res.AskAnswers)
+	decode("ask_effects_json", d.AskEffectsJSON, &res.AskEffects)
 }
 
 // parseGuidanceOptionsArg converts create_guidance_request's raw "options"

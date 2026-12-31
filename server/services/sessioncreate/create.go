@@ -237,6 +237,11 @@ func (h *Handler) CreateSession(
 	if req.Msg.Title == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("title is required"))
 	}
+	if h.d.Authorize != nil {
+		if err := h.d.Authorize(ctx, req.Msg); err != nil {
+			return nil, err
+		}
+	}
 	if requiresExplicitPath(req.Msg) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("path is required"))
 	}

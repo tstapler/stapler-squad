@@ -96,8 +96,8 @@ jobs:
           cache-save: ${{ github.ref == 'refs/heads/main' }}
 
       # Remote cache in the repo's own GitHub Actions cache (tstapler/bazel-cache-proxy). Main writes, PRs only read (the
-      # start action's upload=auto), so a PR never evicts main's blobs. A proxy that fails to start leaves the build on the
-      # disk cache alone.
+      # start action's upload=auto), so a PR never evicts main's blobs. A proxy that fails to start leaves the build with
+      # no shared cache: slower, not broken.
       - name: Guard the experiment cache prefix
         if: github.event_name == 'workflow_dispatch' && inputs.cache_prefix != '' && inputs.cache_prefix != 'bazel-main'
         env:
@@ -108,7 +108,7 @@ jobs:
       - name: Start the remote cache proxy
         id: proxy
         if: steps.scope.outputs.code == 'true'
-        continue-on-error: true  # a failed cargo install must leave the build on the disk cache
+        continue-on-error: true  # a failed cargo install must leave an uncached build, not a red one
         uses: ./.github/actions/bazel-cache-proxy/start
         with:
           prefix: ${{ inputs.cache_prefix || 'bazel-main' }}
@@ -166,8 +166,14 @@ jobs:
         if: steps.half.outputs.need == 'true'
         env:
           BAZEL_CACHE_NO_LINK: ${{ vars.BAZEL_CACHE_NO_LINK }}
+          BAZEL_DISK_CACHE: ${{ vars.BAZEL_DISK_CACHE }}
           BAZEL_SANDBOX_TUNING: ${{ vars.BAZEL_SANDBOX_TUNING }}
         run: |
+          # .bazelrc turns on a disk cache for dev machines. Nothing saves it here, so it only holds a second copy of every
+          # output (up to 30 GB on main, where run 52982448321 ran out of disk). With the BAZEL_DISK_CACHE rollback on,
+          # setup-bazel sets its own disk cache, and that one stays.
+          disk_cache="--disk_cache="
+          if [ "$BAZEL_DISK_CACHE" = true ]; then disk_cache=""; fi
           # The proxy restores its packs before the listener binds, and the start action waits only about 10 s.
           if [ -f "$RUNNER_TEMP/bazel-cache-proxy/pid" ]; then
           for _ in $(seq 300); do curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1 && break; sleep 1; done
@@ -180,10 +186,10 @@ jobs:
             if [ "$BAZEL_CACHE_NO_LINK" = true ]; then flags="$flags --modify_execution_info=GoLink=+no-remote-cache"; fi
             # Experiment (repo var): keep stashed sandbox contents in memory (reuse_sandbox_directories is already on by default). Costs RAM; /dev/shm sandbox_base rejected (175 MB link outputs cross filesystems).
             if [ "$BAZEL_SANDBOX_TUNING" = true ]; then flags="$flags --experimental_inmemory_sandbox_stashes"; fi
-            echo "REMOTE_CACHE_FLAGS=$flags" >> "$GITHUB_ENV"
+            echo "REMOTE_CACHE_FLAGS=$flags $disk_cache" >> "$GITHUB_ENV"
           else
             echo "::warning::remote cache proxy is not healthy; building without it"
-            echo "REMOTE_CACHE_FLAGS=--remote_upload_local_results=false" >> "$GITHUB_ENV"
+            echo "REMOTE_CACHE_FLAGS=--remote_upload_local_results=false $disk_cache" >> "$GITHUB_ENV"
           fi
 
       # Gate logic lives in tools/ci/bazel-gates (offline-testable); each failure prints its remedy command.

@@ -196,6 +196,29 @@ func refusedQuestions(row *ent.GuidanceRequest) map[string]bool {
 	return refused
 }
 
+// CancelAskIfAsker cancels an open ask only while asker still owns it, so one
+// that another session has since taken over is left standing.
+func (r *Repo) CancelAskIfAsker(ctx context.Context, id uuid.UUID, asker, reason string) (applied bool, err error) {
+	n, err := r.client.GuidanceRequest.Update().
+		Where(
+			guidancerequest.ID(id),
+			guidancerequest.AskVersionGT(0),
+			guidancerequest.AskerSessionUUID(asker),
+			guidancerequest.AnsweredAtIsNil(),
+			guidancerequest.CancelledAtIsNil(),
+		).
+		SetCancelledAt(time.Now()).
+		SetCancelReason(reason).
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("cancel ask %s (%s): %w", id, reason, err)
+	}
+	if n > 0 {
+		r.publishGuidanceChangeByID(ctx, id)
+	}
+	return n > 0, nil
+}
+
 // AnswerAsk validates the answers against the stored spec and writes them, the
 // effect list (one per question) and the server's summary in one conditional
 // update. applied is false when the row was already answered or cancelled.

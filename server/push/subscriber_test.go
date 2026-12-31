@@ -470,3 +470,15 @@ func TestBuildInlineNotification_should_LinkTheBacklogItem_When_QuestionIsItemSc
 	require.True(t, ok)
 	assert.Equal(t, "/backlog?item=item-1", n.Data["url"])
 }
+
+func TestBuildInlineNotification_should_LinkTheReviewQueue_When_AskIsBatched(t *testing.T) {
+	t.Parallel()
+	n, ok := buildInlineNotification(&events.Event{
+		Type: events.EventNotification, Timestamp: time.Now(), SessionID: "item-1", NotificationID: "guidance-r1",
+		NotificationPriority: priorityUrgent, NotificationTitle: "2 questions", NotificationMessage: "1. a",
+		NotificationMetadata: map[string]string{"item_id": "item-1", "guidance_request_id": "r1", "ask_id": "r1"},
+	})
+
+	require.True(t, ok)
+	assert.Equal(t, "/review-queue?ask=r1", n.Data["url"])
+}

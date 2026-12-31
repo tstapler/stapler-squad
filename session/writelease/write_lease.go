@@ -99,6 +99,7 @@ type HeldLease struct {
 	writer     string
 	acquiredAt time.Time
 	id         uint64
+	humanTyped bool  // set before the first write, see AllowHumanTyped
 	state      *Slot // nil for a non-exclusive lease (flag off)
 	holder     Holder
 	once       sync.Once

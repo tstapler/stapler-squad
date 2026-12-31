@@ -873,6 +873,9 @@ func (h *httpHandlers) revokeCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Which device held the removed passkey is unknown, so every one of its address
+	// re-registers for push; a still signed-in device does so when it next opens.
+	h.sessions.notifyRevoked(func(_, rpID string) bool { return !h.rpScoped() || rpID == removedRP })
 	lastCredential := h.revokeSessionsIfLastCredential(removedRP)
 
 	jsonResponse(w, map[string]interface{}{

@@ -37,6 +37,7 @@ alias(
 go_test(
     name = "classifier_test",
     srcs = [
+        "agent_rule_test.go",
         "classifier_python_stdin_test.go",
         "classifier_refs_test.go",
         "classifier_test.go",

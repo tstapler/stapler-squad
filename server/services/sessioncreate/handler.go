@@ -87,6 +87,8 @@ type Deps struct {
 	Instances            func() []*instance.Instance
 	RemoveFromAllPollers func(id string)
 	ArchiveSession       func(context.Context, *connect.Request[sessionv1.ArchiveSessionRequest]) (*connect.Response[sessionv1.ArchiveSessionResponse], error)
+	// Authorize refuses a request its caller may not make; nil allows all.
+	Authorize func(context.Context, *sessionv1.CreateSessionRequest) error
 }
 
 // Handler implements the session creation RPCs and spawners.

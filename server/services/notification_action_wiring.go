@@ -71,6 +71,11 @@ func (s *SessionService) InvokeNotificationAction(
 	ctx context.Context,
 	req *connect.Request[sessionv1.InvokeNotificationActionRequest],
 ) (*connect.Response[sessionv1.InvokeNotificationActionResponse], error) {
+	if req.Msg.GetActionKind() == sessionv1.ActionKind_ACTION_KIND_APPROVE {
+		if err := s.requireOwnerToLoosen(ctx, "approve from a notification"); err != nil {
+			return nil, err
+		}
+	}
 	if s.actionDispatcher == nil {
 		return connect.NewResponse(&sessionv1.InvokeNotificationActionResponse{
 			Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_FLAG_OFF, Detail: flagsvc.FlagOffMessage,

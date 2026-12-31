@@ -4,7 +4,9 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "secretscan",
     srcs = [
+        "command_rules.go",
         "error_detail.go",
+        "redact_command.go",
         "redact_for_model.go",
         "redaction_sentinels.go",
         "secret_scanner.go",
@@ -22,6 +24,7 @@ alias(
 go_test(
     name = "secretscan_test",
     srcs = [
+        "command_rules_test.go",
         "error_detail_test.go",
         "redaction_sentinels_test.go",
         "secret_scanner_test.go",

@@ -136,6 +136,9 @@ func (s *SessionService) steerUnderLease(ctx context.Context, auth steerAuthoriz
 	if !ok {
 		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, writelease.ErrLeaseBusy)
 	}
+	if access.HumanTypedWrite(ctx) {
+		lease.AllowHumanTyped()
+	}
 	return s.steerAuthorized(ctx, auth, lease, instance, message)
 }
 
@@ -170,6 +173,14 @@ func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthoriz
 		if controller == nil {
 			lease.Release()
 			return fmt.Errorf("steer autonomous session %q: controller not started", instance.Snapshot().Title)
+		}
+
+		// This path does not go through the submit primitives, so it gates itself.
+		if !lease.HumanTyped() {
+			if err := instance.CheckFreeformWrite(); err != nil {
+				lease.Release()
+				return fmt.Errorf("steer autonomous session %q: %w", instance.Snapshot().Title, err)
+			}
 		}
 
 		// Only the PTY write is awaited: the turn can run for minutes. The bound

@@ -16,6 +16,7 @@ var (
 	_ writelease.PaneSubmitter     = (*Instance)(nil)
 	_ writelease.PaneOwnerVerifier = (*Instance)(nil)
 	_ writelease.PaneCapturer      = (*Instance)(nil)
+	_ writelease.DialogGate        = (*Instance)(nil)
 )
 
 // LeaseSeedUUID implements writelease.Holder. It reads the field, not the

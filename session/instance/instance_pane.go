@@ -4,6 +4,7 @@ package instance
 // forwarders that claudectl and the lease-carrying submit interfaces need.
 
 import (
+	"context"
 	"os"
 
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -59,6 +60,11 @@ func (h paneHost) SetAltScreenActiveBootstrap(active bool) { h.i.SetAltScreenAct
 
 // CapturePaneContent forwards to pane.Terminal.CapturePaneContent.
 func (i *Instance) CapturePaneContent() (string, error) { return i.Terminal().CapturePaneContent() }
+
+// CapturePaneContentContext forwards to pane.Terminal.CapturePaneContentContext.
+func (i *Instance) CapturePaneContentContext(ctx context.Context) (string, error) {
+	return i.Terminal().CapturePaneContentContext(ctx)
+}
 
 // GetPTYReader forwards to pane.Terminal.GetPTYReader.
 func (i *Instance) GetPTYReader() (*os.File, error) { return i.Terminal().GetPTYReader() }

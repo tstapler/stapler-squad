@@ -11,6 +11,7 @@ export const COPY = {
   deny: "Deny",
   open: "Open",
   openSession: "Open session",
+  answerInReviewQueue: "Answer in Review Queue",
   back: "Back",
   retry: "Retry",
   refresh: "Refresh",

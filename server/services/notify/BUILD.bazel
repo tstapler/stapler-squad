@@ -59,6 +59,7 @@ go_test(
     name = "notify_test",
     srcs = [
         "backlog_notifier_test.go",
+        "guidance_ask_notifier_test.go",
         "guidance_created_notifier_test.go",
         "helpers_test.go",
         "local_caller_test.go",

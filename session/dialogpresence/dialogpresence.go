@@ -97,12 +97,18 @@ func DialogPresenceFromCapture(capture string, err error) DialogPresence {
 	return PaneShowsDialog(capture)
 }
 
+// PlainLine strips ANSI and turns non-breaking spaces into spaces: Claude Code writes
+// U+00A0 after its prompt glyph.
+func PlainLine(line string) string {
+	return strings.ReplaceAll(ANSIEscape.ReplaceAllString(line, ""), "\u00a0", " ")
+}
+
 // presenceLines strips ANSI, the `│ ` gutter and blank lines; it keeps the
 // `❯` glyph, which normalizeDialogLine removes.
 func presenceLines(capture string) []string {
 	var out []string
 	for _, raw := range strings.Split(capture, "\n") {
-		l := strings.TrimRightFunc(ANSIEscape.ReplaceAllString(raw, ""), unicode.IsSpace)
+		l := strings.TrimRightFunc(PlainLine(raw), unicode.IsSpace)
 		l = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), Gutter))
 		if l != "" {
 			out = append(out, l)

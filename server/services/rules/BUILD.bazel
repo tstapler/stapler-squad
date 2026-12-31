@@ -41,6 +41,7 @@ alias(
 go_test(
     name = "rules_test",
     srcs = [
+        "analytics_redaction_test.go",
         "analytics_store_test.go",
         "config_file_rules_reload_test.go",
         "fixtures_test.go",
@@ -54,6 +55,7 @@ go_test(
     embed = [":rules"],
     deps = [
         "//config",
+        "//internal/hookipc",
         "//pkg/classifier",
         "//proto/session/v1:sessionv1_go",
         "//server/notifications",

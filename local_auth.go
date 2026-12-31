@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/server"
 	serverauth "github.com/tstapler/stapler-squad/server/auth"
 	"github.com/tstapler/stapler-squad/server/middleware"
+	"github.com/tstapler/stapler-squad/server/push"
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/telemetry"
 )
@@ -31,10 +32,48 @@ var (
 // same auth-sessions.json would overwrite each other's persisted sessions.
 func sharedAuthSessions(configDir string) *serverauth.SessionManager {
 	authSessionsOnce.Do(func() {
-		authSessions = serverauth.NewSessionManager(filepath.Join(configDir, "auth-sessions.json"),
-			serverauth.WithMetrics(telemetry.GetMeter()))
+		authSessions = newAuthSessions(configDir)
 	})
 	return authSessions
+}
+
+func newAuthSessions(configDir string) *serverauth.SessionManager {
+	return serverauth.NewSessionManager(filepath.Join(configDir, "auth-sessions.json"),
+		serverauth.WithMetrics(telemetry.GetMeter()),
+		serverauth.WithTokenHashing(config.FlagOn(config.FlagSessionTokenHashing)))
+}
+
+// newRemoteSetupManager is the SetupManager for :8444. Under
+// setup_token_bootstrap_only a token-file token counts only while there is no LAN passkey.
+func newRemoteSetupManager(store *serverauth.CredentialStore) *serverauth.SetupManager {
+	mgr := serverauth.NewSetupManager()
+	mgr.SetFileTokenGate(func() bool { return setupFileTokenAllowed(store) })
+	return mgr
+}
+
+// Only LAN passkeys (no RP ID) can sign in on :8444, so proxy passkeys never block.
+// The store does not record a LAN passkey's host name, so one from an old name still does.
+func setupFileTokenAllowed(store *serverauth.CredentialStore) bool {
+	return !config.FlagOn(config.FlagSetupTokenBootstrap) || !store.HasCredentialsForRP("")
+}
+
+// checkSetupTokenUsable stops print-qr-codes from printing a link the running
+// server would refuse. The note warns that the server's passkeys may differ from
+// the file's. The store is opened only when the flag is on.
+func checkSetupTokenUsable() (note string, err error) {
+	if !config.FlagOn(config.FlagSetupTokenBootstrap) {
+		return "", nil
+	}
+	store, err := serverauth.NewCredentialStore()
+	if err != nil {
+		return "", fmt.Errorf("read passkeys: %w", err)
+	}
+	if !setupFileTokenAllowed(store) {
+		return "", fmt.Errorf("a passkey is already registered and %s is on, so a setup token would be refused; "+
+			"add a device with an invite from a signed-in browser. If no passkey works at this address, "+
+			"remove passkeys.json from the config directory and restart the server", config.FlagSetupTokenBootstrap)
+	}
+	return "If you just removed passkeys.json, restart the server first: it keeps passkeys in memory until then.", nil
 }
 
 // authHost is the part of *server.Server the auth wiring needs: the shared mux,
@@ -44,6 +83,7 @@ type authHost interface {
 	Mux() *http.ServeMux
 	SetupAuth(authMiddleware func(http.Handler) http.Handler, requiresAuth bool)
 	SetOwnerSessionValidator(valid func(token string) bool)
+	SetPushSessionRegistry(reg push.SessionRegistry)
 	IsTrustedProxyHost(host string) bool
 	IsAllowedOrigin(origin string) bool
 }
@@ -115,6 +155,7 @@ func setupLocalAuth(srv authHost, cfg *config.Config, withStatusRoute bool) erro
 	// Owner-only actions need a signed-in browser whatever require_local_auth says.
 	sessions := sharedAuthSessions(configDir)
 	srv.SetOwnerSessionValidator(sessions.ValidateAuthSession)
+	srv.SetPushSessionRegistry(sessions)
 	validator := serverauth.NewLocalValidator(sessions, token)
 	loginOpts := []serverauth.LocalLoginOption{
 		serverauth.WithLoginHeaderHint(localTokenHeaderHint(configDir)),

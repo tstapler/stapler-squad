@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/writelease"
+
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -2088,6 +2090,27 @@ func TestUpdateSession_SteerMessage_NonAutonomousSession_SendKeysFailure_Returns
 // Prior to Story 1.1.2 this test used an instance with no controller wired at
 // all and asserted success — that assertion documented the swallowed-error
 // bug Story 1.1.2 fixes (a nil controller now returns an error; see
+func TestUpdateSession_SteerMessage_should_Refuse_When_TheScreenIsUnreadableAndTheGateIsOn(t *testing.T) {
+	t.Parallel()
+	fix := setupForkTestFixture(t)
+	t.Cleanup(fix.cleanup)
+
+	inst := instance.NewWithData(fields.Data{
+		Title: "autonomous-dialog", Path: "/tmp/test", Status: domain.Active, Program: "claude",
+		Permissions: domain.GetManagedPermissions(), AutonomousMode: true,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	})
+	inst.SetDialogGate(func() bool { return true })
+	inst.SetControllerForTest(newRealControllerForTest(t, "autonomous-dialog", true))
+	svctest.AddInstanceToPoller(fix.poller, inst)
+
+	msg := "1"
+	_, err := fix.svc.UpdateSession(context.Background(), connect.NewRequest(&sessionv1.UpdateSessionRequest{
+		Id: "autonomous-dialog", SteerMessage: &msg,
+	}))
+	require.ErrorIs(t, err, writelease.ErrDialogPending)
+}
+
 // TestUpdateSession_SteerMessage_AutonomousNilController_NowReturnsError).
 func TestUpdateSession_SteerMessage_AutonomousSession_StillUsesController(t *testing.T) {
 	fix := setupForkTestFixture(t)
@@ -2163,10 +2186,12 @@ type fakeControllerInstance struct {
 	ptyReader *os.File
 }
 
-func (f *fakeControllerInstance) GetTitle() string                    { return f.title }
-func (f *fakeControllerInstance) GetStableID() string                 { return f.title }
-func (f *fakeControllerInstance) GetPTYReader() (*os.File, error)     { return f.ptyReader, nil }
-func (f *fakeControllerInstance) Preview() (string, error)            { return "", nil }
+func (f *fakeControllerInstance) GetTitle() string                { return f.title }
+func (f *fakeControllerInstance) GetStableID() string             { return f.title }
+func (f *fakeControllerInstance) GetPTYReader() (*os.File, error) { return f.ptyReader, nil }
+func (f *fakeControllerInstance) CapturePaneContentContext(context.Context) (string, error) {
+	return "", nil
+}
 func (f *fakeControllerInstance) LastMeaningfulOutputTime() time.Time { return time.Time{} }
 func (f *fakeControllerInstance) GetCreatedAt() time.Time             { return time.Time{} }
 func (f *fakeControllerInstance) SetLastMeaningfulOutput(_ time.Time) {}

@@ -123,6 +123,9 @@ type driverAttempt struct {
 	// deadSince is when the pane was first probed dead in the current unbroken
 	// run of dead probes; zero when the last probe found it alive.
 	deadSince time.Time
+	// prompt and nudge track automated text held back by a dialog.
+	prompt promptState
+	nudge  promptState
 }
 
 func newDriverAttempt(inst *instance.Instance, initialPrompt string, now time.Time) driverAttempt {
@@ -388,7 +391,7 @@ func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, ini
 		}
 
 		if !attempt.sentInitial {
-			sendInitialPromptTick(ctx, inst, initialPrompt, output, detectedSt, readyDeadline, &attempt.sentInitial, &attempt.initialPromptSentAt, &sendAttempts)
+			sendInitialPromptTick(ctx, inst, initialPrompt, output, detectedSt, readyDeadline, &attempt.sentInitial, &attempt.initialPromptSentAt, &sendAttempts, &attempt.prompt)
 			continue
 		}
 
@@ -646,7 +649,7 @@ func handleStartupDialogTick(inst *instance.Instance, tailed string, startupLatc
 // injection: waiting for an idle prompt, re-checking whether a conversation
 // already started underneath us, sending the prompt, and read-back
 // verification. The caller always `continue`s the loop after calling this.
-func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initialPrompt string, output string, detectedSt detection.DetectedStatus, readyDeadline time.Time, sentInitial *bool, initialPromptSentAt *time.Time, sendAttempts *int) {
+func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initialPrompt string, output string, detectedSt detection.DetectedStatus, readyDeadline time.Time, sentInitial *bool, initialPromptSentAt *time.Time, sendAttempts *int, pending *promptState) {
 	// markSent records every "we're done trying to send" transition below
 	// through the same path so it's always durably persisted (via
 	// Instance.SetInitialPromptSentAt's injected repo) -- not just reflected
@@ -656,6 +659,14 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 		*sentInitial = true
 		*initialPromptSentAt = now
 		inst.SetInitialPromptSentAt(now)
+	}
+
+	if pending.unsent {
+		// Only a conversation on disk shows that a person submitted it.
+		if _, err := claudehistory.FindConversationFilePath(ctx, inst.GetStableID()); err == nil {
+			markSent()
+		}
+		return
 	}
 
 	// Wait for StatusIdle specifically: the `^>\s*▌?\s*$` pattern confirms
@@ -730,36 +741,11 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 	contentBefore, _ := inst.Terminal().PreviewContext(ctx)
 
 	if err := submitInitialPrompt(ctx, inst, lease, initialPrompt); err != nil {
-		if errors.Is(err, writelease.ErrNoLease) || errors.Is(err, writelease.ErrLeaseMismatch) {
-			// A programming error (the lease was acquired just above), not a
-			// failed delivery: it must neither count toward the attempt limit
-			// nor drop the prompt.
-			*sendAttempts--
-			log.Error("SessionDriver: lease API refused the initial prompt write", "session", inst.Title, "err", err)
-			return
-		}
-		if errors.Is(err, ErrPromptUndeliverable) {
-			// Deterministic: retrying cannot help, so stop and tell the operator.
-			log.Error("SessionDriver: initial prompt cannot be delivered; not sending it",
-				"session", inst.Title, "promptLen", len(initialPrompt), "err", err)
-			instance.MarkSessionNeedsAttention(inst, "initial prompt not delivered: "+err.Error())
-			markSent()
-			return
-		}
-		log.Warn("SessionDriver: failed to send initial prompt",
-			"session", inst.Title,
-			"claudeAtPrompt", claudeAtPrompt,
-			"timedOut", timedOut,
-			"attempt", *sendAttempts,
-			"err", err,
-		)
-		if *sendAttempts >= 3 {
-			log.Error("SessionDriver: giving up on initial prompt after 3 failed attempts",
-				"session", inst.Title,
-			)
+		if handleInitialPromptError(inst, err, len(initialPrompt), sendAttempts, pending,
+			"claudeAtPrompt", claudeAtPrompt, "timedOut", timedOut) {
 			markSent()
 		}
-		// sentInitial stays false → retry next tick
+		// Otherwise sentInitial stays false and the next tick retries.
 		return
 	}
 
@@ -810,6 +796,38 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 	markSent()
 }
 
+// handleInitialPromptError accounts for a failed initial prompt submit. done is true when
+// the prompt must not be tried again.
+func handleInitialPromptError(inst *instance.Instance, err error, promptLen int, sendAttempts *int, pending *promptState, logAttrs ...any) (done bool) {
+	if errors.Is(err, writelease.ErrNoLease) || errors.Is(err, writelease.ErrLeaseMismatch) {
+		// A programming error (the lease was just acquired), not a failed delivery: it
+		// must neither count toward the attempt limit nor drop the prompt.
+		*sendAttempts--
+		log.Error("SessionDriver: lease API refused the initial prompt write", "session", inst.Title, "err", err)
+		return false
+	}
+	if pending.held(inst, "initial prompt not sent", err) {
+		// A person must answer first; the attempt limit is for failed deliveries.
+		*sendAttempts--
+		log.Debug("SessionDriver: a dialog is waiting, deferring initial prompt", "session", inst.Title)
+		return false
+	}
+	if errors.Is(err, ErrPromptUndeliverable) {
+		// Deterministic: retrying cannot help, so stop and tell the operator.
+		log.Error("SessionDriver: initial prompt cannot be delivered; not sending it",
+			"session", inst.Title, "promptLen", promptLen, "err", err)
+		instance.MarkSessionNeedsAttention(inst, "initial prompt not delivered: "+err.Error())
+		return true
+	}
+	log.Warn("SessionDriver: failed to send initial prompt",
+		append([]any{"session", inst.Title, "attempt", *sendAttempts, "err", err}, logAttrs...)...)
+	if *sendAttempts >= 3 {
+		log.Error("SessionDriver: giving up on initial prompt after 3 failed attempts", "session", inst.Title)
+		return true
+	}
+	return false
+}
+
 func driverWaitingForOperator(inst *instance.Instance) bool {
 	status := inst.GetDetectedStatus()
 	if (statusmgr.InstanceStatusInfo{ClaudeStatus: status}).IsWaitingForUser() {
@@ -842,9 +860,12 @@ func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedP
 	// For backlog work sessions: send a task-reminder nudge before restarting.
 	// This preserves conversational context when Claude finishes but forgets to
 	// call /backlog/review or report_progress.
-	if inst.HasTag(tagging.TagBacklogWork) && nudgeSentAt.IsZero() && idle > driverBacklogNudgeDelay {
-		*nudgeSentAt = attemptBacklogNudge(ctx, inst, idle)
-		return true, false
+	if inst.HasTag(tagging.TagBacklogWork) && nudgeSentAt.IsZero() && !attempt.nudge.unsent && idle > driverBacklogNudgeDelay {
+		var retry bool
+		*nudgeSentAt, retry = attemptBacklogNudge(ctx, inst, idle, &attempt.nudge)
+		if retry {
+			return true, false
+		}
 	}
 
 	graceTimeout := driverInactivityTimeout
@@ -852,6 +873,11 @@ func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedP
 		graceTimeout = driverBacklogNudgeGrace
 	}
 	if idle > graceTimeout {
+		if inst.WaitingOnPerson() {
+			// Restarting would discard what the person has to answer.
+			attempt.nudge.wait.refused(inst, "stalled session not restarted")
+			return false, false
+		}
 		logStallDecision(inst, gatherStallEvidence(inst, idle, graceTimeout), stallRestart, policy, now)
 		log.Warn("SessionDriver: session stuck — no output for inactivity timeout",
 			"session", inst.Title,
@@ -995,6 +1021,10 @@ func sendAnswerKeyUnderLease(inst *instance.Instance) error {
 		return writelease.ErrLeaseBusy
 	}
 	defer lease.Release()
+	// The dialog answerer handles the screen it matched, never a waiting hook approval.
+	if inst.HasPendingApproval() {
+		return writelease.ErrDialogPending
+	}
 	return inst.SendKeys("1\n")
 }
 
@@ -1012,7 +1042,7 @@ func sendAnswerKeyUnderLease(inst *instance.Instance) error {
 // driverBacklogNudgeGrace of continued silence it logs "session stuck" and calls
 // handleDriverFailure, which restarts the session once and marks it for human attention
 // on a second failure — the give-up signal this nudge path previously lacked.
-func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time.Duration) time.Time {
+func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time.Duration, pending *promptState) (sentAt time.Time, retry bool) {
 	nudge := "You appear to have paused. Run `/backlog/status` to see remaining " +
 		"acceptance criteria. Mark each complete criterion with `/backlog/done-N`, " +
 		"then submit with `/backlog/review` once all are done."
@@ -1021,9 +1051,15 @@ func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time
 		// Another writer holds the pane: skip this tick and nudge on the next
 		// (a zero time leaves the caller's nudgeSentAt unset).
 		log.Debug("SessionDriver: write lease busy, skipping backlog nudge", "session", inst.Title)
-		return time.Time{}
+		return time.Time{}, true
 	}
-	if sendErr := writelease.SubmitDriverContent(ctx, inst, lease, nudge, writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait); sendErr != nil {
+	sendErr := writelease.SubmitDriverContent(ctx, inst, lease, nudge, writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait)
+	if pending.held(inst, "backlog nudge not sent", sendErr) {
+		// Unsent, or refused: retry only while a person is visibly needed, so a doubtful
+		// pane still reaches the inactivity handling below.
+		return time.Time{}, !pending.unsent && inst.WaitingOnPerson()
+	}
+	if sendErr != nil {
 		log.Warn("SessionDriver: failed to send backlog nudge, will not retry — falling through to inactivity timeout",
 			"session", inst.Title, "err", sendErr)
 	} else {
@@ -1032,7 +1068,7 @@ func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time
 			"idle", idle.Round(time.Second),
 		)
 	}
-	return time.Now()
+	return time.Now(), true
 }
 
 // handleDriverFailure is called when the driver detects a stuck or crashed

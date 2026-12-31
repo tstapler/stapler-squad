@@ -97,6 +97,8 @@ const MaxSteerMessageLength = 10000
 
 // Instance is a running instance of claude code.
 type Instance struct {
+	dialogGateOn func() bool // pane_write_gate override for tests
+
 	// rec holds the exported data block and the private core (lock, snapshot, status mirror,
 	// started flag); see internal/record. Reach the core through mu(), snapshot(), statusMirror()
 	// and started().
