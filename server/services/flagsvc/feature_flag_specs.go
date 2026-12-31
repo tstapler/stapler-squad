@@ -417,7 +417,7 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        access.OwnerOnlyApprovalsFlag,
-		Description: "Only a signed-in browser may allow a tool call, loosen approval rules, write Claude or Slack config, change saved programs and session defaults, or start a session that skips prompts; deny always works, as do Slack clicks and rule reconciliation. Only the signed-in owner can change this flag. Default: off.",
+		Description: "Only a signed-in browser may allow a tool call, loosen approval rules, write Claude or Slack config, change saved programs and session defaults, or start a session that skips prompts; deny always works, as do Slack clicks and rule reconciliation. It does not cover typing in the web or shell terminal. Only the signed-in owner can change this flag. Default: off.",
 	},
 }
 
