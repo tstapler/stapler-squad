@@ -157,7 +157,7 @@ server/services/taggingrules files=4 loc=781 imports=9
 server/services/healthnotify files=2 loc=382 imports=7
 server/services/streamhubrollout files=1 loc=170 imports=4
 server/services/domainage files=4 loc=1904 imports=2
-server/services/guidance files=10 loc=1973 imports=14
+server/services/guidance files=12 loc=2491 imports=14
 server/services/notify files=14 loc=2659 imports=22
 server/services/approvals files=13 loc=3781 imports=28
 server/services/notifyactions files=8 loc=1300 imports=18

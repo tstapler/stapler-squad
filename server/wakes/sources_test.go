@@ -317,6 +317,25 @@ func TestGuidanceSource_should_DeliverChosenResponse_When_OperatorAnswersOwnerAc
 	assert.Contains(t, r.steerer.pane.written()[0], "answered by the operator: record waiver")
 }
 
+func TestGuidanceSource_should_PointToTheRequest_When_ABatchedAskIsAnswered(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.start(r.d)
+	r.guidance.open("g5", "owner-1")
+	row := r.schedule(domain.GuidanceAnsweredSpec{GuidanceRequestID: "g5"}, "your questions were answered")
+	r.eventually(func() bool { return len(r.d.index.lookup(domain.WakeTriggerGuidanceAnswered, "g5")) == 1 })
+
+	r.guidance.answer("g5", GuidanceFacts{Answer: "Answered 1 question(s): 1 Waive", Batched: true})
+	r.d.OnGuidanceAnswered(context.Background(), "g5")
+
+	r.eventually(r.delivered(row.ID))
+	require.Len(t, r.steerer.pane.written(), 1)
+	text := r.steerer.pane.written()[0]
+	assert.Contains(t, text, "guidance request g5")
+	assert.Contains(t, text, "get_guidance_request")
+	assert.NotContains(t, text, "Waive")
+}
+
 func TestGuidanceSource_should_SkipAsArchived_When_OwnerArchivedBeforeOperatorAnswers(t *testing.T) {
 	t.Parallel()
 	r := newSourceRig(t)
