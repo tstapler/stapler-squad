@@ -77,6 +77,15 @@ type GuidanceRequestData struct {
 	ContextJSON    string
 }
 
+// LegacyQuestionText is question_text for readers that match it as text. It is ""
+// for a batched ask, whose question_text is an agent-written title.
+func (d GuidanceRequestData) LegacyQuestionText() string {
+	if d.AskVersion > 0 {
+		return ""
+	}
+	return d.QuestionText
+}
+
 // Status derives the row's lifecycle state from its timestamps. Cancelled is
 // terminal and dominates even if AnsweredAt is also set (matching the Domain
 // Glossary's "cancelled, terminal" rule) — an answer recorded moments before a
@@ -130,4 +139,15 @@ type CreateGuidanceRequestInput struct {
 	// Mirror is set only by CreateMirroredGuidanceRequest, from a request that
 	// passed NewGuidanceRequest; nil means a legacy agent_mcp create.
 	Mirror *GuidanceRequestParams
+}
+
+// CreateAskInput carries one batched ask. The scope is Spec.ItemID's item, or the
+// session when it is empty.
+type CreateAskInput struct {
+	Spec             AskSpec // from NewAskSpec, then WithTargets
+	SessionUUID      string  // required without Spec.ItemID
+	AskerSessionUUID string
+	AskerPolicy      AskerPolicy // AskerTakesOver hands a reused row to this asker
+	// HoldAnnouncement is CreateGuidanceRequestInput.HoldAnnouncement.
+	HoldAnnouncement func(announce func())
 }

@@ -291,7 +291,7 @@ func (s *BacklogService) escalateIntegrationFailure(ctx context.Context, epic, c
 		return "", fmt.Errorf("list pending guidance for epic: %w", err)
 	}
 	for _, p := range pending {
-		if strings.HasPrefix(strings.TrimPrefix(p.QuestionText, epicEscalationPrefix), "Integration check ") {
+		if strings.HasPrefix(strings.TrimPrefix(p.LegacyQuestionText(), epicEscalationPrefix), "Integration check ") {
 			return p.ID, nil
 		}
 	}
