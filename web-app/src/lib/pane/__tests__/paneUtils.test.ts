@@ -1,5 +1,5 @@
 
-import { createLeaf, getMountedLeaves, planLeafMove } from "../paneUtils";
+import { createLeaf, findLeaf, getMountedLeaves, initialPaneState, planLeafMove } from "../paneUtils";
 import type { PaneNode, SplitPane } from "../paneTypes";
 
 describe("planLeafMove", () => {
@@ -63,5 +63,27 @@ describe("getMountedLeaves", () => {
 
   it("follows the renderer to the last leaf when the focused id is not in the tree", () => {
     expect(ids("gone", true)).toEqual(["d"]);
+  });
+});
+
+describe("initialPaneState focus", () => {
+  const desktopWidth = window.innerWidth;
+  afterEach(() => {
+    window.innerWidth = desktopWidth;
+  });
+
+  const focusedViewKind = () => {
+    const state = initialPaneState();
+    return findLeaf(state.root, state.focusedPaneId)?.viewKind;
+  };
+
+  it("starts on the session list when only one pane fits", () => {
+    window.innerWidth = 390;
+    expect(focusedViewKind()).toBe("session-list");
+  });
+
+  it("starts on the detail pane when both panes fit", () => {
+    window.innerWidth = 1280;
+    expect(focusedViewKind()).toBe("session-detail");
   });
 });

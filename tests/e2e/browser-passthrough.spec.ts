@@ -1,5 +1,7 @@
 import { FEATURE_CATALOG } from '../../web-app/src/lib/features';
 // Features: browser-passthrough — mapped from @feature annotation
+import { sessionEntry } from './pages/SessionsPage';
+
 const _features = [
   // FEATURE_CATALOG['session-browser-passthrough'], // TODO: add to catalog
 ] as const;
@@ -35,9 +37,7 @@ test.describe('browser-passthrough', () => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 10000 });
 
     // Click on the pre-created session card to open its detail panel
-    const sessionCard = page.locator('[data-testid="session-card"]').filter({
-      hasText: 'e2e-browser-passthrough-test',
-    });
+    const sessionCard = sessionEntry(page, 'e2e-browser-passthrough-test');
     await expect(sessionCard).toBeVisible({ timeout: 10000 });
     await sessionCard.click();
 
@@ -50,9 +50,7 @@ test.describe('browser-passthrough', () => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 10000 });
 
     // Open the session detail panel
-    const sessionCard = page.locator('[data-testid="session-card"]').filter({
-      hasText: 'e2e-browser-passthrough-test',
-    });
+    const sessionCard = sessionEntry(page, 'e2e-browser-passthrough-test');
     await expect(sessionCard).toBeVisible({ timeout: 10000 });
     await sessionCard.click();
 

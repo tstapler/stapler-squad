@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -40,8 +41,8 @@ func TestGuidanceCreatedNotifier_should_PublishUrgentNotificationAndSendSlack(t 
 			ch, _ := bus.Subscribe(ctx)
 			var slackTitle, slackQuestion, slackPath string
 
-			guidanceCreatedNotifier(bus, func(_ context.Context, title, question, path string) {
-				slackTitle, slackQuestion, slackPath = title, question, path
+			guidanceCreatedNotifier(bus, func(_ context.Context, title string, lines []string, path string) {
+				slackTitle, slackQuestion, slackPath = title, strings.Join(lines, "\n"), path
 			})(ctx, &tt.row)
 
 			require.Len(t, ch, 1)
@@ -63,7 +64,7 @@ func TestGuidanceCreatedNotifier_should_RedactSecrets_BeforeTheyLeaveTheMachine(
 	ch, _ := bus.Subscribe(t.Context())
 	var slackQuestion string
 
-	guidanceCreatedNotifier(bus, func(_ context.Context, _, question, _ string) { slackQuestion = question })(
+	guidanceCreatedNotifier(bus, func(_ context.Context, _ string, lines []string, _ string) { slackQuestion = lines[0] })(
 		t.Context(), &domain.GuidanceRequestData{ID: "r1", QuestionText: "Is Cookie: sid=hunter2hunter2\nright?"})
 
 	require.Len(t, ch, 1)

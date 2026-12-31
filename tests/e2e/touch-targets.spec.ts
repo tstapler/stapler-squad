@@ -19,7 +19,6 @@ const _features = [
 
 import { test, expect, Page } from '@playwright/test';
 import { SessionDetailPage } from './pages/SessionDetailPage';
-import { SessionsPage } from './pages/SessionsPage';
 import { WindowTabStripPage } from './pages/WindowTabStripPage';
 import { SessionClient } from './helpers/session-client';
 import { baseUrl } from './helpers/base-url';
@@ -55,8 +54,6 @@ test.describe('Touch targets — sessions list page (mobile)', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
-    // A phone shows one pane at a time, and the home page opens on an empty one.
-    await new SessionsPage(page).showSessionListPaneOnPhone();
     await expect(page.locator('[data-testid="session-row"], [data-testid="session-card"]').first()).toBeVisible({
       timeout: 15000,
     });

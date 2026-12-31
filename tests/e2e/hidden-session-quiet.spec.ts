@@ -95,6 +95,8 @@ test.describe('hidden session stays quiet', () => {
     await expect(tray.tray.getByText(hiddenTitle)).toHaveCount(0);
 
     await page.goto(`${BASE_URL}/notifications`, { waitUntil: 'domcontentloaded' });
+    // Completions that need no decision are listed under a collapsed section.
+    await page.getByRole('button', { name: /^Recent activity/ }).click();
     await expect(page.getByText(controlTitle).first()).toBeVisible();
     await expect(page.getByText(hiddenTitle)).toHaveCount(0);
   });

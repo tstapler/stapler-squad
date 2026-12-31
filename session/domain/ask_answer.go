@@ -28,6 +28,15 @@ const (
 	AskEffectRefused AskEffectStatus = "refused"
 )
 
+// IsValid reports whether s is one of the statuses above.
+func (s AskEffectStatus) IsValid() bool {
+	switch s {
+	case AskEffectNone, AskEffectPending, AskEffectApplied, AskEffectRefused:
+		return true
+	}
+	return false
+}
+
 // AskEffectResult is one entry of ask_effects_json.
 type AskEffectResult struct {
 	QuestionID string          `json:"question_id"`

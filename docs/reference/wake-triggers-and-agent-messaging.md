@@ -100,6 +100,13 @@ work-only row in `identityGatedTools`, so it too ignores the unverified
 `X-Stapler-Session-UUID` claim: it records a PR on a backlog item, which a
 forged UUID could otherwise do for another session's item.
 
+`ask_owner` (batched owner questions,
+`project_plans/review-queue-questions/implementation/plan.md`) uses the same gate
+for work and triage sessions. It needs the `ask_owner` flag at `stage:tool` and
+the `guidance_answered` wake trigger; `waive_criterion`, `plan_review` and
+`item_disposition` questions also need `stage:effects`. An `item_id` must name an
+item the caller is linked to.
+
 Typed failures an agent can switch on: `identity_unverified`, `flag_off`
 (`error.reason` is the flag scope), `cap_exceeded` (`error.limit`),
 `unavailable`, `no_reconcile_predicate`, `rejected` (`error.reason`:

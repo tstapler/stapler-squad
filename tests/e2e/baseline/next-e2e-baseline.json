@@ -11,9 +11,9 @@
   "playwrightVersion": "1.56.1",
   "specCount": 2517,
   "counts": {
-   "fail": 64,
-   "pass": 2243,
-   "skipped": 144,
+   "fail": 62,
+   "pass": 2247,
+   "skipped": 142,
    "flaky": 66
   }
  },
@@ -48438,17 +48438,13 @@
    "spec": "mobile-navigation.spec.ts",
    "project": "chromium",
    "title": "mobile-navigation > mobile_should_scrollSessionList_When_sessionsExist",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -48456,11 +48452,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -48468,11 +48460,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -48520,13 +48508,13 @@
    "spec": "mobile-navigation.spec.ts",
    "project": "chromium",
    "title": "mobile-navigation > mobile_should_showDetailPane_When_sessionCardTapped",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "passed"
       }
      ]
     },
@@ -48534,7 +48522,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "passed"
       }
      ]
     },
@@ -48542,7 +48530,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "passed"
       }
      ]
     }
@@ -48555,17 +48543,13 @@
    "spec": "mobile-navigation.spec.ts",
    "project": "chromium-dom",
    "title": "mobile-navigation > mobile_should_scrollSessionList_When_sessionsExist",
-   "class": "fail",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -48573,11 +48557,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     },
@@ -48585,11 +48565,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "failed"
-      },
-      {
-       "retry": 1,
-       "status": "failed"
+       "status": "passed"
       }
      ]
     }
@@ -48637,13 +48613,13 @@
    "spec": "mobile-navigation.spec.ts",
    "project": "chromium-dom",
    "title": "mobile-navigation > mobile_should_showDetailPane_When_sessionCardTapped",
-   "class": "skipped",
+   "class": "pass",
    "runs": [
     {
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "passed"
       }
      ]
     },
@@ -48651,7 +48627,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "passed"
       }
      ]
     },
@@ -48659,7 +48635,7 @@
      "attempts": [
       {
        "retry": 0,
-       "status": "skipped"
+       "status": "passed"
       }
      ]
     }

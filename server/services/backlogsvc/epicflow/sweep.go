@@ -145,7 +145,7 @@ func (f *Flow) answeredEscalations(ctx context.Context, epicID string) ([]*domai
 	}
 	var out []*domain.GuidanceRequestData
 	for _, r := range rows {
-		if r.Status() == domain.GuidanceRequestStatusAnswered && strings.HasPrefix(r.QuestionText, epicplan.EscalationPrefix) {
+		if r.Status() == domain.GuidanceRequestStatusAnswered && strings.HasPrefix(r.LegacyQuestionText(), epicplan.EscalationPrefix) {
 			out = append(out, r)
 		}
 	}

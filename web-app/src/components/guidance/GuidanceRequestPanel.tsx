@@ -2,6 +2,8 @@
 // +feature: guidance:request-panel
 
 import { useState, useCallback } from "react";
+import { Link } from "@/lib/nav";
+import { askHref } from "@/lib/guidance/askHref";
 import { useGuidanceAnswering } from "./useGuidanceAnswering";
 import { GuidanceAnswerErrors } from "./GuidanceAnswerErrors";
 import { useListGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
@@ -106,7 +108,8 @@ function ExpandableQuestion({ text }: { text: string }) {
   );
 }
 
-function GuidanceRequestItem({
+/** One single-question row. Also used by the Review Queue's "Needs you" group for mirrored questions. */
+export function GuidanceRequestItem({
   request,
   busy,
   onSubmit,
@@ -122,6 +125,7 @@ function GuidanceRequestItem({
   const questionStr = ownerActionQuestion(request);
   const answerStr = request.answer ?? "";
   const a = useExpandable(answerStr);
+  if ((request.askVersion ?? 0) > 0) return <BatchedAskItem request={request} />;
   if ((request.questions?.length ?? 0) > 0) return <StructuredRequestItem request={request} busy={busy} onSubmit={onSubmit} onOpenSession={onOpenSession} />;
   return (
     <li
@@ -157,6 +161,33 @@ function paneOnlyView(view: DeliveryView, pending: boolean): DeliveryView | null
   if (pending && view.row === 9) return null;
   const text = view.row === 5 ? DELIVERY_COPY.notSentPaneOnly : view.row === 16 ? DELIVERY_COPY.stillShowingPaneOnly : view.text;
   return { ...view, text, actions: view.actions.filter((a) => a === "open") };
+}
+
+/** A batched ask: listed here, answered only in the Review Queue (one submit for all its questions). */
+function BatchedAskItem({ request }: { request: PlainGuidanceRequest }) {
+  const pending = request.status === "pending";
+  return (
+    <li className={styles.item} data-testid={`guidance-request-${request.id}`}>
+      <div className={styles.itemHeader}>
+        <span className={pending ? styles.badgePending : styles.badgeAnswered} data-testid="guidance-request-status">
+          {pending ? "Pending" : "Answered"}
+        </span>
+        <ExpandableQuestion text={request.ask?.title || request.questionText} />
+      </div>
+      <ol>
+        {(request.ask?.questions ?? []).map((q) => (
+          <li key={q.id}>{q.prompt}</li>
+        ))}
+      </ol>
+      {pending ? (
+        <Link href={askHref(request.id)} className={styles.ownerCardLink} data-testid={`guidance-ask-link-${request.id}`}>
+          {COPY.answerInReviewQueue}
+        </Link>
+      ) : (
+        <p data-testid="guidance-answer-text">Answer: {request.answer}</p>
+      )}
+    </li>
+  );
 }
 
 /** A request that carries structured questions: the shared form, then its delivery-state line. */

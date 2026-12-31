@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // AskSpecVersion is the ask_version of rows written by this schema; 0 is a legacy row.
@@ -33,6 +35,9 @@ const (
 
 // ErrInvalidAsk wraps every validation failure of an ask or its answers.
 var ErrInvalidAsk = errors.New("invalid ask")
+
+// ErrAskAlreadyAnswered refuses a question the owner already answered on the item.
+var ErrAskAlreadyAnswered = errors.New("already answered on this item")
 
 var askQuestionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
@@ -83,6 +88,7 @@ func askErrorf(format string, args ...any) error {
 // server adds them with WithTargets.
 func NewAskSpec(in AskSpec) (AskSpec, error) {
 	out := in
+	out.ItemID = canonicalItemID(in.ItemID)
 	out.Title = strings.TrimSpace(in.Title)
 	out.Context.Links = slices.Clone(in.Context.Links)
 	out.Questions = slices.Clone(in.Questions)
@@ -98,6 +104,15 @@ func NewAskSpec(in AskSpec) (AskSpec, error) {
 		return AskSpec{}, err
 	}
 	return out, nil
+}
+
+// canonicalItemID gives one spelling to a UUID, because the item id is hashed.
+// Anything else is returned unchanged for the store to reject.
+func canonicalItemID(s string) string {
+	if id, err := uuid.Parse(s); err == nil {
+		return id.String()
+	}
+	return s
 }
 
 // DecodeAskSpec strictly decodes and validates an agent's JSON; unknown fields are rejected.
@@ -132,6 +147,7 @@ func (s AskSpec) WithTargets(targets map[string]AskTarget) (AskSpec, error) {
 		t, ok := targets[q.ID]
 		if ok {
 			used++
+			t.ItemID = canonicalItemID(t.ItemID)
 			q.Target = &t
 		}
 		if err := s.checkTarget(*q); err != nil {

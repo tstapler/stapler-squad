@@ -116,3 +116,22 @@ describe("NotificationItem saved answers", () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("NotificationItem batched ask", () => {
+  it("links to the Review Queue and offers no input", () => {
+    row = makeGuidanceRow({ questions: [], askVersion: 1 });
+    // The server offers only Open for a batched ask.
+    renderQuestion(makeNotification({ metadata: { guidance_request_id: "g1", ask_id: "g1" }, actions: [makeDescriptor()] }));
+
+    expect(screen.getByTestId("notification-answer-in-review-queue")).toHaveAttribute("href", "/review-queue?ask=g1");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /answer|send/i })).not.toBeInTheDocument();
+  });
+
+  it("adds no Review Queue link to a single-question row", () => {
+    row = undefined;
+    renderQuestion(makeNotification({ metadata: { guidance_request_id: "g1" }, actions: [] }));
+
+    expect(screen.queryByTestId("notification-answer-in-review-queue")).not.toBeInTheDocument();
+  });
+});

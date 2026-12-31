@@ -366,6 +366,16 @@ func (n *SlackNotifier) NotifyApprovalPending(ctx context.Context, cfg *config.C
 // NotifyGuidanceRequest tells the owner a question is waiting. No-ops without a
 // webhook; non-blocking. path is the dashboard path that opens the question.
 func (n *SlackNotifier) NotifyGuidanceRequest(ctx context.Context, cfg *config.Config, title, question, dashboardURL, path string) {
+	n.notifyGuidance(ctx, cfg, title, []string{question}, dashboardURL, path)
+}
+
+// notifyGuidance posts lines as separate lines; each is sanitized on its own, so
+// text inside one cannot add another.
+func (n *SlackNotifier) notifyGuidance(ctx context.Context, cfg *config.Config, title string, lines []string, dashboardURL, path string) {
+	body := make([]string, len(lines))
+	for i, l := range lines {
+		body[i] = escapeSlackMrkdwn(questionkit.SanitizeNotificationText(l))
+	}
 	n.dispatchAsync(ctx, func(ctx context.Context) {
 		webhookURL, err := resolveSlackWebhookURL(cfg)
 		if err != nil {
@@ -378,7 +388,7 @@ func (n *SlackNotifier) NotifyGuidanceRequest(ctx context.Context, cfg *config.C
 		primary := fmt.Sprintf("*%s*", escapeSlackMrkdwn(questionkit.SanitizeNotificationText(title)))
 		blocks := []slackBlock{
 			{Type: "section", Text: &slackBlockText{Type: "mrkdwn", Text: primary}},
-			{Type: "section", Text: &slackBlockText{Type: "mrkdwn", Text: truncateForSlackBlock(escapeSlackMrkdwn(questionkit.SanitizeNotificationText(question)), maxSlackBlockTextLen)}},
+			{Type: "section", Text: &slackBlockText{Type: "mrkdwn", Text: truncateForSlackBlock(strings.Join(body, "\n"), maxSlackBlockTextLen)}},
 		}
 		if dashboardURL != "" {
 			linkText := fmt.Sprintf("<%s%s|Answer in Stapler Squad>", dashboardURL, path)
