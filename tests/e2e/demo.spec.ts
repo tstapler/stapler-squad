@@ -249,7 +249,6 @@ test('Demo Flow', async ({ page }) => {
   await page.waitForTimeout(700);
 
   // ── Scene 3: Filter to "Needs Approval" — triage workflow ────────────────
-  await openSessionFilters(page);
   const statusFilter = page.locator('select[aria-label="Filter by status"]').first();
   if (await statusFilter.isVisible({ timeout: 2000 })) {
     // Use the option value from the select — inspect the actual value in the DOM.
@@ -269,6 +268,7 @@ test('Demo Flow', async ({ page }) => {
   }
 
   // ── Scene 4: Group by Tag — multi-dimensional organization ────────────────
+  await openSessionFilters(page);
   const groupBy = page.getByLabel('Group sessions by').first();
   if (await groupBy.isVisible({ timeout: 2000 })) {
     await groupBy.selectOption({ value: 'tag' });   // GroupingStrategy.Tag = "tag"
