@@ -87,7 +87,7 @@ var numberedRow = regexp.MustCompile(`^[>❯] \d+\.`)
 func wrappedDraftAtBottom(raw []string) bool {
 	var lines []string
 	for _, l := range raw {
-		if l = strings.TrimRight(dialogpresence.ANSIEscape.ReplaceAllString(l, ""), " \t\r"); l != "" {
+		if l = strings.TrimRight(dialogpresence.PlainLine(l), " \t\r"); l != "" {
 			lines = append(lines, l)
 		}
 	}
@@ -136,7 +136,7 @@ func withoutComposerEcho(capture, typed string) string {
 	lines := strings.Split(capture, "\n")
 	afterRule := false
 	for n, line := range lines {
-		plain := strings.TrimSpace(dialogpresence.ANSIEscape.ReplaceAllString(line, ""))
+		plain := strings.TrimSpace(dialogpresence.PlainLine(line))
 		if echo, ok := strings.CutPrefix(plain, "❯ "); ok && afterRule && echo != "" && strings.HasPrefix(first, strings.TrimSpace(echo)) {
 			lines[n] = "❯"
 		}

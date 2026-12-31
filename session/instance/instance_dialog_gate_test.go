@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -129,4 +130,23 @@ func TestSubmitPrimitives_should_TypeAsBefore_When_TheGateIsOff(t *testing.T) {
 	require.NoError(t, writelease.SendKeysWithTimeout(context.Background(), inst, lease, "1", writelease.DefaultSendKeysTimeout))
 
 	assert.Equal(t, 1, sent())
+}
+
+// Claude Code writes a non-breaking space after the prompt glyph
+// (session/detection/testdata/claude_compacting.txt).
+func TestCheckFreeformWrite_should_AllowARealComposer_When_TheStatusLineIsCustom(t *testing.T) {
+	t.Parallel()
+	const nbsp, status = "\u00a0", "\n  main | 42k tokens | $0.10\n  2 MCP servers | opus\n"
+	for name, composer := range map[string]string{
+		"empty":       "❯" + nbsp,
+		"placeholder": "❯" + nbsp + `Try "fix lint errors"`,
+		"draft":       "❯" + nbsp + "please rename the file and then\n  run every test",
+		"coloured":    "\x1b[38;5;244m❯\x1b[0m" + nbsp + "\x1b[2mTry \"fix lint errors\"\x1b[0m",
+	} {
+		inst, _ := newGatedInstance(t, "⏺ Done.\n\n"+rule+"\n"+composer+"\n"+rule+status)
+		assert.NoError(t, inst.CheckFreeformWrite(), name)
+		assert.NoError(t, inst.CheckSubmit("please rename the file and then"), name)
+	}
+	inst, _ := newGatedInstance(t, strings.ReplaceAll(permissionScreen, "❯ ", "❯"+nbsp))
+	assert.ErrorIs(t, inst.CheckFreeformWrite(), writelease.ErrDialogPending)
 }

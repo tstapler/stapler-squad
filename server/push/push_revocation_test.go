@@ -23,7 +23,7 @@ func sub(endpoint string) PushSubscription {
 }
 
 func endpoints(subs []PushSubscription) []string {
-	out := []string{}
+	out := make([]string, 0, len(subs))
 	for _, s := range subs {
 		out = append(out, s.Endpoint[len("https://fcm.googleapis.com/"):])
 	}
