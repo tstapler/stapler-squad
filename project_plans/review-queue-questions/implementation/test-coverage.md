@@ -6,7 +6,7 @@ Checked on 2026-12-31 against main (`1bc125d44`) and [PR #2321](https://github.c
 |---|---|---|
 | Concurrent double submit | Store on main; RPC in #2321 | `TestAnswerAsk_should_ApplyOnce_When_SubmittedConcurrently`, `TestSubmitAsk_should_ApplyOnce_When_SubmittedTwiceAtOnce` |
 | Effect refused on a stale target | #2321 | `TestSubmitAsk_should_RefuseTheEffect_When_TargetWentStale`, `..._RefuseDisposition_When_ItemStatusChanged` |
-| Crash between answer and effect | #2321 | `TestFinishPendingAskEffects_should_*` |
+| Crash between answer and effect | #2321, with a known defect | `TestFinishPendingAskEffects_should_*`. At head `f8ca1908`, `!interrupted \|\| true` in `ask_effects.go` disables resuming an interrupted retry |
 | Legacy path, inline buttons, panel against a new row | On main | `TestAnswerGuidanceRequest_should_NotApply_When_RowIsABatchedAsk`, `TestBuildDescriptors_should_OfferOnlyOpen_When_TheRowIsABatchedAsk`, `GuidanceRequestPanel.test.tsx`, `NotificationItem.guidance.test.tsx` |
 | Coalescing and cap with mixed rows | On main | `TestGuidanceStore_should_KeepLegacyAndAskRowsApart_When_TextMatches`, `..._NotCountAskRows_When_CappingLegacyRows`, `TestCreateAsk_should_Succeed_When_LegacyRowsAreAtCap` |
 | Each flag stage and rollback | On main; answering after rollback in #2321 | `TestAskOwner_ShouldBeOffByDefaultAndRequireStages`, `TestAskOwner_should_FollowFlagStages`, `..._KeepTheStoredAsk_When_TheFlagIsRolledBack`, `TestSubmitAsk_should_RefuseEffects_When_TheEffectsStageIsOff` |
