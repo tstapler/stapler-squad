@@ -23,11 +23,16 @@ func (sm *SessionManager) SessionRef(token string) (ref, rpID string, ok bool) {
 	return sessionRef(token), info.RPID, true
 }
 
-// OnRevoke registers fn for every later revocation.
+// OnRevoke registers fn for every later revocation, and first reports the sessions
+// dropped at load, which happens before anything can listen.
 func (sm *SessionManager) OnRevoke(fn RevocationListener) {
 	sm.mu.Lock()
-	defer sm.mu.Unlock()
 	sm.revocationListeners = append(sm.revocationListeners, fn)
+	dropped := sm.droppedRefs // written only during construction
+	sm.mu.Unlock()
+	if len(dropped) > 0 {
+		fn(func(ref, _ string) bool { return dropped[ref] })
+	}
 }
 
 // notifyRevoked must be called without sm.mu held.

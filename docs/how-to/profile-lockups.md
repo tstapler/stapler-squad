@@ -29,6 +29,11 @@ go tool trace /tmp/stapler-squad-trace-<PID>.out
 ./stapler-squad --trace                        # Execution tracing only
 ```
 
+The pprof and `/debug/*` endpoints have no authentication. They listen on `localhost` only, but any
+local process can read them, and heap and goroutine dumps can contain session data. Omit `--profile`
+(`make install-service NO_PROFILE=1` for the service, which enables it by default) if that matters,
+and do not forward the port.
+
 ## CPU / Memory / Trace Profiling
 
 ```bash
