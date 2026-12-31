@@ -27,7 +27,7 @@ session/instancestore files=10 loc=1856 imports=12
 session/domain files=61 loc=7467 imports=0
 session/sessionpr files=6 loc=1900 imports=14
 session/backlogstore files=33 loc=6907 imports=21
-session/claudectl files=3 loc=1455 imports=10
+session/claudectl files=3 loc=1505 imports=10
 session/claudectl/claudectltest files=1 loc=45 imports=3
 session/panereply files=6 loc=1310 imports=7
 session/writelease files=6 loc=974 imports=5
