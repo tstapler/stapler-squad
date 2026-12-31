@@ -170,11 +170,11 @@ func (as *ApprovalService) resolveApproval(ctx context.Context, approvalID, deci
 	if err := as.approvalStore.Resolve(approvalID, decision); err != nil {
 		if errors.Is(err, approvalkit.ErrApprovalOrphaned) {
 			as.recordResolution(approvalID, sessionID, "canceled", false)
-			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+			return nil, approvalGoneError(err)
 		}
 		if errors.Is(err, approvalkit.ErrApprovalExpired) {
 			as.recordResolution(approvalID, sessionID, "timeout", false)
-			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+			return nil, approvalGoneError(err)
 		}
 		if as.notificationStore != nil {
 			if rec, ok := as.notificationStore.GetByID(approvalID); ok && rec.IsReconciled() {
@@ -194,6 +194,13 @@ func (as *ApprovalService) resolveApproval(ctx context.Context, approvalID, deci
 		Success: true,
 		Message: fmt.Sprintf("Approval %s resolved: %s", approvalID, decisionStr),
 	}, nil
+}
+
+// approvalGoneError tells the client nothing is waiting, so it offers no further choice.
+func approvalGoneError(err error) error {
+	connErr := connect.NewError(connect.CodeFailedPrecondition, err)
+	connErr.Meta().Set("approval-gone", "true")
+	return connErr
 }
 
 // recordResolution puts how an approval ended on its notification and tells every client.

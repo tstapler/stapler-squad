@@ -38,6 +38,7 @@ func TestResolveApproval_should_Fail_When_TheApprovalSurvivedAServerRestart(t *t
 
 			assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 			assert.ErrorIs(t, err, approvalkit.ErrApprovalOrphaned)
+			assertApprovalGone(t, err)
 			_, stillListed := reloaded.Get("a1")
 			assert.False(t, stillListed, "an orphaned record is cleared by the refused attempt")
 		})
@@ -56,6 +57,7 @@ func TestResolveApproval_should_Fail_When_TheHookHasStoppedWaiting(t *testing.T)
 
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 	assert.ErrorIs(t, err, approvalkit.ErrApprovalExpired)
+	assertApprovalGone(t, err)
 	select {
 	case d := <-a.Decisions():
 		t.Fatalf("decision %q was queued for a hook that had stopped waiting", d.Behavior)
@@ -112,4 +114,11 @@ func TestResolveApproval_should_TellEveryClient_When_TheDecisionCannotBeDelivere
 			t.Fatalf("%s: no response event", id)
 		}
 	}
+}
+
+func assertApprovalGone(t *testing.T, err error) {
+	t.Helper()
+	var connErr *connect.Error
+	require.ErrorAs(t, err, &connErr)
+	assert.Equal(t, "true", connErr.Meta().Get("approval-gone"))
 }
