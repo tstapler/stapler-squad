@@ -7,21 +7,19 @@ test.describe("session-artifacts", () => {
   }) => {
     await page.goto("/");
 
-    // Navigate to first available session — skip test if none present.
-    const firstSession = page.getByRole("listitem").first();
-    if (!(await firstSession.isVisible())) {
-      test.skip(true, "No sessions available in test environment");
-      return;
-    }
+    // Navigate to first available session (the server is seeded).
+    // getByRole("listitem") would hit the side navigation first.
+    const firstSession = page.getByTestId("session-row").first();
+    await expect(firstSession).toBeVisible({ timeout: 10000 });
     await firstSession.click();
 
     // Click Artifacts tab
     await page.getByRole("tab", { name: "Artifacts" }).click();
 
-    // Assert panel is present (any of the three sub-states)
+    // Assert panel is present (any of the panel's sub-states)
     await expect(
       page.getByText(
-        /Extraction pending|No artifacts found|Pull Requests|Commits|External URLs/
+        /no linked transcript yet|does not produce a transcript|Scanning transcript|No artifacts found|Pull Requests|Commits|External URLs/
       )
     ).toBeVisible();
   });

@@ -7,6 +7,7 @@ const _features = [
   FEATURE_CATALOG['approval-list-rules'],
   FEATURE_CATALOG['unfinished-work'],
 ] as const;
+import { openSessionFilters } from './pages/SessionsPage';
 import { test, expect } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -267,7 +268,8 @@ test('Demo Flow', async ({ page }) => {
   }
 
   // ── Scene 4: Group by Tag — multi-dimensional organization ────────────────
-  const groupBy = page.locator('select[aria-label="Group sessions by"]').first();
+  await openSessionFilters(page);
+  const groupBy = page.getByLabel('Group sessions by').first();
   if (await groupBy.isVisible({ timeout: 2000 })) {
     await groupBy.selectOption({ value: 'tag' });   // GroupingStrategy.Tag = "tag"
     await page.waitForTimeout(1000);

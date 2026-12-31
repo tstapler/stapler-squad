@@ -153,6 +153,8 @@ func (i *Instance) SetArchivedAtIfNilAndStop(t time.Time) bool {
 func setProgramLocked(s *instanceState, program string) {
 	s.inst.mu().Lock()
 	s.inst.Program = program
+	// Web clients drop an update whose UpdatedAt is unchanged.
+	s.inst.touchUpdatedAt()
 	reclassifyTagsLocked(s, s.inst.taggingEngine)
 	snap := BuildSnapshot(s.inst)
 	s.inst.snapshot().Store(snap)

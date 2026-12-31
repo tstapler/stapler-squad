@@ -154,3 +154,23 @@ func TestEscalateVerdictToOwner_should_RaiseTheRequest_When_NoEventBusIsInstalle
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
 }
+
+// An agent writes an ask's title, so it must never count as an earlier escalation.
+func TestPriorEscalation_should_IgnoreBatchedAsk_When_TitleMatchesQuestion(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := newTestHandlers(t, activeSessionUUIDPrimary, "claude")
+	ctx := context.Background()
+	item, err := svc.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "t", Status: string(domain.BacklogStatusReview)})
+	require.NoError(t, err)
+	const question = "Reviewer says criterion 1 cannot be fixed by more rework."
+	spec, err := domain.NewAskSpec(domain.AskSpec{
+		ItemID: item.ID, Title: question,
+		Questions: []domain.AskQuestion{{ID: "q1", Kind: domain.AskKindText, Prompt: "why?"}},
+	})
+	require.NoError(t, err)
+	_, _, err = svc.storage.CreateAsk(ctx, domain.CreateAskInput{Spec: spec})
+	require.NoError(t, err)
+
+	_, found := svc.priorEscalation(ctx, item.ID, question, nil)
+	assert.False(t, found)
+}

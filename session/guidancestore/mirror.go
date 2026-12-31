@@ -33,6 +33,7 @@ func coalescePredicates(in domain.CreateGuidanceRequestInput, scopeKey string) [
 			guidancerequest.Scope(string(in.Scope)),
 			guidancerequest.ScopeKey(scopeKey),
 			guidancerequest.QuestionText(in.QuestionText),
+			guidancerequest.AskVersion(0), // a batched ask's question_text is only its title
 		}, open...)
 	}
 	m := in.Mirror
