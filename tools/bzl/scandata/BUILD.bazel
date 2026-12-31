@@ -241,6 +241,7 @@ filegroup(
         "//testutil/gitfixture:go_sources",
         "//testutil/gitoracle:go_sources",
         "//testutil/socket:go_sources",
+        "//testutil/srctext:go_sources",
         "//testutil/tmuxreap:go_sources",
         "//testutil/wait:go_sources",
         "//tools/bzl/checkformula:go_sources",
