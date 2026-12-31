@@ -4,7 +4,7 @@ import { getConnectTransport } from "@/lib/api/transport";
 import { SessionService } from "@/gen/session/v1/session_pb";
 import { ResolveApprovalRequestSchema } from "@/gen/session/v1/session_pb";
 import { create } from "@bufbuild/protobuf";
-import { NotificationHistoryItem } from "@/lib/types/notification";
+import type { NotificationHistoryItem } from "@/lib/types/notification";
 
 export type ApprovalDecisionState = "allow" | "deny" | "expired";
 
