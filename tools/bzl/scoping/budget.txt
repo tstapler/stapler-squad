@@ -103,7 +103,7 @@ server/services/importsvc files=1 loc=455 imports=10
 server/services/federation files=6 loc=955 imports=6
 session/domain/backlogdto files=17 loc=1625 imports=2
 server/services/featureflags files=5 loc=239 imports=2
-server/services/secretscan files=5 loc=212 imports=0
+server/services/secretscan files=7 loc=277 imports=0
 server/services/credkit files=3 loc=616 imports=4
 server/services/anthropicwire files=6 loc=828 imports=7
 server/services/approvalkit files=1 loc=503 imports=2
