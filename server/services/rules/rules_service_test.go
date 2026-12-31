@@ -2337,3 +2337,21 @@ func withoutAntigravityExport(rs *RulesService) *RulesService {
 	rs.exportAntigravity = nil
 	return rs
 }
+
+func TestReconcilePendingApprovals_should_SkipAnOrphan_When_DeliveryIsChecked(t *testing.T) {
+	require.NoError(t, config.LoadConfig().SetFeatureFlag(config.FlagApprovalDeliveryCheck, true))
+	t.Cleanup(func() {
+		require.NoError(t, config.LoadConfig().SetFeatureFlag(config.FlagApprovalDeliveryCheck, false))
+	})
+	orphan := bashApproval("orphan", "s", "git status", time.Now())
+	orphan.Orphaned = true
+	resolver := &fakeReconciliationResolver{items: []*approvalkit.PendingApproval{orphan, bashApproval("live", "s", "git status", time.Now())}}
+	svc := newRulesService(t)
+	svc.SetApprovalService(resolver)
+	addBashRuleDirect(svc, "allow-status", "allow status", "^git status$")
+
+	svc.reconcilePendingApprovals(&reconcileCounts{})
+
+	assert.True(t, resolver.wasCalled("live"))
+	assert.False(t, resolver.wasCalled("orphan"))
+}

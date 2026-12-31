@@ -22,6 +22,7 @@ go_library(
         "log_rotation.go",
         "remote_validate.go",
         "save_metrics.go",
+        "security_flags.go",
         "session_multi_pr_flag.go",
         "singleton.go",
         "state.go",

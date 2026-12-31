@@ -41,14 +41,15 @@ const (
 //  2. Authenticated sessions (long-lived, persisted to disk so they survive
 //     server restarts).
 type SessionManager struct {
-	mu           sync.Mutex
-	ceremonies   map[string]*ceremony    // key → ceremony session
-	authSessions map[string]*authSession // token → auth session
-	sessionsPath string                  // file path for persistence; empty = in-memory only
-	stopCleanup  chan struct{}           // closed by Close to stop the cleanup goroutine
-	closeOnce    sync.Once
-	now          func() time.Time // injected clock; defaults to the wall clock
-	metrics      *authMetrics     // nil = no counters
+	revocationListeners []RevocationListener // +checklocks:mu
+	mu                  sync.Mutex
+	ceremonies          map[string]*ceremony    // key → ceremony session
+	authSessions        map[string]*authSession // token → auth session
+	sessionsPath        string                  // file path for persistence; empty = in-memory only
+	stopCleanup         chan struct{}           // closed by Close to stop the cleanup goroutine
+	closeOnce           sync.Once
+	now                 func() time.Time // injected clock; defaults to the wall clock
+	metrics             *authMetrics     // nil = no counters
 }
 
 // SessionManagerOption customizes NewSessionManager.
@@ -378,6 +379,9 @@ func (sm *SessionManager) expireLocked(token string, s *authSession) {
 
 // RevokeAuthSession invalidates a specific session token (logout).
 func (sm *SessionManager) RevokeAuthSession(token string) {
+	// Reported even when already expired: a logout still ends what that sign-in registered.
+	want := sessionRef(token)
+	defer sm.notifyRevoked(func(ref, _ string) bool { return ref == want })
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	delete(sm.authSessions, token)
@@ -386,6 +390,7 @@ func (sm *SessionManager) RevokeAuthSession(token string) {
 
 // RevokeAllSessions invalidates all authenticated sessions (force re-auth).
 func (sm *SessionManager) RevokeAllSessions() {
+	defer sm.notifyRevoked(func(_, _ string) bool { return true })
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	sm.authSessions = make(map[string]*authSession)
@@ -400,12 +405,14 @@ func (sm *SessionManager) RevokeSessionsForRP(rpID string) {
 		return
 	}
 	sm.revokeWhere(func(s *authSession) bool { return s.RPID == rpID })
+	sm.notifyRevoked(func(_, id string) bool { return id == rpID })
 }
 
 // RevokeLANSessions invalidates every LAN-class session (no RP ID, including
 // legacy ones), leaving the sessions confined to a proxy origin alone.
 func (sm *SessionManager) RevokeLANSessions() {
 	sm.revokeWhere(func(s *authSession) bool { return s.RPID == "" })
+	sm.notifyRevoked(func(_, id string) bool { return id == "" })
 }
 
 func (sm *SessionManager) revokeWhere(match func(*authSession) bool) {

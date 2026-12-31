@@ -144,4 +144,20 @@ describe("useApprovalResolution — resolveApproval error handling", () => {
     expect(result.current.resolvedApprovals["appr-4"]).toBe("allow");
     expect(acknowledgeNotification).toHaveBeenCalledWith("notif-4");
   });
+
+  it("marks an approval nothing is waiting for as expired, with no Approve or Deny", async () => {
+    const gone = Object.assign(new ConnectError("nothing is listening", Code.FailedPrecondition), {
+      metadata: new Headers({ "approval-gone": "true" }),
+    });
+    mockResolveApproval.mockRejectedValueOnce(gone);
+
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.resolveApproval("appr-1", "allow", "notif-1");
+    });
+
+    expect(result.current.resolvedApprovals["appr-1"]).toBe("expired");
+    expect(result.current.blockedApprovals["appr-1"]).toBeUndefined();
+  });
 });

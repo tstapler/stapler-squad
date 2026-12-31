@@ -346,6 +346,12 @@ func (th *terminalHandlers) writeToSession(ctx context.Context, req mcpgo.CallTo
 // (a driver key, a steer, a nudge, a Reply) holds the session's write lease.
 const errWriteInProgress = "WRITE_IN_PROGRESS"
 
+// errDialogPending is returned when nothing was typed because a person must answer a dialog first.
+const (
+	errDialogPending         = "DIALOG_PENDING"
+	dialogPendingRemediation = "A person has to answer the session's dialog first. Use read_session_output to see it; send_control key=C cancels it."
+)
+
 // acquireMCPWriteLease is every MCP pane-writing tool's acquirer (Story 5.0):
 // the second return is the retryable busy result when the lease is held.
 func acquireMCPWriteLease(inst *instance.Instance, writer string) (*writelease.HeldLease, *mcpgo.CallToolResult) {
@@ -364,6 +370,9 @@ func acquireMCPWriteLease(inst *instance.Instance, writer string) (*writelease.H
 // anything else is a generic internal error. noun names what was being sent
 // ("input", "command", "message") for the returned messages.
 func submitErrResult(err error, noun string) *mcpgo.CallToolResult {
+	if errors.Is(err, writelease.ErrDialogPending) {
+		return mcpkit.ErrResult(errDialogPending, err.Error(), dialogPendingRemediation)
+	}
 	if errors.Is(err, writelease.ErrSubmitNotConfirmed) {
 		return mcpkit.ErrResult("SUBMIT_NOT_CONFIRMED", err.Error(),
 			fmt.Sprintf("The session's terminal may not have registered the %s. Retry, or check with read_session_output.", noun))
@@ -423,6 +432,13 @@ func (th *terminalHandlers) sendControl(_ context.Context, req mcpgo.CallToolReq
 	lease, busy := acquireMCPWriteLease(inst, writelease.LeaseWriterMCP)
 	if busy != nil {
 		return busy, nil
+	}
+	// Ctrl+C can only cancel; EOF, suspend and redraw keys can be read as input by a dialog.
+	if char != writelease.CtrlC {
+		if err := inst.CheckFreeformWrite(); err != nil {
+			lease.Release()
+			return mcpkit.ErrResult(errDialogPending, err.Error(), dialogPendingRemediation), nil
+		}
 	}
 	errCh := make(chan error, 1)
 	go func() {

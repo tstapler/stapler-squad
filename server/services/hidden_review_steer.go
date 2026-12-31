@@ -232,6 +232,9 @@ func (s *SessionService) steerHiddenReviewViaBacklogLink(ctx context.Context, li
 		s.appendSteerResult(line, steerOutcomeAborted)
 		return fmt.Errorf("steer session %q: %w", inst.Snapshot().Title, writelease.ErrLeaseBusy)
 	}
+	if access.HumanTypedWrite(ctx) {
+		lease.AllowHumanTyped()
+	}
 	if _, stillLinked, err := s.backlogLinks.ResolveLiveReviewLink(ctx, inst); err != nil || !stillLinked {
 		lease.Release()
 		s.countBacklogSteer(steerOutcomeNoLink)

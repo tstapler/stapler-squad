@@ -140,6 +140,13 @@ func SubmitDriverContent(ctx context.Context, inst PaneSubmitter, lease *HeldLea
 			return fmt.Errorf("pane owner not verified, content not sent: %w", err)
 		}
 	}
+	// Read before lease.Release runs, and after the pane owner is verified.
+	gate := dialogGate(inst, lease, content)
+	if gate != nil {
+		if err := gate.CheckFreeformWrite(); err != nil {
+			return fmt.Errorf("content not sent: %w", err)
+		}
+	}
 	if err := SendKeysChunked(ctx, inst, content); err != nil {
 		return fmt.Errorf("send content: %w", err)
 	}
@@ -150,6 +157,13 @@ func SubmitDriverContent(ctx context.Context, inst PaneSubmitter, lease *HeldLea
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("submit cancelled before sending Enter: %w", err)
 	}
+	// A dialog raised while the content was landing would take Enter as its answer. The text
+	// is already typed, so this is "not confirmed", never "busy, type it again".
+	if gate != nil {
+		if err := gate.CheckSubmit(content); err != nil {
+			return fmt.Errorf("%w (%s)", ErrEnterWithheld, err)
+		}
+	}
 	baseline, haveBaseline := capturePaneBaseline(inst)
 	if err := inst.SendKeys(EnterKeySequence); err != nil {
 		return fmt.Errorf("send submit keystroke: %w", err)
@@ -159,6 +173,11 @@ func SubmitDriverContent(ctx context.Context, inst PaneSubmitter, lease *HeldLea
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("submit cancelled before retrying Enter: %w", err)
+	}
+	if gate != nil {
+		if err := gate.CheckSubmit(content); err != nil {
+			return fmt.Errorf("%w: not retried: %s", ErrEnterWithheld, err)
+		}
 	}
 	// Retry once: resend just the Enter keystroke in case the first one was
 	// swallowed by the paste detector.
@@ -243,6 +262,12 @@ func SendKeysWithTimeout(ctx context.Context, inst keySender, lease *HeldLease, 
 	if err := lease.Check(inst); err != nil {
 		lease.Release()
 		return err
+	}
+	if gate := dialogGate(inst, lease, content); gate != nil {
+		if err := gate.CheckFreeformWrite(); err != nil {
+			lease.Release()
+			return fmt.Errorf("content not sent: %w", err)
+		}
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

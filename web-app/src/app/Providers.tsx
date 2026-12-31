@@ -42,10 +42,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <ClientLogShipper />
       <WebVitalsReporter />
       <PageViewTracker />
-      <PushClickHandoff />
       <Provider store={store}>
         <ThemeProvider>
           <FeatureFlagsProvider>
+          <PushClickHandoff />
           <NavigationProvider>
             <DeckViewportBridge>
             <NotificationProvider>

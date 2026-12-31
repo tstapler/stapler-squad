@@ -186,9 +186,10 @@ type noneCause string
 
 const (
 	// noneCauseHandled is today's handling: nothing automatic, the operator acts.
-	noneCauseHandled      noneCause = ""
-	noneCauseArchived     noneCause = "archived"
-	noneCauseRetryPending noneCause = "retry_pending"
+	noneCauseHandled       noneCause = ""
+	noneCauseArchived      noneCause = "archived"
+	noneCauseRetryPending  noneCause = "retry_pending"
+	noneCauseDialogPending noneCause = "dialog_pending"
 )
 
 // stopResuperviseCap is the re-supervise budget shown as resupervise=n/cap until
@@ -219,6 +220,7 @@ const (
 	reasonSentenceStaleWork          = "The session made no progress for a long time."
 	reasonSentenceDeadPane           = "The session's terminal process exited."
 	reasonSentenceLoopDetected       = "The session kept repeating the same action even after being told to change approach, so it was parked."
+	reasonSentenceUnsentText         = "Text is typed into the session but was not submitted."
 )
 
 // reasonSentence returns the plain sentence for a stalling reason, "" for done
@@ -239,6 +241,8 @@ func reasonSentence(r domain.StopReason) string {
 		return reasonSentenceRateLimitExhausted
 	case domain.StopReasonLoopDetected:
 		return reasonSentenceLoopDetected
+	case domain.StopReasonUnsentText:
+		return reasonSentenceUnsentText
 	case domain.StopReasonPanic:
 		return reasonSentencePanic
 	case domain.StopReasonStaleWork:
@@ -322,6 +326,8 @@ func actionSentence(r stopRecovery) string {
 			return "Nothing was restarted because the session is archived. You do not need to do anything."
 		case r.NoneBecause == noneCauseRetryPending:
 			return "Nothing was restarted because an automatic retry is already scheduled. You do not need to do anything."
+		case r.NoneBecause == noneCauseDialogPending:
+			return "Nothing was restarted because a dialog or approval is waiting. Open the session and answer it."
 		}
 		return actionSentenceNone
 	default:

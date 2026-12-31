@@ -4,9 +4,13 @@ import (
 	"context"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+
+	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
@@ -14,7 +18,16 @@ import (
 // govern whether a tool call is auto-allowed, auto-denied, or escalated for
 // human review during a session.
 type rulesHandlers struct {
-	svc ApprovalRulesRPC
+	svc        ApprovalRulesRPC
+	tightening func() bool // mcp_rules_tighten_only override for tests
+}
+
+// tightenOnly reports whether agents may only add rules that tighten.
+func (h *rulesHandlers) tightenOnly() bool {
+	if h.tightening != nil {
+		return h.tightening()
+	}
+	return config.FlagOn(config.FlagMCPRulesTightenOnly)
 }
 
 // registerRulesTools registers the approval-rule-related MCP tools.
@@ -177,6 +190,16 @@ func (h *rulesHandlers) upsertApprovalRule(ctx context.Context, req mcpgo.CallTo
 	if riskLevel == "" {
 		riskLevel = "medium"
 	}
+	id := stringArg(args, "id")
+	if h.tightenOnly() {
+		if id != "" {
+			return errRuleLoosens("an agent cannot change an existing rule"), nil
+		}
+		if decision != "auto_deny" && decision != "escalate" {
+			return errRuleLoosens("an agent can only add auto_deny or escalate rules"), nil
+		}
+		id = classifier.AgentRuleIDPrefix + uuid.NewString()
+	}
 	enabled := true
 	if v, ok := args["enabled"].(bool); ok {
 		enabled = v
@@ -186,7 +209,7 @@ func (h *rulesHandlers) upsertApprovalRule(ctx context.Context, req mcpgo.CallTo
 		priority = int32(v)
 	}
 	rule := &sessionv1.ApprovalRuleProto{
-		Id:                 stringArg(args, "id"),
+		Id:                 id,
 		Name:               name,
 		ToolName:           stringArg(args, "tool_name"),
 		ToolPattern:        stringArg(args, "tool_pattern"),
@@ -217,6 +240,9 @@ func (h *rulesHandlers) upsertApprovalRule(ctx context.Context, req mcpgo.CallTo
 }
 
 func (h *rulesHandlers) deleteApprovalRule(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	if h.tightenOnly() {
+		return errRuleLoosens("an agent cannot delete approval rules"), nil
+	}
 	args := req.GetArguments()
 	id, _ := args["id"].(string)
 	if id == "" {
@@ -227,6 +253,10 @@ func (h *rulesHandlers) deleteApprovalRule(ctx context.Context, req mcpgo.CallTo
 		return workflowServiceErrResult(err)
 	}
 	return mcpkit.OkResult(mcpkit.MCPResult{Success: resp.Msg.GetSuccess()}), nil
+}
+
+func errRuleLoosens(message string) *mcpgo.CallToolResult {
+	return mcpkit.ErrResult("PERMISSION_DENIED", message, "Ask the owner to make this change in the web UI.")
 }
 
 type ReloadClaudeSettingsRulesResult struct {

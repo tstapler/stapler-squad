@@ -179,6 +179,11 @@ func (s *SessionService) UpdateSession(
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("session not found: %s", req.Msg.Id))
 	}
 
+	current := instance.Snapshot()
+	if err := s.authorizeUpdate(ctx, req.Msg, current.AutoApprove, current.Program); err != nil {
+		return nil, err
+	}
+
 	// The access decision comes before any mutation below: several of them
 	// publish in memory at once, so a steer rejected late would leave them applied.
 	steer, err := s.decideUpdateAccess(ctx, req, instance)

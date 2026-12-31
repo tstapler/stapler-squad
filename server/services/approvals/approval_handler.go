@@ -626,28 +626,22 @@ Reply with APPROVE: <reason> if safe, or DENY: <reason> if risky.`
 
 	log.ForSession(sessionID).Info("[ApprovalHandler] waiting for decision", "approval_id", approvalID, "tool", payload.ToolName)
 
-	// Block until user decides, server times out, or connection closes
-	var decision approvalkit.ApprovalDecision
-	select {
-	case decision = <-approval.Decisions():
-		// User responded via ResolveApproval RPC
-		log.ForSession(sessionID).Info("[ApprovalHandler] approval resolved", "approval_id", approvalID, "behavior", decision.Behavior)
-	case <-time.After(h.approvalTimeout()):
-		// Server-side timeout (before the hook's 5-minute timeout).
-		h.store.Remove(approvalID)
+	// Block until user decides, server times out (at ExpiresAt, so a later Resolve sees the
+	// approval as expired rather than queueing for no one), or connection closes.
+	decision, ended := awaitDecision(r.Context(), h.store, approval, time.After(time.Until(approval.ExpiresAt)))
+	switch ended {
+	case waitExpired:
 		h.stampResolved(approvalID, sessionID, "timeout")
 		log.ForSession(sessionID).Info("[ApprovalHandler] approval timed out", "approval_id", approvalID, "source", source)
 		h.writeUndecided(w, denyIfUndecided, "stapler-squad approval timed out")
 		return
-	case <-r.Context().Done():
-		// Claude Code disconnected (e.g., stapler-squad restarted, network issue).
-		// The client is already gone, so there is no response to write for
-		// either source — decision is intentionally left unset/unused here.
-		h.store.Remove(approvalID)
+	case waitCanceled:
+		// Claude Code disconnected, so there is no client to write to.
 		h.stampResolved(approvalID, sessionID, "canceled")
 		log.ForSession(sessionID).Info("[ApprovalHandler] approval context canceled", "approval_id", approvalID)
-		return // Don't write to disconnected client
+		return
 	}
+	log.ForSession(sessionID).Info("[ApprovalHandler] approval resolved", "approval_id", approvalID, "behavior", decision.Behavior)
 
 	h.writeDecision(w, decision.Behavior, decision.Message)
 }

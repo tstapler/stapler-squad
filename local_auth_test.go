@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/tstapler/stapler-squad/server/push"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -133,6 +134,7 @@ func (f *fakeAuthHost) SetupAuth(func(http.Handler) http.Handler, bool) {
 	f.authSet = true
 }
 func (f *fakeAuthHost) SetOwnerSessionValidator(v func(string) bool) { f.ownerValid = v }
+func (f *fakeAuthHost) SetPushSessionRegistry(push.SessionRegistry)  {}
 
 func (f *fakeAuthHost) IsTrustedProxyHost(host string) bool {
 	h, _, err := net.SplitHostPort(host)

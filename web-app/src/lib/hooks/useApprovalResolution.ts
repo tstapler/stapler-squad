@@ -4,7 +4,7 @@ import { getConnectTransport } from "@/lib/api/transport";
 import { SessionService } from "@/gen/session/v1/session_pb";
 import { ResolveApprovalRequestSchema } from "@/gen/session/v1/session_pb";
 import { create } from "@bufbuild/protobuf";
-import { NotificationHistoryItem } from "@/lib/types/notification";
+import type { NotificationHistoryItem } from "@/lib/types/notification";
 
 export type ApprovalDecisionState = "allow" | "deny" | "expired";
 
@@ -101,6 +101,11 @@ export function useApprovalResolution({
       // AC5: CI-red block — show an inline explanation next to Approve/Deny instead of
       // collapsing into the generic "expired" state (not a silent no-op).
       if (err instanceof ConnectError && err.code === Code.FailedPrecondition) {
+        // Nothing is waiting for an answer any more, so neither button can work.
+        if (err.metadata?.get("approval-gone")) {
+          setResolvedApprovals(prev => ({ ...prev, [approvalId]: "expired" }));
+          return;
+        }
         setBlockedApprovals(prev => ({ ...prev, [approvalId]: err.rawMessage || err.message }));
         return;
       }

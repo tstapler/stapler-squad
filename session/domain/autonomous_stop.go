@@ -25,6 +25,9 @@ const (
 	// time after its changed-approach steer and parked itself. Not a stall to
 	// recover: the orchestration service records StuckReasonRepeatedLoop instead.
 	StopReasonLoopDetected StopReason = "loop_detected"
+	// StopReasonUnsentText: a turn was typed but Enter was withheld. Left for a person:
+	// a nudge would submit the unsent text along with its own.
+	StopReasonUnsentText StopReason = "unsent_text"
 )
 
 // AllStopReasons lists every defined StopReason (not the empty legacy value).
@@ -44,6 +47,7 @@ var AllStopReasons = []StopReason{
 	StopReasonStaleWork,
 	StopReasonDeadPane,
 	StopReasonLoopDetected,
+	StopReasonUnsentText,
 }
 
 // OutcomeClass is the three-way split callers branch on, instead of a bare
@@ -222,6 +226,7 @@ type StallDecisionInput struct {
 	ItemInWorkStatus   bool
 	Archived           bool
 	RetryPending       bool
+	DialogPending      bool // a permission or question dialog waits for a person
 }
 
 // DecideStallAction implements the ADR-001 decision table; the first matching
@@ -233,6 +238,10 @@ func DecideStallAction(in StallDecisionInput) StallAction {
 	case in.Archived: // row 2
 		return StallActionNone
 	case in.RetryPending: // row 3
+		return StallActionNone
+	case in.DialogPending: // a restart or a typed nudge would disturb what the person must answer
+		return StallActionNone
+	case in.Reason == StopReasonUnsentText: // see the constant
 		return StallActionNone
 	case in.Reason == StopReasonLoopDetected: // parked on purpose; respawning would resume the loop
 		return StallActionNone

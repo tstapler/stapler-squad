@@ -7,7 +7,7 @@
  */
 
 import { renderHook, act } from "@testing-library/react";
-import { usePushNotifications } from "../usePushNotifications";
+import { usePushNotifications, usePushResubscribe } from "../usePushNotifications";
 
 describe("usePushNotifications – fetch URL construction", () => {
   let mockFetch: jest.Mock;
@@ -141,5 +141,56 @@ describe("usePushNotifications – fetch URL construction", () => {
     expect(calledUrls.length).toBeGreaterThan(0);
     expect(calledUrls.some((u) => u.includes("/api/api/"))).toBe(false);
     expect(calledUrls.some((u) => u.endsWith("/push/unsubscribe"))).toBe(true);
+  });
+});
+
+describe("usePushResubscribe", () => {
+  const json = { endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "k", auth: "a" } };
+
+  const stubRegistration = (subscription: unknown) =>
+    Object.defineProperty(navigator, "serviceWorker", {
+      writable: true,
+      configurable: true,
+      value: {
+        getRegistration: jest.fn().mockResolvedValue({
+          pushManager: { getSubscription: jest.fn().mockResolvedValue(subscription) },
+        }),
+      },
+    });
+
+  it("re-registers an existing subscription with the server", async () => {
+    const mockFetch = jest.fn().mockResolvedValue({ ok: true });
+    global.fetch = mockFetch;
+    stubRegistration({ toJSON: () => json });
+
+    renderHook(() => usePushResubscribe("http://localhost:8543/api", true));
+    await act(async () => {});
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      "http://localhost:8543/api/push/subscribe",
+      expect.objectContaining({ method: "POST", body: JSON.stringify(json) })
+    );
+  });
+
+  it("sends nothing when this browser never subscribed", async () => {
+    const mockFetch = jest.fn();
+    global.fetch = mockFetch;
+    stubRegistration(null);
+
+    renderHook(() => usePushResubscribe("http://localhost:8543/api", true));
+    await act(async () => {});
+
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing while the push checks flag is off", async () => {
+    const mockFetch = jest.fn();
+    global.fetch = mockFetch;
+    stubRegistration({ toJSON: () => json });
+
+    renderHook(() => usePushResubscribe("http://localhost:8543/api", false));
+    await act(async () => {});
+
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 });

@@ -22,6 +22,7 @@ func TestStopReason_Class_CoversEveryValue(t *testing.T) {
 		StopReasonStaleWork:          OutcomeClassStall,
 		StopReasonDeadPane:           OutcomeClassStall,
 		StopReasonLoopDetected:       OutcomeClassStall,
+		StopReasonUnsentText:         OutcomeClassStall,
 		StopReason(""):               OutcomeClassStall,
 	}
 
@@ -72,6 +73,7 @@ func TestStopReason_AllValuesListed_ExhaustiveSwitch(t *testing.T) {
 		StopReasonRateLimitExhausted: true, StopReasonCancelledExternal: true,
 		StopReasonCancelledShutdown: true, StopReasonPanic: true,
 		StopReasonStaleWork: true, StopReasonDeadPane: true, StopReasonLoopDetected: true,
+		StopReasonUnsentText: true,
 	}
 	if len(AllStopReasons) != len(expected) {
 		t.Fatalf("AllStopReasons has %d entries, hand-listed set has %d", len(AllStopReasons), len(expected))
@@ -253,6 +255,7 @@ func TestDecideStallAction_RowsOneToThreeForEveryState(t *testing.T) {
 		for _, mut := range []func(*StallDecisionInput){
 			func(i *StallDecisionInput) { i.Archived = true },
 			func(i *StallDecisionInput) { i.RetryPending = true },
+			func(i *StallDecisionInput) { i.DialogPending = true },
 		} {
 			if got := DecideStallAction(ruleCase(StopReasonOrchestratorError, state, mut)); got != StallActionNone {
 				t.Errorf("archived/retry-pending state %q = %q, want none", state, got)
@@ -267,7 +270,7 @@ func expectedAction(in StallDecisionInput) StallAction {
 	stall := in.Reason.Class() == OutcomeClassStall
 	budgetExempt := in.Reason == StopReasonMaxTurns || in.Reason == StopReasonPanic
 	switch {
-	case !stall || in.Archived || in.RetryPending || in.Reason == StopReasonLoopDetected: // loop_detected is parked, never recovered
+	case !stall || in.Archived || in.RetryPending || in.DialogPending || in.Reason == StopReasonLoopDetected || in.Reason == StopReasonUnsentText: // left for a person, never recovered
 		return StallActionNone
 	case !budgetExempt && in.ItemInWorkStatus && in.State == ObservedIdlePrompt && in.NudgeEnabled && in.NudgeAllowed:
 		return StallActionNudge
@@ -282,7 +285,7 @@ func TestDecideStallAction_ExhaustiveInvariants(t *testing.T) {
 	t.Parallel()
 
 	reasons := append([]StopReason{""}, AllStopReasons...)
-	const boolBits = 6
+	const boolBits = 7
 	combos := 0
 
 	for _, reason := range reasons {
@@ -298,6 +301,7 @@ func TestDecideStallAction_ExhaustiveInvariants(t *testing.T) {
 					ItemInWorkStatus:   mask&8 != 0,
 					Archived:           mask&16 != 0,
 					RetryPending:       mask&32 != 0,
+					DialogPending:      mask&64 != 0,
 				}
 				got := DecideStallAction(in)
 
@@ -310,7 +314,7 @@ func TestDecideStallAction_ExhaustiveInvariants(t *testing.T) {
 				if reason.Class() != OutcomeClassStall && got != StallActionNone {
 					t.Fatalf("non-stall reason produced %q: %+v", got, in)
 				}
-				if reason.Class() == OutcomeClassStall && reason != StopReasonLoopDetected && !in.Archived && !in.RetryPending && got == StallActionNone {
+				if reason.Class() == OutcomeClassStall && reason != StopReasonLoopDetected && reason != StopReasonUnsentText && !in.Archived && !in.RetryPending && !in.DialogPending && got == StallActionNone {
 					t.Fatalf("recoverable stall produced none: %+v", in)
 				}
 				if (reason == StopReasonMaxTurns || reason == StopReasonPanic) &&
