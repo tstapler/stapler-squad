@@ -1,6 +1,7 @@
 package config
 
-// Flags for the approval, push and agent-write protections. All default off and are read live.
+// Flags for the approval, push, agent-write and sign-in protections. All default off and are
+// read live, except auth_session_token_hashing, which is read at server start.
 const (
 	FlagApprovalDeliveryCheck  = "approval_delivery_check"
 	FlagPushSubscriptionChecks = "push_subscription_checks"
@@ -9,6 +10,8 @@ const (
 	FlagApprovalOwnerOnly      = "approval_owner_only"
 	// FlagApprovalReviewerRestricted runs the autonomous approval reviewer without tools.
 	FlagApprovalReviewerRestricted = "approval_reviewer_restricted"
+	FlagSessionTokenHashing        = "auth_session_token_hashing"
+	FlagSetupTokenBootstrap        = "setup_token_bootstrap_only"
 )
 
 // FlagOn reads a feature flag from the current config file.

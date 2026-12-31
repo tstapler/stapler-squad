@@ -34,9 +34,11 @@ go_test(
     name = "claudectl_test",
     srcs = [
         "claude_controller_test.go",
+        "plan_pane_test.go",
         "ptyio_testdoubles_test.go",
         "ratelimit_writer_pending_test.go",
     ],
+    data = ["//session/detection:testdata"],
     embed = [":claudectl"],
     deps = [
         "//envtest",
@@ -48,6 +50,7 @@ go_test(
         "//session/writelease",
         "//testutil/wait",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
 

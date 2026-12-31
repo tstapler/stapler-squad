@@ -416,6 +416,14 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Description: "Agents using the MCP rule tools may only add deny or escalate rules, never edit, delete or allow. Applies at once. Default: off.",
 	},
 	{
+		Name:        config.FlagSessionTokenHashing,
+		Description: "Store sign-in sessions by a hash of their token, not the token itself. Takes effect at the next server restart, which signs every browser out once. Turning it off keeps hashed sessions working and stores new ones as before; an older binary does not read hashed sessions. Default: off.",
+	},
+	{
+		Name:        config.FlagSetupTokenBootstrap,
+		Description: "Accept a print-qr-codes setup token only while no passkey is registered for the LAN or Tailscale address. Add more devices with an invite from a signed-in browser. A passkey from an old host name still counts: if none works, remove passkeys.json from the config directory and restart the server. Applies at once. Default: off.",
+	},
+	{
 		Name:        access.OwnerOnlyApprovalsFlag,
 		Description: "Only a signed-in browser may allow a tool call, loosen approval rules, write Claude or Slack config, change saved programs and session defaults, or start a session that skips prompts; deny always works, as do Slack clicks and rule reconciliation. It does not cover typing in the web or shell terminal. It does not stop commands being run through the app's shell or terminal features. Only the signed-in owner can change this flag. Default: off.",
 	},

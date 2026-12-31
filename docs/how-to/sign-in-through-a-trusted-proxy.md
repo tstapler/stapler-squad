@@ -61,6 +61,14 @@ Tapping the link in a messaging app may open an in-app browser with its own cook
 
 Phone sign-in with no other device needs a passkey you added earlier from a computer: see [Enable passkeys on the proxy address](#enable-passkeys-on-the-proxy-address).
 
+## Add a device when `setup_token_bootstrap_only` is on
+
+This is about the remote-access (`:8444`) address, not the proxy. With the flag on, `stapler-squad print-qr-codes` refuses while a passkey is registered for that address. Passkeys registered on a proxy address do not count.
+
+- To add a device, create an invite from a browser that is signed in.
+- If no passkey works, for example after the host name changed (a passkey is bound to the name it was registered under, and the server does not record that name), remove `passkeys.json` from the config directory, restart the server, then run `print-qr-codes`. This removes every passkey, including proxy ones.
+- Restart before running `print-qr-codes`: the running server keeps passkeys in memory until then.
+
 ## Enable passkeys on the proxy address
 
 Passkeys are off by default. With the `passkey_proxy_enabled` feature flag on, you can add a passkey for the proxy address while signed in with the command, then sign in later with one tap. The sign-in command stays on the login page as the fallback.

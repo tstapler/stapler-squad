@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/writelease"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -19,7 +20,11 @@ const (
 	dialogScreen = " Bash command\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
 	ruleLine     = "────────────────────────────────"
 	emptyScreen  = ruleLine + "\n❯ \n" + ruleLine + "\n  ? for shortcuts\n"
-	typedScreen  = ruleLine + "\n❯ hello\n" + ruleLine + "\n  ? for shortcuts\n"
+	reviewRow    = "● done        │   a plan step\n"
+	reviewScreen = reviewRow + reviewRow + reviewRow + reviewRow + reviewRow +
+		"              │   [ Start ]  enter to start · → to comment · esc to close\n" +
+		ruleLine + "\n❯ \n" + ruleLine + "\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+	typedScreen = ruleLine + "\n❯ hello\n" + ruleLine + "\n  ? for shortcuts\n"
 )
 
 // screenPM is a fake pane whose visible screen the test controls.
@@ -105,6 +110,49 @@ func TestAutonomousDriver_should_NotWait_When_NothingShowsAPersonIsNeeded(t *tes
 			assert.NotEmpty(t, h.outcome(t).StopReason, "the run ends instead of waiting")
 		})
 	}
+}
+
+func TestAutonomousDriver_should_TypeNothing_When_ThePlanIsUnderReview(t *testing.T) {
+	t.Parallel()
+	for name, gate := range map[string]bool{"write gate on": true, "write gate off": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pm := &screenPM{screen: reviewScreen}
+			h, rq := newDialogHarness(t, pm)
+			h.inst.SetDialogGate(func() bool { return gate })
+			h.startWithIdle(t)
+
+			wait.RequireEventually(t, func() bool { return len(rq.List()) == 1 }, 5*time.Second, 5*time.Millisecond, "needs attention")
+			assert.Empty(t, pm.recorded())
+
+			pm.onSend = func(string) string { return typedScreen }
+			pm.show(emptyScreen)
+			assert.Equal(t, domain.StopReasonMaxTurns, h.outcome(t).StopReason)
+		})
+	}
+}
+
+// openingPool opens the plan pane while the driver waits for the orchestrator.
+type openingPool struct {
+	pm     *screenPM
+	screen string
+}
+
+func (p *openingPool) CallBlocking(context.Context, headless.FeatureKey, string, string, headless.CallOptions, headless.CostSink) (string, error) {
+	p.pm.show(p.screen)
+	return "NEXT_MESSAGE: hello", nil
+}
+
+// The plan pane can open while the orchestrator call is in flight.
+func TestAutonomousDriver_should_TypeNothing_When_ThePlanOpensDuringTheTurn(t *testing.T) {
+	t.Parallel()
+	pm := &screenPM{screen: emptyScreen}
+	h, rq := newDialogHarness(t, pm)
+	h.driver.headlessPool = &openingPool{pm: pm, screen: reviewScreen}
+	h.startWithIdle(t)
+
+	wait.RequireEventually(t, func() bool { return len(rq.List()) == 1 }, 5*time.Second, 5*time.Millisecond, "needs attention")
+	assert.Empty(t, pm.recorded())
 }
 
 func TestNudgeStalledAutonomousSession_should_NotClaim_When_ADialogIsWaiting(t *testing.T) {

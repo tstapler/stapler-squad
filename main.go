@@ -823,6 +823,10 @@ var (
 			if err != nil {
 				return fmt.Errorf("get config dir: %w", err)
 			}
+			note, err := checkSetupTokenUsable()
+			if err != nil {
+				return err
+			}
 			setupTokenPath := filepath.Join(configDir, serverauth.SetupTokenDir, serverauth.SetupTokenFile)
 			mgr := serverauth.NewSetupManager()
 			token, err := mgr.GenerateToFile(setupTokenPath)
@@ -830,6 +834,9 @@ var (
 				return fmt.Errorf("generate setup token: %w", err)
 			}
 			fmt.Fprintf(os.Stderr, "New setup token written to %s (valid 1h)\n", setupTokenPath)
+			if note != "" {
+				fmt.Fprintln(os.Stderr, note)
+			}
 
 			lanIPs := detectLANIPs(cmd.Context())
 			lanIPStr := lanIPs[0]
@@ -1482,7 +1489,7 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 	}
 	installProxyPasskeyOrigins(waHandler, srv)
 
-	setupMgr := serverauth.NewSetupManager()
+	setupMgr := newRemoteSetupManager(store)
 	inviteMgr := serverauth.NewInviteManager()
 
 	// Ensure the auth subdirectory exists so WatchFile can watch a quiet directory
