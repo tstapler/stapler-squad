@@ -209,4 +209,4 @@ server/mcp/internal/mcptest files=2 loc=548 imports=7
 session/movestore files=7 loc=621 imports=7
 session/sessionmove files=13 loc=3486 imports=7
 session/peertrust files=6 loc=731 imports=2
-server/services/reviewkit files=2 loc=222 imports=2
+server/services/reviewkit files=2 loc=350 imports=2

@@ -289,7 +289,9 @@ Reply with APPROVE: <reason> if safe, or DENY: <reason> if risky.`
 			return "", err
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
-		system, query = reviewkit.Prompts(payload.ToolName, payload.ToolInput, sessionTail)
+		system, query = reviewkit.Prompts(reviewkit.Request{
+			Tool: payload.ToolName, Input: payload.ToolInput, Cwd: payload.Cwd, Tail: sessionTail,
+		})
 		opts = headless.CallOptions{WorkDir: dir, FreshSession: true, NoTools: true}
 	}
 	return h.headlessPool.CallBlocking(ctx, headless.FeatureKeyAutonomousApproval, system, query, opts,
