@@ -165,6 +165,7 @@ go_test(
         "instance_pane_write_test.go",
         "instance_pi_lifecycle_test.go",
         "instance_pi_wiring_test.go",
+        "instance_plan_gate_test.go",
         "instance_program_extension_test.go",
         "instance_record_private_test.go",
         "instance_record_shape_test.go",
