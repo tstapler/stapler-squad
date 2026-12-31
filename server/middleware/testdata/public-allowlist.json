@@ -9,11 +9,11 @@
   },
   {
     "path": "manifest.json",
-    "reason": "PWA manifest; nothing links it today (plan decision D4), so no unauthenticated page requests it"
+    "reason": "PWA manifest; linked with crossorigin=use-credentials, so a signed-in page fetches it with the cookie"
   },
   {
     "path": "icons/*",
-    "reason": "PWA and notification icons; not referenced by /login, shown only after login and in push notifications"
+    "reason": "PWA, home screen and notification icons; fetched by a signed-in browser"
   },
   {
     "path": "logo.svg",

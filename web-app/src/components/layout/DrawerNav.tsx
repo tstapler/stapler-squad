@@ -15,6 +15,7 @@ import { NotificationsNavBadge } from "@/components/ui/NotificationsNavBadge";
 import { AuthIndicator } from "./LazyAuthIndicator";
 import { drawerFooter } from "./AuthIndicator.css";
 import { Tooltip } from "@/components/ui/Tooltip";
+import { InstallCard } from "@/components/pwa/InstallCard";
 import {
   drawer,
   navList,
@@ -100,6 +101,8 @@ export function DrawerNav() {
           </React.Fragment>
         ))}
       </ul>
+
+      {isDrawerOpen && <InstallCard />}
 
       <div className={drawerDivider} />
 

@@ -1,5 +1,6 @@
 [
   { "path": "push-sw.js", "reason": "fixture service worker" },
   { "path": "icons/*", "reason": "fixture icons" },
+  { "path": "manifest.json", "reason": "fixture manifest" },
   { "path": "docs/*.md", "reason": "fixture docs" }
 ]

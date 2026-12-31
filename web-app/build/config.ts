@@ -22,6 +22,10 @@ export const STAGE_NAMES = ["guard", "clean", "theme-map", "bundle", "html", "pu
 export type StageName = (typeof STAGE_NAMES)[number];
 
 export const THEME_BOOT_PLACEHOLDER = "<!--THEME_BOOT-->";
+export const PWA_LINKS_PLACEHOLDER = "<!--PWA_LINKS-->";
+/** Added after bundling: Bun would try to resolve these as build inputs. The manifest needs the sign-in cookie. */
+export const PWA_ASSET_URLS = ["/manifest.json", "/icons/apple-touch-icon.png"] as const;
+export const PWA_LINKS = `<link rel="manifest" href="${PWA_ASSET_URLS[0]}" crossorigin="use-credentials"><link rel="apple-touch-icon" href="${PWA_ASSET_URLS[1]}">`;
 export const FONT_URL_PREFIX = "/_next/static/media/";
 export const FONT_PRELOAD_PLACEHOLDER = "<!--FONT_PRELOAD-->";
 /** Primary UI font (the default clean theme's sans); preloaded so first paint does not wait for the CSS to discover it. */

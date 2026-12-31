@@ -2,7 +2,7 @@
 // server/web/dist. Pure Node (no Bun APIs): Jest drives it over fixture trees.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { EXEMPT_PREFIXES } from "./config";
+import { EXEMPT_PREFIXES, PWA_ASSET_URLS } from "./config";
 import { BuildStats, initialJsFiles, OutputStats, walkFiles } from "./stats";
 
 export interface Budget {
@@ -86,7 +86,8 @@ function checkIndexHtml(outDir: string, errors: string[]): string {
   }
   const html = readFileSync(htmlPath, "utf8");
   for (const url of assetUrls(html)) {
-    if (!url.startsWith("/_next/static/")) errors.push(`structure: index.html asset ${url} is not under /_next/static/`);
+    const stable = (PWA_ASSET_URLS as readonly string[]).includes(url);
+    if (!stable && !url.startsWith("/_next/static/")) errors.push(`structure: index.html asset ${url} is not under /_next/static/`);
     else if (!existsSync(path.join(outDir, url.split(/[?#]/)[0]))) errors.push(`structure: index.html asset ${url} does not exist on disk`);
   }
   return html;

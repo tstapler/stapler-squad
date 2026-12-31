@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { injectFontPreload, injectThemeBoot } from "../html";
+import { injectFontPreload, injectPwaLinks, injectThemeBoot } from "../html";
 import { runInBun } from "./helpers/run-in-bun";
 
 const WEB_APP = path.resolve(__dirname, "../..");
@@ -10,12 +10,13 @@ const indexHtml = readFileSync(path.join(WEB_APP, "index.html"), "utf8");
 const built = (runInBun("build.bun.ts", ["ok"]).json as { html: string; css: string }).html;
 
 describe("index.html source", () => {
-  it("carries the viewport, description and both placeholders, and no static <title> (React Router renders it)", () => {
+  it("carries the viewport, description and the placeholders, and no static <title> (React Router renders it)", () => {
     expect(indexHtml).toContain('<html lang="en">');
     expect(indexHtml).toContain('content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover"');
     expect(indexHtml).toContain('name="description" content="Manage your AI agent sessions"');
     expect(indexHtml).not.toMatch(/<title/i);
-    expect(indexHtml).not.toContain('rel="manifest"');
+    // Bun would treat a literal href as a build input, so the build injects the manifest link.
+    expect(indexHtml.match(/<!--PWA_LINKS-->/g)).toHaveLength(1);
     expect(indexHtml.match(/<!--THEME_BOOT-->/g)).toHaveLength(1);
     expect(indexHtml.match(/<!--FONT_PRELOAD-->/g)).toHaveLength(1);
   });
@@ -52,6 +53,37 @@ describe("emitted HTML (fixture build)", () => {
     const head = /<head>([\s\S]*?)<\/head>/.exec(built)?.[1] ?? "";
     expect(head).toMatch(/<link rel="stylesheet"[^>]*href="\/_next\/static\/chunks\/index-[a-z0-9]+\.css"/);
     expect(head.indexOf("<script>(function(){")).toBeLessThan(head.indexOf('<link rel="stylesheet"'));
+  });
+});
+
+describe("installable app links", () => {
+  const manifest = JSON.parse(readFileSync(path.join(WEB_APP, "public/manifest.json"), "utf8")) as {
+    id: string;
+    orientation?: string;
+    icons: { src: string; sizes: string; purpose: string }[];
+  };
+
+  it("links the manifest with credentials, so it loads behind sign-in, and the iOS icon", () => {
+    expect(built).toContain('<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">');
+    expect(built).toContain('<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">');
+    expect(injectPwaLinks("<head><!--PWA_LINKS--></head>")).not.toContain("<!--");
+    expect(() => injectPwaLinks("<head></head>")).toThrow(/found 0/);
+  });
+
+  it("has an id, leaves orientation free, and splits any from maskable at 192 and 512", () => {
+    expect(manifest.id).toBe("/");
+    expect(manifest.orientation).toBeUndefined();
+    for (const purpose of ["any", "maskable"]) {
+      expect(manifest.icons.filter((i) => i.purpose === purpose).map((i) => i.sizes)).toEqual(["192x192", "512x512"]);
+    }
+  });
+
+  it("ships every icon at its declared size", () => {
+    const declared = [...manifest.icons, { src: "/icons/apple-touch-icon.png", sizes: "180x180" }];
+    for (const { src, sizes } of declared) {
+      const png = readFileSync(path.join(WEB_APP, "public", src));
+      expect(`${src} ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(`${src} ${sizes}`);
+    }
   });
 });
 

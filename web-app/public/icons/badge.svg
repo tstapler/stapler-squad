@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Source of icon-72.png, the monochrome notification badge (only alpha is used). -->
+  <g transform="translate(256 256) scale(1.6) translate(-247 -111)"><path d="M109,40 h90 V162 l-8,20 -8,-20 V62 h-56 V162 l-8,20 -10,-20 Z" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M202,40 h90 V162 l-8,20 -8,-20 V62 h-56 V162 l-8,20 -10,-20 Z" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M295,40 h90 V162 l-8,20 -8,-20 V62 h-56 V162 l-8,20 -10,-20 Z" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></g>
+</svg>
