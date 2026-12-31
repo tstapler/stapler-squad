@@ -13,7 +13,7 @@ import (
 
 // modelSuffixRE is the one argument a registered program may carry: what
 // session.ResolveExecutorProgram appends for a workflow's model.
-var modelSuffixRE = regexp.MustCompile(`^ --model [A-Za-z0-9._:\[\]-]+( --effort [a-z]+)?$`)
+var modelSuffixRE = regexp.MustCompile(`^ --model [A-Za-z0-9][A-Za-z0-9._:\[\]-]*( --effort [a-z]+)?$`)
 
 // isRegisteredAgentProgram accepts the empty (default) program, the built-in agents and
 // owner-saved programs. A shell or a free-form command line is not one.

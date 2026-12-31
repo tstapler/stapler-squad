@@ -127,3 +127,11 @@ func TestOwnerGate_should_AllowAPlainSession_When_TheCallerIsNotSignedIn(t *test
 		assert.Falsef(t, middleware.IsOwnerSignInRequired(err), "%q: got %v", program, err)
 	}
 }
+
+func TestIsRegisteredAgentProgram_should_RefuseAModelValue_When_ItReadsAsAFlag(t *testing.T) {
+	t.Parallel()
+	for _, program := range []string{"claude --model -x", "claude --model --x", "claude --model .x"} {
+		assert.Falsef(t, isRegisteredAgentProgram(program), "%q", program)
+	}
+	assert.True(t, isRegisteredAgentProgram("claude --model claude-sonnet-5-6"))
+}
