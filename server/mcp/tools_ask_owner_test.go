@@ -1,0 +1,236 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
+	"github.com/tstapler/stapler-squad/server/wakes"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+)
+
+// askRig is a toolRig with ask_owner on at stage:tool and, when effects, stage:effects.
+func askRig(t *testing.T, effects bool) *toolRig {
+	t.Helper()
+	r := newToolRig(t)
+	r.cfg.ApplyFeatureFlagScope(config.AskOwnerFlag, config.AskOwnerStageUI, true)
+	r.cfg.ApplyFeatureFlagScope(config.AskOwnerFlag, config.AskOwnerStageTool, true)
+	r.cfg.ApplyFeatureFlagScope(config.AskOwnerFlag, config.AskOwnerStageEffects, effects)
+	return r
+}
+
+func (r *toolRig) askItem(sessionUUID string, data backlogdto.BacklogItemData) string {
+	r.t.Helper()
+	data.Title = "ask item"
+	if data.Status == "" {
+		data.Status = string(domain.BacklogStatusInProgress)
+	}
+	item, err := r.storage.CreateBacklogItem(context.Background(), data)
+	require.NoError(r.t, err)
+	r.linkSession(item.ID, sessionUUID)
+	return item.ID
+}
+
+func (r *toolRig) askRow(m map[string]any) *domain.GuidanceRequestData {
+	r.t.Helper()
+	require.Equal(r.t, true, m["success"], "%v", m)
+	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(m["request_id"].(string)))
+	require.NoError(r.t, err)
+	return row
+}
+
+func textQuestion(id string) map[string]any {
+	return map[string]any{"id": id, "kind": "text", "prompt": "Which region " + id + "?"}
+}
+
+func askOwnerArgs(itemID string, questions ...map[string]any) map[string]any {
+	qs := make([]any, len(questions))
+	for i, q := range questions {
+		qs[i] = q
+	}
+	args := map[string]any{"title": "Decisions", "questions": qs}
+	if itemID != "" {
+		args["item_id"] = itemID
+	}
+	return args
+}
+
+func (r *toolRig) pendingAsks(scope domain.RequestScope, key string) []*domain.GuidanceRequestData {
+	r.t.Helper()
+	rows, _, _, err := r.storage.ListPendingGuidanceRequests(context.Background(), scope, key, 10)
+	require.NoError(r.t, err)
+	return rows
+}
+
+func errorText(m map[string]any) string {
+	e, _ := m["error"].(map[string]any)
+	s, _ := e["message"].(string)
+	return s
+}
+
+func TestAskOwner_should_StoreOneSessionAsk_And_ArmAnswerWake(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, false)
+	sid := uuid.NewString()
+	args := askOwnerArgs("", textQuestion("a"), textQuestion("b"))
+	args["context"] = map[string]any{"markdown": "password is hunter2", "diff": "+hunter2", "links": []any{"https://example.com/?k=hunter2"}}
+
+	m := r.call(as(sid), mcpkit.ToolAskOwner, args)
+	row := r.askRow(m)
+
+	assert.Equal(t, domain.RequestScopeSession, row.Scope)
+	assert.Equal(t, sid, row.AskerSessionUUID)
+	assert.Equal(t, "Decisions", row.QuestionText)
+	assert.NotContains(t, row.ContextJSON, "hunter2")
+	assert.Contains(t, row.ContextJSON, "[redacted]")
+	assert.Equal(t, true, m["wake_on_answer"])
+	calls := r.backend.scheduleCalls()
+	require.Len(t, calls, 1)
+	assert.Equal(t, domain.GuidanceAnsweredSpec{GuidanceRequestID: row.ID}, calls[0].Spec)
+
+	again := r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("c")))
+	assert.Equal(t, row.ID, again["request_id"], "one open ask per session")
+	assert.Equal(t, true, again["reused"])
+}
+
+func TestAskOwner_should_ResolveServerTargets_When_EffectsAreOn(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, true)
+	sid := uuid.NewString()
+	plan := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(plan, domain.PlanHashRequiredFile), []byte("# plan"), 0o600))
+	itemID := r.askItem(sid, backlogdto.BacklogItemData{
+		AcceptanceCriteria: `[{"index":0,"text":"macOS proof","status":"pending"}]`,
+		PlanArtifactsPath:  plan,
+	})
+
+	row := r.askRow(r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs(itemID,
+		map[string]any{"id": "w", "kind": "waive_criterion", "prompt": "Waive?", "criterion": float64(0)},
+		map[string]any{"id": "p", "kind": "plan_review", "prompt": "Approve?"},
+		map[string]any{"id": "d", "kind": "item_disposition", "prompt": "Close?"},
+	)))
+
+	spec, err := domain.ParseStoredAskSpec(row.AskSpecJSON, row.ContextJSON)
+	require.NoError(t, err)
+	planHash, err := domain.PlanContentHash(os.DirFS(plan))
+	require.NoError(t, err)
+	want := []string{domain.CriterionTextHash("macOS proof"), planHash, domain.ItemStatusHash(string(domain.BacklogStatusInProgress))}
+	require.Len(t, spec.Questions, 3)
+	for i, q := range spec.Questions {
+		require.NotNil(t, q.Target, q.ID)
+		assert.Equal(t, want[i], q.Target.Hash, q.ID)
+		assert.Equal(t, itemID, q.Target.ItemID, q.ID)
+	}
+}
+
+func TestAskOwner_should_RejectAndStoreNothing(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, true)
+	sid := uuid.NewString()
+	keptHash := domain.CriterionTextHash("kept")
+	itemID := r.askItem(sid, backlogdto.BacklogItemData{AcceptanceCriteria: domain.AcCriteriaJSON(`[` +
+		`{"index":0,"text":"done","status":"done"},{"index":1,"text":"waived","status":"waived"},` +
+		`{"index":2,"text":"kept","status":"pending","owner_kept_text_hash":"` + keptHash + `"}]`)})
+	foreign, err := r.storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "other", Status: string(domain.BacklogStatusReady)})
+	require.NoError(t, err)
+	waive := func(n float64) map[string]any {
+		return map[string]any{"id": "w", "kind": "waive_criterion", "prompt": "Waive?", "criterion": n}
+	}
+	unknownTop := askOwnerArgs(itemID, textQuestion("a"))
+	unknownTop["effect"] = "waive"
+	withTarget := textQuestion("a")
+	withTarget["target"] = map[string]any{"item_id": itemID, "hash": "x"}
+	withLabel := textQuestion("a")
+	withLabel["button_text"] = "Do it"
+
+	cases := map[string]struct {
+		args map[string]any
+		code string
+		text string
+	}{
+		"done criterion":    {askOwnerArgs(itemID, waive(0)), mcpkit.ErrInvalidArgument, "already done"},
+		"waived criterion":  {askOwnerArgs(itemID, waive(1)), mcpkit.ErrInvalidArgument, "already waived"},
+		"kept criterion":    {askOwnerArgs(itemID, waive(2)), mcpkit.ErrInvalidArgument, "chose to keep"},
+		"missing criterion": {askOwnerArgs(itemID, waive(9)), mcpkit.ErrInvalidArgument, "not on this item"},
+		"no plan":           {askOwnerArgs(itemID, map[string]any{"id": "p", "kind": "plan_review", "prompt": "Approve?"}), mcpkit.ErrInvalidArgument, "no plan"},
+		"unknown field":     {unknownTop, mcpkit.ErrInvalidArgument, "unknown field"},
+		"agent target":      {askOwnerArgs(itemID, withTarget), mcpkit.ErrInvalidArgument, "set by the server"},
+		"agent button text": {askOwnerArgs(itemID, withLabel), mcpkit.ErrInvalidArgument, "unknown field"},
+		"no questions":      {askOwnerArgs(itemID), mcpkit.ErrInvalidArgument, "questions"},
+		"effect, no item":   {askOwnerArgs("", map[string]any{"id": "d", "kind": "item_disposition", "prompt": "Close?"}), mcpkit.ErrInvalidArgument, "needs item_id"},
+		"unlinked item":     {askOwnerArgs(foreign.ID, textQuestion("a")), mcpkit.ErrPermissionDenied, ""},
+	}
+	for name, tc := range cases {
+		m := r.call(as(sid), mcpkit.ToolAskOwner, tc.args)
+		assert.Equal(t, tc.code, mcptest.ResultCode(m), "%s: %v", name, m)
+		assert.Contains(t, errorText(m), tc.text, name)
+	}
+	assert.Empty(t, r.backend.scheduleCalls())
+	assert.Empty(t, r.pendingAsks(domain.RequestScopeBacklogItem, itemID))
+}
+
+func TestAskOwner_should_FollowFlagStages(t *testing.T) {
+	t.Parallel()
+	sid := uuid.NewString()
+
+	off := newToolRig(t)
+	assert.Equal(t, mcpkit.CodeFlagOff, mcptest.ResultCode(off.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("a")))), "default off")
+	off.cfg.ApplyFeatureFlagScope(config.AskOwnerFlag, config.AskOwnerStageUI, true)
+	assert.Equal(t, mcpkit.CodeFlagOff, mcptest.ResultCode(off.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("a")))), "ui only")
+
+	r := askRig(t, false)
+	itemID := r.askItem(sid, backlogdto.BacklogItemData{})
+	disposition := map[string]any{"id": "d", "kind": "item_disposition", "prompt": "Close?"}
+	m := r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs(itemID, textQuestion("a"), disposition))
+	assert.Equal(t, mcpkit.CodeFlagOff, mcptest.ResultCode(m), "effect kinds need stage:effects")
+	assert.Empty(t, r.backend.scheduleCalls())
+	r.askRow(r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs(itemID, textQuestion("a"))))
+}
+
+func TestAskOwner_should_GateOnIdentityAndRole(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, false)
+	sid := uuid.NewString()
+	args := askOwnerArgs("", textQuestion("a"))
+
+	unverified := mcpkit.WithSessionUUID(context.Background(), sid)
+	assert.Equal(t, mcpkit.CodeIdentityUnverified, mcptest.ResultCode(r.call(unverified, mcpkit.ToolAskOwner, args)))
+	for _, role := range []mcpkit.CallerRole{mcpkit.RoleReview, mcpkit.RoleDiagnose} {
+		r.roles[sid] = role
+		assert.Equal(t, mcpkit.ErrPermissionDenied, mcptest.ResultCode(r.call(as(sid), mcpkit.ToolAskOwner, args)), role)
+	}
+	r.roles[sid] = mcpkit.RoleTriage
+	r.askRow(r.call(as(sid), mcpkit.ToolAskOwner, args))
+}
+
+func TestAskOwner_should_WithdrawOnlyANewAsk_When_TheWakeCannotBeArmed(t *testing.T) {
+	t.Parallel()
+	r := askRig(t, false)
+	sid := uuid.NewString()
+	fail := func(int, wakes.ScheduleRequest) error { return errors.New("no more wakes") }
+
+	r.backend.scheduleErr = fail
+	m := r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("a")))
+	assert.Equal(t, false, m["success"], "%v", m)
+	assert.Empty(t, r.pendingAsks(domain.RequestScopeSession, sid))
+
+	r.backend.scheduleErr = nil
+	first := r.askRow(r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("b"))))
+	r.backend.scheduleErr = fail
+	again := r.call(as(sid), mcpkit.ToolAskOwner, askOwnerArgs("", textQuestion("b")))
+	assert.Equal(t, first.ID, again["request_id"])
+	assert.Equal(t, "no more wakes", again["wake_unavailable"])
+	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(first.ID))
+	require.NoError(t, err)
+	assert.Nil(t, row.CancelledAt)
+}

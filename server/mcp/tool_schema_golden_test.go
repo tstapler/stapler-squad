@@ -50,6 +50,7 @@ func TestNewCore_should_RegisterByteIdenticalToolDefinitions(t *testing.T) {
 var wantToolDefinitionHashes = map[string]string{
 	"add_backlog_item_dependency":    "41f8df325b7c1b98",
 	"answer_help":                    "ccfea41198101800",
+	"ask_owner":                      "e6a0f9ae581c0795",
 	"cancel_wake":                    "ec74178ad0e739ac",
 	"check_cross_host_claim":         "65c347e5c9ee96e2",
 	"compare_flow_windows":           "eadc2169e26a48b4",

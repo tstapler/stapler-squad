@@ -202,7 +202,7 @@ server files=72 loc=11394 imports=175
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=3 loc=471 imports=3
-server/mcp files=37 loc=7653 imports=23
+server/mcp files=38 loc=7993 imports=24
 server/mcp/mcpkit files=9 loc=813 imports=10
 server/mcp/backlogtools files=12 loc=5907 imports=18
 server/mcp/internal/mcptest files=2 loc=548 imports=7
