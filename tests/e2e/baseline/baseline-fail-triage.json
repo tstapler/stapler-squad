@@ -127,7 +127,7 @@
    "id": "session-list-fixtures-or-ui-drift",
    "rows": 6,
    "issue": "https://github.com/tstapler/stapler-squad/issues/1181",
-   "rootCause": "Quarantined with test.fixme. App bugs: a reload overwrites the saved collapsed groups with an empty set, and Ctrl+T does nothing inside the terminal. Coverage gap, not a bug: the header actions menu is hidden by design in the embedded session detail. The other 42 rows were spec drift (see project_plans/e2e-session-list-baseline-fix/research.md).",
+   "rootCause": "Quarantined with test.fixme. App bugs: a reload overwrites the saved collapsed groups with an empty set, and Ctrl+T does nothing inside the terminal. Coverage gap, not a bug: the header actions menu is hidden by design in the embedded session detail. The other 42 rows now pass: mostly spec drift, plus one server fix (UpdatedAt on program change); idle-session-chip and review-queue-priority-tiers needed no change in this PR (see project_plans/e2e-session-list-baseline-fix/research.md).",
    "specs": {
     "session-list-collapse-groups.spec.ts": 2,
     "shell-tabs.spec.ts": 4
