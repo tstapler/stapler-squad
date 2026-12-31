@@ -47,6 +47,7 @@ go_test(
         "//session/instance",
         "//session/instance/fields",
         "//testutil",
+        "//testutil/srctext",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

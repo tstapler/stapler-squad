@@ -528,6 +528,7 @@ go_test(
         "//session/workflowengine",
         "//session/wtconsistency",
         "//testutil",
+        "//testutil/srctext",
         "//testutil/wait",
         "//tools/bzl/ent",
         "@com_connectrpc_connect//:connect",

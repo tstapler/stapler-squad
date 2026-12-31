@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/testutil/srctext"
 )
 
 //go:embed push_service.go
@@ -28,5 +30,5 @@ func TestPushClient_should_NotFollowARedirect(t *testing.T) {
 
 	assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
 	assert.False(t, followed.Load())
-	assert.Contains(t, pushServiceSource, "options.HTTPClient = pushHTTPClient", "the send path must use it")
+	assert.Contains(t, srctext.Uncommented(pushServiceSource), "options.HTTPClient = pushHTTPClient", "the send path must use it")
 }

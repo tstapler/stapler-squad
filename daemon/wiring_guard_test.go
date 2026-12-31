@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/tstapler/stapler-squad/testutil/srctext"
 )
 
 //go:embed daemon.go
@@ -21,6 +23,6 @@ func TestRunDaemon_should_KeepItsWriteGateWiring(t *testing.T) {
 		"autoYesEnabled(repo, instance.Title":                              1,
 		"approvalWaiting(pendingApprovalsPath()":                           1,
 	} {
-		assert.Equal(t, times, strings.Count(daemonSource, call), call)
+		assert.Equal(t, times, strings.Count(srctext.Uncommented(daemonSource), call), call)
 	}
 }

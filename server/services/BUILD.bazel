@@ -514,6 +514,7 @@ go_test(
         "//session/writelease",
         "//testutil",
         "//testutil/gitfake",
+        "//testutil/srctext",
         "//testutil/wait",
         "@com_connectrpc_connect//:connect",
         "@com_github_creack_pty//:pty",
