@@ -205,7 +205,7 @@ func TestAttemptBacklogNudge_ShouldSkipTheTickAndWriteNothing_WhenTheLeaseIsBusy
 	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
 	held, _ := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
-	got := attemptBacklogNudge(context.Background(), inst, time.Hour)
+	got := attemptBacklogNudge(context.Background(), inst, time.Hour, &promptState{})
 	assert.True(t, got.IsZero(), "a skipped tick leaves nudgeSentAt unset so the next tick nudges")
 	assert.Zero(t, pm.sendKeysCount.Load())
 	held.Release()
@@ -231,7 +231,7 @@ func TestInitialPrompt_ShouldNotCountALeaseApiErrorTowardTheAttemptLimitNorMarkS
 			var sent bool
 			var sentAt time.Time
 			attempts := 2 // one failure from the limit
-			sendInitialPromptTick(context.Background(), inst, "do the thing", "> ", detection.StatusIdle, time.Now().Add(-time.Hour), &sent, &sentAt, &attempts)
+			sendInitialPromptTick(context.Background(), inst, "do the thing", "> ", detection.StatusIdle, time.Now().Add(-time.Hour), &sent, &sentAt, &attempts, &promptState{})
 
 			assert.False(t, sent, "must not markSent")
 			assert.Equal(t, 2, attempts, "must not count toward the attempt limit")
@@ -251,7 +251,7 @@ func TestInitialPrompt_ShouldConsumeNoAttempt_WhenTheLeaseIsBusy(t *testing.T) {
 	var sent bool
 	var sentAt time.Time
 	attempts := 2
-	sendInitialPromptTick(context.Background(), inst, "do the thing", "> ", detection.StatusIdle, time.Now().Add(-time.Hour), &sent, &sentAt, &attempts)
+	sendInitialPromptTick(context.Background(), inst, "do the thing", "> ", detection.StatusIdle, time.Now().Add(-time.Hour), &sent, &sentAt, &attempts, &promptState{})
 
 	assert.False(t, sent, "the prompt must not be dropped")
 	assert.Equal(t, 2, attempts, "a busy lease must not burn an attempt")
