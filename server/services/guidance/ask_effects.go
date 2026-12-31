@@ -314,7 +314,7 @@ func (s *GuidanceRequestService) applyDisposition(ctx context.Context, run askRu
 		return err
 	}
 	interrupted := run.effects[i].Reason == retryStarted && item.Status == string(domain.BacklogStatusInProgress)
-	if !interrupted && target.Stale(domain.ItemStatusHash(item.Status)) {
+	if (!interrupted || true) && target.Stale(domain.ItemStatusHash(item.Status)) {
 		return fmt.Errorf("the item is now %s%s", item.Status, askAgain)
 	}
 	backlog := s.askBacklog.Load()
