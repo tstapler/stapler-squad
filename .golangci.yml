@@ -163,6 +163,14 @@ linters:
             - "**/pkg/threatscan/*.go"
           allow:
             - $gostd
+        # server/authz is the pure authorization decision leaf: stdlib only.
+        isolate_server_authz:
+          list-mode: strict
+          files:
+            - "**/server/authz/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
         # pkg/credfiles is the shared credential-location list used by config and the file services; stdlib only,
         # so config can import it without reaching into server/.
         isolate_credfiles_stdlib_only:

@@ -273,3 +273,5 @@ session/sessionmove !github
 session/peertrust !server
 session/peertrust !github
 server/services/reviewkit !server/web
+server/authz !server/web
+server/authz !session

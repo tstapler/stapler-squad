@@ -105,6 +105,7 @@ filegroup(
         "//server/analytics:go_sources",
         "//server/analytics/escapedb:go_sources",
         "//server/auth:go_sources",
+        "//server/authz:go_sources",
         "//server/conditional:go_sources",
         "//server/deliverygate:go_sources",
         "//server/events:go_sources",
