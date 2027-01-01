@@ -1,5 +1,5 @@
 // Starts the real dev server (port 0) over a tiny app and probes it with fetch. Prints one JSON object of results.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createReloadHub, devHtml, isAddrInUse, parseDevEnv, PortInUseError, RELOAD_PATH, startDevServer } from "../../dev-server";
 
@@ -56,6 +56,21 @@ async function probeClientLogs(base: string) {
   return { status: forwarded.status, echoed: lastEchoed };
 }
 
+/** Bundles the real index.html head (app entry stubbed): an unresolvable asset in it makes the server answer 500. */
+async function probeRealShell(): Promise<number> {
+  const root = process.cwd();
+  const source = readFileSync(path.join(root, "index.html"), "utf8").replace('src="./src/main.tsx"', 'src="./main.ts"');
+  const shell = path.join(work, "real-shell.html");
+  writeFileSync(shell, devHtml(source, { indexDir: root, fromDir: work, reloadClient: false }));
+  const index = (await import(shell)).default;
+  const server = await startDevServer({ index, publicDir: path.join(root, "public"), port: 0, hmr: false });
+  try {
+    return (await fetch(`http://localhost:${server.port}/`)).status;
+  } finally {
+    await server.stop(true);
+  }
+}
+
 async function main(): Promise<unknown> {
   const index = (await import(path.join(work, "index.html"))).default;
   const hub = createReloadHub();
@@ -91,6 +106,7 @@ async function main(): Promise<unknown> {
       clientLogsNoApi: clientLogsNoApi.status,
       second,
       shell,
+      realShellStatus: await probeRealShell(),
       envDefault: parseDevEnv({}),
       envHmrOff: parseDevEnv({ PORT: "62875", WEB_DEV_HMR: "0" }),
       envBad: (() => {

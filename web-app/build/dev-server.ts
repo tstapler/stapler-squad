@@ -44,6 +44,9 @@ export function publicRoutes(publicDir: string): Record<string, () => Response> 
 /** Bun inlines only the NEXT_PUBLIC_* that are set; a read of an unset one would otherwise hit `process is not defined`. */
 const PROCESS_SHIM = "<script>globalThis.process=globalThis.process||{env:{}}</script>";
 
+/** Bun's HTML bundler resolves a literal <link href> as a file and answers 500, so the dev shell adds them at run time. */
+const PWA_LINKS_SCRIPT = `<script>document.head.insertAdjacentHTML("beforeend",${JSON.stringify(PWA_LINKS)})</script>`;
+
 /**
  * Rewrites index.html into the dev shell. `fromDir` is where the shell is written; the production placeholders
  * become the dev theme-boot module (first script) and the reload client; the font preload has no dev equivalent.
@@ -55,7 +58,7 @@ export function devHtml(indexHtml: string, opts: { indexDir: string; fromDir: st
   if (!indexHtml.includes(THEME_BOOT_PLACEHOLDER)) throw new Error(`index.html lost ${THEME_BOOT_PLACEHOLDER}; the dev shell injects theme-boot there`);
   return indexHtml
     .replace(FONT_PRELOAD_PLACEHOLDER, "")
-    .replace(PWA_LINKS_PLACEHOLDER, PWA_LINKS)
+    .replace(PWA_LINKS_PLACEHOLDER, PWA_LINKS_SCRIPT)
     .replace(THEME_BOOT_PLACEHOLDER, `${PROCESS_SHIM}${themeBoot}${reload}`)
     .replace(/(src=")\.\/(src\/)/g, `$1${rel}/$2`);
 }
