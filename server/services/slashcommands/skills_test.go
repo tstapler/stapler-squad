@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -134,4 +136,52 @@ func TestList_should_IncludePluginEntries_When_PluginEnabled(t *testing.T) {
 	}, fromPlugins)
 	assert.Equal(t, "go", got["std:sub:go"].GetDescription())
 	assert.Equal(t, "inline", got["mapped:about"].GetDescription())
+}
+
+func TestList_should_NotBlock_When_CommandOrSkillFileIsFIFO(t *testing.T) {
+	claude := fakeHome(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(claude, "commands"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(claude, "skills", "pipe"), 0o750))
+	require.NoError(t, syscall.Mkfifo(filepath.Join(claude, "commands", "pipe.md"), 0o600))
+	require.NoError(t, syscall.Mkfifo(filepath.Join(claude, "skills", "pipe", skillFile), 0o600))
+
+	// Called on the test goroutine: a regression hangs here until the test times out.
+	got := listByName(t, "")
+
+	assert.NotContains(t, got, "pipe")
+}
+
+func TestList_should_SkipPluginFiles_When_TheyResolveOutsideThePlugin(t *testing.T) {
+	claude := fakeHome(t)
+	root, outside := filepath.Join(t.TempDir(), "p"), t.TempDir()
+	writeFile(t, filepath.Join(outside, "secret.md"), "---\ndescription: secret\n---\n")
+	writeFile(t, filepath.Join(outside, "skill", skillFile), "")
+	writeFile(t, filepath.Join(outside, "plugin.json"), `{"name":"spoofed"}`)
+	writeFile(t, filepath.Join(root, "commands", "ok.md"), "")
+	for _, dir := range []string{".claude-plugin", "skills/filelink"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o750))
+	}
+	require.NoError(t, os.Symlink(filepath.Join(outside, "secret.md"), filepath.Join(root, "commands", "leak.md")))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "skill"), filepath.Join(root, "skills", "dirlink")))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "secret.md"), filepath.Join(root, "skills", "filelink", skillFile)))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "plugin.json"), filepath.Join(root, ".claude-plugin", "plugin.json")))
+	writeFile(t, filepath.Join(claude, "plugins", "installed_plugins.json"),
+		`{"plugins":{"p@m":[{"scope":"user","installPath":"`+root+`"}]}}`)
+
+	got := listByName(t, "")
+
+	assert.Contains(t, got, "p:ok")
+	for _, name := range []string{"p:leak", "p:dirlink", "p:filelink", "spoofed:ok"} {
+		assert.NotContains(t, got, name)
+	}
+}
+
+func TestReadJSON_should_Reject_When_FileExceedsCap(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "big.json")
+	writeFile(t, path, `{"a":1}`+strings.Repeat(" ", maxJSON))
+	var v map[string]int
+
+	assert.False(t, readJSON(path, &v))
+	assert.Nil(t, v)
 }

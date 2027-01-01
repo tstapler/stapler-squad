@@ -1,7 +1,6 @@
 package slashcommands
 
 import (
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,11 +11,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 )
 
-const (
-	skillFile = "SKILL.md"
-	// maxSkillHeader bounds how much of a SKILL.md is read to find its frontmatter.
-	maxSkillHeader = 64 << 10
-)
+const skillFile = "SKILL.md"
 
 type skillMeta struct {
 	Name          string `yaml:"name"`
@@ -24,23 +19,25 @@ type skillMeta struct {
 	UserInvocable *bool  `yaml:"user-invocable"`
 }
 
-// addSkills adds every <root>/<name>/SKILL.md skill, named prefix+name.
-func (c *collector) addSkills(root, prefix, source string) {
+// addSkills adds every <root>/<name>/SKILL.md skill, named prefix+name. A non-empty
+// confine skips skill files that resolve outside it.
+func (c *collector) addSkills(root, prefix, source, confine string) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
 		// Not filtered on e.IsDir(): a skill directory may be a symlink.
-		c.addSkill(filepath.Join(root, e.Name()), prefix, e.Name(), source)
+		c.addSkill(filepath.Join(root, e.Name()), prefix, e.Name(), source, confine)
 	}
 }
 
 // addSkill adds the skill in dir, if it has a readable SKILL.md. A skill hidden with
 // user-invocable: false is not listed but still claims its name.
-func (c *collector) addSkill(dir, prefix, fallbackName, source string) {
-	meta, ok := readSkillMeta(filepath.Join(dir, skillFile))
-	if !ok {
+func (c *collector) addSkill(dir, prefix, fallbackName, source, confine string) {
+	path := filepath.Join(dir, skillFile)
+	meta, ok := readSkillMeta(path)
+	if !ok || !insideRoot(confine, path) {
 		return
 	}
 	name := prefix + fallbackName
@@ -67,19 +64,7 @@ func isCommandSegment(s string) bool {
 // readSkillMeta reads a SKILL.md's frontmatter. ok is false when the file is not a
 // readable regular file.
 func readSkillMeta(path string) (meta skillMeta, ok bool) {
-	// Stat first: opening a FIFO would block.
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return meta, false
-	}
-	// #nosec G304 -- path is built from directory listings under the Claude config dir,
-	// an installed plugin, or a validated target_directory.
-	f, err := os.Open(path)
-	if err != nil {
-		return meta, false
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxSkillHeader))
+	data, err := readHead(path, maxHeader)
 	if err != nil {
 		return meta, false
 	}

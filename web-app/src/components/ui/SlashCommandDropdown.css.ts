@@ -7,6 +7,7 @@ export const dropdown = style({
   padding: "4px 0",
   maxHeight: 260,
   overflowY: "auto",
+  overflowX: "hidden",
   borderBottom: `1px solid ${vars.color.borderColor}`,
   background: vars.color.cardBackground,
 });
@@ -41,14 +42,17 @@ export const name = style({
   fontFamily: vars.font.mono,
   fontSize: vars.fontSize.sm,
   color: vars.color.textPrimary,
-  flexShrink: 0,
-  minWidth: "9rem",
+  minWidth: "min(9rem, 40%)",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
 });
 
 export const title = style({
   fontSize: vars.fontSize.sm,
   color: vars.color.textSecondary,
   flex: 1,
+  minWidth: 0,
   overflow: "hidden",
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
@@ -57,7 +61,8 @@ export const title = style({
 export const description = style({
   fontSize: vars.fontSize.xs,
   color: vars.color.textMuted,
-  flexShrink: 0,
+  flexShrink: 4,
+  minWidth: 0,
   overflow: "hidden",
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",

@@ -3,6 +3,7 @@ package slashcommands
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -66,14 +67,14 @@ func (s *SlashCommandService) ListSlashCommands(
 
 	c := &collector{seen: map[string]bool{}}
 	if claudeDir != "" {
-		c.addSkills(filepath.Join(claudeDir, "skills"), "", "user")
+		c.addSkills(filepath.Join(claudeDir, "skills"), "", "user", "")
 	}
 	if projectDir != "" {
-		c.addSkills(filepath.Join(projectDir, ".claude", "skills"), "", "project")
-		c.add(walkCommandDir(resolveSymlinks(filepath.Join(projectDir, ".claude", "commands")), "project")...)
+		c.addSkills(filepath.Join(projectDir, ".claude", "skills"), "", "project", "")
+		c.add(walkCommandDir(resolveSymlinks(filepath.Join(projectDir, ".claude", "commands")), "project", "")...)
 	}
 	if claudeDir != "" {
-		c.add(walkCommandDir(resolveSymlinks(filepath.Join(claudeDir, "commands")), "user")...)
+		c.add(walkCommandDir(resolveSymlinks(filepath.Join(claudeDir, "commands")), "user", "")...)
 		c.addPlugins(claudeDir, projectDir)
 	}
 	c.add(builtinClaudeCommands...)
@@ -111,8 +112,9 @@ func resolveSymlinks(path string) string {
 }
 
 // walkCommandDir walks dir recursively, returning one SlashCommandInfo per .md file.
-// Skips CLAUDE.md and README.md (meta files, not commands).
-func walkCommandDir(dir, source string) []*sessionv1.SlashCommandInfo {
+// Skips CLAUDE.md and README.md (meta files, not commands), anything that does not
+// resolve to a regular file, and, when confine is set, files resolving outside it.
+func walkCommandDir(dir, source, confine string) []*sessionv1.SlashCommandInfo {
 	var commands []*sessionv1.SlashCommandInfo
 	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -123,6 +125,9 @@ func walkCommandDir(dir, source string) []*sessionv1.SlashCommandInfo {
 			return nil
 		}
 		if name == "CLAUDE.md" || name == "README.md" {
+			return nil
+		}
+		if !isRegularFile(path) || !insideRoot(confine, path) {
 			return nil
 		}
 		rel, err := filepath.Rel(dir, path)
@@ -154,17 +159,12 @@ func relPathToCommandName(rel string) string {
 // parseCommandFrontmatter extracts title and description from YAML frontmatter.
 // Frontmatter is delimited by "---" lines at the top of the file.
 func parseCommandFrontmatter(path string) (title, description string) {
-	// #nosec G304 -- path is enumerated by filepath.WalkDir in walkCommandDir over a
-	// directory that's either the trusted ~/.claude/commands, or target_directory after
-	// ListSlashCommands validated it with fsops.ValidateTargetDirectory (absolute, no
-	// traversal components); never opened from a raw, unvalidated RPC string.
-	f, err := os.Open(path)
+	data, err := readHead(path, maxHeader)
 	if err != nil {
 		return "", ""
 	}
-	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(bytes.NewReader(data))
 	inFrontmatter := false
 	for scanner.Scan() {
 		line := scanner.Text()

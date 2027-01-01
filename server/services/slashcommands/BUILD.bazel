@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "slashcommands",
     srcs = [
+        "files.go",
         "plugins.go",
         "skills.go",
         "slash_command_service.go",

@@ -45,7 +45,10 @@ func (c *collector) addPlugins(claudeDir, projectDir string) {
 			continue
 		}
 		var manifest pluginManifest
-		readJSON(filepath.Join(install.InstallPath, ".claude-plugin", "plugin.json"), &manifest)
+		manifestPath := filepath.Join(install.InstallPath, ".claude-plugin", "plugin.json")
+		if insideRoot(install.InstallPath, manifestPath) {
+			readJSON(manifestPath, &manifest)
+		}
 		on, set := enabled[key]
 		if !set {
 			on = manifest.DefaultEnabled == nil || *manifest.DefaultEnabled
@@ -107,20 +110,19 @@ func enabledPlugins(claudeDir, projectDir string) map[string]bool {
 	return enabled
 }
 
-// readJSON decodes path into v, reporting whether it succeeded. A missing file is
-// not logged.
+// readJSON decodes path into v, reporting whether it succeeded. A file over
+// maxJSON is rejected; a missing file is not logged.
 func readJSON(path string, v any) bool {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	data, err := readHead(path, maxJSON+1)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return false
-	}
-	// #nosec G304 -- fixed file names under the Claude config dir, an installed
-	// plugin, or a validated target_directory.
-	data, err := os.ReadFile(path)
-	if err == nil {
+	case err == nil && len(data) > maxJSON:
+		err = errors.New("file is too large")
+	case err == nil:
 		err = json.Unmarshal(data, v)
 	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		log.Warn("[ListSlashCommands] unreadable JSON file", "path", path, "err", err)
 	}
 	return err == nil
@@ -156,9 +158,9 @@ func (c *collector) addPluginSkills(root, plugin string, raw json.RawMessage) {
 	prefix := plugin + ":"
 	defaultDir, ok := pluginPath(root, "skills")
 	if info, err := os.Stat(defaultDir); ok && err == nil && info.IsDir() {
-		c.addSkills(defaultDir, prefix, pluginSource)
+		c.addSkills(defaultDir, prefix, pluginSource, root)
 	} else if len(raw) == 0 {
-		c.addSkill(root, prefix, plugin, pluginSource)
+		c.addSkill(root, prefix, plugin, pluginSource, root)
 	}
 	for _, rel := range manifestPaths(raw) {
 		dir, ok := pluginPath(root, rel)
@@ -166,14 +168,14 @@ func (c *collector) addPluginSkills(root, plugin string, raw json.RawMessage) {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(dir, skillFile)); err != nil {
-			c.addSkills(dir, prefix, pluginSource)
+			c.addSkills(dir, prefix, pluginSource, root)
 			continue
 		}
 		fallback := filepath.Base(dir)
 		if dir == resolveSymlinks(root) {
 			fallback = plugin
 		}
-		c.addSkill(dir, prefix, fallback, pluginSource)
+		c.addSkill(dir, prefix, fallback, pluginSource, root)
 	}
 }
 
@@ -212,7 +214,7 @@ func (c *collector) addPluginCommandPath(root, plugin, rel string) {
 	switch {
 	case err != nil:
 	case info.IsDir():
-		for _, cmd := range walkCommandDir(path, pluginSource) {
+		for _, cmd := range walkCommandDir(path, pluginSource, root) {
 			c.addPluginCommand(plugin, cmd)
 		}
 	case info.Mode().IsRegular() && strings.HasSuffix(path, ".md"):
