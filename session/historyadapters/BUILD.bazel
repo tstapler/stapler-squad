@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "agy_adapter.go",
         "claude_adapter.go",
+        "claude_cursor.go",
         "gemini_adapter.go",
         "history_adapter.go",
         "history_post_export.go",
@@ -41,6 +42,7 @@ go_test(
     name = "historyadapters_test",
     srcs = [
         "claude_adapter_test.go",
+        "claude_cursor_test.go",
         "history_adapter_test.go",
         "history_post_export_test.go",
         "history_resolution_test.go",

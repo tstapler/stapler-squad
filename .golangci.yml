@@ -1666,6 +1666,22 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/external
             - github.com/tstapler/stapler-squad/session/instance$
+        isolate_transcriptrpc:
+          list-mode: strict
+          files:
+            - "**/services/transcriptrpc/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - connectrpc.com/connect
+            - google.golang.org/protobuf/types/known/timestamppb
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/canonical
+            - github.com/tstapler/stapler-squad/session/historyadapters
+            - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/programkind
         isolate_wakerpc:
           list-mode: strict
           files:

@@ -11,7 +11,7 @@ session/sshconfig files=5 loc=736 imports=2
 session/domain/remotespec files=7 loc=491 imports=0
 session/tmux files=32 loc=9610 imports=8
 session/procbackend files=9 loc=2300 imports=10
-session/historyadapters files=9 loc=1815 imports=9
+session/historyadapters files=11 loc=2153 imports=10
 session/webhookstore files=4 loc=583 imports=5
 session/guidancestore files=9 loc=1497 imports=9
 session/flowstore files=9 loc=936 imports=12
@@ -149,6 +149,7 @@ server/services/piextension files=2 loc=281 imports=1
 server/services/searchrpc files=8 loc=1949 imports=13
 server/services/adminmisc files=4 loc=596 imports=7
 server/services/escapecode files=2 loc=569 imports=7
+server/services/transcriptrpc files=2 loc=169 imports=8
 server/services/triggerlimit files=1 loc=65 imports=0
 server/services/webhooks files=7 loc=1582 imports=12
 server/services/gatestats files=6 loc=568 imports=5
@@ -199,7 +200,7 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=95 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=119 imports=3
-server files=75 loc=11778 imports=175
+server files=75 loc=11794 imports=176
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=3 loc=471 imports=3

@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/server/services/claimcheck"
 	"github.com/tstapler/stapler-squad/server/services/completionreview"
@@ -21,8 +23,11 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/forwardsync"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/transcriptrpc"
 	"github.com/tstapler/stapler-squad/session/backlog/mergehold"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // bkfFlagWriter returns a setter that writes a flag through the production RPC
@@ -62,6 +67,17 @@ func TestConfigSurfaceProof_FilesFlags_ChangeServerSideGates(t *testing.T) {
 			}, false, true)
 		})
 	}
+}
+
+func TestConfigSurfaceProof_SessionChat_ChangesTranscriptAvailability(t *testing.T) {
+	set := bkfFlagWriter(t)
+	chat := transcriptrpc.NewTranscriptService(fixedLiveInstance{inst: instance.NewWithData(fields.Data{Title: "s"})})
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.SessionChatFlag, setting.(bool))
+		resp, err := chat.GetTranscript(t.Context(), connect.NewRequest(&sessionv1.GetTranscriptRequest{SessionId: "s"}))
+		require.NoError(t, err)
+		return resp.Msg.Availability
+	}, false, true)
 }
 
 func TestConfigSurfaceProof_ProgramCLIFlagProbe_ChangesProbeGate(t *testing.T) {

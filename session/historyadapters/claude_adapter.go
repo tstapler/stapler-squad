@@ -39,7 +39,7 @@ type rawClaudeMessageBlock struct {
 	Name      string          `json:"name,omitempty"`
 	Input     json.RawMessage `json:"input,omitempty"`
 	ToolUseID string          `json:"tool_use_id,omitempty"`
-	Content   string          `json:"content,omitempty"`
+	Content   json.RawMessage `json:"content,omitempty"`
 	IsError   bool            `json:"is_error,omitempty"`
 }
 
@@ -209,10 +209,32 @@ func parseClaudeContentBlockItem(item interface{}) (canonical.CanonicalBlock, bo
 	case "tool_use":
 		return canonical.NewToolUseBlock(block.ID, block.Name, block.Input), true
 	case "tool_result":
-		return canonical.NewToolResultBlock(block.ToolUseID, "", block.Content, block.IsError), true
+		return canonical.NewToolResultBlock(block.ToolUseID, "", toolResultText(block.Content), block.IsError), true
 	default:
 		return canonical.CanonicalBlock{}, false
 	}
+}
+
+// toolResultText flattens a tool result's content, which Claude writes either as a
+// string or as a list of blocks. Non-text blocks are named in brackets.
+func toolResultText(content json.RawMessage) string {
+	var text string
+	if json.Unmarshal(content, &text) == nil {
+		return text
+	}
+	var blocks []rawClaudeMessageBlock
+	if json.Unmarshal(content, &blocks) != nil {
+		return ""
+	}
+	parts := make([]string, 0, len(blocks))
+	for _, b := range blocks {
+		if b.Type == "text" {
+			parts = append(parts, b.Text)
+			continue
+		}
+		parts = append(parts, "["+b.Type+"]")
+	}
+	return strings.Join(parts, "\n")
 }
 
 func (a *ClaudeAdapter) Export(ctx context.Context, turns []canonical.CanonicalTurn, inst *instance.Instance) error {
