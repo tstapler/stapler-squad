@@ -106,14 +106,7 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 			}
 		}
 		if !stuck.StaleWork(lastProgress, time.Now(), maxNoProgress) {
-			// Report only: notification and remediation wait for maxNoProgress.
-			if silentSince, orphaned := l.orphanedSince(ctx, er, active.SessionUUID, lastProgress); orphaned {
-				stillStale[item.ID] = true
-				if _, err := er.MarkStuck(ctx, item.ID, domain.StuckReasonStaleWork, domain.BacklogStatusInProgress,
-					fmt.Sprintf("no session driver and no progress since %s", silentSince)); err != nil {
-					log.WarningLog().Printf("[BacklogLifecycle] reconcileStaleWorkSessions MarkStuck orphan item=%s: %v", item.ID, err)
-				}
-			}
+			stillStale[item.ID] = l.flagIfOrphaned(ctx, er, item.ID, active.SessionUUID, lastProgress)
 			continue
 		}
 		stillStale[item.ID] = true
@@ -197,6 +190,20 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 		}
 		l.resolveStuckLogged(ctx, er, row.ItemID, domain.StuckReasonStaleWork, "reconcileStaleWorkSessions")
 	}
+}
+
+// flagIfOrphaned opens a stale_work row for an orphaned session. Report only: notification and
+// remediation wait for the full no-progress threshold.
+func (l *BacklogLifecycleListener) flagIfOrphaned(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string, lastProgress time.Time) bool {
+	silentSince, orphaned := l.orphanedSince(ctx, er, sessionUUID, lastProgress)
+	if !orphaned {
+		return false
+	}
+	if _, err := er.MarkStuck(ctx, itemID, domain.StuckReasonStaleWork, domain.BacklogStatusInProgress,
+		fmt.Sprintf("no session driver and no progress since %s", silentSince)); err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] reconcileStaleWorkSessions MarkStuck orphan item=%s: %v", itemID, err)
+	}
+	return true
 }
 
 // orphanedSince reports whether a work session has no driver and has been silent, in output and
