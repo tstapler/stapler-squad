@@ -17,10 +17,10 @@ const (
 )
 
 // own and other are resources that satisfy every condition a grant can have (level, dialog,
-// publish kind), so a matrix cell shows the grant alone.
+// publish target), so a matrix cell shows the grant alone.
 var (
-	own   = Resource{Session: me, Item: myItem, Level: LevelPrompting, Dialog: DialogNone, Publish: PublishPush}
-	other = Resource{Session: them, Item: theirItem, Level: LevelPrompting, Dialog: DialogNone, Publish: PublishPush}
+	own   = Resource{Session: me, Item: myItem, Level: LevelPrompting, Dialog: DialogNone, Publish: PublishPush, Target: TargetItemBranch}
+	other = Resource{Session: them, Item: theirItem, Level: LevelPrompting, Dialog: DialogNone, Publish: PublishPush, Target: TargetItemBranch}
 )
 
 // forIntegration names the integration's item and no session.
@@ -73,7 +73,7 @@ func TestDecide_should_MatchGrantTable_When_EveryCell(t *testing.T) {
 			{"hook own", Hook(me), Resource{Session: me}, want.hook},
 			{"hook other", Hook(me), Resource{Session: them}, n},
 			{"run without grants", Run("run-1", myItem, LevelUnprompted), own, n},
-			{"system without grants", System("cron", "owner", LevelUnprompted), own, n},
+			{"system without grants", System("cron", Owner(), LevelUnprompted), own, n},
 			{"anonymous", Anonymous(), own, n},
 		}
 		for _, cell := range cells {
@@ -86,7 +86,7 @@ func TestDecide_should_MatchGrantTable_When_EveryCell(t *testing.T) {
 
 func TestDecide_should_Deny_When_CapabilityUnknown(t *testing.T) {
 	t.Parallel()
-	for _, p := range []Principal{Owner(), Operator(), Agent(me, myItem, LevelUnprompted), System("cron", "owner", LevelUnprompted, "nope")} {
+	for _, p := range []Principal{Owner(), Operator(), Agent(me, myItem, LevelUnprompted), System("cron", Owner(), LevelUnprompted, "nope")} {
 		assert.Equal(t, Decision{Reason: ReasonUnknownCapability}, Decide(p, "nope", own), p.Kind())
 	}
 }
@@ -121,7 +121,7 @@ func TestDecide_should_CompareLevels_When_AgentTargetsLevel(t *testing.T) {
 func TestDecide_should_RequireDecideAllow_When_TypingWithDialog(t *testing.T) {
 	t.Parallel()
 	system := func(granted ...Capability) Principal {
-		return System("driver", "owner", LevelPrompting, granted...)
+		return System("driver", Owner(), LevelPrompting, granted...)
 	}
 	for _, dialog := range []DialogState{DialogPending, DialogUnknown} {
 		r := Resource{Session: me, Level: LevelPrompting, Dialog: dialog}
@@ -138,12 +138,37 @@ func TestDecide_should_RequireDecideAllow_When_TypingWithDialog(t *testing.T) {
 func TestDecide_should_LimitPublish_When_AgentOwnsItem(t *testing.T) {
 	t.Parallel()
 	agent := Agent(me, myItem, LevelPrompting)
-	want := map[PublishKind]bool{
-		PublishUnknown: false, PublishPush: true, PublishMergeGreen: true, PublishMerge: false, PublishPost: false,
+	push := Resource{Item: myItem, Publish: PublishPush, Target: TargetItemBranch}
+	merge := Resource{Item: myItem, Publish: PublishMergeGreen, Target: TargetItemPR, PR: 7}
+	with := func(r Resource, change func(*Resource)) Resource {
+		change(&r)
+		return r
 	}
-	for kind, allowed := range want {
-		assert.Equal(t, allowed, Decide(agent, CapPublish, Resource{Item: myItem, Publish: kind}).Allowed, "kind %d", kind)
-		assert.True(t, Decide(Owner(), CapPublish, Resource{Item: theirItem, Publish: kind}).Allowed)
+	tests := []struct {
+		name string
+		r    Resource
+		want bool
+	}{
+		{"push to item branch", push, true},
+		{"green merge of item pr", merge, true},
+		{"push to default branch", with(push, func(r *Resource) { r.Target = TargetDefaultBranch }), false},
+		{"push elsewhere", with(push, func(r *Resource) { r.Target = TargetOther }), false},
+		{"push unspecified target", with(push, func(r *Resource) { r.Target = TargetUnknown }), false},
+		{"push to a pr target", with(push, func(r *Resource) { r.Target = TargetItemPR }), false},
+		{"force push", with(push, func(r *Resource) { r.Publish = PublishForcePush }), false},
+		{"merge unspecified target", with(merge, func(r *Resource) { r.Target = TargetUnknown }), false},
+		{"merge to a branch target", with(merge, func(r *Resource) { r.Target = TargetItemBranch }), false},
+		{"merge without pr number", with(merge, func(r *Resource) { r.PR = 0 }), false},
+		{"merge without green checks", with(merge, func(r *Resource) { r.Publish = PublishMerge }), false},
+		{"post", with(push, func(r *Resource) { r.Publish = PublishPost }), false},
+		{"unspecified kind", with(push, func(r *Resource) { r.Publish = PublishUnknown }), false},
+		{"another item", with(push, func(r *Resource) { r.Item = theirItem }), false},
+		{"no item", with(push, func(r *Resource) { r.Item = "" }), false},
+		{"own session, no item", with(push, func(r *Resource) { r.Item, r.Session = "", me }), false},
+	}
+	for _, tc := range tests {
+		assert.Equal(t, tc.want, Decide(agent, CapPublish, tc.r).Allowed, tc.name)
+		assert.True(t, Decide(Owner(), CapPublish, tc.r).Allowed, "owner %s", tc.name)
 	}
 }
 
@@ -152,13 +177,57 @@ func TestDecide_should_RequireOwnTarget_When_ResourceNamesOne(t *testing.T) {
 	agent := Agent(me, myItem, LevelPrompting)
 	for _, c := range []Capability{CapDecideDeny, CapDestroy} {
 		assert.True(t, Decide(agent, c, Resource{Session: me}).Allowed, c)
-		assert.True(t, Decide(agent, c, Resource{Item: myItem}).Allowed, c)
+		assert.True(t, Decide(agent, c, Resource{Session: me, Item: myItem}).Allowed, c)
+		assert.False(t, Decide(agent, c, Resource{Item: myItem}).Allowed, "%s: whole item", c)
 		assert.False(t, Decide(agent, c, Resource{}).Allowed, c)
 		assert.False(t, Decide(agent, c, Resource{Session: me, Item: theirItem}).Allowed, c)
 		assert.False(t, Decide(agent, c, Resource{Session: them, Item: myItem}).Allowed, c)
 	}
 	assert.False(t, Decide(agent, CapTrack, Resource{Session: me}).Allowed, "track needs an item")
+	assert.False(t, Decide(agent, CapTrack, Resource{Session: them, Item: myItem}).Allowed, "another session")
 	assert.False(t, Decide(Agent(me, "", LevelPrompting), CapTrack, Resource{Item: myItem}).Allowed, "unlinked agent")
+}
+
+func TestDecide_should_Deny_When_LevelOutOfRange(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []Level{-1, LevelUnknown, LevelUnprompted + 1, 99} {
+		callers := map[string]Principal{
+			"agent":   Agent(me, myItem, bad),
+			"system":  System("cron", Owner(), bad, CapLaunch),
+			"webhook": External(IntegrationWebhook, "", bad),
+			"peer":    External(IntegrationPeer, "", bad),
+		}
+		for name, p := range callers {
+			assert.Equal(t, ReasonLevel, Decide(p, CapLaunch, Resource{Level: LevelReadOnly}).Reason, "caller %s level %d", name, bad)
+		}
+		targets := map[string]Principal{
+			"agent":   Agent(me, myItem, LevelUnprompted),
+			"system":  System("cron", Owner(), LevelUnprompted, CapLaunch),
+			"webhook": External(IntegrationWebhook, "", LevelUnprompted),
+			"peer":    External(IntegrationPeer, "", LevelUnprompted),
+		}
+		for name, p := range targets {
+			assert.Equal(t, ReasonLevel, Decide(p, CapLaunch, Resource{Level: bad}).Reason, "%s target level %d", name, bad)
+		}
+	}
+}
+
+func TestDecide_should_LimitIntegration_When_LevelOrTargetDiffers(t *testing.T) {
+	t.Parallel()
+	for _, name := range []Integration{IntegrationWebhook, IntegrationPeer} {
+		p := External(name, "", LevelPrompting)
+		assert.True(t, Decide(p, CapLaunch, Resource{Level: LevelReadOnly}).Allowed, "%s lower", name)
+		assert.False(t, Decide(p, CapLaunch, Resource{Level: LevelPreApproved}).Allowed, "%s higher", name)
+	}
+	named := Resource{Session: them, Level: LevelPrompting}
+	assert.False(t, Decide(External(IntegrationWebhook, "", LevelPrompting), CapLaunch, named).Allowed)
+	assert.True(t, Decide(External(IntegrationPeer, "", LevelPrompting), CapLaunch, named).Allowed)
+
+	jules := External(IntegrationJules, myItem, LevelPrompting)
+	assert.True(t, Decide(jules, CapTrack, Resource{Item: myItem}).Allowed)
+	assert.False(t, Decide(jules, CapTrack, Resource{Item: theirItem}).Allowed)
+	assert.False(t, Decide(jules, CapTrack, Resource{}).Allowed)
+	assert.False(t, Decide(jules, CapTrack, Resource{Session: them, Item: myItem}).Allowed)
 }
 
 func TestDecide_should_LimitRun_When_RoleDeclaresCapabilities(t *testing.T) {
@@ -176,33 +245,74 @@ func TestDecide_should_LimitRun_When_RoleDeclaresCapabilities(t *testing.T) {
 	assert.False(t, Decide(Run(me, "", LevelReadOnly, CapOperate), CapOperate, own).Allowed)
 }
 
-func TestDecide_should_LimitSystem_When_ComponentDeclaresCapabilities(t *testing.T) {
-	t.Parallel()
+func allCapabilities() []Capability {
 	all := make([]Capability, 0, len(agentRules))
 	for c := range agentRules {
 		all = append(all, c)
 	}
-	system := System("cron", "owner", LevelPrompting, all...)
-	for _, c := range all {
-		want := c != CapPolicyLoosen && c != CapSecure && c != CapHookDeliver
-		assert.Equal(t, want, Decide(system, c, other).Allowed, c)
+	return all
+}
+
+func TestDecide_should_LimitSystem_When_ComponentDeclaresCapabilities(t *testing.T) {
+	t.Parallel()
+	for _, origin := range []Principal{Owner(), Operator()} {
+		system := System("cron", origin, LevelPrompting, allCapabilities()...)
+		for _, c := range allCapabilities() {
+			want := c != CapPolicyLoosen && c != CapSecure && c != CapHookDeliver
+			assert.Equal(t, want, Decide(system, c, other).Allowed, c)
+		}
+		higher := Resource{Session: them, Level: LevelUnprompted, Dialog: DialogNone}
+		for _, c := range []Capability{CapOperate, CapSteer, CapLaunch, CapAutomate} {
+			assert.Equal(t, ReasonLevel, Decide(system, c, higher).Reason, c)
+		}
+		assert.Equal(t, origin, system.OnBehalfOf())
 	}
-	higher := Resource{Session: them, Level: LevelUnprompted, Dialog: DialogNone}
-	for _, c := range []Capability{CapOperate, CapSteer, CapLaunch, CapAutomate} {
-		assert.Equal(t, ReasonLevel, Decide(system, c, higher).Reason, c)
+}
+
+func TestDecide_should_LimitSystemPublish_When_KindNeedsChecks(t *testing.T) {
+	t.Parallel()
+	system := System("merger", Owner(), LevelUnprompted, CapPublish)
+	want := map[PublishKind]bool{
+		PublishUnknown: false, PublishPush: true, PublishForcePush: true, PublishMergeGreen: true,
+		PublishMerge: false, PublishPost: true, PublishPost + 1: false,
 	}
-	assert.Equal(t, "owner", system.OnBehalfOf())
+	for kind, allowed := range want {
+		assert.Equal(t, allowed, Decide(system, CapPublish, Resource{Publish: kind}).Allowed, "kind %d", kind)
+	}
+}
+
+func TestDecide_should_NotRaiseAuthority_When_SystemActsForAnother(t *testing.T) {
+	t.Parallel()
+	agent := Agent(me, myItem, LevelPrompting)
+	system := System("driver", agent, LevelUnprompted, allCapabilities()...)
+	for _, c := range []Capability{CapDecideAllow, CapPolicyLoosen, CapSecure, CapAdmin} {
+		assert.False(t, Decide(system, c, own).Allowed, c)
+	}
+	assert.False(t, Decide(system, CapSteer, Resource{Session: me, Level: LevelPrompting}).Allowed, "dialog")
+	assert.True(t, Decide(system, CapSteer, own).Allowed)
+	assert.False(t, Decide(system, CapDestroy, other).Allowed, "another session")
+	assert.False(t, Decide(system, CapLaunch, Resource{Level: LevelUnprompted}).Allowed, "above the agent")
+	assert.True(t, Decide(system, CapPublish, own).Allowed, "push to own item branch")
+	merge := Resource{Item: myItem, Publish: PublishMergeGreen, Target: TargetItemPR, PR: 7}
+	assert.True(t, Decide(agent, CapPublish, merge).Allowed)
+	assert.False(t, Decide(system, CapPublish, merge).Allowed, "merge for an agent")
+
+	webhook := System("cron", External(IntegrationWebhook, "", LevelReadOnly), LevelUnprompted, CapLaunch, CapDestroy)
+	assert.True(t, Decide(webhook, CapLaunch, Resource{Level: LevelReadOnly}).Allowed)
+	assert.False(t, Decide(webhook, CapLaunch, Resource{Level: LevelPrompting}).Allowed)
+	assert.False(t, Decide(webhook, CapDestroy, own).Allowed)
 }
 
 func TestPrincipal_should_BeAnonymous_When_IdentifierMissing(t *testing.T) {
 	t.Parallel()
 	for name, p := range map[string]Principal{
-		"zero":        {},
-		"agent":       Agent("", myItem, LevelPrompting),
-		"run":         Run("", myItem, LevelPrompting, CapRead),
-		"hook":        Hook(""),
-		"system":      System("", "owner", LevelPrompting, CapRead),
-		"integration": External("", myItem, LevelPrompting),
+		"zero":         {},
+		"agent":        Agent("", myItem, LevelPrompting),
+		"run":          Run("", myItem, LevelPrompting, CapRead),
+		"hook":         Hook(""),
+		"system":       System("", Owner(), LevelPrompting, CapRead),
+		"unattributed": System("cron", Anonymous(), LevelPrompting, CapRead),
+		"integration":  External("", myItem, LevelPrompting),
 	} {
 		assert.Equal(t, Anonymous(), p, name)
 		assert.Equal(t, ReasonAnonymous, Decide(p, CapObserve, Resource{}).Reason, name)

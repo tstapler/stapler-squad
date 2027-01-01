@@ -43,21 +43,37 @@ const (
 type PublishKind int
 
 const (
-	PublishUnknown PublishKind = iota
-	PublishPush
-	PublishMergeGreen // merge with passing checks
-	PublishMerge      // merge without passing checks
-	PublishPost       // post to an outside service
+	PublishUnknown    PublishKind = iota
+	PublishPush                   // fast-forward push
+	PublishForcePush              // push that rewrites or deletes a ref
+	PublishMergeGreen             // merge with passing checks
+	PublishMerge                  // merge without passing checks
+	PublishPost                   // post to an outside service
 )
 
-// Resource is what the action applies to. Leave a field zero when it does not apply.
+// PublishTarget says what a publish writes to. The caller establishes it from the repository and
+// the item's records.
+type PublishTarget int
+
+const (
+	TargetUnknown       PublishTarget = iota
+	TargetItemBranch                  // a non-default branch of Resource.Item
+	TargetItemPR                      // the pull request of Resource.Item, numbered Resource.PR
+	TargetDefaultBranch               // the repository's default branch
+	TargetOther                       // anything else
+)
+
+// Resource is what the action applies to. Leave a field zero when it does not apply. Name every
+// session and item the action affects; for a bulk action, check each target separately.
 type Resource struct {
 	Session string // target session id
 	Item    string // target backlog item id
 	// Level is the target session's level, or the level a launch or definition would have.
 	Level   Level
-	Dialog  DialogState // read for CapSteer
-	Publish PublishKind // read for CapPublish
+	Dialog  DialogState   // read for CapSteer
+	Publish PublishKind   // read for CapPublish
+	Target  PublishTarget // read for CapPublish
+	PR      int           // pull request number, for a merge
 }
 
 // Reason says why a decision denied. It is empty for an allow.
@@ -71,6 +87,7 @@ const (
 	ReasonNotOwn            Reason = "resource belongs to another session or item"
 	ReasonLevel             Reason = "level exceeds the caller's level or is unknown"
 	ReasonPublishKind       Reason = "this kind of publish is not granted"
+	ReasonPublishTarget     Reason = "publish target is not granted or not identified"
 	ReasonNoPrincipal       Reason = "no principal in context"
 )
 
@@ -89,7 +106,7 @@ func never(Principal, Resource) Reason { return ReasonNotGranted }
 
 // withinLevel allows a target no higher than the caller.
 func withinLevel(p Principal, r Resource) Reason {
-	if r.Level == LevelUnknown || r.Level > p.level {
+	if !p.level.valid() || !r.Level.valid() || r.Level > p.level {
 		return ReasonLevel
 	}
 	return ""
@@ -114,32 +131,54 @@ func childWithinLevel(p Principal, r Resource) Reason {
 	return withinLevel(p, r)
 }
 
-// ownTarget requires every session or item the resource names to be the caller's.
+// ownTarget requires the resource to name the caller's session, and no item but the caller's.
 func ownTarget(p Principal, r Resource) Reason {
-	if r.Session == "" && r.Item == "" {
+	if r.Session == "" {
 		return ReasonNoTarget
 	}
-	if (r.Session != "" && r.Session != p.ownSession()) || (r.Item != "" && r.Item != p.item) {
+	if r.Session != p.ownSession() || (r.Item != "" && r.Item != p.item) {
 		return ReasonNotOwn
 	}
 	return ""
 }
 
+// ownItem requires the resource to name the caller's item, and no session but the caller's.
 func ownItem(p Principal, r Resource) Reason {
 	if r.Item == "" {
 		return ReasonNoTarget
 	}
-	return ownTarget(p, r)
+	if r.Item != p.item || (r.Session != "" && r.Session != p.ownSession()) {
+		return ReasonNotOwn
+	}
+	return ""
 }
 
+// ownPublish allows a fast-forward push to the item's branch, or a green merge of its pull request.
 func ownPublish(p Principal, r Resource) Reason {
 	if reason := ownItem(p, r); reason != "" {
 		return reason
 	}
-	if r.Publish != PublishPush && r.Publish != PublishMergeGreen {
+	switch r.Publish {
+	case PublishPush:
+		if r.Target != TargetItemBranch {
+			return ReasonPublishTarget
+		}
+	case PublishMergeGreen:
+		if r.Target != TargetItemPR || r.PR <= 0 {
+			return ReasonPublishTarget
+		}
+	default:
 		return ReasonPublishKind
 	}
 	return ""
+}
+
+// newLaunch allows a launch that names no existing session, up to the caller's level.
+func newLaunch(p Principal, r Resource) Reason {
+	if r.Session != "" {
+		return ReasonNotOwn
+	}
+	return withinLevel(p, r)
 }
 
 // agentRules lists every capability. Owners and operators hold all of them except
@@ -166,7 +205,7 @@ var agentRules = map[Capability]rule{
 // integrationRules holds each integration's grants; anything absent is denied.
 var integrationRules = map[Integration]map[Capability]rule{
 	IntegrationSlack:   {CapDecideDeny: always, CapDecideAllow: always},
-	IntegrationWebhook: {CapLaunch: withinLevel},
+	IntegrationWebhook: {CapLaunch: newLaunch},
 	IntegrationJules:   {CapTrack: ownItem},
 	// A peer launch may name the session it moves or activates.
 	IntegrationPeer: {CapObserve: always, CapLaunch: withinLevel},
@@ -217,18 +256,41 @@ func decide(p Principal, c Capability, r Resource) Reason {
 	}
 }
 
+// systemRule holds a component to its declared capabilities and, unless it acts for the owner or
+// operator, to what that principal could do itself. It never merges for anyone else.
 func systemRule(p Principal, c Capability, r Resource) Reason {
 	if !slices.Contains(p.granted, c) {
 		return ReasonNotGranted
+	}
+	origin := p.OnBehalfOf()
+	forOwner := origin.kind == KindOwner || origin.kind == KindOperator
+	if !forOwner {
+		if reason := decide(origin, c, r); reason != "" {
+			return reason
+		}
 	}
 	switch c {
 	case CapPolicyLoosen, CapSecure, CapHookDeliver:
 		return ReasonNotGranted
 	case CapOperate, CapSteer, CapLaunch, CapAutomate:
 		return withinLevel(p, r)
+	case CapPublish:
+		return systemPublish(forOwner, r)
 	default:
 		return ""
 	}
+}
+
+func systemPublish(forOwner bool, r Resource) Reason {
+	switch r.Publish {
+	case PublishPush, PublishForcePush, PublishPost:
+		return ""
+	case PublishMergeGreen:
+		if forOwner {
+			return ""
+		}
+	}
+	return ReasonPublishKind
 }
 
 // ErrDenied matches every error Require returns.

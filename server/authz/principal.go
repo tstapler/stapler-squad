@@ -61,6 +61,8 @@ const (
 	LevelUnprompted        // unprompted or unconstrained
 )
 
+func (l Level) valid() bool { return l >= LevelReadOnly && l <= LevelUnprompted }
+
 // Principal is an identified caller. Build one with a constructor; the zero value is anonymous,
 // and so is a constructor call that lacks the identifier its kind needs.
 type Principal struct {
@@ -68,7 +70,7 @@ type Principal struct {
 	// id is the session, run, component or integration name, according to kind.
 	id         string
 	item       string
-	onBehalfOf string
+	onBehalfOf *Principal
 	level      Level
 	granted    []Capability
 }
@@ -98,9 +100,13 @@ func Hook(session string) Principal {
 }
 
 // System is an in-process component limited to the capabilities it declares. onBehalfOf is who it
-// acts for and level is the most it may launch or drive. Never build one from request data.
-func System(component, onBehalfOf string, level Level, granted ...Capability) Principal {
-	return identified(Principal{kind: KindSystem, id: component, onBehalfOf: onBehalfOf, level: level, granted: slices.Clone(granted)})
+// acts for, and is required: pass Owner() for the owner's own definitions. level is the most it may
+// launch or drive. Never build one from request data.
+func System(component string, onBehalfOf Principal, level Level, granted ...Capability) Principal {
+	if onBehalfOf.kind == KindAnonymous {
+		return Anonymous()
+	}
+	return identified(Principal{kind: KindSystem, id: component, onBehalfOf: &onBehalfOf, level: level, granted: slices.Clone(granted)})
 }
 
 // External is an integration. item is the backlog item it works on, and level the level the owner
@@ -122,8 +128,13 @@ func (p Principal) Kind() Kind { return p.kind }
 // ID returns the session, run, component or integration name, or "" for other kinds.
 func (p Principal) ID() string { return p.id }
 
-// OnBehalfOf returns who a system component acts for.
-func (p Principal) OnBehalfOf() string { return p.onBehalfOf }
+// OnBehalfOf returns who a system component acts for, or anonymous for other kinds.
+func (p Principal) OnBehalfOf() Principal {
+	if p.onBehalfOf == nil {
+		return Anonymous()
+	}
+	return *p.onBehalfOf
+}
 
 // ownSession is the session the principal is, or "" when its id names something else.
 func (p Principal) ownSession() string {
