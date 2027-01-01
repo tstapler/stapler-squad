@@ -107,7 +107,7 @@ server/services/secretscan files=7 loc=277 imports=0
 server/services/credkit files=3 loc=616 imports=4
 server/services/anthropicwire files=6 loc=828 imports=7
 server/services/approvalkit files=1 loc=503 imports=2
-session/driver files=9 loc=2030 imports=17
+session/driver files=9 loc=2064 imports=17
 session/external files=3 loc=1229 imports=10
 session/sweeper files=3 loc=940 imports=7
 session/autonomous files=12 loc=2799 imports=18
