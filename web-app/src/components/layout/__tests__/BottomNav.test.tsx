@@ -5,6 +5,7 @@ import { clockTime } from "@/lib/auth/sessionDisplay";
 import React from "react";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { BottomNav } from "../BottomNav";
+import { offerInstall } from "@/test-utils/offerInstall";
 
 // Mock next/navigation
 jest.mock("@/lib/nav", () =>
@@ -190,6 +191,16 @@ describe("BottomNav", () => {
     expect(row).toHaveTextContent("Notifications (0)");
     fireEvent.click(row);
     expect(mockTogglePanel).toHaveBeenCalledTimes(1);
+  });
+
+  it("more_sheet_should_show_the_install_card_when_the_browser_offers_install", async () => {
+    mockFlags.pwa_install_prompt = true;
+    render(<BottomNav />);
+    act(offerInstall);
+    await screen.findByTestId("install-card");
+    const sheet = screen.getByRole("navigation", { name: "More navigation" });
+    expect(sheet).toContainElement(screen.getByTestId("install-card"));
+    delete mockFlags.pwa_install_prompt;
   });
 
   it("alerts_tab_should_open_the_tray_instead_of_navigating", () => {

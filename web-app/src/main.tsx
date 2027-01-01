@@ -12,6 +12,8 @@ import { RoutePending } from "@/app/RoutePending";
 import { titleForPath } from "@/app/route-meta";
 import { appRoutes } from "@/app/routes";
 import { AppRouterProvider, createAppRouter } from "@/lib/nav/entry";
+// Side effect: `beforeinstallprompt` can fire before any component mounts.
+import "@/lib/pwa/installPrompt";
 
 export function mountApp(container: HTMLElement, options?: { initialEntries?: string[] }) {
   const router = createAppRouter(

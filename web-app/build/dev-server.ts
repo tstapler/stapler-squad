@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { FONT_PRELOAD_PLACEHOLDER, THEME_BOOT_PLACEHOLDER } from "./config";
+import { FONT_PRELOAD_PLACEHOLDER, THEME_BOOT_PLACEHOLDER, PWA_LINKS, PWA_LINKS_PLACEHOLDER } from "./config";
 
 /** The dev port when PORT is unset. */
 export const DEFAULT_DEV_PORT = 3001;
@@ -55,6 +55,7 @@ export function devHtml(indexHtml: string, opts: { indexDir: string; fromDir: st
   if (!indexHtml.includes(THEME_BOOT_PLACEHOLDER)) throw new Error(`index.html lost ${THEME_BOOT_PLACEHOLDER}; the dev shell injects theme-boot there`);
   return indexHtml
     .replace(FONT_PRELOAD_PLACEHOLDER, "")
+    .replace(PWA_LINKS_PLACEHOLDER, PWA_LINKS)
     .replace(THEME_BOOT_PLACEHOLDER, `${PROCESS_SHIM}${themeBoot}${reload}`)
     .replace(/(src=")\.\/(src\/)/g, `$1${rel}/$2`);
 }

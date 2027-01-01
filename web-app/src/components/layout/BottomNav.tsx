@@ -13,6 +13,7 @@ import { AppLink } from "@/components/ui/AppLink";
 import { usePathname } from "@/lib/nav";
 import { ReviewQueueNavBadge } from "@/components/sessions/ReviewQueueNavBadge";
 import { MoreSheetAuthRow } from "@/components/layout/LazyMoreSheetAuthRow";
+import { InstallCard } from "@/components/pwa/InstallCard";
 import { useOmnibar } from "@/lib/contexts/OmnibarContext";
 import { useAnalytics } from "@/lib/contexts/AnalyticsContext";
 import { useAuth } from "@/lib/contexts/AuthContext";
@@ -174,6 +175,7 @@ export function BottomNav() {
               <span className={styles.moreSheetItemIcon} aria-hidden="true"><Hand size={20} /></span>
               <span>{leftHanded ? "Switch to right-handed" : "Switch to left-handed"}</span>
             </button>
+            <InstallCard />
             <MoreSheetAuthRow onSignedOut={() => setMoreOpen(false)} />
             {authEnabled && authenticated && (
               <AppLink

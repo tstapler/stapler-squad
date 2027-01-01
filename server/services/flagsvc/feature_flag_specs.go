@@ -391,6 +391,10 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Description: "Deprecated no-op (ADR-042); kept registered so stored overrides do not break. Default: off.",
 	},
 	{
+		Name:        featureflags.PWAInstallPromptFlagName,
+		Description: "Install prompt: offer to add the app to the home screen (nav drawer, phone More sheet, push settings), with written steps on iOS. Read by the web client; applies on next page load (at once in the tab that changes it). Default: off.",
+	},
+	{
 		Name:        config.BacklogAutoMergeHoldFeatureFlag,
 		Description: "Hold backlog auto-merge: no backlog PR is set to auto-merge, and PRs already set are disarmed within seconds. Turning it off re-arms them. A red required check on a repository's default branch holds that repository by itself, and turning this off does not clear that. An agent's own `gh pr merge` is not blocked: auto-merge it arms is only disarmed at the next sweep, and an immediate merge goes through. Applies at once; global only. Default: off.",
 	},

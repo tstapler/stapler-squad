@@ -25,6 +25,8 @@ const PERSISTED_WS_FLAGS = ["unary_over_ws", "unary_over_ws_remote", "terminal_w
 const KEEP_ALIVE_FLAG = "window_keep_alive";
 /** Renderer choice is read synchronously at terminal mount, so it needs a persisted pre-load value. */
 export const GHOSTTY_RENDERER_FLAG = "ghostty_renderer";
+/** Install card; pre-loaded because `beforeinstallprompt` can fire before the first flag read. */
+export const PWA_INSTALL_PROMPT_FLAG = "pwa_install_prompt";
 /** Phone input layer kill switch; pre-loaded because the renderer choice needs it synchronously. */
 export const MOBILE_INPUT_LAYER_FLAG = "mobile_input_layer";
 /** Must equal `Default` of `mobile_input_layer` in server/services/feature_flag_specs.go (a test asserts it). */
@@ -93,6 +95,9 @@ function persistFlags(flags: FeatureFlag[]): void {
     const ghostty = flags.find((f) => f.name === GHOSTTY_RENDERER_FLAG);
     if (ghostty?.enabled) ls.setItem(PERSIST_PREFIX + GHOSTTY_RENDERER_FLAG, "1");
     else ls.removeItem(PERSIST_PREFIX + GHOSTTY_RENDERER_FLAG);
+    const install = flags.find((f) => f.name === PWA_INSTALL_PROMPT_FLAG);
+    if (install?.enabled) ls.setItem(PERSIST_PREFIX + PWA_INSTALL_PROMPT_FLAG, "1");
+    else ls.removeItem(PERSIST_PREFIX + PWA_INSTALL_PROMPT_FLAG);
     // Kill switch: "0" must be stored (not removed) so the preload sees an off flag instead of the default.
     const mobileLayer = flags.find((f) => f.name === MOBILE_INPUT_LAYER_FLAG);
     if (mobileLayer) ls.setItem(PERSIST_PREFIX + MOBILE_INPUT_LAYER_FLAG, mobileLayer.enabled ? "1" : "0");
@@ -150,7 +155,7 @@ export function preloadFlagValue(name: string): boolean | undefined {
     }
     return MOBILE_INPUT_LAYER_DEFAULT;
   }
-  if (name === GHOSTTY_RENDERER_FLAG) {
+  if (name === GHOSTTY_RENDERER_FLAG || name === PWA_INSTALL_PROMPT_FLAG) {
     try {
       return storage()?.getItem(PERSIST_PREFIX + name) === "1";
     } catch {

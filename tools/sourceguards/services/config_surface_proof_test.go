@@ -445,6 +445,9 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 	"flag:window_keep_alive": {
 		exempt: "client-only: no Go reader; the web client gates window keep-alive on it (client reader lands with the window keep-alive story via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
 	},
+	"flag:pwa_install_prompt": {
+		exempt: "client-only: no Go reader; the web client shows the install card and the iOS install steps on it (web-app/src/components/pwa/InstallCard.tsx), and the server only persists and echoes the value through GetFeatureFlags",
+	},
 	"flag:review_queue_dense_layout": {
 		exempt: "client-only: no Go reader; the web client picks the dense queue layout and default tab on it (web-app/src/lib/features/reviewQueueFlags.ts), and the server only persists and echoes the value through GetFeatureFlags",
 	},

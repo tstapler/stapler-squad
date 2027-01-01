@@ -114,6 +114,10 @@ const ReviewQueuePrefetchFlagName = "review_queue_prefetch"
 // ReviewQueueDenseLayoutFlagName selects the compact review queue layout. Read by the web client only.
 const ReviewQueueDenseLayoutFlagName = "review_queue_dense_layout"
 
+// PWAInstallPromptFlagName shows the install card and, on iOS, the install steps in push settings.
+// Read by the web client only.
+const PWAInstallPromptFlagName = "pwa_install_prompt"
+
 // ReviewQueueSnapshotFirstFlagName is a deprecated no-op (ADR-042), kept registered so stored overrides
 // do not break.
 const ReviewQueueSnapshotFirstFlagName = "review_queue_snapshot_first"
