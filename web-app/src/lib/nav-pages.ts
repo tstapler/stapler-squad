@@ -39,6 +39,8 @@ export interface NavPage {
   bottomNavPrimary?: boolean;
   /** Feature flag name that must be enabled for this page to appear in nav */
   featureFlag?: string;
+  /** Hidden while `ask_owner` stage:ui moves this page's content into the Review Queue. */
+  replacedByNeedsYou?: boolean;
   /** Navigation group for grouped rendering in DrawerNav and BottomNav More sheet */
   group: NavGroup;
 }
@@ -60,7 +62,7 @@ export const NAV_PAGES: NavPage[] = [
   { href: routes.reviewQueue,   label: "Review Queue",  shortLabel: "Review", icon: ClipboardCheck, bottomNavPrimary: true, group: "work" },
   // Notifications is custom-rendered in BottomNav (badge logic) — marked primary to keep it out of the More sheet
   { href: routes.notifications, label: "Notifications", shortLabel: "Alerts", icon: Bell, bottomNavPrimary: true, group: "work" },
-  { href: routes.ownerInbox,    label: "Owner Inbox",   icon: Inbox, headerNav: false, group: "work" },
+  { href: routes.ownerInbox,    label: "Owner Inbox",   icon: Inbox, headerNav: false, replacedByNeedsYou: true, group: "work" },
   { href: routes.settings,      label: "Settings",      icon: Settings, headerNav: false, group: "settings" },
   // Secondary — hamburger / More-sheet only
   { href: routes.insights, label: "Insights", icon: BarChart2, headerNav: false, group: "insights" },

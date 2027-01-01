@@ -22,9 +22,9 @@ import { capBadgeCount } from "@/lib/utils/notificationMapping";
 import { countNeedsAttention } from "@/lib/utils/notificationGrouping";
 import { routes } from "@/lib/routes";
 import { BOTTOM_NAV_PRIMARY, BOTTOM_NAV_MORE, groupNavPages, NAV_GROUP_LABELS, NAV_GROUP_SORT_ORDER, type NavPage } from "@/lib/nav-pages";
+import { useNavPageFilter } from "@/lib/hooks/useNavPageFilter";
 import * as styles from "./BottomNav.css";
 import { useHandedness } from "@/lib/hooks/useHandedness";
-import { useFeatureFlags } from "@/lib/contexts/FeatureFlagsContext";
 
 export function BottomNav() {
   const { track } = useAnalytics();
@@ -37,11 +37,9 @@ export function BottomNav() {
   const needsAttention = useMemo(() => countNeedsAttention(notificationHistory ?? []), [notificationHistory]);
   const [moreOpen, setMoreOpen] = useState(false);
   const { leftHanded, toggleHandedness } = useHandedness();
-  const { flags } = useFeatureFlags();
-  const filterByFlag = (pages: NavPage[]) =>
-    pages.filter((p) => !p.featureFlag || flags[p.featureFlag]);
-  const primaryPages = filterByFlag(BOTTOM_NAV_PRIMARY);
-  const morePages = filterByFlag(BOTTOM_NAV_MORE);
+  const isVisible = useNavPageFilter();
+  const primaryPages = BOTTOM_NAV_PRIMARY.filter(isVisible);
+  const morePages = BOTTOM_NAV_MORE.filter(isVisible);
 
   // Close the more menu on route change
   useEffect(() => {

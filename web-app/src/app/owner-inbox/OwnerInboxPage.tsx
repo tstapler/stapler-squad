@@ -6,7 +6,7 @@ import { OwnerActionCards } from "@/components/guidance/OwnerActionCards";
 import { useGuidanceAnswering } from "@/components/guidance/useGuidanceAnswering";
 import { useListAllPendingGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
 import { isOwnerActionRequest } from "@/lib/guidance/ownerAction";
-import { ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE } from "@/components/needs-you/NeedsYouQueue";
+import { ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE } from "@/lib/features/askOwner";
 import { useFeatureFlagValue } from "@/lib/hooks/useFeatureFlagValue";
 import { Redirect } from "@/lib/nav";
 import * as styles from "./page.css";

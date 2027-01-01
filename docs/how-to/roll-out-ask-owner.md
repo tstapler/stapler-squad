@@ -4,8 +4,7 @@ Plan: [`project_plans/review-queue-questions`](../../project_plans/review-queue-
 
 ## Do not start until
 
-- [PR #2321](https://github.com/tstapler/stapler-squad/pull/2321) (submit and effects), the Review Queue page and redirect (plan tasks F, G) and the prompts (tasks H, E3) are merged and deployed. Without the first two, an agent can ask a question that nobody can answer.
-- [`ask_effects.go`](https://github.com/tstapler/stapler-squad/pull/2321) no longer has `!interrupted || true`: at head `f8ca1908` it refuses a retry that a crash interrupted, instead of resuming it.
+- The running service was built from a commit that includes [#2334](https://github.com/tstapler/stapler-squad/pull/2334), the last of the build PRs. A merge alone does not deploy it.
 - `agent_wake_triggers` scope `tool:request_owner_action` is on. It is the agents' fallback when `stage:tool` is off.
 - The browser you answer from is signed in. Waive, plan and close/retry answers are refused otherwise ([sign in](sign-in-through-a-trusted-proxy.md)).
 

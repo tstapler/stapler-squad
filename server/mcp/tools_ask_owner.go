@@ -207,18 +207,7 @@ func (h *askOwnerHandlers) checkAskItem(ctx context.Context, caller string, spec
 	if err != nil {
 		return spec, mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load item: %v", err), "")
 	}
-	targets := map[string]domain.AskTarget{}
-	for _, q := range spec.Questions {
-		if !q.Kind.HasServerChoices() {
-			continue
-		}
-		hash, err := pipeline.AskTargetHash(item, q)
-		if err != nil {
-			return spec, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("question %q: %v", q.ID, err), "")
-		}
-		targets[q.ID] = domain.AskTarget{ItemID: spec.ItemID, Criterion: q.Criterion, Hash: hash}
-	}
-	out, err := spec.WithTargets(targets)
+	out, err := pipeline.AskTargets(item, spec)
 	if err != nil {
 		return spec, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "")
 	}

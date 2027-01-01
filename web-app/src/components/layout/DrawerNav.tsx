@@ -5,9 +5,9 @@ import { Link, usePathname } from "@/lib/nav";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useNavigation } from "@/lib/contexts/NavigationContext";
 import { NAV_PAGES, groupNavPages, NAV_GROUP_LABELS } from "@/lib/nav-pages";
+import { useNavPageFilter } from "@/lib/hooks/useNavPageFilter";
 import type { NavGroup } from "@/lib/nav-pages";
 import { routes } from "@/lib/routes";
-import { useFeatureFlags } from "@/lib/contexts/FeatureFlagsContext";
 import { ReviewQueueNavBadge } from "@/components/sessions/ReviewQueueNavBadge";
 import { UnfinishedNavBadge } from "@/components/unfinished/UnfinishedNavBadge";
 import { StuckNavBadge } from "@/components/backlog-stuck/StuckNavBadge";
@@ -31,9 +31,8 @@ import {
 export function DrawerNav() {
   const { isDrawerOpen, toggleDrawer } = useNavigation();
   const pathname = usePathname();
-  const { flags } = useFeatureFlags();
 
-  const visiblePages = NAV_PAGES.filter((p) => !p.featureFlag || flags[p.featureFlag]);
+  const visiblePages = NAV_PAGES.filter(useNavPageFilter());
   const groups = groupNavPages(visiblePages);
 
   return (
