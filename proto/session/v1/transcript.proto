@@ -40,7 +40,8 @@ enum TranscriptBlockKind {
 
 message TranscriptBlock {
   TranscriptBlockKind kind = 1;
-  // Message text, or tool result output.
+  // Message text, or tool result output. Recognised credentials are redacted here and in
+  // tool_input_json.
   string text = 2;
   // Pairs a tool use with its result.
   string tool_use_id = 3;
@@ -49,17 +50,22 @@ message TranscriptBlock {
   bool is_error = 6;
   // text or tool_input_json was cut at the server's cap.
   bool truncated = 7;
-  // Size and line count before any cut.
+  // Size and line count after redaction, before any cut.
   int64 original_bytes = 8;
   int32 original_lines = 9;
+}
+
+enum TranscriptRole {
+  TRANSCRIPT_ROLE_UNSPECIFIED = 0;
+  TRANSCRIPT_ROLE_USER = 1;
+  TRANSCRIPT_ROLE_ASSISTANT = 2;
 }
 
 message TranscriptEntry {
   // Byte offset of the entry's line in the conversation file.
   int64 offset = 1;
   string id = 2;
-  // user | assistant
-  string role = 3;
+  TranscriptRole role = 3;
   google.protobuf.Timestamp timestamp = 4;
   repeated TranscriptBlock blocks = 5;
   // The line was too large to read; blocks is empty.
@@ -89,4 +95,6 @@ message GetTranscriptResponse {
   string conversation_id = 6;
   // Entries held from an earlier conversation must be dropped.
   bool reset = 7;
+  // Complete lines exist at or after newer_cursor.
+  bool has_newer = 8;
 }

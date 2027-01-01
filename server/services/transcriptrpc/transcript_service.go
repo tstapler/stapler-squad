@@ -89,9 +89,14 @@ func (s *TranscriptService) GetTranscript(
 		NewerCursor:    page.NewerCursor,
 		HasOlder:       page.HasOlder,
 		ConversationId: conversation,
+		HasNewer:       page.HasNewer,
 		Reset_:         replaced || page.Reset,
 	}
+	redactor := historyadapters.NewInhibitionEngine()
 	for _, entry := range page.Entries {
+		// Redact before capping, so a cut cannot split a credential past recognition.
+		turn := redactor.SanitizeTurn(canonical.CanonicalTurn{Blocks: entry.Blocks})
+		entry.Blocks = turn.Blocks
 		resp.Entries = append(resp.Entries, entryToProto(entry))
 	}
 	return connect.NewResponse(resp), nil
@@ -116,7 +121,7 @@ func entryToProto(entry historyadapters.TranscriptEntry) *sessionv1.TranscriptEn
 	out := &sessionv1.TranscriptEntry{
 		Offset:       entry.Offset,
 		Id:           entry.UUID,
-		Role:         string(entry.Role),
+		Role:         role(entry.Role),
 		Omitted:      entry.Omitted,
 		OmittedBytes: entry.OmittedBytes,
 	}
@@ -127,6 +132,13 @@ func entryToProto(entry historyadapters.TranscriptEntry) *sessionv1.TranscriptEn
 		out.Blocks = append(out.Blocks, blockToProto(block))
 	}
 	return out
+}
+
+func role(r canonical.CanonicalRole) sessionv1.TranscriptRole {
+	if r == canonical.RoleAssistant {
+		return sessionv1.TranscriptRole_TRANSCRIPT_ROLE_ASSISTANT
+	}
+	return sessionv1.TranscriptRole_TRANSCRIPT_ROLE_USER
 }
 
 func blockToProto(b canonical.CanonicalBlock) *sessionv1.TranscriptBlock {

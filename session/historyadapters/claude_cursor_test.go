@@ -99,6 +99,36 @@ func TestCursor_should_WalkOlderAndNewer_When_PagedByOffset(t *testing.T) {
 	assert.Equal(t, []string{"4", "5", "6"}, ids(past))
 }
 
+func TestCursor_should_Reset_When_CursorIsNotALineBoundary(t *testing.T) {
+	t.Parallel()
+	path := writeTranscript(t, textLine("1", "one"), textLine("2", "two"))
+	boundary := int64(len(textLine("1", "one")))
+	for _, dir := range []TranscriptDirection{TranscriptNewer, TranscriptOlder} {
+		page := readPage(t, path, dir, boundary+3, 0)
+		assert.True(t, page.Reset)
+		assert.Equal(t, []string{"1", "2"}, ids(page))
+		assert.False(t, readPage(t, path, dir, boundary, 0).Reset)
+	}
+
+	// Rewritten under the same path: the old boundary now falls mid-line.
+	require.NoError(t, os.WriteFile(path, []byte(textLine("3", strings.Repeat("z", 200))), 0o600))
+	rewritten := readPage(t, path, TranscriptNewer, boundary, 0)
+	assert.True(t, rewritten.Reset)
+	assert.Equal(t, []string{"3"}, ids(rewritten))
+}
+
+func TestCursor_should_SayWhetherNewerLinesExist(t *testing.T) {
+	t.Parallel()
+	path := writeTranscript(t, textLine("1", "one"), textLine("2", "two"), `{"unfinished`)
+
+	newest := readPage(t, path, TranscriptNewest, 0, 1)
+	assert.False(t, newest.HasNewer)
+	assert.True(t, readPage(t, path, TranscriptOlder, newest.OlderCursor, 0).HasNewer)
+	first := readPage(t, path, TranscriptNewer, 0, 1)
+	assert.True(t, first.HasNewer)
+	assert.False(t, readPage(t, path, TranscriptNewer, first.NewerCursor, 1).HasNewer)
+}
+
 func TestCursor_should_LeaveAnUnfinishedLine_When_WriterIsMidLine(t *testing.T) {
 	t.Parallel()
 	whole := textLine("2", "second")

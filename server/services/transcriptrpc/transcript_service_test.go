@@ -63,7 +63,8 @@ func TestTranscriptService_should_FollowLinkedFile_When_ConversationCleared(t *t
 	assert.Equal(t, "one", before.ConversationId)
 	assert.False(t, before.Reset_)
 	require.Len(t, before.Entries, 1)
-	assert.Equal(t, "user", before.Entries[0].Role)
+	assert.Equal(t, sessionv1.TranscriptRole_TRANSCRIPT_ROLE_USER, before.Entries[0].Role)
+	assert.False(t, before.HasNewer)
 	assert.NotNil(t, before.Entries[0].Timestamp)
 
 	inst.SetHistoryInfo("two", transcript(t, "two", said("second")))
@@ -101,6 +102,28 @@ func TestTranscriptService_should_CapBlocks_When_ToolOutputIsLarge(t *testing.T)
 	assert.True(t, utf8.ValidString(result.Text))
 	assert.Equal(t, int64(len(output)), result.OriginalBytes)
 	assert.Equal(t, int32(maxToolResultBytes), result.OriginalLines)
+}
+
+func TestTranscriptService_should_RedactCredentials_When_BlocksCarryThem(t *testing.T) {
+	setChat(t, true)
+	inst := session("claude")
+	key := "AKIA" + strings.Repeat("Q", 16)
+	inst.SetHistoryInfo("c", transcript(t, "c",
+		fmt.Sprintf(`{"message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{"env":["KEY=%s"]}}]}}`, key),
+		fmt.Sprintf(`{"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"text","text":"%s%s"}]}]}}`,
+			strings.Repeat("a", maxToolResultBytes-10), " "+key),
+		said("my key is "+key),
+	))
+
+	resp := get(t, NewTranscriptService(sessions{"s": inst}), &sessionv1.GetTranscriptRequest{SessionId: "s"})
+
+	require.Len(t, resp.Entries, 3)
+	assert.Equal(t, sessionv1.TranscriptRole_TRANSCRIPT_ROLE_ASSISTANT, resp.Entries[0].Role)
+	for _, e := range resp.Entries {
+		shown := e.Blocks[0].Text + e.Blocks[0].ToolInputJson
+		assert.NotContains(t, shown, "AKIA")
+	}
+	assert.Contains(t, resp.Entries[0].Blocks[0].ToolInputJson, "[REDACTED_CREDENTIAL]")
 }
 
 func TestTranscriptService_should_SayWhy_When_ThereIsNoTranscriptToShow(t *testing.T) {

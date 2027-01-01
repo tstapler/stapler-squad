@@ -58,7 +58,9 @@ type TranscriptPage struct {
 	OlderCursor int64
 	NewerCursor int64
 	HasOlder    bool
-	// Reset: the cursor did not fit the file, so the newest page was returned.
+	// HasNewer: complete lines exist at or after NewerCursor.
+	HasNewer bool
+	// Reset: the cursor is not a line boundary of the file, so the newest page was returned.
 	Reset bool
 }
 
@@ -79,7 +81,14 @@ func ReadTranscriptPage(path string, direction TranscriptDirection, cursor int64
 	}
 	c := &pageReader{file: file, size: info.Size(), limit: min(limit, MaxTranscriptPage)}
 
-	reset := direction != TranscriptNewest && (cursor < 0 || cursor > c.size)
+	reset := false
+	if direction != TranscriptNewest {
+		boundary, err := c.onLineBoundary(cursor)
+		if err != nil {
+			return TranscriptPage{}, fmt.Errorf("check transcript cursor: %w", err)
+		}
+		reset = !boundary
+	}
 	if reset {
 		direction = TranscriptNewest
 	}
@@ -98,6 +107,11 @@ func ReadTranscriptPage(path string, direction TranscriptDirection, cursor int64
 	if err != nil {
 		return TranscriptPage{}, fmt.Errorf("read transcript: %w", err)
 	}
+	last, err := c.lastNewline(c.size)
+	if err != nil {
+		return TranscriptPage{}, fmt.Errorf("read transcript: %w", err)
+	}
+	page.HasNewer = last >= page.NewerCursor
 	page.Reset = reset
 	return page, nil
 }
@@ -116,6 +130,19 @@ type pageReader struct {
 
 func (c *pageReader) full(scanned int64) bool {
 	return len(c.entries) >= c.limit || c.parsed >= maxTranscriptPageBytes || scanned >= maxTranscriptPageScan
+}
+
+// onLineBoundary reports whether a line starts at pos. A file rewritten under the same
+// path usually moves its boundaries, which this catches.
+func (c *pageReader) onLineBoundary(pos int64) (bool, error) {
+	if pos <= 0 || pos > c.size {
+		return pos == 0, nil
+	}
+	var before [1]byte
+	if _, err := c.file.ReadAt(before[:], pos-1); err != nil && err != io.EOF {
+		return false, err
+	}
+	return before[0] == '\n', nil
 }
 
 // backward collects the lines that end at or before end, newest first.

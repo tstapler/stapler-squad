@@ -149,7 +149,7 @@ server/services/piextension files=2 loc=281 imports=1
 server/services/searchrpc files=8 loc=1949 imports=13
 server/services/adminmisc files=4 loc=596 imports=7
 server/services/escapecode files=2 loc=569 imports=7
-server/services/transcriptrpc files=2 loc=169 imports=8
+server/services/transcriptrpc files=2 loc=182 imports=8
 server/services/triggerlimit files=1 loc=65 imports=0
 server/services/webhooks files=7 loc=1582 imports=12
 server/services/gatestats files=6 loc=568 imports=5
