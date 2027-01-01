@@ -15,7 +15,7 @@ import (
 
 const (
 	classifyPath       = "/v1/classify"
-	defaultMaxBodySize = 1 << 20
+	defaultMaxBodySize = 16 << 20 // a Write carries the whole file
 )
 
 var ErrEndpointInUse = errors.New("hookipc: endpoint already in use")
@@ -39,7 +39,8 @@ type serverOption func(*Server)
 const (
 	defaultProbeTimeout      = 50 * time.Millisecond
 	defaultReadHeaderTimeout = 100 * time.Millisecond
-	defaultReadWriteTimeout  = 500 * time.Millisecond
+	// Long enough to read and classify a request near defaultMaxBodySize.
+	defaultReadWriteTimeout = 5 * time.Second
 )
 
 func NewServer(endpoint HookEndpoint, handler Handler, options ...serverOption) (*Server, error) {
@@ -116,6 +117,11 @@ func (s *Server) handleClassify(w http.ResponseWriter, r *http.Request) {
 	decoder.DisallowUnknownFields()
 	var envelope ClassificationEnvelope
 	if err := decoder.Decode(&envelope); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}

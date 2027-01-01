@@ -158,3 +158,34 @@ func TestRunPinnedCheck_should_IgnoreTheEnvironment_When_ItNamesAnotherServer(t 
 	assert.EqualValues(t, 1, calls.Load())
 	assert.Zero(t, decoyCalls.Load())
 }
+
+// A call too large to classify is left to a person at once, and refused under bypass.
+func TestRunPinnedCheck_should_HoldForAPerson_When_TheCallIsTooLarge(t *testing.T) {
+	t.Parallel()
+	content := strings.Repeat("a", 17<<20)
+	for mode, want := range map[string]string{"default": "ask", "bypassPermissions": "deny"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			payload := `{"tool_name":"Write","permission_mode":"` + mode + `","tool_input":{"content":"` + content + `"}}`
+
+			code, out, _ := run("/nonexistent", "fp", time.Hour, strings.NewReader(payload))
+
+			assert.Equal(t, 0, code)
+			assert.Contains(t, out, `"permissionDecision":"`+want+`"`)
+		})
+	}
+}
+
+// A rejection will not change on retry: the deadline here would outlast the test.
+func TestRunPinnedCheck_should_BlockAtOnce_When_TheServerRejectsTheRequest(t *testing.T) {
+	t.Parallel()
+	endpoint := pinnedEndpoint(t)
+	var calls atomic.Int32
+	serve(t, endpoint, nil, &calls)
+
+	code, _, errOut := run(endpoint.SocketPath, "another-instance", time.Hour, strings.NewReader(pinnedPayload))
+
+	assert.Equal(t, 2, code)
+	assert.Contains(t, errOut, "403")
+	assert.Zero(t, calls.Load())
+}

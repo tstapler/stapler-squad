@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,6 +38,7 @@ type pinned struct {
 		Matcher string `json:"matcher"`
 		Hooks   []struct {
 			Type, Command string
+			Args          []string
 			Timeout       int
 		} `json:"hooks"`
 	} `json:"hooks"`
@@ -82,11 +84,18 @@ func TestCommand_should_PinTheHookInOneSettingsFlag_When_FlagIsOn(t *testing.T) 
 	require.Len(t, p.Hooks["PreToolUse"], 1)
 	group := p.Hooks["PreToolUse"][0]
 	assert.Empty(t, group.Matcher, "every tool")
-	require.Len(t, group.Hooks, 1)
-	assert.Equal(t, "'/opt/ssq-hooks' check --pinned --socket '/run/hook.sock' --instance 'fp' || exit 2", group.Hooks[0].Command)
-	assert.Equal(t, pinnedHookTimeoutSeconds, group.Hooks[0].Timeout)
+	require.Len(t, group.Hooks, 2)
+	// Exec form: with no shell, SHELLOPTS=noexec and friends cannot skip the check.
+	check, guard := group.Hooks[0], group.Hooks[1]
+	assert.Equal(t, "/opt/ssq-hooks", check.Command)
+	assert.Equal(t, []string{"check", "--pinned", "--socket", "/run/hook.sock", "--instance", "fp"}, check.Args)
+	assert.Equal(t, pinnedHookTimeoutSeconds, check.Timeout)
+	assert.Nil(t, guard.Args)
+	assert.Contains(t, guard.Command, "[ -x '/opt/ssq-hooks' ] || ")
+	assert.NotContains(t, p.Env, "LD_TRACE_LOADED_OBJECTS", "the loader acts on it even when empty")
 	assert.Equal(t, map[string]string{
-		"CLAUDE_CODE_SHELL_PREFIX": "", "LD_PRELOAD": "", "LD_AUDIT": "",
+		"CLAUDE_CODE_SHELL_PREFIX": "", "SHELLOPTS": "", "GLIBC_TUNABLES": "", "LD_DEBUG": "",
+		"LD_PRELOAD": "", "LD_AUDIT": "",
 		"DYLD_INSERT_LIBRARIES": "", "DYLD_LIBRARY_PATH": "",
 		"LD_LIBRARY_PATH": "/mine", "ANTHROPIC_BASE_URL": "http://proxy",
 		"STAPLER_SESSION_UUID": "uuid-1",
@@ -122,29 +131,37 @@ func TestCommand_should_NotPin_When_FlagOffRemoteOrNotClaude(t *testing.T) {
 	}
 }
 
-// The hook command itself must block when the binary cannot run: claude treats any exit
-// other than 2 as "continue".
-func TestHookTargetCommand_should_Exit2_When_TheBinaryCannotAnswer(t *testing.T) {
+// claude continues when an exec-form hook cannot start, so the second hook must block then.
+func TestHookTargetGuard_should_Exit2_When_TheBinaryCannotRun(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "it's here")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	script := func(name, body string) string {
-		path := filepath.Join(dir, name)
-		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700))
-		return path
-	}
-	for name, tc := range map[string]struct {
+	present := filepath.Join(dir, "ssq-hooks")
+	require.NoError(t, os.WriteFile(present, []byte("#!/bin/sh\n"), 0o700))
+	dynamic, err := filepath.EvalSymlinks("/bin/sh")
+	require.NoError(t, err)
+	cases := map[string]struct {
 		binary string
 		want   int
 	}{
 		"missing": {filepath.Join(dir, "absent"), 2},
-		"crashes": {script("crash", "exit 1"), 2},
-		"answers": {script("ok", "exit 0"), 0},
-	} {
+		"present": {present, 0},
+	}
+	if runtime.GOOS == "linux" {
+		// A loader variable can stop a dynamic binary from running, so it is refused.
+		cases["dynamically linked"] = struct {
+			binary string
+			want   int
+		}{dynamic, 2}
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			hooks := hookTarget{Binary: tc.binary}.hooks()
+			guard, ok := hooks[len(hooks)-1].(map[string]any)["command"].(string)
+			require.True(t, ok)
 
-			err := safeexec.CommandContext(t.Context(), "/bin/sh", "-c", hookTarget{Binary: tc.binary}.command()).Run()
+			err := safeexec.CommandContext(t.Context(), "/bin/sh", "-c", guard).Run()
 
 			code := 0
 			var exit interface{ ExitCode() int }

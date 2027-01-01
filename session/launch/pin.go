@@ -1,14 +1,17 @@
 package launch
 
-// pin.go passes a claude session's approval hook on the command line (--settings), which
-// project settings files cannot disable or override. Behind config.FlagSessionHookPinning.
+// pin.go passes a claude session's approval hook on the command line (--settings), behind
+// config.FlagSessionHookPinning. The hook is exec'd without a shell and must be a static
+// binary, so a project's `env` block cannot neuter it through shell or loader variables.
 // Measured on claude 2.1.358; only the last --settings flag applies, so there is one payload.
 
 import (
+	"debug/elf"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -22,10 +25,12 @@ import (
 // it times a hook out.
 const pinnedHookTimeoutSeconds = 60
 
-// pinnedEnvGuards are variables a project's `env` block could otherwise use to replace or
-// kill the hook's shell. They are blanked unless the session's own env vars set them.
+// pinnedEnvGuards are variables a project's `env` block could use to neuter the shell guard
+// hook (noexec, a tracing or crashing loader, a command prefix). They are blanked unless the
+// session's own env vars set them. LD_TRACE_LOADED_OBJECTS must never be listed: the loader
+// acts on it even when empty.
 var pinnedEnvGuards = []string{
-	"CLAUDE_CODE_SHELL_PREFIX",
+	"CLAUDE_CODE_SHELL_PREFIX", "SHELLOPTS", "GLIBC_TUNABLES", "LD_DEBUG",
 	"LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH",
 	"DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
 }
@@ -60,10 +65,41 @@ func localHookTarget() hookTarget {
 	return t
 }
 
-// command fails closed: any exit but 0, a missing binary included, becomes 2 (block).
-func (t hookTarget) command() string {
-	return launchcmd.Quote(t.Binary) + " check --pinned --socket " + launchcmd.Quote(t.Socket) +
-		" --instance " + launchcmd.Quote(t.Instance) + " || exit 2"
+// hooks returns the PreToolUse hooks. The first is exec'd directly (no shell) and does the
+// check. The second blocks when the first cannot run, since claude continues when an exec
+// fails; it needs a shell, so a hostile env can still silence it while the binary is missing.
+func (t hookTarget) hooks() []any {
+	guard := "[ -x " + launchcmd.Quote(t.Binary) + " ] || " + refuse("ssq-hooks is missing: run make install-hooks")
+	if dynamicallyLinked(t.Binary) {
+		log.Error("hook pinning: ssq-hooks is dynamically linked, pinned sessions will have every tool call refused; run make install-hooks", "path", t.Binary)
+		guard = refuse("ssq-hooks is not a static binary: run make install-hooks")
+	}
+	return []any{
+		map[string]any{
+			"type": "command", "command": t.Binary, "timeout": pinnedHookTimeoutSeconds,
+			"args": []string{"check", "--pinned", "--socket", t.Socket, "--instance", t.Instance},
+		},
+		map[string]any{"type": "command", "command": guard, "timeout": pinnedHookTimeoutSeconds},
+	}
+}
+
+// refuse is a shell command that blocks the tool call and tells claude why.
+func refuse(reason string) string {
+	return "{ echo " + launchcmd.Quote("Refused by Stapler Squad: "+reason) + " >&2; exit 2; }"
+}
+
+// dynamicallyLinked reports a Linux binary that loader variables such as
+// LD_TRACE_LOADED_OBJECTS would stop from running.
+func dynamicallyLinked(path string) bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	f, err := elf.Open(path)
+	if err != nil {
+		return false // missing is the guard hook's case
+	}
+	defer f.Close()
+	return slices.ContainsFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP })
 }
 
 func pinnedSettings(in Input, target hookTarget) (string, error) {
@@ -80,9 +116,7 @@ func pinnedSettings(in Input, target hookTarget) (string, error) {
 	payload, err := json.Marshal(map[string]any{
 		"disableAllHooks": false,
 		"env":             env,
-		"hooks": map[string]any{"PreToolUse": []any{map[string]any{
-			"hooks": []any{map[string]any{"type": "command", "command": target.command(), "timeout": pinnedHookTimeoutSeconds}},
-		}}},
+		"hooks":           map[string]any{"PreToolUse": []any{map[string]any{"hooks": target.hooks()}}},
 	})
 	return string(payload), err
 }

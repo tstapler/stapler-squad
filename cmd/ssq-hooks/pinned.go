@@ -76,8 +76,21 @@ func pinnedClassify(socket, instance string, deadline time.Duration, in io.Reade
 	dial := func(string) (hookipc.HookEndpoint, hookipc.Transport, error) { return endpoint, client, nil }
 	for giveUp := time.Now().Add(deadline); ; time.Sleep(pinnedRetryDelay) {
 		err = classifyViaResident(payload, dial, os.LookupEnv, out)
-		if err == nil || time.Now().After(giveUp) {
+		if errors.Is(err, hookipc.ErrRequestTooLarge) {
+			return holdUnchecked(payload.PermissionMode, out)
+		}
+		var status *hookipc.StatusError
+		rejected := errors.As(err, &status) && status.Code >= 400 && status.Code < 500
+		if err == nil || rejected || time.Now().After(giveUp) {
 			return err
 		}
 	}
+}
+
+// holdUnchecked leaves a call that is too large to classify to a person.
+func holdUnchecked(permissionMode string, out io.Writer) error {
+	decision, reason := classifier.PolicyHoldDecision(permissionMode, "This call is too large for Stapler Squad to check.")
+	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: hookSpecificOutput{
+		HookEventName: "PreToolUse", PermissionDecision: decision, PermissionDecisionReason: reason,
+	}})
 }
