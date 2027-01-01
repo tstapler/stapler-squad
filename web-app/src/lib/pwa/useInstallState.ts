@@ -40,7 +40,7 @@ function read(): InstallState {
     canPrompt: installPrompt.deferred !== null && !installPrompt.installed,
     isIos: isIosDevice(),
     standalone: installPrompt.installed || isStandalone(),
-    dismissed: readDismissed(),
+    dismissed: installPrompt.dismissed || readDismissed(),
   };
 }
 
@@ -64,10 +64,11 @@ export async function promptInstall(): Promise<void> {
 }
 
 export function dismissInstall(): void {
+  installPrompt.dismissed = true;
   try {
     localStorage.setItem(DISMISSED_KEY, "1");
   } catch {
-    // privacy mode: there is nothing to remember it in, so the card stays
+    // privacy mode: remembered for this page load only
   }
   notifyInstallListeners();
 }

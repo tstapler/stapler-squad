@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
@@ -279,4 +280,35 @@ func TestStuckReport_ShouldListBlockedCleanupWithHolder_WhenGateWithholdsWorktre
 	text := res.Content[0].(mcpgo.TextContent).Text
 	assert.Contains(t, text, "Worktree cleanup blocked")
 	assert.Contains(t, text, "item "+item.ID, "the report names the holding owner")
+}
+
+// A work session with no driver is reported long before the two hour stale-work threshold.
+func TestStuckReport_ShowsOrphanRow(t *testing.T) {
+	t.Parallel()
+	storage := mcptest.NewTestBacklogStorage(t)
+	ctx := context.Background()
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
+		Title:              "orphaned work session",
+		AcceptanceCriteria: `[]`,
+		Priority:           3,
+		Status:             string(domain.BacklogStatusInProgress),
+	})
+	require.NoError(t, err)
+	work, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
+		ItemID: item.ID, SessionUUID: "22222222-2222-2222-2222-222222222222", SessionRole: "work",
+	})
+	require.NoError(t, err)
+	require.NoError(t, storage.TouchItemSessionProgress(ctx, work.ID, time.Now().Add(-time.Hour)))
+
+	listener := backlog.NewBacklogLifecycleListener(storage)
+	listener.SetEnabled(true)
+	listener.SetDriverlessProbe(func(string) (time.Time, bool) { return time.Now().Add(-51 * time.Minute), true })
+	listener.ReconcileStuck(ctx)
+
+	handler := &backlogHandlers{storage: storage}
+	result, err := handler.getBacklogStuckReport(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
+	require.NoError(t, err)
+	text := mcptest.ToolResultText(t, result)
+	require.Contains(t, text, string(domain.StuckReasonStaleWork))
+	require.Contains(t, text, "[OPEN]")
 }

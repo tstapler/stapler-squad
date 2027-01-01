@@ -1808,11 +1808,9 @@ func (d *dualStackListener) Addr() net.Addr {
 // Start starts the HTTP server with middleware chain.
 // This is a blocking call. Use Start() in a goroutine for concurrent operation.
 func (s *Server) Start(ctx context.Context) error {
-	if err := s.hookIPC.Start(); err != nil {
-		// The main server remains available; hook clients use verified cache/defer
-		// fallback until endpoint health is restored.
-		log.Warn("hook classifier endpoint unavailable", "err", err)
-	}
+	// The server stays up without it. Meanwhile unpinned hooks defer to claude's own
+	// prompt, and pinned ones (session_hook_pinning) refuse the call.
+	s.hookIPC.startWithRetry(ctx, s.goBackground)
 
 	// Register health check endpoint
 	s.mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {

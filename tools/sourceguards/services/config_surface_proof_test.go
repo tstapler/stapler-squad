@@ -211,6 +211,10 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_PolicyInputProtection_ChangesClassification",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
+	"flag:session_hook_pinning": {
+		testName:   "TestConfigSurfaceProof_SessionHookPinning_ChangesLaunchCommand",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
 	"flag:approval_delivery_check": {
 		testName:   "TestConfigSurfaceProof_ApprovalDeliveryCheck_ChangesResolveApproval",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",

@@ -37,6 +37,8 @@ go_test(
     deps = [
         "//pkg/classifier",
         "//testutil/socket",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
 

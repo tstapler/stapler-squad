@@ -11,6 +11,7 @@ export interface BeforeInstallPromptEvent extends Event {
 export const installPrompt = {
   deferred: null as BeforeInstallPromptEvent | null,
   installed: false,
+  dismissed: false,
   /** Bumped on every change, so snapshots know when to recompute. */
   revision: 0,
 };
@@ -43,5 +44,6 @@ if (typeof window !== "undefined") {
 export function resetInstallStateForTest(): void {
   installPrompt.deferred = null;
   installPrompt.installed = false;
+  installPrompt.dismissed = false;
   installPrompt.revision++;
 }

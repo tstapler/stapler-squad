@@ -55,6 +55,15 @@ type driverTiming struct {
 	pollInterval, readyTimeout time.Duration
 	// totalTimeout overrides driverTotalTimeout; zero means the default.
 	totalTimeout time.Duration
+	// unsentWait overrides driverUnsentContinuationWait; zero means the default.
+	unsentWait time.Duration
+}
+
+func (t driverTiming) unsentContinuationWait() time.Duration {
+	if t.unsentWait > 0 {
+		return t.unsentWait
+	}
+	return driverUnsentContinuationWait
 }
 
 func (t driverTiming) total() time.Duration {
@@ -77,10 +86,12 @@ func currentDriverTiming() driverTiming {
 }
 
 const (
-	driverPollInterval  = 2 * time.Second
-	driverReadyTimeout  = 30 * time.Second
-	driverTotalTimeout  = 25 * time.Minute // safety-net; inactivity detection is the real mechanism
-	driverInitialPrompt = "Please proceed with the task described in your instructions."
+	driverPollInterval = 2 * time.Second
+	driverReadyTimeout = 30 * time.Second
+	driverTotalTimeout = 25 * time.Minute // safety-net; inactivity detection is the real mechanism
+	// driverUnsentContinuationWait bounds how long a withheld continuation waits for a user turn.
+	driverUnsentContinuationWait = 10 * time.Minute
+	driverInitialPrompt          = "Please proceed with the task described in your instructions."
 
 	// driverInactivityTimeout is how long a session can be in the Ready state with no output
 	// before it is considered stuck and restarted. Only fires after the initial prompt is sent.
@@ -230,6 +241,19 @@ func StartSessionDriverForTest(t interface{ Cleanup(func()) }, inst *instance.In
 // (e.g. CreateSession's async init goroutine racing a fast DeleteSession) can
 // never spawn a driver goroutine that nothing will ever be told to stop.
 func StartSessionDriver(inst *instance.Instance, allowedPath string) {
+	startDriver(inst, func(stop <-chan struct{}) { runSessionDriver(inst, allowedPath, stop) })
+}
+
+// StartSessionDriverWithContinuation starts a driver that types prompt into a session whose
+// process was relaunched into an existing conversation. Unlike an initial prompt, it is sent
+// even though that conversation has already started. Same idempotency as StartSessionDriver.
+func StartSessionDriverWithContinuation(inst *instance.Instance, allowedPath, prompt string) {
+	startDriver(inst, func(stop <-chan struct{}) {
+		runDriverLoop(inst, allowedPath, prompt, resolveDriverPolicy(inst), stop, true)
+	})
+}
+
+func startDriver(inst *instance.Instance, run func(stop <-chan struct{})) {
 	stop, err := inst.Driver().Begin()
 	switch {
 	case errors.Is(err, driverrun.ErrDestroyed):
@@ -248,15 +272,21 @@ func StartSessionDriver(inst *instance.Instance, allowedPath string) {
 	}
 	go func() {
 		defer inst.Driver().Finish()
-		runSessionDriver(inst, allowedPath, stop)
+		run(stop)
 	}()
+}
+
+// resolveDriverPolicy resolves the retry policy once for a driver run.
+func resolveDriverPolicy(inst *instance.Instance) retrypolicy.RetryPolicy {
+	policy := retrypolicy.ResolveRetryPolicy(config.LoadConfig().RetryPolicy, inst.RetryPolicyOverride())
+	inst.SetRetryProgress(func(rs *domain.RetryState) { rs.RetryMaxAttempts = policy.MaxAttempts })
+	return policy
 }
 
 // runSessionDriver is the thin wrapper that resolves the effective retry
 // policy once and delegates to runSessionDriverWithPrompt.
 func runSessionDriver(inst *instance.Instance, allowedPath string, stop <-chan struct{}) {
-	policy := retrypolicy.ResolveRetryPolicy(config.LoadConfig().RetryPolicy, inst.RetryPolicyOverride())
-	inst.SetRetryProgress(func(rs *domain.RetryState) { rs.RetryMaxAttempts = policy.MaxAttempts })
+	policy := resolveDriverPolicy(inst)
 
 	var initialPrompt string
 	if inst.InitialPrompt != "" {
@@ -276,6 +306,12 @@ func runSessionDriver(inst *instance.Instance, allowedPath string, stop <-chan s
 // the stop channel from this run's driverrun stopper so Driver().Stop
 // (called by Instance.Destroy()) can end the loop early.
 func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, initialPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}) {
+	runDriverLoop(inst, allowedPath, initialPrompt, policy, stop, false)
+}
+
+// runDriverLoop is runSessionDriverWithPrompt's body; continuation sends initialPrompt into a
+// conversation that already exists, skipping the already-sent checks.
+func runDriverLoop(inst *instance.Instance, allowedPath string, initialPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}, continuation bool) {
 	// CONCERN-3 fix: panic recovery inside this function so the retry goroutine is
 	// also protected (the retry goroutine does NOT go through the StartSessionDriver wrapper).
 	defer func() {
@@ -318,7 +354,11 @@ func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, ini
 	scannedURLs := scannedPRURLs{}
 
 	attempt := newDriverAttempt(inst, initialPrompt, time.Now())
-	markInitialPromptIfAlreadySent(ctx, inst, &attempt)
+	if continuation {
+		attempt = newContinuationAttempt(inst, time.Now())
+	} else {
+		markInitialPromptIfAlreadySent(ctx, inst, &attempt)
+	}
 	var sendAttempts int
 
 	// DialogAnswerLatch state (ADR-001), one per SendKeys("1\n") call site.
@@ -391,7 +431,11 @@ func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, ini
 		}
 
 		if !attempt.sentInitial {
+			if attempt.continuationSuperseded(ctx, inst, time.Now()) {
+				continue
+			}
 			sendInitialPromptTick(ctx, inst, initialPrompt, output, detectedSt, readyDeadline, &attempt.sentInitial, &attempt.initialPromptSentAt, &sendAttempts, &attempt.prompt)
+			attempt.settleUnsentContinuation(ctx, inst, timing.unsentContinuationWait(), time.Now())
 			continue
 		}
 
@@ -662,8 +706,9 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 	}
 
 	if pending.unsent {
-		// Only a conversation on disk shows that a person submitted it.
-		if _, err := claudehistory.FindConversationFilePath(ctx, inst.GetStableID()); err == nil {
+		// Only a conversation on disk shows that a person submitted it; a continuation's
+		// conversation already existed, so settleUnsentContinuation ends its wait.
+		if _, err := claudehistory.FindConversationFilePath(ctx, inst.GetStableID()); !pending.intoExistingConversation && err == nil {
 			markSent()
 		}
 		return
@@ -696,7 +741,7 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 	// Check live PTY output first (no disk I/O, no flush latency), then
 	// fall back to the JSONL file check for cases not visible in the terminal
 	// buffer (e.g. the session just started and the buffer hasn't scrolled yet).
-	if outputShowsConversationStarted(output) {
+	if !pending.intoExistingConversation && outputShowsConversationStarted(output) {
 		log.Info("SessionDriver: terminal output shows conversation already active, skipping injection",
 			"session", inst.Title,
 		)
@@ -704,7 +749,7 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 		return
 	}
 
-	if _, convErr := claudehistory.FindConversationFilePath(ctx, inst.GetStableID()); convErr == nil {
+	if _, convErr := claudehistory.FindConversationFilePath(ctx, inst.GetStableID()); !pending.intoExistingConversation && convErr == nil {
 		log.Info("SessionDriver: conversation file exists, skipping initial prompt injection",
 			"session", inst.Title,
 		)
@@ -845,6 +890,7 @@ func driverWaitingForOperator(inst *instance.Instance) bool {
 }
 
 func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedPath string, policy retrypolicy.RetryPolicy, stop <-chan struct{}, attempt *driverAttempt, now time.Time) (shouldContinue, shouldReturn bool) {
+	attempt.releaseSubmittedContinuation(ctx, inst)
 	if driverWaitingForOperator(inst) {
 		// Human response time is not agent inactivity; resumed work gets a fresh budget.
 		attempt.startedAt = now

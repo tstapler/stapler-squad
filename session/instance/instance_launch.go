@@ -69,6 +69,7 @@ func (i *Instance) launchInput(claudeSessionID string) launch.Input {
 		AutoYes:            snap.AutoYes,
 		AutoApprove:        snap.AutoApprove,
 		OneShot:            snap.OneShot,
+		Remote:             i.IsRemote(),
 		// Loaded once, so a concurrent SetMCPServerURLProvider cannot split one launch.
 		MCPURLProvider: i.mcpServerURLProvider.Load(),
 		MCPURLFallback: snap.MCPServerURL,

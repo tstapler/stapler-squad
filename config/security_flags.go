@@ -12,8 +12,10 @@ const (
 	FlagApprovalReviewerRestricted = "approval_reviewer_restricted"
 	// FlagPolicyInputProtection keeps tool calls that touch policy inputs or credentials for a person.
 	FlagPolicyInputProtection = "policy_input_protection"
-	FlagSessionTokenHashing   = "auth_session_token_hashing"
-	FlagSetupTokenBootstrap   = "setup_token_bootstrap_only"
+	// FlagSessionHookPinning passes launched claude sessions their hook through --settings.
+	FlagSessionHookPinning  = "session_hook_pinning"
+	FlagSessionTokenHashing = "auth_session_token_hashing"
+	FlagSetupTokenBootstrap = "setup_token_bootstrap_only"
 )
 
 // FlagOn reads a feature flag from the current config file.

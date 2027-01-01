@@ -481,6 +481,7 @@ go_test(
         "//session/importer",
         "//session/instance",
         "//session/instance/fields",
+        "//session/launch",
         "//session/launchcmd",
         "//session/markerstore",
         "//session/paneactivity",

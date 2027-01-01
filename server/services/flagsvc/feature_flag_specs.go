@@ -439,6 +439,10 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Name:        config.FlagPolicyInputProtection,
 		Description: "Keep for a person any Write or Edit of Claude settings, .mcp.json, hooks, plugins or this app's config, rules and credential stores, and any Read or Grep that reaches a Claude or app credential file, whatever allow rules say. A run with nobody to answer is refused, as is one that bypasses permission prompts. Other credentials (SSH, cloud, gh) and shell commands are not covered. Applies to Claude Code, pi and OpenCode (blocked there), not Gemini or Antigravity. Applies at once. Default: off.",
 	},
+	{
+		Name:        config.FlagSessionHookPinning,
+		Description: "Pass each local Claude Code session its pre-tool hook on the command line. Tested on Claude Code 2.1.358 on Linux: the project settings and environment variables tried did not disable or redirect it. A project's own hooks and allow rules still apply, and can rewrite a call after it is checked or approve one held for a person. It fails closed: while this server cannot be reached, or ssq-hooks is missing or too old (make install-hooks), tool calls in such a session are refused, except that a missing ssq-hooks is not caught when a project sets LD_TRACE_LOADED_OBJECTS. It replaces a --settings flag the session passes itself and clears these for the whole session unless its own env vars set them: CLAUDE_CODE_SHELL_PREFIX, SHELLOPTS, BASH_ENV, GLIBC_TUNABLES, LD_DEBUG, LD_PRELOAD, LD_AUDIT, LD_LIBRARY_PATH, DYLD_INSERT_LIBRARIES, DYLD_LIBRARY_PATH, GOMAXPROCS, GOMEMLIMIT, GODEBUG, GOGC, GOTRACEBACK. Applies when a session is next started or resumed. Default: off.",
+	},
 }
 
 // coreFlagSpecs returns a copy so callers cannot reorder or edit the table.

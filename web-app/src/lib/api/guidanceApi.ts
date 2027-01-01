@@ -8,6 +8,7 @@ import {
   GetGuidanceRequestRequestSchema,
   ListSavedGuidanceAnswersRequestSchema,
   ListAllPendingGuidanceRequestsRequestSchema,
+  SubmitAskRequestSchema,
 } from "@/gen/session/v1/guidance_request_pb";
 import { getConnectTransport } from "@/lib/api/transport";
 import { toPlainObject } from "@/lib/api/serialization";
@@ -172,12 +173,30 @@ export const guidanceApi = connectApi.injectEndpoints({
       },
       invalidatesTags: ["GuidanceRequests"],
     }),
+    submitAsk: builder.mutation<
+      { applied: boolean; request?: PlainGuidanceRequest; results: PlainAskEffect[] },
+      { id: string; answers: PlainAskAnswer[] }
+    >({
+      queryFn: async ({ id, answers }) => {
+        try {
+          const response = await getClient().submitAsk(create(SubmitAskRequestSchema, { id, answers }));
+          const request = response.request && (toPlainObject(response.request) as unknown as PlainGuidanceRequest);
+          const results = response.results.map((r) => toPlainObject(r) as unknown as PlainAskEffect);
+          return { data: { applied: response.applied, request, results } };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Failed to submit answers";
+          return { error: { status: -1, error: msg } };
+        }
+      },
+      invalidatesTags: ["GuidanceRequests"],
+    }),
   }),
 });
 
 export const {
   useListGuidanceRequestsQuery,
   useAnswerGuidanceRequestMutation,
+  useSubmitAskMutation,
   useGetGuidanceRequestQuery,
   useListSavedGuidanceAnswersQuery,
   useListAllPendingGuidanceRequestsQuery,

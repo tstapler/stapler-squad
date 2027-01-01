@@ -86,6 +86,7 @@ go_test(
         "//server/mcp/mcpkit",
         "//server/services/backlogsvc",
         "//session",
+        "//session/backlog",
         "//session/backlog/pipeline",
         "//session/domain",
         "//session/domain/backlogdto",

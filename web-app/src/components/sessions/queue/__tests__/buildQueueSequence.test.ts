@@ -102,3 +102,10 @@ describe("sequencePosition", () => {
     expect([sequencePosition(seq, "session:a"), sequencePosition(seq, "owner-action:g"), sequencePosition(seq, "session:zz"), sequencePosition(seq, null)]).toEqual([1, 3, 0, 0]);
   });
 });
+
+it("puts Needs you entries between the sessions and the plans", () => {
+  const sequence = buildQueueSequence({
+    sessions: [{ id: "a", title: "a" }], ownerActions: [], plans: [{ id: "p", title: "p" }], needsYou: [{ id: "r1", label: "Ask" }],
+  });
+  expect(sequence.map((e) => e.key)).toEqual(["session:a", "needs-you:r1", "plan-review:p"]);
+});

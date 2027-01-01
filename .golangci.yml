@@ -595,6 +595,7 @@ linters:
           allow:
             - $gostd
             - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/internal/hookipc$
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/pkg/localtoken$
             - github.com/tstapler/stapler-squad/session/launchcmd$

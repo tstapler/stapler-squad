@@ -1195,3 +1195,22 @@ func TestOnAutonomousDriverComplete_should_WriteExactlyOneStatusOnlyForTriageDon
 		})
 	}
 }
+
+func TestHasUnfinishedRun_should_IgnoreAFinishedDriverAndCountARecovery(t *testing.T) {
+	t.Parallel()
+	svc := NewAutonomousOrchestrationService(nil, events.NewEventBus(1))
+	const title = "unfinished-run"
+	driver := autonomous.NewAutonomousDriver(instance.NewWithData(fields.Data{Title: title}), nil, "goal", 1)
+	assert.False(t, svc.HasUnfinishedRun(title))
+
+	svc.RegisterDriver(title, driver)
+	assert.True(t, svc.HasUnfinishedRun(title))
+
+	autonomous.TestFinishAutonomousDriver(t, driver)
+	assert.False(t, svc.HasUnfinishedRun(title), "finished driver still registered")
+
+	_, release := svc.beginRecovery(title)
+	assert.True(t, svc.HasUnfinishedRun(title), "recovery in flight")
+	release()
+	assert.False(t, svc.HasUnfinishedRun(title))
+}

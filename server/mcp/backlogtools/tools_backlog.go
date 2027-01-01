@@ -477,7 +477,7 @@ func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallTool
 		// triage pass — a config change mid-pass must take effect for the
 		// very next prompt build, not the one already in flight.
 		if config.EffectiveTriageGuidanceHaltEnabled(config.LoadConfig()) {
-			sb.WriteString("4. If this item is genuinely ambiguous (not merely under-specified in a way you can resolve with reasonable judgment), do NOT guess: call create_guidance_request(scope=\"backlog-item\", item_id=<this item>, question_type, question_text) describing exactly what you need clarified, then end your turn WITHOUT calling submit_triage_result. You will be automatically re-triaged once the human answers — the answer will appear in this item's Activity Log on your next run.\n")
+			sb.WriteString("4. If this item is genuinely ambiguous (not merely under-specified in a way you can resolve with reasonable judgment), do NOT guess: call ask_owner(item_id=<this item>, title, questions) with every open question in one call, then end your turn WITHOUT calling submit_triage_result. A one-shot session is not woken, so wake_unavailable in the result is expected. If ask_owner is unavailable, reports the flag off, or returns reused=true (your questions were not added to the open ask), call create_guidance_request(scope=\"backlog-item\", item_id=<this item>, question_type, question_text) instead and end your turn the same way. You will be automatically re-triaged once the human answers — the answer will appear in this item's Activity Log on your next run.\n")
 		}
 	case "work":
 		sb.WriteString("## Your Role: Work\n")

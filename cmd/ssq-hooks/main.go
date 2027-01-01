@@ -77,7 +77,14 @@ func handleCheck() {
 	geminiMode := checkCmd.Bool("gemini", false, "Translate Gemini TOOL_INPUT payload (exit-code output)")
 	agyMode := checkCmd.Bool("antigravity", false, "Translate Antigravity TOOL_INPUT payload (hooks.json format)")
 	opencodeMode := checkCmd.Bool("opencode", false, "Translate OpenCode tool.execute.before payload (exit-code output)")
+	pinned := checkCmd.Bool("pinned", false, "Fail closed: refuse the call unless the server at --socket answers")
+	socket := checkCmd.String("socket", "", "Hook socket of the server to ask (with --pinned)")
+	instance := checkCmd.String("instance", "", "Instance fingerprint of that server (with --pinned)")
 	_ = checkCmd.Parse(os.Args[2:]) // flag.ExitOnError already exits the process on a parse failure
+
+	if *pinned {
+		os.Exit(runPinnedCheck(*socket, *instance, pinnedDeadline, os.Stdin, os.Stdout, os.Stderr))
+	}
 
 	var payload classifier.PermissionRequestPayload
 	if *geminiMode {
@@ -147,22 +154,23 @@ func handleCheck() {
 }
 
 func handleClaudeIPCCheck(payload classifier.PermissionRequestPayload) {
-	classifyViaResident(payload, hookipc.DialUnix, os.LookupEnv, os.Stdout)
+	_ = classifyViaResident(payload, hookipc.DialUnix, os.LookupEnv, os.Stdout) // unpinned: a failure defers
 }
 
 // classifyViaResident writes a decision to out only when the resident instance answers with
 // one; every failure writes nothing, so Claude Code falls back to its own permission prompt.
-func classifyViaResident(payload classifier.PermissionRequestPayload, dial hookipc.Dialer, lookupEnv func(string) (string, bool), out io.Writer) {
+// The error tells a fail-closed caller that the instance did not answer.
+func classifyViaResident(payload classifier.PermissionRequestPayload, dial hookipc.Dialer, lookupEnv func(string) (string, bool), out io.Writer) error {
 	if payload.HookEventName == "" {
 		payload.HookEventName = "PreToolUse"
 	}
 	endpoint, transport, err := dial(payload.Cwd)
 	if err != nil {
-		return
+		return err
 	}
 	requestID, _, err := hookipc.NewRequestID(payload.SessionID, hookipc.ToolUseID(payload.ToolUseID))
 	if err != nil {
-		return
+		return err
 	}
 	selectedEnvironment := map[string]string(nil)
 	if command, ok := payload.ToolInput["command"].(string); ok {
@@ -187,11 +195,13 @@ func classifyViaResident(payload classifier.PermissionRequestPayload, dial hooki
 	}
 	reply, err := transport.Classify(context.Background(), envelope)
 	if err != nil || reply.Output == nil {
-		return
+		return err
 	}
 	if err := json.NewEncoder(out).Encode(reply.Output); err != nil {
 		log.Warn("failed to write hook decision", "err", err)
+		return err
 	}
+	return nil
 }
 
 // hookOutput is the Claude Code PreToolUse hook response format.

@@ -9,6 +9,7 @@ go_library(
         "env.go",
         "launch.go",
         "mcp.go",
+        "pin.go",
         "prompt.go",
         "trust.go",
     ],
@@ -16,6 +17,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//config",
+        "//internal/hookipc",
         "//log",
         "//pkg/localtoken",
         "//session/launchcmd",
@@ -37,6 +39,7 @@ go_test(
         "env_test.go",
         "main_test.go",
         "mcp_test.go",
+        "pin_test.go",
         "prompt_test.go",
         "trust_test.go",
     ],

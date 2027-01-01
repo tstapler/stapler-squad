@@ -2,6 +2,7 @@ package autonomysvc
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -208,4 +209,64 @@ func TestReadoptDrivers_should_NotAdopt_When_SessionIsOneShotOrHidden(t *testing
 		assert.Empty(t, e.started)
 		assert.Equal(t, 1, res.Cleared)
 	})
+}
+
+func TestReadoptDrivers_should_CallTheFallback_OnlyForASessionLeftUndriven(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		flagOn  bool
+		prepare func(e *readoptEnv)
+		want    int
+	}{
+		{name: "adopted", flagOn: true, prepare: func(*readoptEnv) {}},
+		{name: "already driven", flagOn: true, prepare: func(e *readoptEnv) {
+			e.f.svc.RegisterDriver(e.f.inst.Snapshot().Title, autonomous.NewAutonomousDriver(e.f.inst, nil, "", 1))
+		}},
+		{name: "flag off", prepare: func(*readoptEnv) {}, want: 1},
+		{name: "gate unwired", flagOn: true, prepare: func(e *readoptEnv) {
+			e.f.svc.readoptionGate = nil
+			e.f.svc.readoptStart = func(*instance.Instance) bool { return false }
+		}},
+		{name: "flag off and gate denies", prepare: func(e *readoptEnv) {
+			e.f.svc.SetReadoptionGate(func() (bool, string) { return false, "quota_paused" })
+		}},
+		{name: "gate denies", flagOn: true, prepare: func(e *readoptEnv) {
+			e.f.svc.SetReadoptionGate(func() (bool, string) { return false, "quota_paused" })
+		}},
+		{name: "start fails", flagOn: true, want: 1, prepare: func(e *readoptEnv) {
+			e.f.svc.readoptStart = func(*instance.Instance) bool { return false }
+		}},
+		{name: "never live", flagOn: true, want: 1, prepare: func(e *readoptEnv) {
+			e.f.svc.readoptLive = func(*instance.Instance) bool { return false }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newReadoptEnv(t, "fallback-"+strings.ReplaceAll(tc.name, " ", "-"), tc.flagOn)
+			e.f.svc.SetReadoptionGate(func() (bool, string) { return true, "" })
+			tc.prepare(e)
+			calls := 0
+			e.f.svc.SetReadoptionFallback(func(*instance.Instance) { calls++ })
+
+			e.run()
+
+			assert.Equal(t, tc.want, calls)
+		})
+	}
+}
+
+// A session that may only be slow to start is not handed to the fallback before the retry.
+func TestReadopt_should_NotCallTheFallback_When_TheSessionWillBeRetried(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "fallback-retry", true)
+	e.f.svc.readoptLive = func(*instance.Instance) bool { return false }
+	calls := 0
+	e.f.svc.SetReadoptionFallback(func(*instance.Instance) { calls++ })
+
+	_, retry := e.f.svc.readopt([]*instance.Instance{e.f.inst}, false)
+
+	assert.Len(t, retry, 1)
+	assert.Zero(t, calls)
 }

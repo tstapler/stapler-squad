@@ -4,8 +4,7 @@ Plan: [`project_plans/review-queue-questions`](../../project_plans/review-queue-
 
 ## Do not start until
 
-- [PR #2321](https://github.com/tstapler/stapler-squad/pull/2321) (submit and effects), the Review Queue page and redirect (plan tasks F, G) and the prompts (tasks H, E3) are merged and deployed. Without the first two, an agent can ask a question that nobody can answer.
-- [`ask_effects.go`](https://github.com/tstapler/stapler-squad/pull/2321) no longer has `!interrupted || true`: at head `f8ca1908` it refuses a retry that a crash interrupted, instead of resuming it.
+- The running service was built from a commit that includes [#2334](https://github.com/tstapler/stapler-squad/pull/2334), the last of the build PRs. A merge alone does not deploy it.
 - `agent_wake_triggers` scope `tool:request_owner_action` is on. It is the agents' fallback when `stage:tool` is off.
 - The browser you answer from is signed in. Waive, plan and close/retry answers are refused otherwise ([sign in](sign-in-through-a-trusted-proxy.md)).
 
@@ -62,6 +61,8 @@ ssq session update-feature-flag --name ask_owner --scope stage:tool --mutation F
 Run the same command with `--scope stage:effects` or `--scope stage:ui` for the other stages.
 
 - `stage:tool` off: agents get `flag_off` and are told by their prompt to use `request_owner_action`.
+- Headless triage files its `questions` as one ask only at `stage:tool` (waive and close questions also need `stage:effects`); otherwise they stay in the triage result as question suggestions. A retriage never files a waive question, and a chat retriage files nothing.
+- A triage ask does not hold work: with auto-spawn or auto-approve on, work starts while it is open, so an `item_disposition` answer may be refused as stale once the item leaves `ready`.
 - `stage:effects` off: answers are still stored, but every effect is refused (waive, approve, close, keep, revise, retry). A refused effect is not applied when you turn the stage back on; ask again.
 - `stage:ui` off: no new batched asks, and `/owner-inbox` works as before. Open batched rows are kept, so answer them **first**.
 - Before rolling back the **binary**, submit every open batched entry (skipped questions become "Not now"). There is no cancel action for them, and an older binary reads each as a single short-answer question.

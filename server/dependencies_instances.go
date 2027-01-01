@@ -195,7 +195,11 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 			return
 		}
 		svc.bootStep("resume_drivers")
-		bootResumeDrivers(instances)
+		awaitsAgent := func(sessionUUID string) bool {
+			return backlog.WorkSessionAwaitsAgent(ctx, storage, sessionUUID)
+		}
+		deferred := bootResumeDrivers(instances)
+		svc.SessionService.AutonomousSvc.SetReadoptionFallback(continuationFallback(deferred, awaitsAgent))
 
 		// Step 7.6: Startup scan and orphaned approval sync
 		// Brief settling delay to allow controllers to initialize their terminal readers.
@@ -304,17 +308,15 @@ func bootStartControllers(instances []*instance.Instance) {
 }
 
 // bootResumeDrivers is boot Step 7.5.
-func bootResumeDrivers(instances []*instance.Instance) {
-	// Step 7.5: Resume session drivers for workflow sessions with an undelivered InitialPrompt.
-	// After a service restart, drivers are not automatically restarted for loaded sessions.
-	// Sessions created by the workflow scheduler that never had their prompt injected
-	// (e.g., service restarted within 30 s of session creation) need the driver resumed.
-	// This restarts the driver for every session with a non-empty InitialPrompt, not just
-	// ones from the last 30s — safe because the driver itself checks Instance.InitialPromptSentAt
-	// (persisted; set the moment a send actually happens) before falling back to the
-	// output/JSONL heuristics, and skips re-sending if it's already set.
+func bootResumeDrivers(instances []*instance.Instance) map[*instance.Instance]bool {
+	// Step 7.5: drivers do not survive a restart. Restart one for every session with an
+	// InitialPrompt (the driver skips a prompt Instance.InitialPromptSentAt shows as sent).
+	// The others are returned for continuationFallback, which the re-adoption pass calls once the
+	// quota gate is wired and allows it, and never for a session it gave an autonomous driver.
+	deferred := map[*instance.Instance]bool{}
 	for _, inst := range instances {
 		if inst.InitialPrompt == "" {
+			deferred[inst] = true
 			continue
 		}
 		status := inst.GetLifecycleStatus()
@@ -323,6 +325,33 @@ func bootResumeDrivers(instances []*instance.Instance) {
 		}
 		driver.StartSessionDriver(inst, inst.GetEffectiveRootDir())
 	}
+	return deferred
+}
+
+// continuationFallback continues a deferred session that re-adoption left without a driver. A
+// session the quota gate held back is not retried; the orphan stale_work row reports it.
+func continuationFallback(deferred map[*instance.Instance]bool, awaitsAgent func(sessionUUID string) bool) func(*instance.Instance) {
+	return func(inst *instance.Instance) {
+		if deferred[inst] {
+			startContinuation(inst, awaitsAgent)
+		}
+	}
+}
+
+// startContinuation prompts a relaunched work session that still has work to do.
+func startContinuation(inst *instance.Instance, awaitsAgent func(sessionUUID string) bool) {
+	if needsContinuation(inst) && awaitsAgent(inst.UUID) {
+		log.Info("resuming cold-restored work session with a continuation prompt", "session", inst.Title)
+		driver.StartSessionDriverWithContinuation(inst, inst.GetEffectiveRootDir(), instance.BuildContinuationPrompt(inst))
+	}
+}
+
+// needsContinuation reports whether inst is a backlog work session that this boot relaunched
+// with --resume: nothing else prompts it, so it would sit at an empty prompt. A session whose
+// tmux pane survived the restart is excluded, because its turn was never interrupted.
+func needsContinuation(inst *instance.Instance) bool {
+	return inst.HasTag(tagging.TagBacklogWork) && inst.Relaunched() && inst.GetConversationUUID() != "" &&
+		!inst.IsArchived() && inst.Started() && inst.IsActive()
 }
 
 // buildReactiveQueue builds the reactive queue manager with its Slack notifier and the
