@@ -1005,10 +1005,6 @@ type registryInstanceChecker interface {
 	WithInstance(ctx context.Context, sessionID string, fn func(*instance.LiveInstance) error) error
 }
 
-// newSessionLivenessChecker builds the func(sessionUUID string) bool wired onto
-// BacklogLifecycleListener.SetSessionLivenessChecker (see the call site in
-// BuildRuntimeDeps for the full history/rationale).
-//
 // newDriverlessProbe builds the backlog.DriverlessProbe over the live instances. The pane
 // capture in WaitingOnPerson runs only after the session has been silent long enough to matter.
 func newDriverlessProbe(findLive func(string) *instance.Instance) backlog.DriverlessProbe {
@@ -1025,6 +1021,10 @@ func newDriverlessProbe(findLive func(string) *instance.Instance) backlog.Driver
 	}
 }
 
+// newSessionLivenessChecker builds the func(sessionUUID string) bool wired onto
+// BacklogLifecycleListener.SetSessionLivenessChecker (see the call site in
+// BuildRuntimeDeps for the full history/rationale).
+//
 // findLive should be SessionService.FindLiveInstance: it returns the session's
 // already-live, already-wired *session.Instance when one is tracked by
 // ReviewQueuePoller — which every backlog-spawned session (review-gate, work,
