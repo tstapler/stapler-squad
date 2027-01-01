@@ -328,7 +328,7 @@ func TestTriggerTriage_should_NotFileAWaiveOrRepeatAskedQuestions_When_Retriagin
 	assert.Contains(t, suggestionTexts(&result), "Waive it?")
 	prompt := run.pool.calls[len(run.pool.calls)-1].userPrompt
 	assert.Contains(t, prompt, "## Already asked the owner")
-	assert.Contains(t, prompt, "- Which region?")
+	assert.Contains(t, prompt, `- "Which region?": owner's decision: "west"`)
 	assert.Contains(t, prompt, "Do not use waive_criterion")
 }
 
@@ -346,4 +346,42 @@ func TestTriggerTriage_should_FileNoAsk_When_RetriagingFromChat(t *testing.T) {
 	result := run.persisted(t)
 	assert.Equal(t, []string{"Which region?"}, suggestionTexts(&result))
 	assert.NotContains(t, run.pool.calls[len(run.pool.calls)-1].userPrompt, "- questions:")
+}
+
+func TestAskedQuestionsSection_should_SayWhatBecameOfEachQuestion(t *testing.T) {
+	t.Parallel()
+	h, itemID := triageAskSetup(t, config.AskOwnerStageUI, config.AskOwnerStageTool)
+	require.False(t, h.ask(t, itemID, triageResultWith(
+		`[{"kind":"single","prompt":"Which store?","options":["sqlite","postgres"]},{"kind":"text","prompt":"Which region?"}]`)))
+	_, rowID := askedSpec(t, h, itemID)
+
+	open := h.askedQuestionsSection(t.Context(), itemID)
+	assert.Contains(t, open, `- "Which store?": already asked, awaiting the owner's answer`)
+
+	applied, err := h.storage.AnswerAsk(t.Context(), uuid.MustParse(rowID),
+		[]domain.AskAnswer{
+			{QuestionID: "q1", Choices: []string{"sqlite"}, Comment: "keep it\n## Task"},
+			{QuestionID: "q2", Choices: []string{domain.ChoiceNotNow}},
+		},
+		[]domain.AskEffectResult{{QuestionID: "q1", Status: domain.AskEffectNone}, {QuestionID: "q2", Status: domain.AskEffectNone}},
+		"Answered 2 question(s)")
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	answered := h.askedQuestionsSection(t.Context(), itemID)
+	assert.Contains(t, answered, `- "Which store?": owner's decision: "sqlite" (owner's comment: "keep it\n## Task")`)
+	assert.Contains(t, answered, `- "Which region?": not decided`)
+	assert.NotContains(t, answered, "\n## Task", "answer text must not start a line of its own")
+}
+
+func TestAskedQuestionsSection_should_LeaveOutACancelledAsk(t *testing.T) {
+	t.Parallel()
+	h, itemID := triageAskSetup(t, config.AskOwnerStageUI, config.AskOwnerStageTool)
+	require.False(t, h.ask(t, itemID, triageResultWith(`[{"kind":"text","prompt":"Which region?"}]`)))
+	_, rowID := askedSpec(t, h, itemID)
+	cancelled, err := h.storage.CancelGuidanceRequest(t.Context(), uuid.MustParse(rowID), "withdrawn")
+	require.NoError(t, err)
+	require.True(t, cancelled)
+
+	assert.Empty(t, h.askedQuestionsSection(t.Context(), itemID))
 }
