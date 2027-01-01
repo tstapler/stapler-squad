@@ -37,6 +37,8 @@ func (w *dialogWait) refused(inst *instance.Instance, what string) {
 type promptState struct {
 	unsent bool
 	wait   dialogWait
+	// intoExistingConversation marks a continuation, which an existing conversation must not suppress.
+	intoExistingConversation bool
 }
 
 // held records why err kept a message back. It reports false for an ordinary failure.

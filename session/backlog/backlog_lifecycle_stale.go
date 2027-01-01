@@ -106,7 +106,11 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 			}
 		}
 		if !stuck.StaleWork(lastProgress, time.Now(), maxNoProgress) {
-			continue
+			silentSince, orphaned := l.orphanedSince(ctx, er, active.SessionUUID, lastProgress)
+			if !orphaned {
+				continue
+			}
+			lastProgress, maxNoProgress = silentSince, liveness.MaxOrphanedWorkSessionSilence
 		}
 		stillStale[item.ID] = true
 
@@ -189,6 +193,35 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 		}
 		l.resolveStuckLogged(ctx, er, row.ItemID, domain.StuckReasonStaleWork, "reconcileStaleWorkSessions")
 	}
+}
+
+// orphanedSince reports whether a work session has no driver and has been silent, in output and
+// reported progress, past liveness.MaxOrphanedWorkSessionSilence. A session waiting on a
+// scheduled wake or an unanswered question is not orphaned; a lookup error counts as waiting.
+func (l *BacklogLifecycleListener) orphanedSince(ctx context.Context, er *session.EntRepository, sessionUUID string, lastProgress time.Time) (time.Time, bool) {
+	probe := l.getDriverlessProbe()
+	if probe == nil {
+		return time.Time{}, false
+	}
+	lastOutput, driverless := probe(sessionUUID)
+	if !driverless {
+		return time.Time{}, false
+	}
+	if lastOutput.After(lastProgress) {
+		lastProgress = lastOutput
+	}
+	if !stuck.StaleWork(lastProgress, time.Now(), liveness.MaxOrphanedWorkSessionSilence) {
+		return time.Time{}, false
+	}
+	wakes, err := er.ListWakeTriggersByOwner(ctx, sessionUUID, domain.WakeStatusPending, domain.WakeStatusClaimed, domain.WakeStatusNeedsRevive)
+	if err != nil || len(wakes) > 0 {
+		return time.Time{}, false
+	}
+	questions, err := er.ListOpenGuidanceRequestsByAsker(ctx, sessionUUID)
+	if err != nil || len(questions) > 0 {
+		return time.Time{}, false
+	}
+	return lastProgress, true
 }
 
 // stoppedWorkGrace covers remediation's window between ending a session and respawning.

@@ -33,6 +33,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
+	"github.com/tstapler/stapler-squad/session/backlog/liveness"
 	"github.com/tstapler/stapler-squad/session/cdp"
 	"github.com/tstapler/stapler-squad/session/contexthistory"
 	"github.com/tstapler/stapler-squad/session/dbpool"
@@ -1008,6 +1009,22 @@ type registryInstanceChecker interface {
 // BacklogLifecycleListener.SetSessionLivenessChecker (see the call site in
 // BuildRuntimeDeps for the full history/rationale).
 //
+// newDriverlessProbe builds the backlog.DriverlessProbe over the live instances. The pane
+// capture in WaitingOnPerson runs only after the session has been silent long enough to matter.
+func newDriverlessProbe(findLive func(string) *instance.Instance) backlog.DriverlessProbe {
+	return func(sessionUUID string) (time.Time, bool) {
+		inst := findLive(sessionUUID)
+		if inst == nil || inst.IsArchived() || !inst.Started() || !inst.IsActive() || inst.Driver().Running() {
+			return time.Time{}, false
+		}
+		lastOutput := inst.LastMeaningfulOutputTime()
+		if lastOutput.IsZero() || time.Since(lastOutput) <= liveness.MaxOrphanedWorkSessionSilence || inst.WaitingOnPerson() {
+			return time.Time{}, false
+		}
+		return lastOutput, true
+	}
+}
+
 // findLive should be SessionService.FindLiveInstance: it returns the session's
 // already-live, already-wired *session.Instance when one is tracked by
 // ReviewQueuePoller — which every backlog-spawned session (review-gate, work,

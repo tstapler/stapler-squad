@@ -229,6 +229,7 @@ type BacklogLifecycleListener struct {
 	// sessionLivenessCheckerMu guards sessionLivenessChecker for concurrent
 	// Set/get access.
 	sessionLivenessCheckerMu sync.RWMutex
+	driverlessProbe          DriverlessProbe // guarded by sessionLivenessCheckerMu
 	// sessionLivenessChecker reports whether the tmux/CLI process backing a
 	// session UUID is still alive. Injected via SetSessionLivenessChecker;
 	// wired in production to registry.Registry (Instance.TmuxSessionExists) —
@@ -823,6 +824,24 @@ func (l *BacklogLifecycleListener) cleanupTerminalItemSync(ctx context.Context, 
 		return c.CleanupTerminalItem(ctx, itemID)
 	}
 	return session.CleanupDoneOutcome()
+}
+
+// DriverlessProbe reports, for a live session that has no session driver and is not waiting on
+// a person, when it last produced output. driverless is false for every other session.
+type DriverlessProbe func(sessionUUID string) (lastOutput time.Time, driverless bool)
+
+// SetDriverlessProbe wires the orphaned-driver safety net of reconcileStaleWorkSessions.
+// Nil leaves only the liveness.MaxWorkSessionStaleness threshold.
+func (l *BacklogLifecycleListener) SetDriverlessProbe(p DriverlessProbe) {
+	l.sessionLivenessCheckerMu.Lock()
+	defer l.sessionLivenessCheckerMu.Unlock()
+	l.driverlessProbe = p
+}
+
+func (l *BacklogLifecycleListener) getDriverlessProbe() DriverlessProbe {
+	l.sessionLivenessCheckerMu.RLock()
+	defer l.sessionLivenessCheckerMu.RUnlock()
+	return l.driverlessProbe
 }
 
 // SetSessionLivenessChecker wires the function used by the zombie-session

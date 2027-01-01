@@ -315,6 +315,10 @@ func bootResumeDrivers(instances []*instance.Instance) {
 	// output/JSONL heuristics, and skips re-sending if it's already set.
 	for _, inst := range instances {
 		if inst.InitialPrompt == "" {
+			if needsContinuation(inst) {
+				log.Info("resuming cold-restored work session with a continuation prompt", "session", inst.Title)
+				driver.StartSessionDriverWithContinuation(inst, inst.GetEffectiveRootDir(), instance.BuildContinuationPrompt(inst))
+			}
 			continue
 		}
 		status := inst.GetLifecycleStatus()
@@ -323,6 +327,14 @@ func bootResumeDrivers(instances []*instance.Instance) {
 		}
 		driver.StartSessionDriver(inst, inst.GetEffectiveRootDir())
 	}
+}
+
+// needsContinuation reports whether inst is a backlog work session that this boot relaunched
+// with --resume: nothing else prompts it, so it would sit at an empty prompt. A session whose
+// tmux pane survived the restart is excluded, because its turn was never interrupted.
+func needsContinuation(inst *instance.Instance) bool {
+	return inst.HasTag(tagging.TagBacklogWork) && inst.Relaunched() && inst.GetConversationUUID() != "" &&
+		!inst.IsArchived() && inst.Started() && inst.IsActive()
 }
 
 // buildReactiveQueue builds the reactive queue manager with its Slack notifier and the

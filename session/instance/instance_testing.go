@@ -287,3 +287,6 @@ func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) {
 
 // CancelForTest cancels the actor context without stopping the actor, to model a dead actor.
 func (l *LiveInstance) CancelForTest() { l.mb.Cancel() }
+
+// MarkRelaunchedForTest records that the instance got a new process, as a cold restore does.
+func (i *Instance) MarkRelaunchedForTest() { i.relaunched.Store(true) }

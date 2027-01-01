@@ -22,3 +22,7 @@ const MaxHeadlessTriageSessionStaleness = 3*time.Hour + 15*time.Minute
 // reporting progress before ReconcileStuck flags it as stale. Mirrors the order of
 // magnitude of maxTriageSessionAge (server/services/backlog_service_triage.go).
 const MaxWorkSessionStaleness = 2 * time.Hour
+
+// MaxOrphanedWorkSessionSilence replaces MaxWorkSessionStaleness for a work session that has no
+// session driver, since nothing will nudge it. Twice the driver's own 25 minute total budget.
+const MaxOrphanedWorkSessionSilence = 50 * time.Minute

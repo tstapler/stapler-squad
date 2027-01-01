@@ -61,6 +61,7 @@ go_test(
         "retry_state_test.go",
         "sendkeys_guard_test.go",
         "session_driver_attempt_test.go",
+        "session_driver_cold_restore_test.go",
         "session_driver_continuation_test.go",
         "session_driver_pr_scan_test.go",
         "session_driver_tail_test.go",

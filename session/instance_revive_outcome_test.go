@@ -138,6 +138,7 @@ func TestColdRestore_NoSignal_When_GenuinelyNeverHadHistory(t *testing.T) {
 	require.NoError(t, inst.Start(false), "cold start with no prior history should not error")
 
 	assert.Equal(t, domain.ReviveOutcomeFreshExpected, inst.LastReviveOutcome)
+	assert.True(t, inst.Relaunched(), "boot resume relies on a cold restore being marked")
 	require.Len(t, recorder.reasons, 1, "expected exactly one EventStarted")
 	assert.Equal(t, "", recorder.reasons[0], "a genuinely fresh start must not carry the lost-history reason")
 }
