@@ -92,11 +92,7 @@ func (s *TranscriptService) GetTranscript(
 		HasNewer:       page.HasNewer,
 		Reset_:         replaced || page.Reset,
 	}
-	redactor := historyadapters.NewInhibitionEngine()
 	for _, entry := range page.Entries {
-		// Redact before capping, so a cut cannot split a credential past recognition.
-		turn := redactor.SanitizeTurn(canonical.CanonicalTurn{Blocks: entry.Blocks})
-		entry.Blocks = turn.Blocks
 		resp.Entries = append(resp.Entries, entryToProto(entry))
 	}
 	return connect.NewResponse(resp), nil

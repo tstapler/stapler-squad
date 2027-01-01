@@ -40,8 +40,7 @@ enum TranscriptBlockKind {
 
 message TranscriptBlock {
   TranscriptBlockKind kind = 1;
-  // Message text, or tool result output. Recognised credentials are redacted here and in
-  // tool_input_json.
+  // Message text, or tool result output.
   string text = 2;
   // Pairs a tool use with its result.
   string tool_use_id = 3;
@@ -50,7 +49,7 @@ message TranscriptBlock {
   bool is_error = 6;
   // text or tool_input_json was cut at the server's cap.
   bool truncated = 7;
-  // Size and line count after redaction, before any cut.
+  // Size and line count before any cut.
   int64 original_bytes = 8;
   int32 original_lines = 9;
 }
