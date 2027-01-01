@@ -23,6 +23,6 @@ const MaxHeadlessTriageSessionStaleness = 3*time.Hour + 15*time.Minute
 // magnitude of maxTriageSessionAge (server/services/backlog_service_triage.go).
 const MaxWorkSessionStaleness = 2 * time.Hour
 
-// MaxOrphanedWorkSessionSilence replaces MaxWorkSessionStaleness for a work session that has no
-// session driver, since nothing will nudge it. Twice the driver's own 25 minute total budget.
+// MaxOrphanedWorkSessionSilence is how long a work session with no session driver may be silent
+// before it is reported stuck; notification and remediation still wait for the threshold above.
 const MaxOrphanedWorkSessionSilence = 50 * time.Minute

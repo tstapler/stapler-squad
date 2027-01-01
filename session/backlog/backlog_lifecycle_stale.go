@@ -106,11 +106,15 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 			}
 		}
 		if !stuck.StaleWork(lastProgress, time.Now(), maxNoProgress) {
-			silentSince, orphaned := l.orphanedSince(ctx, er, active.SessionUUID, lastProgress)
-			if !orphaned {
-				continue
+			// Report only: notification and remediation wait for maxNoProgress.
+			if silentSince, orphaned := l.orphanedSince(ctx, er, active.SessionUUID, lastProgress); orphaned {
+				stillStale[item.ID] = true
+				if _, err := er.MarkStuck(ctx, item.ID, domain.StuckReasonStaleWork, domain.BacklogStatusInProgress,
+					fmt.Sprintf("no session driver and no progress since %s", silentSince)); err != nil {
+					log.WarningLog().Printf("[BacklogLifecycle] reconcileStaleWorkSessions MarkStuck orphan item=%s: %v", item.ID, err)
+				}
 			}
-			lastProgress, maxNoProgress = silentSince, liveness.MaxOrphanedWorkSessionSilence
+			continue
 		}
 		stillStale[item.ID] = true
 
@@ -196,8 +200,7 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 }
 
 // orphanedSince reports whether a work session has no driver and has been silent, in output and
-// reported progress, past liveness.MaxOrphanedWorkSessionSilence. A session waiting on a
-// scheduled wake or an unanswered question is not orphaned; a lookup error counts as waiting.
+// reported progress, past liveness.MaxOrphanedWorkSessionSilence, and is not waiting on a reply.
 func (l *BacklogLifecycleListener) orphanedSince(ctx context.Context, er *session.EntRepository, sessionUUID string, lastProgress time.Time) (time.Time, bool) {
 	probe := l.getDriverlessProbe()
 	if probe == nil {
@@ -213,15 +216,43 @@ func (l *BacklogLifecycleListener) orphanedSince(ctx context.Context, er *sessio
 	if !stuck.StaleWork(lastProgress, time.Now(), liveness.MaxOrphanedWorkSessionSilence) {
 		return time.Time{}, false
 	}
-	wakes, err := er.ListWakeTriggersByOwner(ctx, sessionUUID, domain.WakeStatusPending, domain.WakeStatusClaimed, domain.WakeStatusNeedsRevive)
-	if err != nil || len(wakes) > 0 {
-		return time.Time{}, false
-	}
-	questions, err := er.ListOpenGuidanceRequestsByAsker(ctx, sessionUUID)
-	if err != nil || len(questions) > 0 {
+	if waitingOnReply(ctx, er, sessionUUID) {
 		return time.Time{}, false
 	}
 	return lastProgress, true
+}
+
+// waitingOnReply reports whether a scheduled wake or an unanswered question will prompt the
+// session. A lookup error counts as waiting.
+func waitingOnReply(ctx context.Context, er *session.EntRepository, sessionUUID string) bool {
+	wakes, err := er.ListWakeTriggersByOwner(ctx, sessionUUID, domain.WakeStatusPending, domain.WakeStatusClaimed, domain.WakeStatusNeedsRevive)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] waitingOnReply wakes session=%s: %v", sessionUUID, err)
+		return true
+	}
+	questions, err := er.ListOpenGuidanceRequestsByAsker(ctx, sessionUUID)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] waitingOnReply questions session=%s: %v", sessionUUID, err)
+		return true
+	}
+	return len(wakes) > 0 || len(questions) > 0
+}
+
+// WorkSessionAwaitsAgent reports whether the agent in sessionUUID has work to get on with: it is
+// a work session, not deliberately stopped, of an in_progress item, and not waiting on a reply.
+func WorkSessionAwaitsAgent(ctx context.Context, storage *session.Storage, sessionUUID string) bool {
+	is, err := storage.GetItemSessionBySessionUUID(ctx, sessionUUID)
+	if err != nil || is.Role != instance.SessionRoleWork {
+		return false
+	}
+	if is.EndedAt != nil && (is.EndReason == domain.EndReasonKilled || !domain.IsExitDerivedEndReason(is.EndReason)) {
+		return false
+	}
+	item, err := storage.GetBacklogItem(ctx, is.BacklogItemID)
+	if err != nil || item.Status != string(domain.BacklogStatusInProgress) {
+		return false
+	}
+	return !waitingOnReply(ctx, storage.Repo, sessionUUID)
 }
 
 // stoppedWorkGrace covers remediation's window between ending a session and respawning.

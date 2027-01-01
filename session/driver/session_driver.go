@@ -692,8 +692,9 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 	}
 
 	if pending.unsent {
-		// Only a conversation on disk shows that a person submitted it.
-		if _, err := claudehistory.FindConversationFilePath(ctx, inst.GetStableID()); err == nil {
+		// Only a conversation on disk shows that a person submitted it; a continuation's
+		// conversation already existed, so it shows nothing.
+		if _, err := claudehistory.FindConversationFilePath(ctx, inst.GetStableID()); !pending.intoExistingConversation && err == nil {
 			markSent()
 		}
 		return

@@ -59,11 +59,20 @@ func TestBootResumeDrivers_ShouldStartADriver_OnlyForAColdRestoredWorkSession(t 
 				inst.Driver().Join()
 			})
 
-			bootResumeDrivers([]*instance.Instance{inst})
+			bootResumeDrivers([]*instance.Instance{inst}, func(string) bool { return true })
 
 			assert.Equal(t, tc.running, inst.Driver().Running())
 		})
 	}
+}
+
+func TestBootResumeDrivers_ShouldNotPrompt_WhenTheItemHasNoWorkForTheAgent(t *testing.T) {
+	t.Parallel()
+	inst := coldRestoredWorkSession(t)
+
+	bootResumeDrivers([]*instance.Instance{inst}, func(string) bool { return false })
+
+	assert.False(t, inst.Driver().Running())
 }
 
 // A session whose tmux pane survived the restart was never interrupted, so it gets no prompt.
@@ -74,7 +83,7 @@ func TestBootResumeDrivers_ShouldLeaveAHotRestoredWorkSessionAlone(t *testing.T)
 	inst.MutateForTest(func(i *instance.Instance) { i.Tags = []string{tagging.TagBacklogWork} })
 	instance.SetStatusForTest(t, inst, domain.Active, nil)
 
-	bootResumeDrivers([]*instance.Instance{inst})
+	bootResumeDrivers([]*instance.Instance{inst}, func(string) bool { return true })
 
 	assert.False(t, inst.Driver().Running())
 }
@@ -87,6 +96,12 @@ func TestNewDriverlessProbe_ShouldReportOnlyALongSilentSessionWithNoDriver(t *te
 	inst.SetLastMeaningfulOutput(recent)
 	_, driverless := probe("any")
 	assert.False(t, driverless, "recent output")
+
+	silentSince := time.Now().Add(-time.Hour)
+	inst.SetLastMeaningfulOutput(silentSince)
+	lastOutput, driverless := probe("any")
+	assert.True(t, driverless, "silent for an hour with no driver")
+	assert.WithinDuration(t, silentSince, lastOutput, time.Second)
 
 	_, driverless = newDriverlessProbe(func(string) *instance.Instance { return nil })("any")
 	assert.False(t, driverless, "not live in this process")

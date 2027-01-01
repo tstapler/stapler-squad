@@ -2,12 +2,16 @@ package driver
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -16,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tagging"
+	"github.com/tstapler/stapler-squad/session/writelease"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -80,4 +85,40 @@ func TestStartSessionDriverWithContinuation_ShouldTypeThePrompt_WhenTheConversat
 	wait.RequireEventually(t, func() bool { return strings.Contains(pm.text(), "continue the interrupted work") },
 		10*time.Second, 10*time.Millisecond, "continuation prompt never typed")
 	assert.True(t, inst.Driver().Running())
+}
+
+// A held Enter leaves the text in the composer. The existing conversation must not count it sent.
+func TestStartSessionDriverWithContinuation_ShouldNotRecordItSent_WhenEnterIsWithheld(t *testing.T) {
+	// Not t.Parallel(): swaps the package-wide submit func and driver timing.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	shrinkDriverTiming(t)
+	var submits atomic.Int32
+	original := submitInitialPrompt
+	submitInitialPrompt = func(_ context.Context, _ *instance.Instance, lease *writelease.HeldLease, _ string) error {
+		lease.Release()
+		submits.Add(1)
+		return writelease.ErrEnterWithheld
+	}
+	t.Cleanup(func() { submitInitialPrompt = original })
+	pm := &typedRecorder{stuckDialogProcessManager: stuckDialogProcessManager{dialogText: "> "}}
+	inst := instance.NewWithData(fields.Data{
+		UUID: "withheld-uuid", Title: "cold-restore-withheld", Status: domain.Active, Tags: []string{tagging.TagBacklogWork},
+	}).WithProcessManagerForTest(pm)
+	inst.MarkStarted()
+	projects := filepath.Join(home, ".claude", "projects", "p")
+	require.NoError(t, os.MkdirAll(projects, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(projects, "c.jsonl"), []byte(`{"sessionId":"withheld-uuid"}`), 0o600))
+	t.Cleanup(func() {
+		inst.Driver().Stop()
+		inst.Driver().Join()
+	})
+
+	StartSessionDriverWithContinuation(inst, "/tmp", "continue")
+	wait.RequireEventually(t, func() bool { return submits.Load() == 1 }, 10*time.Second, 10*time.Millisecond, "never submitted")
+	ticked := pm.contentCalls.Load()
+	wait.RequireEventually(t, func() bool { return pm.contentCalls.Load() >= ticked+5 }, 10*time.Second, 10*time.Millisecond, "driver stopped ticking")
+
+	assert.True(t, inst.GetInitialPromptSentAt().IsZero(), "withheld prompt recorded as sent")
+	assert.Equal(t, int32(1), submits.Load(), "withheld prompt retyped")
 }

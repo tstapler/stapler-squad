@@ -195,7 +195,9 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 			return
 		}
 		svc.bootStep("resume_drivers")
-		bootResumeDrivers(instances)
+		bootResumeDrivers(instances, func(sessionUUID string) bool {
+			return backlog.WorkSessionAwaitsAgent(ctx, storage, sessionUUID)
+		})
 
 		// Step 7.6: Startup scan and orphaned approval sync
 		// Brief settling delay to allow controllers to initialize their terminal readers.
@@ -304,18 +306,13 @@ func bootStartControllers(instances []*instance.Instance) {
 }
 
 // bootResumeDrivers is boot Step 7.5.
-func bootResumeDrivers(instances []*instance.Instance) {
-	// Step 7.5: Resume session drivers for workflow sessions with an undelivered InitialPrompt.
-	// After a service restart, drivers are not automatically restarted for loaded sessions.
-	// Sessions created by the workflow scheduler that never had their prompt injected
-	// (e.g., service restarted within 30 s of session creation) need the driver resumed.
-	// This restarts the driver for every session with a non-empty InitialPrompt, not just
-	// ones from the last 30s — safe because the driver itself checks Instance.InitialPromptSentAt
-	// (persisted; set the moment a send actually happens) before falling back to the
-	// output/JSONL heuristics, and skips re-sending if it's already set.
+func bootResumeDrivers(instances []*instance.Instance, awaitsAgent func(sessionUUID string) bool) {
+	// Step 7.5: drivers do not survive a restart. Restart one for every session with an
+	// InitialPrompt (the driver skips a prompt Instance.InitialPromptSentAt shows as sent), and
+	// for relaunched work sessions that still have work to do.
 	for _, inst := range instances {
 		if inst.InitialPrompt == "" {
-			if needsContinuation(inst) {
+			if needsContinuation(inst) && awaitsAgent(inst.UUID) {
 				log.Info("resuming cold-restored work session with a continuation prompt", "session", inst.Title)
 				driver.StartSessionDriverWithContinuation(inst, inst.GetEffectiveRootDir(), instance.BuildContinuationPrompt(inst))
 			}
