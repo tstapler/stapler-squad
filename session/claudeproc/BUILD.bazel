@@ -35,6 +35,7 @@ go_test(
     srcs = [
         "adoption_test.go",
         "claude_session_id_test.go",
+        "history_detector_synthetic_test.go",
         "history_detector_test.go",
         "history_fork_test.go",
         "last_assistant_test.go",

@@ -427,6 +427,7 @@ func wireBacklogLifecycle(svc *ServiceDeps, cfg *config.Config, backlogLifecycle
 	backlogLifecycleListener.SetWorktreeCleaner(backlogSvc)
 	// Feeds last_progress_at from live PTY output so silent-but-working sessions are not stale_work.
 	backlogLifecycleListener.SetHeartbeatSource(sessionService)
+	backlogLifecycleListener.SetDriverlessProbe(newDriverlessProbe(sessionService.FindLiveInstance, sessionService.AutonomousSvc.HasUnfinishedRun))
 	// One live-work probe for the lifecycle listener (merge hold), BacklogService
 	// (RULE L) and the cleanup gate; a missed site would silently revert to
 	// kill-at-done, so the wiring is asserted and exported as a gauge.

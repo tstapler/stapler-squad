@@ -76,6 +76,8 @@ type AutonomousOrchestrationService struct {
 	readoptionEnabled func() bool
 	// readoptionGate defers boot re-adoption while the account-wide quota gate pauses work.
 	readoptionGate func() (allow bool, reason string)
+	// readoptFallback is told of each candidate re-adoption leaves without a driver.
+	readoptFallback func(*instance.Instance)
 	// readoptStart replaces the real driver start in tests of the boot re-adoption pass.
 	readoptStart func(*instance.Instance) bool
 	// readoptLive replaces the real backend-process probe in tests of the boot re-adoption pass.
@@ -206,6 +208,16 @@ func (a *AutonomousOrchestrationService) DriverRunID(sessionTitle string) (uint6
 		return 0, false
 	}
 	return d.RunID(), true
+}
+
+// HasUnfinishedRun reports whether an autonomous run, or the stall recovery that follows
+// one, still owns sessionTitle. A finished driver left in the registry does not count.
+func (a *AutonomousOrchestrationService) HasUnfinishedRun(sessionTitle string) bool {
+	a.mu.Lock()
+	d := a.drivers[sessionTitle]
+	_, recovering := a.recoveries[sessionTitle]
+	a.mu.Unlock()
+	return recovering || (d != nil && !d.Finished())
 }
 
 // stopAndDeregisterDriver stops the driver for sessionTitle (if any) and removes it from the registry.

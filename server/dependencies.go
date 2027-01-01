@@ -33,6 +33,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
+	"github.com/tstapler/stapler-squad/session/backlog/liveness"
 	"github.com/tstapler/stapler-squad/session/cdp"
 	"github.com/tstapler/stapler-squad/session/contexthistory"
 	"github.com/tstapler/stapler-squad/session/dbpool"
@@ -1002,6 +1003,24 @@ func BuildRuntimeDeps(_ tmux.TmuxServerReady, svc *ServiceDeps, cfg *config.Conf
 // so a fake with no real *session.Storage can stand in for tests.
 type registryInstanceChecker interface {
 	WithInstance(ctx context.Context, sessionID string, fn func(*instance.LiveInstance) error) error
+}
+
+// newDriverlessProbe builds the backlog.DriverlessProbe over the live instances. autonomousRun
+// covers autonomous drivers, which Instance.Driver() does not see (keyed by title). The pane
+// capture in WaitingOnPerson runs only after the session has been silent long enough to matter.
+func newDriverlessProbe(findLive func(string) *instance.Instance, autonomousRun func(title string) bool) backlog.DriverlessProbe {
+	return func(sessionUUID string) (time.Time, bool) {
+		inst := findLive(sessionUUID)
+		if inst == nil || inst.IsArchived() || !inst.Started() || !inst.IsActive() ||
+			inst.Driver().Running() || autonomousRun(inst.Snapshot().Title) {
+			return time.Time{}, false
+		}
+		lastOutput := inst.LastMeaningfulOutputTime()
+		if lastOutput.IsZero() || time.Since(lastOutput) <= liveness.MaxOrphanedWorkSessionSilence || inst.WaitingOnPerson() {
+			return time.Time{}, false
+		}
+		return lastOutput, true
+	}
 }
 
 // newSessionLivenessChecker builds the func(sessionUUID string) bool wired onto

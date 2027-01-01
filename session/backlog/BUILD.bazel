@@ -88,6 +88,7 @@ go_test(
         "backlog_lifecycle_rework_test.go",
         "backlog_lifecycle_stuck_test.go",
         "backlog_lifecycle_superseded_test.go",
+        "backlog_orphaned_driver_test.go",
         "backlog_remediation_bk_test.go",
         "backlog_spawn_failed_test.go",
         "backlog_stopped_work_bk_test.go",

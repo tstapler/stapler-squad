@@ -106,6 +106,7 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 			}
 		}
 		if !stuck.StaleWork(lastProgress, time.Now(), maxNoProgress) {
+			stillStale[item.ID] = l.flagIfOrphaned(ctx, er, item.ID, active.SessionUUID, lastProgress)
 			continue
 		}
 		stillStale[item.ID] = true
@@ -189,6 +190,135 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 		}
 		l.resolveStuckLogged(ctx, er, row.ItemID, domain.StuckReasonStaleWork, "reconcileStaleWorkSessions")
 	}
+}
+
+// flagIfOrphaned opens a stale_work row for an orphaned session. Report only: notification and
+// remediation wait for the full no-progress threshold.
+func (l *BacklogLifecycleListener) flagIfOrphaned(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string, lastProgress time.Time) bool {
+	silentSince, orphaned := l.orphanedSince(ctx, er, itemID, sessionUUID, lastProgress)
+	if !orphaned {
+		return false
+	}
+	if _, err := er.MarkStuck(ctx, itemID, domain.StuckReasonStaleWork, domain.BacklogStatusInProgress,
+		fmt.Sprintf("no session driver and no progress since %s", silentSince)); err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] reconcileStaleWorkSessions MarkStuck orphan item=%s: %v", itemID, err)
+	}
+	return true
+}
+
+// orphanedSince reports whether a work session has no driver and has been silent, in output and
+// reported progress, past liveness.MaxOrphanedWorkSessionSilence, and is not waiting on a reply.
+func (l *BacklogLifecycleListener) orphanedSince(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string, lastProgress time.Time) (time.Time, bool) {
+	probe := l.getDriverlessProbe()
+	if probe == nil {
+		return time.Time{}, false
+	}
+	lastOutput, driverless := probe(sessionUUID)
+	if !driverless {
+		return time.Time{}, false
+	}
+	if lastOutput.After(lastProgress) {
+		lastProgress = lastOutput
+	}
+	if !stuck.StaleWork(lastProgress, time.Now(), liveness.MaxOrphanedWorkSessionSilence) {
+		return time.Time{}, false
+	}
+	if waitingOnReply(ctx, er, itemID, sessionUUID) {
+		return time.Time{}, false
+	}
+	return lastProgress, true
+}
+
+// waitingOnReply reports whether a scheduled wake will prompt the session, or a question it
+// asked, or one naming it, is unanswered. A lookup error counts as waiting.
+func waitingOnReply(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string) bool {
+	wakes, err := er.ListWakeTriggersByOwner(ctx, sessionUUID, domain.WakeStatusPending, domain.WakeStatusClaimed, domain.WakeStatusNeedsRevive)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] waitingOnReply wakes session=%s: %v", sessionUUID, err)
+		return true
+	}
+	if len(wakes) > 0 {
+		return true
+	}
+	questions, err := openQuestions(ctx, er, itemID, sessionUUID)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] waitingOnReply questions session=%s: %v", sessionUUID, err)
+		return true
+	}
+	return questions > 0
+}
+
+// openQuestions also matches rows that name the session without an asker, as the RPC writes
+// them. Other questions on the item never expire while it is open, so they do not count.
+func openQuestions(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string) (int, error) {
+	asked, err := er.ListOpenGuidanceRequestsByAsker(ctx, sessionUUID)
+	if err != nil {
+		return 0, err
+	}
+	_, onSession, _, err := er.ListPendingGuidanceRequests(ctx, domain.RequestScopeSession, sessionUUID, 0)
+	if err != nil {
+		return 0, err
+	}
+	onItem, _, _, err := er.ListPendingGuidanceRequests(ctx, domain.RequestScopeBacklogItem, itemID, 0)
+	if err != nil {
+		return 0, err
+	}
+	named := 0
+	for _, q := range onItem {
+		if q.SessionUUID == sessionUUID {
+			named++
+		}
+	}
+	return len(asked) + onSession + named, nil
+}
+
+// WorkSessionAwaitsAgent reports whether the agent in sessionUUID has work to get on with: it is
+// a work session, not deliberately stopped, of an in_progress item that is neither parked for a
+// person nor waiting on a reply.
+func WorkSessionAwaitsAgent(ctx context.Context, storage *session.Storage, sessionUUID string) bool {
+	is, err := storage.GetItemSessionBySessionUUID(ctx, sessionUUID)
+	if err != nil || is.Role != instance.SessionRoleWork {
+		return false
+	}
+	if is.EndedAt != nil && (is.EndReason == domain.EndReasonKilled || !domain.IsExitDerivedEndReason(is.EndReason)) {
+		return false
+	}
+	item, err := storage.GetBacklogItem(ctx, is.BacklogItemID)
+	if err != nil || item.Status != string(domain.BacklogStatusInProgress) {
+		return false
+	}
+	return !parkedForPerson(ctx, storage, item) && !waitingOnReply(ctx, storage.Repo, item.ID, sessionUUID)
+}
+
+// parkedForPerson reports whether an open stuck row holds item on purpose, so that nothing may
+// prompt its session. A lookup error counts as parked.
+func parkedForPerson(ctx context.Context, storage *session.Storage, item *backlogdto.BacklogItemData) bool {
+	// Not FindOpenStuckStates: snoozing a parked row must not un-park the item.
+	rows, err := storage.ListStuckStatesForItem(ctx, item.ID)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] parkedForPerson item=%s: %v", item.ID, err)
+		return true
+	}
+	for _, row := range rows {
+		if row.ResolvedAt != nil {
+			continue
+		}
+		switch row.Reason {
+		case domain.StuckReasonRepeatedLoop, domain.StuckReasonRepeatedNoopDispatch, domain.StuckReasonReworkCap,
+			domain.StuckReasonBounceCapExhausted, domain.StuckReasonOversizedScope, domain.StuckReasonBlockedByEpicEscalation:
+			return true
+		case domain.StuckReasonAutonomousStuck:
+			if row.RemediationAttempts >= session.MaxRemediationAttempts {
+				return true
+			}
+		}
+	}
+	denied, err := storage.HasOpenTransitionDenied(ctx, item.ID, domain.BacklogStatus(item.Status))
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] parkedForPerson denial item=%s: %v", item.ID, err)
+		return true
+	}
+	return denied
 }
 
 // stoppedWorkGrace covers remediation's window between ending a session and respawning.
