@@ -59,6 +59,8 @@ describe("dev server (under Bun)", () => {
     expect(out.shell).toContain('src="../../src/theme-boot.ts"');
     expect(out.shell).toContain('src="../../src/main.tsx"');
     expect(out.shell).toContain("EventSource");
+    expect(out.shell).toContain("/manifest.json");
+    expect(out.shell).toContain("/icons/apple-touch-icon.png");
   });
 
   it("bundles the real index.html head, so the page answers 200", () => {

@@ -93,7 +93,7 @@ async function main(): Promise<unknown> {
       second = { isPortInUse: e instanceof PortInUseError, message: (e as Error).message, addrInUse: isAddrInUse(e) };
     }
     const shell = devHtml(
-      '<html><head>\n<!--FONT_PRELOAD-->\n<!--THEME_BOOT-->\n</head><body><script type="module" src="./src/main.tsx"></script></body></html>',
+      '<html><head>\n<!--PWA_LINKS-->\n<!--FONT_PRELOAD-->\n<!--THEME_BOOT-->\n</head><body><script type="module" src="./src/main.tsx"></script></body></html>',
       { indexDir: "/app/web-app", fromDir: "/app/web-app/.build/dev", reloadClient: true },
     );
     return {
