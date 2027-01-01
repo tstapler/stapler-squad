@@ -10,13 +10,15 @@ import (
 )
 
 // ShortTempSocketDir returns a short-lived temp directory suitable for
-// unix-domain-socket paths, which are limited to 104 bytes on macOS
-// (sockaddr_un.sun_path). Unlike t.TempDir(), which embeds the full test
-// function name in the path, this uses a short fixed prefix so basePath +
-// a socket filename stays well under that limit.
+// unix-domain-socket paths, which are limited to 104 bytes on macOS and 108 on
+// Linux (sockaddr_un.sun_path). It is made under /tmp, ignoring TMPDIR and
+// t.TempDir()'s test-name paths, either of which can exceed that limit.
 func ShortTempSocketDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "ssq-appr-")
+	dir, err := os.MkdirTemp("/tmp", "ssq-appr-")
+	if err != nil { // no usable /tmp (Windows): fall back to TMPDIR
+		dir, err = os.MkdirTemp("", "ssq-appr-")
+	}
 	if err != nil {
 		t.Fatalf("os.MkdirTemp() error: %v", err)
 	}
