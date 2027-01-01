@@ -195,7 +195,7 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 // flagIfOrphaned opens a stale_work row for an orphaned session. Report only: notification and
 // remediation wait for the full no-progress threshold.
 func (l *BacklogLifecycleListener) flagIfOrphaned(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string, lastProgress time.Time) bool {
-	silentSince, orphaned := l.orphanedSince(ctx, er, sessionUUID, lastProgress)
+	silentSince, orphaned := l.orphanedSince(ctx, er, itemID, sessionUUID, lastProgress)
 	if !orphaned {
 		return false
 	}
@@ -208,7 +208,7 @@ func (l *BacklogLifecycleListener) flagIfOrphaned(ctx context.Context, er *sessi
 
 // orphanedSince reports whether a work session has no driver and has been silent, in output and
 // reported progress, past liveness.MaxOrphanedWorkSessionSilence, and is not waiting on a reply.
-func (l *BacklogLifecycleListener) orphanedSince(ctx context.Context, er *session.EntRepository, sessionUUID string, lastProgress time.Time) (time.Time, bool) {
+func (l *BacklogLifecycleListener) orphanedSince(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string, lastProgress time.Time) (time.Time, bool) {
 	probe := l.getDriverlessProbe()
 	if probe == nil {
 		return time.Time{}, false
@@ -223,26 +223,46 @@ func (l *BacklogLifecycleListener) orphanedSince(ctx context.Context, er *sessio
 	if !stuck.StaleWork(lastProgress, time.Now(), liveness.MaxOrphanedWorkSessionSilence) {
 		return time.Time{}, false
 	}
-	if waitingOnReply(ctx, er, sessionUUID) {
+	if waitingOnReply(ctx, er, itemID, sessionUUID) {
 		return time.Time{}, false
 	}
 	return lastProgress, true
 }
 
-// waitingOnReply reports whether a scheduled wake or an unanswered question will prompt the
-// session. A lookup error counts as waiting.
-func waitingOnReply(ctx context.Context, er *session.EntRepository, sessionUUID string) bool {
+// waitingOnReply reports whether a scheduled wake will prompt the session, or a question it
+// asked, or one open on it or its item, is unanswered. A lookup error counts as waiting.
+func waitingOnReply(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string) bool {
 	wakes, err := er.ListWakeTriggersByOwner(ctx, sessionUUID, domain.WakeStatusPending, domain.WakeStatusClaimed, domain.WakeStatusNeedsRevive)
 	if err != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] waitingOnReply wakes session=%s: %v", sessionUUID, err)
 		return true
 	}
-	questions, err := er.ListOpenGuidanceRequestsByAsker(ctx, sessionUUID)
+	if len(wakes) > 0 {
+		return true
+	}
+	questions, err := openQuestions(ctx, er, itemID, sessionUUID)
 	if err != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] waitingOnReply questions session=%s: %v", sessionUUID, err)
 		return true
 	}
-	return len(wakes) > 0 || len(questions) > 0
+	return questions > 0
+}
+
+// openQuestions counts by scope as well as by asker: a row created over RPC has no asker.
+func openQuestions(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string) (int, error) {
+	asked, err := er.ListOpenGuidanceRequestsByAsker(ctx, sessionUUID)
+	if err != nil {
+		return 0, err
+	}
+	_, onSession, _, err := er.ListPendingGuidanceRequests(ctx, domain.RequestScopeSession, sessionUUID, 0)
+	if err != nil {
+		return 0, err
+	}
+	_, onItem, _, err := er.ListPendingGuidanceRequests(ctx, domain.RequestScopeBacklogItem, itemID, 0)
+	if err != nil {
+		return 0, err
+	}
+	return len(asked) + onSession + onItem, nil
 }
 
 // WorkSessionAwaitsAgent reports whether the agent in sessionUUID has work to get on with: it is
@@ -260,7 +280,7 @@ func WorkSessionAwaitsAgent(ctx context.Context, storage *session.Storage, sessi
 	if err != nil || item.Status != string(domain.BacklogStatusInProgress) {
 		return false
 	}
-	return !parkedForPerson(ctx, storage, item) && !waitingOnReply(ctx, storage.Repo, sessionUUID)
+	return !parkedForPerson(ctx, storage, item) && !waitingOnReply(ctx, storage.Repo, item.ID, sessionUUID)
 }
 
 // parkedForPerson reports whether an open stuck row holds item on purpose, so that nothing may

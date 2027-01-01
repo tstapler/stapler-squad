@@ -210,13 +210,21 @@ func (i *Instance) HasRunningController() bool {
 
 // Relaunched reports whether a previously run instance was given a new process in this
 // server process (cold restore or resume), so any turn the old process had is gone.
-func (i *Instance) Relaunched() bool { return i.relaunched.Load() }
+func (i *Instance) Relaunched() bool { return i.relaunchedAt.Load() != 0 }
+
+// RelaunchedAt is when that process was launched; zero if Relaunched is false.
+func (i *Instance) RelaunchedAt() time.Time {
+	if ns := i.relaunchedAt.Load(); ns != 0 {
+		return time.Unix(0, ns)
+	}
+	return time.Time{}
+}
 
 // fireRelaunched tells every domain.RelaunchListener that a new process was
 // launched at at for this previously run instance.
 func (i *Instance) fireRelaunched(at time.Time) {
 	i.exitAnnounced.Store(false)
-	i.relaunched.Store(true)
+	i.relaunchedAt.Store(at.UnixNano())
 	for _, l := range i.listenerSnapshot() {
 		if r, ok := l.(domain.RelaunchListener); ok {
 			r.OnRelaunch(at)

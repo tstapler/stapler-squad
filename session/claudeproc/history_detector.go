@@ -453,7 +453,10 @@ type ConversationMessage struct {
 	// assistant record Claude writes for a failed API call.
 	IsSidechain bool `json:"isSidechain,omitempty"`
 	IsAPIError  bool `json:"isApiErrorMessage,omitempty"`
-	Message     struct {
+	// IsMeta and IsCompactSummary mark "user" records that Claude Code wrote itself.
+	IsMeta           bool `json:"isMeta,omitempty"`
+	IsCompactSummary bool `json:"isCompactSummary,omitempty"`
+	Message          struct {
 		Role    string      `json:"role"`
 		Model   string      `json:"model,omitempty"`
 		Content interface{} `json:"content"`
@@ -466,6 +469,8 @@ type ClaudeConversationMessage struct {
 	Content   string
 	Timestamp time.Time
 	Model     string
+	// Synthetic marks a record nobody typed: meta, compaction summary or subagent.
+	Synthetic bool
 }
 
 // extractMsgContent converts a raw conversationMessage into a ClaudeConversationMessage.
@@ -501,6 +506,7 @@ func ExtractMsgContent(raw ConversationMessage) (ClaudeConversationMessage, bool
 		Content:   content,
 		Timestamp: ts,
 		Model:     raw.Message.Model,
+		Synthetic: raw.IsMeta || raw.IsCompactSummary || raw.IsSidechain,
 	}, true
 }
 

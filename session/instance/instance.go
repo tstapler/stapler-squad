@@ -300,8 +300,8 @@ type Instance struct {
 	// exitAnnounced is set once EventExited has fired for the current process; a start
 	// or relaunch clears it.
 	exitAnnounced atomic.Bool
-	// relaunched is set once this previously run instance got a new process here.
-	relaunched atomic.Bool
+	// relaunchedAt (unix nanos) is set once this previously run instance got a new process here.
+	relaunchedAt atomic.Int64
 	// lifecycleListeners receives EventStarted / EventExited notifications.
 	lifecycleListeners   []domain.LifecycleListener
 	lifecycleListenersMu deadlock.Mutex

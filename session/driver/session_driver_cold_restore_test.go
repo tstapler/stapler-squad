@@ -207,3 +207,90 @@ func TestSettleUnsentContinuation_ShouldHoldTheNudge_OnlyWhenNobodySubmitted(t *
 	assert.Equal(t, now, attempt.startedAt, "inactivity starts afresh")
 	assert.True(t, attempt.nudge.unsent, "a nudge would submit the text left in the composer")
 }
+
+// continuationWithUserTurn writes a conversation holding one turn of the given shape, made after
+// the relaunch, and runs a continuation driver over it until the loop passes the send phase.
+func continuationWithUserTurn(t *testing.T, extra string) (*instance.Instance, *typedRecorder) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	shrinkDriverTiming(t)
+	pm := &typedRecorder{stuckDialogProcessManager: stuckDialogProcessManager{
+		dialogText: "remote: https://github.com/acme/app/pull/12\n> ",
+	}}
+	inst := instance.NewWithData(fields.Data{
+		UUID: "turn-uuid", Title: "cold-restore-user-turn", Status: domain.Active, Tags: []string{tagging.TagBacklogWork},
+		GitHubOwner: "acme", GitHubRepo: "app",
+	}).WithProcessManagerForTest(pm).
+		WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: "turn-conversation"})
+	inst.MarkStarted()
+	inst.MarkRelaunchedForTest()
+	source := pisession.NewPiStatusSource(inst.Title, nil)
+	source.SetStatusForTest(detection.StatusIdle)
+	manager := statusmgr.NewInstanceStatusManager()
+	manager.RegisterPiStatusSource(inst.Title, source)
+	inst.SetStatusManager(manager)
+	projects := filepath.Join(home, ".claude", "projects", "p")
+	require.NoError(t, os.MkdirAll(projects, 0o755))
+	// The turn lands before the driver starts, and many replies follow it.
+	at := time.Now()
+	body := userLine("turn-conversation", "go on", at)
+	if extra != "" {
+		body = strings.Replace(body, `{"type"`, `{`+extra+`,"type"`, 1)
+	}
+	body += strings.Repeat(userLine("turn-conversation", `[{"type":"tool_result","content":"ok"}]`, at), 50)
+	require.NoError(t, os.WriteFile(filepath.Join(projects, "c.jsonl"), []byte(body), 0o600))
+	t.Cleanup(func() {
+		inst.Driver().Stop()
+		inst.Driver().Join()
+	})
+
+	StartSessionDriverWithContinuation(inst, "/tmp", "continue the interrupted work")
+	return inst, pm
+}
+
+func TestStartSessionDriverWithContinuation_ShouldTypeNothing_WhenAUserTurnFollowedTheRelaunch(t *testing.T) {
+	// Not t.Parallel(): isolates HOME and shrinks the package-wide driver timing.
+	inst, pm := continuationWithUserTurn(t, "")
+
+	wait.RequireEventually(t, func() bool { return scanned(inst) }, 10*time.Second, 10*time.Millisecond, "never left the send phase")
+	assert.Empty(t, pm.text(), "continuation injected over the user's turn")
+	assert.True(t, inst.GetInitialPromptSentAt().IsZero())
+}
+
+// Claude Code writes its own "user" records on resume; they are not somebody's turn.
+func TestStartSessionDriverWithContinuation_ShouldTypeThePrompt_WhenOnlyAMetaRecordFollowedTheRelaunch(t *testing.T) {
+	// Not t.Parallel(): isolates HOME and shrinks the package-wide driver timing.
+	_, pm := continuationWithUserTurn(t, `"isMeta":true`)
+
+	wait.RequireEventually(t, func() bool { return strings.Contains(pm.text(), "continue the interrupted work") },
+		10*time.Second, 10*time.Millisecond, "continuation prompt never typed")
+}
+
+// The wait expires first and the person submits the held text later: the reminder nudge, not a
+// restart, must follow.
+func TestHandleInactivityTick_ShouldNudgeAgain_WhenAHeldContinuationIsSubmittedAfterTheWait(t *testing.T) {
+	// Not t.Parallel(): isolates HOME.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	projects := filepath.Join(home, ".claude", "projects", "p")
+	require.NoError(t, os.MkdirAll(projects, 0o755))
+	conversation := filepath.Join(projects, "c.jsonl")
+	now := time.Now()
+	require.NoError(t, os.WriteFile(conversation, []byte(userLine("late-conversation", "earlier turn", now.Add(-2*time.Hour))), 0o600))
+	pm := &composerPM{screen: waitIdle}
+	inst, _ := newComposerInstance(t, pm)
+	inst.WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: "late-conversation"})
+	attempt := driverAttempt{prompt: promptState{unsent: true, intoExistingConversation: true, withheldAt: now.Add(-time.Hour)}}
+	attempt.settleUnsentContinuation(context.Background(), inst, time.Minute, now)
+	later := now.Add(driverBacklogNudgeDelay + time.Second)
+	handleInactivityTick(context.Background(), inst, "", retryEverything(), nil, &attempt, now)
+	require.True(t, attempt.nudge.unsent, "nobody has submitted the held text yet")
+
+	require.NoError(t, os.WriteFile(conversation, []byte(userLine("late-conversation", "go on", now)), 0o600))
+	handleInactivityTick(context.Background(), inst, "", retryEverything(), nil, &attempt, later)
+
+	assert.False(t, attempt.nudge.unsent)
+	assert.Equal(t, 1, strings.Count(strings.Join(pm.sent, ""), "/backlog/status"), "the reminder nudge")
+	assert.False(t, inst.IsRetryPending())
+}

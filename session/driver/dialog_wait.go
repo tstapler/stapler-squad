@@ -3,9 +3,11 @@ package driver
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/claudehistory"
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -44,6 +46,9 @@ type promptState struct {
 	wait       dialogWait
 	// intoExistingConversation marks a continuation, which an existing conversation must not suppress.
 	intoExistingConversation bool
+	// relaunchedAt is when a continuation's process started: a later user turn supersedes it.
+	relaunchedAt time.Time
+	turns        userTurnWatch
 }
 
 // held records why err kept a message back. It reports false for an ordinary failure.
@@ -61,6 +66,19 @@ func (p *promptState) held(inst *instance.Instance, what string, err error) bool
 	return true
 }
 
+// continuationSuperseded skips a continuation once somebody has submitted a turn to the
+// relaunched process. Nothing is typed and no delivery time is recorded.
+func (a *driverAttempt) continuationSuperseded(ctx context.Context, inst *instance.Instance, now time.Time) bool {
+	p := &a.prompt
+	if !p.intoExistingConversation || p.unsent || !p.turns.since(ctx, inst.GetConversationUUID(), p.relaunchedAt) {
+		return false
+	}
+	log.Info("SessionDriver: a user turn followed the relaunch, skipping continuation", "session", inst.Title)
+	a.sentInitial = true
+	a.startedAt = now
+	return true
+}
+
 // settleUnsentContinuation ends the wait on a continuation whose Enter was withheld, on a new
 // user turn or after wait, so the rest of the driver loop runs. Nothing is typed and no delivery
 // time is recorded.
@@ -68,18 +86,40 @@ func (a *driverAttempt) settleUnsentContinuation(ctx context.Context, inst *inst
 	if !a.prompt.unsent || !a.prompt.intoExistingConversation {
 		return
 	}
-	submitted := userTurnSince(ctx, inst.GetConversationUUID(), a.prompt.withheldAt)
+	submitted := a.prompt.turns.since(ctx, inst.GetConversationUUID(), a.prompt.withheldAt)
 	if !submitted && now.Sub(a.prompt.withheldAt) < wait {
 		return
 	}
 	a.sentInitial = true
 	a.startedAt = now
+	a.prompt.unsent = !submitted
 	// The composer may still hold the text, and a nudge's Enter would submit it.
 	a.nudge.unsent = !submitted
 }
 
-// userTurnSince reports whether the conversation gained a typed user message after since.
-func userTurnSince(ctx context.Context, conversationID string, since time.Time) bool {
+// releaseSubmittedContinuation lifts the nudge hold that an expired wait left, once a user turn
+// shows the composer was submitted. Nothing is typed.
+func (a *driverAttempt) releaseSubmittedContinuation(ctx context.Context, inst *instance.Instance) {
+	p := &a.prompt
+	if !p.unsent || !p.intoExistingConversation || !p.turns.since(ctx, inst.GetConversationUUID(), p.withheldAt) {
+		return
+	}
+	p.unsent = false
+	a.nudge.unsent = false
+}
+
+// userTurnWatch looks for a typed user message, rereading the conversation only when it changes.
+type userTurnWatch struct {
+	size       int64
+	modTime    time.Time
+	checkedFor time.Time
+}
+
+// userTurnLookback must cover the tool calls and replies that follow one long turn.
+const userTurnLookback = 1000
+
+// since reports whether the conversation gained a typed user message after t.
+func (w *userTurnWatch) since(ctx context.Context, conversationID string, t time.Time) bool {
 	if conversationID == "" {
 		return false
 	}
@@ -87,15 +127,20 @@ func userTurnSince(ctx context.Context, conversationID string, since time.Time) 
 	if err != nil {
 		return false
 	}
-	messages, err := claudeproc.ReadLastNMessagesFromFile(path, 20)
+	info, err := os.Stat(path)
+	if err != nil || (info.Size() == w.size && info.ModTime().Equal(w.modTime) && t.Equal(w.checkedFor)) {
+		return false
+	}
+	messages, err := claudeproc.ReadLastNMessagesFromFile(path, userTurnLookback)
 	if err != nil {
 		return false
 	}
 	for _, m := range messages {
 		// A tool result is a "user" entry with no text.
-		if m.Role == "user" && strings.TrimSpace(m.Content) != "" && m.Timestamp.After(since) {
+		if m.Role == "user" && !m.Synthetic && strings.TrimSpace(m.Content) != "" && m.Timestamp.After(t) {
 			return true
 		}
 	}
+	w.size, w.modTime, w.checkedFor = info.Size(), info.ModTime(), t
 	return false
 }

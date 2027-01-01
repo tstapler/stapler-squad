@@ -289,4 +289,4 @@ func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) {
 func (l *LiveInstance) CancelForTest() { l.mb.Cancel() }
 
 // MarkRelaunchedForTest records that the instance got a new process, as a cold restore does.
-func (i *Instance) MarkRelaunchedForTest() { i.relaunched.Store(true) }
+func (i *Instance) MarkRelaunchedForTest() { i.relaunchedAt.Store(time.Now().UnixNano()) }

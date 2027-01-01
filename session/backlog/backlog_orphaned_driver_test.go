@@ -25,7 +25,7 @@ func TestReconcileStaleWorkSessions_OrphanSafetyNet(t *testing.T) {
 		progressAgo time.Duration
 		probe       DriverlessProbe
 		wake        bool
-		question    bool
+		question    askShape
 		flagged     bool
 	}{
 		{name: "driverless and silent 51m", progressAgo: 55 * time.Minute, probe: silentFor(51 * time.Minute), flagged: true},
@@ -34,7 +34,9 @@ func TestReconcileStaleWorkSessions_OrphanSafetyNet(t *testing.T) {
 		{name: "has a driver", progressAgo: 55 * time.Minute, probe: func(string) (time.Time, bool) { return time.Time{}, false }},
 		{name: "unwired", progressAgo: 55 * time.Minute},
 		{name: "waiting on a scheduled wake", progressAgo: 55 * time.Minute, probe: silentFor(51 * time.Minute), wake: true},
-		{name: "waiting on an open question", progressAgo: 55 * time.Minute, probe: silentFor(51 * time.Minute), question: true},
+		{name: "waiting on an open question", progressAgo: 55 * time.Minute, probe: silentFor(51 * time.Minute), question: askedBySession},
+		{name: "open RPC question on the session", progressAgo: 55 * time.Minute, probe: silentFor(51 * time.Minute), question: rpcOnSession},
+		{name: "open RPC question on the item", progressAgo: 55 * time.Minute, probe: silentFor(51 * time.Minute), question: rpcOnItem},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,10 +60,10 @@ func TestReconcileStaleWorkSessions_OrphanSafetyNet(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			if tc.question {
+			if tc.question != noQuestion {
 				sessions, err := storage.ListItemSessions(ctx, item.ID)
 				require.NoError(t, err)
-				askQuestion(ctx, t, storage, sessions[0].SessionUUID)
+				askQuestion(ctx, t, storage, tc.question, item.ID, sessions[0].SessionUUID)
 			}
 			listener := NewBacklogLifecycleListener(storage)
 			listener.SetDriverlessProbe(tc.probe)
@@ -108,7 +110,13 @@ func TestWorkSessionAwaitsAgent(t *testing.T) {
 			require.NoError(t, err)
 		}},
 		{name: "waiting on an open question", mutate: func(ctx context.Context, t *testing.T, s *session.Storage, _, _, sessionUUID string) {
-			askQuestion(ctx, t, s, sessionUUID)
+			askQuestion(ctx, t, s, askedBySession, "", sessionUUID)
+		}},
+		{name: "open RPC question on the session", mutate: func(ctx context.Context, t *testing.T, s *session.Storage, itemID, _, sessionUUID string) {
+			askQuestion(ctx, t, s, rpcOnSession, itemID, sessionUUID)
+		}},
+		{name: "open RPC question on the item", mutate: func(ctx context.Context, t *testing.T, s *session.Storage, itemID, _, sessionUUID string) {
+			askQuestion(ctx, t, s, rpcOnItem, itemID, sessionUUID)
 		}},
 		{name: "parked: snoozed rework cap", mutate: snoozed(domain.StuckReasonReworkCap)},
 		{name: "parked: snoozed repeated loop", mutate: snoozed(domain.StuckReasonRepeatedLoop)},
@@ -153,12 +161,31 @@ func TestWorkSessionAwaitsAgent(t *testing.T) {
 	})
 }
 
-func askQuestion(ctx context.Context, t *testing.T, s *session.Storage, sessionUUID string) {
+// askShape is how an open question row is keyed.
+type askShape int
+
+const (
+	noQuestion     askShape = iota
+	askedBySession          // MCP: the asker is recorded
+	rpcOnSession            // CreateGuidanceRequest RPC: no asker
+	rpcOnItem               // CreateGuidanceRequest RPC: item scope, no asker or session
+)
+
+func askQuestion(ctx context.Context, t *testing.T, s *session.Storage, shape askShape, itemID, sessionUUID string) {
 	t.Helper()
-	_, err := s.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
-		Scope: domain.RequestScopeSession, SessionUUID: sessionUUID, AskerSessionUUID: sessionUUID,
+	in := domain.CreateGuidanceRequestInput{
+		Scope: domain.RequestScopeSession, SessionUUID: sessionUUID,
 		QuestionText: "merge it?", QuestionType: domain.QuestionTypeYesNo,
-	})
+	}
+	switch shape {
+	case askedBySession:
+		in.AskerSessionUUID = sessionUUID
+	case rpcOnItem:
+		id, err := uuid.Parse(itemID)
+		require.NoError(t, err)
+		in.Scope, in.SessionUUID, in.ItemID = domain.RequestScopeBacklogItem, "", &id
+	}
+	_, err := s.CreateGuidanceRequest(ctx, in)
 	require.NoError(t, err)
 }
 

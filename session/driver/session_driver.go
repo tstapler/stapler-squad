@@ -86,12 +86,12 @@ func currentDriverTiming() driverTiming {
 }
 
 const (
-	driverPollInterval  = 2 * time.Second
-	driverReadyTimeout  = 30 * time.Second
-	driverTotalTimeout  = 25 * time.Minute // safety-net; inactivity detection is the real mechanism
+	driverPollInterval = 2 * time.Second
+	driverReadyTimeout = 30 * time.Second
+	driverTotalTimeout = 25 * time.Minute // safety-net; inactivity detection is the real mechanism
 	// driverUnsentContinuationWait bounds how long a withheld continuation waits for a user turn.
 	driverUnsentContinuationWait = 10 * time.Minute
-	driverInitialPrompt = "Please proceed with the task described in your instructions."
+	driverInitialPrompt          = "Please proceed with the task described in your instructions."
 
 	// driverInactivityTimeout is how long a session can be in the Ready state with no output
 	// before it is considered stuck and restarted. Only fires after the initial prompt is sent.
@@ -357,6 +357,9 @@ func runDriverLoop(inst *instance.Instance, allowedPath string, initialPrompt st
 	if continuation {
 		attempt = driverAttempt{startedAt: time.Now()}
 		attempt.prompt.intoExistingConversation = true
+		if attempt.prompt.relaunchedAt = inst.RelaunchedAt(); attempt.prompt.relaunchedAt.IsZero() {
+			attempt.prompt.relaunchedAt = attempt.startedAt
+		}
 	} else {
 		markInitialPromptIfAlreadySent(ctx, inst, &attempt)
 	}
@@ -432,6 +435,9 @@ func runDriverLoop(inst *instance.Instance, allowedPath string, initialPrompt st
 		}
 
 		if !attempt.sentInitial {
+			if attempt.continuationSuperseded(ctx, inst, time.Now()) {
+				continue
+			}
 			sendInitialPromptTick(ctx, inst, initialPrompt, output, detectedSt, readyDeadline, &attempt.sentInitial, &attempt.initialPromptSentAt, &sendAttempts, &attempt.prompt)
 			attempt.settleUnsentContinuation(ctx, inst, timing.unsentContinuationWait(), time.Now())
 			continue
@@ -888,6 +894,7 @@ func driverWaitingForOperator(inst *instance.Instance) bool {
 }
 
 func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedPath string, policy retrypolicy.RetryPolicy, stop <-chan struct{}, attempt *driverAttempt, now time.Time) (shouldContinue, shouldReturn bool) {
+	attempt.releaseSubmittedContinuation(ctx, inst)
 	if driverWaitingForOperator(inst) {
 		// Human response time is not agent inactivity; resumed work gets a fresh budget.
 		attempt.startedAt = now
