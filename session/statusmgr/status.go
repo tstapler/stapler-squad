@@ -114,6 +114,26 @@ func (ism *InstanceStatusManager) getApprovalProvider() domain.ApprovalMetadataP
 	return ism.approvalProvider
 }
 
+// HasPendingApproval reports whether a hook is waiting for a decision under any of the
+// session ids. Orphaned records have no waiting hook and do not count.
+func (ism *InstanceStatusManager) HasPendingApproval(sessionIDs ...string) bool {
+	provider := ism.getApprovalProvider()
+	if provider == nil {
+		return false
+	}
+	for _, id := range sessionIDs {
+		if id == "" {
+			continue
+		}
+		for _, a := range provider.GetApprovalMetadataBySession(id) {
+			if !a.Orphaned {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // RegisterController registers a controller for an instance.
 func (ism *InstanceStatusManager) RegisterController(instanceTitle string, controller *claudectl.ClaudeController) {
 	ism.controllers.Store(instanceTitle, controller)

@@ -317,6 +317,43 @@ func TestGuidanceSource_should_DeliverChosenResponse_When_OperatorAnswersOwnerAc
 	assert.Contains(t, r.steerer.pane.written()[0], "answered by the operator: record waiver")
 }
 
+func TestGuidanceSource_should_PointToTheRequest_When_ABatchedAskIsAnswered(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.start(r.d)
+	r.guidance.open("g5", "owner-1")
+	row := r.schedule(domain.GuidanceAnsweredSpec{GuidanceRequestID: "g5"}, "your questions were answered")
+	r.eventually(func() bool { return len(r.d.index.lookup(domain.WakeTriggerGuidanceAnswered, "g5")) == 1 })
+
+	r.guidance.answer("g5", GuidanceFacts{Answer: "Answered 1 question(s): 1 Waive", Batched: true})
+	r.d.OnGuidanceAnswered(context.Background(), "g5")
+
+	r.eventually(r.delivered(row.ID))
+	require.Len(t, r.steerer.pane.written(), 1)
+	text := r.steerer.pane.written()[0]
+	assert.Contains(t, text, "guidance request g5")
+	assert.Contains(t, text, "get_guidance_request")
+	assert.NotContains(t, text, "Waive")
+}
+
+func TestGuidanceSource_should_HoldTheWake_Until_NoEffectIsPending(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.start(r.d)
+	r.guidance.open("g6", "owner-1")
+	row := r.schedule(domain.GuidanceAnsweredSpec{GuidanceRequestID: "g6"}, "your questions were answered")
+	r.eventually(func() bool { return len(r.d.index.lookup(domain.WakeTriggerGuidanceAnswered, "g6")) == 1 })
+
+	r.guidance.answer("g6", GuidanceFacts{Batched: true, EffectsPending: true})
+	r.d.OnGuidanceAnswered(context.Background(), "g6")
+	r.d.Reconcile(context.Background())
+	assert.Len(t, r.d.index.lookup(domain.WakeTriggerGuidanceAnswered, "g6"), 1, "fired with effects pending")
+
+	r.guidance.answer("g6", GuidanceFacts{Batched: true})
+	r.d.OnGuidanceAnswered(context.Background(), "g6")
+	r.eventually(r.delivered(row.ID))
+}
+
 func TestGuidanceSource_should_SkipAsArchived_When_OwnerArchivedBeforeOperatorAnswers(t *testing.T) {
 	t.Parallel()
 	r := newSourceRig(t)
@@ -440,4 +477,18 @@ func TestAuthorizeGuidanceRequest_should_RefuseEmptyOwner_When_RequestHasNoAsker
 	err := r.d.authorizeGuidanceRequest(context.Background(), "", "gNone")
 	require.ErrorIs(t, err, ErrForbidden)
 	assert.Contains(t, err.Error(), "is not yours")
+}
+
+func TestOnGuidanceAnswered_should_NotWake_When_RequestWasCancelledSilently(t *testing.T) {
+	t.Parallel()
+	r := newSourceRig(t)
+	r.start(r.d)
+	r.guidance.open("g3", "owner-1")
+	row := r.schedule(domain.GuidanceAnsweredSpec{GuidanceRequestID: "g3"}, "owner action answered")
+	r.eventually(func() bool { return len(r.d.index.lookup(domain.WakeTriggerGuidanceAnswered, "g3")) == 1 })
+	r.guidance.cancel("g3", domain.CancelReasonItemClosed.String())
+
+	r.d.OnGuidanceAnswered(context.Background(), "g3")
+
+	assert.Equal(t, domain.WakeStatusPending, r.status(row.ID))
 }

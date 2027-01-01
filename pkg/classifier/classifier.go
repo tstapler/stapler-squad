@@ -428,6 +428,8 @@ type RuleBasedClassifier struct {
 	mu    deadlock.RWMutex
 	rules []Rule // sorted by Priority descending
 	refs  RefReader
+	// protectPolicyInputs reads the feature flag; nil means off.
+	protectPolicyInputs func() bool
 }
 
 // NewRuleBasedClassifier creates a classifier pre-loaded with seed rules, reading git state
@@ -440,7 +442,7 @@ func NewRuleBasedClassifier() *RuleBasedClassifier {
 func NewRuleBasedClassifierWithRefs(refs RefReader) *RuleBasedClassifier {
 	rules := SeedRules()
 	sort.Slice(rules, func(i, j int) bool { return rules[i].Priority > rules[j].Priority })
-	return &RuleBasedClassifier{rules: rules, refs: refs}
+	return &RuleBasedClassifier{rules: rules, refs: refs, protectPolicyInputs: policyInputProtectionOn}
 }
 
 // isLinkedWorktreeGitDir reports whether gitDir is a linked worktree's admin directory
@@ -491,7 +493,7 @@ const maxRecursionDepth = 5
 func (c *RuleBasedClassifier) Classify(payload PermissionRequestPayload, ctx ClassificationContext) ClassificationResult {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return guardPythonRun(payload, c.classifyInternal(payload, ctx, 0))
+	return c.guardPolicyInput(payload, ctx, guardPythonRun(payload, c.classifyInternal(payload, ctx, 0)))
 }
 
 // classifyInternal is the lock-free recursive implementation. depth tracks the current
@@ -572,23 +574,39 @@ func (c *RuleBasedClassifier) classifyInternal(payload PermissionRequestPayload,
 	return c.classifySingle(payload, ctx)
 }
 
+// AgentRuleIDPrefix marks a rule an agent added. Such a rule may only tighten: its
+// escalate never outranks a deny, whatever the priorities.
+const AgentRuleIDPrefix = "agent-"
+
 // classifySingle evaluates rules against a single (non-compound) payload.
 func (c *RuleBasedClassifier) classifySingle(payload PermissionRequestPayload, ctx ClassificationContext) ClassificationResult {
+	var agentEscalate *ClassificationResult
 	for _, rule := range c.rules {
-		if !rule.Enabled {
+		if !rule.Enabled || !c.matchesRule(rule, payload, ctx) {
 			continue
 		}
-		if c.matchesRule(rule, payload, ctx) {
-			return ClassificationResult{
-				Decision:    rule.Decision,
-				RiskLevel:   rule.RiskLevel,
-				Reason:      rule.Reason,
-				Alternative: rule.Alternative,
-				RuleID:      rule.ID,
-				RuleName:    rule.Name,
-				Source:      rule.Source,
-			}
+		result := ClassificationResult{
+			Decision:    rule.Decision,
+			RiskLevel:   rule.RiskLevel,
+			Reason:      rule.Reason,
+			Alternative: rule.Alternative,
+			RuleID:      rule.ID,
+			RuleName:    rule.Name,
+			Source:      rule.Source,
 		}
+		if rule.Decision == Escalate && strings.HasPrefix(rule.ID, AgentRuleIDPrefix) {
+			if agentEscalate == nil {
+				agentEscalate = &result
+			}
+			continue
+		}
+		if agentEscalate != nil && rule.Decision != AutoDeny {
+			continue
+		}
+		return result
+	}
+	if agentEscalate != nil {
+		return *agentEscalate
 	}
 	return ClassificationResult{
 		Decision:  Escalate,

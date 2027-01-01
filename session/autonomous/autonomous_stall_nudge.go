@@ -84,6 +84,11 @@ func nudgeStalledWith(ctx context.Context, inst *instance.Instance, claim func()
 		lease.Release()
 		return fmt.Errorf("%w: %s (status %s)", ErrNudgeSessionNotActive, snap.UUID, snap.Status)
 	}
+	// Checked before the claim so a waiting dialog does not spend nudge budget.
+	if err := inst.CheckFreeformWrite(); err != nil {
+		lease.Release()
+		return err
+	}
 	granted, err := claim()
 	if err != nil {
 		lease.Release()
@@ -96,6 +101,9 @@ func nudgeStalledWith(ctx context.Context, inst *instance.Instance, claim func()
 
 	// submit owns the lease from here and releases it on every path.
 	if err := s.submit(ctx, inst, lease, autonomousStallNudgeText, writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait); err != nil {
+		if errors.Is(err, writelease.ErrEnterWithheld) {
+			instance.ReportUnsentText(inst, "stall nudge not delivered")
+		}
 		return fmt.Errorf("%w: %w", domain.ErrNudgeSubmitUncertain, err)
 	}
 	return nil

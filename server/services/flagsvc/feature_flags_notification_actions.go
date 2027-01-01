@@ -136,6 +136,7 @@ func NotificationActionsFlagAuditPolicies() map[string]featureflags.FlagAuditPol
 		NotificationInlineActionsFlagName: notificationActionsFlagAuditPolicy,
 		AskUserQuestionStructuredFlagName: notificationActionsFlagAuditPolicy,
 		AgentWakeTriggersFlagName:         notificationActionsFlagAuditPolicy,
+		config.AskOwnerFlag:               notificationActionsFlagAuditPolicy,
 	}
 }
 

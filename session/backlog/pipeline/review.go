@@ -419,12 +419,12 @@ func MergeLiveCriterionNotes(snapshot, live []domain.AcCriterion) []domain.AcCri
 
 // BuildReviewCallOptions decides the headless review call's system prompt, CallOptions,
 // and context timeout for a given diff state. This is the single point of decision for
-// the empty-diff codebase-access branch — both ReviewGateRunner.Run and TriggerReReview
-// must call this instead of independently constructing the same literals (see ADR-001).
+// the empty-diff codebase-access branch — TriggerReReview must call this (ADR-001).
+// ReviewGateRunner.Run does not: it spawns a tool-using session, which this does not cover.
 //
-// The returned path label is one of "diff" (normal, no tool access) or "codebase-read"
-// (empty diff, granted bounded Read/Grep/Glob access under codebaseWorkDir). Callers use
-// the label to decide whether DegradeIfUnverified applies and for logging.
+// The returned path label is "diff" (normal) or "codebase-read" (empty diff, bounded
+// Read/Grep/Glob under codebaseWorkDir), used for DegradeIfUnverified and logging. "diff"
+// sets NoTools (untrusted input): the caller must set opts.WorkDir to an empty directory.
 func BuildReviewCallOptions(diff, codebaseWorkDir string) (systemPrompt string, opts headless.CallOptions, callTimeout time.Duration, path string) {
 	if diff == "" {
 		// DisallowedTools is deliberately left unset here: it was populated with
@@ -444,7 +444,7 @@ func BuildReviewCallOptions(diff, codebaseWorkDir string) (systemPrompt string, 
 			headless.CodebaseReadCallTimeout,
 			"codebase-read"
 	}
-	return headless.HeadlessReviewSystemPrompt(), headless.CallOptions{}, headless.DefaultCallTimeout, "diff"
+	return headless.HeadlessReviewSystemPrompt(), headless.CallOptions{NoTools: true}, headless.DefaultCallTimeout, "diff"
 }
 
 // headlessVerdictJSON is the JSON shape the headless review LLM is expected to return.
@@ -832,6 +832,7 @@ func planArtifactsAllowedRoots(repoPath string) []string {
 	}
 	if configDir, err := config.GetConfigDir(); err == nil {
 		roots = append(roots, filepath.Join(configDir, "worktrees"))
+		roots = append(roots, filepath.Join(configDir, "triage-artifacts"))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		roots = append(roots, filepath.Join(home, ".stapler-squad", "triage-artifacts"))
@@ -854,6 +855,12 @@ func isPathUnderAnyRoot(cleanPath string, roots []string) bool {
 		return true
 	}
 	return false
+}
+
+// PlanArtifactsDirAllowed reports whether dir, an agent-settable
+// plan_artifacts_path, is under a root the server may read plans from.
+func PlanArtifactsDirAllowed(dir, repoPath string) bool {
+	return isPathUnderAnyRoot(filepath.Clean(dir), planArtifactsAllowedRoots(repoPath))
 }
 
 // readPlanFile reads plan.md from the given artifacts directory.

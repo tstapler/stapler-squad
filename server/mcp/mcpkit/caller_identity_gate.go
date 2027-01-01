@@ -54,6 +54,7 @@ const (
 	// even though it is a backlog tool (a forged UUID could record a PR on another
 	// session's item).
 	ToolReportPRCreated = "report_pr_created"
+	ToolAskOwner        = "ask_owner"
 )
 
 // identityGatedTools is the role allowlist of ADR-007 rule 2: work sessions
@@ -70,6 +71,8 @@ var identityGatedTools = map[string][]CallerRole{
 	ToolRequestOwnerAction: {RoleWork},
 	// Work sessions only; the handler still checks the caller's link to the item.
 	ToolReportPRCreated: {RoleWork},
+	// Triage asks its owner-only criteria up front; the handler checks the item link.
+	ToolAskOwner: {RoleWork, RoleTriage},
 }
 
 // RoleOfItemSession maps a backlog ItemSession role to a callerRole; a session

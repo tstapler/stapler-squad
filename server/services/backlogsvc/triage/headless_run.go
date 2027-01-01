@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -424,6 +425,14 @@ Do not modify the code. Only write the review verdict.
 
 		headlessPrompt := h.reviewPromptFor(item, acSnapshot, workSessionDiff, false, verificationNotes, extras)
 		systemPrompt, callOpts, callTimeout, reviewPath := pipeline.BuildReviewCallOptions(workSessionDiff, codebaseWorkDir)
+		if callOpts.NoTools {
+			emptyDir, mkErr := os.MkdirTemp("", "ssq-rereview-")
+			if mkErr != nil {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("create empty review work dir: %w", mkErr))
+			}
+			defer func() { _ = os.RemoveAll(emptyDir) }()
+			callOpts.WorkDir = emptyDir
+		}
 
 		// Resolve this stage's configured (program, model) executor (Epic 2.3,
 		// Story 2.3.3), mirroring TriggerTriage's identical resolution. As there:
@@ -443,6 +452,9 @@ Do not modify the code. Only write the review verdict.
 			reviewResolvedModel = ""
 		}
 		callOpts.Model = reviewResolvedModel
+		// The "review" key is shared by every item; resuming it would put one item's
+		// diff and verdict in another's conversation.
+		callOpts.FreshSession = true
 		// callStart is recorded immediately before the headless call sequence
 		// (capability self-check, then CallBlocking) so Epic 2.5's duration_ms=
 		// observability logging reflects the real cost of this re-review attempt,

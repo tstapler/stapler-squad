@@ -1,45 +1,35 @@
 "use client";
 // +feature: ui:owner-inbox-page
 
-import { useState } from "react";
-import { Link } from "@/lib/nav";
-import { useAnswerGuidanceRequestMutation, useListAllPendingGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
-import { isOwnerActionRequest, ownerActionQuestion } from "@/lib/guidance/ownerAction";
-import { getErrorMessage } from "@/lib/utils/connectError";
+import { GuidanceAnswerErrors } from "@/components/guidance/GuidanceAnswerErrors";
+import { OwnerActionCards } from "@/components/guidance/OwnerActionCards";
+import { useGuidanceAnswering } from "@/components/guidance/useGuidanceAnswering";
+import { useListAllPendingGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
+import { isOwnerActionRequest } from "@/lib/guidance/ownerAction";
+import { ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE } from "@/components/needs-you/NeedsYouQueue";
+import { useFeatureFlagValue } from "@/lib/hooks/useFeatureFlagValue";
+import { Redirect } from "@/lib/nav";
 import * as styles from "./page.css";
 
-/** Global list of request_owner_action requests still waiting on the owner. */
+/** With `ask_owner` stage:ui on, these requests live in the Review Queue's "Needs you". */
 export function OwnerInboxPage() {
+  const needsYou = useFeatureFlagValue(ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE);
+  return needsYou ? <Redirect to="/review-queue" /> : <OwnerInboxList />;
+}
+
+/** Global list of request_owner_action requests still waiting on the owner. */
+function OwnerInboxList() {
   const { data, isLoading, error } = useListAllPendingGuidanceRequestsQuery(undefined, { pollingInterval: 5000 });
-  const [answer] = useAnswerGuidanceRequestMutation();
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [errorText, setErrorText] = useState<string | null>(null);
+  const answering = useGuidanceAnswering();
 
   const requests = (data ?? []).filter((r) => isOwnerActionRequest(r) && r.scope === "backlog-item" && r.itemId);
-
-  const respond = async (id: string, response: string) => {
-    setBusyId(id);
-    setErrorText(null);
-    try {
-      const result = await answer({ id, answer: response }).unwrap();
-      if (!result.applied) setErrorText("That request was already answered or cancelled.");
-    } catch (err) {
-      setErrorText(getErrorMessage(err, "Failed to submit the response."));
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   return (
     <main className={styles.page} data-testid="owner-inbox">
       <h1 className={styles.title}>
         Owner Inbox <span className={styles.count}>{requests.length}</span>
       </h1>
-      {errorText && (
-        <p className={styles.error} role="alert">
-          {errorText}
-        </p>
-      )}
+      <GuidanceAnswerErrors errors={answering.errors} onDismiss={answering.dismissError} />
       {isLoading && <p className={styles.muted}>Loading…</p>}
       {!isLoading && error && <p className={styles.error}>Could not load requests.</p>}
       {!isLoading && !error && requests.length === 0 && (
@@ -47,30 +37,7 @@ export function OwnerInboxPage() {
           Nothing is waiting on you.
         </p>
       )}
-      <ul className={styles.list}>
-        {requests.map((r) => (
-          <li key={r.id} className={styles.card} data-testid={`owner-inbox-item-${r.id}`}>
-            <p className={styles.question}>{ownerActionQuestion(r)}</p>
-            <Link href={`/backlog?item=${r.itemId}`} className={styles.itemLink}>
-              Open backlog item
-            </Link>
-            <div className={styles.actions}>
-              {r.options.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  className={styles.actionButton}
-                  disabled={busyId === r.id}
-                  onClick={() => void respond(r.id, option)}
-                  data-testid={`owner-inbox-respond-${r.id}-${option}`}
-                >{/* analytics-exempt */}
-                  {option}
-                </button>
-              ))}
-            </div>
-          </li>
-        ))}
-      </ul>
+      <OwnerActionCards requests={requests} answering={answering} testIdPrefix="owner-inbox-item" />
     </main>
   );
 }

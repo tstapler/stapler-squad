@@ -19,3 +19,13 @@ func TestContinueTriage_should_ReportUnpriced_When_CallHasNoResult(t *testing.T)
 	assert.Zero(t, cost)
 	assert.False(t, priced)
 }
+
+func TestContinueTriage_should_UseAFreshSession_When_Calling(t *testing.T) {
+	t.Parallel()
+	h := &TriageHandlers{shutdownCtx: context.Background()}
+	pool := &fakeHeadlessPool{}
+
+	h.continueTriageAfterStatus(pool, "item", "prompt", "", "", "prior")
+
+	assert.True(t, pool.firstCall().opts.FreshSession)
+}

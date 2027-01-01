@@ -12,7 +12,7 @@ func allPromptSections() map[string]string {
 		"SecAwaitVerdict": SecAwaitVerdict, "SecOnPass": SecOnPass, "SecOnFail": OnFailSection(),
 		"SecDoneNote": SecDoneNote, "SecFailNote": SecFailNote, "SecShipIntro": SecShipIntro,
 		"SecShipSteps": SecShipSteps, "SecTriageCriteriaCheck": SecTriageCriteriaCheck, "SecReviewFailureClass": SecReviewFailureClass, "SecReviewScope": SecReviewScope,
-		"TriageOutputContract": TriageOutputContract(), "RetriageOutputContract": RetriageOutputContract(), "HelpOwnerActionLine": HelpOwnerActionLine,
+		"TriageOutputContract": TriageOutputContract(), "RetriageOutputContract": RetriageOutputContract(), "ChatRetriageOutputContract": ChatRetriageOutputContract(), "HelpOwnerActionLine": HelpOwnerActionLine,
 	}
 }
 

@@ -8,6 +8,7 @@ import {
   GetGuidanceRequestRequestSchema,
   ListSavedGuidanceAnswersRequestSchema,
   ListAllPendingGuidanceRequestsRequestSchema,
+  SubmitAskRequestSchema,
 } from "@/gen/session/v1/guidance_request_pb";
 import { getConnectTransport } from "@/lib/api/transport";
 import { toPlainObject } from "@/lib/api/serialization";
@@ -18,6 +19,46 @@ export interface PlainGuidanceQuestion {
   header: string;
   multiSelect: boolean;
   options: { label: string; description: string }[];
+}
+
+/** A batched ask (session.v1.Ask). The server writes every choice label and effect line. */
+export interface PlainAskChoice {
+  value: string;
+  label: string;
+  effect: string;
+  /** False for waive, approve and close: never preselected or bulk-accepted. */
+  preselectable: boolean;
+}
+
+export interface PlainAskQuestion {
+  id: string;
+  kind: string;
+  prompt: string;
+  why: string;
+  evidence: string;
+  recommended: string[];
+  criterion?: number;
+  choices: PlainAskChoice[];
+}
+
+export interface PlainAsk {
+  title: string;
+  context?: { markdown: string; diff: string; links: string[] };
+  questions: PlainAskQuestion[];
+}
+
+export interface PlainAskAnswer {
+  questionId: string;
+  choices: string[];
+  text: string;
+  comment: string;
+}
+
+export interface PlainAskEffect {
+  questionId: string;
+  /** "none" | "pending" | "applied" | "refused" */
+  status: string;
+  reason: string;
 }
 
 export interface PlainGuidanceRequest {
@@ -43,6 +84,11 @@ export interface PlainGuidanceRequest {
   cancelReason?: string;
   sessionEnded?: boolean;
   sessionArchived?: boolean;
+  /** 0 or absent for a single-question row; the ask fields below are set otherwise. */
+  askVersion?: number;
+  ask?: PlainAsk;
+  askAnswers?: PlainAskAnswer[];
+  askEffects?: PlainAskEffect[];
 }
 
 function getClient() {
@@ -106,18 +152,39 @@ export const guidanceApi = connectApi.injectEndpoints({
       },
       providesTags: ["GuidanceRequests"],
     }),
-    answerGuidanceRequest: builder.mutation<{ applied: boolean }, { id: string; answer: string }>({
-      queryFn: async ({ id, answer }) => {
+    answerGuidanceRequest: builder.mutation<
+      { applied: boolean; notAppliedReason?: string; request?: PlainGuidanceRequest },
+      { id: string; answer: string; freeForm?: boolean }
+    >({
+      queryFn: async ({ id, answer, freeForm }) => {
         try {
           const client = getClient();
-          const req = create(AnswerGuidanceRequestRequestSchema, { id, answer });
+          const req = create(AnswerGuidanceRequestRequestSchema, { id, answer, freeForm });
           // applied is false when a losing racer answers an already-answered/cancelled
           // request (server-side dedup guard) — callers must surface that, not treat it
           // as a normal success.
           const response = await client.answerGuidanceRequest(req);
-          return { data: { applied: response.applied } };
+          const request = response.request && (toPlainObject(response.request) as unknown as PlainGuidanceRequest);
+          return { data: { applied: response.applied, notAppliedReason: response.notAppliedReason, request } };
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Failed to submit answer";
+          return { error: { status: -1, error: msg } };
+        }
+      },
+      invalidatesTags: ["GuidanceRequests"],
+    }),
+    submitAsk: builder.mutation<
+      { applied: boolean; request?: PlainGuidanceRequest; results: PlainAskEffect[] },
+      { id: string; answers: PlainAskAnswer[] }
+    >({
+      queryFn: async ({ id, answers }) => {
+        try {
+          const response = await getClient().submitAsk(create(SubmitAskRequestSchema, { id, answers }));
+          const request = response.request && (toPlainObject(response.request) as unknown as PlainGuidanceRequest);
+          const results = response.results.map((r) => toPlainObject(r) as unknown as PlainAskEffect);
+          return { data: { applied: response.applied, request, results } };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Failed to submit answers";
           return { error: { status: -1, error: msg } };
         }
       },
@@ -129,6 +196,7 @@ export const guidanceApi = connectApi.injectEndpoints({
 export const {
   useListGuidanceRequestsQuery,
   useAnswerGuidanceRequestMutation,
+  useSubmitAskMutation,
   useGetGuidanceRequestQuery,
   useListSavedGuidanceAnswersQuery,
   useListAllPendingGuidanceRequestsQuery,

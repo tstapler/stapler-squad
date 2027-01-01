@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 
 	"connectrpc.com/connect"
@@ -14,10 +15,12 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/itemlink"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -38,6 +41,9 @@ type GuidanceRequestService struct {
 	answerListener  atomic.Pointer[questionkit.AnswerListener]
 	waiverResumer   atomic.Pointer[WaiverResumer]
 	probes          atomic.Pointer[DeliveryProbes]
+	askBacklog      atomic.Pointer[AskBacklog]
+	effectsGate     atomic.Pointer[func() bool]
+	applying        sync.Map // request id -> *sync.Mutex: one applier of an ask's effects at a time
 }
 
 // Notifier records the durable "your request was answered" notification.
@@ -179,17 +185,25 @@ func (s *GuidanceRequestService) resumeTriageIfHalted(data *domain.GuidanceReque
 	if s.triageRespawner == nil || data.Scope != domain.RequestScopeBacklogItem || data.ItemID == nil {
 		return
 	}
-	itemID := data.ItemID.String()
-	note := fmt.Sprintf("Guidance request answered — %q → %q", data.QuestionText, data.Answer)
-	go func() {
-		ctx := context.Background()
-		if err := s.storage.AppendActivityNote(ctx, itemID, "", "Guidance Request", note); err != nil {
-			log.WarningLog().Printf("[GuidanceRequestService] resumeTriageIfHalted: AppendActivityNote item=%s: %v", itemID, err)
-		}
-		if err := s.triageRespawner.ResumeTriage(ctx, itemID); err != nil {
-			log.WarningLog().Printf("[GuidanceRequestService] resumeTriageIfHalted: ResumeTriage item=%s: %v", itemID, err)
-		}
-	}()
+	s.noteAndResumeTriage(data.ItemID.String(), fmt.Sprintf("Guidance request answered — %q → %q", data.QuestionText, data.Answer), true)
+}
+
+// noteAndResumeTriage records note on the item's activity log and, with resume, resumes a halted triage.
+func (s *GuidanceRequestService) noteAndResumeTriage(itemID, note string, resume bool) {
+	go s.recordAndResumeTriage(itemID, note, resume)
+}
+
+func (s *GuidanceRequestService) recordAndResumeTriage(itemID, note string, resume bool) {
+	ctx := context.Background()
+	if err := s.storage.AppendActivityNote(ctx, itemID, "", "Guidance Request", note); err != nil {
+		log.WarningLog().Printf("[GuidanceRequestService] resumeTriageIfHalted: AppendActivityNote item=%s: %v", itemID, err)
+	}
+	if !resume || s.triageRespawner == nil {
+		return
+	}
+	if err := s.triageRespawner.ResumeTriage(ctx, itemID); err != nil {
+		log.WarningLog().Printf("[GuidanceRequestService] resumeTriageIfHalted: ResumeTriage item=%s: %v", itemID, err)
+	}
 }
 
 func (s *GuidanceRequestService) notifyAnswerListener(ctx context.Context, id string) {
@@ -291,6 +305,7 @@ func guidanceRequestToProto(d *domain.GuidanceRequestData) *sessionv1.GuidanceRe
 		out.CancelledAt = timestamppb.New(*d.CancelledAt)
 	}
 	questionkit.SetGuidanceMirrorFields(out, d)
+	setAskFields(out, d)
 	return out
 }
 
@@ -368,6 +383,10 @@ func (s *GuidanceRequestService) CreateGuidanceRequest(
 		return nil, err
 	}
 
+	if domain.ImpersonatesOwnerAction(msg.GetQuestionText()) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("question_text must not start with an owner-action or waiver marker"))
+	}
+
 	// Cap is a caller-supplied parameter (domain.CreateGuidanceRequestInput.Cap),
 	// not something CreateGuidanceRequest reads from config itself — see that
 	// field's doc comment. 0 falls back to domain.DefaultGuidanceRequestPendingCap
@@ -412,7 +431,22 @@ func (s *GuidanceRequestService) AnswerGuidanceRequest(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid id: %w", err))
 	}
 
-	data, applied, err := s.AnswerAs(ctx, id.String(), req.Msg.GetAnswer(), HumanAnswerer())
+	if launch.IsAgentRequest(req.Header()) {
+		ctx = domain.WithAcActor(ctx, domain.AcActor{Class: domain.AcActorAgentSession, Source: "api"})
+	}
+	data, applied, notApplied, err := s.answer(ctx, id.String(), req.Msg.GetAnswer(), HumanAnswerer(), req.Msg.GetFreeForm())
+	if errors.Is(err, errTypedWaiveResponse) {
+		return nil, errTypedWaiveResponse
+	}
+	if errors.Is(err, errBatchedAsk) {
+		return nil, errBatchedAsk
+	}
+	if middleware.IsOwnerSignInRequired(err) {
+		return nil, err
+	}
+	if errors.Is(err, domain.ErrAnswererForbidden) {
+		return nil, connect.NewError(connect.CodePermissionDenied, err)
+	}
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
@@ -421,8 +455,9 @@ func (s *GuidanceRequestService) AnswerGuidanceRequest(
 	}
 
 	return connect.NewResponse(&sessionv1.AnswerGuidanceRequestResponse{
-		Request: s.toProto(data),
-		Applied: applied,
+		Request:          s.toProto(data),
+		Applied:          applied,
+		NotAppliedReason: notApplied,
 	}), nil
 }
 

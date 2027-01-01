@@ -116,11 +116,9 @@ func (r *ProcessRunner) WithMCPConfig(config string) *ProcessRunner {
 	return &cp
 }
 
-// WithNoTools returns a copy of this ProcessRunner whose calls can only emit text: all
-// built-in tools are disabled (--tools ""), only MCP servers named by --mcp-config are
-// loaded (none are passed, --strict-mcp-config), and skills are off. Unlike
-// allowedTools/disallowedTools this does not rely on permission-mode semantics — there is
-// no tool to grant or deny. It overrides any allowedTools/disallowedTools already set.
+// WithNoTools returns a copy of this ProcessRunner with no built-in tools, MCP servers or
+// skills, overriding any allowedTools/disallowedTools. --restricted is also required: without
+// it an "@/path" in the prompt still attaches that file, and user settings hooks still run.
 func (r *ProcessRunner) WithNoTools() *ProcessRunner {
 	cp := *r
 	cp.noTools = true
@@ -132,7 +130,7 @@ func (r *ProcessRunner) WithNoTools() *ProcessRunner {
 // pairs for r's configured values, in that order.
 func (r *ProcessRunner) toolAccessArgs() []string {
 	if r.noTools {
-		return []string{"--tools", "", "--strict-mcp-config", "--disable-slash-commands"}
+		return []string{"--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--restricted"}
 	}
 	var extra []string
 	if r.mcpConfig != "" {

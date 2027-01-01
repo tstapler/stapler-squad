@@ -32,7 +32,7 @@ export function AskPanel({ item, nowMs = Date.now(), actions, terminalSlot, fill
   const expanded = expandedFor === item.sessionId;
   const hasMore = c.details.length > 0 || c.text.length > CLAMP_HINT_CHARS;
   return (
-    <section className={fill ? styles.panelFill : styles.panel} aria-label="Ask" data-testid="queue-ask-panel" data-kind={c.kind}>
+    <section className={fill ? styles.panelFill : styles.panel} aria-label="Ask" data-testid="queue-ask-panel" data-kb-hide="" data-kind={c.kind} data-expanded={expanded}>
       <div className={styles.meta}>
         <span className={styles.chip}>{c.kindLabel}</span>
         {c.severity && <span data-testid="ask-severity">{c.severity.label}</span>}

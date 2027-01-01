@@ -706,8 +706,8 @@ func (a *AutonomousOrchestrationService) handleWorkStall(ctx, recoveryCtx contex
 		a.stopObservedAsPlain(inst, outcome, true)
 		return stallResult{Action: domain.StallActionNone, Notify: notifyOverride{Suppress: true}}
 	}
-	if rec.reason() == domain.StopReasonLoopDetected {
-		return a.parkLoopingSession(ctx, concreteStorage, item, rec, applyStop)
+	if r := rec.reason(); r == domain.StopReasonLoopDetected || r == domain.StopReasonUnsentText {
+		return a.parkSession(ctx, concreteStorage, item, stallStuckReason(outcome), rec, applyStop)
 	}
 	plan, wouldNudge, noneWhy := a.planStall(ctx, concreteStorage, inst, item, *rec)
 	if plan == domain.StallActionResupervise {

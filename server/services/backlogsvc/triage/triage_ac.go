@@ -42,7 +42,7 @@ func deriveAcFromDescription(ctx context.Context, caller headless.PoolClient, mo
 	item *backlogdto.BacklogItemData, triageSummary string) ([]domain.AcCriterion, error) {
 	raw, err := caller.CallBlocking(ctx, headless.FeatureKeyTriage, headless.HeadlessTriageSystemPrompt(),
 		pipeline.BuildACDerivationPrompt(item, triageSummary),
-		headless.CallOptions{WorkDir: workDir, Model: model}, func(float64, bool) {})
+		headless.CallOptions{WorkDir: workDir, Model: model, FreshSession: true}, func(float64, bool) {})
 	if err != nil {
 		return nil, fmt.Errorf("acceptance-criteria derivation call: %w", err)
 	}

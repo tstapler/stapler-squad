@@ -22,6 +22,12 @@ Sign in to a stapler-squad UI that sits behind a reverse proxy, using a one-time
 
 The link works once and expires after 60 seconds. A used, expired or unknown code returns you to `/login` with a notice; run the command again for a new link.
 
+## Owner-only actions need a sign-in even without `require_local_auth`
+
+Waiving a criterion, approving or rejecting a plan, turning on skip-planning or auto-approve-plan for a backlog item, and answering an owner-action request need a signed-in browser on every server, including from localhost. The API token is not enough. The UI asks you to sign in the first time, then completes the action. On a server without `require_local_auth`, `GET /auth/status` reports this as `owner_signed_in`.
+
+`stapler-squad --open-url <ssq:// link>` also opens a signed-in browser.
+
 ## Session length and expiry
 
 A sign-in session lasts 12 hours. The session row counts down. A banner warns before expiry, and an overlay with the command appears after it. Sign in again with the same steps.
@@ -54,6 +60,14 @@ A phone cannot run the command itself.
 Tapping the link in a messaging app may open an in-app browser with its own cookie jar, so the session lands in the wrong browser. The paste field avoids that.
 
 Phone sign-in with no other device needs a passkey you added earlier from a computer: see [Enable passkeys on the proxy address](#enable-passkeys-on-the-proxy-address).
+
+## Add a device when `setup_token_bootstrap_only` is on
+
+This is about the remote-access (`:8444`) address, not the proxy. With the flag on, `stapler-squad print-qr-codes` refuses while a passkey is registered for that address. Passkeys registered on a proxy address do not count.
+
+- To add a device, create an invite from a browser that is signed in.
+- If no passkey works, for example after the host name changed (a passkey is bound to the name it was registered under, and the server does not record that name), remove `passkeys.json` from the config directory, restart the server, then run `print-qr-codes`. This removes every passkey, including proxy ones.
+- Restart before running `print-qr-codes`: the running server keeps passkeys in memory until then.
 
 ## Enable passkeys on the proxy address
 

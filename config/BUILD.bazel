@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "config",
     srcs = [
+        "ask_owner_flag.go",
         "background_models.go",
         "backlog_circuit_breaker.go",
         "claude.go",
@@ -21,6 +22,7 @@ go_library(
         "log_rotation.go",
         "remote_validate.go",
         "save_metrics.go",
+        "security_flags.go",
         "session_multi_pr_flag.go",
         "singleton.go",
         "state.go",
@@ -56,7 +58,9 @@ alias(
 go_test(
     name = "config_test",
     srcs = [
+        "ask_owner_flag_test.go",
         "background_models_test.go",
+        "backlog_auto_merge_hold_test.go",
         "backlog_circuit_breaker_test.go",
         "claude_confine_race_test.go",
         "claude_confine_test.go",

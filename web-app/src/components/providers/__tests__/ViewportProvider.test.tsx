@@ -1,5 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { ViewportProvider, useViewport } from "../ViewportProvider";
+import { SHORT_LANDSCAPE } from "@/styles/shortTouch";
 
 type Listener = () => void;
 const queries = new Map<string, Set<Listener>>();
@@ -100,5 +101,56 @@ describe("ViewportProvider", () => {
     }
     addSpy.mockRestore();
     removeSpy.mockRestore();
+  });
+});
+
+describe("ViewportProvider on a short touch screen", () => {
+  let coarse = true;
+  const limit = (query: string, side: string) => Number(query.match(new RegExp(`max-${side}: (\\d+)px`))?.[1] ?? Infinity);
+  const setSize = (w: number, h: number) => {
+    setWidth(w);
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: h });
+  };
+
+  function Flags() {
+    const v = useViewport();
+    return <div data-testid="flags">{`${v.isMobile} ${v.isFoldable} ${v.isInnerScreen} ${v.isLandscape}`}</div>;
+  }
+  const flags = () => screen.getByTestId("flags").textContent;
+  const mountFlags = () => render(<ViewportProvider><Flags /></ViewportProvider>);
+
+  beforeEach(() => {
+    coarse = true;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (query: string) => ({
+        get matches() { return query === SHORT_LANDSCAPE && coarse && window.innerHeight <= limit(query, "height") && window.innerWidth <= limit(query, "width"); },
+        media: query,
+        addEventListener: (_: string, l: Listener) => { (queries.get(query) ?? queries.set(query, new Set()).get(query))?.add(l); },
+        removeEventListener: (_: string, l: Listener) => { queries.get(query)?.delete(l); },
+      }),
+    });
+  });
+
+  it.each([
+    ["a phone on its side (coarse 932x430)", true, 932, 430, "false true false true"],
+    ["a phone on its side, browser zoomed out (coarse 1055x488)", true, 1055, 488, "false true false true"],
+    ["a tablet (coarse 820x1180)", true, 820, 1180, "false true false false"],
+    ["a tablet on its side with its keyboard open (coarse 1366x470)", true, 1366, 470, "false false true false"],
+    ["a short desktop window (fine 932x430)", false, 932, 430, "false false true false"],
+  ])("classifies %s", (_name, isCoarse, width, height, expected) => {
+    coarse = isCoarse;
+    setSize(width, height);
+    mountFlags();
+    expect(flags()).toBe(expected);
+  });
+
+  it("re-measures when the short-landscape query flips without a resize event", () => {
+    setSize(932, 700);
+    mountFlags();
+    expect(flags()).toBe("false false true false");
+    setSize(932, 430);
+    fire(SHORT_LANDSCAPE);
+    expect(flags()).toBe("false true false true");
   });
 });

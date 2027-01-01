@@ -208,6 +208,11 @@ test.describe('session-list-density', () => {
       return;
     }
     await cardOverflow.focus();
+    // :focus-visible ignores a programmatic focus() that follows a mouse click
+    // (the Board toggle above), so arrive by keyboard.
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(cardOverflow).toBeFocused();
     const cardOutline = await cardOverflow.evaluate((el) => {
       const style = window.getComputedStyle(el);
       return `${style.outlineStyle} ${style.outlineWidth} ${style.boxShadow}`;

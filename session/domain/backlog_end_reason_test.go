@@ -56,6 +56,7 @@ func TestEndReasonForStop_should_DecideEveryStopReason_When_Mapped(t *testing.T)
 		StopReasonRateLimitExhausted: EndReasonUnknown,
 		StopReasonPanic:              EndReasonUnknown,
 		StopReasonLoopDetected:       EndReasonUnknown,
+		StopReasonUnsentText:         EndReasonUnknown,
 	}
 	for _, r := range AllStopReasons {
 		expected, ok := want[r]

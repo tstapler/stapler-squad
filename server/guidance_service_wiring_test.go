@@ -5,6 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/middleware"
+
+	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,7 +42,7 @@ func TestNewGuidanceRequestService_should_NotifyThroughTheEventBus_When_AnAnswer
 		Scope: domain.RequestScopeBacklogItem, ItemID: &itemID, QuestionText: "ok?", QuestionType: domain.QuestionTypeYesNo,
 	})
 	require.NoError(t, err)
-	_, applied, err := svc.AnswerAs(ctx, row.ID, "yes", guidance.HumanAnswerer())
+	_, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), row.ID, "yes", guidance.HumanAnswerer())
 	require.NoError(t, err)
 	require.True(t, applied)
 
@@ -100,14 +103,14 @@ func TestNewGuidanceRequestService_should_ResumeThroughTheBacklogService_When_On
 	reviewed, waiver := newWaiverItem(t, storage, domain.BacklogStatusReview)
 	_, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: reviewed, SessionUUID: "live-work", SessionRole: "work"})
 	require.NoError(t, err)
-	_, applied, err := svc.AnswerAs(ctx, waiver, domain.OwnerActionWaiveResponse, guidance.HumanAnswerer())
+	_, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), waiver, domain.OwnerActionWaiveResponse, guidance.HumanAnswerer())
 	require.NoError(t, err)
 	require.True(t, applied)
 	assert.Equal(t, domain.BacklogStatusInProgress, statusOf(t, storage, reviewed), "waiver resumer not wired")
 
 	// The triage respawner moves a queued item back to idea before triaging it again.
 	queued, question := newWaiverItem(t, storage, domain.BacklogStatusQueued)
-	_, applied, err = svc.AnswerAs(ctx, question, "Keep", guidance.HumanAnswerer())
+	_, applied, err = svc.AnswerAs(middleware.ContextWithOwnerSession(ctx), question, "Keep", guidance.HumanAnswerer())
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.Eventually(t, func() bool { return statusOf(t, storage, queued) == domain.BacklogStatusIdea },
@@ -121,9 +124,58 @@ func TestNewGuidanceRequestService_should_LeaveTheResumersUnset_When_ThereIsNoBa
 	svc := newGuidanceRequestService(&ServerDependencies{Storage: storage, EventBus: events.NewEventBus(8)})
 	itemID, waiver := newWaiverItem(t, storage, domain.BacklogStatusReview)
 
-	_, applied, err := svc.AnswerAs(context.Background(), waiver, domain.OwnerActionWaiveResponse, guidance.HumanAnswerer())
+	_, applied, err := svc.AnswerAs(middleware.ContextWithOwnerSession(context.Background()), waiver, domain.OwnerActionWaiveResponse, guidance.HumanAnswerer())
 
 	require.NoError(t, err)
 	assert.True(t, applied)
 	assert.Equal(t, domain.BacklogStatusReview, statusOf(t, storage, itemID))
+}
+
+func TestNewGuidanceRequestService_should_ApplyAskEffects_When_TheBacklogServiceIsWired(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storage := newGuidanceWiringStorage(t)
+	backlog := backlogsvc.NewBacklogService(storage, nil, &config.Config{}, nil, nil, nil)
+	t.Cleanup(backlog.Shutdown)
+	svc := newGuidanceRequestService(&ServerDependencies{Storage: storage, EventBus: events.NewEventBus(8), BacklogService: backlog})
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "a", Status: string(domain.BacklogStatusReview)})
+	require.NoError(t, err)
+	spec, err := domain.NewAskSpec(domain.AskSpec{ItemID: item.ID, Title: "Decide", Questions: []domain.AskQuestion{
+		{ID: "d", Kind: domain.AskKindItemDisposition, Prompt: "Close or retry?"},
+	}})
+	require.NoError(t, err)
+	spec, err = spec.WithTargets(map[string]domain.AskTarget{"d": {ItemID: item.ID, Hash: domain.ItemStatusHash(item.Status)}})
+	require.NoError(t, err)
+	row, _, err := storage.CreateAsk(ctx, domain.CreateAskInput{Spec: spec, AskerSessionUUID: "asker"})
+	require.NoError(t, err)
+	svc.SetEffectsGate(func() bool { return true }) // the wired gate reads this machine's live flag
+
+	resp, err := svc.SubmitAsk(middleware.ContextWithOwnerSession(ctx), connect.NewRequest(&sessionv1.SubmitAskRequest{
+		Id: row.ID, Answers: []*sessionv1.AskAnswer{{QuestionId: "d", Choices: []string{domain.ChoiceClose}}},
+	}))
+
+	require.NoError(t, err)
+	require.Len(t, resp.Msg.GetResults(), 1)
+	assert.Equal(t, "applied", resp.Msg.GetResults()[0].GetStatus(), resp.Msg.GetResults()[0].GetReason())
+	assert.Equal(t, domain.BacklogStatusArchived, statusOf(t, storage, item.ID))
+}
+
+func TestWakeGuidance_should_ReportEffectsPending_Until_TheyAreRecorded(t *testing.T) {
+	t.Parallel()
+	storage, err := session.NewStorageWithRepository(session.NewTestEntRepository(t))
+	require.NoError(t, err)
+	ctx := context.Background()
+	spec, err := domain.NewAskSpec(domain.AskSpec{Title: "t", Questions: []domain.AskQuestion{{ID: "q", Kind: domain.AskKindText, Prompt: "p"}}})
+	require.NoError(t, err)
+	row, _, err := storage.CreateAsk(ctx, domain.CreateAskInput{Spec: spec, SessionUUID: "s", AskerSessionUUID: "s"})
+	require.NoError(t, err)
+	id := uuid.MustParse(row.ID)
+	_, err = storage.AnswerAsk(ctx, id, []domain.AskAnswer{{QuestionID: "q", Text: "x"}},
+		[]domain.AskEffectResult{{QuestionID: "q", Status: domain.AskEffectPending}}, "Answered")
+	require.NoError(t, err)
+
+	facts, err := wakeGuidance{storage: storage}.Guidance(ctx, row.ID)
+
+	require.NoError(t, err)
+	assert.True(t, facts.EffectsPending)
 }

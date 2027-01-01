@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "pipeline",
     srcs = [
+        "ask_targets.go",
         "attached_images.go",
         "commands.go",
         "context.go",
@@ -49,6 +50,7 @@ go_test(
         "attached_images_test.go",
         "commands_bk_test.go",
         "context_bk_test.go",
+        "engine_ac_index_test.go",
         "engine_bk_test.go",
         "engine_characterization_test.go",
         "mode_validation_bk_test.go",
@@ -56,12 +58,14 @@ go_test(
         "prompt_sections_bk_test.go",
         "refs_backend_bk_test.go",
         "review_bk_test.go",
+        "review_roots_test.go",
         "triage_test.go",
         "wake_prompt_test.go",
     ],
     data = glob(["*.go"]) + ["//session/backlog/pipeline/testdata:all"],
     embed = [":pipeline"],
     deps = [
+        "//config",
         "//envtest",
         "//executor/safeexec",
         "//session/backlog/internal/blktest",

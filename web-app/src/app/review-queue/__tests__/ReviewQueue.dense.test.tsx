@@ -31,7 +31,7 @@ jest.mock("@/lib/analytics/usePageView", () => ({ usePageView: jest.fn() }));
 jest.mock("@/lib/hooks/useFocusTrap", () => ({ useFocusTrap: jest.fn() }));
 jest.mock("@/lib/hooks/useKeyboard", () => ({ useKeyboard: jest.fn() }));
 jest.mock("@/lib/hooks/useWatchBacklogItems", () => ({ useWatchBacklogItems: jest.fn(() => ({ items: [], connectionState: "live" })) }));
-jest.mock("@/lib/api/guidanceApi", () => ({ useListAllPendingGuidanceRequestsQuery: () => ({ data: [] }) }));
+jest.mock("@/lib/api/guidanceApi", () => ({ useAnswerGuidanceRequestMutation: () => [jest.fn(), {}], useListAllPendingGuidanceRequestsQuery: () => ({ data: [] }) }));
 jest.mock("@/components/sessions/ReviewQueuePanel", () => ({
   ReviewQueuePanel: (p: { onItemsChange?: typeof onItemsChange; onSessionClick?: typeof onSessionClick }) => {
     onItemsChange = p.onItemsChange;
@@ -298,6 +298,18 @@ describe("dense desktop master-detail (R1 V3)", () => {
     fireEvent.keyDown(view.getByRole("dialog"), { key: "Escape" });
     expect(mockBack.mock.calls.length + mockReplace.mock.calls.length).toBe(1);
     expect(view.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("dense detail chrome stays compact", () => {
+  it("keeps the queue detail config for a selected session the panel's visible list dropped but the store still holds", () => {
+    mount();
+    act(() => onSessionClick?.("a"));
+    expect(detail.queueDetail).toBeDefined();
+    // "a" turns ACTIVE: filtered from the visible list, still in the unfiltered store.
+    act(() => onItemsChange?.(ITEMS.filter((i) => i.sessionId !== "a")));
+    expect(detail.queueDetail).toBeDefined();
+    expect(detail.queueDetail?.item.sessionId).toBe("a");
   });
 });
 

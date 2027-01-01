@@ -5,6 +5,7 @@ go_library(
     name = "approvals",
     srcs = [
         "active_pr_status.go",
+        "approval_await.go",
         "approval_handler.go",
         "approval_question.go",
         "approval_service.go",
@@ -37,6 +38,7 @@ go_library(
         "//server/services/notify",
         "//server/services/piextension",
         "//server/services/questionkit",
+        "//server/services/reviewkit",
         "//server/services/secretscan",
         "//session",
         "//session/domain",
@@ -63,6 +65,8 @@ alias(
 go_test(
     name = "approvals_test",
     srcs = [
+        "approval_await_test.go",
+        "approval_delivery_test.go",
         "approval_domain_check_test.go",
         "approval_domain_disabled_test.go",
         "approval_fail_closed_test.go",
@@ -90,6 +94,8 @@ go_test(
         "hook_proof_test.go",
         "mcp_proof_test.go",
         "pi_extension_loaded_handler_test.go",
+        "policy_hold_test.go",
+        "reviewer_restricted_test.go",
         "testmain_test.go",
     ],
     # The sender table in approval_question_test.go reads these sources.
@@ -117,6 +123,7 @@ go_test(
         "//server/services/notify",
         "//server/services/piextension",
         "//server/services/questionkit",
+        "//server/services/reviewkit",
         "//session",
         "//session/domain",
         "//session/headless",

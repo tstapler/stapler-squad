@@ -24,6 +24,12 @@ describe("QueueShortcutHelp", () => {
     for (const row of DENSE_KEY_MAP) expect(screen.getByText(row.description)).toBeInTheDocument();
   });
 
+  it("does not mention Needs you, which exists only with ask_owner on", () => {
+    render(<QueueShortcutHelp />);
+    expect(screen.queryByText(/Needs you/)).not.toBeInTheDocument();
+    expect(screen.getByText("Next / previous item; questions and plans open in the backlog")).toBeInTheDocument();
+  });
+
   it("does not advertise keys that are not bound: Enter-approve, Shift+Enter-deny, a/d/s/t, bare z", () => {
     const text = DENSE_KEY_MAP.map((r) => `${[r.keys].flat().join("+")} ${r.description}`).join("\n");
     expect(text).not.toMatch(/approve|deny/i);

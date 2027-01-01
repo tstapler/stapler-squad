@@ -108,6 +108,29 @@ func (GuidanceRequest) Fields() []ent.Field {
 		field.String("hook_call_id").
 			Optional().
 			Comment("The Claude tool_use_id of the hook invocation; with asker_session_uuid it is the coalescing key for hook rows."),
+		// Batched asks (ask_owner). Defaults keep legacy rows valid without a backfill.
+		field.Int("ask_version").
+			Default(0).
+			Comment("0 = legacy single question; domain.AskSpecVersion for a batched ask."),
+		field.String("ask_spec_json").
+			Optional().
+			Comment("domain.AskSpec without its context."),
+		field.String("ask_spec_hash").
+			Optional().
+			Comment("domain.AskSpec.Hash of the row."),
+		field.String("ask_answers_json").
+			Optional().
+			Comment("JSON list of domain.AskAnswer."),
+		field.String("ask_effects_json").
+			Optional().
+			Comment("JSON list of domain.AskEffectResult, one per question."),
+		field.Time("ask_followed_up_at").
+			Optional().
+			Nillable().
+			Comment("When an answered ask's note, waiver resume and wake ran; NULL = the next start finishes it."),
+		field.String("context_json").
+			Optional().
+			Comment("Redacted domain.AskContext."),
 	}
 }
 

@@ -23,6 +23,18 @@ func (t Terminal) CapturePaneContent() (string, error) {
 	return t.host.Manager().CapturePaneContent()
 }
 
+// CapturePaneContentContext is CapturePaneContent with ctx bounding the capture subprocess.
+// Unlike PreviewContext it never falls back to the raw PTY buffer: a failed capture is an error.
+func (t Terminal) CapturePaneContentContext(ctx context.Context) (string, error) {
+	if !t.host.Started() || t.host.Gate() == domain.Paused {
+		return "", streamhub.ErrSessionNotStarted
+	}
+	if c, ok := proccontract.CapabilityOf[proccontract.ContextCapturer](t.host.WiredManager()); ok {
+		return c.CapturePaneContentContext(ctx)
+	}
+	return t.host.Manager().CapturePaneContent()
+}
+
 // terminalResyncExecGateFastLaneFlagName mirrors server/services'
 // terminalResyncExecGateFastLaneFlagName (flagsvc/feature_flag_service.go). It can't
 // be shared directly — server/services imports session, so the reverse

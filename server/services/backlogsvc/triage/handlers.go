@@ -142,6 +142,9 @@ type TriageHandlers struct {
 	// still be running an old triage call.
 	triageInFlight sync.Map
 
+	// askOwnerOn reads the live ask_owner flag; cfg is the startup snapshot. Tests inject it.
+	askOwnerOn func(stage string) bool
+
 	// triageGuard is the in-memory triage failure breaker (failure_guard.go).
 	triageGuard triageFailureGuard
 
@@ -218,6 +221,7 @@ func New(d Deps) *TriageHandlers {
 		triageSem:            make(chan struct{}, d.Config.MaxConcurrentTriageOrDefault()),
 		triageCleanupTimeout: defaultTriageCleanupTimeout,
 		capabilityCheck:      headless.DefaultCapabilitySelfCheck,
+		askOwnerOn:           config.AskOwner,
 	}
 }
 

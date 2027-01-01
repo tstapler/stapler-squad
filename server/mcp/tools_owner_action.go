@@ -12,8 +12,6 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
-	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -46,7 +44,7 @@ func registerOwnerActionTools(s *mcpserver.MCPServer, h *peerHelpHandlers) {
 		mcpgo.WithArray("allowed_responses", mcpgo.Required(),
 			mcpgo.Description("The responses the owner may pick, e.g. [\"record waiver\", \"provide evidence\", \"approve\", \"reject\"]."),
 			mcpgo.Items(map[string]any{"type": "string"})),
-		mcpgo.WithNumber("waive_criterion_index", mcpgo.Description("Optional 0-based index of an acceptance criterion you cannot honestly satisfy "+
+		mcpgo.WithNumber("waive_criterion_index", mcpgo.Description("Optional number (as shown by get_backlog_item) of an acceptance criterion you cannot honestly satisfy "+
 			"(e.g. it depends on an unrelated flaky test, or on a failure that will not reproduce). The \""+domain.OwnerActionWaiveResponse+"\" "+
 			"response is added for you; when the owner picks it the criterion is waived automatically (audited) and you are woken with the answer. "+
 			"Put the evidence in question, since the owner decides from it.")),
@@ -79,6 +77,9 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 	if errRes := h.checkOwnerActionItem(ctx, caller, itemID); errRes != nil {
 		return errRes, nil
 	}
+	if domain.ImpersonatesOwnerAction(question) || slices.ContainsFunc(responses, namesWaiver) {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question and allowed_responses must not carry a waiver marker or directive", "Set waive_criterion_index to ask for a waiver."), nil
+	}
 	questionText := domain.OwnerActionQuestionPrefix + question
 	if idx, ok := optionalIntArg(args, "waive_criterion_index"); ok {
 		var errRes *mcpgo.CallToolResult
@@ -87,7 +88,9 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 		}
 	}
 	id, _ := uuid.Parse(itemID)
+	announce := func() {}
 	row, err := h.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
+		HoldAnnouncement: func(a func()) { announce = a },
 		Scope:            domain.RequestScopeBacklogItem,
 		ItemID:           &id,
 		AskerSessionUUID: caller,
@@ -109,8 +112,14 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 		}
 		return scheduleErrorResult(err), nil
 	}
-	h.notifyOwnerAction(itemID, row.ID, question)
+	announce() // only once the wake is armed: an aborted request must not page the owner
 	return ok, nil
+}
+
+// namesWaiver reports a response that would waive criteria when the owner clicked it.
+func namesWaiver(response string) bool {
+	_, ok := domain.ParseWaiverDirective(response)
+	return ok
 }
 
 func parseOwnerActionArgs(args map[string]any) (itemID, question string, responses []string, errRes *mcpgo.CallToolResult) {
@@ -157,21 +166,6 @@ func (h *peerHelpHandlers) checkOwnerActionItem(ctx context.Context, caller, ite
 	return nil
 }
 
-// notifyOwnerAction pushes an actionable notification so the request reaches the
-// owner's "Needs a decision" tier; best-effort and a no-op without an event bus.
-func (h *peerHelpHandlers) notifyOwnerAction(itemID, requestID, question string) {
-	if h.bus == nil {
-		return
-	}
-	h.bus.Publish(events.NewNotificationEvent(
-		itemID, "", uuid.New().String(),
-		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INPUT_REQUIRED),
-		int32(sessionv1.NotificationPriority_NOTIFICATION_PRIORITY_HIGH),
-		"Owner action requested", question,
-		map[string]string{"item_id": itemID, "guidance_request_id": requestID},
-	))
-}
-
 // prepareWaiverRequest validates that criterion idx can still be waived and returns the
 // responses (with OwnerActionWaiveResponse guaranteed present) and the marker-bearing
 // question text.
@@ -181,10 +175,11 @@ func (h *peerHelpHandlers) prepareWaiverRequest(ctx context.Context, itemID stri
 		return nil, "", mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load item: %v", err), "")
 	}
 	criteria, err := domain.ParseAcCriteria(item.AcceptanceCriteria)
-	if err != nil || idx < 0 || idx >= len(criteria) {
+	pos := domain.AcPosition(criteria, idx)
+	if err != nil || pos < 0 {
 		return nil, "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("waive_criterion_index %d is not a criterion of this item (it has %d)", idx, len(criteria)), "")
 	}
-	if st := criteria[idx].Status; st == domain.AcStatusDone || st == domain.AcStatusWaived {
+	if st := criteria[pos].Status; st == domain.AcStatusDone || st == domain.AcStatusWaived {
 		return nil, "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("criterion %d is already %s; nothing to waive", idx, st), "")
 	}
 	if !slices.Contains(responses, domain.OwnerActionWaiveResponse) {
@@ -193,7 +188,10 @@ func (h *peerHelpHandlers) prepareWaiverRequest(ctx context.Context, itemID stri
 		}
 		responses = append(responses, domain.OwnerActionWaiveResponse)
 	}
-	return responses, domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(idx) + question, nil
+	// The criterion is quoted (the web UI numbers from 1) and goes first, so the agent's
+	// question cannot push it out of the clamped view or pose as it.
+	return responses, domain.OwnerActionQuestionPrefix + domain.FormatOwnerActionWaiver(idx) +
+		fmt.Sprintf("Criterion to be waived: %q\n\n", criteria[pos].Text) + question, nil
 }
 
 // optionalIntArg reads a JSON number argument as an int; ok is false when absent.

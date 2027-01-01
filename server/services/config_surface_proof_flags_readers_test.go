@@ -7,12 +7,19 @@ package services
 // prefix.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tstapler/stapler-squad/server/push"
+	"github.com/tstapler/stapler-squad/session/instance"
+
+	"github.com/tstapler/stapler-squad/server/services/access"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
@@ -20,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
@@ -30,6 +38,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/display"
 	"github.com/tstapler/stapler-squad/session/domain/remotespec"
 	"github.com/tstapler/stapler-squad/session/gitwt"
+	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
 	"github.com/tstapler/stapler-squad/session/sessionmove"
 	"github.com/tstapler/stapler-squad/session/unfinished"
@@ -97,6 +106,89 @@ func TestConfigSurfaceProof_BlockApprovalOnCIFailure_ChangesResolveApproval(t *t
 		require.NoError(t, store.Create(newTestPendingApproval(id, "bkf-session", "Bash")))
 		_, err := svc.ResolveApproval(t.Context(), connect.NewRequest(&sessionv1.ResolveApprovalRequest{ApprovalId: id, Decision: "allow"}))
 		return connect.CodeOf(err)
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_ApprovalOwnerOnly_ChangesAllowRuleWrite(t *testing.T) {
+	set := bkfFlagWriter(t)
+	fix := setupForkTestFixture(t)
+	t.Cleanup(fix.cleanup)
+	attempts := 0
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(access.OwnerOnlyApprovalsFlag, setting.(bool))
+		attempts++
+		return connect.CodeOf(upsert(t.Context(), fix.svc, "proof-"+strings.Repeat("x", attempts), sessionv1.AutoDecision_AUTO_DECISION_ALLOW))
+	}, false, true)
+}
+
+type noToolsRecorder struct{ noTools bool }
+
+func (r *noToolsRecorder) CallBlocking(_ context.Context, _ headless.FeatureKey, _, _ string, opts headless.CallOptions, _ headless.CostSink) (string, error) {
+	r.noTools = opts.NoTools
+	return "DENY: no", nil
+}
+
+func TestConfigSurfaceProof_ApprovalReviewerRestricted_ChangesReviewerCall(t *testing.T) {
+	set := bkfFlagWriter(t)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagApprovalReviewerRestricted, setting.(bool))
+		pool := &noToolsRecorder{}
+		h := approvals.NewApprovalHandler(approvalkit.NewApprovalStore(""), nil, nil)
+		h.SetHeadlessPool(pool)
+		h.SetAutonomousChecker(func(string) bool { return true })
+		req := httptest.NewRequest(http.MethodPost, "/api/hooks/permission-request",
+			strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"make x"},"cwd":"/"}`))
+		h.HandlePermissionRequest(httptest.NewRecorder(), req.WithContext(t.Context()))
+		return pool.noTools
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_PolicyInputProtection_ChangesClassification(t *testing.T) {
+	set := bkfFlagWriter(t)
+	cwd := t.TempDir()
+	c := classifier.NewRuleBasedClassifier()
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagPolicyInputProtection, setting.(bool))
+		payload := classifier.PermissionRequestPayload{
+			ToolName: "Write", ToolInput: map[string]interface{}{"file_path": cwd + "/.claude/settings.json"},
+		}
+		return c.Classify(payload, classifier.ClassificationContext{Cwd: cwd}).Decision
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_ApprovalDeliveryCheck_ChangesResolveApproval(t *testing.T) {
+	set := bkfFlagWriter(t)
+	attempts := 0
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagApprovalDeliveryCheck, setting.(bool))
+		store := approvalkit.NewApprovalStore("")
+		store.SetDeliveryCheck(func() bool { return config.FlagOn(config.FlagApprovalDeliveryCheck) })
+		attempts++
+		id := "delivery-" + strings.Repeat("x", attempts)
+		expired := newTestPendingApproval(id, "s1", "Bash")
+		expired.ExpiresAt = time.Now().Add(-time.Second)
+		require.NoError(t, store.Create(expired))
+		return store.Resolve(id, approvalkit.ApprovalDecision{Behavior: "allow"}) == nil
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_PushSubscriptionChecks_ChangesRegister(t *testing.T) {
+	set := bkfFlagWriter(t)
+	ps := push.NewPushService(t.TempDir())
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagPushSubscriptionChecks, setting.(bool))
+		_, err := ps.Register(push.PushSubscription{Endpoint: "http://127.0.0.1:9/any"}, push.Registration{})
+		return err == nil
+	}, false, true)
+}
+
+func TestConfigSurfaceProof_PaneWriteGate_ChangesFreeformCheck(t *testing.T) {
+	set := bkfFlagWriter(t)
+	inst := instance.NewStartedInstanceForTest(t, "gate-proof", &steerRecordingPM{})
+	inst.Program = "claude"
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.FlagPaneWriteGate, setting.(bool))
+		return inst.CheckFreeformWrite() == nil
 	}, false, true)
 }
 

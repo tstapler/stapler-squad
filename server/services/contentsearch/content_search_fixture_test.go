@@ -85,9 +85,7 @@ const (
 	fixtureIgnoredFile = 20000
 )
 
-// genFixtureTree writes a deterministic tree (seed 42) of `files` files over
-// about 2,000 directories, 5% binary, plus node_modules/ holding 20,000
-// ignored files and a root .gitignore. It returns the root.
+// genFixtureTree writes the genFixture tree of `files` files to a temporary directory and returns the root.
 func genFixtureTree(tb testing.TB, files int, opts ...fixtureOption) string {
 	tb.Helper()
 	return genFixtureTreeIn(tb, tb.TempDir(), files, opts...)
@@ -95,6 +93,18 @@ func genFixtureTree(tb testing.TB, files int, opts ...fixtureOption) string {
 
 func genFixtureTreeIn(tb testing.TB, root string, files int, opts ...fixtureOption) string {
 	tb.Helper()
+	genFixture(files, func(rel string) {
+		mustMkdir(tb, filepath.Join(root, rel))
+	}, func(rel string, data []byte) {
+		writeFixtureFile(tb, filepath.Join(root, rel), data)
+	}, opts...)
+	return root
+}
+
+// genFixture emits a deterministic tree (seed 42) of `files` files over
+// about 2,000 directories, 5% binary, plus node_modules/ holding 20,000
+// ignored files and a root .gitignore. A directory is emitted before its files.
+func genFixture(files int, mkdir func(rel string), write func(rel string, data []byte), opts ...fixtureOption) {
 	cfg := fixtureConfig{gitignores: 1}
 	for _, o := range opts {
 		o(&cfg)
@@ -103,23 +113,23 @@ func genFixtureTreeIn(tb testing.TB, root string, files int, opts ...fixtureOpti
 
 	dirs := make([]string, fixtureDirCount)
 	for i := range dirs {
-		dirs[i] = filepath.Join(root, fmt.Sprintf("d%02d", i%40), fmt.Sprintf("s%03d", i))
-		mustMkdir(tb, dirs[i])
+		dirs[i] = filepath.Join(fmt.Sprintf("d%02d", i%40), fmt.Sprintf("s%03d", i))
+		mkdir(dirs[i])
 	}
-	writeFixtureFile(tb, filepath.Join(root, ".gitignore"), []byte("node_modules/\n*.log\n"))
+	write(".gitignore", []byte("node_modules/\n*.log\n"))
 	for i := 1; i < cfg.gitignores; i++ {
 		d := dirs[(i*7)%len(dirs)]
-		writeFixtureFile(tb, filepath.Join(d, ".gitignore"), []byte("*.tmp\nbuild/\n"))
+		write(filepath.Join(d, ".gitignore"), []byte("*.tmp\nbuild/\n"))
 	}
 
-	nm := filepath.Join(root, "node_modules")
-	mustMkdir(tb, nm)
+	nm := "node_modules"
+	mkdir(nm)
 	for i := 0; i < fixtureIgnoredFile; i++ {
 		sub := filepath.Join(nm, fmt.Sprintf("pkg%03d", i%200))
 		if i < 200 {
-			mustMkdir(tb, sub)
+			mkdir(sub)
 		}
-		writeFixtureFile(tb, filepath.Join(sub, fmt.Sprintf("f%05d.js", i)), fixtureText(rng, 4))
+		write(filepath.Join(sub, fmt.Sprintf("f%05d.js", i)), fixtureText(rng, 4))
 	}
 
 	for i := 0; i < files; i++ {
@@ -135,9 +145,8 @@ func genFixtureTreeIn(tb testing.TB, root string, files int, opts ...fixtureOpti
 			data = fixtureText(rng, 5+rng.Intn(60))
 			name += ".txt"
 		}
-		writeFixtureFile(tb, filepath.Join(d, name), data)
+		write(filepath.Join(d, name), data)
 	}
-	return root
 }
 
 var fixtureWords = []string{"alpha", "beta", "gamma", "delta", "func", "return", "TODO", "value", "index", "config"}
@@ -169,59 +178,40 @@ func writeFixtureFile(tb testing.TB, p string, data []byte) {
 	}
 }
 
-// treeDigest hashes relative paths and contents in walk order.
-func treeDigest(tb testing.TB, root string) [32]byte {
-	tb.Helper()
-	h := sha256.New()
-	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, _ := filepath.Rel(root, p)
-		data, rerr := os.ReadFile(p)
-		if rerr != nil {
-			return rerr
-		}
-		fmt.Fprintf(h, "%s\x00%d\x00", rel, len(data))
-		h.Write(data)
-		return nil
-	})
-	if err != nil {
-		tb.Fatal(err)
+// TestGenFixture_ShouldBeByteIdentical_When_RunTwiceWithSeed42 compares the emitted files without writing them:
+// two 70k-file trees on disk took 286 s of the package's 300 s limit on a CI runner (run 52815710652).
+func TestGenFixture_ShouldBeByteIdentical_When_RunTwiceWithSeed42(t *testing.T) {
+	generate := func() (digest [32]byte, paths map[string]bool) {
+		h := sha256.New()
+		paths = map[string]bool{}
+		genFixture(50000, func(rel string) {
+			fmt.Fprintf(h, "%s/\x00", rel)
+		}, func(rel string, data []byte) {
+			fmt.Fprintf(h, "%s\x00%d\x00", rel, len(data))
+			h.Write(data)
+			paths[rel] = true
+		}, WithGitignores(200))
+		copy(digest[:], h.Sum(nil))
+		return digest, paths
 	}
-	var out [32]byte
-	copy(out[:], h.Sum(nil))
-	return out
-}
-
-func TestGenFixtureTree_ShouldBeByteIdentical_When_RunTwiceWithSeed42(t *testing.T) {
-	if testing.Short() {
-		t.Skip("creates ~140k files")
-	}
-	a := sharedFixtureTree(t, 50000, WithGitignores(200))
-	b := genFixtureTree(t, 50000, WithGitignores(200))
-	if treeDigest(t, a) != treeDigest(t, b) {
+	first, paths := generate()
+	if second, _ := generate(); first != second {
 		t.Fatal("two generations differ")
 	}
 	var total, bin, ignored, gi int
-	_ = filepath.WalkDir(a, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		rel, _ := filepath.Rel(a, p)
+	for rel := range paths {
 		switch {
-		case filepath.Base(p) == ".gitignore":
+		case filepath.Base(rel) == ".gitignore":
 			gi++
 		case strings.HasPrefix(rel, "node_modules/"):
 			ignored++
 		default:
 			total++
-			if filepath.Ext(p) == ".bin" {
+			if filepath.Ext(rel) == ".bin" {
 				bin++
 			}
 		}
-		return nil
-	})
+	}
 	if total != 50000 || ignored != fixtureIgnoredFile || bin != 2500 || gi != 200 {
 		t.Fatalf("total=%d ignored=%d bin=%d gitignores=%d", total, ignored, bin, gi)
 	}

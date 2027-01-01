@@ -33,7 +33,7 @@ type PoolConfig struct {
 	DefaultModel string
 
 	// FeatureModel, if set, is consulted on every call (so config edits apply live) for
-	// the model pinned to a feature key. Precedence: per-call opts.Model > FeatureModel
+	// the model pinned to a feature key, passed without its ":suffix". Precedence: per-call opts.Model > FeatureModel
 	// > DefaultModel. The pool only launches claude, so a pin cannot reach another program.
 	FeatureModel func(FeatureKey) string
 }
@@ -44,15 +44,16 @@ func (p *Pool) modelFor(key FeatureKey, explicit string) string {
 		return explicit
 	}
 	if p.cfg.FeatureModel != nil {
-		if m := p.cfg.FeatureModel(key); m != "" {
+		// Settings are keyed by feature; a ":suffix" only separates sessions.
+		if m := p.cfg.FeatureModel(FeatureKey(featureSettingKey(key))); m != "" {
 			return m
 		}
 	}
 	return p.cfg.DefaultModel
 }
 
-// Pool manages a map of named LLM feature sessions, providing session reuse
-// for prefix-cache optimization and bounded concurrency.
+// Pool runs headless LLM calls with bounded concurrency. A call with neither
+// WorkDir nor FreshSession resumes its FeatureKey's session.
 type Pool struct {
 	claudeBin string
 	cfg       PoolConfig
@@ -68,7 +69,7 @@ type Pool struct {
 
 	// fanout is the per-call turn/subagent ceiling applied to a call's
 	// streams. Set only on the one-shot pool CallWithOptions builds for a
-	// WorkDir call, so it is immutable once the pool is serving.
+	// WorkDir or FreshSession call, so it is immutable once the pool is serving.
 	fanout FanoutLimits
 }
 

@@ -121,26 +121,29 @@ type Server struct {
 	tlsConfig                  *tls.Config                              // non-nil when TLS is enabled
 	authMiddleware             func(http.Handler) http.Handler          // nil when auth is disabled
 	requiresAuth               bool                                     // explicit: a real validator is wired
-	dispatchersMu              sync.RWMutex                             // guards dispatchers
-	dispatchers                map[string]http.Handler                  // listener name -> dispatcher the unary WS bridge re-enters
-	httpsURL                   atomic.Pointer[string]                   // set when remote access is enabled
-	hostnames                  atomic.Pointer[[]string]                 // detected LAN hostnames; published add-only via SetHostnames, read lock-free via GetHostnames
-	trustedProxyHosts          atomic.Pointer[[]string]                 // hostnames of a trusted same-box reverse proxy; see trusted_proxy_hosts.go
-	verifiedHostnames          atomic.Pointer[[]string]                 // forward-verified subset; replaced wholesale via ReplaceVerifiedHostnames, read lock-free via GetVerifiedHostnames
-	origins                    []string                                 // allowed CORS origins
-	shutdownHooks              []func()                                 // called before HTTP server stops
-	closeAfterJoin             []func()                                 // run after background tasks join (databases whose writers those tasks drive)
-	connCtxCancel              context.CancelFunc                       // cancels BaseContext → closes active streams on shutdown
-	availablePrograms          []string                                 // cached once at startup; programs change only on system changes
-	startedAt                  time.Time                                // set once in newServerBase; used to gate orphan notification pruning until instance data has had time to load
-	approvalHandler            *approvals.ApprovalHandler               // set in wireDepsIntoServer; exposed only for wiring regression tests (same-package field access, e.g. TestWireDepsIntoServer_SharesSingleSlackNotifierInstance...)
-	slackInteractiveDisabled   bool                                     // set in wireDepsIntoServer; see ServeHTTP's doc comment for why this can't be expressed as an s.mux registration
-	finalStatsFlush            func()                                   // delivery-gate stats flush; deferred at the top of Shutdown
-	backgroundTasksWG          sync.WaitGroup                           // joined by Shutdown() — every goroutine wireDepsIntoServer starts (sweepers, pollers, watchers, tickers)
-	backgroundTasksJoinTimeout time.Duration                            // bounds Shutdown's join of backgroundTasksWG; defaults to defaultBackgroundTasksJoinTimeout, overridable in tests
-	selfAuthMu                 sync.RWMutex                             // guards selfAuthPaths
-	selfAuthPaths              []func(path string) bool                 // routes that authenticate every request themselves; the remote listener's passkey middleware steps aside for them (see SelfAuthenticatedPath)
-	hookIPC                    *hookIPCState                            // resident instance-scoped PreToolUse classifier; started with the HTTP server
+	ownerSessions              atomic.Pointer[func(string) bool]
+	pushSessions               atomic.Pointer[push.SessionRegistry]
+	pushService                *push.PushService          // nil without a config dir
+	dispatchersMu              sync.RWMutex               // guards dispatchers
+	dispatchers                map[string]http.Handler    // listener name -> dispatcher the unary WS bridge re-enters
+	httpsURL                   atomic.Pointer[string]     // set when remote access is enabled
+	hostnames                  atomic.Pointer[[]string]   // detected LAN hostnames; published add-only via SetHostnames, read lock-free via GetHostnames
+	trustedProxyHosts          atomic.Pointer[[]string]   // hostnames of a trusted same-box reverse proxy; see trusted_proxy_hosts.go
+	verifiedHostnames          atomic.Pointer[[]string]   // forward-verified subset; replaced wholesale via ReplaceVerifiedHostnames, read lock-free via GetVerifiedHostnames
+	origins                    []string                   // allowed CORS origins
+	shutdownHooks              []func()                   // called before HTTP server stops
+	closeAfterJoin             []func()                   // run after background tasks join (databases whose writers those tasks drive)
+	connCtxCancel              context.CancelFunc         // cancels BaseContext → closes active streams on shutdown
+	availablePrograms          []string                   // cached once at startup; programs change only on system changes
+	startedAt                  time.Time                  // set once in newServerBase; used to gate orphan notification pruning until instance data has had time to load
+	approvalHandler            *approvals.ApprovalHandler // set in wireDepsIntoServer; exposed only for wiring regression tests (same-package field access, e.g. TestWireDepsIntoServer_SharesSingleSlackNotifierInstance...)
+	slackInteractiveDisabled   bool                       // set in wireDepsIntoServer; see ServeHTTP's doc comment for why this can't be expressed as an s.mux registration
+	finalStatsFlush            func()                     // delivery-gate stats flush; deferred at the top of Shutdown
+	backgroundTasksWG          sync.WaitGroup             // joined by Shutdown() — every goroutine wireDepsIntoServer starts (sweepers, pollers, watchers, tickers)
+	backgroundTasksJoinTimeout time.Duration              // bounds Shutdown's join of backgroundTasksWG; defaults to defaultBackgroundTasksJoinTimeout, overridable in tests
+	selfAuthMu                 sync.RWMutex               // guards selfAuthPaths
+	selfAuthPaths              []func(path string) bool   // routes that authenticate every request themselves; the remote listener's passkey middleware steps aside for them (see SelfAuthenticatedPath)
+	hookIPC                    *hookIPCState              // resident instance-scoped PreToolUse classifier; started with the HTTP server
 
 	// workflowEngineSoak is what /actuator/workflow-engine reads; set via SetWorkflowEngineSoakSource.
 	workflowEngineSoak atomic.Pointer[actuator.WorkflowEngineSoakSource]
@@ -546,6 +549,8 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	if configErr == nil {
 		pushService := push.NewPushService(configDir)
 		pushHandler := push.NewPushHandler(pushService)
+		srv.pushService = pushService
+		pushHandler.SetRegistrar(srv.pushRegistration)
 		pushHandler.RegisterRoutes(srv.mux)
 		var pushOpts []push.DeliveryOption
 		if gate := deps.SessionService.DeliveryGate(); gate != nil {
@@ -809,6 +814,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		failInterruptedGuidanceDeliveries(deps) // before any attempt can start
 		guidanceRequestSvc = newGuidanceRequestService(deps)
 		wakeTriggerSvc = registerWakeTriggerService(srv, deps, guidanceRequestSvc)
+		srv.goBackground(func() { guidanceRequestSvc.FinishPendingAskEffects(serverCtx) })
 		if deps.SessionService != nil {
 			var backlogTransitions notifyactions.BacklogTransitioner // stays nil unless set: a boxed nil *BacklogService would defeat the nil check
 			if deps.BacklogService != nil {
@@ -1108,6 +1114,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// GetSlackConfig's last_delivery reflects real review-queue/approval sends,
 	// not just TestSlackWebhook calls against SessionService's own private notifier.
 	deps.SessionService.SetSlackNotifier(deps.SlackNotifier)
+	wireGuidanceCreatedNotifier(deps, hookBaseURLFn)
 	// Wire the notification stamper so approval outcomes persist across page refreshes
 	if notifStore != nil {
 		approvalHandler.SetNotificationStamper(notifStore)
@@ -1184,6 +1191,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	hookReceiver := hookrecv.NewHookReceiver()
 	if deps.SessionService != nil {
 		hookReceiver.SetPostToolUseObserver(deps.SessionService.ObservePostToolUse)
+		hookReceiver.SetTurnBoundaryObserver(deps.SessionService.ObserveTurnBoundary)
 	}
 	hookReceiver.RegisterRoutes(srv.mux)
 	log.Info("Registered Claude Code hook receivers at /api/hooks/{stop,pre-tool-use,post-tool-use,prompt-submit,post-tool-use-drift-check}")
@@ -1208,7 +1216,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// config.LoadConfig() on every request (see its constructor doc comment),
 	// so only the route's presence/absence is decided here at boot.
 	if config.LoadConfig().Slack.ApprovalEnabled {
-		slackInteractiveHandler := notify.NewSlackInteractiveHandler(deps.SessionService)
+		slackInteractiveHandler := notify.NewSlackInteractiveHandler(deps.SessionService.SlackApprovals())
 		srv.mux.HandleFunc("/api/hooks/slack-interactive", slackInteractiveHandler.Handle)
 		log.Info("Registered Slack interactive-approvals handler at /api/hooks/slack-interactive")
 	} else {
@@ -1686,6 +1694,17 @@ func (s *Server) SetupTLS(cfg *tls.Config) {
 	log.Info("TLS enabled", "addr", s.GetAddr())
 }
 
+// SetOwnerSessionValidator installs the sign-in session check behind owner-only actions.
+// Unset, every owner-only action is refused.
+func (s *Server) SetOwnerSessionValidator(valid func(token string) bool) {
+	s.ownerSessions.Store(&valid)
+}
+
+func (s *Server) validOwnerSession(token string) bool {
+	valid := s.ownerSessions.Load()
+	return valid != nil && (*valid)(token)
+}
+
 // SetupAuth installs authentication middleware.  Must be called before Start().
 // authMiddleware is a function that wraps an http.Handler; pass nil to disable.
 // requiresAuth must be true only when the wrapper was built from a non-nil
@@ -1693,6 +1712,9 @@ func (s *Server) SetupTLS(cfg *tls.Config) {
 func (s *Server) SetupAuth(authMiddleware func(http.Handler) http.Handler, requiresAuth bool) {
 	s.authMiddleware = authMiddleware
 	s.requiresAuth = requiresAuth
+	if requiresAuth {
+		s.requireSignedInPush()
+	}
 }
 
 // RegisterConnectHandler registers a ConnectRPC service handler.
@@ -2209,7 +2231,8 @@ func (s *Server) unaryDispatcher(listener string) http.Handler {
 func (s *Server) stampRequest(listener string, requiresAuth bool) func(http.Handler) http.Handler {
 	record := access.WithRequestRecord(listener, requiresAuth)
 	verdict := access.WithLocalWriteVerdictConfig(s.LocalWriteVerdictConfig())
-	return func(next http.Handler) http.Handler { return record(verdict(next)) }
+	owner := middleware.WithOwnerSession(s.validOwnerSession)
+	return func(next http.Handler) http.Handler { return record(verdict(owner(next))) }
 }
 
 // probeGuardConfig reads everything lazily: origins, hostnames and the bound
@@ -2227,6 +2250,9 @@ func (s *Server) probeGuardConfig() middleware.ProbeGuardConfig {
 // It binds eagerly (returns a bind error immediately if the port is in use),
 // then runs the server in a background goroutine until ctx is cancelled.
 func (s *Server) StartRemote(ctx context.Context, remoteAddr string, tlsCfg *tls.Config, authMW func(http.Handler) http.Handler, requiresAuth bool) error {
+	if requiresAuth {
+		s.requireSignedInPush()
+	}
 	remoteDispatcher := s.remoteDispatcher(authMW, requiresAuth)
 	s.setUnaryDispatcher(access.ListenerRemote, remoteDispatcher)
 	handler := instrumentHTTP(wrapOuterMiddleware(remoteDispatcher, s.origins), "stapler-squad-remote")
@@ -2393,6 +2419,15 @@ func buildTmuxServerRecoveredNotification() *events.Event {
 		"Connection to the tmux server has been restored. Sessions will resume automatically.",
 		nil,
 	)
+}
+
+// wireGuidanceCreatedNotifier tells the owner about every new question an agent
+// or the platform raises: web and push through the bus, plus Slack.
+func wireGuidanceCreatedNotifier(deps *ServerDependencies, dashboardBaseURL func() string) {
+	if deps.Storage == nil || deps.EventBus == nil {
+		return
+	}
+	deps.Storage.SetGuidanceCreatedHook(notify.NewGuidanceCreatedNotifier(deps.EventBus, deps.SlackNotifier, config.LoadConfig, dashboardBaseURL))
 }
 
 func buildSessionExistenceLookup(storage instanceDataLister, startedAt time.Time) func() map[string]struct{} {

@@ -136,6 +136,7 @@ alias(
 go_test(
     name = "session_test",
     srcs = [
+        "ac_owner_keep_test.go",
         "ac_waiver_test.go",
         "adaptive_poller_test.go",
         "attention_test_helpers_test.go",
@@ -293,6 +294,7 @@ go_test(
         "review_last_message_test.go",
         "review_queue_determiner_golden_test.go",
         "review_queue_determiner_idle_clock_test.go",
+        "review_queue_determiner_plan_review_test.go",
         "review_queue_determiner_test.go",
         "review_queue_example_test.go",
         "review_queue_flag_matrix_test.go",

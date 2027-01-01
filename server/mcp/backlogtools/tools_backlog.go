@@ -290,6 +290,8 @@ type backlogHandlers struct {
 	// github backs the issue import, duplicate-ref check, PR cross-check and
 	// caller-login lookup; nil fails them with ErrGitHubUnavailable.
 	github mcpkit.GitHub
+	// armAnswerWake is nil where no wake dispatcher can exist.
+	armAnswerWake AnswerWakeArmer
 
 	// resolveCallerGitHubLogin resolves the GitHub login of the identity this
 	// server is authenticated as, used by report_pr_created's override path
@@ -362,7 +364,7 @@ func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallTool
 	criteria, parseErr := domain.ParseAcCriteria(item.AcceptanceCriteria)
 	if parseErr == nil && len(criteria) > 0 {
 		sb.WriteString("## Acceptance Criteria\n")
-		for i, c := range criteria {
+		for _, c := range criteria {
 			var marker string
 			switch c.Status {
 			case "done":
@@ -372,7 +374,7 @@ func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallTool
 			default:
 				marker = "[ ]"
 			}
-			fmt.Fprintf(&sb, "%d. %s %s\n", i+1, marker, pipeline.SanitizeForAgentContext(c.Text, 500))
+			fmt.Fprintf(&sb, "%d. %s %s\n", c.Index, marker, pipeline.SanitizeForAgentContext(c.Text, 500))
 		}
 		sb.WriteString("\n")
 	}
@@ -475,7 +477,7 @@ func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallTool
 		// triage pass — a config change mid-pass must take effect for the
 		// very next prompt build, not the one already in flight.
 		if config.EffectiveTriageGuidanceHaltEnabled(config.LoadConfig()) {
-			sb.WriteString("4. If this item is genuinely ambiguous (not merely under-specified in a way you can resolve with reasonable judgment), do NOT guess: call create_guidance_request(scope=\"backlog-item\", item_id=<this item>, question_type, question_text) describing exactly what you need clarified, then end your turn WITHOUT calling submit_triage_result. You will be automatically re-triaged once the human answers — the answer will appear in this item's Activity Log on your next run.\n")
+			sb.WriteString("4. If this item is genuinely ambiguous (not merely under-specified in a way you can resolve with reasonable judgment), do NOT guess: call ask_owner(item_id=<this item>, title, questions) with every open question in one call, then end your turn WITHOUT calling submit_triage_result. A one-shot session is not woken, so wake_unavailable in the result is expected. If ask_owner is unavailable, reports the flag off, or returns reused=true (your questions were not added to the open ask), call create_guidance_request(scope=\"backlog-item\", item_id=<this item>, question_type, question_text) instead and end your turn the same way. You will be automatically re-triaged once the human answers — the answer will appear in this item's Activity Log on your next run.\n")
 		}
 	case "work":
 		sb.WriteString("## Your Role: Work\n")
@@ -1816,7 +1818,7 @@ func attemptedNotMetCriteria(item *backlogdto.BacklogItemData) []string {
 	var out []string
 	for _, c := range criteria {
 		if isAttemptedNotMet(c) {
-			out = append(out, fmt.Sprintf("%d: %s — %s", c.Index, c.Text, strings.TrimSpace(c.Note)))
+			out = append(out, fmt.Sprintf("%d: %s — %s", domain.CriterionNumber(c.Index), c.Text, strings.TrimSpace(c.Note)))
 		}
 	}
 	return out
@@ -3085,13 +3087,13 @@ func registerBacklogTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 
 	s.AddTool(
 		mcpgo.NewTool("report_progress",
-			mcpgo.WithDescription("Update one acceptance criterion status during implementation. Role: work only — do not call from triage or review sessions. Call after completing each AC criterion: status=pass marks it done, fail marks it blocked, in_progress marks it active. Use criteria_index=0 for the first criterion."),
+			mcpgo.WithDescription("Update one acceptance criterion status during implementation. Role: work only — do not call from triage or review sessions. Call after completing each AC criterion: status=pass marks it done, fail marks it blocked, in_progress marks it active. Use the number get_backlog_item shows for the criterion as criteria_index."),
 			mcpgo.WithString("item_id",
 				mcpgo.Description("UUID of the backlog item"),
 				mcpgo.Required(),
 			),
 			mcpgo.WithNumber("criteria_index",
-				mcpgo.Description("Zero-based index of the acceptance criterion to update (0 = first criterion)"),
+				mcpgo.Description("Number of the acceptance criterion to update, as shown by get_backlog_item"),
 				mcpgo.Required(),
 				mcpgo.Min(0),
 			),

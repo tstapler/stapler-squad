@@ -3,6 +3,8 @@ package flagsvc
 import (
 	"slices"
 
+	"github.com/tstapler/stapler-squad/server/services/access"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
@@ -387,6 +389,51 @@ var coreFlagSpecTable = []featureflags.Spec{
 	{
 		Name:        featureflags.ReviewQueueSnapshotFirstFlagName,
 		Description: "Deprecated no-op (ADR-042); kept registered so stored overrides do not break. Default: off.",
+	},
+	{
+		Name:        config.BacklogAutoMergeHoldFeatureFlag,
+		Description: "Hold backlog auto-merge: no backlog PR is set to auto-merge, and PRs already set are disarmed within seconds. Turning it off re-arms them. A red required check on a repository's default branch holds that repository by itself, and turning this off does not clear that. An agent's own `gh pr merge` is not blocked: auto-merge it arms is only disarmed at the next sweep, and an immediate merge goes through. Applies at once; global only. Default: off.",
+	},
+	{
+		Name:        config.AskOwnerFlag,
+		Description: "Batched questions (ask_owner): one Review Queue entry per item with a single Submit. Stages: stage:ui, then stage:effects (waive, approve and close answers apply; switch on by name, the global value never turns it on), then stage:tool (agents may ask). Off stops new writes; existing rows stay answerable. Applies at once. Default: off.",
+		Scopes:      config.AskOwnerScopes(),
+	},
+	{
+		Name:        config.FlagApprovalDeliveryCheck,
+		Description: "Report failure, not success, for an approval decision no hook can receive (after a server restart or once the hook stopped waiting). Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagPushSubscriptionChecks,
+		Description: "Push subscriptions: accept only browser push services, and stop sending when the sign-in that made a subscription is revoked. Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagPaneWriteGate,
+		Description: "Hold agent, automated and signed-out terminal writes (the auto-yes daemon still accepts dialogs for sessions you enabled it on, unless an approval is pending) while a session waits on an approval or dialog, including a Claude screen that cannot be read. Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagMCPRulesTightenOnly,
+		Description: "Agents using the MCP rule tools may only add deny or escalate rules, never edit, delete or allow. Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagSessionTokenHashing,
+		Description: "Store sign-in sessions by a hash of their token, not the token itself. Takes effect at the next server restart, which signs every browser out once. Turning it off keeps hashed sessions working and stores new ones as before; an older binary does not read hashed sessions. Default: off.",
+	},
+	{
+		Name:        config.FlagSetupTokenBootstrap,
+		Description: "Accept a print-qr-codes setup token only while no passkey is registered for the LAN or Tailscale address. Add more devices with an invite from a signed-in browser. A passkey from an old host name still counts: if none works, remove passkeys.json from the config directory and restart the server. Applies at once. Default: off.",
+	},
+	{
+		Name:        access.OwnerOnlyApprovalsFlag,
+		Description: "Only a signed-in browser may allow a tool call, loosen approval rules, write Claude or Slack config, change saved programs and session defaults, or start a session that skips prompts; deny always works, as do Slack clicks and rule reconciliation. It does not cover typing in the web or shell terminal. It does not stop commands being run through the app's shell or terminal features. Only the signed-in owner can change this flag. Default: off.",
+	},
+	{
+		Name:        config.FlagApprovalReviewerRestricted,
+		Description: "Run the autonomous-session approval reviewer with no tools, in an empty directory, and leave file-tool writes to Claude settings, .mcp.json and app config, and approval-rule loosening, for a person. Shell commands are not checked, so the reviewer can still approve a command that writes those files. A selected non-claude backend is replaced by claude, which can disable tools; if the call cannot be made without tools the request is left for a person. Applies at once. Default: off.",
+	},
+	{
+		Name:        config.FlagPolicyInputProtection,
+		Description: "Keep for a person any Write or Edit of Claude settings, .mcp.json, hooks, plugins or this app's config, rules and credential stores, and any Read or Grep that reaches a Claude or app credential file, whatever allow rules say. A run with nobody to answer is refused, as is one that bypasses permission prompts. Other credentials (SSH, cloud, gh) and shell commands are not covered. Applies to Claude Code, pi and OpenCode (blocked there), not Gemini or Antigravity. Applies at once. Default: off.",
 	},
 }
 

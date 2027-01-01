@@ -1,0 +1,14 @@
+{
+  "id": "guidance-request:submit-ask",
+  "type": "backend",
+  "service": "GuidanceRequestService",
+  "method": "SubmitAsk",
+  "protoFile": "proto/session/v1/guidance_request.proto",
+  "markerFound": true,
+  "handlerFile": "server/services/guidance/ask_submit.go",
+  "tested": true,
+  "testIds": [
+    "TestSubmitAsk_should_ApplyEachChoice_When_TargetsAreCurrent"
+  ],
+  "lastModified": "2026-12-31T07:15:02.745565337-08:00"
+}

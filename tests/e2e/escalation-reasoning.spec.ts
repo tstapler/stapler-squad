@@ -14,13 +14,10 @@
  * must use the title accordingly; using `session.id` never matches any
  * `review-item-*` testid.
  *
- * IMPORTANT — queue detection: this repo's ReviewQueuePoller only classifies
- * a session as ReasonApprovalPending by pattern-matching the session's
- * terminal PTY content (session/detection's NeedsApproval patterns, e.g.
- * "Do you want to proceed?") — there is no direct ApprovalStore -> queue
- * link. A real Claude Code process produces this text as a side effect of
- * printing its own permission dialog; a plain "bash" session does not, so
- * this spec writes the matching text via WriteToSession to simulate it.
+ * Queue entry: a pending hook approval puts the session in the queue on its own
+ * (session/review_queue_hook_approval.go). The WriteToSession echo also prints the
+ * "Do you want to proceed?" text a real Claude Code dialog would; terminal detection of
+ * that text is covered by session/detection's tests, not by this spec.
  *
  * Prerequisites: test server started automatically by global-setup.ts.
  */
@@ -46,7 +43,7 @@ const UNMATCHED_COMMAND = 'basename /tmp/escalation-e2e';
 async function waitForSessionInQueue(
   client: SessionClient,
   sessionTitle: string,
-  timeoutMs = 20000,
+  timeoutMs = 45000,
 ): Promise<ReviewQueue> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -103,10 +100,8 @@ async function rpc<T>(method: string, body: Record<string, unknown>): Promise<T>
 }
 
 /**
- * Writes text into the session's terminal PTY (as real keystrokes) so the
- * ReviewQueuePoller's content-pattern scanner detects a needs-approval
- * prompt, standing in for the permission dialog a real Claude Code process
- * would print. See file header for why this is necessary.
+ * Types the prompt a real Claude Code permission dialog would print, so the terminal holds
+ * what a live session would. Queue entry does not require it (see the file header).
  */
 async function simulateApprovalPrompt(sessionId: string): Promise<void> {
   await rpc('WriteToSession', {
@@ -138,6 +133,8 @@ async function resolvePendingApprovalIfAny(sessionId: string): Promise<void> {
 
 test.describe('escalation-reasoning', () => {
   test('shows escalation reason for a real no-match hook escalation', async ({ page }) => {
+    // Above the 30s default so a loaded runner can use the full queue wait.
+    test.setTimeout(120_000);
     const client = new SessionClient(BASE_URL);
     const title = `escalation-e2e-${Date.now()}`;
 

@@ -390,6 +390,7 @@ describe("TerminalOutput jump button and netPagesUp wiring (Story 1.2.7b)", () =
     scrollSettings.setOverride("tui");
     await renderTerminal();
     fireEvent.pointerDown(screen.getByRole("button", { name: "Page up" }));
+    fireEvent.pointerUp(screen.getByRole("button", { name: "Page up" }));
     expect(screen.getByRole("button", tuiLabel)).toBeTruthy();
     expect(streamMock.sendInput).toHaveBeenCalledWith(PG_UP);
   });
@@ -428,9 +429,9 @@ describe("TerminalOutput jump button and netPagesUp wiring (Story 1.2.7b)", () =
 
     // A full-snapshot write bumps connectionEpoch (the same signal a reconnect uses).
     await act(async () => {
-      (useTerminalStream as jest.Mock).mock.calls.at(-1)![0].onOutput("hello");
+      (useTerminalStream as jest.Mock).mock.calls.at(-1)?.[0].onOutput("hello");
     });
-    const manager = (TerminalStreamManager as unknown as jest.Mock).mock.results.at(-1)!.value;
+    const manager = (TerminalStreamManager as unknown as jest.Mock).mock.results.at(-1)?.value;
     act(() => manager.setOnFullSnapshot.mock.calls[0][0]());
 
     expect(trackers[0].invalidate).toHaveBeenCalledWith("reconnect");
@@ -518,7 +519,7 @@ describe("TerminalOutput jump button and netPagesUp wiring (Story 1.2.7b)", () =
 
 describe("Redraw waits for the fit to complete (Story 1.2.8 / 2.1.3b)", () => {
   const redraw = () => fireEvent.click(screen.getByRole("button", { name: "Redraw terminal (fixes a blank screen)" }));
-  const fitOptions = () => mockXtermHandle.refit.mock.calls.at(-1)![0];
+  const fitOptions = () => mockXtermHandle.refit.mock.calls.at(-1)?.[0];
 
   it("redrawButton_should_SendForcedResizeWithPostFitDims_When_FitCompletes", async () => {
     await renderTerminal();

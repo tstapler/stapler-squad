@@ -4,7 +4,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,8 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
+
+	"github.com/tstapler/stapler-squad/config"
 
 	"github.com/SherClockHolmes/webpush-go"
+
 	"github.com/tstapler/stapler-squad/log"
 )
 
@@ -36,7 +39,10 @@ type PushNotification struct {
 }
 
 type PushService struct {
-	subscriptions   map[string]PushSubscription
+	subscriptions   map[string]storedSubscription
+	signInRequired  atomic.Bool
+	checkEndpoint   func(string) error
+	checksOn        func() bool // push_subscription_checks, read live
 	vapidPrivateKey *ecdsa.PrivateKey
 	vapidPublicKey  string
 	mu              sync.RWMutex
@@ -46,7 +52,9 @@ type PushService struct {
 
 func NewPushService(configDir string) *PushService {
 	ps := &PushService{
-		subscriptions: make(map[string]PushSubscription),
+		subscriptions: make(map[string]storedSubscription),
+		checkEndpoint: validateEndpoint,
+		checksOn:      func() bool { return config.FlagOn(config.FlagPushSubscriptionChecks) },
 		subsPath:      filepath.Join(configDir, "push-subscriptions.json"),
 		vapidKeyPath:  filepath.Join(configDir, "vapid-keys.json"),
 	}
@@ -152,27 +160,11 @@ func (ps *PushService) GetVapidPublicKey() string {
 	return ps.vapidPublicKey
 }
 
-func (ps *PushService) Subscribe(sub PushSubscription) string {
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
-
-	hash := sha256.Sum256([]byte(sub.Endpoint))
-	subID := base64.RawURLEncoding.EncodeToString(hash[:])
-
-	ps.subscriptions[subID] = sub
-	ps.saveSubscriptions()
-
-	log.Info("added push subscription", "sub_id_prefix", subID[:8])
-	return subID
-}
-
 func (ps *PushService) Unsubscribe(endpoint string) bool {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 
-	hash := sha256.Sum256([]byte(endpoint))
-	subID := base64.RawURLEncoding.EncodeToString(hash[:])
-
+	subID := subscriptionID(endpoint)
 	if _, ok := ps.subscriptions[subID]; ok {
 		delete(ps.subscriptions, subID)
 		ps.saveSubscriptions()
@@ -184,23 +176,21 @@ func (ps *PushService) Unsubscribe(endpoint string) bool {
 }
 
 func (ps *PushService) GetSubscriptions() []PushSubscription {
+	on := ps.checksOn()
 	ps.mu.RLock()
 	defer ps.mu.RUnlock()
 
 	subs := make([]PushSubscription, 0, len(ps.subscriptions))
 	for _, sub := range ps.subscriptions {
-		subs = append(subs, sub)
+		if !on || !sub.Revoked {
+			subs = append(subs, sub.PushSubscription)
+		}
 	}
 	return subs
 }
 
 func (ps *PushService) SendNotification(notif PushNotification) int {
-	ps.mu.RLock()
-	subs := make([]PushSubscription, 0, len(ps.subscriptions))
-	for _, sub := range ps.subscriptions {
-		subs = append(subs, sub)
-	}
-	ps.mu.RUnlock()
+	subs := ps.recipients()
 
 	if len(subs) == 0 {
 		return 0
@@ -252,11 +242,15 @@ func (ps *PushService) sendToSubscription(sub PushSubscription, notif PushNotifi
 		return fmt.Errorf("failed to get private key PEM: %w", err)
 	}
 
-	resp, err := webpush.SendNotification(body, subInfo, &webpush.Options{
+	options := &webpush.Options{
 		VAPIDPrivateKey: privateKeyPEM,
 		VAPIDPublicKey:  ps.vapidPublicKey,
 		TTL:             60 * 60 * 24, // 24 hours
-	})
+	}
+	if ps.checksOn() {
+		options.HTTPClient = pushHTTPClient
+	}
+	resp, err := webpush.SendNotification(body, subInfo, options)
 	if resp != nil {
 		defer resp.Body.Close()
 		if resp.StatusCode == 410 || resp.StatusCode == 404 {
@@ -289,7 +283,7 @@ func (ps *PushService) loadSubscriptions() error {
 		return err
 	}
 
-	var subs map[string]PushSubscription
+	var subs map[string]storedSubscription
 	if err := json.Unmarshal(data, &subs); err != nil {
 		return err
 	}

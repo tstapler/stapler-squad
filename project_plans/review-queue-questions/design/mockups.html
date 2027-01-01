@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Needs you: question area mockups</title>
+<meta name="claude:search" content="Clickable mockups of a question area in a review queue, in three layouts: cards, split list and detail, and one question per screen. The viewer picks a layout, answers sample questions and sees what each answer would do. All content is invented and nothing is sent.">
+
+<style>
+/* Colours copied from web-app/src/styles/theme.css.ts: lightTheme, and cleanTheme (app default) for dark. */
+:root{--bg:#fff;--card:#f9f9f9;--hover:#f0f0f0;--fg:#0a0a0a;--fg2:#4a4a4a;--mut:#6b6b6b;--line:#e0e0e0;--strong:#8a919e;--pri:#0070f3;--onpri:#fff;--acc:rgba(0,112,243,.08);--accfg:#003d99;--okbg:#d1fae5;--ok:#065f46;--wbg:#fef3c7;--wfg:#92400e;--ebg:#fee2e2;--efg:#991b1b;--page:#cfd4dc;color-scheme:light}
+:root[data-theme=dark]{--bg:#0f1117;--card:#161b22;--hover:#1e2530;--fg:#e2e8f0;--fg2:#a0aec0;--mut:#8b9bb5;--line:#273349;--strong:#6b7280;--pri:#5457ef;--onpri:#fff;--acc:rgba(84,87,239,.16);--accfg:#9ea3fa;--okbg:#064e3b;--ok:#6ee7b7;--wbg:#4a2a0a;--wfg:#fbbf24;--ebg:#5c1a1a;--efg:#fca5a5;--page:#05060a;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--page);color:var(--fg);display:flex;flex-direction:column}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;padding:0 14px;border-radius:6px;border:1px solid var(--strong);background:var(--card)}
+button.pri{background:var(--pri);border-color:var(--pri);color:var(--onpri);font-weight:600}
+button.link{border:0;background:none;color:var(--accfg);padding:0 6px;text-decoration:underline}
+button[aria-disabled=true]{opacity:.55;cursor:not-allowed}
+button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+a{color:var(--accfg)}
+/* mock switcher (not part of the app) */
+#bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 10px;background:#111;color:#eee;font-size:13px}
+#bar button{min-height:32px;background:#222;color:#eee;border-color:#666;padding:0 10px}
+#bar button[aria-pressed=true]{background:#eee;color:#111}
+#bar b{margin-right:2px}#bar .sp{flex:1}
+body.bare #bar{display:none}
+#stage{flex:1;min-height:0;display:flex;justify-content:center}
+#app{container:app/size;width:100%;height:100%;background:var(--bg);position:relative;overflow:hidden}
+#stage.phone{align-items:flex-start;overflow:auto;padding:10px}
+#stage.phone #app{width:390px;height:844px;flex:none;border-radius:14px;box-shadow:0 0 0 6px #222}
+#shell{display:flex;flex-direction:column;height:100%}
+header{display:flex;align-items:center;gap:16px;height:56px;flex:none;padding:0 16px;background:#0a0a0a;color:#ededed}
+header nav{display:flex;gap:14px;color:#b4b4b4}header nav span[aria-current]{color:#fff;border-bottom:2px solid #7c83f7}
+.badge{display:inline-block;min-width:20px;padding:0 6px;border-radius:10px;background:var(--pri);color:var(--onpri);font-size:12px;text-align:center;font-weight:700}
+.strip{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 16px;border-bottom:1px solid var(--line);flex:none}
+.strip h1{font-size:16px;margin:0}.strip .meta{color:var(--fg2);white-space:nowrap}
+.sp{flex:1}
+.lanes{display:flex;gap:8px;padding:8px 16px;overflow-x:auto;flex:none}
+.lanes button{white-space:nowrap}.lanes button[aria-pressed=true]{background:var(--pri);color:var(--onpri);border-color:var(--pri)}
+.scroll{flex:1;min-height:0;overflow:auto}
+.col{max-width:860px;margin:0 auto;padding:12px 16px 32px}
+h2{font-size:15px;margin:8px 0}h3{font-size:14px;margin:0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--card);margin-bottom:12px}
+.chead{display:flex;gap:10px;align-items:center;width:100%;min-height:60px;text-align:left;border:0;background:none;padding:8px 14px}
+.chead>span:first-child{flex:1;min-width:0}.chead strong{display:block}
+.sub{color:var(--fg2);font-size:13px;display:block}
+.tag{display:inline-block;font-size:12px;border-radius:4px;padding:0 6px;background:var(--acc);color:var(--accfg);font-weight:600;white-space:nowrap}
+.tag.ok{background:var(--okbg);color:var(--ok)}.tag.warn{background:var(--wbg);color:var(--wfg)}.tag.err{background:var(--ebg);color:var(--efg)}
+.cbody{padding:0 14px}
+fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:12px 0;min-width:0}
+legend{float:left;width:100%;font-weight:600;padding:0;margin-bottom:4px}legend+*{clear:both}
+.why{color:var(--fg2);font-size:13px;margin:0 0 8px}
+.opt{display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:10px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px;background:var(--bg);cursor:pointer}
+.opt:has(input:checked){border-color:var(--pri);background:var(--acc);box-shadow:inset 0 0 0 1px var(--pri)}
+.opt input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--pri)}
+.opt .eff{display:block;color:var(--fg2);font-size:13px}
+textarea{width:100%;min-height:72px;padding:8px;border-radius:6px;border:1px solid var(--strong);background:var(--bg);font-size:16px}
+.hint{font-size:13px;padding:6px 8px;border-radius:6px;background:var(--wbg);color:var(--wfg);margin:4px 0 0}
+.qact{display:flex;gap:4px;flex-wrap:wrap}
+details{margin:6px 0;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+summary{min-height:44px;padding:11px 10px;cursor:pointer;font-size:13px}
+pre{margin:0;padding:8px 0;font:12px/1.5 Monaco,Menlo,monospace;overflow-x:auto;border-top:1px solid var(--line)}
+pre span{display:block;padding:0 10px;min-width:max-content}pre .a{background:var(--okbg);color:var(--ok)}pre .d{background:var(--ebg);color:var(--efg)}
+.md{padding:4px 12px 8px;border-top:1px solid var(--line);font-size:13px}
+.links{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:13px;margin:2px 0 8px}.links a{display:inline-block;padding:6px 0}
+.foot{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--strong);padding:8px 14px;border-radius:0 0 10px 10px;z-index:2}
+.foot .plan{font-size:13px;color:var(--fg2);margin-bottom:6px}
+.foot .row{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.results{list-style:none;margin:0 0 8px;padding:0;border-top:1px solid var(--line)}
+.results li{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);align-items:flex-start}
+.results .tag{min-width:92px;text-align:center}.results div{min-width:0;overflow-wrap:anywhere}
+.qrow{display:flex;gap:10px;align-items:center;width:100%;min-height:76px;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:8px 14px}
+.qrow>span:first-child{flex:1;min-width:0}.qrow strong{display:block}
+.qrow[aria-current=true]{background:var(--acc);box-shadow:inset 3px 0 0 var(--pri)}
+.group{padding:10px 14px 4px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+.empty{text-align:center;padding:40px 16px;border:1px dashed var(--strong);border-radius:10px;margin-bottom:16px}
+/* B: split */
+.split{flex:1;min-height:0;display:flex}
+.list{width:340px;flex:none;border-right:1px solid var(--line);overflow:auto}
+.pane{flex:1;min-width:0;display:flex;flex-direction:column}
+.dhead{display:flex;gap:8px;align-items:center;min-height:56px;padding:6px 14px;border-bottom:1px solid var(--line);flex:none}
+.dhead>div{flex:1;min-width:0}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr);gap:16px;padding:0 16px 16px;align-items:start}
+.two aside{position:sticky;top:0;padding-top:10px}
+.pane .foot{position:static;border-radius:0;flex:none}
+.back{display:none}
+/* C: guided */
+.start{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1px solid var(--pri);background:var(--acc);border-radius:10px;padding:14px;margin-bottom:14px}
+.start>div{flex:1;min-width:200px}
+.prog{display:flex;gap:4px;padding:8px 16px 0;flex:none}.prog i{height:6px;flex:1;border-radius:3px;background:var(--line)}.prog i.done{background:var(--pri)}.prog i.now{background:var(--fg)}
+.focus{max-width:720px;margin:0 auto;padding:12px 16px 24px}
+.focus fieldset{border:0}.focus legend{font-size:19px;line-height:1.35;margin-bottom:8px}.focus .opt{padding:14px}
+.tray{display:flex;gap:8px;padding:8px 16px;border-top:1px solid var(--strong);background:var(--card);flex:none;align-items:center}
+.tray .pri{min-width:160px}
+.bnav{display:none;flex:none;height:64px;border-top:1px solid var(--line);background:var(--card);justify-content:space-around;align-items:center;font-size:12px;color:var(--fg2)}
+.bnav [aria-current]{color:var(--fg);font-weight:700}
+#toast{position:absolute;left:50%;transform:translateX(-50%);bottom:90px;background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;z-index:9;white-space:nowrap}
+.kbd{font:12px Monaco,monospace;border:1px solid var(--strong);border-radius:4px;padding:0 5px;margin-left:auto;color:var(--mut)}
+.empty-wrap{display:none}
+@container app (max-width:700px){
+ header nav{display:none}
+ .strip,.lanes{padding-left:12px;padding-right:12px}.strip .meta.old{display:none}
+ .col,.focus{padding-left:10px;padding-right:10px}
+ .bnav{display:flex}
+ .list{width:100%;border:0}.split.open .list{display:none}.split:not(.open) .pane{display:none}
+ .back{display:inline-block}
+ .two{grid-template-columns:minmax(0,1fr);padding:0 12px 12px}.two aside{position:static;order:-1}
+ .foot .row button{flex:1}
+ .kbd{display:none}
+ header{height:48px}.strip{min-height:48px}.lanes{padding-top:4px;padding-bottom:4px}
+ .foot{padding:6px 10px}.foot .plan{margin-bottom:4px}.foot .row button{font-size:13px;padding:0 8px;flex:1 1 0}
+ .hideopen{display:none!important}
+ .list .empty-wrap{display:block}
+ .tray{padding:8px 10px}.tray .pri{flex:1;min-width:0}
+ .cbody{padding:0 10px}
+}
+</style>
+</head>
+<body>
+<div id="bar" role="toolbar" aria-label="Mockup controls"></div>
+<div id="stage"><div id="app"><div id="shell"></div><div id="toast" role="status"></div></div></div>
+<script>
+'use strict';
+const P=new URLSearchParams(location.search);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ---------- content ---------- */
+const waive=(id,title,why,rec,extra)=>Object.assign({id,kind:'waive',title,why,rec,
+ opts:[{v:'waive',l:'Waive this criterion',e:'The item no longer needs it. Cannot be undone from here.'},
+       {v:'keep',l:'Keep it, send back to the agent',e:'The agent gets your comment and works on it.'}]},extra);
+const ITEMS=[
+ {id:'jules',title:'Jules settings page: close out acceptance criteria',who:'backlog item · stuck in review',age:'2h',kind:'4 waivers',
+  intro:'Review failed on 4 criteria. The agent thinks 3 are already met or cannot be met by an agent.',
+  links:['PR #2211','Backlog item','Review verdict'],
+  ctx:[{t:'diff',h:'Diff: web-app/src/app/settings/jules/page.tsx (+41 −0)',b:['@@ new file @@','+// +feature: jules-settings','+export default function JulesSettingsPage() {','+  const { data } = useJulesConfigQuery();','+  return <SettingsResourceForm title="Google Jules" />;','+}']},
+       {t:'md',h:'Test output: jules-settings.spec.ts, 4 passed',b:'✓ shows the current API key state<br>✓ saves a new key<br>✓ rejects an empty key<br>✓ links to the setup guide<br><b>4 passed (11.8s)</b>'}],
+  qs:[waive('ac1','Criterion says jules-settings is not implemented, but the page exists and the spec passes 4/4','The reviewer searched for the old route name. Evidence: diff and test output.','waive'),
+      waive('ac2','“Dispatch succeeds against a real Jules account”','Needs your Jules credentials. No agent can run this.','waive'),
+      waive('ac3','“Settings form is usable at 390 px”','Not checked yet. The agent can check it with a 390×844 Playwright run.','keep'),
+      waive('ac4','“Error rate dashboard shows the new RPC”','Only observable after merge and deploy.','waive')]},
+ {id:'cache',title:'queue-snapshot-cache: 3 choices before I finish',who:'session · waiting 14 min, still doing unblocked work',age:'14m',kind:'3 questions',
+  links:['Session terminal','plan.md §3'],
+  ctx:[{t:'diff',h:'Diff: session/queue_snapshot.go (+6 −2)',b:['@@ -88,7 +88,11 @@','-func (q *Queue) Snapshot() []Item {','-	return q.load()','+func (q *Queue) Snapshot() []Item {','+	if s := q.cache.Load(); s != nil && s.fresh(q.ttl) {','+		return s.items','+	}','+	return q.refresh()',' }']}],
+  qs:[{id:'ttl',kind:'single',title:'How stale may the queue snapshot be?',why:'Shorter means more CPU on the live instance.',rec:'30',pre:true,
+        opts:[{v:'5',l:'5 seconds',e:'About 6× the refresh work.'},{v:'30',l:'30 seconds',e:'Matches the current poller.'},{v:'300',l:'5 minutes',e:'New items appear late.'}]},
+      {id:'fu',kind:'multi',title:'Which follow-ups should I file as backlog items?',why:'Found while working. None are part of this change.',rec:['flake','leak'],pre:true,
+        opts:[{v:'flake',l:'Flaky TestQueueSequence',e:'Failed 2 of 50 runs.'},{v:'leak',l:'Watcher goroutine not stopped on shutdown'},{v:'rename',l:'Rename Poller to Refresher'}]},
+      {id:'msg',kind:'text',title:'What should the banner say when the snapshot is stale?',why:'Leave empty and the agent uses its draft: “Showing results from 2 min ago”.',ph:'Type the wording, or anything else the agent should know'}]},
+ {id:'plan',title:'Plan review: keep tmux server alive across restarts',who:'backlog item · plan ready',age:'40m',kind:'plan',
+  links:['Full plan (plan.md)','ADR-007'],
+  ctx:[{t:'md',h:'Plan summary (3 tasks, 5 files)',open:true,b:'<ol><li>Pass <code>--tmux-keep-server</code> in the systemd and launchd units.</li><li>On startup, adopt sessions from the running server.</li><li>Add an e2e restart test.</li></ol><b>Risk:</b> an old tmux server keeps old config until it exits.'}],
+  qs:[{id:'pl',kind:'plan',title:'Approve this plan?',why:'Implementation starts only after approval.',rec:'approve',
+        opts:[{v:'approve',l:'Approve',e:'Starts an implementation session.'},{v:'revise',l:'Revise',e:'Returns the plan with your notes. Notes are required.'}]}]},
+ {id:'stale',title:'“Bump xterm to 5.6”: PR idle for 19 days',who:'backlog item · no session',age:'1d',kind:'1 question',
+  links:['PR #2034'],ctx:[{t:'md',h:'Why this is here',b:'CI is red on a removed API. Main has since moved to xterm 5.7.'}],
+  qs:[{id:'st',kind:'single',title:'Close it, or retry on current main?',why:'Retry starts a new session.',rec:'close',
+        opts:[{v:'close',l:'Close the item and the PR',e:'Cannot be undone from here.'},{v:'retry',l:'Retry from current main',e:'Starts one session.'}]}]}
+];
+const OTHERS=[['fix-scrollback-wrap','Approval needed: git push origin HEAD','3m'],['triage-flake-hunt','Stuck: no output for 25 min','25m']];
+
+/* ---------- state ---------- */
+let S;
+const fresh=()=>({ans:{},res:{},open:{},note:{},card:'jules',sel:'jules',detail:false,flow:null,empty:false,lane:'all'});
+S=fresh();
+let V=['a','b','c'].includes(P.get('v'))?P.get('v'):'a';
+const item=id=>ITEMS.find(i=>i.id===id);
+const A=(i,q)=>{const k=i+'.'+q;if(!S.ans[k]){const Q=item(i).qs.find(x=>x.id===q);S.ans[k]={v:Q.pre?[].concat(Q.rec):[],text:''}}return S.ans[k]};
+const pending=it=>it.qs.filter(q=>!(S.res[it.id]||{})[q.id]);
+const waiting=()=>S.empty?[]:ITEMS.filter(i=>pending(i).length);
+const answered=(i,q)=>{const a=A(i,q.id);return a.v.length>0||a.text.trim()!==''};
+const label=(q,v)=>q.opts.find(o=>o.v===v).l;
+
+/* What Submit will do, as short words. Effects come from choices only, never from typed text. */
+function effects(it){
+ const c={};let skipped=0,block=null;
+ const add=k=>c[k]=(c[k]||0)+1;
+ pending(it).forEach(q=>{const a=A(it.id,q.id),v=a.v[0],t=a.text.trim();
+  if(!v&&!t){skipped++;return}
+  if(q.kind==='waive'){v==='waive'?add('waive'):v==='keep'?add('send back'):add('note only (no waiver)')}
+  else if(q.kind==='plan'){if(v==='approve')add('approve plan');else if(v==='revise'){add('revise plan');if(!t)block='Add revision notes first.'}else add('note only (plan not approved)')}
+  else if(q.id==='st'){v?add(v==='close'?'close item':'retry item'):add('note only (nothing closed)')}
+  else add('answer')});
+ const parts=Object.entries(c).map(([k,n])=>k==='waive'?`waive ${n} ${n>1?'criteria':'criterion'}`:k==='send back'?`send ${n} back`:k==='answer'?`send ${n} answer${n>1?'s':''}`:k);
+ return{parts,skipped,block,n:parts.length};
+}
+function outcome(it,q){
+ const a=A(it.id,q.id),v=a.v[0],t=a.text.trim(),quote=t?` Your text went to the agent: “${esc(t)}”.`:'';
+ if(q.kind==='waive'){
+  if(v==='waive')return['ok','Waived','Criterion waived and recorded with your name.'+quote];
+  if(v==='keep')return['ok','Sent back','Criterion kept. The agent will work on it.'+quote];
+  return['warn','Not waived','Typed text did not waive anything. The criterion still applies.'+quote]}
+ if(q.kind==='plan'){
+  if(v==='approve')return['ok','Approved','Implementation session starting.'+quote];
+  if(v==='revise')return['ok','Sent back','Plan returned for revision.'+quote];
+  return['warn','Not approved','Typed text did not approve the plan.'+quote]}
+ if(q.id==='st'){
+  if(v==='close')return['err','Failed','Nothing was closed: PR #2034 changed after this was asked (new commit 3 min ago).'+quote,true];
+  if(v==='retry')return['ok','Retrying','New session started from current main.'+quote];
+  return['warn','Not changed','Typed text did not close or retry anything.'+quote]}
+ if(v)return['ok','Answered',esc(a.v.map(x=>label(q,x)).join(', '))+'.'+quote];
+ return['ok','Answered','Sent as your answer.'+quote];
+}
+function submit(id){
+ const it=item(id),e=effects(it);
+ if(!e.n){toast('Choose or type something first');return false}
+ if(e.block){toast(e.block);return false}
+ S.res[id]=S.res[id]||{};
+ pending(it).filter(q=>answered(id,q)).forEach(q=>{const o=outcome(it,q);S.res[id][q.id]={tag:o[0],word:o[1],msg:o[2],retry:o[3],title:q.title}});
+ return true;
+}
+function accept(id,qid){
+ const it=item(id);let n=0;
+ pending(it).forEach(q=>{if((!qid||q.id===qid)&&q.rec){const a=A(id,q.id);a.v=[].concat(q.rec);n++}});
+ if(!qid)toast(`Filled ${n} recommended. Nothing sent yet.`);
+}
+
+/* ---------- pieces ---------- */
+const det=(key,sum,body,open)=>`<details data-d="${key}" ${(S.open[key]??open)?'open':''}><summary>${esc(sum)}</summary>${body}</details>`;
+const context=it=>`<div class="links">${it.links.map(l=>`<a href="#" data-act="link">${esc(l)} ↗</a>`).join('')}</div>`+
+ it.ctx.map((c,n)=>det(it.id+n,c.h,c.t==='diff'?`<pre>${c.b.map(l=>`<span class="${l[0]==='+'?'a':l[0]==='-'?'d':''}">${esc(l)}</span>`).join('')}</pre>`:`<div class="md">${c.b}</div>`,c.open)).join('');
+function question(it,q,keys){
+ const a=A(it.id,q.id),k=it.id+'.'+q.id,type=q.kind==='multi'?'checkbox':'radio';
+ const recs=[].concat(q.rec||[]);
+ const opts=(q.opts||[]).map((o,n)=>`<label class="opt"><input type="${type}" name="${k}" value="${o.v}" data-f="${k}.${o.v}" ${a.v.includes(o.v)?'checked':''}><span><b>${esc(o.l)}</b> ${recs.includes(o.v)?'<span class="tag">Recommended</span>':''}${o.e?`<span class="eff">${esc(o.e)}</span>`:''}</span>${keys?`<span class="kbd">${n+1}</span>`:''}</label>`).join('');
+ const showText=q.kind==='text'||S.note[k]||a.text;
+ const ph=q.ph||(a.v.length?'Comment on your choice (sent to the agent)':'Answer in your own words (sent to the agent)');
+ return `<fieldset data-q="${k}"><legend>${esc(q.title)}</legend><p class="why">${esc(q.why)}</p>${opts}
+  ${showText?`<textarea data-t="${k}" data-f="${k}.t" aria-label="Comment: ${esc(q.title)}" placeholder="${esc(ph)}">${esc(a.text)}</textarea>`:''}
+  <div class="hint" data-hint="${k}" ${hintOn(q,a)?'':'hidden'}>${q.kind==='plan'?'Text alone will not approve the plan. Choose Approve or Revise.':'Text alone will not waive or close anything. Choose an option to do that.'}</div>
+  <div class="qact">${showText?'':`<button class="link" data-act="note" data-k="${k}" data-f="${k}.n">+ Comment or type an answer</button>`}
+  ${a.v.length&&type==='radio'?`<button class="link" data-act="clear" data-k="${k}">Clear choice</button>`:''}</div></fieldset>`;
+}
+const hintOn=(q,a)=>(q.kind==='waive'||q.kind==='plan'||q.id==='st')&&!a.v.length&&a.text.trim()!=='';
+const planText=it=>{const e=effects(it);return e.block?e.block:e.n?`Submit will: ${e.parts.join(', ')}.${e.skipped?` ${e.skipped} unanswered stay waiting.`:''}`:'Nothing chosen yet.'};
+const foot=it=>{const e=effects(it),rec=pending(it).some(q=>q.rec);
+ return `<div class="foot"><div class="plan" data-plan="${it.id}" aria-live="polite">${esc(planText(it))}</div><div class="row">${rec?`<button data-act="accept" data-i="${it.id}" data-f="${it.id}.acc">Accept all recommended</button>`:''}<button class="pri" data-act="submit" data-i="${it.id}" data-f="${it.id}.sub" data-sub="${it.id}" aria-disabled="${!e.n||!!e.block}">Submit ${e.n?pending(it).filter(q=>answered(it.id,q)).length+' of '+pending(it).length:''}</button></div></div>`};
+function results(it){
+ const r=Object.entries(S.res[it.id]||{});if(!r.length)return'';
+ const sess=it.id==='cache'?'Delivered to the running session.':it.id==='jules'?'No session running: a new one starts with your notes.':'Saved to the item.';
+ return `<h3 style="margin-top:8px">What your answers did</h3><ul class="results" role="status">${r.map(([q,x])=>`<li><span class="tag ${x.tag}">${x.word}</span><div><b>${esc(x.title)}</b><span class="sub">${x.msg}</span>${x.retry?`<button class="link" data-act="again" data-i="${it.id}" data-q2="${q}">Ask me again with the new state</button>`:''}</div></li>`).join('')}</ul><p class="sub">${sess}${pending(it).length?` ${pending(it).length} still waiting below.`:''}</p>`;
+}
+const status=it=>pending(it).length?`<span class="tag">${pending(it).length<it.qs.length?pending(it).length+' left':it.kind}</span>`:'<span class="tag ok">Answered</span>';
+const empty=()=>`<div class="empty"><h2>Nothing needs you</h2><p class="sub">2 sessions are working. New questions appear here and as a phone push.</p><button data-act="history">See what you answered today</button></div>`;
+const others=()=>`<h2>Rest of the queue</h2><div class="card">${OTHERS.map(o=>`<button class="qrow" data-act="link"><span><strong>${o[0]}</strong><span class="sub">${o[1]}</span></span><span class="sub">${o[2]}</span></button>`).join('')}</div>`;
+const nq=()=>waiting().reduce((n,i)=>n+pending(i).length,0);
+const appHeader=()=>`<header><b>Stapler Squad</b><nav><span>Sessions</span><span aria-current="page">Review Queue <span class="badge">${waiting().length+2}</span></span><span>Backlog</span><span>Settings</span></nav></header>`;
+const strip=()=>`<div class="strip"><h1>Review</h1><span class="meta">${waiting().length} need you · ${nq()} questions</span><span class="meta old">· oldest ${waiting().length?'1 day':'—'}</span><span class="sp"></span><button aria-label="Filter" data-act="link">Filter</button></div>`;
+const lanes=()=>`<div class="lanes"><button aria-pressed="${S.lane==='all'}" data-act="lane" data-l="all">All ${waiting().length+2}</button><button aria-pressed="${S.lane==='need'}" data-act="lane" data-l="need">Needs you ${waiting().length}</button><button data-act="link">Approve 1</button><button data-act="link">Stuck 1</button><button data-act="link">Working 2 ›</button></div>`;
+const bnav=()=>`<div class="bnav"><span>Sessions</span><span aria-current="page">Review <span class="badge">${waiting().length+2}</span></span><span>Backlog</span><span>More</span></div>`;
+
+/* ---------- variant A: feed of cards ---------- */
+function viewA(){
+ const list=S.empty?[]:ITEMS;
+ return appHeader()+strip()+lanes()+`<div class="scroll" data-s="a"><div class="col"><h2>Needs you</h2>${waiting().length?'':empty()}${list.map(it=>{const open=S.card===it.id;
+  return `<section class="card" aria-label="${esc(it.title)}" data-card="${it.id}"><button class="chead" data-act="card" data-i="${it.id}" data-f="${it.id}.h" aria-expanded="${open}"><span><strong>${esc(it.title)}</strong><span class="sub">${it.who} · ${it.age}</span></span>${status(it)}<span aria-hidden="true">${open?'▾':'▸'}</span></button>
+  ${open?`<div class="cbody">${results(it)}${pending(it).length?`${it.intro?`<p>${it.intro}</p>`:''}${context(it)}${pending(it).map(q=>question(it,q)).join('')}`:''}</div>${pending(it).length?foot(it):''}`:''}</section>`}).join('')}${S.lane==='all'?others():''}</div></div>`+bnav();
+}
+
+/* ---------- variant B: list + detail ---------- */
+function viewB(){
+ const list=S.empty?[]:ITEMS,it=S.empty?null:item(S.sel);
+ const i=ITEMS.indexOf(it);
+ const rows=`${S.empty?"":`<div class="group">Needs you · ${waiting().length}</div>`}${list.map(x=>`<button class="qrow" data-act="sel" data-i="${x.id}" data-f="${x.id}.r" aria-current="${x.id===S.sel}"><span><strong>${esc(x.title)}</strong><span class="sub">${x.who}</span>${status(x)}</span><span class="sub">${x.age}</span></button>`).join('')}${S.lane==='all'?`<div class="group">Rest of the queue</div>${OTHERS.map(o=>`<button class="qrow" data-act="link"><span><strong>${o[0]}</strong><span class="sub">${o[1]}</span></span><span class="sub">${o[2]}</span></button>`).join('')}`:''}`;
+ const pane=it?`<div class="dhead"><button class="back" data-act="back" aria-label="Back to list">‹</button><div><h3>${esc(it.title)}</h3><span class="sub">${it.who} · ${it.age}</span></div><button data-act="step" data-d="-1" aria-label="Previous item" ${i<1?'disabled':''}>↑</button><button data-act="step" data-d="1" aria-label="Next item" ${i>=ITEMS.length-1?'disabled':''}>↓</button></div>
+  <div class="scroll" data-s="b-${it.id}"><div class="two"><div>${results(it)}${pending(it).map(q=>question(it,q)).join('')}${pending(it).length?'':'<p><button data-act="step" data-d="1">Next item ›</button></p>'}</div><aside aria-label="Context">${it.intro?`<p>${it.intro}</p>`:''}${context(it)}</aside></div></div>${pending(it).length?foot(it):''}`:`<div class="col">${empty()}</div>`;
+ const open=S.detail&&!S.empty;
+ return appHeader()+`<div class="${open?'hideopen':''}">${strip()}${lanes()}</div><div class="split ${open?'open':''}"><div class="list" data-s="bl">${S.empty?`<div class="col empty-wrap">${empty()}</div>`:''}${rows}</div><div class="pane">${pane}</div></div>`+bnav();
+}
+
+/* ---------- variant C: guided, one question per screen ---------- */
+const flowList=()=>{const f=S.flow;return item(f.id).qs.filter(q=>f.ids.includes(q.id))};
+function startFlow(id){const it=item(id);S.flow={id,ids:pending(it).map(q=>q.id),step:0,done:!pending(it).length}}
+function viewC(){
+ const f=S.flow;
+ if(f&&!S.empty){
+  const it=item(f.id),qs=flowList(),n=qs.length,review=f.step>=n;
+  const head=`<div class="dhead"><button data-act="exit" aria-label="Close and keep answers as draft">✕</button><div><h3>${esc(it.title)}</h3><span class="sub">${f.done?'Sent':review?'Check your answers':`Question ${f.step+1} of ${n}`} · ${it.who}</span></div></div>`;
+  if(f.done){const nx=waiting().find(x=>x.id!==it.id)||waiting()[0];
+   return appHeader()+head+`<div class="scroll" data-s="cd"><div class="focus">${results(it)}</div></div><div class="tray"><button data-act="exit">Back to queue</button><span class="sp"></span>${nx?`<button class="pri" data-act="start" data-i="${nx.id}">Next item ›</button>`:''}</div>`+bnav()}
+  const prog=`<div class="prog" aria-hidden="true">${qs.map((q,i)=>`<i class="${i===f.step?'now':answered(it.id,q)?'done':''}"></i>`).join('')}</div>`;
+  if(review){const e=effects(it);
+   return appHeader()+head+prog+`<div class="scroll" data-s="cr"><div class="focus"><h2>Check your answers</h2><ul class="results">${qs.map((q,i)=>{const a=A(it.id,q.id),t=a.text.trim(),ok=answered(it.id,q),textOnly=hintOn(q,a);
+     return `<li><span class="tag ${!ok||textOnly?'warn':''}">${!ok?'Skipped':textOnly?'Note only':'Ready'}</span><div><b>${esc(q.title)}</b><span class="sub">${a.v.map(v=>esc(label(q,v))).join(', ')}${t?` ${a.v.length?'· ':''}“${esc(t)}”`:''}${!ok?'Stays waiting.':''}${textOnly?' — will not waive, approve or close.':''}</span><button class="link" data-act="goto" data-n="${i}">Change</button></div></li>`}).join('')}</ul><p data-plan="${it.id}"><b>${esc(planText(it))}</b></p></div></div><div class="tray"><button data-act="goto" data-n="${n-1}">‹ Back</button><span class="sp"></span><button class="pri" data-act="submit" data-i="${it.id}" aria-disabled="${!e.n||!!e.block}">Submit</button></div>`+bnav()}
+  const q=qs[f.step];
+  return appHeader()+head+prog+`<div class="scroll" data-s="c-${q.id}"><div class="focus">${f.step===0&&it.intro?`<p>${it.intro}</p>`:''}${question(it,q,true)}${context(it)}</div></div>
+   <div class="tray"><button data-act="goto" data-n="${f.step-1}" ${f.step?'':'disabled'}>‹ Back</button>${q.rec?`<button data-act="use" data-i="${it.id}" data-q2="${q.id}">Use recommended</button>`:''}<span class="sp"></span><button class="pri" data-act="goto" data-n="${f.step+1}">${answered(it.id,q)?(f.step===n-1?'Review ›':'Next ›'):'Skip ›'}</button></div>`+bnav();
+ }
+ const w=waiting();
+ return appHeader()+strip()+lanes()+`<div class="scroll" data-s="ch"><div class="col">${w.length?`<div class="start"><div><h2 style="margin:0">Needs you: ${nq()} questions on ${w.length} items</h2><span class="sub">About one tap each. Recommended answers are marked.</span></div><button class="pri" data-act="start" data-i="${w[0].id}">Start answering ›</button></div>`:empty()}
+  ${w.length?`<div class="card">${(S.empty?[]:ITEMS).map(x=>`<button class="qrow" data-act="start" data-i="${x.id}" data-f="${x.id}.r"><span><strong>${esc(x.title)}</strong><span class="sub">${x.who}</span></span>${status(x)}<span class="sub">${x.age}</span></button>`).join('')}</div>`:''}${S.lane==='all'?others():''}</div></div>`+bnav();
+}
+
+/* ---------- render and events ---------- */
+const shell=document.getElementById('shell');
+function render(){
+ const scroll={};shell.querySelectorAll('[data-s]').forEach(e=>scroll[e.dataset.s]=e.scrollTop);
+ const f=document.activeElement&&document.activeElement.dataset.f;
+ shell.innerHTML=({a:viewA,b:viewB,c:viewC})[V]();
+ shell.querySelectorAll('[data-s]').forEach(e=>e.scrollTop=scroll[e.dataset.s]||0);
+ if(f){const el=shell.querySelector(`[data-f="${f}"]`);el&&el.focus({preventScroll:true})}
+ bar();
+}
+let tt;function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',2400)}
+const stage=document.getElementById('stage');
+const theme=t=>document.documentElement.dataset.theme=t;
+function bar(){
+ const b=(a,v,l,on)=>`<button data-bar="${a}" data-v="${v}" aria-pressed="${on}">${l}</button>`;
+ const t=document.documentElement.dataset.theme,ph=stage.classList.contains('phone');
+ document.getElementById('bar').innerHTML='<b>Mockup:</b>'+b('v','a','A Cards',V==='a')+b('v','b','B Split',V==='b')+b('v','c','C Guided',V==='c')+'<span class="sp"></span>'+b('size','desk','Desktop',!ph)+b('size','phone','Phone 390×844',ph)+b('theme',t==='dark'?'light':'dark',t==='dark'?'Light':'Dark',false)+b('empty','','Empty state',S.empty)+b('reset','','Reset',false);
+}
+document.getElementById('bar').addEventListener('click',e=>{const b=e.target.closest('[data-bar]');if(!b)return;const{bar:a,v}=b.dataset;
+ if(a==='v'){V=v}if(a==='size')stage.classList.toggle('phone',v==='phone');if(a==='theme')theme(v);if(a==='empty')S.empty=!S.empty;if(a==='reset')S=fresh();render()});
+shell.addEventListener('change',e=>{const i=e.target;if(!i.matches('.opt input'))return;const[it,q]=i.name.split('.'),a=A(it,q);
+ a.v=i.type==='radio'?[i.value]:i.checked?[...a.v,i.value]:a.v.filter(x=>x!==i.value);render()});
+/* Typing updates the summary in place so the textarea keeps focus. */
+shell.addEventListener('input',e=>{const k=e.target.dataset.t;if(!k)return;const[i,q]=k.split('.'),it=item(i),a=A(i,q);a.text=e.target.value;
+ shell.querySelector(`[data-hint="${k}"]`).hidden=!hintOn(it.qs.find(x=>x.id===q),a);
+ const ef=effects(it);shell.querySelectorAll(`[data-plan="${i}"]`).forEach(p=>p.textContent=planText(it));
+ shell.querySelectorAll(`[data-act=submit][data-i="${i}"]`).forEach(b=>{b.setAttribute('aria-disabled',!ef.n||!!ef.block);if(b.dataset.sub)b.textContent='Submit '+(ef.n?pending(it).filter(x=>answered(i,x)).length+' of '+pending(it).length:'')});
+ if(V==='c'){const nx=shell.querySelector('.tray .pri');const f=S.flow;nx.textContent=answered(i,it.qs.find(x=>x.id===q))?(f.step===f.ids.length-1?'Review ›':'Next ›'):'Skip ›'}});
+shell.addEventListener('toggle',e=>{if(e.target.dataset.d)S.open[e.target.dataset.d]=e.target.open},true);
+shell.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const d=b.dataset;
+ switch(d.act){
+  case'link':e.preventDefault();toast('Not wired in the mockup');return;
+  case'history':toast('Opens answered history');return;
+  case'card':S.card=S.card===d.i?null:d.i;break;
+  case'note':S.note[d.k]=1;render();shell.querySelector(`[data-t="${d.k}"]`).focus();return;
+  case'clear':{const[i,q]=d.k.split('.');A(i,q).v=[];break}
+  case'accept':accept(d.i);break;
+  case'use':accept(d.i,d.q2);break;
+  case'submit':if(!submit(d.i))return;if(V==='c')S.flow.done=true;break;
+  case'again':delete S.res[d.i][d.q2];delete S.ans[d.i+'.'+d.q2];if(V==='c')startFlow(d.i);break;
+  case'sel':S.sel=d.i;S.detail=true;break;
+  case'back':S.detail=false;break;
+  case'step':{const n=ITEMS[(ITEMS.findIndex(x=>x.id===S.sel)+ +d.d+ITEMS.length)%ITEMS.length];S.sel=n.id;break}
+  case'start':startFlow(d.i);break;
+  case'exit':S.flow=null;break;
+  case'goto':S.flow.step=+d.n;break;
+  case'lane':S.lane=d.l;break;
+ }
+ render()});
+document.addEventListener('keydown',e=>{if(V!=='c'||!S.flow||S.flow.done||e.ctrlKey||e.metaKey||e.altKey||/TEXTAREA|BUTTON|A|SUMMARY/.test(e.target.tagName))return;
+ const q=flowList()[S.flow.step];if(!q)return;const o=(q.opts||[])[+e.key-1];
+ if(o){const a=A(S.flow.id,q.id);a.v=q.kind==='multi'?(a.v.includes(o.v)?a.v.filter(x=>x!==o.v):[...a.v,o.v]):[o.v];render()}
+ else if(e.key==='Enter'){S.flow.step++;render()}});
+
+/* URL presets: ?v=a|b|c &bare=1 &theme=light|dark &state=filled|result|review|empty|detail|step */
+if(item(P.get('item'))){S.card=S.sel=P.get('item')}
+theme(P.get('theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'));
+if(P.get('bare'))document.body.classList.add('bare');
+(function preset(){
+ const s=P.get('state');
+ if(s==='empty')S.empty=true;
+ if(s==='filled'||s==='result'||s==='review'){accept('jules');S.ans['jules.ac3']={v:[],text:'Check it on my phone width, do not waive'};}
+ if(s==='result')submit('jules');
+ if(s==='detail'||(V==='b'&&s))S.detail=s!=='empty';
+ if(V==='c'){if(s==='step'||s==='filled'){startFlow(P.get('item')||'jules')}if(s==='review'){startFlow('jules');S.flow.step=4}if(s==='result'){S.flow={id:'jules',ids:['ac1','ac2','ac3','ac4'],step:4,done:true}}}
+ document.getElementById('toast').style.display='none';
+})();
+render();
+</script>
+</body>
+</html>

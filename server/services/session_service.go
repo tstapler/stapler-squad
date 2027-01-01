@@ -208,6 +208,8 @@ type SessionService struct {
 	debugLogs       *debuglogs.Service
 	windowFocus     *windowfocus.Service
 	rulesSvc        *rules.RulesService
+	// ownerOnlyApprovals overrides the approval_owner_only flag read in tests.
+	ownerOnlyApprovals func() bool
 	// taggingRulesSvc is exposed over ListTaggingRules/UpsertTaggingRule/DeleteTaggingRule
 	// (Phase 5 of the session-classifier-pipeline project). nil-safe: those RPC handlers
 	// guard with `if s.taggingRulesSvc == nil` and return CodeUnimplemented, mirroring the
@@ -770,6 +772,7 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 		log.Warn("failed to get config dir for approval persistence", "err", configErr)
 	}
 	approvalStore := approvalkit.NewApprovalStore(approvalFilePath)
+	approvalStore.SetDeliveryCheck(func() bool { return config.FlagOn(config.FlagApprovalDeliveryCheck) })
 	reviewQueueSvc := reviewqueuerpc.NewReviewQueueService(reviewQueue, concStorage, eventBus)
 
 	notificationSvc := notify.NewNotificationService(notify.NewNotificationRateLimiter(10, 20), eventBus)

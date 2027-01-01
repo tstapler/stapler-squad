@@ -128,6 +128,7 @@ export const actions = style({
 });
 
 export const answerButton = style({
+  minHeight: "44px",
   padding: `${vars.space["2"]} ${vars.space["3"]}`,
   border: `1px solid ${vars.color.borderColor}`,
   borderRadius: vars.radii.md,
@@ -166,7 +167,29 @@ export const shortAnswerInput = style({
   background: vars.color.background,
   color: vars.color.textPrimary,
   fontSize: vars.fontSize.sm,
+  // Below 16px iOS zooms the page when the field is focused.
+  "@media": { "(max-width: 640px)": { fontSize: "16px" } },
 });
+
+export const waiverHint = style({ margin: 0, fontSize: vars.fontSize.sm, color: vars.color.warningText });
+
+export const ownerCards = style({ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: vars.space["3"] });
+/** Inside the review queue the cards must not push the queue off screen. */
+export const ownerCardsScroll = style({ maxHeight: "min(35dvh, 20rem)", overflowY: "auto", marginTop: vars.space["2"] });
+export const ownerCard = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: vars.space["2"],
+  flexShrink: 0,
+  minWidth: 0,
+  border: `1px solid ${vars.color.borderColor}`,
+  borderLeft: `3px solid ${vars.color.warningText}`,
+  borderRadius: vars.radii.lg,
+  background: vars.color.cardBackground,
+  padding: vars.space["3"],
+});
+export const ownerCardQuestion = style({ margin: 0, color: vars.color.textPrimary, whiteSpace: "pre-wrap", overflowWrap: "anywhere" });
+export const ownerCardLink = style({ fontSize: vars.fontSize.sm, alignSelf: "flex-start" });
 
 /** Pending request_owner_action: only the owner can unblock the agent, so it gets a warning edge. */
 export const ownerActionItem = style({

@@ -31,7 +31,7 @@ func (h *TriageHandlers) continueTriageAfterStatus(caller headless.PoolClient, i
 	defer cancel()
 	raw, err := caller.CallBlocking(ctx, headless.FeatureKeyTriage, headless.HeadlessTriageSystemPrompt(),
 		prompt+continuationSuffix,
-		headless.CallOptions{WorkDir: workDir, Model: model},
+		headless.CallOptions{WorkDir: workDir, Model: model, FreshSession: true},
 		func(usd float64, ok bool) { cost, priced = usd, ok })
 	if err != nil {
 		log.Warn("[TriggerTriage] continuation call failed", "item", itemID, "error", err)

@@ -108,21 +108,9 @@ var spawnSF singleflight.Group //nolint:exhaustruct
 //
 // Spawned distinguishes which case it was: true only when THIS call actually
 // started a new tymuxd process (the reuse path -- an already-healthy daemon
-// answered checkDaemonHealthy before any spawn was attempted -- always
-// leaves this false). This matters because StopTymuxd() kills whatever PID
-// is recorded in the shared, per-configDir tymuxd.pid file: two processes
-// sharing the same STAPLER_SQUAD_INSTANCE (including the default/"shared"
-// instance, or a named instance started twice) can observe the SAME
-// already-running daemon via the reuse path. A caller that registers a
-// stop-on-shutdown hook unconditionally -- rather than gating it on
-// Spawned -- risks killing a daemon a DIFFERENT, still-running process
-// depends on. This is the exact "isolated by config dir but sharing the
-// daemon/socket underneath" hazard config.IsNamedInstance's doc comment
-// documents for tmux (an orphan sweep once killed 5 unrelated production
-// tmux sessions); do not reintroduce it here unguarded (see
-// session/procbackend/backend_tymux.go's Story 2.1.3 callers and main.go's Epic 2.2
-// OnStop registration, both of which must check Spawned before registering
-// a stop hook).
+// answered checkDaemonHealthy before any spawn was attempted -- leaves this
+// false). Several servers may share one daemon, so shutdown paths must use
+// StopOwnedTymuxd, never StopTymuxd.
 type TymuxdReady struct {
 	Spawned bool
 }
@@ -474,8 +462,7 @@ func openTymuxdOutputLog() *os.File {
 
 // startDaemonAttempt spawns tymuxd from cfg.BinaryPath and returns its
 // *os.Process. Follows the same detached-daemon pattern used elsewhere in
-// this codebase: detached Stdin, a parent-death-aware SysProcAttr
-// (EnsurePdeathsig, below), a PID file written to $configDir/tymuxd.pid
+// this codebase: detached Stdin, its own session (detachFromSession), a PID file written to $configDir/tymuxd.pid
 // (distinct filename from other daemons' PID files), and
 // a background cmd.Wait() so an exited child is reaped, never left a zombie. Stdout/Stderr are captured to
 // $configDir/tymuxd-output.log (openTymuxdOutputLog), not discarded.
@@ -518,13 +505,6 @@ func startDaemonAttempt(cfg DaemonConfig) (*os.Process, error) {
 		cmd.Stderr = out
 	}
 
-	// Adopt the existing SIGKILL-on-parent-death convention (not SIGTERM) --
-	// same as session/external_tmux_streamer.go, session/mux/multiplexer.go,
-	// and session/tmux/server_registry.go's use of this helper. A known gap
-	// on macOS (no Pdeathsig equivalent) is accepted here too, same as those
-	// call sites: the next EnsureDaemonRunning call's health-check-and-reap
-	// path is what recovers from an orphaned tymuxd on that platform.
-	safeexec.EnsurePdeathsig(cmd)
 	detachFromSession(cmd)
 
 	if err := cmd.Start(); err != nil {
@@ -608,7 +588,11 @@ func ensureDaemonRunningWithRetry(healthy func() bool, attempts int, backoffStar
 // a fresh context.Background()-derived timeout inside the closure rather
 // than depending on any one caller's context.
 func EnsureDaemonRunning(ctx context.Context, cfg DaemonConfig) (TymuxdReady, error) {
-	return ensureDaemonRunning(ctx, cfg, daemonRestartColdStart)
+	ready, err := ensureDaemonRunning(ctx, cfg, daemonRestartColdStart)
+	if err == nil || ready.Spawned {
+		holdTymuxd()
+	}
+	return ready, err
 }
 
 // ensureDaemonRunning is EnsureDaemonRunning with the tymux_daemon_restarts_total reason to

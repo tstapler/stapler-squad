@@ -6,12 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/pkg/localtoken"
 	"github.com/tstapler/stapler-squad/server/services/antigravityexport"
+	"github.com/tstapler/stapler-squad/server/services/secretscan"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
@@ -139,7 +142,7 @@ func handleCheck() {
 	} else if *opencodeMode {
 		writeOpenCodeHookDecision(result)
 	} else {
-		writeHookDecision(result)
+		writeHookDecision(result, payload.PermissionMode)
 	}
 }
 
@@ -203,8 +206,9 @@ type hookSpecificOutput struct {
 }
 
 // writeHookDecision writes the Claude Code PreToolUse hook JSON for allow/deny decisions.
-// For Escalate, it writes nothing — Claude Code then shows its own permission prompt.
-func writeHookDecision(result classifier.ClassificationResult) {
+// For Escalate, it writes nothing — Claude Code then shows its own permission prompt — except
+// for a policy-input hold, which says "ask" or "deny" (classifier.PolicyHoldDecision).
+func writeHookDecision(result classifier.ClassificationResult, permissionMode string) {
 	switch result.Decision {
 	case classifier.AutoAllow:
 		reason := result.Reason
@@ -236,6 +240,19 @@ func writeHookDecision(result classifier.ClassificationResult) {
 		}
 	default:
 		// Escalate: write nothing; Claude Code shows its own permission prompt.
+		if result.RuleID != classifier.RuleIDPolicyInput {
+			return
+		}
+		decision, reason := classifier.PolicyHoldDecision(permissionMode, result.Reason)
+		if err := json.NewEncoder(os.Stdout).Encode(hookOutput{
+			HookSpecificOutput: hookSpecificOutput{
+				HookEventName:            "PreToolUse",
+				PermissionDecision:       decision,
+				PermissionDecisionReason: reason,
+			},
+		}); err != nil {
+			log.Warn("Failed to write held hook decision to stdout", "err", err)
+		}
 	}
 }
 
@@ -533,13 +550,21 @@ func parseGeminiPayload(defaultSource string) classifier.PermissionRequestPayloa
 	}
 }
 
-func handleServe() {
+// parseServeFlags returns the listen address and database path for "serve".
+// /classify has no authentication, so the default is loopback only.
+func parseServeFlags(args []string) (addr, dbPath string) {
 	serveCmd := flag.NewFlagSet("serve", flag.ExitOnError)
+	host := serveCmd.String("host", "127.0.0.1", `Address to listen on; --host "" listens on every interface (unauthenticated)`)
 	port := serveCmd.Int("port", 8544, "Port to listen on")
-	dbPath := serveCmd.String("db", getDefaultDBPath(), "Path to SQLite database")
-	_ = serveCmd.Parse(os.Args[2:]) // flag.ExitOnError already exits the process on a parse failure
+	db := serveCmd.String("db", getDefaultDBPath(), "Path to SQLite database")
+	_ = serveCmd.Parse(args) // flag.ExitOnError already exits the process on a parse failure
+	return net.JoinHostPort(*host, strconv.Itoa(*port)), *db
+}
 
-	storage := loadStorage(*dbPath)
+func handleServe() {
+	addr, dbPath := parseServeFlags(os.Args[2:])
+
+	storage := loadStorage(dbPath)
 	defer storage.Close()
 
 	c := loadClassifier(storage)
@@ -570,8 +595,8 @@ func handleServe() {
 		}
 	})
 
-	fmt.Fprintf(os.Stderr, "SSQ-Hooks server starting on port %d (DB: %s)...\n", *port, *dbPath)
-	if err := http.ListenAndServe(fmt.Sprintf(":%d", *port), nil); err != nil {
+	fmt.Fprintf(os.Stderr, "SSQ-Hooks server listening on %s (DB: %s)...\n", addr, dbPath)
+	if err := http.ListenAndServe(addr, nil); err != nil {
 		fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 		os.Exit(1)
 	}
@@ -734,18 +759,19 @@ func loadClassifier(storage *session.Storage) *classifier.RuleBasedClassifier {
 
 func recordResult(storage *session.Storage, payload classifier.PermissionRequestPayload, result classifier.ClassificationResult, durationMs int64) {
 	cmd, _ := payload.ToolInput["command"].(string)
+	safe := secretscan.RedactCommand(cmd)
 
 	entry := domain.AnalyticsData{
 		ID:             uuid.New().String(),
 		ToolName:       payload.ToolName,
-		CommandPreview: cmd,
+		CommandPreview: safe.Text,
 		Cwd:            payload.Cwd,
 		Decision:       decisionString(result.Decision),
 		RiskLevel:      riskLevelString(result.RiskLevel),
 		RuleID:         result.RuleID,
 		RuleName:       result.RuleName,
-		Reason:         result.Reason,
-		Alternative:    result.Alternative,
+		Reason:         secretscan.RedactForModel(result.Reason),
+		Alternative:    secretscan.RedactForModel(result.Alternative),
 		DurationMs:     durationMs,
 		CreatedAt:      time.Now(),
 	}
@@ -757,9 +783,9 @@ func recordResult(storage *session.Storage, payload classifier.PermissionRequest
 	// Extract program info
 	if payload.ToolName == "Bash" && cmd != "" {
 		info := classifier.ParseBashCommand(cmd)
-		entry.CommandProgram = info.Program
+		entry.CommandProgram = safe.Part(info.Program)
 		entry.CommandCategory = info.Category
-		entry.CommandSubcategory = info.Subcommand
+		entry.CommandSubcategory = safe.Part(info.Subcommand)
 		if classifier.PythonPrograms[info.Program] {
 			pyInfo := classifier.ParsePythonCommand(cmd)
 			entry.PythonImports = pyInfo.Imports

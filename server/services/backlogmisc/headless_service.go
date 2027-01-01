@@ -68,9 +68,7 @@ func (s *HeadlessService) RunHeadlessCall(
 	defer cancel()
 
 	// Forward model override from the request so callers can select a specific model.
-	ch, err := s.pool.CallWithOptions(callCtx, featureKey, req.Msg.SystemPrompt, req.Msg.UserPrompt, headless.CallOptions{
-		Model: req.Msg.Model,
-	})
+	ch, err := s.pool.CallWithOptions(callCtx, featureKey, req.Msg.SystemPrompt, req.Msg.UserPrompt, headless.CallOptions{Model: req.Msg.Model, FreshSession: true})
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, fmt.Errorf("headless call start: %w", err))
 	}

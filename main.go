@@ -16,6 +16,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -422,14 +423,6 @@ var (
 				// is tmux, so a session pinned to tymux by a prior process finds a daemon
 				// running when it resumes.
 				monitorTymuxd := func(ctx context.Context, daemonCfg tymux.DaemonConfig) {
-					var onSpawn func()
-					if !tymuxdKeepServerFlag {
-						// A daemon the monitor started has no startup OnStop hook; register one so
-						// it is stopped after the session close hooks (hooks run in reverse order).
-						onSpawn = func() {
-							a.OnStop("tymuxd", func(context.Context) error { return tymux.StopTymuxd(tymux.ShutdownStopReason) })
-						}
-					}
 					tymux.MonitorDaemon(ctx, daemonCfg, func() bool {
 						current := config.LoadConfig()
 						if tymuxNeeded(current, proccontract.ResolveSessionBackend(current, "", "")) {
@@ -446,7 +439,7 @@ var (
 							}
 						}
 						return false
-					}, onSpawn)
+					})
 				}
 				if tymuxNeeded(cfg, resolvedBackend) {
 					if err := startTymuxdSupervisor(ctx, tymux.ResolveDaemonConfig(), strictStartup, tymuxdKeepServerFlag,
@@ -454,6 +447,7 @@ var (
 						return err
 					}
 				} else {
+					registerTymuxdStop(tymuxdKeepServerFlag, a.OnStop)
 					a.Go("tymuxd-supervisor", func(ctx context.Context) { monitorTymuxd(ctx, tymux.ResolveDaemonConfig()) })
 				}
 
@@ -829,6 +823,10 @@ var (
 			if err != nil {
 				return fmt.Errorf("get config dir: %w", err)
 			}
+			note, err := checkSetupTokenUsable()
+			if err != nil {
+				return err
+			}
 			setupTokenPath := filepath.Join(configDir, serverauth.SetupTokenDir, serverauth.SetupTokenFile)
 			mgr := serverauth.NewSetupManager()
 			token, err := mgr.GenerateToFile(setupTokenPath)
@@ -836,6 +834,9 @@ var (
 				return fmt.Errorf("generate setup token: %w", err)
 			}
 			fmt.Fprintf(os.Stderr, "New setup token written to %s (valid 1h)\n", setupTokenPath)
+			if note != "" {
+				fmt.Fprintln(os.Stderr, note)
+			}
 
 			lanIPs := detectLANIPs(cmd.Context())
 			lanIPStr := lanIPs[0]
@@ -975,6 +976,7 @@ func init() {
 	rootCmd.AddCommand(resetCmd)
 	rootCmd.AddCommand(testPtyCmd)
 	rootCmd.AddCommand(listSessionsCmd)
+	rootCmd.AddCommand(newTymuxSnapshotCmd())
 	rootCmd.AddCommand(newIntegrationCredentialCmd())
 	rootCmd.AddCommand(newContractBundleCmd())
 	rootCmd.AddCommand(printQRCodesCmd)
@@ -1027,6 +1029,7 @@ func tymuxNeeded(cfg *config.Config, resolvedBackend domain.ProcessManagerBacken
 func superviseTymuxd(ctx context.Context, cfg tymux.DaemonConfig, strictStartup, keepServer bool,
 	ensure func(context.Context, tymux.DaemonConfig) (tymux.TymuxdReady, error),
 	registerStop func(name string, fn func(context.Context) error)) error {
+	registerTymuxdStop(keepServer, registerStop)
 	tymuxdReady, tymuxErr := ensure(ctx, cfg)
 	if tymuxErr != nil {
 		if strictStartup {
@@ -1036,25 +1039,19 @@ func superviseTymuxd(ctx context.Context, cfg tymux.DaemonConfig, strictStartup,
 		return nil
 	}
 
-	switch {
-	case !tymuxdReady.Spawned:
-		// This process only reused an already-healthy tymuxd -- per
-		// TymuxdReady.Spawned's doc comment (session/tymux/supervise.go),
-		// that daemon may belong to a DIFFERENT process sharing the same
-		// configDir (default/"shared" instance, or a named instance
-		// started twice). Never register a stop hook for a daemon this
-		// process didn't start -- StopTymuxd() has no ownership check of
-		// its own, only a PID file, so doing so could kill a daemon a
-		// still-running sibling process depends on (the same "isolated
-		// config dir, shared daemon" hazard config.IsNamedInstance's doc
-		// comment documents for tmux).
-		log.Info("tymuxd already running (reused, not started by this process) -- not registering a stop hook for it")
-	case !keepServer:
-		registerStop("tymuxd", func(ctx context.Context) error { return tymux.StopTymuxd(tymux.ShutdownStopReason) })
-	default:
-		log.Info("tymuxd will remain running across this shutdown (--tymuxd-keep-server=true)")
+	if keepServer {
+		log.Info("tymuxd will remain running across this shutdown (--tymuxd-keep-server=true)", "spawned", tymuxdReady.Spawned)
 	}
 	return nil
+}
+
+// registerTymuxdStop registers the --tymuxd-keep-server=false shutdown hook. It is registered
+// whether or not this process has spawned a daemon yet: the monitor or a first tymux session can
+// start one later, and StopOwnedTymuxd leaves a live sibling server's daemon alone.
+func registerTymuxdStop(keepServer bool, registerStop func(string, func(context.Context) error)) {
+	if !keepServer {
+		registerStop("tymuxd", func(context.Context) error { return tymux.StopOwnedTymuxd(tymux.ShutdownStopReason) })
+	}
 }
 
 func startTymuxdSupervisor(ctx context.Context, cfg tymux.DaemonConfig, strictStartup, keepServer bool,
@@ -1492,7 +1489,7 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 	}
 	installProxyPasskeyOrigins(waHandler, srv)
 
-	setupMgr := serverauth.NewSetupManager()
+	setupMgr := newRemoteSetupManager(store)
 	inviteMgr := serverauth.NewInviteManager()
 
 	// Ensure the auth subdirectory exists so WatchFile can watch a quiet directory
@@ -1525,16 +1522,22 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 // project_plans/cross-host-claim-dedup/decisions/), and hands backlogSvc and
 // storage the claim checkers. backlogSvc may be nil. Failures disable gossip
 // with a warning rather than aborting remote access.
-func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, hostnames, lanIPs []string, remotePort int, storage *session.Storage, backlogSvc *backlogsvc.BacklogService, sessionSvc *services.SessionService, tlsPin func() string, tlsPinFor func(*http.Request) string, bindMove func(*sessionmove.Service, *movestore.Moves)) {
+//
+// The returned wait blocks until the advertiser, prune and claim-gossip loops
+// have exited, which they do once ctx is cancelled. A loop can still touch
+// configDir after the cancel, so a caller that removes configDir must wait first.
+func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, hostnames, lanIPs []string, remotePort int, storage *session.Storage, backlogSvc *backlogsvc.BacklogService, sessionSvc *services.SessionService, tlsPin func() string, tlsPinFor func(*http.Request) string, bindMove func(*sessionmove.Service, *movestore.Moves)) (wait func()) {
+	var loops sync.WaitGroup
+	wait = loops.Wait
 	hostIdentity, err := hostclaim.LoadOrCreateHostIdentity(configDir)
 	if err != nil {
 		log.Warn("failed to load/create host identity, host advertisement disabled", "err", err)
-		return
+		return wait
 	}
 	hostRegistry, err := hostclaim.NewHostRegistry(configDir, hostclaim.DefaultHostRegistryTTL)
 	if err != nil {
 		log.Warn("failed to open host registry, host advertisement disabled", "err", err)
-		return
+		return wait
 	}
 	selfAddresses := make([]string, 0, len(hostnames)+len(lanIPs))
 	for _, hn := range hostnames {
@@ -1561,28 +1564,28 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 			log.Warn("failed to wire session move", "err", err)
 		}
 	}
-	go advertiser.Run(ctx)
+	loops.Go(func() { advertiser.Run(ctx) })
 	if enableFederationFlag {
 		startSessionFederation(ctx, mux, hostIdentity, hostRegistry, sessionSvc)
 	}
 	pruneTicker := time.NewTicker(hostclaim.DefaultHostAdvertisementInterval)
-	go func() {
+	loops.Go(func() {
 		defer pruneTicker.Stop()
 		hostRegistry.RunPruneLoop(ctx, pruneTicker.C)
-	}()
+	})
 
 	claimIndex, err := hostclaim.NewClaimIndex(configDir, hostRegistry)
 	if err != nil {
 		log.Warn("failed to open claim index, cross-host claim gossip disabled", "err", err)
-		return
+		return wait
 	}
 	claimGossiper, err := hostclaim.NewClaimGossiper(hostIdentity, hostRegistry, claimIndex, selfAddresses, hostclaim.DefaultHostAdvertisementInterval)
 	if err != nil {
 		log.Warn("failed to build claim gossiper, cross-host claim gossip disabled", "err", err)
-		return
+		return wait
 	}
 	serverauth.RegisterClaimAdvertisementRoute(mux, claimIndex, claimGossiper)
-	go claimGossiper.Run(ctx)
+	loops.Go(func() { claimGossiper.Run(ctx) })
 
 	deepLinkHost := ""
 	if len(selfAddresses) > 0 {
@@ -1591,7 +1594,7 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 	recorder, err := session.NewClaimIndexRecorder(hostIdentity, claimIndex, claimGossiper, deepLinkHost, nil)
 	if err != nil {
 		log.Warn("failed to build claim recorder, claims will not be recorded", "err", err)
-		return
+		return wait
 	}
 	storage.SetClaimRecorder(recorder)
 
@@ -1603,6 +1606,7 @@ func startHostGossip(ctx context.Context, mux *http.ServeMux, configDir string, 
 		checker := claimcheck.NewLocalClaimChecker(claimIndex, hostIdentity.ID, hostRegistry).SignLookupsWith(hostIdentity)
 		backlogSvc.SetClaimChecker(checker, checker)
 	}
+	return wait
 }
 
 // wirePeerPairing makes the advertisement carry the TLS leaf pin and registers the pairing

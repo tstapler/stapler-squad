@@ -27,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/server/services/piextension"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
+	"github.com/tstapler/stapler-squad/server/services/reviewkit"
 	"github.com/tstapler/stapler-squad/server/services/secretscan"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/headless"
@@ -102,6 +103,8 @@ type ApprovalHandler struct {
 	autoApprovedGate    AutoApprovedGate                      // optional: drops hidden-session auto-allow history rows (nil = append all)
 	questions           questionWiring                        // optional: Reply's pending-question registry and hook-proof verification
 	newApprovalID       func() string                         // test seam; nil means uuid.NewString
+	restrictReviewer    func() bool                           // test seam; nil reads approval_reviewer_restricted
+	reviewerDir         func() (string, error)                // test seam; nil means reviewkit.NewDir
 }
 
 // AutoApprovedGate decides whether an auto-approved history row is recorded for
@@ -259,6 +262,40 @@ func buildApprovalQuery(toolName string, toolInput map[string]interface{}, sessi
 		"Requested tool: %s\nArguments (JSON): %s\nRecent session output:\n---\n%s\n---\nReply APPROVE: <reason> or DENY: <reason>",
 		toolName, argsStr, sessionTail,
 	)
+}
+
+func (h *ApprovalHandler) reviewerRestricted() bool {
+	if h.restrictReviewer != nil {
+		return h.restrictReviewer()
+	}
+	return config.FlagOn(config.FlagApprovalReviewerRestricted)
+}
+
+// askReviewer returns the headless reviewer's reply. When restricted, any setup or backend
+// failure is an error, never a retry with tools, so the request goes to the human queue.
+func (h *ApprovalHandler) askReviewer(ctx context.Context, payload classifier.PermissionRequestPayload, sessionID, sessionTail string, restricted bool) (string, error) {
+	system := `You are a security reviewer for an autonomous coding session.
+Evaluate the requested tool call and decide if it is safe to approve.
+Reply with APPROVE: <reason> if safe, or DENY: <reason> if risky.`
+	query := buildApprovalQuery(payload.ToolName, payload.ToolInput, sessionTail)
+	opts := headless.CallOptions{WorkDir: payload.Cwd, FreshSession: true}
+	if restricted {
+		newDir := h.reviewerDir
+		if newDir == nil {
+			newDir = func() (string, error) { return reviewkit.NewDir(reviewkit.DefaultTempRoots(), "") }
+		}
+		dir, err := newDir()
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+		system, query = reviewkit.Prompts(reviewkit.Request{
+			Tool: payload.ToolName, Input: payload.ToolInput, Cwd: payload.Cwd, Tail: sessionTail,
+		})
+		opts = headless.CallOptions{WorkDir: dir, FreshSession: true, NoTools: true}
+	}
+	return h.headlessPool.CallBlocking(ctx, headless.FeatureKeyAutonomousApproval, system, query, opts,
+		session.CostSinkForSessionUUID(h.storage, sessionID))
 }
 
 // piToolNameAliases maps pi's native tool names (@earendil-works/pi-coding-agent
@@ -533,8 +570,10 @@ func (h *ApprovalHandler) HandlePermissionRequest(w http.ResponseWriter, r *http
 
 createApproval:
 
-	humanOnly := classifier.CategorizeEscalationRuleID(escalation.RuleID).HumanOnly()
 	autonomous := h.autonomousChecker != nil && h.autonomousChecker(sessionID)
+	restricted := autonomous && h.reviewerRestricted()
+	humanOnly := classifier.CategorizeEscalationRuleID(escalation.RuleID).HumanOnly() ||
+		(restricted && classifier.WritesPolicyInput(payload.ToolName, payload.ToolInput, payload.Cwd))
 	// Deny rather than defer when no person is sure to see a prompt: pi has none, and an
 	// autonomous session may be unattended when a human-only escalation goes undecided.
 	denyIfUndecided := source == "pi" || (humanOnly && autonomous)
@@ -548,18 +587,7 @@ createApproval:
 				sessionTail, _ = inst.Preview()
 			}
 		}
-		query := buildApprovalQuery(payload.ToolName, payload.ToolInput, sessionTail)
-		const approvalSystemPrompt = `You are a security reviewer for an autonomous coding session.
-Evaluate the requested tool call and decide if it is safe to approve.
-Reply with APPROVE: <reason> if safe, or DENY: <reason> if risky.`
-		resp, llmErr := h.headlessPool.CallBlocking(
-			r.Context(),
-			headless.FeatureKeyAutonomousApproval,
-			approvalSystemPrompt,
-			query,
-			headless.CallOptions{WorkDir: payload.Cwd},
-			session.CostSinkForSessionUUID(h.storage, sessionID),
-		)
+		resp, llmErr := h.askReviewer(r.Context(), payload, sessionID, sessionTail, restricted)
 		if llmErr == nil {
 			resp = strings.TrimSpace(resp)
 			if strings.HasPrefix(resp, "APPROVE:") {
@@ -626,28 +654,22 @@ Reply with APPROVE: <reason> if safe, or DENY: <reason> if risky.`
 
 	log.ForSession(sessionID).Info("[ApprovalHandler] waiting for decision", "approval_id", approvalID, "tool", payload.ToolName)
 
-	// Block until user decides, server times out, or connection closes
-	var decision approvalkit.ApprovalDecision
-	select {
-	case decision = <-approval.Decisions():
-		// User responded via ResolveApproval RPC
-		log.ForSession(sessionID).Info("[ApprovalHandler] approval resolved", "approval_id", approvalID, "behavior", decision.Behavior)
-	case <-time.After(h.approvalTimeout()):
-		// Server-side timeout (before the hook's 5-minute timeout).
-		h.store.Remove(approvalID)
+	// Block until user decides, server times out (at ExpiresAt, so a later Resolve sees the
+	// approval as expired rather than queueing for no one), or connection closes.
+	decision, ended := awaitDecision(r.Context(), h.store, approval, time.After(time.Until(approval.ExpiresAt)))
+	switch ended {
+	case waitExpired:
 		h.stampResolved(approvalID, sessionID, "timeout")
 		log.ForSession(sessionID).Info("[ApprovalHandler] approval timed out", "approval_id", approvalID, "source", source)
 		h.writeUndecided(w, denyIfUndecided, "stapler-squad approval timed out")
 		return
-	case <-r.Context().Done():
-		// Claude Code disconnected (e.g., stapler-squad restarted, network issue).
-		// The client is already gone, so there is no response to write for
-		// either source — decision is intentionally left unset/unused here.
-		h.store.Remove(approvalID)
+	case waitCanceled:
+		// Claude Code disconnected, so there is no client to write to.
 		h.stampResolved(approvalID, sessionID, "canceled")
 		log.ForSession(sessionID).Info("[ApprovalHandler] approval context canceled", "approval_id", approvalID)
-		return // Don't write to disconnected client
+		return
 	}
+	log.ForSession(sessionID).Info("[ApprovalHandler] approval resolved", "approval_id", approvalID, "behavior", decision.Behavior)
 
 	h.writeDecision(w, decision.Behavior, decision.Message)
 }

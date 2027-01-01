@@ -22,10 +22,7 @@ test.describe('Smoke Tests', () => {
 
     // Verify panel title is present using role-based locator (more specific than text match)
     await expect(page.getByRole('heading', { name: 'Review Queue' })).toBeVisible();
-
-    // Verify filters are rendered (always present regardless of content)
-    await expect(page.locator('text=Priority:')).toBeVisible();
-    await expect(page.locator('text=Reason:')).toBeVisible();
+    await expect(page.getByTestId('review-queue-loaded')).toBeAttached({ timeout: 10000 });
 
     console.log('✅ Review queue page loaded successfully');
   });
@@ -42,9 +39,9 @@ test.describe('Smoke Tests', () => {
     await page.goto(BASE_URL);
 
     // Check for navigation links
-    await expect(page.getByText('Sessions')).toBeVisible();
-    await expect(page.getByText('Review Queue')).toBeVisible();
-    await expect(page.getByText('New Session')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sessions', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^Review Queue/ }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /new session/i }).first()).toBeVisible();
 
     console.log('✅ Navigation header is present');
   });

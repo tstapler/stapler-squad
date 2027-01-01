@@ -250,6 +250,7 @@ func buildInlineNotification(event *events.Event) (DeliveryNotification, bool) {
 			"timestamp":        time.Now().Unix(),
 			"url":              buildNotificationURL(event.SessionID, event.NotificationID),
 		}
+		data["url"] = questionURL(event.NotificationMetadata, data["url"])
 	}
 
 	return DeliveryNotification{
@@ -261,6 +262,18 @@ func buildInlineNotification(event *events.Event) (DeliveryNotification, bool) {
 		RequireInteraction: requireInteraction,
 		Renotify:           renotify,
 	}, true
+}
+
+// questionURL is where a question's push opens: a batched ask in the Review Queue,
+// an item's question on the item (its event "session" is the item id), else fallback.
+func questionURL(meta map[string]string, fallback any) any {
+	if askID := meta["ask_id"]; askID != "" {
+		return "/review-queue?ask=" + url.QueryEscape(askID)
+	}
+	if itemID := meta["item_id"]; itemID != "" && meta["guidance_request_id"] != "" {
+		return "/backlog?item=" + url.QueryEscape(itemID)
+	}
+	return fallback
 }
 
 // buildNotificationForSession constructs a DeliveryNotification for a specific

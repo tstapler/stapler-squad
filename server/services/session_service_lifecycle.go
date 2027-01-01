@@ -554,7 +554,7 @@ func (s *SessionService) RunOneShot(
 	errMsg := ""
 
 	if s.headlessPool != nil {
-		// Use headless pool for improved streaming and session reuse.
+		// Use headless pool for improved streaming and bounded concurrency.
 		sink := headless.DiscardCost
 		if concreteStorage := s.GetStorage(); concreteStorage != nil {
 			sink = session.CostSinkForSessionUUID(concreteStorage, inst.UUID)
@@ -564,7 +564,7 @@ func (s *SessionService) RunOneShot(
 		if s.headlessClient != nil {
 			oneShot = s.headlessClient
 		}
-		outputStr, callErr = oneShot.CallBlocking(runCtx, headless.FeatureKeyCustom, "", req.Msg.Prompt, headless.CallOptions{WorkDir: workDir}, sink)
+		outputStr, callErr = oneShot.CallBlocking(runCtx, headless.FeatureKeyCustom, "", req.Msg.Prompt, headless.CallOptions{WorkDir: workDir, FreshSession: true}, sink)
 		if callErr != nil {
 			errMsg = callErr.Error()
 			exitCode = 1

@@ -168,6 +168,14 @@ func (as *ApprovalService) resolveApproval(ctx context.Context, approvalID, deci
 	}
 
 	if err := as.approvalStore.Resolve(approvalID, decision); err != nil {
+		if errors.Is(err, approvalkit.ErrApprovalOrphaned) {
+			as.recordResolution(approvalID, sessionID, "canceled", false)
+			return nil, approvalGoneError(err)
+		}
+		if errors.Is(err, approvalkit.ErrApprovalExpired) {
+			as.recordResolution(approvalID, sessionID, "timeout", false)
+			return nil, approvalGoneError(err)
+		}
 		if as.notificationStore != nil {
 			if rec, ok := as.notificationStore.GetByID(approvalID); ok && rec.IsReconciled() {
 				ruleName := rec.Metadata["classifier_rule_name"]
@@ -178,11 +186,30 @@ func (as *ApprovalService) resolveApproval(ctx context.Context, approvalID, deci
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
 
+	as.recordResolution(approvalID, sessionID, decisionStr, decisionStr == "allow")
+
+	log.Info("[ApprovalService] resolved approval", "approval_id", approvalID, "decision", decisionStr)
+
+	return &sessionv1.ResolveApprovalResponse{
+		Success: true,
+		Message: fmt.Sprintf("Approval %s resolved: %s", approvalID, decisionStr),
+	}, nil
+}
+
+// approvalGoneError tells the client nothing is waiting, so it offers no further choice.
+func approvalGoneError(err error) error {
+	connErr := connect.NewError(connect.CodeFailedPrecondition, err)
+	connErr.Meta().Set("approval-gone", "true")
+	return connErr
+}
+
+// recordResolution puts how an approval ended on its notification and tells every client.
+func (as *ApprovalService) recordResolution(approvalID, sessionID, stamp string, approved bool) {
 	// Stamp the decision on the notification record so the panel can render the
 	// correct badge after a page refresh. Approval ID == notification ID by convention
 	// (wired in ApprovalHandler.broadcastApprovalNotification).
 	if as.notificationStore != nil && !as.advanceCollapsedRow(approvalID, sessionID) {
-		if err := as.notificationStore.SetMetadata(approvalID, "approval_decision", decisionStr); err != nil {
+		if err := as.notificationStore.SetMetadata(approvalID, "approval_decision", stamp); err != nil {
 			log.Warn("[ApprovalService] could not persist approval decision in notification", "err", err)
 		}
 		if _, err := as.notificationStore.MarkRead([]string{approvalID}); err != nil {
@@ -194,16 +221,8 @@ func (as *ApprovalService) resolveApproval(ctx context.Context, approvalID, deci
 	// without waiting for reconnect. Context carries the approval ID so clients can
 	// correlate the event with the pending notification they're displaying.
 	if as.eventBus != nil && sessionID != "" {
-		approved := decisionStr == "allow"
 		as.eventBus.Publish(events.NewApprovalResponseEvent(sessionID, approved, approvalID))
 	}
-
-	log.Info("[ApprovalService] resolved approval", "approval_id", approvalID, "decision", decisionStr)
-
-	return &sessionv1.ResolveApprovalResponse{
-		Success: true,
-		Message: fmt.Sprintf("Approval %s resolved: %s", approvalID, decisionStr),
-	}, nil
 }
 
 // ResolveAsHuman resolves a decision a person made outside the ResolveApproval RPC.

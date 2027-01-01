@@ -226,6 +226,18 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/ent
             - github.com/tstapler/stapler-squad/session/flow
+        # session/backlog/mergehold is the auto-merge hold leaf: it never imports session or server;
+        # the backlog's PRs and the notifier arrive as Ports.
+        isolate_mergehold:
+          list-mode: strict
+          files:
+            - "**/session/backlog/mergehold/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/github
+            - github.com/tstapler/stapler-squad/log
+            - github.com/tstapler/stapler-squad/session/domain
         # session/wakestore is a persistence leaf embedded by session.EntRepository: it never imports
         # session, github or server.
         isolate_wakestore:
@@ -1078,6 +1090,7 @@ linters:
             - github.com/tstapler/stapler-squad/server/services/notify
             - github.com/tstapler/stapler-squad/server/services/piextension
             - github.com/tstapler/stapler-squad/server/services/questionkit
+            - github.com/tstapler/stapler-squad/server/services/reviewkit
             - github.com/tstapler/stapler-squad/server/services/secretscan
             - github.com/tstapler/stapler-squad/session$
             - github.com/tstapler/stapler-squad/session/domain
@@ -1104,6 +1117,7 @@ linters:
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/server/notifications
+            - github.com/tstapler/stapler-squad/server/middleware
             - github.com/tstapler/stapler-squad/server/services/access
             - github.com/tstapler/stapler-squad/server/services/approvalkit
             - github.com/tstapler/stapler-squad/server/services/approvals
@@ -1132,6 +1146,7 @@ linters:
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
             - github.com/tstapler/stapler-squad/internal/hookipc
             - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/server/middleware
             - github.com/tstapler/stapler-squad/server/services/access
             - github.com/tstapler/stapler-squad/server/services/auditkit
             - github.com/tstapler/stapler-squad/server/services/featureflags
@@ -2110,6 +2125,7 @@ linters:
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
             - github.com/tstapler/stapler-squad/github
             - github.com/tstapler/stapler-squad/log
+            - github.com/tstapler/stapler-squad/pkg/classifier
             - github.com/tstapler/stapler-squad/pkg/events
             - github.com/tstapler/stapler-squad/pkg/localtoken
             - github.com/tstapler/stapler-squad/server/mcp/backlogtools$

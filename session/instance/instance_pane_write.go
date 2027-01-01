@@ -16,6 +16,7 @@ var (
 	_ writelease.PaneSubmitter     = (*Instance)(nil)
 	_ writelease.PaneOwnerVerifier = (*Instance)(nil)
 	_ writelease.PaneCapturer      = (*Instance)(nil)
+	_ writelease.DialogGate        = (*Instance)(nil)
 )
 
 // LeaseSeedUUID implements writelease.Holder. It reads the field, not the
@@ -55,10 +56,14 @@ func (i *Instance) VerifyPaneOwner(ctx context.Context) error {
 }
 
 // VerifyPaneOwnershipBeforeWrite refuses a write unless inst's tmux pane still
-// reports inst's UUID; see writelease.VerifyPaneOwnership.
+// reports inst's UUID; see writelease.VerifyPaneOwnership. A no-op for non-tmux
+// backends, which have no tmux pane to query and write through their own manager.
 func VerifyPaneOwnershipBeforeWrite(ctx context.Context, inst *Instance) error {
 	if inst == nil {
 		return fmt.Errorf("nudge target session not found")
+	}
+	if !inst.Terminal().CanFallBackToTmuxSendKeys() {
+		return nil
 	}
 	expected := inst.Snapshot().UUID
 	name := inst.GetTmuxSessionName()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/tstapler/stapler-squad/server/push"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/envtest"
+	"github.com/tstapler/stapler-squad/pkg/localtoken"
 	"github.com/tstapler/stapler-squad/server"
 	serverauth "github.com/tstapler/stapler-squad/server/auth"
 	"github.com/tstapler/stapler-squad/server/services/access"
@@ -115,6 +117,8 @@ type fakeAuthHost struct {
 	mux     *http.ServeMux
 	trusted map[string]bool
 	authSet bool
+
+	ownerValid func(string) bool
 }
 
 func newFakeAuthHost(trusted ...string) *fakeAuthHost {
@@ -129,6 +133,9 @@ func (f *fakeAuthHost) Mux() *http.ServeMux { return f.mux }
 func (f *fakeAuthHost) SetupAuth(func(http.Handler) http.Handler, bool) {
 	f.authSet = true
 }
+func (f *fakeAuthHost) SetOwnerSessionValidator(v func(string) bool) { f.ownerValid = v }
+func (f *fakeAuthHost) SetPushSessionRegistry(push.SessionRegistry)  {}
+
 func (f *fakeAuthHost) IsTrustedProxyHost(host string) bool {
 	h, _, err := net.SplitHostPort(host)
 	if err != nil {
@@ -439,4 +446,40 @@ func TestNeedsRemoteBootstrap_ShouldIgnoreProxyPasskeys_OnlyWhenProxyPasskeysOn(
 
 	require.NoError(t, store.AddCredential(webauthn.Credential{ID: []byte("lan-cred-000001")}, "l", ""))
 	assert.False(t, needsRemoteBootstrap(store, true))
+}
+
+// With require_local_auth off, owner-only actions still need a browser to sign in: the code
+// routes are mounted, status reports the sign-in, and the raw local token is not a session.
+func TestSetupLocalAuth_ShouldOfferOwnerSignIn_When_RequireLocalAuthOff(t *testing.T) {
+	envtest.NewIsolatedStateDir(t)
+	setPasskeyProxy(t, false)
+	host := newFakeAuthHost()
+	require.NoError(t, setupLocalAuth(host, &config.Config{}, true))
+	require.False(t, host.authSet, "the listener stays open")
+	require.NotNil(t, host.ownerValid)
+
+	configDir, err := config.GetConfigDir()
+	require.NoError(t, err)
+	token := localtoken.FromConfigDir(configDir)
+	assert.False(t, host.ownerValid(token), "the local token is not a sign-in session")
+
+	ownerSignedIn := func(cookies ...string) any {
+		return statusBody(t, muxReq{path: "/auth/status", host: "localhost:8543", cookies: cookies}.serve(host.mux))["owner_signed_in"]
+	}
+	assert.Nil(t, ownerSignedIn())
+	assert.Nil(t, ownerSignedIn(token))
+
+	remote := muxReq{method: http.MethodPost, path: "/auth/local-login/code", bearer: token, stamp: access.ListenerRemote}
+	assert.Equal(t, http.StatusNotFound, remote.serve(host.mux).Code, "no token sign-in on the remote listener")
+
+	mint := muxReq{method: http.MethodPost, path: "/auth/local-login/code", bearer: token, stamp: access.ListenerLocal}.serve(host.mux)
+	require.Equal(t, http.StatusOK, mint.Code)
+	var body struct{ Code string }
+	require.NoError(t, json.Unmarshal(mint.Body.Bytes(), &body))
+	exchange := muxReq{path: "/auth/local-login?code=" + body.Code, host: "localhost:8543", stamp: access.ListenerLocal}.serve(host.mux)
+	require.Equal(t, http.StatusFound, exchange.Code)
+	cookies := exchange.Result().Cookies()
+	require.Len(t, cookies, 1)
+	assert.True(t, host.ownerValid(cookies[0].Value))
+	assert.Equal(t, true, ownerSignedIn(cookies[0].Value))
 }

@@ -199,8 +199,45 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_SessionMultiPR_ChangesReader",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
+	"flag:approval_owner_only": {
+		testName:   "TestConfigSurfaceProof_ApprovalOwnerOnly_ChangesAllowRuleWrite",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:approval_reviewer_restricted": {
+		testName:   "TestConfigSurfaceProof_ApprovalReviewerRestricted_ChangesReviewerCall",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:policy_input_protection": {
+		testName:   "TestConfigSurfaceProof_PolicyInputProtection_ChangesClassification",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:approval_delivery_check": {
+		testName:   "TestConfigSurfaceProof_ApprovalDeliveryCheck_ChangesResolveApproval",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:push_subscription_checks": {
+		testName:   "TestConfigSurfaceProof_PushSubscriptionChecks_ChangesRegister",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:pane_write_gate": {
+		testName:   "TestConfigSurfaceProof_PaneWriteGate_ChangesFreeformCheck",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:mcp_rules_tighten_only": {
+		exempt: "read in server/mcp/tools_rules.go, outside the scanned services directories; TestMCPRuleTools_* in server/mcp cover both states",
+	},
+	"flag:auth_session_token_hashing": {
+		exempt: "read at server start in local_auth.go, outside the scanned services directories; TestSharedAuthSessions_* there covers both states",
+	},
+	"flag:setup_token_bootstrap_only": {
+		exempt: "read in local_auth.go, outside the scanned services directories; TestSetupTokenGate_* there covers both states",
+	},
 	"flag:artifact_scan_v2": {
 		testName:   "TestConfigSurfaceProof_ArtifactScanV2_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:backlog:auto-merge-hold": {
+		testName:   "TestConfigSurfaceProof_BacklogAutoMergeHold_ChangesHeldAnswer",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
 	"flag:goal_mode": {
@@ -338,6 +375,9 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 	"flag:hidden_session_readonly_guards": {
 		testName:   "TestConfigSurfaceProof_HiddenSessionReadonlyGuards_ChangesWriteToHiddenSession",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:ask_owner": {
+		exempt: "no consumer yet: only the flag spec and config.AskOwner exist (config/ask_owner_flag.go) and no production code calls it; replace with a runtime proof in the change that adds the first stage gate",
 	},
 	"flag:hidden_session_reply": {
 		testName:   "TestConfigSurfaceProof_HiddenSessionReply_ChangesReplyOutcome",

@@ -102,6 +102,7 @@ type ExemptSite struct {
 const (
 	fileLifecycle    = "server/services/backlogsvc/backlog_service_lifecycle.go"
 	fileNotifyAction = "server/services/notifyactions/notification_action_backlog.go"
+	fileAskEffects   = "server/services/guidance/ask_effects.go"
 	fileTriage       = "server/services/backlogsvc/backlog_service_triage.go"
 	fileHeadlessRun  = "server/services/backlogsvc/triage/headless_run.go"
 	fileTriggerTri   = "server/services/backlogsvc/triage/trigger_triage.go"
@@ -246,7 +247,10 @@ var transitionCallers = []TransitionCallerSpec{
 	specOp(CallerOperatorTransitionRPC, LegacyEngine, everyGraphEdge(), site(fileLifecycle, "BacklogService.TransitionBacklogItemStatus", 1)),
 	specOp(CallerOperatorOverrideVerdict, LegacyEngine, everyGraphEdge(), site(fileLifecycle, "BacklogService.OverrideVerdict", 1)),
 	specOp(CallerOperatorManualReview, LegacyUnchecked, []SystemEdge{edge(stReview, stDone)}, site(fileLifecycle, "BacklogService.SubmitManualReview", 1)),
-	specOp(CallerOperatorArchiveRPC, LegacyUnchecked, archiveFromAny, site(fileLifecycle, "BacklogService.ArchiveBacklogItem", 1)),
+	specOp(CallerOperatorArchiveRPC, LegacyUnchecked, archiveFromAny, []CallSite{
+		{File: fileLifecycle, Func: "BacklogService.ArchiveBacklogItem", Calls: 1},
+		{File: fileAskEffects, Func: "GuidanceRequestService.applyDisposition", Calls: 1},
+	}),
 	specOp(CallerOperatorUnarchiveRPC, LegacyUnchecked, []SystemEdge{edge(stArchived, stIdea)}, site(fileLifecycle, "BacklogService.UnarchiveBacklogItem", 1)),
 	specOp(CallerOperatorPRAssociation, LegacyUnchecked, []SystemEdge{edge(stReview, stPrPend)}, site(fileLifecycle, "BacklogService.UpdateBacklogItem", 1)),
 	specOp(CallerOperatorTriggerTriage, LegacyUnchecked, []SystemEdge{edge(stReady, stIdea)}, site(fileTriggerTri, "TriageHandlers.TriggerTriage", 1)),

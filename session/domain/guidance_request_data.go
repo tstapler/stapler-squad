@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -67,6 +69,25 @@ type GuidanceRequestData struct {
 	HookCallID          HookCallID
 	ExpiresAt           *time.Time
 	CancelReason        CancelReason
+
+	// Batched-ask columns (ask_owner); AskVersion 0 is a legacy single question.
+	AskVersion     int
+	AskSpecJSON    string
+	AskSpecHash    string
+	AskAnswersJSON string
+	AskEffectsJSON string
+	// AskFollowedUpAt is nil until everything after an answered ask has run.
+	AskFollowedUpAt *time.Time
+	ContextJSON     string
+}
+
+// LegacyQuestionText is question_text for readers that match it as text. It is ""
+// for a batched ask, whose question_text is an agent-written title.
+func (d GuidanceRequestData) LegacyQuestionText() string {
+	if d.AskVersion > 0 {
+		return ""
+	}
+	return d.QuestionText
 }
 
 // Status derives the row's lifecycle state from its timestamps. Cancelled is
@@ -85,6 +106,20 @@ func (d GuidanceRequestData) Status() GuidanceRequestStatus {
 	}
 }
 
+// AskerPolicy says whether an agent_mcp create may reuse another asker's open row.
+type AskerPolicy int
+
+const (
+	// AskerKeyed reuses only the asker's own row (request_owner_action: a row
+	// shared by two askers fails the second's wake check and gets cancelled).
+	AskerKeyed AskerPolicy = iota
+	// AskerShared reuses any open row with the same scope and question.
+	AskerShared
+	// AskerTakesOver is AskerShared where the asker also becomes the reused row's
+	// asker, so it may arm a wake. Only for a verified caller.
+	AskerTakesOver
+)
+
 // CreateGuidanceRequestInput carries the fields needed by CreateGuidanceRequest.
 type CreateGuidanceRequestInput struct {
 	Scope        RequestScope
@@ -96,6 +131,10 @@ type CreateGuidanceRequestInput struct {
 	// AskerSessionUUID is the session that may wait on the answer of an agent_mcp
 	// row; hook and peer rows carry theirs in Mirror instead.
 	AskerSessionUUID string
+	AskerPolicy      AskerPolicy
+	// HoldAnnouncement, when set, receives the owner announcement of a newly
+	// created row instead of it firing at once; a reused row passes nothing.
+	HoldAnnouncement func(announce func())
 	// Cap is the caller-supplied per-(scope, scope_key) pending-request limit.
 	// Zero means "use DefaultGuidanceRequestPendingCap" — see that constant's
 	// doc comment for why this is a parameter rather than a config read here.
@@ -104,4 +143,24 @@ type CreateGuidanceRequestInput struct {
 	// Mirror is set only by CreateMirroredGuidanceRequest, from a request that
 	// passed NewGuidanceRequest; nil means a legacy agent_mcp create.
 	Mirror *GuidanceRequestParams
+}
+
+// CreateAskInput carries one batched ask. The scope is Spec.ItemID's item, or the
+// session when it is empty.
+type CreateAskInput struct {
+	Spec             AskSpec // from NewAskSpec, then WithTargets
+	SessionUUID      string  // required without Spec.ItemID
+	AskerSessionUUID string
+	AskerPolicy      AskerPolicy // AskerTakesOver hands a reused row to this asker
+	// HoldAnnouncement is CreateGuidanceRequestInput.HoldAnnouncement.
+	HoldAnnouncement func(announce func())
+}
+
+// HasPendingAskEffects reports an effect of a batched ask that is still to be applied.
+func (d GuidanceRequestData) HasPendingAskEffects() bool {
+	var effects []AskEffectResult
+	if d.AskEffectsJSON == "" || json.Unmarshal([]byte(d.AskEffectsJSON), &effects) != nil {
+		return false
+	}
+	return slices.ContainsFunc(effects, func(e AskEffectResult) bool { return e.Status == AskEffectPending })
 }

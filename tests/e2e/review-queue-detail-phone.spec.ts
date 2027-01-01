@@ -59,16 +59,21 @@ test.describe("review-queue phone detail", () => {
     await expect(page.getByTestId("queue-action-tray").getByTestId("queue-skip-s-stuck")).toBeInViewport({ ratio: 1 });
   });
 
-  test("soft keys are one scrollable row, so the terminal keeps at least 20% of the visible height", async ({ page }) => {
+  test("soft keys are two full rows with none off screen, and the terminal keeps at least 20% of the visible height", async ({ page }) => {
     // Headless Chromium reports a fine pointer, which hides the key row by default; the per-session choice turns it on.
     await page.addInitScript(() => localStorage.setItem("stapler-squad-mobile-keyboard-visible-s-stuck", "true"));
     await openDetail(page, "s-stuck");
     await openSoftKeyboard(page, KEYBOARD_VISIBLE);
     const keys = page.getByTestId("mobile-key");
-    await expect(keys.first()).toBeVisible();
-    const tops = new Set<number>();
-    for (const key of await keys.all()) tops.add(Math.round((await key.boundingBox())?.y ?? 0));
-    expect(tops.size).toBe(1);
+    await expect(keys).toHaveCount(23);
+    await expect(keys.filter({ visible: true })).toHaveCount(16);
+    const tops: number[] = [];
+    for (const key of await keys.filter({ visible: true }).all()) tops.push((await key.boundingBox())?.y ?? 0);
+    // Rows are 44px tall; ^C's thicker border offsets it by a pixel.
+    const rows = tops.sort((a, b) => a - b).filter((y, i) => i === 0 || y - tops[i - 1] > 10);
+    // Ctrl combos sit behind "^…", so the grid is two rows rather than three.
+    expect(rows).toHaveLength(2);
+    for (const key of await keys.all()) if (await key.isVisible()) await expect(key).toBeInViewport({ ratio: 1 });
     const terminal = await page.getByTestId("terminal-drop-zone").boundingBox();
     expect((terminal?.height ?? 0) / KEYBOARD_VISIBLE).toBeGreaterThanOrEqual(0.2);
   });

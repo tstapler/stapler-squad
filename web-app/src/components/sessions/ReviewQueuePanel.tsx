@@ -167,6 +167,7 @@ const ESCALATION_REASON_EMOJI: Partial<Record<EscalationCategory, string>> = {
   "explicit-rule": "🛑",
   "domain-age": "🌐",
   "unclassifiable": "⚙️",
+  "policy-input": "🔒",
   "unexpected": "⚠️",
 };
 
@@ -183,6 +184,7 @@ const CREATE_RULE_INELIGIBLE_CATEGORIES: Record<EscalationCategory, boolean> = {
   "domain-age": true,
   "secret-scan": true,
   "unclassifiable": true,
+  "policy-input": true,
   "unexpected": true,
 };
 

@@ -8,4 +8,5 @@ export type EscalationCategory =
   | "domain-age"
   | "secret-scan"
   | "unclassifiable"
+  | "policy-input"
   | "unexpected";

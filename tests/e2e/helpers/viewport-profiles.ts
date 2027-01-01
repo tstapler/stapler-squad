@@ -14,6 +14,7 @@ export interface ViewportProfile {
     isMobile: boolean;
     hasTouch: boolean;
     userAgent?: string;
+    contextOptions?: { screen: { width: number; height: number } };
   };
 }
 
@@ -47,7 +48,8 @@ export const V4_PORTRAIT_KEYBOARD: ViewportProfile = {
  */
 export const OWNER_ANDROID: ViewportProfile = {
   name: 'owner-android',
-  use: { viewport: { width: 662, height: 1119 }, isMobile: true, hasTouch: true, userAgent: phone.userAgent },
+  // screen is 1.49x narrower than the layout viewport (Chrome page zoom ~67%), which is what sizes touch targets.
+  use: { viewport: { width: 662, height: 1119 }, isMobile: true, hasTouch: true, userAgent: phone.userAgent, contextOptions: { screen: { width: 444, height: 961 } } },
 };
 export const OWNER_ANDROID_DPR = 1.632;
 /** The owner's keyboard height in CSS px (logged kb=413). */

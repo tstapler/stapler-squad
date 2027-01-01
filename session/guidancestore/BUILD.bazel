@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "guidancestore",
     srcs = [
+        "ask.go",
         "cache.go",
         "guidance.go",
         "metrics.go",
@@ -39,7 +40,10 @@ alias(
 go_test(
     name = "guidancestore_test",
     srcs = [
+        "ask_columns_test.go",
+        "ask_test.go",
         "cache_test.go",
+        "created_hook_test.go",
         "guidance_test.go",
         "metrics_test.go",
         "mirror_test.go",
@@ -48,6 +52,7 @@ go_test(
     ],
     embed = [":guidancestore"],
     deps = [
+        "//session",
         "//session/domain",
         "//session/internal/entdbtest",
         "//tools/bzl/ent",

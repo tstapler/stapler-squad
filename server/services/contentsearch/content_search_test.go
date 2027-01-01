@@ -487,7 +487,8 @@ func TestContentSearch_ShouldReturnContextCanceled_WhenCancelledMidWalk(t *testi
 	if testing.Short() {
 		files = 5000
 	}
-	root := openRootFS(t, sharedFixtureTree(t, files))
+	// The same tree as the gitignore test below, so that the package builds only one.
+	root := openRootFS(t, sharedFixtureTree(t, files, WithGitignores(200)))
 	assertCancelWithin200ms(t, root, 200)
 }
 

@@ -1788,7 +1788,7 @@ describe("escalation reason", () => {
       expect(isCreateRuleEligibleCategory("no-match")).toBe(true);
     });
 
-    it.each(["explicit-rule", "domain-age", "secret-scan", "unclassifiable", "unexpected"])(
+    it.each(["explicit-rule", "domain-age", "secret-scan", "unclassifiable", "policy-input", "unexpected"])(
       "returns false for %s (ties this guard to the 5 known non-no-match EscalationCategory constants)",
       (category) => {
         expect(isCreateRuleEligibleCategory(category)).toBe(false);

@@ -3,6 +3,7 @@
 
 import type { ReactNode } from "react";
 import type { QueueDensityMode } from "@/lib/features/reviewQueueFlags";
+import "@/styles/touchRoot.css";
 import * as styles from "./QueueModeFrame.css";
 
 interface QueueModeFrameProps {
@@ -17,7 +18,7 @@ interface QueueModeFrameProps {
 export function QueueModeFrame({ density, children }: QueueModeFrameProps) {
   if (density !== "dense") return <>{children}</>;
   return (
-    <div className={styles.frame} data-testid="queue-mode-frame">
+    <div className={styles.frame} data-testid="queue-mode-frame" data-touch-root="">
       {children}
     </div>
   );

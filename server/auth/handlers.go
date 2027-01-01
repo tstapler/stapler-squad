@@ -66,6 +66,7 @@ type httpHandlers struct {
 	requireLocalAuth bool
 	listener         ListenerResolver
 	headerHint       string
+	ownerSignInHint  string
 	// isTrustedProxyHost feeds the Secure decision for cookies set or cleared
 	// on requests that are not stamped remote.
 	isTrustedProxyHost func(string) bool
@@ -85,6 +86,12 @@ type RouteOption func(*httpHandlers)
 // listener too, instead of treating every caller it admits as authenticated.
 func RequireLocalAuth(on bool) RouteOption {
 	return func(h *httpHandlers) { h.requireLocalAuth = on }
+}
+
+// WithOwnerSignInHint is the token header path an open server reports, for signing in to do
+// owner-only actions.
+func WithOwnerSignInHint(hint string) RouteOption {
+	return func(h *httpHandlers) { h.ownerSignInHint = hint }
 }
 
 // SessionOnlyOnProxy makes passkey registration session-only on every request
@@ -146,6 +153,7 @@ func (h *httpHandlers) status(w http.ResponseWriter, r *http.Request) {
 	if h.openToCaller(r) {
 		st.Authenticated = true
 		st.setLoginMethods(nil, "")
+		st.setOwnerSignIn(r, h.sessions, h.ownerSignInHint)
 		writeStatus(w, st)
 		return
 	}
@@ -865,6 +873,9 @@ func (h *httpHandlers) revokeCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Which device held the removed passkey is unknown, so every one of its address
+	// re-registers for push; a still signed-in device does so when it next opens.
+	h.sessions.notifyRevoked(func(_, rpID string) bool { return !h.rpScoped() || rpID == removedRP })
 	lastCredential := h.revokeSessionsIfLastCredential(removedRP)
 
 	jsonResponse(w, map[string]interface{}{

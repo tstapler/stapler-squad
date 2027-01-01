@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "autonomous",
     srcs = [
+        "autonomous_dialog_wait.go",
         "autonomous_driver.go",
         "autonomous_stall_nudge.go",
         "autonomous_stop_snapshot.go",
@@ -48,6 +49,8 @@ alias(
 go_test(
     name = "autonomous_test",
     srcs = [
+        "autonomous_dialog_wait_test.go",
+        "autonomous_driver_model_test.go",
         "autonomous_driver_stop_test.go",
         "autonomous_driver_test.go",
         "autonomous_stall_nudge_test.go",
@@ -61,6 +64,7 @@ go_test(
         "loop_guard_test.go",
         "main_test.go",
         "nudge_dedup_test.go",
+        "nudge_gate_backend_test.go",
         "nudge_gate_settle_window_test.go",
         "nudge_gate_wiring_test.go",
         "review_transcript_test.go",
@@ -86,6 +90,7 @@ go_test(
         "//session/internal/sessiontest",
         "//session/procbackend",
         "//session/proccontract",
+        "//session/queue",
         "//session/scrollback",
         "//session/sendkeysguard",
         "//session/statusmgr",

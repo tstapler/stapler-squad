@@ -102,7 +102,7 @@ func (h *HookClassifier) classify(request hookipc.ClassificationEnvelope) (hooki
 	classificationContext.Cwd = request.Payload.Cwd
 	classificationContext.Env = commandEnvironment(request)
 	result := h.policy.Classify(request.Payload, classificationContext)
-	reply.Output = preToolUseOutput(result)
+	reply.Output = preToolUseOutput(result, request.Payload.PermissionMode)
 	if escalation, ask := h.askForDomain(request, result); ask {
 		result = escalation
 		reply.Output = &hookipc.HookOutput{HookSpecificOutput: hookipc.HookSpecificOutput{
@@ -148,7 +148,7 @@ func cloneEnvironment(environment map[string]string) map[string]string {
 	return cloned
 }
 
-func preToolUseOutput(result classifier.ClassificationResult) *hookipc.HookOutput {
+func preToolUseOutput(result classifier.ClassificationResult, permissionMode string) *hookipc.HookOutput {
 	switch result.Decision {
 	case classifier.AutoAllow:
 		reason := result.Reason
@@ -168,6 +168,17 @@ func preToolUseOutput(result classifier.ClassificationResult) *hookipc.HookOutpu
 		return &hookipc.HookOutput{HookSpecificOutput: hookipc.HookSpecificOutput{
 			HookEventName:            "PreToolUse",
 			PermissionDecision:       "deny",
+			PermissionDecisionReason: reason,
+		}}
+	case classifier.Escalate:
+		// Saying nothing would let a native allow rule or bypassPermissions run the call.
+		if result.RuleID != classifier.RuleIDPolicyInput {
+			return nil
+		}
+		decision, reason := classifier.PolicyHoldDecision(permissionMode, result.Reason)
+		return &hookipc.HookOutput{HookSpecificOutput: hookipc.HookSpecificOutput{
+			HookEventName:            "PreToolUse",
+			PermissionDecision:       decision,
 			PermissionDecisionReason: reason,
 		}}
 	default:

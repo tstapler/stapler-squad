@@ -13,6 +13,16 @@ import type { SuggestedRuleProto } from "@/gen/session/v1/types_pb";
 import { AutoDecision, SuggestionSource } from "@/gen/session/v1/types_pb";
 
 // ---------------------------------------------------------------------------
+// Mock: useAnalytics
+// ---------------------------------------------------------------------------
+
+const mockTrack = jest.fn();
+
+jest.mock("@/lib/analytics", () => ({
+  useAnalytics: () => ({ track: mockTrack }),
+}));
+
+// ---------------------------------------------------------------------------
 // Mock: useApprovalAnalytics
 // ---------------------------------------------------------------------------
 
@@ -99,9 +109,11 @@ jest.mock("./SuggestedRuleCard", () => ({
     <div data-testid="suggested-rule-card">
       <span data-testid="card-rule-name">{suggestion.name}</span>
       <button data-testid="card-accept" onClick={onAccept}>
+        {/* analytics-exempt */}
         Accept
       </button>
       <button data-testid="card-discard" onClick={onDiscard}>
+        {/* analytics-exempt */}
         Discard
       </button>
     </div>
@@ -180,6 +192,9 @@ describe("ApprovalAnalyticsPanel", () => {
 
       fireEvent.click(screen.getByTestId("suggest-rule-tool-Bash"));
 
+      expect(mockTrack).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "approval_analytics_rule_suggestion_requested", labels: { type: "tool" } })
+      );
       expect(mockGenerate).toHaveBeenCalledTimes(1);
       expect(mockGenerate).toHaveBeenCalledWith(
         expect.objectContaining({

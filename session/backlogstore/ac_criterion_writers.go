@@ -29,6 +29,16 @@ func (b *Backlog) UpdateAcCriterionStatus(ctx context.Context, itemID string, cr
 // WaiveAcCriterion marks a criterion waived with a non-empty reason. Refused (and audited) when
 // the criterion is already done or already waived.
 func (b *Backlog) WaiveAcCriterion(ctx context.Context, itemID string, criterionIndex int, reason string) error {
+	return b.waiveAcCriterion(ctx, itemID, criterionIndex, "", reason)
+}
+
+// WaiveAcCriterionWithText is WaiveAcCriterion for an owner who was asked about one
+// wording: an edit since (domain.CriterionTextHash) is refused with ErrAcCriterionTextChanged.
+func (b *Backlog) WaiveAcCriterionWithText(ctx context.Context, itemID string, criterionIndex int, textHash, reason string) error {
+	return b.waiveAcCriterion(ctx, itemID, criterionIndex, textHash, reason)
+}
+
+func (b *Backlog) waiveAcCriterion(ctx context.Context, itemID string, criterionIndex int, textHash, reason string) error {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return backlogdto.ErrWaiverReasonRequired
@@ -41,6 +51,9 @@ func (b *Backlog) WaiveAcCriterion(ctx context.Context, itemID string, criterion
 		case domain.AcStatusWaived:
 			return backlogdto.ErrAcCriterionAlreadyWaived
 		}
+		if textHash != "" && domain.CriterionTextHash(c.Text) != textHash {
+			return backlogdto.ErrAcCriterionTextChanged
+		}
 		c.Status = domain.AcStatusWaived
 		c.WaiverReason = reason
 		c.WaivedBy = actor.Label()
@@ -48,6 +61,27 @@ func (b *Backlog) WaiveAcCriterion(ctx context.Context, itemID string, criterion
 		return nil
 	})
 }
+
+// KeepAcCriterion records that the owner declined to waive a criterion.
+// textHash is domain.CriterionTextHash of the text the owner was asked about;
+// a criterion edited since is refused with ErrAcCriterionTextChanged.
+func (b *Backlog) KeepAcCriterion(ctx context.Context, itemID string, criterionIndex int, textHash string) error {
+	return b.mutateAcCriterion(ctx, itemID, criterionIndex, acChange{newStatus: acAuditOwnerKept}, func(c *domain.AcCriterion) error {
+		switch {
+		case c.Status == domain.AcStatusDone:
+			return backlogdto.ErrAcCriterionAlreadyDone
+		case c.Status == domain.AcStatusWaived:
+			return backlogdto.ErrAcCriterionAlreadyWaived
+		case domain.CriterionTextHash(c.Text) != textHash:
+			return backlogdto.ErrAcCriterionTextChanged
+		}
+		c.OwnerKeptTextHash = textHash
+		return nil
+	})
+}
+
+// acAuditOwnerKept is the audit new_status of a keep; the criterion's status does not change.
+const acAuditOwnerKept = "owner_kept"
 
 // acChange describes the requested status change so it can be audited whatever its outcome.
 type acChange struct {
@@ -103,12 +137,12 @@ func (b *Backlog) mutateAcCriterion(ctx context.Context, itemID string, criterio
 		return cause
 	}
 
-	if criterionIndex < 0 || criterionIndex >= len(criteria) {
-		return reject("", fmt.Errorf("%w: index %d (len=%d)", backlogdto.ErrAcCriterionOutOfRange, criterionIndex, len(criteria)))
+	pos := domain.AcPosition(criteria, criterionIndex)
+	if pos < 0 {
+		return reject("", fmt.Errorf("%w: no criterion numbered %d (valid: %v)", backlogdto.ErrAcCriterionOutOfRange, criterionIndex, domain.AcNumbers(criteria)))
 	}
-	prev := string(criteria[criterionIndex].Status)
-
-	if err := mutate(&criteria[criterionIndex]); err != nil {
+	prev := string(criteria[pos].Status)
+	if err := mutate(&criteria[pos]); err != nil {
 		return reject(prev, err)
 	}
 

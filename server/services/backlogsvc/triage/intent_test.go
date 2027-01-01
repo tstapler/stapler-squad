@@ -5,7 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 )
 
 func TestCleanKnownRepoPaths(t *testing.T) {
@@ -32,4 +35,15 @@ func TestCleanKnownRepoPaths(t *testing.T) {
 			assert.Equal(t, tt.want, cleanKnownRepoPaths(tt.in))
 		})
 	}
+}
+
+func TestParseBacklogItemIntent_should_UseAFreshSession_When_Calling(t *testing.T) {
+	t.Parallel()
+	pool := &fakeHeadlessPool{response: "{}"}
+	h := &TriageHandlers{headlessPool: pool}
+
+	_, err := h.ParseBacklogItemIntent(t.Context(), connect.NewRequest(&sessionv1.ParseBacklogItemIntentRequest{Message: "add a button"}))
+
+	require.NoError(t, err)
+	assert.True(t, pool.firstCall().opts.FreshSession)
 }

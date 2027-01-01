@@ -26,42 +26,6 @@ func startDaemonMonitorTest(ctx context.Context, m daemonMonitor) <-chan struct{
 	return done
 }
 
-func TestDaemonMonitor_ClaimsOwnershipOnlyOfDaemonItSpawned(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		ready TymuxdReady
-		err   error
-		want  int64
-	}{
-		{"reused", TymuxdReady{}, nil, 0},
-		{"spawned", TymuxdReady{Spawned: true}, nil, 1},
-		{"spawned then failed", TymuxdReady{Spawned: true}, errors.New("never became healthy"), 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				var claims atomic.Int64
-				m := daemonMonitor{interval: time.Second, maxBackoff: time.Second, threshold: 1,
-					healthy: func(context.Context, DaemonConfig) bool { return false },
-					ensure:  func(context.Context, DaemonConfig) (TymuxdReady, error) { return tc.ready, tc.err },
-					onSpawn: func() { claims.Add(1) },
-				}
-				done := startDaemonMonitorTest(ctx, m)
-				for range 3 {
-					time.Sleep(time.Second) //nolint:notimesleeptest synctest advances virtual time, not wall-clock time
-					synctest.Wait()
-				}
-				cancel()
-				<-done
-				require.Equal(t, tc.want, claims.Load(), "ownership is claimed once, as soon as a spawn happened")
-			})
-		})
-	}
-}
-
 func TestCachedFor_QueriesOncePerTTL(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(0, 0)
@@ -248,7 +212,7 @@ func (c *countingConn) Close() error {
 
 func TestDaemonMonitor_ProductionThresholdIsPinned(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, 6, newDaemonMonitor(nil, nil).threshold, "restarting tymuxd kills every pane child, so the threshold is deliberate")
+	require.Equal(t, 6, newDaemonMonitor(nil).threshold, "restarting tymuxd kills every pane child, so the threshold is deliberate")
 }
 
 func TestDaemonMonitor_ProbeCancelledMidFlightDoesNotRepair(t *testing.T) {

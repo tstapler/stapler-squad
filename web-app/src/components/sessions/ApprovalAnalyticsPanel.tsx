@@ -6,7 +6,9 @@ import { buildPrefillHref } from "@/lib/ruleBuilderPrefill";
 import { useApprovalAnalytics } from "@/lib/hooks/useApprovalAnalytics";
 import { useApprovalRules } from "@/lib/hooks/useApprovalRules";
 import { useGenerateRule } from "@/lib/hooks/useGenerateRule";
-import { DailyBucketProto, SubcommandStatProto, AutoDecision, SuggestionSource } from "@/gen/session/v1/types_pb";
+import { AutoDecision, SuggestionSource } from "@/gen/session/v1/types_pb";
+import type { SubcommandStatProto } from "@/gen/session/v1/types_pb";
+import { useAnalytics } from "@/lib/analytics";
 import { ProgramDetailPanel } from "./ProgramDetailPanel";
 import { SuggestedRuleCard } from "./SuggestedRuleCard";
 import type { EscalationCategory } from "@/lib/sessions/escalationCategory";
@@ -84,6 +86,13 @@ function StackedBar({ allow, deny, manual, total }: { allow: number; deny: numbe
   );
 }
 
+function usePanelAnalytics() {
+  const { track } = useAnalytics();
+  return useCallback((name: string, labels?: Record<string, string>) => {
+    track({ name, category: "user_action", component: "ApprovalAnalyticsPanel", labels });
+  }, [track]);
+}
+
 // ── component ─────────────────────────────────────────────────────────────────
 
 const WINDOW_OPTIONS = [
@@ -103,6 +112,7 @@ const ESCALATION_CATEGORY_LABELS: Record<EscalationCategory, string> = {
   "domain-age": "Newly-registered domain",
   "secret-scan": "Plaintext secret detected",
   "unclassifiable": "Shell expansion — couldn't classify",
+  "policy-input": "Settings, hooks or credential access",
   "unexpected": "Internal classification error",
 };
 
@@ -128,6 +138,7 @@ export function ApprovalAnalyticsPanel() {
   const [selectedProgram, setSelectedProgram] = useState<string | null>(null);
   const { summary, dailyBuckets, loading, error, refresh } = useApprovalAnalytics({ windowDays });
   const { bulkUpsertRules } = useApprovalRules();
+  const track = usePanelAnalytics();
 
   const total = summary?.totalDecisions ?? 0;
   const autoAllowCount = summary?.decisionCounts["auto_allow"] ?? 0;
@@ -179,14 +190,14 @@ export function ApprovalAnalyticsPanel() {
               <button
                 key={opt.value}
                 className={`${windowBtn} ${windowDays === opt.value ? windowBtnActive : ""}`}
-                onClick={() => setWindowDays(opt.value)}
+                onClick={() => { track("approval_analytics_window_selected", { days: String(opt.value) }); setWindowDays(opt.value); }}
                 aria-pressed={windowDays === opt.value}
               >
                 {opt.label}
               </button>
             ))}
           </div>
-          <button onClick={refresh} className={refreshButton} disabled={loading} aria-label="Refresh analytics">
+          <button onClick={() => { track("approval_analytics_refreshed"); void refresh(); }} className={refreshButton} disabled={loading} aria-label="Refresh analytics">
             {loading ? "⟳" : "↻"}
           </button>
         </div>
@@ -195,7 +206,7 @@ export function ApprovalAnalyticsPanel() {
       {error && (
         <div className={errorClass} role="alert">
           Failed to load analytics: {error.message}
-          <button onClick={refresh} className={retryButton}>Retry</button>
+          <button onClick={() => { track("approval_analytics_load_retried"); void refresh(); }} className={retryButton}>Retry</button>
         </div>
       )}
 
@@ -489,6 +500,7 @@ function BulkReviewPanel({
 }) {
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState("");
+  const track = usePanelAnalytics();
 
   const setDecision = useCallback((key: string, decision: AutoDecision) => {
     onEntriesChange(entries.map((e) => (e.key === key ? { ...e, decision } : e)));
@@ -501,6 +513,7 @@ function BulkReviewPanel({
   }, [entries, onEntriesChange, onDone]);
 
   const handleSave = useCallback(async () => {
+    track("approval_analytics_bulk_rules_saved", { count: String(entries.length) });
     setSaving(true);
     setResult("");
     try {
@@ -518,7 +531,7 @@ function BulkReviewPanel({
     } finally {
       setSaving(false);
     }
-  }, [entries, bulkUpsert, onDone]);
+  }, [entries, bulkUpsert, track]);
 
   return (
     <div className={bulkReviewPanel}>
@@ -533,7 +546,7 @@ function BulkReviewPanel({
               {saving ? "Saving…" : "Save all"}
             </button>
           )}
-          {!result && <button className={bulkDiscardBtn} onClick={onDone} disabled={saving}>Cancel</button>}
+          {!result && <button className={bulkDiscardBtn} onClick={() => { track("approval_analytics_bulk_review_cancelled"); onDone(); }} disabled={saving}>Cancel</button>}
         </div>
       </div>
       <div className={tableWrapper}>
@@ -564,7 +577,7 @@ function BulkReviewPanel({
                   </select>
                 </td>
                 <td className={td}>
-                  <button className={removeEntryBtn} onClick={() => removeEntry(e.key)} aria-label="Remove">✕</button>
+                  <button className={removeEntryBtn} onClick={() => { track("approval_analytics_bulk_entry_removed"); removeEntry(e.key); }} aria-label="Remove">✕</button>
                 </td>
               </tr>
             ))}
@@ -629,6 +642,7 @@ function UnifiedActivityTable({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [reviewEntries, setReviewEntries] = useState<BulkEntry[] | null>(null);
   const [activeRowKey, setActiveRowKey] = useState<string | null>(null);
+  const track = usePanelAnalytics();
   const { suggestions, loading: genLoading, error: genError, generate, clear: clearSuggestion } = useGenerateRule();
 
   // Build unified rows from both tools and commands
@@ -738,6 +752,7 @@ function UnifiedActivityTable({
   };
 
   const openReview = () => {
+    track("approval_analytics_bulk_review_opened", { count: String(selected.size) });
     const entries = allRows
       .filter((r) => selected.has(r.key))
       .map((r) => ({ ...r.bulkEntry, decision: AutoDecision.ALLOW }));
@@ -761,7 +776,7 @@ function UnifiedActivityTable({
               <button
                 key={f}
                 className={`${windowBtn} ${filter === f ? windowBtnActive : ""}`}
-                onClick={() => setFilter(f)}
+                onClick={() => { track("approval_analytics_activity_filtered", { filter: f }); setFilter(f); }}
                 aria-pressed={filter === f}
               >
                 {FILTER_LABELS[f]}
@@ -785,7 +800,7 @@ function UnifiedActivityTable({
         <div className={bulkActionBar}>
           <span className={bulkActionCount}>{selected.size} selected</span>
           <button className={bulkAddBtn} onClick={openReview}>Add rules for selected →</button>
-          <button className={bulkClearBtn} onClick={() => setSelected(new Set())}>Clear</button>
+          <button className={bulkClearBtn} onClick={() => { track("approval_analytics_selection_cleared"); setSelected(new Set()); }}>Clear</button>
         </div>
       )}
       {reviewEntries && (
@@ -816,21 +831,22 @@ function UnifiedActivityTable({
             </thead>
             <tbody>
               {filteredRows.map((r) => {
-                const isDrillOpen = r.type === "command" && selectedProgram === r.programName;
+                const drillProgram = r.type === "command" ? r.programName : undefined;
+                const isDrillOpen = drillProgram !== undefined && selectedProgram === drillProgram;
                 const colSpan = 8;
                 return (
                   <React.Fragment key={r.key}>
                     <tr
                       className={row}
-                      style={r.type === "command" && r.programName ? { cursor: "pointer" } : undefined}
-                      tabIndex={r.type === "command" && r.programName ? 0 : undefined}
-                      role={r.type === "command" && r.programName ? "button" : undefined}
-                      aria-expanded={r.type === "command" && r.programName ? isDrillOpen : undefined}
-                      onClick={r.type === "command" && r.programName
-                        ? () => onSelectProgram(isDrillOpen ? null : r.programName!)
+                      style={drillProgram ? { cursor: "pointer" } : undefined}
+                      tabIndex={drillProgram ? 0 : undefined}
+                      role={drillProgram ? "button" : undefined}
+                      aria-expanded={drillProgram ? isDrillOpen : undefined}
+                      onClick={drillProgram
+                        ? () => onSelectProgram(isDrillOpen ? null : drillProgram)
                         : undefined}
-                      onKeyDown={r.type === "command" && r.programName ? (e) => {
-                        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectProgram(isDrillOpen ? null : r.programName!); }
+                      onKeyDown={drillProgram ? (e) => {
+                        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectProgram(isDrillOpen ? null : drillProgram); }
                       } : undefined}
                     >
                       <td className={checkboxTd} onClick={(e) => e.stopPropagation()}>
@@ -872,6 +888,7 @@ function UnifiedActivityTable({
                               style={{ background: "none", border: "none", cursor: genLoading ? "not-allowed" : "pointer", padding: 0, font: "inherit" }}
                               disabled={genLoading}
                               onClick={() => {
+                                track("approval_analytics_rule_suggestion_requested", { type: r.type });
                                 setActiveRowKey(r.key);
                                 void generate({
                                   source: SuggestionSource.ANALYTICS_GAPS,
@@ -914,7 +931,7 @@ function UnifiedActivityTable({
                     {isDrillOpen && (
                       <tr>
                         <td colSpan={colSpan} onClick={(e) => e.stopPropagation()}>
-                          <ProgramDetailPanel program={r.programName!} windowDays={windowDays} onClose={() => onSelectProgram(null)} />
+                          <ProgramDetailPanel program={drillProgram} windowDays={windowDays} onClose={() => onSelectProgram(null)} />
                         </td>
                       </tr>
                     )}

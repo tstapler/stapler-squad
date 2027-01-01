@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -357,6 +359,7 @@ func TestClassifyNudgeError(t *testing.T) {
 		{"nil", nil, nudgeOutcomeSuccess, false},
 		{"not idle", fmt.Errorf("x: %w", autonomous.ErrNudgeTargetNotIdle), nudgeOutcomeNotIdle, false},
 		{"lease busy", writelease.ErrLeaseBusy, nudgeOutcomeLeaseBusy, false},
+		{"dialog pending", writelease.ErrDialogPending, nudgeOutcomeLeaseBusy, false}, // the caller checks the pane
 		{"slot unavailable", autonomous.ErrNudgeSlotUnavailable, nudgeOutcomeSlotUnavailable, false},
 		{"claim failed", fmt.Errorf("%w: db down", autonomous.ErrNudgeClaimFailed), nudgeOutcomeSlotUnavailable, false},
 		{"uncertain", fmt.Errorf("%w: %w", domain.ErrNudgeSubmitUncertain, errors.New("io")), nudgeOutcomeUncertain, true},
@@ -553,4 +556,89 @@ func TestOnAutonomousDriverComplete_ReplacedDriverCallbackLeavesNewDriver(t *tes
 	_, still := svc.drivers[f.title]
 	svc.mu.Unlock()
 	assert.False(t, still, "the current run's own completion deregisters it")
+}
+
+type dialogPane struct{ proccontract.ProcessManager }
+
+func (dialogPane) HasSession() bool { return true }
+func (dialogPane) IsAlive() bool    { return true }
+
+func (dialogPane) PaneExitStatus() (int, string, bool) { return 0, "", false }
+
+func (dialogPane) CapturePaneContent() (string, error) {
+	return " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n", nil
+}
+
+func TestStallRecovery_should_LeaveThePaneAlone_When_ADialogNeedsAPerson(t *testing.T) {
+	for _, reason := range []domain.StopReason{domain.StopReasonMaxTurns, domain.StopReasonOrchestratorError} {
+		t.Run(string(reason), func(t *testing.T) {
+			f := newStallNudgeFixture(t, "dialog-"+string(reason), domain.BacklogStatusInProgress, true, true)
+			f.inst.SetProcessManagerForTest(dialogPane{})
+			f.inst.SetDialogGate(func() bool { return true })
+			f.inst.MarkStarted()
+
+			f.complete(stallIn(domain.ObservedNeedsApproval, reason))
+
+			assert.Zero(t, f.nudger.callCount())
+			f.requireNoRespawn(t)
+			assert.Zero(t, f.restarts)
+		})
+	}
+}
+
+func TestStallRecovery_should_NotRespawn_When_TheNudgeMeetsADialog(t *testing.T) {
+	f := newStallNudgeFixture(t, "dialog-late", domain.BacklogStatusInProgress, true, true)
+	late := &latePane{}
+	f.inst.SetProcessManagerForTest(late)
+	f.inst.SetDialogGate(func() bool { return true })
+	f.inst.MarkStarted()
+	f.nudger.err = writelease.ErrDialogPending
+	f.nudger.preFn = func(context.Context) error { late.raised.Store(true); return nil }
+
+	f.complete(stallIn(domain.ObservedIdlePrompt, domain.StopReasonOrchestratorError))
+
+	assert.Equal(t, 1, f.nudger.callCount())
+	f.requireNoRespawn(t)
+}
+
+// latePane raises its dialog only once raised is set.
+type latePane struct {
+	proccontract.ProcessManager
+	raised atomic.Bool
+}
+
+func (p *latePane) HasSession() bool { return true }
+func (p *latePane) IsAlive() bool    { return true }
+
+func (p *latePane) PaneExitStatus() (int, string, bool) { return 0, "", false }
+
+func (p *latePane) CapturePaneContent() (string, error) {
+	if p.raised.Load() {
+		return dialogPane{}.CapturePaneContent()
+	}
+	return "", nil
+}
+
+// Refusing to write on an unreadable pane is not evidence that a person is needed.
+func TestStallRecovery_should_Respawn_When_TheNudgeIsRefusedWithoutAVisibleDialog(t *testing.T) {
+	f := newStallNudgeFixture(t, "unreadable", domain.BacklogStatusInProgress, true, true)
+	f.nudger.err = writelease.ErrDialogPending
+
+	f.complete(stallIn(domain.ObservedIdlePrompt, domain.StopReasonOrchestratorError))
+
+	f.requireRespawn(t)
+}
+
+func TestStallRecovery_should_LeaveThePaneAlone_When_TextIsWaitingUnsent(t *testing.T) {
+	f := newStallNudgeFixture(t, "unsent", domain.BacklogStatusInProgress, true, true)
+
+	f.complete(stallIn(domain.ObservedIdlePrompt, domain.StopReasonUnsentText))
+
+	assert.Zero(t, f.nudger.callCount())
+	f.requireNoRespawn(t)
+	open, err := f.storage.FindOpenStuckStates(context.Background())
+	require.NoError(t, err)
+	require.Len(t, open, 1, "a durable row, so the stop stays visible")
+	assert.Equal(t, domain.StuckReasonAutonomousStuck, open[0].Reason)
+	assert.Contains(t, open[0].Context, "not submitted")
 }

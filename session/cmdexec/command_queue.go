@@ -52,6 +52,8 @@ type Command struct {
 	Error     string        `json:"error,omitempty"`      // Error message if failed
 	StartTime time.Time     `json:"start_time,omitempty"` // When execution started
 	EndTime   time.Time     `json:"end_time,omitempty"`   // When execution finished
+	// OnWrite, if set, receives the PTY write result before the response is awaited.
+	OnWrite func(error) `json:"-"`
 }
 
 // priorityQueue implements a priority queue using the heap interface.

@@ -47,6 +47,7 @@ go_test(
     srcs = [
         "askuserquestion_parser_test.go",
         "boundary_test.go",
+        "guidance_request_hook_mirror_test.go",
         "parity_golden_test.go",
         "parity_shim_test.go",
         "pending_question_store_test.go",

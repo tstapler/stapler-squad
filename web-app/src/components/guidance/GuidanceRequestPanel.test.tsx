@@ -99,7 +99,7 @@ describe("GuidanceRequestPanel", () => {
 
     fireEvent.change(screen.getByTestId("guidance-answer-input-gr-sa"), { target: { value: "use option B" } });
     fireEvent.click(screen.getByTestId("guidance-answer-submit-gr-sa"));
-    await waitFor(() => expect(mockAnswer).toHaveBeenCalledWith({ id: "gr-sa", answer: "use option B" }));
+    await waitFor(() => expect(mockAnswer).toHaveBeenCalledWith({ id: "gr-sa", answer: "use option B", freeForm: true }));
   });
 
   it("lets a yes-no question be answered with typed free-form text", async () => {
@@ -108,7 +108,7 @@ describe("GuidanceRequestPanel", () => {
 
     fireEvent.change(screen.getByTestId("guidance-answer-input-gr-free"), { target: { value: "yes, but only for kibitzer" } });
     fireEvent.click(screen.getByTestId("guidance-answer-submit-gr-free"));
-    await waitFor(() => expect(mockAnswer).toHaveBeenCalledWith({ id: "gr-free", answer: "yes, but only for kibitzer" }));
+    await waitFor(() => expect(mockAnswer).toHaveBeenCalledWith({ id: "gr-free", answer: "yes, but only for kibitzer", freeForm: true }));
   });
 
   it("shows an already-answered message when the answer lost the race (applied=false)", async () => {
@@ -120,6 +120,19 @@ describe("GuidanceRequestPanel", () => {
     await waitFor(() => expect(mockAnswer).toHaveBeenCalledWith({ id: "gr-race", answer: "yes" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("This question was already answered by someone else.");
+  });
+
+  it("shows why a stored answer was not applied", async () => {
+    mockRequests = [row({ id: "gr-na", questionType: "yes-no" })];
+    mockAnswer.mockImplementationOnce(() => {
+      const promise = Promise.resolve({ data: { applied: true, notAppliedReason: "criterion 1: already done" } });
+      return Object.assign(promise, { unwrap: () => promise.then((r) => r.data) });
+    });
+    render(<GuidanceRequestPanel scope="backlog-item" scopeKey="item-1" />);
+
+    fireEvent.click(screen.getByTestId("guidance-answer-yes-gr-na"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not applied: criterion 1: already done");
   });
 
   it("shows the answer and no form for an answered question", () => {
@@ -194,5 +207,94 @@ describe("GuidanceRequestPanel", () => {
       fireEvent.click(toggle);
       expect(toggle).toHaveAttribute("aria-expanded", "true");
     });
+  });
+});
+
+describe("GuidanceRequestPanel hook-mirrored questions", () => {
+  const hookRow = () =>
+    row({
+      id: "gr-hook",
+      scope: "session",
+      sessionUuid: "s-1",
+      itemId: "",
+      source: "ask_user_question_hook",
+      deliveryRoute: "live_keystroke",
+      questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Red", description: "" }] }],
+    });
+
+  it("offers only Open session: the panel cannot type into the pane", () => {
+    mockRequests = [hookRow()];
+    const onOpenSession = jest.fn();
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={onOpenSession} />);
+
+    expect(screen.getByText("Which color?")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Red" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("guidance-other")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+    expect(mockAnswer).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["partly typed", { deliveryState: "aborted_partial" }],
+    ["not delivered", { deliveryState: "delivery_failed" }],
+    ["archived", { sessionArchived: true }],
+  ])("shows no retry, dismiss or save promise when the row is %s", (_name, extra) => {
+    mockRequests = [{ ...hookRow(), ...extra }];
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={jest.fn()} />);
+
+    expect(screen.getAllByRole("button", { name: "Open session" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /retry|dismiss/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/will be saved/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps a pending structured question from any other source answerable", () => {
+    mockRequests = [{ ...hookRow(), source: "agent_mcp" }];
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={jest.fn()} />);
+
+    expect(screen.getByRole("button", { name: "Red" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Open session" })).not.toBeInTheDocument();
+  });
+
+  it("offers Open session instead of dead buttons on an answered row still showing", () => {
+    mockRequests = [{ ...hookRow(), status: "answered", answer: "Red", deliveryState: "delivery_failed" }];
+    const onOpenSession = jest.fn();
+    render(<GuidanceRequestPanel scope="session" scopeKey="s-1" onOpenSession={onOpenSession} />);
+
+    expect(screen.queryByRole("button", { name: /retry|handled|dismiss/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/before retrying/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("GuidanceRequestPanel batched asks", () => {
+  const ask = row({
+    id: "gr-ask",
+    questionText: "Release plan",
+    questionType: "short-answer",
+    askVersion: 1,
+    ask: {
+      title: "Release plan",
+      questions: [{ id: "a", kind: "text", prompt: "Which database?", why: "", evidence: "", recommended: [], choices: [] }],
+    },
+  });
+
+  it("lists the prompts with a Review Queue link and no input", () => {
+    mockRequests = [ask];
+    render(<GuidanceRequestPanel scope="backlog-item" scopeKey="item-1" />);
+
+    expect(screen.getByText("Which database?")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Answer in Review Queue" })).toHaveAttribute("href", "/review-queue?ask=gr-ask");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("shows the server's summary and no link once answered", () => {
+    mockRequests = [{ ...ask, status: "answered", answer: "Release plan: sqlite" }];
+    render(<GuidanceRequestPanel scope="backlog-item" scopeKey="item-1" />);
+
+    expect(screen.getByTestId("guidance-answer-text")).toHaveTextContent("Release plan: sqlite");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });

@@ -46,7 +46,7 @@ func (f auditFixture) waive(t *testing.T, ctx context.Context, idx int32, reason
 	for k, v := range hdr {
 		req.Header().Set(k, v)
 	}
-	_, err := f.svc.WaiveAcceptanceCriterion(ctx, req)
+	_, err := f.svc.WaiveAcceptanceCriterion(middleware.ContextWithOwnerSession(ctx), req)
 	return err
 }
 
