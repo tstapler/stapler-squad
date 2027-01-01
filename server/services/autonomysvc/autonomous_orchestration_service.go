@@ -208,6 +208,16 @@ func (a *AutonomousOrchestrationService) DriverRunID(sessionTitle string) (uint6
 	return d.RunID(), true
 }
 
+// HasUnfinishedRun reports whether an autonomous run, or the stall recovery that follows
+// one, still owns sessionTitle. A finished driver left in the registry does not count.
+func (a *AutonomousOrchestrationService) HasUnfinishedRun(sessionTitle string) bool {
+	a.mu.Lock()
+	d := a.drivers[sessionTitle]
+	_, recovering := a.recoveries[sessionTitle]
+	a.mu.Unlock()
+	return recovering || (d != nil && !d.Finished())
+}
+
 // stopAndDeregisterDriver stops the driver for sessionTitle (if any) and removes it from the registry.
 func (a *AutonomousOrchestrationService) stopAndDeregisterDriver(sessionTitle string) {
 	a.cancelRecovery(sessionTitle)

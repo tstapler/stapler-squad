@@ -6,6 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tagging"
@@ -91,7 +94,8 @@ func TestBootResumeDrivers_ShouldLeaveAHotRestoredWorkSessionAlone(t *testing.T)
 func TestNewDriverlessProbe_ShouldReportOnlyALongSilentSessionWithNoDriver(t *testing.T) {
 	t.Parallel()
 	inst := coldRestoredWorkSession(t)
-	probe := newDriverlessProbe(func(string) *instance.Instance { return inst })
+	noRun := func(string) bool { return false }
+	probe := newDriverlessProbe(func(string) *instance.Instance { return inst }, noRun)
 	recent := time.Now().Add(-10 * time.Minute)
 	inst.SetLastMeaningfulOutput(recent)
 	_, driverless := probe("any")
@@ -103,6 +107,23 @@ func TestNewDriverlessProbe_ShouldReportOnlyALongSilentSessionWithNoDriver(t *te
 	assert.True(t, driverless, "silent for an hour with no driver")
 	assert.WithinDuration(t, silentSince, lastOutput, time.Second)
 
-	_, driverless = newDriverlessProbe(func(string) *instance.Instance { return nil })("any")
+	_, driverless = newDriverlessProbe(func(string) *instance.Instance { return nil }, noRun)("any")
 	assert.False(t, driverless, "not live in this process")
+}
+
+func TestNewDriverlessProbe_ShouldNotReportASilentSessionWithAnUnfinishedAutonomousRun(t *testing.T) {
+	t.Parallel()
+	inst := coldRestoredWorkSession(t)
+	inst.SetLastMeaningfulOutput(time.Now().Add(-time.Hour))
+	autonomy := autonomysvc.NewAutonomousOrchestrationService(nil, events.NewEventBus(1))
+	probe := newDriverlessProbe(func(string) *instance.Instance { return inst }, autonomy.HasUnfinishedRun)
+	title := inst.Snapshot().Title
+
+	autonomy.RegisterDriver(title, autonomous.NewAutonomousDriver(inst, nil, "goal", 1))
+	_, driverless := probe("any")
+	assert.False(t, driverless, "autonomous run registered")
+
+	autonomy.StopDriverForSession(title)
+	_, driverless = probe("any")
+	assert.True(t, driverless, "autonomous run gone")
 }

@@ -1005,12 +1005,14 @@ type registryInstanceChecker interface {
 	WithInstance(ctx context.Context, sessionID string, fn func(*instance.LiveInstance) error) error
 }
 
-// newDriverlessProbe builds the backlog.DriverlessProbe over the live instances. The pane
+// newDriverlessProbe builds the backlog.DriverlessProbe over the live instances. autonomousRun
+// covers autonomous drivers, which Instance.Driver() does not see (keyed by title). The pane
 // capture in WaitingOnPerson runs only after the session has been silent long enough to matter.
-func newDriverlessProbe(findLive func(string) *instance.Instance) backlog.DriverlessProbe {
+func newDriverlessProbe(findLive func(string) *instance.Instance, autonomousRun func(title string) bool) backlog.DriverlessProbe {
 	return func(sessionUUID string) (time.Time, bool) {
 		inst := findLive(sessionUUID)
-		if inst == nil || inst.IsArchived() || !inst.Started() || !inst.IsActive() || inst.Driver().Running() {
+		if inst == nil || inst.IsArchived() || !inst.Started() || !inst.IsActive() ||
+			inst.Driver().Running() || autonomousRun(inst.Snapshot().Title) {
 			return time.Time{}, false
 		}
 		lastOutput := inst.LastMeaningfulOutputTime()
