@@ -34,11 +34,13 @@ interface QueueDenseChromeProps {
   workingSessions: Session[];
   onOpenBacklogItem: (itemId: string) => void;
   onOpenSession: (sessionId: string) => void;
+  /** With `ask_owner` on: a chip that opens the "Needs you" view, in place of the Questions lane. */
+  needsYou?: { count: number; failed?: boolean; open: () => void };
 }
 
 /** Replaces the three inline cards with one lane-chip row; entries keep the legacy `data-testid` names. */
 export function QueueDenseChrome({
-  ownerActionRequests, answering, planReviewItems, workingSessions, onOpenBacklogItem, onOpenSession,
+  ownerActionRequests, answering, planReviewItems, workingSessions, onOpenBacklogItem, onOpenSession, needsYou,
 }: QueueDenseChromeProps) {
   const [openLane, setOpenLane] = useState<string | null>(null);
   const allLanes: Lane[] = [
@@ -71,11 +73,20 @@ export function QueueDenseChrome({
   ];
   const lanes = allLanes.filter((lane) => lane.count > 0);
 
-  if (lanes.length === 0) return null;
+  const needsYouCount = needsYou?.count ?? 0;
+  // A failed answer keeps the chip after its entry is gone: it is the only way back to the result.
+  const showNeedsYou = needsYouCount > 0 || !!needsYou?.failed;
+  if (lanes.length === 0 && !showNeedsYou) return null;
   const open = lanes.find((l) => l.key === openLane);
   return (
     <section aria-label="Other items needing you" data-testid="queue-dense-chrome">
       <div className={styles.laneRow}>
+        {needsYou && showNeedsYou && (
+          <button type="button" className={styles.touchButton} onClick={needsYou.open} data-testid="lane-chip-needs-you">
+            {`Needs you ${needsYouCount}${needsYou.failed ? " · check answer" : ""}`}
+            {/* analytics-exempt */}
+          </button>
+        )}
         {lanes.map((lane) => (
           <LaneChip
             key={lane.key}

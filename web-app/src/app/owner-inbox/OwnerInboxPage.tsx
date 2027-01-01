@@ -6,10 +6,19 @@ import { OwnerActionCards } from "@/components/guidance/OwnerActionCards";
 import { useGuidanceAnswering } from "@/components/guidance/useGuidanceAnswering";
 import { useListAllPendingGuidanceRequestsQuery } from "@/lib/api/guidanceApi";
 import { isOwnerActionRequest } from "@/lib/guidance/ownerAction";
+import { ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE } from "@/components/needs-you/NeedsYouQueue";
+import { useFeatureFlagValue } from "@/lib/hooks/useFeatureFlagValue";
+import { Redirect } from "@/lib/nav";
 import * as styles from "./page.css";
 
-/** Global list of request_owner_action requests still waiting on the owner. */
+/** With `ask_owner` stage:ui on, these requests live in the Review Queue's "Needs you". */
 export function OwnerInboxPage() {
+  const needsYou = useFeatureFlagValue(ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE);
+  return needsYou ? <Redirect to="/review-queue" /> : <OwnerInboxList />;
+}
+
+/** Global list of request_owner_action requests still waiting on the owner. */
+function OwnerInboxList() {
   const { data, isLoading, error } = useListAllPendingGuidanceRequestsQuery(undefined, { pollingInterval: 5000 });
   const answering = useGuidanceAnswering();
 

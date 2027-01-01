@@ -222,3 +222,11 @@ export const paneScroll = style({
 });
 export const paneQuestions = style({ ...column, gap: vars.space["3"], minWidth: 0, gridArea: "questions" });
 export const aside = style({ minWidth: 0, gridArea: "context", "@media": { [phone]: { flexShrink: 0 } } });
+
+// The dense layout's full-screen lane: the split view fills what the close row leaves.
+export const overlay = style({ ...column, overflow: "hidden", padding: 0 });
+export const overlayBar = style({ display: "flex", justifyContent: "flex-end", padding: vars.space["2"], flexShrink: 0 });
+export const overlayBody = style({ flex: 1, minHeight: 0, overflowY: "auto" });
+
+// The legacy layout: the cards scroll on their own so the queue below keeps its room.
+export const inPage = style({ flexShrink: 0, maxHeight: "calc(var(--viewport-height, 100dvh) * 0.55)", overflowY: "auto" });
