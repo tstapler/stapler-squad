@@ -15,36 +15,108 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
 
+// triageAskMode says what this run's questions may do.
+type triageAskMode struct {
+	// allowWaive needs a criteria list the model saw and that was saved, or its index may name another criterion.
+	allowWaive bool
+	// chat keeps every question in the suggestions: a chat turn answers in the conversation.
+	chat bool
+}
+
 // askTriageQuestions files the triage result's questions as one ask. Whatever does not
 // make it into a new ask is appended to the result's suggestions so it is not lost.
-// It reports whether the result changed and needs to be saved again.
-func (h *TriageHandlers) askTriageQuestions(ctx context.Context, itemID string, result *pipeline.HeadlessTriageResult) bool {
+// changed means the result needs to be saved again; filed means a new ask was created.
+func (h *TriageHandlers) askTriageQuestions(ctx context.Context, itemID string, result *pipeline.HeadlessTriageResult, mode triageAskMode) (changed, filed bool) {
 	if len(result.Questions) == 0 {
-		return false
+		return false, false
 	}
-	var questions []domain.AskQuestion
-	if err := json.Unmarshal(result.Questions, &questions); err != nil {
-		log.Warn("[TriggerTriage] unreadable triage questions", "item", itemID, "error", err)
-		return false
-	}
-	asked, err := h.createTriageAsk(ctx, itemID, questions)
+	questions, unreadable, err := decodeTriageQuestions(result.Questions)
 	if err != nil {
-		log.Warn("[TriggerTriage] could not ask the owner the triage questions", "item", itemID, "error", err)
+		log.Warn("[TriggerTriage] unreadable triage questions", "item", itemID, "error", err)
+		return false, false
 	}
-	changed := false
-	for i, q := range questions {
-		if !slices.Contains(asked, i) && q.Prompt != "" {
-			result.Suggestions = append(result.Suggestions, pipeline.TriageSuggestion{Text: q.Prompt, Rationale: "question"})
+	var asked []int
+	if !mode.chat {
+		if asked, err = h.createTriageAsk(ctx, itemID, questions, mode.allowWaive); err != nil {
+			log.Warn("[TriggerTriage] could not ask the owner the triage questions", "item", itemID, "error", err)
+		}
+	}
+	keep := func(prompt string) {
+		if prompt != "" {
+			result.Suggestions = append(result.Suggestions, pipeline.TriageSuggestion{Text: prompt, Rationale: "question"})
 			changed = true
 		}
 	}
-	return changed
+	for i, q := range questions {
+		if !slices.Contains(asked, i) {
+			keep(q.Prompt)
+		}
+	}
+	for _, prompt := range unreadable {
+		keep(prompt)
+	}
+	return changed, len(asked) > 0
+}
+
+// decodeTriageQuestions decodes element by element, so one mistyped question does not cost
+// the rest. A bad element leaves an empty question at its index and its prompt in unreadable.
+func decodeTriageQuestions(raw json.RawMessage) (questions []domain.AskQuestion, unreadable []string, err error) {
+	var elements []json.RawMessage
+	if err := json.Unmarshal(raw, &elements); err != nil {
+		return nil, nil, fmt.Errorf("questions is not a list: %w", err)
+	}
+	questions = make([]domain.AskQuestion, len(elements))
+	for i, element := range elements {
+		var q domain.AskQuestion
+		if err := json.Unmarshal(element, &q); err == nil {
+			questions[i] = q
+			continue
+		}
+		var loose struct {
+			Prompt string `json:"prompt"`
+		}
+		var text string
+		if json.Unmarshal(element, &text) != nil {
+			_ = json.Unmarshal(element, &loose) // best effort: a wrong-typed prompt stays empty
+			text = loose.Prompt
+		}
+		unreadable = append(unreadable, text)
+	}
+	return questions, unreadable, nil
+}
+
+// askedQuestionsSection lists the questions already put to the owner on the item, so a
+// later run does not page them again with new wording.
+func (h *TriageHandlers) askedQuestionsSection(ctx context.Context, itemID string) string {
+	rows, _, _, err := h.storage.ListGuidanceRequestsForScope(ctx, domain.RequestScopeBacklogItem, itemID, 0)
+	if err != nil {
+		log.Warn("[TriggerTriage] could not list earlier questions", "item", itemID, "error", err)
+		return ""
+	}
+	var b strings.Builder
+	for _, row := range rows {
+		if row.AskVersion == 0 {
+			continue
+		}
+		spec, err := domain.ParseStoredAskSpec(row.AskSpecJSON, "")
+		if err != nil {
+			log.Warn("[TriggerTriage] unreadable earlier ask", "id", row.ID, "error", err)
+			continue
+		}
+		for _, q := range spec.Questions {
+			fmt.Fprintf(&b, "- %s\n", pipeline.SanitizeForAgentContext(q.Prompt, 500))
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "\n\n## Already asked the owner\nDo not ask these again, even reworded, in `questions` or suggestions:\n" + b.String()
 }
 
 // createTriageAsk returns the indexes of the questions that went into a new ask. Invalid
 // questions are left out one by one, as are ones the owner already answered on the item.
-func (h *TriageHandlers) createTriageAsk(ctx context.Context, itemID string, questions []domain.AskQuestion) ([]int, error) {
-	if !h.cfg.AskOwner(config.AskOwnerStageTool) {
+func (h *TriageHandlers) createTriageAsk(ctx context.Context, itemID string, questions []domain.AskQuestion, allowWaive bool) ([]int, error) {
+	if !h.askOwnerOn(config.AskOwnerStageTool) {
 		return nil, nil
 	}
 	// Reloaded after the status transition: a disposition's stale check hashes the status.
@@ -58,6 +130,13 @@ func (h *TriageHandlers) createTriageAsk(ctx context.Context, itemID string, que
 	for i, q := range questions {
 		if len(picked) == domain.MaxAskQuestions {
 			break
+		}
+		if q.Prompt == "" && q.Kind == "" { // unreadable element
+			continue
+		}
+		if q.Kind == domain.AskKindWaiveCriterion && !allowWaive {
+			log.Warn("[TriggerTriage] dropped a waive question with no reliable criterion index", "item", itemID, "index", i)
+			continue
 		}
 		next, target, err := h.addTriageQuestion(item, spec, q, fmt.Sprintf("q%d", i+1))
 		if err != nil {
@@ -109,7 +188,7 @@ func (h *TriageHandlers) createTriageAsk(ctx context.Context, itemID string, que
 func (h *TriageHandlers) addTriageQuestion(item *backlogdto.BacklogItemData, spec domain.AskSpec, q domain.AskQuestion, id string) (domain.AskSpec, *domain.AskTarget, error) {
 	q.ID, q.Target = id, nil
 	if q.Kind.HasServerChoices() {
-		if !h.cfg.AskOwner(config.AskOwnerStageEffects) {
+		if !h.askOwnerOn(config.AskOwnerStageEffects) {
 			return spec, nil, fmt.Errorf("kind %s needs %s", q.Kind, config.AskOwnerStageEffects)
 		}
 		q.Options = nil

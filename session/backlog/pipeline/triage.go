@@ -125,6 +125,10 @@ After all files are written, output ONLY a JSON object (no other text before or 
 // validation.md already exist there and are treated as valid context unless the
 // feedback indicates otherwise.
 func BuildHeadlessRetriagePrompt(item *backlogdto.BacklogItemData, artifactAbsPath string, prior HeadlessTriageResult, feedback string) string {
+	return buildRetriagePrompt(item, artifactAbsPath, prior, feedback, pipelinemode.RetriageOutputContract())
+}
+
+func buildRetriagePrompt(item *backlogdto.BacklogItemData, artifactAbsPath string, prior HeadlessTriageResult, feedback, contract string) string {
 	var sb strings.Builder
 
 	fmt.Fprintf(&sb, "# Backlog Item: %s\n\n", item.Title)
@@ -167,7 +171,7 @@ research as-is.
 
 After writing all files, output ONLY a JSON object (no other text before or
 after):
-%s`, feedback, artifactAbsPath, artifactAbsPath, researchDir, pipelinemode.RetriageOutputContract())
+%s`, feedback, artifactAbsPath, artifactAbsPath, researchDir, contract)
 
 	return sb.String()
 }
@@ -178,7 +182,7 @@ after):
 // path), where a tightened one-question-at-a-time round trip is expected
 // instead of a batch dump of questions.
 func BuildHeadlessChatRetriagePrompt(item *backlogdto.BacklogItemData, artifactAbsPath string, prior HeadlessTriageResult, feedback string) string {
-	base := BuildHeadlessRetriagePrompt(item, artifactAbsPath, prior, feedback)
+	base := buildRetriagePrompt(item, artifactAbsPath, prior, feedback, pipelinemode.ChatRetriageOutputContract())
 	return base + `
 
 ## Chat mode
