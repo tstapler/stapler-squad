@@ -66,6 +66,15 @@ func (p *promptState) held(inst *instance.Instance, what string, err error) bool
 	return true
 }
 
+// newContinuationAttempt counts user turns from the relaunch, or from now without one.
+func newContinuationAttempt(inst *instance.Instance, now time.Time) driverAttempt {
+	since := inst.RelaunchedAt()
+	if since.IsZero() {
+		since = now
+	}
+	return driverAttempt{startedAt: now, prompt: promptState{intoExistingConversation: true, relaunchedAt: since}}
+}
+
 // continuationSuperseded skips a continuation once somebody has submitted a turn to the
 // relaunched process. Nothing is typed and no delivery time is recorded.
 func (a *driverAttempt) continuationSuperseded(ctx context.Context, inst *instance.Instance, now time.Time) bool {

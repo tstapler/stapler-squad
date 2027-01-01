@@ -355,11 +355,7 @@ func runDriverLoop(inst *instance.Instance, allowedPath string, initialPrompt st
 
 	attempt := newDriverAttempt(inst, initialPrompt, time.Now())
 	if continuation {
-		attempt = driverAttempt{startedAt: time.Now()}
-		attempt.prompt.intoExistingConversation = true
-		if attempt.prompt.relaunchedAt = inst.RelaunchedAt(); attempt.prompt.relaunchedAt.IsZero() {
-			attempt.prompt.relaunchedAt = attempt.startedAt
-		}
+		attempt = newContinuationAttempt(inst, time.Now())
 	} else {
 		markInitialPromptIfAlreadySent(ctx, inst, &attempt)
 	}
