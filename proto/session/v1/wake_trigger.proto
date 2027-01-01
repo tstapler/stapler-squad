@@ -177,7 +177,7 @@ enum CreateWakeTriggerOutcome {
 
 message CreateWakeTriggerRequest {
   // The session to steer or to be told about.
-  string session_uuid = 1;
+  string session_id = 1;
   oneof condition {
     google.protobuf.Timestamp at = 2;
     PullRequestCondition ci_result = 3;

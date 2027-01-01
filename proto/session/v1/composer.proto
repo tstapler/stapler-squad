@@ -83,9 +83,10 @@ enum ComposerWaitReason {
 enum ComposerOutcome {
   COMPOSER_OUTCOME_UNSPECIFIED = 0;
   COMPOSER_OUTCOME_OK = 1;
-  // The same client_key was already accepted; the existing message is returned.
+  // The same client_key and content were already accepted; the existing message is returned.
   COMPOSER_OUTCOME_DUPLICATE = 2;
-  // The message is no longer queued, or is at another version.
+  // The message is no longer queued, is at another version, or client_key was used for
+  // different content or a cancelled message.
   COMPOSER_OUTCOME_CONFLICT = 3;
   COMPOSER_OUTCOME_NOT_FOUND = 4;
   COMPOSER_OUTCOME_QUEUE_FULL = 5;
@@ -97,6 +98,8 @@ enum ComposerOutcome {
   COMPOSER_OUTCOME_DIALOG_OPEN = 9;
   // Stop was requested while no turn was running.
   COMPOSER_OUTCOME_NOT_RUNNING = 10;
+  // Empty, too many attachments, or otherwise not a message that can be sent.
+  COMPOSER_OUTCOME_INVALID_INPUT = 11;
 }
 
 message QueuedMessage {
@@ -109,6 +112,8 @@ message QueuedMessage {
   QueuedMessageState state = 6;
   // Increases on every change; edits name the version they replace.
   int64 version = 7;
+  // Zero-based rank among the session's queued messages (0 is next), not a stored key.
+  // Meaningful only while state is queued.
   int32 position = 8;
   google.protobuf.Timestamp created_at = 9;
   google.protobuf.Timestamp updated_at = 10;
