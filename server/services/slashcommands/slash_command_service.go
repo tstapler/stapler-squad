@@ -35,67 +35,79 @@ func NewSlashCommandService() *SlashCommandService {
 	return &SlashCommandService{}
 }
 
-// ListSlashCommands walks ~/.claude/commands/ and target_directory/.claude/commands/,
-// merging results with built-in Claude Code commands. Project commands take precedence
-// over user commands; built-ins fill any remaining gaps.
+// collector accumulates commands; the first entry to claim a name wins.
+type collector struct {
+	seen     map[string]bool
+	commands []*sessionv1.SlashCommandInfo
+}
+
+func (c *collector) add(cmds ...*sessionv1.SlashCommandInfo) {
+	for _, cmd := range cmds {
+		if !c.seen[cmd.Name] {
+			c.commands = append(c.commands, cmd)
+			c.seen[cmd.Name] = true
+		}
+	}
+}
+
+// ListSlashCommands lists the skills and commands of ~/.claude/ and
+// target_directory/.claude/, those of enabled plugins, and built-ins. As in Claude
+// Code, a skill beats a command of the same name and a user skill beats a project
+// skill; project commands beat user commands, and built-ins fill remaining gaps.
 func (s *SlashCommandService) ListSlashCommands(
 	ctx context.Context,
 	req *connect.Request[sessionv1.ListSlashCommandsRequest],
 ) (*connect.Response[sessionv1.ListSlashCommandsResponse], error) {
-	targetDir := req.Msg.GetTargetDirectory()
-
-	seen := map[string]bool{}
-	var commands []*sessionv1.SlashCommandInfo
-
-	// Project commands take highest precedence. target_directory is an RPC-supplied field
-	// with no other upstream containment, so it goes through the same
-	// fsops.ValidateTargetDirectory check CreateWorkflow/UpdateWorkflow apply to the identical
-	// field (workflow_service.go) before it's ever joined into a filesystem path.
-	if targetDir != "" {
-		expanded, err := fsops.ExpandTilde(targetDir)
-		if err == nil {
-			if valErr := fsops.ValidateTargetDirectory(expanded); valErr != nil {
-				log.Warn("[ListSlashCommands] rejected target_directory", "target_directory", targetDir, "err", valErr)
-			} else {
-				projectDir := filepath.Join(expanded, ".claude", "commands")
-				if real, err := filepath.EvalSymlinks(projectDir); err == nil {
-					projectDir = real
-				}
-				for _, c := range walkCommandDir(projectDir, "project") {
-					if !seen[c.Name] {
-						commands = append(commands, c)
-						seen[c.Name] = true
-					}
-				}
-			}
-		}
-	}
-
-	// User (~/.claude/commands/) next — resolve symlinks so WalkDir traverses the real path.
+	projectDir := projectDirectory(req.Msg.GetTargetDirectory())
+	claudeDir := ""
 	if homeDir, err := os.UserHomeDir(); err == nil {
-		userDir := filepath.Join(homeDir, ".claude", "commands")
-		if real, err := filepath.EvalSymlinks(userDir); err == nil {
-			userDir = real
-		}
-		for _, c := range walkCommandDir(userDir, "user") {
-			if !seen[c.Name] {
-				commands = append(commands, c)
-				seen[c.Name] = true
-			}
-		}
+		claudeDir = filepath.Join(homeDir, ".claude")
 	}
 
-	// Built-ins have the lowest precedence, so project and user commands override them.
-	for _, c := range builtinClaudeCommands {
-		if !seen[c.Name] {
-			commands = append(commands, c)
-			seen[c.Name] = true
-		}
+	c := &collector{seen: map[string]bool{}}
+	if claudeDir != "" {
+		c.addSkills(filepath.Join(claudeDir, "skills"), "", "user")
 	}
+	if projectDir != "" {
+		c.addSkills(filepath.Join(projectDir, ".claude", "skills"), "", "project")
+		c.add(walkCommandDir(resolveSymlinks(filepath.Join(projectDir, ".claude", "commands")), "project")...)
+	}
+	if claudeDir != "" {
+		c.add(walkCommandDir(resolveSymlinks(filepath.Join(claudeDir, "commands")), "user")...)
+		c.addPlugins(claudeDir, projectDir)
+	}
+	c.add(builtinClaudeCommands...)
 
 	return connect.NewResponse(&sessionv1.ListSlashCommandsResponse{
-		Commands: commands,
+		Commands: c.commands,
 	}), nil
+}
+
+// projectDirectory expands and validates the RPC-supplied target_directory, which has
+// no other upstream containment, with the same check CreateWorkflow applies to the
+// identical field. It returns "" when there is no usable directory.
+func projectDirectory(targetDir string) string {
+	if targetDir == "" {
+		return ""
+	}
+	expanded, err := fsops.ExpandTilde(targetDir)
+	if err != nil {
+		return ""
+	}
+	if err := fsops.ValidateTargetDirectory(expanded); err != nil {
+		log.Warn("[ListSlashCommands] rejected target_directory", "target_directory", targetDir, "err", err)
+		return ""
+	}
+	return expanded
+}
+
+// resolveSymlinks returns the real path, or path itself if it cannot be resolved.
+// filepath.WalkDir does not follow a symlinked root.
+func resolveSymlinks(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
 }
 
 // walkCommandDir walks dir recursively, returning one SlashCommandInfo per .md file.
