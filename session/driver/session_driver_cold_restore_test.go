@@ -203,7 +203,6 @@ func TestSettleUnsentContinuation_ShouldHoldTheNudge_OnlyWhenNobodySubmitted(t *
 	attempt.settleUnsentContinuation(context.Background(), inst, time.Minute, now)
 
 	assert.True(t, attempt.sentInitial)
-	assert.True(t, attempt.initialPromptSentAt.IsZero())
 	assert.Equal(t, now, attempt.startedAt, "inactivity starts afresh")
 	assert.True(t, attempt.nudge.unsent, "a nudge would submit the text left in the composer")
 }
@@ -310,4 +309,40 @@ func TestHandleInactivityTick_ShouldNudgeAgain_WhenAHeldContinuationIsSubmittedA
 	assert.False(t, attempt.nudge.unsent)
 	assert.Equal(t, 1, strings.Count(strings.Join(pm.sent, ""), "/backlog/status"), "the reminder nudge")
 	assert.False(t, inst.IsRetryPending())
+}
+
+func TestContinuationSkippedSend_ShouldStillRetryAnEarlyCrash(t *testing.T) {
+	// Not t.Parallel(): isolates HOME.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	projects := filepath.Join(home, ".claude", "projects", "p")
+	require.NoError(t, os.MkdirAll(projects, 0o755))
+	now := time.Now()
+	require.NoError(t, os.WriteFile(filepath.Join(projects, "c.jsonl"),
+		[]byte(userLine("crash-conversation", "go on", now)), 0o600))
+	skips := map[string]func(*driverAttempt, *instance.Instance){
+		"superseded": func(a *driverAttempt, inst *instance.Instance) {
+			a.prompt.relaunchedAt = now.Add(-time.Minute)
+			require.True(t, a.continuationSuperseded(context.Background(), inst, now))
+		},
+		"withheld": func(a *driverAttempt, inst *instance.Instance) {
+			a.prompt.unsent, a.prompt.withheldAt = true, now.Add(-time.Hour)
+			a.settleUnsentContinuation(context.Background(), inst, time.Minute, now)
+		},
+	}
+	for name, skip := range skips {
+		t.Run(name, func(t *testing.T) {
+			inst, _ := newComposerInstance(t, &composerPM{screen: waitIdle})
+			inst.WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: "crash-conversation"})
+			inst.RetryMaxAttempts = retryEverything().MaxAttempts // driver start snapshots this
+			attempt := driverAttempt{prompt: promptState{intoExistingConversation: true}}
+			skip(&attempt, inst)
+
+			handleStoppedStatus(context.Background(), inst, domain.Stopped, "", "continue", retryEverything(), nil,
+				attempt.sentInitial, attempt.initialPromptSentAt)
+
+			assert.True(t, inst.IsRetryPending(), "an early crash was treated as completion")
+			assert.True(t, inst.GetInitialPromptSentAt().IsZero(), "persisted as sent")
+		})
+	}
 }

@@ -76,21 +76,28 @@ func newContinuationAttempt(inst *instance.Instance, now time.Time) driverAttemp
 }
 
 // continuationSuperseded skips a continuation once somebody has submitted a turn to the
-// relaunched process. Nothing is typed and no delivery time is recorded.
+// relaunched process. Nothing is typed or persisted as sent.
 func (a *driverAttempt) continuationSuperseded(ctx context.Context, inst *instance.Instance, now time.Time) bool {
 	p := &a.prompt
 	if !p.intoExistingConversation || p.unsent || !p.turns.since(ctx, inst.GetConversationUUID(), p.relaunchedAt) {
 		return false
 	}
 	log.Info("SessionDriver: a user turn followed the relaunch, skipping continuation", "session", inst.Title)
-	a.sentInitial = true
-	a.startedAt = now
+	a.skipSend(now)
 	return true
 }
 
+// skipSend leaves the send phase. initialPromptSentAt is set in memory only: without it an
+// early crash reads as completion and is not retried.
+func (a *driverAttempt) skipSend(now time.Time) {
+	a.sentInitial = true
+	a.startedAt = now
+	a.initialPromptSentAt = now
+}
+
 // settleUnsentContinuation ends the wait on a continuation whose Enter was withheld, on a new
-// user turn or after wait, so the rest of the driver loop runs. Nothing is typed and no delivery
-// time is recorded.
+// user turn or after wait, so the rest of the driver loop runs. Nothing is typed or persisted as
+// sent.
 func (a *driverAttempt) settleUnsentContinuation(ctx context.Context, inst *instance.Instance, wait time.Duration, now time.Time) {
 	if !a.prompt.unsent || !a.prompt.intoExistingConversation {
 		return
@@ -99,8 +106,7 @@ func (a *driverAttempt) settleUnsentContinuation(ctx context.Context, inst *inst
 	if !submitted && now.Sub(a.prompt.withheldAt) < wait {
 		return
 	}
-	a.sentInitial = true
-	a.startedAt = now
+	a.skipSend(now)
 	a.prompt.unsent = !submitted
 	// The composer may still hold the text, and a nudge's Enter would submit it.
 	a.nudge.unsent = !submitted
