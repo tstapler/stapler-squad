@@ -10,9 +10,6 @@ import { NeedsYouSplitView } from "./NeedsYouSplit";
 import { useNeedsYou, type AnswerActions } from "./useNeedsYou";
 import * as styles from "./needsYou.css";
 
-export const ASK_OWNER_FLAG = "ask_owner";
-export const ASK_OWNER_UI_SCOPE = "stage:ui";
-
 /** RTK rejects with a plain object; the form's error line reads an Error. */
 async function unwrapped<T>(call: { unwrap: () => Promise<T> }): Promise<T> {
   try {

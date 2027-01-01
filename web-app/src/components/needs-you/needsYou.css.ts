@@ -39,6 +39,8 @@ export const tag = style({
   borderRadius: vars.radii.sm,
   background: vars.color.accentBg,
   color: vars.color.accentText,
+  // A selected choice already has this tint; stacking a second drops the label below 4.5:1.
+  selectors: { '[aria-pressed="true"] &': { background: "transparent" } },
 });
 
 export const question = style({
