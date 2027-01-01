@@ -2,8 +2,8 @@ package guidance
 
 // guidance_debug_seed_handler.go: test-only endpoints that raise a durable
 // question, or a batched ask, without a real agent, so the e2e suite can put a
-// card in front of the UI. Registered by server.go ONLY when STAPLER_SQUAD_INSTANCE=e2e-local, like
-// the backlog debug seed handlers; never reachable in a normal deploy.
+// card in front of the UI. Registered (server/e2e_debug_routes.go) ONLY when
+// STAPLER_SQUAD_INSTANCE=e2e-local, like the backlog debug seed handlers; never reachable in a normal deploy.
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -45,8 +46,8 @@ func (h *GuidanceDebugSeedHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/debug/guidance/seed-ask", h.seedAsk)
 }
 
-// seedAsk takes ask_owner's arguments and stores the batch the way the tool does,
-// minus the caller checks and the wake: no agent is behind a seeded ask.
+// seedAsk takes ask_owner's arguments and stores the batch without the tool's
+// caller and flag checks, redaction, asker fields or wake: no agent is behind it.
 func (h *GuidanceDebugSeedHandler) seedAsk(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -74,24 +75,16 @@ func (h *GuidanceDebugSeedHandler) seedAsk(w http.ResponseWriter, r *http.Reques
 	_ = json.NewEncoder(w).Encode(map[string]string{"id": row.ID})
 }
 
-// withTargets pins every waive, plan and disposition question to the item as it is now.
+// withTargets loads the item only when a question needs a target.
 func (h *GuidanceDebugSeedHandler) withTargets(ctx context.Context, spec domain.AskSpec) (domain.AskSpec, error) {
-	targets := map[string]domain.AskTarget{}
-	for _, q := range spec.Questions {
-		if !q.Kind.HasServerChoices() {
-			continue
-		}
-		item, err := h.storage.GetBacklogItem(ctx, spec.ItemID)
-		if err != nil {
-			return spec, fmt.Errorf("load item %q: %w", spec.ItemID, err)
-		}
-		hash, err := pipeline.AskTargetHash(item, q)
-		if err != nil {
-			return spec, fmt.Errorf("question %q: %w", q.ID, err)
-		}
-		targets[q.ID] = domain.AskTarget{ItemID: spec.ItemID, Criterion: q.Criterion, Hash: hash}
+	if !slices.ContainsFunc(spec.Questions, func(q domain.AskQuestion) bool { return q.Kind.HasServerChoices() }) {
+		return spec, nil
 	}
-	return spec.WithTargets(targets)
+	item, err := h.storage.GetBacklogItem(ctx, spec.ItemID)
+	if err != nil {
+		return spec, fmt.Errorf("load item %q: %w", spec.ItemID, err)
+	}
+	return pipeline.AskTargets(item, spec)
 }
 
 type seedQuestion struct {

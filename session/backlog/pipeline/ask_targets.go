@@ -9,6 +9,22 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
 
+// AskTargets pins every waive, plan and disposition question in spec to item as it is now.
+func AskTargets(item *backlogdto.BacklogItemData, spec domain.AskSpec) (domain.AskSpec, error) {
+	targets := map[string]domain.AskTarget{}
+	for _, q := range spec.Questions {
+		if !q.Kind.HasServerChoices() {
+			continue
+		}
+		hash, err := AskTargetHash(item, q)
+		if err != nil {
+			return spec, fmt.Errorf("question %q: %w", q.ID, err)
+		}
+		targets[q.ID] = domain.AskTarget{ItemID: spec.ItemID, Criterion: q.Criterion, Hash: hash}
+	}
+	return spec.WithTargets(targets)
+}
+
 // AskTargetHash refuses an effect question that has nothing left to decide, and
 // otherwise returns the hash re-checked when the answer is applied.
 func AskTargetHash(item *backlogdto.BacklogItemData, q domain.AskQuestion) (string, error) {

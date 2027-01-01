@@ -16,14 +16,6 @@ const PHONE = { width: 390, height: 844 };
 
 test.describe.configure({ mode: 'serial' });
 
-async function setStage(request: APIRequestContext, scope: string, on: boolean): Promise<void> {
-  const response = await request.post(`${BASE_URL}/api/session.v1.SessionService/UpdateFeatureFlag`, {
-    headers: JSON_HEADERS,
-    data: { name: 'ask_owner', scope, mutation: on ? 'FLAG_MUTATION_SET_ENABLED' : 'FLAG_MUTATION_SET_DISABLED' },
-  });
-  expect(response.ok(), await response.text()).toBe(true);
-}
-
 async function seedAsk(request: APIRequestContext) {
   const tag = `ask-e2e-${Date.now()}`;
   const itemId = await createBacklogItemDirect(request, {
@@ -87,14 +79,14 @@ test.describe('ask_owner', () => {
     await expect
       .poll(async () => (await request.post(`${BASE_URL}/api/session.v1.BacklogService/ListPipelineModes`, { headers: JSON_HEADERS, data: {} })).ok())
       .toBe(true);
-    await setStage(request, 'stage:ui', true);
-    await setStage(request, 'stage:effects', true);
+    await setFlag(request, 'ask_owner', true, 'stage:ui');
+    await setFlag(request, 'ask_owner', true, 'stage:effects');
   });
 
   test.afterAll(async ({ request }) => {
     // The pool server outlives this file.
-    await setStage(request, 'stage:effects', false);
-    await setStage(request, 'stage:ui', false);
+    await setFlag(request, 'ask_owner', false, 'stage:effects');
+    await setFlag(request, 'ask_owner', false, 'stage:ui');
     await setFlag(request, 'backlog', backlogWasOn);
   });
 
@@ -136,8 +128,12 @@ test.describe('ask_owner', () => {
     await expect(page).toHaveURL(/\/review-queue/);
     await expect(ownerInboxLinks(page)).toHaveCount(0);
 
-    await setStage(request, 'stage:ui', false);
+    await setFlag(request, 'ask_owner', false, 'stage:ui');
+    // Before flags load the page looks the same as with the stage off, so wait for them.
+    const flagsLoaded = page.waitForResponse(/GetFeatureFlags/);
     await page.goto(`${BASE_URL}/owner-inbox`);
+    await flagsLoaded;
+    await expect(page.getByTestId('owner-inbox')).toBeVisible();
     await expect(ownerInboxLinks(page).first()).toBeAttached();
     await expect(page).toHaveURL(/\/owner-inbox/);
   });
