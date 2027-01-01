@@ -1,17 +1,22 @@
 package guidance
 
-// guidance_debug_seed_handler.go: test-only endpoint that raises a durable
-// question for a live session without a real AskUserQuestion hook, so the e2e
-// suite can put a hook-mirrored or agent-created question card in front of the
-// UI. Registered by server.go ONLY when STAPLER_SQUAD_INSTANCE=e2e-local, like
+// guidance_debug_seed_handler.go: test-only endpoints that raise a durable
+// question, or a batched ask, without a real agent, so the e2e suite can put a
+// card in front of the UI. Registered by server.go ONLY when STAPLER_SQUAD_INSTANCE=e2e-local, like
 // the backlog debug seed handlers; never reachable in a normal deploy.
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+
+	"github.com/google/uuid"
 
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -37,6 +42,56 @@ func NewGuidanceDebugSeedHandler(sessions SeedPorts, storage *session.Storage) *
 // RegisterRoutes mounts the endpoint on mux.
 func (h *GuidanceDebugSeedHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/debug/guidance/seed-question", h.seedQuestion)
+	mux.HandleFunc("/api/debug/guidance/seed-ask", h.seedAsk)
+}
+
+// seedAsk takes ask_owner's arguments and stores the batch the way the tool does,
+// minus the caller checks and the wake: no agent is behind a seeded ask.
+func (h *GuidanceDebugSeedHandler) seedAsk(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "read body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	spec, err := domain.DecodeAskSpec(raw)
+	if err == nil {
+		spec, err = h.withTargets(r.Context(), spec)
+	}
+	if err != nil {
+		http.Error(w, "invalid ask: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	row, _, err := h.storage.CreateAsk(r.Context(), domain.CreateAskInput{Spec: spec, SessionUUID: uuid.NewString()})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"id": row.ID})
+}
+
+// withTargets pins every waive, plan and disposition question to the item as it is now.
+func (h *GuidanceDebugSeedHandler) withTargets(ctx context.Context, spec domain.AskSpec) (domain.AskSpec, error) {
+	targets := map[string]domain.AskTarget{}
+	for _, q := range spec.Questions {
+		if !q.Kind.HasServerChoices() {
+			continue
+		}
+		item, err := h.storage.GetBacklogItem(ctx, spec.ItemID)
+		if err != nil {
+			return spec, fmt.Errorf("load item %q: %w", spec.ItemID, err)
+		}
+		hash, err := pipeline.AskTargetHash(item, q)
+		if err != nil {
+			return spec, fmt.Errorf("question %q: %w", q.ID, err)
+		}
+		targets[q.ID] = domain.AskTarget{ItemID: spec.ItemID, Criterion: q.Criterion, Hash: hash}
+	}
+	return spec.WithTargets(targets)
 }
 
 type seedQuestion struct {
