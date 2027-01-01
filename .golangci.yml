@@ -258,6 +258,16 @@ linters:
             - github.com/google/uuid
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/ent
+        isolate_composerstore:
+          list-mode: strict
+          files:
+            - "**/session/composerstore/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/google/uuid
+            - github.com/tstapler/stapler-squad/session/domain
+            - github.com/tstapler/stapler-squad/session/ent
         # session/jsonmigrate is the one-shot JSON-to-Ent import behind the migrate_data and
         # migrate_global scripts: it reaches the database through an injected opener and never
         # imports session, github or server.

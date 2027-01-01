@@ -49,6 +49,7 @@ go_test(
         "//session/claudeproc:go_sources",
         "//session/cmdexec:go_sources",
         "//session/cmdtransport:go_sources",
+        "//session/composerstore:go_sources",
         "//session/conflictretry:go_sources",
         "//session/contexthistory:go_sources",
         "//session/credentialstore:go_sources",

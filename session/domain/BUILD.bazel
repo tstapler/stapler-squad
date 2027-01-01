@@ -47,6 +47,7 @@ go_library(
         "pr_values.go",
         "process_manager_backend.go",
         "project_data.go",
+        "queued_message.go",
         "review_state.go",
         "rule_data.go",
         "rule_spec.go",
