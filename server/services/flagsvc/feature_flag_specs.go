@@ -437,7 +437,7 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        config.FlagSessionHookPinning,
-		Description: "Pass each local Claude Code session its pre-tool hook on the command line. Tested on Claude Code 2.1.358 on Linux: the project settings and environment variables tried did not disable or redirect it. A project's own hooks and allow rules still apply, and can rewrite a call after it is checked or approve one held for a person. It fails closed: while this server cannot be reached, or ssq-hooks is missing or too old (make install-hooks), tool calls in such a session are refused. It replaces a --settings flag the session passes itself and clears SHELLOPTS and LD_PRELOAD-style variables. Applies when a session is next started or resumed. Default: off.",
+		Description: "Pass each local Claude Code session its pre-tool hook on the command line. Tested on Claude Code 2.1.358 on Linux: the project settings and environment variables tried did not disable or redirect it. A project's own hooks and allow rules still apply, and can rewrite a call after it is checked or approve one held for a person. It fails closed: while this server cannot be reached, or ssq-hooks is missing or too old (make install-hooks), tool calls in such a session are refused, except that a missing ssq-hooks is not caught when a project sets LD_TRACE_LOADED_OBJECTS. It replaces a --settings flag the session passes itself and clears SHELLOPTS and LD_PRELOAD-style variables. Applies when a session is next started or resumed. Default: off.",
 	},
 }
 

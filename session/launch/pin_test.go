@@ -97,6 +97,7 @@ func TestCommand_should_PinTheHookInOneSettingsFlag_When_FlagIsOn(t *testing.T) 
 		"CLAUDE_CODE_SHELL_PREFIX": "", "SHELLOPTS": "", "GLIBC_TUNABLES": "", "LD_DEBUG": "",
 		"LD_PRELOAD": "", "LD_AUDIT": "",
 		"DYLD_INSERT_LIBRARIES": "", "DYLD_LIBRARY_PATH": "",
+		"GOMAXPROCS": "", "GOMEMLIMIT": "", "GODEBUG": "", "GOGC": "", "GOTRACEBACK": "",
 		"LD_LIBRARY_PATH": "/mine", "ANTHROPIC_BASE_URL": "http://proxy",
 		"STAPLER_SESSION_UUID": "uuid-1",
 	}, p.Env)
