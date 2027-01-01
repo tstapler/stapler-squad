@@ -16,7 +16,7 @@ import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { useOmnibar } from "@/lib/contexts/OmnibarContext";
 import { routes } from "@/lib/routes";
 import { NAV_PAGES } from "@/lib/nav-pages";
-import { useFeatureFlags } from "@/lib/contexts/FeatureFlagsContext";
+import { useNavPageFilter } from "@/lib/hooks/useNavPageFilter";
 import { useAuth } from "@/lib/contexts/AuthContext";
 import { WorkspaceSwitcher } from "@/components/layout/WorkspaceSwitcher";
 import { BottomNav } from "@/components/layout/BottomNav";
@@ -34,8 +34,7 @@ export function Header() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isApprovalDrawerOpen, setIsApprovalDrawerOpen] = useState(false);
   const { togglePanel, getUnreadCount, isPanelOpen } = useNotifications();
-  const { flags } = useFeatureFlags();
-  const visibleNavPages = NAV_PAGES.filter((p) => !p.featureFlag || flags[p.featureFlag]);
+  const visibleNavPages = NAV_PAGES.filter(useNavPageFilter());
   const { open: openOmnibar } = useOmnibar();
   const unreadCount = getUnreadCount();
 
