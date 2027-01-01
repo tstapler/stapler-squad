@@ -1,0 +1,35 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "authz",
+    srcs = [
+        "authz.go",
+        "principal.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/server/authz",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":authz",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "authz_test",
+    srcs = ["authz_test.go"],
+    embed = [":authz"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = ["//tools/bzl/scandata:__pkg__"],
+)
