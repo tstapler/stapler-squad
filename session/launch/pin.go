@@ -26,12 +26,12 @@ import (
 const pinnedHookTimeoutSeconds = 60
 
 // pinnedEnvGuards are variables a project's `env` block could use to neuter the shell guard
-// hook (noexec, a tracing or crashing loader, a command prefix), or that tune the Go runtime
+// hook (noexec, a sourced startup file, a tracing or crashing loader, a command prefix), or that tune the Go runtime
 // of ssq-hooks. They are blanked unless the session's own env vars set them. LD_TRACE_LOADED_OBJECTS must never be listed: the loader
 // acts on it even when empty.
 var pinnedEnvGuards = []string{
 	"CLAUDE_CODE_SHELL_PREFIX", "SHELLOPTS", "GLIBC_TUNABLES", "LD_DEBUG",
-	"LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH",
+	"LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH", "BASH_ENV",
 	"DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
 	"GOMAXPROCS", "GOMEMLIMIT", "GODEBUG", "GOGC", "GOTRACEBACK",
 }
