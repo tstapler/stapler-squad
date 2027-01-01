@@ -45,6 +45,9 @@ type HeadlessTriageResult struct {
 	Suggestions        []TriageSuggestion   `json:"suggestions"`
 	Tasks              []TriageTask         `json:"tasks,omitempty"`
 	AcceptanceCriteria []domain.AcCriterion `json:"acceptance_criteria,omitempty"`
+	// Questions are owner-only decisions the server files as one ask. Raw, so a
+	// malformed list costs the questions and not the whole triage result.
+	Questions json.RawMessage `json:"questions,omitempty"`
 	// Iteration and Feedback are not part of the LLM's JSON output — the caller
 	// sets them after parsing, from server-tracked state, before persisting.
 	Iteration int    `json:"iteration,omitempty"`

@@ -174,7 +174,7 @@ func rejectAnswered(ctx context.Context, tx *ent.Tx, itemKey string, questions [
 		}
 	}
 	if len(repeated) > 0 {
-		return fmt.Errorf("%w: %s", domain.ErrAskAlreadyAnswered, strings.Join(repeated, ", "))
+		return &domain.AskRepeatedError{IDs: repeated}
 	}
 	return nil
 }

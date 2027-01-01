@@ -34,8 +34,10 @@ const SecWorkDiscipline = SecSyncMain + ` For a bug, first write one sentence "t
 	`Unclosed instances have exhausted this machine's memory.`
 
 const SecBlockerRouting = `If a criterion cannot be met (ambiguous, contradictory, or it depends on a failure that will not reproduce or on an unrelated flaky test) ` +
-	`or you need a decision only the owner can make, call the request_owner_action MCP tool ` +
-	`(item_id, a question that includes your evidence, allowed_responses, and waive_criterion_index=N when the owner can waive criterion N). ` +
+	`or you need a decision only the owner can make, call the ask_owner MCP tool ` +
+	`(item_id, title, and every open question in one call, each with your evidence, using kind waive_criterion with criterion=N when the owner can waive criterion N). ` +
+	secAskOwnerFallback +
+	`(item_id, a question that includes your evidence, allowed_responses, and waive_criterion_index=N). ` +
 	`It notifies the owner and wakes you with the answer, so do not poll. Keep working on the other criteria meanwhile. ` +
 	`For an external blocker (missing credential, unmerged dependency, CI outage) run ¦/backlog/block¦. ` +
 	`¦/backlog/review¦ is rejected while any criterion is unmet, so never use it to report a blocker.`
@@ -64,7 +66,9 @@ func OnFailSection() string { return fmt.Sprintf(SecOnFail, domain.MaxSameSessio
 // /backlog/block fallback. Takes MaxSameSessionReviewAttempts.
 const secOnFailAskOwner = `FAIL or PARTIAL: fix the noted gaps in this same session and run ¦/backlog/review¦ again. ` +
 	`Count your request_review calls: after %d in THIS session without a PASS, STOP and do not open a pull request. ` +
-	`Call the request_owner_action MCP tool (item_id, allowed_responses, and a question under 500 characters that states the unresolved findings and your evidence), then end your turn. ` +
+	`Call the ask_owner MCP tool (item_id, title, and a question that states the unresolved findings and your evidence), then end your turn. ` +
+	secAskOwnerFallback +
+	`(item_id, allowed_responses, and a question under 500 characters), then end your turn. ` +
 	`If that tool is refused or unavailable, run ¦/backlog/block¦ with the same findings instead (correct here even though its own text mentions external blockers).`
 
 func onFailAskOwnerSection() string {
@@ -86,7 +90,7 @@ const SecFailNote = `Call report_progress with item_id={{item_id}}, criteria_ind
 const SecShipIntro = `You are ready to ship your work as a pull request — either because ¦/backlog/review¦ just returned PASS, ` +
 	`or because review has looped without reaching a PASS and it is time to hand the work to a human instead of retrying indefinitely.
 
-Before shipping, run ¦/backlog/status¦. Every criterion must be done or waived. If one is neither, use request_owner_action rather than shipping around it.`
+Before shipping, run ¦/backlog/status¦. Every criterion must be done or waived. If one is neither, use ask_owner (request_owner_action if it is unavailable or reports the flag off) rather than shipping around it.`
 
 const secShipStepCreate = `1. Create the pull request: run ¦/github:pr-ship¦. It drives the PR through local CI, code review, remote CI, and merge-conflict resolution. It will stop short of actually merging, because the final merge is left to the human reviewer.`
 
@@ -103,7 +107,7 @@ If the repository has no GitHub remote, run ¦gh pr create¦ manually. Do NOT us
 // without the route that ships after review failed to converge.
 const secShipPassOnly = `You are ready to ship your work as a pull request, because ¦/backlog/review¦ returned PASS or the owner asked you to ship.
 
-Before shipping, run ¦/backlog/status¦. Every criterion must be done or waived. If one is neither, use request_owner_action rather than shipping around it.
+Before shipping, run ¦/backlog/status¦. Every criterion must be done or waived. If one is neither, use ask_owner (request_owner_action if it is unavailable or reports the flag off) rather than shipping around it.
 
 Steps:
 ` + secShipStepCreate + `
@@ -112,7 +116,10 @@ Steps:
 
 If the repository has no GitHub remote, run ¦gh pr create¦ manually. Do NOT use ¦--fill¦, which just concatenates commit messages with no test plan. Write ¦--title¦ in Conventional Commits format and a ¦--body¦ with a Summary section (why this change was made, from the backlog item), a What Changed bullet list, and a Test plan checklist of concrete verification steps. Then run steps 2 and 3 above.`
 
-const HelpOwnerActionLine = `request_owner_action (MCP tool) — ask the owner to decide, or to waive a criterion you cannot meet (waive_criterion_index=N)`
+const HelpOwnerActionLine = `ask_owner (MCP tool) — ask the owner every open question in one call, including whether to waive a criterion you cannot meet (kind waive_criterion). If it is unavailable or reports the flag off, use request_owner_action (waive_criterion_index=N)`
+
+// secAskOwnerFallback: prompts are compiled constants and cannot follow the ask_owner flag.
+const secAskOwnerFallback = `If ask_owner is unavailable or reports the flag off, call request_owner_action instead `
 
 const SecTriageCriteriaCheck = `For each acceptance criterion, name the command or test that would prove it. ` +
 	`If none exists, or the criterion depends on a failure that will not reproduce or on an unrelated flaky test, ` +
@@ -122,13 +129,13 @@ const SecTriageCriteriaCheck = `For each acceptance criterion, name the command 
 // (ParseHeadlessTriageResult) is the same for all of them.
 // estimate is a cost class, not hours: agents do the work, so wall-clock time is meaningless.
 func TriageOutputContract() string {
-	return triageContract(triageExampleWithACs, []string{triageTitleLine, triageSummaryLine, triageACLine, triageSuggestionsLine, triageTasksLine, triageNoSubmitLine})
+	return triageContract(triageExampleWithACs, []string{triageTitleLine, triageSummaryLine, triageACLine, triageSuggestionsLine, triageQuestionsLine, triageTasksLine, triageNoSubmitLine})
 }
 
 // RetriageOutputContract is TriageOutputContract for the feedback-driven retriage, which
 // revises tasks and suggestions but not the acceptance criteria.
 func RetriageOutputContract() string {
-	return triageContract(triageExampleNoACs, []string{triageTitleLine, triageSummaryLine, triageSuggestionsLine, triageTasksLine, triageNoSubmitLine})
+	return triageContract(triageExampleNoACs, []string{triageTitleLine, triageSummaryLine, triageSuggestionsLine, triageQuestionsLine, triageTasksLine, triageNoSubmitLine})
 }
 
 func triageContract(example string, bullets []string) string {
@@ -142,6 +149,7 @@ const (
 	triageSummaryLine     = `- summary: 2-3 sentence executive summary`
 	triageACLine          = `- acceptance_criteria: full list of testable acceptance criteria (replace any existing ones). Each has index (0-based), text (one clear testable statement), status ("pending"). Merge with existing criteria: keep unchanged ones, add new ones, update clarified ones.`
 	triageSuggestionsLine = `- suggestions: additional open questions or improvement ideas beyond the criteria (questions use rationale="question")`
+	triageQuestionsLine   = `- questions: optional, at most 8, only what the owner alone can decide before work starts, all in this one list: owner-only or post-merge criteria and product choices. Each is {"id":"q1","kind":"text","prompt":"...","why":"..."}. kind is text, single or multi (single and multi add "options": 2-8 strings, and may add "recommended": ["one option"]), or waive_criterion (add "criterion": its index in your acceptance criteria, and "evidence", and the server writes its choices). Omit when nothing needs the owner, and do not repeat these in suggestions.`
 	triageTasksLine       = `- tasks: implementation task breakdown (max 12). estimate is a cost class, never hours or days: S (one agent turn), M (one agent wave), L (several waves)`
 	triageNoSubmitLine    = `- Do NOT call submit_triage_result. Do NOT write any source code.`
 )

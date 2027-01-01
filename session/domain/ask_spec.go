@@ -39,6 +39,16 @@ var ErrInvalidAsk = errors.New("invalid ask")
 // ErrAskAlreadyAnswered refuses a question the owner already answered on the item.
 var ErrAskAlreadyAnswered = errors.New("already answered on this item")
 
+// AskRepeatedError is ErrAskAlreadyAnswered naming the refused question ids.
+type AskRepeatedError struct{ IDs []string }
+
+func (e *AskRepeatedError) Error() string {
+	return ErrAskAlreadyAnswered.Error() + ": " + strings.Join(e.IDs, ", ")
+}
+
+// Unwrap keeps errors.Is(err, ErrAskAlreadyAnswered) true.
+func (e *AskRepeatedError) Unwrap() error { return ErrAskAlreadyAnswered }
+
 var askQuestionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // AskContext is what the owner reads next to the questions. The caller redacts it.

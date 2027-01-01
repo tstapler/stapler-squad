@@ -896,6 +896,15 @@ func (h *TriageHandlers) TriggerTriage(
 			statusAdvanced = false
 		}
 
+		// After the transition, so the ask's targets see the item's settled state.
+		if h.askTriageQuestions(persistCtx, itemID, &result) {
+			if folded, err := json.Marshal(result); err != nil {
+				log.Warn("[TriggerTriage] marshal triage questions failed", "item", itemID, "error", err)
+			} else if err := h.storage.UpdateItemSessionTriageResult(persistCtx, isID, string(folded)); err != nil {
+				log.Warn("[TriggerTriage] could not keep unasked triage questions", "item", itemID, "error", err)
+			}
+		}
+
 		if len(persistFailures) > 0 {
 			h.notifyTriagePersistFailure(persistCtx, itemID, item.Title, persistFailures, statusAdvanced)
 		}
