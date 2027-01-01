@@ -21,7 +21,7 @@ import { isOwnerActionRequest } from "@/lib/guidance/ownerAction";
 import { GuidanceAnswerErrors } from "@/components/guidance/GuidanceAnswerErrors";
 import { OwnerActionCards } from "@/components/guidance/OwnerActionCards";
 import { useGuidanceAnswering } from "@/components/guidance/useGuidanceAnswering";
-import { ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE, NeedsYouInPage, NeedsYouOverlay } from "@/components/needs-you/NeedsYouQueue";
+import { ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE, NeedsYouInPage, NeedsYouLoadError, NeedsYouOverlay } from "@/components/needs-you/NeedsYouQueue";
 import { groupEntries, isAskRow } from "@/components/needs-you/model";
 import { useFeatureFlagValue } from "@/lib/hooks/useFeatureFlagValue";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
@@ -102,9 +102,10 @@ function ReviewQueueContent() {
   // needing you" aren't scattered across the board/stuck-items page too.
   const { items: backlogItems } = useWatchBacklogItems({ statusFilter: PLAN_REVIEW_STATUS_FILTER });
   // Agent requests only the owner can unblock (request_owner_action) — second entry point beside Notifications.
-  const { data: pendingGuidance, isLoading: guidanceLoading } = useListAllPendingGuidanceRequestsQuery(undefined, { pollingInterval: 10000 });
+  const { data: pendingGuidance, isLoading: guidanceLoading, error: guidanceError } = useListAllPendingGuidanceRequestsQuery(undefined, { pollingInterval: 10000 });
   // `ask_owner` stage:ui: "Needs you" shows every pending question and replaces the owner-action list.
   const needsYouOn = useFeatureFlagValue(ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE);
+  const needsYouLoadFailed = needsYouOn && !!guidanceError && !pendingGuidance;
   const needsYouRequests = useMemo(() => (needsYouOn ? pendingGuidance ?? [] : []), [needsYouOn, pendingGuidance]);
   const needsYouEntries = useMemo(() => groupEntries(needsYouRequests), [needsYouRequests]);
   const needsYouSteps = useMemo(() => needsYouEntries.map((e) => ({ id: e.rows[0].id, label: e.title })), [needsYouEntries]);
@@ -122,6 +123,7 @@ function ReviewQueueContent() {
 
   const [needsYouFocus, setNeedsYouFocus] = useState<{ rowId?: string }>();
   const [needsYouOpen, setNeedsYouOpen] = useState(false);
+  const [unreadFailureRowId, setUnreadFailureRowId] = useState<string>();
   const openNeedsYou = (rowId?: string) => {
     setNeedsYouFocus({ rowId });
     setNeedsYouOpen(true);
@@ -485,6 +487,7 @@ function ReviewQueueContent() {
     <div className={split ? `${styles.page} ${styles.pageSplit}` : styles.page}>
       <div ref={trayClearanceRef} id="main-content" className={split ? `${styles.main} ${styles.mainSplit}` : styles.main}>
         <GuidanceAnswerErrors errors={answering.errors} onDismiss={answering.dismissError} />
+        {needsYouLoadFailed && <NeedsYouLoadError />}
         {density !== "dense" && ownerActionRequests.length > 0 && (
           <section className={styles.inlineSection} aria-label="Pending questions" data-testid="owner-action-section">
             <h3 className={styles.inlineSectionTitle}>
@@ -551,7 +554,7 @@ function ReviewQueueContent() {
           denseChrome={dense ? { onShowShortcuts: () => setIsHelpOpen(true), sequenceTotal: sequence.total, lanes: (
             <QueueDenseChrome ownerActionRequests={ownerActionRequests} answering={answering} planReviewItems={planReviewItems} workingSessions={workingSessions}
               onOpenBacklogItem={(id) => router.push(`/backlog?item=${encodeURIComponent(id)}`)} onOpenSession={handleSessionClick}
-              needsYou={needsYouOn ? { count: needsYouEntries.length, open: () => openNeedsYou() } : undefined} />
+              needsYou={needsYouOn ? { count: needsYouEntries.length, failed: unreadFailureRowId !== undefined, open: () => openNeedsYou(unreadFailureRowId) } : undefined} />
           ) } : undefined}
           onSessionClick={handleSessionClick}
           onItemsChange={handleItemsChange}
@@ -594,6 +597,8 @@ function ReviewQueueContent() {
         <NeedsYouOverlay
           open={needsYouOpen}
           loading={guidanceLoading}
+          loadFailed={needsYouLoadFailed}
+          onUnread={setUnreadFailureRowId}
           requests={needsYouRequests}
           focus={needsYouFocus}
           onClose={() => setNeedsYouOpen(false)}

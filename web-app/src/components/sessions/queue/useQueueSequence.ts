@@ -29,15 +29,24 @@ export function useQueueSequence({ sessions, ownerActionRequests, planReviewItem
   const selectedKey = selectedId === null ? null : sequenceKey("session", selectedId);
   const lastSeen = useRef<{ key: string; index: number } | null>(null);
   const position = sequencePosition(sequence, selectedKey);
+  // A "Needs you" step opens no item, so the next step resumes from here rather than from the start.
+  const steppedFrom = useRef<{ key: string; index: number } | null>(null);
   useEffect(() => {
+    if (selectedKey !== null) steppedFrom.current = null;
     if (selectedKey !== null && position > 0) lastSeen.current = { key: selectedKey, index: position - 1 };
   }, [selectedKey, position]);
 
   const resolveStep = useCallback((direction: 1 | -1): StepHop | undefined => {
     const lastIndex = selectedKey !== null && lastSeen.current?.key === selectedKey ? lastSeen.current.index : undefined;
-    const entry = stepTarget(sequence, selectedKey, direction, lastIndex);
+    const from = selectedKey === null ? steppedFrom.current : null;
+    const entry = from
+      ? stepTarget(sequence, from.key, direction, from.index) ?? sequence[0]
+      : stepTarget(sequence, selectedKey, direction, lastIndex);
     if (!entry) return undefined;
-    if (entry.kind === "needs-you") return { kind: "needs-you", rowId: entry.id };
+    if (entry.kind === "needs-you") {
+      steppedFrom.current = { key: entry.key, index: sequence.indexOf(entry) };
+      return { kind: "needs-you", rowId: entry.id };
+    }
     return entry.kind === "session" ? { kind: "session", id: entry.id } : { kind: "backlog", itemId: entry.backlogItemId ?? entry.id };
   }, [sequence, selectedKey]);
 

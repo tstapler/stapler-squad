@@ -1,7 +1,7 @@
 "use client";
 // +feature: review-queue
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useAnswerGuidanceRequestMutation, useSubmitAskMutation, type PlainGuidanceRequest } from "@/lib/api/guidanceApi";
 import { useGuidanceAnswering } from "@/components/guidance/useGuidanceAnswering";
 import { ModalFrame } from "@/components/ui/ModalFrame";
@@ -64,13 +64,39 @@ export function NeedsYouInPage(props: NeedsYouQueueProps) {
   );
 }
 
-type NeedsYouOverlayProps = NeedsYouQueueProps & { open: boolean; loading?: boolean; onClose: () => void };
+export const NeedsYouLoadError = () => (
+  <p className={styles.empty} role="alert">
+    Could not load requests.
+  </p>
+);
+
+type NeedsYouOverlayProps = NeedsYouQueueProps & {
+  open: boolean;
+  loading?: boolean;
+  loadFailed?: boolean;
+  onClose: () => void;
+  /** The row of a failure not yet shown in the open overlay, else undefined. */
+  onUnread: (rowId: string | undefined) => void;
+};
 
 /** The dense layout's full-screen view; its answering state outlives the modal. */
-export function NeedsYouOverlay({ open, loading, onClose, ...props }: NeedsYouOverlayProps) {
+export function NeedsYouOverlay({ open, loading, loadFailed, onClose, onUnread, ...props }: NeedsYouOverlayProps) {
   const needsYou = useNeedsYouProps(props);
   const state = useNeedsYou(needsYou.actions, needsYou.requests);
+  const seen = useRef(new WeakSet<object>());
+  useEffect(() => {
+    const failures: { failure: object; rowId: string }[] = [
+      ...state.entries
+        .flatMap((e) => state.results(e))
+        .filter((r) => r.tone !== "ok" && r.label !== "Not now")
+        .map((r) => ({ failure: r, rowId: r.key.split(":")[0] })),
+      ...Object.entries(needsYou.mirroredSends?.errors ?? {}).map(([rowId, failure]) => ({ failure, rowId })),
+    ];
+    if (open) failures.forEach((f) => seen.current.add(f.failure));
+    onUnread(failures.find((f) => !seen.current.has(f.failure))?.rowId);
+  });
   if (!open) return null;
+  const view = loadFailed ? <NeedsYouLoadError /> : <NeedsYouSplitView {...needsYou} state={state} />;
   return (
     <ModalFrame onClose={onClose} size="full" label="Needs you" className={styles.overlay} testIds={{ panel: "needs-you-overlay" }}>
       <div className={styles.overlayBar}>
@@ -80,7 +106,7 @@ export function NeedsYouOverlay({ open, loading, onClose, ...props }: NeedsYouOv
         </button>
       </div>
       <div className={styles.overlayBody}>
-        {loading ? <p className={styles.empty} role="status">Loading…</p> : <NeedsYouSplitView {...needsYou} state={state} />}
+        {loading ? <p className={styles.empty} role="status">Loading…</p> : view}
       </div>
     </ModalFrame>
   );

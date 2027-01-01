@@ -10,6 +10,7 @@ import { routes } from "@/lib/routes";
 let mockDensity: "dense" | "legacy" = "legacy";
 let mockFlagOn = true;
 let mockRows: PlainGuidanceRequest[] | undefined = [];
+let mockError: unknown;
 let mockNav: MemoryNavStore;
 let mockBacklog: { id: string; title: string }[] = [];
 
@@ -21,7 +22,7 @@ jest.mock("@/lib/hooks/useFeatureFlagValue", () => ({
   useFeatureFlagValue: (name: string, scope?: string) => name === "ask_owner" && scope === "stage:ui" && mockFlagOn,
 }));
 jest.mock("@/lib/api/guidanceApi", () => ({
-  useListAllPendingGuidanceRequestsQuery: () => ({ data: mockRows, isLoading: mockRows === undefined }),
+  useListAllPendingGuidanceRequestsQuery: () => ({ data: mockRows, isLoading: mockRows === undefined && !mockError, error: mockError }),
   useAnswerGuidanceRequestMutation: () => [mockAnswer, {}],
   useSubmitAskMutation: () => [mockSubmitAsk, {}],
 }));
@@ -67,6 +68,7 @@ beforeEach(() => {
   mockFlagOn = true;
   startAt("/review-queue");
   mockBacklog = [];
+  mockError = undefined;
   mockRows = [waiverRow, legacyYesNoRow];
   mockSubmitAsk.mockReturnValue(
     resolved({ applied: true, results: [{ questionId: "ac1", status: "refused", reason: "The criterion changed, ask me again." }] })
@@ -214,6 +216,22 @@ describe.each(["legacy", "dense"] as const)("Needs you on the Review Queue, %s l
     expect(screen.getByTestId("ask-result-ask-waivers:ac1")).toBeInTheDocument();
   });
 
+  it("says a failed first load failed, not that nothing is waiting", () => {
+    mockRows = undefined;
+    mockError = { status: -1, error: "offline" };
+    startAt("/review-queue?ask=ask-plan");
+    render(<ReviewQueuePage />);
+    expect(screen.getAllByText("Could not load requests.")).toHaveLength(density === "dense" ? 2 : 1);
+    expect(screen.queryByTestId("needs-you-empty")).not.toBeInTheDocument();
+  });
+
+  it("does not report a load failure while earlier rows are still shown", () => {
+    mockError = { status: -1, error: "offline" };
+    render(<ReviewQueuePage />);
+    openNeedsYou();
+    expect(screen.queryByText("Could not load requests.")).not.toBeInTheDocument();
+  });
+
   it("does not let a waiver ask hide the same item's plan review", () => {
     mockRows = [waiverRow];
     mockBacklog = [{ id: "item-jules", title: "Plan pending" }];
@@ -285,6 +303,76 @@ describe("Needs you overlay, dense layout", () => {
     close();
     openNeedsYou();
     expect(screen.getByTestId("guidance-answer-error-dismiss-mirrored")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the effect is refused", () => resolved({ applied: true, results: [{ questionId: "ac1", status: "refused", reason: "Changed." }] })],
+    ["the send fails", () => rejected("offline")],
+  ])("keeps the chip after close when %s and the row leaves, until reopened", async (_, response) => {
+    let finish: () => void = () => {};
+    mockSubmitAsk.mockReturnValue({
+      unwrap: () => new Promise((resolve, reject) => (finish = () => response().unwrap().then(resolve, reject))),
+    });
+    mockRows = [waiverRow];
+    const { rerender } = render(<ReviewQueuePage />);
+    openNeedsYou();
+    await submit();
+    close();
+    await act(async () => finish());
+    mockRows = [];
+    rerender(<ReviewQueuePage />);
+    expect(screen.getByTestId("lane-chip-needs-you")).toHaveTextContent("check answer");
+    openNeedsYou();
+    expect(screen.getByTestId("ask-result-ask-waivers:ac1")).toBeInTheDocument();
+    close();
+    expect(screen.queryByTestId("lane-chip-needs-you")).not.toBeInTheDocument();
+  });
+
+  it("opens the unread failed entry from the chip", async () => {
+    let fail: () => void = () => {};
+    mockAnswer.mockReturnValue({ unwrap: () => new Promise((_, reject) => (fail = () => reject({ error: "offline" }))) });
+    const { rerender } = render(<ReviewQueuePage />);
+    openNeedsYou();
+    openEntry("item:item-old");
+    tap("old-yesno:legacy", "yes");
+    await submit();
+    close();
+    await act(async () => fail());
+    mockRows = [waiverRow];
+    rerender(<ReviewQueuePage />);
+    openNeedsYou();
+    expect(screen.getByTestId("ask-result-old-yesno:legacy")).toHaveTextContent("Unconfirmed");
+  });
+
+  it("keeps the chip for a mirrored send that fails after close", async () => {
+    let fail: () => void = () => {};
+    mockAnswer.mockReturnValue({ unwrap: () => new Promise((_, reject) => (fail = () => reject({ error: "offline" }))) });
+    mockRows = [{ ...mirroredRow, source: "agent_mcp" }];
+    const { rerender } = render(<ReviewQueuePage />);
+    openNeedsYou();
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "SQLite" })));
+    close();
+    await act(async () => fail());
+    mockRows = [];
+    rerender(<ReviewQueuePage />);
+    openNeedsYou();
+    expect(screen.getByTestId("guidance-answer-error-dismiss-mirrored")).toBeInTheDocument();
+    close();
+    expect(screen.queryByTestId("lane-chip-needs-you")).not.toBeInTheDocument();
+  });
+
+  it("goes on past a Needs you entry with the next ] instead of restarting", () => {
+    mockRows = [waiverRow, planRow];
+    render(<ReviewQueuePage />);
+    const next = () => fireEvent.keyDown(window, { key: "]" });
+    next();
+    expect(screen.getByTestId("ask-question-ask-waivers:ac1")).toBeInTheDocument();
+    close();
+    next();
+    expect(screen.getByTestId("ask-question-ask-plan:plan")).toBeInTheDocument();
+    close();
+    next();
+    expect(screen.getByTestId("ask-question-ask-waivers:ac1")).toBeInTheDocument();
   });
 
   it("steps into Needs you with ] once rows have loaded", () => {
