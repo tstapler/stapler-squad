@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/programkind"
@@ -40,7 +41,8 @@ func (s *State) buildClaudeCommand(in Input, base string) launchcmd.ExecCommand 
 		// WireInstanceCallbacks runs) is not logged: expected, not a failure.
 		log.Error("claude launch: MCP server URL unresolved, session will not be able to call session-scoped MCP tools", "session", in.Title, "program", in.ConfiguredProgram)
 	}
-	if flag, val, ok := claudeSettingsEnvOverrideArgs(in); ok {
+	// The pinned settings carry the env override: claude reads only one --settings.
+	if flag, val, ok := claudeSettingsEnvOverrideArgs(in); ok && !pinsHook(in, config.LoadConfig()) {
 		cmd = cmd.With(flag, val)
 	}
 	if in.AppendSystemPrompt != "" {

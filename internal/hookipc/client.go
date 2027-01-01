@@ -19,6 +19,16 @@ type Client struct {
 	client   *http.Client
 }
 
+// ErrRequestTooLarge means the call is too big to classify; retrying cannot help.
+var ErrRequestTooLarge = errors.New("hookipc: request too large to classify")
+
+// StatusError is a non-200 classify response.
+type StatusError struct{ Code int }
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("hookipc: classify response status %d", e.Code)
+}
+
 type ClientOption func(*Client) error
 
 // WithClientTimeout replaces defaultClientTimeout as the bound on one Classify
@@ -65,9 +75,16 @@ func (c *Client) Classify(ctx context.Context, envelope ClassificationEnvelope) 
 	if err := envelope.Validate(c.endpoint); err != nil {
 		return ClassificationReply{}, err
 	}
-	body, err := json.Marshal(envelope)
-	if err != nil {
+	// Without HTML escaping: <, > and & would each take six bytes of the size limit.
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(envelope); err != nil {
 		return ClassificationReply{}, fmt.Errorf("hookipc: encode request: %w", err)
+	}
+	body := buf.Bytes()
+	if len(body) > defaultMaxBodySize {
+		return ClassificationReply{}, ErrRequestTooLarge
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix"+classifyPath, bytes.NewReader(body))
 	if err != nil {
@@ -81,7 +98,10 @@ func (c *Client) Classify(ctx context.Context, envelope ClassificationEnvelope) 
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-		return ClassificationReply{}, fmt.Errorf("hookipc: classify response status %d", response.StatusCode)
+		if response.StatusCode == http.StatusRequestEntityTooLarge {
+			return ClassificationReply{}, ErrRequestTooLarge
+		}
+		return ClassificationReply{}, &StatusError{Code: response.StatusCode}
 	}
 	var reply ClassificationReply
 	decoder := json.NewDecoder(io.LimitReader(response.Body, defaultMaxBodySize))

@@ -42,6 +42,8 @@ type Input struct {
 	AutoYes            bool
 	AutoApprove        bool
 	OneShot            bool
+	// Remote marks a session on another host, which cannot reach this hook socket.
+	Remote bool
 
 	// MCPURLProvider resolves the MCP server URL for this launch; MCPURLFallback is used
 	// when it is nil or resolves empty.
@@ -63,6 +65,9 @@ type State struct {
 
 	// promptCleanupDelay, when non-zero, replaces defaultPromptFileCleanupDelay.
 	promptCleanupDelay time.Duration
+
+	// hookTarget, when non-nil, replaces localHookTarget.
+	hookTarget func() hookTarget
 }
 
 // SetPromptCleanupDelayForTest shrinks the prompt-file cleanup timer. Per State rather than a
@@ -91,6 +96,9 @@ func (s *State) Command(in Input) launchcmd.ExecCommand {
 	matched := matchBuilder(program)
 	cmd := s.baseCommand(in, program, matched)
 	cmd = appendExtras(cmd, cliFlags, in.ExtraArgs)
+	if _, isClaude := matched.(*claudeBuilder); isClaude && pinsHook(in, cfg) {
+		cmd = s.appendPinnedSettings(in, cmd)
+	}
 	if matched != nil {
 		cmd.StderrAppend = matched.StderrLog(in)
 	}

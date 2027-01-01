@@ -330,7 +330,8 @@ install: ensure-tools install-hooks ## Install stapler-squad locally
 
 install-hooks: ## Build and install ssq-hooks + ssq-hook-handler to ~/.local/bin (called by install and install-service)
 	mkdir -p ~/.local/bin
-	go build -o ~/.local/bin/ssq-hooks ./cmd/ssq-hooks/
+	@# Static: a pinned hook must not be stoppable by loader variables (session/launch/pin.go).
+	CGO_ENABLED=0 go build -o ~/.local/bin/ssq-hooks ./cmd/ssq-hooks/
 	@# Stable path for the notification hook handler so the server can register
 	@# it during onboarding (InstallHooks RPC). See internal/claudehooks.
 	install -m 0755 scripts/ssq-hook-handler ~/.local/bin/ssq-hook-handler

@@ -45,7 +45,7 @@ session/driverrun files=1 loc=200 imports=2
 session/restartguard files=1 loc=85 imports=1
 session/statusmgr files=2 loc=480 imports=4
 session/pisession files=6 loc=1345 imports=8
-session/launch files=8 loc=1225 imports=7
+session/launch files=9 loc=1367 imports=8
 session/pane files=5 loc=981 imports=11
 session/scrollfwd files=11 loc=1034 imports=7
 session/prset files=7 loc=990 imports=5
