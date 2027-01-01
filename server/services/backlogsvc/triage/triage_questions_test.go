@@ -60,11 +60,10 @@ func askedSpec(t *testing.T, h *TriageHandlers, itemID string) (domain.AskSpec, 
 	return spec, rows[0].ID
 }
 
-// ask runs the filing with the fresh-triage defaults and reports whether the result changed.
+// ask runs the filing with the fresh-triage defaults.
 func (h *TriageHandlers) ask(t *testing.T, itemID string, result *pipeline.HeadlessTriageResult) bool {
 	t.Helper()
-	changed, _ := h.askTriageQuestions(t.Context(), itemID, result, triageAskMode{allowWaive: true})
-	return changed
+	return h.askTriageQuestions(t.Context(), itemID, result, triageAskMode{allowWaive: true})
 }
 
 func suggestionTexts(r *pipeline.HeadlessTriageResult) []string {
@@ -289,7 +288,7 @@ func (r *triageRun) persisted(t *testing.T) pipeline.HeadlessTriageResult {
 
 const triageResultHead = `{"summary":"s","acceptance_criteria":[{"index":0,"text":"go test ./... passes","status":"pending"}]`
 
-func TestTriggerTriage_should_HoldSpawnAndApproval_When_ItFilesAnAsk(t *testing.T) {
+func TestTriggerTriage_should_StillSpawnAndApprove_When_ItFilesAnAsk(t *testing.T) {
 	t.Parallel()
 	run := newTriageRun(t, triageResultHead+`,"questions":[{"kind":"item_disposition","prompt":"Still wanted?"},{"kind":"single","prompt":"No options"}]}`,
 		backlogdto.BacklogItemData{AutoSpawnSession: true, AutoApprovePlan: true})
@@ -302,19 +301,6 @@ func TestTriggerTriage_should_HoldSpawnAndApproval_When_ItFilesAnAsk(t *testing.
 	assert.Equal(t, domain.ItemStatusHash("ready"), spec.Questions[0].Target.Hash)
 	result := run.persisted(t)
 	assert.Equal(t, []string{"No options"}, suggestionTexts(&result))
-	item, err := run.h.storage.GetBacklogItem(t.Context(), run.itemID)
-	require.NoError(t, err)
-	assert.False(t, item.PlanApproved)
-	assert.Zero(t, run.spawned.Load())
-}
-
-func TestTriggerTriage_should_SpawnAndApprove_When_NoAskIsFiled(t *testing.T) {
-	t.Parallel()
-	run := newTriageRun(t, triageResultHead+`,"questions":[{"kind":"single","prompt":"No options"}]}`,
-		backlogdto.BacklogItemData{AutoSpawnSession: true, AutoApprovePlan: true})
-
-	run.trigger(t, &sessionv1.TriggerTriageRequest{})
-
 	item, err := run.h.storage.GetBacklogItem(t.Context(), run.itemID)
 	require.NoError(t, err)
 	assert.True(t, item.PlanApproved)

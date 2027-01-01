@@ -25,15 +25,15 @@ type triageAskMode struct {
 
 // askTriageQuestions files the triage result's questions as one ask. Whatever does not
 // make it into a new ask is appended to the result's suggestions so it is not lost.
-// changed means the result needs to be saved again; filed means a new ask was created.
-func (h *TriageHandlers) askTriageQuestions(ctx context.Context, itemID string, result *pipeline.HeadlessTriageResult, mode triageAskMode) (changed, filed bool) {
+// It reports whether the result changed and needs to be saved again.
+func (h *TriageHandlers) askTriageQuestions(ctx context.Context, itemID string, result *pipeline.HeadlessTriageResult, mode triageAskMode) (changed bool) {
 	if len(result.Questions) == 0 {
-		return false, false
+		return false
 	}
 	questions, unreadable, err := decodeTriageQuestions(result.Questions)
 	if err != nil {
 		log.Warn("[TriggerTriage] unreadable triage questions", "item", itemID, "error", err)
-		return false, false
+		return false
 	}
 	var asked []int
 	if !mode.chat {
@@ -55,7 +55,7 @@ func (h *TriageHandlers) askTriageQuestions(ctx context.Context, itemID string, 
 	for _, prompt := range unreadable {
 		keep(prompt)
 	}
-	return changed, len(asked) > 0
+	return changed
 }
 
 // decodeTriageQuestions decodes element by element, so one mistyped question does not cost

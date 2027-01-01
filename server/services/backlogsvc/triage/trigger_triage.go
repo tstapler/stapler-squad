@@ -824,7 +824,6 @@ func (h *TriageHandlers) TriggerTriage(
 		// plan content still leaves the item gated for a human to notice via
 		// the "Retry Triage" / plan_not_approved stuck-detector paths, rather
 		// than silently marking a nonexistent plan approved.
-		autoApprove := false
 		if _, statErr := os.Stat(pap); statErr == nil {
 			staleSnapshot := false
 			if item.PipelineMode == pipelinemode.DefaultSDDPipelineModeSlug {
@@ -842,7 +841,12 @@ func (h *TriageHandlers) TriggerTriage(
 				}
 			}
 			update.PlanArtifactsPath = &pap
-			autoApprove = item.AutoApprovePlan && !staleSnapshot && item.ItemType != epicplan.ItemTypeEpic // an epic plan is approved by its owner
+			if item.AutoApprovePlan && !staleSnapshot && item.ItemType != epicplan.ItemTypeEpic { // an epic plan is approved by its owner
+				approved := true
+				approvedAt := time.Now()
+				update.PlanApproved = &approved
+				update.PlanApprovedAt = &approvedAt
+			}
 		} else {
 			log.Warn("[TriggerTriage] plan_artifacts_path directory not created by triage — leaving plan_artifacts_path unset", "path", pap, "item", itemID, "error", statErr)
 			if item.AutoApprovePlan {
@@ -850,11 +854,6 @@ func (h *TriageHandlers) TriggerTriage(
 			}
 		}
 		applyTriageResultToUpdate(&result, &update)
-		// With questions, approval waits until we know whether an ask was filed.
-		deferApproval := autoApprove && len(result.Questions) > 0
-		if autoApprove && !deferApproval {
-			approvePlanUpdate(&update)
-		}
 		saved := true
 		if updatedItem, updateErr := h.storage.UpdateBacklogItem(domain.WithAcActor(persistCtx, domain.AcActor{Class: domain.AcActorSystem, Source: "system"}), itemID, update, nil); updateErr == nil {
 			if updatedItem != nil && len(updatedItem.ClearedAcWaivers) > 0 {
@@ -904,7 +903,7 @@ func (h *TriageHandlers) TriggerTriage(
 		}
 
 		// After the transition, so the ask's targets see the item's settled state.
-		changed, asked := h.askTriageQuestions(persistCtx, itemID, &result, triageAskMode{
+		changed := h.askTriageQuestions(persistCtx, itemID, &result, triageAskMode{
 			allowWaive: feedback == "" && saved && modelSawCriteria,
 			chat:       feedback != "" && req.Msg.ChatMode,
 		})
@@ -912,14 +911,6 @@ func (h *TriageHandlers) TriggerTriage(
 			if err := h.saveTriageResult(persistCtx, isID, &result); err != nil {
 				log.Warn("[TriggerTriage] could not keep unasked triage questions", "item", itemID, "error", err)
 				persistFailures = append(persistFailures, "saving the unasked triage questions")
-			}
-		}
-		if deferApproval && saved && !asked {
-			approval := backlogdto.BacklogItemUpdate{}
-			approvePlanUpdate(&approval)
-			if _, err := h.storage.UpdateBacklogItem(persistCtx, itemID, approval, nil); err != nil {
-				log.Error("[TriggerTriage] auto-approve plan failed", "item", itemID, "error", err)
-				persistFailures = append(persistFailures, "auto-approving the plan")
 			}
 		}
 
@@ -937,8 +928,7 @@ func (h *TriageHandlers) TriggerTriage(
 		// AutoReopenForPRFix's spawn already does — a human never gets to review the plan
 		// first, which is the whole point of this toggle (default false; existing manual
 		// flow is unchanged unless explicitly opted in).
-		// A new ask holds decisions wanted before work starts, so nothing starts it here.
-		if statusAdvanced && !asked && item.AutoSpawnSession && item.ParentID == "" { // an epic child is dispatched by the dequeue sweep, which applies the epic holds
+		if statusAdvanced && item.AutoSpawnSession && item.ParentID == "" { // an epic child is dispatched by the dequeue sweep, which applies the epic holds
 			if _, spawnErr := h.spawnSessionFromItem(persistCtx, connect.NewRequest(&sessionv1.SpawnSessionFromItemRequest{
 				ItemId:     itemID,
 				Autonomous: true,
@@ -987,11 +977,6 @@ func (h *TriageHandlers) CancelTriage(
 	}
 
 	return connect.NewResponse(&sessionv1.CancelTriageResponse{Cancelled: cancelled}), nil
-}
-
-func approvePlanUpdate(update *backlogdto.BacklogItemUpdate) {
-	approved, approvedAt := true, time.Now()
-	update.PlanApproved, update.PlanApprovedAt = &approved, &approvedAt
 }
 
 func (h *TriageHandlers) saveTriageResult(ctx context.Context, itemSessionID string, result *pipeline.HeadlessTriageResult) error {
