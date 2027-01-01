@@ -20,6 +20,11 @@ var terminalWriteRPCs = map[string]string{
 	"GitHubUserService.NudgeSessionForPR":       `types a prompt into the linked session through SteerInstanceGuarded`,
 	"SessionService.AskSessionToFixPullRequest": `types a server-built fix prompt into the session through SteerInstanceGuarded; refuses a hidden target in askFixTarget`,
 	"SessionService.InvokeNotificationAction":   `ANSWER_QUESTION types the answer keys into a visible session's question dialog through PaneReplyCore (lease, audit line, frame checks); the other kinds write no pane`,
+	"ComposerService.SendComposerMessage":       `the message is typed into the session (at once for send now and interrupt, else at the next idle prompt); stub until the composer service lands`,
+	"ComposerService.EditQueuedMessage":         `changes the text that will be typed; stub until the composer service lands`,
+	"ComposerService.ResumeComposerQueue":       `releases held messages for typing; stub until the composer service lands`,
+	"ComposerService.StopSessionTurn":           `sends the stop key to the pane; stub until the composer service lands`,
+	"WakeTriggerService.CreateWakeTrigger":      `a steer_text trigger types its message when it fires; stub until trigger creation lands`,
 }
 
 // notTerminalWriteReasons records why a lifecycle-looking RPC is not a terminal write.
@@ -46,6 +51,11 @@ var notTerminalWriteReasons = map[string]string{
 
 // notTerminalWriteRPCs lists every other RPC, per service.
 var notTerminalWriteRPCs = map[string][]string{
+	"ComposerService": {
+		// Read, lease, reorder and withdraw queued messages; none types into a pane.
+		"CancelQueuedMessage", "DiscardComposerQueue", "GetComposerQueue", "HoldQueuedMessage", "MoveQueuedMessage",
+	},
+	"TranscriptService":    {"GetTranscript"},                            // reads the conversation file
 	"SessionBundleService": {"ExportSessionBundle", "SaveSessionBundle"}, // assemble and read a diagnostic ZIP; type nothing
 	"BacklogService": {
 		"AddBacklogItemDependency", "ApprovePlan", "ArchiveBacklogItem", "AttachSessionToItem",
@@ -120,7 +130,7 @@ var notTerminalWriteRPCs = map[string][]string{
 		"CreateSession", "CreateWorkflow", "DeleteAlias", "DeleteApprovalRule", "DeleteDirectoryRule",
 		"DeleteProfile", "DeleteProgramConfig", "DeleteProject", "DeletePromptHistory", "DeleteSession",
 		"DeleteShell", "DeleteTaggingRule", "DeleteWorkflow", "DeleteWorkflowFailedSessions", "DraftPullRequest",
-		"ExportRules", "FanOutSession", "FocusWindow", "ForkSession", "GenerateSuggestedRule", "GetApprovalAnalytics",
+		"ExportRules", "FanOutSession", "FocusWindow", "ForkSession", "GenerateSuggestedRule", "GetApproval", "GetApprovalAnalytics", "GetApprovalSettings",
 		"GetBackgroundModels", "GetCallbackConfig", "GetCaptureTap", "GetClaudeConfig", "GetClaudeHistoryDetail",
 		"GetClaudeHistoryMessages", "GetConfigFileRules", "GetCurrentDatabase", "GetDeliveryGateStats",
 		"GetDetectionEvents", "GetEscapeAnalyticsGlobalSummary", "GetEscapeAnalyticsSummary", "GetFeatureFlags",
@@ -140,7 +150,7 @@ var notTerminalWriteRPCs = map[string][]string{
 		"RetrySessionCreation", "RevokeEgressConsent", "RunOneShot", "RunWorkflow", "SaveRulesToConfigFile",
 		"SearchClaudeHistory", "StreamSearchClaudeHistory", "SearchContent", "SearchFiles", "SearchSessionArtifacts", "FindSessionsByPullRequest", "ListSessionArtifacts", "SendNotification", "SetCaptureTap", "SetStreamHubGlobalOverride",
 		"SetStreamHubSessionOverride", "StatFile", "StopShell", "StreamTerminal", "SwitchDatabase",
-		"TestJulesConnection", "TestSlackWebhook", "UnarchiveSession", "UnpinSession", "UpdateBackgroundModels",
+		"TestJulesConnection", "TestSlackWebhook", "UnarchiveSession", "UnpinSession", "UpdateApprovalSettings", "UpdateBackgroundModels",
 		"UpdateCallbackConfig", "UpdateClaudeConfig", "UpdateFeatureFlag", "UpdateGlobalDefaults",
 		"UpdateJulesConfig", "UpdateProject", "UpdateSlackConfig", "UpdateTaggingClassifierConfig",
 		"UpdateWorkflow", "UpsertAlias", "UpsertApprovalRule", "UpsertDirectoryRule", "UpsertProfile",

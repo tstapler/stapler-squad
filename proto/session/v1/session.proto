@@ -162,6 +162,15 @@ service SessionService {
   // Used by the web UI to populate the approval panel on initial load.
   rpc ListPendingApprovals(ListPendingApprovalsRequest) returns (ListPendingApprovalsResponse) {}
 
+  // GetApproval returns one approval and where it stands.
+  rpc GetApproval(GetApprovalRequest) returns (GetApprovalResponse) {}
+
+  // GetApprovalSettings returns the approval timeout and its upper limit.
+  rpc GetApprovalSettings(GetApprovalSettingsRequest) returns (GetApprovalSettingsResponse) {}
+
+  // UpdateApprovalSettings changes the approval timeout.
+  rpc UpdateApprovalSettings(UpdateApprovalSettingsRequest) returns (UpdateApprovalSettingsResponse) {}
+
   // CreateDebugSnapshot captures diagnostic information and writes it to a JSON file.
   // Gathers session state, tmux info, pending approvals, and recent logs.
   // The file is written to ~/.claude-squad/logs/debug-snapshot-{timestamp}.json.
@@ -1919,6 +1928,53 @@ message ResolveApprovalRequest {
   // When true, the caller explicitly acknowledges failing CI and re-submits an
   // already-blocked approval; the server skips the CI-red guard for this request only.
   bool override_ci_block = 4;
+
+  // content_hash of the approval as it was shown to the user.
+  string content_hash = 5;
+}
+
+// ApprovalStatus says where an approval stands.
+enum ApprovalStatus {
+  APPROVAL_STATUS_UNSPECIFIED = 0;
+  APPROVAL_STATUS_PENDING = 1;
+  APPROVAL_STATUS_APPROVED = 2;
+  APPROVAL_STATUS_DENIED = 3;
+  // Expired; the agent is waiting in the terminal.
+  APPROVAL_STATUS_EXPIRED_WAITING = 4;
+  // Expired and denied automatically.
+  APPROVAL_STATUS_EXPIRED_DENIED = 5;
+  APPROVAL_STATUS_CANCELED = 6;
+  APPROVAL_STATUS_ORPHANED = 7;
+  APPROVAL_STATUS_NOT_FOUND = 8;
+}
+
+message GetApprovalRequest {
+  string approval_id = 1;
+}
+
+message GetApprovalResponse {
+  ApprovalStatus status = 1;
+  // Set while the approval is known in full (pending or orphaned).
+  PendingApprovalProto approval = 2;
+  // Set once the approval has ended.
+  google.protobuf.Timestamp resolved_at = 3;
+}
+
+message GetApprovalSettingsRequest {}
+
+message GetApprovalSettingsResponse {
+  // How long an approval waits for a decision.
+  int32 timeout_seconds = 1;
+  // The longest value the agent's hook allows.
+  int32 max_timeout_seconds = 2;
+}
+
+message UpdateApprovalSettingsRequest {
+  int32 timeout_seconds = 1;
+}
+
+message UpdateApprovalSettingsResponse {
+  int32 timeout_seconds = 1;
 }
 
 // ResolveApprovalResponse confirms the decision was received.

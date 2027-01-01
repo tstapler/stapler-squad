@@ -81,6 +81,12 @@ func TestOwnerGate_should_RefuseAllowAndLoosening_When_TheCallerIsNotSignedIn(t 
 			_, err := svc.UpdateFeatureFlag(ctx, connect.NewRequest(&sessionv1.UpdateFeatureFlagRequest{Name: "review:block-approval-on-ci-failure"}))
 			return err
 		},
+		"turn the hash check off": func() error {
+			_, err := svc.UpdateFeatureFlag(ctx, connect.NewRequest(&sessionv1.UpdateFeatureFlagRequest{
+				Name: "approval_sheet", Scope: "enforce_hash", Mutation: sessionv1.FlagMutation_FLAG_MUTATION_CLEAR_SCOPE,
+			}))
+			return err
+		},
 	}
 	for _, name := range []string{"approval_delivery_check", "push_subscription_checks", "pane_write_gate", "mcp_rules_tighten_only",
 		"approval_reviewer_restricted", "policy_input_protection", "session_hook_pinning", "auth_session_token_hashing", "setup_token_bootstrap_only"} {

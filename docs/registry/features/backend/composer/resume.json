@@ -1,0 +1,11 @@
+{
+  "id": "composer:resume",
+  "type": "backend",
+  "service": "ComposerService",
+  "method": "ResumeComposerQueue",
+  "protoFile": "proto/session/v1/composer.proto",
+  "markerFound": false,
+  "tested": false,
+  "testIds": [],
+  "lastModified": "2027-01-01T14:40:22.963447864-08:00"
+}

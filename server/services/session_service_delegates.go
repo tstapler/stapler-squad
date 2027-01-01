@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -363,6 +364,34 @@ func (s *SessionService) ListPendingApprovals(
 	req *connect.Request[sessionv1.ListPendingApprovalsRequest],
 ) (*connect.Response[sessionv1.ListPendingApprovalsResponse], error) {
 	return s.approvalSvc.ListPendingApprovals(ctx, req)
+}
+
+// GetApproval is not implemented yet.
+// +api: approval:get
+func (s *SessionService) GetApproval(
+	context.Context, *connect.Request[sessionv1.GetApprovalRequest],
+) (*connect.Response[sessionv1.GetApprovalResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("GetApproval is not implemented"))
+}
+
+// GetApprovalSettings is not implemented yet.
+// +api: approval:settings-get
+func (s *SessionService) GetApprovalSettings(
+	context.Context, *connect.Request[sessionv1.GetApprovalSettingsRequest],
+) (*connect.Response[sessionv1.GetApprovalSettingsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("GetApprovalSettings is not implemented"))
+}
+
+// UpdateApprovalSettings is not implemented yet. It already takes the owner check, because
+// a longer timeout widens how long an approval can be used.
+// +api: approval:settings-update
+func (s *SessionService) UpdateApprovalSettings(
+	ctx context.Context, _ *connect.Request[sessionv1.UpdateApprovalSettingsRequest],
+) (*connect.Response[sessionv1.UpdateApprovalSettingsResponse], error) {
+	if err := s.requireOwnerToLoosen(ctx, "change approval settings"); err != nil {
+		return nil, err
+	}
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("UpdateApprovalSettings is not implemented"))
 }
 
 // ListApprovalRules returns all auto-approval rules (user, seed, and claude-settings).

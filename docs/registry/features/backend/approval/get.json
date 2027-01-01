@@ -1,0 +1,12 @@
+{
+  "id": "approval:get",
+  "type": "backend",
+  "service": "SessionService",
+  "method": "GetApproval",
+  "protoFile": "proto/session/v1/session.proto",
+  "markerFound": true,
+  "handlerFile": "server/services/session_service_delegates.go",
+  "tested": false,
+  "testIds": [],
+  "lastModified": "2027-01-01T14:40:22.980114378-08:00"
+}

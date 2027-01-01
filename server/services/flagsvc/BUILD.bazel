@@ -10,6 +10,7 @@ go_library(
         "feature_flag_spans.go",
         "feature_flag_specs.go",
         "feature_flags_attention.go",
+        "feature_flags_away_loop.go",
         "feature_flags_notification_actions.go",
         "feature_flags_session_move.go",
         "feature_flags_session_multi_pr.go",

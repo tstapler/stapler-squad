@@ -446,4 +446,6 @@ var coreFlagSpecTable = []featureflags.Spec{
 }
 
 // coreFlagSpecs returns a copy so callers cannot reorder or edit the table.
-func CoreFlagSpecs() []featureflags.Spec { return slices.Clone(coreFlagSpecTable) }
+func CoreFlagSpecs() []featureflags.Spec {
+	return slices.Concat(coreFlagSpecTable, awayLoopFlagSpecs(), interactionExtrasFlagSpecs())
+}

@@ -26,6 +26,9 @@ service WakeTriggerService {
   // ListPeerHelpRequests lists open and recently ended agent-to-agent help
   // requests with their derived state.
   rpc ListPeerHelpRequests(ListPeerHelpRequestsRequest) returns (ListPeerHelpRequestsResponse) {}
+
+  // CreateWakeTrigger creates a "when X, steer or tell me" trigger for a session.
+  rpc CreateWakeTrigger(CreateWakeTriggerRequest) returns (CreateWakeTriggerResponse) {}
 }
 
 message WakeTriggerInfo {
@@ -136,4 +139,57 @@ message ListPeerHelpRequestsRequest {}
 
 message ListPeerHelpRequestsResponse {
   repeated PeerHelpInfo requests = 1;
+}
+
+enum WakeTriggerActionKind {
+  WAKE_TRIGGER_ACTION_KIND_UNSPECIFIED = 0;
+  WAKE_TRIGGER_ACTION_KIND_NOTIFY_OPERATOR = 1;
+  // Types the message into the session.
+  WAKE_TRIGGER_ACTION_KIND_STEER_TEXT = 2;
+}
+
+message PullRequestCondition {
+  // owner/name
+  string repo = 1;
+  int32 number = 2;
+  // The event kind the wake engine accepts for the condition.
+  string kind = 3;
+}
+
+message SessionStateCondition {
+  // The session being watched.
+  string session_uuid = 1;
+  string state = 2;
+}
+
+enum CreateWakeTriggerOutcome {
+  CREATE_WAKE_TRIGGER_OUTCOME_UNSPECIFIED = 0;
+  CREATE_WAKE_TRIGGER_OUTCOME_CREATED = 1;
+  CREATE_WAKE_TRIGGER_OUTCOME_DUPLICATE = 2;
+  CREATE_WAKE_TRIGGER_OUTCOME_PAST_TIME = 3;
+  CREATE_WAKE_TRIGGER_OUTCOME_CAP_EXCEEDED = 4;
+  CREATE_WAKE_TRIGGER_OUTCOME_UNAVAILABLE = 5;
+  CREATE_WAKE_TRIGGER_OUTCOME_FLAG_OFF = 6;
+  // The target session is hidden, archived or one-shot.
+  CREATE_WAKE_TRIGGER_OUTCOME_TARGET_REFUSED = 7;
+  CREATE_WAKE_TRIGGER_OUTCOME_INVALID = 8;
+}
+
+message CreateWakeTriggerRequest {
+  // The session to steer or to be told about.
+  string session_uuid = 1;
+  oneof condition {
+    google.protobuf.Timestamp at = 2;
+    PullRequestCondition ci_result = 3;
+    PullRequestCondition pull_request = 4;
+    SessionStateCondition session_state = 5;
+  }
+  WakeTriggerActionKind action = 6;
+  // The prompt to type, or the notification text.
+  string message = 7;
+}
+
+message CreateWakeTriggerResponse {
+  CreateWakeTriggerOutcome outcome = 1;
+  WakeTriggerInfo trigger = 2;
 }

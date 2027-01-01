@@ -5,6 +5,7 @@ go_library(
     name = "config",
     srcs = [
         "ask_owner_flag.go",
+        "away_loop_flags.go",
         "background_models.go",
         "backlog_circuit_breaker.go",
         "claude.go",
@@ -17,6 +18,7 @@ go_library(
         "executor.go",
         "goal_mode_flag.go",
         "inbox_pr_watch.go",
+        "interaction_extras_flags.go",
         "launcher_presets.go",
         "llm_backends.go",
         "log_rotation.go",

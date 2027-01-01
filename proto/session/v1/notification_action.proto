@@ -110,6 +110,8 @@ message InvokeNotificationActionRequest {
   // Client-generated per attempt; a Retry reuses it. Same key with a different
   // payload is INVALID.
   string idempotency_key = 6;
+  // content_hash of the approval as it was shown, for APPROVE and DENY.
+  string content_hash = 7;
 }
 
 message InvokeNotificationActionResponse {

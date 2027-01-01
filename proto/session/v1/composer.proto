@@ -1,0 +1,227 @@
+syntax = "proto3";
+
+package session.v1;
+
+option go_package = "github.com/tstapler/stapler-squad/gen/proto/go/session/v1";
+
+import "google/protobuf/timestamp.proto";
+
+// ComposerService holds the per-session queue of messages written while a session is
+// busy. Messages are keyed by session uuid and are typed into the session at most once.
+// Expected business conditions are enum outcomes, never Connect errors.
+service ComposerService {
+  // GetComposerQueue returns a session's queued messages and why the queue is waiting.
+  rpc GetComposerQueue(GetComposerQueueRequest) returns (GetComposerQueueResponse) {}
+
+  // SendComposerMessage queues, sends now, or interrupts with one message.
+  rpc SendComposerMessage(SendComposerMessageRequest) returns (SendComposerMessageResponse) {}
+
+  // EditQueuedMessage replaces the text of a message that is still queued.
+  rpc EditQueuedMessage(EditQueuedMessageRequest) returns (EditQueuedMessageResponse) {}
+
+  // HoldQueuedMessage leases a queued message while it is being edited, or releases it.
+  rpc HoldQueuedMessage(HoldQueuedMessageRequest) returns (HoldQueuedMessageResponse) {}
+
+  // MoveQueuedMessage moves a queued message up or down.
+  rpc MoveQueuedMessage(MoveQueuedMessageRequest) returns (MoveQueuedMessageResponse) {}
+
+  // CancelQueuedMessage withdraws a queued message.
+  rpc CancelQueuedMessage(CancelQueuedMessageRequest) returns (CancelQueuedMessageResponse) {}
+
+  // ResumeComposerQueue releases a held queue.
+  rpc ResumeComposerQueue(ResumeComposerQueueRequest) returns (ResumeComposerQueueResponse) {}
+
+  // DiscardComposerQueue cancels every queued message of a session.
+  rpc DiscardComposerQueue(DiscardComposerQueueRequest) returns (DiscardComposerQueueResponse) {}
+
+  // StopSessionTurn stops the running turn and holds the queue.
+  rpc StopSessionTurn(StopSessionTurnRequest) returns (StopSessionTurnResponse) {}
+}
+
+enum ComposerMode {
+  COMPOSER_MODE_UNSPECIFIED = 0;
+  // Deliver at the next idle prompt.
+  COMPOSER_MODE_QUEUE = 1;
+  // Hand to the program's own queue; not editable afterwards.
+  COMPOSER_MODE_SEND_NOW = 2;
+  // Stop the running turn, then deliver this message.
+  COMPOSER_MODE_INTERRUPT = 3;
+}
+
+enum QueuedMessageState {
+  QUEUED_MESSAGE_STATE_UNSPECIFIED = 0;
+  QUEUED_MESSAGE_STATE_QUEUED = 1;
+  QUEUED_MESSAGE_STATE_DELIVERING = 2;
+  QUEUED_MESSAGE_STATE_DELIVERED = 3;
+  // Delivery could not be confirmed; it is not sent again by itself.
+  QUEUED_MESSAGE_STATE_UNCONFIRMED = 4;
+  QUEUED_MESSAGE_STATE_FAILED = 5;
+  QUEUED_MESSAGE_STATE_CANCELLED = 6;
+}
+
+enum ComposerHoldReason {
+  COMPOSER_HOLD_REASON_UNSPECIFIED = 0;
+  COMPOSER_HOLD_REASON_STOPPED = 1;
+  COMPOSER_HOLD_REASON_DELIVERY_FAILED = 2;
+  COMPOSER_HOLD_REASON_UNCONFIRMED = 3;
+  COMPOSER_HOLD_REASON_TURN_ABNORMAL = 4;
+  COMPOSER_HOLD_REASON_CONVERSATION_CHANGED = 5;
+}
+
+// ComposerWaitReason says why a queue that is not held has not released yet.
+enum ComposerWaitReason {
+  COMPOSER_WAIT_REASON_UNSPECIFIED = 0;
+  COMPOSER_WAIT_REASON_AGENT_WORKING = 1;
+  COMPOSER_WAIT_REASON_DIALOG_OPEN = 2;
+  COMPOSER_WAIT_REASON_HUMAN_TYPING = 3;
+  COMPOSER_WAIT_REASON_UNFINISHED_INPUT = 4;
+  COMPOSER_WAIT_REASON_STATUS_UNKNOWN = 5;
+  COMPOSER_WAIT_REASON_CONVERSATION_CHANGED = 6;
+  COMPOSER_WAIT_REASON_SESSION_UNAVAILABLE = 7;
+}
+
+enum ComposerOutcome {
+  COMPOSER_OUTCOME_UNSPECIFIED = 0;
+  COMPOSER_OUTCOME_OK = 1;
+  // The same client_key was already accepted; the existing message is returned.
+  COMPOSER_OUTCOME_DUPLICATE = 2;
+  // The message is no longer queued, or is at another version.
+  COMPOSER_OUTCOME_CONFLICT = 3;
+  COMPOSER_OUTCOME_NOT_FOUND = 4;
+  COMPOSER_OUTCOME_QUEUE_FULL = 5;
+  COMPOSER_OUTCOME_TOO_LARGE = 6;
+  // The session cannot use the queue; see ComposerQueueStatus.unavailable_reason.
+  COMPOSER_OUTCOME_UNAVAILABLE = 7;
+  COMPOSER_OUTCOME_FLAG_OFF = 8;
+  // A permission prompt or question is showing.
+  COMPOSER_OUTCOME_DIALOG_OPEN = 9;
+  // Stop was requested while no turn was running.
+  COMPOSER_OUTCOME_NOT_RUNNING = 10;
+}
+
+message QueuedMessage {
+  string id = 1;
+  string session_id = 2;
+  string text = 3;
+  // Absolute paths of uploaded files delivered with the text.
+  repeated string attachment_paths = 4;
+  ComposerMode mode = 5;
+  QueuedMessageState state = 6;
+  // Increases on every change; edits name the version they replace.
+  int64 version = 7;
+  int32 position = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+  google.protobuf.Timestamp expires_at = 11;
+  // Set while the message is leased for editing.
+  google.protobuf.Timestamp edit_held_until = 12;
+  // Why a failed or unconfirmed message ended that way.
+  string detail = 13;
+}
+
+message ComposerQueueStatus {
+  // False when this session cannot use the queue.
+  bool available = 1;
+  string unavailable_reason = 2;
+  ComposerHoldReason hold_reason = 3;
+  ComposerWaitReason wait_reason = 4;
+  // The status has been unknown long enough to offer override_unknown_status.
+  bool send_anyway_offered = 5;
+}
+
+message GetComposerQueueRequest {
+  string session_id = 1;
+}
+
+message GetComposerQueueResponse {
+  repeated QueuedMessage messages = 1;
+  ComposerQueueStatus status = 2;
+}
+
+message SendComposerMessageRequest {
+  string session_id = 1;
+  string text = 2;
+  ComposerMode mode = 3;
+  // Client-generated; a retry reuses it.
+  string client_key = 4;
+  repeated string attachment_paths = 5;
+  // Waives only the idle-status check. A showing or undeterminable dialog and a pending
+  // approval still refuse.
+  bool override_unknown_status = 6;
+}
+
+message SendComposerMessageResponse {
+  ComposerOutcome outcome = 1;
+  QueuedMessage message = 2;
+}
+
+message EditQueuedMessageRequest {
+  string id = 1;
+  int64 version = 2;
+  string text = 3;
+  repeated string attachment_paths = 4;
+}
+
+message HoldQueuedMessageRequest {
+  string id = 1;
+  int64 version = 2;
+  bool release = 3;
+}
+
+message MoveQueuedMessageRequest {
+  string id = 1;
+  int64 version = 2;
+  // Zero-based position among the session's queued messages.
+  int32 position = 3;
+}
+
+message CancelQueuedMessageRequest {
+  string id = 1;
+  int64 version = 2;
+}
+
+message EditQueuedMessageResponse {
+  ComposerOutcome outcome = 1;
+  QueuedMessage message = 2;
+}
+
+message HoldQueuedMessageResponse {
+  ComposerOutcome outcome = 1;
+  QueuedMessage message = 2;
+}
+
+message MoveQueuedMessageResponse {
+  ComposerOutcome outcome = 1;
+  QueuedMessage message = 2;
+}
+
+message CancelQueuedMessageResponse {
+  ComposerOutcome outcome = 1;
+  QueuedMessage message = 2;
+}
+
+message ResumeComposerQueueRequest {
+  string session_id = 1;
+}
+
+message ResumeComposerQueueResponse {
+  ComposerOutcome outcome = 1;
+  ComposerQueueStatus status = 2;
+}
+
+message DiscardComposerQueueRequest {
+  string session_id = 1;
+}
+
+message DiscardComposerQueueResponse {
+  ComposerOutcome outcome = 1;
+  int32 discarded = 2;
+}
+
+message StopSessionTurnRequest {
+  string session_id = 1;
+}
+
+message StopSessionTurnResponse {
+  ComposerOutcome outcome = 1;
+}

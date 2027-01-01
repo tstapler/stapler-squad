@@ -52,7 +52,10 @@ var guardedProcedures = map[string]middleware.GuardProfile{
 	pruneProcedurePath:  middleware.ProfileRebinding,
 
 	updateFlagProcedurePath: middleware.ProfileRebinding,
-	replyProcedurePath:      middleware.ProfileRebinding,
+	// Approval timeout and "when X, steer" trigger writes, guarded like UpdateFeatureFlag.
+	"/api" + sessionv1connect.SessionServiceUpdateApprovalSettingsProcedure: middleware.ProfileRebinding,
+	"/api" + sessionv1connect.WakeTriggerServiceCreateWakeTriggerProcedure:  middleware.ProfileRebinding,
+	replyProcedurePath: middleware.ProfileRebinding,
 
 	writeFileProcedurePath: middleware.ProfileRebinding,
 

@@ -1541,6 +1541,15 @@ message PendingApprovalProto {
   // Classifier-assigned risk level ("low"/"medium"/"high"/"critical"), captured once at
   // creation time. Empty for approvals that predate this field.
   string risk_level = 10;
+
+  // SHA-256 over tool_name, cwd and input_json. Empty when not computed.
+  string content_hash = 11;
+
+  // The whole tool input as JSON with sorted keys. Empty when not computed.
+  string input_json = 12;
+
+  // No hook is waiting for this approval any more, so a decision cannot reach the agent.
+  bool orphaned = 13;
 }
 
 // ============================================================================

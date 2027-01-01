@@ -68,6 +68,10 @@ func (s *SessionService) authorizeFlagChange(ctx context.Context, req *sessionv1
 		if !enabling {
 			return s.requireOwnerToLoosen(ctx, "disable "+req.GetName())
 		}
+	case config.ApprovalSheetFlag:
+		if !enabling && req.GetScope() == config.ApprovalSheetScopeEnforceHash {
+			return s.requireOwnerToLoosen(ctx, "disable approval_sheet enforce_hash")
+		}
 	}
 	return nil
 }
