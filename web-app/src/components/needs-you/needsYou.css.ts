@@ -229,4 +229,4 @@ export const overlayBar = style({ display: "flex", justifyContent: "flex-end", p
 export const overlayBody = style({ flex: 1, minHeight: 0, overflowY: "auto" });
 
 // The legacy layout: the cards scroll on their own so the queue below keeps its room.
-export const inPage = style({ minHeight: 0, maxHeight: "calc(var(--viewport-height, 100dvh) * 0.55)", overflowY: "auto" });
+export const inPage = style({ flexShrink: 0, maxHeight: "calc(var(--viewport-height, 100dvh) * 0.55)", overflowY: "auto" });
