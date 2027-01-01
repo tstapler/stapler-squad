@@ -1,10 +1,11 @@
 /**
  * The one ordered sequence the dense review queue steps through (UX P3): queue sessions first, in list order,
- * then owner-action questions, then plan reviews. Detail Prev/Next, `[`/`]`, the tray stepper and "Item N of M"
+ * then "Needs you" entries (or, with `ask_owner` off, owner-action
+ * questions), then plan reviews. Detail Prev/Next, `[`/`]`, the tray stepper and "Item N of M"
  * all read this, so stepping never skips a lane entry and the counts agree.
  */
 
-export type SequenceKind = "session" | "owner-action" | "plan-review";
+export type SequenceKind = "session" | "needs-you" | "owner-action" | "plan-review";
 
 export interface SequenceEntry {
   /** `<kind>:<id>`: stable across reorders and unique even when a session and a backlog item share an id. */
@@ -22,12 +23,14 @@ export interface SequenceInputs {
   sessions: readonly { id: string; title: string }[];
   ownerActions: readonly { id: string; itemId?: string; label: string }[];
   plans: readonly { id: string; title: string }[];
+  /** "Needs you" entries, keyed by one of their row ids; they open on the page. */
+  needsYou?: readonly { id: string; label: string }[];
 }
 
 export const sequenceKey = (kind: SequenceKind, id: string) => `${kind}:${id}`;
 
 /** Duplicate keys keep their first occurrence; owner-action requests with no backlog item cannot be opened and are dropped. */
-export function buildQueueSequence({ sessions, ownerActions, plans }: SequenceInputs): QueueSequence {
+export function buildQueueSequence({ sessions, ownerActions, plans, needsYou = [] }: SequenceInputs): QueueSequence {
   const seen = new Set<string>();
   const out: SequenceEntry[] = [];
   const add = (entry: SequenceEntry) => {
@@ -36,6 +39,7 @@ export function buildQueueSequence({ sessions, ownerActions, plans }: SequenceIn
     out.push(entry);
   };
   for (const s of sessions) add({ key: sequenceKey("session", s.id), kind: "session", id: s.id, label: s.title });
+  for (const n of needsYou) add({ key: sequenceKey("needs-you", n.id), kind: "needs-you", id: n.id, label: n.label });
   for (const o of ownerActions) {
     if (o.itemId) add({ key: sequenceKey("owner-action", o.id), kind: "owner-action", id: o.id, label: o.label, backlogItemId: o.itemId });
   }

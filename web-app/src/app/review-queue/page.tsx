@@ -4,6 +4,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from "react";
 import { usePageView } from "@/lib/analytics/usePageView";
 import { useRouter, useSearchParams } from "@/lib/nav";
+import { routes } from "@/lib/routes";
 import type { Session, ReviewItem } from "@/gen/session/v1/types_pb";
 import { SessionSchema, SessionStatus } from "@/gen/session/v1/types_pb";
 import { create } from "@bufbuild/protobuf";
@@ -20,6 +21,9 @@ import { isOwnerActionRequest } from "@/lib/guidance/ownerAction";
 import { GuidanceAnswerErrors } from "@/components/guidance/GuidanceAnswerErrors";
 import { OwnerActionCards } from "@/components/guidance/OwnerActionCards";
 import { useGuidanceAnswering } from "@/components/guidance/useGuidanceAnswering";
+import { ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE, NeedsYouInPage, NeedsYouOverlay } from "@/components/needs-you/NeedsYouQueue";
+import { groupEntries, isAskRow } from "@/components/needs-you/model";
+import { useFeatureFlagValue } from "@/lib/hooks/useFeatureFlagValue";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
 import { ModalFrame, ModalHeading } from "@/components/ui/ModalFrame";
 import { useKeyboard } from "@/lib/hooks/useKeyboard";
@@ -97,17 +101,36 @@ function ReviewQueueContent() {
   // Backlog items whose plan is awaiting the user's approval — surfaced here so "things
   // needing you" aren't scattered across the board/stuck-items page too.
   const { items: backlogItems } = useWatchBacklogItems({ statusFilter: PLAN_REVIEW_STATUS_FILTER });
-  const planReviewItems = useMemo(
-    () => backlogItems.filter((item) => getAvailableActions(item).actions.has("approve_plan")),
-    [backlogItems]
-  );
-
   // Agent requests only the owner can unblock (request_owner_action) — second entry point beside Notifications.
   const { data: pendingGuidance } = useListAllPendingGuidanceRequestsQuery(undefined, { pollingInterval: 10000 });
+  // `ask_owner` stage:ui: "Needs you" shows every pending question and replaces the owner-action list.
+  const needsYouOn = useFeatureFlagValue(ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE);
+  const needsYouRequests = useMemo(() => (needsYouOn ? pendingGuidance ?? [] : []), [needsYouOn, pendingGuidance]);
+  const needsYouEntries = useMemo(() => groupEntries(needsYouRequests), [needsYouRequests]);
+  const needsYouSteps = useMemo(() => needsYouEntries.map((e) => ({ id: e.rows[0].id, label: e.title })), [needsYouEntries]);
   const ownerActionRequests = useMemo(
-    () => (pendingGuidance ?? []).filter((r) => isOwnerActionRequest(r) && r.scope === "backlog-item" && r.itemId),
-    [pendingGuidance]
+    () => (needsYouOn ? [] : (pendingGuidance ?? []).filter((r) => isOwnerActionRequest(r) && r.scope === "backlog-item" && r.itemId)),
+    [needsYouOn, pendingGuidance]
   );
+  // A plan asked through `ask_owner` is answered in "Needs you", not listed a second time.
+  const planReviewItems = useMemo(() => {
+    const asked = new Set(
+      needsYouRequests.filter((r) => isAskRow(r) && r.ask.questions.some((q) => q.kind === "plan_review")).map((r) => r.itemId)
+    );
+    return backlogItems.filter((item) => !asked.has(item.id) && getAvailableActions(item).actions.has("approve_plan"));
+  }, [backlogItems, needsYouRequests]);
+
+  // `?ask=<row id>` (push and Slack links) opens that entry.
+  const askParam = searchParams.get("ask") ?? undefined;
+  const [needsYouOverlay, setNeedsYouOverlay] = useState<{ rowId?: string } | null>(null);
+  const [linkedAsk, setLinkedAsk] = useState<string>();
+  if (needsYouOn && askParam !== linkedAsk) {
+    setLinkedAsk(askParam);
+    if (askParam) setNeedsYouOverlay({ rowId: askParam });
+  }
+  // The legacy group stays once shown, so the results of the last answers can still be read.
+  const [needsYouSeen, setNeedsYouSeen] = useState(false);
+  if (!needsYouSeen && needsYouRequests.length > 0) setNeedsYouSeen(true);
 
   const answering = useGuidanceAnswering();
 
@@ -160,6 +183,8 @@ function ReviewQueueContent() {
   useEffect(() => { queueItemsRef.current = queueItems; }, [queueItems]);
   // Re-selecting the open session does not remount its terminal, so it must not start a sample; an
   // ask-first item mounts none either, and stamps when the operator opens the terminal.
+  // A question's session may be hidden or gone from the queue, so the home page resolves it.
+  const openSessionByUuid = (uuid: string) => router.push(routes.sessionDetail(uuid));
   const stampSelection = useCallback(
     (id: string, origin: SelectionOrigin) => {
       if (selectedSessionRef.current?.id === id) return;
@@ -256,11 +281,16 @@ function ReviewQueueContent() {
 
   // Dense steps the one sequence (sessions, questions, plans); a non-session hop opens the backlog item, as the lanes do.
   const sequence = useQueueSequence({
-    sessions: reviewQueueItems, ownerActionRequests, planReviewItems, selectedId: selectedSession?.id ?? null,
+    sessions: reviewQueueItems, ownerActionRequests, planReviewItems, selectedId: selectedSession?.id ?? null, needsYou: needsYouSteps,
   });
   const stepBy = (dir: 1 | -1) => {
     if (dense) {
       const hop = sequence.resolveStep(dir);
+      if (hop?.kind === "needs-you") {
+        if (selectedSession) handleCloseSessionDetail();
+        setNeedsYouOverlay({ rowId: hop.rowId });
+        return;
+      }
       if (hop?.kind === "backlog") { router.push(`/backlog?item=${encodeURIComponent(hop.itemId)}`); return; }
       const target = hop && reviewQueueItems.find((s) => s.id === hop.id);
       if (!target) return;
@@ -458,6 +488,10 @@ function ReviewQueueContent() {
           </section>
         )}
 
+        {density !== "dense" && needsYouOn && needsYouSeen && (
+          <NeedsYouInPage requests={needsYouRequests} focusRowId={askParam} onOpenSession={openSessionByUuid} />
+        )}
+
         {density !== "dense" && planReviewItems.length > 0 && (
           <section className={styles.inlineSection} aria-label="Plan reviews" data-testid="plan-review-section">
             <h3 className={styles.inlineSectionTitle}>
@@ -509,7 +543,8 @@ function ReviewQueueContent() {
           writeGate={writeGate}
           denseChrome={dense ? { onShowShortcuts: () => setIsHelpOpen(true), sequenceTotal: sequence.total, lanes: (
             <QueueDenseChrome ownerActionRequests={ownerActionRequests} answering={answering} planReviewItems={planReviewItems} workingSessions={workingSessions}
-              onOpenBacklogItem={(id) => router.push(`/backlog?item=${encodeURIComponent(id)}`)} onOpenSession={handleSessionClick} />
+              onOpenBacklogItem={(id) => router.push(`/backlog?item=${encodeURIComponent(id)}`)} onOpenSession={handleSessionClick}
+              needsYou={needsYouOn ? { count: needsYouEntries.length, open: () => setNeedsYouOverlay({}) } : undefined} />
           ) } : undefined}
           onSessionClick={handleSessionClick}
           onItemsChange={handleItemsChange}
@@ -545,6 +580,15 @@ function ReviewQueueContent() {
             {detailView}
           </div>
         </div>
+      )}
+
+      {dense && needsYouOn && needsYouOverlay && (
+        <NeedsYouOverlay
+          requests={needsYouRequests}
+          focusRowId={needsYouOverlay.rowId}
+          onClose={() => setNeedsYouOverlay(null)}
+          onOpenSession={(uuid) => { setNeedsYouOverlay(null); openSessionByUuid(uuid); }}
+        />
       )}
 
       {/* Keyboard shortcuts help overlay */}

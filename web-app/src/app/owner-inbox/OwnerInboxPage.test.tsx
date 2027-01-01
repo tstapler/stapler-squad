@@ -9,7 +9,12 @@ const mockAnswer = jest.fn().mockImplementation(() => {
 });
 const mockMutation = [mockAnswer, {}];
 
+let mockNeedsYou = false;
+jest.mock("@/lib/hooks/useFeatureFlagValue", () => ({
+  useFeatureFlagValue: (name: string, scope?: string) => name === "ask_owner" && scope === "stage:ui" && mockNeedsYou,
+}));
 jest.mock("@/lib/nav", () => ({
+  Redirect: ({ to }: { to: string }) => <div data-testid="redirect">{to}</div>,
   Link: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
 }));
 jest.mock("@/lib/api/guidanceApi", () => ({
@@ -23,7 +28,25 @@ const req = (over: Record<string, unknown>) => ({
 });
 
 describe("OwnerInboxPage", () => {
-  beforeEach(() => mockAnswer.mockClear());
+  beforeEach(() => {
+    mockAnswer.mockClear();
+    mockNeedsYou = false;
+  });
+
+  it("redirects to the Review Queue when ask_owner stage:ui is on", () => {
+    mockNeedsYou = true;
+    mockPending = [req({})];
+    render(<OwnerInboxPage />);
+    expect(screen.getByTestId("redirect")).toHaveTextContent("/review-queue");
+    expect(screen.queryByTestId("owner-inbox")).not.toBeInTheDocument();
+  });
+
+  it("stays as it is with the flag off", () => {
+    mockPending = [req({})];
+    render(<OwnerInboxPage />);
+    expect(screen.queryByTestId("redirect")).not.toBeInTheDocument();
+    expect(screen.getByTestId("owner-inbox-item-g1")).toBeInTheDocument();
+  });
 
   it("lists only owner-action requests and answers with the chosen response", async () => {
     mockPending = [req({}), req({ id: "g2", questionText: "ordinary" })];

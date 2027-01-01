@@ -54,6 +54,10 @@ export function groupEntries(requests: PlainGuidanceRequest[]): Entry[] {
   });
 }
 
+/** The entry holding a row, for a `?ask=<id>` link. */
+export const entryOfRow = (entries: Entry[], rowId: string | undefined): Entry | undefined =>
+  rowId ? entries.find((e) => e.rows.some((r) => r.id === rowId)) : undefined;
+
 /** One question as the form shows it, from a batched ask or an older single-question row. */
 export interface Question {
   key: string;

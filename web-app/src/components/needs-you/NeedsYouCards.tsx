@@ -5,6 +5,7 @@ import "@/styles/touchRoot.css";
 import { Context, EmptyState, EntryFooter, MirroredErrors, Questions, ResultList, ageLabel, statusTag, waitingCount, type EntryProps } from "./EntryParts";
 import { useNeedsYou, type AnswerActions } from "./useNeedsYou";
 import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
+import { entryOfRow } from "./model";
 import * as styles from "./needsYou.css";
 
 export interface NeedsYouProps {
@@ -13,15 +14,24 @@ export interface NeedsYouProps {
   onAnswerMirrored: (id: string, answer: string) => void;
   mirroredSends?: EntryProps["mirroredSends"];
   onOpenSession?: (sessionUuid: string) => void;
+  /** The row a deep link names; its entry opens. */
+  focusRowId?: string;
 }
 
 /** The legacy-layout "Needs you" group: one card per entry, one open at a time. */
-export function NeedsYouCards({ requests, actions, onAnswerMirrored, mirroredSends, onOpenSession }: NeedsYouProps) {
+export function NeedsYouCards({ requests, actions, onAnswerMirrored, mirroredSends, onOpenSession, focusRowId }: NeedsYouProps) {
   const state = useNeedsYou(actions, requests);
   const { entries } = state;
   const [openKey, setOpenKey] = useState<string | null>();
-  // Pin the default by key, so a refetch cannot swap the open card mid-typing.
-  if (openKey === undefined && entries[0]) setOpenKey(entries[0].key);
+  const [focused, setFocused] = useState<string>();
+  const target = focusRowId !== focused ? entryOfRow(entries, focusRowId) : undefined;
+  if (target) {
+    setFocused(focusRowId);
+    setOpenKey(target.key);
+  } else if (openKey === undefined && entries[0]) {
+    // Pin the default by key, so a refetch cannot swap the open card mid-typing.
+    setOpenKey(entries[0].key);
+  }
 
   return (
     <section className={styles.cards} aria-label="Needs you" data-testid="needs-you-cards" data-touch-root="">

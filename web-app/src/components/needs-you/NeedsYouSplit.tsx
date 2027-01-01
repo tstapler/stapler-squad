@@ -5,6 +5,7 @@ import "@/styles/touchRoot.css";
 import { Context, EmptyState, EntryFooter, MirroredErrors, Questions, ResultList, ageLabel, statusTag, waitingCount, type EntryProps } from "./EntryParts";
 import { useNeedsYou } from "./useNeedsYou";
 import type { NeedsYouProps } from "./NeedsYouCards";
+import { entryOfRow } from "./model";
 import * as styles from "./needsYou.css";
 
 /**
@@ -12,7 +13,7 @@ import * as styles from "./needsYou.css";
  * On a phone the list and the entry are separate screens. It fills its parent, which must bound the
  * height to the visible viewport so the footer stays above the keyboard.
  */
-export function NeedsYouSplit({ requests, actions, onAnswerMirrored, mirroredSends, onOpenSession }: NeedsYouProps) {
+export function NeedsYouSplit({ requests, actions, onAnswerMirrored, mirroredSends, onOpenSession, focusRowId }: NeedsYouProps) {
   const state = useNeedsYou(actions, requests);
   const { entries } = state;
   const [selected, setSelected] = useState<{ key?: string; index: number }>({ index: 0 });
@@ -28,11 +29,18 @@ export function NeedsYouSplit({ requests, actions, onAnswerMirrored, mirroredSen
     navigated.current = true;
     setDetail(next);
   };
+  const [focused, setFocused] = useState<string>();
+  const target = focusRowId !== focused ? entryOfRow(entries, focusRowId) : undefined;
+  if (target) {
+    setFocused(focusRowId);
+    setSelected({ key: target.key, index: entries.indexOf(target) });
+    setDetail(true);
+  }
   const found = entries.findIndex((e) => e.key === selected.key);
   // Pinned by key; a removed entry gives way to its neighbour, and a phone goes back to the list.
   const index = found >= 0 ? found : Math.max(0, Math.min(selected.index, entries.length - 1));
   const entry = entries[index];
-  if (entry && (entry.key !== selected.key || index !== selected.index)) {
+  if (!target && entry && (entry.key !== selected.key || index !== selected.index)) {
     if (found < 0 && selected.key) setDetail(false);
     setSelected({ key: entry.key, index });
   }
