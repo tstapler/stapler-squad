@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { InstallCard } from "./InstallCard";
 import { PushNotificationSettings } from "@/components/settings/PushNotificationSettings";
-import { resetInstallStateForTest } from "@/lib/pwa/useInstallState";
+import { resetInstallStateForTest } from "@/lib/pwa/installPrompt";
 import { offerInstall as dispatchInstall } from "@/test-utils/offerInstall";
 
 let flagOn = true;
@@ -39,6 +39,15 @@ function offerInstall() {
   return offered;
 }
 
+/** Renders, then lets the card's lazy chunk resolve so "nothing shown" assertions mean something. */
+async function mount(ui: React.ReactElement) {
+  const result = render(ui);
+  await act(async () => {
+    await import("./InstallCardBody");
+  });
+  return result;
+}
+
 beforeEach(() => {
   flagOn = true;
   localStorage.clear();
@@ -48,13 +57,13 @@ beforeEach(() => {
 });
 
 describe("InstallCard", () => {
-  it("shows nothing on a browser that offers no install and is not iOS", () => {
-    const { container } = render(<InstallCard />);
+  it("shows nothing on a browser that offers no install and is not iOS", async () => {
+    const { container } = await mount(<InstallCard />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it("prompts from the Install button and hides once the prompt is used", async () => {
-    render(<InstallCard />);
+    await mount(<InstallCard />);
     const { prompt } = offerInstall();
     await act(async () => {
       fireEvent.click(screen.getByTestId("install-app"));
@@ -63,8 +72,8 @@ describe("InstallCard", () => {
     expect(screen.queryByTestId("install-card")).toBeNull();
   });
 
-  it("hides on appinstalled, and stays hidden if the event is offered again", () => {
-    render(<InstallCard />);
+  it("hides on appinstalled, and stays hidden if the event is offered again", async () => {
+    await mount(<InstallCard />);
     offerInstall();
     expect(screen.getByTestId("install-card")).toBeTruthy();
     act(() => {
@@ -76,7 +85,7 @@ describe("InstallCard", () => {
   });
 
   it.each(["install-app", "install-not-now"])("moves focus to the previous control when %s removes the card", async (testId) => {
-    render(
+    await mount(
       <>
         <button type="button">before</button>
         <InstallCard />
@@ -91,31 +100,31 @@ describe("InstallCard", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "before" }));
   });
 
-  it("suppresses the browser banner only when the flag was seen on", () => {
+  it("suppresses the browser banner only when the flag was seen on", async () => {
     expect(offerInstall().event.defaultPrevented).toBe(false);
     localStorage.setItem("ssq:flag:pwa_install_prompt", "1");
     expect(offerInstall().event.defaultPrevented).toBe(true);
   });
 
-  it("shows the iOS steps and keeps Not now across a reload", () => {
+  it("shows the iOS steps and keeps Not now across a reload", async () => {
     setUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)");
-    const { unmount } = render(<InstallCard />);
+    const { unmount } = await mount(<InstallCard />);
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
     fireEvent.click(screen.getByTestId("install-not-now"));
     expect(screen.queryByTestId("install-card")).toBeNull();
     unmount();
     resetInstallStateForTest();
-    render(<InstallCard />);
+    await mount(<InstallCard />);
     expect(screen.queryByTestId("install-card")).toBeNull();
   });
 
   it.each([
     ["installed", () => setStandalone(true)],
     ["flag off", () => (flagOn = false)],
-  ])("is hidden when %s", (_name, arrange) => {
+  ])("is hidden when %s", async (_name, arrange) => {
     setUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)");
     arrange();
-    render(<InstallCard />);
+    await mount(<InstallCard />);
     expect(screen.queryByTestId("install-card")).toBeNull();
   });
 });
@@ -123,17 +132,17 @@ describe("InstallCard", () => {
 describe("push settings on iOS outside the installed app", () => {
   beforeEach(() => setUserAgent("Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)"));
 
-  it("replaces the toggle with the steps, even after Not now", () => {
+  it("replaces the toggle with the steps, even after Not now", async () => {
     localStorage.setItem("ssq:pwa:install-dismissed", "1");
-    render(<PushNotificationSettings />);
+    await mount(<PushNotificationSettings />);
     expect(screen.getByTestId("install-card")).toBeTruthy();
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByText("Not supported")).toBeNull();
   });
 
-  it("is unchanged with the flag off", () => {
+  it("is unchanged with the flag off", async () => {
     flagOn = false;
-    render(<PushNotificationSettings />);
+    await mount(<PushNotificationSettings />);
     expect(screen.queryByTestId("install-card")).toBeNull();
     expect(screen.getByText("Not supported")).toBeTruthy();
   });

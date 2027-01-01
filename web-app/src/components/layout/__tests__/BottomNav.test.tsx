@@ -193,10 +193,11 @@ describe("BottomNav", () => {
     expect(mockTogglePanel).toHaveBeenCalledTimes(1);
   });
 
-  it("more_sheet_should_show_the_install_card_when_the_browser_offers_install", () => {
+  it("more_sheet_should_show_the_install_card_when_the_browser_offers_install", async () => {
     mockFlags.pwa_install_prompt = true;
     render(<BottomNav />);
     act(offerInstall);
+    await screen.findByTestId("install-card");
     const sheet = screen.getByRole("navigation", { name: "More navigation" });
     expect(sheet).toContainElement(screen.getByTestId("install-card"));
     delete mockFlags.pwa_install_prompt;

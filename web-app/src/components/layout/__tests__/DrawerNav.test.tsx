@@ -118,10 +118,11 @@ describe("DrawerNav", () => {
     expect(reviewLink).toHaveAttribute("aria-current", "page");
   });
 
-  it("DrawerNav_should_ShowInstallCardInItsOwnSlot_When_BrowserOffersInstall", () => {
+  it("DrawerNav_should_ShowInstallCardInItsOwnSlot_When_BrowserOffersInstall", async () => {
     mockUseFeatureFlags.mockReturnValue({ flags: { pwa_install_prompt: true } });
     render(<DrawerNav />);
     act(offerInstall);
+    await screen.findByTestId("install-card");
     const card = screen.getByRole("group", { name: "Install Stapler Squad" });
     expect(card.parentElement).toHaveClass("installSlot");
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));

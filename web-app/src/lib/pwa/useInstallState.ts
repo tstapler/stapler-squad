@@ -1,15 +1,9 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { PWA_INSTALL_PROMPT_FLAG, preloadFlagValue } from "@/lib/features/flagStore";
+import { installPrompt, notifyInstallListeners, subscribeInstallPrompt } from "./installPrompt";
 
 const DISMISSED_KEY = "ssq:pwa:install-dismissed";
-
-/** Chromium only; not in TypeScript's DOM lib. */
-interface BeforeInstallPromptEvent extends Event {
-  prompt(): Promise<unknown>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
 
 export interface InstallState {
   /** The browser handed us an install prompt (Chromium only). */
@@ -22,10 +16,7 @@ export interface InstallState {
 
 const SERVER_STATE: InstallState = { canPrompt: false, isIos: false, standalone: false, dismissed: false };
 
-let deferred: BeforeInstallPromptEvent | null = null;
-let installed = false;
-let state: InstallState | null = null;
-const listeners = new Set<() => void>();
+let cached: { revision: number; state: InstallState } | null = null;
 
 function readDismissed(): boolean {
   try {
@@ -34,7 +25,6 @@ function readDismissed(): boolean {
     return false;
   }
 }
-
 /** iPadOS reports a Mac user agent; only the touch support tells them apart. */
 function isIosDevice(): boolean {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -47,40 +37,20 @@ function isStandalone(): boolean {
 
 function read(): InstallState {
   return {
-    canPrompt: deferred !== null && !installed,
+    canPrompt: installPrompt.deferred !== null && !installPrompt.installed,
     isIos: isIosDevice(),
-    standalone: installed || isStandalone(),
+    standalone: installPrompt.installed || isStandalone(),
     dismissed: readDismissed(),
   };
 }
 
-function emit(): void {
-  state = read();
-  for (const l of [...listeners]) l();
-}
-
-// The event fires once, often before any component mounts, so listen from module load.
-if (typeof window !== "undefined") {
-  window.addEventListener("beforeinstallprompt", (e) => {
-    // With the flag off the browser's own install banner must behave as before.
-    if (preloadFlagValue(PWA_INSTALL_PROMPT_FLAG)) e.preventDefault();
-    deferred = e as BeforeInstallPromptEvent;
-    emit();
-  });
-  window.addEventListener("appinstalled", () => {
-    installed = true;
-    deferred = null;
-    emit();
-  });
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+function snapshot(): InstallState {
+  if (cached?.revision !== installPrompt.revision) cached = { revision: installPrompt.revision, state: read() };
+  return cached.state;
 }
 
 export async function promptInstall(): Promise<void> {
-  const event = deferred;
+  const event = installPrompt.deferred;
   if (!event) return;
   try {
     await event.prompt();
@@ -89,30 +59,19 @@ export async function promptInstall(): Promise<void> {
     console.warn("Install prompt failed:", err);
   }
   // A prompt event can be used only once.
-  deferred = null;
-  emit();
+  installPrompt.deferred = null;
+  notifyInstallListeners();
 }
 
 export function dismissInstall(): void {
   try {
     localStorage.setItem(DISMISSED_KEY, "1");
   } catch {
-    // privacy mode: the card returns on the next load
+    // privacy mode: there is nothing to remember it in, so the card stays
   }
-  state = { ...(state ?? read()), dismissed: true };
-  for (const l of [...listeners]) l();
+  notifyInstallListeners();
 }
 
 export function useInstallState(): InstallState {
-  return useSyncExternalStore(
-    subscribe,
-    () => (state ??= read()),
-    () => SERVER_STATE,
-  );
-}
-
-export function resetInstallStateForTest(): void {
-  deferred = null;
-  installed = false;
-  state = null;
+  return useSyncExternalStore(subscribeInstallPrompt, snapshot, () => SERVER_STATE);
 }
