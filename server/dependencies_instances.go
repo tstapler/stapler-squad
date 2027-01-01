@@ -195,9 +195,11 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 			return
 		}
 		svc.bootStep("resume_drivers")
-		bootResumeDrivers(instances, func(sessionUUID string) bool {
+		awaitsAgent := func(sessionUUID string) bool {
 			return backlog.WorkSessionAwaitsAgent(ctx, storage, sessionUUID)
-		})
+		}
+		deferred := bootResumeDrivers(instances, awaitsAgent, svc.SessionService.AutonomousSvc.WillReadopt)
+		svc.SessionService.AutonomousSvc.SetReadoptionFallback(continuationFallback(deferred, awaitsAgent))
 
 		// Step 7.6: Startup scan and orphaned approval sync
 		// Brief settling delay to allow controllers to initialize their terminal readers.
@@ -306,15 +308,18 @@ func bootStartControllers(instances []*instance.Instance) {
 }
 
 // bootResumeDrivers is boot Step 7.5.
-func bootResumeDrivers(instances []*instance.Instance, awaitsAgent func(sessionUUID string) bool) {
+func bootResumeDrivers(instances []*instance.Instance, awaitsAgent func(sessionUUID string) bool, willReadopt func(*instance.Instance) bool) map[*instance.Instance]bool {
 	// Step 7.5: drivers do not survive a restart. Restart one for every session with an
 	// InitialPrompt (the driver skips a prompt Instance.InitialPromptSentAt shows as sent), and
-	// for relaunched work sessions that still have work to do.
+	// for relaunched work sessions that still have work to do. A session re-adoption will take up
+	// is returned instead of continued: two drivers must not type into one pane.
+	deferred := map[*instance.Instance]bool{}
 	for _, inst := range instances {
 		if inst.InitialPrompt == "" {
-			if needsContinuation(inst) && awaitsAgent(inst.UUID) {
-				log.Info("resuming cold-restored work session with a continuation prompt", "session", inst.Title)
-				driver.StartSessionDriverWithContinuation(inst, inst.GetEffectiveRootDir(), instance.BuildContinuationPrompt(inst))
+			if willReadopt(inst) {
+				deferred[inst] = true
+			} else {
+				startContinuation(inst, awaitsAgent)
 			}
 			continue
 		}
@@ -323,6 +328,24 @@ func bootResumeDrivers(instances []*instance.Instance, awaitsAgent func(sessionU
 			continue
 		}
 		driver.StartSessionDriver(inst, inst.GetEffectiveRootDir())
+	}
+	return deferred
+}
+
+// continuationFallback continues a deferred session that re-adoption left without a driver.
+func continuationFallback(deferred map[*instance.Instance]bool, awaitsAgent func(sessionUUID string) bool) func(*instance.Instance) {
+	return func(inst *instance.Instance) {
+		if deferred[inst] {
+			startContinuation(inst, awaitsAgent)
+		}
+	}
+}
+
+// startContinuation prompts a relaunched work session that still has work to do.
+func startContinuation(inst *instance.Instance, awaitsAgent func(sessionUUID string) bool) {
+	if needsContinuation(inst) && awaitsAgent(inst.UUID) {
+		log.Info("resuming cold-restored work session with a continuation prompt", "session", inst.Title)
+		driver.StartSessionDriverWithContinuation(inst, inst.GetEffectiveRootDir(), instance.BuildContinuationPrompt(inst))
 	}
 }
 

@@ -34,6 +34,19 @@ func (a *AutonomousOrchestrationService) SetReadoptionGate(fn func() (allow bool
 	a.mu.Unlock()
 }
 
+// SetReadoptionFallback wires fn, called once for every candidate a re-adoption pass leaves
+// without an autonomous driver for good, so its caller can drive the session another way. Set
+// it before the pass runs.
+func (a *AutonomousOrchestrationService) SetReadoptionFallback(fn func(*instance.Instance)) {
+	a.readoptFallback = fn
+}
+
+// WillReadopt reports whether the boot pass takes inst up, ending either in an autonomous
+// driver or in a call to the fallback.
+func (a *AutonomousOrchestrationService) WillReadopt(inst *instance.Instance) bool {
+	return a.readoptionOn() && inst.Snapshot().Autonomous.AutonomousMode
+}
+
 // WaitReadoptionGate blocks until SetReadoptionGate has run, or timeout/ctx ends, and
 // reports whether the gate is wired. The boot goroutine starts before all wiring is done;
 // re-adopting without the quota gate would bypass it.
@@ -115,42 +128,73 @@ func (a *AutonomousOrchestrationService) readopt(candidates []*instance.Instance
 	var retry []*instance.Instance
 	enabled := a.readoptionOn()
 	for _, inst := range candidates {
-		if inst == nil || !inst.Snapshot().Autonomous.AutonomousMode {
+		if inst == nil {
 			continue
 		}
-		title := inst.Snapshot().Title
-		reason, definitive := a.readoptSkipReason(inst)
-		switch {
-		case reason == "":
-			if !enabled {
-				res.Skipped["dry_run"]++
-				log.Info("[Readoption] would adopt", "session", title)
-				continue
-			}
-			if a.startForReadoption(inst) {
-				res.Adopted++
-				log.Info("[Readoption] adopted autonomous session", "session", title)
-			} else {
-				res.Skipped["start_failed"]++
-			}
-		case reason == "not_live" && !final && enabled:
-			res.Skipped["not_live_retry"]++
+		switch a.readoptOne(inst, enabled, final, &res) {
+		case readoptRetry:
 			retry = append(retry, inst)
-			log.Info("[Readoption] not live yet; will check again", "session", title)
-		case definitive && enabled:
-			if err := inst.SetAutonomousStopped(domain.StopReasonCancelledShutdown); err != nil {
-				log.Warn("[Readoption] could not end autonomous mode", "session", title, "reason", reason, "err", err)
-				res.Skipped[reason]++
-				continue
+		case readoptUndriven:
+			if a.readoptFallback != nil {
+				a.readoptFallback(inst)
 			}
-			res.Cleared++
-			log.Info("[Readoption] ended autonomous mode, session cannot be re-adopted", "session", title, "reason", reason)
-		default:
-			res.Skipped[reason]++
-			log.Info("[Readoption] skipped", "session", title, "reason", reason, "enabled", enabled)
+		case readoptDriven:
 		}
 	}
 	return res, retry
+}
+
+// readoptOutcome is what one pass left a candidate with.
+type readoptOutcome int
+
+const (
+	readoptDriven   readoptOutcome = iota // an autonomous driver is registered
+	readoptUndriven                       // no autonomous driver, and none coming
+	readoptRetry                          // not live yet; a later pass decides
+)
+
+// readoptOne adopts, ends or skips one candidate and counts it in res.
+func (a *AutonomousOrchestrationService) readoptOne(inst *instance.Instance, enabled, final bool, res *ReadoptionResult) readoptOutcome {
+	if !inst.Snapshot().Autonomous.AutonomousMode {
+		return readoptUndriven
+	}
+	title := inst.Snapshot().Title
+	reason, definitive := a.readoptSkipReason(inst)
+	switch {
+	case reason == "":
+		if !enabled {
+			res.Skipped["dry_run"]++
+			log.Info("[Readoption] would adopt", "session", title)
+			return readoptUndriven
+		}
+		if !a.startForReadoption(inst) {
+			res.Skipped["start_failed"]++
+			return readoptUndriven
+		}
+		res.Adopted++
+		log.Info("[Readoption] adopted autonomous session", "session", title)
+		return readoptDriven
+	case reason == "not_live" && !final && enabled:
+		res.Skipped["not_live_retry"]++
+		log.Info("[Readoption] not live yet; will check again", "session", title)
+		return readoptRetry
+	case definitive && enabled:
+		if err := inst.SetAutonomousStopped(domain.StopReasonCancelledShutdown); err != nil {
+			log.Warn("[Readoption] could not end autonomous mode", "session", title, "reason", reason, "err", err)
+			res.Skipped[reason]++
+			return readoptUndriven
+		}
+		res.Cleared++
+		log.Info("[Readoption] ended autonomous mode, session cannot be re-adopted", "session", title, "reason", reason)
+		return readoptUndriven
+	default:
+		res.Skipped[reason]++
+		log.Info("[Readoption] skipped", "session", title, "reason", reason, "enabled", enabled)
+		if reason == "already_running" {
+			return readoptDriven
+		}
+		return readoptUndriven
+	}
 }
 
 // startForReadoption starts a driver and reports whether one is now registered.
@@ -178,7 +222,8 @@ func (a *AutonomousOrchestrationService) paneAlive(inst *instance.Instance) bool
 // a restart: one-shot triage, review and diagnose sessions and hidden background
 // sessions run once and are never revived (docs/explanation/oneshot-session-respawn-loop.md).
 // A session with an initial prompt also gets the initial-prompt session driver at boot
-// (bootResumeDrivers); that driver is separate from the autonomous one started here.
+// (bootResumeDrivers); that driver is separate from the autonomous one started here. A cold-restored
+// session's continuation driver is not: see SetReadoptionFallback.
 func (a *AutonomousOrchestrationService) readoptSkipReason(inst *instance.Instance) (reason string, definitive bool) {
 	if inst.IsArchived() {
 		return "archived", true

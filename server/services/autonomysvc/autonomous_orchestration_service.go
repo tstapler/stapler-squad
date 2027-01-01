@@ -76,6 +76,8 @@ type AutonomousOrchestrationService struct {
 	readoptionEnabled func() bool
 	// readoptionGate defers boot re-adoption while the account-wide quota gate pauses work.
 	readoptionGate func() (allow bool, reason string)
+	// readoptFallback is told of each candidate re-adoption leaves without a driver.
+	readoptFallback func(*instance.Instance)
 	// readoptStart replaces the real driver start in tests of the boot re-adoption pass.
 	readoptStart func(*instance.Instance) bool
 	// readoptLive replaces the real backend-process probe in tests of the boot re-adoption pass.

@@ -100,6 +100,18 @@ func TestWorkSessionAwaitsAgent(t *testing.T) {
 			})
 			require.NoError(t, err)
 		}},
+		{name: "parked: repeated loop", mutate: markStuck(domain.StuckReasonRepeatedLoop, "loop", 0)},
+		{name: "parked: repeated noop dispatch", mutate: markStuck(domain.StuckReasonRepeatedNoopDispatch, "noop", 0)},
+		{name: "parked: rework cap", mutate: markStuck(domain.StuckReasonReworkCap, "cap", 0)},
+		{name: "parked: bounce cap exhausted", mutate: markStuck(domain.StuckReasonBounceCapExhausted, "cap", 0)},
+		{name: "parked: oversized scope", mutate: markStuck(domain.StuckReasonOversizedScope, "split", 0)},
+		{name: "parked: epic escalation", mutate: markStuck(domain.StuckReasonBlockedByEpicEscalation, "ask", 0)},
+		{name: "parked: transition denied", mutate: markStuck(domain.StuckReasonTransitionDenied, domain.FormatTransitionDeniedContext(domain.TransitionDenial{
+			Caller: "dequeue", From: string(domain.BacklogStatusInProgress), To: string(domain.BacklogStatusReview), Reason: backlogdto.DeniedOperatorGate,
+		}, ""), 0)},
+		{name: "parked: autonomous retries exhausted", mutate: markStuck(domain.StuckReasonAutonomousStuck, "gave up", session.MaxRemediationAttempts)},
+		{name: "autonomous stuck still retrying", mutate: markStuck(domain.StuckReasonAutonomousStuck, "retrying", 1), want: true},
+		{name: "stale work row is not a hold", mutate: markStuck(domain.StuckReasonStaleWork, "quiet", 0), want: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,4 +134,17 @@ func TestWorkSessionAwaitsAgent(t *testing.T) {
 		defer cleanup()
 		assert.False(t, WorkSessionAwaitsAgent(context.Background(), storage, "nope"))
 	})
+}
+
+// markStuck opens a stuck row for the item with attempts remediation attempts already spent.
+func markStuck(reason domain.StuckReason, detail string, attempts int32) func(context.Context, *testing.T, *session.Storage, string, string, string) {
+	return func(ctx context.Context, t *testing.T, s *session.Storage, itemID, _, _ string) {
+		applied, err := s.MarkStuck(ctx, itemID, reason, domain.BacklogStatusInProgress, detail)
+		require.NoError(t, err)
+		require.True(t, applied)
+		if attempts > 0 {
+			_, err = s.RecordRemediationAttempt(ctx, itemID, reason, attempts, nil)
+			require.NoError(t, err)
+		}
+	}
 }

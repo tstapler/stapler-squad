@@ -239,7 +239,8 @@ func waitingOnReply(ctx context.Context, er *session.EntRepository, sessionUUID 
 }
 
 // WorkSessionAwaitsAgent reports whether the agent in sessionUUID has work to get on with: it is
-// a work session, not deliberately stopped, of an in_progress item, and not waiting on a reply.
+// a work session, not deliberately stopped, of an in_progress item that is neither parked for a
+// person nor waiting on a reply.
 func WorkSessionAwaitsAgent(ctx context.Context, storage *session.Storage, sessionUUID string) bool {
 	is, err := storage.GetItemSessionBySessionUUID(ctx, sessionUUID)
 	if err != nil || is.Role != instance.SessionRoleWork {
@@ -252,7 +253,37 @@ func WorkSessionAwaitsAgent(ctx context.Context, storage *session.Storage, sessi
 	if err != nil || item.Status != string(domain.BacklogStatusInProgress) {
 		return false
 	}
-	return !waitingOnReply(ctx, storage.Repo, sessionUUID)
+	return !parkedForPerson(ctx, storage, item) && !waitingOnReply(ctx, storage.Repo, sessionUUID)
+}
+
+// parkedForPerson reports whether an open stuck row holds item on purpose, so that nothing may
+// prompt its session. A lookup error counts as parked.
+func parkedForPerson(ctx context.Context, storage *session.Storage, item *backlogdto.BacklogItemData) bool {
+	rows, err := storage.FindOpenStuckStates(ctx)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] parkedForPerson item=%s: %v", item.ID, err)
+		return true
+	}
+	for _, row := range rows {
+		if row.ItemID != item.ID {
+			continue
+		}
+		switch row.Reason {
+		case domain.StuckReasonRepeatedLoop, domain.StuckReasonRepeatedNoopDispatch, domain.StuckReasonReworkCap,
+			domain.StuckReasonBounceCapExhausted, domain.StuckReasonOversizedScope, domain.StuckReasonBlockedByEpicEscalation:
+			return true
+		case domain.StuckReasonAutonomousStuck:
+			if row.RemediationAttempts >= session.MaxRemediationAttempts {
+				return true
+			}
+		}
+	}
+	denied, err := storage.HasOpenTransitionDenied(ctx, item.ID, domain.BacklogStatus(item.Status))
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] parkedForPerson denial item=%s: %v", item.ID, err)
+		return true
+	}
+	return denied
 }
 
 // stoppedWorkGrace covers remediation's window between ending a session and respawning.
