@@ -456,7 +456,9 @@ type ConversationMessage struct {
 	// IsMeta and IsCompactSummary mark "user" records that Claude Code wrote itself.
 	IsMeta           bool `json:"isMeta,omitempty"`
 	IsCompactSummary bool `json:"isCompactSummary,omitempty"`
-	Message          struct {
+	// Origin is {"kind": ...} on newer records; any kind but "human" is not a typed turn.
+	Origin  json.RawMessage `json:"origin,omitempty"`
+	Message struct {
 		Role    string      `json:"role"`
 		Model   string      `json:"model,omitempty"`
 		Content interface{} `json:"content"`
@@ -469,8 +471,17 @@ type ClaudeConversationMessage struct {
 	Content   string
 	Timestamp time.Time
 	Model     string
-	// Synthetic marks a record nobody typed: meta, compaction summary or subagent.
+	// Synthetic marks a record nobody typed: meta, compaction summary, subagent or machine origin.
 	Synthetic bool
+}
+
+// machineOrigin reports an origin such as "task-notification" or "peer". Records with no or an
+// unreadable origin count as typed, as older Claude Code writes none.
+func machineOrigin(origin json.RawMessage) bool {
+	var o struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(origin, &o) == nil && o.Kind != "" && o.Kind != "human"
 }
 
 // extractMsgContent converts a raw conversationMessage into a ClaudeConversationMessage.
@@ -506,7 +517,7 @@ func ExtractMsgContent(raw ConversationMessage) (ClaudeConversationMessage, bool
 		Content:   content,
 		Timestamp: ts,
 		Model:     raw.Message.Model,
-		Synthetic: raw.IsMeta || raw.IsCompactSummary || raw.IsSidechain,
+		Synthetic: raw.IsMeta || raw.IsCompactSummary || raw.IsSidechain || machineOrigin(raw.Origin),
 	}, true
 }
 

@@ -230,7 +230,7 @@ func (l *BacklogLifecycleListener) orphanedSince(ctx context.Context, er *sessio
 }
 
 // waitingOnReply reports whether a scheduled wake will prompt the session, or a question it
-// asked, or one open on it or its item, is unanswered. A lookup error counts as waiting.
+// asked, or one naming it, is unanswered. A lookup error counts as waiting.
 func waitingOnReply(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string) bool {
 	wakes, err := er.ListWakeTriggersByOwner(ctx, sessionUUID, domain.WakeStatusPending, domain.WakeStatusClaimed, domain.WakeStatusNeedsRevive)
 	if err != nil {
@@ -248,7 +248,8 @@ func waitingOnReply(ctx context.Context, er *session.EntRepository, itemID, sess
 	return questions > 0
 }
 
-// openQuestions counts by scope as well as by asker: a row created over RPC has no asker.
+// openQuestions also matches rows that name the session without an asker, as the RPC writes
+// them. Other questions on the item never expire while it is open, so they do not count.
 func openQuestions(ctx context.Context, er *session.EntRepository, itemID, sessionUUID string) (int, error) {
 	asked, err := er.ListOpenGuidanceRequestsByAsker(ctx, sessionUUID)
 	if err != nil {
@@ -258,11 +259,17 @@ func openQuestions(ctx context.Context, er *session.EntRepository, itemID, sessi
 	if err != nil {
 		return 0, err
 	}
-	_, onItem, _, err := er.ListPendingGuidanceRequests(ctx, domain.RequestScopeBacklogItem, itemID, 0)
+	onItem, _, _, err := er.ListPendingGuidanceRequests(ctx, domain.RequestScopeBacklogItem, itemID, 0)
 	if err != nil {
 		return 0, err
 	}
-	return len(asked) + onSession + onItem, nil
+	named := 0
+	for _, q := range onItem {
+		if q.SessionUUID == sessionUUID {
+			named++
+		}
+	}
+	return len(asked) + onSession + named, nil
 }
 
 // WorkSessionAwaitsAgent reports whether the agent in sessionUUID has work to get on with: it is

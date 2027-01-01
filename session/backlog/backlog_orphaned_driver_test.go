@@ -37,6 +37,7 @@ func TestReconcileStaleWorkSessions_OrphanSafetyNet(t *testing.T) {
 		{name: "waiting on an open question", progressAgo: 55 * time.Minute, probe: silentFor(51 * time.Minute), question: askedBySession},
 		{name: "open RPC question on the session", progressAgo: 55 * time.Minute, probe: silentFor(51 * time.Minute), question: rpcOnSession},
 		{name: "open RPC question on the item", progressAgo: 55 * time.Minute, probe: silentFor(51 * time.Minute), question: rpcOnItem},
+		{name: "item question that names no session", progressAgo: 55 * time.Minute, probe: silentFor(51 * time.Minute), question: unattributedOnItem, flagged: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -118,6 +119,9 @@ func TestWorkSessionAwaitsAgent(t *testing.T) {
 		{name: "open RPC question on the item", mutate: func(ctx context.Context, t *testing.T, s *session.Storage, itemID, _, sessionUUID string) {
 			askQuestion(ctx, t, s, rpcOnItem, itemID, sessionUUID)
 		}},
+		{name: "item question that names no session", want: true, mutate: func(ctx context.Context, t *testing.T, s *session.Storage, itemID, _, sessionUUID string) {
+			askQuestion(ctx, t, s, unattributedOnItem, itemID, sessionUUID)
+		}},
 		{name: "parked: snoozed rework cap", mutate: snoozed(domain.StuckReasonReworkCap)},
 		{name: "parked: snoozed repeated loop", mutate: snoozed(domain.StuckReasonRepeatedLoop)},
 		{name: "resolved hold no longer parks", want: true, mutate: func(ctx context.Context, t *testing.T, s *session.Storage, itemID, a, b string) {
@@ -165,10 +169,11 @@ func TestWorkSessionAwaitsAgent(t *testing.T) {
 type askShape int
 
 const (
-	noQuestion     askShape = iota
-	askedBySession          // MCP: the asker is recorded
-	rpcOnSession            // CreateGuidanceRequest RPC: no asker
-	rpcOnItem               // CreateGuidanceRequest RPC: item scope, no asker or session
+	noQuestion         askShape = iota
+	askedBySession              // MCP: the asker is recorded
+	rpcOnSession                // CreateGuidanceRequest RPC: no asker
+	rpcOnItem                   // CreateGuidanceRequest RPC: item scope, session named, no asker
+	unattributedOnItem          // platform escalation: item scope, neither asker nor session
 )
 
 func askQuestion(ctx context.Context, t *testing.T, s *session.Storage, shape askShape, itemID, sessionUUID string) {
@@ -180,10 +185,13 @@ func askQuestion(ctx context.Context, t *testing.T, s *session.Storage, shape as
 	switch shape {
 	case askedBySession:
 		in.AskerSessionUUID = sessionUUID
-	case rpcOnItem:
+	case rpcOnItem, unattributedOnItem:
+		if shape == unattributedOnItem {
+			in.SessionUUID = ""
+		}
 		id, err := uuid.Parse(itemID)
 		require.NoError(t, err)
-		in.Scope, in.SessionUUID, in.ItemID = domain.RequestScopeBacklogItem, "", &id
+		in.Scope, in.ItemID = domain.RequestScopeBacklogItem, &id
 	}
 	_, err := s.CreateGuidanceRequest(ctx, in)
 	require.NoError(t, err)

@@ -124,8 +124,8 @@ type userTurnWatch struct {
 	checkedFor time.Time
 }
 
-// userTurnLookback must cover the tool calls and replies that follow one long turn.
-const userTurnLookback = 1000
+// userTurnFirstRead is the first read's message count; it grows until the read reaches back past t.
+const userTurnFirstRead = 200
 
 // since reports whether the conversation gained a typed user message after t.
 func (w *userTurnWatch) since(ctx context.Context, conversationID string, t time.Time) bool {
@@ -140,16 +140,29 @@ func (w *userTurnWatch) since(ctx context.Context, conversationID string, t time
 	if err != nil || (info.Size() == w.size && info.ModTime().Equal(w.modTime) && t.Equal(w.checkedFor)) {
 		return false
 	}
-	messages, err := claudeproc.ReadLastNMessagesFromFile(path, userTurnLookback)
-	if err != nil {
-		return false
-	}
-	for _, m := range messages {
-		// A tool result is a "user" entry with no text.
-		if m.Role == "user" && !m.Synthetic && strings.TrimSpace(m.Content) != "" && m.Timestamp.After(t) {
-			return true
-		}
+	found, err := typedTurnAfter(path, t)
+	if err != nil || found {
+		return found
 	}
 	w.size, w.modTime, w.checkedFor = info.Size(), info.ModTime(), t
 	return false
+}
+
+// typedTurnAfter reads the conversation backwards as far as t.
+func typedTurnAfter(path string, t time.Time) (bool, error) {
+	for n := userTurnFirstRead; ; n *= 4 {
+		messages, err := claudeproc.ReadLastNMessagesFromFile(path, n)
+		if err != nil {
+			return false, err
+		}
+		for _, m := range messages {
+			// A tool result is a "user" entry with no text.
+			if m.Role == "user" && !m.Synthetic && strings.TrimSpace(m.Content) != "" && m.Timestamp.After(t) {
+				return true, nil
+			}
+		}
+		if len(messages) < n || !messages[0].Timestamp.After(t) {
+			return false, nil
+		}
+	}
 }

@@ -238,7 +238,7 @@ func continuationWithUserTurn(t *testing.T, extra string) (*instance.Instance, *
 	if extra != "" {
 		body = strings.Replace(body, `{"type"`, `{`+extra+`,"type"`, 1)
 	}
-	body += strings.Repeat(userLine("turn-conversation", `[{"type":"tool_result","content":"ok"}]`, at), 50)
+	body += strings.Repeat(userLine("turn-conversation", `[{"type":"tool_result","content":"ok"}]`, at.Add(time.Second)), 1500)
 	require.NoError(t, os.WriteFile(filepath.Join(projects, "c.jsonl"), []byte(body), 0o600))
 	t.Cleanup(func() {
 		inst.Driver().Stop()
@@ -265,6 +265,23 @@ func TestStartSessionDriverWithContinuation_ShouldTypeThePrompt_WhenOnlyAMetaRec
 
 	wait.RequireEventually(t, func() bool { return strings.Contains(pm.text(), "continue the interrupted work") },
 		10*time.Second, 10*time.Millisecond, "continuation prompt never typed")
+}
+
+// A finished background task writes a "user" record that only its origin marks.
+func TestStartSessionDriverWithContinuation_ShouldTypeThePrompt_WhenOnlyATaskNotificationFollowedTheRelaunch(t *testing.T) {
+	// Not t.Parallel(): isolates HOME and shrinks the package-wide driver timing.
+	_, pm := continuationWithUserTurn(t, `"origin":{"kind":"task-notification"}`)
+
+	wait.RequireEventually(t, func() bool { return strings.Contains(pm.text(), "continue the interrupted work") },
+		10*time.Second, 10*time.Millisecond, "continuation prompt never typed")
+}
+
+func TestStartSessionDriverWithContinuation_ShouldTypeNothing_WhenAHumanOriginTurnFollowedTheRelaunch(t *testing.T) {
+	// Not t.Parallel(): isolates HOME and shrinks the package-wide driver timing.
+	inst, pm := continuationWithUserTurn(t, `"origin":{"kind":"human"}`)
+
+	wait.RequireEventually(t, func() bool { return scanned(inst) }, 10*time.Second, 10*time.Millisecond, "never left the send phase")
+	assert.Empty(t, pm.text())
 }
 
 // The wait expires first and the person submits the held text later: the reminder nudge, not a
