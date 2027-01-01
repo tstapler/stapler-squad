@@ -25,6 +25,7 @@ var (
 	ErrComposerQueueFull   = errors.New("composer queue is full")
 	ErrComposerMessageSize = errors.New("composer message is too large")
 	ErrComposerInput       = errors.New("invalid composer message")
+	ErrComposerKeyReused   = errors.New("client key already used for another message")
 )
 
 // QueuedMessageState is where a queued message stands.

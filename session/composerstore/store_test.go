@@ -98,11 +98,83 @@ func TestStore_should_ReturnTheExistingRow_When_ClientKeyRepeats(t *testing.T) {
 	id, _ := enqueue(t, q, input("s", "k", "one"))
 	enqueue(t, q, input("other", "k", "same key, other session"))
 
-	d, duplicate, err := q.EnqueueMessage(context.Background(), input("s", "k", "two"), base)
+	d, duplicate, err := q.EnqueueMessage(context.Background(), input("s", "k", "one"), base)
 	require.NoError(t, err)
 	assert.True(t, duplicate)
 	assert.Equal(t, id.String(), d.ID)
-	assert.Equal(t, "one", d.Text)
+}
+
+func TestStore_should_RefuseTheKey_When_ContentDiffersOrTheRowWasCancelled(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	q := newQueue(t)
+	id, _ := enqueue(t, q, input("s", "k", "one"))
+	otherText, otherFiles, otherMode := input("s", "k", "two"), input("s", "k", "one"), input("s", "k", "one")
+	otherFiles.Attachments = []string{"/u/a"}
+	otherMode.Mode = domain.ComposerModeSendNow
+	for _, in := range []domain.EnqueueMessageInput{otherText, otherFiles, otherMode} {
+		d, _, err := q.EnqueueMessage(ctx, in, base)
+		require.ErrorIs(t, err, domain.ErrComposerKeyReused)
+		assert.Equal(t, id.String(), d.ID)
+	}
+
+	_, err := q.CancelQueuedMessage(ctx, id, 1, base)
+	require.NoError(t, err)
+	_, _, err = q.EnqueueMessage(ctx, input("s", "k", "one"), base)
+	require.ErrorIs(t, err, domain.ErrComposerKeyReused)
+}
+
+func TestStore_should_HoldTheSession_When_DeliveryDoesNotSucceed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	q := newQueue(t)
+	for _, tc := range []struct {
+		session string
+		end     domain.QueuedMessageState
+		stopped bool
+		want    domain.ComposerHoldReason
+	}{
+		{"ok", domain.QueuedMessageDelivered, false, ""},
+		{"unsure", domain.QueuedMessageUnconfirmed, false, domain.ComposerHoldUnconfirmed},
+		{"bad", domain.QueuedMessageFailed, false, domain.ComposerHoldDeliveryFailed},
+		{"stop", domain.QueuedMessageUnconfirmed, true, domain.ComposerHoldStopped},
+	} {
+		head, _ := enqueue(t, q, input(tc.session, "a", "x"))
+		next, _ := enqueue(t, q, input(tc.session, "b", "y"))
+		ok, err := q.ClaimQueuedMessage(ctx, head, 1, base)
+		require.NoError(t, err)
+		require.True(t, ok)
+		if tc.stopped {
+			require.NoError(t, q.HoldComposerQueue(ctx, tc.session, domain.ComposerHoldStopped, base))
+		}
+		ok, err = q.FinishQueuedMessage(ctx, head, tc.end, "", base)
+		require.NoError(t, err)
+		require.True(t, ok)
+
+		reason, _, err := q.GetComposerHold(ctx, tc.session)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, reason, tc.session)
+		ok, err = q.ClaimQueuedMessage(ctx, next, 1, base)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want == "", ok, tc.session)
+	}
+}
+
+func TestStore_should_KeepTheStopReason_When_RecoveringADelivery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	q := newQueue(t)
+	id, _ := enqueue(t, q, input("s", "a", "x"))
+	_, err := q.ClaimQueuedMessage(ctx, id, 1, base)
+	require.NoError(t, err)
+	require.NoError(t, q.HoldComposerQueue(ctx, "s", domain.ComposerHoldStopped, base))
+
+	n, err := q.RecoverDeliveringMessages(ctx, base)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	reason, _, err := q.GetComposerHold(ctx, "s")
+	require.NoError(t, err)
+	assert.Equal(t, domain.ComposerHoldStopped, reason)
 }
 
 func TestStore_should_RefuseTheRow_When_CapsOrContentAreExceeded(t *testing.T) {

@@ -5,6 +5,7 @@ package composerstore
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,7 +29,8 @@ func New(client *ent.Client) *Queue {
 }
 
 // EnqueueMessage appends a message to its session's queue. A client_key the session
-// already used returns that row with duplicate=true, even when the queue is full.
+// already used returns that row with duplicate=true, even when the queue is full; if
+// that row was cancelled or differs in content, the error is ErrComposerKeyReused.
 // The duplicate lookup, the cap count and the insert share one transaction.
 func (q *Queue) EnqueueMessage(ctx context.Context, in domain.EnqueueMessageInput, now time.Time) (data *domain.QueuedMessageData, duplicate bool, err error) {
 	if err := validateEnqueue(in); err != nil {
@@ -39,6 +41,9 @@ func (q *Queue) EnqueueMessage(ctx context.Context, in domain.EnqueueMessageInpu
 			Where(queuedmessage.SessionUUID(in.SessionUUID), queuedmessage.ClientKey(in.ClientKey)).Only(ctx)
 		if err == nil {
 			data, duplicate = rowToData(existing), true
+			if !sameMessage(existing, in) {
+				return domain.ErrComposerKeyReused
+			}
 			return nil
 		}
 		if !ent.IsNotFound(err) {
@@ -52,6 +57,12 @@ func (q *Queue) EnqueueMessage(ctx context.Context, in domain.EnqueueMessageInpu
 		return nil
 	})
 	return data, duplicate, err
+}
+
+// sameMessage reports whether in is a retry of the request that created row.
+func sameMessage(row *ent.QueuedMessage, in domain.EnqueueMessageInput) bool {
+	return row.State != string(domain.QueuedMessageCancelled) && row.Text == in.Text &&
+		row.Mode == string(in.Mode) && slices.Equal(row.Attachments, in.Attachments)
 }
 
 func validateEnqueue(in domain.EnqueueMessageInput) error {

@@ -180,18 +180,59 @@ func claimable(ctx context.Context, tx *ent.Tx, row *ent.QueuedMessage, version 
 	return !held && err == nil, err
 }
 
+// holdAfterFailure holds a session whose delivery did not succeed. A stop the owner asked
+// for stays the recorded reason.
+func holdAfterFailure(ctx context.Context, tx *ent.Tx, sessionUUID string, reason domain.ComposerHoldReason, now time.Time) error {
+	stopped, err := tx.ComposerHold.Query().Where(
+		composerhold.SessionUUID(sessionUUID),
+		composerhold.Reason(string(domain.ComposerHoldStopped)),
+	).Exist(ctx)
+	if err != nil || stopped {
+		return err
+	}
+	return hold(ctx, tx, sessionUUID, reason, now)
+}
+
 // FinishQueuedMessage records the end of a delivery: delivered, unconfirmed or failed.
+// Any end but delivered holds the session in the same transaction.
 func (q *Queue) FinishQueuedMessage(ctx context.Context, id uuid.UUID, to domain.QueuedMessageState, detail string, now time.Time) (bool, error) {
 	if !domain.QueuedMessageDelivering.CanTransitionTo(to) {
 		return false, fmt.Errorf("%w: a delivery cannot end as %q", domain.ErrComposerInput, to)
 	}
-	n, err := q.client.QueuedMessage.Update().
-		Where(queuedmessage.ID(id), queuedmessage.State(string(domain.QueuedMessageDelivering))).
-		SetState(string(to)).SetDetail(detail).AddVersion(1).SetUpdatedAt(now.UTC()).Save(ctx)
-	if err != nil {
-		return false, fmt.Errorf("finish queued message %s: %w", id, err)
+	applied := false
+	err := q.inTx(ctx, "finish queued message", func(tx *ent.Tx) error {
+		row, err := tx.QueuedMessage.Get(ctx, id)
+		if ent.IsNotFound(err) {
+			return nil
+		}
+		if err != nil || row.State != string(domain.QueuedMessageDelivering) {
+			return err
+		}
+		n, err := tx.QueuedMessage.Update().
+			Where(queuedmessage.ID(id), queuedmessage.State(string(domain.QueuedMessageDelivering))).
+			SetState(string(to)).SetDetail(detail).AddVersion(1).SetUpdatedAt(now.UTC()).Save(ctx)
+		if err != nil || n == 0 {
+			return err
+		}
+		applied = true
+		reason, failed := holdReasonAfter(to)
+		if !failed {
+			return nil
+		}
+		return holdAfterFailure(ctx, tx, row.SessionUUID, reason, now.UTC())
+	})
+	return applied && err == nil, err
+}
+
+func holdReasonAfter(end domain.QueuedMessageState) (domain.ComposerHoldReason, bool) {
+	switch end {
+	case domain.QueuedMessageUnconfirmed:
+		return domain.ComposerHoldUnconfirmed, true
+	case domain.QueuedMessageFailed:
+		return domain.ComposerHoldDeliveryFailed, true
+	default:
+		return "", false
 	}
-	return n > 0, nil
 }
 
 // RecoverDeliveringMessages is for startup, before anything delivers: a message left
@@ -206,7 +247,7 @@ func (q *Queue) RecoverDeliveringMessages(ctx context.Context, now time.Time) (i
 			return err
 		}
 		for _, row := range rows {
-			if err := hold(ctx, tx, row.SessionUUID, domain.ComposerHoldUnconfirmed, now.UTC()); err != nil {
+			if err := holdAfterFailure(ctx, tx, row.SessionUUID, domain.ComposerHoldUnconfirmed, now.UTC()); err != nil {
 				return err
 			}
 		}
