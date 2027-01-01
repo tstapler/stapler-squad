@@ -266,13 +266,14 @@ func WorkSessionAwaitsAgent(ctx context.Context, storage *session.Storage, sessi
 // parkedForPerson reports whether an open stuck row holds item on purpose, so that nothing may
 // prompt its session. A lookup error counts as parked.
 func parkedForPerson(ctx context.Context, storage *session.Storage, item *backlogdto.BacklogItemData) bool {
-	rows, err := storage.FindOpenStuckStates(ctx)
+	// Not FindOpenStuckStates: snoozing a parked row must not un-park the item.
+	rows, err := storage.ListStuckStatesForItem(ctx, item.ID)
 	if err != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] parkedForPerson item=%s: %v", item.ID, err)
 		return true
 	}
 	for _, row := range rows {
-		if row.ItemID != item.ID {
+		if row.ResolvedAt != nil {
 			continue
 		}
 		switch row.Reason {

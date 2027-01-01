@@ -198,7 +198,7 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 		awaitsAgent := func(sessionUUID string) bool {
 			return backlog.WorkSessionAwaitsAgent(ctx, storage, sessionUUID)
 		}
-		deferred := bootResumeDrivers(instances, awaitsAgent, svc.SessionService.AutonomousSvc.WillReadopt)
+		deferred := bootResumeDrivers(instances)
 		svc.SessionService.AutonomousSvc.SetReadoptionFallback(continuationFallback(deferred, awaitsAgent))
 
 		// Step 7.6: Startup scan and orphaned approval sync
@@ -308,19 +308,15 @@ func bootStartControllers(instances []*instance.Instance) {
 }
 
 // bootResumeDrivers is boot Step 7.5.
-func bootResumeDrivers(instances []*instance.Instance, awaitsAgent func(sessionUUID string) bool, willReadopt func(*instance.Instance) bool) map[*instance.Instance]bool {
+func bootResumeDrivers(instances []*instance.Instance) map[*instance.Instance]bool {
 	// Step 7.5: drivers do not survive a restart. Restart one for every session with an
-	// InitialPrompt (the driver skips a prompt Instance.InitialPromptSentAt shows as sent), and
-	// for relaunched work sessions that still have work to do. A session re-adoption will take up
-	// is returned instead of continued: two drivers must not type into one pane.
+	// InitialPrompt (the driver skips a prompt Instance.InitialPromptSentAt shows as sent).
+	// The others are returned for continuationFallback, which the re-adoption pass calls once the
+	// quota gate is wired and allows it, and never for a session it gave an autonomous driver.
 	deferred := map[*instance.Instance]bool{}
 	for _, inst := range instances {
 		if inst.InitialPrompt == "" {
-			if willReadopt(inst) {
-				deferred[inst] = true
-			} else {
-				startContinuation(inst, awaitsAgent)
-			}
+			deferred[inst] = true
 			continue
 		}
 		status := inst.GetLifecycleStatus()
@@ -332,7 +328,8 @@ func bootResumeDrivers(instances []*instance.Instance, awaitsAgent func(sessionU
 	return deferred
 }
 
-// continuationFallback continues a deferred session that re-adoption left without a driver.
+// continuationFallback continues a deferred session that re-adoption left without a driver. A
+// session the quota gate held back is not retried; the orphan stale_work row reports it.
 func continuationFallback(deferred map[*instance.Instance]bool, awaitsAgent func(sessionUUID string) bool) func(*instance.Instance) {
 	return func(inst *instance.Instance) {
 		if deferred[inst] {

@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,13 +88,16 @@ func TestStartSessionDriverWithContinuation_ShouldTypeThePrompt_WhenTheConversat
 	assert.True(t, inst.Driver().Running())
 }
 
-// A held Enter leaves the text in the composer. The existing conversation must not count it sent.
-func TestStartSessionDriverWithContinuation_ShouldNotRecordItSent_WhenEnterIsWithheld(t *testing.T) {
-	// Not t.Parallel(): swaps the package-wide submit func and driver timing.
+// withheldContinuation starts a continuation driver whose Enter is withheld. The conversation
+// file already exists, and it returns that file and the count of submits.
+func withheldContinuation(t *testing.T, unsentWait time.Duration) (*instance.Instance, *typedRecorder, string, *atomic.Int32) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	shrinkDriverTiming(t)
-	var submits atomic.Int32
+	timing := shrinkDriverTiming(t)
+	timing.unsentWait = unsentWait
+	testDriverTiming.Store(&timing)
+	submits := &atomic.Int32{}
 	original := submitInitialPrompt
 	submitInitialPrompt = func(_ context.Context, _ *instance.Instance, lease *writelease.HeldLease, _ string) error {
 		lease.Release()
@@ -101,14 +105,19 @@ func TestStartSessionDriverWithContinuation_ShouldNotRecordItSent_WhenEnterIsWit
 		return writelease.ErrEnterWithheld
 	}
 	t.Cleanup(func() { submitInitialPrompt = original })
-	pm := &typedRecorder{stuckDialogProcessManager: stuckDialogProcessManager{dialogText: "> "}}
+	pm := &typedRecorder{stuckDialogProcessManager: stuckDialogProcessManager{
+		dialogText: "remote: https://github.com/acme/app/pull/12\n> ",
+	}}
 	inst := instance.NewWithData(fields.Data{
 		UUID: "withheld-uuid", Title: "cold-restore-withheld", Status: domain.Active, Tags: []string{tagging.TagBacklogWork},
-	}).WithProcessManagerForTest(pm)
+		GitHubOwner: "acme", GitHubRepo: "app",
+	}).WithProcessManagerForTest(pm).
+		WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: "withheld-conversation"})
 	inst.MarkStarted()
 	projects := filepath.Join(home, ".claude", "projects", "p")
 	require.NoError(t, os.MkdirAll(projects, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(projects, "c.jsonl"), []byte(`{"sessionId":"withheld-uuid"}`), 0o600))
+	conversation := filepath.Join(projects, "c.jsonl")
+	require.NoError(t, os.WriteFile(conversation, []byte(userLine("withheld-conversation", "earlier turn", time.Now().Add(-time.Hour))), 0o600))
 	t.Cleanup(func() {
 		inst.Driver().Stop()
 		inst.Driver().Join()
@@ -116,9 +125,85 @@ func TestStartSessionDriverWithContinuation_ShouldNotRecordItSent_WhenEnterIsWit
 
 	StartSessionDriverWithContinuation(inst, "/tmp", "continue")
 	wait.RequireEventually(t, func() bool { return submits.Load() == 1 }, 10*time.Second, 10*time.Millisecond, "never submitted")
-	ticked := pm.contentCalls.Load()
-	wait.RequireEventually(t, func() bool { return pm.contentCalls.Load() >= ticked+5 }, 10*time.Second, 10*time.Millisecond, "driver stopped ticking")
+	return inst, pm, conversation, submits
+}
 
+func userLine(conversationID, content string, at time.Time) string {
+	return fmt.Sprintf(`{"type":"user","sessionId":%q,"timestamp":%q,"message":{"role":"user","content":%s}}`+"\n",
+		conversationID, at.UTC().Format(time.RFC3339Nano), content2JSON(content))
+}
+
+func content2JSON(content string) string {
+	if strings.HasPrefix(content, "[") {
+		return content
+	}
+	return fmt.Sprintf("%q", content)
+}
+
+// ticks waits for n more driver ticks.
+func ticks(t *testing.T, pm *typedRecorder, n int32) {
+	t.Helper()
+	from := pm.contentCalls.Load()
+	wait.RequireEventually(t, func() bool { return pm.contentCalls.Load() >= from+n }, 10*time.Second, 10*time.Millisecond, "driver stopped ticking")
+}
+
+// scanned reports whether the loop got past the initial-prompt phase, which gates the PR scan.
+func scanned(inst *instance.Instance) bool { return inst.Snapshot().GitHub.GitHubPRNumber == 12 }
+
+func assertNotRetypedNorRecorded(t *testing.T, inst *instance.Instance, pm *typedRecorder, submits *atomic.Int32) {
+	t.Helper()
 	assert.True(t, inst.GetInitialPromptSentAt().IsZero(), "withheld prompt recorded as sent")
 	assert.Equal(t, int32(1), submits.Load(), "withheld prompt retyped")
+	assert.Empty(t, pm.text(), "something was typed or Enter pressed")
+}
+
+// A held Enter leaves the text in the composer. The existing conversation must not count it sent.
+func TestStartSessionDriverWithContinuation_ShouldKeepWaiting_WhenEnterIsWithheld(t *testing.T) {
+	// Not t.Parallel(): swaps the package-wide submit func and driver timing.
+	inst, pm, conversation, submits := withheldContinuation(t, 0)
+	f, err := os.OpenFile(conversation, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString(userLine("withheld-conversation", `[{"type":"tool_result","content":"ok"}]`, time.Now().Add(time.Second)))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	ticks(t, pm, 5)
+
+	assert.False(t, scanned(inst), "neither an old turn nor a tool result ends the wait")
+	assertNotRetypedNorRecorded(t, inst, pm, submits)
+}
+
+func TestStartSessionDriverWithContinuation_ShouldResumeTheLoop_WhenAUserTurnFollows(t *testing.T) {
+	// Not t.Parallel(): swaps the package-wide submit func and driver timing.
+	inst, pm, conversation, submits := withheldContinuation(t, time.Hour)
+	f, err := os.OpenFile(conversation, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString(userLine("withheld-conversation", "go on", time.Now().Add(time.Second)))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	wait.RequireEventually(t, func() bool { return scanned(inst) }, 10*time.Second, 10*time.Millisecond, "still waiting")
+	assertNotRetypedNorRecorded(t, inst, pm, submits)
+}
+
+func TestStartSessionDriverWithContinuation_ShouldResumeTheLoop_AfterABoundedWait(t *testing.T) {
+	// Not t.Parallel(): swaps the package-wide submit func and driver timing.
+	inst, pm, _, submits := withheldContinuation(t, 200*time.Millisecond)
+
+	wait.RequireEventually(t, func() bool { return scanned(inst) }, 10*time.Second, 10*time.Millisecond, "still waiting")
+	ticks(t, pm, 3)
+	assertNotRetypedNorRecorded(t, inst, pm, submits)
+}
+
+func TestSettleUnsentContinuation_ShouldHoldTheNudge_OnlyWhenNobodySubmitted(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewWithData(fields.Data{Title: "settle"})
+	now := time.Now()
+	attempt := driverAttempt{prompt: promptState{unsent: true, intoExistingConversation: true, withheldAt: now.Add(-time.Hour)}}
+
+	attempt.settleUnsentContinuation(context.Background(), inst, time.Minute, now)
+
+	assert.True(t, attempt.sentInitial)
+	assert.True(t, attempt.initialPromptSentAt.IsZero())
+	assert.Equal(t, now, attempt.startedAt, "inactivity starts afresh")
+	assert.True(t, attempt.nudge.unsent, "a nudge would submit the text left in the composer")
 }

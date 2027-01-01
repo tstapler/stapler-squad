@@ -224,7 +224,14 @@ func TestReadoptDrivers_should_CallTheFallback_OnlyForASessionLeftUndriven(t *te
 			e.f.svc.RegisterDriver(e.f.inst.Snapshot().Title, autonomous.NewAutonomousDriver(e.f.inst, nil, "", 1))
 		}},
 		{name: "flag off", prepare: func(*readoptEnv) {}, want: 1},
-		{name: "gate denies", flagOn: true, want: 1, prepare: func(e *readoptEnv) {
+		{name: "gate unwired", flagOn: true, prepare: func(e *readoptEnv) {
+			e.f.svc.readoptionGate = nil
+			e.f.svc.readoptStart = func(*instance.Instance) bool { return false }
+		}},
+		{name: "flag off and gate denies", prepare: func(e *readoptEnv) {
+			e.f.svc.SetReadoptionGate(func() (bool, string) { return false, "quota_paused" })
+		}},
+		{name: "gate denies", flagOn: true, prepare: func(e *readoptEnv) {
 			e.f.svc.SetReadoptionGate(func() (bool, string) { return false, "quota_paused" })
 		}},
 		{name: "start fails", flagOn: true, want: 1, prepare: func(e *readoptEnv) {
@@ -238,6 +245,7 @@ func TestReadoptDrivers_should_CallTheFallback_OnlyForASessionLeftUndriven(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := newReadoptEnv(t, "fallback-"+strings.ReplaceAll(tc.name, " ", "-"), tc.flagOn)
+			e.f.svc.SetReadoptionGate(func() (bool, string) { return true, "" })
 			tc.prepare(e)
 			calls := 0
 			e.f.svc.SetReadoptionFallback(func(*instance.Instance) { calls++ })

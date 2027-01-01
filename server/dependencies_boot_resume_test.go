@@ -73,7 +73,7 @@ func TestBootResumeDrivers_ShouldStartADriver_OnlyForAColdRestoredWorkSession(t 
 				inst.Driver().Join()
 			})
 
-			bootResumeDrivers([]*instance.Instance{inst}, func(string) bool { return true }, neverReadopts)
+			bootAndReadopt(t, inst, func(string) bool { return true }, allowGate)
 
 			assert.Equal(t, tc.running, inst.Driver().Running())
 		})
@@ -84,7 +84,7 @@ func TestBootResumeDrivers_ShouldNotPrompt_WhenTheItemHasNoWorkForTheAgent(t *te
 	t.Parallel()
 	inst := coldRestoredWorkSession(t)
 
-	bootResumeDrivers([]*instance.Instance{inst}, func(string) bool { return false }, neverReadopts)
+	bootAndReadopt(t, inst, func(string) bool { return false }, allowGate)
 
 	assert.False(t, inst.Driver().Running())
 }
@@ -97,7 +97,7 @@ func TestBootResumeDrivers_ShouldLeaveAHotRestoredWorkSessionAlone(t *testing.T)
 	inst.MutateForTest(func(i *instance.Instance) { i.Tags = []string{tagging.TagBacklogWork} })
 	instance.SetStatusForTest(t, inst, domain.Active, nil)
 
-	bootResumeDrivers([]*instance.Instance{inst}, func(string) bool { return true }, neverReadopts)
+	bootAndReadopt(t, inst, func(string) bool { return true }, allowGate)
 
 	assert.False(t, inst.Driver().Running())
 }
@@ -139,13 +139,63 @@ func TestNewDriverlessProbe_ShouldNotReportASilentSessionWithAnUnfinishedAutonom
 	assert.True(t, driverless, "autonomous run gone")
 }
 
-func neverReadopts(*instance.Instance) bool { return false }
+func allowGate() (bool, string) { return true, "" }
+
+// bootAndReadopt runs boot's two continuation steps; a nil gate stays unwired.
+func bootAndReadopt(t *testing.T, inst *instance.Instance, awaits func(string) bool, gate func() (bool, string)) {
+	t.Helper()
+	autonomy := autonomysvc.NewAutonomousOrchestrationService(nil, events.NewEventBus(1))
+	if gate != nil {
+		autonomy.SetReadoptionGate(gate)
+	}
+	instances := []*instance.Instance{inst}
+	autonomy.SetReadoptionFallback(continuationFallback(bootResumeDrivers(instances), awaits))
+	require.False(t, inst.Driver().Running(), "continued before the re-adoption pass")
+	autonomy.ReadoptDrivers(instances)
+}
+
+func TestBootResumeDrivers_ShouldNotPrompt_WhileTheQuotaGateDeniesOrIsUnwired(t *testing.T) {
+	t.Parallel()
+	for name, gate := range map[string]func() (bool, string){
+		"denies":  func() (bool, string) { return false, "quota_paused" },
+		"unwired": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := coldRestoredWorkSession(t)
+			t.Cleanup(func() {
+				inst.Driver().Stop()
+				inst.Driver().Join()
+			})
+
+			bootAndReadopt(t, inst, func(string) bool { return true }, gate)
+
+			assert.False(t, inst.Driver().Running())
+		})
+	}
+}
 
 // typedPane is an idle Claude pane that records what is typed into it.
 type typedPane struct {
 	proccontract.ProcessManager
-	mu    sync.Mutex
-	typed strings.Builder
+	mu     sync.Mutex
+	typed  strings.Builder
+	screen string // empty means idlePromptScreen
+}
+
+func (p *typedPane) show(screen string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.screen = screen
+}
+
+func (p *typedPane) current() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.screen == "" {
+		return idlePromptScreen
+	}
+	return p.screen
 }
 
 func (p *typedPane) record(s string) {
@@ -172,8 +222,8 @@ func (p *typedPane) TapEnter() error                        { return nil }
 func (p *typedPane) IsAlive() bool                          { return true }
 func (p *typedPane) HasSession() bool                       { return true }
 func (p *typedPane) HasLiveSessionNoCache() bool            { return true }
-func (p *typedPane) CapturePaneContent() (string, error)    { return idlePromptScreen, nil }
-func (p *typedPane) CapturePaneContentRaw() (string, error) { return idlePromptScreen, nil }
+func (p *typedPane) CapturePaneContent() (string, error)    { return p.current(), nil }
+func (p *typedPane) CapturePaneContentRaw() (string, error) { return p.current(), nil }
 func (p *typedPane) CapturePaneContentWithOptions(_, _ string) (string, error) {
 	return idlePromptScreen, nil
 }
@@ -220,7 +270,7 @@ func TestBootResumeDrivers_ShouldTypeTheContinuationPrompt_IntoAColdRestoredWork
 	inst, pane := idleWorkSession(t)
 	prompt := instance.BuildContinuationPrompt(inst)
 
-	bootResumeDrivers([]*instance.Instance{inst}, func(string) bool { return true }, neverReadopts)
+	bootAndReadopt(t, inst, func(string) bool { return true }, allowGate)
 
 	wait.RequireEventually(t, func() bool { return strings.Contains(pane.text(), prompt) },
 		20*time.Second, 20*time.Millisecond, "continuation prompt never typed")
@@ -241,7 +291,8 @@ func TestBootResumeDrivers_ShouldLeaveExactlyOneDriver_ForAnAutonomousSessionBei
 				autonomy.RegisterDriver(inst.Snapshot().Title, autonomous.NewAutonomousDriver(inst, nil, "goal", 1))
 			}
 
-			deferred := bootResumeDrivers([]*instance.Instance{inst}, awaits, autonomy.WillReadopt)
+			autonomy.SetReadoptionGate(allowGate)
+			deferred := bootResumeDrivers([]*instance.Instance{inst})
 			require.False(t, inst.Driver().Running(), "continued before re-adoption decided")
 			autonomy.SetReadoptionFallback(continuationFallback(deferred, awaits))
 			autonomy.ReadoptDrivers([]*instance.Instance{inst})
@@ -250,4 +301,18 @@ func TestBootResumeDrivers_ShouldLeaveExactlyOneDriver_ForAnAutonomousSessionBei
 			assert.Equal(t, !adopted, inst.Driver().Running())
 		})
 	}
+}
+
+func TestNewDriverlessProbe_ShouldNotReportASessionWaitingOnAPerson(t *testing.T) {
+	t.Parallel()
+	inst, pane := idleWorkSession(t)
+	inst.SetDialogGate(func() bool { return true })
+	inst.SetLastMeaningfulOutput(time.Now().Add(-time.Hour))
+	probe := newDriverlessProbe(func(string) *instance.Instance { return inst }, func(string) bool { return false })
+	_, driverless := probe("any")
+	require.True(t, driverless, "idle prompt")
+
+	pane.show(" Do you want to proceed?\n \u276f 1. Yes\n   2. No\n\n Esc to cancel\n")
+	_, driverless = probe("any")
+	assert.False(t, driverless, "a dialog is waiting")
 }

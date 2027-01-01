@@ -55,6 +55,15 @@ type driverTiming struct {
 	pollInterval, readyTimeout time.Duration
 	// totalTimeout overrides driverTotalTimeout; zero means the default.
 	totalTimeout time.Duration
+	// unsentWait overrides driverUnsentContinuationWait; zero means the default.
+	unsentWait time.Duration
+}
+
+func (t driverTiming) unsentContinuationWait() time.Duration {
+	if t.unsentWait > 0 {
+		return t.unsentWait
+	}
+	return driverUnsentContinuationWait
 }
 
 func (t driverTiming) total() time.Duration {
@@ -80,6 +89,8 @@ const (
 	driverPollInterval  = 2 * time.Second
 	driverReadyTimeout  = 30 * time.Second
 	driverTotalTimeout  = 25 * time.Minute // safety-net; inactivity detection is the real mechanism
+	// driverUnsentContinuationWait bounds how long a withheld continuation waits for a user turn.
+	driverUnsentContinuationWait = 10 * time.Minute
 	driverInitialPrompt = "Please proceed with the task described in your instructions."
 
 	// driverInactivityTimeout is how long a session can be in the Ready state with no output
@@ -422,6 +433,7 @@ func runDriverLoop(inst *instance.Instance, allowedPath string, initialPrompt st
 
 		if !attempt.sentInitial {
 			sendInitialPromptTick(ctx, inst, initialPrompt, output, detectedSt, readyDeadline, &attempt.sentInitial, &attempt.initialPromptSentAt, &sendAttempts, &attempt.prompt)
+			attempt.settleUnsentContinuation(ctx, inst, timing.unsentContinuationWait(), time.Now())
 			continue
 		}
 
@@ -693,7 +705,7 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 
 	if pending.unsent {
 		// Only a conversation on disk shows that a person submitted it; a continuation's
-		// conversation already existed, so it shows nothing.
+		// conversation already existed, so settleUnsentContinuation ends its wait.
 		if _, err := claudehistory.FindConversationFilePath(ctx, inst.GetStableID()); !pending.intoExistingConversation && err == nil {
 			markSent()
 		}

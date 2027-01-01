@@ -35,16 +35,11 @@ func (a *AutonomousOrchestrationService) SetReadoptionGate(fn func() (allow bool
 }
 
 // SetReadoptionFallback wires fn, called once for every candidate a re-adoption pass leaves
-// without an autonomous driver for good, so its caller can drive the session another way. Set
-// it before the pass runs.
+// without an autonomous driver for good, so its caller can drive the session another way. It is
+// not called while the readoption gate denies or is unwired: nothing may prompt a session then,
+// and nothing calls it again on resume. Set it before the pass runs.
 func (a *AutonomousOrchestrationService) SetReadoptionFallback(fn func(*instance.Instance)) {
 	a.readoptFallback = fn
-}
-
-// WillReadopt reports whether the boot pass takes inst up, ending either in an autonomous
-// driver or in a call to the fallback.
-func (a *AutonomousOrchestrationService) WillReadopt(inst *instance.Instance) bool {
-	return a.readoptionOn() && inst.Snapshot().Autonomous.AutonomousMode
 }
 
 // WaitReadoptionGate blocks until SetReadoptionGate has run, or timeout/ctx ends, and
@@ -135,13 +130,27 @@ func (a *AutonomousOrchestrationService) readopt(candidates []*instance.Instance
 		case readoptRetry:
 			retry = append(retry, inst)
 		case readoptUndriven:
-			if a.readoptFallback != nil {
-				a.readoptFallback(inst)
-			}
+			a.runFallback(inst)
 		case readoptDriven:
 		}
 	}
 	return res, retry
+}
+
+func (a *AutonomousOrchestrationService) runFallback(inst *instance.Instance) {
+	if a.readoptFallback == nil {
+		return
+	}
+	a.mu.Lock()
+	gate := a.readoptionGate
+	a.mu.Unlock()
+	if gate != nil {
+		if allow, _ := gate(); allow {
+			a.readoptFallback(inst)
+			return
+		}
+	}
+	log.Debug("[Readoption] gate denies; not prompting", "session", inst.Snapshot().Title)
 }
 
 // readoptOutcome is what one pass left a candidate with.
