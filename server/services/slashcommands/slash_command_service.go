@@ -47,16 +47,6 @@ func (s *SlashCommandService) ListSlashCommands(
 	seen := map[string]bool{}
 	var commands []*sessionv1.SlashCommandInfo
 
-	// Built-ins have lowest precedence — add them last so project/user can override.
-	defer func() {
-		for _, c := range builtinClaudeCommands {
-			if !seen[c.Name] {
-				commands = append(commands, c)
-				seen[c.Name] = true
-			}
-		}
-	}()
-
 	// Project commands take highest precedence. target_directory is an RPC-supplied field
 	// with no other upstream containment, so it goes through the same
 	// fsops.ValidateTargetDirectory check CreateWorkflow/UpdateWorkflow apply to the identical
@@ -92,6 +82,14 @@ func (s *SlashCommandService) ListSlashCommands(
 				commands = append(commands, c)
 				seen[c.Name] = true
 			}
+		}
+	}
+
+	// Built-ins have the lowest precedence, so project and user commands override them.
+	for _, c := range builtinClaudeCommands {
+		if !seen[c.Name] {
+			commands = append(commands, c)
+			seen[c.Name] = true
 		}
 	}
 
