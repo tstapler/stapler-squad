@@ -37,7 +37,7 @@ describe("OwnerInboxPage", () => {
     mockNeedsYou = true;
     mockPending = [req({})];
     render(<OwnerInboxPage />);
-    expect(screen.getByTestId("redirect")).toHaveTextContent("/review-queue");
+    expect(screen.getByTestId("redirect").textContent).toBe("/review-queue");
     expect(screen.queryByTestId("owner-inbox")).not.toBeInTheDocument();
   });
 

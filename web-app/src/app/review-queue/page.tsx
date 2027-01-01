@@ -102,7 +102,7 @@ function ReviewQueueContent() {
   // needing you" aren't scattered across the board/stuck-items page too.
   const { items: backlogItems } = useWatchBacklogItems({ statusFilter: PLAN_REVIEW_STATUS_FILTER });
   // Agent requests only the owner can unblock (request_owner_action) — second entry point beside Notifications.
-  const { data: pendingGuidance } = useListAllPendingGuidanceRequestsQuery(undefined, { pollingInterval: 10000 });
+  const { data: pendingGuidance, isLoading: guidanceLoading } = useListAllPendingGuidanceRequestsQuery(undefined, { pollingInterval: 10000 });
   // `ask_owner` stage:ui: "Needs you" shows every pending question and replaces the owner-action list.
   const needsYouOn = useFeatureFlagValue(ASK_OWNER_FLAG, ASK_OWNER_UI_SCOPE);
   const needsYouRequests = useMemo(() => (needsYouOn ? pendingGuidance ?? [] : []), [needsYouOn, pendingGuidance]);
@@ -120,14 +120,21 @@ function ReviewQueueContent() {
     return backlogItems.filter((item) => !asked.has(item.id) && getAvailableActions(item).actions.has("approve_plan"));
   }, [backlogItems, needsYouRequests]);
 
-  // `?ask=<row id>` (push and Slack links) opens that entry.
-  const askParam = searchParams.get("ask") ?? undefined;
-  const [needsYouOverlay, setNeedsYouOverlay] = useState<{ rowId?: string } | null>(null);
-  const [linkedAsk, setLinkedAsk] = useState<string>();
-  if (needsYouOn && askParam !== linkedAsk) {
-    setLinkedAsk(askParam);
-    if (askParam) setNeedsYouOverlay({ rowId: askParam });
-  }
+  const [needsYouFocus, setNeedsYouFocus] = useState<{ rowId?: string }>();
+  const [needsYouOpen, setNeedsYouOpen] = useState(false);
+  const openNeedsYou = (rowId?: string) => {
+    setNeedsYouFocus({ rowId });
+    setNeedsYouOpen(true);
+  };
+  // `?ask=<row id>` (push and Slack links) is used once, so Back and a second click behave.
+  const askParam = searchParams.get("ask");
+  useEffect(() => {
+    if (!needsYouOn || !askParam) return;
+    openNeedsYou(askParam);
+    const rest = new URLSearchParams(searchParams.toString());
+    rest.delete("ask");
+    router.replace(rest.size ? `/review-queue?${rest}` : "/review-queue", { resetScroll: false });
+  }, [needsYouOn, askParam, searchParams, router]);
   // The legacy group stays once shown, so the results of the last answers can still be read.
   const [needsYouSeen, setNeedsYouSeen] = useState(false);
   if (!needsYouSeen && needsYouRequests.length > 0) setNeedsYouSeen(true);
@@ -181,10 +188,10 @@ function ReviewQueueContent() {
   const opensAskFirst = useOpensAskFirst(density === "dense", wide);
   const queueItemsRef = useRef<ReviewItem[]>([]);
   useEffect(() => { queueItemsRef.current = queueItems; }, [queueItems]);
-  // Re-selecting the open session does not remount its terminal, so it must not start a sample; an
-  // ask-first item mounts none either, and stamps when the operator opens the terminal.
   // A question's session may be hidden or gone from the queue, so the home page resolves it.
   const openSessionByUuid = (uuid: string) => router.push(routes.sessionDetail(uuid));
+  // Re-selecting the open session does not remount its terminal, so it must not start a sample; an
+  // ask-first item mounts none either, and stamps when the operator opens the terminal.
   const stampSelection = useCallback(
     (id: string, origin: SelectionOrigin) => {
       if (selectedSessionRef.current?.id === id) return;
@@ -288,7 +295,7 @@ function ReviewQueueContent() {
       const hop = sequence.resolveStep(dir);
       if (hop?.kind === "needs-you") {
         if (selectedSession) handleCloseSessionDetail();
-        setNeedsYouOverlay({ rowId: hop.rowId });
+        openNeedsYou(hop.rowId);
         return;
       }
       if (hop?.kind === "backlog") { router.push(`/backlog?item=${encodeURIComponent(hop.itemId)}`); return; }
@@ -489,7 +496,7 @@ function ReviewQueueContent() {
         )}
 
         {density !== "dense" && needsYouOn && needsYouSeen && (
-          <NeedsYouInPage requests={needsYouRequests} focusRowId={askParam} onOpenSession={openSessionByUuid} />
+          <NeedsYouInPage requests={needsYouRequests} focus={needsYouFocus} onOpenSession={openSessionByUuid} />
         )}
 
         {density !== "dense" && planReviewItems.length > 0 && (
@@ -544,7 +551,7 @@ function ReviewQueueContent() {
           denseChrome={dense ? { onShowShortcuts: () => setIsHelpOpen(true), sequenceTotal: sequence.total, lanes: (
             <QueueDenseChrome ownerActionRequests={ownerActionRequests} answering={answering} planReviewItems={planReviewItems} workingSessions={workingSessions}
               onOpenBacklogItem={(id) => router.push(`/backlog?item=${encodeURIComponent(id)}`)} onOpenSession={handleSessionClick}
-              needsYou={needsYouOn ? { count: needsYouEntries.length, open: () => setNeedsYouOverlay({}) } : undefined} />
+              needsYou={needsYouOn ? { count: needsYouEntries.length, open: () => openNeedsYou() } : undefined} />
           ) } : undefined}
           onSessionClick={handleSessionClick}
           onItemsChange={handleItemsChange}
@@ -582,12 +589,15 @@ function ReviewQueueContent() {
         </div>
       )}
 
-      {dense && needsYouOn && needsYouOverlay && (
+      {/* Mounted while closed, so a send in flight keeps its results, errors and double-send guard. */}
+      {dense && needsYouOn && (
         <NeedsYouOverlay
+          open={needsYouOpen}
+          loading={guidanceLoading}
           requests={needsYouRequests}
-          focusRowId={needsYouOverlay.rowId}
-          onClose={() => setNeedsYouOverlay(null)}
-          onOpenSession={(uuid) => { setNeedsYouOverlay(null); openSessionByUuid(uuid); }}
+          focus={needsYouFocus}
+          onClose={() => setNeedsYouOpen(false)}
+          onOpenSession={(uuid) => { setNeedsYouOpen(false); openSessionByUuid(uuid); }}
         />
       )}
 

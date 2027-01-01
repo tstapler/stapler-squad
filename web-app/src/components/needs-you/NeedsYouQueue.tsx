@@ -6,8 +6,8 @@ import { useAnswerGuidanceRequestMutation, useSubmitAskMutation, type PlainGuida
 import { useGuidanceAnswering } from "@/components/guidance/useGuidanceAnswering";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { NeedsYouCards, type NeedsYouProps } from "./NeedsYouCards";
-import { NeedsYouSplit } from "./NeedsYouSplit";
-import type { AnswerActions } from "./useNeedsYou";
+import { NeedsYouSplitView } from "./NeedsYouSplit";
+import { useNeedsYou, type AnswerActions } from "./useNeedsYou";
 import * as styles from "./needsYou.css";
 
 export const ASK_OWNER_FLAG = "ask_owner";
@@ -25,12 +25,12 @@ async function unwrapped<T>(call: { unwrap: () => Promise<T> }): Promise<T> {
 
 interface NeedsYouQueueProps {
   requests: PlainGuidanceRequest[];
-  focusRowId?: string;
+  focus?: NeedsYouProps["focus"];
   onOpenSession?: (sessionUuid: string) => void;
 }
 
 /** The server-backed write paths for both layouts. */
-function useNeedsYouProps({ requests, focusRowId, onOpenSession }: NeedsYouQueueProps): NeedsYouProps {
+function useNeedsYouProps({ requests, focus, onOpenSession }: NeedsYouQueueProps): NeedsYouProps {
   const [submitAsk] = useSubmitAskMutation();
   const [answerGuidanceRequest] = useAnswerGuidanceRequestMutation();
   const mirrored = useGuidanceAnswering();
@@ -44,7 +44,7 @@ function useNeedsYouProps({ requests, focusRowId, onOpenSession }: NeedsYouQueue
   return {
     requests,
     actions,
-    focusRowId,
+    focus,
     onOpenSession,
     mirroredSends: mirrored,
     onAnswerMirrored: (id, answer) => {
@@ -64,9 +64,13 @@ export function NeedsYouInPage(props: NeedsYouQueueProps) {
   );
 }
 
-/** The dense layout's full-screen view. */
-export function NeedsYouOverlay({ onClose, ...props }: NeedsYouQueueProps & { onClose: () => void }) {
+type NeedsYouOverlayProps = NeedsYouQueueProps & { open: boolean; loading?: boolean; onClose: () => void };
+
+/** The dense layout's full-screen view; its answering state outlives the modal. */
+export function NeedsYouOverlay({ open, loading, onClose, ...props }: NeedsYouOverlayProps) {
   const needsYou = useNeedsYouProps(props);
+  const state = useNeedsYou(needsYou.actions, needsYou.requests);
+  if (!open) return null;
   return (
     <ModalFrame onClose={onClose} size="full" label="Needs you" className={styles.overlay} testIds={{ panel: "needs-you-overlay" }}>
       <div className={styles.overlayBar}>
@@ -76,7 +80,7 @@ export function NeedsYouOverlay({ onClose, ...props }: NeedsYouQueueProps & { on
         </button>
       </div>
       <div className={styles.overlayBody}>
-        <NeedsYouSplit {...needsYou} />
+        {loading ? <p className={styles.empty} role="status">Loading…</p> : <NeedsYouSplitView {...needsYou} state={state} />}
       </div>
     </ModalFrame>
   );

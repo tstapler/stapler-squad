@@ -14,7 +14,7 @@ export const DENSE_KEY_MAP: readonly KeyMapRow[] = [
   { keys: "k / ArrowUp", description: "Previous row (while a row has focus)" },
   { keys: "Home / End", description: "First / last row (while a row has focus)" },
   { keys: "Enter", description: "Open the focused row" },
-  { keys: "] / [", description: "Next / previous item; questions and plans open in the backlog" },
+  { keys: "] / [", description: "Next / previous item; non-session items open in Needs you or the backlog" },
   { keys: ["Shift", "→ / ←"], description: "Next / previous item while an item is open" },
   { keys: ["Ctrl or Cmd", "Z"], description: "Undo the last skip while its notice is showing" },
 ];

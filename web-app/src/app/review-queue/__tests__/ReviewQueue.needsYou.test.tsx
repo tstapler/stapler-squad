@@ -1,14 +1,16 @@
 /** `ask_owner` stage:ui on the page: "Needs you" in both layouts, submission with per-answer results, `?ask=`. */
 import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { legacyWaiverRow, legacyYesNoRow, planRow, waiverRow } from "@/components/needs-you/fixtures";
+import { legacyWaiverRow, legacyYesNoRow, mirroredRow, planRow, waiverRow } from "@/components/needs-you/fixtures";
+import { createMemoryNav, type MemoryNavStore } from "@/lib/nav/impl.memory";
 import { choiceTestId } from "@/components/needs-you/testIds";
 import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
+import { routes } from "@/lib/routes";
 
 let mockDensity: "dense" | "legacy" = "legacy";
 let mockFlagOn = true;
-let mockRows: PlainGuidanceRequest[] = [];
-let mockAskParam: string | null = null;
+let mockRows: PlainGuidanceRequest[] | undefined = [];
+let mockNav: MemoryNavStore;
 let mockBacklog: { id: string; title: string }[] = [];
 
 const resolved = (value: unknown) => ({ unwrap: () => Promise.resolve(value) });
@@ -19,18 +21,24 @@ jest.mock("@/lib/hooks/useFeatureFlagValue", () => ({
   useFeatureFlagValue: (name: string, scope?: string) => name === "ask_owner" && scope === "stage:ui" && mockFlagOn,
 }));
 jest.mock("@/lib/api/guidanceApi", () => ({
-  useListAllPendingGuidanceRequestsQuery: () => ({ data: mockRows }),
+  useListAllPendingGuidanceRequestsQuery: () => ({ data: mockRows, isLoading: mockRows === undefined }),
   useAnswerGuidanceRequestMutation: () => [mockAnswer, {}],
   useSubmitAskMutation: () => [mockSubmitAsk, {}],
 }));
 jest.mock("@/lib/features/reviewQueueFlags", () => ({
   useReviewQueueFlags: () => ({ density: mockDensity, prefetchCap: 0 }),
 }));
-jest.mock("@/lib/nav", () => ({
-  useSearchParams: () => ({ get: (k: string) => (k === "ask" ? mockAskParam : null) }),
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
-  Link: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
-}));
+jest.mock("@/lib/nav", () => {
+  const { useMemo, useSyncExternalStore } = jest.requireActual("react");
+  return {
+    ...jest.requireActual("@/lib/nav/impl.memory"),
+    useSearchParams: () => {
+      const location = useSyncExternalStore(mockNav.subscribe, mockNav.getLocation);
+      return useMemo(() => new URLSearchParams(location.split("?")[1] ?? ""), [location]);
+    },
+    useRouter: () => mockNav.router,
+  };
+});
 jest.mock("@/lib/analytics/usePageView", () => ({ usePageView: jest.fn() }));
 jest.mock("@/lib/hooks/useFocusTrap", () => ({ useFocusTrap: jest.fn() }));
 jest.mock("@/lib/hooks/useKeyboard", () => ({ useKeyboard: jest.fn() }));
@@ -57,7 +65,7 @@ beforeEach(() => {
   localStorage.clear();
   mockDensity = "legacy";
   mockFlagOn = true;
-  mockAskParam = null;
+  startAt("/review-queue");
   mockBacklog = [];
   mockRows = [waiverRow, legacyYesNoRow];
   mockSubmitAsk.mockReturnValue(
@@ -65,6 +73,13 @@ beforeEach(() => {
   );
   mockAnswer.mockReturnValue(resolved({ applied: true }));
 });
+
+function startAt(url: string) {
+  mockNav = createMemoryNav([url]);
+  jest.spyOn(mockNav.router, "push");
+}
+const goTo = (url: string) => act(() => mockNav.router.push(url));
+const rejected = (error: string) => ({ unwrap: () => Promise.reject({ status: -1, error }) });
 
 const openNeedsYou = () => {
   if (mockDensity === "dense") fireEvent.click(screen.getByTestId("lane-chip-needs-you"));
@@ -116,7 +131,7 @@ describe.each(["legacy", "dense"] as const)("Needs you on the Review Queue, %s l
   });
 
   it("opens the entry a ?ask= link names", () => {
-    mockAskParam = "ask-plan";
+    startAt("/review-queue?ask=ask-plan");
     mockRows = [waiverRow, planRow];
     render(<ReviewQueuePage />);
     expect(screen.getByTestId("ask-question-ask-plan:plan")).toBeInTheDocument();
@@ -133,12 +148,161 @@ describe.each(["legacy", "dense"] as const)("Needs you on the Review Queue, %s l
 
   it("is unchanged with the flag off", () => {
     mockFlagOn = false;
-    mockAskParam = "ask-waivers";
+    startAt("/review-queue?ask=ask-waivers");
     mockRows = [waiverRow, legacyWaiverRow]; // the second is an owner-action request, which the old list shows
     render(<ReviewQueuePage />);
     expect(screen.queryByRole("region", { name: "Needs you" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("needs-you-overlay")).not.toBeInTheDocument();
     expect(screen.queryByTestId("lane-chip-needs-you")).not.toBeInTheDocument();
     expect(screen.getByTestId(density === "dense" ? "lane-chip-questions" : "owner-action-section")).toBeInTheDocument();
+  });
+
+  it("drops ?ask= once used, keeping the linked entry open", () => {
+    startAt("/review-queue?ask=ask-plan");
+    mockRows = [waiverRow, planRow];
+    render(<ReviewQueuePage />);
+    expect(mockNav.getLocation()).toBe("/review-queue");
+    expect(screen.getByTestId("ask-question-ask-plan:plan")).toBeInTheDocument();
+  });
+
+  it("opens a deep link whose rows load after the first render", () => {
+    startAt("/review-queue?ask=ask-plan");
+    mockRows = undefined;
+    const { rerender } = render(<ReviewQueuePage />);
+    expect(screen.queryByTestId("needs-you-empty")).not.toBeInTheDocument();
+    mockRows = [waiverRow, planRow];
+    rerender(<ReviewQueuePage />);
+    expect(screen.getByTestId("ask-question-ask-plan:plan")).toBeInTheDocument();
+  });
+
+  it("follows a link that arrives after mount, and follows it again", () => {
+    mockRows = [waiverRow, planRow];
+    render(<ReviewQueuePage />);
+    goTo("/review-queue?ask=ask-plan");
+    expect(screen.getByTestId("ask-question-ask-plan:plan")).toBeInTheDocument();
+
+    if (density === "dense") fireEvent.click(screen.getByTestId("needs-you-close"));
+    else openEntry("item:item-jules");
+    expect(screen.queryByTestId("ask-question-ask-plan:plan")).not.toBeInTheDocument();
+
+    goTo("/review-queue?ask=ask-plan");
+    expect(screen.getByTestId("ask-question-ask-plan:plan")).toBeInTheDocument();
+  });
+
+  it("sends a mirrored row through its own button and reports a failure", async () => {
+    mockRows = [{ ...mirroredRow, source: "agent_mcp" }];
+    mockAnswer.mockReturnValueOnce(rejected("offline"));
+    render(<ReviewQueuePage />);
+    openNeedsYou();
+    const choose = () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "SQLite" })));
+
+    await choose();
+    expect(screen.getByTestId("guidance-answer-error-dismiss-mirrored").closest('[role="alert"]')).toHaveTextContent("Failed to submit answer");
+    await choose();
+    expect(mockAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: "mirrored", answer: "SQLite" }));
+    expect(mockAnswer).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("guidance-answer-error-dismiss-mirrored")).not.toBeInTheDocument();
+  });
+
+  it("keeps the results once the answered rows are gone", async () => {
+    mockRows = [waiverRow];
+    const { rerender } = render(<ReviewQueuePage />);
+    openNeedsYou();
+    await submit();
+    mockRows = [];
+    rerender(<ReviewQueuePage />);
+    expect(screen.getByTestId("ask-result-ask-waivers:ac1")).toBeInTheDocument();
+  });
+
+  it("does not let a waiver ask hide the same item's plan review", () => {
+    mockRows = [waiverRow];
+    mockBacklog = [{ id: "item-jules", title: "Plan pending" }];
+    render(<ReviewQueuePage />);
+    if (density === "dense") fireEvent.click(screen.getByTestId("lane-chip-plans"));
+    expect(screen.getByTestId("plan-review-item-item-jules")).toBeInTheDocument();
+  });
+});
+
+it("scrolls the linked card into view in the legacy layout", () => {
+  const scroll = jest.fn();
+  Element.prototype.scrollIntoView = scroll;
+  startAt("/review-queue?ask=ask-plan");
+  mockRows = [waiverRow, planRow];
+  render(<ReviewQueuePage />);
+  expect(scroll.mock.contexts).toEqual([screen.getByTestId("needs-you-card-item:item-tmux")]);
+});
+
+describe("Needs you overlay, dense layout", () => {
+  beforeEach(() => {
+    mockDensity = "dense";
+  });
+
+  const close = () => fireEvent.click(screen.getByTestId("needs-you-close"));
+
+  it("closes, and stays closed after a linked session detail is left", () => {
+    startAt("/review-queue?ask=ask-waivers");
+    render(<ReviewQueuePage />);
+    close();
+    expect(screen.queryByTestId("needs-you-overlay")).not.toBeInTheDocument();
+    goTo("/review-queue?session=s1");
+    act(() => mockNav.router.back());
+    expect(screen.queryByTestId("needs-you-overlay")).not.toBeInTheDocument();
+  });
+
+  it("closes before opening the row's session", () => {
+    mockRows = [mirroredRow];
+    render(<ReviewQueuePage />);
+    openNeedsYou();
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    expect(screen.queryByTestId("needs-you-overlay")).not.toBeInTheDocument();
+    expect(mockNav.router.push).toHaveBeenCalledWith(routes.sessionDetail("session-mirror"));
+  });
+
+  it("keeps a send in flight across close: no double send, and its result is there on reopen", async () => {
+    let finish: (value: unknown) => void = () => {};
+    mockSubmitAsk.mockReturnValue({ unwrap: () => new Promise((resolve) => (finish = resolve)) });
+    mockRows = [waiverRow];
+    render(<ReviewQueuePage />);
+    openNeedsYou();
+    await submit();
+    close();
+    openNeedsYou();
+    await submit();
+    expect(mockSubmitAsk).toHaveBeenCalledTimes(1);
+
+    close();
+    await act(async () => finish({ applied: true, results: [{ questionId: "ac1", status: "refused", reason: "Changed." }] }));
+    openNeedsYou();
+    expect(screen.getByTestId("ask-result-ask-waivers:ac1")).toHaveTextContent("Changed.");
+  });
+
+  it("keeps a mirrored send's error across close", async () => {
+    mockRows = [{ ...mirroredRow, source: "agent_mcp" }];
+    mockAnswer.mockReturnValue(rejected("offline"));
+    render(<ReviewQueuePage />);
+    openNeedsYou();
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "SQLite" })));
+    close();
+    openNeedsYou();
+    expect(screen.getByTestId("guidance-answer-error-dismiss-mirrored")).toBeInTheDocument();
+  });
+
+  it("steps into Needs you with ] once rows have loaded", () => {
+    mockRows = [];
+    const { rerender } = render(<ReviewQueuePage />);
+    const next = () => fireEvent.keyDown(window, { key: "]" });
+    next();
+    expect(screen.queryByTestId("needs-you-overlay")).not.toBeInTheDocument();
+    mockRows = [planRow];
+    rerender(<ReviewQueuePage />);
+    next();
+    expect(screen.getByTestId("ask-question-ask-plan:plan")).toBeInTheDocument();
+  });
+
+  it("counts only its own entries on the chip beside another lane", () => {
+    mockBacklog = [{ id: "other", title: "Not asked" }];
+    render(<ReviewQueuePage />);
+    expect(screen.getByTestId("lane-chip-needs-you").textContent).toBe("Needs you 2");
+    expect(screen.getByTestId("lane-chip-plans")).toBeInTheDocument();
   });
 });

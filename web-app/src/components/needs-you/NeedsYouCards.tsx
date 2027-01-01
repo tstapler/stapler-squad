@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "@/styles/touchRoot.css";
 import { Context, EmptyState, EntryFooter, MirroredErrors, Questions, ResultList, ageLabel, statusTag, waitingCount, type EntryProps } from "./EntryParts";
 import { useNeedsYou, type AnswerActions } from "./useNeedsYou";
@@ -14,24 +14,28 @@ export interface NeedsYouProps {
   onAnswerMirrored: (id: string, answer: string) => void;
   mirroredSends?: EntryProps["mirroredSends"];
   onOpenSession?: (sessionUuid: string) => void;
-  /** The row a deep link names; its entry opens. */
-  focusRowId?: string;
+  /** The row a deep link or step names; each new object opens its entry again. */
+  focus?: { rowId?: string };
 }
 
 /** The legacy-layout "Needs you" group: one card per entry, one open at a time. */
-export function NeedsYouCards({ requests, actions, onAnswerMirrored, mirroredSends, onOpenSession, focusRowId }: NeedsYouProps) {
+export function NeedsYouCards({ requests, actions, onAnswerMirrored, mirroredSends, onOpenSession, focus }: NeedsYouProps) {
   const state = useNeedsYou(actions, requests);
   const { entries } = state;
   const [openKey, setOpenKey] = useState<string | null>();
-  const [focused, setFocused] = useState<string>();
-  const target = focusRowId !== focused ? entryOfRow(entries, focusRowId) : undefined;
+  const [focused, setFocused] = useState<NeedsYouProps["focus"]>();
+  const target = focus !== focused ? entryOfRow(entries, focus?.rowId) : undefined;
   if (target) {
-    setFocused(focusRowId);
+    setFocused(focus);
     setOpenKey(target.key);
   } else if (openKey === undefined && entries[0]) {
     // Pin the default by key, so a refetch cannot swap the open card mid-typing.
     setOpenKey(entries[0].key);
   }
+  const openRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (focused) openRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focused]);
 
   return (
     <section className={styles.cards} aria-label="Needs you" data-testid="needs-you-cards" data-touch-root="">
@@ -42,7 +46,7 @@ export function NeedsYouCards({ requests, actions, onAnswerMirrored, mirroredSen
         const open = entry.key === openKey;
         const props: EntryProps = { entry, state, onAnswerMirrored, mirroredSends, onOpenSession };
         return (
-          <article key={entry.key} className={styles.card} data-testid={`needs-you-card-${entry.key}`}>
+          <article key={entry.key} ref={open ? openRef : undefined} className={styles.card} data-testid={`needs-you-card-${entry.key}`}>
             <button
               type="button" className={styles.entryButton} aria-expanded={open} onClick={() => setOpenKey(open ? null : entry.key)}>
               <span className={styles.entryText}>
