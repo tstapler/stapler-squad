@@ -16,7 +16,7 @@ import (
 // currentSDDSeedHash is the seed version: the hash of the shipped default. When the
 // default changes, move this value into previousSDDSeedHashes and record the new one,
 // otherwise installs holding the old text are treated as edited and never upgraded.
-const currentSDDSeedHash = "aa89c204597dc0ce999dddf04b30c03f771094c38fffaa252e7e37e384c3a633"
+const currentSDDSeedHash = "23ffb4f68bde9cb63ddb2bb2059fe6759b56637c42ca53641fa99de9efe3a0bf"
 
 // previousSDDSeedHashes are the hashes of every default shipped before the current one.
 var previousSDDSeedHashes = []string{
@@ -32,6 +32,7 @@ var previousSDDSeedHashes = []string{
 	"56e96a7013f3a90481079ed28de30e442fa7b63f575140057a7a281898938705", // 2026-11-09
 	"b91472023ab1928633de80aa163c732b9656ebc76baff172956d8552ec7fb02b", // 2026-11-09
 	"62afe7fe25259645676ff181f4da2b3ba0a2c179ab7a56ab3c04704426463528", // 2026-11-19
+	"aa89c204597dc0ce999dddf04b30c03f771094c38fffaa252e7e37e384c3a633", // 2026-12-31
 }
 
 // sddSeedHash covers the text a seed owns. Enabled and stage executors are operator

@@ -62,6 +62,8 @@ ssq session update-feature-flag --name ask_owner --scope stage:tool --mutation F
 Run the same command with `--scope stage:effects` or `--scope stage:ui` for the other stages.
 
 - `stage:tool` off: agents get `flag_off` and are told by their prompt to use `request_owner_action`.
+- Headless triage files its `questions` as one ask only at `stage:tool` (waive and close questions also need `stage:effects`); otherwise they stay in the triage result as question suggestions. A retriage never files a waive question, and a chat retriage files nothing.
+- A triage ask does not hold work: with auto-spawn or auto-approve on, work starts while it is open, so an `item_disposition` answer may be refused as stale once the item leaves `ready`.
 - `stage:effects` off: answers are still stored, but every effect is refused (waive, approve, close, keep, revise, retry). A refused effect is not applied when you turn the stage back on; ask again.
 - `stage:ui` off: no new batched asks, and `/owner-inbox` works as before. Open batched rows are kept, so answer them **first**.
 - Before rolling back the **binary**, submit every open batched entry (skipped questions become "Not now"). There is no cancel action for them, and an older binary reads each as a single short-answer question.

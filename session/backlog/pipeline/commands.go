@@ -267,9 +267,10 @@ func buildBlockAndDuplicateCommands(itemID string) map[string]string {
 			"external blocker: a missing credential or access grant, or a hard dependency on another backlog item "+
 			"or an external team.\n\n"+
 			"If the blocker is an acceptance criterion that is ambiguous, contradictory or unattainable, or a decision "+
-			"only the owner can make, call request_owner_action instead (item_id=%s, a question that includes your "+
-			"evidence, allowed_responses; waive_criterion_index=N offers a one-click waiver of criterion N). It pins a "+
-			"banner, notifies the owner, and wakes you with their answer, whereas report_blocked gives the owner "+
+			"only the owner can make, call ask_owner instead (item_id=%s, title, every open question with your "+
+			"evidence; kind waive_criterion offers a one-click waiver). If ask_owner is unavailable or reports the flag "+
+			"off, call request_owner_action (a question that includes your evidence, allowed_responses, "+
+			"waive_criterion_index=N). Either one notifies the owner and wakes you with the answer, whereas report_blocked gives the owner "+
 			"nothing to answer.\n\n"+
 			"Do NOT use this for a bug, failing test, or error you are able to fix yourself — fix it and keep "+
 			"going instead of blocking. Blocking returns the item to ready so a human or another session can "+

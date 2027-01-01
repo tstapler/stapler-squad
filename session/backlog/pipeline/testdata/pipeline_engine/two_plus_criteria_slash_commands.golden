@@ -29,7 +29,7 @@ Call report_progress with item_id=char-fixture-2, criteria_index=2, status=fail.
 - `/backlog/review` — Submit for review with a summary
 - `/backlog/ship` — Create a PR with /github:pr-ship and submit for review
 - `/backlog/block` — Report that you're stuck and hand this item back (not for bugs you can fix yourself)
-- request_owner_action (MCP tool) — ask the owner to decide, or to waive a criterion you cannot meet (waive_criterion_index=N)
+- ask_owner (MCP tool) — ask the owner every open question in one call, including whether to waive a criterion you cannot meet (kind waive_criterion). If it is unavailable, reports the flag off or returns reused=true, use request_owner_action (waive_criterion_index=N)
 - `/backlog/duplicate` — Report this item is already covered by an existing PR, issue, or commit
 
 === review.md ===
@@ -44,7 +44,7 @@ FAIL or PARTIAL: fix the noted gaps in this same session and run `/backlog/revie
 === ship.md ===
 You are ready to ship your work as a pull request — either because `/backlog/review` just returned PASS, or because review has looped without reaching a PASS and it is time to hand the work to a human instead of retrying indefinitely.
 
-Before shipping, run `/backlog/status`. Every criterion must be done or waived. If one is neither, use request_owner_action rather than shipping around it.
+Before shipping, run `/backlog/status`. Every criterion must be done or waived. If one is neither, use ask_owner (request_owner_action if it is unavailable, reports the flag off or returns reused=true) rather than shipping around it.
 
 Steps:
 1. Create the pull request: run `/github:pr-ship`. It drives the PR through local CI, code review, remote CI, and merge-conflict resolution. It will stop short of actually merging, because the final merge is left to the human reviewer.

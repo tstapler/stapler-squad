@@ -410,6 +410,7 @@ func (h *TriageHandlers) TriggerTriage(
 	} else {
 		triagePrompt = h.triagePromptFor(item, artifactAbsPath)
 	}
+	triagePrompt += h.askedQuestionsSection(ctx, item.ID)
 
 	log.Info("[PipelineEngine] stage=triage", "item", item.ID, "mode", backlogdto.ResolvedModeLabel(item.PipelineMode))
 
@@ -750,6 +751,9 @@ func (h *TriageHandlers) TriggerTriage(
 		persistCtx, persistCancel := h.newTriageCleanupContext()
 		defer persistCancel()
 
+		// Before derivation: a derived list is one the model never indexed.
+		modelSawCriteria := len(result.AcceptanceCriteria) > 0 || itemHasAcceptanceCriteria(item)
+
 		// An item must leave triage with a verifiable criterion; otherwise the owner is told
 		// and the item stays at idea rather than reaching review with nothing to grade.
 		if !h.ensureTriageAcceptanceCriteria(triageCaller, triageResolvedModel, triageWorkDir, item, &result) {
@@ -850,12 +854,14 @@ func (h *TriageHandlers) TriggerTriage(
 			}
 		}
 		applyTriageResultToUpdate(&result, &update)
+		saved := true
 		if updatedItem, updateErr := h.storage.UpdateBacklogItem(domain.WithAcActor(persistCtx, domain.AcActor{Class: domain.AcActorSystem, Source: "system"}), itemID, update, nil); updateErr == nil {
 			if updatedItem != nil && len(updatedItem.ClearedAcWaivers) > 0 {
 				log.Warn("re-triage dropped acceptance-criterion waivers whose text changed or disappeared", "item", itemID, "count", len(updatedItem.ClearedAcWaivers))
 			}
 		} else if updateErr != nil {
 			log.Error("[TriggerTriage] update plan_artifacts_path failed", "item", itemID, "error", updateErr)
+			saved = false
 			persistFailures = append(persistFailures, "saving the plan artifacts path")
 		}
 
@@ -894,6 +900,18 @@ func (h *TriageHandlers) TriggerTriage(
 			log.Error("[TriggerTriage] status transition idea→ready failed", "item", itemID, "error", transErr)
 			persistFailures = append(persistFailures, "advancing the item to Ready")
 			statusAdvanced = false
+		}
+
+		// After the transition, so the ask's targets see the item's settled state.
+		changed := h.askTriageQuestions(persistCtx, itemID, &result, triageAskMode{
+			allowWaive: feedback == "" && saved && modelSawCriteria,
+			chat:       feedback != "" && req.Msg.ChatMode,
+		})
+		if changed {
+			if err := h.saveTriageResult(persistCtx, isID, &result); err != nil {
+				log.Warn("[TriggerTriage] could not keep unasked triage questions", "item", itemID, "error", err)
+				persistFailures = append(persistFailures, "saving the unasked triage questions")
+			}
 		}
 
 		if len(persistFailures) > 0 {
@@ -959,6 +977,14 @@ func (h *TriageHandlers) CancelTriage(
 	}
 
 	return connect.NewResponse(&sessionv1.CancelTriageResponse{Cancelled: cancelled}), nil
+}
+
+func (h *TriageHandlers) saveTriageResult(ctx context.Context, itemSessionID string, result *pipeline.HeadlessTriageResult) error {
+	payload, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Errorf("marshal triage result: %w", err)
+	}
+	return h.storage.UpdateItemSessionTriageResult(ctx, itemSessionID, string(payload))
 }
 
 // findPriorTriageResult returns the most recent successfully-parsed triage result from

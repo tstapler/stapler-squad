@@ -72,7 +72,9 @@ func stubDeps(t *testing.T, storage *session.Storage) Deps {
 // newTestHandlers builds handlers over real storage with stubbed core ports.
 func newTestHandlers(t *testing.T, storage *session.Storage) *TriageHandlers {
 	t.Helper()
-	return New(stubDeps(t, storage))
+	h := New(stubDeps(t, storage))
+	h.askOwnerOn = h.cfg.AskOwner // never the process-wide config file
+	return h
 }
 
 type fakePoolCall struct {

@@ -196,7 +196,7 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question_text is required (or pass questions)", ""), nil
 	}
 	if impersonatesOwnerAction(questionText, payload) {
-		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question_text must not start with an owner-action or waiver marker", "Use request_owner_action to ask for a waiver."), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question_text must not start with an owner-action or waiver marker", "Use ask_owner (request_owner_action if unavailable) to ask for a waiver."), nil
 	}
 	questionType := domain.QuestionType(fmt.Sprint(args["question_type"]))
 	if _, given := args["question_type"]; !given && !payload.IsZero() {
