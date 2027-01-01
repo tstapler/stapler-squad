@@ -3,12 +3,15 @@ package triage
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
+	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -83,8 +86,6 @@ func TestAskTriageQuestions_should_FileOneAsk_And_KeepTheRestAsSuggestions(t *te
 func TestAskTriageQuestions_should_LeaveOutEffectQuestions_When_EffectsAreOff(t *testing.T) {
 	t.Parallel()
 	h, itemID := triageAskSetup(t, config.AskOwnerStageUI, config.AskOwnerStageTool)
-	// stage:effects defaults on with stage:ui, so switch it off explicitly.
-	h.cfg.ApplyFeatureFlagScope(config.AskOwnerFlag, config.AskOwnerStageEffects, false)
 	result := triageResultWith(triageQuestionsJSON)
 
 	h.askTriageQuestions(t.Context(), itemID, result)
@@ -129,6 +130,34 @@ func TestAskTriageQuestions_should_NotAddToAnOpenAsk_AndSkipAnsweredQuestions(t 
 	spec, _ := askedSpec(t, h, itemID)
 	require.Len(t, spec.Questions, 1)
 	assert.Equal(t, "Which zone?", spec.Questions[0].Prompt)
+}
+
+func TestTriggerTriage_should_FileTheQuestionsAsOneAsk(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	h := newTestHandlers(t, storage)
+	h.cfg.ApplyFeatureFlagScope(config.AskOwnerFlag, config.AskOwnerStageUI, true)
+	h.cfg.ApplyFeatureFlagScope(config.AskOwnerFlag, config.AskOwnerStageTool, true)
+	h.cfg.ApplyFeatureFlagScope(config.AskOwnerFlag, config.AskOwnerStageEffects, true)
+	h.SetHeadlessPool(&fakeHeadlessPool{response: `{"summary":"s","acceptance_criteria":[{"index":0,"text":"go test ./... passes","status":"pending"}],` +
+		`"questions":[{"kind":"text","prompt":"Which region?"},{"kind":"waive_criterion","prompt":"Waive it?","criterion":0}]}`})
+	done := make(chan struct{})
+	h.SetTriageCompleteHook(func(string) { close(done) })
+	item, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{
+		Title: "needs answers", Status: string(domain.BacklogStatusIdea), RepoPath: t.TempDir(),
+	})
+	require.NoError(t, err)
+
+	_, err = h.TriggerTriage(t.Context(), connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: item.ID}))
+	require.NoError(t, err)
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("triage goroutine did not finish")
+	}
+
+	spec, _ := askedSpec(t, h, item.ID)
+	assert.Len(t, spec.Questions, 2, "one ask holds both questions")
 }
 
 func TestParseHeadlessTriageResult_should_SurviveAMalformedQuestionsField(t *testing.T) {
