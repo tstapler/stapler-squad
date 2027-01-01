@@ -150,6 +150,8 @@ func TestDeniedGuards_should_AllShareOnePredicate(t *testing.T) {
 		"Storage.HasOpenTransitionDenied->OpenTransitionDenial":                  true,
 		"Storage.TransitionDenialHolds->OpenTransitionDenial":                    true,
 		"BacklogLifecycleListener.heldByTransitionDenial->TransitionDenialHolds": true,
+		// Holds the cold-restore prompt; not a detector, so it has no listener.
+		"parkedForPerson->HasOpenTransitionDenied": true,
 	}, got)
 }
 
