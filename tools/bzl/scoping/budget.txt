@@ -193,12 +193,12 @@ server/services/workspacerpc files=1 loc=604 imports=15
 server/services/workflowrpc files=3 loc=1100 imports=14
 server/services/reviewqueuerpc files=1 loc=423 imports=10
 server/services/checkpointrpc files=2 loc=249 imports=8
-server/services/wakerpc files=3 loc=432 imports=7
+server/services/wakerpc files=2 loc=410 imports=6
 server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=95 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=119 imports=3
-server files=75 loc=11778 imports=175
+server files=72 loc=11394 imports=175
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=3 loc=471 imports=3
