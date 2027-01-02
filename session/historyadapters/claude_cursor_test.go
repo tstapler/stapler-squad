@@ -32,7 +32,7 @@ func readPage(t *testing.T, path string, dir TranscriptDirection, cursor int64, 
 }
 
 func ids(page TranscriptPage) []string {
-	var out []string
+	out := make([]string, 0, len(page.Entries))
 	for _, e := range page.Entries {
 		out = append(out, e.UUID)
 	}
@@ -73,7 +73,7 @@ func TestCursor_should_PageTypedBlocks_When_TranscriptHasTools(t *testing.T) {
 
 func TestCursor_should_WalkOlderAndNewer_When_PagedByOffset(t *testing.T) {
 	t.Parallel()
-	var lines []string
+	lines := make([]string, 0, 7)
 	for i := range 7 {
 		lines = append(lines, textLine(fmt.Sprint(i), "m"))
 	}
@@ -186,7 +186,7 @@ func TestCursor_should_ServeTheTail_When_FileIs200MB(t *testing.T) {
 
 func TestCursor_should_StopAtTheByteBudget_When_EntriesAreLarge(t *testing.T) {
 	t.Parallel()
-	var lines []string
+	lines := make([]string, 0, 12)
 	for i := range 12 {
 		lines = append(lines, textLine(fmt.Sprint(i), strings.Repeat("y", 1<<20)))
 	}
