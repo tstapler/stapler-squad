@@ -106,3 +106,5 @@ runs:
     result: fail
   - run_id: nightly-53081754425-1
     result: pass
+  - run_id: nightly-53241280940-1
+    result: pass
