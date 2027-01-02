@@ -25,8 +25,9 @@ func TestStore_should_KeepQueueAndHoldSessions_When_ReopenedAfterRestart(t *test
 	}
 
 	repo := open()
-	var ids []uuid.UUID
-	for _, m := range []struct{ session, key string }{{"cut", "a"}, {"cut", "b"}, {"idle", "c"}} {
+	seeds := []struct{ session, key string }{{"cut", "a"}, {"cut", "b"}, {"idle", "c"}}
+	ids := make([]uuid.UUID, 0, len(seeds))
+	for _, m := range seeds {
 		d, _, err := repo.EnqueueMessage(ctx, domain.EnqueueMessageInput{
 			SessionUUID: m.session, ClientKey: m.key, Text: m.key, Mode: domain.ComposerModeQueue,
 			Attachments: []string{"/u/" + m.key}, ConversationID: "conv",

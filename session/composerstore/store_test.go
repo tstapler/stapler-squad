@@ -47,7 +47,7 @@ func order(t *testing.T, q *Queue, session string) []string {
 	t.Helper()
 	rows, err := q.ListQueuedMessages(context.Background(), session, base)
 	require.NoError(t, err)
-	var texts []string
+	texts := make([]string, 0, len(rows))
 	for _, r := range rows {
 		texts = append(texts, r.Text)
 	}

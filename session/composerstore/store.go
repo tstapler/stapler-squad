@@ -119,11 +119,11 @@ func insertAtTail(ctx context.Context, tx *ent.Tx, in domain.EnqueueMessageInput
 		Save(ctx)
 }
 
-// GetQueuedMessage returns one message, or nil when there is none with that id.
+// GetQueuedMessage returns one message, or domain.ErrComposerNotFound.
 func (q *Queue) GetQueuedMessage(ctx context.Context, id uuid.UUID) (*domain.QueuedMessageData, error) {
 	row, err := q.client.QueuedMessage.Get(ctx, id)
 	if ent.IsNotFound(err) {
-		return nil, nil
+		return nil, domain.ErrComposerNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get queued message %s: %w", id, err)
