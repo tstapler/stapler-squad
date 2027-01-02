@@ -2,6 +2,9 @@ package flagsvc
 
 import (
 	"fmt"
+	"sort"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -225,4 +228,127 @@ func TestFlagMatrix_ShouldKeepSpikeGatedCellsClosed_WhenSpikeResultsNotRecorded_
 	assert.False(t, SpikeS1HookReplyPassed, "flip only when S1 PASS is recorded in research/spike-S1.md")
 	assert.True(t, SpikeS6TierBPassed, "S6 PASS recorded; channel:remote:tierB stays an operator opt-in scope")
 	assert.Equal(t, "This action is turned off. Open session.", FlagOffMessage)
+}
+
+// allCells yields every permutation of unset, true and false for the global value and each scope.
+func allCells(name string, scopes []string, visit func(cfg *config.Config, global tri, set map[string]tri)) {
+	vals := []tri{nil, tv(true), tv(false)}
+	set := map[string]tri{}
+	var walk func(i int, global tri)
+	walk = func(i int, global tri) {
+		if i == len(scopes) {
+			visit(matrixCfg(name, global, set), global, set)
+			return
+		}
+		for _, v := range vals {
+			set[scopes[i]] = v
+			walk(i+1, global)
+		}
+	}
+	for _, g := range vals {
+		walk(0, g)
+	}
+}
+
+func isOn(v tri) bool { return v != nil && *v }
+
+// inherited is a scope's own value, else the global one, else off.
+func inherited(global, scope tri) bool {
+	if scope != nil {
+		return *scope
+	}
+	return isOn(global)
+}
+
+func TestAwayLoopFlags_should_DefaultOff_When_Unset(t *testing.T) {
+	t.Parallel()
+	reg := testFlagRegistry()
+	scopes := map[string][]string{
+		config.ApprovalSheetFlag:     config.ApprovalSheetScopes(),
+		config.PushPolicyFlag:        nil,
+		config.ComposerFlag:          config.ComposerScopes(),
+		config.SessionChatFlag:       nil,
+		config.ComposerExtrasFlag:    config.ComposerExtrasScopes(),
+		config.NotificationPrefsFlag: config.NotificationPrefsScopes(),
+		config.ReviewToolsFlag:       config.ReviewToolsScopes(),
+		config.ScheduleControlsFlag:  config.ScheduleControlsScopes(),
+	}
+	policies := AwayLoopFlagAuditPolicies()
+	assert.Len(t, policies, len(scopes))
+	for name, want := range scopes {
+		spec, known := reg.Lookup(name)
+		assert.True(t, known, "%s is registered", name)
+		assert.False(t, spec.Default, name)
+		assert.False(t, spec.ConfigOnly, name)
+		assert.Equal(t, want, spec.Scopes, name)
+		assert.True(t, policies[name].Loosening(true), name)
+		assert.False(t, policies[name].Loosening(false), name)
+	}
+}
+
+func TestAwayLoopFlags_should_ResolveEveryCell_When_GlobalAndScopesPermuted(t *testing.T) {
+	t.Parallel()
+
+	t.Run("approval_sheet", func(t *testing.T) {
+		t.Parallel()
+		allCells(config.ApprovalSheetFlag, config.ApprovalSheetScopes(), func(c *config.Config, g tri, s map[string]tri) {
+			msg := fmt.Sprintf("global=%s scopes=%s", show(g), showAll(s))
+			assert.Equal(t, isOn(s["enforce_hash"]), c.ApprovalSheet(config.ApprovalSheetScopeEnforceHash), msg)
+			assert.Equal(t, isOn(g) && inherited(g, s["push:deny"]), c.ApprovalSheet(config.ApprovalSheetScopePushDeny), msg)
+			assert.False(t, c.ApprovalSheet("unknown"), msg)
+		})
+	})
+
+	t.Run("composer", func(t *testing.T) {
+		t.Parallel()
+		allCells(config.ComposerFlag, config.ComposerScopes(), func(c *config.Config, g tri, s map[string]tri) {
+			msg := fmt.Sprintf("global=%s scopes=%s", show(g), showAll(s))
+			ui := inherited(g, s["stage:ui"])
+			dispatch := ui && inherited(g, s["stage:dispatch"])
+			assert.Equal(t, ui, c.Composer(config.ComposerStageUI), msg)
+			assert.Equal(t, dispatch, c.Composer(config.ComposerStageDispatch), msg)
+			assert.Equal(t, dispatch && isOn(s["stage:send_now"]), c.Composer(config.ComposerStageSendNow), msg)
+			assert.Equal(t, dispatch && isOn(s["stage:interrupt"]), c.Composer(config.ComposerStageInterrupt), msg)
+			assert.False(t, c.Composer("unknown"), msg)
+		})
+	})
+
+	t.Run("interaction extras", func(t *testing.T) {
+		t.Parallel()
+		byName := map[string]bool{"composer_extras/switches": true, "review_tools/batch": true}
+		for flag, scopes := range map[string][]string{
+			config.ComposerExtrasFlag:    config.ComposerExtrasScopes(),
+			config.NotificationPrefsFlag: config.NotificationPrefsScopes(),
+			config.ReviewToolsFlag:       config.ReviewToolsScopes(),
+			config.ScheduleControlsFlag:  config.ScheduleControlsScopes(),
+		} {
+			for _, scope := range scopes {
+				allCells(flag, []string{scope}, func(c *config.Config, g tri, s map[string]tri) {
+					want := inherited(g, s[scope])
+					if byName[flag+"/"+scope] {
+						want = isOn(s[scope])
+					}
+					assert.Equal(t, want, c.ExtraFeature(flag, scope), "%s:%s global=%s scope=%s", flag, scope, show(g), show(s[scope]))
+					assert.False(t, c.ExtraFeature(flag, "unknown"))
+				})
+			}
+		}
+		assert.False(t, (&config.Config{}).ExtraFeature(config.ComposerFlag, "stage:ui"))
+	})
+}
+
+func show(v tri) string {
+	if v == nil {
+		return "unset"
+	}
+	return strconv.FormatBool(*v)
+}
+
+func showAll(s map[string]tri) string {
+	parts := make([]string, 0, len(s))
+	for k, v := range s {
+		parts = append(parts, k+"="+show(v))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ",")
 }

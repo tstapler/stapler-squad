@@ -1150,6 +1150,7 @@ func (s *SessionService) wireGateFlag(gate *deliverygate.Gate) {
 	})
 	ff.MergeAuditPolicies(flagsvc.NotificationActionsFlagAuditPolicies())
 	ff.MergeAuditPolicies(flagsvc.SessionMultiPRFlagAuditPolicies())
+	ff.MergeAuditPolicies(flagsvc.AwayLoopFlagAuditPolicies())
 }
 
 // flagReader reads flag decisions through this service's registry.

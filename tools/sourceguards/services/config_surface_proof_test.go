@@ -380,6 +380,30 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_HiddenSessionReadonlyGuards_ChangesWriteToHiddenSession",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
+	"flag:approval_sheet": {
+		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",
+	},
+	"flag:push_policy": {
+		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",
+	},
+	"flag:composer": {
+		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",
+	},
+	"flag:session_chat": {
+		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",
+	},
+	"flag:composer_extras": {
+		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",
+	},
+	"flag:notification_prefs": {
+		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",
+	},
+	"flag:review_tools": {
+		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",
+	},
+	"flag:schedule_controls": {
+		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",
+	},
 	"flag:ask_owner": {
 		exempt: "no consumer yet: only the flag spec and config.AskOwner exist (config/ask_owner_flag.go) and no production code calls it; replace with a runtime proof in the change that adds the first stage gate",
 	},
