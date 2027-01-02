@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/internal/sqlitedsn"
 	"github.com/tstapler/stapler-squad/session/analyticsstore"
 	"github.com/tstapler/stapler-squad/session/backlogstore"
+	"github.com/tstapler/stapler-squad/session/composerstore"
 	"github.com/tstapler/stapler-squad/session/credentialstore"
 	"github.com/tstapler/stapler-squad/session/dbpool"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -45,6 +46,7 @@ type EntRepository struct {
 	*webhookstore.Store
 	*guidancestore.Repo
 	*wakestore.Triggers
+	*composerstore.Queue
 	*markerstore.Markers
 	*sessionpr.PRStore
 	*backlogstore.Backlog
@@ -273,6 +275,7 @@ func NewEntRepositoryFromClient(client *ent.Client) *EntRepository {
 func (r *EntRepository) initStores() {
 	r.Store = webhookstore.New(r.Client)
 	r.Triggers = wakestore.New(r.Client)
+	r.Queue = composerstore.New(r.Client)
 	r.Markers = markerstore.New(r.Client)
 	r.PRStore = sessionpr.New(r.Client)
 	r.Shells = shellstore.New(r.Client)
