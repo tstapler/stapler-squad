@@ -464,23 +464,6 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"CancelWakeTrigger":      "wake-trigger:cancel",
 	"CreateOperatorReminder": "wake-trigger:remind",
 	"ListPeerHelpRequests":   "wake-trigger:list-peer-help",
-	"CreateWakeTrigger":      "wake-trigger:create",
-
-	"GetApproval":            "approval:get",
-	"GetApprovalSettings":    "approval:settings-get",
-	"UpdateApprovalSettings": "approval:settings-update",
-
-	// ComposerService (composer.proto) and TranscriptService (transcript.proto).
-	"GetComposerQueue":     "composer:get-queue",
-	"SendComposerMessage":  "composer:send",
-	"EditQueuedMessage":    "composer:edit",
-	"HoldQueuedMessage":    "composer:hold",
-	"MoveQueuedMessage":    "composer:move",
-	"CancelQueuedMessage":  "composer:cancel",
-	"ResumeComposerQueue":  "composer:resume",
-	"DiscardComposerQueue": "composer:discard",
-	"StopSessionTurn":      "composer:stop",
-	"GetTranscript":        "transcript:get",
 	// DismissFinding (InsightsService in insights.proto) -- its
 	// "// +api: DismissFinding" marker in server/services/insights_service.go
 	// already uses the method-name-as-id convention (see the SearchGitHubRepos
@@ -508,6 +491,9 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"ListSessionsByCeilingTime":       "ListSessionsByCeilingTime",
 	"GetLLMBackendSettings":           "GetLLMBackendSettings",
 	"UpdateLLMBackendSettings":        "UpdateLLMBackendSettings",
+
+	// TranscriptService (transcript.proto).
+	"GetTranscript": "transcript:get",
 }
 
 // rpcPattern matches lines like:   rpc MethodName(  (indented or not)

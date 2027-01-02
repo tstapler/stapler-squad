@@ -6,7 +6,11 @@
   "protoFile": "proto/session/v1/transcript.proto",
   "markerFound": true,
   "handlerFile": "server/services/transcriptrpc/transcript_service.go",
-  "tested": false,
-  "testIds": [],
+  "tested": true,
+  "testIds": [
+    "TestTranscriptService_should_FollowLinkedFile_When_ConversationCleared",
+    "TestTranscriptService_should_CapBlocks_When_ToolOutputIsLarge",
+    "TestTranscriptService_should_SayWhy_When_ThereIsNoTranscriptToShow"
+  ],
   "lastModified": "2027-01-01T14:40:22.963447864-08:00"
 }
