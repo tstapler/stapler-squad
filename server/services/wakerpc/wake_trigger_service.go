@@ -335,12 +335,3 @@ func (s *WakeTriggerService) answeredBy(d *domain.GuidanceRequestData) string {
 	}
 	return operatorLabel
 }
-
-// CreateWakeTrigger is not implemented yet.
-//
-// +api: wake-trigger:create
-func (s *WakeTriggerService) CreateWakeTrigger(
-	context.Context, *connect.Request[sessionv1.CreateWakeTriggerRequest],
-) (*connect.Response[sessionv1.CreateWakeTriggerResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("CreateWakeTrigger is not implemented"))
-}
