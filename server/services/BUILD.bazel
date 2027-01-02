@@ -452,6 +452,7 @@ go_test(
         "//server/services/sessionports",
         "//server/services/sessionretention",
         "//server/services/sessionstream",
+        "//server/services/transcriptrpc",
         "//server/services/updatecheck",
         "//server/services/workflowrpc",
         "//server/services/workspacerpc",

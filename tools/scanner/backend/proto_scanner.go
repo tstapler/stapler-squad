@@ -491,6 +491,9 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"ListSessionsByCeilingTime":       "ListSessionsByCeilingTime",
 	"GetLLMBackendSettings":           "GetLLMBackendSettings",
 	"UpdateLLMBackendSettings":        "UpdateLLMBackendSettings",
+
+	// TranscriptService (transcript.proto).
+	"GetTranscript": "transcript:get",
 }
 
 // rpcPattern matches lines like:   rpc MethodName(  (indented or not)

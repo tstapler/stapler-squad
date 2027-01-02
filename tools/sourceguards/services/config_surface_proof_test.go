@@ -390,7 +390,8 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",
 	},
 	"flag:session_chat": {
-		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",
+		testName:   "TestConfigSurfaceProof_SessionChat_ChangesTranscriptAvailability",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
 	"flag:composer_extras": {
 		exempt: "no consumer yet: only the flag spec and its config resolver exist and no production code reads it; replace with a runtime proof in the change that adds the first gate",

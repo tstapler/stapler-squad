@@ -212,6 +212,7 @@ filegroup(
         "//server/services/taggingrules:go_sources",
         "//server/services/tccrpc:go_sources",
         "//server/services/tmuxadmin:go_sources",
+        "//server/services/transcriptrpc:go_sources",
         "//server/services/triggerlimit:go_sources",
         "//server/services/unfinishedwork:go_sources",
         "//server/services/updatecheck:go_sources",
